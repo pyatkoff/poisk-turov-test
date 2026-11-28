@@ -49,7 +49,14 @@ jobs:
           php -l verify-price-freshness.php
           timeout 45 "${ssh_old[@]}" 'php -f /dev/stdin' < verify-price-freshness.php > "$scratch/sample.json"
           python3 verify-price-freshness.py "$scratch/sample.json"
-          if test -s rolling-baseline-manifest.json &&
+          marker=$(timeout 18 "${ssh_old[@]}" 's="$HOME/.anytour-price-result"; test ! -e "$s/publication-pending" && test ! -L "$s/publication-pending" || exit 75; if test -s "$s/active-release"; then cat "$s/active-release"; fi')
+          if [[ -n "$marker" ]]; then
+            [[ "$marker" =~ ^[0-9a-f]{40}$ ]]
+            remote='set -eu; umask 077; d=$(mktemp -d); trap '"'"'rm -rf "$d"'"'"' EXIT; tar -xzf - -C "$d"; lock="$HOME/.anytour-price-result/dispatch.lock"; test ! -L "$lock"; exec 9<"$lock"; flock -s -w 12 9; python3 "$d/rolling-publication.py" verify-active'
+            tar -czf - rolling-publication.py rolling-digest.php return-vps-host-key.pub |
+              timeout 75 "${ssh_old[@]}" "$remote" | tee "$scratch/active-receipt"
+            grep -Eq "^PRICE_RUNTIME_REFERENCE_OK release=$marker dates=31 checked=[0-9-]+$" "$scratch/active-receipt"
+          elif test -s rolling-baseline-manifest.json &&
              [[ $(date -u +%F) == $(python3 -c 'import json; print(json.load(open("rolling-baseline-manifest.json"))["date"])') ]]; then
             grep -qx '31' rolling-window-days.txt
             php -l apply-rolling-result.php

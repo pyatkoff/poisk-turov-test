@@ -176,9 +176,36 @@ def retained_baseline(path, today, current, transfer, config, directory):
     return baseline
 
 
+def verify_active(state, journal, config):
+    marker = state / "active-release"
+    pending = state / "publication-pending"
+    if os.path.lexists(pending):
+        raise RuntimeError("An uncertain PRICE publication requires reconciliation")
+    if not marker.is_file() or not journal.is_file() or not private_file(marker) or not private_file(journal):
+        raise RuntimeError("The active PRICE state is unavailable")
+    release = marker.read_text().strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", release):
+        raise RuntimeError("Unrecognized active PRICE release")
+    now = dt.datetime.now(UTC)
+    dates = resolve_window(now.date(), None)
+    record = json.loads(journal.read_text())
+    results = record.get("dates")
+    if record.get("version") != 1 or not isinstance(results, dict) or set(results) != set(dates):
+        raise RuntimeError("The published PRICE journal does not cover the current 31 dates")
+    for day in dates:
+        digest_stats(results[day]["exact"])
+        digest_stats(results[day]["coarse"])
+    today = dates[-1]
+    signature = results[today]
+    compare_reference(config, today, {"date": today, **signature["exact"], "coarse": signature["coarse"]})
+    if dt.datetime.now(UTC).date() != now.date():
+        raise RuntimeError("PRICE window changed during readback")
+    print(f"PRICE_RUNTIME_REFERENCE_OK release={release} dates=31 checked={today}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("rehearse", "verify-baseline", "initialize", "apply"))
+    parser.add_argument("mode", choices=("rehearse", "verify-baseline", "initialize", "apply", "verify-active"))
     parser.add_argument("--day")
     parser.add_argument("--baseline-manifest", type=pathlib.Path)
     parser.add_argument("--resume-initialize", action="store_true")
@@ -209,10 +236,13 @@ def main():
     lock = state / "publication.lock"
     if lock.is_symlink() or journal.is_symlink():
         raise RuntimeError("Unexpected PRICE publication state")
-    with lock.open("a") as lock_handle:
+    with lock.open("r" if args.mode == "verify-active" else "a") as lock_handle:
         fcntl.flock(lock_handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if journal.exists() and not private_file(journal):
             raise RuntimeError("Unexpected PRICE publication journal permissions")
+        if args.mode == "verify-active":
+            verify_active(state, journal, config)
+            return
         with tempfile.TemporaryDirectory(prefix="price-transfer-", dir=state) as temp:
             directory = pathlib.Path(temp)
             hosts = directory / "known_hosts"
