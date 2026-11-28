@@ -914,6 +914,7 @@ async function runCanonicalHome(browser, viewport, nextHome = null, deviceScaleF
         await require('./search3-visual-next-home-timing.cjs')(browser,nextHome,base,output);
         await require('./search3-next-compact-calendar.cjs')(browser,nextHome,output);
         await require('./search3-next-photo-priority.cjs')(browser,nextHome,output);
+        await require('./search3-next-hotel-fresh-rooms-ab.cjs')(browser,nextHome,output,{"release":"40941985af3726f074081195cfd14347333563bf","source":"331f1ec73ccc155e56d6249a72b4ab55883cbe4a","rawApp":"4ef8d5104e8834361b52e3c03a41f59d568f6bf1de4d94529cb261227bfceed9","compiledApp":"2a8c2cfe528aee965c48dd6b9e4e3c6fb6a0cc0296d1cfdca5ba13a2e17f9162","css":"0db189a9fbd6fbc74d38b71c0f79f92c7ecad4a2847151d8d3f7fe0c5e101b1a","candidate":"1c393d31a219e110aaafec6f9debc6a9766e8e2ab467ba9b56ad389c33d0b1c0"});
         const captureJourney = require('./capture-canonical-next-journey.cjs');
         await runCanonicalHome(browser,{width:430,height:932},nextHome,3,captureJourney);
         await runCanonicalHome(browser,{width:1280,height:720},nextHome,1,captureJourney);
