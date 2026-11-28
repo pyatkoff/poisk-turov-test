@@ -2529,10 +2529,12 @@ function cancelHotelOfferCheck(){
  selectionGeneration++;
  selectedOffer={...selectedOffer,loading:false,flightsLoading:false,quoteError:'Проверка прервана. Нажмите «К заявке», чтобы продолжить.',quoteErrorCode:'interrupted',quoteErrorTerminal:false};
 }
-function renderOfferProgress(){
+function renderOfferProgress({beforeApplication=false}={}){
  if(contactFlightActive(selectedOffer?.key)){if(terminalOfferQuote(selectedOffer)){selectedOffer={...selectedOffer,contactFlightEditing:false};renderRealOffer();}else renderContactFlightProgress();return;}
  if(!hotelOfferCheckActive(selectedOffer?.key)){renderRealOffer();return;}
  if(selectedOffer.provider==='tourvisor'&&!selectedOffer.loading&&!selectedOffer.flightsLoading&&!selectedOffer.quoteError&&data.amount(selectedOffer.tour?.price)>0&&!needsRefresh(selectedOffer))rememberProviderView(selectedOffer,'tourvisor-selection');
+ const application=beforeApplication?leadReadyOffer(selectedOffer):null;
+ if(application&&selectedTourHotel(selectedOffer)&&!needsRefresh(selectedOffer)&&window.AnyTourPrototypeLead.canApply(application))return;
  syncHotelOfferSelection(selectedOffer.hotelId);
 }
 function isCurrentOfferRequest(run,key){
@@ -2557,7 +2559,7 @@ async function quoteSelectedOffer(initial,run,{chooseFlight=false,inlineFlights=
    total:data.amount(tour.price)||initial.total,room:data.text(tour.roomType)||initial.room,
    meal:data.meal(tour.meal)||initial.meal,loading:false,quoteError:'',quoteErrorCode:'',quoteErrorTerminal:false,priceAcceptancePending:!chooseFlight&&!!data.amount(tour.price)&&data.amount(tour.price)!==initial.total,...flightState};
   window.AnyTourPublicAnalyticsV1?.tour(selectedOffer,selectedTourHotel(selectedOffer),countryNames[initial.search?.country||state.search.country]);
-  renderOfferProgress();
+  renderOfferProgress({beforeApplication:!chooseFlight&&!selectedOffer.priceAcceptancePending});
   if(selectedOffer.priceAcceptancePending)return;
   if(chooseFlight){
    await loadRealFlights(run,{preserveChoice:inlineFlights});
