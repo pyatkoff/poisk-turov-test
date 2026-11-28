@@ -1,0 +1,56 @@
+name: Read exact Telegram post in original PRICE incident
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-read-public-post-61623.yml']
+permissions: {}
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '41ba4792d84026922aa57d7fde684c539010c6c3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Read public Telegram embed by exact channel and message ID
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from hashlib import sha256
+          from html import unescape
+          import json
+          import re
+          from urllib.error import HTTPError, URLError
+          from urllib.request import Request, urlopen
+
+          url = 'https://t.me/any_toour/871?embed=1&mode=tme'
+          proof = {'post': 'https://t.me/any_toour/871'}
+          try:
+              with urlopen(Request(url, headers={'User-Agent': 'Mozilla/5.0'}), timeout=20) as response:
+                  proof['http'] = response.status
+                  if response.url != url:
+                      raise ValueError('unexpected_redirect')
+                  raw = response.read(1000001)
+              if len(raw) > 1000000:
+                  raise ValueError('response_too_large')
+              document = raw.decode('utf-8')
+              identities = re.findall(r'data-post="([^"]+)"', document)
+              captions = re.findall(r'<div class="tgme_widget_message_text[^"]*"[^>]*>(.*?)</div>', document, re.S)
+              if identities != ['any_toour/871'] or len(captions) != 1:
+                  raise ValueError('identity_or_caption_unavailable')
+              caption = unescape(re.sub(r'<[^>]+>', ' ', captions[0]))
+              if 'InterContinental Phu Quoc Long Beach Resort' not in caption:
+                  raise ValueError('hotel_changed')
+              prices = re.findall(r'(?<!\d)\d{3}[\s\u00a0\u202f]?\d{3}\s*₽', caption)
+              proof['amounts_rub'] = [int(re.sub(r'\D', '', amount)) for amount in prices]
+              proof['dates'] = re.findall(r'\b\d{2}\.\d{2}\.\d{4}\b', caption)
+              proof['caption_sha256'] = sha256(caption.encode()).hexdigest()
+              proof['one_photo'] = document.count('class="tgme_widget_message_photo_wrap ') == 1
+              proof['identity_confirmed'] = True
+          except HTTPError as exc:
+              proof['http'] = exc.code
+              proof['error'] = 'public_post_unavailable'
+          except (URLError, TimeoutError):
+              proof['error'] = 'public_transport_unavailable'
+          except ValueError as exc:
+              proof['error'] = str(exc)
+          print('PRICE_ORIGINAL_TELEGRAM_EFFECT', json.dumps(proof))
+          PY
