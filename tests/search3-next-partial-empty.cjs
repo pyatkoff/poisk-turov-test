@@ -8,7 +8,13 @@ const {createHash}=require('node:crypto');
 const {compile}=require('../scripts/build/search3-js/visual-entry.cjs');
 const hash=input=>createHash('sha256').update(input).digest('hex');
 const changes=[["model.acceptPrice(offer.total)","model.acceptPrice(offer.total,offer)"],["  let minimum=null;\n  // Keep the first in-budget match per hotel. If none fits, this pass has\n  // already seen every higher-priced offer that meets the other conditions.\n  budgetPreview.count=countMatchingHotels({...model,filters,acceptPrice(total){\n   if(total<=max)return true;\n   minimum=minimum===null?total:Math.min(minimum,total);\n   return false;\n  }});\n  return budgetPreview.count?null:minimum;","  let minimum=null,minimumNeedsInfantPrice=false;\n  // Keep the first in-budget match per hotel. If none fits, this pass has\n  // already seen every higher-priced offer that meets the other conditions.\n  budgetPreview.count=countMatchingHotels({...model,filters,acceptPrice(total,offer){\n   const needsInfantPrice=budgetPreview.needsInfantPrice?.(offer)===true;\n   if(total<=max){\n    budgetPreview.infantPriceUnconfirmed||=needsInfantPrice;\n    return true;\n   }\n   if(minimum===null||total<minimum){\n    minimum=total;\n    minimumNeedsInfantPrice=needsInfantPrice;\n   }else if(total===minimum)minimumNeedsInfantPrice&&=needsInfantPrice;\n   return false;\n  }});\n  if(budgetPreview.count)return null;\n  budgetPreview.infantPriceUnconfirmed=minimumNeedsInfantPrice;\n  return minimum;"],[" const budgetPreview={count:null},minimum=canSuggest?minimumHotelOfferTotal(model,null,budgetPreview):null;\n const count=budgetPreview.count??countMatchingHotels(model);"," const budgetPreview={count:null,infantPriceUnconfirmed:false,\n  needsInfantPrice:offer=>unknownInfantCharge(offer)&&!offer.cached};\n const minimum=canSuggest?minimumHotelOfferTotal(model,null,budgetPreview):null;\n const count=budgetPreview.count??countMatchingHotels({...model,acceptPrice(_total,offer){\n  budgetPreview.infantPriceUnconfirmed||=budgetPreview.needsInfantPrice(offer);\n  return true;\n }});"],["<small>Цена за весь тур и всех туристов</small>","<small>Бюджет за весь тур и всех туристов</small>"],[" apply.disabled=!valid;recovery.hidden=true;apply.textContent='Применить бюджет';"," const priceScope=$('#budget-price-note');\n priceScope.textContent='Цены и наличие уточняются при выборе тура.';\n apply.disabled=!valid;recovery.hidden=true;apply.textContent='Применить бюджет';"],["<p class=\"budget-price-note\">Цены и наличие уточняются при выборе тура.</p>","<p class=\"budget-price-note\" id=\"budget-price-note\">Цены и наличие уточняются при выборе тура.</p>"],[" if(count)apply.textContent=`Применить · ${hotelCountText(count)}`;"," if(count){\n  apply.textContent=`Применить · ${hotelCountText(count)}`;\n  if(budgetPreview.infantPriceUnconfirmed)priceScope.textContent='Доплата за младенца уточняется. Итог может измениться при выборе тура.';\n }"],["  preview.textContent='Ближайшая цена среди загруженных туров с вашими условиями — '+money(minimum)+'.';","  preview.textContent=budgetPreview.infantPriceUnconfirmed\n   ?'Ближайшая цена из выдачи — '+money(minimum)+'. Доплата за младенца уточняется.'\n   :'Ближайшая цена среди загруженных туров с вашими условиями — '+money(minimum)+'.';"],[" const failed=!items.length&&!r.pending&&!providerPending&&(r.phase==='error'||r.phase==='complete'&&providerFailure),fallback=r.databaseError&&items.length>0;"," const finishedWithProviderError=r.phase==='complete'&&providerFailure;\n const receivedToursOutsideFilters=!items.length&&finishedWithProviderError&&!r.exactRefresh&&r.currentInventory\n  &&hotels.some(hotel=>hotel.offers?.length);\n const failed=!items.length&&!r.pending&&!providerPending&&(r.phase==='error'||finishedWithProviderError&&!receivedToursOutsideFilters),fallback=r.databaseError&&items.length>0;"],[" const available=items.length?'Уже найденные туры доступны для выбора.':'Отсутствие результатов пока не означает, что подходящих туров нет.';"," const available=items.length?'Уже найденные туры доступны для выбора.':receivedToursOutsideFilters\n  ?'В полученной части нет туров с выбранными фильтрами.':'Отсутствие результатов пока не означает, что подходящих туров нет.';"]];
-const compiledCandidate='058c4a57c6d02de2a18434f7941501de8ad6ecb3bcc65c83589772a9105f911f';
+const previousCompiled='058c4a57c6d02de2a18434f7941501de8ad6ecb3bcc65c83589772a9105f911f';
+const candidateCompiled='862caabe3052a124fb482e0f37e416cccde87ec6f773bda7a43f980d8e173880';
+const budgetStatusChanges=[
+ ["const response=responseFor(state.search),complete=", "const response=responseFor(state.search),finished="],
+ ["(complete||response.currentInventory", "(finished||response.currentInventory"],
+ ["`:complete?'В этом бюджете нет отелей с выбранными условиями.':'В загруженной части выдачи пока нет отелей в этом бюджете.';","`:searchDeliveryIncomplete(response)\n  ?'В загруженной части выдачи пока нет отелей в этом бюджете.'\n  :'В этом бюджете нет отелей с выбранными условиями.';"]
+];
 
 const source='5216e23d6a2dc962dffaa9ef0005cf13c5800fef',release='c207301e4e20103e401511c115b682562ac1fc6d';
 const app='0cd7e80b3c3f9c3ec1cb276f0273001c4f0c76cfb5fa546db91911e3d82efc77',css='0db189a9fbd6fbc74d38b71c0f79f92c7ecad4a2847151d8d3f7fe0c5e101b1a';
@@ -16,7 +22,7 @@ const screens=[{width:430,height:932,dpr:3,touch:true},{width:1280,height:720,dp
 const date=days=>new Date(Date.now()+86400000*days).toISOString().slice(0,10);
 const query=new URLSearchParams({scenario:'family',searched:'1',origin:'Москва',country:'4',from:date(14),to:date(20),
  minNights:'7',maxNights:'7',adults:'3',ages:'0,12',stars:'5',meals:'Всё включено',max:'115000'});
-const names=['origin','country','from','to','adults','ages','meals','minNights','maxNights','max'];
+const names=['origin','country','from','to','adults','ages','meals','minNights','maxNights','stars','max'];
 const scope=Object.fromEntries(names.map(key=>[key,query.get(key)]));
 
 function caseFixture({search,partial}){
@@ -35,8 +41,8 @@ function caseFixture({search,partial}){
      if(seed){
       const offer={...seed,total:186400,search:structuredClone(query),adults:query.adults,ages:query.ages.slice()};
       state.packets++;
-      state.loaded.push({hotel:row.id,price:offer.total,ages:offer.ages,meal:offer.meal});
-      return emit({...event,hotels:[{...row,offers:[offer]}]});
+      state.loaded.push({hotel:row.id,price:offer.total,stars:4,ages:offer.ages,meal:offer.meal});
+      return emit({...event,hotels:[{...row,stars:4,offers:[offer]}]});
      }
      return emit({...event,hotels:[]});
     }
@@ -66,7 +72,7 @@ async function sample(browser,server,paths,screen,mode,output){
    const url=new URL(request.url());
    if(url.origin!==server.origin||request.method()!=='GET')external.push([request.method(),url.origin,url.pathname]);
   });
-  const partial=mode!=='complete',go=locator=>screen.touch?locator.tap():locator.click();
+  const partial=mode!=='complete-after',go=locator=>screen.touch?locator.tap():locator.click();
   const read=()=>page.evaluate(()=>({...window.partialEmptyProbe,api:window.V2_CONFIG?.api,anexApi:window.V2_CONFIG?.anexApi}));
   const queryScope=()=>Object.fromEntries(names.map(key=>[key,new URL(page.url()).searchParams.get(key)]));
   await page.addInitScript(caseFixture,{search:paths.search,partial});
@@ -75,12 +81,12 @@ async function sample(browser,server,paths,screen,mode,output){
   const empty=page.locator('#cards .recovery-empty'),status=page.locator('#search-status');
   await empty.waitFor();
   if(partial)await status.waitFor({state:'visible'});else await status.waitFor({state:'hidden'});
-  assert.equal(await page.locator('#cards .hotel-card').count(),0,'loaded amount exceeds the applied budget');
+  assert.equal(await page.locator('#cards .hotel-card').count(),0,'the returned four-star hotel is outside the applied five-star filter');
   assert.deepEqual(queryScope(),scope);
   const receipt=await read();
   assert(receipt.packets>0);
   assert.equal(receipt.calls,1);
-  assert(receipt.loaded.every(offer=>offer.hotel===900001&&offer.price===186400));
+  assert(receipt.loaded.every(offer=>offer.hotel===900001&&offer.price===186400&&offer.stars===4));
   assert.equal(receipt.api,null);assert.equal(receipt.anexApi,null);
   assert.deepEqual(await page.evaluate(()=>[innerWidth,innerHeight,devicePixelRatio,navigator.maxTouchPoints>0]),
    [screen.width,screen.height,screen.dpr,screen.touch]);
@@ -97,13 +103,8 @@ async function sample(browser,server,paths,screen,mode,output){
    };
   });
   if(partial){
-   if(mode==='candidate'){
-    assert.equal(pageState.status.title,'Получены не все предложения · ANEX');
-    assert.match(pageState.status.message,/В полученной части нет туров с выбранными фильтрами/);
-   }else{
-    assert.equal(pageState.status.title,'Туры не загрузились');
-    assert.match(pageState.status.message,/Не удалось получить предложения/);
-   }
+   assert.equal(pageState.status.title,'Получены не все предложения · ANEX');
+   assert.match(pageState.status.message,/В полученной части нет туров с выбранными фильтрами/);
    assert.match(pageState.empty.text,/отсутствие результатов пока не означает/i);
    assert.match(pageState.empty.text,/Даты, туристы и фильтры сохранены/);
    assert.match(pageState.status.source,/ANEX.*не загрузились/i);
@@ -114,7 +115,7 @@ async function sample(browser,server,paths,screen,mode,output){
    assert.match(pageState.empty.title,/Подходящих предложений пока нет/i);
    assert.equal(pageState.empty.actions.some(action=>action.action==='retry-search'),false);
   }
-  const prefix='canonical-next-partial-empty-'+screen.width+'x'+screen.height+'-'+mode;
+  const prefix='canonical-next-budget-partial-'+screen.width+'x'+screen.height+'-'+mode;
   await page.screenshot({path:path.join(output,prefix+'-result.png'),animations:'disabled'});
   const edit=partial?status.locator('[data-action="edit-search"]'):empty.locator('[data-action="edit-search"]');
   await go(edit);
@@ -124,11 +125,20 @@ async function sample(browser,server,paths,screen,mode,output){
   const low=page.locator('#budget-max:visible');
   await low.waitFor();
   assert.equal(await low.inputValue(),'115000');
+  const preview=page.locator('#budget-preview:visible');
+  const budgetText=await preview.innerText();
+  const expected=mode==='partial-after'
+   ?'В загруженной части выдачи пока нет отелей в этом бюджете.'
+   :'В этом бюджете нет отелей с выбранными условиями.';
+  assert.equal(budgetText,expected);
+  assert.equal(await page.locator('#budget-recovery').isVisible(),false);
+  const previewRect=await preview.boundingBox();
+  assert(previewRect&&previewRect.y>=0&&previewRect.y+previewRect.height<=screen.height,'budget result is visible in the first viewport');
   assert.deepEqual(queryScope(),scope);
   assert.deepEqual(await read(),receipt,'editing and opening the budget do not repeat the search');
   await page.screenshot({path:path.join(output,prefix+'-conditions.png'),animations:'disabled'});
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);assert.deepEqual(server.rejected,[]);
-  return {screen,mode,scope,pageState,receipt,frames:[prefix+'-result.png',prefix+'-conditions.png']};
+  return {screen,mode,scope,pageState,receipt,budgetText,previewRect,frames:[prefix+'-result.png',prefix+'-conditions.png']};
  }finally{await context.close();}
 }
 
@@ -145,21 +155,34 @@ module.exports=async function checkPartialEmpty(browser,nextHome,output){
   raw=raw.replace(before,()=>after);
  }
  assert.equal(hash(raw),'55ad6470071ab586bfc5f83a692b728d01c3bd6f331f8410ca6bebd7a2e0ecf6');
- const code=await compile(raw,{privateFunctions:true});assert.equal(hash(code),compiledCandidate);
- const appUrl=exact.appUrl.replace(app.slice(0,12),compiledCandidate.slice(0,12));
- const version=html=>{assert.equal(html.split(exact.appUrl).length,2);return html.replace(exact.appUrl,appUrl);};
- const changedAssets={...exact,code:Buffer.from(code),appUrl,appSha:compiledCandidate,home:version(exact.home),search:version(exact.search)};
- const baseline=await startServer(nextHome,exact,paths);
+ const previous=await compile(raw,{privateFunctions:true});
+ assert.equal(hash(previous),previousCompiled);
+ for(const [before,after] of budgetStatusChanges){
+  assert.equal(raw.split(before).length,2);
+  raw=raw.replace(before,()=>after);
+ }
+ assert.equal(hash(raw),'3f88eb481f8dfe1276f0b7af4f21b0fedf19a2d28c64a72f27b75fca35605495');
+ const candidate=await compile(raw,{privateFunctions:true});
+ assert.equal(hash(candidate),candidateCompiled);
+ function withApp(code,sha){
+  const appUrl=exact.appUrl.replace(app.slice(0,12),sha.slice(0,12));
+  const version=html=>{
+   assert.equal(html.split(exact.appUrl).length,2);
+   return html.replace(exact.appUrl,appUrl);
+  };
+  return {...exact,code:Buffer.from(code),appUrl,appSha:sha,home:version(exact.home),search:version(exact.search)};
+ }
+ const baseline=await startServer(nextHome,withApp(previous,previousCompiled),paths);
  try{
-  const candidate=await startServer(nextHome,changedAssets,paths);
+  const fixed=await startServer(nextHome,withApp(candidate,candidateCompiled),paths);
   try{
    const cases=[];
-   for(const screen of screens)for(const mode of ['partial','complete','candidate']){
-    cases.push(await sample(browser,mode==='candidate'?candidate:baseline,paths,screen,mode,output));
+   for(const screen of screens)for(const mode of ['partial-before','partial-after','complete-after']){
+    cases.push(await sample(browser,mode==='partial-before'?baseline:fixed,paths,screen,mode,output));
    }
-   fs.writeFileSync(path.join(output,'canonical-next-partial-empty-candidate.json'),JSON.stringify({
-    source,release,runner:process.env.SEARCH3_SOURCE_SHA,app,css,compiledCandidate,browser:browser.version(),cases
+   fs.writeFileSync(path.join(output,'canonical-next-budget-partial.json'),JSON.stringify({
+    source,release,runner:process.env.SEARCH3_SOURCE_SHA,app,css,previousCompiled,candidateCompiled,browser:browser.version(),cases
    },null,2)+'\n');
-  }finally{await candidate.close();}
+  }finally{await fixed.close();}
  }finally{await baseline.close();}
 };
