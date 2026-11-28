@@ -154,7 +154,7 @@ async function sample(browser,server,paths,profile,entry,output){
  }finally{await context.close();}
 }
 
-async function startServer(nextHome, fixture, paths) {
+async function startServer(nextHome, fixture, paths, {cacheInterFonts=false}={}) {
   let origin;
   const cache = new Map();
   const rejected = [];
@@ -199,8 +199,10 @@ async function startServer(nextHome, fixture, paths) {
     const accept=String(request.headers['accept-encoding']);
     const gzip=item.gzip&&/\bgzip\b/.test(accept);
     const body=gzip?item.gzip:item.body;
-    const cacheControl=/\.(js|css)$/.test(url.pathname)&&/^[0-9a-f]{12,16}$/.test(url.searchParams.get('v')||'')
-      ?'public, max-age=86400':'no-store';
+    const cacheVisualInter=cacheInterFonts&&url.pathname.startsWith(paths.home+'visual-search/assets/')
+      &&/\/inter-(?:cyrillic(?:-ext)?|latin)\.woff2$/.test(url.pathname);
+    const cacheVersionedSource=/\.(js|css)$/.test(url.pathname)&&/^[0-9a-f]{12,16}$/.test(url.searchParams.get('v')||'');
+    const cacheControl=cacheVisualInter?'max-age=86400':cacheVersionedSource?'public, max-age=86400':'no-store';
     const headers={'Content-Type':item.type,'Content-Length':body.length,'Cache-Control':cacheControl};
     if(gzip)headers['Content-Encoding']='gzip';
     response.writeHead(200,headers);

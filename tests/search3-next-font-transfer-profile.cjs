@@ -216,11 +216,11 @@ function comparison(pairs){
 module.exports=async function profileFontTransfer(browser,nextHome,output){
  const root=path.resolve(__dirname,'..');
  const changed=execFileSync('git',['diff','--name-only',release,'HEAD'],{cwd:root,encoding:'utf8'}).trim().split('\n').sort();
- assert.deepEqual(changed,['tests/search3-entry-owner-browser.cjs','tests/search3-next-font-transfer-profile.cjs']);
+ assert.deepEqual(changed,['tests/search3-entry-owner-browser.cjs','tests/search3-next-compact-calendar.cjs','tests/search3-next-font-transfer-profile.cjs']);
  const assets=exactAssets(nextHome),paths={home:nextHome.prefix+'/',search:nextHome.prefix+'/poisk-turov/'};
  assert.equal(assets.appSha,app);
  assert.equal(assets.sheetSha,css);
- const server=await startServer(nextHome,assets,paths);
+ const server=await startServer(nextHome,assets,paths,{cacheInterFonts:true});
  try{
   const groups=[];
   for(const screen of screens){
