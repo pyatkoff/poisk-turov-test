@@ -2,6 +2,22 @@
 (() => {
 const roomLayouts=new Map();
 const deferredRoomOfferKeys=new WeakMap();
+const roomDisclosureRoots=new WeakSet(),deferredRoomReveals=new WeakMap();
+let roomOpenObserver;
+function revealOnRoomToggle(event){
+ deferredRoomReveals.get(event.target)?.();
+}
+function observeRoomDisclosureClick(event){
+ const summary=event.target.closest?.('.hotel-room-more > summary');
+ const more=summary?.parentElement;
+ if(!more||more.open||event.defaultPrevented||!deferredRoomReveals.has(more))return;
+ if(!roomOpenObserver)roomOpenObserver=new MutationObserver(records=>{
+  roomOpenObserver.disconnect();
+  for(const {target} of records)deferredRoomReveals.get(target)?.();
+ });
+ roomOpenObserver.disconnect();
+ roomOpenObserver.observe(more,{attributes:true,attributeFilter:['open']});
+}
 const largeRoomInventory=100;
 const bedroomForms={one:'спальня',few:'спальни',many:'спален',other:'спальни'};
 const bedroomCountRules=new Intl.PluralRules('ru');
@@ -334,17 +350,22 @@ function renderHotelRooms(id,meal='',restoredRooms=null,initialOffers=null,{expa
   const canReuseRoomPrices=()=>!preferredOfferKey&&!context.hotelOfferDraft&&!context.selectedOffer;
   const initialRoomPrices=canReuseRoomPrices();
   const cards=roomCards.querySelectorAll('.hotel-room-card'),dialog=$('#modal');
+  if(!roomDisclosureRoots.has(roomCards)){
+   roomDisclosureRoots.add(roomCards);
+   roomCards.addEventListener('click',observeRoomDisclosureClick);
+   roomCards.addEventListener('toggle',revealOnRoomToggle,true);
+  }
   for(const plan of deferred){
    const card=cards[plan.index],more=card.querySelector('.hotel-room-more');
    deferredRoomOfferKeys.set(card,plan.keys);
    const showOffers=()=>{
     if(!more.open||!dialog.open||!more.isConnected)return;
-    more.removeEventListener('toggle',showOffers);
+    deferredRoomReveals.delete(more);
     more.insertAdjacentHTML('beforeend',plan.html());
     deferredRoomOfferKeys.delete(card);
     if(!initialRoomPrices||!canReuseRoomPrices())syncHotelOfferSelection(id,allOffers,{meal,preserveFlights:true});
    };
-   more.addEventListener('toggle',showOffers);
+   deferredRoomReveals.set(more,showOffers);
   }
  }
  const control=$('#hotel-room-meal');if(control){control.value=meal;[...control.options].forEach(option=>option.defaultSelected=option.value===meal);}
