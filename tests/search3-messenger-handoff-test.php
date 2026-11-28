@@ -125,6 +125,32 @@ mh_check(mh_freeze($reordered, $session, $now + 1)['operation_id'] === $operatio
 $restored = unserialize(serialize($session));
 mh_check(mh_freeze($request, $restored, $now + 2) === $preview, 'server restart serialization preserves bytes and operation');
 
+$full = $session;
+$full['search3_messenger_handoffs'] = [];
+for ($i = 1; $i <= 8; ++$i) {
+    $id = sprintf('%032x', $i);
+    $full['search3_messenger_handoffs'][$id] = $record;
+    $full['search3_messenger_handoffs'][$id]['selector']['generation'] = 6;
+}
+mh_error(static function () use (&$full, $request, $now): void {
+    mh_freeze($request, $full, $now);
+}, 'handoff_limit');
+
+$expiredPreparation = sprintf('%032x', 1);
+$unknownOperation = sprintf('%032x', 2);
+$full['search3_messenger_handoffs'][$expiredPreparation]['provenance']['deadline'] = $now;
+$full['search3_messenger_handoffs'][$unknownOperation]['provenance']['deadline'] = $now - 1;
+$full['search3_messenger_handoffs'][$unknownOperation]['state'] = 'unknown';
+$unknownRecord = $full['search3_messenger_handoffs'][$unknownOperation];
+$afterExpiry = mh_freeze($request, $full, $now);
+mh_check($afterExpiry['state'] === 'prepared' && count($full['search3_messenger_handoffs']) === 8,
+    'expired unused preparation frees one slot');
+mh_check(!isset($full['search3_messenger_handoffs'][$expiredPreparation])
+    && $full['search3_messenger_handoffs'][$unknownOperation] === $unknownRecord,
+    'expired unknown creation remains available for status');
+mh_check(mh_freeze($request, $full, $now) === $afterExpiry && $facts->calls === $supplierCalls,
+    'new preparation is reused without supplier calls');
+
 [$family, $familyRequest, $familyFacts, $familyNow] = mh_fixture([0, 0, 8], true);
 $before = $familyFacts->calls;
 $familyPreview = mh_freeze($familyRequest, $family, $familyNow);

@@ -76,6 +76,12 @@ final class AnyTourSearch3MessengerHandoff
         if (!is_array($records)) self::missing('handoff.session');
         foreach ($records as $operation => $record) {
             if (($record['record_sha256'] ?? null) === $digest && ($record['selector'] ?? null) === $selector) return self::preview($operation, $record);
+            $deadline = $record['provenance']['deadline'] ?? null;
+            // An expired preparation that never reached the receiver cannot create a link.
+            if (($record['state'] ?? null) === 'prepared' && !isset($record['producer_key'])
+                && is_int($deadline) && $deadline > 0 && $deadline <= $now) {
+                unset($records[$operation]);
+            }
         }
         if (count($records) >= self::MAX_RECORDS) throw new RuntimeException('handoff_limit');
         $operation = bin2hex(random_bytes(16));
@@ -86,7 +92,8 @@ final class AnyTourSearch3MessengerHandoff
             'provenance' => ['owner' => $tv ? 'tourvisor_handoff_records' : 'package_quotes.pairs.handoff_record',
                 'observed_at' => intdiv($source['observation']['capturedAt'], 1000),
                 'deadline' => $source['observation']['price']['expiresAt']]];
-        $session['search3_messenger_handoffs'][$operation] = $record;
+        $records[$operation] = $record;
+        $session['search3_messenger_handoffs'] = $records;
         $checkpoint($session);
         return self::preview($operation, $record);
     }
