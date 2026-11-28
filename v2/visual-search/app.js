@@ -1427,10 +1427,12 @@ function openHotelDetails(id,restored=null){
   if(saved&&saved.raw===selectedOffer.raw&&sameSelectedTourConditions(saved,selectedOffer)&&searchKey(selectedOffer.search||{})===searchKey(state.search)&&(selectedOffer.quoteListingTotal||selectedOffer.total)===saved.total&&(selectedOffer.tour||selectedOffer.quoteError||retainedProviderView(selectedOffer)))hotelOfferDraft={hotelId:id,key:saved.key};
  }
  hotelDetailsView={id,restored,entryKey:restored?.entryOfferKey};
+ const pendingOwner=window.AnyTourHotelDetails?.create?null:loadHotelDetails();
+ pendingOwner?.catch(()=>{});
  showModal('hotel-details',h.name,`${h.resort} · ${h.stars?h.stars+' ★':'Категория не указана'}`,`<nav class="hotel-section-nav" data-hotel-id="${h.id}" aria-label="Разделы отеля"></nav><div id="hotel-details-load" aria-live="polite"></div>`,true);
- $('#modal').classList.add('hotel-details-dialog');renderHotelDetails();
+ $('#modal').classList.add('hotel-details-dialog');renderHotelDetails(pendingOwner);
 }
-function renderHotelDetails(){
+function renderHotelDetails(pendingOwner=null){
  const view=hotelDetailsView,request=++hotelDetailsRequest;
  const localRefresh=window.V2_CONFIG?.localTvCatalogEnabled===true&&typeof data.refreshHotelContent==='function';
  const current=()=>hotelDetailsView===view&&request===hotelDetailsRequest&&modalType==='hotel-details'&&$('#modal').open;
@@ -1481,7 +1483,7 @@ function renderHotelDetails(){
  if(window.AnyTourHotelDetails?.create)render();
  else{
   $('#hotel-details-load').innerHTML='<p role="status">Загружаем подробности отеля…</p>';
-  loadHotelDetails().then(render,()=>{if(current())$('#hotel-details-load').innerHTML='<div role="alert"><p>Не удалось загрузить подробности отеля.</p><button class="secondary" data-action="retry-hotel-details">Попробовать ещё раз</button></div>';});
+  (pendingOwner||loadHotelDetails()).then(render,()=>{if(current())$('#hotel-details-load').innerHTML='<div role="alert"><p>Не удалось загрузить подробности отеля.</p><button class="secondary" data-action="retry-hotel-details">Попробовать ещё раз</button></div>';});
  }
  if(localRefresh)refreshContent();
 }
