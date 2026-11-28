@@ -55,7 +55,7 @@
   "acceptanceSupplierRequests": 0,
   "publicationStatus": "implementation-candidate-not-published",
   "adaptedFiles": {
-    "app.js": "4ef8d5104e8834361b52e3c03a41f59d568f6bf1de4d94529cb261227bfceed9",
+    "app.js": "81403c64fc88b60fa6ae9ffb143095349a3b08f880d41c2e301b81c07c6a3199",
     "fixture-data.js": "e6bad8df0799a2dc70918c496805a606b730007e7e45b28ce264782724ec4007",
     "index.html": "96091fb0fed9e6c097fb4f91855e840249b91461e7a4eb791b7efed6111cc996",
     "styles.css": "c4897db12111838badf46c1d31423bb6db80377c7dfb604a6888d4f6f932ee00",
@@ -64,7 +64,7 @@
     "flight-picker-v18.js": "af3835dda17015a37e36f7a5137530417cbea1ff1259bcc327564cb112e37ae2",
     "offer-list-v1.js": "b9b8b68e14571cd72c535586b287800d112bfb067f8c4bdd9233c2953f0c291d",
     "mobile-controls-v1.css": "c8b5e419bfed47ff415d1f752ddd326c8f8482108bff5b3e2df05074906af066",
-    "hotel-details-v1.js": "9d638bb40b2cf0a16d7f334d7ecb45ab80783fdb0f1c7e91e9857c6e01bea0ca",
+    "hotel-details-v1.js": "e64a691bc47a2daf62d77dd4dfb1ec2b32f633293a626db7299e7a7e356abdc7",
     "filter-panel-v1.js": "c8fa157d6eafdda09aea39b0dbc48122f2399e585ae91d2a0b1e8f9051f7a557",
     "index.php": "568e19c2c6b82f2f58076bc108122b6c5ffc2818b9a972185ae0cae26a704b83",
     "flight-picker-ui-v1.js": "03e90fe433c2df837e3f62d8761694a9e1fbb369845cac998f7ef6aa18a6227d",

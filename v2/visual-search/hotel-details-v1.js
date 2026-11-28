@@ -331,6 +331,8 @@ function renderHotelRooms(id,meal='',restoredRooms=null,initialOffers=null,{expa
   return `<details class="hotel-room-card room-overview" data-room="${esc(room)}" ${restoredRooms?.includes(room)?'open':''}><summary class="room-overview-toggle"><span class="room-overview-name">${title}${layoutNote}<span class="room-overview-meals">${meals}</span></span><span class="room-overview-bottom"><strong class="room-overview-price">${Number.isFinite(min)?'от '+money(min):'Цена уточняется'}</strong>${roomPriceDifferenceHTML(min,minimum)}<span class="room-overview-action"><span class="room-overview-closed">${offerCountText(rows.length)}</span><span class="room-overview-open">Свернуть</span><span class="rotate-arrow" aria-hidden="true">⌄</span></span></span></summary>${choices}</details>`;
  }).join('')||(meal&&allOffers.length?'<p class="tour-missing">С выбранным питанием сейчас нет подходящих вариантов в этом отеле.</p>':'<p class="tour-missing">По текущим условиям предложений нет. Измените даты или фильтры поиска.</p>');
  if(deferred.length){
+  const canReuseRoomPrices=()=>!preferredOfferKey&&!context.hotelOfferDraft&&!context.selectedOffer;
+  const initialRoomPrices=canReuseRoomPrices();
   const cards=roomCards.querySelectorAll('.hotel-room-card'),dialog=$('#modal');
   for(const plan of deferred){
    const card=cards[plan.index],more=card.querySelector('.hotel-room-more');
@@ -340,7 +342,7 @@ function renderHotelRooms(id,meal='',restoredRooms=null,initialOffers=null,{expa
     more.removeEventListener('toggle',showOffers);
     more.insertAdjacentHTML('beforeend',plan.html());
     deferredRoomOfferKeys.delete(card);
-    syncHotelOfferSelection(id,allOffers,{meal,preserveFlights:true});
+    if(!initialRoomPrices||!canReuseRoomPrices())syncHotelOfferSelection(id,allOffers,{meal,preserveFlights:true});
    };
    more.addEventListener('toggle',showOffers);
   }
