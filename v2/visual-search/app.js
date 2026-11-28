@@ -712,7 +712,7 @@ function matchingHotelPlan(model){
  const s=model.search||state.search,f=model.filters||state.filters;
  const selected=Object.hasOwn(model,'selectedDate')?model.selectedDate:state.selectedDate,day=model.day||(!model.ignoreDate&&selected);
  const fits=hotelOfferPredicate(s,f,day||s.from,day||s.to),onlyFavorites=model.onlyFavorites??state.onlyFavorites;
- const matches=model.acceptPrice?offer=>fits(offer)&&model.acceptPrice(offer.total):fits;
+ const matches=model.acceptPrice?offer=>fits(offer)&&model.acceptPrice(offer.total,offer):fits;
  return h=>hotelMatch(h,f,s,onlyFavorites)&&(h.offers||[]).find(matches)!==undefined;
 }
 const countMatchingHotels=model=>{const matches=matchingHotelPlan(model);return hotels.reduce((count,h)=>count+Number(matches(h)),0);};
@@ -828,15 +828,24 @@ function minimumHotelOfferTotal(model,hotelMinimums=null,budgetPreview=null){
  const filters={...model.filters,max:null};
  if(budgetPreview){
   const max=model.filters.max;
-  let minimum=null;
+  let minimum=null,minimumNeedsInfantPrice=false;
   // Keep the first in-budget match per hotel. If none fits, this pass has
   // already seen every higher-priced offer that meets the other conditions.
-  budgetPreview.count=countMatchingHotels({...model,filters,acceptPrice(total){
-   if(total<=max)return true;
-   minimum=minimum===null?total:Math.min(minimum,total);
+  budgetPreview.count=countMatchingHotels({...model,filters,acceptPrice(total,offer){
+   const needsInfantPrice=budgetPreview.needsInfantPrice?.(offer)===true;
+   if(total<=max){
+    budgetPreview.infantPriceUnconfirmed||=needsInfantPrice;
+    return true;
+   }
+   if(minimum===null||total<minimum){
+    minimum=total;
+    minimumNeedsInfantPrice=needsInfantPrice;
+   }else if(total===minimum)minimumNeedsInfantPrice&&=needsInfantPrice;
    return false;
   }});
-  return budgetPreview.count?null:minimum;
+  if(budgetPreview.count)return null;
+  budgetPreview.infantPriceUnconfirmed=minimumNeedsInfantPrice;
+  return minimum;
  }
  const options={...model,filters,minimumOnly:'raw'},offers=[];
  for(let index=0,length=hotels.length;index<length;index++){if(!(index in hotels))continue;const offer=hotelOffers(hotels[index],options);if(offer)offers.push(offer);}
@@ -2073,33 +2082,53 @@ function updateBudgetPreview(){
  $('#budget-error').textContent=budgetErrorText(budget);
  const summary=$('#budget-summary');
  if(summary)summary.textContent=valid?budgetLabel(budget):'Проверьте бюджет';
+ const priceScope=$('#budget-price-note');
+ priceScope.textContent='Цены и наличие уточняются при выборе тура.';
  apply.disabled=!valid;recovery.hidden=true;apply.textContent='Применить бюджет';
  $$('[data-action="budget-preset"]').forEach(button=>{const selected=valid&&min===0&&(button.dataset.value===''?max===null:max===Number(button.dataset.value));button.classList.toggle('active',selected);button.setAttribute('aria-pressed',String(selected));});
  if(!valid){preview.textContent='Исправьте сумму, чтобы увидеть варианты.';return;}
  const place=currentDraftDestination(),changed=searchKey(draft)!==searchKey(state.search)||destinationIds(place).join('|')!==destinationIds(state.filters).join('|')||JSON.stringify(place.resorts)!==JSON.stringify(state.filters.resorts);
  if(!state.hasSearched||changed){preview.textContent='Количество отелей появится после поиска с новыми условиями поездки.';return;}
  const model={...appliedFilterModel(),filters:{...pickerFilters(),min,max}};
- const response=responseFor(state.search),complete=response.phase==='complete'&&!response.hotelProfiles;
- const canSuggest=max!==null&&(complete||response.currentInventory&&response.phase!=='error')&&response.hotelProfiles!=='loading'&&!$('.search-submit').disabled;
- const budgetPreview={count:null},minimum=canSuggest?minimumHotelOfferTotal(model,null,budgetPreview):null;
- const count=budgetPreview.count??countMatchingHotels(model);
+ const response=responseFor(state.search),finished=response.phase==='complete'&&!response.hotelProfiles;
+ const canSuggest=max!==null&&(finished||response.currentInventory&&response.phase!=='error')&&response.hotelProfiles!=='loading'&&!$('.search-submit').disabled;
+ const budgetPreview={count:null,infantPriceUnconfirmed:false,
+  needsInfantPrice:offer=>unknownInfantCharge(offer)&&!offer.cached};
+ const minimum=canSuggest?minimumHotelOfferTotal(model,null,budgetPreview):null;
+ const count=budgetPreview.count??countMatchingHotels({...model,acceptPrice(_total,offer){
+  budgetPreview.infantPriceUnconfirmed||=budgetPreview.needsInfantPrice(offer);
+  return true;
+ }});
  if(!count&&response.hotelProfiles==='loading'){preview.textContent='Загружаем данные отелей. Количество появится по мере загрузки.';return;}
- preview.textContent=count?`${hotelCountText(count)} в этом бюджете · по загруженной выдаче`:complete?'В этом бюджете нет отелей с выбранными условиями.':'В загруженной части выдачи пока нет отелей в этом бюджете.';
- if(count)apply.textContent=`Применить · ${hotelCountText(count)}`;
- if(!count&&minimum!==null&&minimum>max){
+ const incomplete=!count&&searchDeliveryIncomplete(response);
+ preview.textContent=count?`${hotelCountText(count)} в этом бюджете · по загруженной выдаче`:incomplete
+  ?'В загруженной части выдачи пока нет отелей в этом бюджете.'
+  :'В этом бюджете нет отелей с выбранными условиями.';
+ if(count){
+  apply.textContent=`Применить · ${hotelCountText(count)}`;
+  if(budgetPreview.infantPriceUnconfirmed)priceScope.textContent='Доплата за младенца уточняется. Итог может измениться при выборе тура.';
+ }
+ const canRecover=!count&&minimum!==null&&minimum>max;
+ if(finished&&incomplete&&!canRecover){
+  priceScope.textContent='Получены не все предложения. В загруженной части выдачи пока нет отелей в этом бюджете.';
+  preview.textContent='';
+ }
+ if(canRecover){
   const ceiling=Math.ceil(minimum);
-  preview.textContent='Ближайшая цена среди загруженных туров с вашими условиями — '+money(minimum)+'.';
+  preview.textContent=budgetPreview.infantPriceUnconfirmed
+   ?'Ближайшая цена из выдачи — '+money(minimum)+'. Доплата за младенца уточняется.'
+   :'Ближайшая цена среди загруженных туров с вашими условиями — '+money(minimum)+'.';
   recovery.dataset.value=ceiling;recovery.textContent=`Показать отели до ${money(ceiling)}`;recovery.hidden=false;
  }
 }
 function openBudget(restore=null){
  showModal('budget','Бюджет','',budgetPickerFields(restore));
- $('#modal').classList.add('budget-dialog');$('#modal-footer').hidden=false;$('#modal-footer').innerHTML='<div class="picker-summary"><strong id="budget-summary"></strong><small>Цена за весь тур и всех туристов</small></div><button class="primary picker-apply" data-action="apply-budget">Применить бюджет</button>';updateBudgetPreview();
+ $('#modal').classList.add('budget-dialog');$('#modal-footer').hidden=false;$('#modal-footer').innerHTML='<div class="picker-summary"><strong id="budget-summary"></strong><small>Бюджет за весь тур и всех туристов</small></div><button class="primary picker-apply" data-action="apply-budget">Применить бюджет</button>';updateBudgetPreview();
  if(Number.isFinite(restore?.scroll)&&restore.scroll>=0)$('#modal-body').scrollTop=restore.scroll;
 }
 function budgetPickerFields(restore){
  const minText=boundedHistoryText(restore?.minText,pickerFilters().min?String(pickerFilters().min):'',32),maxText=boundedHistoryText(restore?.maxText,String(pickerFilters().max??''),32);
- return `<div class="form-row"><label>От, ₽<input type="text" inputmode="numeric" class="input" id="budget-min" placeholder="Без минимума" value="${esc(minText)}" aria-describedby="budget-error"></label><label>До, ₽<input type="text" inputmode="numeric" class="input" id="budget-max" placeholder="Без максимума" value="${esc(maxText)}" aria-describedby="budget-error"></label></div><div class="budget-presets">${[150000,200000,null].map(n=>`<button type="button" class="chip" data-action="budget-preset" data-value="${n??''}" aria-pressed="false">${n===null?'Без ограничений':'До '+money(n)}</button>`).join('')}</div><p class="error-text" id="budget-error" role="alert"></p><div class="budget-feedback"><p id="budget-preview" role="status" aria-live="polite"></p><button type="button" class="text-button" id="budget-recovery" data-action="budget-adjust-max" hidden></button></div><p class="budget-price-note">Цены и наличие уточняются при выборе тура.</p>`;
+ return `<div class="form-row"><label>От, ₽<input type="text" inputmode="numeric" class="input" id="budget-min" placeholder="Без минимума" value="${esc(minText)}" aria-describedby="budget-error"></label><label>До, ₽<input type="text" inputmode="numeric" class="input" id="budget-max" placeholder="Без максимума" value="${esc(maxText)}" aria-describedby="budget-error"></label></div><div class="budget-presets">${[150000,200000,null].map(n=>`<button type="button" class="chip" data-action="budget-preset" data-value="${n??''}" aria-pressed="false">${n===null?'Без ограничений':'До '+money(n)}</button>`).join('')}</div><p class="error-text" id="budget-error" role="alert"></p><div class="budget-feedback"><p id="budget-preview" role="status" aria-live="polite"></p><button type="button" class="text-button" id="budget-recovery" data-action="budget-adjust-max" hidden></button></div><p class="budget-price-note" id="budget-price-note">Цены и наличие уточняются при выборе тура.</p>`;
 }
 
 function prepareDatePicker(source,restore){
@@ -3682,11 +3711,15 @@ function renderSearchStatus(items,total){
   const countLabel=Number.isSafeInteger(count)&&count>=0?` · Вариантов до фильтров: ${count}`:'';
   return `<span data-search-source="${key}"><strong>${name}</strong><small>${label}${countLabel}</small></span>`;
  }).join('')}</div>`:'';
- const failed=!items.length&&!r.pending&&!providerPending&&(r.phase==='error'||r.phase==='complete'&&providerFailure),fallback=r.databaseError&&items.length>0;
+ const finishedWithProviderError=r.phase==='complete'&&providerFailure;
+ const receivedToursOutsideFilters=!items.length&&finishedWithProviderError&&!r.exactRefresh&&r.currentInventory
+  &&hotels.some(hotel=>hotel.offers?.length);
+ const failed=!items.length&&!r.pending&&!providerPending&&(r.phase==='error'||finishedWithProviderError&&!receivedToursOutsideFilters),fallback=r.databaseError&&items.length>0;
  node.dataset.state=failed||providerFailure?'error':hasNotice?'partial':'loading';
  const retained=r.phase==='cancelled'&&r.stopReason==='verification',continueAction=!r.pending&&!providerPending&&r.canContinue?`<button class="primary" data-action="continue-search">${r.retryRead?'Проверить результат':'Продолжить поиск'}</button>`:'';
  const title=r.coverageGap?'Условия стали шире поиска':failed?'Туры не загрузились':noCurrent?'Актуальные варианты пока не найдены':r.pending?(r.continued?'Продолжаем поиск':'Ищем предложения'):providerPending?'Дополняем найденные туры':fallback?'Показаны сохранённые туры':retained?'Найденные туры сохранены':r.phase==='cancelled'?'Поиск остановлен':partialError?'Получены не все предложения'+(failedSources?' · '+failedSources:''):partialDelivery?'Получена часть предложений':profileUnavailable?'Данные части отелей недоступны':unconfirmed?'Статус поиска требует проверки':'Поиск не завершён';
- const available=items.length?'Уже найденные туры доступны для выбора.':'Отсутствие результатов пока не означает, что подходящих туров нет.';
+ const available=items.length?'Уже найденные туры доступны для выбора.':receivedToursOutsideFilters
+  ?'В полученной части нет туров с выбранными фильтрами.':'Отсутствие результатов пока не означает, что подходящих туров нет.';
  const message=r.coverageGap?r.message:failed?'Не удалось получить предложения. Даты, туристы и фильтры сохранены. '+(r.canContinue?(r.retryRead?'Можно проверить результат предыдущего запроса.':'Можно продолжить поиск.'):'Можно повторить поиск с теми же условиями.'):noCurrent?'Тот же тур — город вылета, отель, дата, ночи, состав туристов, номер, размещение, питание, туроператор и тип перелёта — пока не найден. Другие предложения ниже показаны только как альтернативы и не заменяют сохранённый выбор.':r.pending?(r.message?.startsWith('Получаем предложения · ')?'Предложения добавляются по мере получения.':r.message||'Предложения добавляются по мере получения.'):providerPending?'Часть источников ещё отвечает. Уже найденные туры доступны ниже.':fallback?(r.message||'База сейчас не отвечает. Ниже показаны сохранённые предложения; цену и наличие нужно проверить.'):retained?'Вы открыли условия тура. Найденные предложения и фильтры сохранены — можно продолжить выбор.':r.phase==='cancelled'?'Полученные предложения сохранены. Новый запрос начнётся только по нажатию «Повторить поиск».':partialError?'Часть предложений сейчас недоступна. '+available+(r.canContinue?' Можно продолжить поиск.':' Можно повторить поиск.'):partialDelivery?(r.canContinue?(r.retryRead?'Чтобы проверить результат предыдущего запроса, нажмите «Проверить результат». ':'Чтобы запросить ещё варианты, нажмите «Продолжить поиск». '):'Получена только часть предложений. ')+available:profileUnavailable?'Показаны туры по отелям с доступными данными.':unconfirmed?'Не все источники подтвердили состояние результата. '+available:r.message||'Поиск можно повторить с выбранными условиями.';
  if(node.classList.contains('search-status-compact')){
   const compact=details||document.createElement('details');
