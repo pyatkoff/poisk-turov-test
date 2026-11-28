@@ -142,6 +142,21 @@ test('ANEX compares the retained meal with its exact source label, not the trans
   input.offer.raw.anexSourceMeal='HB';
   assert.equal(session.isCurrent(snapshot),false);
 });
+test('ANEX uses the linked legacy hotel ID for the retained comparison',()=>{
+  const input=applicationFixture(true,'anex_quote:'+'c'.repeat(64));
+  input.hotel.id=226;
+  input.hotel.legacyIds=['496'];
+  input.offer.hotelId=226;
+  input.offer.raw.anexLocalHotelId=496;
+  input.application={...input.application,localHotelId:496};
+  const session=api.createSession(()=>input,()=>time),snapshot=session.capture();
+  assert.equal(snapshot.hotel.uiId,496);
+  assert.equal(session.anexSelector(snapshot).local_hotel_id,496);
+  assert.equal(input.hotel.id,226);
+  input.hotel.legacyIds=['495'];
+  assert.equal(session.isCurrent(snapshot),false);
+  assert.throws(()=>session.capture(),/invalid_application_context/);
+});
 test('Application receipt replacement, source row, revision and original terms invalidate pending results',()=>{
   for(const change of [d=>d.application={...d.application},d=>d.offer.raw={...d.offer.raw},d=>d.revision++,d=>d.offer.meal='BB',d=>d.offer.placement='Different',d=>d.offer.total++,d=>d.hotel.resort='Other']){
     const input=applicationFixture(true),session=api.createSession(()=>input,()=>time),s=session.capture();change(input);assert.equal(session.isCurrent(s),false);
