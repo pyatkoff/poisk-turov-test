@@ -646,12 +646,15 @@ jobs:
             fi
             rm -f \"\$collector_log\"
             trap - EXIT
+            price_status=0
             if [ -s \"\$HOME/.anytour-price-result/dispatch-rolling-price.sh\" ] || [ -s \"\$HOME/.anytour-price-result/active-release\" ]; then
-              bash \"\$HOME/.anytour-price-result/dispatch-rolling-price.sh\" \"\$root\" both 31
+              bash \"\$HOME/.anytour-price-result/dispatch-rolling-price.sh\" \"\$root\" both 31 || price_status=\$?
+              if [ \"\$price_status\" -ne 0 ] && [ \"\$price_status\" -ne 75 ]; then exit \"\$price_status\"; fi
             else
               php \"\$root/rollup-price-daily-v1.php\" --days=31
               php \"\$root/rollup-price-daily-exact-v1.php\" --days=31
             fi
             php \"\$root/build-seo-offer-snapshots-v1.php\" --fresh-hours=72 --expires-hours=72 --offers-per-page=10
+            if [ \"\$price_status\" -ne 0 ]; then exit \"\$price_status\"; fi
             exit \"\$collector_status\"
           "
