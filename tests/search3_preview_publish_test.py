@@ -127,7 +127,7 @@ class Authorization(unittest.TestCase):
                           f"startsWith(github.event.comment.body, '/create-search3-{prefix}-preview ')", create)
         update_guards = re.findall(r'github\.event\.issue\.number == (\d+)',
                                   (root / 'update-search3-local-preview.yml').read_text())
-        self.assertEqual(update_guards, ['4709', '4709'])
+        self.assertEqual(update_guards, ['4709', '5354'])
         self.assertEqual(publish.COORDINATION_ISSUE, 4709)
 
     def test_manual(self):
