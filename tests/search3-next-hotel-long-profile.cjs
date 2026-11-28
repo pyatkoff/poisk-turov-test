@@ -44,7 +44,7 @@ function installFixture({route,offerCount,content}){
    key:'profile-room-'+(index+1),room:'Учебный номер '+(1+Math.floor(index/3)),total:seed.total+(index+1)*100}))];
   return {...event,hotels:event.hotels.map(row=>row===original?{...row,offers,raw:content?{...row.raw,...content}:row.raw}:row)};
  }
- 
+
  let adapter;
  window.hotelLongProfileStages=[];
  window.hotelLongMounts=[];
