@@ -68,6 +68,7 @@
     if(!verified&&!estimated||!Array.isArray(r.flights))invalid();
     if(verified){
       if(typeof r.choiceRef!=='string'||!r.choiceRef||r.choiceRef.length>4096||!Number.isSafeInteger(r.expiresAt)||r.expiresAt<1
+        ||(h.id!==r.localHotelId&&!(h.legacyIds||[]).map(String).includes(String(r.localHotelId)))
         ||r.departure!==(o.origin||o.search?.origin)||r.flights.length!==2
         ||r.flights.some((f,i)=>f?.direction!==String(i)||typeof f.name!=='string'||!f.name.trim()||f.name.length>1000))invalid();
     }else if(r.flights.length||r.choiceRef!==undefined||r.expiresAt!==undefined)invalid();
@@ -76,6 +77,8 @@
     const base=readContext({...input,application:undefined,price:{state:'unknown',currency:'RUB',description:''}},capturedAt,now,helpers);
     const binding=JSON.stringify([base.value,money(o.total),r.offerRef,r.searchRef,r.generation,r.localHotelId,r.choiceRef]);
     const value=base.value;
+    // The producer keeps the linked legacy ID, while Search3 renders the AnyTour ID.
+    if(verified)value.hotel.uiId=r.localHotelId;
     const sourceMeal=verified?text(raw.anexSourceMeal,300):'';
     value.stay={room:text(r.room,500),meal:sourceMeal||text(r.meal,300),placement:text(o.placement,500),operator:text(r.operator,300)};
     if(!value.stay.meal||!value.stay.operator)invalid();
