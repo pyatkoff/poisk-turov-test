@@ -17,7 +17,7 @@ class NextUpdateContracts(local_tests.UpdateContracts):
         self.q, self.archive = target.derive(self.source, self.root/'next-derived',
             {**request(), 'preview_target':'next'}, 'd'*64)
         self.event['comment']['body'] = self.event['comment']['body'].replace(pub.PREFIX, pub.NEXT_PREFIX)
-        self.event['issue']['number'] = 4709
+        self.event['issue']['number'] = 5354
         root = self.site.root
         (root/'_preview/search3-next-candidate').mkdir()
         (root/'_preview/search3-next-candidate/old.txt').write_text('published predecessor')
@@ -49,8 +49,8 @@ class NextUpdateContracts(local_tests.UpdateContracts):
         self.assertNotIn('preview_target',pub.checked_request(local,self.env))
 
     def test_current_journal_is_required_for_next_and_local_updates(self):
-        for prefix, accepted in ((pub.NEXT_PREFIX, 4709), (pub.PREFIX, 4709)):
-            for number in (4709, 4217, 4708, 3419, 2530, 996, 1646):
+        for prefix, accepted in ((pub.NEXT_PREFIX, 5354), (pub.PREFIX, 4709)):
+            for number in (5354, 4709, 4217, 4708, 3419, 2530, 996, 1646):
                 event = copy.deepcopy(self.event)
                 event['comment']['body'] = event['comment']['body'].replace(pub.NEXT_PREFIX, prefix)
                 event['issue']['number'] = number
@@ -84,9 +84,11 @@ class NextUpdateContracts(local_tests.UpdateContracts):
 
     def test_workflow_keeps_next_and_local_journals_bound_to_their_commands(self):
         workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/update-search3-local-preview.yml').read_text()
-        for issue, prefix in ((4709, pub.PREFIX), (4709, pub.NEXT_PREFIX)):
-            self.assertRegex(workflow, r'\(github\.event\.issue\.number == ' + str(issue)
-                             + r" && startsWith\(github\.event\.comment\.body, '" + re.escape(prefix) + r"'\)\)")
+        gates = re.findall(
+            r"\(github\.event\.issue\.number == (\d+) && startsWith\(github\.event\.comment\.body, '([^']+)'\)\)",
+            workflow,
+        )
+        self.assertCountEqual(gates, [('4709', pub.PREFIX), ('5354', pub.NEXT_PREFIX)])
 
     def test_archive_derivation_uses_the_same_pinned_runner_in_both_jobs(self):
         workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/update-search3-local-preview.yml').read_text()
