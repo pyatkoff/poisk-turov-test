@@ -1,4 +1,4 @@
-name: Read 01:30 TOP500 timer and confirm original PRICE journal
+name: Read current server timer and PRICE after 01:30 collection
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '737d2292a62e56390283451383ca6fab663aa129'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '15ccdec5b64ee742a91b97186a6e44f5d328487e'
     runs-on: ubuntu-latest
     timeout-minutes: 28
     steps:
