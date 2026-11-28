@@ -4,6 +4,11 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 const {execFileSync}=require('node:child_process');
 const {exactAssets,startServer}=require('./search3-next-compact-calendar.cjs');
+const {createHash}=require('node:crypto');
+const {compile}=require('../scripts/build/search3-js/visual-entry.cjs');
+const hash=input=>createHash('sha256').update(input).digest('hex');
+const changes=[["model.acceptPrice(offer.total)","model.acceptPrice(offer.total,offer)"],["  let minimum=null;\n  // Keep the first in-budget match per hotel. If none fits, this pass has\n  // already seen every higher-priced offer that meets the other conditions.\n  budgetPreview.count=countMatchingHotels({...model,filters,acceptPrice(total){\n   if(total<=max)return true;\n   minimum=minimum===null?total:Math.min(minimum,total);\n   return false;\n  }});\n  return budgetPreview.count?null:minimum;","  let minimum=null,minimumNeedsInfantPrice=false;\n  // Keep the first in-budget match per hotel. If none fits, this pass has\n  // already seen every higher-priced offer that meets the other conditions.\n  budgetPreview.count=countMatchingHotels({...model,filters,acceptPrice(total,offer){\n   const needsInfantPrice=budgetPreview.needsInfantPrice?.(offer)===true;\n   if(total<=max){\n    budgetPreview.infantPriceUnconfirmed||=needsInfantPrice;\n    return true;\n   }\n   if(minimum===null||total<minimum){\n    minimum=total;\n    minimumNeedsInfantPrice=needsInfantPrice;\n   }else if(total===minimum)minimumNeedsInfantPrice&&=needsInfantPrice;\n   return false;\n  }});\n  if(budgetPreview.count)return null;\n  budgetPreview.infantPriceUnconfirmed=minimumNeedsInfantPrice;\n  return minimum;"],[" const budgetPreview={count:null},minimum=canSuggest?minimumHotelOfferTotal(model,null,budgetPreview):null;\n const count=budgetPreview.count??countMatchingHotels(model);"," const budgetPreview={count:null,infantPriceUnconfirmed:false,\n  needsInfantPrice:offer=>unknownInfantCharge(offer)&&!offer.cached};\n const minimum=canSuggest?minimumHotelOfferTotal(model,null,budgetPreview):null;\n const count=budgetPreview.count??countMatchingHotels({...model,acceptPrice(_total,offer){\n  budgetPreview.infantPriceUnconfirmed||=budgetPreview.needsInfantPrice(offer);\n  return true;\n }});"],["<small>Цена за весь тур и всех туристов</small>","<small>Бюджет за весь тур и всех туристов</small>"],[" apply.disabled=!valid;recovery.hidden=true;apply.textContent='Применить бюджет';"," const priceScope=$('#budget-price-note');\n priceScope.textContent='Цены и наличие уточняются при выборе тура.';\n apply.disabled=!valid;recovery.hidden=true;apply.textContent='Применить бюджет';"],["<p class=\"budget-price-note\">Цены и наличие уточняются при выборе тура.</p>","<p class=\"budget-price-note\" id=\"budget-price-note\">Цены и наличие уточняются при выборе тура.</p>"],[" if(count)apply.textContent=`Применить · ${hotelCountText(count)}`;"," if(count){\n  apply.textContent=`Применить · ${hotelCountText(count)}`;\n  if(budgetPreview.infantPriceUnconfirmed)priceScope.textContent='Доплата за младенца уточняется. Итог может измениться при выборе тура.';\n }"],["  preview.textContent='Ближайшая цена среди загруженных туров с вашими условиями — '+money(minimum)+'.';","  preview.textContent=budgetPreview.infantPriceUnconfirmed\n   ?'Ближайшая цена из выдачи — '+money(minimum)+'. Доплата за младенца уточняется.'\n   :'Ближайшая цена среди загруженных туров с вашими условиями — '+money(minimum)+'.';"],[" const failed=!items.length&&!r.pending&&!providerPending&&(r.phase==='error'||r.phase==='complete'&&providerFailure),fallback=r.databaseError&&items.length>0;"," const finishedWithProviderError=r.phase==='complete'&&providerFailure;\n const receivedToursOutsideFilters=!items.length&&finishedWithProviderError&&!r.exactRefresh&&r.currentInventory\n  &&hotels.some(hotel=>hotel.offers?.length);\n const failed=!items.length&&!r.pending&&!providerPending&&(r.phase==='error'||finishedWithProviderError&&!receivedToursOutsideFilters),fallback=r.databaseError&&items.length>0;"],[" const available=items.length?'Уже найденные туры доступны для выбора.':'Отсутствие результатов пока не означает, что подходящих туров нет.';"," const available=items.length?'Уже найденные туры доступны для выбора.':receivedToursOutsideFilters\n  ?'В полученной части нет туров с выбранными фильтрами.':'Отсутствие результатов пока не означает, что подходящих туров нет.';"]];
+const compiledCandidate='058c4a57c6d02de2a18434f7941501de8ad6ecb3bcc65c83589772a9105f911f';
 
 const source='5216e23d6a2dc962dffaa9ef0005cf13c5800fef',release='c207301e4e20103e401511c115b682562ac1fc6d';
 const app='0cd7e80b3c3f9c3ec1cb276f0273001c4f0c76cfb5fa546db91911e3d82efc77',css='0db189a9fbd6fbc74d38b71c0f79f92c7ecad4a2847151d8d3f7fe0c5e101b1a';
@@ -61,7 +66,7 @@ async function sample(browser,server,paths,screen,mode,output){
    const url=new URL(request.url());
    if(url.origin!==server.origin||request.method()!=='GET')external.push([request.method(),url.origin,url.pathname]);
   });
-  const partial=mode==='partial',go=locator=>screen.touch?locator.tap():locator.click();
+  const partial=mode!=='complete',go=locator=>screen.touch?locator.tap():locator.click();
   const read=()=>page.evaluate(()=>({...window.partialEmptyProbe,api:window.V2_CONFIG?.api,anexApi:window.V2_CONFIG?.anexApi}));
   const queryScope=()=>Object.fromEntries(names.map(key=>[key,new URL(page.url()).searchParams.get(key)]));
   await page.addInitScript(caseFixture,{search:paths.search,partial});
@@ -92,6 +97,13 @@ async function sample(browser,server,paths,screen,mode,output){
    };
   });
   if(partial){
+   if(mode==='candidate'){
+    assert.equal(pageState.status.title,'Получены не все предложения · ANEX');
+    assert.match(pageState.status.message,/В полученной части нет туров с выбранными фильтрами/);
+   }else{
+    assert.equal(pageState.status.title,'Туры не загрузились');
+    assert.match(pageState.status.message,/Не удалось получить предложения/);
+   }
    assert.match(pageState.empty.text,/отсутствие результатов пока не означает/i);
    assert.match(pageState.empty.text,/Даты, туристы и фильтры сохранены/);
    assert.match(pageState.status.source,/ANEX.*не загрузились/i);
@@ -126,12 +138,28 @@ module.exports=async function checkPartialEmpty(browser,nextHome,output){
  assert.deepEqual(changed,['tests/search3-entry-owner-browser.cjs','tests/search3-next-partial-empty.cjs']);
  const exact=exactAssets(nextHome);assert.equal(exact.appSha,app);assert.equal(exact.sheetSha,css);
  const paths={home:nextHome.prefix+'/',search:nextHome.prefix+'/poisk-turov/'};
- const server=await startServer(nextHome,exact,paths);
+ let raw=execFileSync('git',['show',release+':v2/visual-search/app.js'],{cwd:root,encoding:'utf8'});
+ assert.equal(hash(raw),'62f71e5231cd5c4f28f1cc03bd6080084e8f34c8269a3278920d7219d36af3c5');
+ for(const [before,after] of changes){
+  assert.equal(raw.split(before).length,2);
+  raw=raw.replace(before,()=>after);
+ }
+ assert.equal(hash(raw),'55ad6470071ab586bfc5f83a692b728d01c3bd6f331f8410ca6bebd7a2e0ecf6');
+ const code=await compile(raw,{privateFunctions:true});assert.equal(hash(code),compiledCandidate);
+ const appUrl=exact.appUrl.replace(app.slice(0,12),compiledCandidate.slice(0,12));
+ const version=html=>{assert.equal(html.split(exact.appUrl).length,2);return html.replace(exact.appUrl,appUrl);};
+ const changedAssets={...exact,code:Buffer.from(code),appUrl,appSha:compiledCandidate,home:version(exact.home),search:version(exact.search)};
+ const baseline=await startServer(nextHome,exact,paths);
  try{
-  const cases=[];
-  for(const screen of screens)for(const mode of ['partial','complete'])cases.push(await sample(browser,server,paths,screen,mode,output));
-  fs.writeFileSync(path.join(output,'canonical-next-partial-empty.json'),JSON.stringify({
-   source,release,runner:process.env.SEARCH3_SOURCE_SHA,app,css,browser:browser.version(),cases
-  },null,2)+'\n');
- }finally{await server.close();}
+  const candidate=await startServer(nextHome,changedAssets,paths);
+  try{
+   const cases=[];
+   for(const screen of screens)for(const mode of ['partial','complete','candidate']){
+    cases.push(await sample(browser,mode==='candidate'?candidate:baseline,paths,screen,mode,output));
+   }
+   fs.writeFileSync(path.join(output,'canonical-next-partial-empty-candidate.json'),JSON.stringify({
+    source,release,runner:process.env.SEARCH3_SOURCE_SHA,app,css,compiledCandidate,browser:browser.version(),cases
+   },null,2)+'\n');
+  }finally{await candidate.close();}
+ }finally{await baseline.close();}
 };
