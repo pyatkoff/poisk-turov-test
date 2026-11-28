@@ -9,20 +9,20 @@ const {compile}=require('../scripts/build/search3-js/visual-entry.cjs');
 const {exactAssets,startServer}=require('./search3-next-compact-calendar.cjs');
 
 const source='85e6d9c1777d1dc1dbd976ee4bc41477524fa1b9',release='bd47b4fce9f4493cdc57ff0c4642200a2bc23978';
-const app='1c393d31a219e110aaafec6f9debc6a9766e8e2ab467ba9b56ad389c33d0b1c0',moduleSha='8327b9babbdde070b17bd2684e93032a9b2ace00f2e1e7056d3f02d1ee5da3a7',candidateApp='ad22d77dc42aac4f86fd2caa9afebbfce941d7dbaece7f491ce1081ddccb03f3',candidateRaw='e249c97d3cf253ff4d37bc82ed356050bb5b36c5520bd45f3636e3325e854fb1';
+const app='1c393d31a219e110aaafec6f9debc6a9766e8e2ab467ba9b56ad389c33d0b1c0',moduleSha='8327b9babbdde070b17bd2684e93032a9b2ace00f2e1e7056d3f02d1ee5da3a7',candidateApp='0cd7e80b3c3f9c3ec1cb276f0273001c4f0c76cfb5fa546db91911e3d82efc77',candidateRaw='62f71e5231cd5c4f28f1cc03bd6080084e8f34c8269a3278920d7219d36af3c5';
 const css='0db189a9fbd6fbc74d38b71c0f79f92c7ecad4a2847151d8d3f7fe0c5e101b1a';
 const edits=[
   [
     "function renderOfferProgress(){",
-    "function renderOfferProgress({paintHotelRoom=true}={}){"
+    "function renderOfferProgress({beforeApplication=false}={}){"
   ],
   [
     " syncHotelOfferSelection(selectedOffer.hotelId);\n}\nfunction isCurrentOfferRequest",
-    " if(paintHotelRoom)syncHotelOfferSelection(selectedOffer.hotelId);\n}\nfunction isCurrentOfferRequest"
+    " const application=beforeApplication?leadReadyOffer(selectedOffer):null;\n if(application&&selectedTourHotel(selectedOffer)&&!needsRefresh(selectedOffer)&&window.AnyTourPrototypeLead.canApply(application))return;\n syncHotelOfferSelection(selectedOffer.hotelId);\n}\nfunction isCurrentOfferRequest"
   ],
   [
     "  renderOfferProgress();\n  if(selectedOffer.priceAcceptancePending)return;\n  if(chooseFlight){",
-    "  const readyApplication=!chooseFlight&&!selectedOffer.priceAcceptancePending&&hotelOfferCheckActive(initial.key)?leadReadyOffer(selectedOffer):null;\n  const readyToMount=readyApplication&&selectedTourHotel(selectedOffer)&&!needsRefresh(selectedOffer)&&window.AnyTourPrototypeLead.canApply(readyApplication);\n  renderOfferProgress({paintHotelRoom:!readyToMount});\n  if(selectedOffer.priceAcceptancePending)return;\n  if(chooseFlight){"
+    "  renderOfferProgress({beforeApplication:!chooseFlight&&!selectedOffer.priceAcceptancePending});\n  if(selectedOffer.priceAcceptancePending)return;\n  if(chooseFlight){"
   ]
 ];
 const screens=[{width:430,height:932,dpr:3,touch:true},{width:1280,height:720,dpr:1,touch:false}];
