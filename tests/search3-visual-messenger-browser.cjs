@@ -319,7 +319,8 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
        selector={generation:quoted.generation,search_ref:quoted.search_ref,offer_ref:quoted.offer_ref,local_hotel_id:quoted.local_hotel_id,choice_ref:quoted.choice_ref};
        assert.deepEqual(body,{action,...selector,csrf},'only exact retained identity pins enter the dispatcher');
        // One retained fictional server observation per operation, never a DOM snapshot.
-       observation=observation||{schema:1,kind:'search3_browser_observation',capturedAt:Date.now(),source:'anex',hotel:{uiId:profile.id,namespace:'search3-ui',name:profile.name,resort:'Белек'},
+       assert.notEqual(selector.local_hotel_id,profile.id,'provider and AnyTour IDs are distinct in this fixture');
+       observation=observation||{schema:1,kind:'search3_browser_observation',capturedAt:Date.now(),source:'anex',hotel:{uiId:selector.local_hotel_id,namespace:'search3-ui',name:profile.name,resort:'Белек'},
         trip:{origin:'Москва',departure:day,nights:7,stayEnd:back,stayEndBasis:'shown-stay-end',adults:2,childAges:[]},stay:{room:'ANEX CONCRETE',meal:'AI',placement:'',operator:''},
         flights:{state:'selected',outward:[selected.choice.legs[0]],inward:[selected.choice.legs[1]]},
         price:{amount:selected.price.amount,currency:'RUB',state:'checked',basis:'selected-pair',description:'Цена с выбранными рейсами',expiresAt:selected.expires_at,finalPriceVerified:false,authority:'browser-observation-only'}};
