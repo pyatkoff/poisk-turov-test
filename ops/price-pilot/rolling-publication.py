@@ -54,6 +54,19 @@ def snapshot_identity(manifest):
             (("exact", manifest), ("coarse", manifest["coarse"]))}
 
 
+def read_manifest(wire, day):
+    if not 0 < len(wire) <= 16384:
+        raise RuntimeError("Unexpected PRICE manifest size")
+    data = json.loads(wire)
+    if data.get("contract") != 1 or data.get("date") != day or data.get("source", {}).get("date") != day:
+        raise RuntimeError("Unexpected PRICE manifest contract")
+    generated = dt.datetime.fromisoformat(data["generated_at"])
+    if generated.tzinfo is None:
+        raise RuntimeError("Manifest requires an absolute generation time")
+    snapshot_identity(data)
+    return data
+
+
 def limit_output(size):
     def restrict():
         resource.setrlimit(resource.RLIMIT_FSIZE, (size, size))
@@ -75,16 +88,7 @@ class Transfer:
         wire = subprocess.run(
             self.ssh + [f"manifest {day}"], capture_output=True, check=True, timeout=18
         ).stdout
-        if not 0 < len(wire) <= 16384:
-            raise RuntimeError("Unexpected PRICE manifest size")
-        data = json.loads(wire)
-        if data.get("contract") != 1 or data.get("date") != day or data.get("source", {}).get("date") != day:
-            raise RuntimeError("Unexpected PRICE manifest contract")
-        generated = dt.datetime.fromisoformat(data["generated_at"])
-        if generated.tzinfo is None:
-            raise RuntimeError("Manifest requires an absolute generation time")
-        snapshot_identity(data)
-        return data
+        return read_manifest(wire, day)
 
     def archive(self, day, dataset, target):
         digest, size = dataset["sha256"], dataset["bytes"]
@@ -125,6 +129,7 @@ def run_transfer(transfer, config, directory, manifest, mode):
     if receipt.get("date") != manifest["date"] or receipt.get("source") != manifest["source"]:
         raise RuntimeError("PRICE publication receipt does not match the snapshot")
     print(result.stdout.strip(), flush=True)
+    return receipt
 
 
 def resolve_window(today, day):
@@ -142,13 +147,47 @@ def fresh_today(manifest, now):
         raise RuntimeError("Today's PRICE candidate is stale")
 
 
+def retained_baseline(path, today, current, transfer, config, directory):
+    if not private_file(path):
+        raise RuntimeError("Unexpected PRICE baseline file permissions")
+    with path.open("rb") as stream:
+        baseline = read_manifest(stream.read(16385), today)
+    if dt.datetime.fromisoformat(baseline["generated_at"]) > dt.datetime.fromisoformat(current["generated_at"]):
+        raise RuntimeError("PRICE baseline is newer than the current manifest")
+    for source in (baseline["source"], current["source"]):
+        upper_id, observations = source["upper_id"], source["observations"]
+        if (not isinstance(upper_id, str) or not re.fullmatch(r"0|[1-9][0-9]{0,17}", upper_id)
+                or type(observations) is not int or observations < 0):
+            raise RuntimeError("Unexpected PRICE source watermark")
+    if (int(baseline["source"]["upper_id"]) > int(current["source"]["upper_id"])
+            or baseline["source"]["observations"] > current["source"]["observations"]):
+        raise RuntimeError("PRICE baseline exceeds the current source watermark")
+
+    with tempfile.TemporaryDirectory(prefix="baseline-", dir=directory) as baseline_dir:
+        receipt = run_transfer(transfer, config, pathlib.Path(baseline_dir), baseline, "--rehearse")
+    expected = {kind: {"old_only": 0, "changed": 0} for kind in ("exact", "coarse")}
+    if receipt.get("datasets") != expected:
+        raise RuntimeError("PRICE baseline differs from production")
+    with tempfile.TemporaryDirectory(prefix="current-", dir=directory) as current_dir:
+        receipt = run_transfer(transfer, config, pathlib.Path(current_dir), current, "--rehearse")
+    datasets = receipt.get("datasets", {})
+    if any(datasets.get(kind, {}).get("old_only") != 0 for kind in expected):
+        raise RuntimeError("PRICE current rehearsal did not preserve history")
+    return baseline
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("rehearse", "initialize", "apply"))
+    parser.add_argument("mode", choices=("rehearse", "verify-baseline", "initialize", "apply"))
     parser.add_argument("--day")
+    parser.add_argument("--baseline-manifest", type=pathlib.Path)
     args = parser.parse_args()
     if bool(args.day) != (args.mode == "rehearse"):
         parser.error("--day is required for rehearsal only")
+    if args.baseline_manifest and args.mode not in ("verify-baseline", "initialize"):
+        parser.error("--baseline-manifest is only supported by verify-baseline and initialize")
+    if args.mode == "verify-baseline" and not args.baseline_manifest:
+        parser.error("verify-baseline requires --baseline-manifest")
     started = time.monotonic()
     os.umask(0o077)
     account = pwd.getpwuid(os.getuid())
@@ -184,11 +223,21 @@ def main():
             if args.mode == "rehearse":
                 run_transfer(transfer, config, directory, manifests[dates[0]], "--rehearse")
                 return
-            if args.mode == "initialize":
+            if args.mode in ("verify-baseline", "initialize"):
                 if journal.exists():
                     raise RuntimeError("An existing PRICE journal requires an explicit rollback")
+                if args.baseline_manifest:
+                    today = str(now.date())
+                    manifests[today] = retained_baseline(
+                        args.baseline_manifest, today, manifests[today], transfer, config, directory,
+                    )
                 for day in dates:
                     compare_reference(config, day, manifests[day])
+                if dt.datetime.now(UTC).date() != now.date():
+                    raise RuntimeError("PRICE window changed during initialization")
+                if args.mode == "verify-baseline":
+                    print(f"PRICE_PUBLICATION_BASELINE_VERIFIED dates={len(dates)}", flush=True)
+                    return
                 results = {day: snapshot_identity(manifests[day]) for day in dates}
                 safe_json(journal, {"version": 1, "dates": results})
                 print(f"PRICE_PUBLICATION_INITIALIZED dates={len(results)}", flush=True)

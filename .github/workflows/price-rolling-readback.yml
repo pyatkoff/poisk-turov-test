@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/price-rolling-readback.yml'
       - 'ops/price-pilot/rolling-window-days.txt'
+      - 'ops/price-pilot/rolling-baseline-manifest.json'
       - 'ops/price-pilot/verify-price-freshness.*'
       - 'ops/price-pilot/verify-rolling-window.py'
 
@@ -48,7 +49,16 @@ jobs:
           php -l verify-price-freshness.php
           timeout 45 "${ssh_old[@]}" 'php -f /dev/stdin' < verify-price-freshness.php > "$scratch/sample.json"
           python3 verify-price-freshness.py "$scratch/sample.json"
-          if test -s rolling-window-days.txt; then
+          if test -s rolling-baseline-manifest.json &&
+             [[ $(date -u +%F) == $(python3 -c 'import json; print(json.load(open("rolling-baseline-manifest.json"))["date"])') ]]; then
+            grep -qx '31' rolling-window-days.txt
+            php -l apply-rolling-result.php
+            python3 -m py_compile rolling-publication.py
+            remote='set -eu; umask 077; d=$(mktemp -d); trap '"'"'rm -rf "$d"'"'"' EXIT; tar -xzf - -C "$d"; chmod 600 "$d/rolling-baseline-manifest.json"; python3 "$d/rolling-publication.py" verify-baseline --baseline-manifest "$d/rolling-baseline-manifest.json"'
+            tar -czf - rolling-publication.py rolling-digest.php apply-rolling-result.php return-vps-host-key.pub rolling-baseline-manifest.json |
+              timeout 1100 "${ssh_old[@]}" "$remote" | tee "$scratch/baseline-receipt"
+            grep -qx 'PRICE_PUBLICATION_BASELINE_VERIFIED dates=31' "$scratch/baseline-receipt"
+          elif test -s rolling-window-days.txt; then
             read -r days < rolling-window-days.txt
             case "$days" in 1|2|3|31) ;; *) exit 2 ;; esac
             host_key=$(cat return-vps-host-key.pub)

@@ -1,0 +1,22 @@
+{
+  "contract": 1,
+  "date": "2026-11-28",
+  "groups": 433409,
+  "observations": 474052,
+  "sha256": "a229ac69a1d4ecf6e2d56d60c6ff7974241782012e19195a5dfe119dbfa719c5",
+  "gzip_sha256": "4270104747ecddcf2b8c01aa555d9260fca768cf017e3c1b52939479b1e4074a",
+  "bytes": 32484391,
+  "coarse": {
+    "groups": 27121,
+    "observations": 474052,
+    "sha256": "da96d0568342f5ea3b7e00d602fa41bf5bd9bfa9e52d71a79c2361ca41af1357",
+    "gzip_sha256": "e0e99bd367c9daa2432d617829962548eee26cb2c1c7495445f55e385f71a5ca",
+    "bytes": 475841
+  },
+  "source": {
+    "date": "2026-11-28",
+    "observations": 474052,
+    "upper_id": "13057949"
+  },
+  "generated_at": "2026-11-28T13:53:10+00:00"
+}
