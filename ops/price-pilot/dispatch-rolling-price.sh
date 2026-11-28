@@ -15,24 +15,29 @@ esac
     exit 2
 }
 test "$data_dir" = "$HOME/www/anytoour.ru/data"
-test -d "$state" && test -O "$state" && test ! -L "$state"
+[[ -d "$state" && -O "$state" && ! -L "$state" ]]
+test ! -L "$state/dispatch.lock"
 exec 9>"$state/dispatch.lock"
 flock -w 300 9
 
+pending="$state/publication-pending"
+if test -e "$pending" || test -L "$pending"; then
+    echo "PRICE_DISPATCH_RECONCILIATION_REQUIRED caller=$mode" >&2
+    exit 75
+fi
 if test -s "$state/active-release"; then
     read -r release < "$state/active-release"
     [[ "$release" =~ ^[0-9a-f]{40}$ ]]
     package="$state/releases/$release"
+    printf '%s %s %s\n' "$release" "$mode" "$(date -u +%FT%TZ)" > "$pending"
     if test -r "$package/rolling-publication.py" &&
         time -p timeout 480 python3 "$package/rolling-publication.py" apply; then
+        rm -- "$pending"
         echo "PRICE_DISPATCH_REMOTE_OK release=$release caller=$mode"
         exit 0
     fi
-
-    # Leave one owner for future legacy rollups if the checked delivery fails.
-    suspended="$(mktemp "$state/suspended-release.XXXXXX")"
-    mv -T -- "$state/active-release" "$suspended"
-    echo "PRICE_DISPATCH_REMOTE_SUSPENDED release=$release caller=$mode" >&2
+    echo "PRICE_DISPATCH_RECONCILIATION_REQUIRED release=$release caller=$mode" >&2
+    exit 75
 fi
 
 php "$data_dir/rollup-price-daily-v1.php" "--days=$days"

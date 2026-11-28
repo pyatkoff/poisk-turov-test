@@ -181,6 +181,7 @@ def main():
     parser.add_argument("mode", choices=("rehearse", "verify-baseline", "initialize", "apply"))
     parser.add_argument("--day")
     parser.add_argument("--baseline-manifest", type=pathlib.Path)
+    parser.add_argument("--resume-initialize", action="store_true")
     args = parser.parse_args()
     if bool(args.day) != (args.mode == "rehearse"):
         parser.error("--day is required for rehearsal only")
@@ -188,6 +189,8 @@ def main():
         parser.error("--baseline-manifest is only supported by verify-baseline and initialize")
     if args.mode == "verify-baseline" and not args.baseline_manifest:
         parser.error("verify-baseline requires --baseline-manifest")
+    if args.resume_initialize and (args.mode != "initialize" or not args.baseline_manifest):
+        parser.error("--resume-initialize requires initialization from a retained baseline")
     started = time.monotonic()
     os.umask(0o077)
     account = pwd.getpwuid(os.getuid())
@@ -224,8 +227,8 @@ def main():
                 run_transfer(transfer, config, directory, manifests[dates[0]], "--rehearse")
                 return
             if args.mode in ("verify-baseline", "initialize"):
-                if journal.exists():
-                    raise RuntimeError("An existing PRICE journal requires an explicit rollback")
+                if args.mode == "initialize" and journal.exists() and not args.resume_initialize:
+                    raise RuntimeError("An existing PRICE journal requires reconciliation")
                 if args.baseline_manifest:
                     today = str(now.date())
                     manifests[today] = retained_baseline(
@@ -239,7 +242,12 @@ def main():
                     print(f"PRICE_PUBLICATION_BASELINE_VERIFIED dates={len(dates)}", flush=True)
                     return
                 results = {day: snapshot_identity(manifests[day]) for day in dates}
-                safe_json(journal, {"version": 1, "dates": results})
+                baseline = {"version": 1, "dates": results}
+                if journal.exists():
+                    if json.loads(journal.read_text()) != baseline:
+                        raise RuntimeError("The existing PRICE journal differs from the verified baseline")
+                else:
+                    safe_json(journal, baseline)
                 print(f"PRICE_PUBLICATION_INITIALIZED dates={len(results)}", flush=True)
                 return
             if not journal.exists():
