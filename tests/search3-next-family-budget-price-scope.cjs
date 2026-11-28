@@ -8,9 +8,9 @@ const source='5216e23d6a2dc962dffaa9ef0005cf13c5800fef',release='c207301e4e20103
 const pinned={app:'0cd7e80b3c3f9c3ec1cb276f0273001c4f0c76cfb5fa546db91911e3d82efc77',
  raw:'62f71e5231cd5c4f28f1cc03bd6080084e8f34c8269a3278920d7219d36af3c5',
  css:'0db189a9fbd6fbc74d38b71c0f79f92c7ecad4a2847151d8d3f7fe0c5e101b1a',
- candidateRaw:'8e1eb78e8917ed2ee55d967a919ba22abfb15fb722bb87132225fd038e8e5c77',candidateCompiled:'28ed9ad1311ffb9945a4883bd133b32f0243df9305612c0411139fe6a29922ac'};
+ candidateRaw:'eede8b5cabc723406d72439403bc8fcf5d503b79e2a028974e7caad5c226f47a',candidateCompiled:'e03aaae5a6dfeb1fb20c2747b43a02a54173bc4a958b7a4c7a5e999c192cdcb6'};
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
-const edits=[["model.acceptPrice(offer.total)","model.acceptPrice(offer.total,offer)"],["  let minimum=null;\n  // Keep the first in-budget match per hotel. If none fits, this pass has\n  // already seen every higher-priced offer that meets the other conditions.\n  budgetPreview.count=countMatchingHotels({...model,filters,acceptPrice(total){\n   if(total<=max)return true;\n   minimum=minimum===null?total:Math.min(minimum,total);\n   return false;\n  }});\n  return budgetPreview.count?null:minimum;","  let minimum=null,minimumNeedsInfantPrice=false;\n  // Keep the first in-budget match per hotel. If none fits, this pass has\n  // already seen every higher-priced offer that meets the other conditions.\n  budgetPreview.count=countMatchingHotels({...model,filters,acceptPrice(total,offer){\n   const needsInfantPrice=budgetPreview.needsInfantPrice?.(offer)===true;\n   if(total<=max){\n    budgetPreview.infantPriceUnconfirmed||=needsInfantPrice;\n    return true;\n   }\n   if(minimum===null||total<minimum){\n    minimum=total;\n    minimumNeedsInfantPrice=needsInfantPrice;\n   }else if(total===minimum)minimumNeedsInfantPrice&&=needsInfantPrice;\n   return false;\n  }});\n  if(budgetPreview.count)return null;\n  budgetPreview.infantPriceUnconfirmed=minimumNeedsInfantPrice;\n  return minimum;"],[" const budgetPreview={count:null},minimum=canSuggest?minimumHotelOfferTotal(model,null,budgetPreview):null;\n const count=budgetPreview.count??countMatchingHotels(model);"," const budgetPreview={count:null,infantPriceUnconfirmed:false,\n  needsInfantPrice:offer=>unknownInfantCharge(offer)&&!offer.cached};\n const minimum=canSuggest?minimumHotelOfferTotal(model,null,budgetPreview):null;\n const count=budgetPreview.count??countMatchingHotels({...model,acceptPrice(_total,offer){\n  budgetPreview.infantPriceUnconfirmed||=budgetPreview.needsInfantPrice(offer);\n  return true;\n }});\n if(budgetPreview.infantPriceUnconfirmed)priceScope.textContent='Доплата за младенца уточняется. Итог может измениться при выборе тура.';"],["<small>Цена за весь тур и всех туристов</small>","<small>Бюджет за весь тур и всех туристов</small>"],[" apply.disabled=!valid;recovery.hidden=true;apply.textContent='Применить бюджет';"," const priceScope=$('#budget-price-note');\n priceScope.textContent='Цены и наличие уточняются при выборе тура.';\n apply.disabled=!valid;recovery.hidden=true;apply.textContent='Применить бюджет';"],["<p class=\"budget-price-note\">Цены и наличие уточняются при выборе тура.</p>","<p class=\"budget-price-note\" id=\"budget-price-note\">Цены и наличие уточняются при выборе тура.</p>"]];
+const edits=[["model.acceptPrice(offer.total)","model.acceptPrice(offer.total,offer)"],["  let minimum=null;\n  // Keep the first in-budget match per hotel. If none fits, this pass has\n  // already seen every higher-priced offer that meets the other conditions.\n  budgetPreview.count=countMatchingHotels({...model,filters,acceptPrice(total){\n   if(total<=max)return true;\n   minimum=minimum===null?total:Math.min(minimum,total);\n   return false;\n  }});\n  return budgetPreview.count?null:minimum;","  let minimum=null,minimumNeedsInfantPrice=false;\n  // Keep the first in-budget match per hotel. If none fits, this pass has\n  // already seen every higher-priced offer that meets the other conditions.\n  budgetPreview.count=countMatchingHotels({...model,filters,acceptPrice(total,offer){\n   const needsInfantPrice=budgetPreview.needsInfantPrice?.(offer)===true;\n   if(total<=max){\n    budgetPreview.infantPriceUnconfirmed||=needsInfantPrice;\n    return true;\n   }\n   if(minimum===null||total<minimum){\n    minimum=total;\n    minimumNeedsInfantPrice=needsInfantPrice;\n   }else if(total===minimum)minimumNeedsInfantPrice&&=needsInfantPrice;\n   return false;\n  }});\n  if(budgetPreview.count)return null;\n  budgetPreview.infantPriceUnconfirmed=minimumNeedsInfantPrice;\n  return minimum;"],[" const budgetPreview={count:null},minimum=canSuggest?minimumHotelOfferTotal(model,null,budgetPreview):null;\n const count=budgetPreview.count??countMatchingHotels(model);"," const budgetPreview={count:null,infantPriceUnconfirmed:false,\n  needsInfantPrice:offer=>unknownInfantCharge(offer)&&!offer.cached};\n const minimum=canSuggest?minimumHotelOfferTotal(model,null,budgetPreview):null;\n const count=budgetPreview.count??countMatchingHotels({...model,acceptPrice(_total,offer){\n  budgetPreview.infantPriceUnconfirmed||=budgetPreview.needsInfantPrice(offer);\n  return true;\n }});"],["<small>Цена за весь тур и всех туристов</small>","<small>Бюджет за весь тур и всех туристов</small>"],[" apply.disabled=!valid;recovery.hidden=true;apply.textContent='Применить бюджет';"," const priceScope=$('#budget-price-note');\n priceScope.textContent='Цены и наличие уточняются при выборе тура.';\n apply.disabled=!valid;recovery.hidden=true;apply.textContent='Применить бюджет';"],["<p class=\"budget-price-note\">Цены и наличие уточняются при выборе тура.</p>","<p class=\"budget-price-note\" id=\"budget-price-note\">Цены и наличие уточняются при выборе тура.</p>"],[" if(count)apply.textContent=`Применить · ${hotelCountText(count)}`;"," if(count){\n  apply.textContent=`Применить · ${hotelCountText(count)}`;\n  if(budgetPreview.infantPriceUnconfirmed)priceScope.textContent='Доплата за младенца уточняется. Итог может измениться при выборе тура.';\n }"],["  preview.textContent='Ближайшая цена среди загруженных туров с вашими условиями — '+money(minimum)+'.';","  preview.textContent=budgetPreview.infantPriceUnconfirmed\n   ?'Ближайшая цена из выдачи — '+money(minimum)+'. Доплата за младенца уточняется.'\n   :'Ближайшая цена среди загруженных туров с вашими условиями — '+money(minimum)+'.';"]];
 
 const screens=[{width:430,height:932,dpr:3,touch:true},{width:1280,height:720,dpr:1,touch:false}];
 const date=days=>new Date(Date.now()+86400000*days).toISOString().slice(0,10);
@@ -86,7 +86,20 @@ async function visit(browser,server,paths,screen,mode,output){
   assert.equal(await recovery.getAttribute('data-value'),'121000');
   const summary=await text(preview);
   const note=page.locator('.budget-price-note:visible');
-  const lowBudgetNote=await text(note);
+  const fitsFirstScreen=locator=>locator.evaluate(node=>{
+   const range=document.createRange();
+   range.selectNodeContents(node);
+   const lines=[...range.getClientRects()];
+   const clip=node.closest('#modal-body')?.getBoundingClientRect();
+   return lines.length>0&&lines.every(rect=>rect.width>0&&rect.height>0&&
+    rect.left>=Math.max(0,clip?.left??0)&&rect.right<=Math.min(innerWidth,clip?.right??innerWidth)&&
+    rect.top>=Math.max(0,clip?.top??0)&&rect.bottom<=Math.min(innerHeight,clip?.bottom??innerHeight));
+  });
+  const lowBudgetNote=await text(candidate&&unknown?preview:note);
+  const recoveryNoteInViewport=await fitsFirstScreen(preview);
+  const recoveryActionInViewport=await fitsFirstScreen(recovery);
+  assert(recoveryNoteInViewport,'recovery price and its qualification are visible without scrolling');
+  assert(recoveryActionInViewport,'recovery action is visible without scrolling');
   assert.equal(/доплата за младенца уточняется/i.test(lowBudgetNote),candidate&&unknown);
   assert.match(summary,/Ближайшая цена/);
   const steps=await page.evaluate(()=>({ ...window.familyBudgetProof,api:window.V2_CONFIG?.api,anexApi:window.V2_CONFIG?.anexApi }));
@@ -103,6 +116,8 @@ async function visit(browser,server,paths,screen,mode,output){
   await openBudget();
   assert.equal(await field.inputValue(),'121000');
   const retained=await text(note);
+  const retainedNoteInViewport=await fitsFirstScreen(note);
+  assert(retainedNoteInViewport,'the note is still in view after reopening');
   assert.deepEqual(scope(),applied,'applied family, resort and meals are preserved');
   assert.equal(/доплата за младенца уточняется/i.test(retained),candidate&&unknown);
   assert(await page.locator('#quick-meal').isVisible());
@@ -111,7 +126,7 @@ async function visit(browser,server,paths,screen,mode,output){
   assert.deepEqual(await page.evaluate(()=>({...window.familyBudgetProof,api:window.V2_CONFIG?.api,anexApi:window.V2_CONFIG?.anexApi})),steps);
   assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);assert.deepEqual(server.rejected,[]);
   await page.screenshot({path:path.join(output,frames[1]),animations:'disabled'});
-  return {screen,mode,summary,lowBudgetNote,retained,applied,cap:121000,searches:steps.calls,frames};
+  return {screen,mode,summary,lowBudgetNote,retained,applied,recoveryNoteInViewport,recoveryActionInViewport,retainedNoteInViewport,cap:121000,searches:steps.calls,frames};
  }finally{await context.close();}
 }
 
