@@ -49,6 +49,7 @@ on:
       - '.github/workflows/collect-anytour-tours.yml'
       - 'tests/local_tv_capture_workflow_test.py'
       - 'tests/monitor_price_hook_workflow_test.py'
+      - 'tests/price-core/**'
   push:
     branches: [main]
     paths:
@@ -224,6 +225,9 @@ jobs:
           test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 2f9311b5206b37bb567dc7df5f258f730e01133bd40cf432d43301b721c947c8
           python3 tests/monitor_price_hook_workflow_test.py
           echo ANYTOUR_TOP500_MONTHLY_TOOLING_OK
+      - name: Verify standalone PRICE observation parity (fixtures only)
+        if: github.event_name == 'pull_request'
+        run: php tests/price-core/test-price-core-observations.php
 
   collect-production:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
