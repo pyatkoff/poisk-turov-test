@@ -1043,7 +1043,7 @@ function loadResultCalendar(){
 function resultCalendarModel(){
  const s=state.search,days=[];for(let day=s.from;day<=s.to;day=addDays(day,1))days.push(day);
  const prices=Array.isArray(resultCalendar.basePrices)?resultCalendarPrices(days):calendarMinimums(days,{calendarHotels:[...hotels,...resultCalendar.hotels]},resultCalendar.observations),known=prices.filter(p=>p!==null),min=Math.min(...known),max=Math.max(...known);
- const priceSources=data.scenario==='live'?prices.map((price,index)=>{
+ const priceSources=data.scenario==='live'&&Array.isArray(resultCalendar.basePrices)?prices.map((price,index)=>{
   if(!Number.isFinite(price))return '';
   return price===resultCalendar.basePrices?.[index]?'results':'saved';
  }):[];
