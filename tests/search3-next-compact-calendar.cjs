@@ -102,6 +102,19 @@ function geometry(){
   status:box(warning),statusText:box(warning)?warning.innerText.trim():'',
   notice:find('.form-price-note')?.innerText.trim()??'',href:location.pathname+location.search};
 }
+function activeFilterLayout(){
+ const row=document.querySelector('#active-filters');
+ const bounds=row.getBoundingClientRect();
+ const buttons=[...row.querySelectorAll('[data-action="remove-filter"]')].map(button=>{
+  const rect=button.getBoundingClientRect(),icon=button.querySelector('svg').getBoundingClientRect();
+  const x=icon.x+icon.width/2,y=icon.y+icon.height/2;
+  const target=document.elementFromPoint(x,y);
+  return {label:button.textContent.replace(/\s+/g,' ').trim(),x,y,top:rect.top,height:rect.height,
+   inside:rect.left>=bounds.left&&rect.right<=bounds.right&&rect.top>=0&&rect.bottom<=innerHeight,
+   hit:!!target&&button.contains(target)};
+ });
+ return {buttons,overflow:row.scrollWidth-row.clientWidth,scrollLeft:row.scrollLeft};
+}
 async function sample(browser,server,paths,profile,entry,output){
  const origin=server.origin,context=await browser.newContext({
   viewport:{width:profile.width,height:profile.height},deviceScaleFactor:profile.dpr,hasTouch:profile.touch,isMobile:profile.touch,
@@ -125,7 +138,20 @@ async function sample(browser,server,paths,profile,entry,output){
   else await page.waitForFunction(()=>document.querySelector('#search-status')?.hidden===true,{},{timeout:10000});
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
   const view=await page.evaluate(geometry);
+  let filters=null;
   if(entry.name==='weekly-anex-partial'){
+   filters=await page.evaluate(activeFilterLayout);
+   assert.deepEqual(filters.buttons.map(button=>button.label),['4 ★','5 ★','Всё включено','До 240 000 ₽']);
+   assert.equal(filters.scrollLeft,0);
+   assert.equal(filters.overflow,0,'active filters must not need horizontal scrolling');
+   assert(filters.buttons.every(button=>button.inside&&button.hit),'every remove action must be fully visible and hit-testable');
+   const firstRow=filters.buttons[0].top;
+   assert(filters.buttons.slice(0,3).every(button=>button.top===firstRow));
+   const budget=filters.buttons[3];
+   if(profile.touch){
+    assert(budget.top>firstRow,'the budget goes to the second line on iPhone');
+    assert(filters.buttons.every(button=>button.height>=44),'mobile filters retain a 44px touch target');
+   }else assert.equal(budget.top,firstRow,'desktop keeps all four filters in one row');
    assert.match(view.statusText,/Получены не все предложения.*ANEX/s);
    assert(view.status.y>=0&&view.status.bottom<=profile.height,'the ANEX notice stays in the first viewport');
    if(!profile.touch){
@@ -203,9 +229,26 @@ async function sample(browser,server,paths,profile,entry,output){
   await page.locator('#modal[open] #modal-title').waitFor({state:'visible',timeout:10000});
   const opened=(await page.locator('#modal-title').textContent()).trim();
   assert(opened);
+  if(filters){
+   const close=page.getByRole('button',{name:'Закрыть окно',exact:true});
+   await (profile.touch?close.tap():close.click());
+   await page.locator('#modal').waitFor({state:'hidden'});
+   const labels=filters.buttons.map(button=>button.label);
+   const removed=[];
+   while(labels.length){
+    const current=await page.evaluate(activeFilterLayout);
+    assert.deepEqual(current.buttons.map(button=>button.label),labels);
+    const {x,y,hit,inside}=current.buttons.at(-1);
+    assert(hit&&inside&&current.scrollLeft===0&&current.overflow===0);
+    await (profile.touch?page.touchscreen.tap(x,y):page.mouse.click(x,y));
+    await page.locator('#active-filters .active-filter').nth(labels.length-1).waitFor({state:'detached'});
+    removed.push(labels.pop());
+   }
+   filters.removed=removed;
+  }
   assert.deepEqual(external,[]);
   assert.deepEqual(errors,[]);
-  return {profile,case:entry.name,...view,screenshot,sha256:digest(shot),opened,priceHistory};
+  return {profile,case:entry.name,...view,screenshot,sha256:digest(shot),opened,priceHistory,filters};
  }finally{await context.close();}
 }
 
