@@ -37,26 +37,29 @@ monthly_check(in_array(103,array_column($q['targets'],'resume_search_id'),true),
 $goneTarget=$targets[2];
 $goneAttempt=['id'=>42,'target_key'=>$goneTarget['target_key'],'status'=>'failure',
     'started_epoch'=>$now-2000,'finished_epoch'=>$now-901,'search_id'=>14162884988];
-foreach(range(1,4) as $httpAttempt){
-    $a=$goneAttempt+['error_text'=>'Tourvisor HTTP 410 after '.$httpAttempt.' attempt(s)'];$saved=$a;
-    $gone=v2_top500_monthly_queue([$goneTarget],[$a],$now);
-    monthly_check($gone['fresh']===0&&$gone['pending']===1&&$gone['deferred']===0&&count($gone['targets'])===1,'HTTP410 stays due, not successful');
-    $next=$gone['targets'][0];
-    monthly_check($next['target_key']===$goneTarget['target_key']&&$next['resume_search_id']===null&&$next['resume_attempt_id']===null,'HTTP410 receives a new attempt on the next pass');
-    monthly_check($a===$saved&&$a['status']==='failure'&&$a['search_id']===14162884988&&$a['id']===42,'HTTP410 original failure and search identity retained');
+foreach([404,410] as $httpStatus){
+    foreach(range(1,4) as $httpAttempt){
+        $a=$goneAttempt+['error_text'=>'Tourvisor HTTP '.$httpStatus.' after '.$httpAttempt.' attempt(s)'];$saved=$a;
+        $gone=v2_top500_monthly_queue([$goneTarget],[$a],$now);
+        monthly_check($gone['fresh']===0&&$gone['pending']===1&&$gone['deferred']===0&&count($gone['targets'])===1,'expired search stays due, not successful');
+        $next=$gone['targets'][0];
+        monthly_check($next['target_key']===$goneTarget['target_key']&&$next['resume_search_id']===null&&$next['resume_attempt_id']===null,'expired search receives a new attempt on the next pass');
+        monthly_check($a===$saved&&$a['status']==='failure'&&$a['search_id']===14162884988&&$a['id']===42,'expired search original failure and search identity retained');
+    }
+    $a=$goneAttempt+['error_text'=>'Tourvisor HTTP '.$httpStatus.' after 1 attempt(s)'];$a['finished_epoch']=$now-899;$saved=$a;
+    $cooldown=v2_top500_monthly_queue([$goneTarget],[$a],$now);
+    monthly_check($cooldown['targets']===[]&&$cooldown['fresh']===0&&$cooldown['pending']===1&&$cooldown['deferred']===1&&$a===$saved,'expired search keeps the failure cooldown');
+    $a['finished_epoch']=$now-900;
+    $cooled=v2_top500_monthly_queue([$goneTarget],[$a],$now);
+    monthly_check(count($cooled['targets'])===1&&$cooled['targets'][0]['resume_search_id']===null,'expired search cooldown boundary creates no retained resume');
 }
-$a=$goneAttempt+['error_text'=>'Tourvisor HTTP 410 after 1 attempt(s)'];$a['finished_epoch']=$now-899;$saved=$a;
-$cooldown=v2_top500_monthly_queue([$goneTarget],[$a],$now);
-monthly_check($cooldown['targets']===[]&&$cooldown['fresh']===0&&$cooldown['pending']===1&&$cooldown['deferred']===1&&$a===$saved,'HTTP410 keeps the failure cooldown');
-$a['finished_epoch']=$now-900;
-$cooled=v2_top500_monthly_queue([$goneTarget],[$a],$now);
-monthly_check(count($cooled['targets'])===1&&$cooled['targets'][0]['resume_search_id']===null,'HTTP410 cooldown boundary creates no retained resume');
 foreach([
     'Tourvisor HTTP 500 after 1 attempt(s)',
     'Tourvisor HTTP 429 after 4 attempt(s)',
     'Tourvisor HTTP 503 after 4 attempt(s)',
     'Tourvisor connection error after 4 attempts: operation timed out',
     'response body mentions 410',
+    'Tourvisor HTTP 404 after 1 attempt(s) response body',
     'prefix Tourvisor HTTP 410 after 1 attempt(s)',
     'Tourvisor HTTP 410 after 1 attempt(s) response body',
     'Tourvisor HTTP 410 after 0 attempt(s)',
@@ -129,4 +132,4 @@ $withGap = v2_seasonal_gap_pass_targets($coverageTargets,[['target_key'=>'seo','
 monthly_check(array_column($withGap,'target_key')===['seo','p2','p3','p4'],'filter before assigning gap and hotel budgets');
 $otherCity = v2_prioritize_missing_hotel_prices([$coverageTargets[1],$coverageTargets[5]],$missing,2);
 monthly_check($otherCity[0]['target_key']==='p1','another departure cannot give a hotel price priority');
-echo "TOP500_MONTHLY_PLAN_OK full_calendar=1 leap_tail=1 resume=1 http410_terminal=1 no_starvation=1 many_countries=40 explicit_missing=1\n";
+echo "TOP500_MONTHLY_PLAN_OK full_calendar=1 leap_tail=1 resume=1 http404_terminal=1 http410_terminal=1 no_starvation=1 many_countries=40 explicit_missing=1\n";
