@@ -369,6 +369,24 @@ jobs:
           python3 "$ops/build-monitor-price-hook.py" "$RUNNER_TEMP/price-combined-review-hook.php"
           php -l "$RUNNER_TEMP/price-combined-review-hook.php"
           echo PRICE_COMBINED_REVIEW_OK
+      - name: Build separately executable PRICE observation review package
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ops="$RUNNER_TEMP/price-combined-review/tools/direct_demand/operations"
+          package="$RUNNER_TEMP/price-review-release"
+          python3 tests/price-core/build-price-review-release.py --ops "$ops" --bundle "$RUNNER_TEMP/price-combined-review-hook.php" --out "$package"
+          php -l "$package/observation/price-observation-cli-v1.php"
+          php tests/price-core/test-price-separate-root-replay.php "$package" "$ops" "$RUNNER_TEMP/price-replay-data"
+      - name: Preserve review-only PRICE release artifact
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: price-review-release-${{ github.sha }}
+          path: ${{ runner.temp }}/price-review-release/
+          if-no-files-found: error
+          retention-days: 14
 
   collect-production:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
