@@ -1,4 +1,4 @@
-name: Read retained TOP500 searches and the pending PRICE operation
+name: Follow the 01:30 TOP500 cycle and retained PRICE state
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ec33a70be7e1bc64e8119ba89c876c82be6ed331'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ac80ad9bb46b1d87ac776f7720368903f7e669ed'
     runs-on: ubuntu-latest
     timeout-minutes: 28
     steps:
@@ -113,6 +113,9 @@ jobs:
               $incomplete = $pdo->prepare("SELECT country_id,date_from,date_to,status,search_id,rows_received,observations_written,error_text,UNIX_TIMESTAMP(finished_at) AS finished_epoch FROM tour_matrix_collection_attempts WHERE (target_key LIKE 'monthly:%' OR target_key LIKE 'page_gap:%') AND status IN ('failure','timeout') AND finished_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) ORDER BY id");
               $incomplete->execute([(int)$argv[1],(int)$argv[2]]);
               $incompleteRows = $incomplete->fetchAll(PDO::FETCH_ASSOC);
+              $continued = $pdo->prepare("SELECT status, COUNT(*) AS logical_targets, COUNT(DISTINCT search_id) AS search_ids FROM tour_matrix_collection_attempts WHERE criterion='hotel_batch' AND target_key LIKE 'monthly:%' AND search_id>0 AND started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND finished_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) GROUP BY status ORDER BY status");
+              $continued->execute([1795985101, 1795986605, (int)$argv[1], (int)$argv[2]]);
+              echo 'TOP500_PRIOR_SEARCH_CONTINUATION ',json_encode($continued->fetchAll(PDO::FETCH_ASSOC),JSON_THROW_ON_ERROR),PHP_EOL;
               $pdo->exec('ROLLBACK');
               $diagnoses = [];
               foreach ($incompleteRows as $row) {
