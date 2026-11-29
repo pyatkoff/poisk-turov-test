@@ -491,3 +491,74 @@ module.exports = async function calendarReadability(page, width, output) {
   fs.writeFileSync(path.join(output, `calendar-readable-${width}.json`), JSON.stringify({ width, records, focus, dateIntegrity, disclosure, rerenderFocus, selection, navigation, fixture: true, supplier_requests: 0, leads: 0 }, null, 2) + '\n');
   await page.evaluate(() => window.V2CurrentPriceCalendar.clear());
 };
+
+async function checkSelectedHotelLabels(browser, server, searchPath, profiles, output) {
+  const hotels = [
+    { id: '5483', distinguishing: 'ATAKOY' },
+    { id: '3489', distinguishing: 'SULTANAHMET' }
+  ];
+  const samples = [];
+  for (const profile of profiles) {
+    const context = await browser.newContext({
+      viewport: { width: profile.width, height: profile.height },
+      deviceScaleFactor: profile.dpr, hasTouch: profile.touch, isMobile: profile.touch,
+      reducedMotion: 'reduce', serviceWorkers: 'block', proxy: { server: server.origin, bypass: '127.0.0.1' }
+    });
+    try {
+      const page = await context.newPage();
+      const external = [], errors = [];
+      let blockedImages = 0;
+      await page.route('**/*', async route => {
+        const request = route.request(), url = new URL(request.url());
+        if (url.origin === server.origin && request.method() === 'GET') return route.continue();
+        if (request.method() === 'GET' && request.resourceType() === 'image') {
+          blockedImages++;
+          return route.fulfill({ status: 404, body: '' });
+        }
+        external.push(url.pathname);
+        return route.abort();
+      });
+      page.on('pageerror', error => errors.push(error.message));
+      const query = new URLSearchParams({ scenario: 'snapshot', searched: '1', hotels: hotels.map(hotel => hotel.id).join('|') });
+      const reply = await page.goto(server.origin + searchPath + '?' + query, { waitUntil: 'domcontentloaded' });
+      assert.equal(reply.status(), 200);
+      await page.waitForFunction(wanted => wanted.every(({ id, distinguishing }) =>
+        document.querySelector('#active-filters [data-value="' + id + '"] .active-filter-label')?.textContent.includes(distinguishing)
+      ), hotels, { timeout: 10000 });
+      await page.evaluate(() => document.fonts.ready);
+      const before = await page.evaluate(wanted => wanted.map(({ id, distinguishing }) => {
+        const button = document.querySelector('#active-filters [data-value="' + id + '"]');
+        const label = button.querySelector('.active-filter-label');
+        const text = label.firstChild;
+        const range = document.createRange();
+        const start = text.textContent.indexOf(distinguishing);
+        range.setStart(text, start);
+        range.setEnd(text, start + distinguishing.length);
+        const part = range.getBoundingClientRect(), box = label.getBoundingClientRect();
+        const icon = button.querySelector('svg').getBoundingClientRect();
+        const x = icon.x + icon.width / 2, y = icon.y + icon.height / 2;
+        return { id, label: label.textContent, width: label.clientWidth, fullWidth: label.scrollWidth,
+          distinguishing, distinguishingVisible: part.right <= box.right + 1,
+          x, y, removable: button.contains(document.elementFromPoint(x, y)) };
+      }), hotels);
+      assert(before.every(item => item.removable), 'each exact hotel removal accepts a direct click without scrolling');
+      const first = 'canonical-next-selected-hotel-names-' + profile.width + '-before.png';
+      await page.screenshot({ path: path.join(output, first), animations: 'disabled' });
+      const { x, y } = before[0];
+      await (profile.touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+      await page.waitForFunction(wanted => {
+        const controls = [...document.querySelectorAll('#active-filters [data-key="hotelIds"]')];
+        return controls.length === 1 && controls[0].dataset.value === wanted;
+      }, hotels[1].id);
+      const after = 'canonical-next-selected-hotel-names-' + profile.width + '-after.png';
+      await page.screenshot({ path: path.join(output, after), animations: 'disabled' });
+      assert.deepEqual(external, []);
+      assert.deepEqual(errors, []);
+      samples.push({ profile, before, removed: hotels[0].id, retained: hotels[1].id, blockedImages, screenshots: [first, after] });
+    } finally {
+      await context.close();
+    }
+  }
+  return samples;
+}
+module.exports.checkSelectedHotelLabels = checkSelectedHotelLabels;

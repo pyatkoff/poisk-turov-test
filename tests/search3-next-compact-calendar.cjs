@@ -375,6 +375,20 @@ module.exports=async function verifySingleDayGeometry(browser,nextHome,output){
    baseline,appSha:fixture.appSha,sheetSha:fixture.sheetSha,runnerCommit:process.env.SEARCH3_SOURCE_SHA,browser:browser.version(),samples
   },null,2)+'\n');
  }finally{await server.close();}
+ const family='&quot;scenario&quot;:&quot;family&quot;';
+ const snapshot='&quot;scenario&quot;:&quot;snapshot&quot;';
+ assert.equal(fixture.search.split(family).length,2,'isolated capture must have one scenario input');
+ const retainedFixture={...fixture,search:fixture.search.replace(family,snapshot)};
+ const retainedServer=await startServer(nextHome,retainedFixture,paths);
+ try {
+  const {checkSelectedHotelLabels}=require('./search3-calendar-readability.cjs');
+  const samples=await checkSelectedHotelLabels(browser,retainedServer,paths.search,profiles,output);
+  assert.deepEqual(retainedServer.rejected,[]);
+  fs.writeFileSync(path.join(output,'canonical-next-selected-hotel-names.json'),JSON.stringify({
+   runnerCommit:process.env.SEARCH3_SOURCE_SHA,appSha:fixture.appSha,sheetSha:fixture.sheetSha,
+   fixture:'retained snapshot 2026-09-23',browser:browser.version(),samples
+  },null,2)+'\n');
+ }finally{await retainedServer.close();}
 };
 
 module.exports.exactAssets=exactAssets;
