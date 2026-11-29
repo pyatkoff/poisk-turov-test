@@ -167,7 +167,7 @@ function searchDeliveryPresentationRegressions(){
  }
  win.__searchStatus(finished,[{offers:[{...exact,total:999999,key:'fresh-offer'}]}]);assert.equal(get('#search-status').hidden,true,'same conditions with a new price or exact offer ID are still found; comparison grants no price/selection authority');
  win.__searchStatus(finished,[{offers:[{...exact,origin:'',search:{origin:'Москва'}}]}]);assert.equal(get('#search-status').hidden,true,'existing accepted search-origin fallback is retained');
- render({phase:'cancelled',providers:{tourvisor:'cancelled',anex:'cancelled'},sources:{}});assert.match(get('#search-status').textContent,/Поиск остановлен/);assert.match(row('anex').textContent,/Запрос остановлен/);
+ render({phase:'cancelled',providers:{tourvisor:'cancelled',anex:'cancelled'},sources:{}});assert.match(get('#search-status').textContent,/Поиск остановлен/);plain();
  get('#outside').focus();render({providers:{anex:'error',privateProvider:'error'},sources:{anex:{status:'error',offers:3}}});assert.strictEqual(doc.activeElement,get('#outside'),'passive status render cannot steal outside focus');assert.doesNotMatch(get('#search-status').textContent,/privateProvider/);
  local.window.close();console.log('PASS search delivery presentation: qualified errors, healthy bounded page, existing counts, missing/zero, pending/unknown/cancelled, DB and exact-offer guards, opened details/action focus; supplier HTTP0');
 }
