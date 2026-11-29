@@ -1049,8 +1049,7 @@ function resultCalendarModel(){
  }):[];
  const minimumSource=priceSources[prices.indexOf(min)]||'';
  const hasResultPrices=priceSources.includes('results'),hasSavedPrices=priceSources.includes('saved');
- const availableSource=!hasResultPrices?calendarSourceLabel():hasSavedPrices?'Выдача и сохранённые цены · уточняются':'Цены из выдачи · уточняются';
- const source=resultCalendar.phase==='loading'?'Открываем сохранённые цены…':resultCalendar.phase==='error'?'База цен временно недоступна · показаны найденные предложения':resultCalendar.phase==='partial'?'Часть базы цен временно недоступна · показаны доступные цены и найденные предложения':availableSource;
+ const source=resultCalendar.phase==='loading'?'Открываем сохранённые цены…':resultCalendar.phase==='error'?'База цен временно недоступна · показаны найденные предложения':resultCalendar.phase==='partial'?'Часть базы цен временно недоступна · показаны доступные цены и найденные предложения':!hasResultPrices?calendarSourceLabel():hasSavedPrices?'Выдача и сохранённые цены · уточняются':'Цены из выдачи · уточняются';
  const scope=calendarScope({search:s,filters:state.filters});
  return {s,days,prices,min,max,source,scope,minimumSource,priceSources};
 }
