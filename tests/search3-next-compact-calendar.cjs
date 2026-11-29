@@ -15,7 +15,8 @@ const start='2026-12-09';
 const cases=[
  {name:'single-normal',to:start,partial:false},
  {name:'single-anex-partial',to:start,partial:true},
- {name:'weekly-normal',to:'2026-12-15',partial:false}
+ {name:'weekly-normal',to:'2026-12-15',partial:false},
+ {name:'weekly-anex-partial',to:'2026-12-15',partial:true}
 ];
 const profiles=[{width:430,height:932,dpr:3,touch:true},{width:1280,height:720,dpr:1,touch:false}];
 const contentTypes={
@@ -32,14 +33,14 @@ function exactAssets(nextHome){
  for(const html of [home,search])for(const ref of [appUrl,url])assert.equal(html.split(ref).length,2);
  return {sheet,url,code,appUrl,home,search,appSha,sheetSha};
 }
-function addPartialStatus(searchPath){
+function addPartialStatus({searchPath,dense}){
  if(location.pathname!==searchPath)return;
  let wrapped;
  Object.defineProperty(window,'AnyTourPrototypeData',{configurable:true,get:()=>wrapped,set(data){
   const descriptors=Object.getOwnPropertyDescriptors(data),original=descriptors.search.value;
   descriptors.search={...descriptors.search,value:function(search,emit,...rest){
    return Reflect.apply(original,this,[search,event=>{
-    if(event?.type==='results'&&event.hotels?.length) {
+    if(dense&&event?.type==='results'&&event.hotels?.length) {
      const hotels=structuredClone(event.hotels);
      const first=hotels[0],seed=first.offers[0];
      if(seed)first.offers=Array.from({length:9},(_,i)=>({...seed,key:seed.key+':single-day-check-'+i,
@@ -93,7 +94,7 @@ async function sample(browser,server,paths,profile,entry,output){
   const page=await context.newPage(),external=[],errors=[];
   page.on('request',request=>{const u=new URL(request.url());if(u.origin!==origin)external.push(u.pathname);});
   page.on('pageerror',error=>errors.push(error.message));
-  if(entry.partial)await page.addInitScript(addPartialStatus,paths.search);
+  if(entry.partial)await page.addInitScript(addPartialStatus,{searchPath:paths.search,dense:entry.to===start});
   const query=new URLSearchParams({scenario:'family',origin:'Москва',country:'4',from:start,to:entry.to,
     minNights:'7',maxNights:'7',adults:'3',ages:'0,12',stars:'4|5',meals:'Всё включено',max:'240000'});
   assert.equal((await page.goto(origin+paths.home+'?'+query,{waitUntil:'domcontentloaded'})).status(),200);
@@ -106,6 +107,19 @@ async function sample(browser,server,paths,profile,entry,output){
   else await page.waitForFunction(()=>document.querySelector('#search-status')?.hidden===true,{},{timeout:10000});
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
   const view=await page.evaluate(geometry);
+  if(entry.name==='weekly-anex-partial'){
+   assert.match(view.statusText,/Получены не все предложения.*ANEX/s);
+   assert(view.status.y>=0&&view.status.bottom<=profile.height,'the ANEX notice stays in the first viewport');
+   if(!profile.touch){
+    const dates=page.locator('#price-strip .date-price');
+    for(const date of await dates.all()){
+     const rect=await date.boundingBox();
+     assert(rect&&rect.y>=0&&rect.y+rect.height<=profile.height,'every weekly date stays in the first viewport');
+    }
+    const calendarButton=await page.locator('#result-calendar-heading [data-action="calendar"]').boundingBox();
+    assert(calendarButton&&calendarButton.y>=0&&calendarButton.y+calendarButton.height<=profile.height);
+   }
+  }
   assert.equal(view.viewport.width,profile.width);
   assert.equal(view.viewport.height,profile.height);
   assert.equal(view.viewport.touch,profile.touch);
