@@ -95,7 +95,7 @@ new file mode 100644
 +            $actual=monitor_hook_price_manifest_v1($r,$c,$snapshot,$price,$op);
 +            check_adapter($expected===$actual,'byte_parity_'.$tv.'_'.$mode.'_'.$i);
 +            $decoded=json_decode($actual,true,64,JSON_THROW_ON_ERROR);$texts=$decoded['rows'][0]['channel_texts'];
-+            check_adapter($decoded['operation']===$op&&$decoded['monitor_snapshot']===$snapshot&&$decoded['feed_binding']===$r['feed_binding']
++            check_adapter($decoded['operation']===$op&&json_encode($decoded['monitor_snapshot'],JSON_THROW_ON_ERROR)===json_encode($snapshot,JSON_THROW_ON_ERROR)&&json_encode($decoded['feed_binding'],JSON_THROW_ON_ERROR)===json_encode($r['feed_binding'],JSON_THROW_ON_ERROR)
 +                &&$texts['max']['expected_version_id']===11&&$texts['telegram']['expected_version_id']===12
 +                &&$texts['max']['expected_post_url']===$r['posts']['max']&&$texts['telegram']['expected_post_url']===$r['posts']['telegram']
 +                &&$texts['max']['old_text_sha256']===hash('sha256','old MAX')
