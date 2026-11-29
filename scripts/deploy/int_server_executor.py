@@ -29,7 +29,11 @@ REPO = 'pyatkoff/poisk-turov-test'
 FEATURE = 'feature/anex-search-adapter-20260907'
 LOCAL_PROFILE_SOURCE = 'release/search3-production-ready-v1'
 OWNER_ID = 226193297
-ISSUE = 4709
+ARCHIVE_ISSUE = 4709
+ISSUE = 5363
+LOCAL_ISSUE = 5364
+MATCH_ISSUE = 5365
+COMMAND_ISSUES = (ISSUE, LOCAL_ISSUE, MATCH_ISSUE)
 PREFIX = '/run-int-server-v1 '
 OP_RE = re.compile(r'\Aint-(?:anex|andromeda)-[a-z0-9-]{8,80}-v[1-9][0-9]*\Z')
 SHA_RE = re.compile(r'\A[a-f0-9]{40}\Z')
@@ -644,14 +648,28 @@ def api_get(path: str, token: str) -> dict:
     with urllib.request.urlopen(request, timeout=30) as response:
         return json.load(response)
 
+def command_issue(command: dict) -> int:
+    mode = command['mode']
+    if mode == 'reconcile':
+        # Its target's scope is known only from the original server reservation.
+        raise ValueError('reconcile_requires_existing_dispatch_admission')
+    if mode.startswith('match-') or mode in ('local9-bridge-apply-v1', 'local19-bridge-apply-v1'):
+        return MATCH_ISSUE
+    if mode.startswith('local-'):
+        return LOCAL_ISSUE
+    return ISSUE
+
+
 def checked_event(token: str, event: dict, control_sha: str) -> dict:
     if event.get('comment'):
         body = event['comment'].get('body', '')
-        need(event.get('issue', {}).get('number') == ISSUE
-             and not event.get('issue', {}).get('pull_request'), 'issue')
+        issue = event.get('issue', {}).get('number')
+        need(issue in COMMAND_ISSUES and 'pull_request' not in event.get('issue', {}), 'issue')
         need(event.get('comment', {}).get('user', {}).get('id') == OWNER_ID, 'owner')
         need(event.get('comment', {}).get('author_association') == 'OWNER',
              'owner_association')
+        command = parse_command(body)
+        need(issue == command_issue(command), 'command_journal')
         fresh = api_get('/issues/comments/' + str(event['comment']['id']), token)
         need(fresh.get('body') == body and fresh.get('user', {}).get('id') == OWNER_ID,
              'comment_changed')
@@ -660,14 +678,17 @@ def checked_event(token: str, event: dict, control_sha: str) -> dict:
         need(os.environ.get('GITHUB_ACTOR') == 'pyatkoff'
              and os.environ.get('GITHUB_TRIGGERING_ACTOR') == 'pyatkoff',
              'dispatch_owner')
-    command = parse_command(body)
+        command = parse_command(body)
     main = api_get('/git/ref/heads/main', token)['object']['sha']
     need(main == control_sha, 'main_changed')
     source_branch = LOCAL_PROFILE_SOURCE if command['mode'] in ('local-official11-apply-v1','local-official26-apply-v1','local-profile-plan-4191','local-profile-apply-4191','local-profile-acquire-4191','local-profile-acquire-readback-4191','local-profile-acquire-salvage-4191','local-profile-apply-source320-4191','local-tv-schema-v1','local-tv-seed-v1','local-tv-content-v1','local-tv-capture-v1','local-stay-anchor-read-v1','local-stay-schema-read-v1','local-stay-schema-install-v1','local-stay-install-context-read-v1','local-stay-context-install-v1','local-stay-source-facts-read-v1','local-stay-permission-proof-read-v1','local-stay-protected-context-read-v1','local-stay-context-permission-read-v1','local-stay-permission-install-v1','local-profile-completeness-read-v1','local-profile-batch-read-v1','local-profile-88750-evidence-v1','local-profile-topology-evidence-v1',*passive_fuel_readiness.RELEASE_MODES) else FEATURE
     feature = api_get('/git/ref/heads/' + source_branch, token)['object']['sha']
     need(feature == command['source_sha'], 'local_profile_release_changed' if source_branch == LOCAL_PROFILE_SOURCE else 'feature_changed')
     if command['mode'] in passive_fuel_readiness.MODES:
-        passive_fuel_readiness.admission(api_get, event, token, os.environ, REPO, ISSUE, PREFIX, command)
+        passive_fuel_readiness.admission(
+            api_get, event, token, os.environ, REPO, ISSUE, PREFIX, command,
+            archive_issue=ARCHIVE_ISSUE,
+        )
     return command
 
 def ensure_supplier_slot(token: str) -> None:
