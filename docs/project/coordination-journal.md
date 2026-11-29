@@ -34,6 +34,7 @@ cutover именно её существующего workflow/controller и св
 | --- | --- | --- |
 | /run-int-server-v1; постоянный INT/MATCH/LOCAL carrier | #4709 после main cutover | int_server_executor.py, int_funsun_direction_store_server_readback.py и оба существующих workflow filters; int_server_executor_test.py отвергает новый вызов из4217/3419/2530/996 |
 | `/update-search3-next-preview` | [#5354](https://github.com/pyatkoff/poisk-turov-test/issues/5354) после слияния в main | Только обновление существующего NEXT. Привязку проверяют workflow, обработчик и контракт `search3_next_preview_update_test.py`. Предыдущие команды, квитанции и запреты на повтор остаются в #4709. |
+| `/inspect-search3-local-preview` и `/update-search3-local-preview` | [#5360](https://github.com/pyatkoff/poisk-turov-test/issues/5360) после слияния в main | Чтение предшественника и обновление существующего LOCAL preview. История и запреты на повтор сохраняются в #4709. Очередь LOCAL #2690 и создание preview сохраняют свои отдельные условия допуска. |
 | SEARCH publishers / inspect / restore / preview creators | Проверить собственный актуальный gate | Не считать автоматически перенесёнными: их прежний4217 gate остаётся закрытым к4709 до отдельного штатного review/CI/merge/readback соответствующего владельца |
 
 Сохраняются owner ID226193297, OWNER association, created-comment-only/noPR,

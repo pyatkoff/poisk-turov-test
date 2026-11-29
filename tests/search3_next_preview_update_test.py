@@ -45,12 +45,12 @@ class NextUpdateContracts(local_tests.UpdateContracts):
         self.assertEqual(pub.target_functions(q)[0],target.derive)
         local = copy.deepcopy(self.event)
         local['comment']['body'] = local['comment']['body'].replace(pub.NEXT_PREFIX,pub.PREFIX)
-        local['issue']['number'] = 4709
+        local['issue']['number'] = 5360
         self.assertNotIn('preview_target',pub.checked_request(local,self.env))
 
     def test_current_journal_is_required_for_next_and_local_updates(self):
-        for prefix, accepted in ((pub.NEXT_PREFIX, 5354), (pub.PREFIX, 4709)):
-            for number in (5354, 4709, 4217, 4708, 3419, 2530, 996, 1646):
+        for prefix, accepted in ((pub.NEXT_PREFIX, 5354), (pub.PREFIX, 5360)):
+            for number in (5354, 5360, 4709, 4217, 4708, 3419, 2530, 996, 1646, 2690):
                 event = copy.deepcopy(self.event)
                 event['comment']['body'] = event['comment']['body'].replace(pub.NEXT_PREFIX, prefix)
                 event['issue']['number'] = number
@@ -88,7 +88,7 @@ class NextUpdateContracts(local_tests.UpdateContracts):
             r"\(github\.event\.issue\.number == (\d+) && startsWith\(github\.event\.comment\.body, '([^']+)'\)\)",
             workflow,
         )
-        self.assertCountEqual(gates, [('4709', pub.PREFIX), ('5354', pub.NEXT_PREFIX)])
+        self.assertCountEqual(gates, [('5360', pub.PREFIX), ('5354', pub.NEXT_PREFIX)])
 
     def test_archive_derivation_uses_the_same_pinned_runner_in_both_jobs(self):
         workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/update-search3-local-preview.yml').read_text()
