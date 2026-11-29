@@ -1,4 +1,4 @@
-name: Read the current TOP500 receipt and original PRICE blocker
+name: Verify renewal of the exact TOP500 targets after HTTP 410
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '413e452c91b39e3c87a7e9c586e5b3f01debd241'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '2a9cb3b9f5c9953446bcbddec0e5ae1588664105'
     runs-on: ubuntu-latest
     timeout-minutes: 28
     steps:
@@ -113,6 +113,17 @@ jobs:
               $incomplete = $pdo->prepare("SELECT country_id,date_from,date_to,status,search_id,rows_received,observations_written,error_text,UNIX_TIMESTAMP(finished_at) AS finished_epoch FROM tour_matrix_collection_attempts WHERE (target_key LIKE 'monthly:%' OR target_key LIKE 'page_gap:%') AND status IN ('failure','timeout') AND finished_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) ORDER BY id");
               $incomplete->execute([(int)$argv[1],(int)$argv[2]]);
               $incompleteRows = $incomplete->fetchAll(PDO::FETCH_ASSOC);
+              $oldGone = $pdo->prepare("SELECT id,target_key,search_id,observations_written FROM tour_matrix_collection_attempts WHERE criterion='hotel_batch' AND country_id=4 AND date_from='2026-12-22' AND date_to='2026-12-28' AND status='failure' AND finished_at=FROM_UNIXTIME(?) AND error_text LIKE 'Tourvisor HTTP 410 after %'");
+              $oldGone->execute([1795958186]);
+              $gone = $oldGone->fetchAll(PDO::FETCH_ASSOC);
+              $retry = $pdo->prepare("SELECT status,search_id,observations_written,UNIX_TIMESTAMP(finished_at) AS done FROM tour_matrix_collection_attempts WHERE target_key=? AND id>? AND started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) ORDER BY id LIMIT 20");
+              $retryRows=[];
+              foreach ($gone as $target) {
+                  $retry->execute([$target['target_key'],(int)$target['id'],(int)$argv[1],(int)$argv[2]]);
+                  $found=$retry->fetchAll(PDO::FETCH_ASSOC);
+                  $retryRows[]=['previous_rows'=>(int)$target['observations_written'],'retry'=>array_map(static fn(array $row):array=>['status'=>$row['status'],'fresh_search'=>(int)$row['search_id']>0&&(int)$row['search_id']!==(int)$target['search_id'],'rows'=>(int)$row['observations_written'],'finished_at'=>$row['done']===null?null:gmdate('c',(int)$row['done'])],$found)];
+              }
+              echo 'PRICE_HTTP410_RENEWAL ',json_encode(['original_targets'=>count($gone),'original_searches'=>count(array_unique(array_column($gone,'search_id'))),'next_attempts'=>$retryRows],JSON_THROW_ON_ERROR),PHP_EOL;
               $pdo->exec('ROLLBACK');
               $diagnoses = [];
               foreach ($incompleteRows as $row) {
