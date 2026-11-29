@@ -1,4 +1,4 @@
-name: Read exact Telegram post in original PRICE incident
+name: Read current exact Telegram caption for the original PRICE operation
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -6,7 +6,7 @@ on:
 permissions: {}
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '41ba4792d84026922aa57d7fde684c539010c6c3'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '05709926e979e109a4d87691fa73c8a50f0e8846'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
