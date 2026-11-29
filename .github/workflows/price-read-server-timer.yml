@@ -1,4 +1,4 @@
-name: Follow the 20:45 TOP500 cycle and original PRICE
+name: Read PRICE compatibility during APP release 1800
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'd7370805bcd755d052bac3a96c32439c1c0278bf'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '36674f548a68d62e4c3835c44de51c4e37cf1b00'
     runs-on: ubuntu-latest
     timeout-minutes: 28
     steps:
