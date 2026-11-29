@@ -77,6 +77,69 @@ function price_primary_resource_baseline(string $root): array
     ];
 }
 
+function price_read_remote_manifest(): ?array
+{
+    $program = <<<'PYTHON'
+import datetime as dt
+import importlib.util
+import json
+import os
+import pathlib
+import re
+import sys
+import tempfile
+import time
+
+sys.dont_write_bytecode = True
+os.umask(0o077)
+state = pathlib.Path.home() / ".anytour-price-result"
+if state.is_symlink() or state.stat().st_uid != os.getuid():
+    raise RuntimeError("unexpected PRICE state")
+release = (state / "active-release").read_text().strip()
+if release != "83f83d59bf8a1a4db69b3f3bde92c1e79b23f380":
+    raise RuntimeError("PRICE release changed")
+package = state / "releases" / release
+source = package / "rolling-publication.py"
+if source.is_symlink() or source.stat().st_uid != os.getuid():
+    raise RuntimeError("unexpected PRICE client")
+spec = importlib.util.spec_from_file_location("price_readback", source)
+client = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(client)
+key = state / "return_ed25519"
+pin = (package / "return-vps-host-key.pub").read_text().strip()
+if not client.private_file(key) or not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/=]+", pin):
+    raise RuntimeError("unexpected PRICE transport")
+now = dt.datetime.now(dt.timezone.utc)
+with tempfile.TemporaryDirectory(prefix="price-manifest-read-") as tmp:
+    known_hosts = pathlib.Path(tmp) / "known_hosts"
+    known_hosts.write_text(f"{client.VPS} {pin}\n")
+    started = time.monotonic()
+    manifest = client.Transfer(key, known_hosts).manifest(str(now.date()))
+    read_ms = round(1000 * (time.monotonic() - started))
+generated = dt.datetime.fromisoformat(manifest["generated_at"])
+print(json.dumps({
+    "date": manifest["date"],
+    "generated_at": generated.isoformat(),
+    "age_seconds": round((now - generated).total_seconds()),
+    "read_ms": read_ms,
+    "source_observations": manifest["source"]["observations"],
+    "exact_groups": manifest["groups"],
+    "coarse_groups": manifest["coarse"]["groups"],
+}, separators=(",", ":")))
+PYTHON;
+    $process = proc_open(
+        ['timeout', '12', 'python3', '-c', $program],
+        [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']],
+        $pipes
+    );
+    if (!is_resource($process)) return null;
+    $output = stream_get_contents($pipes[1], 4097);
+    fclose($pipes[1]);
+    if (proc_close($process) !== 0 || !is_string($output) || strlen($output) > 4096) return null;
+    $decoded = json_decode($output, true, 8, JSON_THROW_ON_ERROR);
+    return is_array($decoded) ? $decoded : null;
+}
+
 try {
     require $root . '/db-v1.php';
     $db = v2_data_db();
@@ -125,6 +188,17 @@ try {
             $rows = $history->fetch();
             if ((int)$rows['points'] < 1) continue;
             $db->exec('ROLLBACK');
+            try {
+                $manifest = price_read_remote_manifest();
+                if ($manifest !== null) {
+                    file_put_contents('php://stderr', 'PRICE_VPS_MANIFEST_READ ' .
+                        json_encode($manifest, JSON_THROW_ON_ERROR) . PHP_EOL);
+                } else {
+                    file_put_contents('php://stderr', 'PRICE_VPS_MANIFEST_READ_UNAVAILABLE' . PHP_EOL);
+                }
+            } catch (Throwable $error) {
+                file_put_contents('php://stderr', 'PRICE_VPS_MANIFEST_READ_UNAVAILABLE' . PHP_EOL);
+            }
             echo json_encode([
                 'query'=>['segment'=>$segment, 'currentPrice'=>$price, 'days'=>31],
                 'history_latest'=>$rows['latest'],
