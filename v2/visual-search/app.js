@@ -295,6 +295,13 @@ function cancelSearchEdit(){
  if(saved)requestAnimationFrame(()=>window.scrollTo({top:saved.y,behavior:'instant'}));
 }
 const hotelPlaces=h=>[...new Set([h.subRegion,h.region,h.resort].map(value=>String(value||'').trim()).filter(Boolean))];
+function belowHotelAgeLimit(hotel,ages){
+ if(!Array.isArray(ages)||!ages.length||typeof hotel?.name!=='string')return false;
+ // A suffix belongs to the current hotel name. Exclude historical names and room descriptions.
+ const name=hotel.name.replace(/\(\s*(?:ex|бывш)\.[^)]*\)/gi,'');
+ const minimum=Number(/\badults?[\s-]+only[\s:–—(-]*([1-9]\d?)\s*\+[\s)\]]*$/i.exec(name)?.[1]);
+ return minimum>0&&ages.some(age=>Number.isInteger(age)&&age>=0&&age<minimum);
+}
 function hotelMatch(h,f=state.filters,s=state.search,onlyFavorites=state.onlyFavorites){
  const places=f.resorts.length?hotelPlaces(h):null;
  return h.country===s.country&&(!destinationIds(f).length||destinationIds(f).includes(h.id))
@@ -303,7 +310,8 @@ function hotelMatch(h,f=state.filters,s=state.search,onlyFavorites=state.onlyFav
   &&(!f.resorts.length||f.resorts.some(resort=>places.includes(resort)))
   &&(f.amenities||[]).every(key=>(h.amenities||[]).some(a=>a.key===key))
   &&(!f.rating||ratingValue(h)>=4.5)&&(!f.beach||h.beach!==null&&h.beach<=150)&&(!f.family||h.family)&&(!f.spa||h.spa)
-  &&(!onlyFavorites||s.country!==state.search.country||state.favorites.includes(h.id));
+  &&(!onlyFavorites||s.country!==state.search.country||state.favorites.includes(h.id))
+  &&!belowHotelAgeLimit(h,s.ages);
 }
 function touristAgesKey(ages){
  if(!Array.isArray(ages)||ages.length>3)return null;
@@ -1867,7 +1875,7 @@ function reopenUIRoute(route){
   break;
  }
  case 'selected-tour':{
-  if(!route.key||selectedOffer?.key!==route.key)return false;
+  if(!route.key||selectedOffer?.key!==route.key||belowHotelAgeLimit(selectedTourHotel(selectedOffer),selectedOffer.ages))return false;
   if(terminalOfferQuote(selectedOffer)){renderRealOffer();break;}
   openLeadPreview();const review=$('.application-review');if(review&&typeof route.reviewOpen==='boolean')review.open=route.reviewOpen;if(Number.isFinite(route.scroll)&&route.scroll>=0)$('#modal-body').scrollTop=route.scroll;break;
  }
@@ -2494,8 +2502,10 @@ const flightPairFor=o=>!['string','number'].includes(typeof o?.flightChoiceId)||
 function offerFromKey(key){
  for(let i=0,length=hotels.length;i<length;i++){
   if(!(i in hotels))continue;
-  const offers=hotels[i].offers||[];
-  for(let j=0,count=offers.length;j<count;j++)if(j in offers&&offers[j].key===key)return offers[j];
+  const hotel=hotels[i],offers=hotel.offers||[];
+  for(let j=0,count=offers.length;j<count;j++)if(j in offers&&offers[j].key===key){
+   const offer=offers[j];return belowHotelAgeLimit(hotel,offer.ages)?null:offer;
+  }
  }
  return null;
 }
@@ -2615,6 +2625,7 @@ async function quoteSelectedOffer(initial,run,{chooseFlight=false,inlineFlights=
 }
 async function openOffer(key,restored=null,chooseFlight=false){
  const initial=restored||offerFromKey(key);if(!initial)return;
+ if(restored&&belowHotelAgeLimit(selectedTourHotel(initial),initial.ages))return;
  if(hotelDetailsView)hotelDetailsView.checkKey=null;
  andromedaApplicationDraft=null;const run=++selectionGeneration;selectedOffer={...initial};if(restoreProviderView(initial)){if(chooseFlight){if(selectedOffer?.variants?.length)openFlightPicker();else if(modalType==='offer'&&selectedOffer?.tour)await loadRealFlights(run,{chooseFlight:true});}return;}renderRealOffer();
  if(needsRefresh(initial)){

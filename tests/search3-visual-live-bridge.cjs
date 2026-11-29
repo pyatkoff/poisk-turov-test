@@ -206,9 +206,9 @@ for(const file of scripts){
  }
  let code=source(file);
  if(file==='visual-search/app.js'){
-  const marker=`function offerFromKey(key){\n for(let i=0,length=hotels.length;i<length;i++){\n  if(!(i in hotels))continue;\n  const offers=hotels[i].offers||[];\n  for(let j=0,count=offers.length;j<count;j++)if(j in offers&&offers[j].key===key)return offers[j];\n }\n return null;\n}`;
+  const marker='function offerFromKey(key){';
   assert.equal(code.split(marker).length,2,'one actual offer-key lookup owner');
-  code=code.replace(marker,marker+`\nwindow.__offerLookupProbe={find:offerFromKey,swap(value){const previous=hotels;hotels=value;return previous;}};`);
+  code=code.replace(marker,`window.__offerLookupProbe={find:offerFromKey,swap(value){const previous=hotels;hotels=value;return previous;}};\n`+marker);
  }
  w.eval(code);
  if(file==='prototype-search/config.js'){
