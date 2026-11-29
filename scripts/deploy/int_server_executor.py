@@ -3072,6 +3072,22 @@ finally:
 print(json.dumps(result,separators=(',',':')))
 """
 
+def remote_with_owned_receipt(remote: str) -> str:
+    # Keep sealed source templates intact. Add the ownership guard to the program
+    # being sent, after the mode-specific generator has applied its own checks.
+    reserve = '    op.mkdir(mode=0o700)\n'
+    receipt = (
+        "            (op/'result.json').write_text(json.dumps(result,sort_keys=True,separators=(',',':')))\n"
+        "            os.chmod(op/'result.json',0o600)\n"
+    )
+    need(remote.count(reserve) == 1 and remote.count(receipt) == 1, 'remote_receipt_anchors')
+    guarded_receipt = "            if globals().get('owns_operation_directory') is True:\n"
+    guarded_receipt += ''.join('    ' + line for line in receipt.splitlines(keepends=True))
+    return remote.replace(reserve, reserve + '    owns_operation_directory = True\n', 1).replace(
+        receipt, guarded_receipt, 1
+    )
+
+
 def ssh_options(key: Path, known: Path) -> list[str]:
     return [
         '-T','-i',str(key),'-o','IdentitiesOnly=yes','-o','BatchMode=yes',
@@ -3302,7 +3318,7 @@ def execute(command: dict, source_root: Path) -> dict:
             key.unlink(missing_ok=True);known.unlink(missing_ok=True)
 
     remote = passive_fuel_readiness.remote_program(REMOTE, command) if command['mode'] in passive_fuel_readiness.MODES else REMOTE
-    compressed = zlib.compress(remote.encode(), 9)
+    compressed = zlib.compress(remote_with_owned_receipt(remote).encode(), 9)
     encoded = base64.b64encode(compressed).decode()
     remote_command = (
         "python3 -c 'import base64,zlib;exec(zlib.decompress(base64.b64decode(\"" + encoded + "\")))'"

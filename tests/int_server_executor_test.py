@@ -629,12 +629,64 @@ class BundleTest(unittest.TestCase):
             with self.assertRaises(ValueError):m.bundle_source(root)
 
 class RemoteTransportTest(unittest.TestCase):
+    def run_remote(self, home, operation):
+        payload = {
+            'mode': 'anex-demand',
+            'source_sha': SHA,
+            'operation_id': operation,
+            'archive': str(home / 'missing.tar.gz'),
+        }
+        program = home / 'remote.py'
+        program.write_text(m.remote_with_owned_receipt(m.REMOTE))
+        run = subprocess.run(
+            ['python3', str(program)],
+            input=json.dumps(payload), capture_output=True, text=True,
+            env={**os.environ, 'HOME': str(home)}, check=True, timeout=30,
+        )
+        return json.loads(run.stdout)
+
+    def test_reused_id_preserves_previous_reservation_and_receipt(self):
+        for status in ('complete', 'unknown_no_replay', None):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as td:
+                home = Path(td)
+                (home / 'www/anytoour.ru/_preview/search3-anex-candidate').mkdir(parents=True)
+                operation = 'int-anex-reused-reservation-20261129-v1'
+                op = home / '.anytoour-int-executor' / operation
+                op.mkdir(parents=True)
+                reservation = b'{"reserved_at": 1}\n'
+                (op / 'reservation.json').write_bytes(reservation)
+                receipt = op / 'result.json'
+                if status is not None:
+                    earlier = json.dumps({'status': status, 'operation_id': operation}).encode()
+                    receipt.write_bytes(earlier)
+                response = self.run_remote(home, operation)
+                self.assertEqual(('blocked', 'operation_exists_no_replay'),
+                                 (response['status'], response['reason']))
+                self.assertEqual(reservation, (op / 'reservation.json').read_bytes())
+                if status is None:
+                    self.assertFalse(receipt.exists())
+                else:
+                    self.assertEqual(earlier, receipt.read_bytes())
+
+    def test_new_reservation_retains_its_own_unknown_receipt(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            (home / 'www/anytoour.ru/_preview/search3-anex-candidate').mkdir(parents=True)
+            operation = 'int-anex-fresh-reservation-20261129-v1'
+            response = self.run_remote(home, operation)
+            op = home / '.anytoour-int-executor' / operation
+            reservation = json.loads((op / 'reservation.json').read_text())
+            self.assertEqual(operation, reservation['operation_id'])
+            self.assertEqual('unknown_no_replay', response['status'])
+            self.assertEqual(response, json.loads((op / 'result.json').read_text()))
+
     def test_embedded_remote_executor_command_stays_bounded(self):
-        compressed=__import__('zlib').compress(m.REMOTE.encode(),9)
+        remote = m.remote_with_owned_receipt(m.REMOTE).encode()
+        compressed=__import__('zlib').compress(remote,9)
         encoded=__import__('base64').b64encode(compressed).decode()
         command="python3 -c 'import base64,zlib;exec(zlib.decompress(base64.b64decode(\"" + encoded + "\")))'"
         self.assertLessEqual(len(command.encode()),65536)
-        self.assertEqual(m.REMOTE.encode(),__import__('zlib').decompress(__import__('base64').b64decode(encoded)))
+        self.assertEqual(remote,__import__('zlib').decompress(__import__('base64').b64decode(encoded)))
         self.assertLess(len(compressed),len(m.REMOTE.encode()))
 
 class InstallRuntimeTest(unittest.TestCase):
