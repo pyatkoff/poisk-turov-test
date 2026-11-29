@@ -307,6 +307,18 @@ jobs:
             --repo "$proof" --bundle "$RUNNER_TEMP/monitor-price-hook.php" \
             --digest 2f9311b5206b37bb567dc7df5f258f730e01133bd40cf432d43301b721c947c8 \
             --run-json "$RUNNER_TEMP/price-max-run.json" --jobs-json "$RUNNER_TEMP/price-max-jobs.json"
+      - name: Inventory PRICE publishing dependencies without executing MAX code
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tests/price-core/test-price-dependency-audit.py
+          python3 -B tests/price-core/price-dependency-audit.py \
+            --repo "$RUNNER_TEMP/price-release-proof.git" \
+            --candidate 9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83 \
+            --bundle "$RUNNER_TEMP/monitor-price-hook.php" \
+            --digest 2f9311b5206b37bb567dc7df5f258f730e01133bd40cf432d43301b721c947c8 \
+            --report "$RUNNER_TEMP/price-dependency-audit.json"
 
   collect-production:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
