@@ -1,4 +1,4 @@
-name: Follow the 01:30 TOP500 cycle and retained PRICE state
+name: Verify installed HTTP 404 handling against the TOP500 queue
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ac80ad9bb46b1d87ac776f7720368903f7e669ed'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '6e775e10730a3647fbf83003c97a11a026b9a572'
     runs-on: ubuntu-latest
     timeout-minutes: 28
     steps:
@@ -95,6 +95,7 @@ jobs:
               require_once 'db-v1.php';
               require_once 'published-hotels-monitor-v1.php';
               require_once 'top500-monthly-plan-v1.php';
+              echo 'TOP500_PLANNER_SOURCE_SHA256 ', json_encode(hash_file('sha256', 'top500-monthly-plan-v1.php'), JSON_THROW_ON_ERROR), PHP_EOL;
               $pdo = v2_data_db();
               $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
               $pdo->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
