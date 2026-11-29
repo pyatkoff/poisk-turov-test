@@ -1,4 +1,4 @@
-name: Read PRICE compatibility during APP release 1800
+name: Verify the installed APP 1800 and retained PRICE state
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '36674f548a68d62e4c3835c44de51c4e37cf1b00'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '452f7551e856d4e95295576ebc1339154d21512d'
     runs-on: ubuntu-latest
     timeout-minutes: 28
     steps:
