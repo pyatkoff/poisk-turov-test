@@ -79,4 +79,12 @@ if (!str_contains($database->sql, 'o.observed_at BETWEEN DATE_SUB(CAST(? AS DATE
 }
 if ($database->parameters !== [$asOf, $asOf, $asOf]) exit(20);
 
+$reportCli = dirname(__DIR__) . '/v2/data/report-seo-core-hotel-cohort-v1.php';
+$comparisonCommand = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($reportCli);
+exec($comparisonCommand . ' --comparison-evidence 2>&1', $comparisonErrors, $comparisonExit);
+if ($comparisonExit !== 64 || $comparisonErrors !== ['--comparison-evidence requires an explicit --as-of']) {
+    fwrite(STDERR, "Comparison evidence must reject a moving clock before opening the database\n");
+    exit(21);
+}
+
 echo "SEO_CORE_HOTEL_COHORT_OK records=500 month_links=12 review=1 publication=0\n";
