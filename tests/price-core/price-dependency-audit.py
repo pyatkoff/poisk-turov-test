@@ -36,6 +36,8 @@ def resolve(path, edge):
         return None
     directory = posixpath.dirname(path)
     if edge["base"] == "parent":
+        if not directory:
+            return None  # dirname of the checkout root is outside the tree
         directory = posixpath.dirname(directory)
     # __DIR__ is already absolute. Normalize relative to repository root.
     target = posixpath.normpath(posixpath.join(directory, edge["suffix"].lstrip("/")))
