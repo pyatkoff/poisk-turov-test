@@ -112,3 +112,24 @@ new file mode 100644
 +check_adapter($matched===6,'six_archived_observation_fixtures');
 +check_adapter(!class_exists('ChannelPostRegistryService',false)&&!class_exists('ConversationDb',false)&&!function_exists('hook_child'),'no_publisher_loaded');
 +echo 'PRICE_MANIFEST_V1_OK checks='.$checks.' supplier_calls=0 writes=0'.PHP_EOL;
+diff --git a/tools/direct_demand/operations/test-monitor-price-hook.php b/tools/direct_demand/operations/test-monitor-price-hook.php
+--- a/tools/direct_demand/operations/test-monitor-price-hook.php
++++ b/tools/direct_demand/operations/test-monitor-price-hook.php
+@@ -517,7 +517,7 @@
+ $samePrice36=monitor_price_observation($sameRecord36,$terminalTv,strtotime($sameRecord36['generatedAt']));
+ hook_test_check($samePrice36===$terminalPrice&&monitor_price_operation($samePrice36)===$terminalOperation,'window_change_created_new_price_operation');
+ $completedStart=strpos($driver,'            if($prior!==null){');
+-$completedEnd=strpos($driver,'            $r=array_intersect_key(',$completedStart===false?0:$completedStart);
++$completedEnd=strpos($driver,'            $raw=monitor_hook_price_manifest_v1(',$completedStart===false?0:$completedStart);
+ hook_test_check($completedStart!==false&&$completedEnd!==false,'driver_completed_record_gate_missing');
+ $completedGate=substr($driver,$completedStart,$completedEnd-$completedStart);
+ $completedPrior=$terminalOriginal;$completedPrior['complete']=true;$sameContext=[];
+@@ -588,7 +588,7 @@
+ $retainedBadCta=0;foreach($expanded['rows'] as $row)foreach($row['templates'] as $template)$retainedBadCta+=substr_count($template,$badCta);
+ hook_test_check($retainedBadCta===0,'cta_exact_defect_retained_in_saved_roster');
+ $legacyRows=array_values(array_filter($expanded['rows'],static fn($r)=>array_key_exists('legacy_proof',$r)));
+-$packetStart=strpos($driver,"            ".'$r=array_intersect_key($row,');
++$packetStart=strpos($driver,"            ".'$raw=monitor_hook_price_manifest_v1($row,');
+ $packetEnd=strpos($driver,"        }catch(Throwable ".'$e)', $packetStart);
+ hook_test_check($packetStart!==false&&$packetEnd!==false,'actual_driver_packet_fixture_missing');
+ foreach($legacyRows as $row){
