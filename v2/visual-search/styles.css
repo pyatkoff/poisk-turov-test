@@ -612,8 +612,8 @@ dialog.dates-dialog .month-day.is-cheap.active>small{background:#fff;color:#276B
  .mobile-sort select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:16px}
  .mobile-sort:focus-within{outline:2px solid var(--brand);outline-offset:-2px}
  .mobile-sort.active{background:var(--soft-blue)}
- .active-filters{flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;padding:2px 2px 7px;scrollbar-width:thin;gap:7px;margin:0 0 9px}
- .active-filters .active-filter{min-height:44px;white-space:normal;flex:0 0 auto;max-width:min(82vw,320px);text-align:left;line-height:1.35;overflow-wrap:anywhere}
+ .active-filters{padding:2px 2px 7px;margin:0 0 9px}
+ .active-filters .active-filter{min-height:44px;white-space:normal;flex:0 0 auto;max-width:min(100%,320px);text-align:left;line-height:1.35;overflow-wrap:anywhere}
  #cards{scroll-margin-top:100px}
 }
 
