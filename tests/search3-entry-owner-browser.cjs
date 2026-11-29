@@ -871,6 +871,7 @@ async function runCanonicalHome(browser, viewport, nextHome = null, deviceScaleF
     await page.screenshot({ path: path.join(output, evidencePrefix + 'receiver-' + id + '.png') });
     if (captureJourney) {
       evidence.journey = await captureJourney(page, output, viewport);
+      assert.deepEqual(await search(), calls, 'the return path retains the original search without starting another search');
       evidence.journey.frames.unshift({stage:'home',name:evidencePrefix + 'ready-' + id + '.png'});
       assert.deepEqual(errors, []); assert.deepEqual(unexpected, []);
       assert.deepEqual(documents, [home, target]);
