@@ -52,12 +52,12 @@ $configs=[
     'telegram'=>['bot_key'=>'anyru_bot','channel_id'=>'-100987654322','source_key'=>'price_caption_tg','bot_url'=>'https://t.me/anyru_bot']
 ];
 ProjectConfig::resetForTests(['id'=>'anytour','channel_posts'=>$configs]);
-$channels=[];
+$nativeChannels=[];
 foreach($configs as $platform=>$cfg){
     $config=['project_key'=>'anytour','platform'=>$platform,'display_name'=>'PRICE caption fixture','button_text'=>LABEL]+$cfg;
     $registry->configureChannel($config);
-    $channels[$platform]=$registry->configureChannel($config+['is_enabled'=>true,'expected_version'=>1]);
-    check_write((int)$channels[$platform]['config_version']===2&&ChannelPostRuntime::identity($platform)['bot_key']===$cfg['bot_key'],
+    $nativeChannels[$platform]=$registry->configureChannel($config+['is_enabled'=>true,'expected_version'=>1]);
+    check_write((int)$nativeChannels[$platform]['config_version']===2&&ChannelPostRuntime::identity($platform)['bot_key']===$cfg['bot_key'],
         $platform.' isolated channel identity');
 }
 $now=time();$day=gmdate('Y-m-d',$now+86400);
@@ -88,9 +88,9 @@ check_write($maxCount===1&&$tgCount===1&&$readCount===3&&$entryCount===1&&str_en
     'only four explicit IO bindings changed; entire original loop retained');
 $priorGate=section($source,'    foreach($state[\'configs\'] as $r)',"\n    \$registry=new ChannelPostRegistryService");
 function exercise(string $mode,string $platform):array {
-    global $price,$payload,$text,$priorGate,$registry,$peer,$configs,$channels,$app;
+    global $price,$payload,$text,$priorGate,$registry,$peer,$configs,$nativeChannels,$app;
     static $serial=0;$serial++;
-    $cfg=$configs[$platform];$bot=$cfg['bot_key'];$channel=$cfg['channel_id'];$c=$channels[$platform];
+    $cfg=$configs[$platform];$bot=$cfg['bot_key'];$channel=$cfg['channel_id'];$c=$nativeChannels[$platform];
     $mid=$platform==='max'?'PriceCaptionFixture'.$serial:(string)(99300+$serial);
     $url=($platform==='max'?'https://max.ru/c/'.$channel.'/':'https://t.me/any_toour/').$mid;
     $native=$platform==='max'?['recipient'=>['chat_id'=>$channel,'chat_type'=>'channel'],'timestamp'=>(time()-100)*1000,'url'=>$url,
