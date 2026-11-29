@@ -1,4 +1,4 @@
-name: Finish observing the original late TOP500 cycle
+name: Read retained TOP500 searches and the pending PRICE operation
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '9d7997d0a48689377d8dc4a60014d63c9407b28b'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ec33a70be7e1bc64e8119ba89c876c82be6ed331'
     runs-on: ubuntu-latest
     timeout-minutes: 28
     steps:
