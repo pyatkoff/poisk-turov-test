@@ -86,6 +86,22 @@ driver = driver.replace(reader_marker, reader[len(reader_header):], 1)
     new_end = '''strpos($writeSource,"\\n    }\\n}",$flushAt)'''
     new = replace_once(new, old_end, new_end)
     hook_test.write_text(replace_once(s, old, new))
+    # Verify exact reviewed source hashes, not a dynamically accepted new hash.
+    # Historical roster checks keep their SHA guard on the reviewed candidate.
+    contract = ops / "monitor-price-hook-contract.php"
+    need(hashlib.sha256(contract.read_bytes()).hexdigest() == "770cb3d4a7752d1175ce74811cc14d4ae3fe0dc269586400c0fc5162518a1221",
+         "combined contract differs from exact reviewed insertion")
+    for name in ("test-monitor-price-expansion877.py", "test-monitor-price-expansion1000.py"):
+        source_test = ops / name
+        source_test.write_text(replace_once(source_test.read_text(),
+            "438966058ce8972104f599400881a21b41ed5e5aba9b739645915ce924ef9018", "770cb3d4a7752d1175ce74811cc14d4ae3fe0dc269586400c0fc5162518a1221"))
+    # Existing roster exclusion assertion was silently skipped after an earlier unset.
+    # Reload the exact same reviewed roster so every existing row is checked.
+    s = hook_test.read_text()
+    hook_test.write_text(replace_once(s, "foreach($ads19Roster['rows'] as $row){",
+        "$ads19Roster=json_decode(gzdecode(file_get_contents(__DIR__.'/monitor-price-expanded-roster-20261111.json.gz')),true,64,JSON_THROW_ON_ERROR);\n"
+        "hook_test_check(count($ads19Roster['rows'])===1000,'price_roster_scope_changed');\n"
+        "foreach($ads19Roster['rows'] as $row){"))
     link_test = ops / "test-monitor-price-link.php"
     s = link_test.read_text()
     s = replace_once(s, "// Guard the actual editor wiring, including readback before a successful receipt.\n",
