@@ -1043,9 +1043,16 @@ function loadResultCalendar(){
 function resultCalendarModel(){
  const s=state.search,days=[];for(let day=s.from;day<=s.to;day=addDays(day,1))days.push(day);
  const prices=Array.isArray(resultCalendar.basePrices)?resultCalendarPrices(days):calendarMinimums(days,{calendarHotels:[...hotels,...resultCalendar.hotels]},resultCalendar.observations),known=prices.filter(p=>p!==null),min=Math.min(...known),max=Math.max(...known);
- const source=resultCalendar.phase==='loading'?'Открываем сохранённые цены…':resultCalendar.phase==='error'?'База цен временно недоступна · показаны найденные предложения':resultCalendar.phase==='partial'?'Часть базы цен временно недоступна · показаны доступные цены и найденные предложения':calendarSourceLabel();
+ const priceSources=data.scenario==='live'?prices.map((price,index)=>{
+  if(!Number.isFinite(price))return '';
+  return price===resultCalendar.basePrices?.[index]?'results':'saved';
+ }):[];
+ const minimumSource=priceSources[prices.indexOf(min)]||'';
+ const hasResultPrices=priceSources.includes('results'),hasSavedPrices=priceSources.includes('saved');
+ const availableSource=!hasResultPrices?calendarSourceLabel():hasSavedPrices?'Выдача и сохранённые цены · уточняются':'Цены из выдачи · уточняются';
+ const source=resultCalendar.phase==='loading'?'Открываем сохранённые цены…':resultCalendar.phase==='error'?'База цен временно недоступна · показаны найденные предложения':resultCalendar.phase==='partial'?'Часть базы цен временно недоступна · показаны доступные цены и найденные предложения':availableSource;
  const scope=calendarScope({search:s,filters:state.filters});
- return {s,days,prices,min,max,source,scope};
+ return {s,days,prices,min,max,source,scope,minimumSource,priceSources};
 }
 function prepareResultCalendarBase(items=null){
  const days=resultCalendarDays(state.search);
@@ -1065,15 +1072,15 @@ function calendarPriceUnits(search,includeParty=false){
  return includeParty?`От, тыс. ₽ · весь тур за ${partyLabel(search)}`:'От, тыс. ₽ · весь тур';
 }
 let calendarStripEntryCache=new Map();
-function calendarStripEntries({days,prices,min}){
+function calendarStripEntries({days,prices,min,priceSources=[]}){
  const next=new Map();
  const entries=days.map((day,index)=>{
-  const price=prices[index],selected=state.selectedDate===day,best=price!==null&&price===min;
+  const price=prices[index],selected=state.selectedDate===day,best=price!==null&&price===min,saved=priceSources[index]==='saved';
   const previous=calendarStripEntryCache.get(day);
   let row=previous;
-  if(!previous||!Object.is(previous.price,price)||previous.selected!==selected||previous.best!==best){
+  if(!previous||!Object.is(previous.price,price)||previous.selected!==selected||previous.best!==best||previous.saved!==saved){
    const dateLabel=previous?.dateLabel??dateLong(day);
-   row={day,price,selected,best,dateLabel,markup:`<button class="date-price ${best?'best':''} ${selected?'selected':''}" data-action="select-date" data-date="${day}" aria-pressed="${selected}" aria-label="Вылет ${dateLabel}${price!==null?', от '+money(price):', цена не сохранена; дату можно выбрать'}${selected?', выбрано; нажмите ещё раз, чтобы вернуть все даты':''}"><span class="date">${Number(day.slice(-2))}</span><strong>${price===null?'—':shortAmount(price,true)}</strong></button>`};
+   row={day,price,selected,best,saved,dateLabel,markup:`<button class="date-price ${best?'best':''} ${selected?'selected':''}" data-action="select-date" data-date="${day}" aria-pressed="${selected}" aria-label="Вылет ${dateLabel}${price!==null?', от '+money(price)+(saved?', сохранённая цена, уточняется':''):', цена не сохранена; дату можно выбрать'}${selected?', выбрано; нажмите ещё раз, чтобы вернуть все даты':''}"><span class="date">${Number(day.slice(-2))}</span><strong>${price===null?'—':shortAmount(price,true)}</strong></button>`};
   }
   next.set(day,row);
   return row;
@@ -1148,9 +1155,11 @@ function renderCalendarStrip(items=null,reuseBase=false){
   deferredCalendarStrip=null;
  }
  const minimumDay=model.days[model.prices.indexOf(model.min)];
- $('#calendar-minimum-legend').textContent=Number.isFinite(model.min)?`Минимум: ${dateText(minimumDay)} · ${money(model.min)}`:'';
+ const minimumLabel=model.minimumSource==='saved'?'Сохранённый минимум':model.minimumSource==='results'?'Минимум по выдаче':'Минимум';
+ $('#calendar-minimum-legend').textContent=Number.isFinite(model.min)?`${minimumLabel}: ${dateText(minimumDay)} · ${money(model.min)}`:'';
  $('#calendar-minimum-legend').hidden=!Number.isFinite(model.min);
- $('#calendar-selected-date').textContent=state.selectedDate?`Вылет ${dateLong(state.selectedDate)}`:'';
+ const selectedPriceSaved=model.priceSources?.[model.days.indexOf(state.selectedDate)]==='saved';
+ $('#calendar-selected-date').textContent=state.selectedDate?`Вылет ${dateLong(state.selectedDate)}${selectedPriceSaved?' · сохранённая цена':''}`:'';
  $('#calendar-selected-date').parentElement.hidden=!state.selectedDate;
  $('#clear-date').hidden=!state.selectedDate;
  syncResultCalendarDisclosure();
