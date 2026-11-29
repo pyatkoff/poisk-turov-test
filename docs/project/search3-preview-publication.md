@@ -8,7 +8,8 @@ only. It does not approve production #1334/#1493 or copy release product code to
 `.github/workflows/deploy-search3-whole-site-preview.yml` lives on main. It has no
 push, schedule or automatic build-completion publication trigger. The same publisher
 accepts **Run workflow** on main, or a new single-line comment by repository owner
-`pyatkoff` (numeric account ID 226193297), only on issue #996:
+`pyatkoff` (numeric account ID 226193297), only in the [site-candidate journal #5367](https://github.com/pyatkoff/poisk-turov-test/issues/5367)
+once the workflow and handler have both merged to main.
 
 ```text
 /publish-search3-preview SOURCE_SHA RELEASE_SHA BUILD_RUN_ID ARTIFACT_ID
@@ -24,7 +25,17 @@ credentials, a path, shell code or server address in the command.
 The initial retained package is source `bcd32c86c7fea0a4d05ea9d796ffea115c87ee79`,
 release `d99a3ec6266985cc0fdbf62114e29557b36d2d4d`, build `34488963710`, artifact
 `10156978735`. These are historical inputs, not automatic defaults. Recheck the
-current release, completed runs, artifact expiration and #996 writer ownership.
+current release, completed runs, artifact expiry and the existing publisher's
+ownership in [SEARCH #1646](https://github.com/pyatkoff/poisk-turov-test/issues/1646)
+and [SITE #1719](https://github.com/pyatkoff/poisk-turov-test/issues/1719).
+
+The last verified publication in #4709 used build `45742039956` and artifact
+`15082165936`. Its [command](https://github.com/pyatkoff/poisk-turov-test/issues/4709#issuecomment-7181007554)
+and [completion record](https://github.com/pyatkoff/poisk-turov-test/issues/4709#issuecomment-7181098482)
+are historical evidence. Check the original run and private receipt for any
+pending or unknown outcome before issuing a new command. Lead-route recovery
+retains its own issue #4709 admission. NEXT and LOCAL preview updates use their
+dedicated journals.
 
 ## Gates and evidence
 
