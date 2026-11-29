@@ -342,6 +342,35 @@ jobs:
           php -l "$RUNNER_TEMP/price-editor-boundary-hook.php"
           python3 -c 'import base64,re,sys; s=open(sys.argv[1]).read(); print("<?php\ndeclare(strict_types=1);\n"+base64.b64decode(re.search(r"const HOOK_EDITOR_B64=\"([^\"]+)\";",s)[1]).decode())' "$RUNNER_TEMP/price-editor-boundary-hook.php" > "$RUNNER_TEMP/price-editor-boundary-embedded.php"
           php -l "$RUNNER_TEMP/price-editor-boundary-embedded.php"
+      - name: Assemble combined PRICE review candidate and rerun original carrier suite
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          preview="$RUNNER_TEMP/price-combined-review"
+          git -C hotel-price-publisher worktree add --detach "$preview" HEAD
+          python3 tests/price-core/assemble-price-review.py --scratch-carrier "$preview"
+          ops="$preview/tools/direct_demand/operations"
+          php "$ops/test-monitor-price-contract.php"
+          php "$ops/test-monitor-price-hook.php"
+          python3 "$ops/test-monitor-price-expansion1000-prefix.py"
+          python3 "$ops/test-monitor-price-expansion877.py"
+          python3 "$ops/test-monitor-price-expansion1000.py"
+          php "$ops/test-monitor-price-nightly-policy.php"
+          php "$ops/test-monitor-price-27316-cycle.php"
+          php "$ops/test-monitor-price-reliability.php"
+          php "$ops/test-monitor-price-driver-reliability.php"
+          php "$ops/test-reconcile-stale-feed-20261116.php"
+          php -l "$ops/inspect-monitor-price-pending-20261116.php"
+          php "$ops/test-monitor-price-link.php"
+          php "$ops/test-monitor-price-expansion20.php"
+          php "$ops/test-monitor-price-expansion32.php"
+          php "$ops/test-price-adapter-v1.php"
+          php "$ops/test-price-core-extracted.php" "$ops/monitor-price-observation-core.php" "$GITHUB_WORKSPACE/hotel-price-publisher/tools/direct_demand/operations/monitor-price-after-collection.php"
+          php -d allow_url_fopen=0 -d disable_functions=curl_init,curl_exec,curl_multi_init,fsockopen,pfsockopen,stream_socket_client tests/price-core/test-price-editor-write-boundary.php "$GITHUB_WORKSPACE/hotel-price-publisher/tools/direct_demand/operations/update-commercial-price-20261104-remaining1.php" "$ops" "$RUNNER_TEMP/price-editor-native-adapters"
+          python3 "$ops/build-monitor-price-hook.py" "$RUNNER_TEMP/price-combined-review-hook.php"
+          php -l "$RUNNER_TEMP/price-combined-review-hook.php"
+          echo PRICE_COMBINED_REVIEW_OK
 
   collect-production:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
