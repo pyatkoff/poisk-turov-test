@@ -53,6 +53,15 @@ diff --git a/tools/direct_demand/operations/build-monitor-price-hook.py b/tools/
 diff --git a/tools/direct_demand/operations/test-monitor-price-hook.php b/tools/direct_demand/operations/test-monitor-price-hook.php
 --- a/tools/direct_demand/operations/test-monitor-price-hook.php
 +++ b/tools/direct_demand/operations/test-monitor-price-hook.php
+@@ -47,7 +47,7 @@
+     .'</offers></shop></yml_catalog>';
+ $publicationDriver=file_get_contents(__DIR__.'/monitor-price-after-collection.php');
+ $priorityStart=strpos($publicationDriver,'function hook_publication_order(');
+-$priorityEnd=strpos($publicationDriver,'/** Same saved monitor reader',$priorityStart===false?0:$priorityStart);
++$priorityEnd=strpos($publicationDriver,"require_once __DIR__.'/monitor-price-observation-reader.php';",$priorityStart===false?0:$priorityStart);
+ monitor_price_require($priorityStart!==false&&$priorityEnd!==false,'hook_publication_priority_source_missing');
+ eval(substr($publicationDriver,$priorityStart,$priorityEnd-$priorityStart));
+ $rows=[];
 @@ -105,10 +105,8 @@
  hook_test_reject(static fn()=>monitor_price_confirmed_journal($expiryJournal,$expiryBinding,$export+36*3600-10),
      'confirmed_selected_price_accepted_at_cutoff');
