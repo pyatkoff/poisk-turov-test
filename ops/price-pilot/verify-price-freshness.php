@@ -78,14 +78,24 @@ function price_primary_resource_baseline(string $root): array
 }
 
 try {
-    file_put_contents('php://stderr', 'PRICE_PRIMARY_RESOURCE_BASELINE ' .
-        json_encode(price_primary_resource_baseline($root), JSON_THROW_ON_ERROR) . PHP_EOL);
-} catch (Throwable $error) {
-    file_put_contents('php://stderr', 'PRICE_PRIMARY_RESOURCE_BASELINE_UNAVAILABLE' . PHP_EOL);
-}
-try {
     require $root . '/db-v1.php';
     $db = v2_data_db();
+    try {
+        $lock = $db->prepare('SELECT IS_USED_LOCK(?) IS NOT NULL');
+        $lock->execute(['anytour_top500_monthly_v1']);
+        $busyBefore = (bool)$lock->fetchColumn();
+        $lock->closeCursor();
+        $baseline = price_primary_resource_baseline($root);
+        $lock->execute(['anytour_top500_monthly_v1']);
+        $busyAfter = (bool)$lock->fetchColumn();
+        $lock->closeCursor();
+        $baseline['top500_lock_busy_before'] = $busyBefore;
+        $baseline['top500_lock_busy_after'] = $busyAfter;
+        file_put_contents('php://stderr', 'PRICE_PRIMARY_RESOURCE_BASELINE ' .
+            json_encode($baseline, JSON_THROW_ON_ERROR) . PHP_EOL);
+    } catch (Throwable $error) {
+        file_put_contents('php://stderr', 'PRICE_PRIMARY_RESOURCE_BASELINE_UNAVAILABLE' . PHP_EOL);
+    }
     $version = (string)$db->query('SELECT VERSION()')->fetchColumn();
     $db->exec(stripos($version, 'mariadb') === false
         ? 'SET SESSION MAX_EXECUTION_TIME=5000' : 'SET SESSION max_statement_time=5');
