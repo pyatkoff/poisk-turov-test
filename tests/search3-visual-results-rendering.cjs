@@ -9,8 +9,8 @@ const source=app+'\n'+section(cold,'function offerListInventory(','function moun
 const copy=x=>JSON.parse(JSON.stringify(x));
 const esc=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function section(source,first,last){const a=source.indexOf(first),b=source.indexOf(last,a);assert(a>=0&&b>a,'actual owner boundaries');return source.slice(a,b);}
-// Source status must describe this current canonical inventory, not an earlier
-// terminal/raw-source receipt. Execute the real presentation owner without HTTP.
+// The search status uses current delivery state without rendering source receipts.
+// Execute the real presentation owner without HTTP.
 {
  const {JSDOM}=require('jsdom'),dom=new JSDOM('<div id="search-status"></div><div id="search-more"></div><div id="cards"></div>'),d=dom.window.document;
  const context={document:d,MutationObserver:dom.window.MutationObserver,$:selector=>d.querySelector(selector),state:{hasSearched:true},data:{live:true},hotels:[{offers:[{provider:'tourvisor'},{provider:'anex'},{provider:'anex'}]}],
@@ -20,6 +20,7 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  vm.createContext(context);
  vm.runInContext(section(app,'const generatedRootBindings=','function appendGeneratedRoots(')+section(app,'function terminalizeSearchForVerification(','function prepareSearchRun('),context);
  const render=(items=[{}])=>context.renderSearchStatus(items,3),notice=()=>d.querySelector('#search-status');
+ const plain=()=>assert.doesNotMatch(notice().textContent,/Tourvisor|ANEX|SAMO|Вариантов до фильтров/i);
  let providerReads=0;
  Object.defineProperty(context.hotels[0].offers[0],'provider',{get(){providerReads++;return 'tourvisor';}});
  const partialResponse=context.searchResponse;
@@ -33,17 +34,16 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  assert.equal(providerReads,0,'without source rows there is no count to display');
  context.searchResponse=partialResponse;
  render();
- assert(providerReads>0,'a visible source row reads current offers');
- assert.match(notice().querySelector('[data-search-source="tourvisor"]').textContent,/Вариантов до фильтров: 1$/);
- assert.match(notice().querySelector('[data-search-source="anex"]').textContent,/Вариантов до фильтров: 2$/);
+ assert.equal(providerReads,0,'the public notice does not scan offer sources');
+ assert.equal(notice().querySelector('summary strong').textContent,'Получена часть предложений');plain();
  assert.ok(notice().querySelector('[data-action="continue-search"]'),'partial notice offers the action its message names');
  assert.equal(notice().querySelector('[data-action="retry-search"]'),null,'available continuation is not presented as restart');
  notice().querySelector('details').open=true;notice().querySelector('[data-action="continue-search"]').focus();
  context.hotels[0].offers.push({provider:'tourvisor'});render();
- assert.match(notice().querySelector('[data-search-source="tourvisor"]').textContent,/Вариантов до фильтров: 2$/,'later published offers replace the stale receipt count');
+ plain();
  assert.equal(notice().querySelector('details').open,true);assert.equal(d.activeElement.dataset.action,'continue-search','progressive repaint preserves the active continuation');
  context.hotels[0].offers.splice(1,1,{provider:'anex'},{provider:'anex'});render();
- assert.match(notice().querySelector('[data-search-source="anex"]').textContent,/Вариантов до фильтров: 3$/,'concrete replacement is counted from current exact offers');
+ plain();
  context.searchResponse.retryRead=true;render();assert.equal(notice().querySelector('[data-action="continue-search"]').textContent,'Проверить результат','uncertain operation retains read-only recovery label');
  context.searchResponse.canContinue=false;render();assert.ok(notice().querySelector('[data-action="retry-search"]'),'exhausted/error recovery keeps the explicit restart');
  context.terminalizeSearchForVerification();render();assert.match(notice().textContent,/Найденные туры сохранены/);assert.doesNotMatch(notice().textContent,/Поиск остановлен/,'entering tour conditions is not attributed to user Stop');
@@ -58,10 +58,10 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  assert.strictEqual(notice().querySelector('.search-progress-spinner'),spinner,'equivalent progress retains its spinner');
  assert.strictEqual(d.activeElement,stop,'equivalent progress retains the focused element');
  assert.equal(waitingChanges.takeRecords().length,0,'equivalent progress does not replace status markup');waitingChanges.disconnect();
- assert.equal(d.activeElement.dataset.action,'stop-search','continuation keeps keyboard focus on the available pending action');assert.doesNotMatch(notice().querySelector('[data-search-source="tourvisor"]').textContent,/Вариантов до фильтров/,'loading without received offers stays unknown');
- assert.doesNotMatch(notice().textContent,/Вариантов до фильтров/,'retained previous-run offers cannot become current source counts before this generation receives results');context.searchResponse.currentInventory=true;render([]);assert.match(notice().querySelector('[data-search-source="tourvisor"]').textContent,/Вариантов до фильтров: 2$/,'accepted progressive inventory supplies counts during loading');context.hotels=[];
+ assert.equal(d.activeElement.dataset.action,'stop-search','continuation keeps keyboard focus on the available pending action');assert.equal(notice().querySelector('h3').textContent,'Ищем туры');plain();
+ context.searchResponse.currentInventory=true;render([]);plain();context.hotels=[];
  const cardAction=d.createElement('button');d.body.append(cardAction);cardAction.focus();
- context.searchResponse.currentInventory=false;render();assert.equal(notice().querySelector('details'),null,'previous-run cards leave the initial source status expanded');
+ context.searchResponse.currentInventory=false;render();assert.equal(notice().querySelector('details'),null,'previous-run cards leave the initial search status expanded');
  context.searchResponse.currentInventory=true;render();
  assert.equal(notice().querySelector('details').open,false);assert.match(notice().querySelector('summary').textContent,/Туры найдены, поиск продолжается/);
  assert.strictEqual(d.activeElement,cardAction);assert(notice().querySelector('[data-action="stop-search"]'));assert(notice().querySelector('[data-action="edit-search"]'));assert.equal(notice().querySelector('[data-action="retry-search"]'),null);
@@ -69,11 +69,11 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  const stopWhilePartial=progressDetails.querySelector('[data-action="stop-search"]');stopWhilePartial.focus();render();
  assert.strictEqual(notice().querySelector('details'),progressDetails);assert(progressDetails.open);
  assert.strictEqual(d.activeElement,stopWhilePartial,'progress retains the open details and focused action');
- context.searchResponse.providers.anex='error';render();assert.equal(notice().querySelector('details'),null);assert.match(notice().querySelector('[data-search-source="anex"]').textContent,/не загрузились/);assert.equal(d.activeElement.dataset.action,'stop-search');
+ context.searchResponse.providers.anex='error';render();assert.equal(notice().querySelector('details'),null);plain();assert.equal(d.activeElement.dataset.action,'stop-search');
  delete context.searchResponse.providers.anex;render();assert(notice().querySelector('details').open,'a focused action remains visible when the panel becomes compact');assert.equal(d.activeElement.dataset.action,'stop-search');
  context.searchResponse.exactRefresh=true;render();assert.equal(notice().querySelector('details'),null,'a pending exact refresh keeps its full context');
- for(const status of ['unknown','error','partial']){context.searchResponse={phase:'error',pending:false,providers:{tourvisor:status}};render([]);assert.doesNotMatch(notice().querySelector('[data-search-source="tourvisor"]').textContent,/Вариантов до фильтров/,'unconfirmed empty source is not reported as received zero: '+status);}
- context.searchResponse={phase:'complete',providers:{tourvisor:'complete',anex:'error'}};render();assert.match(notice().querySelector('[data-search-source="tourvisor"]').textContent,/Вариантов до фильтров: 0$/,'completed empty source has a known zero');
+ for(const status of ['unknown','error','partial']){context.searchResponse={phase:'error',pending:false,providers:{tourvisor:status}};render([]);plain();}
+ context.searchResponse={phase:'complete',providers:{tourvisor:'complete',anex:'error'}};render();assert.equal(notice().querySelector('summary strong').textContent,'Получены не все предложения');plain();
  context.searchResponse={phase:'complete',currentInventory:true,canContinue:true,retryRead:true,providers:{tourvisor:'partial'}};
  render([{}]);
  d.querySelector('#search-more [data-action="continue-search"]').focus();
@@ -89,8 +89,8 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  d.querySelector('#cards').replaceChildren();
  context.searchResponse={phase:'error',providers:{tourvisor:'error'}};render([]);
  assert.equal(notice().querySelector('[data-action="retry-search"]').textContent,'Повторить поиск','without an empty-state action the status owns recovery');
- context.data.live=false;context.searchResponse={phase:'complete',pending:false,canContinue:true,providers:{tourvisor:'partial'},sources:{tourvisor:{offers:4}}};render();assert.match(notice().querySelector('[data-search-source="tourvisor"]').textContent,/Вариантов до фильтров: 4$/,'offline fixtures retain their recorded source scope');
- dom.window.close();console.log('PASS current result status: canonical progressive/concrete counts, colocated continuation, retained/user-stop distinction, focus and recovery labels; no HTTP');
+ context.data.live=false;context.searchResponse={phase:'complete',pending:false,canContinue:true,providers:{tourvisor:'partial'},sources:{tourvisor:{offers:4}}};render();assert.equal(notice().querySelector('summary strong').textContent,'Получена часть предложений');plain();
+ dom.window.close();console.log('PASS current result status: unified progress, colocated continuation, retained/user-stop distinction, focus and recovery labels; no HTTP');
 }
 const requestLabels=vm.runInNewContext(`(()=>{${section(app,'const mealLabel=','const matchesMeal=')}return {mealLabel,displayMealLabel,roomLabel};})()`,{String,data:{}});
 // Site197 alert presentation must leave the canonical failure and retry policy intact.

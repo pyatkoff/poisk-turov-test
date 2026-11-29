@@ -3691,13 +3691,13 @@ function stopSearch(){clearSearchTimers();terminalizeSearchForVerification('user
 function renderSearchStatus(items,total){
  const r=searchResponse,node=$('#search-status'),more=$('#search-more'),exactMatch=r.exactRefreshTarget&&items.some(item=>item.offers.some(o=>!needsRefresh(o)&&sameSelectedTourConditions(o,r.exactRefreshTarget))),noCurrent=r.phase==='complete'&&r.exactRefresh&&!r.hotelProfiles&&!exactMatch;
  const details=node.querySelector('details'),focused=document.activeElement,summaryFocused=node.querySelector('summary')===focused,focusedAction=node.contains(focused)?focused?.dataset.action:null,continueFocused=more.contains(focused)&&focused?.dataset.action==='continue-search';
- const sourceRows=[['tourvisor','Tourvisor'],['anex','ANEX'],['andromeda','SAMO']].flatMap(([key,name])=>{
-  const source=r.sources?.[key],status=r.providers?.[key]||source?.status;if(!status||status==='skipped')return [];
+ const sourceStates=['tourvisor','anex','andromeda'].flatMap(key=>{
+  const source=r.sources?.[key],status=r.providers?.[key]||source?.status;
+  if(!status||status==='skipped')return [];
   const failed=status==='error'||status==='partial'&&(source?.continuationFailed===true||source?.destinationBranchFailed===true);
-  const label=status==='loading'?'Получаем предложения':status==='error'?'Предложения не загрузились':status==='partial'?(failed?'Часть предложений не загрузилась':'Получена часть предложений'):status==='complete'||status==='ready'?'Порция получена':status==='cancelled'?'Запрос остановлен':'Статус не подтверждён';
-  return [{key,name,status,failed,label}];
+  return [{status,failed}];
  });
- const providerStates=Object.values(r.providers||{}),providerPending=providerStates.includes('loading'),providerFailure=providerStates.includes('error')||sourceRows.some(source=>source.failed),partialDelivery=providerStates.includes('partial'),unconfirmed=sourceRows.some(source=>!['loading','error','partial','complete','ready','cancelled'].includes(source.status)),partialError=providerFailure||r.databaseError,profileUnavailable=r.hotelProfiles==='unavailable'&&items.length>0,hasNotice=partialError||partialDelivery||profileUnavailable||unconfirmed;
+ const providerStates=Object.values(r.providers||{}),providerPending=providerStates.includes('loading'),providerFailure=providerStates.includes('error')||sourceStates.some(source=>source.failed),partialDelivery=providerStates.includes('partial'),unconfirmed=sourceStates.some(source=>!['loading','error','partial','complete','ready','cancelled'].includes(source.status)),partialError=providerFailure||r.databaseError,profileUnavailable=r.hotelProfiles==='unavailable'&&items.length>0,hasNotice=partialError||partialDelivery||profileUnavailable||unconfirmed;
  // When the empty result already offers recovery, keep that one action beside the explanation.
  const recoveryAction=r.canContinue?'continue-search':'retry-search';
  const emptyRecovery=state.hasSearched&&!items.length&&!r.pending&&!providerPending&&$('#cards .recovery-empty [data-action="'+recoveryAction+'"]');
@@ -3712,23 +3712,16 @@ function renderSearchStatus(items,total){
  const searching=r.pending||providerPending,progressive=searching&&items.length>0&&r.currentInventory===true&&!r.coverageGap&&!r.exactRefresh&&!partialError&&!unconfirmed;
  node.classList.toggle('search-status-compact',progressive||!searching&&items.length>0&&!noCurrent);
  if(node.hidden)return;
- const failedSources=sourceRows.filter(source=>source.failed).map(source=>source.name).join(', ');
- const providerCounts=data.live?(r.currentInventory&&sourceRows.length?hotels.reduce((counts,hotel)=>{for(const offer of hotel.offers)counts[offer.provider]=(counts[offer.provider]||0)+1;return counts;},{}):{}):null;
- const delivery=sourceRows.length?`<div class="search-provider-status" aria-label="Источники поиска">${sourceRows.map(({key,name,status,label})=>{
-  const count=providerCounts?(Object.hasOwn(providerCounts,key)?providerCounts[key]:(status==='complete'||status==='ready')&&!r.hotelProfiles?0:null):r.union?.offersByProvider?.[key]??r.sources?.[key]?.offers;
-  const countLabel=Number.isSafeInteger(count)&&count>=0?` · Вариантов до фильтров: ${count}`:'';
-  return `<span data-search-source="${key}"><strong>${name}</strong><small>${label}${countLabel}</small></span>`;
- }).join('')}</div>`:'';
  const finishedWithProviderError=r.phase==='complete'&&providerFailure;
  const receivedToursOutsideFilters=!items.length&&finishedWithProviderError&&!r.exactRefresh&&r.currentInventory
   &&hotels.some(hotel=>hotel.offers?.length);
  const failed=!items.length&&!r.pending&&!providerPending&&(r.phase==='error'||finishedWithProviderError&&!receivedToursOutsideFilters),fallback=r.databaseError&&items.length>0;
  node.dataset.state=failed||providerFailure?'error':hasNotice?'partial':'loading';
  const retained=r.phase==='cancelled'&&r.stopReason==='verification',continueAction=!r.pending&&!providerPending&&r.canContinue?`<button class="primary" data-action="continue-search">${r.retryRead?'Проверить результат':'Продолжить поиск'}</button>`:'';
- const title=r.coverageGap?'Условия стали шире поиска':failed?'Туры не загрузились':noCurrent?'Актуальные варианты пока не найдены':r.pending?(r.continued?'Продолжаем поиск':'Ищем предложения'):providerPending?'Дополняем найденные туры':fallback?'Показаны сохранённые туры':retained?'Найденные туры сохранены':r.phase==='cancelled'?'Поиск остановлен':partialError?'Получены не все предложения'+(failedSources?' · '+failedSources:''):partialDelivery?'Получена часть предложений':profileUnavailable?'Данные части отелей недоступны':unconfirmed?'Статус поиска требует проверки':'Поиск не завершён';
+ const title=r.coverageGap?'Условия стали шире поиска':failed?'Туры не загрузились':noCurrent?'Актуальные варианты пока не найдены':r.pending?(r.continued?'Продолжаем поиск':'Ищем туры'):providerPending?(items.length?'Туры найдены, поиск продолжается':'Ищем туры'):fallback?'Показаны сохранённые туры':retained?'Найденные туры сохранены':r.phase==='cancelled'?'Поиск остановлен':partialError?'Получены не все предложения':partialDelivery?'Получена часть предложений':profileUnavailable?'Данные части отелей недоступны':unconfirmed?'Статус поиска требует проверки':'Поиск не завершён';
  const available=items.length?'Уже найденные туры доступны для выбора.':receivedToursOutsideFilters
   ?'В полученной части нет туров с выбранными фильтрами.':'Отсутствие результатов пока не означает, что подходящих туров нет.';
- const message=r.coverageGap?r.message:failed?'Не удалось получить предложения. Даты, туристы и фильтры сохранены. '+(r.canContinue?(r.retryRead?'Можно проверить результат предыдущего запроса.':'Можно продолжить поиск.'):'Можно повторить поиск с теми же условиями.'):noCurrent?'Тот же тур — город вылета, отель, дата, ночи, состав туристов, номер, размещение, питание, туроператор и тип перелёта — пока не найден. Другие предложения ниже показаны только как альтернативы и не заменяют сохранённый выбор.':r.pending?(r.message?.startsWith('Получаем предложения · ')?'Предложения добавляются по мере получения.':r.message||'Предложения добавляются по мере получения.'):providerPending?'Часть источников ещё отвечает. Уже найденные туры доступны ниже.':fallback?(r.message||'База сейчас не отвечает. Ниже показаны сохранённые предложения; цену и наличие нужно проверить.'):retained?'Вы открыли условия тура. Найденные предложения и фильтры сохранены — можно продолжить выбор.':r.phase==='cancelled'?'Полученные предложения сохранены. Новый запрос начнётся только по нажатию «Повторить поиск».':partialError?'Часть предложений сейчас недоступна. '+available+(r.canContinue?' Можно продолжить поиск.':' Можно повторить поиск.'):partialDelivery?(r.canContinue?(r.retryRead?'Чтобы проверить результат предыдущего запроса, нажмите «Проверить результат». ':'Чтобы запросить ещё варианты, нажмите «Продолжить поиск». '):'Получена только часть предложений. ')+available:profileUnavailable?'Показаны туры по отелям с доступными данными.':unconfirmed?'Не все источники подтвердили состояние результата. '+available:r.message||'Поиск можно повторить с выбранными условиями.';
+ const message=r.coverageGap?r.message:failed?'Не удалось получить предложения. Даты, туристы и фильтры сохранены. '+(r.canContinue?(r.retryRead?'Можно проверить результат предыдущего запроса.':'Можно продолжить поиск.'):'Можно повторить поиск с теми же условиями.'):noCurrent?'Тот же тур — город вылета, отель, дата, ночи, состав туристов, номер, размещение, питание, туроператор и тип перелёта — пока не найден. Другие предложения ниже показаны только как альтернативы и не заменяют сохранённый выбор.':r.pending?(r.message?.startsWith('Получаем предложения · ')?'Предложения добавляются по мере получения.':r.message||'Предложения добавляются по мере получения.'):providerPending?(items.length?'Часть предложений ещё загружается. Уже найденные туры доступны ниже.':'Предложения добавляются по мере получения.'):fallback?(r.message||'База сейчас не отвечает. Ниже показаны сохранённые предложения; цену и наличие нужно проверить.'):retained?'Вы открыли условия тура. Найденные предложения и фильтры сохранены — можно продолжить выбор.':r.phase==='cancelled'?'Полученные предложения сохранены. Новый запрос начнётся только по нажатию «Повторить поиск».':partialError?'Часть предложений сейчас недоступна. '+available+(r.canContinue?' Можно продолжить поиск.':' Можно повторить поиск.'):partialDelivery?(r.canContinue?(r.retryRead?'Чтобы проверить результат предыдущего запроса, нажмите «Проверить результат». ':'Чтобы запросить ещё варианты, нажмите «Продолжить поиск». '):'Получена только часть предложений. ')+available:profileUnavailable?'Показаны туры по отелям с доступными данными.':unconfirmed?'Не удалось подтвердить полноту выдачи. '+available:r.message||'Поиск можно повторить с выбранными условиями.';
  if(node.classList.contains('search-status-compact')){
   const compact=details||document.createElement('details');
   if(!details){compact.open=!!focusedAction;node.replaceChildren(compact);}
@@ -3737,7 +3730,6 @@ function renderSearchStatus(items,total){
    {id:'',markup:`<summary>${icon('info')}<strong>${progressive?'Туры найдены, поиск продолжается':esc(title)}</strong><span>Подробнее</span></summary>`},
    {id:'',markup:`<p>${esc(message)}</p>`}
   ];
-  if(delivery)entries.push({id:'',markup:delivery});
   entries.push({id:'',markup:`<div class="search-status-actions">${action}<button class="text-button" data-action="edit-search">Изменить поиск</button></div>`});
   paintGeneratedRoots(compact,entries);
   if(document.activeElement===focused)return;
@@ -3748,7 +3740,6 @@ function renderSearchStatus(items,total){
   return;
  }
  const entries=[{id:'',markup:`<div class="search-status-top"><div><h3>${r.pending||providerPending?'<span class="search-progress-spinner" aria-hidden="true"></span>':icon('info')}${esc(title)}</h3><p>${esc(message)}</p></div></div>`}];
- if(delivery)entries.push({id:'',markup:delivery});
  entries.push({id:'',markup:`<div class="search-status-actions">${r.pending||providerPending?'<button class="secondary" data-action="stop-search">Остановить поиск</button>':emptyRecovery?'':continueAction||'<button class="primary" data-action="retry-search">Повторить поиск</button>'}<button class="text-button" data-action="edit-search">Изменить условия</button></div>`});
  paintGeneratedRoots(node,entries,!details);
  if(document.activeElement!==focused){

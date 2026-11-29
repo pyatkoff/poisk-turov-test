@@ -1482,13 +1482,13 @@ const searchDeliveryJourney=async(browser,origin,base,evidence)=>{
   await page.goto(origin+base+'visual-search/?'+new URLSearchParams({...trip,ages:''}));await page.locator('.search-submit:not(:disabled)').waitFor();
   assert.equal(transport.calls.filter(call=>call.action==='search_start').length,0,'boot is passive');
   await page.locator('.search-submit').click();
-  await page.waitForFunction(()=>document.querySelector('[data-search-source="tourvisor"]')?.textContent.includes('Порция получена')&&document.querySelector('[data-search-source="anex"]')?.textContent.includes('Получаем предложения'));
-  assert.doesNotMatch(await page.locator('[data-search-source="anex"]').textContent(),/Вариантов до фильтров/,'pending source count is unknown, not guessed zero');
+  await page.waitForFunction(()=>document.querySelector('#search-status summary strong')?.textContent==='Туры найдены, поиск продолжается');
+  assert.doesNotMatch(await page.locator('#search-status').textContent(),/Tourvisor|ANEX|SAMO|Вариантов до фильтров/i);
   assert.doesNotMatch(await page.locator('#search-status').textContent(),/100%/,'TV progress cannot imply completion while another source is still pending');
   await page.screenshot({path:path.join(evidence,'search-delivery-pending-390.png')});
   releaseAnex();await page.waitForFunction(()=>document.querySelector('#search-status summary')?.textContent.includes('Получена часть предложений')&&!document.querySelector('#search-more').hidden);
   const status=page.locator('#search-status'),summary=status.locator('summary');
-  await summary.click();assert.match(await status.textContent(),/Вариантов до фильтров: 1/);assert.doesNotMatch(await status.textContent(),/не загрузил|недоступн/,'normal bounded first page is not a failure');
+  await summary.click();assert.doesNotMatch(await status.textContent(),/Tourvisor|ANEX|SAMO|Вариантов до фильтров/i);assert.doesNotMatch(await status.textContent(),/не загрузил|недоступн/,'normal bounded first page is not a failure');
   assert.equal(await status.locator('[data-action="continue-search"]').textContent(),'Продолжить поиск','partial explanation has its existing continuation next to it');
   assert.equal(await status.locator('[data-action="retry-search"]').count(),0,'continuation is not silently presented as a fresh search');
   for(const width of [360,390,430,768,1280]){
@@ -1498,13 +1498,12 @@ const searchDeliveryJourney=async(browser,origin,base,evidence)=>{
    await status.screenshot({path:path.join(evidence,`search-delivery-continue-${width}.png`)});
   }
   await page.setViewportSize({width:390,height:900});
-  assert.equal(await status.locator('[data-search-source="andromeda"]').count(),0,'paused SAMO is not presented as an active source');
   await page.screenshot({path:path.join(evidence,'search-delivery-first-page-390.png')});
   assert.deepEqual(anexCalls,['search'],'no automatic page drain');
   await status.locator('[data-action="continue-search"]').click();
-  await page.waitForFunction(()=>document.querySelector('#search-status summary')?.textContent.includes('ANEX')&&document.querySelector('[data-search-source="anex"]')?.textContent.includes('не загрузилась'));
+  await page.waitForFunction(()=>document.querySelector('#search-status summary strong')?.textContent==='Получены не все предложения');
   assert.deepEqual(anexCalls,['search','continue'],'one explicit continuation, no duplicate/retry');
-  assert.match(await status.locator('[data-search-source="anex"]').textContent(),/Вариантов до фильтров: 1/,'failed continuation retains its received first-page count');
+  assert.doesNotMatch(await status.textContent(),/Tourvisor|ANEX|SAMO|Вариантов до фильтров/i);
   assert.match(await page.locator('#results-summary').textContent(),/2 варианта/,'independent TV and retained ANEX offers survive the failure');
   if(!await status.locator('details').evaluate(el=>el.open))await summary.click();
   const ordinaryRender=async()=>page.locator('#mobile-sort').evaluate(el=>{el.value=el.value==='price'?'recommended':'price';el.dispatchEvent(new Event('change',{bubbles:true}));});
@@ -1518,13 +1517,12 @@ const searchDeliveryJourney=async(browser,origin,base,evidence)=>{
     await page.evaluate(large=>document.documentElement.style.fontSize=large?'32px':'',largeText);
     const geometry=await status.evaluate(el=>{
      const rect=node=>{const r=node.getBoundingClientRect();return{x:r.x,right:r.right,width:r.width,height:r.height};},bounds=rect(el);
-     const controls=[...el.querySelectorAll('summary,button')].map(rect),rows=[...el.querySelectorAll('[data-search-source]')].map(row=>({key:row.dataset.searchSource,...rect(row)}));
-     const texts=[...el.querySelectorAll('summary strong,summary>span,p,[data-search-source] strong,[data-search-source] small,button')].every(node=>{const range=document.createRange();range.selectNodeContents(node);return [...range.getClientRects()].every(r=>r.x>=bounds.x-1&&r.right<=bounds.right+1);});
-     return{bounds,controls,rows,texts,overflow:document.documentElement.scrollWidth>innerWidth};
+     const controls=[...el.querySelectorAll('summary,button')].map(rect);
+     const texts=[...el.querySelectorAll('summary strong,summary>span,p,button')].every(node=>{const range=document.createRange();range.selectNodeContents(node);return [...range.getClientRects()].every(r=>r.x>=bounds.x-1&&r.right<=bounds.right+1);});
+     return{bounds,controls,texts,overflow:document.documentElement.scrollWidth>innerWidth};
     });
-    assert.equal(geometry.overflow,false,'status and whole page have no horizontal overflow at '+width+' text200='+largeText);assert(geometry.texts,'full source names/status/count/action text fits at '+width+' text200='+largeText);assert(geometry.controls.every(control=>control.height>=44),'status summary/actions retain44px targets at '+width);
-    assert(geometry.rows.every(row=>row.x>=geometry.bounds.x&&row.right<=geometry.bounds.right+1),'source panels remain within their status owner');
-    if(largeText&&width<=760)assert(geometry.rows[1].x===geometry.rows[0].x,'large text stacks source panels instead of breaking words in narrow columns');
+    assert.equal(geometry.overflow,false,'status and whole page have no horizontal overflow at '+width+' text200='+largeText);assert(geometry.texts,'full search status and actions fit at '+width+' text200='+largeText);assert(geometry.controls.every(control=>control.height>=44),'status summary/actions retain44px targets at '+width);
+
     if(width<=760){
      const editWord=await page.locator('#compact-search .secondary[data-action="top"]').evaluate(el=>{
       const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let node;while(node=walker.nextNode())if(node.data.includes('Изменить'))break;
@@ -1577,10 +1575,10 @@ const searchDeliveryJourney=async(browser,origin,base,evidence)=>{
    });
    await p.goto(origin+base+'visual-search/?'+new URLSearchParams({...trip,ages:'',hotels:'2001|2002'}));
    await p.locator('.search-submit:not(:disabled)').waitFor();await p.waitForFunction(()=>document.querySelector('#destination-detail')?.textContent.includes('Rixos Fictional Belek 02'));
-   await p.locator('.search-submit').click();await p.waitForFunction(()=>document.querySelector('#search-status h3')?.textContent.includes('Туры не загрузились')&&[...document.querySelectorAll('[data-search-source]')].filter(n=>n.textContent.includes('Предложения не загрузились')).length===2);
+   await p.locator('.search-submit').click();await p.waitForFunction(()=>document.querySelector('#search-status h3')?.textContent==='Туры не загрузились');
    const notice=p.locator('#search-status'),criteria=new URL(p.url()).searchParams.get('hotels');
    assert.equal(criteria,'2001|2002');assert.deepEqual(starts,[['7001','7002']],'actual native request stays the ordered accepted projection');assert.deepEqual(anexStarts,['search']);assert(!t.calls.some(c=>c.action==='price_calendar'),'selected OR hotels cannot use a broader country observation calendar');
-   assert.match(await notice.textContent(),/Даты, туристы и фильтры сохранены/);assert.doesNotMatch(await p.locator('#cards').textContent(),/Попробуйте другие даты|Выбрать другие даты|Предложений по ней в текущем поиске нет/);
+   assert.match(await notice.textContent(),/Даты, туристы и фильтры сохранены/);assert.doesNotMatch(await notice.textContent(),/Tourvisor|ANEX|SAMO|Вариантов до фильтров/i);assert.doesNotMatch(await p.locator('#cards').textContent(),/Попробуйте другие даты|Выбрать другие даты|Предложений по ней в текущем поиске нет/);
    await notice.scrollIntoViewIfNeeded();await p.screenshot({path:path.join(evidence,'search-failed-zero-'+width+'.png')});
    await p.locator('[data-action="about"]').click();await p.locator('#modal[open]').waitFor();await p.locator('[data-action="close-modal"]').click();await p.waitForFunction(()=>!document.querySelector('#modal').open);
    assert.doesNotMatch(await notice.textContent(),/Условия стали шире поиска/,'unrelated ordinary click cannot widen the unchanged canonical OR set');
