@@ -16,7 +16,8 @@ const cases=[
  {name:'single-normal',to:start,partial:false},
  {name:'single-anex-partial',to:start,partial:true},
  {name:'weekly-normal',to:'2026-12-15',partial:false},
- {name:'weekly-anex-partial',to:'2026-12-15',partial:true}
+ {name:'weekly-anex-partial',to:'2026-12-15',partial:true},
+ {name:'weekly-price-source',to:'2026-12-15',history:true}
 ];
 const profiles=[{width:430,height:932,dpr:3,touch:true},{width:1280,height:720,dpr:1,touch:false}];
 const contentTypes={
@@ -57,6 +58,22 @@ function addPartialStatus({searchPath,dense}){
   wrapped=Object.freeze(Object.create(Object.getPrototypeOf(data),descriptors));
  }});
 }
+function addCalendarHistory(searchPath){
+ if(location.pathname!==searchPath)return;
+ const history=new Promise(resolve=>{window.__releasePriceHistory=()=>resolve({
+  hotels:[],observations:[{date:'2026-12-10',price:164000}],partial:false
+ });});
+ let adapter;
+ Object.defineProperty(window,'AnyTourPrototypeData',{configurable:true,get:()=>adapter,set(data){
+  const fields=Object.getOwnPropertyDescriptors(data);
+  if(!data.preview||typeof fields.calendarPrices?.value!=='function'){adapter=data;return;}
+  fields.scenario={...fields.scenario,get:()=> 'live'};
+  fields.observationScopeSupported={...fields.observationScopeSupported,value:()=>true};
+  fields.calendarPrices={...fields.calendarPrices,value:()=>history};
+  adapter=Object.freeze(Object.create(Object.getPrototypeOf(data),fields));
+ }});
+}
+
 function geometry(){
  const find=selector=>document.querySelector(selector);
  const box=el=>{
@@ -95,6 +112,7 @@ async function sample(browser,server,paths,profile,entry,output){
   page.on('request',request=>{const u=new URL(request.url());if(u.origin!==origin)external.push(u.pathname);});
   page.on('pageerror',error=>errors.push(error.message));
   if(entry.partial)await page.addInitScript(addPartialStatus,{searchPath:paths.search,dense:entry.to===start});
+  if(entry.history)await page.addInitScript(addCalendarHistory,paths.search);
   const query=new URLSearchParams({scenario:'family',origin:'Москва',country:'4',from:start,to:entry.to,
     minNights:'7',maxNights:'7',adults:'3',ages:'0,12',stars:'4|5',meals:'Всё включено',max:'240000'});
   assert.equal((await page.goto(origin+paths.home+'?'+query,{waitUntil:'domcontentloaded'})).status(),200);
@@ -158,13 +176,36 @@ async function sample(browser,server,paths,profile,entry,output){
    assert.equal(collapsed.visiblePixels,collapsed.button.height);
    assert.deepEqual(collapsed.hitSample,[true,true,true]);
   }
+  let priceHistory=null;
+  if(entry.history){
+   const disclosure=page.locator('.result-calendar-disclosure');
+   if(profile.touch)await disclosure.tap();
+   await page.waitForFunction(()=>document.querySelector('#calendar-minimum-legend')?.textContent.includes('Минимум по выдаче'));
+   const legend=page.locator('#calendar-minimum-legend');
+   assert.match(await legend.innerText(),/186\s400 ₽/);
+   const currentShot='canonical-next-calendar-price-source-'+profile.width+'-results.png';
+   await page.screenshot({path:path.join(output,currentShot),animations:'disabled'});
+   await page.evaluate(()=>window.__releasePriceHistory());
+   await page.waitForFunction(()=>document.querySelector('#calendar-minimum-legend')?.textContent.includes('Сохранённый минимум'));
+   const mixed=await legend.innerText();
+   assert.match(mixed,/164\s000 ₽/);
+   assert.equal(await page.locator('#calendar-caption').innerText(),'Выдача и сохранённые цены · уточняются');
+   const dates=page.locator('#price-strip .date-price');
+   assert.equal(await dates.count(),7);
+   assert.match(await dates.nth(1).getAttribute('aria-label'),/сохранённая цена, уточняется/);
+   assert.match(await page.locator('#hotel-900001 .starting-price strong').innerText(),/186\s400 ₽/);
+   const historyShot='canonical-next-calendar-price-source-'+profile.width+'-saved.png';
+   await page.screenshot({path:path.join(output,historyShot),animations:'disabled'});
+   priceHistory={currentShot,historyShot,minimum:mixed,listing:await page.locator('#hotel-900001 .starting-price strong').innerText()};
+   if(profile.touch)await disclosure.tap();
+  }
   await (profile.touch?action.tap():action.click());
   await page.locator('#modal[open] #modal-title').waitFor({state:'visible',timeout:10000});
   const opened=(await page.locator('#modal-title').textContent()).trim();
   assert(opened);
   assert.deepEqual(external,[]);
   assert.deepEqual(errors,[]);
-  return {profile,case:entry.name,...view,screenshot,sha256:digest(shot),opened};
+  return {profile,case:entry.name,...view,screenshot,sha256:digest(shot),opened,priceHistory};
  }finally{await context.close();}
 }
 
