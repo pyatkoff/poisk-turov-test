@@ -1,4 +1,4 @@
-name: Verify the installed APP 1800 and retained PRICE state
+name: Read PRICE after the original 22:13 schedule and TOP500 receipt
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '452f7551e856d4e95295576ebc1339154d21512d'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'bcad65b46a69a7cde55005bc66cacbd3ef5958c4'
     runs-on: ubuntu-latest
     timeout-minutes: 28
     steps:
