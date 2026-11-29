@@ -290,6 +290,86 @@ async function sample(browser,server,paths,profile,entry,output){
  }finally{await context.close();}
 }
 
+
+async function sampleSelectedHotelNames(browser,server,paths,profile,output){
+ const hotels=[{id:'5483',marker:'ATAKOY'},{id:'3489',marker:'SULTANAHMET'}];
+ const viewport={width:profile.width,height:profile.height};
+ const context=await browser.newContext({
+  viewport,deviceScaleFactor:profile.dpr,hasTouch:profile.touch,isMobile:profile.touch,
+  reducedMotion:'reduce',serviceWorkers:'block',proxy:{server:server.origin,bypass:'127.0.0.1'}
+ });
+ try{
+  const page=await context.newPage(),external=[],errors=[],removals=[];
+  let blockedImages=0,before=null;
+  await page.route('**/*',async route=>{
+   const request=route.request(),url=new URL(request.url());
+   if(url.origin===server.origin&&request.method()==='GET')return route.continue();
+   if(request.method()==='GET'&&request.resourceType()==='image'){
+    blockedImages++;
+    return route.fulfill({status:404,body:''});
+   }
+   external.push(url.pathname);
+   return route.abort();
+  });
+  page.on('pageerror',error=>errors.push(error.message));
+  const query=new URLSearchParams({scenario:'snapshot',searched:'1',hotels:hotels.map(hotel=>hotel.id).join('|')});
+  const address=server.origin+paths.search+'?'+query;
+  for(const [index,selected] of hotels.entries()){
+   assert.equal((await page.goto(address,{waitUntil:'domcontentloaded'})).status(),200);
+   await page.waitForFunction(wanted=>wanted.every(({id,marker})=>
+    document.querySelector('#active-filters [data-value="'+id+'"] .active-filter-label')?.textContent.includes(marker)
+   ),hotels,{timeout:10000});
+   await page.evaluate(()=>document.fonts.ready);
+   const view=await page.evaluate(wanted=>{
+    const row=document.querySelector('#active-filters'),bounds=row.getBoundingClientRect();
+    const buttons=wanted.map(({id,marker})=>{
+     const button=row.querySelector('[data-value="'+id+'"]'),buttonBox=button.getBoundingClientRect();
+     const label=button.querySelector('.active-filter-label'),box=label.getBoundingClientRect(),range=document.createRange();
+     range.selectNodeContents(label);
+     const fits=()=>[...range.getClientRects()].every(rect=>
+      rect.left>=box.left-1&&rect.right<=box.right+1&&rect.top>=box.top-1&&rect.bottom<=box.bottom+1);
+     const fullNameVisible=fits();
+     const text=label.firstChild,offset=text.textContent.indexOf(marker);
+     range.setStart(text,offset);range.setEnd(text,offset+marker.length);
+     const icon=button.querySelector('svg').getBoundingClientRect(),x=icon.x+icon.width/2,y=icon.y+icon.height/2;
+     return {id,label:label.textContent,marker,fullNameVisible,markerVisible:fits(),x,y,height:buttonBox.height,
+      removable:button.contains(document.elementFromPoint(x,y)),
+      inside:buttonBox.left>=bounds.left-1&&buttonBox.right<=bounds.right+1&&buttonBox.top>=0&&buttonBox.bottom<=innerHeight};
+    });
+    return {buttons,scrollY,rowScroll:row.scrollLeft,rowOverflow:row.scrollWidth-row.clientWidth,
+     pageOverflow:document.documentElement.scrollWidth-innerWidth};
+   },hotels);
+   assert.equal(view.scrollY,0);
+   assert.equal(view.rowScroll,0);
+   assert.equal(view.rowOverflow,0);
+   assert.equal(view.pageOverflow,0);
+   for(const button of view.buttons){
+    assert(button.fullNameVisible&&button.markerVisible&&button.removable&&button.inside,JSON.stringify(button));
+    if(profile.touch)assert(button.height>=44,'full 44px touch target');
+   }
+   if(index===0){
+    const name='canonical-next-selected-hotel-names-'+profile.width+'-before.png';
+    const bytes=await page.screenshot({path:path.join(output,name),animations:'disabled'});
+    before={...view,screenshot:name,sha256:digest(bytes)};
+   }
+   const {x,y}=view.buttons[index];
+   await (profile.touch?page.touchscreen.tap(x,y):page.mouse.click(x,y));
+   const retained=hotels[1-index].id;
+   await page.waitForFunction(id=>{
+    const buttons=[...document.querySelectorAll('#active-filters [data-key="hotelIds"]')];
+    return buttons.length===1&&buttons[0].dataset.value===id;
+   },retained);
+   assert.equal(await page.locator('#active-filters').evaluate(row=>row.scrollLeft),0);
+   const screenshot='canonical-next-selected-hotel-names-'+profile.width+'-after-'+selected.id+'.png';
+   const bytes=await page.screenshot({path:path.join(output,screenshot),animations:'disabled'});
+   removals.push({removed:selected.id,retained,screenshot,sha256:digest(bytes)});
+  }
+  assert.deepEqual(external,[]);
+  assert.deepEqual(errors,[]);
+  return {profile,before,removals,blockedImages};
+ }finally{await context.close();}
+}
+
 async function startServer(nextHome, fixture, paths) {
   let origin;
   const cache = new Map();
@@ -375,6 +455,18 @@ module.exports=async function verifySingleDayGeometry(browser,nextHome,output){
    baseline,appSha:fixture.appSha,sheetSha:fixture.sheetSha,runnerCommit:process.env.SEARCH3_SOURCE_SHA,browser:browser.version(),samples
   },null,2)+'\n');
  }finally{await server.close();}
+ const family='&quot;scenario&quot;:&quot;family&quot;',snapshot='&quot;scenario&quot;:&quot;snapshot&quot;';
+ assert.equal(fixture.search.split(family).length,2,'isolated capture must have one scenario input');
+ const retainedServer=await startServer(nextHome,{...fixture,search:fixture.search.replace(family,snapshot)},paths);
+ try{
+  const samples=[];
+  for(const profile of profiles)samples.push(await sampleSelectedHotelNames(browser,retainedServer,paths,profile,output));
+  assert.deepEqual(retainedServer.rejected,[]);
+  fs.writeFileSync(path.join(output,'canonical-next-selected-hotel-names.json'),JSON.stringify({
+   runnerCommit:process.env.SEARCH3_SOURCE_SHA,appSha:fixture.appSha,sheetSha:fixture.sheetSha,
+   fixture:'retained snapshot 2026-09-23',browser:browser.version(),samples
+  },null,2)+'\n');
+ }finally{await retainedServer.close();}
 };
 
 module.exports.exactAssets=exactAssets;
