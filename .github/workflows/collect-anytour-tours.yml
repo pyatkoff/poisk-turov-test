@@ -266,6 +266,24 @@ jobs:
             --repo "$history" --bundle "$RUNNER_TEMP/monitor-price-hook.php" \
             --digest 2f9311b5206b37bb567dc7df5f258f730e01133bd40cf432d43301b721c947c8 \
             --historical-regression
+      - name: Rehearse independent PRICE release evidence against MAX CI
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/price-release-proof.git"
+          git init --bare "$proof"
+          git -C "$proof" remote add origin https://github.com/pyatkoff/max-search-bot.git
+          git -C "$proof" config remote.origin.promisor true
+          git -C "$proof" config remote.origin.partialclonefilter blob:none
+          git -C "$proof" fetch --no-tags --filter=blob:none origin 4ed59661c3ead7001e39418a9efca741f80c8813
+          api=https://api.github.com/repos/pyatkoff/max-search-bot/actions/runs/46304100983
+          curl --fail --silent --show-error --retry 2 --max-time 20 "$api" > "$RUNNER_TEMP/price-max-run.json"
+          curl --fail --silent --show-error --retry 2 --max-time 20 "$api/jobs?per_page=100" > "$RUNNER_TEMP/price-max-jobs.json"
+          python3 tests/price-core/test-price-release-proof.py \
+            --repo "$proof" --bundle "$RUNNER_TEMP/monitor-price-hook.php" \
+            --digest 2f9311b5206b37bb567dc7df5f258f730e01133bd40cf432d43301b721c947c8 \
+            --run-json "$RUNNER_TEMP/price-max-run.json" --jobs-json "$RUNNER_TEMP/price-max-jobs.json"
 
   collect-production:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
