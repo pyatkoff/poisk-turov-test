@@ -1,0 +1,114 @@
+diff --git a/tools/direct_demand/operations/monitor-price-hook-contract.php b/tools/direct_demand/operations/monitor-price-hook-contract.php
+--- a/tools/direct_demand/operations/monitor-price-hook-contract.php
++++ b/tools/direct_demand/operations/monitor-price-hook-contract.php
+@@ -19,6 +19,24 @@
+     $text=preg_replace('/\n{3,}/',"\n\n",$text);monitor_price_validate_text($text,$price);return $text;
+ }
+ 
++/** PRICE -> editor v1: deterministic candidate bytes only, never a permit.
++ * Caller must resolve live context, pending journal and runtime pins first;
++ * the original editor independently validates the current snapshot and manifest.
++ */
++function monitor_hook_price_manifest_v1(array $row,array $context,array $snapshot,array $price,string $op):string {
++    monitor_price_require($op===monitor_price_operation($price),'hook_price_manifest_operation_changed');
++    $r=array_intersect_key($row,array_flip(['key','hotel_id','tourvisor_hotel_id','logical_id','original_publication_operation','cover_sha256']));$r['channel_texts']=[];
++    if(array_key_exists('legacy_proof',$row)){$r['legacy_proof']=$row['legacy_proof'];$r['posts']=$row['posts'];}
++    if(array_key_exists('caption_proof',$row)){$r['caption_proof']=$row['caption_proof'];$r['posts']=$row['posts'];}
++    foreach($context as $channel=>$p){$text=monitor_hook_draft($row['templates'][$channel],$price);$old=$p['snapshot']['text'];
++        $r['channel_texts'][$channel]=['old_text'=>$old,'old_text_sha256'=>hash('sha256',$old),'new_text'=>$text,'new_text_sha256'=>hash('sha256',$text)];
++        if(!array_key_exists('legacy_proof',$row)&&!array_key_exists('caption_proof',$row))$r['channel_texts'][$channel]['original_text_sha256']=$row['original_text_sha256'];
++        $r['channel_texts'][$channel]['expected_version_id']=(int)$p['version_id'];$r['channel_texts'][$channel]['expected_post_url']=$row['posts'][$channel];}
++    $input=['operation'=>$op,'price_basis'=>'scheduled_monitor_result','monitor_snapshot'=>$snapshot,'button_text'=>'✈️ Узнать стоимость тура','feed_binding'=>$row['feed_binding'],'rows'=>[$r]];
++    $raw=json_encode($input,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
++    return $raw;
++}
++
+ /** An explicit two-channel editorial baseline is exact, never a blanket manual-edit waiver. */
+ function monitor_hook_caption_correction_allowed(array $publication,array $row,string $platform):bool {
+     $baselines=$row['caption_correction_baseline']??null;
+diff --git a/tools/direct_demand/operations/monitor-price-after-collection.php b/tools/direct_demand/operations/monitor-price-after-collection.php
+--- a/tools/direct_demand/operations/monitor-price-after-collection.php
++++ b/tools/direct_demand/operations/monitor-price-after-collection.php
+@@ -398,15 +398,7 @@
+                 foreach($context as $p)hook_need(($p['snapshot']['metadata']['monitor_price_record_id']??null)===$price['record_id'],'hook_completed_record_no_longer_current');
+                 $out['unchanged_pairs']++;$out['unchanged_ids'][]=$tv;continue;
+             }
+-            $r=array_intersect_key($row,array_flip(['key','hotel_id','tourvisor_hotel_id','logical_id','original_publication_operation','cover_sha256']));$r['channel_texts']=[];
+-            if(array_key_exists('legacy_proof',$row)){$r['legacy_proof']=$row['legacy_proof'];$r['posts']=$row['posts'];}
+-            if(array_key_exists('caption_proof',$row)){$r['caption_proof']=$row['caption_proof'];$r['posts']=$row['posts'];}
+-            foreach($context as $channel=>$p){$text=monitor_hook_draft($row['templates'][$channel],$price);$old=$p['snapshot']['text'];
+-                $r['channel_texts'][$channel]=['old_text'=>$old,'old_text_sha256'=>hash('sha256',$old),'new_text'=>$text,'new_text_sha256'=>hash('sha256',$text)];
+-                if(!array_key_exists('legacy_proof',$row)&&!array_key_exists('caption_proof',$row))$r['channel_texts'][$channel]['original_text_sha256']=$row['original_text_sha256'];
+-                $r['channel_texts'][$channel]['expected_version_id']=(int)$p['version_id'];$r['channel_texts'][$channel]['expected_post_url']=$row['posts'][$channel];}
+-            $input=['operation'=>$op,'price_basis'=>'scheduled_monitor_result','monitor_snapshot'=>$snapshot,'button_text'=>'✈️ Узнать стоимость тура','feed_binding'=>$row['feed_binding'],'rows'=>[$r]];
+-            $raw=json_encode($input,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
++            $raw=monitor_hook_price_manifest_v1($row,$context,$snapshot,$price,$op);
+         }catch(Throwable $e){
+             if(str_contains($e->getMessage(),'unresolved')||str_contains($e->getMessage(),'incomplete')||str_ends_with($e->getMessage(),'_stop'))throw $e;
+             $out['deferred'][]=['tourvisor_hotel_id'=>$tv,'reason'=>preg_match('/\A[a-z0-9_]+\z/D',$e->getMessage())?$e->getMessage():'hook_candidate_invalid'];continue;
+diff --git a/tools/direct_demand/operations/test-price-adapter-v1.php b/tools/direct_demand/operations/test-price-adapter-v1.php
+new file mode 100644
+--- /dev/null
++++ b/tools/direct_demand/operations/test-price-adapter-v1.php
+@@ -0,0 +1,61 @@
++<?php
++declare(strict_types=1);
++require __DIR__.'/monitor-price-hook-contract.php';
++// Original inline driver block from the pinned carrier, before extraction.
++function reference_price_manifest_v1(array $row,array $context,array $snapshot,array $price,string $op):string {
++    $r=array_intersect_key($row,array_flip(['key','hotel_id','tourvisor_hotel_id','logical_id','original_publication_operation','cover_sha256']));$r['channel_texts']=[];
++    if(array_key_exists('legacy_proof',$row)){$r['legacy_proof']=$row['legacy_proof'];$r['posts']=$row['posts'];}
++    if(array_key_exists('caption_proof',$row)){$r['caption_proof']=$row['caption_proof'];$r['posts']=$row['posts'];}
++    foreach($context as $channel=>$p){$text=monitor_hook_draft($row['templates'][$channel],$price);$old=$p['snapshot']['text'];
++        $r['channel_texts'][$channel]=['old_text'=>$old,'old_text_sha256'=>hash('sha256',$old),'new_text'=>$text,'new_text_sha256'=>hash('sha256',$text)];
++        if(!array_key_exists('legacy_proof',$row)&&!array_key_exists('caption_proof',$row))$r['channel_texts'][$channel]['original_text_sha256']=$row['original_text_sha256'];
++        $r['channel_texts'][$channel]['expected_version_id']=(int)$p['version_id'];$r['channel_texts'][$channel]['expected_post_url']=$row['posts'][$channel];}
++    $input=['operation'=>$op,'price_basis'=>'scheduled_monitor_result','monitor_snapshot'=>$snapshot,'button_text'=>'✈️ Узнать стоимость тура','feed_binding'=>$row['feed_binding'],'rows'=>[$r]];
++    $raw=json_encode($input,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
++    return $raw;
++}
++$checks=0;
++function check_adapter(bool $ok,string $name):void {
++    global $checks;
++    if(!$ok)throw new RuntimeException($name);
++    $checks++;
++    echo 'PASS '.$name.PHP_EOL;
++}
++$roster=json_decode(file_get_contents(__DIR__.'/monitor-price-hook-roster.json'),true,64,JSON_THROW_ON_ERROR);
++$handoff=json_decode(file_get_contents(__DIR__.'/monitor-price-six-20261111-handoff.json'),true,64,JSON_THROW_ON_ERROR);
++$matched=0;
++foreach($roster['rows'] as $row){
++    $matches=array_values(array_filter($handoff['hotels'],static fn($h)=>(int)$h['tourvisorHotelId']===$row['tourvisor_hotel_id']));
++    if(!$matches)continue;
++    $sample=$matches[0];$tv=$row['tourvisor_hotel_id'];$snapshot=$sample['source'];
++    $price=monitor_price_observation($snapshot,$tv,strtotime($snapshot['generatedAt']));
++    $op=monitor_price_operation($price);$matched++;
++    $context=['max'=>['version_id'=>11,'snapshot'=>['text'=>'old MAX']],'telegram'=>['version_id'=>12,'snapshot'=>['text'=>'old TG']]];
++    // The alternate proof data here exercises pass-through only, never admission.
++    foreach(['ordinary','legacy_proof','caption_proof'] as $mode){
++        $r=$row;
++        unset($r['legacy_proof'],$r['caption_proof']);
++        $r['original_text_sha256']=$r['original_text_sha256']??str_repeat('a',64);
++        if($mode!=='ordinary')$r[$mode]=['fixture'=>true];
++        foreach([$context,array_reverse($context,true)] as $i=>$c){
++            $expected=reference_price_manifest_v1($r,$c,$snapshot,$price,$op);
++            $actual=monitor_hook_price_manifest_v1($r,$c,$snapshot,$price,$op);
++            check_adapter($expected===$actual,'byte_parity_'.$tv.'_'.$mode.'_'.$i);
++            $decoded=json_decode($actual,true,64,JSON_THROW_ON_ERROR);$texts=$decoded['rows'][0]['channel_texts'];
++            check_adapter($decoded['operation']===$op&&$decoded['monitor_snapshot']===$snapshot&&$decoded['feed_binding']===$r['feed_binding']
++                &&$texts['max']['expected_version_id']===11&&$texts['telegram']['expected_version_id']===12
++                &&$texts['max']['expected_post_url']===$r['posts']['max']&&$texts['telegram']['expected_post_url']===$r['posts']['telegram']
++                &&$texts['max']['old_text_sha256']===hash('sha256','old MAX')
++                &&$texts['max']['new_text_sha256']===hash('sha256',$texts['max']['new_text'])
++                &&(!array_key_exists('publication_authorized',$decoded)),'binding_'.$tv.'_'.$mode.'_'.$i);
++        }
++    }
++    try{monitor_hook_price_manifest_v1($row,$context,$snapshot,$price,'wrong');throw new LogicException('wrong_operation_accepted');}
++    catch(RuntimeException $e){check_adapter($e->getMessage()==='hook_price_manifest_operation_changed','wrong_operation_'.$tv);}
++    $bad=$row;$bad['templates']['max']='invalid';
++    try{monitor_hook_price_manifest_v1($bad,$context,$snapshot,$price,$op);throw new LogicException('invalid_template_accepted');}
++    catch(RuntimeException $e){check_adapter($e->getMessage()==='hook_template_changed','template_guard_'.$tv);}
++}
++check_adapter($matched===6,'six_archived_observation_fixtures');
++check_adapter(!class_exists('ChannelPostRegistryService',false)&&!class_exists('ConversationDb',false)&&!function_exists('hook_child'),'no_publisher_loaded');
++echo 'PRICE_MANIFEST_V1_OK checks='.$checks.' supplier_calls=0 writes=0'.PHP_EOL;
