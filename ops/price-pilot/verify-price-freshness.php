@@ -3,6 +3,86 @@ declare(strict_types=1);
 
 if (PHP_SAPI !== 'cli') exit(2);
 $root = getenv('HOME') . '/www/anytoour.ru/data';
+
+/** Report a bounded resource sample from the same server that reads PRICE. */
+function price_resource_snapshot(): array
+{
+    $stat = file('/proc/stat', FILE_IGNORE_NEW_LINES);
+    $fields = preg_split('/\s+/', trim($stat[0] ?? ''));
+    if (($fields[0] ?? null) !== 'cpu' || count($fields) < 9) {
+        throw new RuntimeException('CPU_COUNTERS_UNAVAILABLE');
+    }
+    $cpu = array_map('intval', array_slice($fields, 1, 8));
+    $processes = [];
+    $services = ['mysqld' => 'mysql', 'mariadbd' => 'mysql', 'nginx' => 'nginx', 'php' => 'php_cli'];
+    foreach (glob('/proc/[0-9]*/stat') ?: [] as $path) {
+        $line = @file_get_contents($path);
+        if (!is_string($line)) continue;
+        $start = strpos($line, '(');
+        $end = strrpos($line, ')');
+        if ($start === false || $end === false || $end <= $start) continue;
+        $name = substr($line, $start + 1, $end - $start - 1);
+        $family = str_starts_with($name, 'php-fpm') ? 'php_fpm' : ($services[$name] ?? null);
+        if ($family === null) continue;
+        $values = preg_split('/\s+/', trim(substr($line, $end + 1)));
+        if (count($values) < 20) continue;
+        $identity = basename(dirname($path)) . ':' . $values[19];
+        $processes[$identity] = [$family, (int)$values[11] + (int)$values[12]];
+    }
+    return [$cpu, $processes, max(0, count(preg_grep('/^cpu[0-9]+\s/', $stat)))];
+}
+
+function price_primary_resource_baseline(string $root): array
+{
+    $t0 = hrtime(true);
+    [$before, $oldProcesses] = price_resource_snapshot();
+    sleep(8);
+    [$after, $newProcesses, $vcpus] = price_resource_snapshot();
+    $elapsed = (hrtime(true) - $t0) / 1e9;
+    $delta = array_map(static fn(int $end, int $start): int => $end - $start, $after, $before);
+    $total = array_sum($delta);
+    if ($total <= 0 || min($delta) < 0 || $vcpus < 1) {
+        throw new RuntimeException('CPU_INTERVAL_UNAVAILABLE');
+    }
+    $memory = [];
+    foreach (file('/proc/meminfo', FILE_IGNORE_NEW_LINES) as $line) {
+        if (preg_match('/^(MemTotal|MemAvailable|SwapTotal|SwapFree):\s+(\d+)\s+kB$/', $line, $match)) {
+            $memory[$match[1]] = (int)$match[2];
+        }
+    }
+    $counts = [];
+    $serviceTicks = [];
+    foreach ($newProcesses as $identity => [$family, $end]) {
+        $counts[$family] = ($counts[$family] ?? 0) + 1;
+        if (($oldProcesses[$identity][0] ?? null) === $family) {
+            $serviceTicks[$family] = ($serviceTicks[$family] ?? 0) + max(0, $end - $oldProcesses[$identity][1]);
+        }
+    }
+    return [
+        'host_role' => 'primary',
+        'at_utc' => gmdate('c'),
+        'sample_seconds' => round($elapsed, 2),
+        'logical_cpus' => $vcpus,
+        'memory_kib' => $memory,
+        'data_fs_total_bytes' => @disk_total_space($root),
+        'data_fs_available_bytes' => @disk_free_space($root),
+        'cpu_busy_pct' => round(100 * ($total - $delta[3] - $delta[4] - $delta[7]) / $total, 1),
+        'cpu_iowait_pct' => round(100 * $delta[4] / $total, 1),
+        'cpu_steal_pct' => round(100 * $delta[7] / $total, 1),
+        'processes_visible' => $counts,
+        'stable_process_host_cpu_pct' => array_map(
+            static fn(int $ticks): float => round(100 * $ticks / $total, 2),
+            $serviceTicks
+        ),
+    ];
+}
+
+try {
+    file_put_contents('php://stderr', 'PRICE_PRIMARY_RESOURCE_BASELINE ' .
+        json_encode(price_primary_resource_baseline($root), JSON_THROW_ON_ERROR) . PHP_EOL);
+} catch (Throwable $error) {
+    file_put_contents('php://stderr', 'PRICE_PRIMARY_RESOURCE_BASELINE_UNAVAILABLE' . PHP_EOL);
+}
 try {
     require $root . '/db-v1.php';
     $db = v2_data_db();
