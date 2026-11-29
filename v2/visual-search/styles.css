@@ -2993,6 +2993,30 @@ body.mobile-bottom-suspended .mobile-bottom {visibility:hidden;pointer-events:no
  #price-calendar.calendar-single-day.calendar-expanded #calendar-preview{padding-bottom:12px}
 }
 
+/* Keep the weekly dates, operator notice and first offer in the desktop viewport. */
+@media(min-width:1101px){
+ html:not(.quality-text-200) #price-calendar:not(.calendar-single-day){padding:8px 12px}
+ html:not(.quality-text-200) #price-calendar:not(.calendar-single-day) .result-date-heading{
+  display:flex;align-items:center;gap:12px;min-height:0;margin:0 0 3px;padding:0
+ }
+ html:not(.quality-text-200) #price-calendar:not(.calendar-single-day) .result-date-heading strong{
+  font-size:.9375rem;margin:0;white-space:nowrap
+ }
+ html:not(.quality-text-200) #price-calendar:not(.calendar-single-day) .calendar-units{margin:0;line-height:1.25}
+ html:not(.quality-text-200) #price-calendar:not(.calendar-single-day) .result-date-heading>.text-button{
+  margin-left:auto;min-height:28px;padding:2px 8px;flex:none
+ }
+ html:not(.quality-text-200) #price-calendar:not(.calendar-single-day) .price-strip{margin:0;gap:6px}
+ html:not(.quality-text-200) #price-calendar:not(.calendar-single-day) .price-strip .date-price{
+  display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:5px;
+  min-height:44px;padding:0 8px
+ }
+ html:not(.quality-text-200) #price-calendar:not(.calendar-single-day) .calendar-result-notes{
+  margin:4px 0 0;padding:0;min-height:0;line-height:1.1
+ }
+ html:not(.quality-text-200) #price-calendar:not(.calendar-single-day) .calendar-result-notes p{margin:0;line-height:1.2}
+}
+
 /* Keep the thumbnail buttons available while the first main photo arrives. */
 @media(min-width:761px){
  #cards.lead-photo-pending>.hotel-card:first-child .card-thumb img{display:none}
