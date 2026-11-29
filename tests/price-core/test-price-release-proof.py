@@ -1,4 +1,4 @@
-"""Read-only rehearsal on a real MAX PR run plus adversarial metadata fixtures."""
+"""Historical replay of a completed MAX PR run; never a fresh release check."""
 import argparse
 import copy
 import importlib.util
@@ -14,11 +14,12 @@ p = argparse.ArgumentParser(description=__doc__)
 p.add_argument("--repo", type=Path, required=True)
 p.add_argument("--bundle", type=Path, required=True)
 p.add_argument("--digest", required=True)
-p.add_argument("--run-json", type=Path, required=True)
-p.add_argument("--jobs-json", type=Path, required=True)
+p.add_argument("--archive", type=Path, required=True)
 a = p.parse_args()
-run = json.loads(a.run_json.read_text())
-jobs = json.loads(a.jobs_json.read_text())
+archive = json.loads(a.archive.read_text())
+run, jobs = archive["run"], archive["page"]
+assert run["status"] == "completed" and run["conclusion"] == "success"
+assert jobs["total_count"] == len(jobs["jobs"]) == 19
 base = "9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83"
 head = "c1b0b2c5f2d8d0e4a63516ae7ce907fa0ff6affc"
 tested = "4ed59661c3ead7001e39418a9efca741f80c8813"
@@ -51,8 +52,9 @@ def bad(label, **kwargs):
 
 actual = call()
 assert actual["tested_merge_sha"] == tested
-print("PRICE_REAL_GATE_EVIDENCE", json.dumps(actual), flush=True)
-good("real GitHub gate metadata and tree", actual)
+assert actual["aggregate_success"] is True
+print("PRICE_ARCHIVED_GATE_REPLAY", json.dumps(actual), flush=True)
+good("archived GitHub gate metadata and tree", actual)
 
 for label, change in [
     ("fake green without independent workflow", lambda x: x.update(referenced_workflows=[])),

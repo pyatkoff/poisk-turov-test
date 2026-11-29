@@ -289,7 +289,7 @@ jobs:
             --repo "$history" --bundle "$RUNNER_TEMP/monitor-price-hook.php" \
             --digest 2f9311b5206b37bb567dc7df5f258f730e01133bd40cf432d43301b721c947c8 \
             --historical-regression
-      - name: Rehearse independent PRICE release evidence against MAX CI
+      - name: Replay archived independent PRICE release evidence
         if: github.event_name == 'pull_request'
         shell: bash
         run: |
@@ -300,13 +300,11 @@ jobs:
           git -C "$proof" config remote.origin.promisor true
           git -C "$proof" config remote.origin.partialclonefilter blob:none
           git -C "$proof" fetch --no-tags --filter=blob:none origin 4ed59661c3ead7001e39418a9efca741f80c8813
-          api=https://api.github.com/repos/pyatkoff/max-search-bot/actions/runs/46304100983
-          curl --fail --silent --show-error --retry 2 --max-time 20 "$api" > "$RUNNER_TEMP/price-max-run.json"
-          curl --fail --silent --show-error --retry 2 --max-time 20 "$api/jobs?per_page=100" > "$RUNNER_TEMP/price-max-jobs.json"
+          # Historical replay only. Real admission must independently fetch fresh GitHub evidence.
           python3 tests/price-core/test-price-release-proof.py \
             --repo "$proof" --bundle "$RUNNER_TEMP/monitor-price-hook.php" \
             --digest 2f9311b5206b37bb567dc7df5f258f730e01133bd40cf432d43301b721c947c8 \
-            --run-json "$RUNNER_TEMP/price-max-run.json" --jobs-json "$RUNNER_TEMP/price-max-jobs.json"
+            --archive tests/price-core/fixtures/max-ci-run-46304100983.json
       - name: Inventory PRICE publishing dependencies without executing MAX code
         if: github.event_name == 'pull_request'
         shell: bash
