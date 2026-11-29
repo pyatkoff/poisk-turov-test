@@ -34,12 +34,20 @@ function exactAssets(nextHome){
  for(const html of [home,search])for(const ref of [appUrl,url])assert.equal(html.split(ref).length,2);
  return {sheet,url,code,appUrl,home,search,appSha,sheetSha};
 }
-function addPartialStatus({searchPath,dense}){
+function addPartialStatus({searchPath,dense,staged}){
  if(location.pathname!==searchPath)return;
+ const first=staged?new Promise(resolve=>{window.__releaseFirstTours=resolve;}):null;
+ const finish=staged?new Promise(resolve=>{window.__finishPartialSearch=resolve;}):null;
  let wrapped;
  Object.defineProperty(window,'AnyTourPrototypeData',{configurable:true,get:()=>wrapped,set(data){
   const descriptors=Object.getOwnPropertyDescriptors(data),original=descriptors.search.value;
-  descriptors.search={...descriptors.search,value:function(search,emit,...rest){
+  descriptors.search={...descriptors.search,value:async function(search,emit,...rest){
+   if(first){
+    emit({type:'loading'});
+    emit({type:'provider',provider:'tourvisor',status:'loading'});
+    emit({type:'provider',provider:'anex',status:'loading'});
+    await first;
+   }
    return Reflect.apply(original,this,[search,event=>{
     if(dense&&event?.type==='results'&&event.hotels?.length) {
      const hotels=structuredClone(event.hotels);
@@ -47,6 +55,13 @@ function addPartialStatus({searchPath,dense}){
      if(seed)first.offers=Array.from({length:9},(_,i)=>({...seed,key:seed.key+':single-day-check-'+i,
        variant:i,room:i===0?seed.room:seed.room+' '+(i+1),total:seed.total+i*1500}));
      return emit({...event,hotels});
+    }
+    if(event?.type==='results'&&first)emit({type:'provider',provider:'tourvisor',status:'complete'});
+    if(event?.type==='complete'&&finish){
+     return finish.then(()=>{
+      emit({type:'provider',provider:'anex',status:'error'});
+      emit({...event,sources:{tourvisor:{status:'complete',offers:1},anex:{status:'error',offers:0}}});
+     });
     }
     if(event?.type==='complete'){
      emit({type:'provider',provider:'anex',status:'error'});
@@ -124,7 +139,8 @@ async function sample(browser,server,paths,profile,entry,output){
   const page=await context.newPage(),external=[],errors=[];
   page.on('request',request=>{const u=new URL(request.url());if(u.origin!==origin)external.push(u.pathname);});
   page.on('pageerror',error=>errors.push(error.message));
-  if(entry.partial)await page.addInitScript(addPartialStatus,{searchPath:paths.search,dense:entry.to===start});
+  const staged=entry.name==='weekly-anex-partial';
+  if(entry.partial)await page.addInitScript(addPartialStatus,{searchPath:paths.search,dense:entry.to===start,staged});
   if(entry.history)await page.addInitScript(addCalendarHistory,paths.search);
   const query=new URLSearchParams({scenario:'family',origin:'Москва',country:'4',from:start,to:entry.to,
     minNights:'7',maxNights:'7',adults:'3',ages:'0,12',stars:'4|5',meals:'Всё включено',max:'240000'});
@@ -132,7 +148,28 @@ async function sample(browser,server,paths,profile,entry,output){
   const find=page.locator('#search-form .search-submit');
   await page.waitForFunction(()=>{const t=document.querySelector('#search-form .search-submit');return !!t&&!t.disabled;},{},{timeout:10000});
   await Promise.all([page.waitForURL(url=>url.pathname===paths.search),profile.touch?find.tap():find.click()]);
+  const status=page.locator('#search-status');
   const action=page.locator('#cards .hotel-card [data-card-entry][data-action="offer"]').first();
+  const searchStates=[];
+  if(staged){
+   for(const [step,selector,label] of [['start','h3','Ищем туры'],['found','summary strong','Туры найдены, поиск продолжается']]){
+    await status.getByText(label,{exact:true}).waitFor({state:'visible'});
+    assert.equal(await status.locator(selector).textContent(),label);
+    assert.doesNotMatch(await status.textContent(),/Tourvisor|ANEX|SAMO|Вариантов до фильтров|\d+%/i);
+    if(step==='start')assert.equal(await action.count(),0);
+    else{
+     const firstCard=await page.evaluate(geometry);
+     assert.equal(firstCard.viewport.scrollY,0);
+     assert.equal(firstCard.visiblePixels,firstCard.button.height);
+     assert.deepEqual(firstCard.hitSample,[true,true,true]);
+    }
+    const screenshot='canonical-next-search-status-'+profile.width+'-'+step+'.png';
+    const shot=await page.screenshot({path:path.join(output,screenshot),animations:'disabled'});
+    searchStates.push({step,label,screenshot,sha256:digest(shot)});
+    if(step==='start')await page.evaluate(()=>window.__releaseFirstTours());
+    else await page.evaluate(()=>window.__finishPartialSearch());
+   }
+  }
   await action.waitFor({state:'attached',timeout:10000});
   if(entry.partial)await page.waitForFunction(()=>document.querySelector('#search-status')?.innerText.includes('Получены не все предложения'));
   else await page.waitForFunction(()=>document.querySelector('#search-status')?.hidden===true,{},{timeout:10000});
@@ -152,7 +189,8 @@ async function sample(browser,server,paths,profile,entry,output){
     assert(budget.top>firstRow,'the budget goes to the second line on iPhone');
     assert(filters.buttons.every(button=>button.height>=44),'mobile filters retain a 44px touch target');
    }else assert.equal(budget.top,firstRow,'desktop keeps all four filters in one row');
-   assert.match(view.statusText,/Получены не все предложения.*ANEX/s);
+   assert.equal(await status.locator('summary strong').textContent(),'Получены не все предложения');
+   assert.doesNotMatch(await status.textContent(),/Tourvisor|ANEX|SAMO|Вариантов до фильтров/i);
    assert(view.status.y>=0&&view.status.bottom<=profile.height,'the ANEX notice stays in the first viewport');
    if(!profile.touch){
     const dates=page.locator('#price-strip .date-price');
@@ -248,7 +286,7 @@ async function sample(browser,server,paths,profile,entry,output){
   }
   assert.deepEqual(external,[]);
   assert.deepEqual(errors,[]);
-  return {profile,case:entry.name,...view,screenshot,sha256:digest(shot),opened,priceHistory,filters};
+  return {profile,case:entry.name,...view,screenshot,sha256:digest(shot),opened,priceHistory,filters,searchStates};
  }finally{await context.close();}
 }
 
