@@ -319,6 +319,29 @@ jobs:
             --bundle "$RUNNER_TEMP/monitor-price-hook.php" \
             --digest 2f9311b5206b37bb567dc7df5f258f730e01133bd40cf432d43301b721c947c8 \
             --report "$RUNNER_TEMP/price-dependency-audit.json"
+      - name: Exercise actual PRICE caption write boundary in scratch carrier
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          preview="$RUNNER_TEMP/price-editor-boundary"
+          app="$RUNNER_TEMP/price-editor-native-adapters"
+          git -C hotel-price-publisher worktree add --detach "$preview" HEAD
+          git -C "$preview" apply --check "$GITHUB_WORKSPACE/tests/price-core/price-editor-write-boundary-preview.diff"
+          git -C "$preview" apply "$GITHUB_WORKSPACE/tests/price-core/price-editor-write-boundary-preview.diff"
+          ops="$preview/tools/direct_demand/operations"
+          original="$GITHUB_WORKSPACE/hotel-price-publisher/tools/direct_demand/operations/update-commercial-price-20261104-remaining1.php"
+          mkdir -p "$app/services" "$app/integrations"
+          for file in services/ChannelPostButtonTransport.php services/ChannelPostTelegramAlbum.php services/MaxTlsConfig.php integrations/ChannelPostApiTransport.php integrations/ChannelPostIncomingAdapter.php; do
+            git -C "$RUNNER_TEMP/price-release-proof.git" show "9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83:$file" > "$app/$file"
+          done
+          php -l "$ops/update-commercial-price-20261104-remaining1.php"
+          php -l "$ops/monitor-price-editor-write-v1.php"
+          php -d allow_url_fopen=0 -d disable_functions=curl_init,curl_exec,curl_multi_init,fsockopen,pfsockopen,stream_socket_client tests/price-core/test-price-editor-write-boundary.php "$original" "$ops" "$app"
+          python3 "$ops/build-monitor-price-hook.py" "$RUNNER_TEMP/price-editor-boundary-hook.php"
+          php -l "$RUNNER_TEMP/price-editor-boundary-hook.php"
+          python3 -c 'import base64,re,sys; s=open(sys.argv[1]).read(); print("<?php\ndeclare(strict_types=1);\n"+base64.b64decode(re.search(r"const HOOK_EDITOR_B64=\"([^\"]+)\";",s)[1]).decode())' "$RUNNER_TEMP/price-editor-boundary-hook.php" > "$RUNNER_TEMP/price-editor-boundary-embedded.php"
+          php -l "$RUNNER_TEMP/price-editor-boundary-embedded.php"
 
   collect-production:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
