@@ -3317,14 +3317,14 @@ def execute(command: dict, source_root: Path) -> dict:
                            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30)
             key.unlink(missing_ok=True);known.unlink(missing_ok=True)
 
-    remote = passive_fuel_readiness.remote_program(REMOTE, command) if command['mode'] in passive_fuel_readiness.MODES else REMOTE
-    compressed = zlib.compress(remote_with_owned_receipt(remote).encode(), 9)
-    encoded = base64.b64encode(compressed).decode()
-    remote_command = (
-        "python3 -c 'import base64,zlib;exec(zlib.decompress(base64.b64decode(\"" + encoded + "\")))'"
-    )
-    need(len(remote_command.encode()) <= 65536, 'remote_command_size')
     try:
+        remote = passive_fuel_readiness.remote_program(REMOTE, command) if command['mode'] in passive_fuel_readiness.MODES else REMOTE
+        compressed = zlib.compress(remote_with_owned_receipt(remote).encode(), 9)
+        encoded = base64.b64encode(compressed).decode()
+        remote_command = (
+            "python3 -c 'import base64,zlib;exec(zlib.decompress(base64.b64decode(\"" + encoded + "\")))'"
+        )
+        need(len(remote_command.encode()) <= 65536, 'remote_command_size')
         run = subprocess.run(
             ['ssh',*options,'-l',user,host,remote_command],
             input=json.dumps(payload,separators=(',',':')), text=True,
