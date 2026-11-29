@@ -61,26 +61,26 @@ class Authorization(unittest.TestCase):
         self.env = dict(GITHUB_REPOSITORY=publish.REPO,GITHUB_REF='refs/heads/main',GITHUB_ACTOR='pyatkoff',
                         GITHUB_TRIGGERING_ACTOR='pyatkoff',GITHUB_ACTOR_ID='226193297',GITHUB_RUN_ATTEMPT='1',GITHUB_EVENT_NAME='issue_comment')
         self.event = dict(repository={'id':1345518271,'full_name':publish.REPO},sender={'id':226193297,'login':'pyatkoff'},
-                          action='created',issue={'number':4709},comment={'user':{'id':226193297},'author_association':'OWNER',
+                          action='created',issue={'number':5367},comment={'user':{'id':226193297},'author_association':'OWNER',
                           'body':f'/publish-search3-preview {SOURCE} {RELEASE} 456 123'})
 
     def test_owner_command(self):
         self.assertEqual(publish.checked_command(self.event,self.env)['artifact_id'],123)
 
-    def test_both_owner_command_receivers_follow_coordination_successor(self):
+    def test_owner_commands_accept_only_their_own_journal(self):
         repair_env = {**self.env, 'GITHUB_SHA': 'd' * 40}
-        for number in (4709, 4217, 3419, 2530, 996, 997, 1646):
+        for number in (5367, 4709, 5354, 5360, 4217, 3419, 2530, 996, 997, 1646):
             event = copy.deepcopy(self.event)
             event['issue']['number'] = number
             with self.subTest(issue=number, command='publish'):
-                if number == publish.COORDINATION_ISSUE:
+                if number == 5367:
                     self.assertEqual(publish.checked_command(event, self.env)['artifact_id'], 123)
                 else:
                     with self.assertRaisesRegex(ValueError, 'coordinator_command_only'):
                         publish.checked_command(event, self.env)
             event['comment']['body'] = repair.PREFIX + repair_env['GITHUB_SHA']
             with self.subTest(issue=number, command='recovery'):
-                if number == publish.COORDINATION_ISSUE:
+                if number == 4709:
                     self.assertEqual(repair.checked_repair(event, repair_env), repair_env['GITHUB_SHA'])
                 else:
                     with self.assertRaisesRegex(ValueError, 'coordinator_only'):
@@ -97,6 +97,7 @@ class Authorization(unittest.TestCase):
             for command in ('publish', 'recovery'):
                 event = copy.deepcopy(self.event)
                 if command == 'recovery':
+                    event['issue']['number'] = 4709
                     event['comment']['body'] = repair.PREFIX + env['GITHUB_SHA']
                 parent = event
                 parts = name.split('.')
@@ -109,13 +110,16 @@ class Authorization(unittest.TestCase):
                     else:
                         repair.checked_repair(event, env)
 
-    def test_workflow_coordination_guards_match_shared_authorization(self):
+    def test_workflow_coordination_guards_match_each_handler(self):
         root = Path(__file__).resolve().parents[1] / '.github/workflows'
-        # Both owner-only commands use one successor. Independent recovery
-        # operation and protected files remain unchanged; only its route moves.
-        publish_guards = re.findall(r'github\.event\.issue\.number == (\d+)',
-                                    (root / 'deploy-search3-whole-site-preview.yml').read_text())
-        self.assertEqual(publish_guards, ['4709', '4709'])
+        workflow = (root / 'deploy-search3-whole-site-preview.yml').read_text()
+        publish_job, repair_job = workflow.split('  publish-preview:', 1)[1].split('  restore-lead-route:', 1)
+        for job, issue, prefix in (
+            (publish_job, publish.PUBLISH_COORDINATION_ISSUE, publish.PREFIX),
+            (repair_job, repair.REPAIR_COORDINATION_ISSUE, repair.PREFIX),
+        ):
+            self.assertEqual(re.findall(r'github\.event\.issue\.number == (\d+)', job), [str(issue)])
+            self.assertIn(f"startsWith(github.event.comment.body, '{prefix}')", job)
         for name in ('create-search3-local-preview.yml', 'inspect-search3-local-preview.yml'):
             with self.subTest(workflow=name):
                 guards = re.findall(r'github\.event\.issue\.number == (\d+)', (root / name).read_text())
@@ -128,7 +132,6 @@ class Authorization(unittest.TestCase):
         update_guards = re.findall(r'github\.event\.issue\.number == (\d+)',
                                   (root / 'update-search3-local-preview.yml').read_text())
         self.assertEqual(update_guards, ['5360', '5354'])
-        self.assertEqual(publish.COORDINATION_ISSUE, 4709)
 
     def test_manual(self):
         self.env['GITHUB_EVENT_NAME']='workflow_dispatch'
@@ -363,6 +366,7 @@ class LeadRouteRecovery(unittest.TestCase):
         fixture_auth = Authorization(); fixture_auth.setUp()
         env = {**fixture_auth.env, 'GITHUB_SHA': 'd' * 40}
         event = copy.deepcopy(fixture_auth.event)
+        event['issue']['number'] = 4709
         event['comment']['body'] = repair.PREFIX + env['GITHUB_SHA']
         self.assertEqual(repair.checked_repair(event, env), env['GITHUB_SHA'])
         for key, value in [('GITHUB_SHA', 'e' * 40), ('GITHUB_RUN_ATTEMPT', '2'),
