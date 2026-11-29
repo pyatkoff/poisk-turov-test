@@ -246,6 +246,29 @@ jobs:
           python3 "$ops/build-monitor-price-hook.py" "$RUNNER_TEMP/price-adapter-v1-hook.php"
           php -l "$RUNNER_TEMP/price-adapter-v1-hook.php"
           echo PRICE_ADAPTER_V1_SCRATCH_ONLY_OK
+      - name: Extract standalone PRICE core without changing installed bundle bytes
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          preview="$RUNNER_TEMP/price-observation-extraction"
+          isolated="$RUNNER_TEMP/price-observation-isolated"
+          git -C hotel-price-publisher worktree add --detach "$preview" HEAD
+          git -C "$preview" apply --check "$GITHUB_WORKSPACE/tests/price-core/price-observation-extraction-preview.diff"
+          git -C "$preview" apply "$GITHUB_WORKSPACE/tests/price-core/price-observation-extraction-preview.diff"
+          ops="$preview/tools/direct_demand/operations"
+          mkdir -p "$isolated"
+          for f in monitor-price-contract.php monitor-price-hook-contract.php monitor-price-observation-reader.php monitor-price-observation-core.php; do
+            cp "$ops/$f" "$isolated/"
+          done
+          php "$ops/test-price-core-extracted.php" "$isolated/monitor-price-observation-core.php" "$GITHUB_WORKSPACE/hotel-price-publisher/tools/direct_demand/operations/monitor-price-after-collection.php"
+          php "$ops/test-monitor-price-hook.php"
+          php "$ops/test-monitor-price-driver-reliability.php"
+          php "$ops/test-monitor-price-nightly-policy.php"
+          python3 "$ops/build-monitor-price-hook.py" "$RUNNER_TEMP/price-extracted-hook.php"
+          php -l "$RUNNER_TEMP/price-extracted-hook.php"
+          cmp "$RUNNER_TEMP/monitor-price-hook.php" "$RUNNER_TEMP/price-extracted-hook.php"
+          echo PRICE_CORE_EXTRACTION_BYTE_IDENTICAL_OK
       - name: Replay PRICE compatibility against exact historical MAX trees
         if: github.event_name == 'pull_request'
         shell: bash
