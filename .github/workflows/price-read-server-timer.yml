@@ -1,4 +1,4 @@
-name: Verify installed HTTP 404 handling against the TOP500 queue
+name: Read installed PRICE and the HTTP 404 recovery cohort
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '6e775e10730a3647fbf83003c97a11a026b9a572'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e170ffe683290da0ab438cfa119bec7933b1f9f7'
     runs-on: ubuntu-latest
     timeout-minutes: 28
     steps:
@@ -117,6 +117,16 @@ jobs:
               $continued = $pdo->prepare("SELECT status, COUNT(*) AS logical_targets, COUNT(DISTINCT search_id) AS search_ids FROM tour_matrix_collection_attempts WHERE criterion='hotel_batch' AND target_key LIKE 'monthly:%' AND search_id>0 AND started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND finished_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) GROUP BY status ORDER BY status");
               $continued->execute([1795985101, 1795986605, (int)$argv[1], (int)$argv[2]]);
               echo 'TOP500_PRIOR_SEARCH_CONTINUATION ',json_encode($continued->fetchAll(PDO::FETCH_ASSOC),JSON_THROW_ON_ERROR),PHP_EOL;
+              $previousExpired = $pdo->prepare("SELECT id,target_key,search_id,observations_written FROM tour_matrix_collection_attempts WHERE criterion='hotel_batch' AND target_key LIKE 'monthly:%' AND search_id>0 AND status='failure' AND started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND finished_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND error_text LIKE 'Tourvisor HTTP 404 after %' ORDER BY id LIMIT 40");
+              $previousExpired->execute([1795985101,1795986605,1795991402,1795992613]);
+              $expired = $previousExpired->fetchAll(PDO::FETCH_ASSOC);
+              $retry = $pdo->prepare("SELECT status, search_id, observations_written, UNIX_TIMESTAMP(finished_at) AS done FROM tour_matrix_collection_attempts WHERE target_key=? AND id>? AND started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) ORDER BY id LIMIT 20");
+              $renewed=[];
+              foreach($expired as $target){
+                  $retry->execute([$target['target_key'],(int)$target['id'],(int)$argv[1],(int)$argv[2]]);
+                  $renewed[]=['previous_rows'=>(int)$target['observations_written'],'retry'=>array_map(static fn(array $row):array=>['status'=>$row['status'],'fresh_search'=>(int)$row['search_id']>0&&(int)$row['search_id']!==(int)$target['search_id'],'rows'=>(int)$row['observations_written'],'done'=>$row['done']===null?null:gmdate('c',(int)$row['done'])],$retry->fetchAll(PDO::FETCH_ASSOC))];
+              }
+              echo 'TOP500_HTTP404_RENEWAL ',json_encode(['original_targets'=>count($expired),'original_searches'=>count(array_unique(array_column($expired,'search_id'))),'targets'=>$renewed],JSON_THROW_ON_ERROR),PHP_EOL;
               $pdo->exec('ROLLBACK');
               $diagnoses = [];
               foreach ($incompleteRows as $row) {
