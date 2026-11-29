@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-function v2_seo_core_hotel_cohort_source_rows(PDO $pdo,int $limit=500): array
+function v2_seo_core_hotel_cohort_source_rows(PDO $pdo,int $limit=500,?string $asOf=null): array
 {
     $limit=max(1,min(500,$limit));
     $sql="SELECT
@@ -26,5 +26,11 @@ function v2_seo_core_hotel_cohort_source_rows(PDO $pdo,int $limit=500): array
      GROUP BY h.id,h.country_id,h.name,h.slug,c.slug,c.name,h.country_name
      ORDER BY observation_count DESC,last_observed_at DESC,h.id ASC
      LIMIT {$limit}";
+    if ($asOf !== null) {
+        $sql = str_replace(['NOW()', 'CURDATE()'], ['CAST(? AS DATETIME)', 'DATE(?)'], $sql);
+        $statement = $pdo->prepare($sql);
+        $statement->execute([$asOf, $asOf]);
+        return $statement->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    }
     return $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC)?:[];
 }
