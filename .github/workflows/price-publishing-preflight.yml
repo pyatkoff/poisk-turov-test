@@ -1,0 +1,98 @@
+name: PRICE publishing compatibility
+# Independent, read-only reusable workflow. This draft must not be used as
+# production admission until independently accepted and enforced by a trusted
+# release controller or organization ruleset. A success is never write admission.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-price-surface:
+    name: Verify PRICE publishing surface
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Require actual MAX pull request identity
+        env:
+          CALLER_REPOSITORY: ${{ github.repository }}
+          CALLER_EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CANDIDATE_SHA: ${{ github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$CALLER_REPOSITORY" = pyatkoff/max-search-bot
+          test "$CALLER_EVENT" = pull_request
+          test "$BASE_REF" = main
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
+          for sha in "$CANDIDATE_SHA" "$BASE_SHA" "$HEAD_SHA"; do
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          done
+      - name: Checkout independent PRICE verifier
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/poisk-turov-test
+          ref: ac246e24d10b0c497f2a9b29cd2e1ffc33504cef
+          path: trusted-price-verifier
+          persist-credentials: false
+      - name: Checkout exact reviewed PRICE carrier
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: b111df1fb4b2003970142b30a54ae459b750903f
+          path: trusted-price-carrier
+          persist-credentials: false
+      - name: Build and verify trusted PRICE bundle
+        run: |
+          set -euo pipefail
+          test "$(git -C trusted-price-verifier rev-parse HEAD)" = ac246e24d10b0c497f2a9b29cd2e1ffc33504cef
+          test "$(git -C trusted-price-carrier rev-parse HEAD)" = b111df1fb4b2003970142b30a54ae459b750903f
+          python3 trusted-price-carrier/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/price-reviewed-hook.php"
+          test "$(sha256sum "$RUNNER_TEMP/price-reviewed-hook.php" | cut -d' ' -f1)" = 2f9311b5206b37bb567dc7df5f258f730e01133bd40cf432d43301b721c947c8
+      - name: Fetch candidate as Git objects and prove its parents
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CANDIDATE_SHA: ${{ github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          repo="$RUNNER_TEMP/max-candidate.git"
+          git init --bare "$repo"
+          git -C "$repo" remote add origin https://github.com/pyatkoff/max-search-bot.git
+          git -C "$repo" config remote.origin.promisor true
+          git -C "$repo" config remote.origin.partialclonefilter blob:none
+          git -C "$repo" fetch --no-tags --filter=blob:none origin "refs/pull/$PR_NUMBER/merge:refs/heads/candidate"
+          test "$(git -C "$repo" rev-parse refs/heads/candidate)" = "$CANDIDATE_SHA"
+          test "$(git -C "$repo" rev-list --parents -n 1 "$CANDIDATE_SHA")" = "$CANDIDATE_SHA $BASE_SHA $HEAD_SHA"
+          test "$(git -C "$repo" rev-parse --is-shallow-repository)" = false
+      - name: Reject real historical incompatible MAX tree
+        run: |
+          set -euo pipefail
+          repo="$RUNNER_TEMP/max-candidate.git"
+          candidate=4434e628bb3c5d636f7440beb1a16cdcb90a5f48
+          if ! git -C "$repo" cat-file -e "$candidate^{commit}"; then
+            git -C "$repo" fetch --no-tags --filter=blob:none origin "$candidate"
+          fi
+          result="$RUNNER_TEMP/price-incompatible-tree.json"
+          status=0
+          python3 trusted-price-verifier/tests/price-core/price-publishing-preflight.py --repo "$repo" --candidate "$candidate" --bundle "$RUNNER_TEMP/price-reviewed-hook.php" --digest 2f9311b5206b37bb567dc7df5f258f730e01133bd40cf432d43301b721c947c8 > "$result" || status=$?
+          cat "$result"
+          test "$status" = 1
+          python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["ancestry_checked"] is True and r["compatible"] is False and r["write_admission"] is False and r["checked"]==23 and [m["path"] for m in r["mismatches"]]==["services/ChannelPostRegistryService.php"]' "$result"
+      - name: Require compatibility of the exact PR merge candidate
+        env:
+          CANDIDATE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          result="$RUNNER_TEMP/price-compatible-tree.json"
+          status=0
+          python3 trusted-price-verifier/tests/price-core/price-publishing-preflight.py --repo "$RUNNER_TEMP/max-candidate.git" --candidate "$CANDIDATE_SHA" --bundle "$RUNNER_TEMP/price-reviewed-hook.php" --digest 2f9311b5206b37bb567dc7df5f258f730e01133bd40cf432d43301b721c947c8 > "$result" || status=$?
+          cat "$result"
+          test "$status" = 0
+          python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["candidate_sha"]==sys.argv[2] and r["ancestry_checked"] is True and r["compatible"] is True and r["write_admission"] is False and r["checked"]==23 and not r["mismatches"]' "$result" "$CANDIDATE_SHA"
+          echo PRICE_MAX_PREFLIGHT_OK
