@@ -48,7 +48,7 @@ if ($comparisonEvidence) {
         'ranked_row_count' => count($rankedRows),
         'report_row_count' => $result['count'],
         'ranked_rows_sha256' => hash('sha256', json_encode($rankedRows, $jsonFlags)),
-        'report_sha256' => hash('sha256', $report),
+        'report_sha256' => hash('sha256', $report . "\n"),
         'query_elapsed_ms' => round($queryElapsedMs, 3),
     ], $jsonFlags);
 }
