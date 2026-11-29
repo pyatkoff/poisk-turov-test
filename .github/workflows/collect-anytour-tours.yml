@@ -228,6 +228,24 @@ jobs:
       - name: Verify standalone PRICE observation parity (fixtures only)
         if: github.event_name == 'pull_request'
         run: php tests/price-core/test-price-core-observations.php
+      - name: Verify versioned PRICE manifest adapter (scratch carrier only)
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          preview="$RUNNER_TEMP/price-adapter-v1-preview"
+          git -C hotel-price-publisher worktree add --detach "$preview" HEAD
+          git -C "$preview" apply --check "$GITHUB_WORKSPACE/tests/price-core/price-adapter-v1-preview.diff"
+          git -C "$preview" apply "$GITHUB_WORKSPACE/tests/price-core/price-adapter-v1-preview.diff"
+          ops="$preview/tools/direct_demand/operations"
+          php -l "$ops/monitor-price-hook-contract.php"
+          php -l "$ops/monitor-price-after-collection.php"
+          php "$ops/test-price-adapter-v1.php"
+          php "$ops/test-monitor-price-hook.php"
+          php "$ops/test-monitor-price-driver-reliability.php"
+          python3 "$ops/build-monitor-price-hook.py" "$RUNNER_TEMP/price-adapter-v1-hook.php"
+          php -l "$RUNNER_TEMP/price-adapter-v1-hook.php"
+          echo PRICE_ADAPTER_V1_SCRATCH_ONLY_OK
 
   collect-production:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
