@@ -1,4 +1,4 @@
-name: Read 06:30 TOP500 receipt and editor state
+name: Read 07:45 server timer and original PRICE state
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'bc4a005ca7df64e2c2449e46376dce039de36faf'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '433b037ad3392a639677a6468579fb9cd7966d58'
     runs-on: ubuntu-latest
     timeout-minutes: 28
     steps:
