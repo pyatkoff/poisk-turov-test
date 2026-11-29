@@ -1,4 +1,4 @@
-name: Read TOP500 cycle and original PRICE after APP release 1797
+name: Read the current TOP500 receipt and original PRICE blocker
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '868bf811b47428511ddf31317058df0ca2f21aea'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '413e452c91b39e3c87a7e9c586e5b3f01debd241'
     runs-on: ubuntu-latest
     timeout-minutes: 28
     steps:
