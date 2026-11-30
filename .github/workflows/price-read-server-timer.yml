@@ -1,4 +1,4 @@
-name: Read installed PRICE and the HTTP 404 recovery cohort
+name: Read the original PRICE partial write and all four public surfaces
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,9 +7,9 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '95e0a24ea42eadec0844ba8d704682543d36a085'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '0d4700dc8bfce46f67da3827b8edd4b2ea2ced44'
     runs-on: ubuntu-latest
-    timeout-minutes: 28
+    timeout-minutes: 6
     steps:
       - name: Prepare unchanged server connection and host pin
         env:
@@ -50,7 +50,7 @@ jobs:
               require_once 'db-v1.php';
               $pdo = v2_data_db();
               $check = $pdo->prepare('SELECT IS_USED_LOCK(?) IS NOT NULL');
-              $limit = microtime(true) + 420;
+              $limit = microtime(true) + 10;
               $previous = null;
               $lastOutput = 0.0;
               do {
@@ -227,7 +227,27 @@ jobs:
                   raise RuntimeError('journal_record_exceeds_bound')
               return json.loads(lines[-1])
 
-          with open_read(journal)[0] as global_file:
+          def pin_journal(stream, before, path):
+              if not 0 < before.st_size <= 3_000_000_000:
+                  raise RuntimeError('journal_size_exceeds_bound')
+              stream.seek(0)
+              digest = hashlib.sha256()
+              lines = size = 0
+              while block := stream.read(2_097_152):
+                  size += len(block)
+                  if size > before.st_size:
+                      raise RuntimeError('journal_grew')
+                  digest.update(block)
+                  lines += block.count(b'\n')
+              after, named = os.fstat(stream.fileno()), path.stat()
+              def identity(st):
+                  return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+              if size != before.st_size or identity(after) != identity(before) or identity(named) != identity(before):
+                  raise RuntimeError('journal_changed_during_read')
+              return {'sha256': digest.hexdigest(), 'bytes': size, 'lines': lines}
+
+          global_file, global_stat = open_read(journal)
+          with global_file:
               state = last_record(global_file, os.fstat(global_file.fileno()))
               pending = state.get('pending')
               cycle = state.get('nightly_cycle')
@@ -237,6 +257,10 @@ jobs:
                   'nightly_cycle': {k:cycle.get(k) for k in ('collector_run_id','state','started_at','finished_at','updated_pairs','scanned_pairs')} if cycle else None,
                   'pending': None,
               }
+              if (pending or {}).get('tourvisor_hotel_id') == 61623 and (cycle or {}).get('collector_run_id') == '45930672851':
+                  result['original_global_pin'] = pin_journal(global_file, global_stat, journal)
+                  result['completed_count'] = len(state.get('completed') or {})
+                  result['holds_count'] = len(state.get('holds') or {})
               if pending:
                   operation = pending['operation']
                   if not re.fullmatch(r'commercial-monitor-price-h[1-9][0-9]*-[a-f0-9]{64}',operation):
@@ -258,6 +282,8 @@ jobs:
                           posts = child.get('posts') or {}
                           result['pending']['child'] = {
                               'sha256':hashlib.sha256(raw).hexdigest(),
+                              'bytes':len(raw),'lines':raw.count(b'\n'),
+                              'manifest_hash':child.get('manifest_hash'),
                               'complete':child.get('complete'),
                               'terminal':(child.get('terminal') or {}).get('state'),
                               'posts':{key.split(':',1)[0]: val.get('state') for key,val in posts.items()},
@@ -303,6 +329,8 @@ jobs:
                       'state'=>$p['state'],
                       'read_failure_confirmation_eligible'=>$platform === 'max'
                           ? ChannelPostRegistryService::maxReadFailureConfirmationEligible($p) : null,
+                      'caption_plain_sha256'=>hash('sha256', trim((string)preg_replace('/\s+/u', ' ', (string)($p['snapshot']['text'] ?? '')))),
+                      'button_url_sha256'=>hash('sha256', (string)ChannelPostButtonTransport::buttonUrl($p)),
                       'retained_record_id'=>$meta['monitor_price_record_id'] ?? null,
                       'observed_at'=>$meta['monitor_price_observed_at_relative'] ?? null,
                   ];
@@ -372,6 +400,54 @@ jobs:
               exit(1);
           }
           PHP
+
+      - name: Read public Telegram embed by exact channel and message ID
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from hashlib import sha256
+          from html import unescape
+          import json
+          import re
+          from urllib.error import HTTPError, URLError
+          from urllib.request import Request, urlopen
+
+          url = 'https://t.me/any_toour/871?embed=1&mode=tme'
+          proof = {'post': 'https://t.me/any_toour/871'}
+          try:
+              with urlopen(Request(url, headers={'User-Agent': 'Mozilla/5.0'}), timeout=20) as response:
+                  proof['http'] = response.status
+                  if response.url != url:
+                      raise ValueError('unexpected_redirect')
+                  raw = response.read(1000001)
+              if len(raw) > 1000000:
+                  raise ValueError('response_too_large')
+              document = raw.decode('utf-8')
+              identities = re.findall(r'data-post="([^"]+)"', document)
+              captions = re.findall(r'<div class="tgme_widget_message_text[^"]*"[^>]*>(.*?)</div>', document, re.S)
+              if identities != ['any_toour/871'] or len(captions) != 1:
+                  raise ValueError('identity_or_caption_unavailable')
+              caption = unescape(re.sub(r'<[^>]+>', ' ', captions[0]))
+              if 'InterContinental Phu Quoc Long Beach Resort' not in caption:
+                  raise ValueError('hotel_changed')
+              prices = re.findall(r'(?<!\d)\d{3}[\s\u00a0\u202f]?\d{3}\s*₽', caption)
+              proof['amounts_rub'] = [int(re.sub(r'\D', '', amount)) for amount in prices]
+              proof['dates'] = re.findall(r'\b\d{2}\.\d{2}\.\d{4}\b', caption)
+              proof['caption_plain_sha256'] = sha256(' '.join(caption.split()).encode()).hexdigest()
+              keyboard = re.findall(r'<a\s+[^>]*class="[^"]*tgme_widget_message_inline_button[^"]*"[^>]*>', document)
+              links = [unescape(url) for tag in keyboard for url in re.findall(r'href="([^"]+)"', tag)]
+              proof['button_url_sha256'] = sha256(links[0].encode()).hexdigest() if len(links) == 1 else None
+              proof['one_photo'] = document.count('class="tgme_widget_message_photo_wrap ') == 1
+              proof['identity_confirmed'] = True
+          except HTTPError as exc:
+              proof['http'] = exc.code
+              proof['error'] = 'public_post_unavailable'
+          except (URLError, TimeoutError):
+              proof['error'] = 'public_transport_unavailable'
+          except ValueError as exc:
+              proof['error'] = str(exc)
+          print('PRICE_ORIGINAL_TELEGRAM_EFFECT', json.dumps(proof))
+          PY
 
       - name: Cleanup connection material
         if: always()
