@@ -1,0 +1,272 @@
+diff --git a/tools/direct_demand/operations/monitor-price-after-collection.php b/tools/direct_demand/operations/monitor-price-after-collection.php
+--- a/tools/direct_demand/operations/monitor-price-after-collection.php
++++ b/tools/direct_demand/operations/monitor-price-after-collection.php
+@@ -214,30 +214,7 @@
+     return array_merge(...$groups);
+ }
+ 
+-/** Same saved monitor reader and identity checks for ordinary and smaller requests. */
+-function hook_snapshot_batch(array $ids,DateTimeImmutable $today,callable $read):array {
+-    $query=['tourvisorHotelIds'=>$ids,'departureId'=>1,'dateFrom'=>$today->modify('+1 day')->format('Y-m-d'),'dateTo'=>$today->modify('first day of this month')->modify('+12 months')->modify('-1 day')->format('Y-m-d')];
+-    $url='https://anytoour.ru/data/hotel-monitor-prices-read-v1.php?'.http_build_query($query,'','&',PHP_QUERY_RFC3986);
+-    $payload=json_decode($read($url),true,64,JSON_THROW_ON_ERROR);
+-    $snapshots=[];
+-    foreach($ids as $tv)$snapshots[$tv]=monitor_hook_source($payload,$tv,$url);
+-    return $snapshots;
+-}
+-function hook_snapshots(array $roster,DateTimeImmutable $today,?callable $read=null):array {
+-    $read??='hook_get';
+-    $snapshots=[];
+-    foreach(array_chunk(array_column($roster,'tourvisor_hotel_id'),25) as $ids){
+-        try{
+-            $snapshots+=hook_snapshot_batch($ids,$today,$read);
+-        }catch(RuntimeException $error){
+-            // Retry only the failed read, once in smaller groups. A missing
+-            // identity or a failed smaller read still prevents publication.
+-            if($error->getMessage()!=='hook_http_read_failed'||count($ids)<=5)throw $error;
+-            foreach(array_chunk($ids,5) as $smaller)$snapshots+=hook_snapshot_batch($smaller,$today,$read);
+-        }
+-    }
+-    return $snapshots;
+-}
++require_once __DIR__.'/monitor-price-observation-reader.php';
+ function hook_output_and_exit(array $out,$lock=null):void {
+     $out=array_replace($out,monitor_hook_result_summary($out));
+     if(is_resource($lock)){flock($lock,LOCK_UN);fclose($lock);}
+diff --git a/tools/direct_demand/operations/build-monitor-price-hook.py b/tools/direct_demand/operations/build-monitor-price-hook.py
+--- a/tools/direct_demand/operations/build-monitor-price-hook.py
++++ b/tools/direct_demand/operations/build-monitor-price-hook.py
+@@ -11,7 +11,12 @@
+ hook_contract = source('monitor-price-hook-contract.php').replace("require_once __DIR__.'/monitor-price-contract.php';", '')
+ editor = source('update-commercial-price-20261104-remaining1.php').replace("require_once __DIR__.'/monitor-price-contract.php';", '')
+ writer = source('publish-commercial-channel-hotel-feeds-20261103-1.php').replace("require_once __DIR__.'/monitor-price-contract.php';", '')
+-driver = source('monitor-price-after-collection.php').replace("require_once __DIR__.'/monitor-price-hook-contract.php';", '')
++driver = source('monitor-price-after-collection.php').replace("require_once __DIR__.'/monitor-price-hook-contract.php';", '')
++reader_marker = "require_once __DIR__.'/monitor-price-observation-reader.php';\n"
++reader_header = "require_once __DIR__.'/monitor-price-hook-contract.php';\n"
++reader = source('monitor-price-observation-reader.php')
++assert driver.count(reader_marker) == 1 and reader.startswith(reader_header)
++driver = driver.replace(reader_marker, reader[len(reader_header):], 1)
+ pins_source = editor.split('$accepted=[', 1)[1].split('foreach($accepted as', 1)[0]
+ pins = dict(re.findall(r'''["']([^"']+\.php|migrations/[^"']+\.sql)["']\s*=>\s*["']([a-f0-9]{40})["']''', pins_source))
+ assert len(pins) == 23
+diff --git a/tools/direct_demand/operations/test-monitor-price-hook.php b/tools/direct_demand/operations/test-monitor-price-hook.php
+--- a/tools/direct_demand/operations/test-monitor-price-hook.php
++++ b/tools/direct_demand/operations/test-monitor-price-hook.php
+@@ -47,7 +47,7 @@
+     .'</offers></shop></yml_catalog>';
+ $publicationDriver=file_get_contents(__DIR__.'/monitor-price-after-collection.php');
+ $priorityStart=strpos($publicationDriver,'function hook_publication_order(');
+-$priorityEnd=strpos($publicationDriver,'/** Same saved monitor reader',$priorityStart===false?0:$priorityStart);
++$priorityEnd=strpos($publicationDriver,"require_once __DIR__.'/monitor-price-observation-reader.php';",$priorityStart===false?0:$priorityStart);
+ monitor_price_require($priorityStart!==false&&$priorityEnd!==false,'hook_publication_priority_source_missing');
+ eval(substr($publicationDriver,$priorityStart,$priorityEnd-$priorityStart));
+ $rows=[];
+@@ -105,10 +105,8 @@
+ hook_test_reject(static fn()=>monitor_price_confirmed_journal($expiryJournal,$expiryBinding,$export+36*3600-10),
+     'confirmed_selected_price_accepted_at_cutoff');
+ 
+-$snapshotStart=strpos($publicationDriver,'function hook_snapshot_batch(');
+-$snapshotEnd=strpos($publicationDriver,'function hook_output_and_exit(',$snapshotStart===false?0:$snapshotStart);
+-hook_test_check($snapshotStart!==false&&$snapshotEnd!==false,'hook_snapshot_reader_source_missing');
+-eval(substr($publicationDriver,$snapshotStart,$snapshotEnd-$snapshotStart));
++hook_test_check(str_contains($publicationDriver,"require_once __DIR__.'/monitor-price-observation-reader.php';"),'hook_snapshot_reader_source_missing');
++require_once __DIR__.'/monitor-price-observation-reader.php';
+ $readScope=[];
+ $fixtureReader=static function(string $url)use(&$readScope):string {
+     parse_str(parse_url($url,PHP_URL_QUERY),$query);
+diff --git a/tools/direct_demand/operations/monitor-price-observation-reader.php b/tools/direct_demand/operations/monitor-price-observation-reader.php
+new file mode 100644
+--- /dev/null
++++ b/tools/direct_demand/operations/monitor-price-observation-reader.php
+@@ -0,0 +1,27 @@
++<?php
++declare(strict_types=1);
++require_once __DIR__.'/monitor-price-hook-contract.php';
++/** Same saved monitor reader and identity checks for ordinary and smaller requests. */
++function hook_snapshot_batch(array $ids,DateTimeImmutable $today,callable $read):array {
++    $query=['tourvisorHotelIds'=>$ids,'departureId'=>1,'dateFrom'=>$today->modify('+1 day')->format('Y-m-d'),'dateTo'=>$today->modify('first day of this month')->modify('+12 months')->modify('-1 day')->format('Y-m-d')];
++    $url='https://anytoour.ru/data/hotel-monitor-prices-read-v1.php?'.http_build_query($query,'','&',PHP_QUERY_RFC3986);
++    $payload=json_decode($read($url),true,64,JSON_THROW_ON_ERROR);
++    $snapshots=[];
++    foreach($ids as $tv)$snapshots[$tv]=monitor_hook_source($payload,$tv,$url);
++    return $snapshots;
++}
++function hook_snapshots(array $roster,DateTimeImmutable $today,?callable $read=null):array {
++    $read??='hook_get';
++    $snapshots=[];
++    foreach(array_chunk(array_column($roster,'tourvisor_hotel_id'),25) as $ids){
++        try{
++            $snapshots+=hook_snapshot_batch($ids,$today,$read);
++        }catch(RuntimeException $error){
++            // Retry only the failed read, once in smaller groups. A missing
++            // identity or a failed smaller read still prevents publication.
++            if($error->getMessage()!=='hook_http_read_failed'||count($ids)<=5)throw $error;
++            foreach(array_chunk($ids,5) as $smaller)$snapshots+=hook_snapshot_batch($smaller,$today,$read);
++        }
++    }
++    return $snapshots;
++}
+diff --git a/tools/direct_demand/operations/monitor-price-observation-core.php b/tools/direct_demand/operations/monitor-price-observation-core.php
+new file mode 100644
+--- /dev/null
++++ b/tools/direct_demand/operations/monitor-price-observation-core.php
+@@ -0,0 +1,28 @@
++<?php
++declare(strict_types=1);
++// Pure observation projection; caller supplies a read-only response source. Never a write permit.
++if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
++require_once __DIR__.'/monitor-price-observation-reader.php';
++function price_core_scan(array $rows, callable $read, int $now): array {
++    $ids=array_column($rows,'tourvisor_hotel_id');
++    if(count($ids)!==count($rows)||count($ids)<1||count($ids)>1000||count(array_unique($ids))!==count($ids)) throw new RuntimeException('invalid_roster');
++    foreach($ids as $id) if(!is_int($id)||$id<=0) throw new RuntimeException('invalid_id');
++    $today=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0);
++    $snapshots=hook_snapshots($rows,$today,$read);
++    $result=['mode'=>'observation_only','publication_authorized'=>false,'as_of'=>$now,'scanned'=>count($ids),'fresh'=>[],'deferred'=>[]];
++    foreach($ids as $id){
++        $snapshot=$snapshots[$id];
++        if(($snapshot['item']['state']??'')==='no_fresh_observation'){$result['deferred'][$id]='no_fresh_observation';continue;}
++        // Match the observation-only projection of the existing driver.
++        // A bad observation is local; an incomplete batch still aborts above.
++        try {
++            $price=monitor_price_observation($snapshot,$id,$now);
++            $result['fresh'][$id]=$price;
++        } catch (Throwable $e) {
++            $reason=$e->getMessage();
++            if(str_contains($reason,'unresolved')||str_contains($reason,'incomplete')||str_ends_with($reason,'_stop'))throw $e;
++            $result['deferred'][$id]=preg_match('/\A[a-z0-9_]+\z/D',$reason)?$reason:'hook_candidate_invalid';
++        }
++    }
++    return $result;
++}
+diff --git a/tools/direct_demand/operations/test-price-core-extracted.php b/tools/direct_demand/operations/test-price-core-extracted.php
+new file mode 100644
+--- /dev/null
++++ b/tools/direct_demand/operations/test-price-core-extracted.php
+@@ -0,0 +1,125 @@
++<?php
++declare(strict_types=1);
++// Fixtures only. Compare the observation stage against the actual driver reader;
++// never include the driver's main, APP config, registry, editor or feed writer.
++if(count($argv)!==3)throw new RuntimeException('isolated_core_and_reference_driver_required');
++require_once $argv[1];
++$driver=(string)file_get_contents($argv[2]);
++$start=strpos($driver,'function hook_snapshot_batch(');
++$end=strpos($driver,'function hook_output_and_exit(',$start===false?0:$start);
++if($start===false||$end===false||$end<=$start)throw new RuntimeException('reference_reader_missing');
++eval(str_replace(['hook_snapshot_batch','hook_snapshots'],['reference_snapshot_batch','reference_snapshots'],substr($driver,$start,$end-$start)));
++
++const FIXTURE_NOW=1795950000; // fixed replay clock; never interpreted as a live quote
++$checks=0;
++function check_core(bool $ok,string $name):void {
++    global $checks;
++    if(!$ok)throw new RuntimeException($name);
++    $checks++;
++    echo 'PASS '.$name.PHP_EOL;
++}
++function fixture_rows(int $n):array {
++    return array_map(static fn(int $id):array=>['tourvisor_hotel_id'=>$id],range(1,$n));
++}
++function fixture_payload(string $url,int $window):array {
++    parse_str((string)parse_url($url,PHP_URL_QUERY),$q);
++    $ids=array_map('intval',$q['tourvisorHotelIds']);
++    $items=[];
++    foreach($ids as $id){
++        $offer=['recordId'=>hash('sha256','fixture-'.$id),'tourvisorHotelId'=>$id,'departureId'=>1,'adults'=>2,
++            'childrenCount'=>0,'currency'=>'RUB','nights'=>7,'tourId'=>'fixture-'.$id,'roomType'=>'Standard',
++            'mealId'=>3,'departureDate'=>$q['dateFrom'],'price'=>100000+$id+0.25,'currentPriceVerified'=>false,
++            'fullPackagePriceVerified'=>false,'availabilityVerified'=>false,'fuelIncluded'=>null,
++            'source'=>'scheduled_monitor','priceKind'=>'listing_observation','ageSecondsAtExport'=>3600,
++            'expiresAt'=>gmdate('c',FIXTURE_NOW+600)];
++        $items[]=['tourvisorHotelId'=>$id,'state'=>'observed','offers'=>[$offer]];
++    }
++    return ['ok'=>true,'format'=>'anytour-hotel-monitor-prices-v1','identityNamespace'=>'tourvisor',
++        'source'=>'scheduled_monitor','observationWindowHours'=>$window,'supplierRequests'=>0,'writes'=>0,
++        'timeBasis'=>'database-relative; stored observation timezone is not asserted','generatedAt'=>gmdate('c',FIXTURE_NOW),
++        'scope'=>['tourvisorHotelIds'=>$ids,'departureId'=>1,'adults'=>2,'childrenCount'=>0,'currency'=>'RUB',
++            'nightsFrom'=>5,'nightsTo'=>14,'dateFrom'=>$q['dateFrom'],'dateTo'=>$q['dateTo']],'items'=>$items];
++}
++function reader_fixture(array &$calls,string $mode,int $window=24):callable {
++    return static function(string $url)use(&$calls,$mode,$window):string {
++        parse_str((string)parse_url($url,PHP_URL_QUERY),$q);
++        $ids=array_map('intval',$q['tourvisorHotelIds']);$calls[]=$url;
++        $payload=fixture_payload($url,$window);
++        if(in_array($mode,['retry','retry_failure','retry_missing'],true)&&count($ids)>5&&$ids[0]===26)throw new RuntimeException('hook_http_read_failed');
++        if($mode==='retry_failure'&&$ids[0]===31)throw new RuntimeException('hook_http_read_failed');
++        if(($mode==='missing'||$mode==='retry_missing'&&$ids[0]===31))array_pop($payload['items']);
++        if($mode==='duplicate')$payload['items'][]=$payload['items'][0];
++        if($mode==='bad_json')return '{';
++        if($mode==='bad_export')$payload['ok']=false;
++        foreach($payload['items'] as &$item){
++            $id=$item['tourvisorHotelId'];
++            if($mode==='mixed'&&$id===2){$item['state']='no_fresh_observation';$item['offers']=[];}
++            if($mode==='mixed'&&$id===3)$item['offers'][0]['expiresAt']=gmdate('c',FIXTURE_NOW);
++            if($mode==='mixed'&&$id===4)$item['offers'][0]['tourvisorHotelId']=99999;
++            if($mode==='mixed'&&$id===5)$item['offers'][0]['price']=-1;
++            if($mode==='mixed'&&$id===6)$item['offers'][0]['availabilityVerified']=true;
++            if($mode==='window')$item['offers'][0]['ageSecondsAtExport']=25*3600;
++        }unset($item);
++        return json_encode($payload,JSON_THROW_ON_ERROR);
++    };
++}
++// Reference deliberately projects only the observation stage, not registry/holds/admission.
++function reference_scan(array $rows,callable $reader,int $now):array {
++    $today=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0);
++    $snapshots=reference_snapshots($rows,$today,$reader);$fresh=[];$deferred=[];
++    foreach($rows as $row){
++        $tv=$row['tourvisor_hotel_id'];$snapshot=$snapshots[$tv];
++        try{
++            if(($snapshot['item']['state']??'')==='no_fresh_observation'){$deferred[$tv]='no_fresh_observation';continue;}
++            $fresh[$tv]=monitor_price_observation($snapshot,$tv,$now);
++        }catch(Throwable $e){
++            if(str_contains($e->getMessage(),'unresolved')||str_contains($e->getMessage(),'incomplete')||str_ends_with($e->getMessage(),'_stop'))throw $e;
++            $deferred[$tv]=preg_match('/\A[a-z0-9_]+\z/D',$e->getMessage())?$e->getMessage():'hook_candidate_invalid';
++        }
++    }
++    return ['fresh'=>$fresh,'deferred'=>$deferred];
++}
++function compare_core(string $mode,int $n,int $window=24):array {
++    $a=[];$b=[];$rows=fixture_rows($n);
++    $old=reference_scan($rows,reader_fixture($a,$mode,$window),FIXTURE_NOW);
++    $new=price_core_scan($rows,reader_fixture($b,$mode,$window),FIXTURE_NOW);
++    check_core($old['fresh']===$new['fresh']&&$old['deferred']===$new['deferred']&&$a===$b,'parity_'.$mode.'_'.$window);
++    check_core($new['publication_authorized']===false&&$new['mode']==='observation_only'&&$new['scanned']===$n,'no_authorization_'.$mode.'_'.$window);
++    return [$new,$b];
++}
++function failure_of(callable $f):array {
++    try{$f();return ['none',''];}catch(Throwable $e){return [get_class($e),$e->getMessage()];}
++}
++function compare_failure(string $mode,int $n,string $reason,int $callCount):void {
++    $a=[];$b=[];$rows=fixture_rows($n);
++    $oldReader=reader_fixture($a,$mode);$newReader=reader_fixture($b,$mode);
++    $old=failure_of(static fn()=>reference_scan($rows,$oldReader,FIXTURE_NOW));
++    $new=failure_of(static fn()=>price_core_scan($rows,$newReader,FIXTURE_NOW));
++    check_core($old===$new&&$old[1]===$reason&&$a===$b&&count($a)===$callCount,'fail_closed_'.$mode);
++}
++[$full,$urls]=compare_core('normal',1000);
++check_core(count($full['fresh'])===1000&&count($urls)===40&&$full['fresh'][1000]['price']===101000.25,'1000_pairs_40_reads');
++[$mixed]=compare_core('mixed',7);
++check_core(array_keys($mixed['fresh'])===[1,7]&&$mixed['deferred']===[2=>'no_fresh_observation',3=>'monitor_price_expired',4=>'monitor_terms_invalid',5=>'monitor_price_invalid',6=>'monitor_verification_claim_invalid'],'mixed_keeps_independent_rows');
++[$retry,$urls]=compare_core('retry',60);
++$scopes=array_map(static function(string $url):array{parse_str((string)parse_url($url,PHP_URL_QUERY),$q);return array_map('intval',$q['tourvisorHotelIds']);},$urls);
++check_core(count($retry['fresh'])===60&&$scopes===[range(1,25),range(26,50),range(26,30),range(31,35),range(36,40),range(41,45),range(46,50),range(51,60)],'retry_only_failed_group');
++[$oldWindow]=compare_core('window',2,24);
++[$newWindow]=compare_core('window',2,36);
++check_core($oldWindow['fresh']===[]&&count($oldWindow['deferred'])===2&&count($newWindow['fresh'])===2,'24h_receipt_not_extended_to_36h');
++compare_failure('missing',30,'hook_monitor_identity_missing',1);
++compare_failure('duplicate',30,'hook_monitor_identity_missing',1);
++compare_failure('bad_json',30,'Syntax error',1);
++compare_failure('bad_export',30,'hook_monitor_read_failed',1);
++compare_failure('retry_failure',60,'hook_http_read_failed',4);
++compare_failure('retry_missing',60,'hook_monitor_identity_missing',4);
++foreach([[],[['tourvisor_hotel_id'=>1],['tourvisor_hotel_id'=>1]],fixture_rows(1001),[['tourvisor_hotel_id'=>'1']]] as $i=>$invalid){
++    $reads=0;$reader=static function()use(&$reads):string{$reads++;throw new RuntimeException('unexpected_read');};
++    $failure=failure_of(static fn()=>price_core_scan($invalid,$reader,FIXTURE_NOW));
++    check_core(in_array($failure[1],['invalid_roster','invalid_id'],true)&&$reads===0,'invalid_roster_'.$i);
++}
++check_core(!class_exists('ChannelPostRegistryService',false)&&!class_exists('ConversationDb',false)&&!function_exists('hook_child'),'no_publisher_loaded');
++check_core(!function_exists('hook_get')&&!function_exists('hook_runtime')&&!function_exists('hook_append'),'no_live_transport_or_journal_loaded');
++$included=array_map('basename',get_included_files());sort($included);
++check_core($included===['monitor-price-contract.php','monitor-price-hook-contract.php','monitor-price-observation-core.php','monitor-price-observation-reader.php','test-price-core-extracted.php'],'only_isolated_core_files_loaded');
++echo 'PRICE_CORE_EXTRACTED_OK checks='.$checks.' supplier_calls=0 writes=0'.PHP_EOL;

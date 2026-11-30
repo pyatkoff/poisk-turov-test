@@ -1,0 +1,158 @@
+diff --git a/tools/direct_demand/operations/update-commercial-price-20261104-remaining1.php b/tools/direct_demand/operations/update-commercial-price-20261104-remaining1.php
+--- a/tools/direct_demand/operations/update-commercial-price-20261104-remaining1.php
++++ b/tools/direct_demand/operations/update-commercial-price-20261104-remaining1.php
+@@ -1,7 +1,8 @@
+ <?php
+ declare(strict_types=1);
+ // Existing-message editor for the two authorized channels; never creates posts.
+-require_once __DIR__.'/monitor-price-contract.php';
++require_once __DIR__.'/monitor-price-contract.php';
++require_once __DIR__.'/monitor-price-editor-write-v1.php';
+ ini_set('display_errors','0');ini_set('log_errors','0');
+ $out=['operation'=>APPROVED_UPDATE_OPERATION,'mode'=>'update_existing_hotel_price_block','ok'=>false,'post_write_attempts'=>0,'price_block_updates'=>0,'channels'=>[]];
+ 
+@@ -223,58 +223,10 @@
+         }
+     }
+     $out['preflight_existing_messages']=count($plans);$out['configuration_write_attempts']=0;$out['content_edit_attempts']=0;$out['button_only_edit_attempts']=0;$out['posts']=[];
+-    foreach($plans as $key=>$plan){
+-        $out['current']=['platform'=>$plan['platform'],'logical_id'=>$plan['logical_id']];if(isset($state['posts'][$key])){$out['posts'][]=$state['posts'][$key]['receipt'];continue;}
+-        $platform=$plan['platform'];$t=$targets[$platform];$p=$registry->publication($plan['publication_id']);$c=$channels[$platform];need(is_array($p)&&(int)$p['version_id']===$plan['old_version_id']&&$p['state']==='sent'&&(int)$p['channel']['config_version']===2&&$p['channel']['button_text']===$payload['button_text']&&hash_equals((string)$p['start_payload'],(string)$plan['token']),'target_changed_before_edit');
+-        if($monitorMode){
+-            monitor_price_observation($payload['monitor_snapshot'],APPROVED_UPDATE_TOURVISOR_ID,time());
+-            need(($plan['price_link']['url']??null)===ChannelPostButtonTransport::buttonUrl($p),'monitor_price_link_target_changed');
+-        }
+-        $state['posts'][$key]=['state'=>'edit_started','plan'=>$plan,'edit_request_start_ms'=>(int)floor(microtime(true)*1000)];durable($lock,$state);$requestStart=$state['posts'][$key]['edit_request_start_ms'];
+-        if($platform==='telegram'){
+-            $body=['chat_id'=>$t['channel'],'message_id'=>$plan['message_id'],'reply_markup'=>json_encode(['inline_keyboard'=>[[['text'=>$payload['button_text'],'url'=>ChannelPostButtonTransport::buttonUrl($p)]]]],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)];
+-            if($plan['update_text']){$method='editMessageCaption';$body['caption']=$plan['text'];if($monitorMode)$body['caption_entities']=json_encode($plan['price_link']['telegram_entities'],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);$out['content_edit_attempts']++;$out['post_write_attempts']++;}else{$method='editMessageReplyMarkup';$out['button_only_edit_attempts']++;}
+-            $response=tg($method,$body);$state['posts'][$key]['provider_response']=$response;$state['posts'][$key]['state']='provider_response_recorded';durable($lock,$state);
+-            need($response['http']===200&&($response['data']['ok']??false)===true&&is_array($response['data']['result']??null),'telegram_edit_not_confirmed_no_retry');$message=$response['data']['result'];
+-            need((string)($message['chat']['id']??'')===$t['channel']&&(string)($message['message_id']??'')===$plan['message_id']&&($message['chat']['username']??'')==='any_toour','telegram_response_identity_changed');
+-            $snap=ChannelPostIncomingAdapter::telegramSnapshot($message);need(is_array($snap)&&snapshotMatches($p,$snap,$plan),'telegram_body_photo_button_mismatch');
+-            if($monitorMode)need(monitorEditorPriceLinkVerified('telegram',$message,$plan['text'],$plan['price_link']),'telegram_price_link_not_verified_no_retry');
+-            $snap['content_hash']=ChannelPostIncomingAdapter::contentFingerprint($snap,'',(string)$c['bot_url']);
+-            $snap['metadata']=array_replace($p['snapshot']['metadata']??[],$snap['metadata']??[]);
+-            $snap['metadata']['source_event_id']=$payload['operation'].':telegram:'.$plan['message_id'];
+-            $snap['metadata']['observation_kind']='authorized_admin_content_edit';
+-            $snap['metadata']=priceObservationMetadata($snap['metadata'],$payload,$monitorPrice);
+-            $p=$registry->registerPublication('anytour','telegram',$t['bot'],$t['channel'],$plan['message_id'],$snap);
+-            need(is_array($p)&&(int)$p['publication_id']===$plan['publication_id'],'telegram_registry_receive_failed');
+-            if($p['state']!=='sent'){$button=$automation->processPublication('anytour','telegram',$t['bot'],(int)$p['publication_id'],(int)$p['version_id']);$state['posts'][$key]['button_result']=$button;durable($lock,$state);need(($button['state']??'')==='sent','telegram_button_outcome_not_confirmed');}
+-            $p=$registry->publication($plan['publication_id']);need(is_array($p)&&$p['state']==='sent','telegram_registry_not_confirmed');
+-        }else{
+-            if($plan['update_text']){
+-                $parts=explode("\n",$plan['text'],2);$html='<b>'.htmlspecialchars($parts[0],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'</b>'.(isset($parts[1])?"\n".htmlspecialchars($parts[1],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'):'');$out['content_edit_attempts']++;$out['post_write_attempts']++;
+-                if($monitorMode)$html=$plan['price_link']['max_html'];
+-                // No attachments field: exact provider photo and existing keyboard are retained.
+-                $response=MaxTransport::request('https://platform-api2.max.ru',MAX_SEARCH_TOKEN,'PUT','/messages',['message_id'=>$plan['message_id']],['text'=>$html,'format'=>'html'],null);
+-                $state['posts'][$key]['provider_edit_returned']=is_array($response)||$response===true;$state['posts'][$key]['state']='text_edit_returned';durable($lock,$state);
+-                $message=readMax($plan['message_id']);$snap=ChannelPostIncomingAdapter::maxSnapshot($message);need(is_array($snap)&&($snap['text']??'')===$plan['text']&&photoSignature($snap)===$plan['photo_signature']&&($snap['post_url']??'')===$plan['post_url'],'max_content_edit_readback_mismatch');
+-                if($monitorMode)need(monitorEditorPriceLinkVerified('max',$message,$plan['text'],$plan['price_link']),'max_price_link_not_verified_no_retry');
+-                $snap['content_hash']=ChannelPostIncomingAdapter::contentFingerprint($snap,'',(string)$c['bot_url']);$snap['metadata']=array_replace($p['snapshot']['metadata']??[],$snap['metadata']??[]);$snap['metadata']=priceObservationMetadata($snap['metadata'],$payload,$monitorPrice);$snap['metadata']['source_event_id']=$payload['operation'].':'.$key;$snap['metadata']['observation_kind']='authorized_admin_content_edit';$snap['metadata']['operation_observed_at_ms']=(string)(int)floor(microtime(true)*1000);$snap['metadata']['source_revision_ms']=(string)$requestStart;$snap['metadata']['revision_clock_origin']='authorized_edit_request_start';
+-                $p=$registry->registerPublication('anytour','max',$t['bot'],$t['channel'],$plan['message_id'],$snap);
+-            }else{
+-                $message=readMax($plan['message_id']);$p=$registry->registerProviderObservation('anytour',$t['bot'],$c,$message,1);$out['button_only_edit_attempts']++;
+-            }
+-            need(is_array($p)&&(int)$p['publication_id']===$plan['publication_id']&&($p['snapshot']['text']??'')===$plan['text'],'max_registry_version_not_current');
+-            if($p['state']!=='sent'){$button=$automation->processPublication('anytour','max',$t['bot'],(int)$p['publication_id'],(int)$p['version_id']);$state['posts'][$key]['button_result']=$button;durable($lock,$state);need(($button['state']??'')==='sent','max_button_outcome_not_confirmed');}
+-            $p=$registry->publication($plan['publication_id']);$message=readMax($plan['message_id']);$snap=ChannelPostIncomingAdapter::maxSnapshot($message);need(is_array($snap)&&snapshotMatches($p,$snap,$plan),'max_final_photo_body_button_mismatch');
+-            if($monitorMode)need(monitorEditorPriceLinkVerified('max',$message,$plan['text'],$plan['price_link']),'max_final_price_link_not_verified_no_retry');
+-        }
+-        need($p['state']==='sent'&&$p['platform']===$platform&&hash_equals((string)$p['start_payload'],(string)$plan['token'])&&($p['snapshot']['text']??'')===$plan['text']&&photoSignature($p['snapshot'])===$plan['photo_signature']&&($p['snapshot']['post_url']??'')===$plan['post_url'],'final_registry_context_mismatch');
+-        $resolved=ChannelPostEntryService::resolve($platform,$plan['token'],$registry);need(is_array($resolved)&&(int)$resolved['version_id']===(int)$p['version_id']&&($resolved['snapshot']['text']??'')===$plan['text']&&$resolved['source_key']===$t['source'],'existing_token_new_version_resolution_failed');
+-        $receipt=safeResult($p,$plan);if($monitorMode){$receipt['price_link_verified']=true;$receipt['price_link_url']=$plan['price_link']['url'];}$state['posts'][$key]['state']='confirmed';$state['posts'][$key]['receipt']=$receipt;durable($lock,$state);$out['posts'][]=$receipt;$out['price_block_updates']++;
+-        echo json_encode(['progress'=>'existing_post_updated','platform'=>$platform,'logical_id'=>$plan['logical_id'],'post_url'=>$plan['post_url'],'content_updated'=>$plan['update_text']],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),PHP_EOL;flush();
+-        // Monitor mode edits one MAX then Telegram pair. A final cooldown keeps
+-        // at least 3.2 seconds between same-channel edits in successive pairs.
+-        if(!$monitorMode||$platform==='telegram')usleep(3200000);
+-    }
++    monitor_price_editor_write_v1($plans,$targets,$channels,$payload,$monitorMode,$monitorPrice,$registry,$automation,$lock,$state,$out,
++        'tg',
++        static fn(string $mid,string $html)=>MaxTransport::request('https://platform-api2.max.ru',MAX_SEARCH_TOKEN,'PUT','/messages',['message_id'=>$mid],['text'=>$html,'format'=>'html'],null),
++        'readMax',[ChannelPostEntryService::class,'resolve']);
+     $out['ok']=true;$out['new_posts_created']=0;$out['commercial_text_updates']=count(array_filter($out['posts'],static fn($p)=>$p['content_updated']));$out['price_block_updates']=$out['commercial_text_updates'];$out['button_only_updates']=count($out['posts'])-$out['commercial_text_updates'];$out['installed_sha']=EXPECTED_INSTALLED_SHA;unset($out['current']);$state['complete']=true;durable($lock,$state);
+ } catch(Throwable $e){$out['error']=preg_match('/\A[a-z][a-z0-9_]{1,100}\z/',$e->getMessage())?$e->getMessage():'bounded_existing_post_update_failed';}
+ if(isset($lock)&&is_resource($lock)){flock($lock,LOCK_UN);fclose($lock);}
+diff --git a/tools/direct_demand/operations/build-monitor-price-hook.py b/tools/direct_demand/operations/build-monitor-price-hook.py
+--- a/tools/direct_demand/operations/build-monitor-price-hook.py
++++ b/tools/direct_demand/operations/build-monitor-price-hook.py
+@@ -9,7 +9,10 @@
+     return value[len(prefix):]
+ contract = source('monitor-price-contract.php')
+ hook_contract = source('monitor-price-hook-contract.php').replace("require_once __DIR__.'/monitor-price-contract.php';", '')
+-editor = source('update-commercial-price-20261104-remaining1.php').replace("require_once __DIR__.'/monitor-price-contract.php';", '')
++editor = source('update-commercial-price-20261104-remaining1.php').replace("require_once __DIR__.'/monitor-price-contract.php';", '')
++write_marker = "require_once __DIR__.'/monitor-price-editor-write-v1.php';\n"
++assert editor.count(write_marker) == 1
++editor = editor.replace(write_marker, source('monitor-price-editor-write-v1.php'), 1)
+ writer = source('publish-commercial-channel-hotel-feeds-20261103-1.php').replace("require_once __DIR__.'/monitor-price-contract.php';", '')
+ driver = source('monitor-price-after-collection.php').replace("require_once __DIR__.'/monitor-price-hook-contract.php';", '')
+ pins_source = editor.split('$accepted=[', 1)[1].split('foreach($accepted as', 1)[0]
+diff --git a/tools/direct_demand/operations/monitor-price-editor-write-v1.php b/tools/direct_demand/operations/monitor-price-editor-write-v1.php
+new file mode 100644
+--- /dev/null
++++ b/tools/direct_demand/operations/monitor-price-editor-write-v1.php
+@@ -0,0 +1,62 @@
++<?php
++declare(strict_types=1);
++/** Execute only the already admitted existing-message plans.
++ * Original caller still owns all source, schema, manifest and journal gates.
++ * This internal boundary is not an authorization API. No retries are added.
++ */
++function monitor_price_editor_write_v1(array $plans,array $targets,array $channels,array $payload,bool $monitorMode,?array $monitorPrice,
++    ChannelPostRegistryService $registry,ChannelPostAutomationService $automation,$lock,array &$state,array &$out,
++    callable $telegramWrite,callable $maxWrite,callable $maxRead,callable $resolveEntry):void {
++    foreach($plans as $key=>$plan){
++        $out['current']=['platform'=>$plan['platform'],'logical_id'=>$plan['logical_id']];if(isset($state['posts'][$key])){$out['posts'][]=$state['posts'][$key]['receipt'];continue;}
++        $platform=$plan['platform'];$t=$targets[$platform];$p=$registry->publication($plan['publication_id']);$c=$channels[$platform];need(is_array($p)&&(int)$p['version_id']===$plan['old_version_id']&&$p['state']==='sent'&&(int)$p['channel']['config_version']===2&&$p['channel']['button_text']===$payload['button_text']&&hash_equals((string)$p['start_payload'],(string)$plan['token']),'target_changed_before_edit');
++        if($monitorMode){
++            monitor_price_observation($payload['monitor_snapshot'],APPROVED_UPDATE_TOURVISOR_ID,time());
++            need(($plan['price_link']['url']??null)===ChannelPostButtonTransport::buttonUrl($p),'monitor_price_link_target_changed');
++        }
++        $state['posts'][$key]=['state'=>'edit_started','plan'=>$plan,'edit_request_start_ms'=>(int)floor(microtime(true)*1000)];durable($lock,$state);$requestStart=$state['posts'][$key]['edit_request_start_ms'];
++        if($platform==='telegram'){
++            $body=['chat_id'=>$t['channel'],'message_id'=>$plan['message_id'],'reply_markup'=>json_encode(['inline_keyboard'=>[[['text'=>$payload['button_text'],'url'=>ChannelPostButtonTransport::buttonUrl($p)]]]],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)];
++            if($plan['update_text']){$method='editMessageCaption';$body['caption']=$plan['text'];if($monitorMode)$body['caption_entities']=json_encode($plan['price_link']['telegram_entities'],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);$out['content_edit_attempts']++;$out['post_write_attempts']++;}else{$method='editMessageReplyMarkup';$out['button_only_edit_attempts']++;}
++            $response=$telegramWrite($method,$body);$state['posts'][$key]['provider_response']=$response;$state['posts'][$key]['state']='provider_response_recorded';durable($lock,$state);
++            need($response['http']===200&&($response['data']['ok']??false)===true&&is_array($response['data']['result']??null),'telegram_edit_not_confirmed_no_retry');$message=$response['data']['result'];
++            need((string)($message['chat']['id']??'')===$t['channel']&&(string)($message['message_id']??'')===$plan['message_id']&&($message['chat']['username']??'')==='any_toour','telegram_response_identity_changed');
++            $snap=ChannelPostIncomingAdapter::telegramSnapshot($message);need(is_array($snap)&&snapshotMatches($p,$snap,$plan),'telegram_body_photo_button_mismatch');
++            if($monitorMode)need(monitorEditorPriceLinkVerified('telegram',$message,$plan['text'],$plan['price_link']),'telegram_price_link_not_verified_no_retry');
++            $snap['content_hash']=ChannelPostIncomingAdapter::contentFingerprint($snap,'',(string)$c['bot_url']);
++            $snap['metadata']=array_replace($p['snapshot']['metadata']??[],$snap['metadata']??[]);
++            $snap['metadata']['source_event_id']=$payload['operation'].':telegram:'.$plan['message_id'];
++            $snap['metadata']['observation_kind']='authorized_admin_content_edit';
++            $snap['metadata']=priceObservationMetadata($snap['metadata'],$payload,$monitorPrice);
++            $p=$registry->registerPublication('anytour','telegram',$t['bot'],$t['channel'],$plan['message_id'],$snap);
++            need(is_array($p)&&(int)$p['publication_id']===$plan['publication_id'],'telegram_registry_receive_failed');
++            if($p['state']!=='sent'){$button=$automation->processPublication('anytour','telegram',$t['bot'],(int)$p['publication_id'],(int)$p['version_id']);$state['posts'][$key]['button_result']=$button;durable($lock,$state);need(($button['state']??'')==='sent','telegram_button_outcome_not_confirmed');}
++            $p=$registry->publication($plan['publication_id']);need(is_array($p)&&$p['state']==='sent','telegram_registry_not_confirmed');
++        }else{
++            if($plan['update_text']){
++                $parts=explode("\n",$plan['text'],2);$html='<b>'.htmlspecialchars($parts[0],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'</b>'.(isset($parts[1])?"\n".htmlspecialchars($parts[1],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'):'');$out['content_edit_attempts']++;$out['post_write_attempts']++;
++                if($monitorMode)$html=$plan['price_link']['max_html'];
++                // No attachments field: exact provider photo and existing keyboard are retained.
++                $response=$maxWrite($plan['message_id'],$html);
++                $state['posts'][$key]['provider_edit_returned']=is_array($response)||$response===true;$state['posts'][$key]['state']='text_edit_returned';durable($lock,$state);
++                $message=$maxRead($plan['message_id']);$snap=ChannelPostIncomingAdapter::maxSnapshot($message);need(is_array($snap)&&($snap['text']??'')===$plan['text']&&photoSignature($snap)===$plan['photo_signature']&&($snap['post_url']??'')===$plan['post_url'],'max_content_edit_readback_mismatch');
++                if($monitorMode)need(monitorEditorPriceLinkVerified('max',$message,$plan['text'],$plan['price_link']),'max_price_link_not_verified_no_retry');
++                $snap['content_hash']=ChannelPostIncomingAdapter::contentFingerprint($snap,'',(string)$c['bot_url']);$snap['metadata']=array_replace($p['snapshot']['metadata']??[],$snap['metadata']??[]);$snap['metadata']=priceObservationMetadata($snap['metadata'],$payload,$monitorPrice);$snap['metadata']['source_event_id']=$payload['operation'].':'.$key;$snap['metadata']['observation_kind']='authorized_admin_content_edit';$snap['metadata']['operation_observed_at_ms']=(string)(int)floor(microtime(true)*1000);$snap['metadata']['source_revision_ms']=(string)$requestStart;$snap['metadata']['revision_clock_origin']='authorized_edit_request_start';
++                $p=$registry->registerPublication('anytour','max',$t['bot'],$t['channel'],$plan['message_id'],$snap);
++            }else{
++                $message=$maxRead($plan['message_id']);$p=$registry->registerProviderObservation('anytour',$t['bot'],$c,$message,1);$out['button_only_edit_attempts']++;
++            }
++            need(is_array($p)&&(int)$p['publication_id']===$plan['publication_id']&&($p['snapshot']['text']??'')===$plan['text'],'max_registry_version_not_current');
++            if($p['state']!=='sent'){$button=$automation->processPublication('anytour','max',$t['bot'],(int)$p['publication_id'],(int)$p['version_id']);$state['posts'][$key]['button_result']=$button;durable($lock,$state);need(($button['state']??'')==='sent','max_button_outcome_not_confirmed');}
++            $p=$registry->publication($plan['publication_id']);$message=$maxRead($plan['message_id']);$snap=ChannelPostIncomingAdapter::maxSnapshot($message);need(is_array($snap)&&snapshotMatches($p,$snap,$plan),'max_final_photo_body_button_mismatch');
++            if($monitorMode)need(monitorEditorPriceLinkVerified('max',$message,$plan['text'],$plan['price_link']),'max_final_price_link_not_verified_no_retry');
++        }
++        need($p['state']==='sent'&&$p['platform']===$platform&&hash_equals((string)$p['start_payload'],(string)$plan['token'])&&($p['snapshot']['text']??'')===$plan['text']&&photoSignature($p['snapshot'])===$plan['photo_signature']&&($p['snapshot']['post_url']??'')===$plan['post_url'],'final_registry_context_mismatch');
++        $resolved=$resolveEntry($platform,$plan['token'],$registry);need(is_array($resolved)&&(int)$resolved['version_id']===(int)$p['version_id']&&($resolved['snapshot']['text']??'')===$plan['text']&&$resolved['source_key']===$t['source'],'existing_token_new_version_resolution_failed');
++        $receipt=safeResult($p,$plan);if($monitorMode){$receipt['price_link_verified']=true;$receipt['price_link_url']=$plan['price_link']['url'];}$state['posts'][$key]['state']='confirmed';$state['posts'][$key]['receipt']=$receipt;durable($lock,$state);$out['posts'][]=$receipt;$out['price_block_updates']++;
++        echo json_encode(['progress'=>'existing_post_updated','platform'=>$platform,'logical_id'=>$plan['logical_id'],'post_url'=>$plan['post_url'],'content_updated'=>$plan['update_text']],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),PHP_EOL;flush();
++        // Monitor mode edits one MAX then Telegram pair. A final cooldown keeps
++        // at least 3.2 seconds between same-channel edits in successive pairs.
++        if(!$monitorMode||$platform==='telegram')usleep(3200000);
++    }
++}

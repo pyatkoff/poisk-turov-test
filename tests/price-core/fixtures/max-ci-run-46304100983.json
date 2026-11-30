@@ -1,0 +1,948 @@
+{
+  "source": "GitHub REST API: completed run and complete jobs page (projected fields only). Historical fixture; never live release admission.",
+  "run": {
+    "id": 46304100983,
+    "event": "pull_request",
+    "path": ".github/workflows/regression-tests.yml",
+    "name": "Regression tests",
+    "head_sha": "c1b0b2c5f2d8d0e4a63516ae7ce907fa0ff6affc",
+    "run_attempt": 1,
+    "status": "completed",
+    "conclusion": "success",
+    "repository": {
+      "id": 1342493152,
+      "full_name": "pyatkoff/max-search-bot"
+    },
+    "head_repository": {
+      "id": 1342493152,
+      "full_name": "pyatkoff/max-search-bot"
+    },
+    "pull_requests": [
+      {
+        "number": 1806,
+        "base": {
+          "ref": "main",
+          "sha": "9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83",
+          "repo": {
+            "id": 1342493152
+          }
+        },
+        "head": {
+          "ref": "review/price-preflight-max-ci-20261129",
+          "sha": "c1b0b2c5f2d8d0e4a63516ae7ce907fa0ff6affc",
+          "repo": {
+            "id": 1342493152
+          }
+        }
+      }
+    ],
+    "referenced_workflows": [
+      {
+        "path": "pyatkoff/poisk-turov-test/.github/workflows/price-publishing-preflight.yml@184eb5a0a1d44e3deb5f0d6c2e04a5c4cffda867",
+        "sha": "184eb5a0a1d44e3deb5f0d6c2e04a5c4cffda867"
+      },
+      {
+        "path": "pyatkoff/max-search-bot/.github/workflows/ci-change-scope.yml@4ed59661c3ead7001e39418a9efca741f80c8813",
+        "sha": "4ed59661c3ead7001e39418a9efca741f80c8813",
+        "ref": "refs/pull/1806/merge"
+      }
+    ]
+  },
+  "page": {
+    "total_count": 19,
+    "jobs": [
+      {
+        "id": 141475406766,
+        "name": "inventory",
+        "run_id": 46304100983,
+        "run_attempt": 1,
+        "head_sha": "c1b0b2c5f2d8d0e4a63516ae7ce907fa0ff6affc",
+        "workflow_name": "Regression tests",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Checkout",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Setup PHP",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Verify required regression inventory",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Verify complete isolated MySQL groups",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Verify MAX photo batch data and receipt bindings",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Checkout",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "id": 141475407007,
+        "name": "price-preflight / Verify PRICE publishing surface",
+        "run_id": 46304100983,
+        "run_attempt": 1,
+        "head_sha": "c1b0b2c5f2d8d0e4a63516ae7ce907fa0ff6affc",
+        "workflow_name": "Regression tests",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Require actual MAX pull request identity",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Checkout independent PRICE verifier",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Checkout exact reviewed PRICE carrier",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Build and verify trusted PRICE bundle",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Fetch candidate as Git objects and prove its parents",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Reject real historical incompatible MAX tree",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Require compatibility of the exact PR merge candidate",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Checkout exact reviewed PRICE carrier",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Checkout independent PRICE verifier",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "id": 141475407047,
+        "name": "change-scope / scope",
+        "run_id": 46304100983,
+        "run_attempt": 1,
+        "head_sha": "c1b0b2c5f2d8d0e4a63516ae7ce907fa0ff6affc",
+        "workflow_name": "Regression tests",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v4",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Verify CI selection rules",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Select from the complete base and head diff",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v4",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "id": 141475407059,
+        "name": "php-syntax",
+        "run_id": 46304100983,
+        "run_attempt": 1,
+        "head_sha": "c1b0b2c5f2d8d0e4a63516ae7ce907fa0ff6affc",
+        "workflow_name": "Regression tests",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Checkout",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Setup PHP",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "PHP syntax check",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Checkout",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "id": 141475623196,
+        "name": "prepared-mysql / regional-access",
+        "run_id": 46304100983,
+        "run_attempt": 1,
+        "head_sha": "c1b0b2c5f2d8d0e4a63516ae7ce907fa0ff6affc",
+        "workflow_name": "Regression tests",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Initialize containers",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v4",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run shivammathur/setup-php@v2",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Verify native MySQL group",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v4",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Stop containers",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "id": 141475623226,
+        "name": "Hotel catalogue and authorized readers",
+        "run_id": 46304100983,
+        "run_attempt": 1,
+        "head_sha": "c1b0b2c5f2d8d0e4a63516ae7ce907fa0ff6affc",
+        "workflow_name": "Regression tests",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v4",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run shivammathur/setup-php@v2",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Validate catalogue bytes and consumer boundaries",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v4",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "id": 141475623235,
+        "name": "prepared-mysql / migrations",
+        "run_id": 46304100983,
+        "run_attempt": 1,
+        "head_sha": "c1b0b2c5f2d8d0e4a63516ae7ce907fa0ff6affc",
+        "workflow_name": "Regression tests",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Initialize containers",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v4",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run shivammathur/setup-php@v2",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Verify native MySQL group",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v4",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Stop containers",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "id": 141475623244,
+        "name": "AppleService39 pilot native MySQL claims",
+        "run_id": 46304100983,
+        "run_attempt": 1,
+        "head_sha": "c1b0b2c5f2d8d0e4a63516ae7ce907fa0ff6affc",
+        "workflow_name": "Regression tests",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Initialize containers",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v4",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run shivammathur/setup-php@v2",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Apply the actual migration and race independent native claim workers",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v4",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Stop containers",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "id": 141475623271,
+        "name": "required / diagnostics",
+        "run_id": 46304100983,
+        "run_attempt": 1,
+        "head_sha": "c1b0b2c5f2d8d0e4a63516ae7ce907fa0ff6affc",
+        "workflow_name": "Regression tests",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Checkout",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Setup PHP",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run required group",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Upload required-check timing report",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Checkout",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "id": 141475623275,
+        "name": "prepared-mysql / replies",
+        "run_id": 46304100983,
+        "run_attempt": 1,
+        "head_sha": "c1b0b2c5f2d8d0e4a63516ae7ce907fa0ff6affc",
+        "workflow_name": "Regression tests",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Initialize containers",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v4",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run shivammathur/setup-php@v2",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Verify native MySQL group",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v4",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Stop containers",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "id": 141475623279,
+        "name": "required / website",
+        "run_id": 46304100983,
+        "run_attempt": 1,
+        "head_sha": "c1b0b2c5f2d8d0e4a63516ae7ce907fa0ff6affc",
+        "workflow_name": "Regression tests",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Checkout",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Setup PHP",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run required group",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Upload required-check timing report",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Checkout",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "id": 141475623288,
+        "name": "required / manager",
+        "run_id": 46304100983,
+        "run_attempt": 1,
+        "head_sha": "c1b0b2c5f2d8d0e4a63516ae7ce907fa0ff6affc",
+        "workflow_name": "Regression tests",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Checkout",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Setup PHP",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run required group",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Upload required-check timing report",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Checkout",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "id": 141475623298,
+        "name": "required / apple-device",
+        "run_id": 46304100983,
+        "run_attempt": 1,
+        "head_sha": "c1b0b2c5f2d8d0e4a63516ae7ce907fa0ff6affc",
+        "workflow_name": "Regression tests",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Checkout",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Setup PHP",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run required group",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Upload required-check timing report",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Checkout",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "id": 141475623307,
+        "name": "required / architecture",
+        "run_id": 46304100983,
+        "run_attempt": 1,
+        "head_sha": "c1b0b2c5f2d8d0e4a63516ae7ce907fa0ff6affc",
+        "workflow_name": "Regression tests",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Checkout",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Setup PHP",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run required group",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Upload required-check timing report",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Checkout",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "id": 141475623309,
+        "name": "required / apple-coverage",
+        "run_id": 46304100983,
+        "run_attempt": 1,
+        "head_sha": "c1b0b2c5f2d8d0e4a63516ae7ce907fa0ff6affc",
+        "workflow_name": "Regression tests",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Checkout",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Setup PHP",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run required group",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Upload required-check timing report",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Checkout",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "id": 141475623347,
+        "name": "prepared-mysql / queues",
+        "run_id": 46304100983,
+        "run_attempt": 1,
+        "head_sha": "c1b0b2c5f2d8d0e4a63516ae7ce907fa0ff6affc",
+        "workflow_name": "Regression tests",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Initialize containers",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v4",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run shivammathur/setup-php@v2",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Verify native MySQL group",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v4",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Stop containers",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "id": 141475623374,
+        "name": "required / dialogue",
+        "run_id": 46304100983,
+        "run_attempt": 1,
+        "head_sha": "c1b0b2c5f2d8d0e4a63516ae7ce907fa0ff6affc",
+        "workflow_name": "Regression tests",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Checkout",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Setup PHP",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run required group",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Upload required-check timing report",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Checkout",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "id": 141475625091,
+        "name": "oauth",
+        "run_id": 46304100983,
+        "run_attempt": 1,
+        "head_sha": "c1b0b2c5f2d8d0e4a63516ae7ce907fa0ff6affc",
+        "workflow_name": "Regression tests",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 141476634483,
+        "name": "regression",
+        "run_id": 46304100983,
+        "run_attempt": 1,
+        "head_sha": "c1b0b2c5f2d8d0e4a63516ae7ce907fa0ff6affc",
+        "workflow_name": "Regression tests",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Require every gate",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Checkout release admission",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Respect ready release priority",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Summarize source checks and release admission",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Checkout release admission",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
+      }
+    ]
+  }
+}

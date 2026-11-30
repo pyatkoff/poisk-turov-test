@@ -49,6 +49,7 @@ on:
       - '.github/workflows/collect-anytour-tours.yml'
       - 'tests/local_tv_capture_workflow_test.py'
       - 'tests/monitor_price_hook_workflow_test.py'
+      - 'tests/price-core/**'
   push:
     branches: [main]
     paths:
@@ -224,6 +225,168 @@ jobs:
           test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 2f9311b5206b37bb567dc7df5f258f730e01133bd40cf432d43301b721c947c8
           python3 tests/monitor_price_hook_workflow_test.py
           echo ANYTOUR_TOP500_MONTHLY_TOOLING_OK
+      - name: Verify standalone PRICE observation parity (fixtures only)
+        if: github.event_name == 'pull_request'
+        run: php tests/price-core/test-price-core-observations.php
+      - name: Verify versioned PRICE manifest adapter (scratch carrier only)
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          preview="$RUNNER_TEMP/price-adapter-v1-preview"
+          git -C hotel-price-publisher worktree add --detach "$preview" HEAD
+          git -C "$preview" apply --check "$GITHUB_WORKSPACE/tests/price-core/price-adapter-v1-preview.diff"
+          git -C "$preview" apply "$GITHUB_WORKSPACE/tests/price-core/price-adapter-v1-preview.diff"
+          ops="$preview/tools/direct_demand/operations"
+          php -l "$ops/monitor-price-hook-contract.php"
+          php -l "$ops/monitor-price-after-collection.php"
+          php "$ops/test-price-adapter-v1.php"
+          php "$ops/test-monitor-price-hook.php"
+          php "$ops/test-monitor-price-driver-reliability.php"
+          python3 "$ops/build-monitor-price-hook.py" "$RUNNER_TEMP/price-adapter-v1-hook.php"
+          php -l "$RUNNER_TEMP/price-adapter-v1-hook.php"
+          echo PRICE_ADAPTER_V1_SCRATCH_ONLY_OK
+      - name: Extract standalone PRICE core without changing installed bundle bytes
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          preview="$RUNNER_TEMP/price-observation-extraction"
+          isolated="$RUNNER_TEMP/price-observation-isolated"
+          git -C hotel-price-publisher worktree add --detach "$preview" HEAD
+          git -C "$preview" apply --check "$GITHUB_WORKSPACE/tests/price-core/price-observation-extraction-preview.diff"
+          git -C "$preview" apply "$GITHUB_WORKSPACE/tests/price-core/price-observation-extraction-preview.diff"
+          ops="$preview/tools/direct_demand/operations"
+          mkdir -p "$isolated"
+          for f in monitor-price-contract.php monitor-price-hook-contract.php monitor-price-observation-reader.php monitor-price-observation-core.php; do
+            cp "$ops/$f" "$isolated/"
+          done
+          php "$ops/test-price-core-extracted.php" "$isolated/monitor-price-observation-core.php" "$GITHUB_WORKSPACE/hotel-price-publisher/tools/direct_demand/operations/monitor-price-after-collection.php"
+          php "$ops/test-monitor-price-hook.php"
+          php "$ops/test-monitor-price-driver-reliability.php"
+          php "$ops/test-monitor-price-nightly-policy.php"
+          python3 "$ops/build-monitor-price-hook.py" "$RUNNER_TEMP/price-extracted-hook.php"
+          php -l "$RUNNER_TEMP/price-extracted-hook.php"
+          cmp "$RUNNER_TEMP/monitor-price-hook.php" "$RUNNER_TEMP/price-extracted-hook.php"
+          echo PRICE_CORE_EXTRACTION_BYTE_IDENTICAL_OK
+      - name: Replay PRICE compatibility against exact historical MAX trees
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          history="$RUNNER_TEMP/price-historical-max.git"
+          git init --bare "$history"
+          git -C "$history" remote add origin https://github.com/pyatkoff/max-search-bot.git
+          git -C "$history" config remote.origin.promisor true
+          git -C "$history" config remote.origin.partialclonefilter blob:none
+          git -C "$history" fetch --no-tags --depth=1 --filter=blob:none origin \
+            dc84691743def1d0e6e1390c9f90999b6ccbbbdf \
+            1c37cc3adf3c35668083c6b557ff5b804bcd725c \
+            07722fa5b6972cab57033cee3afcc686aab72ff0 \
+            4434e628bb3c5d636f7440beb1a16cdcb90a5f48 \
+            9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83
+          python3 tests/price-core/price-publishing-preflight.py \
+            --repo "$history" --bundle "$RUNNER_TEMP/monitor-price-hook.php" \
+            --digest 2f9311b5206b37bb567dc7df5f258f730e01133bd40cf432d43301b721c947c8 \
+            --historical-regression
+      - name: Replay archived independent PRICE release evidence
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/price-release-proof.git"
+          git init --bare "$proof"
+          git -C "$proof" remote add origin https://github.com/pyatkoff/max-search-bot.git
+          git -C "$proof" config remote.origin.promisor true
+          git -C "$proof" config remote.origin.partialclonefilter blob:none
+          git -C "$proof" fetch --no-tags --filter=blob:none origin 4ed59661c3ead7001e39418a9efca741f80c8813
+          # Historical replay only. Real admission must independently fetch fresh GitHub evidence.
+          python3 tests/price-core/test-price-release-proof.py \
+            --repo "$proof" --bundle "$RUNNER_TEMP/monitor-price-hook.php" \
+            --digest 2f9311b5206b37bb567dc7df5f258f730e01133bd40cf432d43301b721c947c8 \
+            --archive tests/price-core/fixtures/max-ci-run-46304100983.json
+      - name: Inventory PRICE publishing dependencies without executing MAX code
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tests/price-core/test-price-dependency-audit.py
+          python3 -B tests/price-core/price-dependency-audit.py \
+            --repo "$RUNNER_TEMP/price-release-proof.git" \
+            --candidate 9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83 \
+            --bundle "$RUNNER_TEMP/monitor-price-hook.php" \
+            --digest 2f9311b5206b37bb567dc7df5f258f730e01133bd40cf432d43301b721c947c8 \
+            --report "$RUNNER_TEMP/price-dependency-audit.json"
+      - name: Exercise actual PRICE caption write boundary in scratch carrier
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          preview="$RUNNER_TEMP/price-editor-boundary"
+          app="$RUNNER_TEMP/price-editor-native-adapters"
+          git -C hotel-price-publisher worktree add --detach "$preview" HEAD
+          git -C "$preview" apply --check "$GITHUB_WORKSPACE/tests/price-core/price-editor-write-boundary-preview.diff"
+          git -C "$preview" apply "$GITHUB_WORKSPACE/tests/price-core/price-editor-write-boundary-preview.diff"
+          ops="$preview/tools/direct_demand/operations"
+          original="$GITHUB_WORKSPACE/hotel-price-publisher/tools/direct_demand/operations/update-commercial-price-20261104-remaining1.php"
+          mkdir -p "$app/services" "$app/integrations"
+          for file in services/ChannelPostButtonTransport.php services/ChannelPostTelegramAlbum.php services/MaxTlsConfig.php integrations/ChannelPostApiTransport.php integrations/ChannelPostIncomingAdapter.php; do
+            git -C "$RUNNER_TEMP/price-release-proof.git" show "9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83:$file" > "$app/$file"
+          done
+          php -l "$ops/update-commercial-price-20261104-remaining1.php"
+          php -l "$ops/monitor-price-editor-write-v1.php"
+          php -d allow_url_fopen=0 -d disable_functions=curl_init,curl_exec,curl_multi_init,fsockopen,pfsockopen,stream_socket_client tests/price-core/test-price-editor-write-boundary.php "$original" "$ops" "$app"
+          python3 "$ops/build-monitor-price-hook.py" "$RUNNER_TEMP/price-editor-boundary-hook.php"
+          php -l "$RUNNER_TEMP/price-editor-boundary-hook.php"
+          python3 -c 'import base64,re,sys; s=open(sys.argv[1]).read(); print("<?php\ndeclare(strict_types=1);\n"+base64.b64decode(re.search(r"const HOOK_EDITOR_B64=\"([^\"]+)\";",s)[1]).decode())' "$RUNNER_TEMP/price-editor-boundary-hook.php" > "$RUNNER_TEMP/price-editor-boundary-embedded.php"
+          php -l "$RUNNER_TEMP/price-editor-boundary-embedded.php"
+      - name: Assemble combined PRICE review candidate and rerun original carrier suite
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          preview="$RUNNER_TEMP/price-combined-review"
+          git -C hotel-price-publisher worktree add --detach "$preview" HEAD
+          python3 tests/price-core/assemble-price-review.py --scratch-carrier "$preview"
+          ops="$preview/tools/direct_demand/operations"
+          php "$ops/test-monitor-price-contract.php"
+          php "$ops/test-monitor-price-hook.php"
+          python3 "$ops/test-monitor-price-expansion1000-prefix.py"
+          python3 "$ops/test-monitor-price-expansion877.py"
+          python3 "$ops/test-monitor-price-expansion1000.py"
+          php "$ops/test-monitor-price-nightly-policy.php"
+          php "$ops/test-monitor-price-27316-cycle.php"
+          php "$ops/test-monitor-price-reliability.php"
+          php "$ops/test-monitor-price-driver-reliability.php"
+          php "$ops/test-reconcile-stale-feed-20261116.php"
+          php -l "$ops/inspect-monitor-price-pending-20261116.php"
+          php "$ops/test-monitor-price-link.php"
+          php "$ops/test-monitor-price-expansion20.php"
+          php "$ops/test-monitor-price-expansion32.php"
+          php "$ops/test-price-adapter-v1.php"
+          php "$ops/test-price-core-extracted.php" "$ops/monitor-price-observation-core.php" "$GITHUB_WORKSPACE/hotel-price-publisher/tools/direct_demand/operations/monitor-price-after-collection.php"
+          php -d allow_url_fopen=0 -d disable_functions=curl_init,curl_exec,curl_multi_init,fsockopen,pfsockopen,stream_socket_client tests/price-core/test-price-editor-write-boundary.php "$GITHUB_WORKSPACE/hotel-price-publisher/tools/direct_demand/operations/update-commercial-price-20261104-remaining1.php" "$ops" "$RUNNER_TEMP/price-editor-native-adapters"
+          python3 "$ops/build-monitor-price-hook.py" "$RUNNER_TEMP/price-combined-review-hook.php"
+          php -l "$RUNNER_TEMP/price-combined-review-hook.php"
+          echo PRICE_COMBINED_REVIEW_OK
+      - name: Build separately executable PRICE observation review package
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ops="$RUNNER_TEMP/price-combined-review/tools/direct_demand/operations"
+          package="$RUNNER_TEMP/price-review-release"
+          python3 tests/price-core/build-price-review-release.py --ops "$ops" --bundle "$RUNNER_TEMP/price-combined-review-hook.php" --out "$package"
+          php -l "$package/observation/price-observation-cli-v1.php"
+          php tests/price-core/test-price-separate-root-replay.php "$package" "$ops" "$RUNNER_TEMP/price-replay-data"
+      - name: Preserve review-only PRICE release artifact
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: price-review-release-${{ github.sha }}
+          path: ${{ runner.temp }}/price-review-release/
+          if-no-files-found: error
+          retention-days: 14
 
   collect-production:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
