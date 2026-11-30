@@ -14,7 +14,7 @@ const profiles = [
   {width: 1280, height: 720, dpr: 1, touch: false}
 ];
 
-function withAgeRestrictedHotel({searchPath, property}) {
+function withAgeRestrictedHotel({searchPath, property, pinnedOnly = false}) {
   if (location.pathname !== searchPath) return;
   let adapter;
   Object.defineProperty(window, 'AnyTourPrototypeData', {
@@ -23,6 +23,14 @@ function withAgeRestrictedHotel({searchPath, property}) {
     set(data) {
       const descriptors = Object.getOwnPropertyDescriptors(data);
       const original = descriptors.search.value;
+      if (pinnedOnly) {
+        const restore = descriptors.restoreHotel.value;
+        descriptors.restoreHotel.value = async function(id, ...rest) {
+          if (Number(id) !== property.id) return Reflect.apply(restore, this, [id, ...rest]);
+          const sample = await Reflect.apply(restore, this, [900001, ...rest]);
+          return {...sample, ...property, legacyIds: [property.id]};
+        };
+      }
       descriptors.search.value = async function(search, emit, ...rest) {
         return Reflect.apply(original, this, [search, event => {
           if (event.type !== 'results') return emit(event);
@@ -33,7 +41,7 @@ function withAgeRestrictedHotel({searchPath, property}) {
           restrictedHotel.offers = restrictedHotel.offers.map(offer => ({
             ...offer, hotelId: property.id, key: offer.key + '-adults-only-fixture'
           }));
-          return emit({...event, hotels: [...event.hotels, restrictedHotel]});
+          return emit({...event, hotels: pinnedOnly ? [restrictedHotel] : [...event.hotels, restrictedHotel]});
         }, ...rest]);
       };
       adapter = Object.freeze(Object.create(Object.getPrototypeOf(data), descriptors));
@@ -145,6 +153,90 @@ module.exports = async function verifyFamilyAge(browser, nextHome, output) {
     fs.writeFileSync(path.join(output, 'canonical-next-family-age.json'), JSON.stringify({
       runnerCommit: process.env.SEARCH3_SOURCE_SHA, appSha: assets.appSha, sheetSha: assets.sheetSha,
       browser: browser.version(), fixture: 'ordinary family offer and an age-restricted test copy', samples
+    }, null, 2) + '\n');
+  } finally {
+    await server.close();
+  }
+};
+
+async function capturePinnedEmpty(browser, server, searchPath, profile, output) {
+  const origin = server.origin;
+  const context = await browser.newContext({
+    viewport: {width: profile.width, height: profile.height},
+    deviceScaleFactor: profile.dpr, hasTouch: profile.touch, isMobile: profile.touch,
+    reducedMotion: 'reduce', serviceWorkers: 'block', proxy: {server: origin, bypass: '127.0.0.1'}
+  });
+  try {
+    const page = await context.newPage(), unexpected = [], errors = [];
+    await context.route('**/*', route => {
+      const request = route.request(), url = new URL(request.url());
+      if (url.origin === origin && request.method() === 'GET') return route.continue();
+      unexpected.push([request.method(), url.pathname]);
+      return route.abort();
+    });
+    page.on('pageerror', error => errors.push(error.message));
+    await page.addInitScript(withAgeRestrictedHotel, {searchPath, property, pinnedOnly: true});
+
+    const query = new URLSearchParams({
+      scenario: 'family', searched: '1', origin: 'Москва', country: '4', from: '2026-12-09', to: '2026-12-09',
+      minNights: '7', maxNights: '7', adults: '2', ages: '8', hotels: String(property.id),
+      meals: 'Всё включено', max: '240000'
+    });
+    const address = origin + searchPath + '?' + query;
+    assert.equal((await page.goto(address, {waitUntil: 'domcontentloaded'})).status(), 200);
+    const empty = page.locator('#cards .recovery-empty');
+    await empty.getByRole('heading', {name: 'Подходящих предложений пока нет'}).waitFor();
+    const selected = page.locator('#active-filters [data-key="hotelIds"][data-value="4496"] .active-filter-label');
+    await selected.waitFor({state: 'visible'});
+    assert.equal(await selected.textContent(), property.name);
+    const summary = page.locator(profile.touch ? '#compact-search' : '#applied-search');
+    const guests = await summary.innerText();
+    assert.match(guests, /8 лет/);
+    assert.equal(await page.locator('#cards .hotel-card').count(), 0);
+
+    const prompt = await empty.innerText();
+    assert.match(prompt, /Попробуйте другие даты или направление/);
+    assert.doesNotMatch(prompt, /16\+|возраст/i);
+    const primary = empty.locator('.empty-actions .primary');
+    assert.equal(await primary.getAttribute('data-action'), 'calendar');
+    assert.equal(await primary.innerText(), 'Выбрать другие даты');
+    const conditionKeys = ['origin', 'country', 'from', 'to', 'ages', 'hotels', 'meals', 'max'];
+    const conditions = () => {
+      const params = new URL(page.url()).searchParams;
+      return Object.fromEntries(conditionKeys.map(key => [key, params.get(key)]));
+    };
+    const before = conditions();
+    assert.equal(before.ages, '8');
+    assert.equal(before.hotels, '4496');
+    assert.equal(before.max, '240000');
+    await page.evaluate(() => document.fonts.ready);
+    const screenshot = 'canonical-next-pinned-age-empty-' + profile.width + '.png';
+    const shot = await page.screenshot({path: path.join(output, screenshot), animations: 'disabled'});
+    await (profile.touch ? primary.tap() : primary.click());
+    const modal = page.locator('#modal[open] #modal-title');
+    await modal.waitFor({state: 'visible'});
+    assert.match(await modal.innerText(), /дат/i);
+    assert.deepEqual(conditions(), before);
+    assert.deepEqual(unexpected, []);
+    assert.deepEqual(errors, []);
+    return {profile, guests, selected: property.name, prompt, conditions: before,
+      opened: await modal.innerText(), screenshot, sha256: createHash('sha256').update(shot).digest('hex')};
+  } finally {
+    await context.close();
+  }
+}
+
+module.exports.verifyPinnedEmpty = async function verifyPinnedEmpty(browser, nextHome, output) {
+  const assets = exactAssets(nextHome);
+  const paths = {home: nextHome.prefix + '/', search: nextHome.prefix + '/poisk-turov/'};
+  const server = await startServer(nextHome, assets, paths);
+  try {
+    const samples = [];
+    for (const profile of profiles) samples.push(await capturePinnedEmpty(browser, server, paths.search, profile, output));
+    assert.deepEqual(server.rejected, []);
+    fs.writeFileSync(path.join(output, 'canonical-next-pinned-age-empty.json'), JSON.stringify({
+      runnerCommit: process.env.SEARCH3_SOURCE_SHA, appSha: assets.appSha, sheetSha: assets.sheetSha,
+      browser: browser.version(), fixture: 'one explicitly selected 16+ property and a child aged 8', samples
     }, null, 2) + '\n');
   } finally {
     await server.close();
