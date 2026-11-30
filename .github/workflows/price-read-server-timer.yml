@@ -1,4 +1,4 @@
-name: Verify TOP500 rows after original continuation 46466395073
+name: Read the latest TOP500 timer and PRICE guard at 20:51
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'b7b6d077e1eaf1034ee88ef78c5bfdac9da908fa'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'beb0ca4b4184638220e5e35a0af69280b549a1f4'
     runs-on: ubuntu-latest
     timeout-minutes: 13
     steps:
