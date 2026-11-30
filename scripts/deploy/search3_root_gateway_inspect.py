@@ -316,7 +316,7 @@ READINESS_REFERENCES = {
 }
 
 
-def readiness_event(event, env):
+def readiness_event(event, env, *, age_recovery=False):
     need(env.get('GITHUB_REPOSITORY') == REPO, 'repository')
     need(event.get('repository', {}).get('full_name') == REPO, 'event_repository')
     need(env.get('GITHUB_REF') == 'refs/heads/main', 'main_only')
@@ -327,12 +327,15 @@ def readiness_event(event, env):
     need(isinstance(env.get('GITHUB_RUN_ID'), str) and
          re.fullmatch(r'[1-9][0-9]{0,19}', env['GITHUB_RUN_ID']), 'run_id')
     issue, comment = event.get('issue', {}), event.get('comment', {})
-    need(issue.get('number') == READINESS_ISSUE and not issue.get('pull_request'), 'issue')
+    expected_issue = AGE_RECOVERY_ISSUE if age_recovery else READINESS_ISSUE
+    need(issue.get('number') == expected_issue and not issue.get('pull_request'), 'issue')
     need(type(comment.get('user', {}).get('id')) is int and
          comment['user']['id'] == 226193297 and comment.get('author_association') == 'OWNER', 'owner')
     control = env.get('GITHUB_SHA', '')
     need(isinstance(control, str) and re.fullmatch(r'[a-f0-9]{40}', control), 'control_sha')
-    need(comment.get('body') == f'{READINESS_PREFIX} {control} {READINESS_OPERATION}', 'command')
+    prefix = AGE_RECOVERY_PREFIX if age_recovery else READINESS_PREFIX
+    operation = AGE_RECOVERY_OPERATION if age_recovery else READINESS_OPERATION
+    need(comment.get('body') == f'{prefix} {control} {operation}', 'command')
     need(type(comment.get('id')) is int and comment['id'] > 0, 'comment_id')
     return control, comment['id']
 
@@ -470,15 +473,15 @@ print(json.dumps(result,sort_keys=True,separators=(',',':')))
 '''
 
 
-def readiness_remote_program(target):
-    need(target in READINESS_TARGETS, 'readiness_target')
-    selected = READINESS_TARGETS[target]
+def readiness_remote_program(target, *, targets=READINESS_TARGETS):
+    need(target in targets, 'readiness_target')
+    selected = targets[target]
     return (f'ROOT_PARTS={selected["root"]!r}\nFILES={selected["files"]!r}\n'
             f'MAX_BYTES={READINESS_FILE_BYTES}\n' + READINESS_REMOTE_BODY)
 
 
-def validate_readiness_result(result, target):
-    need(target in READINESS_TARGETS and isinstance(result, dict), 'readiness_result_shape')
+def validate_readiness_result(result, target, *, targets=READINESS_TARGETS):
+    need(target in targets and isinstance(result, dict), 'readiness_result_shape')
     fields = {'schema_version', 'status', 'before', 'after'}
     failed = result.get('status') == 'read_error'
     need(set(result) == fields | ({'error_type', 'reason', 'read_stage'} if failed else set()), 'readiness_result_fields')
@@ -492,7 +495,7 @@ def validate_readiness_result(result, target):
                                  'read_failed'), 'readiness_result_reason')
         need(result['read_stage'] in ('validation', 'ancestor_stat', 'ancestor_open', 'file_stat',
                                      'file_open', 'file_read', 'verify'), 'readiness_result_stage')
-    paths = READINESS_TARGETS[target]['files']
+    paths = targets[target]['files']
     for phase in ('before', 'after'):
         values = result.get(phase)
         need(isinstance(values, list) and len(values) <= len(paths), 'readiness_result_inventory')
@@ -565,9 +568,9 @@ def readiness_ssh_failure(error):
     return 'read_failed'
 
 
-def read_readiness_remote(work, target):
-    need(target in READINESS_TARGETS, 'readiness_target')
-    prefix = READINESS_TARGETS[target]['env']
+def read_readiness_remote(work, target, *, targets=READINESS_TARGETS):
+    need(target in targets, 'readiness_target')
+    prefix = targets[target]['env']
     key, known = work / (target + '-key'), work / (target + '-known')
     try:
         try:
@@ -598,7 +601,7 @@ def read_readiness_remote(work, target):
         # Isolated/no-site/no-bytecode: no user bootstrap or import cache writes.
         try:
             answer = subprocess.run(['ssh', *opts, user + '@' + host, 'python3 -I -S -B -'],
-                                    input=readiness_remote_program(target).encode(), stdout=subprocess.PIPE,
+                                    input=readiness_remote_program(target, targets=targets).encode(), stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, check=True, timeout=60)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
             raise ReadinessTransportError(readiness_ssh_failure(error)) from None
@@ -661,8 +664,102 @@ def production_readiness():
     need(evidence['status'] == 'inventory_observed', 'readiness_not_observed')
 
 
+
+AGE_RECOVERY_ISSUE = 1646
+AGE_RECOVERY_PREFIX = '/inspect-search3-age-recovery'
+AGE_RECOVERY_OPERATION = 'public-search3-age-recovery-5381-preflight-v1'
+AGE_RECOVERY_SOURCE = '7d1aaf91c1b3650d1a4838b1cf273bc07e12ca64'
+AGE_RECOVERY_TREE = '8411e0b4a49f4cb2582850a9866907766117d00f'
+AGE_RECOVERY_RELEASE = 'e1e96d0fd2625aefb77f6d4b2f0666c2fff02462'
+AGE_RECOVERY_ASSETS = {
+    'visual-search/app.js': {'sha256': 'e1c5735e41affcac3cf2853bacb110e4a0ce7924118801bc1d542ef20d623fb7',
+                             'size': 312104, 'mode': '0644'},
+    'visual-search/styles.css': {'sha256': '8d137710f2e52c6666096b533c62e88d75e185e096067189e9235be06fe0cfea',
+                                 'size': 268471, 'mode': '0644'},
+}
+AGE_RECOVERY_TARGETS = {'public': {
+    'root': READINESS_TARGETS['public']['root'], 'env': READINESS_TARGETS['public']['env'],
+    'files': tuple(AGE_RECOVERY_ASSETS) + ('poisk-turov/index.php', 'visual-search/entry-v1.php',
+                                          'visual-search/public-build.json', 'visual-search/live-bridge.js'),
+}}
+
+
+def age_recovery_admission(control, comment_id):
+    def check_heads():
+        need(api('/git/ref/heads/main')['object']['sha'] == control, 'main_moved')
+        need(api('/git/ref/heads/release/search3-production-ready-v1')['object']['sha'] == AGE_RECOVERY_RELEASE,
+             'age_recovery_release_moved')
+
+    check_heads()
+    commit = api('/git/commits/' + AGE_RECOVERY_SOURCE)
+    need(commit.get('sha') == AGE_RECOVERY_SOURCE and commit.get('tree', {}).get('sha') == AGE_RECOVERY_TREE,
+         'age_recovery_source_tree')
+    operation_comments = []
+    seen = set()
+    command = f'{AGE_RECOVERY_PREFIX} {control} {AGE_RECOVERY_OPERATION}'
+    for page in range(1, MAX_COMMENT_PAGES + 1):
+        rows = api(f'/issues/{AGE_RECOVERY_ISSUE}/comments?per_page=100&page={page}')
+        need(isinstance(rows, list) and len(rows) <= 100, 'readiness_comments_shape')
+        for row in rows:
+            need(isinstance(row, dict) and type(row.get('id')) is int and row['id'] > 0
+                 and row['id'] not in seen and isinstance(row.get('body'), str), 'readiness_comments_shape')
+            seen.add(row['id'])
+            fields = row['body'].strip().split()
+            if fields and fields[0] == AGE_RECOVERY_PREFIX and AGE_RECOVERY_OPERATION in fields[1:]:
+                operation_comments.append(row['id'])
+                if row['id'] == comment_id:
+                    need(row['body'] == command and row.get('user', {}).get('id') == 226193297
+                         and row.get('author_association') == 'OWNER', 'readiness_current_comment')
+        if len(rows) < 100:
+            need(operation_comments == [comment_id], 'readiness_operation_already_reserved')
+            check_heads()
+            return
+    raise RuntimeError('readiness_comment_history_incomplete')
+
+
+def age_recovery_result(result):
+    report = validate_readiness_result(result, 'public', targets=AGE_RECOVERY_TARGETS)
+    if report['status'] != 'inventory_observed':
+        return {'status': report['status'], 'reason': report['reason']}
+    observed = {row['path']: row for row in report['before']}
+    matches = all(observed[path] == {'path': path, 'state': 'present', **pins}
+                  for path, pins in AGE_RECOVERY_ASSETS.items())
+    complete = all(row['state'] == 'present' for row in observed.values())
+    return {'status': 'predecessor_matched' if matches and complete else 'predecessor_mismatch',
+            'inventory': report['before']}
+
+
+def age_recovery_readiness():
+    work = pathlib.Path(os.environ['RUNNER_TEMP']) / 'search3-production-readiness'
+    work.mkdir(mode=0o700)
+    evidence = {'schema_version': 1, 'status': 'readiness_error', 'operation': AGE_RECOVERY_OPERATION,
+                'source': AGE_RECOVERY_SOURCE, 'tree': AGE_RECOVERY_TREE, 'release': AGE_RECOVERY_RELEASE,
+                'read_only': True, 'server_writes': 0, 'supplier_calls': 0, 'real_leads': 0,
+                'phase': 'admission'}
+    try:
+        event = json.loads(pathlib.Path(os.environ['GITHUB_EVENT_PATH']).read_text())
+        control, comment_id = readiness_event(event, os.environ, age_recovery=True)
+        evidence.update(control_source=control, command_comment_id=comment_id,
+                        run_id=int(os.environ['GITHUB_RUN_ID']), run_attempt=1)
+        age_recovery_admission(control, comment_id)
+        evidence['phase'] = 'readback'
+        result = read_readiness_remote(work, 'public', targets=AGE_RECOVERY_TARGETS)
+        evidence.update(age_recovery_result(result))
+    except Exception as error:
+        evidence['error_type'] = readiness_error_type(error)
+        if isinstance(error, ReadinessTransportError):
+            evidence['reason'] = error.reason
+    encoded = json.dumps(evidence, sort_keys=True)
+    need(len(encoded.encode()) <= READINESS_EVIDENCE_BYTES, 'readiness_evidence_limit')
+    (work / 'evidence.json').write_text(encoded)
+    print(encoded)
+    need(evidence['status'] == 'predecessor_matched', 'age_recovery_predecessor_not_matched')
+
+
 if __name__ == '__main__':
-    if sys.argv[1:] == ['production-readiness']:
+    if sys.argv[1:] == ['age-recovery-readiness']:
+        age_recovery_readiness()
+    elif sys.argv[1:] == ['production-readiness']:
         production_readiness()
     elif len(sys.argv) == 1:
         legacy_inspect()
