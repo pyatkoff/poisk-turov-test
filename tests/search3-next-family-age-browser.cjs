@@ -200,14 +200,14 @@ async function capturePinnedEmpty(browser, server, searchPath, profile, output) 
     const primary = empty.locator('.empty-actions .primary');
     assert.equal(await primary.getAttribute('data-action'), 'calendar');
     assert.equal(await primary.innerText(), 'Выбрать другие даты');
-    const conditionKeys = ['origin', 'country', 'from', 'to', 'ages', 'hotels', 'meals', 'max'];
+    const conditionKeys = ['origin', 'country', 'from', 'to', 'ages', 'hotel', 'meals', 'max'];
     const conditions = () => {
       const params = new URL(page.url()).searchParams;
       return Object.fromEntries(conditionKeys.map(key => [key, params.get(key)]));
     };
     const before = conditions();
     assert.equal(before.ages, '8');
-    assert.equal(before.hotels, '4496');
+    assert.equal(before.hotel, '4496');
     assert.equal(before.max, '240000');
     await page.evaluate(() => document.fonts.ready);
     const screenshot = 'canonical-next-pinned-age-empty-' + profile.width + '.png';
