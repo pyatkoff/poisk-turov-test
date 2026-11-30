@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '7ae49a202e7498815195152c471edff77352da1e'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '5ae1fecd4bc6afd78488068282c4979457eb497c'
     runs-on: ubuntu-latest
     timeout-minutes: 7
     steps:
@@ -115,7 +115,7 @@ jobs:
               $incomplete->execute([(int)$argv[1],(int)$argv[2]]);
               $incompleteRows = $incomplete->fetchAll(PDO::FETCH_ASSOC);
               $continued = $pdo->prepare("SELECT status, COUNT(*) AS logical_targets, COUNT(DISTINCT search_id) AS search_ids FROM tour_matrix_collection_attempts WHERE criterion='hotel_batch' AND target_key LIKE 'monthly:%' AND search_id>0 AND started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND finished_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) GROUP BY status ORDER BY status");
-              $continued->execute([1795985101, 1795986605, (int)$argv[1], (int)$argv[2]]);
+              $continued->execute([strtotime('2026-11-30T06:30:01Z'), strtotime('2026-11-30T06:53:22Z'), (int)$argv[1], (int)$argv[2]]);
               echo 'TOP500_PRIOR_SEARCH_CONTINUATION ',json_encode($continued->fetchAll(PDO::FETCH_ASSOC),JSON_THROW_ON_ERROR),PHP_EOL;
               $previousExpired = $pdo->prepare("SELECT id,target_key,search_id,observations_written FROM tour_matrix_collection_attempts WHERE criterion='hotel_batch' AND target_key LIKE 'monthly:%' AND search_id>0 AND status='failure' AND started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND finished_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND error_text LIKE 'Tourvisor HTTP 404 after %' ORDER BY id LIMIT 40");
               $previousExpired->execute([1795985101,1795986605,1795991402,1795992613]);
