@@ -109,7 +109,7 @@ function v2_top500_monthly_queue(array $targets, array $attempts, int $now, int 
  * unfinished search may share execution only with that same search ID and scope.
  * Gap searches remain standalone. First eligible target order is retained.
  */
-function v2_top500_execution_targets(array $targets): array
+function v2_top500_execution_targets(array $targets, bool $resumeOnly = false): array
 {
     $result=[]; $bins=[]; $seen=[]; $resumeScopes=[];
     foreach($targets as $target){
@@ -118,6 +118,7 @@ function v2_top500_execution_targets(array $targets): array
         $seen[$key]=true;
         $params=v2_top500_target_search_params($target);
         $resume=$target['resume_search_id']??null;
+        if ($resumeOnly && $resume === null) continue;
         if($resume!==null&&(!is_int($resume)||$resume<=0||!is_int($target['resume_attempt_id']??null)||$target['resume_attempt_id']<=0))throw new InvalidArgumentException('invalid retained search identity');
         $hotelBatch=($target['criterion']??'')==='hotel_batch'&&!isset($target['page_key']);
         $scope=$params;unset($scope['hotelIds']);$scope['criterion']=$target['criterion'];

@@ -91,6 +91,14 @@ $priorityAttempt=['id'=>88,'target_key'=>$priorityTargets[1]['target_key'],'stat
 $resumePriority=v2_top500_monthly_queue($priorityTargets,[$priorityAttempt],$now,24,[$priorityHotel]);
 monthly_check($resumePriority['targets'][0]['resume_search_id']===1234,'existing retained search remains first');
 monthly_check($resumePriority['targets'][1]['target_key']===$priorityTargets[3]['target_key'],'published cohort follows retained search');
+$recoveryOnly = v2_top500_execution_targets($resumePriority['targets'], true);
+monthly_check(count($recoveryOnly) === 1 && $recoveryOnly[0]['resume_search_id'] === 1234
+    && $recoveryOnly[0]['_logical_targets'][0]['resume_attempt_id'] === 88,
+    'resume-only keeps the original search and attempt and excludes due new searches');
+monthly_check(v2_top500_execution_targets($priorityQueue['targets'], true) === [],
+    'resume-only is empty when there are no saved searches');
+monthly_check(v2_top500_execution_targets($gone['targets'], true) === [],
+    'resume-only never replaces a terminal provider search with a new one');
 $expiry=v2_top500_monthly_queue($targets,$attempts,$now+90000);
 monthly_check($expiry['fresh']===0 && count($expiry['targets'])===6,'completed pairs become due again');
 $changed=$hotels; $changed[0]['is_active']=0;
