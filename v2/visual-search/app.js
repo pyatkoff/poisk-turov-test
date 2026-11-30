@@ -2792,6 +2792,7 @@ function anexEstimateBreakdownHTML(receipt,view){
  ]);
 }
 function anexVerifiedPriceBreakdownHTML(receipt,offer){
+ if(window.V2_CONFIG?.search3PublicEntry!=='live')return '';
  const listing=Number(offer.total);
  const rows=[];
  if(Number.isFinite(listing)&&listing>0)rows.push(['listing','Предварительная цена в выдаче',money(listing)]);

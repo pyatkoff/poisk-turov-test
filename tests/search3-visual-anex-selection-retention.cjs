@@ -67,15 +67,16 @@ async function run(){
  await runCase(1,false,true);
  await runCase(8,true,true);
  await runCase(8,false,false);
- const priceMarkup=vm.runInNewContext(
-  slice('function applicationCostHTML(','function applicationPriceBreakdownHTML(')
+ const priceSource=slice('function applicationCostHTML(','function applicationPriceBreakdownHTML(')
   +slice('function anexVerifiedPriceBreakdownHTML(','\nfunction ')
-  +"\nanexVerifiedPriceBreakdownHTML({price:135678.90},{total:122019})",
-  {money:amount=>`${amount} RUB`});
+  +"\nanexVerifiedPriceBreakdownHTML({price:135678.90},{total:122019})";
+ const markupFor=search3PublicEntry=>vm.runInNewContext(priceSource,{window:{V2_CONFIG:{search3PublicEntry}},money:amount=>`${amount} RUB`});
+ const priceMarkup=markupFor('live');
  assert.match(priceMarkup,/Предварительная цена в выдаче<\/dt><dd>122019 RUB/);
  assert.match(priceMarkup,/Подтверждённая цена за всех<\/dt><dd>135678\.9 RUB/);
  assert.match(priceMarkup,/без отдельных сумм обязательных доплат/);
  assert.doesNotMatch(priceMarkup,/13659[.,]9/);
+ assert.equal(markupFor(undefined),'','NEXT keeps its existing application layout');
  console.log('PASS ANEX selected charter survives late results; public family uses one package quote, preview paths preserved; supplier HTTP 0');
 }
 module.exports=run;
