@@ -1,4 +1,4 @@
-name: Verify the original 21:53 TOP500 continuation outcome
+name: Read the current TOP500 timer and pending PRICE operation at 22:50
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '7197ed2e479b47254a9f03cae7791fa9634e0f63'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '541b2c7598791154272806b2fd46b2a288a41d01'
     runs-on: ubuntu-latest
     timeout-minutes: 13
     steps:
