@@ -1,4 +1,4 @@
-name: Verify the retained TOP500 rows after continuation 46444492966
+name: Observe the TOP500 timer and the shared PRICE editor at 18:50
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '6a8d9ace5e1b66097486ad6f238c27dab8397a24'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'f26aaa24ee99c9af036443e7cffb7a774f203469'
     runs-on: ubuntu-latest
     timeout-minutes: 13
     steps:
