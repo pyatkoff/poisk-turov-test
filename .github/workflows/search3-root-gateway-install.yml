@@ -96,9 +96,10 @@ jobs:
       github.workflow_ref == 'pyatkoff/poisk-turov-test/.github/workflows/search3-root-gateway-install.yml@refs/heads/main' &&
       github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' && github.run_attempt == 1 &&
       github.event_name == 'issue_comment' && github.event.action == 'created' &&
-      github.event.issue.number == 4709 && !github.event.issue.pull_request &&
+      !github.event.issue.pull_request &&
       github.event.comment.user.id == 226193297 && github.event.comment.author_association == 'OWNER' &&
-      github.event.comment.body == format('/inspect-search3-production-readiness {0} readiness-public-int-20261120-v2', github.sha)
+      ((github.event.issue.number == 4709 && github.event.comment.body == format('/inspect-search3-production-readiness {0} readiness-public-int-20261120-v2', github.sha)) ||
+       (github.event.issue.number == 1646 && github.event.comment.body == format('/inspect-search3-age-recovery {0} public-search3-age-recovery-5381-preflight-v1', github.sha)))
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     permissions: {contents: read, issues: read, checks: read, actions: read}
@@ -111,7 +112,12 @@ jobs:
           PREVIEW_HOST: '${{ secrets.ANYTOOUR_DEPLOY_HOST }}'
           PREVIEW_USER: '${{ secrets.ANYTOOUR_DEPLOY_USER }}'
           PREVIEW_KEY: '${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}'
-        run: python3 scripts/deploy/search3_root_gateway_inspect.py production-readiness
+        run: |
+          if [ '${{ github.event.issue.number }}' = '1646' ]; then
+            python3 scripts/deploy/search3_root_gateway_inspect.py age-recovery-readiness
+          else
+            python3 scripts/deploy/search3_root_gateway_inspect.py production-readiness
+          fi
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

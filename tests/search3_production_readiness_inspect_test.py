@@ -563,5 +563,49 @@ class FrozenAndWorkflow(unittest.TestCase):
         self.assertNotIn('request.json', job)
 
 
+
+class AgeRecoveryReadiness(unittest.TestCase):
+    def test_only_current_search_issue_can_start_new_read_only_operation(self):
+        event, env = fixture()
+        event['issue']['number'] = M.AGE_RECOVERY_ISSUE
+        event['comment']['body'] = f'{M.AGE_RECOVERY_PREFIX} {env["GITHUB_SHA"]} {M.AGE_RECOVERY_OPERATION}'
+        self.assertEqual(M.readiness_event(event, env, age_recovery=True),
+                         (env['GITHUB_SHA'], event['comment']['id']))
+        with self.assertRaisesRegex(RuntimeError, 'issue'):
+            M.readiness_event(event, env)
+        for issue in (4709, 5354, 1719):
+            variant = copy.deepcopy(event)
+            variant['issue']['number'] = issue
+            with self.assertRaisesRegex(RuntimeError, 'issue'):
+                M.readiness_event(variant, env, age_recovery=True)
+        with self.assertRaisesRegex(RuntimeError, 'run_attempt'):
+            M.readiness_event(event, {**env, 'GITHUB_RUN_ATTEMPT': '2'}, age_recovery=True)
+
+    def test_exact_predecessor_and_fixed_inventory(self):
+        paths = M.AGE_RECOVERY_TARGETS['public']['files']
+        rows = [{'path': path, 'state': 'present', **M.AGE_RECOVERY_ASSETS.get(
+            path, {'sha256': 'a' * 64, 'size': 128, 'mode': '0644'})} for path in paths]
+        result = {'schema_version': 1, 'status': 'inventory_observed', 'before': rows, 'after': rows}
+        self.assertEqual(M.age_recovery_result(result)['status'], 'predecessor_matched')
+        changed = copy.deepcopy(result)
+        changed['before'][0]['sha256'] = 'b' * 64
+        self.assertEqual(M.age_recovery_result(changed)['status'], 'predecessor_mismatch')
+        program = M.readiness_remote_program('public', targets=M.AGE_RECOVERY_TARGETS)
+        ast.parse(program)
+        self.assertNotIn('os.O_CREAT', program)
+        self.assertNotIn('config.php', program)
+        self.assertEqual(paths[:2], tuple(M.AGE_RECOVERY_ASSETS))
+
+    def test_workflow_new_route_keeps_original_transport_and_mode(self):
+        workflow = (ROOT / M.WORKFLOW).read_text()
+        job = re.split(r'\n  [A-Za-z][A-Za-z0-9_-]*:\n',
+                       workflow.split('  readiness-inspect:\n', 1)[1], maxsplit=1)[0]
+        self.assertIn("github.event.issue.number == 1646 && github.event.comment.body == format("
+                      "'/inspect-search3-age-recovery {0} public-search3-age-recovery-5381-preflight-v1'",
+                      job)
+        self.assertIn('scripts/deploy/search3_root_gateway_inspect.py age-recovery-readiness', job)
+        self.assertIn('scripts/deploy/search3_root_gateway_inspect.py production-readiness', job)
+
+
 if __name__ == '__main__':
     unittest.main()
