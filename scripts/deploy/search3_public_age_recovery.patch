@@ -1,0 +1,91 @@
+diff --git a/app.js b/app.js
+index cd74f089..98507474 100644
+--- a/app.js
++++ b/app.js
+@@ -269,6 +269,13 @@ function cancelSearchEdit(){
+  if(saved)requestAnimationFrame(()=>window.scrollTo({top:saved.y,behavior:'instant'}));
+ }
+ const hotelPlaces=h=>[...new Set([h.subRegion,h.region,h.resort].map(value=>String(value||'').trim()).filter(Boolean))];
++function blockingHotelAge(hotel,ages){
++ if(!Array.isArray(ages)||!ages.length||typeof hotel?.name!=='string')return 0;
++ // A suffix belongs to the current hotel name. Exclude historical names and room descriptions.
++ const name=hotel.name.replace(/\(\s*(?:ex|бывш)\.[^)]*\)/gi,'');
++ const minimum=Number(/\badults?[\s-]+only[\s:–—(-]*([1-9]\d?)\s*\+[\s)\]]*$/i.exec(name)?.[1]);
++ return minimum>0&&ages.some(age=>Number.isInteger(age)&&age>=0&&age<minimum)?minimum:0;
++}
+ function hotelMatch(h,f=state.filters,s=state.search,onlyFavorites=state.onlyFavorites){
+  const places=f.resorts.length?hotelPlaces(h):null;
+  return h.country===s.country&&(!destinationIds(f).length||destinationIds(f).includes(h.id))
+@@ -277,7 +284,8 @@ function hotelMatch(h,f=state.filters,s=state.search,onlyFavorites=state.onlyFav
+   &&(!f.resorts.length||f.resorts.some(resort=>places.includes(resort)))
+   &&(f.amenities||[]).every(key=>(h.amenities||[]).some(a=>a.key===key))
+   &&(!f.rating||ratingValue(h)>=4.5)&&(!f.beach||h.beach!==null&&h.beach<=150)&&(!f.family||h.family)&&(!f.spa||h.spa)
+-  &&(!onlyFavorites||s.country!==state.search.country||state.favorites.includes(h.id));
++  &&(!onlyFavorites||s.country!==state.search.country||state.favorites.includes(h.id))
++  &&!blockingHotelAge(h,s.ages);
+ }
+ function touristAgesKey(ages){
+  if(!Array.isArray(ages)||ages.length>3)return null;
+@@ -812,6 +820,12 @@ function emptyResultsHTML(){
+  }
+  const model=appliedFilterModel(),chips=filterChipData(model),response=responseFor(state.search);if(response.phase==='error')return '';
+  if(searchDeliveryIncomplete(response)){emptySuggestions=[];return `<div class="empty recovery-empty" role="status">${icon('search')}<h3>${response.pending?'Подбираем туры по вашим условиям':'Поиск пока не завершён'}</h3><p>${response.pending?'Предложения появятся здесь по мере загрузки.':'Отсутствие результатов пока не означает, что подходящих туров нет.'}</p><p class="empty-preserved">Даты, туристы и фильтры сохранены.</p>${response.pending?'':response.canContinue?`<button class="secondary" data-action="continue-search">${response.retryRead?'Проверить результат':'Продолжить поиск'}</button>`:'<button class="secondary" data-action="retry-search">Повторить поиск</button>'}</div>`;}
++ const ids=destinationIds(model.filters);
++ const minimumAge=ids.length===1?blockingHotelAge(destinationHotel(ids[0]),state.search.ages):0;
++ if(minimumAge){
++  emptySuggestions=[];
++  return `<div class="empty recovery-empty hotel-age-recovery">${icon('search')}<h3>Этот отель принимает гостей с&nbsp;${childAgeText(minimumAge).replace(' ','&nbsp;')}</h3><p>Выберите другой отель для вашей семьи. Даты, питание и бюджет сохранятся.</p><div class="empty-actions"><button class="primary" data-action="replace-age-restricted-hotel">Выбрать другой отель</button><button class="text-button" data-action="edit-search">Изменить поиск</button></div></div>`;
++ }
+  emptySuggestions=recoverySuggestions(model);
+  const intro=emptySuggestions.length?recoveryIntro(emptySuggestions):'<p>Попробуйте другие даты или направление.</p>';
+  const calendarContext=emptyCalendarContext();
+@@ -1488,7 +1502,7 @@ function reopenUIRoute(route){
+   break;
+  }
+  case 'selected-tour':{
+-  if(!route.key||selectedOffer?.key!==route.key)return false;
++  if(!route.key||selectedOffer?.key!==route.key||blockingHotelAge(selectedTourHotel(selectedOffer),selectedOffer.ages))return false;
+   if(terminalOfferQuote(selectedOffer)){renderRealOffer();break;}
+   openLeadPreview();const review=$('.application-review');if(review&&typeof route.reviewOpen==='boolean')review.open=route.reviewOpen;if(Number.isFinite(route.scroll)&&route.scroll>=0)$('#modal-body').scrollTop=route.scroll;break;
+  }
+@@ -1989,8 +2003,10 @@ const flightPairFor=o=>!['string','number'].includes(typeof o?.flightChoiceId)||
+ function offerFromKey(key){
+  for(let i=0,length=hotels.length;i<length;i++){
+   if(!(i in hotels))continue;
+-  const offers=hotels[i].offers||[];
+-  for(let j=0,count=offers.length;j<count;j++)if(j in offers&&offers[j].key===key)return offers[j];
++  const hotel=hotels[i],offers=hotel.offers||[];
++  for(let j=0,count=offers.length;j<count;j++)if(j in offers&&offers[j].key===key){
++   const offer=offers[j];return blockingHotelAge(hotel,offer.ages)?null:offer;
++  }
+  }
+  return null;
+ }
+@@ -2108,6 +2124,7 @@ async function quoteSelectedOffer(initial,run,{chooseFlight=false,inlineFlights=
+ }
+ async function openOffer(key,restored=null,chooseFlight=false){
+  const initial=restored||offerFromKey(key);if(!initial)return;
++ if(restored&&blockingHotelAge(selectedTourHotel(initial),initial.ages))return;
+  if(hotelDetailsView)hotelDetailsView.checkKey=null;
+  andromedaApplicationDraft=null;const run=++selectionGeneration;selectedOffer={...initial};if(restoreProviderView(initial)){if(chooseFlight){if(selectedOffer?.variants?.length)openFlightPicker();else if(modalType==='offer'&&selectedOffer?.tour)await loadRealFlights(run,{chooseFlight:true});}return;}renderRealOffer();
+  if(needsRefresh(initial)){
+@@ -3340,6 +3357,7 @@ function handleSearchParameterAction(action,b,id){
+  case 'keep-destination':destinationPending=null;modalBack();break;
+ 
+  case 'destination-recent':cancelDestinationLookup();destinationResortsExpanded=false;destinationChoice=structuredClone(recentDestinations()[+b.dataset.value]);$('#destination-query').value='';renderDestination();break;
++ case 'replace-age-restricted-hotel':editSearch();openDestination({choice:{country:draft.country}});break;
+  case 'apply-destination':draftDestination=structuredClone(destinationChoice);draft.country=destinationChoice.country;closeModal();updateSearchUI();if(!state.hasSearched)renderResults();break;
+  case 'retry-hotel-restore':restoreURLHotel();break;
+  case 'retry-countries':loadCountries(draft.origin);break;
+diff --git a/styles.css b/styles.css
+index 965edcea..a64f0cef 100644
+--- a/styles.css
++++ b/styles.css
+@@ -627,5 +627,7 @@ dialog.dates-dialog .month-day.is-cheap.active>small{background:#fff;color:#276B
+ 
+ /* v29: distinguish unfinished search from filter recovery */
+ .recovery-empty .empty-preserved{font-size:13px;line-height:1.6;color:var(--muted);max-width:560px;margin:18px auto}
++.hotel-age-recovery h3{text-wrap:balance}
++.hotel-age-recovery .empty-actions .text-button{justify-content:center;text-align:center}
+ .recovery-choice{min-width:0}.recovery-choice>span:first-child{min-width:0;overflow-wrap:anywhere}
+ @media(max-width:760px){.recovery-empty{padding:26px 16px}.recovery-empty h3{font-size:21px}.recovery-choice{flex-wrap:wrap;gap:12px}.recovery-count{white-space:nowrap}}
