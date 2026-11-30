@@ -1357,7 +1357,7 @@ function syncHotelOfferSelection(id,inventory=hotelOffers(hotels.find(h=>h.id===
     if(view.error){
      if(caption)caption.textContent='Цена из поиска за всех';
      status.textContent=view.error;
-     button.dataset.action='return-to-results';delete button.dataset.key;
+     button.disabled=false;button.dataset.action='return-to-results';delete button.dataset.key;
      button.textContent='К результатам поиска';
     }else{
      const unconfirmed=anexAdditionalUnconfirmed(view);
@@ -3419,16 +3419,15 @@ function anexFlightInventoryHTML(o){
 }
 function renderAnexFlightInventory(){
  if(!selectedOffer||!['anex-current','anex-additional'].includes(modalType))return;
- const view=retainedProviderView(selectedOffer);
  let section=$('#anex-flight-inventory');
- if(modalType==='anex-current'&&view?.type==='anex-current'&&view.error){
-  section?.remove();
+ if(!section){$('#modal-body').insertAdjacentHTML('beforeend','<section id="anex-flight-inventory" aria-label="Перелёт ANEX"></section>');section=$('#anex-flight-inventory');}
+ const view=retainedProviderView(selectedOffer),unconfirmed=anexAdditionalUnconfirmed(view);
+ const failed=modalType==='anex-current'&&view?.type==='anex-current'&&view.error;
+ section.innerHTML=(unconfirmed||failed?'':`<p><button class="primary" data-action="anex-package-quote" ${view?.pending?'disabled':''}>Актуализировать тур и выбрать перелёт</button></p>`)+anexFlightInventoryHTML(selectedOffer);
+ if(failed){
   $('#modal-footer').innerHTML=`<div class="footer-total"><span>Цена из поиска за всех</span><strong>${money(view.offer.total)}</strong><small role="status">${esc(view.error)}</small></div><button class="primary" data-action="return-to-results">К результатам поиска</button>`;
   return;
  }
- if(!section){$('#modal-body').insertAdjacentHTML('beforeend','<section id="anex-flight-inventory" aria-label="Перелёт ANEX"></section>');section=$('#anex-flight-inventory');}
- const unconfirmed=anexAdditionalUnconfirmed(view);
- section.innerHTML=(unconfirmed?'':`<p><button class="primary" data-action="anex-package-quote" ${view?.pending?'disabled':''}>Актуализировать тур и выбрать перелёт</button></p>`)+anexFlightInventoryHTML(selectedOffer);
  const apd=$('[data-action="anex-additional-prices"]');
  if(apd)apd.disabled=!!(view?.pending||view?.error||anexFlightViews.get(selectedOffer.raw)?.pending);
 }
