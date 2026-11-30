@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '0d4700dc8bfce46f67da3827b8edd4b2ea2ced44'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'de37a0b8864b00fe8845d0040b77573c0a1f7b01'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -227,24 +227,19 @@ jobs:
                   raise RuntimeError('journal_record_exceeds_bound')
               return json.loads(lines[-1])
 
-          def pin_journal(stream, before, path):
-              if not 0 < before.st_size <= 3_000_000_000:
-                  raise RuntimeError('journal_size_exceeds_bound')
-              stream.seek(0)
-              digest = hashlib.sha256()
-              lines = size = 0
-              while block := stream.read(2_097_152):
-                  size += len(block)
-                  if size > before.st_size:
-                      raise RuntimeError('journal_grew')
-                  digest.update(block)
-                  lines += block.count(b'\n')
+          def pin_journal_tail(stream, before, path):
+              if before.st_size <= 0:
+                  raise RuntimeError('empty_global_journal')
+              offset = max(0, before.st_size - 8_388_608)
+              stream.seek(offset)
+              tail = stream.read(before.st_size - offset)
               after, named = os.fstat(stream.fileno()), path.stat()
               def identity(st):
                   return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
-              if size != before.st_size or identity(after) != identity(before) or identity(named) != identity(before):
+              if len(tail) != before.st_size - offset or identity(after) != identity(before) or identity(named) != identity(before):
                   raise RuntimeError('journal_changed_during_read')
-              return {'sha256': digest.hexdigest(), 'bytes': size, 'lines': lines}
+              return {'tail_sha256': hashlib.sha256(tail).hexdigest(),
+                      'tail_offset_bytes': offset, 'journal_bytes': before.st_size}
 
           global_file, global_stat = open_read(journal)
           with global_file:
@@ -258,7 +253,7 @@ jobs:
                   'pending': None,
               }
               if (pending or {}).get('tourvisor_hotel_id') == 61623 and (cycle or {}).get('collector_run_id') == '45930672851':
-                  result['original_global_pin'] = pin_journal(global_file, global_stat, journal)
+                  result['original_global_tail'] = pin_journal_tail(global_file, global_stat, journal)
                   result['completed_count'] = len(state.get('completed') or {})
                   result['holds_count'] = len(state.get('holds') or {})
               if pending:
