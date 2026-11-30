@@ -204,6 +204,15 @@ async function capturePinnedEmpty(browser, server, searchPath, profile, output) 
     assert.doesNotMatch(prompt, /Выбрать другие даты/);
     const primary = empty.getByRole('button', {name: 'Выбрать другой отель'});
     const secondary = empty.getByRole('button', {name: 'Изменить поиск'});
+    if (profile.touch) {
+      const alignment = await secondary.evaluate(button => {
+        const text = document.createRange();
+        text.selectNodeContents(button);
+        const box = button.getBoundingClientRect(), label = text.getBoundingClientRect();
+        return Math.abs((box.left + box.right - label.left - label.right) / 2);
+      });
+      assert(alignment < 2, 'secondary recovery label is centered on the phone');
+    }
     const activate = target => profile.touch ? target.tap() : target.click();
     const searches = () => page.evaluate(() => window.__pinnedAgeSearches);
     const conditionKeys = ['origin', 'country', 'from', 'to', 'minNights', 'maxNights', 'adults', 'ages', 'hotel', 'meals', 'max'];
