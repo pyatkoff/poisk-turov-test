@@ -1,4 +1,4 @@
-name: Read original scheduled collection 46410113438 and the saved TOP500 queue
+name: Read the TOP500 timer and PRICE admission after the 14:34 cycle
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'f8b75f86a741928eb7da59b4456b62264ec9fe0a'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '89a20e98b1943afbefd0a88e16f10e2136dd82f5'
     runs-on: ubuntu-latest
     timeout-minutes: 13
     steps:
@@ -115,7 +115,7 @@ jobs:
               $incomplete->execute([(int)$argv[1],(int)$argv[2]]);
               $incompleteRows = $incomplete->fetchAll(PDO::FETCH_ASSOC);
               $continued = $pdo->prepare("SELECT status, COUNT(*) AS logical_targets, COUNT(DISTINCT search_id) AS search_ids FROM tour_matrix_collection_attempts WHERE criterion='hotel_batch' AND target_key LIKE 'monthly:%' AND search_id>0 AND started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND finished_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) GROUP BY status ORDER BY status");
-              $continued->execute([strtotime('2026-11-30T09:30:02Z'), strtotime('2026-11-30T09:53:20Z'), (int)$argv[1], (int)$argv[2]]);
+              $continued->execute([strtotime('2026-11-30T11:34:52Z'), strtotime('2026-11-30T11:54:13Z'), (int)$argv[1], (int)$argv[2]]);
               echo 'TOP500_PRIOR_SEARCH_CONTINUATION ',json_encode($continued->fetchAll(PDO::FETCH_ASSOC),JSON_THROW_ON_ERROR),PHP_EOL;
               $previousExpired = $pdo->prepare("SELECT id,target_key,search_id,observations_written FROM tour_matrix_collection_attempts WHERE criterion='hotel_batch' AND target_key LIKE 'monthly:%' AND search_id>0 AND status='failure' AND started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND finished_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND error_text LIKE 'Tourvisor HTTP 404 after %' ORDER BY id LIMIT 40");
               $previousExpired->execute([1795985101,1795986605,1795991402,1795992613]);
@@ -148,7 +148,7 @@ jobs:
                   echo 'TOP500_EXPIRED_COHORT ',json_encode(['name'=>$name,'targets'=>count($originals),'searches'=>count(array_unique(array_column($originals,'search_id'))),'items'=>$items],JSON_THROW_ON_ERROR),PHP_EOL;
               }
               $earlier = $pdo->prepare("SELECT id,target_key,status,search_id,UNIX_TIMESTAMP(started_at) AS started_epoch,UNIX_TIMESTAMP(finished_at) AS finished_epoch,observations_written,error_text FROM tour_matrix_collection_attempts WHERE criterion='hotel_batch' AND target_key LIKE 'monthly:%' AND search_id>0 AND started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND finished_at>=FROM_UNIXTIME(?) AND finished_at>started_at AND (status='timeout' OR (status='failure' AND error_text LIKE 'Tourvisor HTTP 410 after %') OR (status IN ('success','empty') AND finished_at>FROM_UNIXTIME(?))) ORDER BY id");
-              $earlier->execute([strtotime('2026-11-30T09:30:02Z'), strtotime('2026-11-30T09:53:20Z'), strtotime('2026-11-30T10:00:00Z'),strtotime('2026-11-30T09:53:20Z')]);
+              $earlier->execute([strtotime('2026-11-30T11:34:52Z'), strtotime('2026-11-30T11:54:13Z'), strtotime('2026-11-30T11:34:52Z'),strtotime('2026-11-30T11:54:13Z')]);
               $resumed=[];
               foreach ($earlier->fetchAll(PDO::FETCH_ASSOC) as $row) {
                   $status = $row['status'];
@@ -160,7 +160,7 @@ jobs:
               }
               foreach ($resumed as &$row) $row['searches'] = count($row['searches']);
               unset($row);
-              echo 'PRIOR_CYCLE_RESUMED_AFTER_13_MSK ',json_encode($resumed,JSON_THROW_ON_ERROR),PHP_EOL;
+              echo 'GITHUB_CYCLE_MONTHLY_RETAINED ',json_encode($resumed,JSON_THROW_ON_ERROR),PHP_EOL;
               $pdo->exec('ROLLBACK');
               $diagnoses = [];
               foreach ($incompleteRows as $row) {
