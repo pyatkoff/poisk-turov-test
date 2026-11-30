@@ -1,4 +1,4 @@
-name: Read the 13:50 TOP500 queue and original PRICE operation
+name: Verify the original TV61623 price link with the accepted editor check
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '8e12f55eb2c25073ecdf0bfc2e19ff89cd89ada6'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '84d7efc2f1d0debfb21dfbfec329c62ca74b1b03'
     runs-on: ubuntu-latest
     timeout-minutes: 13
     steps:
@@ -326,6 +326,24 @@ jobs:
           ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'php -d display_errors=0 -d log_errors=0' <<'PHP'
           <?php
           declare(strict_types=1);
+          function monitorEditorPriceLinkVerified(string $platform,array $message,string $text,array $link):bool {
+              if(!in_array($platform,['max','telegram'],true))return false;
+              $actual=$platform==='max'?($message['body']['text']??null):($message['caption']??null);
+              $entities=$platform==='max'?($message['body']['markup']??null):($message['caption_entities']??null);
+              if($actual!==$text||!is_array($entities)||!array_is_list($entities))return false;
+              $seen=0;$start=$link['offset'];$end=$start+$link['length'];
+              foreach($entities as $entity){
+                  if(!is_array($entity))return false;
+                  if(($entity['type']??null)!==($platform==='max'?'link':'text_link'))continue;
+                  $from=$entity[$platform==='max'?'from':'offset']??null;$length=$entity['length']??null;
+                  if(!is_int($from)||!is_int($length)||$from<0||$length<1)return false;
+                  if($from<$end&&$from+$length>$start){
+                      if($from!==$start||$length!==$link['length']||($entity['url']??null)!==$link['url'])return false;
+                      $seen++;
+                  }
+              }
+              return $seen===1;
+          }
           $pdo = null;
           try {
               $app = '/var/www/anytoour/data/www/app.anytoour.ru';
@@ -398,11 +416,13 @@ jobs:
                       'original_record_observed_at' => $plan['monitor_price']['observed_at'] ?? null,
                       'original_record_price' => $plan['monitor_price']['price'] ?? null,
                       'same_post' => null, 'matches_original_caption' => null, 'matches_registry_caption' => null,
-                      'same_photo' => null, 'same_button' => null,
+                      'same_photo' => null, 'same_button' => null, 'same_price_link' => null,
                   ];
                   if (($response['http'] ?? null) === 200 && is_array($response['data'] ?? null)) {
                       $native = ChannelPostIncomingAdapter::maxSnapshot($response['data']);
                       if (is_array($native)) {
+                          $proof['same_price_link'] = is_array($plan['price_link'] ?? null)
+                              && monitorEditorPriceLinkVerified('max', $response['data'], $plan['text'], $plan['price_link']);
                           $image = $native['attachments'][0] ?? [];
                           $signature = ($image['provider'] ?? '').':'.($image['photo_id'] ?? $image['file_unique_id'] ?? '');
                           $proof['same_post'] = ($native['post_url'] ?? null) === $plan['post_url'];
