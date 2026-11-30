@@ -116,6 +116,16 @@ async function sample(browser, server, paths, profile, output) {
     const bounds = await recovery.boundingBox();
     assert(bounds && bounds.x >= 0 && bounds.y >= 0 && bounds.width >= 44 && bounds.height >= 44 &&
       bounds.x + bounds.width <= profile.width + 0.5 && bounds.y + bounds.height <= profile.height + 0.5);
+    const footer = modal.locator('#modal-footer');
+    const priceBlock = footer.locator('.footer-total');
+    const caption = await priceBlock.locator('span').first().boundingBox();
+    const amount = await priceBlock.locator('strong').first().boundingBox();
+    assert(caption && amount && caption.y < amount.y, 'the search-price label precedes the amount');
+    if (profile.touch) {
+      const area = await footer.boundingBox(), copy = await priceBlock.boundingBox();
+      assert(area && copy && bounds.y >= copy.y + copy.height &&
+        bounds.width >= area.width - 36, 'the iPhone action sits under the price at full width');
+    }
     await page.evaluate(() => document.fonts.ready);
     const blockedShot = 'canonical-next-surcharge-unconfirmed-' + profile.width + '.png';
     await page.screenshot({path: path.join(output, blockedShot), animations: 'disabled'});
