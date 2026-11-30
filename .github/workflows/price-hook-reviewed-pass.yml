@@ -9,12 +9,12 @@ permissions:
   issues: read
 jobs:
   recover:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'c95c91e0cc87b95ea44ee320035ad5d0f21ab2e7'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'd34b78c606356a70ca3b4da6cc6552d84912de6a'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
       PRICE_MODE: inspect
-      PRICE_RUNTIME_SHA: '33ea8a0e2cb5df0313c5580753106250df57637b'
+      PRICE_RUNTIME_SHA: 'ac4bed4f2b969081cb322542b32b5beed754053f'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
