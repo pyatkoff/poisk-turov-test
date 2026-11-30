@@ -25,7 +25,9 @@ function useRejectedSurcharge({searchPath, offerKey}) {
       const descriptors = Object.getOwnPropertyDescriptors(data);
       const search = descriptors.search.value;
       const calls = window.__anexRecoveryCalls = {search: 0, current: 0, surcharge: 0};
-      descriptors.live = {value: true};
+      let checkAnex = false;
+      window.__allowAnexRecoveryTest = () => { checkAnex = true; };
+      descriptors.live = {get: () => checkAnex};
       descriptors.search.value = async function(conditions, emit, ...rest) {
         calls.search++;
         return Reflect.apply(search, this, [conditions, event => {
@@ -42,6 +44,7 @@ function useRejectedSurcharge({searchPath, offerKey}) {
         }, ...rest]);
       };
       descriptors.verifyAnexConcrete = {value: async () => {
+        checkAnex = false;
         calls.current++;
         return {state: 'current'};
       }};
@@ -102,6 +105,8 @@ async function sample(browser, server, paths, profile, output) {
     assert.match(criteria, /8 лет/);
     await activate(card.locator('[data-card-entry][data-action="offer"]'));
     const choice = modal.locator('[data-action="select-hotel-offer"][data-key="' + offerKey + '"]');
+    await choice.waitFor({state: 'visible'});
+    await page.evaluate(() => window.__allowAnexRecoveryTest());
     await activate(choice);
     const recovery = modal.getByRole('button', {name: 'К результатам поиска', exact: true});
     await recovery.waitFor({state: 'visible', timeout: 8000});
