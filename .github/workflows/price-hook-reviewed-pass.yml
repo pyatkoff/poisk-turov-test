@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   recover:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'd34b78c606356a70ca3b4da6cc6552d84912de6a'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '579d5a55bb594ecd0891d5ae2b0b6beab1c51c73'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
@@ -50,6 +50,13 @@ jobs:
           php "$src/test.php" "$RUNNER_TEMP/price-native-editor.php" "$RUNNER_TEMP/price-patched-editor.php"
           php -l "$RUNNER_TEMP/price-patched-editor.php"
           php -l "$RUNNER_TEMP/price-recovery-verified.php"
+      - name: Read exact shared editor release record
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api repos/pyatkoff/max-search-bot/issues/comments/6818332618 | python3 -c 'import hashlib,json,sys; x=json.load(sys.stdin); print("PRICE_RELEASE_SLOT", json.dumps({"id":x["id"],"user_id":x["user"]["id"],"updated_at":x["updated_at"],"body":x["body"],"body_sha256":hashlib.sha256(x["body"].encode()).hexdigest()}, ensure_ascii=False))'
       - name: Prepare unchanged server connection and host pin
         env:
           KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
