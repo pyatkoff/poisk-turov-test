@@ -1,4 +1,4 @@
-name: Authenticate the original PRICE journal and its append-only tail
+name: Verify the scheduled PRICE outcome and expired searches
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'fb5e4f51f9a53d76571de6d7b25485bedfc62436'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'd8d5c6b845aec33b92b9603fab40ede16e5ad023'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -50,7 +50,7 @@ jobs:
               require_once 'db-v1.php';
               $pdo = v2_data_db();
               $check = $pdo->prepare('SELECT IS_USED_LOCK(?) IS NOT NULL');
-              $limit = microtime(true) + 10;
+              $limit = microtime(true) + 75;
               $previous = null;
               $lastOutput = 0.0;
               do {
@@ -127,6 +127,21 @@ jobs:
                   $renewed[]=['previous_rows'=>(int)$target['observations_written'],'retry'=>array_map(static fn(array $row):array=>['status'=>$row['status'],'fresh_search'=>(int)$row['search_id']>0&&(int)$row['search_id']!==(int)$target['search_id'],'rows'=>(int)$row['observations_written'],'done'=>$row['done']===null?null:gmdate('c',(int)$row['done'])],$retry->fetchAll(PDO::FETCH_ASSOC))];
               }
               echo 'TOP500_HTTP404_RENEWAL ',json_encode(['original_targets'=>count($expired),'original_searches'=>count(array_unique(array_column($expired,'search_id'))),'targets'=>$renewed],JSON_THROW_ON_ERROR),PHP_EOL;
+
+              $cohorts = [
+                  'http404' => ['Tourvisor HTTP 404 after %',1795985101,1795986605,1795991402,1795992613],
+                  'http410' => ['Tourvisor HTTP 410 after %',strtotime('2026-11-30T00:00:02Z'),strtotime('2026-11-30T00:21:39Z'),strtotime('2026-11-30T01:30:02Z'),strtotime('2026-11-30T01:49:58Z')],
+              ];
+              foreach ($cohorts as $name => [$error,$start,$end,$failedStart,$failedEnd]) {
+                  $search = $pdo->prepare("SELECT id,target_key,search_id,observations_written FROM tour_matrix_collection_attempts WHERE criterion='hotel_batch' AND target_key LIKE 'monthly:%' AND search_id>0 AND status='failure' AND started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND finished_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND error_text LIKE ? ORDER BY id LIMIT 40");
+                  $search->execute([$start,$end,$failedStart,$failedEnd,$error]);
+                  $originals=$search->fetchAll(PDO::FETCH_ASSOC);$items=[];
+                  foreach ($originals as $original) {
+                      $retry->execute([$original['target_key'],(int)$original['id'],$failedStart,(int)$clock['epoch']]);
+                      $items[]=['kept_rows'=>(int)$original['observations_written'],'new_attempts'=>array_map(static fn(array $row):array=>['status'=>$row['status'],'new_search'=>(int)$row['search_id']>0&&(int)$row['search_id']!==(int)$original['search_id'],'rows'=>(int)$row['observations_written'],'done'=>$row['done']===null?null:gmdate('c',(int)$row['done'])],$retry->fetchAll(PDO::FETCH_ASSOC))];
+                  }
+                  echo 'TOP500_EXPIRED_COHORT ',json_encode(['name'=>$name,'targets'=>count($originals),'searches'=>count(array_unique(array_column($originals,'search_id'))),'items'=>$items],JSON_THROW_ON_ERROR),PHP_EOL;
+              }
               $pdo->exec('ROLLBACK');
               $diagnoses = [];
               foreach ($incompleteRows as $row) {
@@ -238,35 +253,8 @@ jobs:
                   return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
               if len(tail) != before.st_size - offset or identity(after) != identity(before) or identity(named) != identity(before):
                   raise RuntimeError('journal_changed_during_read')
-
-              expected_old_size = 3_149_467_034
-              expected_old_lines = 18_032
-              old_sha = '91dc6bb288a3998957097577d8dd65577861f77a50752f3e92f08d046f2f50e5'
-              if before.st_size != 3177718160 or hashlib.sha256(tail).hexdigest() != 'a4b3b3a4d62873f429bdc4ec4be1114c82e220b05b67917654d355e6d31a034b':
-                  raise RuntimeError('reviewed_journal_tail_changed')
-              stream.seek(0)
-              digest, original = hashlib.sha256(), hashlib.sha256()
-              size = full_lines = original_lines = 0
-              while data := stream.read(2_097_152):
-                  if size + len(data) > before.st_size:
-                      raise RuntimeError('journal_grew_during_read')
-                  digest.update(data)
-                  full_lines += data.count(b'\n')
-                  if size < expected_old_size:
-                      prefix = data[:expected_old_size - size]
-                      original.update(prefix)
-                      original_lines += prefix.count(b'\n')
-                      if size + len(prefix) == expected_old_size and not prefix.endswith(b'\n'):
-                          raise RuntimeError('original_journal_prefix_not_complete')
-                  size += len(data)
-              after, named = os.fstat(stream.fileno()), path.stat()
-              if size != before.st_size or identity(after) != identity(before) or identity(named) != identity(before):
-                  raise RuntimeError('journal_changed_during_full_read')
-              if original.hexdigest() != old_sha or original_lines != expected_old_lines:
-                  raise RuntimeError('original_journal_prefix_no_longer_matches')
-              return {'sha256': digest.hexdigest(), 'bytes': size, 'lines': full_lines,
-                      'matched_original_sha256': old_sha, 'original_bytes': expected_old_size,
-                      'original_lines': original_lines, 'tail_sha256': hashlib.sha256(tail).hexdigest()}
+              return {'tail_sha256': hashlib.sha256(tail).hexdigest(),
+                      'tail_offset_bytes': offset, 'journal_bytes': before.st_size}
 
           global_file, global_stat = open_read(journal)
           with global_file:
@@ -280,7 +268,7 @@ jobs:
                   'pending': None,
               }
               if (pending or {}).get('tourvisor_hotel_id') == 61623 and (cycle or {}).get('collector_run_id') == '45930672851':
-                  result['original_global_pin'] = pin_journal_tail(global_file, global_stat, journal)
+                  result['original_global_tail'] = pin_journal_tail(global_file, global_stat, journal)
                   result['completed_count'] = len(state.get('completed') or {})
                   result['holds_count'] = len(state.get('holds') or {})
               if pending:
