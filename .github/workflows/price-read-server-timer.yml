@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e170ffe683290da0ab438cfa119bec7933b1f9f7'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '95e0a24ea42eadec0844ba8d704682543d36a085'
     runs-on: ubuntu-latest
     timeout-minutes: 28
     steps:
@@ -50,7 +50,7 @@ jobs:
               require_once 'db-v1.php';
               $pdo = v2_data_db();
               $check = $pdo->prepare('SELECT IS_USED_LOCK(?) IS NOT NULL');
-              $limit = microtime(true) + 1200;
+              $limit = microtime(true) + 420;
               $previous = null;
               $lastOutput = 0.0;
               do {
