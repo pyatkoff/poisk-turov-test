@@ -2715,7 +2715,12 @@ function continueHotelOffer(key,listing=offerFromKey(key),paintRoom=false){
  hotelDetailsView.checkKey=key;selectedOffer=retained||{...listing};
  if(needsRefresh(selectedOffer)){
   if(paintRoom)paintSelectedHotelRoom(id);
-  if(data.live&&selectedOffer.provider==='anex')refreshLiveHotel(id,{selectFlights:selectedOffer.flight==='regular'&&selectedOffer.raw?.anexKind==='concrete'&&selectedOffer.raw?.anexSessionCurrent===true});
+  if(data.live&&selectedOffer.provider==='anex'){
+   const currentOffer=selectedOffer.raw?.anexKind==='concrete'&&selectedOffer.raw?.anexSessionCurrent===true;
+   // The public contact step needs the supplier's final package price.
+   const needsPackage=selectedOffer.flight==='regular'||window.V2_CONFIG?.search3PublicEntry==='live';
+   refreshLiveHotel(id,{selectFlights:currentOffer&&needsPackage});
+  }
   else if(data.live&&listing.provider==='andromeda'&&!listing.cached&&!selectedOffer.cached&&listing.raw?.quoteRequired===true)refreshLiveHotel(id);
   else openOffer(key,retained);
  }else openLeadWithQuote(key,listing,paintRoom);
@@ -2785,6 +2790,14 @@ function anexEstimateBreakdownHTML(receipt,view){
   ['party','Обязательная доплата за состав туристов',(surcharge?'+' : '')+money(surcharge)],
   ['total','Расчётная сумма',money(total)]
  ]);
+}
+function anexVerifiedPriceBreakdownHTML(receipt,offer){
+ const listing=Number(offer.total);
+ const rows=[];
+ if(Number.isFinite(listing)&&listing>0)rows.push(['listing','Предварительная цена в выдаче',money(listing)]);
+ rows.push(['total','Подтверждённая цена за всех',money(receipt.price)]);
+ return applicationCostHTML('Цена пакета ANEX с выбранным перелётом',rows)
+  +'<p class="picker-caption">ANEX передал общую цену пакета без отдельных сумм обязательных доплат.</p>';
 }
 function chosenStayHTML(o,editable=false){
  const placement=data.text(o.tour?.placement)||o.placement;
@@ -3309,7 +3322,7 @@ function openAnexApplicationPreview(){
  if(receipt.finalPriceVerified===true){
   if(receipt.expiresAt*1000<=Date.now()){openAnexPackageQuote(selectedOffer,null,'Срок подтверждённой цены истёк.');return;}
   window.AnyTourPublicAnalyticsV1?.provider(receipt);
-  showModal('anex-application',contactOnly||messengerAvailable(receipt)?'Связь по выбранному туру':'Заявка на тур',contactOnly||messengerAvailable(receipt)?'ВЫБРАННЫЙ ТУР':'ПРОВЕРКА БЕЗ ОТПРАВКИ',providerApplicationBodyHTML(receipt,receipt.flights.map(f=>`<p><strong>${f.direction==='0'?'Туда':'Обратно'}</strong><br>${esc(f.name)}</p>`).join(''),selectedTourHotel(selectedOffer)?.id),true);
+  showModal('anex-application',contactOnly||messengerAvailable(receipt)?'Связь по выбранному туру':'Заявка на тур',contactOnly||messengerAvailable(receipt)?'ВЫБРАННЫЙ ТУР':'ПРОВЕРКА БЕЗ ОТПРАВКИ',providerApplicationBodyHTML(receipt,receipt.flights.map(f=>`<p><strong>${f.direction==='0'?'Туда':'Обратно'}</strong><br>${esc(f.name)}</p>`).join(''),selectedTourHotel(selectedOffer)?.id,anexVerifiedPriceBreakdownHTML(receipt,view.offer)),true);
   $('#modal').classList.add('application-dialog');$('#modal-footer').hidden=false;$('#modal-footer').innerHTML=providerApplicationFooterHTML(receipt);
   if(!contactOnly)window.AnyTourPrototypeLead.bindProviderApplication(receipt);bindMessenger();return;
  }
