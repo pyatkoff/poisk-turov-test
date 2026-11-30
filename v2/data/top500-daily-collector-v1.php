@@ -66,9 +66,13 @@ function top500_monthly_attempts(PDO $pdo): array
     return $pdo->query("SELECT a.*,UNIX_TIMESTAMP(a.started_at) started_epoch,UNIX_TIMESTAMP(a.finished_at) finished_epoch FROM tour_matrix_collection_attempts a JOIN (SELECT target_key,MAX(id) id FROM tour_matrix_collection_attempts WHERE (target_key LIKE 'monthly:%' OR target_key LIKE 'page_gap:%') AND started_at>=DATE_SUB(NOW(),INTERVAL 7 DAY) GROUP BY target_key) last_attempt ON last_attempt.id=a.id")->fetchAll(PDO::FETCH_ASSOC)?:[];
 }
 
+if (top500_daily_arg($argv, 'resume-only') !== null) {
+    throw new InvalidArgumentException('use --resume-only without a value');
+}
+$resumeOnly = in_array('--resume-only', $argv, true);
 $months=top500_daily_int($argv,'months',12,1,18);
 $budget=top500_daily_int($argv,'budget',64,1,100);
-$gapReserve=top500_daily_int($argv,'page-gap-reserve',8,0,8);
+$gapReserve=$resumeOnly ? 0 : top500_daily_int($argv,'page-gap-reserve',8,0,8);
 $maxSeconds=top500_daily_int($argv,'max-seconds',1500,60,1800);
 $freshHours=top500_daily_int($argv,'refresh-hours',24,1,72);
 $pollAttempts=top500_daily_int($argv,'poll-attempts',20,1,30);
@@ -136,7 +140,7 @@ try {
             echo 'SEO_PAGE_GAP_PLAN '.json_encode(['published_paths'=>count($paths),'empty_pages'=>count(array_unique(array_column($gapPlan,'page_key'))),'due_windows'=>count($gapTargets),'reserve'=>$gapReserve],JSON_UNESCAPED_SLASHES)."\n";
         }catch(Throwable $e){$gapError=1;fwrite(STDERR,'SEO_PAGE_GAP_PLAN_FAILED code='.$e->getCode().' '.mb_substr($e->getMessage(),0,300)."\n");}
     }
-    $executionTargets=v2_top500_execution_targets($queue['targets']);
+    $executionTargets=v2_top500_execution_targets($queue['targets'], $resumeOnly);
     // Group by the actual departure so a price from a different city cannot mask a gap.
     $idsByDeparture = [];
     foreach ($executionTargets as $target) {
@@ -157,11 +161,17 @@ try {
         'observation_window_hours'=>36,'within_due_hotel_batches'=>true],JSON_THROW_ON_ERROR)."\n";
     echo 'TOP500_MONTHLY_PLAN '.json_encode(['source_hotels'=>$plan['source_hotel_count'],'searchable_hotels'=>$plan['hotel_count'],'missing_catalog'=>$plan['missing_catalog_ids'],'no_departure'=>$plan['no_departure_hotels'],'months'=>$plan['months'],'window_days'=>7,'total_targets'=>$plan['batch_count'],'fresh'=>$queue['fresh'],'pending'=>$queue['pending'],'budget'=>$budget],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)."\n";
     echo 'TOP500_EXECUTION_PLAN '.json_encode(['logical_due'=>count($queue['targets']),'physical_due'=>count($executionTargets),'pass_requests'=>count($passTargets),'hotel_cap'=>30,'request_budget'=>$budget],JSON_UNESCAPED_SLASHES)."\n";
+    if ($resumeOnly) {
+        echo 'TOP500_RESUME_ONLY stored_searches='.count($passTargets)."\n";
+    }
     $processed=0; $logicalProcessed=0; $failed=$gapError; $partial=0; $writtenTotal=0;$gapProcessed=0;
     foreach($passTargets as $target){
         if($processed>=$budget||microtime(true)>=$deadline)break;
         $processed++;if(isset($target['page_key']))$gapProcessed++;
         $searchId=$target['resume_search_id'];
+        if ($resumeOnly && $searchId === null) {
+            throw new LogicException('resume-only target has no stored search ID');
+        }
         $attemptIds=[];$memberWritten=[];$memberRows=[];
         foreach($target['_logical_targets'] as $member){
             $key=$member['target_key'];$attemptIds[$key]=$member['resume_attempt_id']??top500_daily_attempt_start($pdo,$member);
