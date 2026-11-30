@@ -1,4 +1,4 @@
-name: Two new bounded saved-price continuation passes
+name: PRICE check recovery of the original TV61623 operation
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -8,35 +8,47 @@ permissions:
   actions: read
   issues: read
 jobs:
-  accept:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '0f1e6900bbce74d8a75b57dc64af9aa92dc43053'
-    concurrency:
-      group: anytour-scheduled-tour-collector
-      cancel-in-progress: false
+  recover:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '2aa9d8f6d353a8138002f8f3c574d2898df9001a'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 12
+    env:
+      PRICE_MODE: inspect
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          fetch-depth: 2
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: d2c5d98df27ced1cfc6c7961673eeb5f3c2d529a
+          ref: b111df1fb4b2003970142b30a54ae459b750903f
           path: hotel-price-publisher
           persist-credentials: false
-      - name: Verify immutable accepted bundle before credentials
+      - name: Test original receipt transition and native editor change
+        shell: bash
         run: |
           set -euo pipefail
-          python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 9a263ce130a6b0c9ad0c9f435575d45f77fa2e62370ab72200d8cfef0bb4a7ae
-          test "$(wc -c < "$RUNNER_TEMP/monitor-price-hook.php")" = 622119
-          php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          php -l tools/price-hook-reviewed-pass/install.php
-          php tools/price-hook-reviewed-pass/install.php --self-test
-          php -l tools/price-hook-reviewed-pass/feeds.php
-          python3 -m py_compile tools/price-hook-reviewed-pass/*.py
+          bundle="$RUNNER_TEMP/native-price.php"
+          src=tools/price-tv61623-recovery
+          python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$bundle"
+          test "$(sha256sum "$bundle" | cut -d' ' -f1)" = 2f9311b5206b37bb567dc7df5f258f730e01133bd40cf432d43301b721c947c8
+          php -l "$src/recover.php"
+          php -l "$src/test.php"
+          python3 -m py_compile "$src/run.py"
+          python3 - "$bundle" "$RUNNER_TEMP" <<'PYTHON'
+          import base64, pathlib, re, sys
+          sys.path.insert(0, 'tools/price-tv61623-recovery')
+          from run import assemble_verified_hook
+          raw = pathlib.Path(sys.argv[1]).read_bytes()
+          tmp = pathlib.Path(sys.argv[2])
+          editor = re.search(rb'const HOOK_EDITOR_B64="([^"]+)"', raw)[1]
+          (tmp/'price-native-editor.php').write_bytes(b'<?php\n'+base64.b64decode(editor))
+          recovery = pathlib.Path('tools/price-tv61623-recovery/recover.php').read_text()
+          (tmp/'price-recovery-verified.php').write_text(assemble_verified_hook(raw, recovery))
+          PYTHON
+          php "$src/test.php" "$RUNNER_TEMP/price-native-editor.php" "$RUNNER_TEMP/price-patched-editor.php"
+          php -l "$RUNNER_TEMP/price-patched-editor.php"
+          php -l "$RUNNER_TEMP/price-recovery-verified.php"
       - name: Prepare unchanged server connection and host pin
         env:
           KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
@@ -62,19 +74,12 @@ jobs:
             if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
-      - name: Fresh admission, two new default passes without reinstallation
+      - name: Read authenticated current state and evaluate recovery
         env:
           GH_TOKEN: ${{ github.token }}
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
-        run: python3 tools/price-hook-reviewed-pass/run.py
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
-        with:
-          name: price-reviewed-pass-${{ github.run_id }}
-          path: ${{ runner.temp }}/price-result/
-          retention-days: 7
-          if-no-files-found: error
+        run: python3 tools/price-tv61623-recovery/run.py "$PRICE_MODE"
       - name: Cleanup original connection material
         if: always()
         run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
