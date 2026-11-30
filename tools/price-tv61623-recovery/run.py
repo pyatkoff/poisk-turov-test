@@ -101,12 +101,14 @@ def main():
     apply = mode == 'apply'
     execution = os.environ['GITHUB_RUN_ID']
     require(re.fullmatch(r'[1-9][0-9]+', execution), 'invalid_run_id')
+    runtime = os.environ['PRICE_RUNTIME_SHA']
+    require(re.fullmatch(r'[a-f0-9]{40}', runtime), 'invalid_expected_runtime')
     admission(apply, execution)
     proof = read_telegram()
     recovery = (SOURCE / 'recover.php').read_text()
     combined = assemble_verified_hook(Path(os.environ['RUNNER_TEMP'], 'native-price.php').read_bytes(), recovery)
     evidence = base64.b64encode(json.dumps(proof).encode()).decode()
-    combined += f"\n$result = recoveryMain({str(apply).lower()}, '{execution}', json_decode(base64_decode('{evidence}', true), true, 64, JSON_THROW_ON_ERROR));\n"
+    combined += f"\n$result = recoveryMain({str(apply).lower()}, '{execution}', '{runtime}', json_decode(base64_decode('{evidence}', true), true, 64, JSON_THROW_ON_ERROR));\n"
     combined += "echo 'PRICE_RECOVERY_RESULT ', json_encode($result, JSON_THROW_ON_ERROR), PHP_EOL; exit($result['ok'] ? 0 : 2);\n"
 
     host = os.environ['DEPLOY_HOST']

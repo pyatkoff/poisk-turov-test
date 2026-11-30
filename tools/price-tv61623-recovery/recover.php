@@ -11,7 +11,6 @@ const ORIGINAL_MANIFEST_SHA = '5b655d5637eb8d8c5f211a25b194c0f09153420b3fd48be4d
 const ORIGINAL_TAIL_SHA = 'a4b3b3a4d62873f429bdc4ec4be1114c82e220b05b67917654d355e6d31a034b';
 const ORIGINAL_TAIL_OFFSET = 3169329552;
 const ORIGINAL_JOURNAL_BYTES = 3177718160;
-const RUNTIME_SHA = '33ea8a0e2cb5df0313c5580753106250df57637b';
 const ORIGINAL_CAPTION_SHA = 'f129340663ba1db4a45fdac131e3a57dc06347b99ef55c45c06bedd23f6dee11';
 const FEEDS = [
     'hotel-posts-max.xml' => '06111cc224f894a4f4906b2fe00404848047f7c898ac16bd6abc97f2ccf08848',
@@ -133,14 +132,15 @@ function recoveryProjection(array $context, array $row, array $price): array {
     return $item;
 }
 
-function recoveryMain(bool $apply, string $execution, array $telegram): array {
+function recoveryMain(bool $apply, string $execution, string $runtime, array $telegram): array {
     $out = ['ok'=>false, 'mode'=>$apply ? 'apply' : 'inspect', 'new_posts'=>0,
         'updated_pairs'=>0, 'supplier_calls'=>0, 'stage'=>'preflight'];
     $global = $child = null;
     try {
         $app = '/var/www/anytoour/data/www/app.anytoour.ru';
         $root = '/var/www/anytoour/data/channel-post-operations';
-        hook_need(realpath($app) === $app && chdir($app) && hook_runtime() === RUNTIME_SHA, 'recovery_runtime_changed');
+        hook_need(preg_match('/\A[a-f0-9]{40}\z/D', $runtime) === 1
+            && realpath($app) === $app && chdir($app) && hook_runtime() === $runtime, 'recovery_runtime_changed');
         $global = recoveryOpen($root.'/monitor-price-after-collection-v1.jsonl', $apply ? 'r+b' : 'rb', $apply ? LOCK_EX : LOCK_SH);
         $state = recoveryState($global);
         $child = recoveryOpen($root.'/'.ORIGINAL_OPERATION.'/receipt.jsonl', 'rb', LOCK_SH);
@@ -178,6 +178,10 @@ function recoveryMain(bool $apply, string $execution, array $telegram): array {
                 'recovery_prior_registry_changed');
         }
         $max = $context['max'];
+        $registeredImage = $max['snapshot']['attachments'][0] ?? [];
+        $registeredPhoto = ($registeredImage['provider'] ?? '').':'.($registeredImage['photo_id'] ?? $registeredImage['file_unique_id'] ?? '');
+        hook_need(count($max['snapshot']['attachments'] ?? []) === 1 && $registeredPhoto === $plan['photo_signature'],
+            'recovery_original_max_registry_photo_changed');
         $mid = $max['external_message_id'];
         hook_need($mid === $plan['message_id'] && preg_match('/\A[A-Za-z0-9_.-]{1,191}\z/D', $mid) === 1,
             'recovery_original_max_identity_changed');
@@ -224,6 +228,7 @@ function recoveryMain(bool $apply, string $execution, array $telegram): array {
         hook_need(monitorEditorPriceLinkVerified('max', $response['data'], $plan['text'], $plan['price_link']),
             'recovery_original_max_link_changed');
         $out['verified_at'] = gmdate('c');
+        $out['runtime_sha'] = $runtime;
         $out['record_id'] = $price['record_id'];
         $out['price'] = $price['price'];
         $out['observed_at'] = $price['observed_at'];
@@ -236,14 +241,14 @@ function recoveryMain(bool $apply, string $execution, array $telegram): array {
             return $out;
         }
 
-        hook_need(hook_runtime() === RUNTIME_SHA && recoveryState($global) === $state, 'recovery_admission_changed');
+        hook_need(hook_runtime() === $runtime && recoveryState($global) === $state, 'recovery_admission_changed');
         monitor_price_observation($snapshot, RECOVERY_TV, time());
         $out['stage'] = 'handoff_started';
         hook_append($global, $next);
         $out['stage'] = 'post_edit';
         $failure = null;
         $receipt = hook_child($editor, [
-            'EXPECTED_INSTALLED_SHA'=>RUNTIME_SHA, 'APPROVED_UPDATE_OPERATION'=>$operation,
+            'EXPECTED_INSTALLED_SHA'=>$runtime, 'APPROVED_UPDATE_OPERATION'=>$operation,
             'APPROVED_UPDATE_TOURVISOR_ID'=>RECOVERY_TV, 'APPROVED_UPDATE_HOTEL_ID'=>$row['hotel_id'],
             'APPROVED_UPDATE_KEY_B64'=>base64_encode($row['key']), 'APPROVED_UPDATE_LOGICAL_B64'=>base64_encode($row['logical_id']),
             'APPROVED_MANIFEST_SHA256'=>hash('sha256', $manifest), 'MANIFEST_BASE64'=>base64_encode($manifest),
@@ -253,7 +258,7 @@ function recoveryMain(bool $apply, string $execution, array $telegram): array {
             'recovery_successor_editor_receipt_incomplete');
         $out['posts_verified_at'] = gmdate('c');
         $out['stage'] = 'feed';
-        hook_need(hook_finish_feed($next, $global, RUNTIME_SHA, $out) === 'feed_completed'
+        hook_need(hook_finish_feed($next, $global, $runtime, $out) === 'feed_completed'
             && $next['pending'] === null && ($next['completed'][RECOVERY_TV]['operation'] ?? null) === $operation,
             'recovery_successor_feed_unverified');
         $out['stage'] = 'complete';
