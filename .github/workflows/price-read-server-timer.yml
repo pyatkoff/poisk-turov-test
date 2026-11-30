@@ -1,4 +1,4 @@
-name: Read the current TOP500 timer and 16:00 attempt continuation
+name: Continue seven retained TOP500 searches from 17:30
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '7a7a9a51b96f937aab5701b9fd4285e8f1af46f5'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '484db8263fc8a310a867acf492fe7df033b1f9f5'
     runs-on: ubuntu-latest
     timeout-minutes: 13
     steps:
@@ -507,6 +507,29 @@ jobs:
               proof['error'] = str(exc)
           print('PRICE_ORIGINAL_TELEGRAM_EFFECT', json.dumps(proof))
           PY
+
+      - name: Continue up to seven retained searches under the stock SQL lock
+        if: github.event.before == '484db8263fc8a310a867acf492fe7df033b1f9f5'
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=25 -o ServerAliveCountMax=4)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/env bash -s' <<'SH'
+          set -euo pipefail
+          cd /var/www/anytoour/data/www/anytoour.ru/data
+          test "$(git hash-object -- top500-daily-collector-v1.php)" = '0cbd4b2c28897bb6cc28dd74bf2adc8405f7c057'
+          test "$(git hash-object -- top500-monthly-plan-v1.php)" = '350976355968d09b415d08749391e04b6003bbad'
+          echo "TOP500_RESUME_STARTED $(date -u +%FT%TZ)"
+          set +e
+          /usr/bin/php -d display_errors=0 top500-daily-collector-v1.php --resume-only --preferred-departure-id=1 --months=12 --budget=7 --max-seconds=340
+          status=$?
+          set -e
+          echo "TOP500_RESUME_FINISHED $(date -u +%FT%TZ) exit=$status"
+          exit "$status"
+          SH
 
       - name: Cleanup connection material
         if: always()
