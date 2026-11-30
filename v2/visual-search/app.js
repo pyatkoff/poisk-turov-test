@@ -942,7 +942,7 @@ function emptyResultsHTML(){
  const minimumAge=ids.length===1?blockingHotelAge(destinationHotel(ids[0]),state.search.ages):0;
  if(minimumAge){
   emptySuggestions=[];
-  return `<div class="empty recovery-empty">${icon('info')}<h3>Этот отель принимает гостей с ${childAgeText(minimumAge)}</h3><p>Выберите другой отель для вашей семьи. Даты, питание и бюджет сохранятся.</p><div class="empty-actions"><button class="primary" data-action="replace-age-restricted-hotel">Выбрать другой отель</button><button class="text-button" data-action="edit-search">Изменить поиск</button></div></div>`;
+  return `<div class="empty recovery-empty hotel-age-recovery">${icon('search')}<h3>Этот отель принимает гостей с&nbsp;${childAgeText(minimumAge).replace(' ','&nbsp;')}</h3><p>Выберите другой отель для вашей семьи. Даты, питание и бюджет сохранятся.</p><div class="empty-actions"><button class="primary" data-action="replace-age-restricted-hotel">Выбрать другой отель</button><button class="text-button" data-action="edit-search">Изменить поиск</button></div></div>`;
  }
  emptySuggestions=recoverySuggestions(model);
  const intro=emptySuggestions.length?recoveryIntro(emptySuggestions):'<p>Попробуйте другие даты или направление.</p>';

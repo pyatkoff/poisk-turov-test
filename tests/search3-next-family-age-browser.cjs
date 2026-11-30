@@ -199,6 +199,7 @@ async function capturePinnedEmpty(browser, server, searchPath, profile, output) 
     assert.equal(await page.locator('#cards .hotel-card').count(), 0);
 
     const prompt = await empty.innerText();
+    assert.match(prompt, /с\u00a016\u00a0лет/);
     assert.match(prompt, /Даты, питание и бюджет сохранятся/);
     assert.doesNotMatch(prompt, /Выбрать другие даты/);
     const primary = empty.getByRole('button', {name: 'Выбрать другой отель'});
