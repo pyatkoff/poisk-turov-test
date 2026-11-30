@@ -1354,9 +1354,16 @@ function syncHotelOfferSelection(id,inventory=hotelOffers(hotels.find(h=>h.id===
    else if(current.priceAcceptancePending){total.textContent=money(current.total);status.textContent=`Цена изменилась: ${money(current.quoteListingTotal)} → ${money(current.total)} за всех. Подтвердите новую цену.`;button.dataset.action='accept-selected-price';button.textContent='Принять новую цену';}
    else if(current.quoteError){status.textContent=offerQuoteErrorText(current,terminalOfferQuote(current),needsRefresh(current));button.disabled=false;if(terminalOfferQuote(current)){button.dataset.action='close-modal';delete button.dataset.key;button.textContent='К результатам';}else button.textContent='Повторить проверку';}
    else if(view?.type==='anex-current'){
-    const unconfirmed=anexAdditionalUnconfirmed(view);
-    status.textContent=view.error||(view.pending?'Уточняем обязательные доплаты…':unconfirmed?'ANEX не передал ставки доплат · полная цена пока не подтверждена':current.raw?.infantCharge?.status==='unknown'?'Цена из поиска ANEX · доплата за младенца уточняется':'Цена из поиска ANEX · доплаты требуют проверки');
-    button.disabled=!!view.error||!!view.pending;button.dataset.action=unconfirmed?'anex-package-quote':'anex-additional-prices';button.textContent=view.pending?'Уточняем доплаты…':unconfirmed?'Уточнить полную цену и рейсы':'Проверить доплаты и продолжить';
+    if(view.error){
+     if(caption)caption.textContent='Цена из поиска за всех';
+     status.textContent=view.error;
+     button.dataset.action='return-to-results';delete button.dataset.key;
+     button.textContent='К результатам поиска';
+    }else{
+     const unconfirmed=anexAdditionalUnconfirmed(view);
+     status.textContent=view.pending?'Уточняем обязательные доплаты…':unconfirmed?'ANEX не передал ставки доплат · полная цена пока не подтверждена':current.raw?.infantCharge?.status==='unknown'?'Цена из поиска ANEX · доплата за младенца уточняется':'Цена из поиска ANEX · доплаты требуют проверки';
+     button.disabled=!!view.pending;button.dataset.action=unconfirmed?'anex-package-quote':'anex-additional-prices';button.textContent=view.pending?'Уточняем доплаты…':unconfirmed?'Уточнить полную цену и рейсы':'Проверить доплаты и продолжить';
+    }
    }else if(view?.type==='anex-additional'&&anexApplicationDraft){
     total.textContent=money(anexApplicationDraft.price);status.textContent='Расчётная стоимость за всех · итог и рейсы подтвердит менеджер';button.dataset.action='anex-application-preview';button.textContent='К заявке по расчётной цене';
    }
@@ -2498,7 +2505,7 @@ function restoreProviderView(o){
  if(view.type==='andromeda-verified')openAndromedaVerified(view.offer,view.result);
  if(view.type==='anex-current'){
   openAnexConcreteCurrent(view.offer,view.result);
-  if(view.error||view.pending){const error=$('#anex-additional-error');if(error)error.textContent=view.error||'Уточняем обязательные доплаты…';const button=$('[data-action="anex-additional-prices"]');if(button)button.disabled=true;}
+  if(view.pending){const note=$('#anex-additional-error');if(note)note.textContent='Уточняем обязательные доплаты…';}
  }
  if(view.type==='anex-additional')openAnexAdditionalEstimate(view.offer,view.result);
  if(view.type==='anex-quote')openAnexPackageQuote(view.offer,view.result,view.error,view.pending);
@@ -3412,9 +3419,15 @@ function anexFlightInventoryHTML(o){
 }
 function renderAnexFlightInventory(){
  if(!selectedOffer||!['anex-current','anex-additional'].includes(modalType))return;
+ const view=retainedProviderView(selectedOffer);
  let section=$('#anex-flight-inventory');
+ if(modalType==='anex-current'&&view?.type==='anex-current'&&view.error){
+  section?.remove();
+  $('#modal-footer').innerHTML=`<div class="footer-total"><span>Цена из поиска за всех</span><strong>${money(view.offer.total)}</strong><small role="status">${esc(view.error)}</small></div><button class="primary" data-action="return-to-results">К результатам поиска</button>`;
+  return;
+ }
  if(!section){$('#modal-body').insertAdjacentHTML('beforeend','<section id="anex-flight-inventory" aria-label="Перелёт ANEX"></section>');section=$('#anex-flight-inventory');}
- const view=retainedProviderView(selectedOffer),unconfirmed=anexAdditionalUnconfirmed(view);
+ const unconfirmed=anexAdditionalUnconfirmed(view);
  section.innerHTML=(unconfirmed?'':`<p><button class="primary" data-action="anex-package-quote" ${view?.pending?'disabled':''}>Актуализировать тур и выбрать перелёт</button></p>`)+anexFlightInventoryHTML(selectedOffer);
  const apd=$('[data-action="anex-additional-prices"]');
  if(apd)apd.disabled=!!(view?.pending||view?.error||anexFlightViews.get(selectedOffer.raw)?.pending);
@@ -3466,11 +3479,8 @@ async function applyAnexAdditionalPrices(){
   rememberProviderView(draft.offer,'anex-additional',result);
   if(!$('#modal').open||modalType!=='anex-current'&&!hotelOfferCheckActive(draft.offer.key)||selectedOffer?.raw!==draft.offer.raw)return;
   openAnexAdditionalEstimate(draft.offer,result);
- }catch(e){
-  rememberProviderView(draft.offer,'anex-current',draft.current,e.message+' Для новой попытки повторите поиск.');
-  if($('#modal').open&&(modalType==='anex-current'||hotelOfferCheckActive(draft.offer.key))&&selectedOffer?.raw===draft.offer.raw){
-   const node=$('#anex-additional-error');if(node)node.textContent=e.message+' Для новой попытки повторите поиск.';
-  }
+ }catch{
+  rememberProviderView(draft.offer,'anex-current',draft.current,'Не удалось подтвердить обязательные доплаты. Можно выбрать другой тур.');
  }finally{if(selectedOffer?.raw===draft.offer.raw){if(hotelOfferCheckActive(draft.offer.key))renderOfferProgress();else renderAnexFlightInventory();}}
 }
 async function refreshLiveHotel(id,{selectFlights=false,continueSoleFlight=false}={}){
@@ -4049,6 +4059,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');
  case 'continue-search':if(!searchResponse.pending&&searchResponse.canContinue)data.continueSearch();break;
  case 'stop-search':stopSearch();break;
  case 'modal-back':modalBack();break;case 'close-modal':cancelPicker();break;
+ case 'return-to-results':closeModal();break;
  case 'hotel-details':openHotelDetails(id,b.dataset.target||'');break;
  case 'accept-selected-price':acceptSelectedOfferPrice(b.dataset.key);break;
  case 'change-room':{const previous=modalHistory.at(-1);if(['hotel-details','all-offers'].includes(previous?.type))modalBack();else if(selectedOffer)openAllOffers(selectedOffer.hotelId);break;}
