@@ -744,7 +744,8 @@ async function compactAnexScenario(width){
     const before={url:w.location.href,summary:q('#results-summary').textContent,filters:q('#active-filters').textContent};
     assert.match(q('#modal-footer').textContent,/Цена из поиска за всех.*Не удалось подтвердить полную цену тура/s);
     assert(!q('#anex-flight-price-status'),'terminal refusal cannot ask for another pair');
-    click('#modal-footer [data-action="return-to-results"]');await settle();
+    click('#modal-footer [data-action="return-to-results"]');
+    await wait(()=>!q('#modal').open&&!w.history.state?.['anytour.prototype.v18.ui.v1']);
     assert.equal(q('#modal').open,false);
     assert.equal(w.location.href,before.url);
     assert.equal(q('#results-summary').textContent,before.summary);
