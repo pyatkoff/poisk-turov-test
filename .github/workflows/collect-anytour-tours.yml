@@ -159,7 +159,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: 61f4dd208e7305756d806d99f248ed1bfb6b4b3d
+          ref: dc0d0f45e0e8b2a4550cacc84ad0ba5d4965e817
           path: hotel-price-publisher
           persist-credentials: false
       - name: Validate daily freshness and full-month TOP500 coverage
@@ -211,6 +211,7 @@ jobs:
           grep -Fq 'picturelink' v2/data/price-observer-v1.php
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-contract.php
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-hook.php
+          python3 hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-snapshot-concurrency.py
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-tv1582-manifest.php
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-tv1582-editor.php
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-tv1582-history.php
@@ -231,7 +232,7 @@ jobs:
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-expansion32.php
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 45edb95b9af5f27667b7809238624468b239ccd39eed02396cc360e29bce4ee8
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = e15e240ac366df9a787f9029c4425f58a3869f830aee72b4e625ebae7889a137
           python3 tests/monitor_price_hook_workflow_test.py
           echo ANYTOUR_TOP500_MONTHLY_TOOLING_OK
 
@@ -256,7 +257,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: 61f4dd208e7305756d806d99f248ed1bfb6b4b3d
+          ref: dc0d0f45e0e8b2a4550cacc84ad0ba5d4965e817
           path: hotel-price-publisher
           persist-credentials: false
       - name: Bundle the reviewed existing publisher callback
@@ -265,7 +266,7 @@ jobs:
           set -euo pipefail
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 45edb95b9af5f27667b7809238624468b239ccd39eed02396cc360e29bce4ee8
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = e15e240ac366df9a787f9029c4425f58a3869f830aee72b4e625ebae7889a137
       - name: Prepare SSH key
         env:
           KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
