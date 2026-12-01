@@ -13,6 +13,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 REAL_PHP = shutil.which('php')
 LOCAL_SOURCE = Path(os.environ.get('LOCAL_TV_CAPTURE_SOURCE_ROOT', str(ROOT / 'local-tv-source')))
+SHARED_HELPERS = 'scripts/deploy/collect_anytour_shared_helpers.sh'
+READBACK = 'price-tv1582-readback-81b7973d5d53f31a7c34fcc4105433eff7077082094c0d8bea0a5f54b4428ca1.php'
+OPERATION = 'commercial-monitor-price-h1582-090be3192ced4be979d94452c63d3243001b8f871e49b24dc7704d79ccd6d943'
 # Original stdout from run 43642921435, job 132594373152, 2026-11-14 21:42:20 UTC.
 ACTUAL_PARTIAL_RECEIPT = (
     'TOP500_MONTHLY_DONE {"processed":64,"logical_processed":76,"page_gap_processed":0,'
@@ -40,18 +43,55 @@ def completed_partial(**changes):
     receipt.update(changes)
     return 'TOP500_MONTHLY_DONE ' + json.dumps(receipt, separators=(',', ':')) + '\n'
 
-def actual_shell(event, attempt):
+def pending_hook(**changes):
+    reason = 'hook_pending_operation_requires_reconciliation'
+    receipt = {
+        'ok': False, 'mode': 'existing_monitor_post_feed_hook', 'run_policy': 'collector_saved_monitor',
+        'result_status': 'blocked', 'skipped': reason, 'error': reason, 'prior_nightly_cycle': None,
+        'nightly_cycle_completed': False, 'new_posts': 0, 'supplier_calls': 0, 'site_writes': 0,
+        'updated_pairs': 0, 'scanned_pairs': 0,
+    }
+    receipt.update(changes)
+    return 'MONITOR_POST_FEED_RESULT=' + json.dumps(receipt, separators=(',', ':')) + '\n'
+
+def readback_receipt(**changes):
+    receipt = {'run_id': '46557339098', 'hotel_id': 1582, 'operation': OPERATION, 'read_status': 'observed'}
+    receipt.update(changes)
+    return 'PRICE_TV1582_READBACK ' + json.dumps(receipt, separators=(',', ':')) + '\n'
+
+def collector_shell():
     source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
     source = source.split('      - name: Collect due TOP500 months and refresh production aggregates\n', 1)[1]
     source = source.split('        run: |\n', 1)[1]
     lines = []
-    for line in source.splitlines():
+    for line in source.splitlines(keepends=True):
         if line.strip() and not line.startswith('          '):
             break
         lines.append(line)
-    return textwrap.dedent('\n'.join(lines)).replace('${{ github.event_name }}', event).replace('${{ github.run_attempt }}', str(attempt)).replace('${{ github.run_id }}', '43205530035')
+    return textwrap.dedent(''.join(lines))
+
+def actual_shell(event, attempt):
+    return collector_shell().replace('${{ github.event_name }}', event).replace('${{ github.run_attempt }}', str(attempt)).replace('${{ github.run_id }}', '43205530035')
 
 class ExistingCollectorHook(unittest.TestCase):
+    def test_collector_run_expression_fits_runner_limit(self):
+        script = collector_shell()
+        if '${{' in script:
+            self.assertLessEqual(len(script.encode('utf-8')), 21000,
+                                 'GitHub Actions evaluates this entire run block as one expression')
+
+    def test_shared_delivery_source_is_watched_and_loaded_before_use(self):
+        workflow = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
+        for event in ('pull_request', 'push'):
+            with self.subTest(event=event):
+                trigger = workflow.split(f'\n  {event}:\n', 1)[1]
+                trigger = re.split(r'(?m)^  \w+:', trigger, maxsplit=1)[0]
+                self.assertIn(f"      - '{SHARED_HELPERS}'", trigger.split('    paths:\n', 1)[1].splitlines())
+        script = collector_shell()
+        self.assertEqual(script.splitlines().count('source ' + SHARED_HELPERS), 1)
+        self.assertLess(script.index('source ' + SHARED_HELPERS), script.index('deliver_shared_helpers \\'))
+        self.assertNotIn('deliver_shared_helpers() {', script)
+
     def test_validation_and_production_pin_the_same_publisher_commit(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
         blocks = re.split(r'(?m)^      - ', source)[1:]
@@ -116,12 +156,18 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def run_pass(self, event='schedule', attempt=1, collector=0, hook=0, exact_rollup=0,
                  collector_stdout='', collector_stderr='', tee=0, scp=0, scp_fail_at=1,
-                 promoted_installed=False, promoted_status=0, tamper='', helper_failure=0):
+                 promoted_installed=False, promoted_status=0, tamper='', helper_failure=0,
+                 hook_stdout='', diagnostic_stdout='', diagnostic_status=0, preexisting_readback_link=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); binary = root / 'bin'; binary.mkdir(); log = root / 'calls.jsonl'
             fixture_home = root / 'home'
             installed = fixture_home / 'www/anytoour.ru'; (installed / 'data').mkdir(parents=True)
+            if preexisting_readback_link:
+                (installed / 'data' / READBACK).symlink_to(root / 'missing-file')
             for path, origin in [('v2/data/db-v1.php', ROOT),
+                                 (SHARED_HELPERS, ROOT),
+                                 ('tools/price-tv1582-readback/build.py', ROOT),
+                                 ('tools/price-tv1582-readback/diagnose.php', ROOT),
                                  ('v2/data/price-segment-v1.php', ROOT),
                                  ('v2/data/price-confidence-v1.php', ROOT),
                                  ('v2/data/price-intelligence-v1.php', ROOT),
@@ -142,7 +188,7 @@ with log.open('a') as f:f.write(json.dumps(sys.argv[1:])+'\\n')
 status=int(os.environ['SCP_STATUS']) if call_number==int(os.environ['SCP_FAIL_AT']) else 0
 if status==0:
     for arg in sys.argv[1:]:
-        if arg in ('v2/data/db-v1.php','local-tv-source/v2/data/price-observer-v1.php'):
+        if arg in ('v2/data/db-v1.php','local-tv-source/v2/data/price-observer-v1.php') or Path(arg).name==os.environ['READBACK_NAME']:
             target=Path(os.environ['COLLECTOR_FIXTURE_ROOT'])/'data'/Path(arg).name
             shutil.copyfile(arg,target)
             if target.name==os.environ['COPY_TAMPER']:target.write_text('synthetic corrupted copy')
@@ -179,6 +225,12 @@ if a[0]=='-r':
     if not native:raise SystemExit('PHP CLI unavailable: receipt parser was not executed')
     os.execv(native,[native,*a])
 with open(os.environ['HOOK_TEST_LOG'],'a') as f:f.write(json.dumps(a)+'\\n')
+if Path(a[-1]).name==os.environ['READBACK_NAME'] and a[0]!='-l':
+    path=Path(a[-1])
+    if path!=Path(os.environ['COLLECTOR_FIXTURE_ROOT'])/'data'/os.environ['READBACK_NAME'] or not path.is_file():
+        raise SystemExit('readback artifact missing from release destination')
+    sys.stdout.write(os.environ['DIAGNOSTIC_STDOUT'])
+    raise SystemExit(int(os.environ['DIAGNOSTIC_STATUS']))
 name=Path(a[0]).name
 if name=='top500-daily-collector-v1.php':
     sys.stdout.write(os.environ['COLLECTOR_STDOUT'])
@@ -188,6 +240,7 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
 if name=='apply_promoted_hotel_prices.php':raise SystemExit(int(os.environ['PROMOTED_STATUS']))
 if name=='monitor-price-hook.php':
     Path(os.environ['HOOK_CONTEXT_LOG']).write_text(json.dumps({'collection_started_at':os.environ.get('ANYTOUR_MONITOR_COLLECTION_STARTED_AT'),'collector_run_id':os.environ.get('ANYTOUR_MONITOR_COLLECTOR_RUN_ID')}))
+    sys.stdout.write(os.environ['HOOK_STDOUT'])
     raise SystemExit(int(os.environ['HOOK_STATUS']))
 '''}
             for name, script in scripts.items():
@@ -197,6 +250,8 @@ if name=='monitor-price-hook.php':
                      MATRIX_MONTHS_VALUE='12', MONTHLY_BUDGET_VALUE='64', TARGET_MONTH_VALUE='', TARGET_COUNTRY_VALUE='0',
                      HOOK_TEST_LOG=str(log), HOOK_CONTEXT_LOG=str(root/'hook-context.json'), COLLECTOR_STATUS=str(collector), HOOK_STATUS=str(hook), EXACT_ROLLUP_STATUS=str(exact_rollup),
                      COLLECTOR_STDOUT=collector_stdout, COLLECTOR_STDERR=collector_stderr,
+                     HOOK_STDOUT=hook_stdout, READBACK_NAME=READBACK,
+                     DIAGNOSTIC_STDOUT=diagnostic_stdout, DIAGNOSTIC_STATUS=str(diagnostic_status),
                      TEE_STATUS=str(tee), REAL_PHP=REAL_PHP or '',
                      SCP_TEST_LOG=str(root/'scp-calls.jsonl'), SCP_STATUS=str(scp), SCP_FAIL_AT=str(scp_fail_at),
                      PROMOTED_STATUS=str(promoted_status), COLLECTOR_FIXTURE_ROOT=str(installed), COPY_TAMPER=tamper,
@@ -208,7 +263,103 @@ if name=='monitor-price-hook.php':
             scp_log=root/'scp-calls.jsonl'
             self.scp_calls=[json.loads(line) for line in scp_log.read_text().splitlines()] if scp_log.exists() else []
             self.hook_context=json.loads((root/'hook-context.json').read_text()) if (root/'hook-context.json').exists() else None
-            return result,[Path(a[0]).name for a in calls],calls
+            names=[READBACK if a[0]!='-l' and Path(a[-1]).name==READBACK else Path(a[0]).name for a in calls]
+            return result,names,calls
+
+    def test_pending_receipt_reads_named_artifact_and_keeps_price_failure(self):
+        for collector, diagnostic, status in ((0, 0, 'observed'), (2, 3, 'partial')):
+            with self.subTest(collector=collector, status=status):
+                evidence = readback_receipt(read_status=status)
+                result, names, _ = self.run_pass(
+                    collector=collector, collector_stdout=completed_partial(), hook=2,
+                    hook_stdout=pending_hook(), diagnostic_stdout=evidence, diagnostic_status=diagnostic,
+                    promoted_installed=True,
+                )
+                self.assertEqual(result.returncode, 2, result.stderr)
+                copied = [Path(arg).name for call in self.scp_calls for arg in call]
+                self.assertEqual(copied.count(READBACK), 1)
+                self.assertEqual(names.count(READBACK), 1)
+                self.assertEqual(names[names.index('monitor-price-hook.php')+1:],
+                                 [READBACK, 'rollup-price-daily-v1.php', 'rollup-price-daily-exact-v1.php',
+                                  'build-seo-offer-snapshots-v1.php'])
+                self.assertIn(evidence.rstrip(), result.stdout.splitlines())
+                self.assertIn(f'PRICE_TV1582_DIAGNOSTIC_EXIT={diagnostic}', result.stdout.splitlines())
+                self.assertNotIn('apply_promoted_hotel_prices.php', names)
+
+    def test_readback_requires_blocked_receipt_and_original_scheduled_attempt(self):
+        cases = {
+            'missing': ({'hook_stdout': ''}, 2),
+            'malformed': ({'hook_stdout': 'MONITOR_POST_FEED_RESULT={\n'}, 2),
+            'duplicate': ({'hook_stdout': pending_hook() * 2}, 2),
+            'other error': ({'hook_stdout': pending_hook(error='hook_already_running')}, 2),
+            'work started': ({'hook_stdout': pending_hook(updated_pairs=1)}, 2),
+            'different hook exit': ({'hook': 7}, 7),
+            'successful hook': ({'hook': 0}, 0),
+            'manual': ({'event': 'workflow_dispatch'}, 0),
+            'replay': ({'attempt': 2}, 0),
+            'busy': ({'collector_stdout': 'TOP500_MONTHLY_BUSY\n'}, 0),
+        }
+        for case, (overrides, status) in cases.items():
+            with self.subTest(case=case):
+                args = dict(hook=2, hook_stdout=pending_hook(), diagnostic_stdout=readback_receipt())
+                args.update(overrides)
+                result, names, _ = self.run_pass(**args)
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertNotIn(READBACK, names)
+                self.assertNotIn('PRICE_TV1582_READBACK ', result.stdout)
+                self.assertIn('build-seo-offer-snapshots-v1.php', names)
+                if case in ('manual', 'replay'):
+                    copied = [Path(arg).name for call in self.scp_calls for arg in call]
+                    self.assertNotIn(READBACK, copied)
+
+    def test_invalid_readback_is_withheld_without_losing_price_status_or_rollups(self):
+        cases = [
+            ('', 0), ('PRICE_TV1582_READBACK {\n', 0), (readback_receipt() * 2, 0),
+            (readback_receipt(run_id='43205530035'), 0), (readback_receipt(hotel_id='1582'), 0),
+            (readback_receipt(operation='other'), 0), (readback_receipt(), 3),
+            (readback_receipt(read_status='partial'), 0), (readback_receipt(), 2),
+        ]
+        for output, diagnostic_status in cases:
+            with self.subTest(output=output[:100], status=diagnostic_status):
+                result, names, _ = self.run_pass(hook=2, hook_stdout=pending_hook(),
+                    diagnostic_stdout=output, diagnostic_status=diagnostic_status)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(names.count(READBACK), 1)
+                self.assertNotIn('PRICE_TV1582_READBACK ', result.stdout)
+                self.assertIn('PRICE_TV1582_DIAGNOSTIC_EXIT=2', result.stdout.splitlines())
+                self.assertIn('build-seo-offer-snapshots-v1.php', names)
+
+    def test_changed_installed_diagnostic_is_not_executed(self):
+        result, names, _ = self.run_pass(hook=2, hook_stdout=pending_hook(),
+                                         diagnostic_stdout=readback_receipt(), tamper=READBACK)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertNotIn(READBACK, names)
+        self.assertNotIn('PRICE_TV1582_READBACK ', result.stdout)
+        self.assertIn('PRICE_TV1582_DIAGNOSTIC_EXIT=2', result.stdout.splitlines())
+        self.assertIn('build-seo-offer-snapshots-v1.php', names)
+
+    def test_existing_readback_link_cannot_be_copied_through_or_executed(self):
+        result, names, _ = self.run_pass(hook=2, hook_stdout=pending_hook(),
+                                         diagnostic_stdout=readback_receipt(), preexisting_readback_link=True)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        copied = [Path(arg).name for call in self.scp_calls for arg in call]
+        self.assertNotIn(READBACK, copied)
+        self.assertNotIn(READBACK, names)
+        self.assertIn('PRICE_TV1582_DIAGNOSTIC_EXIT=2', result.stdout.splitlines())
+        self.assertIn('build-seo-offer-snapshots-v1.php', names)
+
+    def test_failed_readback_only_exports_bounded_error(self):
+        private = 'synthetic internal information'
+        output = readback_receipt(error='operation_changed', internal=private)
+        result, names, _ = self.run_pass(hook=2, hook_stdout=pending_hook(),
+                                         diagnostic_stdout=output, diagnostic_status=2)
+        lines = [line.removeprefix('PRICE_TV1582_READBACK ') for line in result.stdout.splitlines()
+                 if line.startswith('PRICE_TV1582_READBACK ')]
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual([json.loads(line) for line in lines],
+                         [{'run_id': '46557339098', 'error': 'operation_changed'}])
+        self.assertNotIn(private, result.stdout + result.stderr)
+        self.assertIn('build-seo-offer-snapshots-v1.php', names)
 
     def test_promoted_editor_is_installed_and_serial_after_successful_hook(self):
         result, names, calls = self.run_pass(promoted_installed=True)

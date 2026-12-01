@@ -49,6 +49,8 @@ on:
       - '.github/workflows/collect-anytour-tours.yml'
       - 'tests/local_tv_capture_workflow_test.py'
       - 'tests/monitor_price_hook_workflow_test.py'
+      - 'tools/price-tv1582-readback/**'
+      - 'scripts/deploy/collect_anytour_shared_helpers.sh'
   push:
     branches: [main]
     paths:
@@ -97,6 +99,8 @@ on:
       - '.github/workflows/collect-anytour-tours.yml'
       - 'tests/local_tv_capture_workflow_test.py'
       - 'tests/monitor_price_hook_workflow_test.py'
+      - 'tools/price-tv1582-readback/**'
+      - 'scripts/deploy/collect_anytour_shared_helpers.sh'
   schedule:
     # Small resumable passes; each successful/empty target is refreshed once/24h.
     - cron: '12 * * * *'
@@ -207,6 +211,7 @@ jobs:
           grep -Fq 'picturelink' v2/data/price-observer-v1.php
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-contract.php
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-hook.php
+          python3 tools/price-tv1582-readback/test-package.py
           python3 hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-expansion1000-prefix.py
           python3 hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-expansion877.py
           python3 hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-expansion1000.py
@@ -297,236 +302,31 @@ jobs:
           opts=(-i "$RUNNER_TEMP/anytoour_key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=6)
           remote="$USER_VALUE@$HOST_VALUE"
           remote_dir='~/www/anytoour.ru/data'
+          readback_sha=81b7973d5d53f31a7c34fcc4105433eff7077082094c0d8bea0a5f54b4428ca1
+          readback_files=()
+          if [ '${{ github.event_name }}' = schedule ] && [ '${{ github.run_attempt }}' = 1 ]; then
+            artifact="$RUNNER_TEMP/price-tv1582-readback-$readback_sha.php"
+            if python3 tools/price-tv1582-readback/build.py "$RUNNER_TEMP" >/dev/null &&
+                printf '%s  %s\n' "$readback_sha" "$artifact" | sha256sum --check --status; then
+              readback_files+=("$artifact")
+            fi
+          fi
           expected_db_sha=$(sha256sum v2/data/db-v1.php | cut -d' ' -f1)
           expected_observer_sha=$(sha256sum local-tv-source/v2/data/price-observer-v1.php | cut -d' ' -f1)
           # Shared helpers keep their identity when the delivered bytes already match.
-          deliver_shared_helpers() {
-            python3 - "$@" <<'PY' | ssh "${opts[@]}" "$remote" 'python3 -'
-          import base64, hashlib, os, pathlib, stat, sys
-          LIMIT = 65536
-          FIELDS = ('st_dev', 'st_ino', 'st_mode', 'st_nlink', 'st_size',
-                    'st_mtime_ns', 'st_ctime_ns', 'st_uid', 'st_gid')
-          ALLOWED = ('v2/data/db-v1.php', 'v2/data/price-segment-v1.php',
-                     'v2/data/price-confidence-v1.php', 'v2/data/price-intelligence-v1.php')
-          paths = tuple(sys.argv[1:])
-          if paths not in (ALLOWED, ALLOWED[:1]):
-              raise SystemExit('shared_helper_source_scope')
-          payload = []
-          for relative in paths:
-              path = pathlib.Path(relative)
-              if path.resolve() != pathlib.Path.cwd() / relative:
-                  raise SystemExit('shared_helper_source_path')
-              fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-              try:
-                  before = os.fstat(fd)
-                  if not (stat.S_ISREG(before.st_mode) and before.st_nlink == 1
-                          and before.st_uid == os.geteuid() and stat.S_IMODE(before.st_mode) == 0o644
-                          and 0 < before.st_size <= LIMIT):
-                      raise SystemExit('shared_helper_source_metadata')
-                  chunks = []
-                  while True:
-                      chunk = os.read(fd, LIMIT + 1)
-                      if not chunk:
-                          break
-                      chunks.append(chunk)
-                      if sum(map(len, chunks)) > LIMIT:
-                          raise SystemExit('shared_helper_source_limit')
-                  body = b''.join(chunks)
-                  stamp = tuple(getattr(before, key) for key in FIELDS)
-                  if (tuple(getattr(os.fstat(fd), key) for key in FIELDS) != stamp
-                          or tuple(getattr(path.lstat(), key) for key in FIELDS) != stamp
-                          or len(body) != before.st_size):
-                      raise SystemExit('shared_helper_source_changed')
-              finally:
-                  os.close(fd)
-              payload.append((path.name, len(body), hashlib.sha256(body).hexdigest(),
-                              base64.b64encode(body).decode('ascii')))
-          REMOTE = r'''
-          import base64, ctypes, hashlib, json, os, pathlib, stat, sys
-          LIMIT = 65536
-          FIELDS = ('st_dev', 'st_ino', 'st_mode', 'st_nlink', 'st_size',
-                    'st_mtime_ns', 'st_ctime_ns', 'st_uid', 'st_gid')
-          NAMES = ('db-v1.php', 'price-segment-v1.php', 'price-confidence-v1.php', 'price-intelligence-v1.php')
-          LIBC = ctypes.CDLL(None, use_errno=True)
-          RENAME = getattr(LIBC, 'renameat2', None)
-          def require(ok, reason):
-              if not ok:
-                  raise RuntimeError(reason)
-          def stamp(value):
-              return tuple(getattr(value, key) for key in FIELDS)
-          def directory_id(value):
-              return (value.st_dev, value.st_ino, value.st_mode, value.st_nlink, value.st_uid, value.st_gid)
-          def rename_fixed(directory, left, right, flag):
-              require(RENAME is not None, 'shared_helper_unsupported_platform')
-              RENAME.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-              RENAME.restype = ctypes.c_int
-              if RENAME(directory, left.encode(), directory, right.encode(), flag) != 0:
-                  raise OSError(ctypes.get_errno(), 'shared_helper_rename_failed')
-          def same_renamed(actual, expected):
-              return (actual is not None and expected is not None and actual[0] == expected[0]
-                      and all(actual[1][i] == expected[1][i] for i, key in enumerate(FIELDS)
-                              if key != 'st_ctime_ns'))
-          def read_target(directory, name):
-              try:
-                  fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
-              except FileNotFoundError:
-                  return None
-              try:
-                  before = os.fstat(fd)
-                  require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1
-                          and before.st_uid == os.geteuid() and stat.S_IMODE(before.st_mode) == 0o644
-                          and before.st_size <= LIMIT, 'shared_helper_target_metadata')
-                  chunks = []
-                  while True:
-                      chunk = os.read(fd, LIMIT + 1)
-                      if not chunk:
-                          break
-                      chunks.append(chunk)
-                      require(sum(map(len, chunks)) <= LIMIT, 'shared_helper_target_limit')
-                  body = b''.join(chunks)
-                  require(stamp(os.fstat(fd)) == stamp(before)
-                          and stamp(os.stat(name, dir_fd=directory, follow_symlinks=False)) == stamp(before)
-                          and len(body) == before.st_size, 'shared_helper_target_changed')
-                  return body, stamp(before)
-              finally:
-                  os.close(fd)
-          def restore_displaced(directory, name, displaced, owned):
-              # Capture first; no other writer's replacement is overwritten or deleted.
-              captured = '.anytour-shared-' + os.urandom(12).hex() + '.capture'
-              rename_fixed(directory, name, captured, 1)
-              try:
-                  require(same_renamed(read_target(directory, captured), owned),
-                          'shared_helper_recovery_conflict')
-              except Exception:
-                  rename_fixed(directory, captured, name, 1)
-                  raise
-              rename_fixed(directory, displaced, name, 1)
-              current = read_target(directory, captured)
-              require(same_renamed(current, owned), 'shared_helper_recovery_conflict')
-              os.unlink(captured, dir_fd=directory)
-              os.fsync(directory)
-          def deliver(payload):
-              opened = []
-              temporary = None
-              temporary_identity = None
-              installed = []
-              unchanged = []
-              try:
-                  names = tuple(row[0] for row in payload)
-                  require(names in (NAMES, NAMES[:1]), 'shared_helper_payload_scope')
-                  require(RENAME is not None, 'shared_helper_unsupported_platform')
-                  wanted = {}
-                  for name, size, digest, encoded in payload:
-                      require(type(size) is int and 0 < size <= LIMIT, 'shared_helper_payload_size')
-                      body = base64.b64decode(encoded, validate=True)
-                      require(len(body) == size and hashlib.sha256(body).hexdigest() == digest,
-                              'shared_helper_payload_hash')
-                      wanted[name] = body
-                  home = pathlib.Path.home()
-                  require(home.is_absolute() and home.resolve() == home, 'shared_helper_home_path')
-                  parent = None
-                  chain = []
-                  for name in (str(home), 'www', 'anytoour.ru', 'data'):
-                      fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-                      opened.append(fd)
-                      value = os.fstat(fd)
-                      require(stat.S_ISDIR(value.st_mode) and value.st_uid == os.geteuid()
-                              and not (stat.S_IMODE(value.st_mode) & 0o022), 'shared_helper_parent_metadata')
-                      chain.append((parent, name, directory_id(value)))
-                      parent = fd
-                  directory = parent
-                  def parents_stable():
-                      for parent_fd, name, expected in chain:
-                          require(directory_id(os.stat(name, dir_fd=parent_fd, follow_symlinks=False)) == expected,
-                                  'shared_helper_parent_changed')
-                  before = {name: read_target(directory, name) for name in names}
-                  parents_stable()
-                  require({name: read_target(directory, name) for name in names} == before,
-                          'shared_helper_inventory_changed')
-                  after = {}
-                  for name in names:
-                      parents_stable()
-                      require(read_target(directory, name) == before[name], 'shared_helper_before_write_changed')
-                      if before[name] is not None and before[name][0] == wanted[name]:
-                          unchanged.append(name)
-                          after[name] = before[name]
-                          continue
-                      candidate = '.anytour-shared-' + os.urandom(12).hex() + '.tmp'
-                      fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                                   0o644, dir_fd=directory)
-                      temporary = candidate
-                      created = os.fstat(fd)
-                      temporary_identity = (created.st_dev, created.st_ino)
-                      try:
-                          os.fchmod(fd, 0o644)
-                          body = wanted[name]
-                          offset = 0
-                          while offset < len(body):
-                              count = os.write(fd, body[offset:])
-                              require(count > 0, 'shared_helper_short_write')
-                              offset += count
-                          os.fsync(fd)
-                      finally:
-                          os.close(fd)
-                      staged = read_target(directory, temporary)
-                      require(staged is not None and staged[0] == wanted[name], 'shared_helper_stage_hash')
-                      parents_stable()
-                      require(read_target(directory, name) == before[name], 'shared_helper_commit_changed')
-                      if before[name] is None:
-                          rename_fixed(directory, temporary, name, 1)
-                          installed.append(name)
-                          temporary = None
-                      else:
-                          rename_fixed(directory, temporary, name, 2)
-                          installed.append(name)
-                          try:
-                              original = read_target(directory, temporary)
-                              original_matches = same_renamed(original, before[name])
-                          except Exception:
-                              original_matches = False
-                          if not original_matches:
-                              restore_displaced(directory, name, temporary, staged)
-                              temporary = None
-                              raise RuntimeError('shared_helper_exchange_conflict')
-                      after[name] = read_target(directory, name)
-                      require(same_renamed(after[name], staged), 'shared_helper_readback_identity')
-                      if temporary is not None:
-                          require(read_target(directory, temporary) == original, 'shared_helper_displaced_changed')
-                          os.unlink(temporary, dir_fd=directory)
-                          temporary = None
-                      os.fsync(directory)
-                  parents_stable()
-                  require({name: read_target(directory, name) for name in names} == after,
-                          'shared_helper_final_inventory_changed')
-                  print('ANYTOUR_SHARED_HELPERS ' + json.dumps(
-                      {'status': 'delivered', 'unchanged': unchanged, 'written': installed}, sort_keys=True))
-              except Exception as error:
-                  reason = str(error) if isinstance(error, RuntimeError) else 'shared_helper_filesystem_error'
-                  print('ANYTOUR_SHARED_HELPERS ' + json.dumps(
-                      {'status': 'failed', 'reason': reason, 'unchanged': unchanged, 'written': installed}, sort_keys=True))
-                  raise SystemExit(1)
-              finally:
-                  # After exchange this name may hold a displaced foreign file. Never unlink it.
-                  if temporary is not None:
-                      try:
-                          value = os.stat(temporary, dir_fd=opened[-1], follow_symlinks=False)
-                          if (value.st_dev, value.st_ino) == temporary_identity:
-                              os.unlink(temporary, dir_fd=opened[-1])
-                      except OSError:
-                          pass
-                  for fd in reversed(opened):
-                      os.close(fd)
-          '''
-          print(REMOTE)
-          print('deliver(' + repr(payload) + ')')
-          PY
-          }
+          source scripts/deploy/collect_anytour_shared_helpers.sh
           deliver_shared_helpers \
             v2/data/db-v1.php \
             v2/data/price-segment-v1.php \
             v2/data/price-confidence-v1.php \
             v2/data/price-intelligence-v1.php
-          ssh "${opts[@]}" "$remote" 'mkdir -p "$HOME/www/anytoour.ru/app/integrations"'
+          # Stage this incident artifact once. A pre-existing path is never an SCP destination.
+          ssh "${opts[@]}" "$remote" "
+            mkdir -p \"\$HOME/www/anytoour.ru/app/integrations\" || exit 1
+            cli=\"\$HOME/www/anytoour.ru/data/price-tv1582-readback-$readback_sha.php\"
+            if [ -e \"\$cli\" ] || [ -L \"\$cli\" ]; then printf 'present\n'; fi
+          " > "$RUNNER_TEMP/price-tv1582-path-status"
+          if [ -s "$RUNNER_TEMP/price-tv1582-path-status" ]; then readback_files=(); fi
           scp "${opts[@]}" app/integrations/anex-search-mapping-registry.php "$remote:~/www/anytoour.ru/app/integrations/"
           scp "${opts[@]}" \
             local-tv-source/v2/data/tourvisor-client-v1.php \
@@ -536,6 +336,7 @@ jobs:
             v2/data/hotel-monitor-prices-read-v1.php \
             local-tv-source/v2/data/price-observer-v1.php \
             "$RUNNER_TEMP/monitor-price-hook.php" \
+            "${readback_files[@]}" \
             v2/data/migrate-price-daily-exact-v1.php \
             v2/data/migrate-hotel-media-v1.php \
             v2/data/rollup-price-daily-exact-v1.php \
@@ -577,7 +378,8 @@ jobs:
             # already in the DB from reaching SEO snapshots.
             collection_started_at=\"\$(date -u +%Y-%m-%dT%H:%M:%SZ)\"
             collector_log=\"\$(mktemp)\"
-            trap 'rm -f \"\$collector_log\"' EXIT
+            hook_log=''
+            trap 'rm -f -- \"\$collector_log\"; if [ -n \"\$hook_log\" ]; then rm -f -- \"\$hook_log\"; fi' EXIT
             set +e
             php \"\$root/top500-daily-collector-v1.php\" --preferred-departure-id=1 --months='$MATRIX_MONTHS_VALUE' --budget='$MONTHLY_BUDGET_VALUE' --max-seconds=1500 --only-month='$TARGET_MONTH_VALUE' --only-country='$TARGET_COUNTRY_VALUE' | tee \"\$collector_log\"
             collector_pipeline=(\"\${PIPESTATUS[@]}\")
@@ -630,10 +432,59 @@ jobs:
               if grep -Fxq TOP500_MONTHLY_BUSY \"\$collector_log\"; then
                 echo PRICE_DEFERRED_COLLECTOR_BUSY
               elif [ \"\$collector_status\" -eq 0 ] || [ \"\$completed_partial\" -eq 1 ]; then
-                hook_status=0
-                ANYTOUR_MONITOR_COLLECTION_STARTED_AT=\"\$collection_started_at\" ANYTOUR_MONITOR_COLLECTOR_RUN_ID='${{ github.run_id }}' php \"\$root/monitor-price-hook.php\" --nightly || hook_status=\$?
+                hook_log=\$(mktemp) || hook_log=''
+                set +e
+                ANYTOUR_MONITOR_COLLECTION_STARTED_AT=\"\$collection_started_at\" ANYTOUR_MONITOR_COLLECTOR_RUN_ID='${{ github.run_id }}' php \"\$root/monitor-price-hook.php\" --nightly | tee \"\${hook_log:-/dev/null}\"
+                hook_pipeline=(\"\${PIPESTATUS[@]}\")
+                set -e
+                hook_status=\"\${hook_pipeline[0]}\"
                 if [ \"\$hook_status\" -ne 0 ]; then
                   collector_status=\"\$hook_status\"
+                  if [ \"\$hook_status\" -eq 2 ] && [ \"\${hook_pipeline[1]}\" -eq 0 ] && [ -n \"\$hook_log\" ] &&
+                      php -r '
+                        \$raw = stream_get_contents(STDIN, 1048577);
+                        \$prefix = \"MONITOR_POST_FEED_RESULT=\";
+                        if (!is_string(\$raw) || strlen(\$raw) > 1048576 || substr_count(\$raw, chr(10)) !== 1
+                            || !str_starts_with(\$raw, \$prefix) || !str_ends_with(\$raw, chr(10))) exit(1);
+                        \$row = json_decode(substr(\$raw, strlen(\$prefix)), true, 64);
+                        \$pending = \"hook_pending_operation_requires_reconciliation\";
+                        foreach ([\"new_posts\", \"supplier_calls\", \"site_writes\", \"updated_pairs\", \"scanned_pairs\"] as \$key)
+                            if ((\$row[\$key] ?? null) !== 0) exit(1);
+                        exit(is_array(\$row) && (\$row[\"ok\"] ?? null) === false
+                            && (\$row[\"mode\"] ?? null) === \"existing_monitor_post_feed_hook\"
+                            && (\$row[\"result_status\"] ?? null) === \"blocked\" && (\$row[\"run_policy\"] ?? null) === \"collector_saved_monitor\"
+                            && (\$row[\"skipped\"] ?? null) === \$pending && (\$row[\"error\"] ?? null) === \$pending
+                            && (\$row[\"nightly_cycle_completed\"] ?? null) === false ? 0 : 1);' < \"\$hook_log\"; then
+                    # The released CLI confirms the original run, record and journal before any native read.
+                    readback_status=0
+                    (
+                      cli=\"\$root/price-tv1582-readback-$readback_sha.php\"
+                      [ -f \"\$cli\" ] && [ ! -L \"\$cli\" ] &&
+                        printf '%s  %s\n' '$readback_sha' \"\$cli\" | sha256sum --check --status || exit 2
+                      result=\$(mktemp) || exit 2
+                      trap 'rm -f -- \"\$result\"' EXIT
+                      diagnostic_status=0
+                      timeout --kill-after=2s 95s php -d display_errors=0 -d log_errors=0 \"\$cli\" > \"\$result\" 2>/dev/null || diagnostic_status=\$?
+                      php -r '
+                        \$raw = stream_get_contents(STDIN, 65537);
+                        \$prefix = \"PRICE_TV1582_READBACK \";
+                        if (!is_string(\$raw) || strlen(\$raw) > 65536 || substr_count(\$raw, chr(10)) !== 1
+                            || !str_starts_with(\$raw, \$prefix) || !str_ends_with(\$raw, chr(10))) exit(2);
+                        \$row = json_decode(substr(\$raw, strlen(\$prefix)), true, 64);
+                        if (!is_array(\$row) || (\$row[\"run_id\"] ?? null) !== \"46557339098\") exit(2);
+                        \$code = \$argv[1];
+                        if (\$code === \"2\") {
+                            if (!is_string(\$row[\"error\"] ?? null) || !preg_match(\"/^[a-z_]{1,64}$/D\", \$row[\"error\"])) exit(2);
+                            \$row = [\"run_id\"=>\$row[\"run_id\"], \"error\"=>\$row[\"error\"]];
+                        } elseif (!in_array(\$code, [\"0\", \"3\"], true) || (\$row[\"hotel_id\"] ?? null) !== 1582
+                            || (\$row[\"operation\"] ?? null) !== \"commercial-monitor-price-h1582-090be3192ced4be979d94452c63d3243001b8f871e49b24dc7704d79ccd6d943\"
+                            || (\$row[\"read_status\"] ?? null) !== (\$code === \"0\" ? \"observed\" : \"partial\")) exit(2);
+                        echo \$prefix, json_encode(\$row, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;
+                      ' \"\$diagnostic_status\" < \"\$result\" || exit 2
+                      exit \"\$diagnostic_status\"
+                    ) || readback_status=\$?
+                    printf 'PRICE_TV1582_DIAGNOSTIC_EXIT=%s\n' \"\$readback_status\"
+                  fi
                 elif [ -f \"\$HOME/www/app.anytoour.ru/tools/apply_promoted_hotel_prices.php\" ]; then
                   promoted_status=0
                   php \"\$HOME/www/app.anytoour.ru/tools/apply_promoted_hotel_prices.php\" --apply || promoted_status=\$?
@@ -645,6 +496,7 @@ jobs:
               fi
             fi
             rm -f \"\$collector_log\"
+            if [ -n \"\$hook_log\" ]; then rm -f -- \"\$hook_log\"; fi
             trap - EXIT
             price_status=0
             if [ -s \"\$HOME/.anytour-price-result/dispatch-rolling-price.sh\" ] || [ -s \"\$HOME/.anytour-price-result/active-release\" ]; then
