@@ -159,7 +159,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: b111df1fb4b2003970142b30a54ae459b750903f
+          ref: 7f0f2c976b4987473da30e6f7ac0bb98fbaa849b
           path: hotel-price-publisher
           persist-credentials: false
       - name: Validate daily freshness and full-month TOP500 coverage
@@ -211,6 +211,11 @@ jobs:
           grep -Fq 'picturelink' v2/data/price-observer-v1.php
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-contract.php
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-hook.php
+          php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-tv1582-manifest.php
+          php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-tv1582-editor.php
+          php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-tv1582-history.php
+          php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-tv1582-recovery.php
+          php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-tv1582-continuation.php
           python3 tools/price-tv1582-readback/test-package.py
           python3 hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-expansion1000-prefix.py
           python3 hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-expansion877.py
@@ -226,7 +231,7 @@ jobs:
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-expansion32.php
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 2f9311b5206b37bb567dc7df5f258f730e01133bd40cf432d43301b721c947c8
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 45edb95b9af5f27667b7809238624468b239ccd39eed02396cc360e29bce4ee8
           python3 tests/monitor_price_hook_workflow_test.py
           echo ANYTOUR_TOP500_MONTHLY_TOOLING_OK
 
@@ -251,7 +256,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: b111df1fb4b2003970142b30a54ae459b750903f
+          ref: 7f0f2c976b4987473da30e6f7ac0bb98fbaa849b
           path: hotel-price-publisher
           persist-credentials: false
       - name: Bundle the reviewed existing publisher callback
@@ -260,7 +265,7 @@ jobs:
           set -euo pipefail
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 2f9311b5206b37bb567dc7df5f258f730e01133bd40cf432d43301b721c947c8
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 45edb95b9af5f27667b7809238624468b239ccd39eed02396cc360e29bce4ee8
       - name: Prepare SSH key
         env:
           KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
