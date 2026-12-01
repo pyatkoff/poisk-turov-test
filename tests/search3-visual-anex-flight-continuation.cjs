@@ -467,6 +467,10 @@ async function boundedRepriceScenario(provider,mode,width=390){
     }else if(mode==='unknown'){
      click(radio(1));assert(!q('[data-action="'+app+'"]'),'cached A cannot authorize application while B mutates');assert.match(q('#modal-footer').textContent,/Цена уточняется/);assert.equal(count(),2);comparison([]);
      release();await wait(()=>q(radio(1))?.disabled||!q(radio(1))&&q(provider==='anex'?'#anex-package-status':'#andromeda-quote-error')?.textContent.length>0);assert(!q('[data-action="'+app+'"]'));assert.doesNotMatch(q('#modal-footer').textContent.replace(/\s/g,''),/101000|102000/);
+     if(provider==='anex'){
+      assert(q('#modal-footer [data-action="return-to-results"]'),'closed repricing can return to the search');
+      assert.equal(q('#modal-footer .footer-total strong').textContent,'Цена уточняется','a sealed quote does not surface a listing amount');
+     }
      comparison([]);
      if(provider==='andromeda'){
       assert.equal(q('#modal-body').firstElementChild.id,'andromeda-quote-error','terminal reason precedes the long flight inventory');
@@ -739,7 +743,19 @@ async function compactAnexScenario(width){
    }
    const count=transport.calls.length;click('[data-action="close-modal"]');await new Promise(r=>setTimeout(r,150));w.history.forward();await new Promise(r=>setTimeout(r,150));
    assert(q('#modal').open);assert.equal(transport.calls.length,count,'ANEX package/application Forward is supplier-free');
-   if(failure)assert.equal(q('[name="anex-package-choice"]:checked')?.value,alternate.value,'failed Forward keeps the requested pair');
+   if(failure){
+    assert.equal(q('[name="anex-package-choice"]:checked')?.value,alternate.value,'failed Forward keeps the requested pair');
+    const before={url:w.location.href,summary:q('#results-summary').textContent,filters:q('#active-filters').textContent};
+    assert.match(q('#modal-footer').textContent,/Цена из поиска за всех.*Не удалось подтвердить полную цену тура/s);
+    assert(!q('#anex-flight-price-status'),'terminal refusal cannot ask for another pair');
+    click('#modal-footer [data-action="return-to-results"]');
+    await wait(()=>!q('#modal').open&&!w.history.state?.['anytour.prototype.v18.ui.v1']);
+    assert.equal(q('#modal').open,false);
+    assert.equal(w.location.href,before.url);
+    assert.equal(q('#results-summary').textContent,before.summary);
+    assert.equal(q('#active-filters').textContent,before.filters);
+    assert.equal(transport.calls.length,count,'return keeps the loaded search and spends no HTTP');
+   }
    if(!failure){assert(q('#prototype-lead-form'));assert.equal(q('#prototype-lead-form').elements.phone.value,'+79990000000');assert.equal(q('#prototype-lead-form').elements.consent.checked,false);}
    assert.equal(transport.calls.filter(c=>c.action==='quote_start').length,1);assert.equal(transport.calls.filter(c=>c.action==='quote_calculate').length,1);
    assert.equal(transport.calls.filter(c=>c.action==='additional_prices').length,0,'package quote independent of APD');assert.deepEqual(errors,[]);
