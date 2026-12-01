@@ -151,9 +151,17 @@ async function unconfirmedAdditionalScenario(inline,mode='valid'){
   assert.equal(q('[data-action="anex-application-preview"]'),null,'unconfirmed APD cannot authorize a priced application');
   assert.equal(q('#prototype-lead-form'),null);
   if(mode!=='valid'){
-   assert(q('#hotel-detail-offers').disabled,'invalid/HTTP/identity failures retain the existing closed inline state');
-   assert.equal(q('#hotel-detail-offers').dataset.action,'anex-additional-prices');
-   assert.equal(q('#modal [data-action="anex-package-quote"]'),null,'only valid empty evidence gains the inline recovery action');
+   const recovery=q('#hotel-detail-offers[data-action="return-to-results"]');
+   assert(recovery&&!recovery.disabled,'invalid/HTTP/identity failures have an active return to existing results');
+   assert.match(q('#modal-footer').textContent,/Цена из поиска за всех.*Не удалось подтвердить обязательные доплаты/s);
+   assert.equal(q('#modal [data-action="anex-additional-prices"]'),null);
+   assert.equal(q('#modal [data-action="anex-package-quote"]'),null,'only valid empty evidence gains full-price continuation');
+   const requests=transport.calls.length,results=q('#results-summary').textContent,criteria=w.location.search;
+   recovery.click();await settle();
+   assert.equal(q('#modal').open,false);
+   assert.equal(q('#results-summary').textContent,results);
+   assert.equal(w.location.search,criteria);
+   assert.equal(transport.calls.length,requests,'return does not start another search or verification');
    assert.equal(count('quote_start'),0);assert.deepEqual(errors,[]);return;
   }
   const verifyUnknown=()=>{
@@ -662,8 +670,11 @@ async function compactAnexScenario(width){
    assert.equal(q('#all-offers-list'),null,'single concrete offer is already selected');
    click('[data-action="refresh-hotel"]');await wait(()=>q('[data-action="anex-additional-prices"]'));
    assert.match(q('#modal-body').textContent,/не пересчёт стоимости/);
-   click('[data-action="anex-additional-prices"]');await wait(()=>q('#anex-additional-error').textContent.includes('не вернул'));
-   assert(q('[data-action="anex-additional-prices"]').disabled);assert(!q('[data-action="anex-flights"]').disabled,'empty APD leaves independent continuation available');
+   click('[data-action="anex-additional-prices"]');await wait(()=>q('#modal-footer [data-action="return-to-results"]'));
+   assert(!q('[data-action="return-to-results"]').disabled);
+   assert.match(q('#modal-footer').textContent,/Не удалось подтвердить обязательные доплаты/);
+   assert(!q('[data-action="anex-additional-prices"]'));
+   assert(!q('[data-action="anex-flights"]').disabled,'failed APD leaves the independent read-only flight inventory available');
    click('[data-action="anex-flights"]');await wait(()=>releaseFlights);
    click('[data-action="close-modal"]');click('[data-action="all-offers"][data-id="501"]');await wait(()=>q('#all-offers-list'));click('#modal-body [data-action="offer"][data-key^="anex%3A"]');
    assert.match(q('#anex-flight-inventory').textContent,/Загружаем рейсы/);assert(!q('[data-action="anex-flights"]'),'pending read cannot repeat after reopen');
@@ -673,9 +684,9 @@ async function compactAnexScenario(width){
    const before=transport.calls.length;
    click('[data-action="close-modal"]');await new Promise(r=>setTimeout(r,150));w.history.forward();await new Promise(r=>setTimeout(r,150));
    assert(q('#modal').open,'browser Forward restores terminal APD and flight outcomes');
-   assert(q('[data-action="anex-additional-prices"]').disabled);assert(!q('[data-action="anex-flights"]'));assert.equal(transport.calls.length,before);
-   click('[data-action="close-modal"]');click('[data-action="all-offers"][data-id="501"]');await wait(()=>q('#all-offers-list'));click('#modal-body [data-action="offer"][data-key^="anex%3A"]');
-   assert(q('[data-action="anex-additional-prices"]').disabled);assert(!q('[data-action="anex-flights"]'));assert.equal(transport.calls.length,before);
+   assert(!q('[data-action="return-to-results"]').disabled);assert(!q('[data-action="anex-additional-prices"]'));assert(!q('[data-action="anex-flights"]'));assert.equal(transport.calls.length,before);
+   click('[data-action="return-to-results"]');click('[data-action="all-offers"][data-id="501"]');await wait(()=>q('#all-offers-list'));click('#modal-body [data-action="offer"][data-key^="anex%3A"]');
+   assert(!q('[data-action="return-to-results"]').disabled);assert(!q('[data-action="anex-additional-prices"]'));assert(!q('[data-action="anex-flights"]'));assert.equal(transport.calls.length,before);
    assert.equal(transport.calls.filter(c=>c.url.includes('anex')&&c.action==='flights').length,1);assert.equal(transport.calls.filter(c=>c.action==='additional_prices').length,1);
    assert.deepEqual(errors,[]);
   }finally{dom.window.close();}

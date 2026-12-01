@@ -915,6 +915,7 @@ async function runCanonicalHome(browser, viewport, nextHome = null, deviceScaleF
         await require('./search3-next-compact-calendar.cjs')(browser,nextHome,output);
         await require('./search3-next-family-age-browser.cjs')(browser,nextHome,output);
         await require('./search3-next-family-age-browser.cjs').verifyPinnedEmpty(browser,nextHome,output);
+        await require('./search3-next-surcharge-recovery-browser.cjs')(browser,nextHome,output);
         await require('./search3-next-photo-priority.cjs')(browser,nextHome,output);
         const captureJourney = require('./capture-canonical-next-journey.cjs');
         await runCanonicalHome(browser,{width:430,height:932},nextHome,3,captureJourney);
