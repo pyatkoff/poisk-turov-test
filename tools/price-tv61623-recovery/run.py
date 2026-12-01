@@ -41,7 +41,10 @@ def admission(apply, execution):
             and hashlib.sha256(slot['body'].encode()).hexdigest() == os.environ['PRICE_RELEASE_SLOT_SHA256'],
             'shared_editor_release_changed')
     now = datetime.now(timezone.utc)
-    for repo in ('poisk-turov-test', 'max-search-bot', 'tour-max'):
+    # Only repositories readable by this workflow can be used as GitHub
+    # admission signals. The three public XML files are guarded below by exact
+    # preimage hashes, and the server journal has its own exclusive lock.
+    for repo in ('poisk-turov-test', 'max-search-bot'):
         for status in ('in_progress', 'queued', 'waiting', 'pending', 'requested'):
             runs = github(repo, f'actions/runs?status={status}&per_page=100')
             require(runs['total_count'] == len(runs['workflow_runs']), 'github_run_page_incomplete')
