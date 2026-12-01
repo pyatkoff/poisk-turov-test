@@ -739,7 +739,18 @@ async function compactAnexScenario(width){
    }
    const count=transport.calls.length;click('[data-action="close-modal"]');await new Promise(r=>setTimeout(r,150));w.history.forward();await new Promise(r=>setTimeout(r,150));
    assert(q('#modal').open);assert.equal(transport.calls.length,count,'ANEX package/application Forward is supplier-free');
-   if(failure)assert.equal(q('[name="anex-package-choice"]:checked')?.value,alternate.value,'failed Forward keeps the requested pair');
+   if(failure){
+    assert.equal(q('[name="anex-package-choice"]:checked')?.value,alternate.value,'failed Forward keeps the requested pair');
+    const before={url:w.location.href,summary:q('#results-summary').textContent,filters:q('#active-filters').textContent};
+    assert.match(q('#modal-footer').textContent,/Цена из поиска за всех.*Не удалось подтвердить полную цену тура/s);
+    assert(!q('#anex-flight-price-status'),'terminal refusal cannot ask for another pair');
+    click('#modal-footer [data-action="return-to-results"]');await settle();
+    assert.equal(q('#modal').open,false);
+    assert.equal(w.location.href,before.url);
+    assert.equal(q('#results-summary').textContent,before.summary);
+    assert.equal(q('#active-filters').textContent,before.filters);
+    assert.equal(transport.calls.length,count,'return keeps the loaded search and spends no HTTP');
+   }
    if(!failure){assert(q('#prototype-lead-form'));assert.equal(q('#prototype-lead-form').elements.phone.value,'+79990000000');assert.equal(q('#prototype-lead-form').elements.consent.checked,false);}
    assert.equal(transport.calls.filter(c=>c.action==='quote_start').length,1);assert.equal(transport.calls.filter(c=>c.action==='quote_calculate').length,1);
    assert.equal(transport.calls.filter(c=>c.action==='additional_prices').length,0,'package quote independent of APD');assert.deepEqual(errors,[]);

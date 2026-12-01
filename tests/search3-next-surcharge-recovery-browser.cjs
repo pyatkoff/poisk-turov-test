@@ -11,7 +11,7 @@ const profiles = [
   {width: 1280, height: 720, dpr: 1, touch: false}
 ];
 
-function useRejectedSurcharge({searchPath, offerKey}) {
+function useRejectedAnexPrice({searchPath, offerKey, failure}) {
   if (location.pathname !== searchPath) return;
   let adapter;
   Object.defineProperty(window, 'AnyTourPrototypeData', {
@@ -24,7 +24,7 @@ function useRejectedSurcharge({searchPath, offerKey}) {
       }
       const descriptors = Object.getOwnPropertyDescriptors(data);
       const search = descriptors.search.value;
-      const calls = window.__anexRecoveryCalls = {search: 0, current: 0, surcharge: 0};
+      const calls = window.__anexRecoveryCalls = {search: 0, current: 0, surcharge: 0, package: 0};
       let checkAnex = false;
       window.__allowAnexRecoveryTest = () => { checkAnex = true; };
       descriptors.live = {get: () => checkAnex};
@@ -50,14 +50,23 @@ function useRejectedSurcharge({searchPath, offerKey}) {
       }};
       descriptors.verifyAnexAdditional = {value: async () => {
         calls.surcharge++;
+        if (failure === 'package') return {state: 'additional_prices_unconfirmed'};
         throw Error('Нет подтверждённых обязательных доплат');
+      }};
+      descriptors.verifyAnexPackage = {value: async (_offer, choice) => {
+        calls.package++;
+        if (choice) throw Error('Не удалось подтвердить цену с выбранным перелётом.');
+        return {state: 'quote_choices', choices: [
+          {choiceRef: 'first-demo-pair', legs: [{label: 'Демо 101 · 07:10'}, {label: 'Демо 102 · 12:20'}]},
+          {choiceRef: 'second-demo-pair', legs: [{label: 'Демо 201 · 09:00'}, {label: 'Демо 202 · 15:10'}]}
+        ]};
       }};
       adapter = Object.freeze(Object.create(Object.getPrototypeOf(data), descriptors));
     }
   });
 }
 
-async function sample(browser, server, paths, profile, output) {
+async function sample(browser, server, paths, profile, output, failure) {
   const origin = server.origin;
   const context = await browser.newContext({
     viewport: {width: profile.width, height: profile.height},
@@ -73,7 +82,7 @@ async function sample(browser, server, paths, profile, output) {
       return route.abort();
     });
     page.on('pageerror', error => errors.push(error.message));
-    await page.addInitScript(useRejectedSurcharge, {searchPath: paths.search, offerKey});
+    await page.addInitScript(useRejectedAnexPrice, {searchPath: paths.search, offerKey, failure});
     const day = new Date(Date.now() + 9 * 86400000).toISOString().slice(0, 10);
     const query = new URLSearchParams({
       scenario: 'family', origin: 'Москва', country: '4', from: day, to: day,
@@ -108,10 +117,23 @@ async function sample(browser, server, paths, profile, output) {
     await choice.waitFor({state: 'visible'});
     await page.evaluate(() => window.__allowAnexRecoveryTest());
     await activate(choice);
+    if (failure === 'package') {
+      await activate(modal.locator('[data-action="anex-package-quote"]'));
+      await activate(modal.locator('[name="anex-package-choice"]').last());
+      await activate(modal.locator('[data-action="anex-package-calculate"]'));
+    }
     const recovery = modal.getByRole('button', {name: 'К результатам поиска', exact: true});
     await recovery.waitFor({state: 'visible', timeout: 8000});
     assert.equal(await recovery.isEnabled(), true);
-    assert.match(await modal.locator('#modal-footer').innerText(), /Цена из поиска за всех[\s\S]*186[\s\u00a0]400[\s\S]*Не удалось подтвердить обязательные доплаты/);
+    const footerText = await modal.locator('#modal-footer').innerText();
+    assert.match(footerText, /Цена из поиска за всех[\s\S]*186[\s\u00a0]400/);
+    if (failure === 'package') {
+      assert.match(footerText, /Не удалось подтвердить полную цену тура/);
+      assert.equal(await modal.locator('[name="anex-package-choice"]:checked').inputValue(), 'second-demo-pair');
+      assert.equal(await modal.locator('[data-action="anex-package-calculate"], [data-action="anex-application-preview"]').count(), 0);
+    } else {
+      assert.match(footerText, /Не удалось подтвердить обязательные доплаты/);
+    }
     assert.equal(await modal.locator('[data-action="anex-additional-prices"]').count(), 0);
     const bounds = await recovery.boundingBox();
     assert(bounds && bounds.x >= 0 && bounds.y >= 0 && bounds.width >= 44 && bounds.height >= 44 &&
@@ -127,7 +149,7 @@ async function sample(browser, server, paths, profile, output) {
         bounds.width >= area.width - 36, 'the iPhone action sits under the price at full width');
     }
     await page.evaluate(() => document.fonts.ready);
-    const blockedShot = 'canonical-next-surcharge-unconfirmed-' + profile.width + '.png';
+    const blockedShot = 'canonical-next-' + failure + '-unconfirmed-' + profile.width + '.png';
     await page.screenshot({path: path.join(output, blockedShot), animations: 'disabled'});
 
     await activate(recovery);
@@ -139,14 +161,15 @@ async function sample(browser, server, paths, profile, output) {
     assert.equal(await currentFilters(), filters);
     assert.equal(await summary.innerText(), criteria);
     assert.equal(await card.locator('.starting-price strong').innerText(), price);
-    assert.deepEqual(await page.evaluate(() => window.__anexRecoveryCalls), {search: 1, current: 1, surcharge: 1});
+    const calls = {search: 1, current: 1, surcharge: 1, package: failure === 'package' ? 2 : 0};
+    assert.deepEqual(await page.evaluate(() => window.__anexRecoveryCalls), calls);
     assert.deepEqual(requests, []);
     assert.deepEqual(errors, []);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    const returnedShot = 'canonical-next-surcharge-returned-' + profile.width + '.png';
+    const returnedShot = 'canonical-next-' + failure + '-returned-' + profile.width + '.png';
     await page.screenshot({path: path.join(output, returnedShot), animations: 'disabled'});
-    return {profile, conditions: Object.fromEntries(before), price, blockedShot, returnedShot,
-      calls: {search: 1, current: 1, surcharge: 1}, externalRequests: requests.length};
+    return {profile, failure, conditions: Object.fromEntries(before), price, blockedShot, returnedShot, calls,
+      externalRequests: requests.length};
   } finally {
     await context.close();
   }
@@ -158,7 +181,9 @@ module.exports = async function verifySurchargeRecovery(browser, nextHome, outpu
   const server = await startServer(nextHome, assets, paths);
   try {
     const samples = [];
-    for (const profile of profiles) samples.push(await sample(browser, server, paths, profile, output));
+    for (const failure of ['surcharge', 'package']) {
+      for (const profile of profiles) samples.push(await sample(browser, server, paths, profile, output, failure));
+    }
     assert.deepEqual(server.rejected, []);
     fs.writeFileSync(path.join(output, 'canonical-next-surcharge-recovery.json'), JSON.stringify({
       runnerCommit: process.env.SEARCH3_SOURCE_SHA, appSha: assets.appSha, sheetSha: assets.sheetSha,
