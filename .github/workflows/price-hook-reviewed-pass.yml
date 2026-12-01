@@ -1,5 +1,5 @@
 name: PRICE check recovery of the original TV61623 operation
-# Authenticated release-state inspection after editor recovery 1819.
+# Authenticated recovery after excluding permanently stale queued checks.
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -10,7 +10,7 @@ permissions:
   issues: read
 jobs:
   recover:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '9eb5f1a5901ad420d89ab6c58f22696999356aec'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '6e835594a20e4b2973d9d88dff2f90abcd192b33'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
