@@ -13,6 +13,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 REAL_PHP = shutil.which('php')
 LOCAL_SOURCE = Path(os.environ.get('LOCAL_TV_CAPTURE_SOURCE_ROOT', str(ROOT / 'local-tv-source')))
+SHARED_HELPERS = 'scripts/deploy/collect_anytour_shared_helpers.sh'
 READBACK = 'price-tv1582-readback-81b7973d5d53f31a7c34fcc4105433eff7077082094c0d8bea0a5f54b4428ca1.php'
 OPERATION = 'commercial-monitor-price-h1582-090be3192ced4be979d94452c63d3243001b8f871e49b24dc7704d79ccd6d943'
 # Original stdout from run 43642921435, job 132594373152, 2026-11-14 21:42:20 UTC.
@@ -58,18 +59,39 @@ def readback_receipt(**changes):
     receipt.update(changes)
     return 'PRICE_TV1582_READBACK ' + json.dumps(receipt, separators=(',', ':')) + '\n'
 
-def actual_shell(event, attempt):
+def collector_shell():
     source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
     source = source.split('      - name: Collect due TOP500 months and refresh production aggregates\n', 1)[1]
     source = source.split('        run: |\n', 1)[1]
     lines = []
-    for line in source.splitlines():
+    for line in source.splitlines(keepends=True):
         if line.strip() and not line.startswith('          '):
             break
         lines.append(line)
-    return textwrap.dedent('\n'.join(lines)).replace('${{ github.event_name }}', event).replace('${{ github.run_attempt }}', str(attempt)).replace('${{ github.run_id }}', '43205530035')
+    return textwrap.dedent(''.join(lines))
+
+def actual_shell(event, attempt):
+    return collector_shell().replace('${{ github.event_name }}', event).replace('${{ github.run_attempt }}', str(attempt)).replace('${{ github.run_id }}', '43205530035')
 
 class ExistingCollectorHook(unittest.TestCase):
+    def test_collector_run_expression_fits_runner_limit(self):
+        script = collector_shell()
+        if '${{' in script:
+            self.assertLessEqual(len(script.encode('utf-8')), 21000,
+                                 'GitHub Actions evaluates this entire run block as one expression')
+
+    def test_shared_delivery_source_is_watched_and_loaded_before_use(self):
+        workflow = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
+        for event in ('pull_request', 'push'):
+            with self.subTest(event=event):
+                trigger = workflow.split(f'\n  {event}:\n', 1)[1]
+                trigger = re.split(r'(?m)^  \w+:', trigger, maxsplit=1)[0]
+                self.assertIn(f"      - '{SHARED_HELPERS}'", trigger.split('    paths:\n', 1)[1].splitlines())
+        script = collector_shell()
+        self.assertEqual(script.splitlines().count('source ' + SHARED_HELPERS), 1)
+        self.assertLess(script.index('source ' + SHARED_HELPERS), script.index('deliver_shared_helpers \\'))
+        self.assertNotIn('deliver_shared_helpers() {', script)
+
     def test_validation_and_production_pin_the_same_publisher_commit(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
         blocks = re.split(r'(?m)^      - ', source)[1:]
@@ -143,6 +165,7 @@ class ExistingCollectorHook(unittest.TestCase):
             if preexisting_readback_link:
                 (installed / 'data' / READBACK).symlink_to(root / 'missing-file')
             for path, origin in [('v2/data/db-v1.php', ROOT),
+                                 (SHARED_HELPERS, ROOT),
                                  ('tools/price-tv1582-readback/build.py', ROOT),
                                  ('tools/price-tv1582-readback/diagnose.php', ROOT),
                                  ('v2/data/price-segment-v1.php', ROOT),

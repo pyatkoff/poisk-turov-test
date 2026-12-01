@@ -36,6 +36,12 @@ def file_identity(path):
 def shared_helper_shell(workflow):
     """Read the real function and its call, including its exact source argv."""
     text = (ROOT / ".github/workflows" / workflow).read_text()
+    if workflow == "collect-anytour-tours.yml":
+        path = "scripts/deploy/collect_anytour_shared_helpers.sh"
+        include = f"          source {path}\n"
+        if text.count(include) != 1:
+            raise AssertionError("missing tour collector delivery helper")
+        text = text.replace(include, textwrap.indent((ROOT / path).read_text(), " " * 10))
     match = re.search(
         r"(?ms)^          deliver_shared_helpers\(\) \{\n.*?^          \}\n"
         r"          deliver_shared_helpers \\\n(?:            v2/data/[^\n]+\n)+", text)
