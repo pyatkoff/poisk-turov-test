@@ -143,6 +143,7 @@ async function sample(browser, server, paths, profile, output, failure) {
     const caption = await priceBlock.locator('span').first().boundingBox();
     const amount = await priceBlock.locator('strong').first().boundingBox();
     assert(caption && amount && caption.y < amount.y, 'the search-price label precedes the amount');
+    assert(Math.abs(caption.x - amount.x) <= 1, 'the price and its label have the same left edge');
     if (profile.touch) {
       const area = await footer.boundingBox(), copy = await priceBlock.boundingBox();
       assert(area && copy && bounds.y >= copy.y + copy.height &&

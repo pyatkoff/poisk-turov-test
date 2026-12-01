@@ -3366,7 +3366,10 @@ function openAnexPackageQuote(o,result,error='',pending=false){
  showModal('anex-quote',verified?'Цена тура подтверждена':'Перелёт и цена тура','ANEX · АКТУАЛИЗАЦИЯ',content,true);
  $('#modal').classList.add('tour-dialog');const footer=$('#modal-footer');footer.hidden=false;
  if(recoverToResults){
-  footer.innerHTML=`<div class="footer-total"><span>Цена из поиска за всех</span><strong>${money(o.total)}</strong><small>Не удалось подтвердить полную цену тура.</small></div><button class="primary" data-action="return-to-results">К результатам поиска</button>`;
+  const returnAction='<button class="primary" data-action="return-to-results">К результатам поиска</button>';
+  footer.innerHTML=view?.sealed
+   ?offerDetailFooterHTML({total:null,pricePending:true},returnAction,status)
+   :`<div class="footer-total"><span>Цена из поиска за всех</span><strong>${money(o.total)}</strong><small>Не удалось подтвердить полную цену тура.</small></div>${returnAction}`;
  }else{
   footer.innerHTML=offerDetailFooterHTML({total:price,pricePending:price===null},verified?(repricing&&!view?.editing&&result.choices?.length>1?'<button class="secondary" data-action="edit-anex-flights">Изменить рейсы</button>':'')+`<button class="primary" data-action="anex-application-preview">${messengerAvailable(anexApplicationDraft)?'Продолжить':'К заявке'}</button>`:canCalculate?`<button class="primary" data-action="anex-package-calculate" ${pending?'disabled':''}>Уточнить цену с этими рейсами</button>`:`<button class="secondary" data-action="all-offers" data-id="${h.id}">К вариантам</button>`,status);
  }

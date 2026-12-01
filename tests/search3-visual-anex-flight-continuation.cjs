@@ -467,6 +467,10 @@ async function boundedRepriceScenario(provider,mode,width=390){
     }else if(mode==='unknown'){
      click(radio(1));assert(!q('[data-action="'+app+'"]'),'cached A cannot authorize application while B mutates');assert.match(q('#modal-footer').textContent,/Цена уточняется/);assert.equal(count(),2);comparison([]);
      release();await wait(()=>q(radio(1))?.disabled||!q(radio(1))&&q(provider==='anex'?'#anex-package-status':'#andromeda-quote-error')?.textContent.length>0);assert(!q('[data-action="'+app+'"]'));assert.doesNotMatch(q('#modal-footer').textContent.replace(/\s/g,''),/101000|102000/);
+     if(provider==='anex'){
+      assert(q('#modal-footer [data-action="return-to-results"]'),'closed repricing can return to the search');
+      assert.equal(q('#modal-footer .footer-total strong').textContent,'Цена уточняется','a sealed quote does not surface a listing amount');
+     }
      comparison([]);
      if(provider==='andromeda'){
       assert.equal(q('#modal-body').firstElementChild.id,'andromeda-quote-error','terminal reason precedes the long flight inventory');
