@@ -286,6 +286,22 @@ if name=='monitor-price-hook.php':
                 self.assertIn(f'PRICE_TV1582_DIAGNOSTIC_EXIT={diagnostic}', result.stdout.splitlines())
                 self.assertNotIn('apply_promoted_hotel_prices.php', names)
 
+    def test_changed_tv1582_minimum_reads_original_operation_without_retrying(self):
+        prefix, encoded = pending_hook(error='tv1582_latest_minimum_changed_stop').split('=', 1)
+        receipt = json.loads(encoded)
+        del receipt['skipped']
+        for scanned, expected_reads in ((0, 1), (1, 0)):
+            with self.subTest(scanned=scanned):
+                receipt['scanned_pairs'] = scanned
+                result, names, _ = self.run_pass(
+                    hook=2, hook_stdout=prefix + '=' + json.dumps(receipt) + '\n',
+                    diagnostic_stdout=readback_receipt(), promoted_installed=True,
+                )
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(names.count(READBACK), expected_reads)
+                self.assertEqual(names.count('monitor-price-hook.php'), 1)
+                self.assertNotIn('apply_promoted_hotel_prices.php', names)
+
     def test_readback_requires_blocked_receipt_and_original_scheduled_attempt(self):
         cases = {
             'missing': ({'hook_stdout': ''}, 2),
