@@ -453,12 +453,15 @@ jobs:
                             || !str_starts_with(\$raw, \$prefix) || !str_ends_with(\$raw, chr(10))) exit(1);
                         \$row = json_decode(substr(\$raw, strlen(\$prefix)), true, 64);
                         \$pending = \"hook_pending_operation_requires_reconciliation\";
+                        \$error = \$row[\"error\"] ?? null;
+                        \$needsReadback = (\$error === \$pending && (\$row[\"skipped\"] ?? null) === \$pending)
+                            || (\$error === \"tv1582_latest_minimum_changed_stop\" && !array_key_exists(\"skipped\", \$row));
                         foreach ([\"new_posts\", \"supplier_calls\", \"site_writes\", \"updated_pairs\", \"scanned_pairs\"] as \$key)
                             if ((\$row[\$key] ?? null) !== 0) exit(1);
                         exit(is_array(\$row) && (\$row[\"ok\"] ?? null) === false
                             && (\$row[\"mode\"] ?? null) === \"existing_monitor_post_feed_hook\"
                             && (\$row[\"result_status\"] ?? null) === \"blocked\" && (\$row[\"run_policy\"] ?? null) === \"collector_saved_monitor\"
-                            && (\$row[\"skipped\"] ?? null) === \$pending && (\$row[\"error\"] ?? null) === \$pending
+                            && \$needsReadback
                             && (\$row[\"nightly_cycle_completed\"] ?? null) === false ? 0 : 1);' < \"\$hook_log\"; then
                     # The released CLI confirms the original run, record and journal before any native read.
                     readback_status=0
