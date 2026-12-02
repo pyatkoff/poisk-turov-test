@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../v2/seo-core-hotel-cohort-v1.php';
+require_once __DIR__.'/../v2/data/seo-core-hotel-cohort-source-v1.php';
 
 $rows=[];
 for($i=1;$i<=520;$i++){
@@ -40,4 +41,50 @@ $bad[0]['hotel_slug']='broken slug';
 $badResult=v2_seo_core_hotel_cohort_records($bad,500);
 if(($badResult['count']??0)!==500)exit(17);
 foreach($badResult['records'] as $record)if(($record['data']['search_state']['hotel']??0)===10001)exit(18);
+
+$database = new class extends PDO {
+    public string $sql = '';
+    public array $parameters = [];
+
+    public function __construct()
+    {
+    }
+
+    public function prepare(string $query, array $options = []): PDOStatement|false
+    {
+        $this->sql = $query;
+        return new class($this) extends PDOStatement {
+            public function __construct(private PDO $database)
+            {
+            }
+
+            public function execute(?array $params = null): bool
+            {
+                $this->database->parameters = $params ?? [];
+                return true;
+            }
+
+            public function fetchAll(int $mode = PDO::FETCH_DEFAULT, mixed ...$args): array
+            {
+                return [];
+            }
+        };
+    }
+};
+$asOf = '2026-11-29 16:00:00';
+v2_seo_core_hotel_cohort_source_rows($database, 500, $asOf);
+if (!str_contains($database->sql, 'o.observed_at BETWEEN DATE_SUB(CAST(? AS DATETIME),INTERVAL 30 DAY) AND CAST(? AS DATETIME)')) {
+    fwrite(STDERR, "Fixed-clock report must exclude observations newer than the report timestamp\n");
+    exit(19);
+}
+if ($database->parameters !== [$asOf, $asOf, $asOf]) exit(20);
+
+$reportCli = dirname(__DIR__) . '/v2/data/report-seo-core-hotel-cohort-v1.php';
+$comparisonCommand = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($reportCli);
+exec($comparisonCommand . ' --comparison-evidence 2>&1', $comparisonErrors, $comparisonExit);
+if ($comparisonExit !== 64 || $comparisonErrors !== ['--comparison-evidence requires an explicit --as-of']) {
+    fwrite(STDERR, "Comparison evidence must reject a moving clock before opening the database\n");
+    exit(21);
+}
+
 echo "SEO_CORE_HOTEL_COHORT_OK records=500 month_links=12 review=1 publication=0\n";
