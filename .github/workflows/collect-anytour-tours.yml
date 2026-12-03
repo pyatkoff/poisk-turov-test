@@ -375,8 +375,9 @@ jobs:
           (( expiry > now && expiry <= now + 600 ))
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
           remote="test \"\$(date -u +%s)\" -lt '$expiry' && test \"\$(sha256sum /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php | cut -d' ' -f1)\" = $bundle_sha && env -u ANYTOUR_MONITOR_COLLECTION_STARTED_AT -u ANYTOUR_MONITOR_COLLECTOR_RUN_ID /usr/bin/php /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php --native-receipt '$RECEIPT_SHA256' '$GITHUB_SHA' '$handoff_updated'"
-          python3 - "$DEPLOY_USER@$DEPLOY_HOST" "$remote" "${opts[@]}" <<'PY'
-          import json, os, subprocess, sys
+          readback_sha=81b7973d5d53f31a7c34fcc4105433eff7077082094c0d8bea0a5f54b4428ca1
+          python3 - "$DEPLOY_USER@$DEPLOY_HOST" "$remote" "$readback_sha" "${opts[@]}" <<'PY'
+          import json, os, re, subprocess, sys
           from urllib.error import HTTPError, URLError
           from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -411,12 +412,70 @@ jobs:
                       return cache[name][1]
                   raise
 
-          target, remote, *ssh_options = sys.argv[1:]
+          def needs_original_readback(line):
+              prefix = 'MONITOR_POST_FEED_RESULT='
+              if not line.startswith(prefix) or not line.endswith('\n'):
+                  return False
+              try:
+                  row = json.loads(line[len(prefix):])
+              except ValueError:
+                  return False
+              if not isinstance(row, dict) or not isinstance(row.get('native_receipt'), dict):
+                  return False
+              pending = 'hook_pending_operation_requires_reconciliation'
+              counters = ('new_posts', 'supplier_calls', 'site_writes', 'updated_pairs', 'scanned_pairs')
+              return (row.get('ok') is False and row.get('nightly_cycle_completed') is False
+                      and row.get('mode') == 'existing_monitor_post_feed_hook' and row.get('result_status') == 'blocked'
+                      and row.get('run_policy') == 'native_timer_saved_monitor'
+                      and row['native_receipt'].get('receipt_sha256') == os.environ['RECEIPT_SHA256']
+                      and all(type(row.get(key)) is int and row[key] == 0 for key in counters)
+                      and ((row.get('error') == pending and row.get('skipped') == pending)
+                           or (row.get('error') == 'tv1582_latest_minimum_changed_stop' and 'skipped' not in row)))
+
+          def read_original_operation(target, ssh_options, digest):
+              # Execute only the previously released, named, read-only CLI. It verifies
+              # the original journal, both native bindings and all three public feeds.
+              command = f"""
+                  cli="$HOME/www/anytoour.ru/data/price-tv1582-readback-{digest}.php"
+                  test -f "$cli" && test ! -L "$cli" && test "$(realpath "$cli")" = "$cli" &&
+                    printf '%s  %s\n' '{digest}' "$cli" | sha256sum --check --status || exit 2
+                  set -o pipefail
+                  timeout --kill-after=2s 95s /usr/bin/php -d display_errors=0 -d log_errors=0 "$cli" 2>/dev/null | head -c 65537
+              """
+              try:
+                  result = subprocess.run(['ssh', *ssh_options, target, command], stdout=subprocess.PIPE,
+                                          stderr=subprocess.DEVNULL, timeout=105)
+                  prefix = b'PRICE_TV1582_READBACK '
+                  raw = result.stdout
+                  if len(raw) > 65536 or not raw.startswith(prefix) or raw.count(b'\n') != 1 or not raw.endswith(b'\n'):
+                      return 2
+                  row = json.loads(raw[len(prefix):])
+                  if not isinstance(row, dict) or row.get('run_id') != '46557339098':
+                      return 2
+                  if result.returncode == 2:
+                      if not isinstance(row.get('error'), str) or not re.fullmatch(r'[a-z_]{1,64}', row['error']):
+                          return 2
+                      row = {'run_id': row['run_id'], 'error': row['error']}
+                  elif (result.returncode not in (0, 3) or type(row.get('hotel_id')) is not int or row['hotel_id'] != 1582
+                        or row.get('read_status') != ('observed' if result.returncode == 0 else 'partial')
+                        or row.get('operation') != 'commercial-monitor-price-h1582-090be3192ced4be979d94452c63d3243001b8f871e49b24dc7704d79ccd6d943'):
+                      return 2
+                  print(prefix.decode() + json.dumps(row, separators=(',', ':')), flush=True)
+                  return result.returncode
+              except (OSError, ValueError, subprocess.TimeoutExpired):
+                  return 2
+
+          target, remote, readback_sha, *ssh_options = sys.argv[1:]
+          output_lines = 0
+          needs_readback = False
           prefix = 'PRICE_AUTHORITY_REQUEST '
           with subprocess.Popen(['ssh', *ssh_options, target, remote], text=True,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=1) as child:
               for line in child.stdout:
                   if not line.startswith(prefix):
+                      output_lines += 1
+                      if output_lines == 1 and len(line.encode()) <= 1048576:
+                          needs_readback = needs_original_readback(line)
                       print(line, end='', flush=True)
                       continue
                   try:
@@ -429,7 +488,11 @@ jobs:
                       child.wait()
                       raise SystemExit(1)
               child.stdin.close()
-              raise SystemExit(child.wait())
+              status = child.wait()
+          if status == 2 and output_lines == 1 and needs_readback:
+              print('PRICE_TV1582_DIAGNOSTIC_EXIT=' + str(read_original_operation(target, ssh_options, readback_sha)),
+                    flush=True)
+          raise SystemExit(status)
           PY
       - name: Remove native recovery connection files
         if: always() && steps.price_receipt.outputs.sha256 != ''

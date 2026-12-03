@@ -324,13 +324,15 @@ class NativeWindowRouting(unittest.TestCase):
         self.gh_output = self.root / 'gh-output'
         self.records = self.root / 'api.json'
         self.ssh_log = self.root / 'ssh-args'
+        self.diagnostic_log = self.root / 'diagnostic-command'
         self.gh_output.touch()
         self.env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ['PATH'],
                         GITHUB_REPOSITORY='pyatkoff/poisk-turov-test', GITHUB_REF='refs/heads/main',
                         GITHUB_ACTOR='pyatkoff', GITHUB_RUN_ID='999', GITHUB_RUN_ATTEMPT='1',
                         GITHUB_SHA=self.head, GITHUB_OUTPUT=str(self.gh_output), GITHUB_EVENT_NAME='schedule',
                         DEPLOY_HOST='fixture.invalid', DEPLOY_USER='fixture', RUNNER_TEMP=str(self.root),
-                        GH_TOKEN='inert-test-value', RECORDS_PATH=str(self.records), SSH_LOG=str(self.ssh_log))
+                        GH_TOKEN='inert-test-value', RECORDS_PATH=str(self.records), SSH_LOG=str(self.ssh_log),
+                        DIAGNOSTIC_LOG=str(self.diagnostic_log), HOME=str(self.root))
         gh = self.root / 'gh'
         gh.write_text("""#!/usr/bin/env python3
 import json, os, subprocess, sys
@@ -353,11 +355,28 @@ else:
         gh.chmod(0o755)
         ssh = self.root / 'ssh'
         ssh.write_text("""#!/usr/bin/env python3
-import json, os, sys
+import json, os, subprocess, sys
 from pathlib import Path
+command = sys.argv[-1]
+if 'price-tv1582-readback-' in command:
+    Path(os.environ['DIAGNOSTIC_LOG']).write_text(command)
+    # Run the actual shell under a fixture home. The diagnostic PHP alone is stubbed.
+    command = command.replace('/usr/bin/php ', 'php ')
+    raise SystemExit(subprocess.run(['bash', '-c', command]).returncode)
 Path(os.environ['SSH_LOG']).write_text(json.dumps(sys.argv[1:]))
+sys.stdout.write(os.environ.get('EDITOR_OUTPUT', ''))
+raise SystemExit(int(os.environ.get('EDITOR_EXIT', '0')))
 """)
         ssh.chmod(0o755)
+        php = self.root / 'php'
+        php.write_text("""#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+Path(os.environ['DIAGNOSTIC_LOG'] + '.executed').write_text(sys.argv[-1])
+sys.stdout.write(os.environ['DIAGNOSTIC_OUTPUT'])
+raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
+""")
+        php.chmod(0o755)
 
     def window(self, **changes):
         expiry = datetime.now(timezone.utc) + timedelta(minutes=4)
@@ -433,6 +452,90 @@ Path(os.environ['SSH_LOG']).write_text(json.dumps(sys.argv[1:]))
                                        RECEIPT_SHA256=self.receipt)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertFalse(self.ssh_log.exists())
+
+    def pending_editor(self, **changes):
+        error = 'hook_pending_operation_requires_reconciliation'
+        record = dict(ok=False, mode='existing_monitor_post_feed_hook', run_policy='native_timer_saved_monitor',
+                      result_status='blocked', error=error, skipped=error, nightly_cycle_completed=False,
+                      new_posts=0, supplier_calls=0, site_writes=0, updated_pairs=0, scanned_pairs=0,
+                      native_receipt={'receipt_sha256': self.receipt})
+        record.update(changes)
+        return 'MONITOR_POST_FEED_RESULT=' + json.dumps(record) + '\n'
+
+    def diagnostic_receipt(self, **changes):
+        op = 'commercial-monitor-price-h1582-090be3192ced4be979d94452c63d3243001b8f871e49b24dc7704d79ccd6d943'
+        record = dict(run_id='46557339098', hotel_id=1582, operation=op, read_status='observed')
+        record.update(changes)
+        return 'PRICE_TV1582_READBACK ' + json.dumps(record) + '\n'
+
+    def install_diagnostic_fixture(self):
+        directory = self.root / 'www/anytoour.ru/data'
+        directory.mkdir(parents=True, exist_ok=True)
+        package = ROOT / 'tools/price-tv1582-readback/build.py'
+        path = subprocess.check_output(['python3', str(package), str(directory)], text=True).strip()
+        return Path(path)
+
+    def run_blocked(self, editor_output, diagnostic_output, *, editor_exit=2, diagnostic_exit=0):
+        self.write_records(self.window(), scheduled_ids=(999,))
+        return self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt,
+                             EDITOR_OUTPUT=editor_output, EDITOR_EXIT=str(editor_exit),
+                             DIAGNOSTIC_OUTPUT=diagnostic_output, DIAGNOSTIC_EXIT=str(diagnostic_exit))
+
+    def test_only_exact_zero_write_receipt_starts_addressed_diagnostic(self):
+        for label, receipt, code in [
+            ('no receipt', '', 2),
+            ('duplicate', self.pending_editor() * 2, 2),
+            ('other receipt', self.pending_editor(native_receipt={'receipt_sha256': 'd' * 64}), 2),
+            ('unknown write', self.pending_editor(updated_pairs=1), 2),
+            ('boolean zero', self.pending_editor(scanned_pairs=False), 2),
+            ('legacy mode', self.pending_editor(run_policy='collector_saved_monitor'), 2),
+            ('other exit', self.pending_editor(), 7),
+        ]:
+            with self.subTest(case=label):
+                result = self.run_blocked(receipt, self.diagnostic_receipt(), editor_exit=code)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertFalse(self.diagnostic_log.exists())
+
+    def test_diagnostic_preserves_original_failure_and_checks_source_identity(self):
+        artifact = self.install_diagnostic_fixture()
+        executed = Path(str(self.diagnostic_log) + '.executed')
+        for output, diagnostic_exit, accepted in [(self.diagnostic_receipt(), 0, True),
+                                                  (self.diagnostic_receipt(read_status='partial'), 3, True),
+                                                  (self.diagnostic_receipt(hotel_id=1), 0, False),
+                                                  (self.diagnostic_receipt(hotel_id=1582.0), 0, False),
+                                                  (self.diagnostic_receipt() * 2, 0, False)]:
+            with self.subTest(output=output, diagnostic_exit=diagnostic_exit):
+                result = self.run_blocked(self.pending_editor(), output, diagnostic_exit=diagnostic_exit)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(Path(executed.read_text()), artifact)
+                self.assertEqual('PRICE_TV1582_READBACK ' in result.stdout, accepted, result.stdout)
+
+    def test_diagnostic_withholds_private_failure_fields(self):
+        self.install_diagnostic_fixture()
+        result = self.run_blocked(self.pending_editor(), self.diagnostic_receipt(
+            error='operation_changed', internal='SYNTHETIC_INTERNAL_DETAIL'), diagnostic_exit=2)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        rows = [json.loads(line.removeprefix('PRICE_TV1582_READBACK ')) for line in result.stdout.splitlines()
+                if line.startswith('PRICE_TV1582_READBACK ')]
+        self.assertEqual(rows, [{'run_id': '46557339098', 'error': 'operation_changed'}])
+        self.assertNotIn('SYNTHETIC_INTERNAL_DETAIL', result.stdout + result.stderr)
+
+    def test_diagnostic_requires_the_original_non_symlink_artifact(self):
+        artifact = self.install_diagnostic_fixture()
+        preserved = artifact.with_suffix('.saved')
+        artifact.rename(preserved)
+        for state in ('missing', 'symlink', 'tampered'):
+            with self.subTest(state=state):
+                if state == 'symlink':
+                    artifact.symlink_to(preserved)
+                elif state == 'tampered':
+                    artifact.unlink()
+                    artifact.write_text('different bytes')
+                result = self.run_blocked(self.pending_editor(), self.diagnostic_receipt())
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertTrue(self.diagnostic_log.exists(), result.stdout)
+                self.assertFalse(Path(str(self.diagnostic_log) + '.executed').exists())
+                self.assertNotIn('PRICE_TV1582_READBACK ', result.stdout)
 
     def test_relay_ignores_only_its_own_scheduler_run(self):
         self.write_records(self.window(), scheduled_ids=(999, 1000))
