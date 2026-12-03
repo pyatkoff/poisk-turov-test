@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'fdfb16a5dd7e730f6d2c851dc883322792458187'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '598229db0ec06b52fb5c281d5b74c02cb2e6e165'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -131,6 +131,7 @@ jobs:
           PHP
           cat > "$audit/current-audit.py" <<'PY'
           from concurrent.futures import ThreadPoolExecutor
+          import subprocess
           from datetime import datetime,timedelta
           from zoneinfo import ZoneInfo
           from urllib.request import urlopen,Request
