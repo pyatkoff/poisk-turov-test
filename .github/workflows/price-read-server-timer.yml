@@ -8,7 +8,7 @@ permissions:
   issues: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e0539aec079329ef0446779f2092e901f558f5fe'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '9811772978fb725c261fda3dde8d47e6e03b0343'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -87,12 +87,12 @@ jobs:
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
           sha="$(ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'sha256sum /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php | cut -d " " -f1')"
           printf 'PRICE_INDEPENDENT_BUNDLE %s\n' "$sha"
-          test "$sha" = 03ad469b4be6678392764154eb722511597a8d02fb2a4a7daff45648bc92f3e5
+          test "$sha" = 2c7244a291a4d7b87dadca056998b2436b4f78e3581e96471c9327354bc89ab0
       - name: Fetch the exact source contract for independent public verification
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: 997e0f391b828d3320d18ecdd95b4e0babebf9ab
+          ref: a13a6e3752ce34e693730844819c737f7ee15087
           path: price-publisher-source
           persist-credentials: false
       - name: Prove the PRICE candidate reads the exact native receipt without publishing
@@ -131,6 +131,7 @@ jobs:
           }
           echo 'PRICE_NATIVE_EXACT_RECEIPT_CHECK ', json_encode([
               'source_start'=>$verified['collection_started_at'], 'source_finish'=>$verified['finished_at'],
+              'receipt_sha256'=>$hash, 'collector_run_id'=>$verified['collector_run_id'], 'deadline'=>gmdate('c',$verified['deadline']),
               'duplicate_rejected'=>true, 'live_status'=>$live, 'publisher_calls'=>0, 'supplier_calls'=>0,
           ], JSON_THROW_ON_ERROR), PHP_EOL;
           PHP
@@ -219,7 +220,6 @@ jobs:
               raise SystemExit(child.wait())
           PY
       - name: Check that the exact reviewed candidate matches the installed APP and journal
-        if: github.event.before == '051283ef67a21cf70495d36856fd1dc42d30d23a'
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -228,7 +228,7 @@ jobs:
           set -euo pipefail
           bundle="$RUNNER_TEMP/price-reviewed-candidate.php"
           python3 price-publisher-source/tools/direct_demand/operations/build-monitor-price-hook.py "$bundle"
-          test "$(sha256sum "$bundle" | cut -d' ' -f1)" = cfd9e38bcd26e8d728ee0c08abb542a9456c5b1d5d98c049593f96d5db1c95d4
+          test "$(sha256sum "$bundle" | cut -d' ' -f1)" = 2c7244a291a4d7b87dadca056998b2436b4f78e3581e96471c9327354bc89ab0
           pins="$(python3 - "$bundle" <<'PY'
           import re,sys
           from pathlib import Path
@@ -253,8 +253,16 @@ jobs:
           try {
               $pins = json_decode(base64_decode(CANDIDATE_PINS,true),true,32,JSON_THROW_ON_ERROR);
               verify(is_array($pins) && count($pins) === 23,'unexpected_pins');
+              $promoted = [
+                  'services/PromotedHotelPriceMaintenance.php'=>'0f437c1c0bbff2fb3990be62fd9e094adbc746be',
+                  'services/PromotedHotelPriceWriter.php'=>'70625a8f83d530b3f4bb84bd411c3f7cbcde93df',
+                  'tools/prepare_promoted_hotel_prices.py'=>'3a378680889ed1e64bff76272c797b23bdc39cc7',
+                  'config/promoted_hotel_price_targets.json'=>'472c62f554297a7374d984a11ba3c98d87eef4e8',
+              ];
+              verify(array_intersect_key($pins, $promoted) === [],'duplicate_runtime_pin');
+              $pins += $promoted;
               $app = gitRead(['rev-parse','HEAD']);
-              verify(preg_match('/\A[a-f0-9]{40}\z/D',$app) === 1,'app_sha_invalid');
+              verify($app === 'de7f5aae551708d7d03d78d36d27d889333b3973','app_sha_changed');
               gitRead(['merge-base','--is-ancestor','8164359eba9a633f3f25d743e534386ecffe622f','HEAD']);
               verify(gitRead(['status','--porcelain','--untracked-files=no']) === ''
                   && explode("\n",gitRead(array_merge(['hash-object','--'],array_keys($pins)))) === array_values($pins),'app_pins_changed');
@@ -286,7 +294,6 @@ jobs:
           PHP
           } | ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0'
       - name: Verify the three public feeds against the saved source
-        if: github.event.before != '051283ef67a21cf70495d36856fd1dc42d30d23a'
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -413,7 +420,7 @@ jobs:
               counts['source']+=1
               if h in scope:counts['scope']+=1
               if s=='fresh':counts['both']+=1
-              if t and price and Decimal(price)==Decimal(str(v[0])) and dep==datetime.fromisoformat(v[1]).strftime('%d.%m.%Y') and t==datetime.fromisoformat(v[2]).replace(second=0,microsecond=0):
+              if s=='fresh' and t and price and Decimal(price)==Decimal(str(v[0])) and dep==datetime.fromisoformat(v[1]).strftime('%d.%m.%Y') and t==datetime.fromisoformat(v[2]).replace(second=0,microsecond=0):
                   counts['exact']+=1
               else:counts[('pending_' if h in scope else 'outside_')+s]+=1
           offers=[o for _,v in b for i in v['items'] for o in i.get('offers',[])]
