@@ -8,7 +8,7 @@ permissions:
   issues: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '65e5e613d598edcfae554636f6cccc44a54bfc84'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '051283ef67a21cf70495d36856fd1dc42d30d23a'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -218,8 +218,75 @@ jobs:
               child.stdin.close()
               raise SystemExit(child.wait())
           PY
+      - name: Check that the exact reviewed candidate matches the installed APP and journal
+        if: github.event.before == '051283ef67a21cf70495d36856fd1dc42d30d23a'
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/price-reviewed-candidate.php"
+          python3 price-publisher-source/tools/direct_demand/operations/build-monitor-price-hook.py "$bundle"
+          test "$(sha256sum "$bundle" | cut -d' ' -f1)" = cfd9e38bcd26e8d728ee0c08abb542a9456c5b1d5d98c049593f96d5db1c95d4
+          pins="$(python3 - "$bundle" <<'PY'
+          import re,sys
+          from pathlib import Path
+          raw=Path(sys.argv[1]).read_text()
+          print(re.search(r'const HOOK_RUNTIME_PINS_B64="([A-Za-z0-9+/=]+)";',raw)[1])
+          PY
+          )"
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          {
+            printf '<?php\nconst CANDIDATE_PINS = "%s";\n' "$pins"
+            cat <<'PHP'
+          function verify(bool $ok, string $reason): void {
+              if (!$ok) throw new RuntimeException($reason);
+          }
+          function gitRead(array $args): string {
+              $root = '/var/www/anytoour/data/www/app.anytoour.ru';
+              $cmd = array_merge(['git','-c','core.fsmonitor=false','-c','core.untrackedCache=false','-C',$root],$args);
+              exec('GIT_OPTIONAL_LOCKS=0 '.implode(' ',array_map('escapeshellarg',$cmd)).' 2>/dev/null',$lines,$status);
+              verify($status === 0,'app_git_failed');
+              return implode("\n",$lines);
+          }
+          try {
+              $pins = json_decode(base64_decode(CANDIDATE_PINS,true),true,32,JSON_THROW_ON_ERROR);
+              verify(is_array($pins) && count($pins) === 23,'unexpected_pins');
+              $app = gitRead(['rev-parse','HEAD']);
+              verify(preg_match('/\A[a-f0-9]{40}\z/D',$app) === 1,'app_sha_invalid');
+              gitRead(['merge-base','--is-ancestor','8164359eba9a633f3f25d743e534386ecffe622f','HEAD']);
+              verify(gitRead(['status','--porcelain','--untracked-files=no']) === ''
+                  && explode("\n",gitRead(array_merge(['hash-object','--'],array_keys($pins)))) === array_values($pins),'app_pins_changed');
+              $path = '/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl';
+              verify(realpath($path) === $path && !is_link($path),'journal_path_changed');
+              $file = fopen($path,'rb');
+              verify(is_resource($file) && flock($file,LOCK_SH | LOCK_NB),'price_writer_active');
+              try {
+                  $stat = fstat($file);
+                  $start = max(0,$stat['size'] - 4194304);
+                  verify(fseek($file,$start) === 0,'tail_seek_failed');
+                  $raw = stream_get_contents($file,4194304);
+                  verify(is_string($raw) && strlen($raw) === $stat['size']-$start && str_ends_with($raw,"\n"),'journal_tail_incomplete');
+                  $offset = strrpos(substr($raw,0,-1),"\n");
+                  verify($start === 0 || $offset !== false,'journal_tail_incomplete');
+                  $tail = hash('sha256',substr($raw,$offset === false ? 0 : $offset+1));
+              } finally {
+                  fclose($file);
+              }
+              verify(gitRead(['rev-parse','HEAD']) === $app,'app_changed_during_read');
+              echo 'PRICE_REVIEWED_RUNTIME_PREFLIGHT ',json_encode([
+                  'app'=>$app,'matched_pins'=>count($pins),'journal_tail'=>$tail,'journal_bytes'=>$stat['size'],
+                  'publisher_calls'=>0,'collector_calls'=>0,'feed_writes'=>0
+              ], JSON_THROW_ON_ERROR),PHP_EOL;
+          } catch (Throwable $e) {
+              echo 'PRICE_REVIEWED_RUNTIME_PREFLIGHT_STOP ',get_class($e)==='RuntimeException' ? $e->getMessage() : 'read_error',PHP_EOL;
+              exit(1);
+          }
+          PHP
+          } | ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0'
       - name: Verify the three public feeds against the saved source
-        if: github.event.before != 'fb900f36739a8f12dd7506f94b55828098c6bcd1'
+        if: github.event.before != '051283ef67a21cf70495d36856fd1dc42d30d23a'
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
