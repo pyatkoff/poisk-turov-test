@@ -1,65 +1,27 @@
-name: PRICE check recovery of the original TV61623 operation
-# Authenticated recovery with readable writer admission and server-side locking.
+name: Install the approved PRICE package without invoking the editor
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
     paths: ['.github/workflows/price-hook-reviewed-pass.yml']
 permissions:
   contents: read
-  actions: read
   issues: read
+  actions: read
 jobs:
-  recover:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '9ba5bc8125906aca93c31de40499b1cbcdd82c14'
+  install:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '95eb42f04a743260b1b081c142c700b0d47041dc'
+    concurrency:
+      group: anytour-scheduled-tour-collector
+      cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 12
-    env:
-      PRICE_MODE: apply
-      PRICE_RUNTIME_SHA: '0d9bdcd322654f8d990b36bfb981d41a6605c131'
-      PRICE_RELEASE_SLOT_AT: '2026-11-30T23:37:18Z'
-      PRICE_RELEASE_SLOT_SHA256: '3866db438133b472f2c98f38070eb583fbfa359f826b33c7afef309c21fe433a'
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Fetch the exact source already reviewed on main
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: b111df1fb4b2003970142b30a54ae459b750903f
-          path: hotel-price-publisher
+          ref: bd6c7fa9606e352579ac19c94e3581c9330b20f6
           persist-credentials: false
-      - name: Test original receipt transition and native editor change
-        shell: bash
-        run: |
-          set -euo pipefail
-          bundle="$RUNNER_TEMP/native-price.php"
-          src=tools/price-tv61623-recovery
-          python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$bundle"
-          test "$(sha256sum "$bundle" | cut -d' ' -f1)" = 2f9311b5206b37bb567dc7df5f258f730e01133bd40cf432d43301b721c947c8
-          php -l "$src/recover.php"
-          php -l "$src/test.php"
-          python3 -m py_compile "$src/run.py"
-          python3 - "$bundle" "$RUNNER_TEMP" <<'PYTHON'
-          import base64, pathlib, re, sys
-          sys.path.insert(0, 'tools/price-tv61623-recovery')
-          from run import assemble_verified_hook
-          raw = pathlib.Path(sys.argv[1]).read_bytes()
-          tmp = pathlib.Path(sys.argv[2])
-          editor = re.search(rb'const HOOK_EDITOR_B64="([^"]+)"', raw)[1]
-          (tmp/'price-native-editor.php').write_bytes(b'<?php\n'+base64.b64decode(editor))
-          recovery = pathlib.Path('tools/price-tv61623-recovery/recover.php').read_text()
-          (tmp/'price-recovery-verified.php').write_text(assemble_verified_hook(raw, recovery))
-          PYTHON
-          php "$src/test.php" "$RUNNER_TEMP/price-native-editor.php" "$RUNNER_TEMP/price-patched-editor.php"
-          php -l "$RUNNER_TEMP/price-patched-editor.php"
-          php -l "$RUNNER_TEMP/price-recovery-verified.php"
-      - name: Read exact shared editor release record
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          gh api repos/pyatkoff/max-search-bot/issues/comments/6818332618 | python3 -c 'import hashlib,json,sys; x=json.load(sys.stdin); print("PRICE_RELEASE_SLOT", json.dumps({"id":x["id"],"user_id":x["user"]["id"],"updated_at":x["updated_at"],"body":x["body"],"body_sha256":hashlib.sha256(x["body"].encode()).hexdigest()}, ensure_ascii=False))'
       - name: Prepare unchanged server connection and host pin
         env:
           KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
@@ -85,12 +47,160 @@ jobs:
             if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
-      - name: Read authenticated current state and evaluate recovery
+      - name: Stage and verify the accepted bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/monitor-price-hook.php"
+          python3 tools/direct_demand/operations/build-monitor-price-hook.py "$bundle"
+          php -l "$bundle"
+          printf '%s  %s\n' 03ad469b4be6678392764154eb722511597a8d02fb2a4a7daff45648bc92f3e5 "$bundle" | sha256sum --check --status
+          cat > "$RUNNER_TEMP/price-install-5395.php" <<'PHP'
+          <?php
+          declare(strict_types=1);
+          // Install only the already accepted publisher bundle. This script never runs it.
+          function ensurePrice(bool $ok, string $reason): void {
+              if (!$ok) throw new RuntimeException($reason);
+          }
+          function priceGit(string $app, array $args): string {
+              $cmd = array_merge(['git','-c','core.fsmonitor=false','-c','core.untrackedCache=false','-C',$app], $args);
+              exec('GIT_OPTIONAL_LOCKS=0 '.implode(' ', array_map('escapeshellarg',$cmd)).' 2>/dev/null', $lines, $code);
+              ensurePrice($code === 0, 'app_git_failed');
+              return implode("\n", $lines);
+          }
+          function priceJournalTail($journal): string {
+              $size = fstat($journal)['size'];
+              $start = max(0, $size - 4194304);
+              ensurePrice($size > 0 && fseek($journal, $start) === 0, 'journal_size_changed');
+              $raw = stream_get_contents($journal, 4194304);
+              ensurePrice(is_string($raw) && strlen($raw) === $size-$start && str_ends_with($raw, "\n"), 'journal_tail_invalid');
+              $offset = strrpos(substr($raw, 0, -1), "\n");
+              ensurePrice($start === 0 || $offset !== false, 'journal_tail_incomplete');
+              return hash('sha256', substr($raw, $offset === false ? 0 : $offset+1));
+          }
+          function priceNamedFile(string $path): array {
+              clearstatcache(true, $path);
+              ensurePrice(is_file($path) && !is_link($path) && realpath($path) === $path, 'path_changed');
+              $stat = lstat($path);
+              ensurePrice(is_array($stat), 'stat_unavailable');
+              return array_intersect_key($stat,array_flip(['dev','ino','mode','uid','gid','size','mtime','ctime']));
+          }
+          function installReviewedPrice(string $encoded): array {
+              $base = '/var/www/anytoour/data';
+              $path = $base.'/www/anytoour.ru/data/monitor-price-hook.php';
+              $app = $base.'/www/app.anytoour.ru';
+              $journalPath = $base.'/channel-post-operations/monitor-price-after-collection-v1.jsonl';
+              $expectedOld = '45edb95b9af5f27667b7809238624468b239ccd39eed02396cc360e29bce4ee8';
+              $expectedNew = '03ad469b4be6678392764154eb722511597a8d02fb2a4a7daff45648bc92f3e5';
+              $appHead = '342c56f98b7912727b76b9fb449603d806fb2cb2';
+              $tailHash = '73085c72ad4ffba3588f9622086f976a5e25a616b11b4fa11d9a4ac608867585';
+              $bundle = base64_decode($encoded, true);
+              ensurePrice(is_string($bundle) && hash('sha256', $bundle) === $expectedNew
+                  && preg_match('/const HOOK_RUNTIME_PINS_B64="([A-Za-z0-9+\/=]+)";/', $bundle, $pinsMatch) === 1,
+                  'candidate_invalid');
+              $pins = json_decode(base64_decode($pinsMatch[1], true), true, 32, JSON_THROW_ON_ERROR);
+              ensurePrice(is_array($pins) && count($pins) === 23 && str_contains($bundle, 'const HOOK_ROSTER_COUNT=1000;'), 'candidate_pins_invalid');
+              require_once dirname($path).'/db-v1.php';
+              $pdo = v2_data_db();
+              ensurePrice((int)$pdo->query("SELECT GET_LOCK('anytour_top500_monthly_v1', 0)")->fetchColumn() === 1, 'top500_busy');
+              $journal = null;
+              $stage = null;
+              try {
+                  $journalStat = priceNamedFile($journalPath);
+                  $journal = fopen($journalPath, 'rb');
+                  ensurePrice(is_resource($journal) && flock($journal, LOCK_EX | LOCK_NB), 'price_writer_busy');
+                  $opened = fstat($journal);
+                  ensurePrice($opened['dev'] === $journalStat['dev'] && $opened['ino'] === $journalStat['ino']
+                      && priceJournalTail($journal) === $tailHash, 'original_journal_changed');
+                  ensurePrice(priceGit($app, ['rev-parse','HEAD']) === $appHead
+                      && priceGit($app, ['status','--porcelain','--untracked-files=no']) === ''
+                      && explode("\n", priceGit($app, array_merge(['hash-object','--'], array_keys($pins)))) === array_values($pins), 'app_pins_changed');
+                  priceGit($app, ['merge-base','--is-ancestor','8164359eba9a633f3f25d743e534386ecffe622f','HEAD']);
+                  $oldStat = priceNamedFile($path);
+                  $previous = file_get_contents($path, false, null, 0, 2000001);
+                  ensurePrice(is_string($previous) && strlen($previous) === $oldStat['size']
+                      && hash('sha256', $previous) === $expectedOld, 'original_bundle_changed');
+                  $backupDir = dirname($journalPath);
+                  $backup = $backupDir.'/price-5395-backup-'.$expectedOld.'.bin';
+                  if (!file_exists($backup)) {
+                      $fp = fopen($backup, 'xb');
+                      ensurePrice(is_resource($fp), 'backup_create_failed');
+                      try {
+                          ensurePrice(fwrite($fp,$previous) === strlen($previous) && fflush($fp) && fsync($fp), 'backup_write_failed');
+                      } finally { fclose($fp); }
+                  }
+                  priceNamedFile($backup);
+                  ensurePrice(hash_file('sha256',$backup) === $expectedOld, 'backup_readback_failed');
+                  // A PHP suffix and 0600 permissions keep the staged code private under the app tree.
+                  $stage = dirname($path).'/.price-5395-'.bin2hex(random_bytes(12)).'.php';
+                  $fp = fopen($stage,'xb');
+                  ensurePrice(is_resource($fp), 'stage_create_failed');
+                  try {
+                      ensurePrice(fwrite($fp,$bundle) === strlen($bundle) && fflush($fp) && fsync($fp), 'stage_write_failed');
+                  } finally { fclose($fp); }
+                  ensurePrice(chgrp($stage,$oldStat['gid']) && chmod($stage,$oldStat['mode'] & 0777), 'stage_permissions_failed');
+                  $stageStat = priceNamedFile($stage);
+                  ensurePrice($stageStat['uid'] === $oldStat['uid'] && $stageStat['gid'] === $oldStat['gid']
+                      && ($stageStat['mode'] & 0777) === ($oldStat['mode'] & 0777)
+                      && hash_file('sha256',$stage) === $expectedNew, 'stage_readback_failed');
+                  ensurePrice(priceNamedFile($path) === $oldStat && hash_file('sha256',$path) === $expectedOld
+                      && priceNamedFile($journalPath) === $journalStat && priceJournalTail($journal) === $tailHash
+                      && priceGit($app, ['rev-parse','HEAD']) === $appHead
+                      && priceGit($app, ['status','--porcelain','--untracked-files=no']) === '', 'state_changed_before_install');
+                  ensurePrice(rename($stage,$path), 'atomic_install_failed');
+                  $stage = null;
+                  ensurePrice(hash_file('sha256',$path) === $expectedNew, 'install_readback_failed');
+                  return ['old'=>$expectedOld,'new'=>$expectedNew,'app'=>$appHead,'pins'=>count($pins),
+                      'journal_tail'=>$tailHash,'at'=>gmdate('c'),'publisher_calls'=>0,'collector_calls'=>0,'feed_writes'=>0];
+              } finally {
+                  if ($stage !== null && is_file($stage)) unlink($stage);
+                  if (is_resource($journal)) fclose($journal);
+                  $pdo->query("SELECT RELEASE_LOCK('anytour_top500_monthly_v1')");
+              }
+          }
+          umask(0077);
+          try {
+              echo 'PRICE_CODE_INSTALL '.json_encode(installReviewedPrice(PRICE_BUNDLE_B64), JSON_THROW_ON_ERROR).PHP_EOL;
+          } catch (Throwable $e) {
+              $reason = $e instanceof RuntimeException && preg_match('/\A[a-z0-9_]{1,60}\z/D',$e->getMessage()) ? $e->getMessage() : 'unexpected_install_error';
+              echo 'PRICE_CODE_INSTALL_BLOCKED '.$reason.PHP_EOL;
+              exit(2);
+          }
+          PHP
+          {
+            head -n 2 "$RUNNER_TEMP/price-install-5395.php"
+            printf "const PRICE_BUNDLE_B64 = '"
+            base64 -w0 "$bundle"
+            printf "';\n"
+            tail -n +3 "$RUNNER_TEMP/price-install-5395.php"
+          } > "$RUNNER_TEMP/price-install-5395-bundled.php"
+          php -l "$RUNNER_TEMP/price-install-5395-bundled.php"
+      - name: Verify the shared release window and install under the established locks
         env:
           GH_TOKEN: ${{ github.token }}
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
-        run: python3 tools/price-tv61623-recovery/run.py "$PRICE_MODE"
-      - name: Cleanup original connection material
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=pyatkoff/poisk-turov-test
+          app=pyatkoff/max-search-bot
+          main=3ca871f944775f6961ce49ed48ecbdee7f5984dc
+          test "$(gh api repos/$repo/git/ref/heads/main --jq .object.sha)" = "$main"
+          test "$(gh api repos/$repo/git/ref/heads/ops/price-hook-reviewed-pass-20261117 --jq .object.sha)" = "$GITHUB_SHA"
+          gh api repos/$repo/actions/runs/46988824752 | jq -e --arg head "$main" '.head_sha == $head and .status == "completed" and .conclusion == "success" and .run_attempt == 1' > /dev/null
+          for status in in_progress queued waiting pending requested; do
+            gh api "repos/$repo/actions/workflows/346454799/runs?status=$status&per_page=5" | jq -e '.total_count == 0' > /dev/null
+            gh api "repos/$app/actions/runs?status=$status&per_page=100" | jq -e 'all(.workflow_runs[]; ((.head_branch | startswith("ops/anytour-hotel-ranked-plan-")) or (.name | ascii_downcase | test("deploy production|approved hotel|transfer .+ existing anytour|apply .+ hotel|install approved|price"))) | not)' > /dev/null
+          done
+          for spec in             '6682640708|2026-11-26T15:57:19Z|PR1744: установлено, выпуск свободен'             '6818332618|2026-12-01T09:24:10Z|PR1820: установлено, выпуск свободен'             '7077907800|2026-11-26T16:39:07Z|PR1745: установлено, выпуск свободен'; do
+            IFS='|' read -r id changed body <<< "$spec"
+            gh api "repos/$app/issues/comments/$id" | jq -e --arg at "$changed" --arg body "$body" '.user.login == "pyatkoff" and .updated_at == $at and .body == $body' > /dev/null
+          done
+          gh api "repos/$app/issues/comments/7029866773" | jq -e '.user.login == "pyatkoff" and (.body | fromjson | .state == "FEED55_PERMIT_NONE")' > /dev/null
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/price-install-5395-bundled.php"
+      - name: Remove temporary connection files
         if: always()
-        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
