@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '9357d092242d7eb9f6906816db305f68fcb05721'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '8aaa86f4125f937d6d55cda0d0169826ebe9d7a1'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -215,7 +215,7 @@ jobs:
               return json.loads(subprocess.check_output(['php',str(p/'validate.php')],input=json.dumps([b,int(datetime.now(local).timestamp())]).encode()))
           received={}
           b=[]
-          for size in (25,8,1):
+          for size in (15,8,1):
               need=sorted(ids-received.keys())
               if not need or (size==1 and len(need)>125):break
               with ThreadPoolExecutor(3) as pool:
