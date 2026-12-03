@@ -164,7 +164,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: cb6a39c7a08f76cff4b23e3f97241c39b705b140
+          ref: acd806671120d35df3e977f7ac24107b3216c04e
           path: hotel-price-publisher
           persist-credentials: false
       - name: Validate daily freshness and full-month TOP500 coverage
@@ -236,7 +236,7 @@ jobs:
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-expansion32.php
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 8786011e5c964b9e8739def842a0a8db568deade5520aca92fd4a84f8933db7c
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 81ae3b7584ae67631ecb40bfc8a7334bcc7ba6c85c46d4232459bc5ff266551f
           python3 tests/monitor_price_hook_workflow_test.py
           echo ANYTOUR_TOP500_MONTHLY_TOOLING_OK
 
@@ -265,7 +265,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: cb6a39c7a08f76cff4b23e3f97241c39b705b140
+          ref: acd806671120d35df3e977f7ac24107b3216c04e
           path: hotel-price-publisher
           persist-credentials: false
       - name: Bundle the reviewed existing publisher callback
@@ -274,7 +274,7 @@ jobs:
           set -euo pipefail
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 8786011e5c964b9e8739def842a0a8db568deade5520aca92fd4a84f8933db7c
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 81ae3b7584ae67631ecb40bfc8a7334bcc7ba6c85c46d4232459bc5ff266551f
       - name: Prepare SSH key
         env:
           KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
@@ -588,7 +588,7 @@ jobs:
           now="$(date -u +%s)"
           (( expiry > now && expiry <= now + 600 ))
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "test \"\$(sha256sum /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php | cut -d' ' -f1)\" = 8786011e5c964b9e8739def842a0a8db568deade5520aca92fd4a84f8933db7c && env -u ANYTOUR_MONITOR_COLLECTION_STARTED_AT -u ANYTOUR_MONITOR_COLLECTOR_RUN_ID /usr/bin/php /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php --native-receipt '$RECEIPT_SHA256'"
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "test \"\$(sha256sum /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php | cut -d' ' -f1)\" = 81ae3b7584ae67631ecb40bfc8a7334bcc7ba6c85c46d4232459bc5ff266551f && env -u ANYTOUR_MONITOR_COLLECTION_STARTED_AT -u ANYTOUR_MONITOR_COLLECTOR_RUN_ID /usr/bin/php /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php --native-receipt '$RECEIPT_SHA256'"
       - name: Remove native recovery connection files
         if: always() && github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 != ''
         shell: bash
