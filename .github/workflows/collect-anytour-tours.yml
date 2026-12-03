@@ -106,6 +106,11 @@ on:
     - cron: '7 * * * *'
   workflow_dispatch:
     inputs:
+      native_receipt_sha256:
+        description: SHA-256 of the completed native TOP500 receipt for a PRICE-only recovery
+        required: false
+        default: ''
+        type: string
       budget:
         description: 'Optional broad Tourvisor searches in a manual run (0-20)'
         required: true
@@ -159,7 +164,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: bd6c7fa9606e352579ac19c94e3581c9330b20f6
+          ref: a13a6e3752ce34e693730844819c737f7ee15087
           path: hotel-price-publisher
           persist-credentials: false
       - name: Validate daily freshness and full-month TOP500 coverage
@@ -211,6 +216,7 @@ jobs:
           grep -Fq 'picturelink' v2/data/price-observer-v1.php
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-contract.php
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-hook.php
+          php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-promoted-tail.php
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-tv1582-manifest.php
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-tv1582-editor.php
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-tv1582-history.php
@@ -231,13 +237,17 @@ jobs:
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-expansion32.php
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 03ad469b4be6678392764154eb722511597a8d02fb2a4a7daff45648bc92f3e5
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 2c7244a291a4d7b87dadca056998b2436b4f78e3581e96471c9327354bc89ab0
           python3 tests/monitor_price_hook_workflow_test.py
           echo ANYTOUR_TOP500_MONTHLY_TOOLING_OK
 
   collect-production:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     needs: validate
+    permissions:
+      contents: read
+      actions: read
+      issues: read
     concurrency:
       group: anytour-scheduled-tour-collector
       cancel-in-progress: false
@@ -245,18 +255,42 @@ jobs:
     # Existing collection (25 min) plus one bounded post-maintenance cycle and setup.
     timeout-minutes: 65
     steps:
-      - uses: actions/checkout@v4
-      - name: Exact reviewed LOCAL observation hook
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: 4473719a21b10633fcdc506fb007ad3496282f4b
-          path: local-tv-source
-          persist-credentials: false
+      - name: Select a current PRICE receipt
+        id: price_receipt
+        if: github.event_name == 'schedule' || inputs.native_receipt_sha256 != ''
+        continue-on-error: ${{ github.event_name == 'schedule' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_RECEIPT: ${{ inputs.native_receipt_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" = pyatkoff/poisk-turov-test && "$GITHUB_REF" = refs/heads/main &&
+             "$GITHUB_ACTOR" = pyatkoff && "$GITHUB_RUN_ATTEMPT" = 1 ]]
+          if [[ "$GITHUB_EVENT_NAME" = schedule ]]; then
+            receipt="$(gh api repos/pyatkoff/max-search-bot/issues/comments/7336465222 | jq -r --arg workflow "$GITHUB_SHA" '
+              select(.user.login == "pyatkoff") | .body | split("\n")
+              | map(select(startswith("PRICE_NATIVE_WINDOW "))) | last // empty
+              | ltrimstr("PRICE_NATIVE_WINDOW ") | fromjson
+              | select(.purpose == "native-top500-price" and .workflow_sha == $workflow)
+              | (.expires_at | fromdateiso8601) as $expiry
+              | select($expiry > now and $expiry <= now + 600)
+              | .receipt_sha256')"
+            if [[ -z "$receipt" ]]; then
+              echo PRICE_DEFERRED_NO_CURRENT_WINDOW
+              exit 0
+            fi
+          else
+            receipt="$REQUESTED_RECEIPT"
+          fi
+          [[ "$receipt" =~ ^[0-9a-f]{64}$ ]]
+          printf 'sha256=%s\n' "$receipt" >> "$GITHUB_OUTPUT"
+
       - name: Exact existing post and feed publisher callback
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: bd6c7fa9606e352579ac19c94e3581c9330b20f6
+          ref: a13a6e3752ce34e693730844819c737f7ee15087
           path: hotel-price-publisher
           persist-credentials: false
       - name: Bundle the reviewed existing publisher callback
@@ -265,8 +299,218 @@ jobs:
           set -euo pipefail
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 03ad469b4be6678392764154eb722511597a8d02fb2a4a7daff45648bc92f3e5
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 2c7244a291a4d7b87dadca056998b2436b4f78e3581e96471c9327354bc89ab0
+
+      - name: Prepare unchanged server connection and host pin
+        id: price_connection
+        if: steps.price_receipt.outputs.sha256 != ''
+        continue-on-error: ${{ github.event_name == 'schedule' }}
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER'];assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35);matches=[]
+          for line in scan.stdout.splitlines():
+            f=line.split()
+            if len(f)<3 or f[0].startswith('#'):continue
+            try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+            except Exception:continue
+            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY
+      - name: Publish only from the verified native TOP500 receipt
+        id: price_publish
+        if: steps.price_receipt.outputs.sha256 != '' && steps.price_connection.outcome == 'success'
+        continue-on-error: ${{ github.event_name == 'schedule' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+          RECEIPT_SHA256: ${{ steps.price_receipt.outputs.sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" = pyatkoff/poisk-turov-test && "$GITHUB_REF" = refs/heads/main &&
+             "$GITHUB_ACTOR" = pyatkoff && "$GITHUB_RUN_ATTEMPT" = 1 && "$RECEIPT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          repo=pyatkoff/poisk-turov-test
+          app=pyatkoff/max-search-bot
+          test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          bundle_sha=2c7244a291a4d7b87dadca056998b2436b4f78e3581e96471c9327354bc89ab0
+          handoff="$(gh api "repos/$app/issues/comments/7336465222")"
+          handoff_updated="$(jq -er .updated_at <<< "$handoff")"
+          [[ "$handoff_updated" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          content_updated="$(gh api "repos/$app/issues/1566" --jq .updated_at)"
+          verify_feed_permit() {
+            gh api "repos/$app/issues/comments/7029866773" | jq -e '(.body | fromjson | .state) == "FEED55_PERMIT_NONE"' >/dev/null
+          }
+          verify_feed_permit
+          window="$(jq -er --arg receipt "$RECEIPT_SHA256" --arg updated "$content_updated" --arg workflow "$GITHUB_SHA" --arg bundle "$bundle_sha" '
+            select(.user.login == "pyatkoff") | .body | split("\n")
+            | map(select(startswith("PRICE_NATIVE_WINDOW ")) | ltrimstr("PRICE_NATIVE_WINDOW ") | fromjson)
+            | last | select(.purpose == "native-top500-price" and .receipt_sha256 == $receipt and .content_issue_updated_at == $updated
+                and .workflow_sha == $workflow and .bundle_sha256 == $bundle and (.app_sha | test("^[0-9a-f]{40}$")))
+            | .expires_at' <<< "$handoff")"
+          [[ "$window" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
+          expiry="$(date -u -d "$window" +%s)"
+          for status in in_progress queued waiting pending requested; do
+            gh api "repos/$repo/actions/workflows/346454799/runs?event=schedule&status=$status&per_page=2" | jq -e --argjson self "$GITHUB_RUN_ID" '
+              .total_count == (.workflow_runs | length) and all(.workflow_runs[]; .id == $self)' >/dev/null
+            gh api "repos/$app/actions/runs?status=$status&per_page=100" | jq -e '.total_count == 0' >/dev/null
+          done
+          test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$app/issues/1566" --jq .updated_at)" = "$content_updated"
+          verify_feed_permit
+          test "$(gh api "repos/$app/issues/comments/7336465222" --jq .updated_at)" = "$handoff_updated"
+          now="$(date -u +%s)"
+          (( expiry > now && expiry <= now + 600 ))
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          remote="test \"\$(date -u +%s)\" -lt '$expiry' && test \"\$(sha256sum /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php | cut -d' ' -f1)\" = $bundle_sha && env -u ANYTOUR_MONITOR_COLLECTION_STARTED_AT -u ANYTOUR_MONITOR_COLLECTOR_RUN_ID /usr/bin/php /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php --native-receipt '$RECEIPT_SHA256' '$GITHUB_SHA' '$handoff_updated'"
+          readback_sha=81b7973d5d53f31a7c34fcc4105433eff7077082094c0d8bea0a5f54b4428ca1
+          python3 - "$DEPLOY_USER@$DEPLOY_HOST" "$remote" "$readback_sha" "${opts[@]}" <<'PY'
+          import json, os, re, subprocess, sys
+          from urllib.error import HTTPError, URLError
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+          class RejectRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+          records = {
+              'main': ('poisk-turov-test/git/ref/heads/main', ('object',)),
+              'content': ('max-search-bot/issues/1566', ('updated_at',)),
+              'feed': ('max-search-bot/issues/comments/7029866773', ('body',)),
+              'handoff': ('max-search-bot/issues/comments/7336465222', ('user', 'updated_at', 'body')),
+          }
+          opener = build_opener(RejectRedirect())
+          cache = {}
+
+          def read_record(name):
+              path, keys = records[name]
+              headers = {'Authorization': 'Bearer ' + os.environ['GH_TOKEN'],
+                         'Accept': 'application/vnd.github+json', 'Cache-Control': 'no-cache'}
+              if name in cache and cache[name][0]:
+                  headers['If-None-Match'] = cache[name][0]
+              request = Request('https://api.github.com/repos/pyatkoff/' + path, headers=headers)
+              try:
+                  with opener.open(request, timeout=6) as response:
+                      data = json.loads(response.read(262144))
+                      value = {key: data[key] for key in keys}
+                      cache[name] = response.headers.get('ETag'), value
+                      return value
+              except HTTPError as error:
+                  if error.code == 304 and name in cache:
+                      return cache[name][1]
+                  raise
+
+          def needs_original_readback(line):
+              prefix = 'MONITOR_POST_FEED_RESULT='
+              if not line.startswith(prefix) or not line.endswith('\n'):
+                  return False
+              try:
+                  row = json.loads(line[len(prefix):])
+              except ValueError:
+                  return False
+              if not isinstance(row, dict) or not isinstance(row.get('native_receipt'), dict):
+                  return False
+              pending = 'hook_pending_operation_requires_reconciliation'
+              counters = ('new_posts', 'supplier_calls', 'site_writes', 'updated_pairs', 'scanned_pairs')
+              return (row.get('ok') is False and row.get('nightly_cycle_completed') is False
+                      and row.get('mode') == 'existing_monitor_post_feed_hook' and row.get('result_status') == 'blocked'
+                      and row.get('run_policy') == 'native_timer_saved_monitor'
+                      and row['native_receipt'].get('receipt_sha256') == os.environ['RECEIPT_SHA256']
+                      and all(type(row.get(key)) is int and row[key] == 0 for key in counters)
+                      and ((row.get('error') == pending and row.get('skipped') == pending)
+                           or (row.get('error') == 'tv1582_latest_minimum_changed_stop' and 'skipped' not in row)))
+
+          def read_original_operation(target, ssh_options, digest):
+              # Execute only the previously released, named, read-only CLI. It verifies
+              # the original journal, both native bindings and all three public feeds.
+              command = f"""
+                  cli="$HOME/www/anytoour.ru/data/price-tv1582-readback-{digest}.php"
+                  test -f "$cli" && test ! -L "$cli" && test "$(realpath "$cli")" = "$cli" &&
+                    printf '%s  %s\n' '{digest}' "$cli" | sha256sum --check --status || exit 2
+                  set -o pipefail
+                  timeout --kill-after=2s 95s /usr/bin/php -d display_errors=0 -d log_errors=0 "$cli" 2>/dev/null | head -c 65537
+              """
+              try:
+                  result = subprocess.run(['ssh', *ssh_options, target, command], stdout=subprocess.PIPE,
+                                          stderr=subprocess.DEVNULL, timeout=105)
+                  prefix = b'PRICE_TV1582_READBACK '
+                  raw = result.stdout
+                  if len(raw) > 65536 or not raw.startswith(prefix) or raw.count(b'\n') != 1 or not raw.endswith(b'\n'):
+                      return 2
+                  row = json.loads(raw[len(prefix):])
+                  if not isinstance(row, dict) or row.get('run_id') != '46557339098':
+                      return 2
+                  if result.returncode == 2:
+                      if not isinstance(row.get('error'), str) or not re.fullmatch(r'[a-z_]{1,64}', row['error']):
+                          return 2
+                      row = {'run_id': row['run_id'], 'error': row['error']}
+                  elif (result.returncode not in (0, 3) or type(row.get('hotel_id')) is not int or row['hotel_id'] != 1582
+                        or row.get('read_status') != ('observed' if result.returncode == 0 else 'partial')
+                        or row.get('operation') != 'commercial-monitor-price-h1582-090be3192ced4be979d94452c63d3243001b8f871e49b24dc7704d79ccd6d943'):
+                      return 2
+                  print(prefix.decode() + json.dumps(row, separators=(',', ':')), flush=True)
+                  return result.returncode
+              except (OSError, ValueError, subprocess.TimeoutExpired):
+                  return 2
+
+          target, remote, readback_sha, *ssh_options = sys.argv[1:]
+          output_lines = 0
+          needs_readback = False
+          prefix = 'PRICE_AUTHORITY_REQUEST '
+          with subprocess.Popen(['ssh', *ssh_options, target, remote], text=True,
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=1) as child:
+              for line in child.stdout:
+                  if not line.startswith(prefix):
+                      output_lines += 1
+                      if output_lines == 1 and len(line.encode()) <= 1048576:
+                          needs_readback = needs_original_readback(line)
+                      print(line, end='', flush=True)
+                      continue
+                  try:
+                      value = read_record(line.removeprefix(prefix).strip())
+                      child.stdin.write(json.dumps(value, separators=(',', ':')) + '\n')
+                      child.stdin.flush()
+                  except (URLError, OSError, ValueError, KeyError):
+                      print('PRICE_AUTHORITY_RELAY_STOP', flush=True)
+                      child.stdin.close()
+                      child.wait()
+                      raise SystemExit(1)
+              child.stdin.close()
+              status = child.wait()
+          if status == 2 and output_lines == 1 and needs_readback:
+              print('PRICE_TV1582_DIAGNOSTIC_EXIT=' + str(read_original_operation(target, ssh_options, readback_sha)),
+                    flush=True)
+          raise SystemExit(status)
+          PY
+      - name: Remove native recovery connection files
+        if: always() && steps.price_receipt.outputs.sha256 != ''
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
+
+      - uses: actions/checkout@v4
+        if: github.event_name == 'schedule' || inputs.native_receipt_sha256 == ''
+      - name: Exact reviewed LOCAL observation hook
+        if: github.event_name == 'schedule' || inputs.native_receipt_sha256 == ''
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 4473719a21b10633fcdc506fb007ad3496282f4b
+          path: local-tv-source
+          persist-credentials: false
       - name: Prepare SSH key
+        if: github.event_name == 'schedule' || inputs.native_receipt_sha256 == ''
         env:
           KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
         shell: bash
@@ -283,6 +527,7 @@ jobs:
           ssh-keygen -y -f "$key" >/dev/null
 
       - name: Collect due TOP500 months and refresh production aggregates
+        if: github.event_name != 'workflow_dispatch' || inputs.native_receipt_sha256 == ''
         env:
           HOST_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -307,15 +552,6 @@ jobs:
           opts=(-i "$RUNNER_TEMP/anytoour_key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=6)
           remote="$USER_VALUE@$HOST_VALUE"
           remote_dir='~/www/anytoour.ru/data'
-          readback_sha=81b7973d5d53f31a7c34fcc4105433eff7077082094c0d8bea0a5f54b4428ca1
-          readback_files=()
-          if [ '${{ github.event_name }}' = schedule ] && [ '${{ github.run_attempt }}' = 1 ]; then
-            artifact="$RUNNER_TEMP/price-tv1582-readback-$readback_sha.php"
-            if python3 tools/price-tv1582-readback/build.py "$RUNNER_TEMP" >/dev/null &&
-                printf '%s  %s\n' "$readback_sha" "$artifact" | sha256sum --check --status; then
-              readback_files+=("$artifact")
-            fi
-          fi
           expected_db_sha=$(sha256sum v2/data/db-v1.php | cut -d' ' -f1)
           expected_observer_sha=$(sha256sum local-tv-source/v2/data/price-observer-v1.php | cut -d' ' -f1)
           # Shared helpers keep their identity when the delivered bytes already match.
@@ -325,13 +561,7 @@ jobs:
             v2/data/price-segment-v1.php \
             v2/data/price-confidence-v1.php \
             v2/data/price-intelligence-v1.php
-          # Stage this incident artifact once. A pre-existing path is never an SCP destination.
-          ssh "${opts[@]}" "$remote" "
-            mkdir -p \"\$HOME/www/anytoour.ru/app/integrations\" || exit 1
-            cli=\"\$HOME/www/anytoour.ru/data/price-tv1582-readback-$readback_sha.php\"
-            if [ -e \"\$cli\" ] || [ -L \"\$cli\" ]; then printf 'present\n'; fi
-          " > "$RUNNER_TEMP/price-tv1582-path-status"
-          if [ -s "$RUNNER_TEMP/price-tv1582-path-status" ]; then readback_files=(); fi
+          ssh "${opts[@]}" "$remote" 'mkdir -p "$HOME/www/anytoour.ru/app/integrations"'
           scp "${opts[@]}" app/integrations/anex-search-mapping-registry.php "$remote:~/www/anytoour.ru/app/integrations/"
           scp "${opts[@]}" \
             local-tv-source/v2/data/tourvisor-client-v1.php \
@@ -340,8 +570,6 @@ jobs:
             v2/data/hotel-monitor-prices-v1.php \
             v2/data/hotel-monitor-prices-read-v1.php \
             local-tv-source/v2/data/price-observer-v1.php \
-            "$RUNNER_TEMP/monitor-price-hook.php" \
-            "${readback_files[@]}" \
             v2/data/migrate-price-daily-exact-v1.php \
             v2/data/migrate-hotel-media-v1.php \
             v2/data/rollup-price-daily-exact-v1.php \
@@ -379,133 +607,15 @@ jobs:
             php \"\$root/sync-priority-hotels-v1.php\" --limit=500 || reconcile_status=\$?
             if [ \"\$reconcile_status\" -ne 0 ]; then echo \"PRIORITY_HOTEL_SYNC_WARNING status=\$reconcile_status\"; fi
             php \"\$root/top500-coverage-v1.php\"
-            # A failed supplier batch must not prevent good partial/user data
-            # already in the DB from reaching SEO snapshots.
-            collection_started_at=\"\$(date -u +%Y-%m-%dT%H:%M:%SZ)\"
-            collector_log=\"\$(mktemp)\"
-            hook_log=''
-            trap 'rm -f -- \"\$collector_log\"; if [ -n \"\$hook_log\" ]; then rm -f -- \"\$hook_log\"; fi' EXIT
-            set +e
-            php \"\$root/top500-daily-collector-v1.php\" --preferred-departure-id=1 --months='$MATRIX_MONTHS_VALUE' --budget='$MONTHLY_BUDGET_VALUE' --max-seconds=1500 --only-month='$TARGET_MONTH_VALUE' --only-country='$TARGET_COUNTRY_VALUE' | tee \"\$collector_log\"
-            collector_pipeline=(\"\${PIPESTATUS[@]}\")
-            set -e
-            collector_status=\"\${collector_pipeline[0]}\"
-            if [ \"\${collector_pipeline[1]}\" -ne 0 ]; then
-              echo \"TOP500_MONTHLY_CAPTURE_FAILED collector_status=\$collector_status tee_status=\${collector_pipeline[1]}\"
-              if [ \"\$collector_status\" -eq 0 ]; then collector_status=\"\${collector_pipeline[1]}\"; fi
-            fi
+            # Ordinary TOP500 is owned by the server timer. An explicit backfill still
+            # runs the original bounded collectors and preserves failures after rollup.
+            collector_status=0
             if [ '${{ github.event_name }}' = 'workflow_dispatch' ]; then
+              php \"\$root/top500-daily-collector-v1.php\" --preferred-departure-id=1 --months='$MATRIX_MONTHS_VALUE' --budget='$MONTHLY_BUDGET_VALUE' --max-seconds=1500 --only-month='$TARGET_MONTH_VALUE' --only-country='$TARGET_COUNTRY_VALUE' || collector_status=\$?
               php \"\$root/scheduled-collector-v1.php\" --scheduled-search-budget='$BUDGET_VALUE' || collector_status=\$?
               php \"\$root/matrix-collector-v1.php\" --budget='$MATRIX_BUDGET_VALUE' --months='$MATRIX_MONTHS_VALUE' || collector_status=\$?
+              php \"\$root/top500-coverage-v1.php\"
             fi
-            php \"\$root/top500-coverage-v1.php\"
-            if [ '${{ github.event_name }}' = 'schedule' ] && [ '${{ github.run_attempt }}' = '1' ] && [ \"\${collector_pipeline[1]}\" -eq 0 ]; then
-              completed_partial=0
-              # DONE alone is insufficient: the collector's exit 2 is after finally/RELEASE_LOCK.
-              # Accept only its complete stdout receipt and retain that nonzero outcome.
-              if [ \"\$collector_status\" -eq 2 ] && php -r '
-                try {
-                  \$raw=file_get_contents(\$argv[1],false,null,0,1048577);
-                  if(\$raw===false||strlen(\$raw)>1048576||!str_ends_with(\$raw,chr(10)))exit(1);
-                  \$prefix=\"TOP500_MONTHLY_DONE \";
-                  \$lines=explode(chr(10),substr(\$raw,0,-1));
-                  \$done=array_values(array_filter(\$lines,static fn(string \$line):bool=>str_starts_with(\$line,\$prefix)));
-                  if(count(\$done)!==1||end(\$lines)!==\$done[0])exit(1);
-                  \$encoded=substr(\$done[0],strlen(\$prefix));
-                  \$receipt=json_decode(\$encoded,true,32,JSON_THROW_ON_ERROR);
-                  \$numbers=[\"processed\",\"logical_processed\",\"page_gap_processed\",\"failed\",\"partial\",\"observations_written\",\"fresh_targets\",\"pending_targets\"];
-                  if(!is_array(\$receipt)||array_keys(\$receipt)!==array_merge(\$numbers,[\"complete\",\"months\"]))exit(1);
-                  if(json_encode(\$receipt,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)!==\$encoded)exit(1);
-                  foreach(\$numbers as \$key)if(!is_int(\$receipt[\$key])||\$receipt[\$key]<0)exit(1);
-                  if(\$receipt[\"processed\"]<1||\$receipt[\"failed\"]<1||\$receipt[\"observations_written\"]<1
-                    ||!is_bool(\$receipt[\"complete\"])||\$receipt[\"complete\"]!==(\$receipt[\"pending_targets\"]===0)
-                    ||!is_array(\$receipt[\"months\"]))exit(1);
-                  \$fresh=0;\$pending=0;
-                  foreach(\$receipt[\"months\"] as \$month=>\$coverage){
-                    if(!is_string(\$month)||preg_match(\"/\A[0-9]{4}-(0[1-9]|1[0-2])\z/D\",\$month)!==1
-                      ||!is_array(\$coverage)||array_keys(\$coverage)!==[\"total\",\"fresh\",\"pending\"])exit(1);
-                    foreach(\$coverage as \$count)if(!is_int(\$count)||\$count<0)exit(1);
-                    if(\$coverage[\"total\"]!==\$coverage[\"fresh\"]+\$coverage[\"pending\"])exit(1);
-                    \$fresh+=\$coverage[\"fresh\"];\$pending+=\$coverage[\"pending\"];
-                  }
-                  if(\$fresh!==\$receipt[\"fresh_targets\"]||\$pending!==\$receipt[\"pending_targets\"])exit(1);
-                }catch(Throwable \$error){exit(1);}
-              ' \"\$collector_log\"; then
-                completed_partial=1
-                echo \"TOP500_MONTHLY_COMPLETED_PARTIAL collector_status=2\"
-              fi
-              if grep -Fxq TOP500_MONTHLY_BUSY \"\$collector_log\"; then
-                echo PRICE_DEFERRED_COLLECTOR_BUSY
-              elif [ \"\$collector_status\" -eq 0 ] || [ \"\$completed_partial\" -eq 1 ]; then
-                hook_log=\$(mktemp) || hook_log=''
-                set +e
-                ANYTOUR_MONITOR_COLLECTION_STARTED_AT=\"\$collection_started_at\" ANYTOUR_MONITOR_COLLECTOR_RUN_ID='${{ github.run_id }}' php \"\$root/monitor-price-hook.php\" --nightly | tee \"\${hook_log:-/dev/null}\"
-                hook_pipeline=(\"\${PIPESTATUS[@]}\")
-                set -e
-                hook_status=\"\${hook_pipeline[0]}\"
-                if [ \"\$hook_status\" -ne 0 ]; then
-                  collector_status=\"\$hook_status\"
-                  if [ \"\$hook_status\" -eq 2 ] && [ \"\${hook_pipeline[1]}\" -eq 0 ] && [ -n \"\$hook_log\" ] &&
-                      php -r '
-                        \$raw = stream_get_contents(STDIN, 1048577);
-                        \$prefix = \"MONITOR_POST_FEED_RESULT=\";
-                        if (!is_string(\$raw) || strlen(\$raw) > 1048576 || substr_count(\$raw, chr(10)) !== 1
-                            || !str_starts_with(\$raw, \$prefix) || !str_ends_with(\$raw, chr(10))) exit(1);
-                        \$row = json_decode(substr(\$raw, strlen(\$prefix)), true, 64);
-                        \$pending = \"hook_pending_operation_requires_reconciliation\";
-                        \$error = \$row[\"error\"] ?? null;
-                        \$needsReadback = (\$error === \$pending && (\$row[\"skipped\"] ?? null) === \$pending)
-                            || (\$error === \"tv1582_latest_minimum_changed_stop\" && !array_key_exists(\"skipped\", \$row));
-                        foreach ([\"new_posts\", \"supplier_calls\", \"site_writes\", \"updated_pairs\", \"scanned_pairs\"] as \$key)
-                            if ((\$row[\$key] ?? null) !== 0) exit(1);
-                        exit(is_array(\$row) && (\$row[\"ok\"] ?? null) === false
-                            && (\$row[\"mode\"] ?? null) === \"existing_monitor_post_feed_hook\"
-                            && (\$row[\"result_status\"] ?? null) === \"blocked\" && (\$row[\"run_policy\"] ?? null) === \"collector_saved_monitor\"
-                            && \$needsReadback
-                            && (\$row[\"nightly_cycle_completed\"] ?? null) === false ? 0 : 1);' < \"\$hook_log\"; then
-                    # The released CLI confirms the original run, record and journal before any native read.
-                    readback_status=0
-                    (
-                      cli=\"\$root/price-tv1582-readback-$readback_sha.php\"
-                      [ -f \"\$cli\" ] && [ ! -L \"\$cli\" ] &&
-                        printf '%s  %s\n' '$readback_sha' \"\$cli\" | sha256sum --check --status || exit 2
-                      result=\$(mktemp) || exit 2
-                      trap 'rm -f -- \"\$result\"' EXIT
-                      diagnostic_status=0
-                      timeout --kill-after=2s 95s php -d display_errors=0 -d log_errors=0 \"\$cli\" > \"\$result\" 2>/dev/null || diagnostic_status=\$?
-                      php -r '
-                        \$raw = stream_get_contents(STDIN, 65537);
-                        \$prefix = \"PRICE_TV1582_READBACK \";
-                        if (!is_string(\$raw) || strlen(\$raw) > 65536 || substr_count(\$raw, chr(10)) !== 1
-                            || !str_starts_with(\$raw, \$prefix) || !str_ends_with(\$raw, chr(10))) exit(2);
-                        \$row = json_decode(substr(\$raw, strlen(\$prefix)), true, 64);
-                        if (!is_array(\$row) || (\$row[\"run_id\"] ?? null) !== \"46557339098\") exit(2);
-                        \$code = \$argv[1];
-                        if (\$code === \"2\") {
-                            if (!is_string(\$row[\"error\"] ?? null) || !preg_match(\"/^[a-z_]{1,64}$/D\", \$row[\"error\"])) exit(2);
-                            \$row = [\"run_id\"=>\$row[\"run_id\"], \"error\"=>\$row[\"error\"]];
-                        } elseif (!in_array(\$code, [\"0\", \"3\"], true) || (\$row[\"hotel_id\"] ?? null) !== 1582
-                            || (\$row[\"operation\"] ?? null) !== \"commercial-monitor-price-h1582-090be3192ced4be979d94452c63d3243001b8f871e49b24dc7704d79ccd6d943\"
-                            || (\$row[\"read_status\"] ?? null) !== (\$code === \"0\" ? \"observed\" : \"partial\")) exit(2);
-                        echo \$prefix, json_encode(\$row, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;
-                      ' \"\$diagnostic_status\" < \"\$result\" || exit 2
-                      exit \"\$diagnostic_status\"
-                    ) || readback_status=\$?
-                    printf 'PRICE_TV1582_DIAGNOSTIC_EXIT=%s\n' \"\$readback_status\"
-                  fi
-                elif [ -f \"\$HOME/www/app.anytoour.ru/tools/apply_promoted_hotel_prices.php\" ]; then
-                  promoted_status=0
-                  php \"\$HOME/www/app.anytoour.ru/tools/apply_promoted_hotel_prices.php\" --apply || promoted_status=\$?
-                  if [ \"\$promoted_status\" -ne 0 ]; then
-                    echo \"PROMOTED_PRICE_DEFERRED status=\$promoted_status\"
-                    if [ \"\$collector_status\" -eq 0 ]; then collector_status=\"\$promoted_status\"; fi
-                  fi
-                fi
-              fi
-            fi
-            rm -f \"\$collector_log\"
-            if [ -n \"\$hook_log\" ]; then rm -f -- \"\$hook_log\"; fi
-            trap - EXIT
             price_status=0
             if [ -s \"\$HOME/.anytour-price-result/dispatch-rolling-price.sh\" ] || [ -s \"\$HOME/.anytour-price-result/active-release\" ]; then
               bash \"\$HOME/.anytour-price-result/dispatch-rolling-price.sh\" \"\$root\" both 31 || price_status=\$?
@@ -518,3 +628,8 @@ jobs:
             if [ \"\$price_status\" -ne 0 ]; then exit \"\$price_status\"; fi
             exit \"\$collector_status\"
           "
+
+      - name: Report a failed scheduled PRICE admission
+        if: ${{ !cancelled() && github.event_name == 'schedule' && (steps.price_receipt.outcome == 'failure' || steps.price_connection.outcome == 'failure' || steps.price_publish.outcome == 'failure') }}
+        shell: bash
+        run: exit 1
