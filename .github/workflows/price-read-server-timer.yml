@@ -1,4 +1,4 @@
-name: Read PRICE native timer and independently verify three public feeds
+name: Read public PRICE feeds from AnyTour network
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'd4cea5695aa23d7f2e785f70cbef315474394f61'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'fdfb16a5dd7e730f6d2c851dc883322792458187'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -95,6 +95,9 @@ jobs:
           path: price-publisher-source
           persist-credentials: false
       - name: Verify the three public feeds against the saved source
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
         shell: bash
         run: |
           set -euo pipefail
@@ -223,7 +226,15 @@ jobs:
           offers=[o for _,v in b for i in v['items'] for o in i.get('offers',[])]
           print(begin,now,len(ids),len(src),dict(counts),len(offers),len({o['searchId'] for o in offers}),max((o['observedAtRaw'] for o in offers), default=None),src.get('1582'),Counter(v['error'] for v in src.values() if isinstance(v,dict)))
           PY
-          python3 -u "$audit/current-audit.py"
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          tar -C "$audit" -cf - current-audit.py validate.php monitor-price-contract.php monitor-price-expanded-roster-20261111.json.gz |
+            ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'set -eu
+              umask 077
+              tmp=$(mktemp -d /tmp/price-feed-audit.XXXXXX)
+              trap "rm -rf -- \"$tmp\"" EXIT
+              tar -C "$tmp" -xf -
+              python3 -u "$tmp/current-audit.py"
+            '
       - name: Remove temporary connection files
         if: always()
         shell: bash
