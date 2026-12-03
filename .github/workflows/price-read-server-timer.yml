@@ -1,4 +1,4 @@
-name: Read native TOP500 and exact public Telegram evidence
+name: Read terminal receipt of the active native TOP500 pass
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,9 +7,9 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ebd698226ced9bf4660d17b5674fbd4571f9b7e5'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'dc83b422ba81fa7651deb5b3172ed54f3be3b1f3'
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 15
     steps:
       - name: Prepare unchanged server connection and host pin
         env:
@@ -44,6 +44,29 @@ jobs:
         run: |
           set -euo pipefail
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/anytoour/data/www/anytoour.ru/data && /usr/bin/php -d display_errors=0' <<'PHP'
+          <?php
+          declare(strict_types=1);
+          try {
+              require_once 'db-v1.php';
+              $pdo = v2_data_db();
+              $query = $pdo->prepare('SELECT IS_USED_LOCK(?) IS NOT NULL');
+              $deadline = time()+720;
+              do {
+                  $query->execute(['anytour_top500_monthly_v1']);
+                  $lock = $query->fetchColumn();
+                  $query->closeCursor();
+                  if (!in_array((string)$lock, ['0','1'], true)) throw new RuntimeException('missing_lock_state');
+                  echo 'TOP500_NATIVE_WAIT ', json_encode(['checked_at'=>gmdate('c'), 'lock_busy'=>(bool)$lock], JSON_THROW_ON_ERROR), PHP_EOL;
+                  if (!$lock || time()>=$deadline) break;
+                  sleep(15);
+              } while (true);
+              if (!$lock) sleep(3);
+          } catch (Throwable $e) {
+              fwrite(STDERR, 'lock_read_failed '.get_class($e).PHP_EOL);
+              exit(2);
+          }
+          PHP
           ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/anytoour/data/www/anytoour.ru/data && /usr/bin/php -d display_errors=0 hotel-price-timer-v1.php --status' > "$RUNNER_TEMP/native-receipt.json"
           python3 - <<'PY'
           import json, os, pathlib
@@ -87,59 +110,6 @@ jobs:
           sha="$(ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'sha256sum /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php | cut -d " " -f1')"
           printf 'PRICE_INDEPENDENT_BUNDLE %s\n' "$sha"
           test "$sha" = 03ad469b4be6678392764154eb722511597a8d02fb2a4a7daff45648bc92f3e5
-      - name: Check the exact public Telegram receipt from the AnyTour server
-        env:
-          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
-          <?php
-          declare(strict_types=1);
-          function hook_need(bool $condition, string $reason): void {
-              if (!$condition) throw new DomainException($reason);
-          }
-          function monitor_tv1582_public_caption(string $html): string {
-              $doc = new DOMDocument();
-              hook_need($doc->loadHTML('<?xml encoding="UTF-8">'.$html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING), 'tv1582_tg_page_invalid_stop');
-              $xpath = new DOMXPath($doc);
-              $posts = $xpath->query('//*[@data-post]');
-              hook_need($posts && $posts->length === 1 && $posts[0]->getAttribute('data-post') === 'any_toour/147', 'tv1582_tg_message_changed_stop');
-              $class = static fn(string $c): string => ".//*[contains(concat(' ',normalize-space(@class),' '),' $c ')]";
-              $captions = $xpath->query($class('tgme_widget_message_text'), $posts[0]);
-              $photos = $xpath->query($class('tgme_widget_message_photo_wrap'), $posts[0]);
-              hook_need($captions && $captions->length === 1 && $photos && $photos->length === 1, 'tv1582_tg_media_changed_stop');
-              $caption = html_entity_decode((string)preg_replace('/<[^>]+>/u', ' ', $doc->saveHTML($captions[0])), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-              return hash('sha256', trim((string)preg_replace('/\s+/u', ' ', $caption)));
-          }
-          foreach (['telegram.me','t.me'] as $host) {
-              $url = 'https://'.$host.'/any_toour/147?embed=1&mode=tme';
-              $body = '';
-              $curl = curl_init($url);
-              curl_setopt_array($curl, [CURLOPT_FOLLOWLOCATION=>false, CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
-                  CURLOPT_CONNECTTIMEOUT=>8, CURLOPT_TIMEOUT=>20, CURLOPT_SSL_VERIFYPEER=>true, CURLOPT_SSL_VERIFYHOST=>2,
-                  CURLOPT_USERAGENT=>'Mozilla/5.0', CURLOPT_HTTPHEADER=>['Cache-Control: no-cache'],
-                  CURLOPT_WRITEFUNCTION=>static function ($unused, string $chunk) use (&$body): int {
-                      if (strlen($body)+strlen($chunk)>1000000) return 0;
-                      $body .= $chunk;
-                      return strlen($chunk);
-                  }]);
-              try {
-                  $read = curl_exec($curl) === true;
-                  $http = curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
-                  $out = ['host'=>$host,'http'=>$http,'curl_errno'=>curl_errno($curl),'bytes'=>strlen($body)];
-                  if ($read && $http===200) {
-                      try {
-                          $out['caption_matches_retained_telegram'] = monitor_tv1582_public_caption($body)
-                              === 'cfa4a2c96c779da0077a775e79a0b94d2fe34a2febc439399d785f4580438b2e';
-                      } catch (DomainException $error) { $out['verification_error'] = $error->getMessage(); }
-                  }
-                  echo 'PRICE_TV1582_PUBLIC_HTTP ',json_encode($out, JSON_THROW_ON_ERROR),PHP_EOL;
-              } finally { curl_close($curl); }
-          }
-          PHP
       - name: Remove temporary connection files
         if: always()
         shell: bash
