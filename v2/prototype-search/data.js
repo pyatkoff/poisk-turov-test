@@ -1996,8 +1996,11 @@
     }finally{clearTimeout(timeout);if(activeVerification===controller)activeVerification=null;}
   }
   async function verifyAnexConcrete(o){return verifyAnexFollowUp(o,'offer');}
-  function normalizeAnexPackage(value,o,choiceRef){
+  function normalizeAnexPackage(value,o,choiceRef,responseDate){
     const identity=anexConcreteKey(o),repricing=quoteRepricing(value?.repricing);
+    const browserNow=Date.now(),serverNow=Date.parse(responseDate??'');
+    // Compare the server-issued verification time with the same-origin response clock.
+    const verifiedThrough=Math.floor((Number.isFinite(serverNow)?serverNow:browserNow)/1000);
     if(!identity||repricing===null||value?.provider!=='anex'||value.generation!==identity.epoch||value.search_ref!==identity.searchRef||value.offer_ref!==identity.offerRef)return null;
     const choice=item=>{
       if(!item||!(/^anex_quote:[a-f0-9]{64}$/).test(item.choice_ref)||!Array.isArray(item.legs)||item.legs.length!==2
@@ -2019,12 +2022,13 @@
       if(value.status!=='quote_verified'||value.final_price_verified!==true||value.selection_state!=='preview_only'
         ||value.price?.basis!=='supplier_gross_package'||!price||selected.choiceRef!==choiceRef
         ||!Number.isInteger(value.verified_at)||!Number.isInteger(value.expires_at)||value.verified_at>value.expires_at
-        ||value.expires_at*1000<=Date.now()||repricing?.enabled===false)return null;
-      if(repricing&&(!Number.isSafeInteger(value.expires_at)||!Number.isSafeInteger(value.verified_at)||value.verified_at<=0||value.verified_at>Math.floor(Date.now()/1000)
+        ||value.expires_at*1000<=browserNow||value.expires_at*1000<=serverNow||repricing?.enabled===false)return null;
+      if(repricing&&(!Number.isSafeInteger(value.expires_at)||!Number.isSafeInteger(value.verified_at)||value.verified_at<=0||value.verified_at>verifiedThrough
         ||value.verified_at>=value.expires_at||repricing.used_pairs<1||!choices||!choices.some(item=>item.choiceRef===selected.choiceRef
         &&item.legs.every((leg,index)=>leg.label===selected.legs[index].label))))return null;
       return Object.freeze({state:'quote_verified',finalPriceVerified:true,priceBasis:'supplier_gross_package',finalPrice:Object.freeze({amount:price.amount,currency:'RUB'}),
-        choice:selected,verifiedAt:value.verified_at,expiresAt:value.expires_at,...(choices?{choices}:{}),...(repricing?{repricing}:{})});
+        choice:selected,verifiedAt:value.verified_at,expiresAt:value.expires_at,...(choices?{choices}:{}),...(repricing?{repricing}:{}),
+        ...(repricing&&value.verified_at*1000>browserNow?{verifiedThrough}:{})});
     }catch{return null;}
   }
   function safeQuoteFailureReason(provider,value){
@@ -2079,7 +2083,8 @@
       const choice=receipt.inventory.choices.find(item=>item.choiceRef===choiceRef),price=anexMoneyFact(result?.finalPrice);
       if(result?.state!=='quote_verified'||result.finalPriceVerified!==true||!price||!choice||result.choice?.choiceRef!==choiceRef
         ||!Array.isArray(choice.legs)||choice.legs.length!==2||!Array.isArray(result.choice.legs)||result.choice.legs.length!==2
-        ||!Number.isSafeInteger(result.verifiedAt)||result.verifiedAt<=0||result.verifiedAt>Math.floor(Date.now()/1000)||result.verifiedAt>=result.expiresAt
+        ||!Number.isSafeInteger(result.verifiedAt)||result.verifiedAt<=0||result.verifiedAt>Math.max(Math.floor(Date.now()/1000),result.verifiedThrough??0)
+        ||result.verifiedAt>=result.expiresAt
         ||result.expiresAt!==receipt.expiresAt||result.expiresAt*1000<=Date.now()||result.priceBasis!=='supplier_gross_package'
         ||!Array.isArray(result.choices)||result.choices.length!==receipt.inventory.choices.length
         ||!result.choices.every((item,index)=>item?.choiceRef===receipt.inventory.choices[index]?.choiceRef
@@ -2158,7 +2163,7 @@
           receipt.repricing=capability;
           throw Object.assign(new Error('Проверены три варианта перелёта. Выберите один из них.'),{code:'quote_pair_budget_exhausted',retryable:true});
         }
-        const result=response.ok&&payload?.ok===true?normalizeAnexPackage(payload.data,o,choiceRef):null;
+        const result=response.ok&&payload?.ok===true?normalizeAnexPackage(payload.data,o,choiceRef,response.headers?.get?.('Date')):null;
         const sameInventory=!choiceRef||!result?.repricing||result.choices?.length===receipt.inventory?.choices.length
           &&result.choices.every((item,index)=>item.choiceRef===receipt.inventory.choices[index].choiceRef
             &&item.legs.every((leg,n)=>leg.label===receipt.inventory.choices[index].legs[n].label));
