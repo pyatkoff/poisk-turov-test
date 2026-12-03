@@ -451,8 +451,8 @@ test('invalid last offer cannot partially append the preceding valid offers',asy
 // Fictional supplier envelopes exercise the real receipt owner and explicit
 // verification path. A comparison read never executes this transport.
 const pairRef=n=>'anex_quote:'+String(n).repeat(64);
-async function pricedHarness({legacy=false,ids=[1]}={}){
- const h=harness(),used=new Map(),expires=Math.floor(h.now()/1000)+600;
+async function pricedHarness({legacy=false,ids=[1],serverOffset=0,verificationOffset=0,expiryOffset=600}={}){
+ const h=harness(),used=new Map(),expires=Math.floor(h.now()/1000)+expiryOffset;
  h.run.anexSessionCurrent=true;await h.initial(page(1,'available',ids));
  const offers=h.t.offers(),choices=[1,2,3,4].map(n=>({choice_ref:pairRef(n),legs:[{label:'TEST OUT '+n},{label:'TEST BACK '+n}],current:false}));
  h.setFetch(async(url,body)=>{
@@ -463,8 +463,9 @@ async function pricedHarness({legacy=false,ids=[1]}={}){
   if(body.action==='quote_start')return{ok:true,data:{...identity,status:'quote_choices',selection_state:'disabled',final_price_verified:false,choices,...capability()}};
   assert.equal(body.action,'quote_calculate');pairs.add(body.choice_ref);
   const n=choices.findIndex(c=>c.choice_ref===body.choice_ref)+1;
-  return{ok:true,data:{...identity,status:'quote_verified',selection_state:'preview_only',final_price_verified:true,choice:choices[n-1],choices,
-   price:{amount:String(100000+n*1000),currency:'RUB',basis:'supplier_gross_package'},verified_at:Math.floor(h.now()/1000),expires_at:expires,...capability()}};
+  const serverNow=h.now()+serverOffset,responseDate=new Date(serverNow).toUTCString();
+  return{ok:true,responseHeaders:responseHeaders({date:responseDate}),data:{...identity,status:'quote_verified',selection_state:'preview_only',final_price_verified:true,choice:choices[n-1],choices,
+   price:{amount:String(100000+n*1000),currency:'RUB',basis:'supplier_gross_package'},verified_at:Math.floor(serverNow/1000)+verificationOffset,expires_at:expires,...capability()}};
  });
  for(const o of offers){await h.root.AnyTourPrototypeData.verifyAnexConcrete(o);await h.root.AnyTourPrototypeData.verifyAnexPackage(o);}
  return{...h,offers,o:offers[0],choices,used,calculate(o,n){return h.root.AnyTourPrototypeData.verifyAnexPackage(o,pairRef(n));},prices(o=offers[0]){return h.root.AnyTourPrototypeData.anexPackagePrices(o);},count(){return h.calls.filter(c=>c.body.action==='quote_calculate').length;}};
@@ -477,6 +478,18 @@ test('quote fixture uses the controlled clock when the outer wall clock crosses 
     await h.calculate(h.o,1);
     assert.deepEqual(facts(h.prices()),[{choice:pairRef(1),amount:'101000',currency:'RUB'}]);
   }finally{Date.now=wallNow;}
+});
+test('ANEX verification uses the response clock and still rejects expired or future quotes',async()=>{
+ const h=await pricedHarness({serverOffset:1000});
+ await h.calculate(h.o,1);
+ assert.deepEqual(facts(h.prices()),[{choice:pairRef(1),amount:'101000',currency:'RUB'}]);
+ assert.equal(h.count(),1);
+ for(const options of [{serverOffset:1000,verificationOffset:1},{serverOffset:1000,expiryOffset:1}]){
+  const failed=await pricedHarness(options);
+  await assert.rejects(failed.calculate(failed.o,1),/не подтвердил расчёт/);
+  assert.deepEqual(facts(failed.prices()),[]);
+  assert.equal(failed.count(),1);
+ }
 });
 test('A/B/cached A compares two exact whole-party prices with zero read effects and no fourth operation',async()=>{
  const h=await pricedHarness();assert.deepEqual(facts(h.prices()),[],'uncalculated choices stay unknown');

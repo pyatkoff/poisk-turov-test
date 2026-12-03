@@ -263,9 +263,9 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
  const hashes=Object.fromEntries(files.map(file=>[file,hash(path.join(assetRoot,file))]));
  const records=[];
  for(const width of [430,1280]){
-  const height=width===1280?720:900,transport=fixture(),tv=privateTVFixture(transport,origin),calls=[],errors=[],forbidden=[],navigations=[],shots=[];
-  transport.state.anexPackageChoiceCount=1;
-  const context=await browser.newContext({viewport:{width,height}}),page=await context.newPage();page.setDefaultTimeout(10000);
+  const height=width===1280?720:932,transport=fixture(),tv=privateTVFixture(transport,origin),calls=[],errors=[],forbidden=[],navigations=[],shots=[];
+  transport.state.anexPackageChoiceCount=1;transport.state.repricingEnabled=true;
+  const context=await browser.newContext({viewport:{width,height},hasTouch:width===430,isMobile:width===430,deviceScaleFactor:width===430?3:1}),page=await context.newPage();page.setDefaultTimeout(10000);
   page.on('pageerror',error=>errors.push(error.message));
   const csrf='a'.repeat(64),operation='f'.repeat(32),links={telegram:'https://t.me/Any_tour_bot?start=search3_fixture_only',max:'https://max.ru/id9704048781_bot?start=search3_fixture_only'};
   let selected,selector,releaseCreate,createStarted,observation;
@@ -331,15 +331,24 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
       await route.fulfill({contentType:'application/json',body:JSON.stringify({ok:true,data:{operation_id:operation,state:'ready',links}})});return;
      }
      const result=await transport.json(request.url(),{body:request.postData()});
-     if(action==='quote_calculate')selected=plain(result.data);
-     await route.fulfill({status:result.ok===false?502:200,contentType:'application/json',body:JSON.stringify(result)});
+     const headers={};
+     if(action==='quote_calculate'){
+      const responseTime=new Date(Date.now()+30000);
+      headers.date=responseTime.toUTCString();
+      result.data.verified_at=Math.floor(responseTime.getTime()/1000);
+      result.data.price.amount='143071';selected=plain(result.data);
+     }
+     await route.fulfill({status:result.ok===false?502:200,headers,contentType:'application/json',body:JSON.stringify(result)});
     }catch(error){forbidden.push(error.message);await route.abort();}
    });
    await page.goto(origin+base+'visual-search/?'+new URLSearchParams({...trip,ages:''}));
    await page.waitForFunction(()=>!!window.V2_CONFIG);assert.equal(await page.evaluate(()=>window.V2_CONFIG.search3MessengerEnabled),true,'actual NEXT entry enables the flag without a test override');
    assert.equal(await page.evaluate(()=>window.V2_CONFIG.search3TVSessionEnabled),true,'actual NEXT entry enables the private TV session');
-   await page.locator('.search-submit:not(:disabled)').waitFor();await page.locator('.search-submit').click();
+   await page.locator('.search-submit:not(:disabled)').waitFor();
+   const capturePage=async stage=>{const file=`${stage}-${width}x${height}.png`;await page.screenshot({path:path.join(output,file)});shots.push({stage,file});};
+   await capturePage('anex-search-form');await page.locator('.search-submit').click();
    await page.waitForFunction(()=>document.querySelector('.hotel-card')&&document.querySelector('#search-status').hidden);
+   await capturePage('anex-search-results');
    await page.locator('[data-action="all-offers"][data-id="501"]').first().click();
    await page.locator('#modal-body [data-action="offer"][data-key^="anex%3A"]').click();await page.locator('[data-action="refresh-hotel"]').click();
    await page.waitForFunction(()=>document.querySelector('#modal-body').textContent.includes('ANEX CONCRETE'));
@@ -349,6 +358,7 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
    await page.locator('[data-action="anex-application-preview"]').click();
    await page.waitForFunction(()=>{const buttons=[...document.querySelectorAll('[data-action="messenger-open"]')];return buttons.length===2&&buttons.every(button=>!button.disabled);});
    assert.equal(await page.locator('#modal-title').textContent(),'Связь по выбранному туру');
+   assert.match((await page.locator('#modal-footer .footer-total').textContent()).replace(/\s/g,''),/143071₽/);
    assert.match(await page.locator('.selection-steps li').last().textContent(),/Связь/);
    assert.equal(await page.locator('[name="phone"]').isVisible(),false);assert.equal(await page.locator('[type="submit"][form="prototype-lead-form"]').isVisible(),false);
    assert.deepEqual(calls.map(call=>call.action),['handoff_token','handoff_freeze']);assert.deepEqual(navigations,[]);

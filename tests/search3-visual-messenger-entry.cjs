@@ -89,6 +89,35 @@ test('A lost create response offers status and never repeats create',async()=>{
   const x=setup(action=>action==='handoff_create'?Promise.reject(Error('timeout')):undefined);x.test.bind();await x.settled();await x.test.open('telegram');assert.equal(x.navigation.length,0);assert.equal(x.nodes['#messenger-check'].hidden,false);assert.ok(x.buttons.every(b=>b.disabled));
   await x.test.check();assert.ok(x.buttons.every(b=>!b.disabled));await x.test.open('telegram');assert.deepEqual(x.navigation,[links.telegram]);assert.deepEqual(x.calls.map(c=>c.action),['handoff_token','handoff_freeze','handoff_create','handoff_status']);
 });
+test('ANEX prepared contact accepts the retained room and meal labels for the same selected tour',async()=>{
+ for(const alternate of [null,'different meal','different room','different flight','different price','different party']){
+  let x;
+  x=setup(action=>{
+   if(action!=='handoff_freeze')return undefined;
+   const observation=plain(x.test.snapshot());
+   observation.stay.room=alternate==='different room'?'Different room':'Standard Pool View Room';
+   observation.stay.meal=alternate==='different meal'?'UAI':'AI';
+   if(alternate==='different flight')observation.flights.outward[0].label='Different flight';
+   if(alternate==='different price')observation.price.amount='143072';
+   if(alternate==='different party')observation.trip.childAges=[9];
+   return {ok:true,data:{operation_id:id,state:'prepared',observation}};
+  });
+  x.input.offer.raw.roomType='Standard Pool View Room';x.input.offer.raw.anexSourceMeal='AI';
+  x.input.offer.room='Стандартный номер с видом на бассейн';x.input.offer.ages=[8];
+  x.ctx.anexApplicationDraft={...x.input.application,room:x.input.offer.room,ages:[8],meal:'Всё включено',price:143071};
+  x.retained.result.finalPrice.amount=143071;
+  x.test.bind();
+  if(alternate){
+   await spin(()=>x.nodes['#messenger-status'].textContent.includes('Условия тура изменились'));
+   assert.ok(x.buttons.every(b=>b.disabled));
+  }else{
+   await x.settled();
+   assert.equal(x.test.snapshot().price.amount,'143071');
+  }
+  assert.deepEqual(x.calls.map(c=>c.action),['handoff_token','handoff_freeze']);
+  assert.deepEqual(x.navigation,[]);
+ }
+});
 test('Mismatched canonical review cannot enable a bot or create a capability',async()=>{
   let x; x=setup(action=>action==='handoff_freeze'?{ok:true,data:{operation_id:id,state:'prepared',observation:{...plain(x.ctx.test.snapshot()),hotel:{uiId:3634,name:'Other hotel'}}}}:undefined);
   x.test.bind();await spin(()=>x.nodes['#messenger-status'].textContent.includes('Условия тура изменились'));await x.test.open('telegram');assert.ok(x.buttons.every(b=>b.disabled));assert.equal(x.navigation.length,0);assert.equal(x.calls.some(c=>c.action==='handoff_create'),false);
