@@ -1,4 +1,4 @@
-name: Read terminal receipt of the active native TOP500 pass
+name: Read PRICE native timer and independently verify three public feeds
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,9 +7,9 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'dc83b422ba81fa7651deb5b3172ed54f3be3b1f3'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'd4cea5695aa23d7f2e785f70cbef315474394f61'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
     steps:
       - name: Prepare unchanged server connection and host pin
         env:
@@ -44,29 +44,6 @@ jobs:
         run: |
           set -euo pipefail
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/anytoour/data/www/anytoour.ru/data && /usr/bin/php -d display_errors=0' <<'PHP'
-          <?php
-          declare(strict_types=1);
-          try {
-              require_once 'db-v1.php';
-              $pdo = v2_data_db();
-              $query = $pdo->prepare('SELECT IS_USED_LOCK(?) IS NOT NULL');
-              $deadline = time()+720;
-              do {
-                  $query->execute(['anytour_top500_monthly_v1']);
-                  $lock = $query->fetchColumn();
-                  $query->closeCursor();
-                  if (!in_array((string)$lock, ['0','1'], true)) throw new RuntimeException('missing_lock_state');
-                  echo 'TOP500_NATIVE_WAIT ', json_encode(['checked_at'=>gmdate('c'), 'lock_busy'=>(bool)$lock], JSON_THROW_ON_ERROR), PHP_EOL;
-                  if (!$lock || time()>=$deadline) break;
-                  sleep(15);
-              } while (true);
-              if (!$lock) sleep(3);
-          } catch (Throwable $e) {
-              fwrite(STDERR, 'lock_read_failed '.get_class($e).PHP_EOL);
-              exit(2);
-          }
-          PHP
           ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/anytoour/data/www/anytoour.ru/data && /usr/bin/php -d display_errors=0 hotel-price-timer-v1.php --status' > "$RUNNER_TEMP/native-receipt.json"
           python3 - <<'PY'
           import json, os, pathlib
@@ -110,6 +87,143 @@ jobs:
           sha="$(ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'sha256sum /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php | cut -d " " -f1')"
           printf 'PRICE_INDEPENDENT_BUNDLE %s\n' "$sha"
           test "$sha" = 03ad469b4be6678392764154eb722511597a8d02fb2a4a7daff45648bc92f3e5
+      - name: Fetch the exact source contract for independent public verification
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: bd6c7fa9606e352579ac19c94e3581c9330b20f6
+          path: price-publisher-source
+          persist-credentials: false
+      - name: Verify the three public feeds against the saved source
+        shell: bash
+        run: |
+          set -euo pipefail
+          audit="$RUNNER_TEMP/price-independent-audit"
+          mkdir -m 700 -- "$audit"
+          source=price-publisher-source/tools/direct_demand/operations
+          cp "$source/monitor-price-contract.php" "$source/monitor-price-expanded-roster-20261111.json.gz" "$audit/"
+          cat > "$audit/validate.php" <<'PHP'
+          <?php
+          require __DIR__.'/monitor-price-contract.php';
+          [$batches, $now] = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+          $result = [];
+          foreach ($batches as [$url, $batch]) {
+              $base = $batch + ['sourceUrl' => $url];
+              unset($base['items']);
+              foreach ($batch['items'] as $item) {
+                  $id = $item['tourvisorHotelId'];
+                  if (($item['state'] ?? '') !== 'observed') {
+                      $result[$id] = null;
+                      continue;
+                  }
+                  try {
+                      $price = monitor_price_observation($base + ['item' => $item], $id, $now);
+                      $result[$id] = [$price['price'], $price['offer']['departureDate'], $price['observed_at'], $price['record_id']];
+                  } catch (Throwable $exception) {
+                      $result[$id] = ['error' => $exception->getMessage()];
+                  }
+              }
+          }
+          echo json_encode($result, JSON_THROW_ON_ERROR);
+          PHP
+          cat > "$audit/current-audit.py" <<'PY'
+          from concurrent.futures import ThreadPoolExecutor
+          from datetime import datetime,timedelta
+          from zoneinfo import ZoneInfo
+          from urllib.request import urlopen,Request
+          from urllib.parse import urlencode
+          from xml.etree import ElementTree as E
+          from collections import Counter
+          from pathlib import Path
+          from decimal import Decimal
+          import gzip,hashlib,json,re
+          
+          p=Path(__file__).resolve().parent
+          local=ZoneInfo('Europe/Moscow')
+          def get(url):
+              with urlopen(Request(url, headers={'Cache-Control':'no-cache','User-Agent':'Mozilla/5.0'}),timeout=30) as r:
+                  return r.read(4100000)
+          def xml(n):
+              url='https://app.anytoour.ru/feed/hotel-posts-'+n+'.xml'
+              raw=get(url)
+              offers=E.fromstring(raw).findall('./shop/offers/offer')
+              entries={o.get('id'):o for o in offers}
+              assert len(entries)==len(offers)
+              for o in offers:o.tail=None
+              (p/(n+'.xml')).write_bytes(raw)
+              return n,entries,hashlib.sha256(raw).hexdigest()
+          with ThreadPoolExecutor(3) as pool:
+              feeds={n:(e,h) for n,e,h in pool.map(xml,['max','telegram','all'])}
+          a=feeds['all'][0]
+          for n,prefix in [('max','max_'),('telegram','tg_')]:
+              assert {x for x in a if x.startswith(prefix)}==feeds[n][0].keys()
+              assert all(E.tostring(o)==E.tostring(a[oid]) for oid,o in feeds[n][0].items())
+          ids={int(x.split('_')[1]) for x in a}
+          assert len(a)==2*len(ids)
+          print('XML',[(k,len(e),h) for k,(e,h) in feeds.items()],flush=True)
+          
+          scope={i['tourvisor_hotel_id'] for i in json.loads(gzip.decompress((p/'monitor-price-expanded-roster-20261111.json.gz').read_bytes()))['rows']}
+          assert len(scope)==1000 and scope<=ids
+          begin=datetime.now(local)
+          def batch(ids):
+              url='https://anytoour.ru/data/hotel-monitor-prices-read-v1.php?'+urlencode([(f'tourvisorHotelIds[{i}]',x) for i,x in enumerate(ids)]+[('departureId',1),('dateFrom',str(begin.date()+timedelta(days=1))),('dateTo','2027-11-30')])
+              try:
+                  v=json.loads(get(url))
+                  assert v['ok'] is True and v['source']=='scheduled_monitor' and v['observationWindowHours']==36 and v['writes']==v['supplierRequests']==0 and len(v['items'])==len(ids) and {i['tourvisorHotelId'] for i in v['items']}==set(ids)
+                  return url,v
+              except (TimeoutError, OSError, ValueError, AssertionError, KeyError) as err:
+                  print("batch_failed", len(ids), type(err).__name__,flush=True)
+          def validate(b):
+              return json.loads(subprocess.check_output(['php',str(p/'validate.php')],input=json.dumps([b,int(datetime.now(local).timestamp())]).encode()))
+          received={}
+          b=[]
+          for size in (25,8,1):
+              need=sorted(ids-received.keys())
+              if not need or (size==1 and len(need)>125):break
+              with ThreadPoolExecutor(3) as pool:
+                  for response in pool.map(batch,[need[i:i+size] for i in range(0,len(need),size)]):
+                      if response:
+                          b.append(response)
+                          for item in response[1]['items']:
+                              received[item['tourvisorHotelId']]=True
+              print("read",len(received),"unread",len(ids)-len(received),flush=True)
+              if not received:break
+          src=validate(b) if b else {}
+          for k,v in list(src.items()):
+              if isinstance(v,dict) and v.get('error')=='monitor_price_expired':
+                  replacement=batch([int(k)])
+                  if replacement:src[k]=validate([replacement])[k]
+                  else:del src[k]
+          now=datetime.now(local)
+          cutoff=now-timedelta(hours=36)
+          def feed_state(o):
+              d=o.findtext('description') or ''
+              departure=re.search(r'Вылет[^\n]*?(\d{2}\.\d{2}\.\d{4})',d)
+              obs=re.search(r'Цена найдена мониторингом (\d{2}\.\d{2}\.\d{4}),?\s+(\d{2}:\d{2})\s+МСК',d)
+              stamp=datetime.strptime(' '.join(obs.groups()),'%d.%m.%Y %H:%M').replace(tzinfo=local) if obs else None
+              departure=departure[1] if departure else None
+              price=o.findtext('price')
+              state=('past' if departure and datetime.strptime(departure,'%d.%m.%Y').date()<now.date() else
+                     'no_amount' if not price else 'fresh' if stamp and cutoff<stamp<=now else 'stale')
+              return state, price, departure, stamp
+          counts=Counter()
+          for h in ids:
+              s,price,dep,t=feed_state(a['max_'+str(h)])
+              assert (s,price,dep,t)==feed_state(a['tg_'+str(h)])
+              counts[s]+=1
+              v=src.get(str(h))
+              if not isinstance(v,list):continue
+              if not cutoff<datetime.fromisoformat(v[2])<=now:continue
+              counts['source']+=1
+              if h in scope:counts['scope']+=1
+              if s=='fresh':counts['both']+=1
+              if t and price and Decimal(price)==Decimal(str(v[0])) and dep==datetime.fromisoformat(v[1]).strftime('%d.%m.%Y') and t==datetime.fromisoformat(v[2]).replace(second=0,microsecond=0):
+                  counts['exact']+=1
+              else:counts[('pending_' if h in scope else 'outside_')+s]+=1
+          offers=[o for _,v in b for i in v['items'] for o in i.get('offers',[])]
+          print(begin,now,len(ids),len(src),dict(counts),len(offers),len({o['searchId'] for o in offers}),max((o['observedAtRaw'] for o in offers), default=None),src.get('1582'),Counter(v['error'] for v in src.values() if isinstance(v,dict)))
+          PY
+          python3 -u "$audit/current-audit.py"
       - name: Remove temporary connection files
         if: always()
         shell: bash
