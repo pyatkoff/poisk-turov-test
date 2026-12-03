@@ -572,7 +572,10 @@ jobs:
           test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
           handoff="$(gh api "repos/$app/issues/comments/7336465222")"
           content_updated="$(gh api "repos/$app/issues/1566" --jq .updated_at)"
-          gh api "repos/$app/issues/comments/7029866773" | jq -e '(.body | fromjson | .state) == "FEED55_PERMIT_NONE"' >/dev/null
+          verify_feed_permit() {
+            gh api "repos/$app/issues/comments/7029866773" | jq -e '(.body | fromjson | .state) == "FEED55_PERMIT_NONE"' >/dev/null
+          }
+          verify_feed_permit
           window="$(jq -er --arg receipt "$RECEIPT_SHA256" --arg updated "$content_updated" '
             select(.user.login == "pyatkoff") | .body | split("\n")
             | map(select(startswith("PRICE_NATIVE_WINDOW ")) | ltrimstr("PRICE_NATIVE_WINDOW ") | fromjson)
@@ -584,11 +587,14 @@ jobs:
             gh api "repos/$repo/actions/workflows/346454799/runs?event=schedule&status=$status&per_page=5" | jq -e '.total_count == 0' >/dev/null
             gh api "repos/$app/actions/runs?status=$status&per_page=100" | jq -e '.total_count == 0' >/dev/null
           done
+          test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$app/issues/1566" --jq .updated_at)" = "$content_updated"
+          verify_feed_permit
           test "$(gh api "repos/$app/issues/comments/7336465222" --jq .updated_at)" = "$(jq -er .updated_at <<< "$handoff")"
           now="$(date -u +%s)"
           (( expiry > now && expiry <= now + 600 ))
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "test \"\$(sha256sum /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php | cut -d' ' -f1)\" = 81ae3b7584ae67631ecb40bfc8a7334bcc7ba6c85c46d4232459bc5ff266551f && env -u ANYTOUR_MONITOR_COLLECTION_STARTED_AT -u ANYTOUR_MONITOR_COLLECTOR_RUN_ID /usr/bin/php /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php --native-receipt '$RECEIPT_SHA256'"
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "test \"\$(date -u +%s)\" -lt '$expiry' && test \"\$(sha256sum /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php | cut -d' ' -f1)\" = 81ae3b7584ae67631ecb40bfc8a7334bcc7ba6c85c46d4232459bc5ff266551f && env -u ANYTOUR_MONITOR_COLLECTION_STARTED_AT -u ANYTOUR_MONITOR_COLLECTOR_RUN_ID /usr/bin/php /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php --native-receipt '$RECEIPT_SHA256'"
       - name: Remove native recovery connection files
         if: always() && github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 != ''
         shell: bash

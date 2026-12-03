@@ -163,6 +163,13 @@ class ExistingCollectorHook(unittest.TestCase):
         self.assertIn('--native-receipt', fallback)
         self.assertIn('FEED55_PERMIT_NONE', fallback)
         self.assertIn('PRICE_NATIVE_WINDOW ', fallback)
+        after_checks = fallback.split('          done\n', 1)[1]
+        before_ssh = after_checks.split('          ssh ', 1)[0]
+        self.assertIn('repos/$repo/git/ref/heads/main', before_ssh)
+        self.assertIn('repos/$app/issues/1566', before_ssh)
+        self.assertIn('          verify_feed_permit\n', before_ssh)
+        self.assertIn('repos/$app/issues/comments/7336465222', before_ssh)
+        self.assertIn('" -lt \'$expiry\' && test', after_checks)
         self.assertIn('GITHUB_RUN_ATTEMPT" = 1', fallback)
         self.assertNotIn('top500-daily-collector-v1.php', fallback)
         self.assertNotIn('scp ', fallback)
