@@ -79,8 +79,9 @@
     const value=base.value;
     // The producer keeps the linked legacy ID, while Search3 renders the AnyTour ID.
     if(verified)value.hotel.uiId=r.localHotelId;
-    const sourceMeal=verified?text(raw.anexSourceMeal,300):'';
-    value.stay={room:text(r.room,500),meal:sourceMeal||text(r.meal,300),placement:text(o.placement,500),operator:text(r.operator,300)};
+    // Compare the retained supplier terms. The receipt still displays the catalogue labels.
+    const sourceRoom=verified?text(raw.roomType,500):'',sourceMeal=verified?text(raw.anexSourceMeal,300):'';
+    value.stay={room:sourceRoom||text(r.room,500),meal:sourceMeal||text(r.meal,300),placement:text(o.placement,500),operator:text(r.operator,300)};
     if(!value.stay.meal||!value.stay.operator)invalid();
     value.flights=verified?{state:'selected',outward:[{label:text(r.flights[0].name,1000)}],inward:[{label:text(r.flights[1].name,1000)}]}
       :{state:'manager-deferred',outward:[],inward:[]};
