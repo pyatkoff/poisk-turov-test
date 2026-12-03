@@ -9,7 +9,7 @@ permissions:
   actions: read
 jobs:
   install:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '95eb42f04a743260b1b081c142c700b0d47041dc'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '63c27a128d172a17d3de05f7ab3c99b76d280d23'
     concurrency:
       group: anytour-scheduled-tour-collector
       cancel-in-progress: false
@@ -20,7 +20,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: bd6c7fa9606e352579ac19c94e3581c9330b20f6
+          ref: a13a6e3752ce34e693730844819c737f7ee15087
           persist-credentials: false
       - name: Prepare unchanged server connection and host pin
         env:
@@ -54,8 +54,8 @@ jobs:
           bundle="$RUNNER_TEMP/monitor-price-hook.php"
           python3 tools/direct_demand/operations/build-monitor-price-hook.py "$bundle"
           php -l "$bundle"
-          printf '%s  %s\n' 03ad469b4be6678392764154eb722511597a8d02fb2a4a7daff45648bc92f3e5 "$bundle" | sha256sum --check --status
-          cat > "$RUNNER_TEMP/price-install-5395.php" <<'PHP'
+          printf '%s  %s\n' 2c7244a291a4d7b87dadca056998b2436b4f78e3581e96471c9327354bc89ab0 "$bundle" | sha256sum --check --status
+          cat > "$RUNNER_TEMP/price-install-5397.php" <<'PHP'
           <?php
           declare(strict_types=1);
           // Install only the already accepted publisher bundle. This script never runs it.
@@ -90,16 +90,24 @@ jobs:
               $path = $base.'/www/anytoour.ru/data/monitor-price-hook.php';
               $app = $base.'/www/app.anytoour.ru';
               $journalPath = $base.'/channel-post-operations/monitor-price-after-collection-v1.jsonl';
-              $expectedOld = '45edb95b9af5f27667b7809238624468b239ccd39eed02396cc360e29bce4ee8';
-              $expectedNew = '03ad469b4be6678392764154eb722511597a8d02fb2a4a7daff45648bc92f3e5';
-              $appHead = '342c56f98b7912727b76b9fb449603d806fb2cb2';
+              $expectedOld = '03ad469b4be6678392764154eb722511597a8d02fb2a4a7daff45648bc92f3e5';
+              $expectedNew = '2c7244a291a4d7b87dadca056998b2436b4f78e3581e96471c9327354bc89ab0';
+              $appHead = 'de7f5aae551708d7d03d78d36d27d889333b3973';
               $tailHash = '73085c72ad4ffba3588f9622086f976a5e25a616b11b4fa11d9a4ac608867585';
               $bundle = base64_decode($encoded, true);
-              ensurePrice(is_string($bundle) && hash('sha256', $bundle) === $expectedNew
+              ensurePrice(is_string($bundle) && strlen($bundle) === 859519 && hash('sha256', $bundle) === $expectedNew
                   && preg_match('/const HOOK_RUNTIME_PINS_B64="([A-Za-z0-9+\/=]+)";/', $bundle, $pinsMatch) === 1,
                   'candidate_invalid');
               $pins = json_decode(base64_decode($pinsMatch[1], true), true, 32, JSON_THROW_ON_ERROR);
               ensurePrice(is_array($pins) && count($pins) === 23 && str_contains($bundle, 'const HOOK_ROSTER_COUNT=1000;'), 'candidate_pins_invalid');
+              $promoted = [
+                  'services/PromotedHotelPriceMaintenance.php'=>'0f437c1c0bbff2fb3990be62fd9e094adbc746be',
+                  'services/PromotedHotelPriceWriter.php'=>'70625a8f83d530b3f4bb84bd411c3f7cbcde93df',
+                  'tools/prepare_promoted_hotel_prices.py'=>'3a378680889ed1e64bff76272c797b23bdc39cc7',
+                  'config/promoted_hotel_price_targets.json'=>'472c62f554297a7374d984a11ba3c98d87eef4e8',
+              ];
+              ensurePrice(array_intersect_key($pins, $promoted) === [], 'duplicate_runtime_pin');
+              $pins += $promoted;
               require_once dirname($path).'/db-v1.php';
               $pdo = v2_data_db();
               ensurePrice((int)$pdo->query("SELECT GET_LOCK('anytour_top500_monthly_v1', 0)")->fetchColumn() === 1, 'top500_busy');
@@ -121,7 +129,7 @@ jobs:
                   ensurePrice(is_string($previous) && strlen($previous) === $oldStat['size']
                       && hash('sha256', $previous) === $expectedOld, 'original_bundle_changed');
                   $backupDir = dirname($journalPath);
-                  $backup = $backupDir.'/price-5395-backup-'.$expectedOld.'.bin';
+                  $backup = $backupDir.'/price-5397-backup-'.$expectedOld.'.bin';
                   if (!file_exists($backup)) {
                       $fp = fopen($backup, 'xb');
                       ensurePrice(is_resource($fp), 'backup_create_failed');
@@ -132,7 +140,7 @@ jobs:
                   priceNamedFile($backup);
                   ensurePrice(hash_file('sha256',$backup) === $expectedOld, 'backup_readback_failed');
                   // A PHP suffix and 0600 permissions keep the staged code private under the app tree.
-                  $stage = dirname($path).'/.price-5395-'.bin2hex(random_bytes(12)).'.php';
+                  $stage = dirname($path).'/.price-5397-'.bin2hex(random_bytes(12)).'.php';
                   $fp = fopen($stage,'xb');
                   ensurePrice(is_resource($fp), 'stage_create_failed');
                   try {
@@ -168,13 +176,13 @@ jobs:
           }
           PHP
           {
-            head -n 2 "$RUNNER_TEMP/price-install-5395.php"
+            head -n 2 "$RUNNER_TEMP/price-install-5397.php"
             printf "const PRICE_BUNDLE_B64 = '"
             base64 -w0 "$bundle"
             printf "';\n"
-            tail -n +3 "$RUNNER_TEMP/price-install-5395.php"
-          } > "$RUNNER_TEMP/price-install-5395-bundled.php"
-          php -l "$RUNNER_TEMP/price-install-5395-bundled.php"
+            tail -n +3 "$RUNNER_TEMP/price-install-5397.php"
+          } > "$RUNNER_TEMP/price-install-5397-bundled.php"
+          php -l "$RUNNER_TEMP/price-install-5397-bundled.php"
       - name: Verify the shared release window and install under the established locks
         env:
           GH_TOKEN: ${{ github.token }}
@@ -185,21 +193,21 @@ jobs:
           set -euo pipefail
           repo=pyatkoff/poisk-turov-test
           app=pyatkoff/max-search-bot
-          main=3ca871f944775f6961ce49ed48ecbdee7f5984dc
+          main=298ab1335dd454b683b1c6bef14bebd7f3604d3e
           test "$(gh api repos/$repo/git/ref/heads/main --jq .object.sha)" = "$main"
           test "$(gh api repos/$repo/git/ref/heads/ops/price-hook-reviewed-pass-20261117 --jq .object.sha)" = "$GITHUB_SHA"
-          gh api repos/$repo/actions/runs/46988824752 | jq -e --arg head "$main" '.head_sha == $head and .status == "completed" and .conclusion == "success" and .run_attempt == 1' > /dev/null
+          gh api repos/$repo/actions/runs/47231176287 | jq -e --arg head "$main" '.head_sha == $head and .status == "completed" and .conclusion == "success" and .run_attempt == 1' > /dev/null
           for status in in_progress queued waiting pending requested; do
             gh api "repos/$repo/actions/workflows/346454799/runs?status=$status&per_page=5" | jq -e '.total_count == 0' > /dev/null
             gh api "repos/$app/actions/runs?status=$status&per_page=100" | jq -e 'all(.workflow_runs[]; ((.head_branch | startswith("ops/anytour-hotel-ranked-plan-")) or (.name | ascii_downcase | test("deploy production|approved hotel|transfer .+ existing anytour|apply .+ hotel|install approved|price"))) | not)' > /dev/null
           done
-          for spec in             '6682640708|2026-11-26T15:57:19Z|PR1744: установлено, выпуск свободен'             '6818332618|2026-12-01T09:24:10Z|PR1820: установлено, выпуск свободен'             '7077907800|2026-11-26T16:39:07Z|PR1745: установлено, выпуск свободен'; do
+          for spec in             '6682640708|2026-11-26T15:57:19Z|PR1744: установлено, выпуск свободен'             '6818332618|2026-12-01T09:24:10Z|PR1820: установлено, выпуск свободен'             '7077907800|2026-11-26T16:39:07Z|PR1745: установлено, выпуск свободен'             '6930365076|2026-12-03T23:54:01Z|PR1828: установлено, выпуск свободен'; do
             IFS='|' read -r id changed body <<< "$spec"
             gh api "repos/$app/issues/comments/$id" | jq -e --arg at "$changed" --arg body "$body" '.user.login == "pyatkoff" and .updated_at == $at and .body == $body' > /dev/null
           done
           gh api "repos/$app/issues/comments/7029866773" | jq -e '.user.login == "pyatkoff" and (.body | fromjson | .state == "FEED55_PERMIT_NONE")' > /dev/null
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/price-install-5395-bundled.php"
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/price-install-5397-bundled.php"
       - name: Remove temporary connection files
         if: always()
         shell: bash
