@@ -5,9 +5,10 @@ on:
     paths: ['.github/workflows/price-read-server-timer.yml']
 permissions:
   contents: read
+  issues: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'd963f9c9b4f5cb43a204325bb2caa97ea23ab100'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '260a7bb707bd574ace5034f3e2d09ac9a86f532b'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -91,7 +92,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: acd806671120d35df3e977f7ac24107b3216c04e
+          ref: 023e49b6ad8e26a5ed7492f9dc910d57ea0d3520
           path: price-publisher-source
           persist-credentials: false
       - name: Prove the PRICE candidate reads the exact native receipt without publishing
@@ -133,7 +134,38 @@ jobs:
               'duplicate_rejected'=>true, 'live_status'=>$live, 'publisher_calls'=>0, 'supplier_calls'=>0,
           ], JSON_THROW_ON_ERROR), PHP_EOL;
           PHP
+      - name: Read all four authority records from the publisher host without starting PRICE
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          proof="$(python3 - <<'PY'
+          import base64
+          from pathlib import Path
+          code=Path('price-publisher-source/tools/direct_demand/operations/monitor-price-after-collection.php').read_text()
+          authority, _, _ = code[code.index('function hook_native_authority('):].partition('function hook_native_require_window(')
+          prefix='function hook_need(bool $ok,string $why):void { if (!$ok) throw new RuntimeException($why); }'
+          probe="""
+          try {
+              $token=rtrim((string)fgets(STDIN,257),"\\r\\n");
+              $read=hook_native_authority($token);
+              foreach(['main','content','feed','handoff'] as $name){
+                  $first=$read($name);$second=$read($name);
+                  hook_need(is_array($first)&&is_array($second),'authority_read_invalid');
+              }
+              echo "PRICE_AUTHORITY_READ_OK records=4 conditional_rechecks=4 publisher_calls=0",PHP_EOL;
+          } catch (Throwable $e) { echo "PRICE_AUTHORITY_READ_STOP ",$e->getMessage(),PHP_EOL; exit(1); }
+          """
+          print(base64.b64encode((prefix+authority+probe).encode()).decode())
+          PY
+          )"
+          printf '%s\n' "$GH_TOKEN" | ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "/usr/bin/php -r 'eval(base64_decode(\$argv[1],true));' '$proof'"
       - name: Verify the three public feeds against the saved source
+        if: github.event.before != '260a7bb707bd574ace5034f3e2d09ac9a86f532b'
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
