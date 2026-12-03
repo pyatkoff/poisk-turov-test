@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'd029d6555fb14baa138fc0a2307cd7f4670751bd'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '96989389b04b619ddc3515ac2286d01ce2ee38a9'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -91,9 +91,43 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: bd6c7fa9606e352579ac19c94e3581c9330b20f6
+          ref: acd806671120d35df3e977f7ac24107b3216c04e
           path: price-publisher-source
           persist-credentials: false
+      - name: Prove the PRICE candidate reads the exact native receipt without publishing
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'p=/var/www/anytoour/data/hotel-price-monitor/last-collection.json; test -f "$p" && test ! -L "$p" && test "$(wc -c < "$p")" -le 262144 && cat "$p"' > "$RUNNER_TEMP/original-collection.json"
+          php <<'PHP'
+          <?php
+          require 'price-publisher-source/tools/direct_demand/operations/monitor-price-hook-contract.php';
+          $path = getenv('RUNNER_TEMP').'/original-collection.json';
+          $raw = file_get_contents($path);
+          $receipt = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
+          $hash = hash('sha256', $raw);
+          $finish = strtotime($receipt['finished_at']);
+          $verified = monitor_hook_native_receipt($raw, $hash, $finish);
+          $gate = monitor_hook_nightly_gate([], $finish, $verified['collection_started_at'], $verified['collector_run_id'], [], $verified);
+          $attempts = ['run:'.$verified['collector_run_id'] => true];
+          $repeat = monitor_hook_nightly_gate([], $finish, $verified['collection_started_at'], $verified['collector_run_id'], $attempts, $verified);
+          if ($gate['due'] !== true || $repeat['due'] !== false || $verified['receipt_sha256'] !== $hash) throw new RuntimeException('receipt_guard_mismatch');
+          $live = 'within_window';
+          try { monitor_hook_native_receipt($raw, $hash, time()); }
+          catch (RuntimeException $error) {
+              if ($error->getMessage() !== 'hook_native_deadline_elapsed') throw $error;
+              $live = 'window_elapsed';
+          }
+          echo 'PRICE_NATIVE_EXACT_RECEIPT_CHECK ', json_encode([
+              'source_start'=>$verified['collection_started_at'], 'source_finish'=>$verified['finished_at'],
+              'duplicate_rejected'=>true, 'live_status'=>$live, 'publisher_calls'=>0, 'supplier_calls'=>0,
+          ], JSON_THROW_ON_ERROR), PHP_EOL;
+          PHP
       - name: Verify the three public feeds against the saved source
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
