@@ -108,8 +108,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = '03ad469b4be6678392764154eb722511597a8d02fb2a4a7daff45648bc92f3e5'
-        self.assertEqual(source.count('ref: bd6c7fa9606e352579ac19c94e3581c9330b20f6'), 2)
+        expected = '8786011e5c964b9e8739def842a0a8db568deade5520aca92fd4a84f8933db7c'
+        self.assertEqual(source.count('ref: 7039bf5cd8eee8dfef582b1d9f272e3b088360e8'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -153,6 +153,19 @@ class ExistingCollectorHook(unittest.TestCase):
                          ["    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"])
         self.assertIn('\n    needs: validate\n', production)
         self.assertIn('    timeout-minutes: 65', production.splitlines())
+
+    def test_native_receipt_reuses_the_production_job_without_starting_collection(self):
+        source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
+        collector = source.split('      - name: Collect due TOP500 months and refresh production aggregates\n', 1)[1]
+        collector, fallback = collector.split('      - name: Publish only from the verified native TOP500 receipt\n', 1)
+        self.assertIn("if: github.event_name != 'workflow_dispatch' || inputs.native_receipt_sha256 == ''", collector)
+        self.assertIn("if: github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 != ''", fallback)
+        self.assertIn('--native-receipt', fallback)
+        self.assertIn('FEED55_PERMIT_NONE', fallback)
+        self.assertIn('PRICE_NATIVE_WINDOW ', fallback)
+        self.assertIn('GITHUB_RUN_ATTEMPT" = 1', fallback)
+        self.assertNotIn('top500-daily-collector-v1.php', fallback)
+        self.assertNotIn('scp ', fallback)
 
     def run_pass(self, event='schedule', attempt=1, collector=0, hook=0, exact_rollup=0,
                  collector_stdout='', collector_stderr='', tee=0, scp=0, scp_fail_at=1,
