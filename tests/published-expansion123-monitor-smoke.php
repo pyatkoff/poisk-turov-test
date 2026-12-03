@@ -30,7 +30,7 @@ foreach($full['targets'] as $t){$group=[];foreach($t['hotel_ids'] as $id)$group[
 $without=v2_append_published_hotel_monthly_plan($before,array_merge($base,$rows),$departures,'2026-11-18',12,1,false);check123(!isset($without['published_hotels']['cohorts'][$cohort]),'opt_in');
 array_pop($rows);$partial=v2_append_published_hotel_monthly_plan($before,array_merge($base,$rows),$departures,'2026-11-18',12,1,true);check123($partial['published_hotels']['cohorts'][$cohort]['searchable']===122,'missing_one_blocks_peers');
 $queue=v2_top500_monthly_queue($full['targets'],[],strtotime('2026-11-18 12:00:00 UTC'),24,array_merge($old,$ids));foreach($queue['targets'] as $t)if(array_intersect($t['hotel_ids'],$ids)!==[])check123($t['_published']===true,'new123_not_prioritized');
-$wf=file_get_contents(__DIR__.'/../.github/workflows/collect-anytour-tours.yml');check123(str_contains($wf,"- cron: '12 * * * *'")&&str_contains($wf,"inputs.monthly_budget || '64'"),'schedule_or_budget');
+$wf=file_get_contents(__DIR__.'/../.github/workflows/collect-anytour-tours.yml');check123(str_contains($wf,"- cron: '7 * * * *'")&&str_contains($wf,"inputs.monthly_budget || '64'"),'schedule_or_budget');
 // Every prior native cohort retains exact target order and keys after the append.
 $oldPublished=$nativeOld; // Every prior native input, including sites605 and all expansion cohorts.
 $oldRows=array_map(static fn(int $id):array=>['id'=>$id,'country_id'=>4,'country_name'=>'Fixture old','is_active'=>1],$oldPublished);

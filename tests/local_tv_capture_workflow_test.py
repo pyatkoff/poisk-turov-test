@@ -221,7 +221,7 @@ class CopyOwnerPins(unittest.TestCase):
         validation=tour.split("  validate:\n",1)[1].split("  collect-production:\n",1)[0]
         self.assertIn("path: local-tv-source",validation)
         self.assertIn("php local-tv-source/tests/local-tv-price-observer-test.php",validation)
-        self.assertIn("cron: '12 * * * *'",tour)
+        self.assertIn("cron: '7 * * * *'",tour)
         self.assertIn("cron: '35 3 * * *'",(ROOT / ".github/workflows/collect-hotel-details.yml").read_text())
 
 

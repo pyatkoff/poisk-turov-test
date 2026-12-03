@@ -24,7 +24,7 @@ check217(array_diff($ids,array_keys($covered))===[],'coverage217');
 $without=v2_append_published_hotel_monthly_plan($before,array_merge($base,$rows),$departures,'2026-11-17',12,1,false);check217(!isset($without['published_hotels']['cohorts'][$cohort]),'opt_in');
 array_pop($rows);$partial=v2_append_published_hotel_monthly_plan($before,array_merge($base,$rows),$departures,'2026-11-17',12,1,true);check217($partial['published_hotels']['cohorts'][$cohort]['searchable']===216,'missing_one_blocks_peers');
 $queue=v2_top500_monthly_queue($full['targets'],[],strtotime('2026-11-17 12:00:00 UTC'),24,array_merge($old,$ids));foreach($queue['targets'] as $t)if(array_intersect($t['hotel_ids'],$ids)!==[])check217($t['_published']===true,'new217_not_prioritized');
-$wf=file_get_contents(__DIR__.'/../.github/workflows/collect-anytour-tours.yml');check217(str_contains($wf,"- cron: '12 * * * *'")&&str_contains($wf,"inputs.monthly_budget || '64'"),'schedule_or_budget');
+$wf=file_get_contents(__DIR__.'/../.github/workflows/collect-anytour-tours.yml');check217(str_contains($wf,"- cron: '7 * * * *'")&&str_contains($wf,"inputs.monthly_budget || '64'"),'schedule_or_budget');
 // Existing old20/32 targets retain their exact order and keys after the append.
 $oldPublished=array_merge(v2_published_expansion20_monitor_ids_20261116(),v2_published_expansion32_monitor_ids_20261116());
 $oldRows=array_map(static fn(int $id):array=>['id'=>$id,'country_id'=>4,'country_name'=>'Fixture old','is_active'=>1],$oldPublished);
