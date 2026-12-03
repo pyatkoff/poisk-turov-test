@@ -2608,6 +2608,13 @@ details.application-review .chosen-trip{display:none}
 
 
 .application-dialog .footer-total>strong{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.application-dialog #modal-footer .anex-application-price{flex:1 1 270px;max-width:32rem}
+.application-dialog .footer-total.anex-application-price:has(>.anex-application-listing){grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);column-gap:12px}
+.application-dialog .anex-application-listing{grid-column:2;grid-row:1/span 2;align-self:end;min-width:0;text-align:right}
+.application-dialog .anex-application-listing>span,.application-dialog .anex-application-listing>strong{display:block;overflow-wrap:anywhere}
+.application-dialog .anex-application-listing>span{font-size:.875rem;line-height:1.35;color:var(--muted)}
+.application-dialog .anex-application-listing>strong{font-size:1.0625rem;line-height:1.25}
+.application-dialog .anex-application-price>.footer-price-status{grid-column:1/-1}
 .tour-dialog #modal-footer .primary,.application-dialog #modal-footer .primary{min-height:48px;max-width:none;padding:12px 24px;font-size:1rem;line-height:1.4;color:#fff;white-space:normal}
 .tour-dialog #modal-footer .primary svg,.application-dialog #modal-footer .primary svg{display:none}
 @media(min-width:761px) and (max-height:800px){
