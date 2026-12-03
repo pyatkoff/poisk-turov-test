@@ -1,4 +1,4 @@
-name: Verify the original 01:57 TOP500 continuation outcome
+name: Read the current TOP500 timer and retained queue
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,9 +7,9 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '4d337bdf090d363b9276ebac6ddffd601ab150ba'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '882ae25391d118c9d939cb1ab9c8e06becde022f'
     runs-on: ubuntu-latest
-    timeout-minutes: 13
+    timeout-minutes: 4
     steps:
       - name: Prepare unchanged server connection and host pin
         env:
@@ -36,508 +36,47 @@ jobs:
             if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
-      - name: Read the installed timer receipt, SQL lock and stored attempt queue
+      - name: Read the native timer receipt and SQL lock
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
         run: |
           set -euo pipefail
-          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=25 -o ServerAliveCountMax=4)
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/anytoour/data/www/anytoour.ru/data && /usr/bin/php -d display_errors=0 hotel-price-timer-v1.php --status' > "$RUNNER_TEMP/native-receipt.json"
+          python3 - <<'PY'
+          import json, os, pathlib
+          result = json.loads((pathlib.Path(os.environ['RUNNER_TEMP']) / 'native-receipt.json').read_text())
+          assert result['registered'] is True
+          display = {'registered': result['registered']}
+          for key in ('last-check', 'last-collection', 'last-error'):
+              value = result.get(key)
+              if value is not None:
+                  display[key] = {field: value.get(field) for field in ('started_at', 'finished_at', 'state', 'exit')}
+                  if 'result' in value:
+                      display[key]['counts'] = {field: value['result'][field] for field in ('processed', 'logical_processed', 'observations_written', 'failed', 'partial')}
+          print('TOP500_NATIVE_TIMER ' + json.dumps(display, sort_keys=True))
+          PY
           ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/anytoour/data/www/anytoour.ru/data && /usr/bin/php -d display_errors=0' <<'PHP'
           <?php
           declare(strict_types=1);
           try {
               require_once 'db-v1.php';
               $pdo = v2_data_db();
-              $check = $pdo->prepare('SELECT IS_USED_LOCK(?) IS NOT NULL');
-              $limit = microtime(true) + 450;
-              $previous = null;
-              $lastOutput = 0.0;
-              do {
-                  $check->execute(['anytour_top500_monthly_v1']);
-                  $state = $check->fetchColumn();
-                  $check->closeCursor();
-                  if (!in_array((string)$state, ['0','1'], true)) throw new RuntimeException('missing_lock_state');
-                  $busy = (bool)$state;
-                  if ($busy !== $previous || microtime(true) - $lastOutput >= 25) {
-                      echo 'COLLECTOR_LOCK ', json_encode(['checked_at'=>gmdate('c'), 'busy'=>$busy], JSON_THROW_ON_ERROR), PHP_EOL;
-                      $previous = $busy;
-                      $lastOutput = microtime(true);
-                  }
-                  if (!$busy || microtime(true) >= $limit) break;
-                  sleep(10);
-              } while (true);
-          } catch (Throwable $e) {
-              fwrite(STDERR, 'lock_read_failed '.get_class($e).PHP_EOL);
-              exit(1);
-          }
-          PHP
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php /var/www/anytoour/data/www/anytoour.ru/data/hotel-price-timer-v1.php --status' > "$RUNNER_TEMP/native-receipt.json"
-          python3 - <<'PY'
-          import datetime, json, os, pathlib
-          r=json.loads((pathlib.Path(os.environ['RUNNER_TEMP'])/'native-receipt.json').read_text())
-          print('SERVER_TIMER_STATUS', json.dumps(r,ensure_ascii=False))
-          assert r.get('registered') is True
-          collection = r.get('last-collection')
-          bounds = [0, 0] if collection is None else [
-              int(datetime.datetime.fromisoformat(collection[key]).timestamp())
-              for key in ('started_at', 'finished_at')
-          ]
-          assert 0 <= bounds[0] <= bounds[1]
-          pathlib.Path(os.environ['RUNNER_TEMP'], 'collection-window').write_text(f'{bounds[0]} {bounds[1]}\n')
-          PY
-          read -r cycle_from cycle_to < "$RUNNER_TEMP/collection-window"
-          [[ "$cycle_from" =~ ^[0-9]+$ && "$cycle_to" =~ ^[0-9]+$ ]]
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "cd /var/www/anytoour/data/www/anytoour.ru/data && /usr/bin/php -d display_errors=0 -- $cycle_from $cycle_to" <<'PHP'
-          <?php
-          declare(strict_types=1);
-          try {
-              require_once 'db-v1.php';
-              require_once 'published-hotels-monitor-v1.php';
-              require_once 'top500-monthly-plan-v1.php';
-              echo 'TOP500_PLANNER_SOURCE_SHA256 ', json_encode(hash_file('sha256', 'top500-monthly-plan-v1.php'), JSON_THROW_ON_ERROR), PHP_EOL;
-              $pdo = v2_data_db();
-              $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
               $pdo->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
-              $clock = $pdo->query('SELECT CURDATE() AS today, UNIX_TIMESTAMP() AS epoch')->fetch();
-              $registry = v2_top500_registry($pdo);
-              if ($registry === null) throw new RuntimeException('identity_registry_unavailable');
-              $ids = v2_all_hotel_monitor_input_ids($registry);
-              $top = array_values(array_diff(v2_priority_hotel_ids($registry), v2_collection_priority_hotel_ids()));
-              $catalog = $pdo->query('SELECT id,country_id,country_name,is_active FROM catalog_hotels WHERE id IN ('.implode(',',array_map('intval',$ids)).') ORDER BY id')->fetchAll();
-              $routes = $pdo->query('SELECT dc.departure_id,dc.country_id,dc.is_active FROM catalog_departure_countries dc JOIN catalog_departures d ON d.id=dc.departure_id AND d.is_active=1 JOIN catalog_countries c ON c.id=dc.country_id AND c.is_active=1 WHERE dc.is_active=1 ORDER BY dc.country_id,dc.departure_id')->fetchAll();
-              $plan = v2_top500_monthly_plan($top, $catalog, $routes, $clock['today'], 12, 1, true);
-              $plan = v2_append_published_hotel_monthly_plan($plan, $catalog, $routes, $clock['today'], 12, 1, true);
-              $attempts = $pdo->query("SELECT a.id,a.target_key,a.status,a.search_id,UNIX_TIMESTAMP(a.started_at) AS started_epoch,UNIX_TIMESTAMP(a.finished_at) AS finished_epoch,a.error_text FROM tour_matrix_collection_attempts a JOIN (SELECT target_key,MAX(id) AS id FROM tour_matrix_collection_attempts WHERE target_key LIKE 'monthly:%' AND started_at>=DATE_SUB(NOW(), INTERVAL 7 DAY) GROUP BY target_key) last_attempt ON a.id=last_attempt.id")->fetchAll();
-              $recent = $pdo->query("SELECT hotel_ids_json FROM tour_matrix_collection_attempts WHERE criterion='hotel_batch' AND target_key LIKE 'monthly:%' AND departure_id=1 AND date_to>CURDATE() AND nights_from=5 AND nights_to=14 AND status IN ('success','empty') AND finished_at>DATE_SUB(NOW(),INTERVAL 36 HOUR) AND finished_at<=NOW() AND search_id>0")->fetchAll(PDO::FETCH_COLUMN);
-              $activity = $pdo->query("SELECT UNIX_TIMESTAMP(MAX(started_at)) AS last_start, UNIX_TIMESTAMP(MAX(finished_at)) AS last_finish, IS_USED_LOCK('anytour_top500_monthly_v1') IS NOT NULL AS lock_busy FROM tour_matrix_collection_attempts WHERE criterion='hotel_batch' AND target_key LIKE 'monthly:%' AND started_at >= DATE_SUB(NOW(),INTERVAL 6 HOUR)")->fetch();
-              $incomplete = $pdo->prepare("SELECT country_id,date_from,date_to,status,search_id,rows_received,observations_written,error_text,UNIX_TIMESTAMP(finished_at) AS finished_epoch FROM tour_matrix_collection_attempts WHERE (target_key LIKE 'monthly:%' OR target_key LIKE 'page_gap:%') AND status IN ('failure','timeout') AND finished_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) ORDER BY id");
-              $incomplete->execute([(int)$argv[1],(int)$argv[2]]);
-              $incompleteRows = $incomplete->fetchAll(PDO::FETCH_ASSOC);
-              $continued = $pdo->prepare("SELECT status, COUNT(*) AS logical_targets, COUNT(DISTINCT search_id) AS search_ids FROM tour_matrix_collection_attempts WHERE criterion='hotel_batch' AND target_key LIKE 'monthly:%' AND search_id>0 AND started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND finished_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) GROUP BY status ORDER BY status");
-              $continued->execute([strtotime('2026-11-30T11:34:52Z'), strtotime('2026-11-30T11:54:13Z'), (int)$argv[1], (int)$argv[2]]);
-              echo 'TOP500_PRIOR_SEARCH_CONTINUATION ',json_encode($continued->fetchAll(PDO::FETCH_ASSOC),JSON_THROW_ON_ERROR),PHP_EOL;
-              $previousExpired = $pdo->prepare("SELECT id,target_key,search_id,observations_written FROM tour_matrix_collection_attempts WHERE criterion='hotel_batch' AND target_key LIKE 'monthly:%' AND search_id>0 AND status='failure' AND started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND finished_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND error_text LIKE 'Tourvisor HTTP 404 after %' ORDER BY id LIMIT 40");
-              $previousExpired->execute([1795985101,1795986605,1795991402,1795992613]);
-              $expired = $previousExpired->fetchAll(PDO::FETCH_ASSOC);
-              $retry = $pdo->prepare("SELECT status, search_id, observations_written, UNIX_TIMESTAMP(finished_at) AS done FROM tour_matrix_collection_attempts WHERE target_key=? AND id>? AND started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) ORDER BY id LIMIT 20");
-              $renewed=[];
-              foreach($expired as $target){
-                  $retry->execute([$target['target_key'],(int)$target['id'],(int)$argv[1],(int)$argv[2]]);
-                  $renewed[]=['previous_rows'=>(int)$target['observations_written'],'retry'=>array_map(static fn(array $row):array=>['status'=>$row['status'],'fresh_search'=>(int)$row['search_id']>0&&(int)$row['search_id']!==(int)$target['search_id'],'rows'=>(int)$row['observations_written'],'done'=>$row['done']===null?null:gmdate('c',(int)$row['done'])],$retry->fetchAll(PDO::FETCH_ASSOC))];
-              }
-              echo 'TOP500_HTTP404_RENEWAL ',json_encode(['original_targets'=>count($expired),'original_searches'=>count(array_unique(array_column($expired,'search_id'))),'targets'=>$renewed],JSON_THROW_ON_ERROR),PHP_EOL;
-
-              $cohorts = [
-                  'http404' => ['Tourvisor HTTP 404 after %',1795985101,1795986605,1795991402,1795992613],
-                  'http410' => ['Tourvisor HTTP 410 after %',strtotime('2026-11-30T00:00:02Z'),strtotime('2026-11-30T00:21:39Z'),strtotime('2026-11-30T01:30:02Z'),strtotime('2026-11-30T01:49:58Z')],
-              ];
-              $unrenewedByCohort = [];
-              foreach ($cohorts as $name => [$error,$start,$end,$failedStart,$failedEnd]) {
-                  $search = $pdo->prepare("SELECT id,target_key,search_id,observations_written FROM tour_matrix_collection_attempts WHERE criterion='hotel_batch' AND target_key LIKE 'monthly:%' AND search_id>0 AND status='failure' AND started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND finished_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND error_text LIKE ? ORDER BY id LIMIT 40");
-                  $search->execute([$start,$end,$failedStart,$failedEnd,$error]);
-                  $originals=$search->fetchAll(PDO::FETCH_ASSOC);$items=[];$unrenewedByCohort[$name]=[];
-                  foreach ($originals as $original) {
-                      $retry->execute([$original['target_key'],(int)$original['id'],$failedStart,(int)$clock['epoch']]);
-                      $items[]=['kept_rows'=>(int)$original['observations_written'],'new_attempts'=>array_map(static fn(array $row):array=>['status'=>$row['status'],'new_search'=>(int)$row['search_id']>0&&(int)$row['search_id']!==(int)$original['search_id'],'rows'=>(int)$row['observations_written'],'done'=>$row['done']===null?null:gmdate('c',(int)$row['done'])],$retry->fetchAll(PDO::FETCH_ASSOC))];
-                      $last = $items[array_key_last($items)];
-                      if (!array_filter($last['new_attempts'],static fn(array $row):bool=>$row['new_search']&&in_array($row['status'],['success','empty'],true))) {
-                          $unrenewedByCohort[$name][] = $original['target_key'];
-                      }
-                  }
-                  echo 'TOP500_EXPIRED_COHORT ',json_encode(['name'=>$name,'targets'=>count($originals),'searches'=>count(array_unique(array_column($originals,'search_id'))),'items'=>$items],JSON_THROW_ON_ERROR),PHP_EOL;
-              }
-              $earlier = $pdo->prepare("SELECT id,target_key,status,search_id,UNIX_TIMESTAMP(started_at) AS started_epoch,UNIX_TIMESTAMP(finished_at) AS finished_epoch,observations_written,error_text FROM tour_matrix_collection_attempts WHERE criterion='hotel_batch' AND target_key LIKE 'monthly:%' AND search_id>0 AND started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND finished_at>=FROM_UNIXTIME(?) AND finished_at>started_at AND ((status='timeout' AND (error_text='partial results saved; resume existing search' OR finished_at>FROM_UNIXTIME(?))) OR (status='failure' AND (error_text LIKE 'Tourvisor HTTP 404 after %' OR error_text LIKE 'Tourvisor HTTP 410 after %')) OR (status IN ('success','empty') AND finished_at>FROM_UNIXTIME(?))) ORDER BY id");
-              $earlier->execute([strtotime('2026-11-30T22:30:01Z'),strtotime('2026-11-30T22:45:11Z'),strtotime('2026-11-30T22:57:24Z'),strtotime('2026-11-30T22:45:11Z'),strtotime('2026-11-30T22:45:11Z')]);
-              $resumed=[];
-              foreach ($earlier->fetchAll(PDO::FETCH_ASSOC) as $row) {
-                  $status = $row['status'];
-                  if ($status === 'failure') $status = str_starts_with((string)$row['error_text'],'Tourvisor HTTP 404') ? 'http_404' : 'http_410';
-                  $resumed[$status]['targets'] = ($resumed[$status]['targets'] ?? 0) + 1;
-                  $resumed[$status]['rows_total_retained'] = ($resumed[$status]['rows_total_retained'] ?? 0) + (int)$row['observations_written'];
-                  $resumed[$status]['searches'][$row['search_id']] = true;
-                  $resumed[$status]['finished_at'] = gmdate('c',(int)$row['finished_epoch']);
-              }
-              foreach ($resumed as &$row) $row['searches'] = count($row['searches']);
-              unset($row);
-              echo 'RESUME_ONLY_ATTEMPT_READBACK ',json_encode($resumed,JSON_THROW_ON_ERROR),PHP_EOL;
-
-              $expiredTail = $pdo->prepare("SELECT id,target_key,search_id,observations_written FROM tour_matrix_collection_attempts WHERE criterion='hotel_batch' AND target_key LIKE 'monthly:%' AND started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND finished_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND status='failure' AND error_text LIKE 'Tourvisor HTTP 410 after %' ORDER BY id");
-              $laterTail = $pdo->prepare("SELECT search_id,status,observations_written,UNIX_TIMESTAMP(finished_at) AS done FROM tour_matrix_collection_attempts WHERE target_key=? AND id>? ORDER BY id DESC LIMIT 1");
-              $windows = [
-                  '17:30' => ['14:30:01','14:51:39','14:56:38','14:56:45'],
-                  '19:15' => ['16:15:01','16:37:04','16:50:29','16:50:36'],
-                  '21:00' => ['18:00:02','18:22:47','18:53:53','18:53:59'],
-              ];
-              foreach ($windows as $label => $window) {
-                  $expiredTail->execute(array_map(static fn(string $time):int => strtotime('2026-11-30T'.$time.'Z'), $window));
-                  $results = ['restored'=>0,'pending'=>0,'restarted_without_terminal_success'=>0,'new_rows'=>0,'recent_finished_at'=>null];
-                  $savedSearches=[];
-                  foreach ($expiredTail->fetchAll(PDO::FETCH_ASSOC) as $row) {
-                      $savedSearches[$row['search_id']]=true;
-                      $laterTail->execute([$row['target_key'],(int)$row['id']]);
-                      $replacement=$laterTail->fetch(PDO::FETCH_ASSOC);
-                      $laterTail->closeCursor();
-                      if (!$replacement || (int)$replacement['search_id']<=0 || $replacement['search_id']===$row['search_id']) {
-                          $results['pending']++;
-                      } elseif (in_array($replacement['status'],['success','empty'],true)) {
-                          $results['restored']++;
-                          $results['new_rows']+=(int)$replacement['observations_written'];
-                          $done=gmdate('c',(int)$replacement['done']);
-                          if ($results['recent_finished_at']===null || $done>$results['recent_finished_at']) $results['recent_finished_at']=$done;
-                      } else {
-                          $results['restarted_without_terminal_success']++;
-                      }
-                  }
-                  echo 'EVENING_EXPIRED_TARGET_RECOVERY ',json_encode(['cycle_msk'=>$label,'saved_searches'=>count($savedSearches)]+$results,JSON_THROW_ON_ERROR),PHP_EOL;
-              }
-              $pdo->exec('ROLLBACK');
-              $diagnoses = [];
-              foreach ($incompleteRows as $row) {
-                  $error = (string)$row['error_text'];
-                  $kind = 'other';
-                  if (preg_match('/^Tourvisor HTTP ([0-9]{3}) after [0-9]+ attempt\\(s\\)$/D',$error,$matched)) $kind = 'http_'.$matched[1];
-                  elseif (str_starts_with($error,'Tourvisor connection error')) $kind = 'connection';
-                  elseif ($error === 'partial results saved; resume existing search') $kind = 'partial_saved';
-                  elseif ($error === 'no searchId') $kind = 'no_search_id';
-                  elseif ($error === 'Invalid Tourvisor JSON response') $kind = 'invalid_json';
-                  elseif ($error === 'unrecognized Tourvisor result shape; not an empty search') $kind = 'unrecognized_shape';
-                  $diagnoses[] = [
-                      'country_id'=>(int)$row['country_id'], 'date_from'=>$row['date_from'], 'date_to'=>$row['date_to'],
-                      'status'=>$row['status'], 'cause'=>$kind, 'has_saved_search_id'=>(int)$row['search_id']>0,
-                      'rows_received'=>(int)$row['rows_received'], 'attempt_observations_written'=>(int)$row['observations_written'],
-                      'finished_at'=>gmdate('c',(int)$row['finished_epoch']),
-                  ];
-              }
-              echo 'CYCLE_INCOMPLETE_ATTEMPTS ',json_encode(['from_epoch'=>(int)$argv[1],'to_epoch'=>(int)$argv[2],'logical_attempts'=>$diagnoses],JSON_THROW_ON_ERROR),PHP_EOL;
-              echo 'COLLECTOR_ACTIVITY ', json_encode([
-                  'checked_at' => gmdate('c',(int)$clock['epoch']),
-                  'last_start' => $activity['last_start'] === null ? null : gmdate('c',(int)$activity['last_start']),
-                  'last_finish' => $activity['last_finish'] === null ? null : gmdate('c',(int)$activity['last_finish']),
-                  'lock_busy' => (bool)$activity['lock_busy'],
-              ], JSON_THROW_ON_ERROR), PHP_EOL;
-              $searched = [];
-              foreach ($recent as $raw) foreach (json_decode($raw,true,512,JSON_THROW_ON_ERROR) as $id) $searched[(int)$id] = true;
-              $planned = [];
-              $directions = [];
-              foreach ($plan['targets'] as $target) {
-                  $direction = $target['departure_id'].'/'.$target['country_id'].' '.$target['country_name'];
-                  $directions[$direction][] = $target;
-                  foreach ($target['hotel_ids'] as $id) $planned[(int)$id] = true;
-              }
-              if (count($planned) !== $plan['hotel_count']) throw new RuntimeException('plan_identity_count');
-              $pending = [];
-              foreach ($directions as $direction => $targets) {
-                  $q = v2_top500_monthly_queue($targets, $attempts, (int)$clock['epoch'], 24);
-                  $pending[$direction] = array_map(static fn(array $m): int => $m['pending'], $q['months']);
-              }
-              $q = v2_top500_monthly_queue($plan['targets'], $attempts, (int)$clock['epoch'], 24);
-              if (array_sum(array_map('array_sum',$pending)) !== $q['pending']) throw new RuntimeException('pending_total_mismatch');
-              $plannedKeys = array_fill_keys(array_column($plan['targets'],'target_key'),true);
-              $readyKeys = array_fill_keys(array_column($q['targets'],'target_key'),true);
-              foreach ($unrenewedByCohort as $name=>$keys) {
-                  $disposition = ['ready'=>0,'already_covered_or_deferred'=>0,'left_current_plan'=>0];
-                  foreach (array_unique($keys) as $key) {
-                      $state = isset($readyKeys[$key]) ? 'ready' : (isset($plannedKeys[$key]) ? 'already_covered_or_deferred' : 'left_current_plan');
-                      $disposition[$state]++;
-                  }
-                  echo 'TOP500_EXPIRED_PLAN_MEMBERSHIP ',json_encode(['name'=>$name,'counts'=>$disposition],JSON_THROW_ON_ERROR),PHP_EOL;
-              }
-              $retainedSearches = [];
-              $retainedTargets = 0;
-              foreach ($q['targets'] as $target) {
-                  $searchId = $target['resume_search_id'] ?? null;
-                  if ($searchId === null) continue;
-                  $retainedSearches[$searchId] = true;
-                  $retainedTargets++;
-              }
-              echo 'RETAINED_SEARCH_QUEUE ', json_encode([
-                  'as_of'=>gmdate('c',(int)$clock['epoch']),
-                  'ready_logical_targets_with_search_id'=>$retainedTargets,
-                  'distinct_saved_search_ids'=>count($retainedSearches),
-                  'deferred_logical_targets'=>$q['deferred'],
-              ], JSON_THROW_ON_ERROR), PHP_EOL;
-              foreach (['PLAN_IDS'=>array_keys($planned),'COMPLETED_MONTHLY_IDS_36H'=>array_keys($searched),'PENDING_BY_ROUTE_MONTH'=>$pending,'NATIVE_QUEUE'=>['as_of'=>gmdate('c',(int)$clock['epoch']),'targets'=>$plan['batch_count'],'fresh'=>$q['fresh'],'pending'=>$q['pending'],'deferred'=>$q['deferred']]] as $label=>$data)
-                  echo $label, ' ', json_encode($data, JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR), PHP_EOL;
-          } catch (Throwable $e) {
-              fwrite(STDERR, 'queue_read_failed '.get_class($e).' '.basename($e->getFile()).':'.$e->getLine().PHP_EOL);
-              exit(1);
-          }
-          PHP
-
-      - name: Read the installed PRICE journal and the original child outcome
-        env:
-          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
-        run: |
-          set -euo pipefail
-          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=25 -o ServerAliveCountMax=4)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" python3 - <<'PY'
-          import fcntl, hashlib, json, os, pathlib, re, subprocess
-          root = pathlib.Path('/var/www/anytoour/data')
-          journal = root/'channel-post-operations'/'monitor-price-after-collection-v1.jsonl'
-          app = root/'www/app.anytoour.ru'
-          native = root/'www/anytoour.ru/data'
-
-          def open_read(path):
-              if path.resolve(strict=True) != path:
-                  raise RuntimeError('journal_path_changed')
-              stream = path.open('rb')
-              fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
-              before, named = os.fstat(stream.fileno()), path.stat()
-              if (before.st_dev, before.st_ino) != (named.st_dev, named.st_ino):
-                  raise RuntimeError('journal_identity_changed')
-              return stream, before
-
-          def last_record(stream, stat):
-              limit = 8388608
-              offset = max(0, stat.st_size - limit)
-              stream.seek(offset)
-              raw = stream.read(limit)
-              if len(raw) != stat.st_size - offset or not raw.endswith(b'\n'):
-                  raise RuntimeError('journal_tail_incomplete')
-              lines = raw.rstrip(b'\n').rsplit(b'\n', 1)
-              if offset and len(lines) != 2:
-                  raise RuntimeError('journal_record_exceeds_bound')
-              return json.loads(lines[-1])
-
-          def pin_journal_tail(stream, before, path):
-              if before.st_size <= 0:
-                  raise RuntimeError('empty_global_journal')
-              offset = max(0, before.st_size - 8_388_608)
-              stream.seek(offset)
-              tail = stream.read(before.st_size - offset)
-              after, named = os.fstat(stream.fileno()), path.stat()
-              def identity(st):
-                  return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
-              if len(tail) != before.st_size - offset or identity(after) != identity(before) or identity(named) != identity(before):
-                  raise RuntimeError('journal_changed_during_read')
-              return {'tail_sha256': hashlib.sha256(tail).hexdigest(),
-                      'tail_offset_bytes': offset, 'journal_bytes': before.st_size}
-
-          global_file, global_stat = open_read(journal)
-          with global_file:
-              state = last_record(global_file, os.fstat(global_file.fileno()))
-              pending = state.get('pending')
-              cycle = state.get('nightly_cycle')
-              result = {
-                  'application_head': subprocess.check_output(['git','-C',str(app),'rev-parse','HEAD'],text=True).strip(),
-                  'native_hook_sha256': hashlib.sha256((native/'monitor-price-hook.php').read_bytes()).hexdigest(),
-                  'nightly_cycle': {k:cycle.get(k) for k in ('collector_run_id','state','started_at','finished_at','updated_pairs','scanned_pairs')} if cycle else None,
-                  'pending': None,
-              }
-              if (pending or {}).get('tourvisor_hotel_id') == 61623 and (cycle or {}).get('collector_run_id') == '45930672851':
-                  result['original_global_tail'] = pin_journal_tail(global_file, global_stat, journal)
-                  result['completed_count'] = len(state.get('completed') or {})
-                  result['holds_count'] = len(state.get('holds') or {})
-              if pending:
-                  operation = pending['operation']
-                  if not re.fullmatch(r'commercial-monitor-price-h[1-9][0-9]*-[a-f0-9]{64}',operation):
-                      raise RuntimeError('pending_operation_invalid')
-                  child_path = journal.parent/operation/'receipt.jsonl'
-                  failure = pending.get('child_failure') or {}
-                  result['pending'] = {k:pending.get(k) for k in ('tourvisor_hotel_id','operation','phase')}
-                  result['pending']['child_failure'] = {k:failure.get(k) for k in ('error','class','exit_code')}
-                  result['pending']['child'] = None
-                  if child_path.exists():
-                      child_file, child_stat = open_read(child_path)
-                      with child_file:
-                          if child_stat.st_size > 10485760:
-                              raise RuntimeError('child_journal_exceeds_bound')
-                          raw = child_file.read()
-                          if len(raw) != child_stat.st_size or not raw.endswith(b'\n'):
-                              raise RuntimeError('child_journal_incomplete')
-                          child = json.loads(raw.rstrip(b'\n').rsplit(b'\n',1)[-1])
-                          posts = child.get('posts') or {}
-                          result['pending']['child'] = {
-                              'sha256':hashlib.sha256(raw).hexdigest(),
-                              'bytes':len(raw),'lines':raw.count(b'\n'),
-                              'manifest_hash':child.get('manifest_hash'),
-                              'complete':child.get('complete'),
-                              'terminal':(child.get('terminal') or {}).get('state'),
-                              'posts':{key.split(':',1)[0]: val.get('state') for key,val in posts.items()},
-                          }
-              print('PRICE_CURRENT_JOURNAL',json.dumps(result,sort_keys=True))
-          PY
-
-      - name: Compare the original TV61623 registry versions with the installed recovery contract
-        env:
-          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
-        run: |
-          set -euo pipefail
-          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=25 -o ServerAliveCountMax=4)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'php -d display_errors=0 -d log_errors=0' <<'PHP'
-          <?php
-          declare(strict_types=1);
-          function monitorEditorPriceLinkVerified(string $platform,array $message,string $text,array $link):bool {
-              if(!in_array($platform,['max','telegram'],true))return false;
-              $actual=$platform==='max'?($message['body']['text']??null):($message['caption']??null);
-              $entities=$platform==='max'?($message['body']['markup']??null):($message['caption_entities']??null);
-              if($actual!==$text||!is_array($entities)||!array_is_list($entities))return false;
-              $seen=0;$start=$link['offset'];$end=$start+$link['length'];
-              foreach($entities as $entity){
-                  if(!is_array($entity))return false;
-                  if(($entity['type']??null)!==($platform==='max'?'link':'text_link'))continue;
-                  $from=$entity[$platform==='max'?'from':'offset']??null;$length=$entity['length']??null;
-                  if(!is_int($from)||!is_int($length)||$from<0||$length<1)return false;
-                  if($from<$end&&$from+$length>$start){
-                      if($from!==$start||$length!==$link['length']||($entity['url']??null)!==$link['url'])return false;
-                      $seen++;
-                  }
-              }
-              return $seen===1;
-          }
-          $pdo = null;
-          try {
-              $app = '/var/www/anytoour/data/www/app.anytoour.ru';
-              if (realpath($app) !== $app || !chdir($app)) throw new RuntimeException('app_path_changed');
-              ob_start();
-              try {
-                  require $app.'/config.php';
-                  require_once $app.'/services/ChannelPostRuntime.php';
-                  require_once $app.'/services/ChannelPostAdminService.php';
-                  require_once $app.'/services/ChannelPostEntryService.php';
-              } finally { ob_end_clean(); }
-              $pdo = ConversationDb::connection();
-              $pdo->exec('START TRANSACTION READ ONLY');
-              $registry = new ChannelPostRegistryService($pdo);
-              $rows = [];
-              foreach (['max'=>1905,'telegram'=>1895] as $platform=>$id) {
-                  $p = $registry->publication($id);
-                  if (!is_array($p) || $p['project_key'] !== 'anytour' || $p['platform'] !== $platform) {
-                      throw new RuntimeException('original_publication_identity_changed');
-                  }
-                  if ($platform === 'max') $maxPublication = $p;
-                  $meta = $p['snapshot']['metadata'] ?? [];
-                  $rows[$platform] = [
-                      'publication_id'=>(int)$p['publication_id'],
-                      'version_id'=>(int)$p['version_id'],
-                      'state'=>$p['state'],
-                      'read_failure_confirmation_eligible'=>$platform === 'max'
-                          ? ChannelPostRegistryService::maxReadFailureConfirmationEligible($p) : null,
-                      'caption_plain_sha256'=>hash('sha256', trim((string)preg_replace('/\s+/u', ' ', (string)($p['snapshot']['text'] ?? '')))),
-                      'button_url_sha256'=>hash('sha256', (string)ChannelPostButtonTransport::buttonUrl($p)),
-                      'retained_record_id'=>$meta['monitor_price_record_id'] ?? null,
-                      'observed_at'=>$meta['monitor_price_observed_at_relative'] ?? null,
-                  ];
-              }
+              $lock = $pdo->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1') IS NOT NULL")->fetchColumn();
+              if (!in_array((string)$lock, ['0','1'], true)) throw new RuntimeException('missing_lock_state');
+              $q = $pdo->query("SELECT a.status, COUNT(*) AS targets, COUNT(DISTINCT NULLIF(a.search_id,0)) AS saved_search_ids, COALESCE(SUM(a.observations_written),0) AS observations FROM tour_matrix_collection_attempts a JOIN (SELECT target_key, MAX(id) AS id FROM tour_matrix_collection_attempts WHERE target_key LIKE 'monthly:%' AND started_at >= DATE_SUB(NOW(), INTERVAL 36 HOUR) GROUP BY target_key) latest ON a.id=latest.id WHERE a.status IN ('timeout','running','failure') GROUP BY a.status ORDER BY a.status");
+              $attempts = $q->fetchAll(PDO::FETCH_ASSOC);
               $pdo->rollBack();
-              echo 'PRICE_ORIGINAL_REGISTRY ', json_encode($rows, JSON_THROW_ON_ERROR), PHP_EOL;
-              if ($rows['max']['version_id'] !== 15457 || $rows['telegram']['version_id'] !== 15458) {
-                  throw new RuntimeException('original_registry_version_changed');
-              }
-              $path = '/var/www/anytoour/data/channel-post-operations/commercial-monitor-price-h61623-ca67adee35e5a6b8a38fd7dcd705f5ccf3cb2326c27041e4224627c3709218c8/receipt.jsonl';
-              if (realpath($path) !== $path || !is_file($path)) throw new RuntimeException('original_journal_path_changed');
-              $journal = fopen($path, 'rb');
-              if (!is_resource($journal) || !flock($journal, LOCK_SH | LOCK_NB)) {
-                  throw new RuntimeException('original_journal_busy');
-              }
-              try {
-                  $raw = stream_get_contents($journal, 10485761);
-                  if (!is_string($raw) || !str_ends_with($raw, "\n")
-                      || hash('sha256', $raw) !== '24863d0c50ed86c299056e18d7de2e2f3f5d3cab80c41ab4f7f7c8fed0f9e85d') {
-                      throw new RuntimeException('original_child_changed');
-                  }
-                  $lines = explode("\n", rtrim($raw, "\n"));
-                  $child = json_decode(end($lines), true, 64, JSON_THROW_ON_ERROR);
-                  $posts = $child['posts'] ?? [];
-                  $entry = reset($posts);
-                  $plan = $entry['plan'] ?? null;
-                  if (count($posts) !== 1 || ($entry['state'] ?? null) !== 'text_edit_returned'
-                      || !is_array($plan) || ($plan['platform'] ?? null) !== 'max' || (int)($plan['publication_id'] ?? 0) !== 1905
-                      || ($plan['post_url'] ?? null) !== 'https://max.ru/channel_anytour/AaHqSmdWAtI') {
-                      throw new RuntimeException('original_post_plan_changed');
-                  }
-                  $mid = (string)($maxPublication['external_message_id'] ?? '');
-                  if (!preg_match('/\A[A-Za-z0-9_.-]{1,191}\z/D', $mid) || $mid !== (string)($plan['message_id'] ?? '')) {
-                      throw new RuntimeException('original_max_identity_changed');
-                  }
-                  $response = ChannelPostApiTransport::buttonRequest('max', 'GET', '/messages/'.$mid, [], null);
-                  $proof = [
-                      'http' => $response['http'] ?? null,
-                      'provider_edit_returned' => ($entry['provider_edit_returned'] ?? null) === true,
-                      'original_record_observed_at' => $plan['monitor_price']['observed_at'] ?? null,
-                      'original_record_price' => $plan['monitor_price']['price'] ?? null,
-                      'same_post' => null, 'matches_original_caption' => null, 'matches_registry_caption' => null,
-                      'same_photo' => null, 'same_button' => null, 'same_price_link' => null,
-                  ];
-                  if (($response['http'] ?? null) === 200 && is_array($response['data'] ?? null)) {
-                      $native = ChannelPostIncomingAdapter::maxSnapshot($response['data']);
-                      if (is_array($native)) {
-                          $proof['same_price_link'] = is_array($plan['price_link'] ?? null)
-                              && monitorEditorPriceLinkVerified('max', $response['data'], $plan['text'], $plan['price_link']);
-                          $image = $native['attachments'][0] ?? [];
-                          $signature = ($image['provider'] ?? '').':'.($image['photo_id'] ?? $image['file_unique_id'] ?? '');
-                          $proof['same_post'] = ($native['post_url'] ?? null) === $plan['post_url'];
-                          $proof['matches_original_caption'] = ($native['text'] ?? null) === $plan['text'];
-                          $proof['matches_registry_caption'] = ($native['text'] ?? null) === $maxPublication['snapshot']['text'];
-                          $proof['same_photo'] = count($native['attachments'] ?? []) === 1 && $signature === ($plan['photo_signature'] ?? null);
-                          $proof['same_button'] = ChannelPostIncomingAdapter::containsOnlyButton(
-                              $native, ChannelPostButtonTransport::buttonUrl($maxPublication), (string)$maxPublication['channel']['button_text']
-                          );
-                      }
-                  }
-                  echo 'PRICE_ORIGINAL_MAX_EFFECT ', json_encode($proof, JSON_THROW_ON_ERROR), PHP_EOL;
-              } finally {
-                  fclose($journal);
-              }
-
+              echo 'TOP500_NATIVE_QUEUE ', json_encode(['checked_at'=>gmdate('c'), 'lock_busy'=>(bool)$lock, 'latest_non_success'=>$attempts], JSON_THROW_ON_ERROR), PHP_EOL;
           } catch (Throwable $e) {
-              if ($pdo instanceof PDO && $pdo->inTransaction()) $pdo->rollBack();
-              fwrite(STDERR, 'registry_read_failed '.get_class($e).PHP_EOL);
+              fwrite(STDERR, 'queue_read_failed '.get_class($e).PHP_EOL);
               exit(1);
           }
           PHP
-
-      - name: Read public Telegram embed by exact channel and message ID
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          from hashlib import sha256
-          from html import unescape
-          import json
-          import re
-          from urllib.error import HTTPError, URLError
-          from urllib.request import Request, urlopen
-
-          url = 'https://t.me/any_toour/871?embed=1&mode=tme'
-          proof = {'post': 'https://t.me/any_toour/871'}
-          try:
-              with urlopen(Request(url, headers={'User-Agent': 'Mozilla/5.0'}), timeout=20) as response:
-                  proof['http'] = response.status
-                  if response.url != url:
-                      raise ValueError('unexpected_redirect')
-                  raw = response.read(1000001)
-              if len(raw) > 1000000:
-                  raise ValueError('response_too_large')
-              document = raw.decode('utf-8')
-              identities = re.findall(r'data-post="([^"]+)"', document)
-              captions = re.findall(r'<div class="tgme_widget_message_text[^"]*"[^>]*>(.*?)</div>', document, re.S)
-              if identities != ['any_toour/871'] or len(captions) != 1:
-                  raise ValueError('identity_or_caption_unavailable')
-              caption = unescape(re.sub(r'<[^>]+>', ' ', captions[0]))
-              if 'InterContinental Phu Quoc Long Beach Resort' not in caption:
-                  raise ValueError('hotel_changed')
-              prices = re.findall(r'(?<!\d)\d{3}[\s\u00a0\u202f]?\d{3}\s*₽', caption)
-              proof['amounts_rub'] = [int(re.sub(r'\D', '', amount)) for amount in prices]
-              proof['dates'] = re.findall(r'\b\d{2}\.\d{2}\.\d{4}\b', caption)
-              proof['caption_plain_sha256'] = sha256(' '.join(caption.split()).encode()).hexdigest()
-              keyboard = re.findall(r'<a\s+[^>]*class="[^"]*tgme_widget_message_inline_button[^"]*"[^>]*>', document)
-              links = [unescape(url) for tag in keyboard for url in re.findall(r'href="([^"]+)"', tag)]
-              proof['button_url_sha256'] = sha256(links[0].encode()).hexdigest() if len(links) == 1 else None
-              proof['one_photo'] = document.count('class="tgme_widget_message_photo_wrap ') == 1
-              proof['identity_confirmed'] = True
-          except HTTPError as exc:
-              proof['http'] = exc.code
-              proof['error'] = 'public_post_unavailable'
-          except (URLError, TimeoutError):
-              proof['error'] = 'public_transport_unavailable'
-          except ValueError as exc:
-              proof['error'] = str(exc)
-          print('PRICE_ORIGINAL_TELEGRAM_EFFECT', json.dumps(proof))
-          PY
-
       - name: Cleanup connection material
         if: always()
-        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/native-receipt.json"
