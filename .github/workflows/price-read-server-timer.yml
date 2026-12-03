@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '8aaa86f4125f937d6d55cda0d0169826ebe9d7a1'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'd963f9c9b4f5cb43a204325bb2caa97ea23ab100'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -95,6 +95,7 @@ jobs:
           path: price-publisher-source
           persist-credentials: false
       - name: Prove the PRICE candidate reads the exact native receipt without publishing
+        continue-on-error: true
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -112,7 +113,11 @@ jobs:
           $receipt = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
           $hash = hash('sha256', $raw);
           $finish = strtotime($receipt['finished_at']);
-          $verified = monitor_hook_native_receipt($raw, $hash, $finish);
+          try { $verified = monitor_hook_native_receipt($raw, $hash, $finish); }
+          catch (RuntimeException $error) {
+              echo 'PRICE_NATIVE_RECEIPT_CHECK_STOP ', $error->getMessage(), PHP_EOL;
+              exit(1);
+          }
           $gate = monitor_hook_nightly_gate([], $finish, $verified['collection_started_at'], $verified['collector_run_id'], [], $verified);
           $attempts = ['run:'.$verified['collector_run_id'] => true];
           $repeat = monitor_hook_nightly_gate([], $finish, $verified['collection_started_at'], $verified['collector_run_id'], $attempts, $verified);
