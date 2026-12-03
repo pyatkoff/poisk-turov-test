@@ -8,7 +8,7 @@ permissions:
   issues: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '260a7bb707bd574ace5034f3e2d09ac9a86f532b'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'fb900f36739a8f12dd7506f94b55828098c6bcd1'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -92,7 +92,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: 023e49b6ad8e26a5ed7492f9dc910d57ea0d3520
+          ref: 997e0f391b828d3320d18ecdd95b4e0babebf9ab
           path: price-publisher-source
           persist-credentials: false
       - name: Prove the PRICE candidate reads the exact native receipt without publishing
@@ -151,10 +151,8 @@ jobs:
           prefix='function hook_need(bool $ok,string $why):void { if (!$ok) throw new RuntimeException($why); }'
           probe="""
           try {
-              $token=rtrim((string)fgets(STDIN,257),"\\r\\n");
-              $read=hook_native_authority($token);
               foreach(['main','content','feed','handoff'] as $name){
-                  $first=$read($name);$second=$read($name);
+                  $first=hook_native_authority($name);$second=hook_native_authority($name);
                   hook_need(is_array($first)&&is_array($second),'authority_read_invalid');
               }
               echo "PRICE_AUTHORITY_READ_OK records=4 conditional_rechecks=4 publisher_calls=0",PHP_EOL;
@@ -163,9 +161,65 @@ jobs:
           print(base64.b64encode((prefix+authority+probe).encode()).decode())
           PY
           )"
-          printf '%s\n' "$GH_TOKEN" | ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "/usr/bin/php -r 'eval(base64_decode(\$argv[1],true));' '$proof'"
+          remote="/usr/bin/php -r 'eval(base64_decode(\$argv[1],true));' '$proof'"
+          python3 - "$DEPLOY_USER@$DEPLOY_HOST" "$remote" "${opts[@]}" <<'PY'
+          import json, os, subprocess, sys
+          from urllib.error import HTTPError, URLError
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+          
+          class RejectRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          
+          records = {
+              'main': ('poisk-turov-test/git/ref/heads/main', ('object',)),
+              'content': ('max-search-bot/issues/1566', ('updated_at',)),
+              'feed': ('max-search-bot/issues/comments/7029866773', ('body',)),
+              'handoff': ('max-search-bot/issues/comments/7336465222', ('user', 'updated_at', 'body')),
+          }
+          opener = build_opener(RejectRedirect())
+          cache = {}
+          
+          def read_record(name):
+              path, keys = records[name]
+              headers = {'Authorization': 'Bearer ' + os.environ['GH_TOKEN'],
+                         'Accept': 'application/vnd.github+json', 'Cache-Control': 'no-cache'}
+              if name in cache and cache[name][0]:
+                  headers['If-None-Match'] = cache[name][0]
+              request = Request('https://api.github.com/repos/pyatkoff/' + path, headers=headers)
+              try:
+                  with opener.open(request, timeout=6) as response:
+                      data = json.loads(response.read(262144))
+                      value = {key: data[key] for key in keys}
+                      cache[name] = response.headers.get('ETag'), value
+                      return value
+              except HTTPError as error:
+                  if error.code == 304 and name in cache:
+                      return cache[name][1]
+                  raise
+          
+          target, remote, *ssh_options = sys.argv[1:]
+          prefix = 'PRICE_AUTHORITY_REQUEST '
+          with subprocess.Popen(['ssh', *ssh_options, target, remote], text=True,
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=1) as child:
+              for line in child.stdout:
+                  if not line.startswith(prefix):
+                      print(line, end='', flush=True)
+                      continue
+                  try:
+                      value = read_record(line.removeprefix(prefix).strip())
+                      child.stdin.write(json.dumps(value, separators=(',', ':')) + '\n')
+                      child.stdin.flush()
+                  except (URLError, OSError, ValueError, KeyError):
+                      print('PRICE_AUTHORITY_RELAY_STOP', flush=True)
+                      child.stdin.close()
+                      child.wait()
+                      raise SystemExit(1)
+              child.stdin.close()
+              raise SystemExit(child.wait())
+          PY
       - name: Verify the three public feeds against the saved source
-        if: github.event.before != '260a7bb707bd574ace5034f3e2d09ac9a86f532b'
+        if: github.event.before != 'fb900f36739a8f12dd7506f94b55828098c6bcd1'
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
