@@ -108,8 +108,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = '81ae3b7584ae67631ecb40bfc8a7334bcc7ba6c85c46d4232459bc5ff266551f'
-        self.assertEqual(source.count('ref: acd806671120d35df3e977f7ac24107b3216c04e'), 2)
+        expected = '54edb076ee4aff5b2d74d4513404abb4f974f7b009d94ea0576ba9dc23532917'
+        self.assertEqual(source.count('ref: 023e49b6ad8e26a5ed7492f9dc910d57ea0d3520'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -164,7 +164,11 @@ class ExistingCollectorHook(unittest.TestCase):
         self.assertIn('FEED55_PERMIT_NONE', fallback)
         self.assertIn('PRICE_NATIVE_WINDOW ', fallback)
         after_checks = fallback.split('          done\n', 1)[1]
-        before_ssh = after_checks.split('          ssh ', 1)[0]
+        before_ssh = after_checks.split('          printf ', 1)[0]
+        self.assertIn('.workflow_sha == $workflow and .bundle_sha256 == $bundle', fallback)
+        self.assertIn('.purpose == "native-top500-price"', fallback)
+        self.assertIn('"$GH_TOKEN" | ssh', after_checks)
+        self.assertIn("'$RECEIPT_SHA256' '$GITHUB_SHA' '$handoff_updated'", after_checks)
         self.assertIn('repos/$repo/git/ref/heads/main', before_ssh)
         self.assertIn('repos/$app/issues/1566', before_ssh)
         self.assertIn('          verify_feed_permit\n', before_ssh)
