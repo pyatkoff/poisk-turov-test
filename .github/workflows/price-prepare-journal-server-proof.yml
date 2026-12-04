@@ -1,0 +1,131 @@
+name: Measure the prepared PRICE journal on the publisher host
+on:
+  push:
+    branches: ['audit/price-prepared-journal-server-20261204']
+    paths: ['.github/workflows/price-prepare-journal-server-proof.yml']
+permissions:
+  contents: read
+  issues: read
+  actions: read
+jobs:
+  measure:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Prepare unchanged server connection and host pin
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER'];assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35);matches=[]
+          for line in scan.stdout.splitlines():
+            f=line.split()
+            if len(f)<3 or f[0].startswith('#'):continue
+            try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+            except Exception:continue
+            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY
+      - name: Check out the tested candidate
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: b5067f8876711f3d107d7fc7ffc0d0b95f6aa7ab
+          persist-credentials: false
+      - name: Compare original history preparation and reuse without invoking the editor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for status in in_progress queued waiting pending requested; do
+            gh api "repos/pyatkoff/poisk-turov-test/actions/workflows/346454799/runs?status=$status&per_page=5" | jq -e '.total_count == 0' >/dev/null
+            gh api "repos/pyatkoff/max-search-bot/actions/runs?status=$status&per_page=100" | jq -e 'all(.workflow_runs[]; ((.name | ascii_downcase | test("deploy production|approved hotel|transfer .+ existing anytour|apply .+ hotel|install approved|price"))) | not)' >/dev/null
+          done
+          gh api "repos/pyatkoff/max-search-bot/issues/comments/7336465222" | jq -e '.updated_at == "2026-12-04T06:31:52Z" and (.body | contains("PRICE_NATIVE_WINDOW ") | not)' >/dev/null
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          candidate="$RUNNER_TEMP/price-candidate.php"
+          python3 tools/direct_demand/operations/build-monitor-price-hook.py "$candidate"
+          printf '%s  %s\n' '0bd43bf239fe6d216d11f18b29185461b5dbdeeb28460a265b9b637e683132df' "$candidate" | sha256sum --check --status
+          {
+            printf '<?php\ndeclare(strict_types=1);\nconst CANDIDATE_B64 = '
+            printf "'"
+            base64 -w0 "$candidate"
+            printf "';\n"
+            cat <<'PHP'
+          function probeRequire(bool $condition, string $failure): void {
+              if (!$condition) throw new RuntimeException($failure);
+          }
+          $stream = null;
+          $dir = null;
+          $exit = 0;
+          try {
+              $old = '/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php';
+              probeRequire(hash_file('sha256',$old)==='2c7244a291a4d7b87dadca056998b2436b4f78e3581e96471c9327354bc89ab0','probe_installed_changed');
+              $candidate = base64_decode(CANDIDATE_B64,true);
+              $sha = '0bd43bf239fe6d216d11f18b29185461b5dbdeeb28460a265b9b637e683132df';
+              probeRequire(is_string($candidate) && hash('sha256',$candidate)===$sha,'probe_candidate_changed');
+              $entry = "\n\$inspect=getenv('ANYTOUR_MONITOR_HOOK_INSPECT')";
+              probeRequire(substr_count($candidate,$entry)===1 && str_starts_with($candidate,"<?php\n"),'probe_entry_changed');
+              $preamble = substr($candidate,6,strpos($candidate,$entry)-6);
+              $suffix = "\$path.'.prepared-v1.json'";
+              probeRequire(substr_count($preamble,$suffix)===2,'probe_cache_binding_changed');
+              $root = '/var/www/anytoour/data/channel-post-operations';
+              umask(0077);
+              $dir = $root.'/.price-journal-proof-'.bin2hex(random_bytes(6));
+              probeRequire(mkdir($dir,0700),'probe_private_temp_failed');
+              define('PRICE_PROBE_CACHE',$dir.'/prepared.json');
+              eval(str_replace($suffix,'PRICE_PROBE_CACHE',$preamble));
+              require '/var/www/anytoour/data/www/anytoour.ru/data/db-v1.php';
+              probeRequire((int)v2_data_db()->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1') IS NOT NULL")->fetchColumn()===0,'probe_collector_active');
+              $path = $root.'/monitor-price-after-collection-v1.jsonl';
+              probeRequire(realpath($path)===$path&&!is_link($path),'probe_journal_changed');
+              $stream = fopen($path,'rb');
+              probeRequire(is_resource($stream)&&flock($stream,LOCK_SH|LOCK_NB),'probe_editor_active');
+              $ts = hrtime(true);
+              probeRequire(monitor_hook_prepare_history($stream,$path,$sha)==='prepared','probe_preparation_failed');
+              $prepareMs = (hrtime(true)-$ts)/1000000;
+              $raw = file_get_contents(PRICE_PROBE_CACHE);
+              $expected = json_decode($raw,true,128,JSON_THROW_ON_ERROR)['history'];
+              $ts = hrtime(true);
+              $actual = monitor_hook_prepared_history($stream,$path,$sha);
+              $reuseMs = (hrtime(true)-$ts)/1000000;
+              probeRequire($actual!==null && $expected===$actual && $actual['pin']['bytes']===fstat($stream)['size'],'probe_prepared_result_changed');
+              echo 'PRICE_PREPARED_REAL_JOURNAL ',json_encode([
+                  'prepare_ms'=>round($prepareMs,3),'prepared_read_ms'=>round($reuseMs,3),
+                  'journal_bytes'=>$actual['pin']['bytes'],'journal_lines'=>$actual['pin']['lines'],
+                  'prepared_bytes'=>strlen($raw),'publisher_calls'=>0,'collector_calls'=>0,'feed_writes'=>0
+              ],JSON_THROW_ON_ERROR),PHP_EOL;
+          } catch (Throwable $e) {
+              $why = $e instanceof RuntimeException && preg_match('/\A[a-z0-9_]{1,60}\z/D',$e->getMessage())
+                  ? $e->getMessage() : 'probe_unexpected_error';
+              echo 'PRICE_PREPARED_READ_STOP ',$why,PHP_EOL;
+              $exit = 2;
+          } finally {
+              if (is_resource($stream)) fclose($stream);
+              if ($dir!==null && is_dir($dir)) {
+                  if (is_file($dir.'/prepared.json')) unlink($dir.'/prepared.json');
+                  rmdir($dir);
+              }
+          }
+          exit($exit);
+          PHP
+          } | ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'timeout 110 /usr/bin/php -d display_errors=0 -d log_errors=0'
+      - name: Remove temporary connection files
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/native-receipt.json"
