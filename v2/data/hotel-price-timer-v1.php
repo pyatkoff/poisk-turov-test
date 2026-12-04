@@ -111,6 +111,18 @@ function hotel_price_timer_main(array $args): int
     hotel_price_timer_save($dir.'/last-check.json',$receipt);
     if (isset($receipt['result'])) hotel_price_timer_save($dir.'/last-collection.json',$receipt);
     if (in_array($receipt['state'],['failed','partial'],true)) hotel_price_timer_save($dir.'/last-error.json',$receipt);
+    if ($receipt['state'] === 'recent') {
+        // Prepare the existing writer before the next collection. Failure to
+        // prepare leaves the original publisher's full journal read available.
+        $publisher = $data.'/monitor-price-hook.php';
+        if (realpath($publisher) === $publisher && is_file($publisher)) {
+            try {
+                hotel_price_timer_command(['/usr/bin/timeout','100',PHP_BINARY,$publisher,'--prepare-journal']);
+            } catch (RuntimeException) {
+                // Timer results and retries belong to the collector.
+            }
+        }
+    }
     return in_array($receipt['state'],['failed','partial'],true)?1:0;
 }
 
