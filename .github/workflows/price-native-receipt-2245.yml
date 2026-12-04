@@ -1,4 +1,4 @@
-name: Read completed TOP500 native receipt at 22:45 MSK for PRICE
+name: Read completed TOP500 native receipt at 00:15 MSK for PRICE
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   native:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '89d5737469e7c9df752e36de2c8362d61f4dc292'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '3b7ba2932acc6b69e396060cc6f75bc10d032997'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -50,7 +50,7 @@ jobs:
           ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
           <?php
           declare(strict_types=1);
-          const SLOT = 1796413500;
+          const SLOT = 1796418900;
           const DATA = '/var/www/anytoour/data/www/anytoour.ru/data';
           const RECEIPTS = '/var/www/anytoour/data/hotel-price-monitor';
           function readReceipt(string $name): array {
