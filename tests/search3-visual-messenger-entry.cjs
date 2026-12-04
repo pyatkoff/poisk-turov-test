@@ -133,6 +133,25 @@ test('The real graph and existing action dispatcher connect the reviewed owners 
   const footer=app.slice(app.indexOf('function providerApplicationFooterHTML('),app.indexOf('\nfunction renderRealOffer'));
   assert.match(footer,/data-messenger-phone-submit hidden/);assert.match(footer,/window\.AnyTourPrototypeLead\.action\(\)/);
 });
+test('ANEX contact keeps the listing amount only when it differs from the verified package price',async()=>{
+ const footer=app.slice(app.indexOf('function providerApplicationFooterHTML('),app.indexOf('\nfunction renderRealOffer'));
+ const scope=vm.createContext({
+  window:{V2_CONFIG:{search3ContactMode:'messenger-only'}},
+  money:amount=>amount+' ₽',
+  offerDetailFooterHTML:()=>'<div>Ordinary application price</div>'
+ });
+ vm.runInContext(footer,scope);
+ const receipt={provider:'anex',price:143071,finalPriceVerified:true};
+ for(const [listing,changed] of [[121000,true],[150000,true],[143071,false],[undefined,false],[0,false],[NaN,false]]){
+  const html=scope.providerApplicationFooterHTML(receipt,listing);
+  assert.match(html,/Подтверждённая цена за всех<\/span><strong>143071 ₽/);
+  assert.match(html,/ANEX подтвердил общую цену тура с перелётом\./);
+  assert.equal(html.includes('Предварительная цена в выдаче'),changed);
+  if(changed)assert.ok(html.includes('<strong>'+listing+' ₽</strong>'));
+ }
+ assert.doesNotMatch(scope.providerApplicationFooterHTML({...receipt,finalPriceVerified:false},121000),/Предварительная цена|подтвердил общую цену/);
+ assert.doesNotMatch(scope.providerApplicationFooterHTML({...receipt,provider:'andromeda'},121000),/Предварительная цена|подтвердил общую цену/);
+});
 test('Actual TV selected-tour entry freezes manager or exact-pair context before explicit bot continuation',async()=>{
  for(const manager of [true,false]){
   const x=setup(undefined,{tv:true,manager});assert.equal(x.test.available(x.input.offer),true);x.test.bind();await x.settled();
@@ -177,11 +196,13 @@ test('Public contact never renders or reveals the phone fallback, including unsu
   if(unavailable==='none')await x.settled();else{await Promise.resolve();assert.equal(x.calls.length,0);assert.ok(x.buttons.every(b=>b.disabled));}
   x.test.phone(true);assert.equal(x.nodes['#messenger-phone'].hidden,true);assert.equal(x.submit.hidden,true);assert.equal(x.phoneInput.focuses,0);
   assert.doesNotMatch(x.nodes['#messenger-status'].textContent,/телефону|другой способ/);
-  x.ctx.offerDetailFooterHTML=(offer,action,status)=>({offer,action,status});
+  const footerStart=app.indexOf('function offerDetailFooterHTML('),footerEnd=app.indexOf('\nfunction tourHeroHTML(',footerStart);
   const begin=app.indexOf('function providerApplicationFooterHTML('),finish=app.indexOf('\nfunction renderRealOffer',begin);
-  vm.runInContext(app.slice(begin,finish),x.ctx);
-  const footer=x.ctx.providerApplicationFooterHTML(x.input.application);
-  assert.equal(footer.action,'');assert.equal(footer.offer.total,x.input.application.price);
+  Object.assign(x.ctx,{money:amount=>amount+' ₽',unknownInfantCharge:()=>false});
+  vm.runInContext(app.slice(footerStart,footerEnd)+'\n'+app.slice(begin,finish),x.ctx);
+  const footer=x.ctx.providerApplicationFooterHTML(receipt);
+  assert.match(footer,new RegExp('<strong>'+receipt.price+' ₽</strong>'));
+  assert.doesNotMatch(footer,/<button|prototype-lead-form|type="submit"/);
  }
 });
 test('Public failed preparation preserves a return route without status, retry, or phone',async()=>{

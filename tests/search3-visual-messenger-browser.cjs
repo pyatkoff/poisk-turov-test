@@ -358,7 +358,14 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
    await page.locator('[data-action="anex-application-preview"]').click();
    await page.waitForFunction(()=>{const buttons=[...document.querySelectorAll('[data-action="messenger-open"]')];return buttons.length===2&&buttons.every(button=>!button.disabled);});
    assert.equal(await page.locator('#modal-title').textContent(),'Связь по выбранному туру');
-   assert.match((await page.locator('#modal-footer .footer-total').textContent()).replace(/\s/g,''),/143071₽/);
+   const price=page.locator('#modal-footer .anex-application-price');
+   const checkPrice=async()=>{
+    assert.equal(await price.locator(':scope > span').textContent(),'Подтверждённая цена за всех');
+    assert.match((await price.locator(':scope > strong').textContent()).replace(/\s/g,''),/143071₽/);
+    assert.match((await price.locator('.anex-application-listing').textContent()).replace(/\s/g,''),/Предварительнаяценаввыдаче121000₽/);
+    assert.equal(await price.locator('.footer-price-status').textContent(),'ANEX подтвердил общую цену тура с перелётом.');
+   };
+   await checkPrice();
    assert.match(await page.locator('.selection-steps li').last().textContent(),/Связь/);
    assert.equal(await page.locator('[name="phone"]').isVisible(),false);assert.equal(await page.locator('[type="submit"][form="prototype-lead-form"]').isVisible(),false);
    assert.deepEqual(calls.map(call=>call.action),['handoff_token','handoff_freeze']);assert.deepEqual(navigations,[]);
@@ -381,7 +388,7 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
    const priorPhoneScroll=await page.locator('#modal-body').evaluate(el=>{el.scrollTop=83;return el.scrollTop;});if(width===1280)assert(priorPhoneScroll>0,'desktop regression starts in a scrolled telephone view');
    await page.locator('[data-action="close-modal"]').click();await page.waitForFunction(()=>!history.state?.['anytour.prototype.v18.ui.v1']);
    await page.goForward();await page.waitForFunction(()=>document.querySelector('#modal').open&&document.querySelector('#messenger-methods')&&!document.querySelector('#messenger-methods').hidden);
-   await capture('history-forward',{methods:true});
+   await checkPrice();await capture('history-forward',{methods:true});
    assert.equal(await page.locator('[name="phone"]').isVisible(),false,'Forward returns to the optional method choice');
    await page.locator('[data-action="messenger-phone"]').click();assert.equal(await page.locator('[name="phone"]').inputValue(),'+7 000 000-00-00');assert.equal(await page.locator('[name="consent"]').isChecked(),false);
    await page.locator('[data-action="messenger-other"]').click();
