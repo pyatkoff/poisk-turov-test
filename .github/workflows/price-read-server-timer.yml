@@ -7,8 +7,155 @@ permissions:
   contents: read
   issues: read
 jobs:
+  installation:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'db02f2acddd1d455e7bdf10fa64c4d677b0b7b4f'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Prepare unchanged server connection and host pin
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER'];assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35);matches=[]
+          for line in scan.stdout.splitlines():
+            f=line.split()
+            if len(f)<3 or f[0].startswith('#'):continue
+            try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+            except Exception:continue
+            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY
+      - name: Independently read the installed PRICE bundle
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          sha="$(ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'sha256sum /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php | cut -d " " -f1')"
+          printf 'PRICE_INDEPENDENT_BUNDLE %s\n' "$sha"
+          test "$sha" = 0bd43bf239fe6d216d11f18b29185461b5dbdeeb28460a265b9b637e683132df
+          for attempt in {1..12}; do
+            timer_sha="$(ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'sha256sum /var/www/anytoour/data/www/anytoour.ru/data/hotel-price-timer-v1.php | cut -d " " -f1')"
+            if [[ "$timer_sha" == 4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51 ]]; then break; fi
+            sleep 10
+          done
+          printf 'PRICE_INDEPENDENT_NATIVE_TIMER %s\n' "$timer_sha"
+          test "$timer_sha" = 4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51
+      - name: Remove temporary connection files
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
+  native:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'db02f2acddd1d455e7bdf10fa64c4d677b0b7b4f'
+    runs-on: ubuntu-latest
+    timeout-minutes: 125
+    steps:
+      - name: Wait for the next native timer slot without opening a server connection
+        shell: bash
+        run: |
+          set -euo pipefail
+          slot=$(date -u -d '2026-12-04T09:00:00Z' +%s)
+          while (( $(date -u +%s) < slot )); do
+            remaining=$(( slot - $(date -u +%s) ))
+            if (( remaining > 30 )); then sleep 30
+            elif (( remaining > 0 )); then sleep "$remaining"
+            fi
+          done
+      - name: Prepare unchanged server connection and host pin
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER'];assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35);matches=[]
+          for line in scan.stdout.splitlines():
+            f=line.split()
+            if len(f)<3 or f[0].startswith('#'):continue
+            try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+            except Exception:continue
+            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY
+      - name: Watch the next native collect only, without invoking the timer
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
+          <?php
+          declare(strict_types=1);
+          $slot = strtotime('2026-12-04T09:00:00Z');
+          $dir = '/var/www/anytoour/data/hotel-price-monitor';
+          $timer = '/var/www/anytoour/data/www/anytoour.ru/data/hotel-price-timer-v1.php';
+          if (hash_file('sha256',$timer)!=='4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51') throw new RuntimeException('next native collection is running on an unverified timer');
+          require_once '/var/www/anytoour/data/www/anytoour.ru/data/db-v1.php';
+          $db = v2_data_db();
+          $lock = $db->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1')")->fetchColumn();
+          echo 'NATIVE_SLOT_BEGIN ', json_encode(['slot'=>gmdate('c',$slot), 'checked_at'=>gmdate('c'), 'sql_owner'=>$lock], JSON_THROW_ON_ERROR), PHP_EOL;
+          $read = static function(string $name) use ($dir): array {
+              $file = $dir.'/'.$name.'.json';
+              clearstatcache(true,$file);
+              if (realpath($file)!==$file || !is_file($file) || is_link($file)) throw new RuntimeException('invalid receipt file');
+              $raw = file_get_contents($file,false,null,0,262145);
+              if (!is_string($raw) || strlen($raw)>262144) throw new RuntimeException('invalid receipt size');
+              return [json_decode($raw,true,32,JSON_THROW_ON_ERROR), hash('sha256',$raw)];
+          };
+          $lastCheckStart = false;
+          while (time() <= $slot+2880) {
+              [$check] = $read('last-check');
+              $checkStart = strtotime($check['started_at'] ?? '');
+              if ($checkStart !== false && $checkStart >= $slot && $checkStart !== $lastCheckStart) {
+                  echo 'NATIVE_TIMER_CHECK ',json_encode(['started_at'=>$check['started_at'],'state'=>$check['state'],'checked_at'=>gmdate('c')],JSON_THROW_ON_ERROR),PHP_EOL;
+                  $lastCheckStart = $checkStart;
+              }
+              [$collection,$hash] = $read('last-collection');
+              $start = strtotime($collection['started_at'] ?? '');
+              if ($start !== false && $start >= $slot && isset($collection['result'])) {
+                  $finish = strtotime($collection['finished_at']);
+                  if ($finish === false || $finish < $start) throw new RuntimeException('invalid native receipt times');
+                  $lockBusy = (bool)$db->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1') IS NOT NULL")->fetchColumn();
+                  echo 'NATIVE_SLOT_TERMINAL ',json_encode(['started_at'=>$collection['started_at'],'finished_at'=>$collection['finished_at'],'state'=>$collection['state'],'exit'=>$collection['exit'],'original_sha256'=>$hash,'counts'=>array_intersect_key($collection['result'],array_flip(['processed','logical_processed','observations_written','failed','partial'])),'strict_admission_cutoff'=>gmdate('c',$start+1500),'seconds_to_admission_cutoff'=>$start+1500-$finish,'sql_busy'=>$lockBusy,'read_at'=>gmdate('c')],JSON_THROW_ON_ERROR),PHP_EOL;
+                  exit(0);
+              }
+              sleep(10);
+          }
+          fwrite(STDERR,"NATIVE_COLLECTION_NOT_OBSERVED_WITHIN_WATCH_WINDOW\n");
+          exit(1);
+          PHP
+      - name: Remove temporary connection files
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/native-receipt.json"
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '26536c4df4f1b786c75db0adaaccc6e70c79252f'
+    needs: native
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'db02f2acddd1d455e7bdf10fa64c4d677b0b7b4f'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -90,7 +237,7 @@ jobs:
           test "$sha" = 0bd43bf239fe6d216d11f18b29185461b5dbdeeb28460a265b9b637e683132df
           timer_sha="$(ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'sha256sum /var/www/anytoour/data/www/anytoour.ru/data/hotel-price-timer-v1.php | cut -d " " -f1')"
           printf 'PRICE_INDEPENDENT_NATIVE_TIMER %s\n' "$timer_sha"
-          test "$timer_sha" = d8cd449df72ec3b69920571551a99f632655b8b58bbf0fc975c2eda5039da132
+          test "$timer_sha" = 4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51
       - name: Fetch the exact source contract for independent public verification
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
