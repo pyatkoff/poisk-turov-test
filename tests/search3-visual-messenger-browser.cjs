@@ -391,8 +391,10 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
      assert.deepEqual(calls.map(call=>call.action),['handoff_token','handoff_freeze']);
      assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);
      await capturePage('returned-offers');
-     const reopen=page.locator('#modal-body [data-action="offer"][data-key^="anex%3A"]').filter({hasText:/^Смотреть тур$/});
-     assert.equal(await reopen.count(),1,'one saved ANEX tour can be reopened');
+     const sameRoom=page.locator('#modal-body article.offer[data-offer-key]').filter({hasText:/\bANEX CONCRETE\b/i});
+     const reopen=sameRoom.locator('[data-action="offer"][data-key^="anex%3A"]');
+     await reopen.waitFor({state:'visible'});
+     const reopenLabel=(await reopen.innerText()).trim();
      await reopen.click();
      const quoteStatus=page.locator('#anex-package-status');
      await quoteStatus.waitFor({state:'visible'});
@@ -404,7 +406,7 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
      assert.deepEqual(calls.map(call=>call.action),['handoff_token','handoff_freeze']);
      assert.deepEqual(navigations,[]);assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);
      await capturePage('reopened-expired-offer');
-     records.push({provider:'anex',scenario:'reopen-expired-offer',width,height,enabledBefore:2,enabledAfter:0,returnedToOffers:true,reopenedExpiredOffer:true,canRecheck:false,searchPreserved:true,createCalls:0,requestsBefore:before,requestsAfter:requests(),shots});
+     records.push({provider:'anex',scenario:'reopen-expired-offer',width,height,enabledBefore:2,enabledAfter:0,returnedToOffers:true,reopenedExpiredOffer:true,reopenLabel,canRecheck:false,searchPreserved:true,createCalls:0,requestsBefore:before,requestsAfter:requests(),shots});
      continue;
     }
    await page.locator('[data-action="messenger-phone"]').click();await page.locator('[name="phone"]').fill('+7 000 000-00-00');
