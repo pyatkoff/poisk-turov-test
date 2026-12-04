@@ -2733,11 +2733,18 @@ function acceptSelectedOfferPrice(key){
  if(!$('#modal').open||!(modalType==='offer'||hotelOfferCheckActive(key))||!o?.priceAcceptancePending||o.key!==key||!listing||listing.raw!==o.raw||!sameSelectedTourConditions(listing,o)||searchKey(o.search||{})!==searchKey(state.search)||(o.quoteListingTotal||o.total)!==listing.total||needsRefresh(o)||o.loading||o.flightsLoading||terminalOfferQuote(o)||!data.amount(o.tour?.price)||data.amount(o.tour.price)!==o.total)return;
  selectedOffer={...o,priceAcceptancePending:false};if(selectedOffer.provider==='tourvisor')rememberProviderView(selectedOffer,'tourvisor-selection');openLeadWithQuote(key);
 }
-function quotePriceChangeHTML(o,compact=false,checkedTotal=data.amount(o?.tour?.price),besideTotal=false){
+function anexBudgetWarningHTML(price){
+ const limit=state.filters.max;
+ if(!Number.isFinite(price)||!Number.isFinite(limit)||limit<=0||price<=limit)return '';
+ return `<span class="anex-budget-warning"><strong>На ${money(price-limit)} выше вашего бюджета</strong> (до ${money(limit)}).</span>`;
+}
+function quotePriceChangeHTML(o,compact=false,checkedTotal=data.amount(o?.tour?.price),besideTotal=false,budgetWarning=''){
  const before=data.amount(o?.quoteListingTotal),checked=data.amount(checkedTotal),after=o?.pricePending?null:data.amount(o?.total);
- if(o?.loading||o?.quoteError||!before||!after)return '';
+ if(o?.loading||o?.quoteError||!after)return '';
+ const warningOnly=budgetWarning?`<p class="quote-price-change${compact?' compact':''}" role="status">${budgetWarning}</p>`:'';
+ if(!before)return warningOnly;
  const quoteChanged=!!checked&&checked!==before,pairChanged=!!flightPairFor(o)&&after!==(checked??before);
- if(!quoteChanged&&!pairChanged&&before===after)return '';
+ if(!quoteChanged&&!pairChanged&&before===after)return warningOnly;
  const listing='Этот тур в поиске '+money(before);
  if(besideTotal){
   const history=[];
@@ -2754,7 +2761,7 @@ function quotePriceChangeHTML(o,compact=false,checkedTotal=data.amount(o?.tour?.
  else if(!quoteChanged)facts.push(`<span>${listing} → выбранный вариант ${money(after)} ${party}.</span>`);
  else if(after!==checked)facts.push(`<span>Текущий итог ${money(after)} ${party}.</span>`);
  const title=o.priceAcceptancePending||quoteChanged&&!pairChanged?'Цена изменилась после проверки':pairChanged?'Цена с выбранным перелётом':'Цена выбранного варианта';
- return `<p class="quote-price-change${compact?' compact':''}" role="status"><strong>${title}</strong>${facts.join('')}${o.priceAcceptancePending?'<span>Подтвердите новую цену, чтобы продолжить. Другой тур не подставлен.</span>':''}</p>`;
+ return `<p class="quote-price-change${compact?' compact':''}" role="status"><strong>${title}</strong>${facts.join('')}${budgetWarning}${o.priceAcceptancePending?'<span>Подтвердите новую цену, чтобы продолжить. Другой тур не подставлен.</span>':''}</p>`;
 }
 function applicationCostHTML(title,rows){
  const lines=rows.map(([key,label,value])=>`<div data-price-part="${key}"><dt>${label}</dt><dd>${value}</dd></div>`);
@@ -2853,8 +2860,9 @@ function offerDetailFooterHTML(o,footerAction,footerStatus,showCostDetails=false
 }
 function tourHeroHTML(h,compact=false){return `<div class="tour-hero">${h.photos?.length?`<img src="${esc(photoUrl(h))}" alt="Фото ${esc(h.name)}"><div class="tour-photo-missing" role="status" aria-label="Фото не загрузилось" hidden>${icon('image')}<span>Сбой загрузки</span></div>`:`<div class="tour-photo-missing">${icon('image')}<span>Нет фото</span></div>`}<div>${compact?'':`<h3>${esc(h.name)}</h3>`}<div class="tour-hotel-location">${hotelStarsHTML(h)}<p>${esc(h.resort)}, ${esc(countryNames[h.country]||'')}</p></div></div></div>`;}
 function providerTourBodyHTML(o,h,flights,price,flightEditing=false){
- const changed=price===null?'':quotePriceChangeHTML({...o,quoteListingTotal:o.total,total:price,loading:false,quoteError:'',pricePending:false},false,price);
- if(flightEditing)return offerDetailBodyHTML({...o,quoteListingTotal:o.total,total:price,loading:false,quoteError:'',pricePending:price===null},h,false,false,'',true,`<section class="tour-section flight-summary"><h3 class="tour-section-heading">${icon('plane')} Варианты перелёта</h3>${flights}</section>`,price);
+ const budgetWarning=o.provider==='anex'?anexBudgetWarningHTML(price):'';
+ const changed=price===null?'':quotePriceChangeHTML({...o,quoteListingTotal:o.total,total:price,loading:false,quoteError:'',pricePending:false},false,price,false,budgetWarning);
+ if(flightEditing)return (budgetWarning?`<p class="quote-price-change compact" role="status">${budgetWarning}</p>`:'')+offerDetailBodyHTML({...o,quoteListingTotal:o.total,total:price,loading:false,quoteError:'',pricePending:price===null},h,false,false,'',true,`<section class="tour-section flight-summary"><h3 class="tour-section-heading">${icon('plane')} Варианты перелёта</h3>${flights}</section>`,price);
  return `${selectionStepsHTML(1,{contactLabel:o.provider==='anex'&&messengerAvailable(anexApplicationDraft)?'Связь':null})}${changed}<div class="tour-layout tour-overview"><div class="tour-main-details">${tourHeroHTML(h)}${chosenStayHTML(o)}</div><section class="tour-section flight-summary"><h3>${icon('plane')} Перелёт</h3>${flights}</section></div>`;
 }
 function applicationRouteHTML(departure,resort,country){
@@ -2878,7 +2886,7 @@ function providerApplicationFooterHTML(receipt,listingPrice=null){
  if(receipt.provider==='anex'&&receipt.finalPriceVerified===true){
   const listing=Number.isFinite(listingPrice)&&listingPrice>0&&listingPrice!==receipt.price
    ?`<div class="anex-application-listing"><span>Предварительная цена в выдаче</span><strong>${money(listingPrice)}</strong></div>`:'';
-  return `<div class="footer-total anex-application-price"><span>Подтверждённая цена за всех</span><strong>${money(receipt.price)}</strong>${listing}<small class="footer-price-status">ANEX подтвердил общую цену тура с перелётом.</small></div>${action}`;
+  return `<div class="footer-total anex-application-price"><span>Подтверждённая цена за всех</span><strong>${money(receipt.price)}</strong>${listing}<small class="footer-price-status">ANEX подтвердил общую цену тура с перелётом.</small>${anexBudgetWarningHTML(receipt.price)}</div>${action}`;
  }
  return offerDetailFooterHTML({total:receipt.price},action,receipt.finalPriceVerified?'Подтверждённая цена выбранного тура':'Расчётная стоимость · требует подтверждения');
 }
