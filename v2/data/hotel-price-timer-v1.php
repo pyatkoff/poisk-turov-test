@@ -66,6 +66,21 @@ function hotel_price_timer_result(int $code, string $log): array
     return $terminal[0]+['exit'=>$code];
 }
 
+function hotel_price_timer_collector_command(string $data): array
+{
+    // Allow time to persist the final search, then leave room for PRICE and its readback.
+    return [
+        PHP_BINARY,
+        $data.'/top500-daily-collector-v1.php',
+        '--if-idle-minutes=65',
+        '--preferred-departure-id=1',
+        '--months=12',
+        '--budget=100',
+        '--max-seconds=1320',
+        '--page-gap-reserve=0',
+    ];
+}
+
 function hotel_price_timer_main(array $args): int
 {
     if (count($args)!==2 || !in_array($args[1],['--install','--status','--tick'],true)) return 2;
@@ -105,8 +120,7 @@ function hotel_price_timer_main(array $args): int
         echo "HOTEL_PRICE_TIMER_REGISTERED\n"; return 0;
     }
     $started=gmdate('c');
-    [$code,$log]=hotel_price_timer_command([PHP_BINARY,$data.'/top500-daily-collector-v1.php',
-        '--if-idle-minutes=65','--preferred-departure-id=1','--months=12','--budget=100','--max-seconds=1500','--page-gap-reserve=0']);
+    [$code,$log]=hotel_price_timer_command(hotel_price_timer_collector_command($data));
     $receipt=['started_at'=>$started,'finished_at'=>gmdate('c')]+hotel_price_timer_result($code,$log);
     hotel_price_timer_save($dir.'/last-check.json',$receipt);
     if (isset($receipt['result'])) hotel_price_timer_save($dir.'/last-collection.json',$receipt);

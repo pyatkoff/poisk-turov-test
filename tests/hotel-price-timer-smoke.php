@@ -2,6 +2,10 @@
 declare(strict_types=1);
 require_once __DIR__.'/../v2/data/hotel-price-timer-v1.php';
 function timer_check(bool $ok,string $label):void { if (!$ok) throw new RuntimeException($label); }
+$command=hotel_price_timer_collector_command('/srv/data');
+timer_check($command[1]==='/srv/data/top500-daily-collector-v1.php','canonical collector');
+timer_check(in_array('--if-idle-minutes=65',$command,true) && in_array('--budget=100',$command,true),'collection cadence and budget');
+timer_check(array_values(array_filter($command,static fn(string $arg):bool=>str_starts_with($arg,'--max-seconds=')))===['--max-seconds=1320'],'reserve time before the PRICE admission deadline');
 $entry='*/15 * * * * /usr/bin/php /srv/data/hotel-price-timer-v1.php --tick';
 foreach (['', "# notes\n5 * * * * /usr/bin/true\n", "10 * * * * /usr/bin/true"] as $before) {
     $after=hotel_price_timer_proposed_cron($before,$entry);
