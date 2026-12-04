@@ -374,7 +374,7 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
    await capture('choices',{methods:true});
     if(expireOnContact){
      const requests=()=>transport.calls.filter(call=>['search','quote_start','quote_calculate'].includes(call.action)).map(call=>call.action);
-     const before=requests(),remaining=selected.expires_at*1000-await page.evaluate(()=>Date.now());
+     const before=requests(),search=new URL(page.url()).search,remaining=selected.expires_at*1000-await page.evaluate(()=>Date.now());
      assert(remaining>0,'the quote is current while the contact screen is open');
      await page.clock.fastForward(remaining+1);
      await page.locator('#provider-price-expiry').waitFor({state:'attached'});
@@ -387,10 +387,11 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
      await back.click();
      await page.locator('#modal-body [data-key^="anex%3A"]').first().waitFor({state:'visible'});
      assert.deepEqual(requests(),before,'return does not repeat search or price calculation');
+     assert.equal(new URL(page.url()).search,search,'return preserves the active search conditions');
      assert.deepEqual(calls.map(call=>call.action),['handoff_token','handoff_freeze']);
      assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);
      await capturePage('returned-offers');
-     records.push({provider:'anex',scenario:'expired-contact',width,height,enabledBefore:2,enabledAfter:0,returnedToOffers:true,createCalls:0,requestsBefore:before,requestsAfter:requests(),shots});
+     records.push({provider:'anex',scenario:'expired-contact',width,height,enabledBefore:2,enabledAfter:0,returnedToOffers:true,searchPreserved:true,createCalls:0,requestsBefore:before,requestsAfter:requests(),shots});
      continue;
     }
    await page.locator('[data-action="messenger-phone"]').click();await page.locator('[name="phone"]').fill('+7 000 000-00-00');
