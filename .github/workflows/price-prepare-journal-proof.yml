@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   verify:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event.created && github.run_attempt == 1
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event.before == 'dc298ec6fbef76f1415be583a1a22178c102eac0' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -14,13 +14,13 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: de23520a3d7aa63ce0874c199d99ee1e902bf929
+          ref: b5067f8876711f3d107d7fc7ffc0d0b95f6aa7ab
           persist-credentials: false
       - name: Validate the journal and package without production access
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 'de23520a3d7aa63ce0874c199d99ee1e902bf929'
+          test "$(git rev-parse HEAD)" = 'b5067f8876711f3d107d7fc7ffc0d0b95f6aa7ab'
           cd tools/direct_demand/operations
           php -l monitor-price-journal-preparation.php
           php -l monitor-price-after-collection.php
