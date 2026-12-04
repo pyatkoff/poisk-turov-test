@@ -203,7 +203,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: b5067f8876711f3d107d7fc7ffc0d0b95f6aa7ab
+          ref: 0c25cce4ae3507c56b99218eff0659dc362b4b35
           path: hotel-price-publisher
           persist-credentials: false
       - name: Validate daily freshness and full-month TOP500 coverage
@@ -277,7 +277,7 @@ jobs:
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-expansion32.php
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 0bd43bf239fe6d216d11f18b29185461b5dbdeeb28460a265b9b637e683132df
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = cf4111535076580102dc215b85418c80aaee155582bface704a21c2e66a63c32
           python3 tests/monitor_price_hook_workflow_test.py
           echo ANYTOUR_TOP500_MONTHLY_TOOLING_OK
 
@@ -330,7 +330,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: b5067f8876711f3d107d7fc7ffc0d0b95f6aa7ab
+          ref: 0c25cce4ae3507c56b99218eff0659dc362b4b35
           path: hotel-price-publisher
           persist-credentials: false
       - name: Bundle the reviewed existing publisher callback
@@ -339,7 +339,7 @@ jobs:
           set -euo pipefail
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 0bd43bf239fe6d216d11f18b29185461b5dbdeeb28460a265b9b637e683132df
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = cf4111535076580102dc215b85418c80aaee155582bface704a21c2e66a63c32
 
       - name: Prepare unchanged server connection and host pin
         id: price_connection
@@ -386,7 +386,7 @@ jobs:
           repo=pyatkoff/poisk-turov-test
           app=pyatkoff/max-search-bot
           test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
-          bundle_sha=0bd43bf239fe6d216d11f18b29185461b5dbdeeb28460a265b9b637e683132df
+          bundle_sha=cf4111535076580102dc215b85418c80aaee155582bface704a21c2e66a63c32
           handoff="$(gh api "repos/$app/issues/comments/7336465222")"
           handoff_updated="$(jq -er .updated_at <<< "$handoff")"
           [[ "$handoff_updated" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
