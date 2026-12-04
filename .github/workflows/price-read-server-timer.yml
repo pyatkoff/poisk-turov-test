@@ -1,4 +1,4 @@
-name: Read one native TOP500 slot for PRICE
+name: Verify post-publication PRICE against three public feeds
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -6,24 +6,11 @@ on:
 permissions:
   contents: read
 jobs:
-  native:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '62fc78d53490bbf1657bc704b9338486cf93c46c'
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '590654f6739c5e8ca9afdc7e6ec85f5b0ed32c6e'
     runs-on: ubuntu-latest
-    timeout-minutes: 125
+    timeout-minutes: 12
     steps:
-      - name: Wait for the specified minute before communicating with the server
-        shell: bash
-        run: |
-          set -euo pipefail
-          slot=1796381100
-          while :; do
-            now=$(date -u +%s)
-            remaining=$((slot - now))
-            if (( remaining <= 0 )); then break; fi
-            if (( remaining > 30 )); then remaining=30; fi
-            sleep "$remaining"
-          done
-          (( now < slot + 1860 ))
       - name: Prepare unchanged server connection and host pin
         env:
           KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
@@ -49,144 +36,631 @@ jobs:
             if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
-      - name: Read the exact slot from the native timer files
+
+      - name: Fetch the exact source contract for independent public verification
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: 5f6b995290c4400571bc102614822d4a13c602ae
+          path: price-publisher-source
+          persist-credentials: false
+      - name: Verify the three public feeds against the saved source
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
         shell: bash
         run: |
           set -euo pipefail
-          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
+          audit="$RUNNER_TEMP/price-independent-audit"
+          mkdir -m 700 -- "$audit"
+          source=price-publisher-source/tools/direct_demand/operations
+          cp "$source/monitor-price-contract.php" "$source/monitor-price-expanded-roster-20261111.json.gz" "$audit/"
+          cat > "$audit/validate.php" <<'PHP'
+          <?php
+          require __DIR__.'/monitor-price-contract.php';
+          [$batches, $now] = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+          $result = [];
+          foreach ($batches as [$url, $batch]) {
+              $base = $batch + ['sourceUrl' => $url];
+              unset($base['items']);
+              foreach ($batch['items'] as $item) {
+                  $id = $item['tourvisorHotelId'];
+                  if (($item['state'] ?? '') !== 'observed') {
+                      $result[$id] = ($item['state'] ?? '') === 'no_fresh_observation'
+                          ? null : ['error' => 'unknown_item_state'];
+                      continue;
+                  }
+                  try {
+                      $price = monitor_price_observation($base + ['item' => $item], $id, $now, false);
+                      $result[$id] = [$price['price'], $price['offer']['departureDate'], $price['observed_at'], $price['record_id']];
+                  } catch (Throwable $exception) {
+                      $result[$id] = ['error' => $exception->getMessage()];
+                  }
+              }
+          }
+          echo json_encode($result, JSON_THROW_ON_ERROR);
+          PHP
+          cat > "$audit/original.json" <<'JSON'
+          {"run_id":null,"job_id":null,"receipt_sha256":"4fbf6b9b34190d3c9d58c73dc38cbcb7131dfcc076c7dd55c5feed79f94c2d7f","status":"writer_receipt_unbound_registry_audit","writer_ok":null,"updated_pairs":null,"updates":{},"promoted":null}
+          JSON
+          base64 -d > "$audit/baseline.json.gz" <<'B64'
+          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
+          fSsaf3xu8Z+2+IWB82HkKU1VVVh4aCW0UC1lzqL5TlHn0g+qakNqmBNwvTFbzRjmp0mSONOoivW6LslDBfQuzz8ls3L0xPX/
+          NeaedsV2eemRbjFFGq+97zf3XWfMDwWsj0NXfSBbrnKB0YbUn2l4n07ZvTJa+1qq8wXOpKIYR6tk0wte9MvS1me/JexHsdh4
+          vrNYeFwTTbEo6VNp0y6cLPuivWJBMDecxnHCm5/nKl7xxrDtg2ksrf3Z+haUZGsjVfLN3LykRfcaqnf/4rFUdQ4P6nfMkeOX
+          IsAXP3AtTq8g/RwNlfCXPY4apr/iHDkuTo0rtDjX2vj1sZJ4cU1Ymqtdpus+N8CDVaVar/VJONCNN1ZqZrtQ6V1mk/K949La
+          4k5MWiPYe0O1sUa6cTLaNK+93d8KVO30uzVg+ZNO3D4fwx2rCvuSGtLpajbu0HS9NHoAlUxjO+RN2n5m22rk4NLILhy84e0R
+          1g6nLaskMIAGsyO9HmEm2wNk9Wy/TMmh7f47g8qFcX8n2a/HvkiOMOYDXDyerUpbu6lTyTfyUjVZM0b578ysvaexqwFtnJuS
+          cIDs3q+FajB03SiMBN2yIoVT2Z4F96yi5CBP3I01sCHsjbjSNGqe1xGGaU56NR6E2Gx74R130r3zWOt+en52alnz+ksrugJ7
+          vY4aSsftYH5rpjFTJzAAGFdcPIxO2rTAL3MzgCC1guWHKs5Npspi4rqJ8Utt4lQf0a7LP1wHx5WjDANjTMczTJcBUz+9b/T6
+          Z/lbV/TjU3MuMQGCqho7eqxYT2Rd09t5ZRHQH5lo7b2xBEM+eyYlxH0WIGak1Hy5HP1KptZrCRNfBzT8tjTo2lY94LNsaNmn
+          twoEPGOfXkwnb+P6bz/HBCN+803K5cr3GFz8KKCeWiP2uU2YRjJPersK0uIZN0VJHxnaS1VxjuIZv0vZjnYglzjJcq25/Gll
+          BEGUeWhis2ToFjWjOToFAY0lxa871DvllgFK/EW1UdpjN+gGpcVGWlmrz5pgAqaIKPK8KUnKT+/Dy5RmbezRXWcRiQxwUeKX
+          nvszIRzDaqRUjriY0pyrSqIZWUbprb6tZygsXWH3vDPmc3ufwLBL0gs5+qeVAQqDpMdWbxU6mpkvUWaSTc5Wlugeap8pv8+j
+          cKapnBh12EUx65GUWG93+GqRlz2qBPu9gGnU2kCBnPXol9Z0I3Ve5jAOffkWXzvxUKFzMURgmIMLm/ZTS5MICODEYw7Vs8WJ
+          E92o+ZzblAoSYT37HkPaI8vYE42uUhI+hbhL8Rohw95Yf6gMu9SzphDMymqkl0s/syxyQwtdLHHQ4TBPi8lzvl8JJbgCeq1/
+          /GUtWxDn3eXTp/TEGghVIdoeZRaIXjhEY4z/vg91zFT4QqLGerRYo56LPKYwPZIgprC+7itkPHus9EECdbqq4dlajZ6VXNyI
+          5+vZ5bfLlGvPn0Zno5GQunTSWWeCddpAZSyWYXs2lWQwQwf7hsbaqUKu09PYsXtD2Zk1Q8FeN5/Sc/fOZRfZQiO5a67pSCMV
+          7M0J3Oko+oKhLPK258p8eyRzDRqP3EfWli9cf2m93PsJerrHNj9bIrX3az4q2+29fFjc/aGnmRrLUo/CtoBL9CSq7TeVjmJo
+          TB2hKHA/zS0IrsvS1qMqgQ3D9mbjWqtzykyM2et+bsyGUtnRAwKJb2XJ0UB4EzJF1RMjsB29JSDu0TSuxX17E6XBczaBgcy3
+          VNnznOr7kJPaftpzsF3fdCLeU8dBxvMHfeuXFG1q0d37h3bAu5UlqvY8ys0AR0tbE6t2KFnKmehw7xRRM/589FzJwbpBqWXF
+          RxdFtLTCd67jEvTFLZ5ycCUFrbckGIMOfLtlHuCI7mUtZnBXiP1I0mIUQuVu6ps5neWsYV+QEp1tvfufjH3Amg6I+PtivOkc
+          4JrnBquEaIwwtpeXbbOLOe7Oewgpmm676NKojTYwGi0wWsAAaRpdszEWSyaI9qpSW2OZTdDTO7j40+gJK6wuAswsvNuGeK36
+          Y5dg0Zt8IURz9R2UX+gmKUQpuEBizPlIOjnLDbm2wN5uwgeY3y/JmW4yTXRDY9FAMy4Ern16YgXdSXH/tNySl+vTErZgiBky
+          wIMzXu//4kXI1lZa+Q6U+rRVPNn8yt1qLQWq1RwVZHntnwe1nnkr5ikySUb2CvQsfbqL3OQcyn4AM+keOiuYcm9A8B3mtK/G
+          W6UyaWdr0jhoS99qA3xpM5NgL+NY1+Mgt4+8R930JsPjKnqfpBHEPR5dm4O0kBClSHoBAJacUL4FAG56b+pe3wvvAc+gm9fD
+          sycAflWERl+YOSc7MlaU9mw292n32Qn3ULvjV7K8BQQzgwq3ykjA6KZSAvYsvFryJHuynZ/UHqr5NBTdp909yAxVwpgBzuY8
+          MZH2qQ0E5SjAq1U0uC/fLzeWPQWqYemumuPbkX9CNTjR/kTTTSxy01tayt7Hc1OSbzLsSuXmB3LXxntPJGS8C5yiVFsyPs7b
+          W6XSL2ooLt8hHWaTbwrTJ1OIwVQgq9j+HeUm+iPNvvINCYVugkNW2JuIWp6+lxa7IUOIyJ5l6yH5XiHUo9o/I5V9ro6paUbf
+          G2C81nvBpih8cvox9UrKv518276mt7W5/tl7SdYSkgIfgPXEK66aaG+gjDBK7hEKnP1SiyYBbJ9k8GWHaFprSwf8hIH4U6Ey
+          4Lz8JrWuVEuUDzJhgbv+eq0hTMqL91Nu2EvdI+NUy+Kv7zS1t66E8LRMwWjDb/wSXhvN/CIu7sHZviDN/eI9UOZbQHv/4TOo
+          aP8D5ZsfFL4JKkrZW1G7IQ7m/Q0vRW58wL2qkHJTEaeU9m8UxLNNjWqhG8G/wSY9wJe98ULeD4KoAPHNht+EZHADf9bS/Rt/
+          RvbProN/y80z9jGkn9F+b1Hwhoqa6O7z9hTVG8de9UY8Pm3st5jD3q/y68L7/y77BXQTALvg392hm5PTmyoOptaFZ1cgsL/a
+          FTrY+whCN/tNtg8mSlK+6fZ4o+pqluVGCUrW/d2GvD+MG23jTv32M7joLTnm7n7t72Nt9bC/EzfnLVHxM/3g//1/fRGEAizY
+          AAA=
+          B64
+          cat > "$audit/current-audit.py" <<'PY'
+          from collections import Counter
+          from concurrent.futures import ThreadPoolExecutor
+          from datetime import datetime, timedelta
+          from decimal import Decimal, InvalidOperation
+          from pathlib import Path
+          from urllib.parse import urlencode, urlsplit
+          from urllib.request import Request, urlopen
+          from xml.etree import ElementTree as ET
+          from zoneinfo import ZoneInfo
+          import gzip
+          import hashlib
+          import json
+          import re
+          import subprocess
+          import sys
+
+          HERE = Path(__file__).resolve().parent
+          MSK = ZoneInfo('Europe/Moscow')
+          ID = re.compile(r'(max|tg)_([1-9]\d*)\Z')
+          DEPART = re.compile(r'Вылет[^\n]*?(\d{2}\.\d{2}\.\d{4})')
+          OBS = re.compile(r'Цена найдена мониторингом (\d{2}\.\d{2}\.\d{4}),?\s+(\d{2}:\d{2})\s+МСК')
+          FEEDS = ['max', 'telegram', 'all']
+
+          def signature(node):
+              desc = node.findtext('description') or ''
+              price = (node.findtext('price') or '').strip()
+              amount = None
+              if price:
+                  value = Decimal(price)
+                  if not value.is_finite() or value < 0:
+                      raise ValueError('invalid XML amount')
+                  if value:
+                      amount = format(value.normalize(), 'f')
+              dep = DEPART.search(desc)
+              obs = OBS.search(desc)
+              date = datetime.strptime(dep[1],'%d.%m.%Y').date().isoformat() if dep else None
+              stamp = datetime.strptime(' '.join(obs.groups()),'%d.%m.%Y %H:%M').replace(tzinfo=MSK).isoformat() if obs else None
+              return (amount, date, stamp)
+
+          def get(url, limit=4100000):
+              req = Request(url,headers={'Cache-Control':'no-cache','User-Agent':'AnyTour PRICE independent readback'})
+              with urlopen(req,timeout=30) as response:
+                  if urlsplit(response.geturl()).netloc != urlsplit(url).netloc or urlsplit(response.geturl()).scheme != 'https':
+                      raise ValueError('unexpected read destination')
+                  body = response.read(limit+1)
+              if len(body)>limit:
+                  raise ValueError('read exceeded size limit')
+              return body
+
+          def parse_xml(name,raw):
+              if b'<!DOCTYPE' in raw.upper() or b'<!ENTITY' in raw.upper():
+                  raise ValueError('unsupported XML declaration')
+              root = ET.fromstring(raw)
+              offers=root.findall('./shop/offers')
+              if root.tag != 'yml_catalog' or len(offers)!=1:
+                  raise ValueError('invalid XML catalogue structure')
+              entries = {}
+              for node in offers[0].findall('./offer'):
+                  oid = node.get('id','')
+                  parsed = ID.fullmatch(oid)
+                  if not parsed or oid in entries or (name!='all' and parsed[1] != {'max':'max','telegram':'tg'}[name]):
+                      raise ValueError('invalid or duplicate offer ID')
+                  node.tail = None
+                  entries[oid] = (signature(node),hashlib.sha256(ET.tostring(node)).hexdigest())
+              return entries
+
+          def xml(name):
+              try:
+                  raw = get('https://app.anytoour.ru/feed/hotel-posts-'+name+'.xml')
+                  return name, (parse_xml(name,raw),hashlib.sha256(raw).hexdigest())
+              except (TimeoutError,OSError,ValueError,ET.ParseError,InvalidOperation) as err:
+                  print('PRICE_PUBLIC_READ_FAILED',name,type(err).__name__,file=sys.stderr,flush=True)
+                  return name, ({},None)
+
+          def load_feeds():
+              with ThreadPoolExecutor(3) as pool:
+                  return dict(pool.map(xml,FEEDS))
+
+          def source_batch(ids,begin):
+              next_year = begin.date().replace(year=begin.year+1,day=1)
+              args = [(f'tourvisorHotelIds[{i}]', h) for i,h in enumerate(ids)] + [
+                  ('departureId',1),('dateFrom',str(begin.date()+timedelta(days=1))),('dateTo',str(next_year-timedelta(days=1)))]
+              url = 'https://anytoour.ru/data/hotel-monitor-prices-read-v1.php?'+urlencode(args)
+              try:
+                  data = json.loads(get(url))
+                  scope=data['scope']
+                  if not (data['ok'] is True and data['format']=='anytour-hotel-monitor-prices-v1' and data['identityNamespace']=='tourvisor'
+                          and data['timeBasis']=='database-relative; stored observation timezone is not asserted'
+                          and data['source']=='scheduled_monitor' and data['observationWindowHours']==36
+                          and set(scope['tourvisorHotelIds'])==set(ids) and scope['departureId']==1 and scope['currency']=='RUB'
+                          and scope['adults']==2 and scope['childrenCount']==0 and scope['nightsFrom']==5 and scope['nightsTo']==14
+                          and data['writes']==data['supplierRequests']==0 and len(data['items'])==len(ids)
+                          and {v['tourvisorHotelId'] for v in data['items']}==set(ids)):
+                      raise ValueError('source identity contract')
+                  return url,data
+              except (TimeoutError,OSError,ValueError,KeyError,TypeError) as err:
+                  print('PRICE_SOURCE_RETRY',type(err).__name__,len(ids),file=sys.stderr,flush=True)
+                  return None
+
+          def source_source(ids,begin):
+              received=set()
+              batches=[]
+              for size in (15,8,1):
+                  todo=sorted(ids-received)
+                  if not todo or (size==1 and len(todo)>125):
+                      break
+                  chunks=[todo[i:i+size] for i in range(0,len(todo),size)]
+                  with ThreadPoolExecutor(3) as pool:
+                      for item in pool.map(lambda c:source_batch(c,begin),chunks):
+                          if item:
+                              batches.append(item)
+                              received.update(v['tourvisorHotelId'] for v in item[1]['items'])
+              return batches
+
+          def validate(batches,now):
+              if not batches:
+                  return {}
+              p = subprocess.run(['php',str(HERE/'validate.php')],input=json.dumps([batches,int(now.timestamp())]).encode(),
+                                 stdout=subprocess.PIPE,check=True)
+              return {int(k):v for k,v in json.loads(p.stdout).items()}
+
+          def msk_range(stamp,now):
+              v=datetime.fromisoformat(stamp.replace('Z','+00:00'))
+              if v.tzinfo is None:
+                  raise ValueError('observation time has no zone')
+              return now-timedelta(hours=36)<v<=now
+
+          def kind(sig,now):
+              amount,dep,stamp=sig
+              if dep and dep<now.date().isoformat():
+                  return 'past'
+              if amount is None:
+                  return 'no_amount'
+              return 'fresh' if dep and stamp and msk_range(stamp,now) else 'stale'
+
+          def collect_ids(feeds):
+              return {int(ID.fullmatch(k)[2]) for entries,_ in feeds.values() for k in entries}
+
+          def main():
+              base_raw=gzip.decompress((HERE/'baseline.json.gz').read_bytes())
+              baseline={int(k):tuple(v) for k,v in json.loads(base_raw).items()}
+              roster={row['tourvisor_hotel_id'] for row in json.loads(gzip.decompress(
+                  (HERE/'monitor-price-expanded-roster-20261111.json.gz').read_bytes()))['rows']}
+              assert len(baseline)==1055 and len(roster)==1000 and roster<=baseline.keys()
+              original=json.loads((HERE/'original.json').read_text())
+              begin=datetime.now(MSK)
+              pre=load_feeds()
+              ids=set(baseline)|roster|collect_ids(pre)|{int(h) for h in original['updates']}
+              batches=source_source(ids,begin)
+              final=load_feeds()
+              if collect_ids(final)-ids:
+                  extra=collect_ids(final)-ids
+                  batches+=source_source(extra,begin)
+                  ids.update(extra)
+              complete_feeds=all(digest for _,digest in final.values())
+              final_ids=collect_ids(final)
+              now=datetime.now(MSK)
+              src=validate(batches,now)
+              states=('past','no_amount','stale','fresh')
+              tracked=('source_fresh','source_fresh_in_writer','source_and_public_fresh','exact_latest_source_and_all_feeds',
+                       'original_pair_verified_at_latest_source_and_all_feeds','original_pair_public_signature_matches',
+                       'source_unread','public_changed_vs_baseline','fresh_source_public_unverified','feed_membership_missing',
+                       'platform_combined_mismatch','max_telegram_price_mismatch','known_absent_from_all_public_feeds',
+                       'source_fresh_in_current_public_union','source_unread_in_current_public_union')
+              counts=Counter(dict.fromkeys([*tracked,*(group+'_'+kind for group in ('public','pending','outside') for kind in states)],0))
+              groups={}
+              def add(key,h):
+                  groups.setdefault(key,[]).append(h)
+                  counts[key]+=1
+              updates={int(k):v for k,v in original['updates'].items()}
+              exact_ids=set()
+              fresh_ids=set()
+              assert all(h in ids for h in updates)
+              for h in sorted(ids):
+                  k='max_'+str(h); t='tg_'+str(h)
+                  four=[final['max'][0].get(k),final['telegram'][0].get(t),final['all'][0].get(k),final['all'][0].get(t)]
+                  public_sig=None
+                  if complete_feeds and all(o is None for o in four):
+                      add('known_absent_from_all_public_feeds',h)
+                  elif any(o is None for o in four):
+                      add('feed_membership_missing',h)
+                  elif four[0]!=four[2] or four[1]!=four[3]:
+                      add('platform_combined_mismatch',h)
+                  elif four[0][0]!=four[1][0]:
+                      add('max_telegram_price_mismatch',h)
+                  else:
+                      public_sig=four[0][0]
+                      state=kind(public_sig,now)
+                      add('public_'+state,h)
+                      if baseline.get(h)!=public_sig:
+                          add('public_changed_vs_baseline',h)
+                  original_signature_matches=False
+                  if h in updates and public_sig:
+                      u=updates[h]
+                      original_stamp=datetime.fromisoformat(u['observed'].replace('Z','+00:00')).astimezone(MSK).replace(second=0,microsecond=0)
+                      original_signature=(format(Decimal(str(u['amount'])).normalize(),'f'),u['departure'],original_stamp.isoformat())
+                      original_signature_matches=public_sig==original_signature
+                      if original_signature_matches:
+                          add('original_pair_public_signature_matches',h)
+                  v=src.get(h)
+                  unread=(h not in src) or isinstance(v,dict)
+                  if unread:
+                      add('source_unread',h)
+                      if h in final_ids:
+                          add('source_unread_in_current_public_union',h)
+                  if not isinstance(v,list) or not msk_range(v[2],now):
+                      continue
+                  fresh_ids.add(h)
+                  add('source_fresh',h)
+                  if h in final_ids:
+                      add('source_fresh_in_current_public_union',h)
+                  if h in roster:
+                      add('source_fresh_in_writer',h)
+                  normalized=(format(Decimal(str(v[0])).normalize(),'f'),v[1],
+                              datetime.fromisoformat(v[2].replace('Z','+00:00')).astimezone(MSK).replace(second=0,microsecond=0).isoformat())
+                  exact=public_sig==normalized and kind(public_sig,now)=='fresh'
+                  if exact:
+                      exact_ids.add(h)
+                      add('exact_latest_source_and_all_feeds',h)
+                  elif public_sig:
+                      add(('pending_' if h in roster else 'outside_')+kind(public_sig,now),h)
+                  else:
+                      add('fresh_source_public_unverified',h)
+                  if public_sig and kind(public_sig,now)=='fresh':
+                      add('source_and_public_fresh',h)
+                  if original_signature_matches and exact and updates[h]['record_id']==v[3] and Decimal(str(updates[h]['amount']))==Decimal(str(v[0])):
+                      add('original_pair_verified_at_latest_source_and_all_feeds',h)
+              unknown_public=sum(counts[n] for n in ('feed_membership_missing','platform_combined_mismatch','max_telegram_price_mismatch'))
+              meta={n:{'offers':len(x) if digest else None,'sha256':digest,
+                       'changed_during_source_read':digest!=pre[n][1] if digest and pre[n][1] else None} for n,(x,digest) in final.items()}
+              public_union=len(final_ids) if complete_feeds else None
+              full_numerators={'all_saved_fresh':counts['source_fresh'] if complete_feeds and not counts['source_unread'] else None,
+                               'saved_fresh_in_current_public_registry':counts['source_fresh_in_current_public_union']
+                                 if complete_feeds and not counts['source_unread_in_current_public_union'] else None,
+                               'all_public_by_state':{state:counts['public_'+state] for state in states} if complete_feeds and not unknown_public else None,
+                               'saved_fresh_in_verification_set':counts['source_fresh'] if not counts['source_unread'] else None,
+                               'all_public_fresh':counts['public_fresh'] if complete_feeds and not unknown_public else None,
+                               'all_source_and_public_fresh':counts['source_and_public_fresh']
+                                 if not counts['source_unread_in_current_public_union'] and complete_feeds and not unknown_public else None,
+                               'all_exact_saved_minima_and_public':counts['exact_latest_source_and_all_feeds']
+                                 if not counts['source_unread'] and complete_feeds and not unknown_public else None}
+              writer_bound=type(original['updated_pairs']) is int
+              if writer_bound and original['updated_pairs']!=len(updates):
+                  raise ValueError('original acknowledgement count disagrees with updates')
+              baseline_digests={'max':'25371d56970e6d2aa2f8af769d2d68c124e37064fc43cb73a13938c958d5fd06','telegram':'3fff0b84e257eeaa4ebd3de2d5c5781562a75c94bdd8b57d59dee6516069304b','all':'9310e154690d269bb7dfd88cba799ecfc2e6235d72a9bf2c736b20d45a7bc44b'}
+              original_counts=dict(counts)
+              if not writer_bound:
+                  for label in ('original_pair_public_signature_matches','original_pair_verified_at_latest_source_and_all_feeds'):
+                      original_counts[label]=None
+              print('PRICE_FEED_AUDIT '+json.dumps({'started_msk':begin.isoformat(),'finished_msk':now.isoformat(),
+                  'source_checked_asof_msk':now.isoformat(),'baseline_registry_hotels':len(baseline),'registry_hotels':public_union,'writer_hotels':len(roster),
+                  'registry_basis':'union of public hotel IDs in three complete XML files','public_union_confirmed_ids':len(final_ids),
+                  'four_feed_entries_present':sum(all(k in final[n][0] for n,k in [('max','max_'+str(h)),('telegram','tg_'+str(h)),('all','max_'+str(h)),('all','tg_'+str(h))]) for h in final_ids) if complete_feeds else None,
+                  'complete_numerators':full_numerators,'counts_are_confirmed_from_readable_records':True,
+                  'verification_hotel_ids':len(ids),'feeds':meta,'counts':original_counts,'public_baseline':{'asof_msk':'2026-12-04T12:41:02+03:00','run':47308397624,'job':144957169632,'sha256':baseline_digests},
+                  'checked_source_hotels':len(ids)-counts['source_unread'],'unread_source_hotels':counts['source_unread'],
+                  'unknown_public_hotels':unknown_public,
+                  'source_response_offer_rows':sum(len(i.get('offers',[])) for _,d in batches for i in d['items']),
+                  'source_response_distinct_search_ids':len({offer['searchId'] for _,d in batches for i in d['items']
+                                    for offer in i.get('offers',[]) if offer.get('searchId')}),
+                  'original_run':original,'original_changed_price_ids':sorted(updates) if writer_bound else None,
+                  'original_ids_not_matched_to_published_signature':sorted(set(updates)-set(groups.get('original_pair_public_signature_matches',[]))) if writer_bound else None,
+                  'original_ids_not_matched_to_latest_source_and_public':sorted(set(updates)-set(groups.get('original_pair_verified_at_latest_source_and_all_feeds',[]))) if writer_bound else None,
+                  'original_acknowledgement_unavailable':original['updated_pairs'] is None,
+                  'original_writer_completed_successfully':original.get('writer_ok'),
+                  'reported_pairs_are_confirmed_acknowledgements_only':True,
+                  'observed_freshness_hours_strictly_less_than':36},ensure_ascii=False,separators=(',',':')),flush=True)
+              groups['all_public_hotel_ids']=sorted(final_ids)
+              groups['all_writer_roster_ids']=sorted(roster)
+              groups['original_changed_hotel_ids']=sorted(updates)
+              for label in ['all_public_hotel_ids','all_writer_roster_ids','source_fresh','public_fresh','source_and_public_fresh','exact_latest_source_and_all_feeds','public_past','public_stale','public_no_amount','original_changed_hotel_ids','public_changed_vs_baseline','original_pair_verified_at_latest_source_and_all_feeds','original_pair_public_signature_matches',
+                            'source_unread','known_absent_from_all_public_feeds','feed_membership_missing','platform_combined_mismatch','max_telegram_price_mismatch',
+                            'pending_past','pending_no_amount','pending_stale','pending_fresh','fresh_source_public_unverified',
+                            'outside_no_amount','outside_stale','outside_past']:
+                  identifiers=None if label.startswith('original_') and not writer_bound else groups.get(label,[])
+                  print('PRICE_HOTEL_IDS '+json.dumps({'type':label,'ids':identifiers},separators=(',',':')),flush=True)
+          if __name__=='__main__':
+              main()
+          PY
+          cat > "$audit/cycle.php" <<'PHP'
           <?php
           declare(strict_types=1);
-          
-          const SLOT = 1796381100;
-          const HORIZON = 1860;
-          const DATA = '/var/www/anytoour/data/www/anytoour.ru/data';
-          const RECEIPTS = '/var/www/anytoour/data/hotel-price-monitor';
-          
-          function emit(string $kind, array $fields): void {
-              echo $kind, ' ', json_encode($fields + ['read_at'=>gmdate('c')], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;
-              flush();
+
+          function cycle_check(bool $ok, string $reason): void {
+              if (!$ok) throw new DomainException($reason);
           }
-          
-          function verifyInstalledFiles(): void {
-              $files = [
-                  'hotel-price-timer-v1.php' => '4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51',
-                  'monitor-price-hook.php' => '0046baa9b81d3dc46461c89ed38f9b91beb16306823a4bd0a82a52c376e48a4f',
-              ];
-              foreach ($files as $name=>$expected) {
-                  $path = DATA.'/'.$name;
-                  clearstatcache(true,$path);
-                  if (realpath($path)!==$path || !is_file($path) || is_link($path) || hash_file('sha256',$path)!==$expected)
-                      throw new RuntimeException('installed_file_changed_'.$name);
+
+          function cycle_attempts(array $rows, array $receipt, int $begin, int $end): array {
+              cycle_check(count($rows)===$receipt['logical_processed'], 'attempt_count_mismatch');
+              $lookup=[]; $members=[]; $targets=[]; $failBySid=[]; $withoutSid=0;
+              foreach ($rows as $a) {
+                  $id=(int)$a['id']; $sid=(int)$a['search_id']; $key=$a['target_key'];
+                  cycle_check($id>0 && !isset($members[$id]) && !isset($targets[$key])
+                      && $a['criterion']==='hotel_batch' && str_starts_with($key,'monthly:')
+                      && in_array($a['status'],['success','empty','timeout','failure'],true)
+                      && (int)$a['start_ts']<=(int)$a['end_ts'] && (int)$a['end_ts']>=$begin && (int)$a['end_ts']<=$end, 'attempt_identity_unproved');
+                  $hotels=json_decode($a['hotel_ids_json'],true,32,JSON_THROW_ON_ERROR);
+                  cycle_check(is_array($hotels) && count($hotels)>0 && count($hotels)<=30,'attempt_hotel_scope_unproved');
+                  $failed=$a['status']==='failure';
+                  if ($sid===0) {
+                      // No supplier search was obtained. The native collector cannot insert observations
+                      // for this attempt without first binding a positive ID.
+                      cycle_check($a['search_id']===null && $failed && (int)$a['start_ts']>=$begin
+                          && (int)$a['rows_received']===0 && (int)$a['observations_written']===0,'unproved_zero_search_failure');
+                      ++$withoutSid;
+                  } else {
+                      cycle_check($sid>0 && (!isset($failBySid[$sid]) || $failBySid[$sid]===$failed),'mixed_physical_search_outcome');
+                      $failBySid[$sid]=$failed;
+                  }
+                  $inTarget=[];
+                  foreach ($hotels as $h) {
+                      cycle_check(is_int($h) && $h>0 && !isset($inTarget[$h])
+                          && ($sid===0 || !isset($lookup[$sid][$h])),'ambiguous_search_hotel_membership');
+                      $inTarget[$h]=true;
+                      if ($sid>0) $lookup[$sid][$h]=$id;
+                  }
+                  $targets[$key]=true; $members[$id]=$a;
               }
+              $missingPhysical=$receipt['processed']-count($lookup);
+              // Multi-member groups without a search ID have no durable grouping key.
+              // Accept only a unique partition (all one group or all singleton groups).
+              cycle_check($withoutSid===0 ? $missingPhysical===0 :
+                  ($missingPhysical===1 || $missingPhysical===$withoutSid),'distinct_search_count_mismatch');
+              cycle_check(count(array_filter($failBySid))+$missingPhysical===($receipt['failed']??0),'physical_failure_count_mismatch');
+              return [$lookup,$members];
           }
-          
-          function readReceipt(string $name): array {
-              $path = RECEIPTS.'/'.$name.'.json';
-              clearstatcache(true,$path);
-              if (realpath($path)!==$path || !is_file($path) || is_link($path)) throw new RuntimeException('bad_receipt_path');
-              $raw = file_get_contents($path,false,null,0,262145);
-              if (!is_string($raw) || strlen($raw)>262144 || !str_ends_with($raw,"\n")) throw new RuntimeException('bad_receipt_bytes');
-              $row = json_decode($raw,true,32,JSON_THROW_ON_ERROR);
-              if (!is_array($row) || !isset($row['started_at'],$row['finished_at'],$row['state'],$row['exit'])) throw new RuntimeException('bad_receipt_fields');
-              return [$row,hash('sha256',$raw)];
-          }
-          
-          function utcStamp(string $stamp): int {
-              $value = strtotime($stamp);
-              if ($value===false || gmdate('c',$value)!==$stamp) throw new RuntimeException('bad_native_utc_stamp');
-              return $value;
-          }
-          
-          function sqlBusy(PDO $db): bool {
-              $value = $db->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1') IS NOT NULL")->fetchColumn();
-              if (!in_array((string)$value,['0','1'],true)) throw new RuntimeException('missing_sql_lock_state');
-              return (string)$value==='1';
-          }
-          
-          function checkCollection(array $row): array {
-              $keys = ['processed','logical_processed','observations_written','failed','partial'];
-              $counts = [];
-              foreach ($keys as $key) {
-                  $value = $row['result'][$key]??null;
-                  if (!is_int($value) || $value<0) throw new RuntimeException('invalid_collection_counts');
-                  $counts[$key] = $value;
+
+          function cycle_rows(array $lookup,array $members,iterable $rows,array $result,int $begin,int $end): array {
+              $written=[]; $hotels=[]; $seenSearch=[]; $checked=0; $matched=0;
+              foreach ($rows as $o) {
+                  if (++$checked>125000) throw new DomainException('bounded_observation_limit');
+                  $sid=(int)$o['search_id'];
+                  if ($o['source']!=='scheduled_monitor' || !isset($lookup[$sid])) continue;
+                  $h=(int)$o['hotel_id']; $id=$lookup[$sid][$h]??null;
+                  cycle_check($id!==null,'search_hotel_outside_attempts');
+                  $a=$members[$id];
+                  cycle_check((int)$o['observe_ts']>=max($begin,(int)$a['start_ts']) && (int)$o['create_ts']>=$begin &&
+                      (int)$o['observe_ts']<=(int)$o['create_ts'] && (int)$o['create_ts']<=(int)$a['end_ts'] &&
+                      (int)$o['create_ts']<=$end && (int)$o['departure_id']===(int)$a['departure_id']
+                      && (int)$o['country_id']===(int)$a['country_id'],'observation_outside_original_attempt');
+                  $written[$id]=($written[$id]??0)+1; $hotels[$h]=true; $seenSearch[$sid]=true; ++$matched;
               }
-              if (!(($row['state']==='collected' && $row['exit']===0 && $counts['failed']===0) || ($row['state']==='partial' && $row['exit']===2 && $counts['failed']>0)))
-                  throw new RuntimeException('native_terminal_state_mismatch');
-              if ($counts['processed']>100 || $counts['partial']>$counts['processed'] || $counts['failed']>$counts['processed']) throw new RuntimeException('invalid_collection_counts');
-              return $counts;
-          }
-          
-          try {
-              if (time()<SLOT || time()>=SLOT+HORIZON) throw new RuntimeException('outside_observation_period');
-              verifyInstalledFiles();
-              require_once DATA.'/db-v1.php';
-              $db = v2_data_db();
-              $busy = sqlBusy($db);
-              emit('NATIVE_SLOT_BEGIN',['slot'=>gmdate('c',SLOT),'stop_at'=>gmdate('c',SLOT+HORIZON),
-                  'timer_sha256'=>'4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51','bundle_sha256'=>'0046baa9b81d3dc46461c89ed38f9b91beb16306823a4bd0a82a52c376e48a4f','sql_busy'=>$busy]);
-              while (time()<SLOT+HORIZON) {
-                  [$check,$checkHash] = readReceipt('last-check');
-                  [$collection,$collectionHash] = readReceipt('last-collection');
-                  $checkStart = utcStamp($check['started_at']);
-                  $start = utcStamp($collection['started_at']);
-                  if ($start>=SLOT && $start<SLOT+60) {
-                      $finish = utcStamp($collection['finished_at']);
-                      // The timer atomically replaces last-check first, then last-collection.
-                      // A replacement can occur between our two file reads.
-                      if ($checkStart<$start) {
-                          [$check,$checkHash] = readReceipt('last-check');
-                          $checkStart = utcStamp($check['started_at']);
-                      }
-                      if ($finish<$start || $finish>time() || $checkStart<$start || ($checkStart===$start && !hash_equals($checkHash,$collectionHash)))
-                          throw new RuntimeException('native_terminal_evidence_mismatch');
-                      $counts = checkCollection($collection);
-                      verifyInstalledFiles();
-                      $busy = sqlBusy($db);
-                      $remaining = $start+1500-time();
-                      emit('NATIVE_SLOT_TERMINAL',['started_at'=>$collection['started_at'],'finished_at'=>$collection['finished_at'],
-                          'state'=>$collection['state'],'exit'=>$collection['exit'],'duration_seconds'=>$finish-$start,'original_sha256'=>$collectionHash,
-                          'collector_run_id'=>'native-top500:'.hash('sha256',$collection['started_at']),'counts'=>$counts,
-                          'strict_admission_cutoff'=>gmdate('c',$start+1500),'cycle_deadline'=>gmdate('c',$start+1800),
-                          'seconds_to_cutoff_when_finished'=>$start+1500-$finish,'seconds_to_cutoff_now'=>$remaining,'sql_busy'=>$busy,
-                          'source_counts_usable'=>$counts['processed']>0 && $counts['logical_processed']>0 && $counts['observations_written']>0]);
-                      exit(0);
-                  }
-                  if ($checkStart>=SLOT && $checkStart<SLOT+60 && !isset($check['result'])) {
-                      $finish = utcStamp($check['finished_at']);
-                      if ($finish<$checkStart || $finish>time() || !in_array($check['state'],['recent','busy','failed'],true))
-                          throw new RuntimeException('unexpected_timer_state');
-                      verifyInstalledFiles();
-                      emit('NATIVE_SLOT_CHECK_ONLY',['started_at'=>$check['started_at'],'finished_at'=>$check['finished_at'],
-                          'state'=>$check['state'],'exit'=>$check['exit'],'check_sha256'=>$checkHash,'sql_busy'=>sqlBusy($db)]);
-                      exit($check['state']==='failed' ? 1 : 0);
-                  }
-                  if ($checkStart>=SLOT+60 || $start>=SLOT+60) {
-                      emit('NATIVE_SLOT_SUPERSEDED',['slot'=>gmdate('c',SLOT),'check_start'=>$check['started_at'],
-                          'collection_start'=>$collection['started_at'],'sql_busy'=>sqlBusy($db)]);
-                      exit(1);
-                  }
-                  $currentBusy = sqlBusy($db);
-                  if ($currentBusy!==$busy) {
-                      $busy=$currentBusy;
-                      emit('NATIVE_SLOT_LOCK',['slot'=>gmdate('c',SLOT),'sql_busy'=>$busy]);
-                  }
-                  sleep(min(6,max(0,SLOT+HORIZON-time())));
+              cycle_check($matched===$result['observations_written'],'original_insert_total_mismatch');
+              foreach ($members as $id=>$a) {
+                  $rowsHere=$written[$id]??0;
+                  $cumulative=(int)$a['observations_written'];
+                  cycle_check($rowsHere<=$cumulative && ((int)$a['start_ts']<$begin || $rowsHere===$cumulative),'attempt_insert_total_mismatch');
               }
-              emit('NATIVE_SLOT_NOT_OBSERVED',['slot'=>gmdate('c',SLOT),'sql_busy'=>sqlBusy($db)]);
-              exit(1);
-          } catch (Throwable $error) {
-              $label=$error->getMessage();
-              if (!preg_match('/\A[a-z][a-z0-9_.-]{0,90}\z/D',$label)) $label='native_read_failed';
-              emit('NATIVE_SLOT_STOP',['reason'=>$label,'exception'=>get_class($error)]);
-              exit(1);
+              $ids=array_keys($hotels); sort($ids,SORT_NUMERIC);
+              $resumed=[]; $new=[];
+              foreach ($members as $a) {
+                  $sid=(int)$a['search_id'];
+                  if ($sid===0) continue;
+                  if ((int)$a['start_ts']<$begin) $resumed[$sid]=true; else $new[$sid]=true;
+              }
+              cycle_check(array_intersect_key($resumed,$new)===[],'mixed_attempt_search_ownership');
+              return ['status'=>'verified','distinct_hotels'=>count($ids),'hotel_ids'=>$ids,'written_rows'=>$matched,
+                      'physical_searches'=>$result['processed'],'logical_attempts'=>count($members),
+                      'failed_physical_without_search_id'=>$result['processed']-count($lookup),
+                      'distinct_attempt_search_ids'=>count($lookup),'search_ids_with_new_rows'=>count($seenSearch),
+                      'new_search_ids'=>count($new),'resumed_search_ids'=>count($resumed),
+                      'resumed_logical_attempts'=>count(array_filter($members,fn($a)=>(int)$a['start_ts']<$begin))];
+          }
+
+          function cycle_run(string $expected,array &$originalTotals): array {
+              cycle_check((bool)preg_match('/^[a-f0-9]{64}$/D',$expected),'invalid_receipt_hash');
+              $dir='/var/www/anytoour/data/www/anytoour.ru/data';
+              $path='/var/www/anytoour/data/hotel-price-monitor/last-collection.json';
+              cycle_check(realpath($path)===$path && !is_link($path),'original_receipt_path_unavailable');
+              $raw=file_get_contents($path,false,null,0,262145);
+              cycle_check(is_string($raw) && strlen($raw)<=262144 && hash_equals($expected,hash('sha256',$raw)),'original_receipt_superseded');
+              $r=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+              $start=strtotime($r['started_at']??''); $end=strtotime($r['finished_at']??''); $result=$r['result']??[];
+              cycle_check($start!==false && $end!==false && $end>=$start,'invalid_receipt_times');
+              foreach (['processed','logical_processed','observations_written','failed'] as $key) {
+                  cycle_check(is_int($result[$key]??null) && $result[$key]>=0,'invalid_receipt_totals');
+              }
+              cycle_check(($r['state']==='collected' && $r['exit']===0 && $result['failed']===0)
+                  || ($r['state']==='partial' && $r['exit']===2 && $result['failed']>0),'unsupported_terminal_result');
+              $originalTotals=['receipt_written_rows'=>$result['observations_written'],'receipt_physical_searches'=>$result['processed'],
+                  'receipt_logical_attempts'=>$result['logical_processed'],'receipt_failed'=>$result['failed'],
+                  'started_at'=>$r['started_at'],'finished_at'=>$r['finished_at']];
+              cycle_check($end-$start<=2000 && ($result['page_gap_processed']??null)===0,'unsupported_cycle_scope');
+              cycle_check($result['processed']<=100 && $result['logical_processed']<=3000 && $result['observations_written']<=125000,'receipt_exceeds_bounded_read');
+              require_once $dir.'/db-v1.php';
+              $db=v2_data_db();
+              $db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
+              try {
+                  $max=(int)$db->query('SELECT MAX(id) FROM tour_matrix_collection_attempts')->fetchColumn();
+                  $a=$db->prepare("SELECT id,criterion,target_key,search_id,status,hotel_ids_json,departure_id,country_id,
+                      UNIX_TIMESTAMP(started_at) start_ts, UNIX_TIMESTAMP(finished_at) end_ts, rows_received, observations_written
+                      FROM tour_matrix_collection_attempts FORCE INDEX (PRIMARY)
+                      WHERE id BETWEEN ? AND ? AND finished_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?)
+                        AND (target_key LIKE 'monthly:%' OR target_key LIKE 'page_gap:%')");
+                  $a->execute([max(0,$max-4095),$max,$start,$end]);
+                  [$lookup,$members]=cycle_attempts($a->fetchAll(PDO::FETCH_ASSOC),$result,$start,$end);
+                  $sql="SELECT source,search_id,hotel_id,departure_id,country_id,UNIX_TIMESTAMP(observed_at) observe_ts,
+                             UNIX_TIMESTAMP(created_at) create_ts FROM tour_price_observations FORCE INDEX (idx_price_observed_at)
+                             WHERE observed_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) LIMIT 125001";
+                  if ($lookup!==[]) {
+                      $plan=$db->prepare('EXPLAIN '.$sql); $plan->execute([$start,$end]); $details=$plan->fetch(PDO::FETCH_ASSOC);
+                      cycle_check(is_array($details) && ($details['key']??'')==='idx_price_observed_at'
+                          && in_array($details['type'],['range','ref'],true),'bounded_index_plan_unavailable');
+                      $db->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY,false);
+                      $q=$db->prepare($sql); $q->execute([$start,$end]);
+                      try { $out=cycle_rows($lookup,$members,$q,$result,$start,$end); }
+                      finally { $q->closeCursor(); }
+                  } else {
+                      $out=cycle_rows($lookup,$members,[],$result,$start,$end);
+                  }
+                  return $out+['started_at'=>$r['started_at'],'finished_at'=>$r['finished_at']];
+              } finally { $db->rollBack(); }
+          }
+
+          if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {
+              $expected=$argv[1]??''; $readStarted=gmdate('c');
+              $unknown=['status'=>'unavailable','distinct_hotels'=>null,'hotel_ids'=>null,'written_rows'=>null,'physical_searches'=>null];
+              $originalTotals=[];
+              try { $out=cycle_run($expected,$originalTotals); }
+              catch (Throwable $e) { $out=$unknown+['reason'=>$e instanceof DomainException?$e->getMessage():'bounded_source_read_failed']; }
+              echo 'PRICE_ORIGINAL_CYCLE_HOTELS ',json_encode($out+$originalTotals+['original_cycle_hotel_ids'=>$out['hotel_ids'],'receipt_sha256'=>$expected,'independent_read_started_at'=>$readStarted,'independent_read_finished_at'=>gmdate('c')],JSON_THROW_ON_ERROR),PHP_EOL;
           }
           PHP
-      - name: Remove local connection files
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          tar -C "$audit" -cf - current-audit.py validate.php cycle.php baseline.json.gz original.json monitor-price-contract.php monitor-price-expanded-roster-20261111.json.gz |
+            ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'set -eu
+              umask 077
+              tmp=$(mktemp -d /tmp/price-feed-audit.XXXXXX)
+              trap "rm -rf -- \"$tmp\"" EXIT
+              tar -C "$tmp" -xf -
+              /usr/bin/timeout 40 /usr/bin/php -d display_errors=0 -d log_errors=0 "$tmp/cycle.php" 4fbf6b9b34190d3c9d58c73dc38cbcb7131dfcc076c7dd55c5feed79f94c2d7f || echo "PRICE_ORIGINAL_CYCLE_HOTELS_UNAVAILABLE timeout_or_transport_unknown"
+              python3 -u "$tmp/current-audit.py"
+            '
+      - name: Remove temporary connection files
         if: always()
         shell: bash
-        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
+        run: rm -f -- "$RUNNER_TEMP/price-receipt/log.txt" "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/native-receipt.json"
