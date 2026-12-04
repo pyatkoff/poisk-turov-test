@@ -378,6 +378,35 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
 """)
         php.chmod(0o755)
 
+    def test_native_dispatch_reuses_only_an_original_successful_main_job(self):
+        self.env.update(GITHUB_EVENT_NAME='workflow_dispatch', RECEIPT_SHA256=self.receipt)
+        prefix = 'repos/pyatkoff/poisk-turov-test/actions/'
+        runs = prefix + 'workflows/346454799/runs?event=push&head_sha=' + self.head + '&per_page=5'
+        jobs = prefix + 'runs/25/jobs?filter=latest&per_page=15'
+        original = dict(id=25, event='push', head_sha=self.head, head_branch='main',
+                        run_attempt=1, status='completed', conclusion='success')
+        validated = dict(name='validate', head_sha=self.head, run_attempt=1,
+                         status='completed', conclusion='success')
+        def check(run, job, accepted):
+            self.gh_output.write_text('')
+            self.records.write_text(json.dumps({runs: {'total_count': 1, 'workflow_runs': [run]},
+                                                jobs: {'total_count': 1, 'jobs': [job]}}))
+            proc = subprocess.run(['bash', '-c', step_shell('Read the original validation of this exact main revision')],
+                                  env=self.env, cwd=self.root, text=True, capture_output=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(self.gh_output.read_text(), 'accepted=true\n' if accepted else '')
+        check(original, validated, True)
+        for key, wrong in [('head_sha', 'c'*40), ('run_attempt', 2), ('event', 'pull_request'),
+                           ('head_branch', 'unrelated'), ('conclusion', 'failure')]:
+            check(dict(original, **{key: wrong}), validated, False)
+        for key, wrong in [('head_sha', 'c'*40), ('run_attempt', 2), ('name', 'collect-production'),
+                           ('conclusion', 'skipped'), ('status', 'in_progress')]:
+            check(original, dict(validated, **{key: wrong}), False)
+        source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
+        validation = source.split('\n  validate:\n', 1)[1].split('\n  collect-production:\n', 1)[0]
+        self.assertIn("if: github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 != ''", validation)
+        self.assertEqual(validation.count("if: steps.native_main_validation.outputs.accepted != 'true'"), 5)
+
     def window(self, **changes):
         expiry = datetime.now(timezone.utc) + timedelta(minutes=4)
         window = dict(purpose='native-top500-price', receipt_sha256=self.receipt,
