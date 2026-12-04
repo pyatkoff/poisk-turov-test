@@ -1,4 +1,4 @@
-name: Verify prepared PRICE journal and unchanged recovery
+name: Verify lazy PRICE source reads and unchanged journal recovery
 on:
   push:
     branches: ['audit/price-prepared-journal-20261204']
@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   verify:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event.before == 'dc298ec6fbef76f1415be583a1a22178c102eac0' && github.run_attempt == 1
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event.before == '5c86ad1a4d6059d46538ef431cbf6c5af4ecf2ce' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -14,17 +14,18 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: b5067f8876711f3d107d7fc7ffc0d0b95f6aa7ab
+          ref: f02df94c09aede3c501db2a67b3c4c3b1e522077
           persist-credentials: false
       - name: Validate the journal and package without production access
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 'b5067f8876711f3d107d7fc7ffc0d0b95f6aa7ab'
+          test "$(git rev-parse HEAD)" = 'f02df94c09aede3c501db2a67b3c4c3b1e522077'
           cd tools/direct_demand/operations
           php -l monitor-price-journal-preparation.php
           php -l monitor-price-after-collection.php
           php test-monitor-price-hook.php
+          php test-monitor-price-driver-reliability.php
           php test-monitor-price-reliability.php
           php test-monitor-price-tv1582-history.php
           php test-monitor-price-promoted-tail.php
