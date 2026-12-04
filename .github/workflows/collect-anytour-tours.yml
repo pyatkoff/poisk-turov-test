@@ -104,6 +104,9 @@ on:
   schedule:
     # Small resumable passes; each successful/empty target is refreshed once/24h.
     - cron: '7 * * * *'
+  workflow_run:
+    workflows: ['Read TOP500 due time and the next native receipt for PRICE']
+    types: [completed]
   workflow_dispatch:
     inputs:
       native_receipt_sha256:
@@ -144,6 +147,7 @@ on:
 
 jobs:
   validate:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.head_sha == '274c8401069f0c8297e2d0ce7d52be0896fbb926'
     permissions:
       contents: read
       actions: read
@@ -282,7 +286,7 @@ jobs:
           echo ANYTOUR_TOP500_MONTHLY_TOOLING_OK
 
   collect-production:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run'
     needs: validate
     permissions:
       contents: read
@@ -297,7 +301,7 @@ jobs:
     steps:
       - name: Select a current PRICE receipt
         id: price_receipt
-        if: github.event_name == 'schedule' || inputs.native_receipt_sha256 != ''
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_run' || inputs.native_receipt_sha256 != ''
         continue-on-error: ${{ github.event_name == 'schedule' }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -307,7 +311,99 @@ jobs:
           set -euo pipefail
           [[ "$GITHUB_REPOSITORY" = pyatkoff/poisk-turov-test && "$GITHUB_REF" = refs/heads/main &&
              "$GITHUB_ACTOR" = pyatkoff && "$GITHUB_RUN_ATTEMPT" = 1 ]]
-          if [[ "$GITHUB_EVENT_NAME" = schedule ]]; then
+          if [[ "$GITHUB_EVENT_NAME" = workflow_run ]]; then
+            repo=pyatkoff/poisk-turov-test
+            app=pyatkoff/max-search-bot
+            expected_head=274c8401069f0c8297e2d0ce7d52be0896fbb926
+            expected_path=.github/workflows/price-due-forecast-1345.yml
+            expected_blob=56e467fe8e0c650dfe02268df379dbb926c4e76d
+            upstream_id="$(jq -er '.workflow_run.id' "$GITHUB_EVENT_PATH")"
+            upstream="$(gh api "repos/$repo/actions/runs/$upstream_id")"
+            jq -e --argjson id "$upstream_id" --arg head "$expected_head" --arg path "$expected_path" '
+              .id == $id and .workflow_id == 440742620
+              and .name == "Read TOP500 due time and the next native receipt for PRICE"
+              and .path == $path and .event == "push"
+              and .head_branch == "ops/price-hook-reviewed-pass-20261117" and .head_sha == $head
+              and .run_attempt == 1 and .status == "completed" and .conclusion == "success"
+              and .actor.login == "pyatkoff" and .triggering_actor.login == "pyatkoff"
+              and .repository.full_name == "pyatkoff/poisk-turov-test"
+              and .head_repository.full_name == "pyatkoff/poisk-turov-test"' <<< "$upstream" >/dev/null
+            gh api "repos/$repo/commits/$expected_head" | jq -e --arg head "$expected_head" --arg path "$expected_path" '
+              .sha == $head and .author.login == "pyatkoff" and .committer.login == "pyatkoff"
+              and (.files | length) == 1 and .files[0].filename == $path' >/dev/null
+            gh api "repos/$repo/contents/$expected_path?ref=$expected_head" | jq -e --arg blob "$expected_blob" '
+              .type == "file" and .sha == $blob' >/dev/null
+            jobs="$(gh api "repos/$repo/actions/runs/$upstream_id/jobs?filter=latest&per_page=10")"
+            native_job="$(jq -er --arg head "$expected_head" '
+              select(.total_count == (.jobs | length))
+              | [.jobs[] | select(.name == "native" and .head_sha == $head
+                  and .status == "completed" and .conclusion == "success")] as $native
+              | [.jobs[] | select(.name == "forecast" and .head_sha == $head
+                  and .status == "completed" and .conclusion == "success")] as $forecast
+              | select(($native | length) == 1 and ($forecast | length) == 1)
+              | $native[0].id' <<< "$jobs")"
+            log="$RUNNER_TEMP/native-price-observer.log"
+            gh api "repos/$repo/actions/jobs/$native_job/logs" > "$log"
+            read -r receipt cutoff <<< "$(python3 - "$log" <<'PY'
+          import json, re, sys, time
+          from datetime import datetime, timezone
+
+          prefix = 'NATIVE_SLOT_TERMINAL '
+          rows = []
+          for line in open(sys.argv[1], encoding='utf-8', errors='strict'):
+              at = line.find(prefix)
+              if at < 0:
+                  continue
+              value, end = json.JSONDecoder().raw_decode(line[at + len(prefix):])
+              if line[at + len(prefix) + end:].strip():
+                  raise SystemExit('native_terminal_trailing_bytes')
+              rows.append(value)
+          if len(rows) != 1:
+              raise SystemExit('native_terminal_count')
+          row = rows[0]
+          stamp = lambda value: int(datetime.fromisoformat(value).timestamp())
+          start = stamp(row['started_at'])
+          finish = stamp(row['finished_at'])
+          strict = stamp(row['strict_admission_cutoff'])
+          deadline = stamp(row['cycle_deadline'])
+          counts = row['counts']
+          if not (1796391900 <= start < 1796391960 and start <= finish < strict
+                  and strict == start + 1500 and deadline == start + 1800
+                  and row['duration_seconds'] == finish - start
+                  and row['seconds_to_cutoff_when_finished'] == strict - finish
+                  and row['source_counts_usable'] is True and row['sql_busy'] is False
+                  and row['state'] in ('collected', 'partial')
+                  and row['exit'] in (0, 2)
+                  and isinstance(counts, dict)
+                  and 0 < counts['processed'] <= 100
+                  and counts['logical_processed'] > 0 and counts['observations_written'] > 0
+                  and 0 <= counts['failed'] <= counts['processed']
+                  and 0 <= counts['partial'] <= counts['processed']
+                  and re.fullmatch(r'[0-9a-f]{64}', row['original_sha256'])
+                  and time.time() < strict):
+              raise SystemExit('native_terminal_not_admissible')
+          print(row['original_sha256'], strict)
+          PY
+            )"
+            [[ "$receipt" =~ ^[0-9a-f]{64}$ && "$cutoff" =~ ^[0-9]+$ ]]
+            # The operator binds the exact receipt to the already-open owner handoff.
+            # Wait briefly so the completed observer and the existing comment can meet
+            # without a second writer or an interactive workflow-dispatch form.
+            bound=''
+            for _ in {1..15}; do
+              handoff="$(gh api "repos/$app/issues/comments/7336465222")"
+              bound="$(jq -r --arg receipt "$receipt" --arg workflow "$GITHUB_SHA" '
+                select(.user.login == "pyatkoff") | .body | split("\n")
+                | map(select(startswith("PRICE_NATIVE_WINDOW ")) | ltrimstr("PRICE_NATIVE_WINDOW ") | fromjson)
+                | last | select(.purpose == "native-top500-price" and .receipt_sha256 == $receipt
+                    and .workflow_sha == $workflow and (.expires_at | fromdateiso8601) > now
+                    and (.expires_at | fromdateiso8601) <= now + 600)
+                | .receipt_sha256' <<< "$handoff")"
+              if [[ "$bound" = "$receipt" ]]; then break; fi
+              sleep 5
+            done
+            [[ "$bound" = "$receipt" && "$(date -u +%s)" -lt "$cutoff" ]]
+          elif [[ "$GITHUB_EVENT_NAME" = schedule ]]; then
             receipt="$(gh api repos/pyatkoff/max-search-bot/issues/comments/7336465222 | jq -r --arg workflow "$GITHUB_SHA" '
               select(.user.login == "pyatkoff") | .body | split("\n")
               | map(select(startswith("PRICE_NATIVE_WINDOW "))) | last // empty
@@ -541,16 +637,16 @@ jobs:
         run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
 
       - uses: actions/checkout@v4
-        if: github.event_name == 'schedule' || inputs.native_receipt_sha256 == ''
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '')
       - name: Exact reviewed LOCAL observation hook
-        if: github.event_name == 'schedule' || inputs.native_receipt_sha256 == ''
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '')
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: 4473719a21b10633fcdc506fb007ad3496282f4b
           path: local-tv-source
           persist-credentials: false
       - name: Prepare SSH key
-        if: github.event_name == 'schedule' || inputs.native_receipt_sha256 == ''
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '')
         env:
           KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
         shell: bash
@@ -567,7 +663,7 @@ jobs:
           ssh-keygen -y -f "$key" >/dev/null
 
       - name: Collect due TOP500 months and refresh production aggregates
-        if: github.event_name != 'workflow_dispatch' || inputs.native_receipt_sha256 == ''
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '')
         env:
           HOST_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
