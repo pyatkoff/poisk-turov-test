@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '66e4e628b42c0bf2e3488c86d1de6d16b7e91079'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '274c8401069f0c8297e2d0ce7d52be0896fbb926'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -81,7 +81,7 @@ jobs:
           echo json_encode($result, JSON_THROW_ON_ERROR);
           PHP
           cat > "$audit/original.json" <<'JSON'
-          {"run_id":null,"job_id":null,"receipt_sha256":"1b0c1f82a6f224142f94e3f53a46ff764718859123aeee347392ef14ee278268","status":"writer_receipt_unbound_registry_audit","writer_ok":null,"updated_pairs":null,"updates":{},"promoted":null}
+          {"run_id":null,"job_id":null,"receipt_sha256":"414f5dc0feddc821c167a9ca09cfe1197497b5a3dfee573a48101dbfa5befd19","status":"writer_receipt_unbound_registry_audit","writer_ok":null,"updated_pairs":null,"updates":{},"promoted":null}
           JSON
           base64 -d > "$audit/baseline.json.gz" <<'B64'
           H4sIAAAAAAACA519S87lvK7dXP5u7gHElyjWOE4vyAwu0ksryNxDbVG7rIftrVONAgpf6bMtUXwsLpL/9x9k+OfP//wHUgFI
@@ -657,7 +657,7 @@ jobs:
               tmp=$(mktemp -d /tmp/price-feed-audit.XXXXXX)
               trap "rm -rf -- \"$tmp\"" EXIT
               tar -C "$tmp" -xf -
-              /usr/bin/timeout 40 /usr/bin/php -d display_errors=0 -d log_errors=0 "$tmp/cycle.php" 1b0c1f82a6f224142f94e3f53a46ff764718859123aeee347392ef14ee278268 || echo "PRICE_ORIGINAL_CYCLE_HOTELS_UNAVAILABLE timeout_or_transport_unknown"
+              /usr/bin/timeout 40 /usr/bin/php -d display_errors=0 -d log_errors=0 "$tmp/cycle.php" 414f5dc0feddc821c167a9ca09cfe1197497b5a3dfee573a48101dbfa5befd19 || echo "PRICE_ORIGINAL_CYCLE_HOTELS_UNAVAILABLE timeout_or_transport_unknown"
               python3 -u "$tmp/current-audit.py"
             '
       - name: Remove temporary connection files
