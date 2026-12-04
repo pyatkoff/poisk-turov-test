@@ -124,13 +124,13 @@ class ExistingCollectorHook(unittest.TestCase):
         copied = production.split('          scp "${opts[@]}" \\\n', 1)[1].split('          ssh ', 1)[0]
         for name in ('db-v1.php', 'price-segment-v1.php', 'price-confidence-v1.php', 'price-intelligence-v1.php'):
             self.assertNotIn('v2/data/'+name, copied)
-        self.assertIn("if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'", production)
+        self.assertIn("if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run'", production)
 
     def test_production_keeps_its_event_and_successful_validation_gate(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
         production = source.split('\n  collect-production:\n', 1)[1].split('\n    steps:\n', 1)[0]
         self.assertEqual([line for line in production.splitlines() if line.startswith('    if:')],
-                         ["    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"])
+                         ["    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run'"])
         self.assertIn('\n    needs: validate\n', production)
         self.assertIn('    timeout-minutes: 65', production.splitlines())
 
@@ -169,6 +169,30 @@ class ExistingCollectorHook(unittest.TestCase):
         self.assertIn('GITHUB_RUN_ATTEMPT" = 1', fallback)
         self.assertNotIn('top500-daily-collector-v1.php', fallback)
         self.assertNotIn('scp ', fallback)
+
+    def test_exact_native_observer_can_enter_the_existing_writer_without_a_second_collection(self):
+        source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
+        trigger = source.split('\n  workflow_run:\n', 1)[1].split('\n  workflow_dispatch:\n', 1)[0]
+        self.assertEqual(trigger, "    workflows: ['Read TOP500 due time and the next native receipt for PRICE']\n    types: [completed]")
+        validate = source.split('\n  validate:\n', 1)[1].split('\n  collect-production:\n', 1)[0]
+        self.assertIn("github.event.workflow_run.head_sha == '274c8401069f0c8297e2d0ce7d52be0896fbb926'", validate)
+        select = workflow_step('Select a current PRICE receipt')
+        for value in (
+            'expected_head=274c8401069f0c8297e2d0ce7d52be0896fbb926',
+            'expected_blob=56e467fe8e0c650dfe02268df379dbb926c4e76d',
+            '.workflow_id == 440742620',
+            '.run_attempt == 1 and .status == "completed" and .conclusion == "success"',
+            '1796391900 <= start < 1796391960',
+            "and row['source_counts_usable'] is True and row['sql_busy'] is False",
+            'and .workflow_sha == $workflow',
+        ):
+            self.assertIn(value, select)
+        self.assertIn('for _ in {1..15}; do', select)
+        self.assertNotIn('issues: write', source)
+        no_second_collection = "if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '')"
+        production = source.split('\n  collect-production:\n', 1)[1]
+        self.assertEqual(production.count(no_second_collection), 4)
+        self.assertNotIn("if: github.event_name != 'workflow_dispatch' || inputs.native_receipt_sha256 == ''", production)
 
     def run_pass(self, event='schedule', attempt=1, collector=0, exact_rollup=0,
                  collector_stdout='', scp=0, scp_fail_at=1,
