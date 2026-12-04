@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   native:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'fa187de31a3c12585790e37bcef4125e6cec4ba4'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'cfdb95acc663b1609507508a609139481642f767'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -21,7 +21,7 @@ jobs:
           set -euo pipefail
           umask 077
           if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
-            if [[ "$KEY_VALUE" == *'\\n'* ]]; then printf '%b\\n' "$KEY_VALUE" | tr -d '\\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\\n' "$KEY_VALUE" | tr -d '\\r' > "$RUNNER_TEMP/channel_key"; fi
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
           else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
           ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
           python3 - <<'PY'
@@ -37,7 +37,7 @@ jobs:
             except Exception: continue
             if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': matches.append(line)
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP'
-          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\\n'.join(matches)+'\\n')
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
       - name: Read exact completed native receipt
         env:
@@ -57,7 +57,7 @@ jobs:
               $path=RECEIPTS.'/'.$name.'.json'; clearstatcache(true,$path);
               if (realpath($path)!==$path || !is_file($path) || is_link($path)) throw new RuntimeException('bad_receipt_path');
               $raw=file_get_contents($path,false,null,0,262145);
-              if (!is_string($raw) || strlen($raw)>262144 || !str_ends_with($raw,"\\n")) throw new RuntimeException('bad_receipt_bytes');
+              if (!is_string($raw) || strlen($raw)>262144 || !str_ends_with($raw,"\n")) throw new RuntimeException('bad_receipt_bytes');
               $row=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
               return [$row,hash('sha256',$raw)];
           }
@@ -91,7 +91,7 @@ jobs:
                 'read_at'=>gmdate('c'),'sql_busy'=>sqlBusy($db)
               ],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),PHP_EOL;
           } catch(Throwable $e) {
-              $m=$e->getMessage(); if(!preg_match('/\\A[a-z][a-z0-9_.-]{0,90}\\z/D',$m))$m='native_read_failed';
+              $m=$e->getMessage(); if(!preg_match('/\A[a-z][a-z0-9_.-]{0,90}\z/D',$m))$m='native_read_failed';
               echo 'NATIVE_SLOT_STOP ',json_encode(['reason'=>$m,'read_at'=>gmdate('c')],JSON_THROW_ON_ERROR),PHP_EOL; exit(1);
           }
           PHP
