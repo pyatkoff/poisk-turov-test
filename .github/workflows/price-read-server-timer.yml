@@ -1,4 +1,4 @@
-name: Read saved TOP500 prices for the 200 accepted MAX addresses
+name: Read original native timer receipts and queue after the noon cutoff
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'a14219a3554de816a564f5c234b7cda623a67230'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'aa0e60d21697186435b70f8f4f7c54bea192536a'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -36,13 +36,7 @@ jobs:
             if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
-      - name: Fetch the exact reviewed diagnostic source
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          repository: pyatkoff/max-search-bot
-          ref: 0c25cce4ae3507c56b99218eff0659dc362b4b35
-          persist-credentials: false
-      - name: Verify saved minima for the accepted MAX address set
+      - name: Read the saved timer status and original collection without invoking either
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -50,85 +44,25 @@ jobs:
         run: |
           set -euo pipefail
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
-          cat >"$RUNNER_TEMP/profile-main.php" <<'PHP'
-          $ids = [236,82504,1589,2522,2794,11791,26844,73082,125,133,172,246,250,288,310,371,441,465,483,497,513,599,632,706,932,948,955,1035,1055,1067,1100,1142,1221,1257,1313,1334,1420,1429,1439,1588,1981,1983,2478,3415,4054,4091,4270,7458,15879,21817,27652,28327,28509,28754,30158,41149,43204,46670,49084,51238,54193,55511,55574,61760,64914,69155,79071,91404,107965,108090,111801,126417,127988,131884,109,110,173,195,206,231,232,233,237,262,263,265,266,268,272,275,280,287,302,381,383,389,393,416,435,443,454,456,473,476,478,498,768,975,1032,1033,1077,1096,1105,1143,1146,1149,1151,1336,1402,1421,1451,1569,1647,1959,1960,2219,2435,2436,2457,2458,2460,2519,4060,4074,4191,8020,8094,9321,9373,9374,9434,12112,12114,12117,12119,13870,13872,13873,14135,14140,15873,20288,21475,22791,23723,24898,26044,27426,28272,28460,28666,28704,32322,32575,40222,41495,45496,46672,50624,54605,56236,57650,58088,61591,65108,65164,65712,66150,66547,66564,69116,69260,69409,73477,75100,76318,78898,79059,80713,82106,83105,85417,98723,109149,109900,111045,111129,113292,129161,157359];
-          $outside = [236,82504,1589,2522,2794,11791,26844,73082];
-          $roster = json_decode(gzdecode(base64_decode(HOOK_ROSTER_GZIP_B64,true)),true,64,JSON_THROW_ON_ERROR)['rows'];
-          $stock = array_flip(array_column($roster,'tourvisor_hotel_id'));
-          hook_need(count($stock)===1000 && count(array_unique($ids))===200 && array_values(array_filter($ids,static fn($id)=>!isset($stock[$id])))===$outside,'registry_changed');
-          $start = gmdate('c');
-          $today = new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow'));
-          $requests = 0;
-          $read = static function(string $url) use (&$requests): string {
-              hook_need(str_starts_with($url,'https://anytoour.ru/data/hotel-monitor-prices-read-v1.php?'),'unexpected_monitor_path');
-              ++$requests;
-              return hook_get($url);
-          };
-          $all = [];
-          foreach(array_chunk($ids, 25) as $group) {
-              hook_need(time()<strtotime('2026-12-04T08:59:00Z'),'slot_imminent');
-              try {
-                  $all += hook_snapshot_batch($group,$today,$read);
-              } catch (Throwable $e) {
-                  foreach(array_chunk($group,5) as $small) {
-                      try { $all += hook_snapshot_batch($small,$today,$read); }
-                      catch(Throwable $retry) { continue; }
-                  }
-              }
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
+          <?php
+          declare(strict_types=1);
+          $dir='/var/www/anytoour/data/hotel-price-monitor';
+          $data='/var/www/anytoour/data/www/anytoour.ru/data';
+          require_once $data.'/db-v1.php';
+          $db=v2_data_db();
+          $row=['checked_at'=>gmdate('c'),'timer_sha256'=>hash_file('sha256',$data.'/hotel-price-timer-v1.php'),'bundle_sha256'=>hash_file('sha256',$data.'/monitor-price-hook.php'),'sql_busy'=>(bool)$db->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1') IS NOT NULL")->fetchColumn()];
+          foreach(['last-check','last-collection','last-error'] as $name) {
+              $p=$dir.'/'.$name.'.json';
+              if(!file_exists($p))continue;
+              if(realpath($p)!==$p || !is_file($p) || is_link($p) || filesize($p)>262144)throw new RuntimeException('invalid_receipt');
+              $raw=file_get_contents($p);
+              $r=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+              $row[$name]=array_intersect_key($r,array_flip(['started_at','finished_at','state','exit']))+['sha256'=>hash('sha256',$raw)];
+              if(is_array($r['result']??null))$row[$name]['counts']=array_intersect_key($r['result'],array_flip(['processed','logical_processed','failed','partial','observations_written']));
           }
-          $since = time();
-          $counts = [];
-          foreach($ids as $id) {
-              $row = ['id'=>$id,'scope'=>isset($stock[$id])?'stock':'outside','state'=>'unread'];
-              if(isset($all[$id])) {
-                  $snap = $all[$id];
-                  hook_need(($snap['source']??'')==='scheduled_monitor' && $snap['observationWindowHours']===36 && $snap['writes']===0 && $snap['supplierRequests']===0,'source_not_readonly');
-                  $item = $snap['item'];
-                  if($item['state']!=='observed') $row['state']=$item['state'];
-                  else try {
-                      $v=monitor_price_observation($snap,$id,$since);
-                      $at=strtotime($v['observed_at']);
-                      hook_need($at!==false && $at<=$since && $at>$since-129600,'strict_observation_time');
-                      $row += ['record_id'=>$v['record_id'],'observed_at'=>$v['observed_at'],'price'=>$v['price'],'departure'=>$v['offer']['departureDate']];
-                      $row['state']='fresh';
-                  } catch(Throwable $error) {
-                      $row['state']='ineligible';
-                      $msg=$error->getMessage();
-                      $row['reason']=preg_match('/^[a-z0-9_]{1,80}$/D',$msg)?$msg:'invalid_observation';
-                  }
-              }
-              $k=$row['scope'].'_'.$row['state'];
-              $counts[$k]=($counts[$k]??0)+1;
-              echo 'PRICE_MAX200_ITEM ',json_encode($row,JSON_THROW_ON_ERROR),PHP_EOL;
-          }
-          ksort($counts);
-          echo 'PRICE_MAX200_SOURCE ',json_encode(['started_at'=>$start,'finished_at'=>gmdate('c'),'unique_ids'=>count($ids),'read_ids'=>count($all),'saved_source_http_reads'=>$requests,'counts'=>$counts,'collector_calls'=>0,'publisher_calls'=>0,'feed_writes'=>0],JSON_THROW_ON_ERROR),PHP_EOL;
+          echo 'PRICE_NOON_TIMER_STATUS ',json_encode($row,JSON_THROW_ON_ERROR),PHP_EOL;
           PHP
-          python3 - <<'PY'
-          from pathlib import Path
-          import base64, os, re
-          root=Path("tools/direct_demand/operations")
-          def source(name):
-              s=(root/name).read_text()
-              first='<?php\ndeclare(strict_types=1);\n'
-              assert s.startswith(first)
-              return s[len(first):]
-          driver=source("monitor-price-after-collection.php")
-          preamble = '<?php\ndeclare(strict_types=1);\n'
-          preamble += "const HOOK_ROSTER_GZIP_B64='"+base64.b64encode((root/"monitor-price-expanded-roster-20261111.json.gz").read_bytes()).decode()+"';\n"
-          preamble += source("monitor-price-contract.php")+'\n'
-          preamble += source("monitor-price-hook-contract.php").replace("require_once __DIR__.'/monitor-price-contract.php';","")+'\n'
-          preamble += source("monitor-price-journal-preparation.php")+'\n'
-          for name in ["hook_need","hook_read","hook_get","hook_publication_order","hook_snapshot_batch","hook_snapshots"]:
-              start=driver.index("function "+name+"(")
-              if name=="hook_need": end=driver.index("\n",start)
-              else: end=driver.index("\n}",start)+2
-              preamble += driver[start:end]+"\n"
-          result=Path(os.environ["RUNNER_TEMP"])/"saved-source-profile.php"
-          result.write_text(preamble+Path(os.environ["RUNNER_TEMP"],"profile-main.php").read_text())
-          PY
-          php -l "$RUNNER_TEMP/saved-source-profile.php"
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'timeout 200 /usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/saved-source-profile.php"
       - name: Cleanup connection material
         if: always()
         shell: bash
