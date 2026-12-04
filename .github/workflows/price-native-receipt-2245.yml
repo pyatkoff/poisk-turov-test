@@ -1,0 +1,101 @@
+name: Read completed TOP500 native receipt at 22:45 MSK for PRICE
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-native-receipt-2245.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'fa187de31a3c12585790e37bcef4125e6cec4ba4'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Prepare unchanged server connection and host pin
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\\n'* ]]; then printf '%b\\n' "$KEY_VALUE" | tr -d '\\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\\n' "$KEY_VALUE" | tr -d '\\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST']; user=os.environ['DEPLOY_USER']
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35)
+          matches=[]
+          for line in scan.stdout.splitlines():
+            f=line.split()
+            if len(f)<3 or f[0].startswith('#'): continue
+            try: fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+            except Exception: continue
+            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\\n'.join(matches)+'\\n')
+          PY
+      - name: Read exact completed native receipt
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
+          <?php
+          declare(strict_types=1);
+          const SLOT = 1796413500;
+          const DATA = '/var/www/anytoour/data/www/anytoour.ru/data';
+          const RECEIPTS = '/var/www/anytoour/data/hotel-price-monitor';
+          function readReceipt(string $name): array {
+              $path=RECEIPTS.'/'.$name.'.json'; clearstatcache(true,$path);
+              if (realpath($path)!==$path || !is_file($path) || is_link($path)) throw new RuntimeException('bad_receipt_path');
+              $raw=file_get_contents($path,false,null,0,262145);
+              if (!is_string($raw) || strlen($raw)>262144 || !str_ends_with($raw,"\\n")) throw new RuntimeException('bad_receipt_bytes');
+              $row=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+              return [$row,hash('sha256',$raw)];
+          }
+          function stamp(mixed $v): int {
+              if (!is_string($v) || ($t=strtotime($v))===false || gmdate('c',$t)!==$v) throw new RuntimeException('bad_stamp');
+              return $t;
+          }
+          function sqlBusy(PDO $db): bool {
+              $v=(string)$db->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1') IS NOT NULL")->fetchColumn();
+              if (!in_array($v,['0','1'],true)) throw new RuntimeException('bad_lock_state');
+              return $v==='1';
+          }
+          try {
+              foreach (['hotel-price-timer-v1.php'=>'4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51','monitor-price-hook.php'=>'45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a'] as $name=>$sha) {
+                  $p=DATA.'/'.$name; if (realpath($p)!==$p || !is_file($p) || is_link($p) || hash_file('sha256',$p)!==$sha) throw new RuntimeException('installed_file_changed');
+              }
+              require_once DATA.'/db-v1.php'; $db=v2_data_db();
+              [$check,$checkSha]=readReceipt('last-check'); [$collection,$collectionSha]=readReceipt('last-collection');
+              $cs=stamp($check['started_at']??null); $s=stamp($collection['started_at']??null); $f=stamp($collection['finished_at']??null);
+              if ($s<SLOT || $s>=SLOT+60) throw new RuntimeException('slot_not_last_collection');
+              if ($cs!==$s || !hash_equals($checkSha,$collectionSha) || $f<$s || $f>time()) throw new RuntimeException('receipt_pair_mismatch');
+              $r=$collection['result']??null; if (!is_array($r)) throw new RuntimeException('missing_result');
+              $counts=[]; foreach(['processed','logical_processed','observations_written','failed','partial'] as $k){$v=$r[$k]??null;if(!is_int($v)||$v<0)throw new RuntimeException('bad_counts');$counts[$k]=$v;}
+              $terminal=(($collection['state']??null)==='collected' && ($collection['exit']??null)===0 && $counts['failed']===0)
+                || (($collection['state']??null)==='partial' && ($collection['exit']??null)===2 && $counts['failed']>0);
+              if(!$terminal) throw new RuntimeException('bad_terminal');
+              echo 'NATIVE_SLOT_TERMINAL ',json_encode([
+                'started_at'=>$collection['started_at'],'finished_at'=>$collection['finished_at'],'state'=>$collection['state'],'exit'=>$collection['exit'],
+                'duration_seconds'=>$f-$s,'original_sha256'=>$collectionSha,'collector_run_id'=>'native-top500:'.hash('sha256',$collection['started_at']),
+                'counts'=>$counts,'strict_admission_cutoff'=>gmdate('c',$s+1500),'cycle_deadline'=>gmdate('c',$s+1800),
+                'read_at'=>gmdate('c'),'sql_busy'=>sqlBusy($db)
+              ],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),PHP_EOL;
+          } catch(Throwable $e) {
+              $m=$e->getMessage(); if(!preg_match('/\\A[a-z][a-z0-9_.-]{0,90}\\z/D',$m))$m='native_read_failed';
+              echo 'NATIVE_SLOT_STOP ',json_encode(['reason'=>$m,'read_at'=>gmdate('c')],JSON_THROW_ON_ERROR),PHP_EOL; exit(1);
+          }
+          PHP
+      - name: Remove local connection files
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
