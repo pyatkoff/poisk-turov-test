@@ -262,8 +262,9 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
  const files=['visual-search/app.js','visual-search/styles.css','visual-search/index.php','prototype-search/config.js','prototype-search/data.js','prototype-search/messenger-context-v1.js','prototype-search/messenger-flow-v1.js'];
  const hashes=Object.fromEntries(files.map(file=>[file,hash(path.join(assetRoot,file))]));
  const records=[];
- for(const width of [430,1280])for(const expireOnContact of [false,true]){
-  const scenario=expireOnContact?'expiry-':'';
+ for(const width of [430,1280])for(const scenario of ['', 'expiry-', 'budget-baseline-']){
+  const expireOnContact=scenario==='expiry-';
+  const budgetBaseline=scenario==='budget-baseline-';
   const height=width===1280?720:932,transport=fixture(),tv=privateTVFixture(transport,origin),calls=[],errors=[],forbidden=[],navigations=[],shots=[];
   transport.state.anexPackageChoiceCount=1;transport.state.repricingEnabled=true;
   const context=await browser.newContext({viewport:{width,height},hasTouch:width===430,isMobile:width===430,deviceScaleFactor:width===430?3:1}),page=await context.newPage();page.setDefaultTimeout(10000);
@@ -347,6 +348,12 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
    await page.waitForFunction(()=>!!window.V2_CONFIG);assert.equal(await page.evaluate(()=>window.V2_CONFIG.search3MessengerEnabled),true,'actual NEXT entry enables the flag without a test override');
    assert.equal(await page.evaluate(()=>window.V2_CONFIG.search3TVSessionEnabled),true,'actual NEXT entry enables the private TV session');
    await page.locator('.search-submit:not(:disabled)').waitFor();
+   if(budgetBaseline){
+    await page.locator('#quick-budget').click();
+    await page.locator('#budget-max').fill('130000');
+    await page.locator('[data-action="apply-budget"]').click();
+    assert.match((await page.locator('#quick-budget').textContent()).replace(/\s/gu,''),/130000/);
+   }
    const capturePage=async stage=>{const file=`${scenario}${stage}-${width}x${height}.png`;await page.screenshot({path:path.join(output,file)});shots.push({stage,file});};
    await capturePage('anex-search-form');await page.locator('.search-submit').click();
    await page.waitForFunction(()=>document.querySelector('.hotel-card')&&document.querySelector('#search-status').hidden);
@@ -356,7 +363,18 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
    await page.waitForFunction(()=>document.querySelector('#modal-body').textContent.includes('ANEX CONCRETE'));
    await page.locator('[data-action="select-anex-tour"]').click();
    assert.equal(await page.locator('[data-action="anex-application-preview"]').textContent(),'Продолжить');
-   assert.match(await page.locator('.selection-steps li').last().textContent(),/Связь/);await capture('verified');
+   assert.match(await page.locator('.selection-steps li').last().textContent(),/Связь/);
+   const verifyBudgetBaseline=async price=>{
+    assert.equal(new URL(page.url()).searchParams.get('max'),'130000');
+    assert.equal(await price.isVisible(),true);
+    const amounts=(await price.textContent()).replace(/\s/gu,'');
+    assert(amounts.includes('121000')&&amounts.includes('143071'),'both prices are visible');
+    assert(!amounts.includes('130000')&&!amounts.includes('13071'),'price area does not report the limit or overage');
+    const modalText=await page.locator('#modal').textContent();
+    assert.doesNotMatch(modalText,/превыш\p{L}*\s+(?:ваш\s+|выбранный\s+)?бюджет|выше\s+(?:вашего\s+)?бюджета/iu);
+   };
+   if(budgetBaseline)await verifyBudgetBaseline(page.locator('#modal-body .quote-price-change').first());
+   await capture('verified');
    await page.locator('[data-action="anex-application-preview"]').click();
    await page.waitForFunction(()=>{const buttons=[...document.querySelectorAll('[data-action="messenger-open"]')];return buttons.length===2&&buttons.every(button=>!button.disabled);});
    assert.equal(await page.locator('#modal-title').textContent(),'Связь по выбранному туру');
@@ -371,7 +389,16 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
    assert.match(await page.locator('.selection-steps li').last().textContent(),/Связь/);
    assert.equal(await page.locator('[name="phone"]').isVisible(),false);assert.equal(await page.locator('[type="submit"][form="prototype-lead-form"]').isVisible(),false);
    assert.deepEqual(calls.map(call=>call.action),['handoff_token','handoff_freeze']);assert.deepEqual(navigations,[]);
+   if(budgetBaseline)await verifyBudgetBaseline(price);
    await capture('choices',{methods:true});
+   if(budgetBaseline){
+    const requests=transport.calls.map(call=>call.action);
+    assert.equal(requests.filter(action=>action==='search').length,1);
+    assert.equal(requests.filter(action=>action==='quote_calculate').length,1);
+    assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);
+    records.push({provider:'anex',scenario:'budget-baseline',width,height,budget:130000,listing:121000,confirmed:143071,overage:13071,visibleWarning:false,createCalls:0,requests,shots});
+    continue;
+   }
     if(expireOnContact){
      const requests=()=>transport.calls.filter(call=>['search','quote_start','quote_calculate'].includes(call.action)).map(call=>call.action);
      const before=requests(),search=new URL(page.url()).search,remaining=selected.expires_at*1000-await page.evaluate(()=>Date.now());
