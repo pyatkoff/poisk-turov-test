@@ -8,16 +8,10 @@ permissions:
   issues: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ed3ee7df2ce0fb9c32fabcb5cd5c2699b1cfcd52'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '26536c4df4f1b786c75db0adaaccc6e70c79252f'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
-      - name: Read back after the next ordinary idle timer tick
-        shell: bash
-        run: |
-          set -euo pipefail
-          slot=$(date -u -d '2026-12-04T07:16:25Z' +%s)
-          while (( $(date -u +%s) < slot )); do sleep 8; done
       - name: Prepare unchanged server connection and host pin
         env:
           KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
@@ -97,54 +91,6 @@ jobs:
           timer_sha="$(ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'sha256sum /var/www/anytoour/data/www/anytoour.ru/data/hotel-price-timer-v1.php | cut -d " " -f1')"
           printf 'PRICE_INDEPENDENT_NATIVE_TIMER %s\n' "$timer_sha"
           test "$timer_sha" = d8cd449df72ec3b69920571551a99f632655b8b58bbf0fc975c2eda5039da132
-      - name: Verify the native idle tick prepared the real journal
-        continue-on-error: true
-        env:
-          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
-          <?php
-          declare(strict_types=1);
-          function proof(bool $ok,string $why): void {
-              if (!$ok) throw new RuntimeException($why);
-          }
-          try {
-              $package='/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php';
-              $receipt='/var/www/anytoour/data/hotel-price-monitor/last-check.json';
-              $source=file_get_contents($package,false,null,0,1000000);
-              $sha='0bd43bf239fe6d216d11f18b29185461b5dbdeeb28460a265b9b637e683132df';
-              proof(is_string($source)&&hash('sha256',$source)===$sha,'publisher_sha_changed');
-              $entry="\n\$inspect=getenv('ANYTOUR_MONITOR_HOOK_INSPECT')";
-              proof(substr_count($source,$entry)===1,'unexpected_publisher_entry');
-              eval(substr($source,6,strpos($source,$entry)-6));
-              $r=json_decode(file_get_contents($receipt),true,32,JSON_THROW_ON_ERROR);
-              proof(($r['state']??null)==='recent'&&strtotime($r['started_at'])>=strtotime('2026-12-04T07:15:00Z'),'ordinary_idle_tick_unconfirmed');
-              $path='/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl';
-              $cache=$path.'.prepared-v1.json';
-              proof(is_file($cache)&&!is_link($cache)&&filemtime($cache)>=strtotime($r['started_at']),'native_preparation_missing');
-              $journal=fopen($path,'rb');
-              proof(is_resource($journal)&&flock($journal,LOCK_SH|LOCK_NB),'price_writer_active');
-              try {
-                  $started=hrtime(true);
-                  $prepared=monitor_hook_prepared_history($journal,$path,$sha);
-                  $elapsed=(hrtime(true)-$started)/1000000;
-                  proof($prepared!==null,'native_preparation_invalid');
-                  echo 'PRICE_NATIVE_PREPARED ',json_encode([
-                      'native_tick'=>$r['started_at'],'prepared_at'=>gmdate('c',filemtime($cache)),
-                      'prepared_read_ms'=>round($elapsed,3),'journal_bytes'=>$prepared['pin']['bytes'],
-                      'publisher_calls'=>0,'collector_calls'=>0,'feed_writes'=>0
-                  ],JSON_THROW_ON_ERROR),PHP_EOL;
-              } finally { fclose($journal); }
-          } catch (Throwable $e) {
-              $reason=$e instanceof RuntimeException&&preg_match('/\A[a-z0-9_]{1,60}\z/D',$e->getMessage())?$e->getMessage():'unexpected_prepare_read_error';
-              echo 'PRICE_NATIVE_PREPARED_STOP ',$reason,PHP_EOL;
-              exit(2);
-          }
-          PHP
       - name: Fetch the exact source contract for independent public verification
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
