@@ -2475,6 +2475,7 @@ function refreshProviderQuoteExpiry(){
  if(!form)$('#modal-title').textContent='Цена требует проверки';
  body.insertAdjacentHTML('beforeend',`<p id="provider-price-expiry" class="error-text" role="alert">Срок подтверждения цены истёк. Выберите другой тур или выполните новый поиск.${form?' Контакты сохранены.':''}</p>`);
  $('#modal-footer').innerHTML=offerDetailFooterHTML({total:null,pricePending:true},`<button class="primary" data-action="all-offers" data-id="${offer.hotelId}">К вариантам тура</button>`,'Срок подтверждения цены истёк');
+ if(modalType==='anex-application'&&messengerUi)renderMessenger(messengerUi,{state:'expired'});
  // Keep contact input nodes and their viewport position. A removed footer action
  // receives the existing recovery action, without moving an active contact field.
  restoreFocus(focus,$('#modal-footer [data-action="all-offers"]'),modal);body.scrollTop=scroll;
@@ -3243,7 +3244,8 @@ function renderMessenger(ui,result){
   ui.scope.querySelector('#messenger-check').hidden=true;
   return;
  }
- const current=messengerOwners.selection.isCurrent(ui.snapshot),state=current?result.state:'stale';
+ const current=messengerOwners.selection.isCurrent(ui.snapshot),quoteExpired=$('#modal').dataset?.quoteExpired==='1';
+ const state=quoteExpired?'expired':current?result.state:'stale';
  const matched=result.observation&&sameMessengerReview(result.observation,ui.snapshot),ready=matched&&['prepared','ready'].includes(state);
  for(const button of ui.scope.querySelectorAll('[data-action="messenger-open"]'))button.disabled=!ready||ui.busy;
  const messages={preparing:'Подготавливаем переход…',pending:'Подготавливаем ссылку…',prepared:'Выбранный тур готов к передаче.',ready:'Выбранный тур готов к передаче.',
@@ -3262,7 +3264,9 @@ function renderMessenger(ui,result){
   for(const key of ['handoff_limit','retained_fact_missing','signer_unavailable','temporarily_unavailable'])reasonMessages[key]=messages.unavailable;
  }
  const reason=state==='unavailable'?reasonMessages[result.failure?.code]:null;
- const status=ui.scope.querySelector('#messenger-status');status.textContent=matched||!result.observation?reason||messages[state]||messages.unavailable:'Условия тура изменились. Вернитесь к выбору тура.';
+ const status=ui.scope.querySelector('#messenger-status');
+ status.textContent=quoteExpired?'Срок подтверждения цены истёк. Вернитесь к вариантам тура.'
+  :matched||!result.observation?reason||messages[state]||messages.unavailable:'Условия тура изменились. Вернитесь к выбору тура.';
  const check=ui.scope.querySelector('#messenger-check');
  // A status check needs an existing operation. Do not disguise another freeze as a check.
  check.hidden=!current||ui.busy||!result.canCheck||!['unknown','unavailable','revoke_unknown'].includes(state);check.disabled=ui.busy;
