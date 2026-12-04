@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   forecast:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'df802c93091d33acef67fa7934b563b2100304af'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '3fb3051704bbc403582454cc05f81b09a87437cd'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -122,8 +122,8 @@ jobs:
           row = rows[0]
           assert row["reviewed_timer_and_collector"] and not row["receipt_changed_during_query"]
           assert not row["db_clock"]["busy"]
-          assert row["stored_receipts"]["last-collection"]["sha256"] == "4fbf6b9b34190d3c9d58c73dc38cbcb7131dfcc076c7dd55c5feed79f94c2d7f"
-          assert row["first_projected_due_quarter_in_sample_msk"] == "2026-12-04 15:15:00 +03:00"
+          assert row["stored_receipts"]["last-collection"]["sha256"] == "1b0c1f82a6f224142f94e3f53a46ff764718859123aeee347392ef14ee278268"
+          assert row["first_projected_due_quarter_in_sample_msk"] == "2026-12-04 16:45:00 +03:00"
           PY
       - name: Remove local connection files
         if: always()
@@ -131,7 +131,7 @@ jobs:
         run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
   native:
     needs: forecast
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'df802c93091d33acef67fa7934b563b2100304af'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '3fb3051704bbc403582454cc05f81b09a87437cd'
     runs-on: ubuntu-latest
     timeout-minutes: 125
     steps:
@@ -139,7 +139,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          slot=1796386500
+          slot=1796391900
           while :; do
             now=$(date -u +%s)
             remaining=$((slot - now))
