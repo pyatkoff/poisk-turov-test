@@ -1,0 +1,33 @@
+name: Verify prepared PRICE journal and unchanged recovery
+on:
+  push:
+    branches: ['audit/price-prepared-journal-20261204']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Fetch the exact source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: de23520a3d7aa63ce0874c199d99ee1e902bf929
+          persist-credentials: false
+      - name: Validate the journal and package without production access
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'de23520a3d7aa63ce0874c199d99ee1e902bf929'
+          cd tools/direct_demand/operations
+          php -l monitor-price-journal-preparation.php
+          php -l monitor-price-after-collection.php
+          php test-monitor-price-hook.php
+          php test-monitor-price-reliability.php
+          php test-monitor-price-tv1582-history.php
+          php test-monitor-price-promoted-tail.php
+          python3 build-monitor-price-hook.py "$RUNNER_TEMP/price-candidate.php"
+          php -l "$RUNNER_TEMP/price-candidate.php"
+          sha256sum "$RUNNER_TEMP/price-candidate.php"
