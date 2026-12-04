@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '9a556e2300cee4a68bdc2e5210098254cfb12fbc'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ff1d93ba85ead5b85b3d56de6453f26196a04b76'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -70,13 +70,13 @@ jobs:
               hook_need(str_starts_with($url,'https://anytoour.ru/data/hotel-monitor-prices-read-v1.php?'),'unexpected_monitor_path');
               ++$requests; return hook_get($url);
           };
-          foreach(array_chunk($rows,25) as $group) {
+          foreach([array_slice($rows,0,25)] as $group) {
               $snapshots=hook_snapshots($group,$today,$read);
               hook_need(array_keys($snapshots)===array_column($group,'tourvisor_hotel_id'),'source_identity_changed');
               if ($firstMs===null) $firstMs=round((hrtime(true)-$started)/1000000,3);
               $totalIds+=count($snapshots); ++$groups;
           }
-          echo 'PRICE_SAVED_SOURCE_PROFILE ',json_encode(['first_group_ms'=>$firstMs,'all_groups_ms'=>round((hrtime(true)-$started)/1000000,3),'groups'=>$groups,'http_reads'=>$requests,'hotel_ids'=>$totalIds,'writer_calls'=>0,'supplier_calls'=>0,'feed_writes'=>0],JSON_THROW_ON_ERROR),PHP_EOL;
+          echo 'PRICE_FIRST_SOURCE_GROUP_PROFILE ',json_encode(['first_group_ms'=>$firstMs,'measured_group_limit'=>1,'groups'=>$groups,'http_reads'=>$requests,'hotel_ids'=>$totalIds,'writer_calls'=>0,'supplier_calls'=>0,'feed_writes'=>0],JSON_THROW_ON_ERROR),PHP_EOL;
           PHP
           python3 - <<'PY'
           from pathlib import Path
@@ -102,7 +102,7 @@ jobs:
           result.write_text(preamble+Path(os.environ["RUNNER_TEMP"],"profile-main.php").read_text())
           PY
           php -l "$RUNNER_TEMP/saved-source-profile.php"
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'timeout 230 /usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/saved-source-profile.php"
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'timeout 110 /usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/saved-source-profile.php"
       - name: Cleanup connection material
         if: always()
         shell: bash
