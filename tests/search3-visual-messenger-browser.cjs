@@ -391,7 +391,20 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
      assert.deepEqual(calls.map(call=>call.action),['handoff_token','handoff_freeze']);
      assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);
      await capturePage('returned-offers');
-     records.push({provider:'anex',scenario:'expired-contact',width,height,enabledBefore:2,enabledAfter:0,returnedToOffers:true,searchPreserved:true,createCalls:0,requestsBefore:before,requestsAfter:requests(),shots});
+     const reopen=page.locator('#modal-body [data-action="offer"][data-key^="anex%3A"]').filter({hasText:/^Смотреть тур$/});
+     assert.equal(await reopen.count(),1,'one saved ANEX tour can be reopened');
+     await reopen.click();
+     const quoteStatus=page.locator('#anex-package-status');
+     await quoteStatus.waitFor({state:'visible'});
+     assert.equal(await quoteStatus.textContent(),'Срок подтверждённой цены истёк.');
+     assert.deepEqual(await page.locator('#modal-footer button:visible').allTextContents(),['К результатам поиска']);
+     assert.equal(await page.locator('[name="anex-package-choice"],[data-action="anex-package-calculate"],[data-action="anex-application-preview"]').count(),0);
+     assert.deepEqual(requests(),before,'reopening neither searches again nor requests a new quote');
+     assert.equal(new URL(page.url()).search,search,'reopening preserves the active search conditions');
+     assert.deepEqual(calls.map(call=>call.action),['handoff_token','handoff_freeze']);
+     assert.deepEqual(navigations,[]);assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);
+     await capturePage('reopened-expired-offer');
+     records.push({provider:'anex',scenario:'reopen-expired-offer',width,height,enabledBefore:2,enabledAfter:0,returnedToOffers:true,reopenedExpiredOffer:true,canRecheck:false,searchPreserved:true,createCalls:0,requestsBefore:before,requestsAfter:requests(),shots});
      continue;
     }
    await page.locator('[data-action="messenger-phone"]').click();await page.locator('[name="phone"]').fill('+7 000 000-00-00');
