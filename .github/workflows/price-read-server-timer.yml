@@ -8,10 +8,21 @@ permissions:
   issues: read
 jobs:
   native:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'be858df0375ad5ae87a0bad1d3b3efc03cec9c9b'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '4babe32c7453e4f0554e78fefd505b50699df662'
     runs-on: ubuntu-latest
-    timeout-minutes: 28
+    timeout-minutes: 75
     steps:
+      - name: Wait for the next native timer slot without opening a server connection
+        shell: bash
+        run: |
+          set -euo pipefail
+          slot=$(date -u -d '2026-12-04T01:30:00Z' +%s)
+          while (( $(date -u +%s) < slot )); do
+            remaining=$(( slot - $(date -u +%s) ))
+            if (( remaining > 30 )); then sleep 30
+            elif (( remaining > 0 )); then sleep "$remaining"
+            fi
+          done
       - name: Prepare unchanged server connection and host pin
         env:
           KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
@@ -37,7 +48,7 @@ jobs:
             if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
-      - name: Follow the original 03:00 MSK native timer and read its terminal receipt
+      - name: Follow the original 04:30 MSK native timer and read its terminal receipt
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -48,7 +59,7 @@ jobs:
           ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
           <?php
           declare(strict_types=1);
-          $slot = strtotime('2026-12-04T00:00:00Z');
+          $slot = strtotime('2026-12-04T01:30:00Z');
           $dir = '/var/www/anytoour/data/hotel-price-monitor';
           require_once '/var/www/anytoour/data/www/anytoour.ru/data/db-v1.php';
           $db = v2_data_db();
@@ -91,7 +102,7 @@ jobs:
         run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/native-receipt.json"
   read:
     needs: native
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'be858df0375ad5ae87a0bad1d3b3efc03cec9c9b'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '4babe32c7453e4f0554e78fefd505b50699df662'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
