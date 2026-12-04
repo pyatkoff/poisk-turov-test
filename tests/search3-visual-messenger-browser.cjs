@@ -262,10 +262,12 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
  const files=['visual-search/app.js','visual-search/styles.css','visual-search/index.php','prototype-search/config.js','prototype-search/data.js','prototype-search/messenger-context-v1.js','prototype-search/messenger-flow-v1.js'];
  const hashes=Object.fromEntries(files.map(file=>[file,hash(path.join(assetRoot,file))]));
  const records=[];
- for(const width of [430,1280]){
+ for(const width of [430,1280])for(const expireOnContact of [false,true]){
+  const scenario=expireOnContact?'expiry-':'';
   const height=width===1280?720:932,transport=fixture(),tv=privateTVFixture(transport,origin),calls=[],errors=[],forbidden=[],navigations=[],shots=[];
   transport.state.anexPackageChoiceCount=1;transport.state.repricingEnabled=true;
   const context=await browser.newContext({viewport:{width,height},hasTouch:width===430,isMobile:width===430,deviceScaleFactor:width===430?3:1}),page=await context.newPage();page.setDefaultTimeout(10000);
+  if(expireOnContact)await page.clock.install();
   page.on('pageerror',error=>errors.push(error.message));
   const csrf='a'.repeat(64),operation='f'.repeat(32),links={telegram:'https://t.me/Any_tour_bot?start=search3_fixture_only',max:'https://max.ru/id9704048781_bot?start=search3_fixture_only'};
   let selected,selector,releaseCreate,createStarted,observation;
@@ -276,7 +278,7 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
     const body=modal.querySelector('#modal-body'),footer=modal.querySelector('#modal-footer');
     return {dialog:rect(modal),body:rect(body),footer:rect(footer),heading:modal.querySelector('#messenger-methods>h3')?rect(modal.querySelector('#messenger-methods>h3')):null,dialogOverflow:modal.scrollWidth>modal.clientWidth+1,bodyOverflow:body.scrollWidth>body.clientWidth+1,pageOverflow:document.documentElement.scrollWidth>innerWidth,buttons:[...modal.querySelectorAll('#messenger-methods .messenger-methods button')].map(rect),bodyScroll:body.scrollTop,viewport:innerHeight};
    });
-   const filename=`${stage}-${width}x${height}.png`;await page.screenshot({path:path.join(output,filename)});shots.push({stage,file:filename,geometry});
+   const filename=`${scenario}${stage}-${width}x${height}.png`;await page.screenshot({path:path.join(output,filename)});shots.push({stage,file:filename,geometry});
    assert.equal(geometry.dialogOverflow,false,stage+' dialog overflow');assert.equal(geometry.bodyOverflow,false,stage+' body overflow');assert.equal(geometry.pageOverflow,false,stage+' page overflow');
    assert(geometry.footer.bottom<=height+1&&geometry.body.bottom<=geometry.footer.y+1,stage+' footer does not cover the body');
    if(methods){assert(geometry.heading.y>=geometry.body.y-1&&geometry.heading.bottom<=geometry.body.bottom+1,stage+' shows the complete choice heading');assert.equal(geometry.bodyScroll,0,stage+' starts at the top of the choice');}
@@ -345,7 +347,7 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
    await page.waitForFunction(()=>!!window.V2_CONFIG);assert.equal(await page.evaluate(()=>window.V2_CONFIG.search3MessengerEnabled),true,'actual NEXT entry enables the flag without a test override');
    assert.equal(await page.evaluate(()=>window.V2_CONFIG.search3TVSessionEnabled),true,'actual NEXT entry enables the private TV session');
    await page.locator('.search-submit:not(:disabled)').waitFor();
-   const capturePage=async stage=>{const file=`${stage}-${width}x${height}.png`;await page.screenshot({path:path.join(output,file)});shots.push({stage,file});};
+   const capturePage=async stage=>{const file=`${scenario}${stage}-${width}x${height}.png`;await page.screenshot({path:path.join(output,file)});shots.push({stage,file});};
    await capturePage('anex-search-form');await page.locator('.search-submit').click();
    await page.waitForFunction(()=>document.querySelector('.hotel-card')&&document.querySelector('#search-status').hidden);
    await capturePage('anex-search-results');
@@ -370,6 +372,27 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
    assert.equal(await page.locator('[name="phone"]').isVisible(),false);assert.equal(await page.locator('[type="submit"][form="prototype-lead-form"]').isVisible(),false);
    assert.deepEqual(calls.map(call=>call.action),['handoff_token','handoff_freeze']);assert.deepEqual(navigations,[]);
    await capture('choices',{methods:true});
+    if(expireOnContact){
+     const requests=()=>transport.calls.filter(call=>['search','quote_start','quote_calculate'].includes(call.action)).map(call=>call.action);
+     const before=requests(),remaining=selected.expires_at*1000-await page.evaluate(()=>Date.now());
+     assert(remaining>0,'the quote is current while the contact screen is open');
+     await page.clock.fastForward(remaining+1);
+     await page.locator('#provider-price-expiry').waitFor({state:'attached'});
+     assert.equal(await page.locator('[data-action="messenger-open"]:disabled').count(),2);
+     assert.equal(await page.locator('#messenger-status').textContent(),'Срок подтверждения цены истёк. Вернитесь к вариантам тура.');
+     const back=page.locator('#modal-footer [data-action="all-offers"]');
+     assert.equal(await back.isVisible(),true);assert.equal(await back.textContent(),'К вариантам тура');
+     assert.deepEqual(calls.map(call=>call.action),['handoff_token','handoff_freeze']);
+     assert.deepEqual(navigations,[]);await capture('expired',{methods:true});
+     await back.click();
+     await page.locator('#modal-body [data-key^="anex%3A"]').first().waitFor({state:'visible'});
+     assert.deepEqual(requests(),before,'return does not repeat search or price calculation');
+     assert.deepEqual(calls.map(call=>call.action),['handoff_token','handoff_freeze']);
+     assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);
+     await capturePage('returned-offers');
+     records.push({provider:'anex',scenario:'expired-contact',width,height,enabledBefore:2,enabledAfter:0,returnedToOffers:true,createCalls:0,requestsBefore:before,requestsAfter:requests(),shots});
+     continue;
+    }
    await page.locator('[data-action="messenger-phone"]').click();await page.locator('[name="phone"]').fill('+7 000 000-00-00');
    assert.equal(await page.locator('[type="submit"][form="prototype-lead-form"]').isVisible(),true);assert.equal(await page.locator('[name="consent"]').isChecked(),false);
    const phone=await page.locator('[name="phone"]').elementHandle();await capture('phone');
@@ -401,8 +424,8 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
    assert.equal(tv.calls[0].action,'tv_token');assert.equal(tv.calls.filter(c=>c.action==='tv_token').length,1);
    records.push({provider:'anex',width,height,selector,amount:selected.price.amount,TVSessionInitialized:true,rootTVSearchQuoteHTTP:0,phoneChoiceOnly:true,sameFormNode:true,draftRetained:true,cancelledPendingNavigation:true,historyForwardMethods:true,priorPhoneScroll,createCalls:1,externalNavigationIntercepted:navigations.length,shots});
   }catch(error){
-   await page.screenshot({path:path.join(output,`failure-${width}x${height}.png`)}).catch(()=>{});
-   fs.writeFileSync(path.join(output,`failure-${width}.json`),JSON.stringify({message:error.message,errors,forbidden,calls,shots},null,2));throw error;
+   await page.screenshot({path:path.join(output,`${scenario}failure-${width}x${height}.png`)}).catch(()=>{});
+   fs.writeFileSync(path.join(output,`${scenario}failure-${width}.json`),JSON.stringify({message:error.message,errors,forbidden,calls,shots},null,2));throw error;
   }finally{releaseCreate();await context.close();}
  }
  records.push(...await tourvisorJourney({browser,origin,base,output}));
