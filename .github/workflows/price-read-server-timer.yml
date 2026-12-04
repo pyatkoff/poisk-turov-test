@@ -1,4 +1,4 @@
-name: Verify native APP-first recovery before the first journal append
+name: Read one native TOP500 slot for PRICE
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -6,13 +6,25 @@ on:
 permissions:
   contents: read
 jobs:
-  read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '1663a5dce8eb65ff7fadafa83b5b9262999a6212'
+  native:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '62fc78d53490bbf1657bc704b9338486cf93c46c'
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 125
     steps:
+      - name: Wait for the specified minute before communicating with the server
+        shell: bash
+        run: |
+          set -euo pipefail
+          slot=1796381100
+          while :; do
+            now=$(date -u +%s)
+            remaining=$((slot - now))
+            if (( remaining <= 0 )); then break; fi
+            if (( remaining > 30 )); then remaining=30; fi
+            sleep "$remaining"
+          done
+          (( now < slot + 1860 ))
       - name: Prepare unchanged server connection and host pin
-        id: connection
         env:
           KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
@@ -37,45 +49,144 @@ jobs:
             if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
-      - name: Unpack verified read-only data 1
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          printf '%s' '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' > "$RUNNER_TEMP/tv1582-stage.b64"
-      - name: Unpack verified read-only data 2
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          printf '%s' '6Tfq7Vqz0a21a7K03RTb7z1UMtVDz+GP63ilfgstbvoNolRaMEoLSqzhy5BccqJScreTmJM9TUgkzWfIoZip0yiYJPlkjfXUM3lYJObmknPjsWtVLSWUMod0XJYCht451zFQmPEEtWRcf4BWY6t4dcv2x/cuvqHgejXKgY+KyBYKupL2sqKUbWaGWZKlQJGezFJUs9uy5DLqDEbBIruodpMrSwnTLK+wALEHZKKfWMqYF07WGedU/g/75k5M3cxgDwbNYNypNWrjZjUctUdRo92Ioua4HcA23mvujRqd8TAatapRPQiCer3TqjUanXoQtcJoWG90RziEIEQ9GP3Ki4GUjBqrNaF3ahAkv3Qbb5mmG6zLtOQmoJ92zxvKSs9u+uT7qnhC2Cx0sJhh2GeJhJiqsJ6Ufq1D5Jz4QovzdGcVTqBzhtWAWgIePNqn3nMhF0GZP9PthtuABa2Pum2g8d0wqFY7naDTaUWdblAddpthfRw1oMA4Go6ASDe63bCz1xo3obtmY29Y53HwUar9NEyrOB2Ra8zXfmlCChvTO5BSsvqpTCJRKVsa6U61DGVQzWl896v/FhmAY8up+kBvIeamUBsrEjc4r1EJNV3pnSg+AK9HRPEUyUV2mP7e07+BywpVCn+gEllRlyiMV0S90G6LCfg0URkCLvSNMgT9SIA4ReS4AbIcpXyI0VGKUdwi0mHyz9X3Uhs/0w6a2iDqG9ONkvoW+AWbMJqpRBVKgFIM/lSmJPwDkWwgVlzfyJpPAn9mDSk4NTWPou/5cirKL4PrqSBs4zVsjiCkW2RczQCOgVvOmMCuATYcQc1MgU4Hcr6omJh3PqDUH1I6dbdimXkd49JKsT829/400/TGtzJaKJRSx7QyWiF5BineQdtERgFb5Tuc3Yu5Nz6yw/WCku8sGM8Um5EWS24Q+sl6iRTVBKJgObPDpbQbpIfZBoXnwgA9s/KZwqsr14VIB84315PImsGSBSOMEIDThX0ezcJgli5Llg8UF7O5rvKWD3RLbA41Ee3yXTX9hlWXf2n/3Hk9yoXsDqBmnul0aOaljLL9opZyVtFU/qWxGd5EmGD3vOKcrFEspW6SpakA7EGEbraeYf/LKde0UwXnGsziMfZHHBklfCArEvmbuQX5xVob+aVUJUYCHEryG3BZ/szgbKozlF9Shal/a02xJlB+CU0qfUq3fPowThGpnaPfeQ5bHXQ6quVohiWPCGdevCJ2rbD8IPqwkCTMzCisoXSIehbdDNnq2OQNYShpK805zEHkcgGxp9ap0M63pPMpIqgbYFs8NUpJjqXAU5eySCgLBcU0DCRUAiGwvLrWf4szU33GvOmRR1wvZJt0waV+AFgT9SF/JYxiSD9SZT2lSOUcf0irEfrST371oRMPm5iXM3KhREkeDCODXIJudaBnaq5YmJy3nePUJOG/K9rwaVAC+ooUr2Oh18ruiD7QJZB/sIZO/y01hGmaIVOgnk78XSELQ7/nzGgTU6+xklJHKn/z6JHDmK/Fb7EdtW2Yfk7i2Vv+ovMAo46Iz/lY/CDlo/4b2bMFiKaRNVHsSzE64woIU1LmTJy82k8dmOm5rIRm46i2FIXtvTSaS+IfjO0o04lZW83ng8mcF1NmZDgYurAcIbeKOG2khAMktFkB6o+54ZT1FCmzOfQZ6TpfZmRkDWGNTIuuw+rRwhlZQy5KtbttaVkp04uzpb8WX309PfWXx1TdXVp92+iDbvdM33DQh2taFgaONVGT+jFvGqhfEf+as0pCXbTzB+/TdJURreivdqQYesuUCcp5d2iJRFbo22azJTKuZQm5303pWm9jxft9gykbZks00H/rDINkMlbXitHhq13xK73yEwkaJ6KuJMWH3ixIX4P3MalnJBvClO+9OOFsJdRg0BODf7xlVgY1U2KBlLGm8THQueHM7R0l6eq7eCbVEGRJnMtHtWj8wbA21srQPkUv0GzGjYQSfwreVaBxUWuK5yzM/zAQehLjKM2WU9uGz/OCUhZvQC1XwyUmd/cppfGyG0qmtOfORvOm3lo5QDOhsisuIBTAm0rw8t9V6G6oQ7FpFMbBxnxG7uISBU4QZqEFcfJ8uNmygYfY0MWGRaJccZYXN8DqrWx+5gBl7lJt43XCjERqI0hfd9noUyGNhMnfggaarChZyUHOCi/wE5WyBGEcmWstIVVoUgKVvZ0CQwhDAzEQFfDqujE1JERvM2dr/taTQeLe39yW9/He8UfrpVQJy1Khg09fZRq8Tq8vgWwmqkn2Mdk3Y85xCKMeeoYRrferfEd6R7yXysgBgh3tjBMxPJ9M4lU6nMNo8R+FJwEchCLT3ZEhkFzHFRGQpsGi5Jr6StejcZfLO65TP9wNo3e7eIMPySJOEo80H6RBzMD305CI4qrXCL3EzZDhcAZyylkkAyS8lvAVbNFITUS7wShGGO+mL+JY5jU4+ZiZhg/8m+NeUBlXK93+j83qpzc/UIgx7I5MDZTV2/a21rvww/HcSgUOn1EEgt+MvhTQK6T59GfzjQNDUxw3k5+xSdV6nUZLNBsLaNKVSpxUgtkoQh2k6+XDOxXApUB9pTzFkZ8z/Oht7vOZiFFsWX6P8DvpEqTWM9hheXtbmH7QFxrZNMS4i/WCasiow8kGATO34YBAh9EyoGhlPkSJiGAI4NGCMnLv5Xv0nMd8MQjfjAjALd57KtIsAtHPtjnQVF/SEhSWvHi2YnvFWlUE4DD3TTrABwBxlAlLVBEADt9keC6/08i0lEBmJfBje5swGThjkfHYxw4lVlmUrGpdMGxQPkQct3JgoAKPuSSC+WSVva4iIljAAheM5iHBAhxrCpWmFShba59IB3K3JaygjwYS0OkbRYfUwIbt5VwAmor/uUZHmWTFZbyeqwf9pWhZRhjgvtgirl1pbYDMdQ+2Rr665BIjpO8kguN4JYcw8nonry9ewukweHb+8uX5t3A8kImo9I6SuSfnZ2enJ1e4Z89fX/mHtarKUmnNNO3y8uXg16cXL5599+r09MI/pH2dz8Qglv5hXeU8v7p6hSQHq/RcOnUqJ7Dqy/lk35nNKyNMAUjI8t9evLg6lQYo/qH0AVeh/kbq2BzdrGdvy8BklLYplBRZGu3DKv8Yj0sibifhziP5wTXIKFRa2lUPsMiOz3kSo8wKB5/6Kp7CW14COoW3RuWDLcQBTgN8i2fjOQ4RJ/Pi7Nk5zZ6u8cVSkUE6VdRjGL0FZEJwbm9zc2RNKLAie59zJ9qbljaS4YjDxMsFShBRFLxRMJnwN3bkMc8TRiBHvE4ZPOYVyvuGUTQ7ZWgedM9RDHsRJuycnniGdT/gmJca9qMdK3ZfOZzOw3h8W3If1RyM21CuHPJNnnBnwGjUwvY/X4duBrEaOvKsbuIE3bBWN9hI2mydExM9tVLUmTSEhPVKTWLv58+D4BNOPUfuDi3dcI0SJcFJOaIAKdh2yaTsz16Tldqzk0Z3r233e8HNT+sitrwZxTobnNrisczWptnldD5+dGwu4w8owJIV8Qo8ggU6KpuPiTg2cfk1o1fhuLYIbvEapiASXEGYnYwlbJKNUE2dkafL6l05LdaDz75vsewqyWF4UMLT4Cq3lmpiwwZL0rAUKFQXb68jc3+RI+aXbDKsdHQklgUtwO8EB68FUS/5ez5ZT2cygpJnc3ktY9ANAiIAs/yj7lSf9RmSHT/ybSSHVl7MnSlKHvswBibzdtjZY7+lx99kV/gi1DYHs7vrXES4ZVCcZAKg1D+OME7wHPJeW0RLJ5nixeXSuV7O14udbEv6CF88TZxZBNKmQ+zMu8gJHDlRZ46p6PW8uokcFjB3MoE0Sl+2uz5+zMDDvtmKVplgLpZPzLF85zqJgnesVS4y6qd7b5V8qJk0kksq/36YToo3D3FtMwz8YuwJILhzAPutQn3N9w+aXcyBAGG77uMHT89ProBnIZaNttf2drbIKUguV9+lJXTWvNBIQbFn4ZwjEz89/+bpfERRqUvAGdAQ/Uk8hE4GwKYM6IocVXS0pklJi4+Je2yLr6d9bK9yiB+/+eYlD/Hliyfwe3B2fnZ6BeyIcIT6UbSNsa6WstHywYYeeUzSrV5jQbhr4D+o71DM4nRCdwJHlcNVcH0mou9pOhP3i+CkaDX1gVGTufnkye0VN18SYVwYjem3ttspgg4lUu3jFSziEN0J3djw1dSmFYe44YBDfyAs8yXaUICd8ubhK6MV14wbrWzA9NFY5qKVRC4DzR9K1TICM/qwOmHBB8UEPcqhqYT4/Dc//dvP//j573/6q96fv1m+mfV/cVR6E/5Y//RmJ/3T/FTeBeFCH5hnhILLEMwtxZH5uU23vz+CNWL+7Jngih6EO9Od71zVJkbek0wYTBzr/4CxtbKRfJACqq4eqK2XpqWMF/dAwmXaiV70sQjOZIk2ZKyoVJIZcVUA0vFsHRVF69FCTARTJMF3LCt7aRYtqLGYskGOvfDxI4VvFoms5fn4EQXdGew2aFVlbW+XxrAjV+W0gepOtZxdSHPqNXOC+Wl/+qqgZn0DBv73z3//+Z8//62D/3z+h8//U37+0+c/wI/f//RXn//w07/6/Hv4/T8g5Z8cK356R2+SR5yzT/+W4fvzf/78Xz//py9DXZAGpwsdSXZcR74eAN/1bMwsaQLxJZjuPN+PXY+7ujeiy440PJdJGTSn5gnVqQcbSpOvFhx5Fa0NMQCqU7LEzCJsu44O/Sp0DT8eN9q/aLSr1XJmrRubt4Fg0ok7ArayR75z9L8swy3DJ1CsM41IswWJCHWmW4xShBFpa+JqHmdCypm99afxTCfR3BQ5orFCBf5peJYC8mIzLaVTbJ5Mj7rg6Fvz9wd5RkZXCe7s7IhqGW20XeefuyRgqwe+JxAcCyzQAyhS3vCukKy2qUt2wOfw+KjrEK3bx6Xp0LjG9nZGyU37s0J7kv+90nYp/1s62sd9/Kh8BL++/9h7VOkbO5lV43rAfpt5lGKWMNHXYglwxYOCyxQs80AxZQUNS04UkzfBjhyBSoqRlB7rdf/Q/fzXQNj+t/P5/xJJ+1sibf/B9RqY9R/h++9++isgc3/7+f98/r3rNXOpzuffOz/968//Cwmh67Uw/78AOfzHz/8MB/g/YLPQ5E9/Cdl/wAIdLPA3P/3lT3/tfP47aPMff/r3P/0boqx/cL0uZv43SPt33DoUsZfsHxRPVY+4JyOuSL894qiV/PciVCy2kEkF8E8p4skzijRMnKrBgNvXS3fSZKpn+BcLF5NKQSwUV7tW0VuS1od4/iaLYGQGI1Qzcc1a4vkVvWjOQkTvMVXipm1oYPwWqNj8/XNoNFERFXr1ptdoCy1upvf1ArjHaCn8lRN9HFWzKF9HGgUKAIEI/oTCK+izkgbZlWU0IYvCAwdvf6LQ0YbvrMTxJV8uQhNYtCxx021l2kfKHQti8a+iaMGSLgHBkSZfDvoQOSQHy0EeEGlbzIFzvhXiM3o1zFA9M3Pmk9CRseNVVAW0jjg23ZOL4E5HmvHChKazl9Fj80jwmt2NXXVDU0guJQZwsB2CPv3coPxPi6Sa/xTbhabfXFBRHq88tPL30ytqwoxsB+/Z3X45n4HWjfYMelLNkiH9Jshludg6No0gjTZU+sqJwLh0um8hh6xnckRRzpN8AqYJxsDgCooOhJRuHVb1TasTNBkwJq+Vpg7S/cqdZ4sZrulau8YictUNsVHV5SXPrXzo17JJjzEQUZGNtbsRV0vW6DnpOGqEaFyEXf/03LqWSyZPy2h2gkPbQIVEaeFYZcz54vUTVyvD1skcvCct1cqVwFg+2oibGsbpZt0K2a6jGdoTR6Fv44lSNFPljtP5oDqGjWRBlDrYQm+lvBKZl8WufKCuhGiYCdVzkGom8lF08uHhMgtJVvKsmgCS8/Ej3sCi8CdT5KUsVIbSQi7kLGD16QfuBPHLV/M0+Pzt7WCYiBZ/UatWK0t8KVBLKJcfg4gJ/9WoO8k2xmGeZ1SGEe2mNIyIQ4Fzip4AfKWOxWrf75oxNcXSGNM7SFshBuROSMoluO9+RoQUVYp2UQaIqnzBlhK5xVtKL1S0kzJ9SvwQ1XjrqEooaJoZh7jTsomPYXvl25WrrMFNm3/aiswQyrR8zeV8Pr26XURaXdZ15PJJA56fIiKNlVnvySbwmwdX1ZHK8M0wFXXBrZ9bXhkQy3XvwiZtkqh5ultyElsBC1swx4jP5nqaAIQVjvY5sCL8RrVXcHvol/KB0GDYXfjPLXOZx2YZpqauqwEn59OjA0gLYMdO4K9w/r+WYTA9F90jX7F3ZDZL99pWyRxqbjwJrsubNyiV0bA+I90Ve8+45btWTZntyCdhXfT+fDEbTdYUNlTQ9RS1jWwZJbVo199LpNDK09h+BQysUcXinOZmqaThPWWgNSmHJBW6ji7ZZfZ4xeJaeiSRg9Wt9aQUtdkFK9EPybv3BJEifPyS1Uypvknj5CFFHcGPSZP1qC2KPYJSparH2i1VqKzXzgBfTAQONlVcJVb0flB51K1WPa2pihhp6YFFqP34UTZN10vZFRAOapk3FoUxty9VT1Uzck3mfQ1RWmcKrDevZNWQsq+usHY3mpA0WAsbqPJUXHx1pviHdJR4CpiZMPgF4SK9FKCVtHkbmpW1pjWUxY6L/DCIpFhcsdOwzRscstNC1ogRWuhnukFKodO3a4R0YwChIJEmAawfeedptmP3032IBkCaeYtbiq/yhWmPuGqy+Fgr9pb8Y/20FfqW4tI9Xhai8tqjGVsfyhhW6sNdDNG7zVKx9XGhjR7lckYiuLcBFi83P2TN9SR8aUEq9GF7pZmaLO/joii9nyixYaHzd88yHqQMR2Gu8BrfIcm81SQt0KQFt2xiSCZoektogqYR7OOVru9U5XpbgT3yeJ8iieJZXut2qpVqDf53Va3u0/++Nw6DYWHbw5/btgBuCcf/GLYTdAVsSqlo0FTEniUpqGa4BnC1r1ZBmHoBag5WL7crhawvMA8gudznCkgf' >> "$RUNNER_TEMP/tv1582-stage.b64"
-      - name: Unpack verified read-only data 3
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          printf '%s' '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' >> "$RUNNER_TEMP/tv1582-stage.b64"
-      - name: Verify the APP-first candidate through the hold projection without appending
-        if: ${{ !cancelled() && steps.connection.outcome == 'success' }}
+      - name: Read the exact slot from the native timer files
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
         shell: bash
         run: |
           set -euo pipefail
-          umask 077
-          base64 -d "$RUNNER_TEMP/tv1582-stage.b64" | gzip -dc > "$RUNNER_TEMP/tv1582-stage.php"
-          printf '%s  %s\n' '5b750fe3e79206591bd2be764599ea79da6c88041986698500ae72445cbee193' "$RUNNER_TEMP/tv1582-stage.php" | sha256sum --check --status
-          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'set -eu
-            cd /var/www/anytoour/data/www/anytoour.ru/data
-            umask 077
-            probe=$(mktemp /tmp/price-read-tv1582.XXXXXX)
-            trap "rm -f -- \"$probe\"" EXIT
-            cat > "$probe"
-            timeout --kill-after=2s 100s /usr/bin/php -d display_errors=0 -d log_errors=0 "$probe"
-          ' < "$RUNNER_TEMP/tv1582-stage.php"
-      - name: Cleanup connection material
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
+          <?php
+          declare(strict_types=1);
+          
+          const SLOT = 1796381100;
+          const HORIZON = 1860;
+          const DATA = '/var/www/anytoour/data/www/anytoour.ru/data';
+          const RECEIPTS = '/var/www/anytoour/data/hotel-price-monitor';
+          
+          function emit(string $kind, array $fields): void {
+              echo $kind, ' ', json_encode($fields + ['read_at'=>gmdate('c')], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;
+              flush();
+          }
+          
+          function verifyInstalledFiles(): void {
+              $files = [
+                  'hotel-price-timer-v1.php' => '4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51',
+                  'monitor-price-hook.php' => '0046baa9b81d3dc46461c89ed38f9b91beb16306823a4bd0a82a52c376e48a4f',
+              ];
+              foreach ($files as $name=>$expected) {
+                  $path = DATA.'/'.$name;
+                  clearstatcache(true,$path);
+                  if (realpath($path)!==$path || !is_file($path) || is_link($path) || hash_file('sha256',$path)!==$expected)
+                      throw new RuntimeException('installed_file_changed_'.$name);
+              }
+          }
+          
+          function readReceipt(string $name): array {
+              $path = RECEIPTS.'/'.$name.'.json';
+              clearstatcache(true,$path);
+              if (realpath($path)!==$path || !is_file($path) || is_link($path)) throw new RuntimeException('bad_receipt_path');
+              $raw = file_get_contents($path,false,null,0,262145);
+              if (!is_string($raw) || strlen($raw)>262144 || !str_ends_with($raw,"\n")) throw new RuntimeException('bad_receipt_bytes');
+              $row = json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+              if (!is_array($row) || !isset($row['started_at'],$row['finished_at'],$row['state'],$row['exit'])) throw new RuntimeException('bad_receipt_fields');
+              return [$row,hash('sha256',$raw)];
+          }
+          
+          function utcStamp(string $stamp): int {
+              $value = strtotime($stamp);
+              if ($value===false || gmdate('c',$value)!==$stamp) throw new RuntimeException('bad_native_utc_stamp');
+              return $value;
+          }
+          
+          function sqlBusy(PDO $db): bool {
+              $value = $db->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1') IS NOT NULL")->fetchColumn();
+              if (!in_array((string)$value,['0','1'],true)) throw new RuntimeException('missing_sql_lock_state');
+              return (string)$value==='1';
+          }
+          
+          function checkCollection(array $row): array {
+              $keys = ['processed','logical_processed','observations_written','failed','partial'];
+              $counts = [];
+              foreach ($keys as $key) {
+                  $value = $row['result'][$key]??null;
+                  if (!is_int($value) || $value<0) throw new RuntimeException('invalid_collection_counts');
+                  $counts[$key] = $value;
+              }
+              if (!(($row['state']==='collected' && $row['exit']===0 && $counts['failed']===0) || ($row['state']==='partial' && $row['exit']===2 && $counts['failed']>0)))
+                  throw new RuntimeException('native_terminal_state_mismatch');
+              if ($counts['processed']>100 || $counts['partial']>$counts['processed'] || $counts['failed']>$counts['processed']) throw new RuntimeException('invalid_collection_counts');
+              return $counts;
+          }
+          
+          try {
+              if (time()<SLOT || time()>=SLOT+HORIZON) throw new RuntimeException('outside_observation_period');
+              verifyInstalledFiles();
+              require_once DATA.'/db-v1.php';
+              $db = v2_data_db();
+              $busy = sqlBusy($db);
+              emit('NATIVE_SLOT_BEGIN',['slot'=>gmdate('c',SLOT),'stop_at'=>gmdate('c',SLOT+HORIZON),
+                  'timer_sha256'=>'4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51','bundle_sha256'=>'0046baa9b81d3dc46461c89ed38f9b91beb16306823a4bd0a82a52c376e48a4f','sql_busy'=>$busy]);
+              while (time()<SLOT+HORIZON) {
+                  [$check,$checkHash] = readReceipt('last-check');
+                  [$collection,$collectionHash] = readReceipt('last-collection');
+                  $checkStart = utcStamp($check['started_at']);
+                  $start = utcStamp($collection['started_at']);
+                  if ($start>=SLOT && $start<SLOT+60) {
+                      $finish = utcStamp($collection['finished_at']);
+                      // The timer atomically replaces last-check first, then last-collection.
+                      // A replacement can occur between our two file reads.
+                      if ($checkStart<$start) {
+                          [$check,$checkHash] = readReceipt('last-check');
+                          $checkStart = utcStamp($check['started_at']);
+                      }
+                      if ($finish<$start || $finish>time() || $checkStart<$start || ($checkStart===$start && !hash_equals($checkHash,$collectionHash)))
+                          throw new RuntimeException('native_terminal_evidence_mismatch');
+                      $counts = checkCollection($collection);
+                      verifyInstalledFiles();
+                      $busy = sqlBusy($db);
+                      $remaining = $start+1500-time();
+                      emit('NATIVE_SLOT_TERMINAL',['started_at'=>$collection['started_at'],'finished_at'=>$collection['finished_at'],
+                          'state'=>$collection['state'],'exit'=>$collection['exit'],'duration_seconds'=>$finish-$start,'original_sha256'=>$collectionHash,
+                          'collector_run_id'=>'native-top500:'.hash('sha256',$collection['started_at']),'counts'=>$counts,
+                          'strict_admission_cutoff'=>gmdate('c',$start+1500),'cycle_deadline'=>gmdate('c',$start+1800),
+                          'seconds_to_cutoff_when_finished'=>$start+1500-$finish,'seconds_to_cutoff_now'=>$remaining,'sql_busy'=>$busy,
+                          'source_counts_usable'=>$counts['processed']>0 && $counts['logical_processed']>0 && $counts['observations_written']>0]);
+                      exit(0);
+                  }
+                  if ($checkStart>=SLOT && $checkStart<SLOT+60 && !isset($check['result'])) {
+                      $finish = utcStamp($check['finished_at']);
+                      if ($finish<$checkStart || $finish>time() || !in_array($check['state'],['recent','busy','failed'],true))
+                          throw new RuntimeException('unexpected_timer_state');
+                      verifyInstalledFiles();
+                      emit('NATIVE_SLOT_CHECK_ONLY',['started_at'=>$check['started_at'],'finished_at'=>$check['finished_at'],
+                          'state'=>$check['state'],'exit'=>$check['exit'],'check_sha256'=>$checkHash,'sql_busy'=>sqlBusy($db)]);
+                      exit($check['state']==='failed' ? 1 : 0);
+                  }
+                  if ($checkStart>=SLOT+60 || $start>=SLOT+60) {
+                      emit('NATIVE_SLOT_SUPERSEDED',['slot'=>gmdate('c',SLOT),'check_start'=>$check['started_at'],
+                          'collection_start'=>$collection['started_at'],'sql_busy'=>sqlBusy($db)]);
+                      exit(1);
+                  }
+                  $currentBusy = sqlBusy($db);
+                  if ($currentBusy!==$busy) {
+                      $busy=$currentBusy;
+                      emit('NATIVE_SLOT_LOCK',['slot'=>gmdate('c',SLOT),'sql_busy'=>$busy]);
+                  }
+                  sleep(min(6,max(0,SLOT+HORIZON-time())));
+              }
+              emit('NATIVE_SLOT_NOT_OBSERVED',['slot'=>gmdate('c',SLOT),'sql_busy'=>sqlBusy($db)]);
+              exit(1);
+          } catch (Throwable $error) {
+              $label=$error->getMessage();
+              if (!preg_match('/\A[a-z][a-z0-9_.-]{0,90}\z/D',$label)) $label='native_read_failed';
+              emit('NATIVE_SLOT_STOP',['reason'=>$label,'exception'=>get_class($error)]);
+              exit(1);
+          }
+          PHP
+      - name: Remove local connection files
         if: always()
         shell: bash
-        run: rm -f -- "$RUNNER_TEMP/tv1582-stage.b64" "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/before.log" "$RUNNER_TEMP/writer.log" "$RUNNER_TEMP/tv1582-stage.php"
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
