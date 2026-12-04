@@ -1,4 +1,4 @@
-name: Measure the installed PRICE journal reader
+name: Read public PRICE feeds from AnyTour network
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -6,12 +6,105 @@ on:
 permissions:
   contents: read
   issues: read
-  actions: read
 jobs:
-  measure:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'c0fccac629ddebc6997e0fd9f083d6cf88f6c1f0'
+  native:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ef11acaf87b35d6edf565ce73b739077a60ba00a'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 75
+    steps:
+      - name: Wait for the next native timer slot without opening a server connection
+        shell: bash
+        run: |
+          set -euo pipefail
+          slot=$(date -u -d '2026-12-04T07:30:00Z' +%s)
+          while (( $(date -u +%s) < slot )); do
+            remaining=$(( slot - $(date -u +%s) ))
+            if (( remaining > 30 )); then sleep 30
+            elif (( remaining > 0 )); then sleep "$remaining"
+            fi
+          done
+      - name: Prepare unchanged server connection and host pin
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER'];assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35);matches=[]
+          for line in scan.stdout.splitlines():
+            f=line.split()
+            if len(f)<3 or f[0].startswith('#'):continue
+            try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+            except Exception:continue
+            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY
+      - name: Follow the original 10:30 MSK native timer and read its terminal receipt
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
+          <?php
+          declare(strict_types=1);
+          $slot = strtotime('2026-12-04T07:30:00Z');
+          $dir = '/var/www/anytoour/data/hotel-price-monitor';
+          require_once '/var/www/anytoour/data/www/anytoour.ru/data/db-v1.php';
+          $db = v2_data_db();
+          $lock = $db->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1')")->fetchColumn();
+          echo 'NATIVE_SLOT_BEGIN ', json_encode(['slot'=>gmdate('c',$slot), 'checked_at'=>gmdate('c'), 'sql_owner'=>$lock], JSON_THROW_ON_ERROR), PHP_EOL;
+          $read = static function(string $name) use ($dir): array {
+              $file = $dir.'/'.$name.'.json';
+              clearstatcache(true,$file);
+              if (realpath($file)!==$file || !is_file($file) || is_link($file)) throw new RuntimeException('invalid receipt file');
+              $raw = file_get_contents($file,false,null,0,262145);
+              if (!is_string($raw) || strlen($raw)>262144) throw new RuntimeException('invalid receipt size');
+              return [json_decode($raw,true,32,JSON_THROW_ON_ERROR), hash('sha256',$raw)];
+          };
+          while (time() <= $slot+1575) {
+              [$check, $hash] = $read('last-check');
+              $start = strtotime($check['started_at'] ?? '');
+              if ($start !== false && $start >= $slot && $start < $slot+90) {
+                  if (isset($check['result'])) {
+                      [$collection,$hash] = $read('last-collection');
+                      if ($collection !== $check) { sleep(1); continue; }
+                  }
+                  echo 'NATIVE_SLOT_TERMINAL ',json_encode(['started_at'=>$check['started_at'], 'finished_at'=>$check['finished_at'], 'state'=>$check['state'], 'exit'=>$check['exit'], 'original_sha256'=>$hash, 'counts'=>array_intersect_key($check['result'] ?? [],array_flip(['processed','logical_processed','observations_written','failed','partial'])), 'read_at'=>gmdate('c')],JSON_THROW_ON_ERROR),PHP_EOL;
+                  exit(0);
+              }
+              if ($start !== false && $start >= $slot+90) {
+                  echo 'NATIVE_SLOT_SUPERSEDED ',gmdate('c',$start),PHP_EOL;
+                  exit(0);
+              }
+              if (!$lock && time()>$slot+75) {
+                  $lock = $db->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1')")->fetchColumn();
+                  if (!$lock) { echo 'NATIVE_SLOT_NO_ACTIVE_OR_TERMINAL ',gmdate('c'),PHP_EOL; exit(0); }
+              }
+              sleep(10);
+          }
+          echo 'NATIVE_SLOT_TERMINAL_PENDING ',gmdate('c'),PHP_EOL;
+          PHP
+      - name: Remove temporary connection files
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/native-receipt.json"
+  read:
+    needs: native
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ef11acaf87b35d6edf565ce73b739077a60ba00a'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - name: Prepare unchanged server connection and host pin
         env:
@@ -38,7 +131,105 @@ jobs:
             if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
-      - name: Time the exact journal reader without calling the editor
+      - name: Read the native timer receipt and SQL lock
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/anytoour/data/www/anytoour.ru/data && /usr/bin/php -d display_errors=0 hotel-price-timer-v1.php --status' > "$RUNNER_TEMP/native-receipt.json"
+          python3 - <<'PY'
+          import json, os, pathlib
+          result = json.loads((pathlib.Path(os.environ['RUNNER_TEMP']) / 'native-receipt.json').read_text())
+          assert result['registered'] is True
+          display = {'registered': result['registered']}
+          for key in ('last-check', 'last-collection', 'last-error'):
+              value = result.get(key)
+              if value is not None:
+                  display[key] = {field: value.get(field) for field in ('started_at', 'finished_at', 'state', 'exit')}
+                  if 'result' in value:
+                      display[key]['counts'] = {field: value['result'][field] for field in ('processed', 'logical_processed', 'observations_written', 'failed', 'partial')}
+          print('TOP500_NATIVE_TIMER ' + json.dumps(display, sort_keys=True))
+          PY
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/anytoour/data/www/anytoour.ru/data && /usr/bin/php -d display_errors=0' <<'PHP'
+          <?php
+          declare(strict_types=1);
+          try {
+              require_once 'db-v1.php';
+              $pdo = v2_data_db();
+              $pdo->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
+              $lock = $pdo->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1') IS NOT NULL")->fetchColumn();
+              if (!in_array((string)$lock, ['0','1'], true)) throw new RuntimeException('missing_lock_state');
+              $q = $pdo->query("SELECT a.status, COUNT(*) AS targets, COUNT(DISTINCT NULLIF(a.search_id,0)) AS saved_search_ids, COALESCE(SUM(a.observations_written),0) AS observations FROM tour_matrix_collection_attempts a JOIN (SELECT target_key, MAX(id) AS id FROM tour_matrix_collection_attempts WHERE target_key LIKE 'monthly:%' AND started_at >= DATE_SUB(NOW(), INTERVAL 36 HOUR) GROUP BY target_key) latest ON a.id=latest.id WHERE a.status IN ('timeout','running','failure') GROUP BY a.status ORDER BY a.status");
+              $attempts = $q->fetchAll(PDO::FETCH_ASSOC);
+              $pdo->rollBack();
+              echo 'TOP500_NATIVE_QUEUE ', json_encode(['checked_at'=>gmdate('c'), 'lock_busy'=>(bool)$lock, 'latest_non_success'=>$attempts], JSON_THROW_ON_ERROR), PHP_EOL;
+          } catch (Throwable $e) {
+              fwrite(STDERR, 'queue_read_failed '.get_class($e).PHP_EOL);
+              exit(1);
+          }
+          PHP
+      - name: Independently read the installed PRICE bundle
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          sha="$(ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'sha256sum /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php | cut -d " " -f1')"
+          printf 'PRICE_INDEPENDENT_BUNDLE %s\n' "$sha"
+          test "$sha" = 2c7244a291a4d7b87dadca056998b2436b4f78e3581e96471c9327354bc89ab0
+      - name: Fetch the exact source contract for independent public verification
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: a13a6e3752ce34e693730844819c737f7ee15087
+          path: price-publisher-source
+          persist-credentials: false
+      - name: Prove the PRICE candidate reads the exact native receipt without publishing
+        continue-on-error: true
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'p=/var/www/anytoour/data/hotel-price-monitor/last-collection.json; test -f "$p" && test ! -L "$p" && test "$(wc -c < "$p")" -le 262144 && cat "$p"' > "$RUNNER_TEMP/original-collection.json"
+          php <<'PHP'
+          <?php
+          require 'price-publisher-source/tools/direct_demand/operations/monitor-price-hook-contract.php';
+          $path = getenv('RUNNER_TEMP').'/original-collection.json';
+          $raw = file_get_contents($path);
+          $receipt = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
+          $hash = hash('sha256', $raw);
+          $finish = strtotime($receipt['finished_at']);
+          try { $verified = monitor_hook_native_receipt($raw, $hash, $finish); }
+          catch (RuntimeException $error) {
+              echo 'PRICE_NATIVE_RECEIPT_CHECK_STOP ', $error->getMessage(), PHP_EOL;
+              exit(1);
+          }
+          $gate = monitor_hook_nightly_gate([], $finish, $verified['collection_started_at'], $verified['collector_run_id'], [], $verified);
+          $attempts = ['run:'.$verified['collector_run_id'] => true];
+          $repeat = monitor_hook_nightly_gate([], $finish, $verified['collection_started_at'], $verified['collector_run_id'], $attempts, $verified);
+          if ($gate['due'] !== true || $repeat['due'] !== false || $verified['receipt_sha256'] !== $hash) throw new RuntimeException('receipt_guard_mismatch');
+          $live = 'within_window';
+          try { monitor_hook_native_receipt($raw, $hash, time()); }
+          catch (RuntimeException $error) {
+              if ($error->getMessage() !== 'hook_native_deadline_elapsed') throw $error;
+              $live = 'window_elapsed';
+          }
+          echo 'PRICE_NATIVE_EXACT_RECEIPT_CHECK ', json_encode([
+              'source_start'=>$verified['collection_started_at'], 'source_finish'=>$verified['finished_at'],
+              'receipt_sha256'=>$hash, 'collector_run_id'=>$verified['collector_run_id'], 'deadline'=>gmdate('c',$verified['deadline']),
+              'duplicate_rejected'=>true, 'live_status'=>$live, 'publisher_calls'=>0, 'supplier_calls'=>0,
+          ], JSON_THROW_ON_ERROR), PHP_EOL;
+          PHP
+      - name: Read all four authority records from the publisher host without starting PRICE
         env:
           GH_TOKEN: ${{ github.token }}
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
@@ -46,57 +237,298 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for status in in_progress queued waiting pending requested; do
-            gh api "repos/pyatkoff/poisk-turov-test/actions/workflows/346454799/runs?status=$status&per_page=5" | jq -e '.total_count == 0' >/dev/null
-            gh api "repos/pyatkoff/max-search-bot/actions/runs?status=$status&per_page=100" | jq -e 'all(.workflow_runs[]; ((.name | ascii_downcase | test("deploy production|approved hotel|transfer .+ existing anytour|apply .+ hotel|install approved|price"))) | not)' >/dev/null
-          done
-          gh api "repos/pyatkoff/max-search-bot/issues/comments/7336465222" | jq -e '.updated_at == "2026-12-04T04:55:41Z" and (.body | contains("PRICE_NATIVE_WINDOW ") | not)' >/dev/null
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'timeout 110 /usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
-          <?php
-          declare(strict_types=1);
-          function probeRequire(bool $condition, string $failure): void
-          {
-              if (!$condition) {
-                  throw new RuntimeException($failure);
+          proof="$(python3 - <<'PY'
+          import base64
+          from pathlib import Path
+          code=Path('price-publisher-source/tools/direct_demand/operations/monitor-price-after-collection.php').read_text()
+          authority, _, _ = code[code.index('function hook_native_authority('):].partition('function hook_native_require_window(')
+          prefix='function hook_need(bool $ok,string $why):void { if (!$ok) throw new RuntimeException($why); }'
+          probe="""
+          try {
+              foreach(['main','content','feed','handoff'] as $name){
+                  $first=hook_native_authority($name);$second=hook_native_authority($name);
+                  hook_need(is_array($first)&&is_array($second),'authority_read_invalid');
               }
+              echo "PRICE_AUTHORITY_READ_OK records=4 conditional_rechecks=4 publisher_calls=0",PHP_EOL;
+          } catch (Throwable $e) { echo "PRICE_AUTHORITY_READ_STOP ",$e->getMessage(),PHP_EOL; exit(1); }
+          """
+          print(base64.b64encode((prefix+authority+probe).encode()).decode())
+          PY
+          )"
+          remote="/usr/bin/php -r 'eval(base64_decode(\$argv[1],true));' '$proof'"
+          python3 - "$DEPLOY_USER@$DEPLOY_HOST" "$remote" "${opts[@]}" <<'PY'
+          import json, os, subprocess, sys
+          from urllib.error import HTTPError, URLError
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+          
+          class RejectRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          
+          records = {
+              'main': ('poisk-turov-test/git/ref/heads/main', ('object',)),
+              'content': ('max-search-bot/issues/1566', ('updated_at',)),
+              'feed': ('max-search-bot/issues/comments/7029866773', ('body',)),
+              'handoff': ('max-search-bot/issues/comments/7336465222', ('user', 'updated_at', 'body')),
+          }
+          opener = build_opener(RejectRedirect())
+          cache = {}
+          
+          def read_record(name):
+              path, keys = records[name]
+              headers = {'Authorization': 'Bearer ' + os.environ['GH_TOKEN'],
+                         'Accept': 'application/vnd.github+json', 'Cache-Control': 'no-cache'}
+              if name in cache and cache[name][0]:
+                  headers['If-None-Match'] = cache[name][0]
+              request = Request('https://api.github.com/repos/pyatkoff/' + path, headers=headers)
+              try:
+                  with opener.open(request, timeout=6) as response:
+                      data = json.loads(response.read(262144))
+                      value = {key: data[key] for key in keys}
+                      cache[name] = response.headers.get('ETag'), value
+                      return value
+              except HTTPError as error:
+                  if error.code == 304 and name in cache:
+                      return cache[name][1]
+                  raise
+          
+          target, remote, *ssh_options = sys.argv[1:]
+          prefix = 'PRICE_AUTHORITY_REQUEST '
+          with subprocess.Popen(['ssh', *ssh_options, target, remote], text=True,
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=1) as child:
+              for line in child.stdout:
+                  if not line.startswith(prefix):
+                      print(line, end='', flush=True)
+                      continue
+                  try:
+                      value = read_record(line.removeprefix(prefix).strip())
+                      child.stdin.write(json.dumps(value, separators=(',', ':')) + '\n')
+                      child.stdin.flush()
+                  except (URLError, OSError, ValueError, KeyError):
+                      print('PRICE_AUTHORITY_RELAY_STOP', flush=True)
+                      child.stdin.close()
+                      child.wait()
+                      raise SystemExit(1)
+              child.stdin.close()
+              raise SystemExit(child.wait())
+          PY
+      - name: Check that the exact reviewed candidate matches the installed APP and journal
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/price-reviewed-candidate.php"
+          python3 price-publisher-source/tools/direct_demand/operations/build-monitor-price-hook.py "$bundle"
+          test "$(sha256sum "$bundle" | cut -d' ' -f1)" = 2c7244a291a4d7b87dadca056998b2436b4f78e3581e96471c9327354bc89ab0
+          pins="$(python3 - "$bundle" <<'PY'
+          import re,sys
+          from pathlib import Path
+          raw=Path(sys.argv[1]).read_text()
+          print(re.search(r'const HOOK_RUNTIME_PINS_B64="([A-Za-z0-9+/=]+)";',raw)[1])
+          PY
+          )"
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          {
+            printf '<?php\nconst CANDIDATE_PINS = "%s";\n' "$pins"
+            cat <<'PHP'
+          function verify(bool $ok, string $reason): void {
+              if (!$ok) throw new RuntimeException($reason);
+          }
+          function gitRead(array $args): string {
+              $root = '/var/www/anytoour/data/www/app.anytoour.ru';
+              $cmd = array_merge(['git','-c','core.fsmonitor=false','-c','core.untrackedCache=false','-C',$root],$args);
+              exec('GIT_OPTIONAL_LOCKS=0 '.implode(' ',array_map('escapeshellarg',$cmd)).' 2>/dev/null',$lines,$status);
+              verify($status === 0,'app_git_failed');
+              return implode("\n",$lines);
           }
           try {
-              $file = '/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php';
-              $source = file_get_contents($file, false, null, 0, 1000000);
-              $expected = '2c7244a291a4d7b87dadca056998b2436b4f78e3581e96471c9327354bc89ab0';
-              probeRequire(is_string($source) && hash_equals($expected, hash('sha256', $source)), 'probe_unexpected_bundle');
-              $entry = "\n\$inspect=getenv('ANYTOUR_MONITOR_HOOK_INSPECT')";
-              probeRequire(substr_count($source, $entry) === 1 && str_starts_with($source, "<?php\n"), 'probe_entry_not_unique');
-              $preamble = substr($source, 6, strpos($source, $entry)-6);
-              eval($preamble);
-              require '/var/www/anytoour/data/www/anytoour.ru/data/db-v1.php';
-              $db = v2_data_db();
-              $busy = $db->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1') IS NOT NULL")->fetchColumn();
-              probeRequire((int)$busy === 0, 'probe_collector_active');
-              $file = '/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl';
-              probeRequire(realpath($file) === $file && !is_link($file), 'probe_journal_changed');
-              $stream = fopen($file, 'rb');
-              probeRequire(is_resource($stream) && flock($stream, LOCK_SH | LOCK_NB), 'probe_editor_active');
+              $pins = json_decode(base64_decode(CANDIDATE_PINS,true),true,32,JSON_THROW_ON_ERROR);
+              verify(is_array($pins) && count($pins) === 23,'unexpected_pins');
+              $promoted = [
+                  'services/PromotedHotelPriceMaintenance.php'=>'0f437c1c0bbff2fb3990be62fd9e094adbc746be',
+                  'services/PromotedHotelPriceWriter.php'=>'70625a8f83d530b3f4bb84bd411c3f7cbcde93df',
+                  'tools/prepare_promoted_hotel_prices.py'=>'3a378680889ed1e64bff76272c797b23bdc39cc7',
+                  'config/promoted_hotel_price_targets.json'=>'472c62f554297a7374d984a11ba3c98d87eef4e8',
+              ];
+              verify(array_intersect_key($pins, $promoted) === [],'duplicate_runtime_pin');
+              $pins += $promoted;
+              $app = gitRead(['rev-parse','HEAD']);
+              verify($app === 'de7f5aae551708d7d03d78d36d27d889333b3973','app_sha_changed');
+              gitRead(['merge-base','--is-ancestor','8164359eba9a633f3f25d743e534386ecffe622f','HEAD']);
+              verify(gitRead(['status','--porcelain','--untracked-files=no']) === ''
+                  && explode("\n",gitRead(array_merge(['hash-object','--'],array_keys($pins)))) === array_values($pins),'app_pins_changed');
+              $path = '/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl';
+              verify(realpath($path) === $path && !is_link($path),'journal_path_changed');
+              $file = fopen($path,'rb');
+              verify(is_resource($file) && flock($file,LOCK_SH | LOCK_NB),'price_writer_active');
               try {
-                  $started = hrtime(true);
-                  $history = monitor_hook_read_history($stream);
-                  $elapsed = round((hrtime(true)-$started)/1000000);
-                  probeRequire(fstat($stream)['size'] === $history['pin']['bytes'], 'probe_journal_changed');
-                  echo 'PRICE_JOURNAL_READ_MEASUREMENT ', json_encode([
-                      'elapsed_ms'=>$elapsed, 'bytes'=>$history['pin']['bytes'], 'lines'=>$history['pin']['lines'],
-                      'publisher_calls'=>0, 'collector_calls'=>0, 'feed_writes'=>0
-                  ], JSON_THROW_ON_ERROR), PHP_EOL;
+                  $stat = fstat($file);
+                  $start = max(0,$stat['size'] - 4194304);
+                  verify(fseek($file,$start) === 0,'tail_seek_failed');
+                  $raw = stream_get_contents($file,4194304);
+                  verify(is_string($raw) && strlen($raw) === $stat['size']-$start && str_ends_with($raw,"\n"),'journal_tail_incomplete');
+                  $offset = strrpos(substr($raw,0,-1),"\n");
+                  verify($start === 0 || $offset !== false,'journal_tail_incomplete');
+                  $tail = hash('sha256',substr($raw,$offset === false ? 0 : $offset+1));
               } finally {
-                  fclose($stream);
+                  fclose($file);
               }
+              verify(gitRead(['rev-parse','HEAD']) === $app,'app_changed_during_read');
+              echo 'PRICE_REVIEWED_RUNTIME_PREFLIGHT ',json_encode([
+                  'app'=>$app,'matched_pins'=>count($pins),'journal_tail'=>$tail,'journal_bytes'=>$stat['size'],
+                  'publisher_calls'=>0,'collector_calls'=>0,'feed_writes'=>0
+              ], JSON_THROW_ON_ERROR),PHP_EOL;
           } catch (Throwable $e) {
-              $reason = $e instanceof RuntimeException && preg_match('/\A[a-z0-9_]{1,60}\z/D', $e->getMessage())
-                  ? $e->getMessage() : 'probe_unexpected_error';
-              echo 'PRICE_JOURNAL_READ_STOP ', $reason, PHP_EOL;
-              exit(2);
+              echo 'PRICE_REVIEWED_RUNTIME_PREFLIGHT_STOP ',get_class($e)==='RuntimeException' ? $e->getMessage() : 'read_error',PHP_EOL;
+              exit(1);
           }
           PHP
+          } | ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0'
+      - name: Verify the three public feeds against the saved source
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          audit="$RUNNER_TEMP/price-independent-audit"
+          mkdir -m 700 -- "$audit"
+          source=price-publisher-source/tools/direct_demand/operations
+          cp "$source/monitor-price-contract.php" "$source/monitor-price-expanded-roster-20261111.json.gz" "$audit/"
+          cat > "$audit/validate.php" <<'PHP'
+          <?php
+          require __DIR__.'/monitor-price-contract.php';
+          [$batches, $now] = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+          $result = [];
+          foreach ($batches as [$url, $batch]) {
+              $base = $batch + ['sourceUrl' => $url];
+              unset($base['items']);
+              foreach ($batch['items'] as $item) {
+                  $id = $item['tourvisorHotelId'];
+                  if (($item['state'] ?? '') !== 'observed') {
+                      $result[$id] = null;
+                      continue;
+                  }
+                  try {
+                      $price = monitor_price_observation($base + ['item' => $item], $id, $now);
+                      $result[$id] = [$price['price'], $price['offer']['departureDate'], $price['observed_at'], $price['record_id']];
+                  } catch (Throwable $exception) {
+                      $result[$id] = ['error' => $exception->getMessage()];
+                  }
+              }
+          }
+          echo json_encode($result, JSON_THROW_ON_ERROR);
+          PHP
+          cat > "$audit/current-audit.py" <<'PY'
+          from concurrent.futures import ThreadPoolExecutor
+          import subprocess
+          from datetime import datetime,timedelta
+          from zoneinfo import ZoneInfo
+          from urllib.request import urlopen,Request
+          from urllib.parse import urlencode
+          from xml.etree import ElementTree as E
+          from collections import Counter
+          from pathlib import Path
+          from decimal import Decimal
+          import gzip,hashlib,json,re
+          
+          p=Path(__file__).resolve().parent
+          local=ZoneInfo('Europe/Moscow')
+          def get(url):
+              with urlopen(Request(url, headers={'Cache-Control':'no-cache','User-Agent':'Mozilla/5.0'}),timeout=30) as r:
+                  return r.read(4100000)
+          def xml(n):
+              url='https://app.anytoour.ru/feed/hotel-posts-'+n+'.xml'
+              raw=get(url)
+              offers=E.fromstring(raw).findall('./shop/offers/offer')
+              entries={o.get('id'):o for o in offers}
+              assert len(entries)==len(offers)
+              for o in offers:o.tail=None
+              (p/(n+'.xml')).write_bytes(raw)
+              return n,entries,hashlib.sha256(raw).hexdigest()
+          with ThreadPoolExecutor(3) as pool:
+              feeds={n:(e,h) for n,e,h in pool.map(xml,['max','telegram','all'])}
+          a=feeds['all'][0]
+          for n,prefix in [('max','max_'),('telegram','tg_')]:
+              assert {x for x in a if x.startswith(prefix)}==feeds[n][0].keys()
+              assert all(E.tostring(o)==E.tostring(a[oid]) for oid,o in feeds[n][0].items())
+          ids={int(x.split('_')[1]) for x in a}
+          assert len(a)==2*len(ids)
+          print('XML',[(k,len(e),h) for k,(e,h) in feeds.items()],flush=True)
+          
+          scope={i['tourvisor_hotel_id'] for i in json.loads(gzip.decompress((p/'monitor-price-expanded-roster-20261111.json.gz').read_bytes()))['rows']}
+          assert len(scope)==1000 and scope<=ids
+          begin=datetime.now(local)
+          def batch(ids):
+              url='https://anytoour.ru/data/hotel-monitor-prices-read-v1.php?'+urlencode([(f'tourvisorHotelIds[{i}]',x) for i,x in enumerate(ids)]+[('departureId',1),('dateFrom',str(begin.date()+timedelta(days=1))),('dateTo','2027-11-30')])
+              try:
+                  v=json.loads(get(url))
+                  assert v['ok'] is True and v['source']=='scheduled_monitor' and v['observationWindowHours']==36 and v['writes']==v['supplierRequests']==0 and len(v['items'])==len(ids) and {i['tourvisorHotelId'] for i in v['items']}==set(ids)
+                  return url,v
+              except (TimeoutError, OSError, ValueError, AssertionError, KeyError) as err:
+                  print("batch_failed", len(ids), type(err).__name__,flush=True)
+          def validate(b):
+              return json.loads(subprocess.check_output(['php',str(p/'validate.php')],input=json.dumps([b,int(datetime.now(local).timestamp())]).encode()))
+          received={}
+          b=[]
+          for size in (15,8,1):
+              need=sorted(ids-received.keys())
+              if not need or (size==1 and len(need)>125):break
+              with ThreadPoolExecutor(3) as pool:
+                  for response in pool.map(batch,[need[i:i+size] for i in range(0,len(need),size)]):
+                      if response:
+                          b.append(response)
+                          for item in response[1]['items']:
+                              received[item['tourvisorHotelId']]=True
+              print("read",len(received),"unread",len(ids)-len(received),flush=True)
+              if not received:break
+          src=validate(b) if b else {}
+          for k,v in list(src.items()):
+              if isinstance(v,dict) and v.get('error')=='monitor_price_expired':
+                  replacement=batch([int(k)])
+                  if replacement:src[k]=validate([replacement])[k]
+                  else:del src[k]
+          now=datetime.now(local)
+          cutoff=now-timedelta(hours=36)
+          def feed_state(o):
+              d=o.findtext('description') or ''
+              departure=re.search(r'Вылет[^\n]*?(\d{2}\.\d{2}\.\d{4})',d)
+              obs=re.search(r'Цена найдена мониторингом (\d{2}\.\d{2}\.\d{4}),?\s+(\d{2}:\d{2})\s+МСК',d)
+              stamp=datetime.strptime(' '.join(obs.groups()),'%d.%m.%Y %H:%M').replace(tzinfo=local) if obs else None
+              departure=departure[1] if departure else None
+              price=o.findtext('price')
+              state=('past' if departure and datetime.strptime(departure,'%d.%m.%Y').date()<now.date() else
+                     'no_amount' if not price else 'fresh' if stamp and cutoff<stamp<=now else 'stale')
+              return state, price, departure, stamp
+          counts=Counter()
+          for h in ids:
+              s,price,dep,t=feed_state(a['max_'+str(h)])
+              assert (s,price,dep,t)==feed_state(a['tg_'+str(h)])
+              counts[s]+=1
+              v=src.get(str(h))
+              if not isinstance(v,list):continue
+              if not cutoff<datetime.fromisoformat(v[2])<=now:continue
+              counts['source']+=1
+              if h in scope:counts['scope']+=1
+              if s=='fresh':counts['both']+=1
+              if s=='fresh' and t and price and Decimal(price)==Decimal(str(v[0])) and dep==datetime.fromisoformat(v[1]).strftime('%d.%m.%Y') and t==datetime.fromisoformat(v[2]).replace(second=0,microsecond=0):
+                  counts['exact']+=1
+              else:counts[('pending_' if h in scope else 'outside_')+s]+=1
+          offers=[o for _,v in b for i in v['items'] for o in i.get('offers',[])]
+          print(begin,now,len(ids),len(src),dict(counts),len(offers),len({o['searchId'] for o in offers}),max((o['observedAtRaw'] for o in offers), default=None),src.get('1582'),Counter(v['error'] for v in src.values() if isinstance(v,dict)))
+          PY
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          tar -C "$audit" -cf - current-audit.py validate.php monitor-price-contract.php monitor-price-expanded-roster-20261111.json.gz |
+            ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'set -eu
+              umask 077
+              tmp=$(mktemp -d /tmp/price-feed-audit.XXXXXX)
+              trap "rm -rf -- \"$tmp\"" EXIT
+              tar -C "$tmp" -xf -
+              python3 -u "$tmp/current-audit.py"
+            '
       - name: Remove temporary connection files
         if: always()
         shell: bash
