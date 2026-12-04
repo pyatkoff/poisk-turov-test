@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   forecast:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '3fb3051704bbc403582454cc05f81b09a87437cd'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '53f6b0cf1879422ccf81c7736284f88e62d45141'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -47,7 +47,7 @@ jobs:
           ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP' | tee "$RUNNER_TEMP/price-next-tick"
           <?php
           declare(strict_types=1);
-          const ORIG_TARGET=1796386500;
+          const ORIG_TARGET=1796391900;
           const ORIG_TIMER='4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51';
           const ORIG_COLLECTOR='f0c860c383a436c0ad2b50dc124489d296e38ab849b77d43d4de7fcb69abcedc';
           function clockCheck(bool $ok,string $code): void { if (!$ok) throw new DomainException($code); }
@@ -131,7 +131,7 @@ jobs:
         run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
   native:
     needs: forecast
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '3fb3051704bbc403582454cc05f81b09a87437cd'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '53f6b0cf1879422ccf81c7736284f88e62d45141'
     runs-on: ubuntu-latest
     timeout-minutes: 125
     steps:
@@ -185,7 +185,7 @@ jobs:
           <?php
           declare(strict_types=1);
           
-          const SLOT = 1796386500;
+          const SLOT = 1796391900;
           const HORIZON = 1860;
           const DATA = '/var/www/anytoour/data/www/anytoour.ru/data';
           const RECEIPTS = '/var/www/anytoour/data/hotel-price-monitor';
