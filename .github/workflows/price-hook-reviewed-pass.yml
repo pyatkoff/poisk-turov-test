@@ -9,7 +9,7 @@ permissions:
   actions: read
 jobs:
   install:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e114f8e72f46f56058a48fd7dac55a5dc08e86cb'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '23d3b64463d578d58f08feb5f2a9cb72e28309bb'
     concurrency:
       group: anytour-scheduled-tour-collector
       cancel-in-progress: false
@@ -47,19 +47,10 @@ jobs:
             if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
-      - name: Fetch the accepted timer on main
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: '9fa01bdf3c51f71e2aa7bee5443042b27be6076d'
-          path: price-native-timer
-          persist-credentials: false
-      - name: Stage and verify the accepted bundle and timer
+      - name: Stage and verify the accepted bundle
         shell: bash
         run: |
           set -euo pipefail
-          timer=price-native-timer/v2/data/hotel-price-timer-v1.php
-          php -l "$timer"
-          printf '%s  %s\n' d8cd449df72ec3b69920571551a99f632655b8b58bbf0fc975c2eda5039da132 "$timer" | sha256sum --check --status
           bundle="$RUNNER_TEMP/monitor-price-hook.php"
           python3 tools/direct_demand/operations/build-monitor-price-hook.py "$bundle"
           php -l "$bundle"
@@ -94,43 +85,6 @@ jobs:
               ensurePrice(is_array($stat), 'stat_unavailable');
               return array_intersect_key($stat,array_flip(['dev','ino','mode','uid','gid','size','mtime','ctime']));
           }
-          function stagePriceFile(string $path, array $original, string $content): string {
-              $stage = dirname($path).'/.price-5401-'.bin2hex(random_bytes(12)).'.php';
-              $fp = fopen($stage,'xb');
-              ensurePrice(is_resource($fp),'stage_create_failed');
-              try {
-                  ensurePrice(fwrite($fp,$content)===strlen($content)&&fflush($fp)&&fsync($fp),'stage_write_failed');
-              } catch (Throwable $e) {
-                  unlink($stage);
-                  throw $e;
-              } finally {
-                  fclose($fp);
-              }
-              try {
-                  ensurePrice(chgrp($stage,$original['gid'])&&chmod($stage,$original['mode'] & 0777),'stage_permissions_failed');
-                  $check=priceNamedFile($stage);
-                  ensurePrice($check['uid']===$original['uid']&&$check['gid']===$original['gid']
-                      &&($check['mode'] & 0777)===($original['mode'] & 0777)
-                      &&hash_file('sha256',$stage)===hash('sha256',$content),'stage_readback_failed');
-                  return $stage;
-              } catch (Throwable $e) {
-                  unlink($stage);
-                  throw $e;
-              }
-          }
-          function backupPriceFile(string $path,string $content,string $expected): void {
-              if (!file_exists($path)) {
-                  $fp=fopen($path,'xb');
-                  ensurePrice(is_resource($fp),'backup_create_failed');
-                  try {
-                      ensurePrice(fwrite($fp,$content)===strlen($content)&&fflush($fp)&&fsync($fp),'backup_write_failed');
-                  } finally {
-                      fclose($fp);
-                  }
-              }
-              priceNamedFile($path);
-              ensurePrice(hash_file('sha256',$path)===$expected,'backup_readback_failed');
-          }
           function installReviewedPrice(string $encoded): array {
               $base = '/var/www/anytoour/data';
               $path = $base.'/www/anytoour.ru/data/monitor-price-hook.php';
@@ -161,15 +115,13 @@ jobs:
               ensurePrice(is_resource($timerLock)&&flock($timerLock,LOCK_EX|LOCK_NB),'native_timer_busy');
               $openedTimer=fstat($timerLock);
               ensurePrice($openedTimer['ino']===$timerLockStat['ino']&&$openedTimer['dev']===$timerLockStat['dev'],'native_timer_lock_changed');
-              $oldTimerSha='790bd7750365be5168c424a74fda867a7341508fdcb327a0cd86448a89e6bf6c';
-              $newTimerSha='d8cd449df72ec3b69920571551a99f632655b8b58bbf0fc975c2eda5039da132';
-              $newTimer=base64_decode(PRICE_TIMER_B64,true);
-              ensurePrice(is_string($newTimer)&&hash('sha256',$newTimer)===$newTimerSha,'candidate_timer_changed');
+              $timerStat=priceNamedFile($timerPath);
+              ensurePrice(hash_file('sha256',$timerPath)==='d8cd449df72ec3b69920571551a99f632655b8b58bbf0fc975c2eda5039da132','accepted_timer_missing');
               require_once dirname($path).'/db-v1.php';
               $pdo = v2_data_db();
               ensurePrice((int)$pdo->query("SELECT GET_LOCK('anytour_top500_monthly_v1', 0)")->fetchColumn() === 1, 'top500_busy');
               $journal = null;
-              $stage = $stageTimer = $rollback = null;
+              $stage = null;
               try {
                   $journalStat = priceNamedFile($journalPath);
                   $journal = fopen($journalPath, 'rb');
@@ -186,33 +138,40 @@ jobs:
                   ensurePrice(is_string($previous) && strlen($previous) === $oldStat['size']
                       && hash('sha256', $previous) === $expectedOld, 'original_bundle_changed');
                   $backupDir = dirname($journalPath);
-                  $timerStat=priceNamedFile($timerPath);
-                  $previousTimer=file_get_contents($timerPath,false,null,0,131072);
-                  ensurePrice(is_string($previousTimer)&&strlen($previousTimer)===$timerStat['size']
-                      &&hash('sha256',$previousTimer)===$oldTimerSha,'original_timer_changed');
-                  backupPriceFile($backupDir.'/price-5401-hook-backup-'.$expectedOld.'.bin',$previous,$expectedOld);
-                  backupPriceFile($backupDir.'/price-5401-timer-backup-'.$oldTimerSha.'.bin',$previousTimer,$oldTimerSha);
-                  $stage=stagePriceFile($path,$oldStat,$bundle);
-                  $rollback=stagePriceFile($path,$oldStat,$previous);
-                  $stageTimer=stagePriceFile($timerPath,$timerStat,$newTimer);
+                  $backup = $backupDir.'/price-5401-backup-'.$expectedOld.'.bin';
+                  if (!file_exists($backup)) {
+                      $fp = fopen($backup, 'xb');
+                      ensurePrice(is_resource($fp), 'backup_create_failed');
+                      try {
+                          ensurePrice(fwrite($fp,$previous) === strlen($previous) && fflush($fp) && fsync($fp), 'backup_write_failed');
+                      } finally { fclose($fp); }
+                  }
+                  priceNamedFile($backup);
+                  ensurePrice(hash_file('sha256',$backup) === $expectedOld, 'backup_readback_failed');
+                  // A PHP suffix and 0600 permissions keep the staged code private under the app tree.
+                  $stage = dirname($path).'/.price-5401-'.bin2hex(random_bytes(12)).'.php';
+                  $fp = fopen($stage,'xb');
+                  ensurePrice(is_resource($fp), 'stage_create_failed');
+                  try {
+                      ensurePrice(fwrite($fp,$bundle) === strlen($bundle) && fflush($fp) && fsync($fp), 'stage_write_failed');
+                  } finally { fclose($fp); }
+                  ensurePrice(chgrp($stage,$oldStat['gid']) && chmod($stage,$oldStat['mode'] & 0777), 'stage_permissions_failed');
+                  $stageStat = priceNamedFile($stage);
+                  ensurePrice($stageStat['uid'] === $oldStat['uid'] && $stageStat['gid'] === $oldStat['gid']
+                      && ($stageStat['mode'] & 0777) === ($oldStat['mode'] & 0777)
+                      && hash_file('sha256',$stage) === $expectedNew, 'stage_readback_failed');
                   ensurePrice(priceNamedFile($path) === $oldStat && hash_file('sha256',$path) === $expectedOld
                       && priceNamedFile($journalPath) === $journalStat && priceJournalTail($journal) === $tailHash
-                      && priceNamedFile($timerPath)===$timerStat && hash_file('sha256',$timerPath)===$oldTimerSha
+                      && priceNamedFile($timerPath)===$timerStat
                       && priceGit($app, ['rev-parse','HEAD']) === $appHead
                       && priceGit($app, ['status','--porcelain','--untracked-files=no']) === '', 'state_changed_before_install');
                   ensurePrice(rename($stage,$path), 'atomic_install_failed');
                   $stage = null;
-                  if (!rename($stageTimer,$timerPath)) {
-                      ensurePrice(rename($rollback,$path)&&hash_file('sha256',$path)===$expectedOld,'timer_install_rollback_failed');
-                      $rollback = null;
-                      throw new RuntimeException('timer_install_failed_hook_reverted');
-                  }
-                  $stageTimer = null;
-                  ensurePrice(hash_file('sha256',$path) === $expectedNew&&hash_file('sha256',$timerPath)===$newTimerSha,'install_readback_failed');
+                  ensurePrice(hash_file('sha256',$path) === $expectedNew, 'install_readback_failed');
                   return ['old'=>$expectedOld,'new'=>$expectedNew,'app'=>$appHead,'pins'=>count($pins),
-                      'timer_old'=>$oldTimerSha,'timer_new'=>$newTimerSha,'journal_tail'=>$tailHash,'at'=>gmdate('c'),'publisher_calls'=>0,'collector_calls'=>0,'feed_writes'=>0];
+                      'native_timer'=>'d8cd449df72ec3b69920571551a99f632655b8b58bbf0fc975c2eda5039da132','journal_tail'=>$tailHash,'at'=>gmdate('c'),'publisher_calls'=>0,'collector_calls'=>0,'feed_writes'=>0];
               } finally {
-                  foreach ([$stage,$stageTimer,$rollback] as $temp) if ($temp !== null && is_file($temp)) unlink($temp);
+                  if ($stage !== null && is_file($stage)) unlink($stage);
                   if (is_resource($journal)) fclose($journal);
                   $pdo->query("SELECT RELEASE_LOCK('anytour_top500_monthly_v1')");
                   fclose($timerLock);
@@ -231,9 +190,6 @@ jobs:
             head -n 2 "$RUNNER_TEMP/price-install-5401.php"
             printf "const PRICE_BUNDLE_B64 = '"
             base64 -w0 "$bundle"
-            printf "';\n"
-            printf "const PRICE_TIMER_B64 = '"
-            base64 -w0 "$timer"
             printf "';\n"
             tail -n +3 "$RUNNER_TEMP/price-install-5401.php"
           } > "$RUNNER_TEMP/price-install-5401-bundled.php"
