@@ -2615,6 +2615,7 @@ details.application-review .chosen-trip{display:none}
 .application-dialog .anex-application-listing>span{font-size:.875rem;line-height:1.35;color:var(--muted)}
 .application-dialog .anex-application-listing>strong{font-size:1.0625rem;line-height:1.25}
 .application-dialog .anex-application-price>.footer-price-status,.application-dialog .anex-application-price>.anex-budget-warning{grid-column:1/-1}
+.anex-budget-warning>strong{color:inherit;font:inherit;font-weight:700;letter-spacing:normal;white-space:normal}
 .quote-price-change>.anex-budget-warning{font-size:inherit}
 .quote-price-change>.anex-budget-warning:not(:first-child){border-top:1px solid #ead1a6;padding-top:6px}
 .application-dialog .anex-application-price>.anex-budget-warning{color:#694618;font-size:.875rem;line-height:1.4}
