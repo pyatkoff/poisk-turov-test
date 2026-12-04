@@ -1,0 +1,205 @@
+name: Check TOP500 eligibility at 13h45 MSK and the saved Voyage Belek price
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-due-forecast-1345.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '935476bc02824f32c858fd8df6730382d986b097'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Prepare unchanged server connection and host pin
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER'];assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35);matches=[]
+          for line in scan.stdout.splitlines():
+            f=line.split()
+            if len(f)<3 or f[0].startswith('#'):continue
+            try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+            except Exception:continue
+            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY
+      - name: Read the original timer receipts and the latest qualifying SQL attempt
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
+          <?php
+          declare(strict_types=1);
+          const ORIG_TARGET=1796381100;
+          const ORIG_TIMER='4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51';
+          const ORIG_COLLECTOR='f0c860c383a436c0ad2b50dc124489d296e38ab849b77d43d4de7fcb69abcedc';
+          function clockCheck(bool $ok,string $code): void { if (!$ok) throw new DomainException($code); }
+          function msk(int $v): string {return (new DateTimeImmutable('@'.$v))->setTimezone(new DateTimeZone('Europe/Moscow'))->format('Y-m-d H:i:s P');}
+          function receipts(): array {
+              $out=[]; $dir='/var/www/anytoour/data/hotel-price-monitor';
+              foreach (['last-check','last-collection'] as $k) {
+                  $p=$dir.'/'.$k.'.json';
+                  clockCheck(realpath($p)===$p && !is_link($p) && is_file($p),'receipt_path_unavailable');
+                  $raw=file_get_contents($p,false,null,0,262145);
+                  clockCheck(is_string($raw) && strlen($raw)<=262144,'receipt_size');
+                  $r=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+                  $out[$k]=array_intersect_key($r,array_flip(['state','exit','started_at','finished_at']))+['sha256'=>hash('sha256',$raw)];
+                  if (is_array($r['result']??null)) $out[$k]['counts']=array_intersect_key($r['result'],array_flip(['processed','logical_processed','observations_written','failed','partial']));
+              }
+              return $out;
+          }
+          function clockForecast():array {
+              $data='/var/www/anytoour/data/www/anytoour.ru/data';
+              require_once $data.'/db-v1.php';
+              $db=v2_data_db(); $receipts=receipts();
+              $timer=hash_file('sha256',$data.'/hotel-price-timer-v1.php');
+              $collector=hash_file('sha256',$data.'/top500-daily-collector-v1.php');
+              $bundle=hash_file('sha256',$data.'/monitor-price-hook.php');
+              $db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
+              try {
+                  $clock=$db->query("SELECT NOW(6) AS db_local_now,UTC_TIMESTAMP(6) AS db_utc_now,UNIX_TIMESTAMP() AS epoch,@@session.time_zone AS session_tz, IS_USED_LOCK('anytour_top500_monthly_v1') IS NOT NULL AS busy")->fetch(PDO::FETCH_ASSOC);
+                  $now=(int)$clock['epoch'];
+                  clockCheck($now>0 && in_array((string)$clock['busy'],['0','1'],true),'clock_unavailable');
+                  $clock['epoch']=$now;$clock['busy']=(bool)$clock['busy'];$clock['msk']=msk($now);
+                  // Keeping DATETIME columns on their native DB calendar also preserves the original inclusive BETWEEN.
+                  $scope="FROM tour_matrix_collection_attempts WHERE status IN ('success','empty','timeout') AND criterion='hotel_batch'
+                          AND target_key LIKE 'monthly:%' AND started_at>=DATE_SUB(FROM_UNIXTIME(?), INTERVAL 7 HOUR)";
+                  $latest=$db->prepare("SELECT id,search_id,status,UNIX_TIMESTAMP(started_at) AS started_epoch,UNIX_TIMESTAMP(finished_at) AS finished_epoch
+                          $scope AND finished_at<=FROM_UNIXTIME(?) ORDER BY finished_at DESC,id DESC LIMIT 1");
+                  $latest->execute([$now,$now]);$last=$latest->fetch(PDO::FETCH_ASSOC)?:null;
+                  if ($last!==null) {
+                      foreach(['id','started_epoch','finished_epoch'] as $k) $last[$k]=(int)$last[$k];
+                      $last['started_msk']=msk($last['started_epoch']);$last['finished_msk']=msk($last['finished_epoch']);
+                      $last['inclusive_65m_boundary_msk']=msk($last['finished_epoch']+3900);
+                  }
+                  $q=$db->prepare("SELECT 1 $scope AND finished_at BETWEEN DATE_SUB(FROM_UNIXTIME(?),INTERVAL 65 MINUTE) AND FROM_UNIXTIME(?) LIMIT 1");
+                  $ticks=[$now,ORIG_TARGET,ORIG_TARGET+1];
+                  $first=intdiv($now,900)*900+900;
+                  for($t=$first;$t<=ORIG_TARGET && $t<=$first+6*900;$t+=900) $ticks[]=$t;
+                  $ticks=array_values(array_unique($ticks));sort($ticks,SORT_NUMERIC);
+                  $rows=[];$due=null;$match=$timer===ORIG_TIMER && $collector===ORIG_COLLECTOR;
+                  foreach($ticks as $t) {
+                      $q->execute([$t,$t,$t]);$recent=$q->fetchColumn()!==false;$q->closeCursor();
+                      $rows[]=['epoch'=>$t,'msk'=>msk($t),'recent_by_sql'=>$recent,
+                               'would_pass_idle_check_on_snapshot'=>$match?!$recent:null];
+                      if($match && !$recent && $t>=$first && $t%900===0 && $due===null) $due=msk($t);
+                  }
+              } finally {$db->rollBack();}
+              return ['checked_at_utc'=>gmdate('c'),'db_clock'=>$clock,'last_eligible_completed_attempt'=>$last,'snapshotted_ticks'=>$rows,
+                  'first_projected_due_quarter_in_sample_msk'=>$due,'stored_receipts'=>$receipts,'receipt_changed_during_query'=>receipts()!==$receipts,
+                  'timer_sha256'=>$timer,'collector_sha256'=>$collector,'publisher_sha256'=>$bundle,'reviewed_timer_and_collector'=>$match,
+                  'projection_assumes_no_new_finishes'=>true];
+          }
+          try {echo 'PRICE_DUE_FORECAST '.json_encode(clockForecast(),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),PHP_EOL;}
+          catch(Throwable $e) {echo 'PRICE_DUE_FORECAST '.json_encode(['state'=>'unavailable','reason'=>$e instanceof DomainException?$e->getMessage():'read_failed','checked_at_utc'=>gmdate('c')]),PHP_EOL;}
+          PHP
+      - name: Read the current saved TV1582 minimum using the publisher contract
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
+          <?php
+          declare(strict_types=1);
+          function currentSaved1582():array {
+              $start=time(); $now=(new DateTimeImmutable('@'.$start))->setTimezone(new DateTimeZone('Europe/Moscow'));
+              $from=$now->modify('+1 day')->format('Y-m-d');
+              $to=$now->modify('first day of this month')->modify('+12 months')->modify('-1 day')->format('Y-m-d');
+              $url='https://anytoour.ru/data/hotel-monitor-prices-read-v1.php?'.http_build_query(
+                  ['tourvisorHotelIds'=>[1582],'departureId'=>1,'dateFrom'=>$from,'dateTo'=>$to],'','&',PHP_QUERY_RFC3986);
+              $c=curl_init($url);curl_setopt_array($c,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
+                  CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>15,CURLOPT_HTTPHEADER=>['Cache-Control: no-cache','Accept: application/json']]);
+              $raw=curl_exec($c);$http=curl_getinfo($c,CURLINFO_RESPONSE_CODE);curl_close($c);
+              monitor_price_require(is_string($raw)&&$http===200&&strlen($raw)<262144,'saved_source_unavailable');
+              $b=json_decode($raw,true,64,JSON_THROW_ON_ERROR);$end=time();
+              monitor_price_require(($b['ok']??null)===true && $b['format']==='anytour-hotel-monitor-prices-v1' && $b['identityNamespace']==='tourvisor'
+                  && $b['source']==='scheduled_monitor' && $b['supplierRequests']===0 && $b['writes']===0 && $b['observationWindowHours']===36
+                  && $b['scope']['tourvisorHotelIds']===[1582] && $b['scope']['departureId']===1 && $b['scope']['dateFrom']===$from && $b['scope']['dateTo']===$to
+                  && count($b['items'])===1 && $b['items'][0]['tourvisorHotelId']===1582,'saved_source_contract');
+              $item=$b['items'][0];
+              $out=['tvid'=>1582,'read_started_utc'=>gmdate('c',$start),'read_finished_utc'=>gmdate('c',$end),'date_from'=>$from,'date_to'=>$to,
+                  'amount'=>null,'observed_at'=>null,'record_id'=>null,'departure'=>null,'flags'=>null];
+              if ($item['state']==='no_fresh_observation' && $item['offers']===[]) return ['status'=>'no_fresh_observation']+$out;
+              $s=$b; unset($s['items']);$p=monitor_price_observation($s+['item'=>$item,'sourceUrl'=>$url],1582,$end);
+              return array_replace($out,['status'=>'observed','amount'=>$p['price'],'observed_at'=>$p['observed_at'],'record_id'=>$p['record_id'],'departure'=>$p['offer']['departureDate'],
+                  'flags'=>array_intersect_key($p['offer'],array_flip(['currentPriceVerified','fullPackagePriceVerified','availabilityVerified','fuelIncluded']))]);
+          }
+          try {echo 'PRICE_SAVED_1582 '.json_encode(currentSaved1582(),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),PHP_EOL;}
+          catch(Throwable $e) {echo 'PRICE_SAVED_1582 '.json_encode(['status'=>'unavailable','tvid'=>1582,'read_finished_utc'=>gmdate('c'),'amount'=>null,
+            'observed_at'=>null,'record_id'=>null,'departure'=>null,'flags'=>null]),PHP_EOL;}
+          
+          function monitor_price_require(bool $ok,string $reason):void {
+              if(!$ok)throw new RuntimeException($reason);
+          }
+          function monitor_price_time($value):int {
+              monitor_price_require(is_string($value)&&preg_match('/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\z/D',$value)===1,'monitor_time_invalid');
+              $time=strtotime($value);monitor_price_require($time!==false,'monitor_time_invalid');return $time;
+          }
+          function monitor_price_meals():array {return [2=>'Без питания',3=>'Завтраки',4=>'Завтрак и ужин',5=>'Полный пансион',7=>'Всё включено',9=>'Ультра всё включено'];}
+          function monitor_price_observation(array $snapshot,int $tourvisorId,int $now,bool $requireExportFresh=true):array {
+              monitor_price_require(($snapshot['format']??null)==='anytour-hotel-monitor-prices-v1'
+                  &&($snapshot['identityNamespace']??null)==='tourvisor'&&($snapshot['source']??null)==='scheduled_monitor'
+                  &&in_array($snapshot['observationWindowHours']??null,[24,36],true)&&($snapshot['supplierRequests']??null)===0&&($snapshot['writes']??null)===0
+                  &&($snapshot['timeBasis']??null)==='database-relative; stored observation timezone is not asserted','monitor_source_invalid');
+              // Keep the window recorded with each snapshot; new policy never extends an old receipt.
+              $maximumAge=$snapshot['observationWindowHours']*3600;
+              $source=parse_url((string)($snapshot['sourceUrl']??''));
+              monitor_price_require(is_array($source)&&($source['scheme']??'')==='https'&&($source['host']??'')==='anytoour.ru'
+                  &&($source['path']??'')==='/data/hotel-monitor-prices-read-v1.php'&&!isset($source['user'])&&!isset($source['pass'])&&!isset($source['port'])&&!isset($source['fragment']),'monitor_source_url_invalid');
+              $scope=$snapshot['scope']??[];$item=$snapshot['item']??[];$offers=$item['offers']??[];
+              monitor_price_require($tourvisorId>0&&in_array($tourvisorId,$scope['tourvisorHotelIds']??[],true)&&($item['tourvisorHotelId']??null)===$tourvisorId
+                  &&($item['state']??null)==='observed'&&count($offers)>=1&&count($offers)<=3,'monitor_identity_invalid');
+              monitor_price_require(($scope['departureId']??null)===1&&($scope['adults']??null)===2&&($scope['childrenCount']??null)===0
+                  &&($scope['currency']??null)==='RUB'&&($scope['nightsFrom']??null)===5&&($scope['nightsTo']??null)===14,'monitor_scope_invalid');
+              $generated=monitor_price_time($snapshot['generatedAt']??null);$previous=0.;$seen=[];
+              foreach($offers as $offer){
+                  $price=$offer['price']??null;$id=$offer['recordId']??null;
+                  monitor_price_require((is_int($price)||is_float($price))&&is_finite((float)$price)&&$price>0&&$price>=$previous
+                      &&abs($price*100-round($price*100))<0.00001&&is_string($id)&&preg_match('/\A[a-f0-9]{64}\z/D',$id)===1&&!isset($seen[$id]),'monitor_price_invalid');
+                  $previous=(float)$price;$seen[$id]=true;
+                  monitor_price_require(($offer['tourvisorHotelId']??null)===$tourvisorId&&($offer['departureId']??null)===1
+                      &&($offer['adults']??null)===2&&($offer['childrenCount']??null)===0&&($offer['currency']??null)==='RUB'
+                      &&is_int($offer['nights']??null)&&$offer['nights']>=5&&$offer['nights']<=14
+                      &&is_string($offer['tourId']??null)&&$offer['tourId']!==''&&is_string($offer['roomType']??null)&&trim($offer['roomType'])!==''
+                      &&isset(monitor_price_meals()[$offer['mealId']??0]),'monitor_terms_invalid');
+                  $day=$offer['departureDate']??'';
+                  monitor_price_require(is_string($day)&&preg_match('/\A\d{4}-\d{2}-\d{2}\z/D',$day)===1
+                      &&gmdate('Y-m-d',strtotime($day)?:0)===$day&&$day>=($scope['dateFrom']??'9999')&&$day<=($scope['dateTo']??''),'monitor_departure_invalid');
+                  foreach(['currentPriceVerified','fullPackagePriceVerified','availabilityVerified'] as $flag)monitor_price_require(($offer[$flag]??null)===false,'monitor_verification_claim_invalid');
+                  monitor_price_require(array_key_exists('fuelIncluded',$offer)&&$offer['fuelIncluded']===null
+                      &&($offer['source']??null)==='scheduled_monitor'&&($offer['priceKind']??null)==='listing_observation','monitor_price_basis_invalid');
+                  $age=$offer['ageSecondsAtExport']??null;$expiry=monitor_price_time($offer['expiresAt']??null);
+                  monitor_price_require(is_int($age)&&$age>=0&&$age<$maximumAge&&$generated<=$now+60&&$age+max(0,$now-$generated)<$maximumAge
+                      &&$expiry>=$generated&&$expiry-$generated<=min(900,$maximumAge-$age)&&(!$requireExportFresh||$expiry>$now),'monitor_price_expired');
+              }
+              $minimum=$offers[0];
+              return ['record_id'=>$minimum['recordId'],'tourvisor_hotel_id'=>$tourvisorId,'tour_id'=>$minimum['tourId'],'price'=>$minimum['price'],'currency'=>'RUB',
+                  'observed_at'=>gmdate('Y-m-d\TH:i:s\Z',$generated-$minimum['ageSecondsAtExport']),
+                  'price_basis'=>'scheduled_monitor_result','fuel_added_separately'=>false,'full_package_price_verified'=>false,'availability_verified'=>false,'offer'=>$minimum];
+          }
+          PHP
+      - name: Cleanup connection material
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/native-receipt.json"
+
