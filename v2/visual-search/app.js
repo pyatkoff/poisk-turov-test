@@ -2736,7 +2736,7 @@ function acceptSelectedOfferPrice(key){
 function anexBudgetWarningHTML(price){
  const limit=state.filters.max;
  if(!Number.isFinite(price)||!Number.isFinite(limit)||limit<=0||price<=limit)return '';
- return `<span class="anex-budget-warning"><strong>На ${money(price-limit)} выше вашего бюджета</strong> (до ${money(limit)}).</span>`;
+ return `<small class="anex-budget-warning"><strong>На ${money(price-limit)} выше вашего бюджета</strong> (до ${money(limit)}).</small>`;
 }
 function quotePriceChangeHTML(o,compact=false,checkedTotal=data.amount(o?.tour?.price),besideTotal=false,budgetWarning=''){
  const before=data.amount(o?.quoteListingTotal),checked=data.amount(checkedTotal),after=o?.pricePending?null:data.amount(o?.total);
