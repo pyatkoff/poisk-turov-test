@@ -8,7 +8,7 @@ permissions:
   issues: read
 jobs:
   native:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '4babe32c7453e4f0554e78fefd505b50699df662'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '528e1b5593148846d6eea50ba516ab2173dd5315'
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
@@ -102,7 +102,7 @@ jobs:
         run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/native-receipt.json"
   read:
     needs: native
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '4babe32c7453e4f0554e78fefd505b50699df662'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '528e1b5593148846d6eea50ba516ab2173dd5315'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
