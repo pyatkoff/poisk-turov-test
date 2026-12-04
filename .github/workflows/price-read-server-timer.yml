@@ -1,4 +1,4 @@
-name: Verify post-publication PRICE against three public feeds
+name: Independently recheck Voyage Belek after writer 47308232315
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -8,11 +8,12 @@ permissions:
   actions: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'b70a2eb16545c5346c604722fc5fb813ae9447ba'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '6f6db6b01c799fa746697c04a544984bd72687bf'
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 6
     steps:
       - name: Prepare unchanged server connection and host pin
+        id: connection
         env:
           KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
@@ -37,796 +38,83 @@ jobs:
             if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
-      - name: Bind channel and feed acknowledgements to the original production job
-        continue-on-error: true
+      - name: Fetch the exact reviewed diagnostic source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 0861882485b8513a2fe8bd9d9905537798d6884c
+          persist-credentials: false
+      - name: Inspect the installed package and both platforms for the original operation
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          expected=81b7973d5d53f31a7c34fcc4105433eff7077082094c0d8bea0a5f54b4428ca1
+          proof="$(python3 tools/price-tv1582-readback/build.py "$RUNNER_TEMP")"
+          printf '%s  %s\n' "$expected" "$proof" | sha256sum --check --status
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'set -eu
+            cd /var/www/anytoour/data/www
+            printf "PRICE_INSTALLED_BUNDLE "
+            sha256sum anytoour.ru/data/monitor-price-hook.php | cut -d" " -f1
+            printf "PRICE_APP_HEAD "
+            git -C app.anytoour.ru rev-parse HEAD
+            work=$(mktemp /tmp/price-tv1582-readback.XXXXXX)
+            trap "rm -f -- \"$work\"" EXIT
+            cat > "$work"
+            set +e
+            timeout --kill-after=2s 95s /usr/bin/php -d display_errors=0 -d log_errors=0 "$work"
+            result=$?
+            set -e
+            printf "PRICE_ORIGINAL_DIAGNOSTIC_EXIT %s\n" "$result"
+            test "$result" = 0 || test "$result" = 3 || test "$result" = 2
+          ' < "$proof"
+      - name: Compare original readback and the exact failed writer receipt
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          d="$RUNNER_TEMP/price-receipt"
-          mkdir -m 700 "$d"
-          gh api repos/pyatkoff/poisk-turov-test/actions/runs/47308232315 > "$d/run.json"
-          gh api repos/pyatkoff/poisk-turov-test/actions/jobs/144956720209 > "$d/job.json"
-          gh api repos/pyatkoff/poisk-turov-test/actions/jobs/144956720209/logs > "$d/log.txt"
-          cat > "$d/read.py" <<'PY'
-          import argparse
-          import hashlib
-          import json
-          import re
-          from datetime import date, datetime
-          from pathlib import Path
-
-          parser = argparse.ArgumentParser()
-          parser.add_argument('--run', type=Path, required=True)
-          parser.add_argument('--job', type=Path, required=True)
-          parser.add_argument('--log', type=Path, required=True)
-          parser.add_argument('--out', type=Path, required=True)
-          parser.add_argument('--run-id', type=int, required=True)
-          parser.add_argument('--job-id', type=int, required=True)
-          parser.add_argument('--receipt', required=True)
-          parser.add_argument('--workflow-sha', required=True)
-          args = parser.parse_args()
-          run = json.loads(args.run.read_text())
-          job = json.loads(args.job.read_text())
-          assert run['id'] == args.run_id and run['repository']['full_name'] == 'pyatkoff/poisk-turov-test'
-          assert run['status'] == 'completed' and run['head_sha'] == args.workflow_sha and run['head_branch'] == 'main'
-          assert run['event'] in ('schedule', 'workflow_dispatch') and run['workflow_id'] == 346454799
-          assert run['actor']['login'] == 'pyatkoff' and run['run_attempt'] == 1
-          assert job['id'] == args.job_id and job['run_id'] == args.run_id and job['run_attempt'] == 1
-          assert job['status'] == 'completed' and job['name'] == 'collect-production' and job['head_sha'] == args.workflow_sha
-          assert re.fullmatch('[0-9a-f]{64}', args.receipt)
-          out = {'run_id': args.run_id, 'job_id': args.job_id, 'receipt_sha256': args.receipt,
-                 'status': 'terminal_receipt_unavailable', 'updated_pairs': None, 'updates': {}, 'promoted': [],
-                 'job_conclusion': job['conclusion'], 'job_finished_at': job['completed_at'], 'writer_ok': None}
-          log = args.log.read_bytes()
-          if len(log) > 40_000_000:
-              raise ValueError('original log exceeds audit limit')
-          pattern = re.compile(rb'^\d{4}-\d\d-\d\dT[^ ]+Z MONITOR_POST_FEED_RESULT=(\{.*\})\r?$', re.M)
-          terminal = [json.loads(m[1]) for m in pattern.finditer(log)]
-          if len(terminal) == 1:
-              row = terminal[0]
-              if (row.get('native_receipt') or {}).get('receipt_sha256') == args.receipt:
-                  updates = row.get('updates', [])
-                  unique = {}
-                  if not isinstance(updates, list):
-                      raise ValueError('invalid original updates collection')
-                  for u in updates:
-                      h, price, record = u['tourvisor_hotel_id'], u['price'], u['record_id']
-                      if type(h) is not int or h < 1 or h in unique or type(price) not in (int,float) or price <= 0:
-                          raise ValueError('invalid original update identity')
-                      if not isinstance(record,str) or not re.fullmatch('[0-9a-f]{64}',record):
-                          raise ValueError('invalid original source record')
-                      op = 'commercial-monitor-price-h'+str(h)+'-'+record
-                      feed = u.get('feed_operation','')
-                      digest = str(int(hashlib.sha256(op.encode()).hexdigest()[:14],16))
-                      posts = u.get('posts',[])
-                      if (u.get('operation')!=op or not re.fullmatch('commercial-channel-hotel-feeds-[0-9]{8}-update'+digest,feed)
-                              or not isinstance(posts,list) or len(posts)!=2 or {x.get('platform') for x in posts}!={'max','telegram'}
-                              or any(x.get('state')!='sent' or x.get('existing_message_reused') is not True
-                                     or x.get('body_photo_button_verified') is not True or x.get('monitor_price',{}).get('record_id')!=record
-                                     or x.get('monitor_price',{}).get('tourvisor_hotel_id')!=h
-                                     or x.get('monitor_price',{}).get('price')!=price for x in posts)):
-                          raise ValueError('missing original channel pair or feed receipt')
-                      price_snapshot = posts[0]['monitor_price']
-                      if posts[1]['monitor_price'] != price_snapshot:
-                          raise ValueError('original channel price signatures differ')
-                      departure = price_snapshot['offer']['departureDate']
-                      observed = price_snapshot['observed_at']
-                      date.fromisoformat(departure)
-                      if datetime.fromisoformat(observed.replace('Z','+00:00')).tzinfo is None:
-                          raise ValueError('original observation time lacks timezone')
-                      unique[h] = {'amount': price, 'record_id': record, 'operation': op, 'departure': departure, 'observed': observed}
-                  if type(row.get('updated_pairs')) is not int or row['updated_pairs'] != len(unique):
-                      raise ValueError('original terminal and per-hotel records disagree')
-                  promoted = row.get('promoted_posts') or {}
-                  out.update(status='original_terminal_bound', updated_pairs=len(unique), updates=unique,
-                             writer_ok=row.get('ok'), outcome=row.get('result_status'), error=row.get('error'), source_unread_ids=row.get('source_unread_ids',[]),
-                             source_start=row['native_receipt'].get('collection_started_at'), source_finish=row['native_receipt'].get('finished_at'),
-                             duration_seconds=row.get('duration_seconds'), writer_finished_at=row.get('completed_at'), edit_timings_ms=row.get('timings_ms',{}),
-                             writer_scanned=row.get('scanned_pairs'), writer_remaining=row.get('remaining_unscanned_pairs'),
-                             writer_error_counts=row.get('error_counts',{}), confirmed_pairs_only=True,
-                             promoted_status=promoted.get('status'), promoted_outcomes=promoted.get('outcomes'),
-                             promoted=[{k:v for k,v in r.items() if k in ('hotel_id','tourvisor_hotel_id','platform','channel','result')}
-                                       for r in promoted.get('rows',[]) if isinstance(r,dict)])
-          elif len(terminal)>1:
-              out['status']='multiple_terminal_results'
-          args.out.write_text(json.dumps(out,separators=(',',':')))
-          PY
-          python3 "$d/read.py" --run "$d/run.json" --job "$d/job.json" --log "$d/log.txt" --out "$d/original.json" --run-id 47308232315 --job-id 144956720209 --receipt 46f189ca3aaaedd4eb909c60466c02554fc80010a4483d52086966e290705900 --workflow-sha 01768d1ae5f51ac8bb1946534a580552a5ebd202
-      - name: Independently read the installed PRICE bundle
-        continue-on-error: true
+          gh api --allow-escape-sequences repos/pyatkoff/poisk-turov-test/actions/jobs/144919257872/logs > "$RUNNER_TEMP/before.log"
+          gh api --allow-escape-sequences repos/pyatkoff/poisk-turov-test/actions/jobs/144956720209/logs > "$RUNNER_TEMP/writer.log"
+          python3 - <<'PYEND'
+          import json,re,pathlib,os,hashlib
+          def original(name,marker):
+              raw=(pathlib.Path(os.environ['RUNNER_TEMP'])/(name+'.log')).read_text(encoding='utf-8-sig')
+              lines=[m.group(1) for line in raw.splitlines() if (m:=re.fullmatch(r'\d{4}-\d{2}-\d{2}T[0-9:.]+Z '+re.escape(marker)+r'(\{[^\x1b]+\})',line))]
+              assert len(lines)==1
+              assert hashlib.sha256(lines[0].encode()).hexdigest()=={'before':'6d24ecd30941a4e6d4ac7f8a4987c00509fd18bb53e2bae2228722cff944b798','writer':'bdc896d6a9f3cdfd15ecf5c11fb964e175894e929d9a783dc168a4efe60e943b'}[name]
+              return json.loads(lines[0])
+          old=original('before','PRICE_TV1582_READBACK ')
+          writer=original('writer','MONITOR_POST_FEED_RESULT=')
+          print('PRICE_BEFORE_TV1582',json.dumps({k:old[k] for k in ('inspected_at','child_sha256','global_tail_sha256','child_lines','max_child_state','max','registry','public')},sort_keys=True))
+          print('PRICE_WRITER_TV1582',json.dumps({k:writer[k] for k in ('error','updated_pairs','scanned_pairs','timings_ms','journal_read','native_receipt')},sort_keys=True))
+          PYEND
+      - name: Reproduce only the original read stages in a separate native PHP process
+        if: ${{ !cancelled() && steps.connection.outcome == 'success' }}
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
         shell: bash
         run: |
           set -euo pipefail
+          umask 077
+          base64 --decode <<'PROBE_DATA' | gzip -dc > "$RUNNER_TEMP/tv1582-stage.php"
+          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
+          PROBE_DATA
+          printf '%s  %s\n' '832a9a579cf69b42253b0a64594ea3f27a7089a44d3e6a5702adf6154ab95cbe' "$RUNNER_TEMP/tv1582-stage.php" | sha256sum --check --status
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
-          sha="$(ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'sha256sum /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php | cut -d " " -f1')"
-          printf 'PRICE_INDEPENDENT_BUNDLE %s\n' "$sha"
-          test "$sha" = cf4111535076580102dc215b85418c80aaee155582bface704a21c2e66a63c32
-          timer_sha="$(ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'sha256sum /var/www/anytoour/data/www/anytoour.ru/data/hotel-price-timer-v1.php | cut -d " " -f1')"
-          printf 'PRICE_INDEPENDENT_NATIVE_TIMER %s\n' "$timer_sha"
-          test "$timer_sha" = 4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51
-      - name: Fetch the exact source contract for independent public verification
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          repository: pyatkoff/max-search-bot
-          ref: 0c25cce4ae3507c56b99218eff0659dc362b4b35
-          path: price-publisher-source
-          persist-credentials: false
-      - name: Check the exact source bundle and installed APP
-        continue-on-error: true
-        env:
-          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          bundle="$RUNNER_TEMP/price-reviewed-candidate.php"
-          python3 price-publisher-source/tools/direct_demand/operations/build-monitor-price-hook.py "$bundle"
-          test "$(sha256sum "$bundle" | cut -d' ' -f1)" = cf4111535076580102dc215b85418c80aaee155582bface704a21c2e66a63c32
-          pins="$(python3 - "$bundle" <<'PY'
-          import re,sys
-          from pathlib import Path
-          raw=Path(sys.argv[1]).read_text()
-          print(re.search(r'const HOOK_RUNTIME_PINS_B64="([A-Za-z0-9+/=]+)";',raw)[1])
-          PY
-          )"
-          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
-          {
-            printf '<?php\nconst CANDIDATE_PINS = "%s";\n' "$pins"
-            cat <<'PHP'
-          function verify(bool $ok, string $reason): void {
-              if (!$ok) throw new RuntimeException($reason);
-          }
-          function gitRead(array $args): string {
-              $root = '/var/www/anytoour/data/www/app.anytoour.ru';
-              $cmd = array_merge(['git','-c','core.fsmonitor=false','-c','core.untrackedCache=false','-C',$root],$args);
-              exec('GIT_OPTIONAL_LOCKS=0 '.implode(' ',array_map('escapeshellarg',$cmd)).' 2>/dev/null',$lines,$status);
-              verify($status === 0,'app_git_failed');
-              return implode("\n",$lines);
-          }
-          try {
-              $pins = json_decode(base64_decode(CANDIDATE_PINS,true),true,32,JSON_THROW_ON_ERROR);
-              verify(is_array($pins) && count($pins) === 23,'unexpected_pins');
-              $promoted = [
-                  'services/PromotedHotelPriceMaintenance.php'=>'0f437c1c0bbff2fb3990be62fd9e094adbc746be',
-                  'services/PromotedHotelPriceWriter.php'=>'70625a8f83d530b3f4bb84bd411c3f7cbcde93df',
-                  'tools/prepare_promoted_hotel_prices.py'=>'3a378680889ed1e64bff76272c797b23bdc39cc7',
-                  'config/promoted_hotel_price_targets.json'=>'472c62f554297a7374d984a11ba3c98d87eef4e8',
-              ];
-              verify(array_intersect_key($pins, $promoted) === [],'duplicate_runtime_pin');
-              $pins += $promoted;
-              $app = gitRead(['rev-parse','HEAD']);
-              verify($app === 'de7f5aae551708d7d03d78d36d27d889333b3973','app_sha_changed');
-              gitRead(['merge-base','--is-ancestor','8164359eba9a633f3f25d743e534386ecffe622f','HEAD']);
-              verify(gitRead(['status','--porcelain','--untracked-files=no']) === ''
-                  && explode("\n",gitRead(array_merge(['hash-object','--'],array_keys($pins)))) === array_values($pins),'app_pins_changed');
-              verify(gitRead(['rev-parse','HEAD']) === $app,'app_changed_during_read');
-              echo 'PRICE_REVIEWED_RUNTIME_PREFLIGHT ',json_encode([
-                  'app'=>$app,'matched_pins'=>count($pins),
-                  'publisher_calls'=>0,'collector_calls'=>0,'feed_writes'=>0
-              ], JSON_THROW_ON_ERROR),PHP_EOL;
-          } catch (Throwable $e) {
-              echo 'PRICE_REVIEWED_RUNTIME_PREFLIGHT_STOP ',get_class($e)==='RuntimeException' ? $e->getMessage() : 'read_error',PHP_EOL;
-              exit(1);
-          }
-          PHP
-          } | ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0'
-      - name: Verify the three public feeds against the saved source
-        env:
-          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          audit="$RUNNER_TEMP/price-independent-audit"
-          mkdir -m 700 -- "$audit"
-          source=price-publisher-source/tools/direct_demand/operations
-          cp "$source/monitor-price-contract.php" "$source/monitor-price-expanded-roster-20261111.json.gz" "$audit/"
-          cat > "$audit/validate.php" <<'PHP'
-          <?php
-          require __DIR__.'/monitor-price-contract.php';
-          [$batches, $now] = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
-          $result = [];
-          foreach ($batches as [$url, $batch]) {
-              $base = $batch + ['sourceUrl' => $url];
-              unset($base['items']);
-              foreach ($batch['items'] as $item) {
-                  $id = $item['tourvisorHotelId'];
-                  if (($item['state'] ?? '') !== 'observed') {
-                      $result[$id] = ($item['state'] ?? '') === 'no_fresh_observation'
-                          ? null : ['error' => 'unknown_item_state'];
-                      continue;
-                  }
-                  try {
-                      $price = monitor_price_observation($base + ['item' => $item], $id, $now, false);
-                      $result[$id] = [$price['price'], $price['offer']['departureDate'], $price['observed_at'], $price['record_id']];
-                  } catch (Throwable $exception) {
-                      $result[$id] = ['error' => $exception->getMessage()];
-                  }
-              }
-          }
-          echo json_encode($result, JSON_THROW_ON_ERROR);
-          PHP
-          if [[ -s "$RUNNER_TEMP/price-receipt/original.json" ]]; then
-            cp "$RUNNER_TEMP/price-receipt/original.json" "$audit/original.json"
-          else
-            printf '%s\n' '{"run_id":47308232315,"job_id":144956720209,"receipt_sha256":"46f189ca3aaaedd4eb909c60466c02554fc80010a4483d52086966e290705900","status":"original_job_binding_failed","updated_pairs":null,"updates":{},"promoted":[]}' > "$audit/original.json"
-          fi
-          base64 -d > "$audit/baseline.json.gz" <<'B64'
-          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
-          fSsaf3xu8Z+2+IWB82HkKU1VVVh4aCW0UC1lzqL5TlHn0g+qakNqmBNwvTFbzRjmp0mSONOoivW6LslDBfQuzz8ls3L0xPX/
-          NeaedsV2eemRbjFFGq+97zf3XWfMDwWsj0NXfSBbrnKB0YbUn2l4n07ZvTJa+1qq8wXOpKIYR6tk0wte9MvS1me/JexHsdh4
-          vrNYeFwTTbEo6VNp0y6cLPuivWJBMDecxnHCm5/nKl7xxrDtg2ksrf3Z+haUZGsjVfLN3LykRfcaqnf/4rFUdQ4P6nfMkeOX
-          IsAXP3AtTq8g/RwNlfCXPY4apr/iHDkuTo0rtDjX2vj1sZJ4cU1Ymqtdpus+N8CDVaVar/VJONCNN1ZqZrtQ6V1mk/K949La
-          4k5MWiPYe0O1sUa6cTLaNK+93d8KVO30uzVg+ZNO3D4fwx2rCvuSGtLpajbu0HS9NHoAlUxjO+RN2n5m22rk4NLILhy84e0R
-          1g6nLaskMIAGsyO9HmEm2wNk9Wy/TMmh7f47g8qFcX8n2a/HvkiOMOYDXDyerUpbu6lTyTfyUjVZM0b578ysvaexqwFtnJuS
-          cIDs3q+FajB03SiMBN2yIoVT2Z4F96yi5CBP3I01sCHsjbjSNGqe1xGGaU56NR6E2Gx74R130r3zWOt+en52alnz+ksrugJ7
-          vY4aSsftYH5rpjFTJzAAGFdcPIxO2rTAL3MzgCC1guWHKs5Npspi4rqJ8Utt4lQf0a7LP1wHx5WjDANjTMczTJcBUz+9b/T6
-          Z/lbV/TjU3MuMQGCqho7eqxYT2Rd09t5ZRHQH5lo7b2xBEM+eyYlxH0WIGak1Hy5HP1KptZrCRNfBzT8tjTo2lY94LNsaNmn
-          twoEPGOfXkwnb+P6bz/HBCN+803K5cr3GFz8KKCeWiP2uU2YRjJPersK0uIZN0VJHxnaS1VxjuIZv0vZjnYglzjJcq25/Gll
-          BEGUeWhis2ToFjWjOToFAY0lxa871DvllgFK/EW1UdpjN+gGpcVGWlmrz5pgAqaIKPK8KUnKT+/Dy5RmbezRXWcRiQxwUeKX
-          nvszIRzDaqRUjriY0pyrSqIZWUbprb6tZygsXWH3vDPmc3ufwLBL0gs5+qeVAQqDpMdWbxU6mpkvUWaSTc5Wlugeap8pv8+j
-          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
-          AAA=
-          B64
-          cat > "$audit/current-audit.py" <<'PY'
-          from collections import Counter
-          from concurrent.futures import ThreadPoolExecutor
-          from datetime import datetime, timedelta
-          from decimal import Decimal, InvalidOperation
-          from pathlib import Path
-          from urllib.parse import urlencode, urlsplit
-          from urllib.request import Request, urlopen
-          from xml.etree import ElementTree as ET
-          from zoneinfo import ZoneInfo
-          import gzip
-          import hashlib
-          import json
-          import re
-          import subprocess
-          import sys
-
-          HERE = Path(__file__).resolve().parent
-          MSK = ZoneInfo('Europe/Moscow')
-          ID = re.compile(r'(max|tg)_([1-9]\d*)\Z')
-          DEPART = re.compile(r'Вылет[^\n]*?(\d{2}\.\d{2}\.\d{4})')
-          OBS = re.compile(r'Цена найдена мониторингом (\d{2}\.\d{2}\.\d{4}),?\s+(\d{2}:\d{2})\s+МСК')
-          FEEDS = ['max', 'telegram', 'all']
-
-          def signature(node):
-              desc = node.findtext('description') or ''
-              price = (node.findtext('price') or '').strip()
-              amount = None
-              if price:
-                  value = Decimal(price)
-                  if not value.is_finite() or value < 0:
-                      raise ValueError('invalid XML amount')
-                  if value:
-                      amount = format(value.normalize(), 'f')
-              dep = DEPART.search(desc)
-              obs = OBS.search(desc)
-              date = datetime.strptime(dep[1],'%d.%m.%Y').date().isoformat() if dep else None
-              stamp = datetime.strptime(' '.join(obs.groups()),'%d.%m.%Y %H:%M').replace(tzinfo=MSK).isoformat() if obs else None
-              return (amount, date, stamp)
-
-          def get(url, limit=4100000):
-              req = Request(url,headers={'Cache-Control':'no-cache','User-Agent':'AnyTour PRICE independent readback'})
-              with urlopen(req,timeout=30) as response:
-                  if urlsplit(response.geturl()).netloc != urlsplit(url).netloc or urlsplit(response.geturl()).scheme != 'https':
-                      raise ValueError('unexpected read destination')
-                  body = response.read(limit+1)
-              if len(body)>limit:
-                  raise ValueError('read exceeded size limit')
-              return body
-
-          def parse_xml(name,raw):
-              if b'<!DOCTYPE' in raw.upper() or b'<!ENTITY' in raw.upper():
-                  raise ValueError('unsupported XML declaration')
-              root = ET.fromstring(raw)
-              offers=root.findall('./shop/offers')
-              if root.tag != 'yml_catalog' or len(offers)!=1:
-                  raise ValueError('invalid XML catalogue structure')
-              entries = {}
-              for node in offers[0].findall('./offer'):
-                  oid = node.get('id','')
-                  parsed = ID.fullmatch(oid)
-                  if not parsed or oid in entries or (name!='all' and parsed[1] != {'max':'max','telegram':'tg'}[name]):
-                      raise ValueError('invalid or duplicate offer ID')
-                  node.tail = None
-                  entries[oid] = (signature(node),hashlib.sha256(ET.tostring(node)).hexdigest())
-              return entries
-
-          def xml(name):
-              try:
-                  raw = get('https://app.anytoour.ru/feed/hotel-posts-'+name+'.xml')
-                  return name, (parse_xml(name,raw),hashlib.sha256(raw).hexdigest())
-              except (TimeoutError,OSError,ValueError,ET.ParseError,InvalidOperation) as err:
-                  print('PRICE_PUBLIC_READ_FAILED',name,type(err).__name__,file=sys.stderr,flush=True)
-                  return name, ({},None)
-
-          def load_feeds():
-              with ThreadPoolExecutor(3) as pool:
-                  return dict(pool.map(xml,FEEDS))
-
-          def source_batch(ids,begin):
-              next_year = begin.date().replace(year=begin.year+1,day=1)
-              args = [(f'tourvisorHotelIds[{i}]', h) for i,h in enumerate(ids)] + [
-                  ('departureId',1),('dateFrom',str(begin.date()+timedelta(days=1))),('dateTo',str(next_year-timedelta(days=1)))]
-              url = 'https://anytoour.ru/data/hotel-monitor-prices-read-v1.php?'+urlencode(args)
-              try:
-                  data = json.loads(get(url))
-                  scope=data['scope']
-                  if not (data['ok'] is True and data['format']=='anytour-hotel-monitor-prices-v1' and data['identityNamespace']=='tourvisor'
-                          and data['timeBasis']=='database-relative; stored observation timezone is not asserted'
-                          and data['source']=='scheduled_monitor' and data['observationWindowHours']==36
-                          and set(scope['tourvisorHotelIds'])==set(ids) and scope['departureId']==1 and scope['currency']=='RUB'
-                          and scope['adults']==2 and scope['childrenCount']==0 and scope['nightsFrom']==5 and scope['nightsTo']==14
-                          and data['writes']==data['supplierRequests']==0 and len(data['items'])==len(ids)
-                          and {v['tourvisorHotelId'] for v in data['items']}==set(ids)):
-                      raise ValueError('source identity contract')
-                  return url,data
-              except (TimeoutError,OSError,ValueError,KeyError,TypeError) as err:
-                  print('PRICE_SOURCE_RETRY',type(err).__name__,len(ids),file=sys.stderr,flush=True)
-                  return None
-
-          def source_source(ids,begin):
-              received=set()
-              batches=[]
-              for size in (15,8,1):
-                  todo=sorted(ids-received)
-                  if not todo or (size==1 and len(todo)>125):
-                      break
-                  chunks=[todo[i:i+size] for i in range(0,len(todo),size)]
-                  with ThreadPoolExecutor(3) as pool:
-                      for item in pool.map(lambda c:source_batch(c,begin),chunks):
-                          if item:
-                              batches.append(item)
-                              received.update(v['tourvisorHotelId'] for v in item[1]['items'])
-              return batches
-
-          def validate(batches,now):
-              if not batches:
-                  return {}
-              p = subprocess.run(['php',str(HERE/'validate.php')],input=json.dumps([batches,int(now.timestamp())]).encode(),
-                                 stdout=subprocess.PIPE,check=True)
-              return {int(k):v for k,v in json.loads(p.stdout).items()}
-
-          def msk_range(stamp,now):
-              v=datetime.fromisoformat(stamp.replace('Z','+00:00'))
-              if v.tzinfo is None:
-                  raise ValueError('observation time has no zone')
-              return now-timedelta(hours=36)<v<=now
-
-          def kind(sig,now):
-              amount,dep,stamp=sig
-              if dep and dep<now.date().isoformat():
-                  return 'past'
-              if amount is None:
-                  return 'no_amount'
-              return 'fresh' if dep and stamp and msk_range(stamp,now) else 'stale'
-
-          def collect_ids(feeds):
-              return {int(ID.fullmatch(k)[2]) for entries,_ in feeds.values() for k in entries}
-
-          def main():
-              base_raw=gzip.decompress((HERE/'baseline.json.gz').read_bytes())
-              baseline={int(k):tuple(v) for k,v in json.loads(base_raw).items()}
-              roster={row['tourvisor_hotel_id'] for row in json.loads(gzip.decompress(
-                  (HERE/'monitor-price-expanded-roster-20261111.json.gz').read_bytes()))['rows']}
-              assert len(baseline)==1055 and len(roster)==1000 and roster<=baseline.keys()
-              original=json.loads((HERE/'original.json').read_text())
-              begin=datetime.now(MSK)
-              pre=load_feeds()
-              ids=set(baseline)|collect_ids(pre)
-              batches=source_source(ids,begin)
-              final=load_feeds()
-              if collect_ids(final)-ids:
-                  extra=collect_ids(final)-ids
-                  batches+=source_source(extra,begin)
-                  ids.update(extra)
-              complete_feeds=all(digest for _,digest in final.values())
-              final_ids=collect_ids(final)
-              now=datetime.now(MSK)
-              src=validate(batches,now)
-              states=('past','no_amount','stale','fresh')
-              tracked=('source_fresh','source_fresh_in_writer','source_and_public_fresh','exact_latest_source_and_all_feeds',
-                       'original_pair_verified_at_latest_source_and_all_feeds','original_pair_public_signature_matches',
-                       'source_unread','public_changed_vs_baseline','fresh_source_public_unverified','feed_membership_missing',
-                       'platform_combined_mismatch','max_telegram_price_mismatch','known_absent_from_all_public_feeds',
-                       'source_fresh_in_current_public_union','source_unread_in_current_public_union')
-              counts=Counter(dict.fromkeys([*tracked,*(group+'_'+kind for group in ('public','pending','outside') for kind in states)],0))
-              groups={}
-              def add(key,h):
-                  groups.setdefault(key,[]).append(h)
-                  counts[key]+=1
-              updates={int(k):v for k,v in original['updates'].items()}
-              exact_ids=set()
-              fresh_ids=set()
-              assert all(h in ids for h in updates)
-              for h in sorted(ids):
-                  k='max_'+str(h); t='tg_'+str(h)
-                  four=[final['max'][0].get(k),final['telegram'][0].get(t),final['all'][0].get(k),final['all'][0].get(t)]
-                  public_sig=None
-                  if complete_feeds and all(o is None for o in four):
-                      add('known_absent_from_all_public_feeds',h)
-                  elif any(o is None for o in four):
-                      add('feed_membership_missing',h)
-                  elif four[0]!=four[2] or four[1]!=four[3]:
-                      add('platform_combined_mismatch',h)
-                  elif four[0][0]!=four[1][0]:
-                      add('max_telegram_price_mismatch',h)
-                  else:
-                      public_sig=four[0][0]
-                      state=kind(public_sig,now)
-                      add('public_'+state,h)
-                      if baseline.get(h)!=public_sig:
-                          add('public_changed_vs_baseline',h)
-                  if h in updates and public_sig:
-                      u=updates[h]
-                      original_stamp=datetime.fromisoformat(u['observed'].replace('Z','+00:00')).astimezone(MSK).replace(second=0,microsecond=0)
-                      original_signature=(format(Decimal(str(u['amount'])).normalize(),'f'),u['departure'],original_stamp.isoformat())
-                      if public_sig==original_signature:
-                          add('original_pair_public_signature_matches',h)
-                  v=src.get(h)
-                  unread=(h not in src) or (isinstance(v,dict) and v.get('error')!='monitor_price_expired')
-                  if unread:
-                      add('source_unread',h)
-                      if h in final_ids:
-                          add('source_unread_in_current_public_union',h)
-                  if not isinstance(v,list) or not msk_range(v[2],now):
-                      continue
-                  fresh_ids.add(h)
-                  add('source_fresh',h)
-                  if h in final_ids:
-                      add('source_fresh_in_current_public_union',h)
-                  if h in roster:
-                      add('source_fresh_in_writer',h)
-                  normalized=(format(Decimal(str(v[0])).normalize(),'f'),v[1],
-                              datetime.fromisoformat(v[2].replace('Z','+00:00')).astimezone(MSK).replace(second=0,microsecond=0).isoformat())
-                  exact=public_sig==normalized and kind(public_sig,now)=='fresh'
-                  if exact:
-                      exact_ids.add(h)
-                      add('exact_latest_source_and_all_feeds',h)
-                  elif public_sig:
-                      add(('pending_' if h in roster else 'outside_')+kind(public_sig,now),h)
-                  else:
-                      add('fresh_source_public_unverified',h)
-                  if public_sig and kind(public_sig,now)=='fresh':
-                      add('source_and_public_fresh',h)
-                  if h in updates and exact and updates[h]['record_id']==v[3] and Decimal(str(updates[h]['amount']))==Decimal(str(v[0])):
-                      add('original_pair_verified_at_latest_source_and_all_feeds',h)
-              unknown_public=sum(counts[n] for n in ('feed_membership_missing','platform_combined_mismatch','max_telegram_price_mismatch'))
-              meta={n:{'offers':len(x) if digest else None,'sha256':digest,
-                       'changed_during_source_read':digest!=pre[n][1] if digest and pre[n][1] else None} for n,(x,digest) in final.items()}
-              public_union=len(final_ids) if complete_feeds else None
-              full_numerators={'all_saved_fresh':counts['source_fresh'] if complete_feeds and not counts['source_unread'] else None,
-                               'saved_fresh_in_current_public_registry':counts['source_fresh_in_current_public_union']
-                                 if complete_feeds and not counts['source_unread_in_current_public_union'] else None,
-                               'all_public_by_state':{state:counts['public_'+state] for state in states} if complete_feeds and not unknown_public else None,
-                               'saved_fresh_in_verification_set':counts['source_fresh'] if not counts['source_unread'] else None,
-                               'all_public_fresh':counts['public_fresh'] if complete_feeds and not unknown_public else None,
-                               'all_source_and_public_fresh':counts['source_and_public_fresh']
-                                 if not counts['source_unread_in_current_public_union'] and complete_feeds and not unknown_public else None,
-                               'all_exact_saved_minima_and_public':counts['exact_latest_source_and_all_feeds']
-                                 if not counts['source_unread'] and complete_feeds and not unknown_public else None}
-              writer_bound=original['updated_pairs'] is not None
-              original_counts=dict(counts)
-              if not writer_bound:
-                  for label in ('original_pair_public_signature_matches','original_pair_verified_at_latest_source_and_all_feeds'):
-                      original_counts[label]=None
-              print('PRICE_FEED_AUDIT '+json.dumps({'started_msk':begin.isoformat(),'finished_msk':now.isoformat(),
-                  'source_checked_asof_msk':now.isoformat(),'baseline_registry_hotels':len(baseline),'registry_hotels':public_union,'writer_hotels':len(roster),
-                  'registry_basis':'union of public hotel IDs in three complete XML files','public_union_confirmed_ids':len(final_ids),
-                  'four_feed_entries_present':sum(all(k in final[n][0] for n,k in [('max','max_'+str(h)),('telegram','tg_'+str(h)),('all','max_'+str(h)),('all','tg_'+str(h))]) for h in final_ids) if complete_feeds else None,
-                  'complete_numerators':full_numerators,'counts_are_confirmed_from_readable_records':True,
-                  'verification_hotel_ids':len(ids),'feeds':meta, 'counts':original_counts,
-                  'checked_source_hotels':len(ids)-counts['source_unread'],'unread_source_hotels':counts['source_unread'],
-                  'unknown_public_hotels':unknown_public,
-                  'source_response_offer_rows':sum(len(i.get('offers',[])) for _,d in batches for i in d['items']),
-                  'source_response_distinct_search_ids':len({offer['searchId'] for _,d in batches for i in d['items']
-                                    for offer in i.get('offers',[]) if offer.get('searchId')}),
-                  'original_run':original,'original_changed_price_ids':sorted(updates) if writer_bound else None,
-                  'original_ids_not_matched_to_published_signature':sorted(set(updates)-set(groups.get('original_pair_public_signature_matches',[]))) if writer_bound else None,
-                  'original_ids_not_matched_to_latest_source_and_public':sorted(set(updates)-set(groups.get('original_pair_verified_at_latest_source_and_all_feeds',[]))) if writer_bound else None,
-                  'original_acknowledgement_unavailable':original['updated_pairs'] is None,
-                  'original_writer_completed_successfully':original.get('writer_ok'),
-                  'reported_pairs_are_confirmed_acknowledgements_only':True,
-                  'observed_freshness_hours_strictly_less_than':36},ensure_ascii=False,separators=(',',':')),flush=True)
-              for label in ['public_changed_vs_baseline','original_pair_verified_at_latest_source_and_all_feeds','original_pair_public_signature_matches',
-                            'source_unread','known_absent_from_all_public_feeds','feed_membership_missing','platform_combined_mismatch','max_telegram_price_mismatch',
-                            'pending_past','pending_no_amount','pending_stale','pending_fresh','fresh_source_public_unverified',
-                            'outside_no_amount','outside_stale','outside_past']:
-                  identifiers=None if label.startswith('original_') and not writer_bound else groups.get(label,[])
-                  print('PRICE_HOTEL_IDS '+json.dumps({'type':label,'ids':identifiers},separators=(',',':')),flush=True)
-          if __name__=='__main__':
-              main()
-          PY
-          cat > "$audit/cycle.php" <<'PHP'
-          <?php
-          declare(strict_types=1);
-
-          function cycle_check(bool $ok, string $reason): void {
-              if (!$ok) throw new DomainException($reason);
-          }
-
-          function cycle_attempts(array $rows, array $receipt, int $begin, int $end): array {
-              cycle_check(count($rows)===$receipt['logical_processed'], 'attempt_count_mismatch');
-              $lookup=[]; $members=[]; $targets=[]; $failBySid=[]; $withoutSid=0;
-              foreach ($rows as $a) {
-                  $id=(int)$a['id']; $sid=(int)$a['search_id']; $key=$a['target_key'];
-                  cycle_check($id>0 && !isset($members[$id]) && !isset($targets[$key])
-                      && $a['criterion']==='hotel_batch' && str_starts_with($key,'monthly:')
-                      && in_array($a['status'],['success','empty','timeout','failure'],true)
-                      && (int)$a['start_ts']<=(int)$a['end_ts'] && (int)$a['end_ts']>=$begin && (int)$a['end_ts']<=$end, 'attempt_identity_unproved');
-                  $hotels=json_decode($a['hotel_ids_json'],true,32,JSON_THROW_ON_ERROR);
-                  cycle_check(is_array($hotels) && count($hotels)>0 && count($hotels)<=30,'attempt_hotel_scope_unproved');
-                  $failed=$a['status']==='failure';
-                  if ($sid===0) {
-                      // No supplier search was obtained. The native collector cannot insert observations
-                      // for this attempt without first binding a positive ID.
-                      cycle_check($a['search_id']===null && $failed && (int)$a['start_ts']>=$begin
-                          && (int)$a['rows_received']===0 && (int)$a['observations_written']===0,'unproved_zero_search_failure');
-                      ++$withoutSid;
-                  } else {
-                      cycle_check($sid>0 && (!isset($failBySid[$sid]) || $failBySid[$sid]===$failed),'mixed_physical_search_outcome');
-                      $failBySid[$sid]=$failed;
-                  }
-                  $inTarget=[];
-                  foreach ($hotels as $h) {
-                      cycle_check(is_int($h) && $h>0 && !isset($inTarget[$h])
-                          && ($sid===0 || !isset($lookup[$sid][$h])),'ambiguous_search_hotel_membership');
-                      $inTarget[$h]=true;
-                      if ($sid>0) $lookup[$sid][$h]=$id;
-                  }
-                  $targets[$key]=true; $members[$id]=$a;
-              }
-              $missingPhysical=$receipt['processed']-count($lookup);
-              // Multi-member groups without a search ID have no durable grouping key.
-              // Accept only a unique partition (all one group or all singleton groups).
-              cycle_check($withoutSid===0 ? $missingPhysical===0 :
-                  ($missingPhysical===1 || $missingPhysical===$withoutSid),'distinct_search_count_mismatch');
-              cycle_check(count(array_filter($failBySid))+$missingPhysical===($receipt['failed']??0),'physical_failure_count_mismatch');
-              return [$lookup,$members];
-          }
-
-          function cycle_rows(array $lookup,array $members,iterable $rows,array $result,int $begin,int $end): array {
-              $written=[]; $hotels=[]; $seenSearch=[]; $checked=0; $matched=0;
-              foreach ($rows as $o) {
-                  if (++$checked>125000) throw new DomainException('bounded_observation_limit');
-                  $sid=(int)$o['search_id'];
-                  if ($o['source']!=='scheduled_monitor' || !isset($lookup[$sid])) continue;
-                  $h=(int)$o['hotel_id']; $id=$lookup[$sid][$h]??null;
-                  cycle_check($id!==null,'search_hotel_outside_attempts');
-                  $a=$members[$id];
-                  cycle_check((int)$o['observe_ts']>=max($begin,(int)$a['start_ts']) && (int)$o['create_ts']>=$begin &&
-                      (int)$o['observe_ts']<=(int)$o['create_ts'] && (int)$o['create_ts']<=(int)$a['end_ts'] &&
-                      (int)$o['create_ts']<=$end && (int)$o['departure_id']===(int)$a['departure_id']
-                      && (int)$o['country_id']===(int)$a['country_id'],'observation_outside_original_attempt');
-                  $written[$id]=($written[$id]??0)+1; $hotels[$h]=true; $seenSearch[$sid]=true; ++$matched;
-              }
-              cycle_check($matched===$result['observations_written'],'original_insert_total_mismatch');
-              foreach ($members as $id=>$a) {
-                  $rowsHere=$written[$id]??0;
-                  $cumulative=(int)$a['observations_written'];
-                  cycle_check($rowsHere<=$cumulative && ((int)$a['start_ts']<$begin || $rowsHere===$cumulative),'attempt_insert_total_mismatch');
-              }
-              $ids=array_keys($hotels); sort($ids,SORT_NUMERIC);
-              $resumed=[]; $new=[];
-              foreach ($members as $a) {
-                  $sid=(int)$a['search_id'];
-                  if ($sid===0) continue;
-                  if ((int)$a['start_ts']<$begin) $resumed[$sid]=true; else $new[$sid]=true;
-              }
-              cycle_check(array_intersect_key($resumed,$new)===[],'mixed_attempt_search_ownership');
-              return ['status'=>'verified','distinct_hotels'=>count($ids),'hotel_ids'=>$ids,'written_rows'=>$matched,
-                      'physical_searches'=>$result['processed'],'logical_attempts'=>count($members),
-                      'failed_physical_without_search_id'=>$result['processed']-count($lookup),
-                      'distinct_attempt_search_ids'=>count($lookup),'search_ids_with_new_rows'=>count($seenSearch),
-                      'new_search_ids'=>count($new),'resumed_search_ids'=>count($resumed),
-                      'resumed_logical_attempts'=>count(array_filter($members,fn($a)=>(int)$a['start_ts']<$begin))];
-          }
-
-          function cycle_run(string $expected,array &$originalTotals): array {
-              cycle_check((bool)preg_match('/^[a-f0-9]{64}$/D',$expected),'invalid_receipt_hash');
-              $dir='/var/www/anytoour/data/www/anytoour.ru/data';
-              $path='/var/www/anytoour/data/hotel-price-monitor/last-collection.json';
-              cycle_check(realpath($path)===$path && !is_link($path),'original_receipt_path_unavailable');
-              $raw=file_get_contents($path,false,null,0,262145);
-              cycle_check(is_string($raw) && strlen($raw)<=262144 && hash_equals($expected,hash('sha256',$raw)),'original_receipt_superseded');
-              $r=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
-              $start=strtotime($r['started_at']??''); $end=strtotime($r['finished_at']??''); $result=$r['result']??[];
-              cycle_check($start!==false && $end!==false && $end>=$start,'invalid_receipt_times');
-              foreach (['processed','logical_processed','observations_written','failed'] as $key) {
-                  cycle_check(is_int($result[$key]??null) && $result[$key]>=0,'invalid_receipt_totals');
-              }
-              cycle_check(($r['state']==='collected' && $r['exit']===0 && $result['failed']===0)
-                  || ($r['state']==='partial' && $r['exit']===2 && $result['failed']>0),'unsupported_terminal_result');
-              $originalTotals=['receipt_written_rows'=>$result['observations_written'],'receipt_physical_searches'=>$result['processed'],
-                  'receipt_logical_attempts'=>$result['logical_processed'],'receipt_failed'=>$result['failed'],
-                  'started_at'=>$r['started_at'],'finished_at'=>$r['finished_at']];
-              cycle_check($end-$start<=2000 && ($result['page_gap_processed']??null)===0,'unsupported_cycle_scope');
-              cycle_check($result['processed']<=100 && $result['logical_processed']<=3000 && $result['observations_written']<=125000,'receipt_exceeds_bounded_read');
-              require_once $dir.'/db-v1.php';
-              $db=v2_data_db();
-              $db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
-              try {
-                  $max=(int)$db->query('SELECT MAX(id) FROM tour_matrix_collection_attempts')->fetchColumn();
-                  $a=$db->prepare("SELECT id,criterion,target_key,search_id,status,hotel_ids_json,departure_id,country_id,
-                      UNIX_TIMESTAMP(started_at) start_ts, UNIX_TIMESTAMP(finished_at) end_ts, rows_received, observations_written
-                      FROM tour_matrix_collection_attempts FORCE INDEX (PRIMARY)
-                      WHERE id BETWEEN ? AND ? AND finished_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?)
-                        AND (target_key LIKE 'monthly:%' OR target_key LIKE 'page_gap:%')");
-                  $a->execute([max(0,$max-4095),$max,$start,$end]);
-                  [$lookup,$members]=cycle_attempts($a->fetchAll(PDO::FETCH_ASSOC),$result,$start,$end);
-                  $sql="SELECT source,search_id,hotel_id,departure_id,country_id,UNIX_TIMESTAMP(observed_at) observe_ts,
-                             UNIX_TIMESTAMP(created_at) create_ts FROM tour_price_observations FORCE INDEX (idx_price_observed_at)
-                             WHERE observed_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) LIMIT 125001";
-                  if ($lookup!==[]) {
-                      $plan=$db->prepare('EXPLAIN '.$sql); $plan->execute([$start,$end]); $details=$plan->fetch(PDO::FETCH_ASSOC);
-                      cycle_check(is_array($details) && ($details['key']??'')==='idx_price_observed_at'
-                          && in_array($details['type'],['range','ref'],true),'bounded_index_plan_unavailable');
-                      $db->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY,false);
-                      $q=$db->prepare($sql); $q->execute([$start,$end]);
-                      try { $out=cycle_rows($lookup,$members,$q,$result,$start,$end); }
-                      finally { $q->closeCursor(); }
-                  } else {
-                      $out=cycle_rows($lookup,$members,[],$result,$start,$end);
-                  }
-                  return $out+['started_at'=>$r['started_at'],'finished_at'=>$r['finished_at']];
-              } finally { $db->rollBack(); }
-          }
-
-          if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {
-              $expected=$argv[1]??''; $readStarted=gmdate('c');
-              $unknown=['status'=>'unavailable','distinct_hotels'=>null,'hotel_ids'=>null,'written_rows'=>null,'physical_searches'=>null];
-              $originalTotals=[];
-              try { $out=cycle_run($expected,$originalTotals); }
-              catch (Throwable $e) { $out=$unknown+['reason'=>$e instanceof DomainException?$e->getMessage():'bounded_source_read_failed']; }
-              echo 'PRICE_ORIGINAL_CYCLE_HOTELS ',json_encode($out+$originalTotals+['original_cycle_hotel_ids'=>$out['hotel_ids'],'receipt_sha256'=>$expected,'independent_read_started_at'=>$readStarted,'independent_read_finished_at'=>gmdate('c')],JSON_THROW_ON_ERROR),PHP_EOL;
-          }
-          PHP
-          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
-          tar -C "$audit" -cf - current-audit.py validate.php cycle.php baseline.json.gz original.json monitor-price-contract.php monitor-price-expanded-roster-20261111.json.gz |
-            ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'set -eu
-              umask 077
-              tmp=$(mktemp -d /tmp/price-feed-audit.XXXXXX)
-              trap "rm -rf -- \"$tmp\"" EXIT
-              tar -C "$tmp" -xf -
-              /usr/bin/timeout 40 /usr/bin/php -d display_errors=0 -d log_errors=0 "$tmp/cycle.php" 46f189ca3aaaedd4eb909c60466c02554fc80010a4483d52086966e290705900 || echo "PRICE_ORIGINAL_CYCLE_HOTELS_UNAVAILABLE timeout_or_transport_unknown"
-              python3 -u "$tmp/current-audit.py"
-            '
-      - name: Remove temporary connection files
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'set -eu
+            cd /var/www/anytoour/data/www/anytoour.ru/data
+            umask 077
+            probe=$(mktemp /tmp/price-read-tv1582.XXXXXX)
+            trap "rm -f -- \"$probe\"" EXIT
+            cat > "$probe"
+            timeout --kill-after=2s 100s /usr/bin/php -d display_errors=0 -d log_errors=0 "$probe"
+          ' < "$RUNNER_TEMP/tv1582-stage.php"
+      - name: Cleanup connection material
         if: always()
         shell: bash
-        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/native-receipt.json"
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/before.log" "$RUNNER_TEMP/writer.log" "$RUNNER_TEMP/tv1582-stage.php"
