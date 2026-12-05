@@ -182,6 +182,7 @@ async function tourvisorJourney({browser,origin,base,output}){
     assert.equal(await amount(),'Требует проверки');
     assert.equal(await page.locator('.application-price-breakdown').isVisible(),false);
     assert.equal(await page.locator('[data-action="contact-flights"]').isDisabled(),true);
+    assert.equal(await page.locator('[data-action="messenger-phone"]').isVisible(),false);
     const recovery=page.locator('#modal-footer [data-action="all-offers"]');
     assert.equal(await recovery.textContent(),'К вариантам тура');
     assert(await recovery.evaluate(button=>{const box=button.getBoundingClientRect();return box.top>=0&&box.bottom<=innerHeight+1&&box.right<=innerWidth+1;}));

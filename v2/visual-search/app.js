@@ -2479,6 +2479,8 @@ function refreshProviderQuoteExpiry(){
  // without moving the active field when enlarged text changes the title height.
  if(!form)$('#modal-title').textContent='Цена требует проверки';
  const expiryText=tourvisorContact?'Срок проверки цены истёк':'Срок подтверждения цены истёк';
+ const phoneAction=tourvisorContact?$('#messenger-entry [data-action="messenger-phone"]'):null;
+ if(phoneAction)phoneAction.hidden=true;
  if(!tourvisorContact)body.insertAdjacentHTML('beforeend',`<p id="provider-price-expiry" class="error-text" role="alert">${expiryText}. Выберите другой тур или выполните новый поиск.${form?' Контакты сохранены.':''}</p>`);
  else if(form&&!form.closest('[hidden]'))body.insertAdjacentHTML('beforeend','<p id="provider-price-expiry" class="error-text" role="alert">Срок проверки цены истёк. Контакты сохранены.</p>');
  const recovery=`<button class="primary" data-action="all-offers" data-id="${offer.hotelId}">К вариантам тура</button>`;
