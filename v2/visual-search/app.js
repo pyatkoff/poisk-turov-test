@@ -3007,6 +3007,19 @@ function updateFlightPreview(){
  action.textContent=o.pricePending?'Оставить рейс менеджеру':'Выбрать рейсы';
 }
 
+function replaceFlightHistoryStep(renderTour){
+ // Forward can restore the flight picker without a previous dialog to pop.
+ restoringModal=true;
+ try{renderTour();}finally{restoringModal=false;}
+ $('#modal-title').focus({preventScroll:true});
+ rememberUIRoute();
+}
+function cancelFlightPicker(){
+ if(modalType!=='flights'||!flightDraft)return;
+ if(modalHistory.length){modalBack();return;}
+ flightDraft=null;
+ replaceFlightHistoryStep(renderRealOffer);
+}
 function applyFlightPair(){
  if(!flightDraft||terminalOfferQuote(flightDraft.base))return;
  const applied=withFlightPair(flightDraft.base,flightDraft.id);if(!applied)return;
@@ -3029,7 +3042,8 @@ function applyFlightPair(){
   if(contactReturn)openLeadPreview(next);else if(!hotelReturn)renderOfferProgress();
  };
  // Rebuild the room with the applied pair before restoring focus to its action.
- if(hotelReturn){renderAppliedSelection();modalBack();}
+ if(!previousType)replaceFlightHistoryStep(renderAppliedSelection);
+ else if(hotelReturn){renderAppliedSelection();modalBack();}
  else if(!modalBack(contactReturn?renderAppliedSelection:null))renderAppliedSelection();
  window.AnyTourPublicAnalyticsV1?.flight(next,flightPairFor(next),Number(next.flightChoiceId));
 }
@@ -4142,7 +4156,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');
  case 'retry-search':if(!searchResponse.pending)runSearch({retain:true,exactRefresh:searchResponse.exactRefresh});break;
  case 'continue-search':if(!searchResponse.pending&&searchResponse.canContinue)data.continueSearch();break;
  case 'stop-search':stopSearch();break;
- case 'modal-back':modalBack();break;case 'close-modal':cancelPicker();break;
+ case 'modal-back':if(modalType==='flights')cancelFlightPicker();else modalBack();break;case 'close-modal':cancelPicker();break;
  case 'return-to-results':closeModal();break;
  case 'refresh-expired-package':
   if(modalType==='anex-quote'&&anexQuoteExpired(retainedProviderView(selectedOffer))&&!searchResponse.pending){
