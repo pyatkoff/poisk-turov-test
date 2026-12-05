@@ -2614,7 +2614,11 @@ details.application-review .chosen-trip{display:none}
 .application-dialog .anex-application-listing>span,.application-dialog .anex-application-listing>strong{display:block;overflow-wrap:anywhere}
 .application-dialog .anex-application-listing>span{font-size:.875rem;line-height:1.35;color:var(--muted)}
 .application-dialog .anex-application-listing>strong{font-size:1.0625rem;line-height:1.25}
-.application-dialog .anex-application-price>.footer-price-status{grid-column:1/-1}
+.application-dialog .anex-application-price>.footer-price-status,.application-dialog .anex-application-price>.anex-budget-warning{grid-column:1/-1}
+.anex-budget-warning>strong{color:inherit;font:inherit;font-weight:700;letter-spacing:normal;white-space:normal}
+.quote-price-change>.anex-budget-warning{font-size:inherit}
+.quote-price-change>.anex-budget-warning:not(:first-child){border-top:1px solid #ead1a6;padding-top:6px}
+.application-dialog .anex-application-price>.anex-budget-warning{color:#694618;font-size:.875rem;line-height:1.4}
 .tour-dialog #modal-footer .primary,.application-dialog #modal-footer .primary{min-height:48px;max-width:none;padding:12px 24px;font-size:1rem;line-height:1.4;color:#fff;white-space:normal}
 .tour-dialog #modal-footer .primary svg,.application-dialog #modal-footer .primary svg{display:none}
 @media(min-width:761px) and (max-height:800px){
