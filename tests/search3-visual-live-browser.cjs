@@ -268,7 +268,10 @@ const providerApplicationFlightSummary=async(page,width,names,evidence,label)=>{
 };
 const boundedRepriceJourney=async(browser,origin,base,evidence)=>{
  for(const width of [360,390,430,768,1280])for(const provider of ['anex','andromeda']){
-  const transport=fixture(),errors=[],forbidden=[],aborts=[],context=await browser.newContext({viewport:{width,height:900}}),page=await context.newPage();
+  const handheld=provider==='anex'&&width===430;
+  const transport=fixture(),errors=[],forbidden=[],aborts=[],context=await browser.newContext({
+   viewport:{width,height:900},isMobile:handheld,hasTouch:handheld,deviceScaleFactor:handheld?3:1
+  }),page=await context.newPage();
   Object.assign(transport.state,{repricingEnabled:true,anexPackageChoiceCount:4,samoFlightChoice:true,...(provider==='andromeda'?{wideFacets:true,samoRoom:'STANDARD SEA VIEW'}:{})});
   page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
   page.on('requestfailed',request=>{if(request.url().includes('api-'+(provider==='anex'?'anex-search3':'andromeda-quote')+'-preview.php'))aborts.push(request.failure()?.errorText);});
@@ -279,6 +282,22 @@ const boundedRepriceJourney=async(browser,origin,base,evidence)=>{
   const ref=n=>provider==='anex'?'anex_quote:'+String(n).repeat(64):'flight_'+String(n*2-1).repeat(32);
   const radio=n=>'[name="'+(provider==='anex'?'anex-package-choice':'andromeda-outbound')+'"][value="'+ref(n)+'"]';
   const price=async n=>assert.match((await page.locator('#modal-footer').textContent()).replace(/\s/g,''),new RegExp(String(100000+n*1000)));
+  const delta=page.locator('#modal-footer [data-anex-flight-price-change]');
+  const captureAnexApplication=async stage=>{
+   if(width!==430&&width!==1280)return;
+   const height=handheld?932:720;
+   await page.setViewportSize({width,height});
+   try{
+    assert.equal(await page.locator('#modal').evaluate(node=>node.scrollWidth>node.clientWidth+1),false);
+    const total=await page.locator('.anex-application-price').boundingBox();
+    assert(total&&total.y>=0&&total.y+total.height<=height+1,'the confirmed amount and change fit the viewport');
+    if(stage==='changed'){
+     const change=await delta.boundingBox();
+     assert(change&&change.x>=0&&change.x+change.width<=width+1&&change.y+change.height<=height+1,'the change remains visible without scrolling');
+    }
+    await page.screenshot({path:path.join(evidence,`anex-application-flight-${stage}-${width}x${height}.png`),animations:'disabled',scale:'css'});
+   }finally{await page.setViewportSize({width,height:900});}
+  };
   const pairClarity=async(n,verified,known=verified?[n]:[])=>{
    if(provider!=='anex')return null;
    const rows=page.locator('.anex-pair-option');assert.equal(await rows.count(),4,'all canonical ANEX pairs remain available');
@@ -341,6 +360,14 @@ const boundedRepriceJourney=async(browser,origin,base,evidence)=>{
    await page.locator('#modal-body [data-action="offer"][data-key^="'+provider+'%3A"]').click();await page.locator('[data-action="refresh-hotel"]').click();
    if(provider==='anex'){await page.waitForFunction(()=>document.querySelector('#modal-body').textContent.includes('ANEX CONCRETE'));await page.locator('[data-action="select-anex-tour"]').click();}
    await page.locator(radio(1)).waitFor();await page.locator('[data-action="'+apply+'"]').click();await page.locator('[data-action="'+app+'"]').waitFor();await price(1);
+   if(provider==='anex'){
+    await page.locator('[data-action="'+app+'"]').click();
+    assert.equal(await delta.count(),0,'the first confirmed price has no previous pair');
+    await captureAnexApplication('initial');
+    await page.locator('#modal-back').click();
+    await page.locator('[data-action="'+edit+'"]').waitFor();
+    assert.equal(count(),1);
+   }
     await page.locator('[data-action="'+edit+'"]').click();
     await page.locator(radio(2)).scrollIntoViewIfNeeded();await page.locator(radio(2)).focus();
     const edgeChoiceBoxes=await geometry();
@@ -368,7 +395,16 @@ const boundedRepriceJourney=async(browser,origin,base,evidence)=>{
       if(pendingReturn.row.y>=pendingBoxes.body.y-1&&pendingReturn.row.bottom<=Math.min(pendingBoxes.body.bottom,pendingBoxes.footer.y)+1)assert(verifiedReturn.row.y>=verifiedBoxes.body.y-1&&verifiedReturn.row.bottom<=Math.min(verifiedBoxes.body.bottom,verifiedBoxes.footer.y)+1,'initially visible selected return stays fully visible at '+width);
      }
    }
-    if(provider==='anex')await page.locator(radio(2)).press('ArrowUp');else await page.locator(radio(1)).check();
+   if(provider==='anex'){
+    await page.locator('[data-action="'+app+'"]').click();
+    assert.equal((await delta.textContent()).replace(/\s+/gu,' ').trim(),'После смены рейсов на 1 000 ₽ дороже · было 101 000 ₽');
+    await price(2);
+    assert.match(await page.locator('#modal-body').textContent(),/TEST ANEX PACKAGE 2 OUT/);
+    await captureAnexApplication('changed');
+    await page.locator('#modal-back').click();
+    await page.locator(radio(2)).waitFor();
+    await page.locator(radio(2)).press('ArrowUp');
+   }else await page.locator(radio(1)).check();
     await page.locator('[data-action="'+app+'"]').waitFor();await price(1);assert.equal(count(),2,'A/B/A uses two mutations');
     if(provider==='anex'){
      assert.equal(await page.locator(radio(1)).isChecked(),true,'keyboard return selects the exact cached A pair');
@@ -382,6 +418,7 @@ const boundedRepriceJourney=async(browser,origin,base,evidence)=>{
    }
    const comparisonRequests=transport.calls.length-beforeComparison;assert.equal(comparisonRequests,0);
    await page.locator('[data-action="'+app+'"]').click();await chooseTelephoneIfOffered(page);await page.locator('#prototype-lead-form').waitFor();await price(1);assert.match(await page.locator('#modal-body').textContent(),new RegExp(provider==='anex'?'TEST ANEX PACKAGE 1 OUT':'TEST SAMO 1'));
+   if(provider==='anex')assert.equal((await delta.textContent()).replace(/\s+/gu,' ').trim(),'После смены рейсов на 1 000 ₽ дешевле · было 102 000 ₽');
    const applicationSummary=await providerApplicationFlightSummary(page,width,provider==='anex'?[`TEST ANEX PACKAGE 1 OUT · Москва SVO → Анталья AYT · ${day} 10:00`,`TEST ANEX PACKAGE 1 BACK · Анталья AYT → Москва SVO · ${back} 14:00`]:['TEST SAMO 1','TEST SAMO 2'],evidence,provider+'-reprice');
    const fields=await page.locator('#prototype-lead-form>.form-row').first().locator('label').evaluateAll(labels=>labels.map(el=>{const b=el.getBoundingClientRect();return{x:b.x,y:b.y,right:b.right,bottom:b.bottom};}));
    assert.equal(fields.length,2);if(width<=760)assert(fields[1].y>=fields[0].bottom-1,'contacts stack on mobile');else assert(fields[1].x>=fields[0].right-1,'contacts keep separate columns on desktop');

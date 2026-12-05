@@ -2497,11 +2497,17 @@ function refreshProviderQuoteExpiry(){
  if(Number.isFinite(top)&&body.contains(document.activeElement))body.scrollTop+=document.activeElement.getBoundingClientRect().top-body.getBoundingClientRect().top-top;
  rememberUIRoute();
 }
+function previousAnexFlightPrice(view,result){
+ const previous=view?.result;
+ if(view?.type!=='anex-quote'||view.sealed||result?.repricing?.enabled!==true
+  ||previous?.state!=='quote_verified'||result.state!=='quote_verified'||previous.expiresAt!==result.expiresAt)return null;
+ return previous.choice.choiceRef===result.choice.choiceRef?view.previousFlightPrice??null:Number(previous.finalPrice.amount);
+}
 function rememberProviderView(o,type,result,error='',pending=false){
  const previous=retainedProviderView(o),repricing=result?.repricing?.enabled===true;
  if(o&&o.raw&&offerFromKey(o.key)?.raw===o.raw)providerViews.set(o.key,{offer:{...o,loading:false},type,result,error,pending,
   ...(o.provider==='andromeda'&&result&&previous?.result===result&&previous.acceptedApplicationPrice?{acceptedApplicationPrice:previous.acceptedApplicationPrice}:{}),
-  ...(type==='anex-quote'?{choice:previous?.choice||result?.choice?.choiceRef}:{}),
+  ...(type==='anex-quote'?{choice:previous?.choice||result?.choice?.choiceRef,previousFlightPrice:previousAnexFlightPrice(previous,result)}:{}),
   ...(repricing?{editing:previous?.editing===true,sealed:previous?.sealed===true}:{}),
   ...(type.startsWith('andromeda-')&&repricing?{outbound:previous?.outbound||result.flights?.find(f=>f.direction==='0')?.flightRef,inbound:previous?.inbound||result.flights?.find(f=>f.direction==='1')?.flightRef}:
    type==='andromeda-flights'&&previous?.type===type&&previous.result===result?{outbound:previous.outbound,inbound:previous.inbound}:{})});
@@ -2903,12 +2909,16 @@ function providerApplicationBodyHTML(receipt,flights,hotelId,breakdown=''){
  const more=`${Number.isSafeInteger(hotelId)&&hotelId>0?`<button class="secondary" data-action="all-offers" data-id="${hotelId}">Другие туры этого отеля</button>`:''}${flights?`<details class="summary-flight-details" ${innerWidth>760?'open':''}><summary><span class="selected-flight-summary"><strong>${receipt.flights.length?'Выбранные рейсы':'Перелёт'}</strong>${receipt.flights.map(f=>`<span class="selected-flight-line"><strong>${f.direction==='0'?'Туда':f.direction==='1'?'Обратно':'Рейс'}</strong> · ${esc(f.name||'Название не указано поставщиком')}</span>`).join('')}</span></summary>${flights}</details>`:'<p class="saved-flight-fallback">Рейс уточнит менеджер.</p>'}${receipt.finalPriceVerified?'':'<p class="tour-selection-hint">Расчётная стоимость требует подтверждения оператором.</p>'}`;
  return `${selectionStepsHTML(2,{flightDeferred:!receipt.flights.length,contactLabel:window.V2_CONFIG?.search3ContactMode==='messenger-only'||messengerAvailable(receipt)?'Связь':null})}${applicationLayoutHTML(recap,messengerContactHTML(receipt),more)}`;
 }
-function providerApplicationFooterHTML(receipt,listingPrice=null,budgetWarning=''){
+function providerApplicationFooterHTML(receipt,listingPrice=null,budgetWarning='',previousFlightPrice=null){
  const action=window.V2_CONFIG?.search3ContactMode==='messenger-only'?'':messengerAvailable(receipt)?window.AnyTourPrototypeLead.action().replace('<button','<button data-messenger-phone-submit hidden'):window.AnyTourPrototypeLead.action();
  if(receipt.provider==='anex'&&receipt.finalPriceVerified===true){
   const listing=Number.isFinite(listingPrice)&&listingPrice>0&&listingPrice!==receipt.price
    ?`<div class="anex-application-listing"><span>Предварительная цена в выдаче</span><strong>${money(listingPrice)}</strong></div>`:'';
-  return `<div class="footer-total anex-application-price"><span>Подтверждённая цена за всех</span><strong>${money(receipt.price)}</strong>${listing}<small class="footer-price-status">ANEX подтвердил общую цену тура с перелётом.</small>${budgetWarning}</div>${action}`;
+  const comparison=Number.isFinite(previousFlightPrice)&&previousFlightPrice>0;
+  const difference=comparison?(Math.round(receipt.price*100)-Math.round(previousFlightPrice*100))/100:null;
+  const change=difference===null?'ANEX подтвердил общую цену тура с перелётом.':difference===0?'После смены рейсов итог прежний.':
+   `После смены рейсов на ${money(Math.abs(difference))} ${difference>0?'дороже':'дешевле'} · было ${money(previousFlightPrice)}`;
+  return `<div class="footer-total anex-application-price"><span>Подтверждённая цена за всех</span><strong>${money(receipt.price)}</strong>${listing}<small class="footer-price-status"${comparison?' data-anex-flight-price-change':''}>${change}</small>${budgetWarning}</div>${action}`;
  }
  return offerDetailFooterHTML({total:receipt.price},action,receipt.finalPriceVerified?'Подтверждённая цена выбранного тура':'Расчётная стоимость · требует подтверждения');
 }
@@ -3389,7 +3399,7 @@ function openAnexApplicationPreview(){
   if(receipt.expiresAt*1000<=Date.now()){openAnexPackageQuote(selectedOffer,view.result);return;}
   window.AnyTourPublicAnalyticsV1?.provider(receipt);
   showModal('anex-application',contactOnly||messengerAvailable(receipt)?'Связь по выбранному туру':'Заявка на тур',contactOnly||messengerAvailable(receipt)?'ВЫБРАННЫЙ ТУР':'ПРОВЕРКА БЕЗ ОТПРАВКИ',providerApplicationBodyHTML(receipt,receipt.flights.map(f=>`<p><strong>${f.direction==='0'?'Туда':'Обратно'}</strong><br>${esc(f.name)}</p>`).join(''),selectedTourHotel(selectedOffer)?.id),true);
-  $('#modal').classList.add('application-dialog');$('#modal-footer').hidden=false;$('#modal-footer').innerHTML=providerApplicationFooterHTML(receipt,selectedOffer?.total,anexBudgetWarningHTML(receipt.price));
+  $('#modal').classList.add('application-dialog');$('#modal-footer').hidden=false;$('#modal-footer').innerHTML=providerApplicationFooterHTML(receipt,selectedOffer?.total,anexBudgetWarningHTML(receipt.price),view.previousFlightPrice);
   if(!contactOnly)window.AnyTourPrototypeLead.bindProviderApplication(receipt);bindMessenger();return;
  }
  showModal('anex-application',contactOnly?'Связь по выбранному туру':'Заявка на тур','ANEX · РАСЧЁТНАЯ СТОИМОСТЬ',providerApplicationBodyHTML(receipt,'',selectedTourHotel(selectedOffer)?.id,anexEstimateBreakdownHTML(receipt,view)),true);
