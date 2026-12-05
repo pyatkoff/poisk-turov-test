@@ -515,6 +515,7 @@ jobs:
           readback_sha=81b7973d5d53f31a7c34fcc4105433eff7077082094c0d8bea0a5f54b4428ca1
           python3 - "$DEPLOY_USER@$DEPLOY_HOST" "$remote" "$readback_sha" "${opts[@]}" <<'PY'
           import json, os, re, subprocess, sys
+          from concurrent.futures import ThreadPoolExecutor
           from urllib.error import HTTPError, URLError
           from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -528,7 +529,7 @@ jobs:
               'feed': ('max-search-bot/issues/comments/7029866773', ('body',)),
               'handoff': ('max-search-bot/issues/comments/7336465222', ('user', 'updated_at', 'body')),
           }
-          opener = build_opener(RejectRedirect())
+          independent_records = ('main', 'content', 'feed')
           cache = {}
 
           def read_record(name):
@@ -539,9 +540,14 @@ jobs:
                   headers['If-None-Match'] = cache[name][0]
               request = Request('https://api.github.com/repos/pyatkoff/' + path, headers=headers)
               try:
-                  with opener.open(request, timeout=6) as response:
+                  with build_opener(RejectRedirect()).open(request, timeout=6) as response:
                       data = json.loads(response.read(262144))
                       value = {key: data[key] for key in keys}
+                      if name == 'handoff':
+                          # The server verifies the last permit line. Preserve it exactly,
+                          # including malformed lines, without relaying the comment history.
+                          value['body'] = next((line for line in reversed(value['body'].split('\n'))
+                                                if line.startswith('PRICE_NATIVE_WINDOW ')), '')
                       cache[name] = response.headers.get('ETag'), value
                       return value
               except HTTPError as error:
@@ -606,8 +612,10 @@ jobs:
           output_lines = 0
           needs_readback = False
           prefix = 'PRICE_AUTHORITY_REQUEST '
-          with subprocess.Popen(['ssh', *ssh_options, target, remote], text=True,
-                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=1) as child:
+          with ThreadPoolExecutor(max_workers=len(independent_records)) as pool, subprocess.Popen(
+                  ['ssh', *ssh_options, target, remote], text=True, stdin=subprocess.PIPE,
+                  stdout=subprocess.PIPE, bufsize=1) as child:
+              window_records = {}
               for line in child.stdout:
                   if not line.startswith(prefix):
                       output_lines += 1
@@ -616,10 +624,16 @@ jobs:
                       print(line, end='', flush=True)
                       continue
                   try:
-                      value = read_record(line.removeprefix(prefix).strip())
+                      name = line.removeprefix(prefix).strip()
+                      if name == 'main':
+                          window_records = dict(zip(independent_records, pool.map(read_record, independent_records)))
+                      if name == 'handoff':
+                          # This remains a new conditional read after the other three.
+                          window_records.clear()
+                      value = window_records.pop(name) if name in window_records else read_record(name)
                       child.stdin.write(json.dumps(value, separators=(',', ':')) + '\n')
                       child.stdin.flush()
-                  except (URLError, OSError, ValueError, KeyError):
+                  except (URLError, OSError, ValueError, KeyError, TypeError, AttributeError):
                       print('PRICE_AUTHORITY_RELAY_STOP', flush=True)
                       child.stdin.close()
                       child.wait()

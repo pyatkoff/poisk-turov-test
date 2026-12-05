@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Execute the collector's real shell with inert SSH/PHP; never query a supplier."""
 from datetime import datetime, timedelta, timezone
+import io
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,10 @@ import shutil
 import subprocess
 import tempfile
 import textwrap
+import threading
 import unittest
+from unittest.mock import patch
+from urllib.error import URLError
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL_SOURCE = Path(os.environ.get('LOCAL_TV_CAPTURE_SOURCE_ROOT', str(ROOT / 'local-tv-source')))
@@ -506,6 +510,88 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertFalse(self.ssh_log.exists())
 
+    def exercise_authority_protocol(self, *, reject_feed=False, final_permit=None):
+        script = step_shell('Publish only from the verified native TOP500 receipt')
+        script = script.split("<<'PY'\n", 1)[1].split('\nPY\n', 1)[0]
+        names = ('main', 'content', 'feed', 'handoff')
+        responses = {
+            'main': {'object': {'sha': self.head}},
+            'content': {'updated_at': self.content_at},
+            'feed': {'body': json.dumps({'state': 'FEED55_PERMIT_NONE'})},
+            'handoff': {'updated_at': self.handoff_at, 'user': {'login': 'pyatkoff'},
+                        'body': self.window() + '\n' + 'Цена ' * 13500 + '\n' + (final_permit or self.window())},
+        }
+        paths = {
+            '/git/ref/heads/main': 'main',
+            '/issues/1566': 'content',
+            '/issues/comments/7029866773': 'feed',
+            '/issues/comments/7336465222': 'handoff',
+        }
+        requested = []
+        completed = []
+        barrier = threading.Barrier(3)
+        requests = [f'PRICE_AUTHORITY_REQUEST {name}\n' for name in names]
+        received = []
+
+        class FakeResponse(io.BytesIO):
+            headers = {'ETag': '"fixture"'}
+
+        class FakeOpener:
+            def open(self, request, timeout):
+                name = next(name for suffix, name in paths.items() if request.full_url.endswith(suffix))
+                requested.append(name)
+                if name == 'handoff':
+                    if sorted(completed) != sorted(names[:3]):
+                        raise AssertionError('The final handoff preceded the independent checks')
+                else:
+                    barrier.wait(timeout=2)
+                if name == 'feed' and reject_feed:
+                    raise URLError('synthetic FEED failure')
+                completed.append(name)
+                return FakeResponse(json.dumps(responses[name], ensure_ascii=False).encode())
+
+        class FakeStdin(io.StringIO):
+            def write(self, data):
+                received.append(data)
+                return super().write(data)
+
+        class FakeChild:
+            def __init__(self):
+                self.stdout = iter(requests)
+                self.stdin = FakeStdin()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.stdin.close()
+
+            def wait(self):
+                return 0
+
+        with patch('urllib.request.build_opener', return_value=FakeOpener()), \
+                patch('subprocess.Popen', return_value=FakeChild()), \
+                patch('sys.argv', ['fixture', 'fixture.invalid', 'read-only', '0' * 64]), \
+                patch.dict(os.environ, self.env), patch('sys.stdout', new=io.StringIO()):
+            with self.assertRaises(SystemExit) as status:
+                exec(compile(script, '<price-authority-relay>', 'exec'), {})
+        return status.exception.code, requested, [json.loads(row) for row in received], responses
+
+    def test_authority_parallel_reads_keep_handoff_last_and_preserve_latest_line(self):
+        newest = 'PRICE_NATIVE_WINDOW {malformed new permit'
+        status, requested, actual, source = self.exercise_authority_protocol(final_permit=newest)
+        self.assertEqual(status, 0)
+        self.assertCountEqual(requested[:-1], ('main', 'content', 'feed'))
+        self.assertEqual(requested[-1], 'handoff')
+        self.assertEqual(actual[:3], [source[name] for name in ('main', 'content', 'feed')])
+        self.assertEqual(actual[-1], dict(source['handoff'], body=newest))
+
+    def test_unavailable_independent_authority_stops_before_serving_a_window(self):
+        status, requested, actual, _ = self.exercise_authority_protocol(reject_feed=True)
+        self.assertEqual(status, 1)
+        self.assertCountEqual(requested, ('main', 'content', 'feed'))
+        self.assertEqual(actual, [])
+
     def pending_editor(self, **changes):
         error = 'hook_pending_operation_requires_reconciliation'
         record = dict(ok=False, mode='existing_monitor_post_feed_hook', run_policy='native_timer_saved_monitor',
@@ -604,4 +690,3 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         self.assertNotIn('inert-test-value', remote)
 
 if __name__=='__main__':unittest.main()
-
