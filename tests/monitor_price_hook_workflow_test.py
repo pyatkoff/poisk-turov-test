@@ -519,7 +519,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             'content': {'updated_at': self.content_at},
             'feed': {'body': json.dumps({'state': 'FEED55_PERMIT_NONE'})},
             'handoff': {'updated_at': self.handoff_at, 'user': {'login': 'pyatkoff'},
-                        'body': self.window() + '\n' + 'Цена ' * 13500 + '\n' + (final_permit or self.window())},
+                        'body': self.window() + '\n' + 'Цена ' * 33000 + '\n' + (final_permit or self.window())},
         }
         paths = {
             '/git/ref/heads/main': 'main',

@@ -541,7 +541,11 @@ jobs:
               request = Request('https://api.github.com/repos/pyatkoff/' + path, headers=headers)
               try:
                   with build_opener(RejectRedirect()).open(request, timeout=6) as response:
-                      data = json.loads(response.read(262144))
+                      limit = 1048576 if name == 'handoff' else 262144
+                      raw = response.read(limit + 1)
+                      if len(raw) > limit:
+                          raise ValueError('PRICE authority response exceeds its size limit')
+                      data = json.loads(raw)
                       value = {key: data[key] for key in keys}
                       if name == 'handoff':
                           # The server verifies the last permit line. Preserve it exactly,
