@@ -2958,7 +2958,7 @@ function renderFlightPicker(pendingPicker=null){
   $('#modal-body').innerHTML=offerDetailBodyHTML(o,h,false,false,'',true);
  view.ui=window.AnyTourFlightPickerV18.bind($('#tour-flight-options'),money,view.restore?.view,()=>{if(current())rememberUIRoute();});
  $('#modal').classList.add('tour-dialog','tour-flight-editing');$('#modal-footer').hidden=false;
- $('#modal-footer').innerHTML=offerDetailFooterHTML(o,'<div class="tour-flight-actions"><button type="button" class="secondary" data-action="cancel-flight-picker">Отмена</button><button class="primary" data-action="apply-flight">Выбрать рейсы</button></div>','Предварительный выбор · подтвердите');
+ $('#modal-footer').innerHTML=offerDetailFooterHTML(o,'<div class="tour-flight-actions"><button type="button" class="secondary" data-action="modal-back">Отмена</button><button class="primary" data-action="apply-flight">Выбрать рейсы</button></div>','Предварительный выбор · подтвердите');
  $('#modal-footer .footer-total>strong').id='flight-total';$('#modal-footer .footer-price-status').id='flight-price-change';$('#flight-price-change').setAttribute('aria-live','polite');updateFlightPreview();syncDestinationViewport();
 
   if(view.restore){restoreFocus(view.restore.focus,$('#modal-title'),$('#modal'));if(Number.isFinite(view.restore.scroll)&&view.restore.scroll>=0)$('#modal-body').scrollTop=view.restore.scroll;}
@@ -4151,13 +4151,12 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');
  switch(action){
  case 'toggle-result-calendar':toggleResultCalendarDisclosure();break;
  case 'choose-flight':openFlightPicker();break;case 'apply-flight':applyFlightPair();break;
- case 'cancel-flight-picker':cancelFlightPicker();break;
  case 'select-anex-tour':if(selectedOffer)refreshLiveHotel(selectedOffer.hotelId,{selectFlights:true});break;
  case 'retry-flight-picker':if(modalType==='flights')renderFlightPicker();break;
  case 'retry-search':if(!searchResponse.pending)runSearch({retain:true,exactRefresh:searchResponse.exactRefresh});break;
  case 'continue-search':if(!searchResponse.pending&&searchResponse.canContinue)data.continueSearch();break;
  case 'stop-search':stopSearch();break;
- case 'modal-back':modalBack();break;case 'close-modal':cancelPicker();break;
+ case 'modal-back':if(modalType==='flights')cancelFlightPicker();else modalBack();break;case 'close-modal':cancelPicker();break;
  case 'return-to-results':closeModal();break;
  case 'refresh-expired-package':
   if(modalType==='anex-quote'&&anexQuoteExpired(retainedProviderView(selectedOffer))&&!searchResponse.pending){

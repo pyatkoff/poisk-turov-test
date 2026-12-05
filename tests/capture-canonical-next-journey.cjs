@@ -108,7 +108,7 @@ module.exports = async function captureCanonicalNextJourney(page, output, viewpo
   await frame('retained-flights');
   await action(alternate);
   assert.equal(await value(page.locator('#flight-total')),187700);
-  const cancelFlights=page.locator('#modal-footer .tour-flight-actions [data-action="cancel-flight-picker"]');
+  const cancelFlights=page.locator('#modal-footer .tour-flight-actions [data-action="modal-back"]');
   await action(cancelFlights);
   await retained.waitFor();
   assert.equal(await roomFlightAction.textContent(),'Изменить рейсы');
