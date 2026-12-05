@@ -1,0 +1,192 @@
+name: Read TOP500 native receipt for PRICE
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-native-observer-2115.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'fd9cd6153fe1002def170801588fbadd02df32cc'
+    runs-on: ubuntu-latest
+    timeout-minutes: 125
+    steps:
+      - name: Wait for the specified minute before communicating with the server
+        shell: bash
+        run: |
+          set -euo pipefail
+          slot=1796499900
+          while :; do
+            now=$(date -u +%s)
+            remaining=$((slot - now))
+            if (( remaining <= 0 )); then break; fi
+            if (( remaining > 30 )); then remaining=30; fi
+            sleep "$remaining"
+          done
+          (( now < slot + 1860 ))
+      - name: Prepare unchanged server connection and host pin
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER'];assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35);matches=[]
+          for line in scan.stdout.splitlines():
+            f=line.split()
+            if len(f)<3 or f[0].startswith('#'):continue
+            try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+            except Exception:continue
+            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY
+      - name: Read the exact slot from the native timer files
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
+          <?php
+          declare(strict_types=1);
+          
+          const SLOT = 1796499900;
+          const HORIZON = 1860;
+          const DATA = '/var/www/anytoour/data/www/anytoour.ru/data';
+          const RECEIPTS = '/var/www/anytoour/data/hotel-price-monitor';
+          
+          function emit(string $kind, array $fields): void {
+              echo $kind, ' ', json_encode($fields + ['read_at'=>gmdate('c')], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;
+              flush();
+          }
+          
+          function verifyInstalledFiles(): void {
+              $files = [
+                  'hotel-price-timer-v1.php' => '4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51',
+                  'monitor-price-hook.php' => '45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a',
+              ];
+              foreach ($files as $name=>$expected) {
+                  $path = DATA.'/'.$name;
+                  clearstatcache(true,$path);
+                  if (realpath($path)!==$path || !is_file($path) || is_link($path) || hash_file('sha256',$path)!==$expected)
+                      throw new RuntimeException('installed_file_changed_'.$name);
+              }
+          }
+          
+          function readReceipt(string $name): array {
+              $path = RECEIPTS.'/'.$name.'.json';
+              clearstatcache(true,$path);
+              if (realpath($path)!==$path || !is_file($path) || is_link($path)) throw new RuntimeException('bad_receipt_path');
+              $raw = file_get_contents($path,false,null,0,262145);
+              if (!is_string($raw) || strlen($raw)>262144 || !str_ends_with($raw,"\n")) throw new RuntimeException('bad_receipt_bytes');
+              $row = json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+              if (!is_array($row) || !isset($row['started_at'],$row['finished_at'],$row['state'],$row['exit'])) throw new RuntimeException('bad_receipt_fields');
+              return [$row,hash('sha256',$raw)];
+          }
+          
+          function utcStamp(string $stamp): int {
+              $value = strtotime($stamp);
+              if ($value===false || gmdate('c',$value)!==$stamp) throw new RuntimeException('bad_native_utc_stamp');
+              return $value;
+          }
+          
+          function sqlBusy(PDO $db): bool {
+              $value = $db->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1') IS NOT NULL")->fetchColumn();
+              if (!in_array((string)$value,['0','1'],true)) throw new RuntimeException('missing_sql_lock_state');
+              return (string)$value==='1';
+          }
+          
+          function checkCollection(array $row): array {
+              $keys = ['processed','logical_processed','observations_written','failed','partial'];
+              $counts = [];
+              foreach ($keys as $key) {
+                  $value = $row['result'][$key]??null;
+                  if (!is_int($value) || $value<0) throw new RuntimeException('invalid_collection_counts');
+                  $counts[$key] = $value;
+              }
+              if (!(($row['state']==='collected' && $row['exit']===0 && $counts['failed']===0) || ($row['state']==='partial' && $row['exit']===2 && $counts['failed']>0)))
+                  throw new RuntimeException('native_terminal_state_mismatch');
+              if ($counts['processed']>100 || $counts['partial']>$counts['processed'] || $counts['failed']>$counts['processed']) throw new RuntimeException('invalid_collection_counts');
+              return $counts;
+          }
+          
+          try {
+              if (time()<SLOT || time()>=SLOT+HORIZON) throw new RuntimeException('outside_observation_period');
+              verifyInstalledFiles();
+              require_once DATA.'/db-v1.php';
+              $db = v2_data_db();
+              $busy = sqlBusy($db);
+              emit('NATIVE_SLOT_BEGIN',['slot'=>gmdate('c',SLOT),'stop_at'=>gmdate('c',SLOT+HORIZON),
+                  'timer_sha256'=>'4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51','bundle_sha256'=>'45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a','sql_busy'=>$busy]);
+              while (time()<SLOT+HORIZON) {
+                  [$check,$checkHash] = readReceipt('last-check');
+                  [$collection,$collectionHash] = readReceipt('last-collection');
+                  $checkStart = utcStamp($check['started_at']);
+                  $start = utcStamp($collection['started_at']);
+                  if ($start>=SLOT && $start<SLOT+60) {
+                      $finish = utcStamp($collection['finished_at']);
+                      // The timer atomically replaces last-check first, then last-collection.
+                      // A replacement can occur between our two file reads.
+                      if ($checkStart<$start) {
+                          [$check,$checkHash] = readReceipt('last-check');
+                          $checkStart = utcStamp($check['started_at']);
+                      }
+                      if ($finish<$start || $finish>time() || $checkStart<$start || ($checkStart===$start && !hash_equals($checkHash,$collectionHash)))
+                          throw new RuntimeException('native_terminal_evidence_mismatch');
+                      $counts = checkCollection($collection);
+                      verifyInstalledFiles();
+                      $busy = sqlBusy($db);
+                      $remaining = $start+1500-time();
+                      emit('NATIVE_SLOT_TERMINAL',['started_at'=>$collection['started_at'],'finished_at'=>$collection['finished_at'],
+                          'state'=>$collection['state'],'exit'=>$collection['exit'],'duration_seconds'=>$finish-$start,'original_sha256'=>$collectionHash,
+                          'collector_run_id'=>'native-top500:'.hash('sha256',$collection['started_at']),'counts'=>$counts,
+                          'strict_admission_cutoff'=>gmdate('c',$start+1500),'cycle_deadline'=>gmdate('c',$start+1800),
+                          'seconds_to_cutoff_when_finished'=>$start+1500-$finish,'seconds_to_cutoff_now'=>$remaining,'sql_busy'=>$busy,
+                          'source_counts_usable'=>$counts['processed']>0 && $counts['logical_processed']>0 && $counts['observations_written']>0]);
+                      exit(0);
+                  }
+                  if ($checkStart>=SLOT && $checkStart<SLOT+60 && !isset($check['result'])) {
+                      $finish = utcStamp($check['finished_at']);
+                      if ($finish<$checkStart || $finish>time() || !in_array($check['state'],['recent','busy','failed'],true))
+                          throw new RuntimeException('unexpected_timer_state');
+                      verifyInstalledFiles();
+                      emit('NATIVE_SLOT_CHECK_ONLY',['started_at'=>$check['started_at'],'finished_at'=>$check['finished_at'],
+                          'state'=>$check['state'],'exit'=>$check['exit'],'check_sha256'=>$checkHash,'sql_busy'=>sqlBusy($db)]);
+                      exit($check['state']==='failed' ? 1 : 0);
+                  }
+                  if ($checkStart>=SLOT+60 || $start>=SLOT+60) {
+                      emit('NATIVE_SLOT_SUPERSEDED',['slot'=>gmdate('c',SLOT),'check_start'=>$check['started_at'],
+                          'collection_start'=>$collection['started_at'],'sql_busy'=>sqlBusy($db)]);
+                      exit(1);
+                  }
+                  $currentBusy = sqlBusy($db);
+                  if ($currentBusy!==$busy) {
+                      $busy=$currentBusy;
+                      emit('NATIVE_SLOT_LOCK',['slot'=>gmdate('c',SLOT),'sql_busy'=>$busy]);
+                  }
+                  sleep(min(6,max(0,SLOT+HORIZON-time())));
+              }
+              emit('NATIVE_SLOT_NOT_OBSERVED',['slot'=>gmdate('c',SLOT),'sql_busy'=>sqlBusy($db)]);
+              exit(1);
+          } catch (Throwable $error) {
+              $label=$error->getMessage();
+              if (!preg_match('/\A[a-z][a-z0-9_.-]{0,90}\z/D',$label)) $label='native_read_failed';
+              emit('NATIVE_SLOT_STOP',['reason'=>$label,'exception'=>get_class($error)]);
+              exit(1);
+          }
+          PHP
+      - name: Remove local connection files
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
