@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -429,28 +430,48 @@ class ProgramFuelProbeSourceTest(unittest.TestCase):
             self.assertNotIn(forbidden,text)
 
 class CoordinatorTest(unittest.TestCase):
-    def test_only_current_journal_can_authorize_a_server_command(self):
-        body=f'/run-int-server-v1 {SHA} anex-demand int-anex-current-demand-20260922-v1 3'
-        comment={'id':123,'body':body,'user':{'id':226193297},'author_association':'OWNER'}
-        replies={
-            '/issues/comments/123':comment,
-            '/git/ref/heads/main':{'object':{'sha':'a'*40}},
-            '/git/ref/heads/'+m.FEATURE:{'object':{'sha':SHA}},
-        }
-        with patch.object(m,'api_get',side_effect=lambda path,token:replies[path]) as api:
-            event={'issue':{'number':4709},'comment':comment}
-            self.assertEqual(m.checked_event('fixture',event,'a'*40)['source_sha'],SHA)
-            for number in (4217,3419,2530,996,1646):
-                api.reset_mock()
-                event={'issue':{'number':number},'comment':comment}
-                with self.subTest(issue=number),self.assertRaisesRegex(ValueError,'issue'):
-                    m.checked_event('fixture',event,'a'*40)
-                api.assert_not_called()
+    def test_only_matching_journal_can_authorize_each_server_command(self):
+        cases = (
+            (m.ISSUE, 'install-anex-preview int-anex-current-preview-20261129-v1'),
+            (m.LOCAL_ISSUE, 'local-readback int-andromeda-local-readback-20261129-v1 1 2 2026-12-01 2026-12-07 7 2 AI 0'),
+            (m.MATCH_ISSUE, 'match-coverage int-andromeda-match-coverage-20261129-v1'),
+        )
+        for accepted, args in cases:
+            body = f'{m.PREFIX}{SHA} {args}'
+            comment = {'id': 123, 'body': body, 'user': {'id': 226193297},
+                       'author_association': 'OWNER'}
+            replies = {
+                '/issues/comments/123': comment,
+                '/git/ref/heads/main': {'object': {'sha': 'a'*40}},
+                '/git/ref/heads/' + m.FEATURE: {'object': {'sha': SHA}},
+            }
+            with patch.object(m, 'api_get', side_effect=lambda path, token: replies[path]) as api:
+                event = {'issue': {'number': accepted}, 'comment': comment}
+                self.assertEqual(m.checked_event('fixture', event, 'a'*40)['source_sha'], SHA)
+                for issue in (*m.COMMAND_ISSUES, m.ARCHIVE_ISSUE, 4217, 3419, 2530, 996, 1646):
+                    if issue == accepted:
+                        continue
+                    api.reset_mock()
+                    event['issue']['number'] = issue
+                    with self.subTest(args=args, issue=issue), self.assertRaisesRegex(ValueError, 'issue|command_journal'):
+                        m.checked_event('fixture', event, 'a'*40)
+                    api.assert_not_called()
+
+    def test_mixed_mode_uses_its_writer_and_reconcile_stays_under_existing_dispatch(self):
+        for mode in ('local9-bridge-apply-v1', 'local19-bridge-apply-v1'):
+            self.assertEqual(m.MATCH_ISSUE, m.command_issue({'mode': mode}))
+        with self.assertRaisesRegex(ValueError, 'reconcile_requires_existing_dispatch_admission'):
+            m.command_issue({'mode': 'reconcile'})
 
     def test_workflow_uses_the_same_current_journal(self):
         text=(SCRIPT.parents[2]/'.github/workflows/int-server-executor.yml').read_text()
-        self.assertEqual(text.count('github.event.issue.number == 4709'),2)
-        for number in (4217,3419,2530,996):
+        execute, direction_job = text.split('  execute:', 1)[1].split('  direction-store-readback:', 1)
+        self.assertEqual([int(n) for n in re.findall(r'github.event.issue.number == (\d+)', execute)],
+                         list(m.COMMAND_ISSUES))
+        self.assertEqual([int(n) for n in re.findall(r'github.event.issue.number == (\d+)', direction_job)],
+                         [m.ISSUE])
+        self.assertLess(execute.index('--parse-only'), execute.index('secrets.'))
+        for number in (4709,4217,3419,2530,996):
             self.assertNotIn(f'github.event.issue.number == {number}',text)
         spec=importlib.util.spec_from_file_location('direction_journal',SCRIPT.parents[2]/'scripts/diagnostics/int_funsun_direction_store_server_readback.py')
         direction=importlib.util.module_from_spec(spec);spec.loader.exec_module(direction)
@@ -608,12 +629,64 @@ class BundleTest(unittest.TestCase):
             with self.assertRaises(ValueError):m.bundle_source(root)
 
 class RemoteTransportTest(unittest.TestCase):
+    def run_remote(self, home, operation):
+        payload = {
+            'mode': 'anex-demand',
+            'source_sha': SHA,
+            'operation_id': operation,
+            'archive': str(home / 'missing.tar.gz'),
+        }
+        program = home / 'remote.py'
+        program.write_text(m.remote_with_owned_receipt(m.REMOTE))
+        run = subprocess.run(
+            ['python3', str(program)],
+            input=json.dumps(payload), capture_output=True, text=True,
+            env={**os.environ, 'HOME': str(home)}, check=True, timeout=30,
+        )
+        return json.loads(run.stdout)
+
+    def test_reused_id_preserves_previous_reservation_and_receipt(self):
+        for status in ('complete', 'unknown_no_replay', None):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as td:
+                home = Path(td)
+                (home / 'www/anytoour.ru/_preview/search3-anex-candidate').mkdir(parents=True)
+                operation = 'int-anex-reused-reservation-20261129-v1'
+                op = home / '.anytoour-int-executor' / operation
+                op.mkdir(parents=True)
+                reservation = b'{"reserved_at": 1}\n'
+                (op / 'reservation.json').write_bytes(reservation)
+                receipt = op / 'result.json'
+                if status is not None:
+                    earlier = json.dumps({'status': status, 'operation_id': operation}).encode()
+                    receipt.write_bytes(earlier)
+                response = self.run_remote(home, operation)
+                self.assertEqual(('blocked', 'operation_exists_no_replay'),
+                                 (response['status'], response['reason']))
+                self.assertEqual(reservation, (op / 'reservation.json').read_bytes())
+                if status is None:
+                    self.assertFalse(receipt.exists())
+                else:
+                    self.assertEqual(earlier, receipt.read_bytes())
+
+    def test_new_reservation_retains_its_own_unknown_receipt(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            (home / 'www/anytoour.ru/_preview/search3-anex-candidate').mkdir(parents=True)
+            operation = 'int-anex-fresh-reservation-20261129-v1'
+            response = self.run_remote(home, operation)
+            op = home / '.anytoour-int-executor' / operation
+            reservation = json.loads((op / 'reservation.json').read_text())
+            self.assertEqual(operation, reservation['operation_id'])
+            self.assertEqual('unknown_no_replay', response['status'])
+            self.assertEqual(response, json.loads((op / 'result.json').read_text()))
+
     def test_embedded_remote_executor_command_stays_bounded(self):
-        compressed=__import__('zlib').compress(m.REMOTE.encode(),9)
+        remote = m.remote_with_owned_receipt(m.REMOTE).encode()
+        compressed=__import__('zlib').compress(remote,9)
         encoded=__import__('base64').b64encode(compressed).decode()
         command="python3 -c 'import base64,zlib;exec(zlib.decompress(base64.b64decode(\"" + encoded + "\")))'"
         self.assertLessEqual(len(command.encode()),65536)
-        self.assertEqual(m.REMOTE.encode(),__import__('zlib').decompress(__import__('base64').b64decode(encoded)))
+        self.assertEqual(remote,__import__('zlib').decompress(__import__('base64').b64decode(encoded)))
         self.assertLess(len(compressed),len(m.REMOTE.encode()))
 
 class InstallRuntimeTest(unittest.TestCase):
@@ -760,7 +833,7 @@ class InstallRuntimeTest(unittest.TestCase):
 class ContractTest(unittest.TestCase):
     def test_control_boundaries(self):
         text=SCRIPT.read_text()
-        for x in ["ISSUE = 4709","OWNER_ID = 226193297","FEATURE = 'feature/anex-search-adapter-20260907'",
+        for x in ["ARCHIVE_ISSUE = 4709","OWNER_ID = 226193297","FEATURE = 'feature/anex-search-adapter-20260907'",
                   "operation_exists_no_replay","StrictHostKeyChecking=yes","production_unchanged","remote_command_size","zlib.compress",
                   "install-runtime","install-anex-preview","install-andromeda-preview","install-andromeda-quote-preview","install-plan.json","anex-preview-install-plan.json","preview-install-plan.json","quote-preview-install-plan.json","install-state.json","rollback_install",
                   "app/integrations/anex-initial-week-gate.php","v2/api-anex-search3-preview.php","api-anex-search3-preview.php","v2/api-andromeda-search3-preview.php","api-andromeda-search3-preview.php","v2/api-andromeda-quote-preview.php","api-andromeda-quote-preview.php",
@@ -2559,7 +2632,7 @@ class PassiveFuelDiagnosticReadbackTest(unittest.TestCase):
 
     def test_new_created_owner_admission_binds_feature_and_exact_ci(self):
         comment={'id':900,'body':self.body,'user':{'id':226193297},'author_association':'OWNER'}
-        event={'action':'created','repository':{'full_name':m.REPO},'issue':{'number':4709},'comment':comment}
+        event={'action':'created','repository':{'full_name':m.REPO},'issue':{'number':m.ISSUE},'comment':comment}
         checks={'total_count':2,'check_runs':[{'id':i,'status':'completed','conclusion':'success','app':{'slug':'github-actions'}}
             for i in self.p.DIAGNOSTIC_CHECK_IDS]}
         env={'GITHUB_EVENT_NAME':'issue_comment','GITHUB_REPOSITORY':m.REPO,'GITHUB_REF':'refs/heads/main',
@@ -2568,17 +2641,20 @@ class PassiveFuelDiagnosticReadbackTest(unittest.TestCase):
         replies={'/issues/comments/900':comment,'/git/ref/heads/main':{'object':{'sha':'a'*40}},
             '/git/ref/heads/'+m.FEATURE:{'object':{'sha':self.p.DIAGNOSTIC_SOURCE}},
             '/commits/'+self.p.DIAGNOSTIC_CHECK_COMMIT+'/check-runs?per_page=100':checks,
-            '/issues/4709/comments?per_page=100&page=1':[comment]}
+            f'/issues/{m.ISSUE}/comments?per_page=100&page=1':[comment],
+            f'/issues/{m.ARCHIVE_ISSUE}/comments?per_page=100&page=1':[]}
         with patch.dict(os.environ,env),patch.object(m,'api_get',side_effect=lambda path,token:replies[path]) as api:
             self.assertEqual(self.command,m.checked_event('fixture',event,'a'*40))
             self.assertNotIn('/git/ref/heads/'+m.LOCAL_PROFILE_SOURCE,[c.args[0] for c in api.call_args_list])
-            for case in ('edited','rerun','dispatch','stale_feature','duplicate','failed_ci','foreign_app'):
+            for case in ('edited','rerun','dispatch','stale_feature','duplicate','archive_duplicate','failed_ci','foreign_app'):
                 changed=copy.deepcopy(event);reply=copy.deepcopy(replies);environment=dict(env)
                 if case=='edited':changed['action']='edited'
                 elif case=='rerun':environment['GITHUB_RUN_ATTEMPT']='2'
                 elif case=='dispatch':environment['GITHUB_EVENT_NAME']='workflow_dispatch'
                 elif case=='stale_feature':reply['/git/ref/heads/'+m.FEATURE]['object']['sha']='b'*40
-                elif case=='duplicate':reply['/issues/4709/comments?per_page=100&page=1'].append({**comment,'id':899})
+                elif case=='duplicate':reply[f'/issues/{m.ISSUE}/comments?per_page=100&page=1'].append({**comment,'id':899})
+                elif case=='archive_duplicate':
+                    reply[f'/issues/{m.ARCHIVE_ISSUE}/comments?per_page=100&page=1'].append({**comment,'id':899})
                 elif case=='failed_ci':reply['/commits/'+self.p.DIAGNOSTIC_CHECK_COMMIT+'/check-runs?per_page=100']['check_runs'][0]['conclusion']='failure'
                 else:reply['/commits/'+self.p.DIAGNOSTIC_CHECK_COMMIT+'/check-runs?per_page=100']['check_runs'][0]['app']['slug']='foreign'
                 with self.subTest(case=case),patch.dict(os.environ,environment),patch.object(m,'api_get',side_effect=lambda path,token:reply[path]),self.assertRaises(ValueError):
@@ -2812,7 +2888,7 @@ class PassiveFuelContextDiagnosticTest(unittest.TestCase):
 
     def test_existing_owner_first_attempt_source_ci_and_single_reservation_remain_required(self):
         comment={'id':900,'body':self.body,'user':{'id':226193297},'author_association':'OWNER'}
-        event={'action':'created','repository':{'full_name':m.REPO},'issue':{'number':4709},'comment':comment}
+        event={'action':'created','repository':{'full_name':m.REPO},'issue':{'number':m.ISSUE},'comment':comment}
         env={'GITHUB_EVENT_NAME':'issue_comment','GITHUB_REPOSITORY':m.REPO,'GITHUB_REF':'refs/heads/main',
              'GITHUB_WORKFLOW_REF':m.REPO+'/.github/workflows/int-server-executor.yml@refs/heads/main',
              'GITHUB_ACTOR':'pyatkoff','GITHUB_TRIGGERING_ACTOR':'pyatkoff','GITHUB_RUN_ATTEMPT':'1'}
@@ -2820,7 +2896,8 @@ class PassiveFuelContextDiagnosticTest(unittest.TestCase):
         rows=[{'id':i,'head_sha':self.p.CONTEXT_DIAGNOSTIC_CHECK_COMMIT,'status':'completed','conclusion':'success','app':{'slug':'github-actions'}} for i in self.p.CONTEXT_DIAGNOSTIC_CHECK_IDS]
         replies={'/issues/comments/900':comment,'/git/ref/heads/main':{'object':{'sha':'a'*40}},
                  '/git/ref/heads/'+m.FEATURE:{'object':{'sha':self.p.CONTEXT_DIAGNOSTIC_SOURCE}},
-                 ci:{'total_count':2,'check_runs':rows},'/issues/4709/comments?per_page=100&page=1':[comment]}
+                 ci:{'total_count':2,'check_runs':rows},f'/issues/{m.ISSUE}/comments?per_page=100&page=1':[comment],
+            f'/issues/{m.ARCHIVE_ISSUE}/comments?per_page=100&page=1':[]}
         with patch.dict(os.environ,env),patch.object(m,'api_get',side_effect=lambda path,token:replies[path]):
             self.assertEqual(self.command,m.checked_event('fixture',event,'a'*40))
         for case in ('edited','rerun','feature','head','duplicate_ci','failed_ci','foreign_app','reservation'):
@@ -2832,7 +2909,7 @@ class PassiveFuelContextDiagnosticTest(unittest.TestCase):
             if case=='duplicate_ci':reply[ci]['check_runs'].append(copy.deepcopy(rows[0]))
             if case=='failed_ci':reply[ci]['check_runs'][0]['conclusion']='skipped'
             if case=='foreign_app':reply[ci]['check_runs'][0]['app']['slug']='other'
-            if case=='reservation':reply['/issues/4709/comments?per_page=100&page=1'].append({**comment,'id':899})
+            if case=='reservation':reply[f'/issues/{m.ISSUE}/comments?per_page=100&page=1'].append({**comment,'id':899})
             with self.subTest(case=case),patch.dict(os.environ,environment),patch.object(m,'api_get',side_effect=lambda path,token:reply[path]),self.assertRaises(ValueError):m.checked_event('fixture',changed,'a'*40)
 
 
@@ -2927,7 +3004,7 @@ class PassiveFuelDateDiagnosticTest(unittest.TestCase):
 
     def test_existing_owner_first_attempt_exact_ci_feature_and_single_reservation(self):
         comment={'id':900,'body':self.body,'user':{'id':226193297},'author_association':'OWNER'}
-        event={'action':'created','repository':{'full_name':m.REPO},'issue':{'number':4709},'comment':comment}
+        event={'action':'created','repository':{'full_name':m.REPO},'issue':{'number':m.ISSUE},'comment':comment}
         env={'GITHUB_EVENT_NAME':'issue_comment','GITHUB_REPOSITORY':m.REPO,'GITHUB_REF':'refs/heads/main',
              'GITHUB_WORKFLOW_REF':m.REPO+'/.github/workflows/int-server-executor.yml@refs/heads/main',
              'GITHUB_ACTOR':'pyatkoff','GITHUB_TRIGGERING_ACTOR':'pyatkoff','GITHUB_RUN_ATTEMPT':'1'}
@@ -2935,7 +3012,8 @@ class PassiveFuelDateDiagnosticTest(unittest.TestCase):
         rows=[{'id':i,'head_sha':self.p.DATE_DIAGNOSTIC_CHECK_COMMIT,'status':'completed','conclusion':'success','app':{'slug':'github-actions'}} for i in self.p.DATE_DIAGNOSTIC_CHECK_IDS]
         replies={'/issues/comments/900':comment,'/git/ref/heads/main':{'object':{'sha':'a'*40}},
                  '/git/ref/heads/'+m.FEATURE:{'object':{'sha':self.p.DATE_DIAGNOSTIC_SOURCE}},
-                 ci:{'total_count':3,'check_runs':rows},'/issues/4709/comments?per_page=100&page=1':[comment]}
+                 ci:{'total_count':3,'check_runs':rows},f'/issues/{m.ISSUE}/comments?per_page=100&page=1':[comment],
+            f'/issues/{m.ARCHIVE_ISSUE}/comments?per_page=100&page=1':[]}
         with patch.dict(os.environ,env),patch.object(m,'api_get',side_effect=lambda path,token:replies[path]):
             self.assertEqual(self.command,m.checked_event('fixture',event,'a'*40))
         for case in ('edited','rerun','foreign_owner','feature','head','duplicate_ci','missing_ci','failed_ci','foreign_app','reservation'):
@@ -2949,7 +3027,7 @@ class PassiveFuelDateDiagnosticTest(unittest.TestCase):
             if case=='missing_ci':reply[ci]['check_runs'].pop()
             if case=='failed_ci':reply[ci]['check_runs'][0]['conclusion']='skipped'
             if case=='foreign_app':reply[ci]['check_runs'][0]['app']['slug']='other'
-            if case=='reservation':reply['/issues/4709/comments?per_page=100&page=1'].append({**comment,'id':899})
+            if case=='reservation':reply[f'/issues/{m.ISSUE}/comments?per_page=100&page=1'].append({**comment,'id':899})
             with self.subTest(case=case),patch.dict(os.environ,environment),patch.object(m,'api_get',side_effect=lambda path,token:reply[path]),self.assertRaises(ValueError):m.checked_event('fixture',changed,'a'*40)
 
     def test_both_consumed_reader_programs_remain_byte_identical(self):
