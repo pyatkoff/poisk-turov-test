@@ -1297,8 +1297,7 @@ function syncHotelFlightSelection(row,listing,preserve=false){
  if(o.loading||o.flightsLoading){preview.innerHTML=`<p role="status">${o.loading?'Проверяем цену тура…':'Получаем варианты перелёта…'}</p>`;return;}
  if(o.priceAcceptancePending){preview.innerHTML='';return;}
  if(!o.hotelFlightPreview){
-  const pairSelected=flightPairFor(o)&&!o.pricePending&&!o.quoteError&&!o.flightsError;
-  const label=pairSelected?'Изменить рейсы':'Выбрать рейсы · необязательно';
+  const label=hasSelectedHotelFlights(o)?'Изменить рейсы':'Выбрать рейсы · необязательно';
   preview.innerHTML=`<button type="button" class="text-button" data-action="hotel-flights" data-key="${esc(o.key)}">${label}</button>`;return;
  }
  if(preserve&&preview.querySelector('.hotel-flight-inline'))return;
@@ -2694,6 +2693,9 @@ function leadReadyOffer(o){
  if(pair&&!o.pricePending&&!o.flightsLoading&&!o.flightsError)return o;
  return {...o,total:quoted,pricePending:false,flightChoiceId:null,variants:[],flightsLoading:false,flightsError:'',savedFlightText:'Рейс уточнит менеджер',savedFlightLegs:[]};
 }
+function hasSelectedHotelFlights(o){
+ return !!flightPairFor(o)&&!o.pricePending&&!o.quoteError&&!o.flightsError;
+}
 function paintSelectedHotelRoom(id){syncHotelOfferSelection(id);rememberUIRoute();}
 async function openLeadWithQuote(key,listing=offerFromKey(key),paintRoom=false){
  if(!listing)return;
@@ -2722,7 +2724,12 @@ async function openHotelFlights(key){
  }
  const previous=selectedOffer,retained=previous?.key===key&&previous.raw===listing.raw&&sameSelectedTourConditions(listing,previous)&&searchKey(previous.search||{})===searchKey(state.search)&&(previous.quoteListingTotal||previous.total)===listing.total?previous:null;
  if(retained?.loading||retained?.flightsLoading||retained?.priceAcceptancePending||terminalOfferQuote(retained||listing))return;
- hotelDetailsView.checkKey=key;selectedOffer={...(retained||listing),hotelFlightPreview:true};
+ hotelDetailsView.checkKey=key;
+ if(retained&&!retained.hotelFlightPreview&&hasSelectedHotelFlights(retained)){
+  selectedOffer=retained;
+  openFlightPicker();return;
+ }
+ selectedOffer={...(retained||listing),hotelFlightPreview:true};
  const run=++selectionGeneration;
  if(selectedOffer.tour&&!selectedOffer.quoteError){if(selectedOffer.flightsLoaded&&selectedOffer.variants?.length&&!selectedOffer.flightsError){renderOfferProgress();return;}await loadRealFlights(run,{preserveChoice:true});return;}
  const initial=selectedOffer;selectedOffer={...initial,loading:true,quoteError:''};renderOfferProgress();
@@ -3006,7 +3013,8 @@ function applyFlightPair(){
  const managerFallback=applied.pricePending;
  const quoted=data.amount(flightDraft.base.tour?.price)||data.amount(flightDraft.base.quoteListingTotal)||data.amount(flightDraft.base.total);
  const next=managerFallback?{...flightDraft.base,total:quoted,pricePending:false,flightChoiceId:null,savedFlightText:'Рейс уточнит менеджер',savedFlightLegs:[],savedFlightAllowance:undefined,savedFuelAmount:undefined}:applied;
- const contactReturn=modalHistory.at(-1)?.type==='selected-tour';rememberUIRoute();next.flightPickerState=flightDraft.base.flightPickerState;
+ const previousType=modalHistory.at(-1)?.type,contactReturn=previousType==='selected-tour',hotelReturn=previousType==='hotel-details';
+ rememberUIRoute();next.flightPickerState=flightDraft.base.flightPickerState;
  if(contactReturn){
   // Back to this tour's details must keep the pair explicitly applied in contact.
   for(const previous of modalHistory){
@@ -3018,9 +3026,11 @@ function applyFlightPair(){
  const renderAppliedSelection=()=>{
   selectedOffer=next;
   if(next.provider==='tourvisor'&&!next.loading&&!next.flightsLoading&&data.amount(next.tour?.price)>0&&!needsRefresh(next)&&!next.quoteError)rememberProviderView(next,'tourvisor-selection');
-  if(contactReturn)openLeadPreview(next);else renderOfferProgress();
+  if(contactReturn)openLeadPreview(next);else if(!hotelReturn)renderOfferProgress();
  };
- if(!modalBack(contactReturn?renderAppliedSelection:null))renderAppliedSelection();
+ // Rebuild the room with the applied pair before restoring focus to its action.
+ if(hotelReturn){renderAppliedSelection();modalBack();}
+ else if(!modalBack(contactReturn?renderAppliedSelection:null))renderAppliedSelection();
  window.AnyTourPublicAnalyticsV1?.flight(next,flightPairFor(next),Number(next.flightChoiceId));
 }
 function flightConnectionText(segments){return (segments||[]).slice(0,-1).map((segment,i)=>[...new Set([data.text(segment.arrival?.port),data.text(segments[i+1]?.departure?.port)].filter(Boolean))].join(' / ')||'Аэропорт уточняется').join('; ');}

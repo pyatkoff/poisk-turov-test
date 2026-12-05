@@ -67,10 +67,10 @@ module.exports = async function captureCanonicalNextJourney(page, output, viewpo
   const breakdown=page.locator('#modal .application-price-breakdown');
   const total=breakdown.locator('[data-price-part="total"] dd');
   await total.waitFor();
-  const priceParts={};
-  for(const key of ['tour','flight','total']) {
-    priceParts[key]=await value(breakdown.locator('[data-price-part="'+key+'"] dd'));
-  }
+  const readPriceParts=async()=>Object.fromEntries(await Promise.all(
+    ['tour','flight','total'].map(async key=>[key,await value(breakdown.locator('[data-price-part="'+key+'"] dd'))])
+  ));
+  const priceParts=await readPriceParts();
   assert.deepEqual(priceParts,{tour:186400,flight:2600,total:189000});
   assert.equal(await value(footer),189000);
   const selectedTimes=await application.locator('.summary-flight-times').innerText();
@@ -87,17 +87,54 @@ module.exports = async function captureCanonicalNextJourney(page, output, viewpo
   assert.equal(await value(roomTotal),189000);
   await frame('return');
 
-  await action(roomFlightAction);
-  const reopenedPair=roomCard.locator('.hotel-flight-inline [name="flight-pair"]:checked');
-  await reopenedPair.waitFor();
-  assert.equal(await reopenedPair.inputValue(),selectedPair.index);
-  assert.deepEqual(await pairIdentity(roomCard.locator('.hotel-flight-inline [data-flight-index="2"]')),selectedPair);
-  assert.equal(await value(roomTotal),189000);
-  await frame('retained-flights');
+  const openRoomFlights=async()=>{
+    await action(roomFlightAction);
+    const checked=page.locator('#tour-flight-options [name="flight-pair"]:checked');
+    await checked.waitFor();
+    assert.equal(await checked.inputValue(),selectedPair.index);
+    assert.deepEqual(await pairIdentity(page.locator('#tour-flight-options [data-flight-index="2"]')),selectedPair);
+    return checked;
+  };
+  const alternate=page.locator('#tour-flight-options [name="flight-pair"][value="1"]');
+  const applyFlights=page.locator('#modal[open] [data-action="apply-flight"]');
+  const continueTour=page.locator('#modal[open] #hotel-detail-offers[data-action="continue-hotel-offer"]');
+  const reopenApplication=async()=>{
+    await action(continueTour);
+    await application.waitFor();
+  };
 
-  await action(page.locator('#modal[open] #hotel-detail-offers[data-action="continue-hotel-offer"]'));
-  await application.waitFor();
+  const checked=await openRoomFlights();
+  await checked.scrollIntoViewIfNeeded();
+  await frame('retained-flights');
+  await action(alternate);
+  assert.equal(await value(page.locator('#flight-total')),187700);
+  await action(page.locator('#modal-footer .tour-flight-actions [data-action="modal-back"]'));
+  await retained.waitFor();
+  assert.equal(await roomFlightAction.textContent(),'Изменить рейсы');
+  assert.equal(await value(roomTotal),189000);
+  await reopenApplication();
   assert.equal(await application.locator('.summary-flight-times').innerText(),selectedTimes);
   assert.equal(await value(footer),189000);
-  return {screen,frames,priceParts,retained:true,selectedPair,retainedPrice:189000,supplierRequests:0,leadSent:0};
+  assert.deepEqual(await readPriceParts(),priceParts);
+  await frame('flight-change-cancelled');
+
+  await action(page.locator('#messenger-entry [data-action="modal-back"]'));
+  await openRoomFlights();
+  await action(alternate);
+  const changedPair=await pairIdentity(page.locator('#tour-flight-options [data-flight-index="1"]'));
+  assert.notEqual(changedPair.flights,selectedPair.flights);
+  assert.equal(changedPair.total,187700);
+  await action(applyFlights);
+  await retained.waitFor();
+  assert.equal(await roomFlightAction.textContent(),'Изменить рейсы');
+  assert.equal(await value(roomTotal),187700);
+  await reopenApplication();
+  const changedTimes=await application.locator('.summary-flight-times').innerText();
+  assert.match(changedTimes,/06:05[\s\S]*08:05/);
+  assert.equal(await value(footer),187700);
+  const changedPriceParts=await readPriceParts();
+  assert.deepEqual(changedPriceParts,{tour:186400,flight:1300,total:187700});
+  await frame('flight-change-applied');
+
+  return {screen,frames,priceParts,retained:true,selectedPair,retainedPrice:189000,changedPair,changedPriceParts,supplierRequests:0,leadSent:0};
 };
