@@ -1,4 +1,4 @@
-name: Verify 19:45 PRICE against three feeds and the full publisher scope
+name: Verify 21:15 PRICE delivery against three public feeds
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'a934af7f3e8ba1582c787a8a7a0d52a9b9f6eac6'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'fa9478d2dabaa1140b155ca3d15b36c560d18e53'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -81,7 +81,7 @@ jobs:
           echo json_encode($result, JSON_THROW_ON_ERROR);
           PHP
           cat > "$audit/original.json" <<'JSON'
-          {"run_id":47545882943,"job_id":145754306942,"receipt_sha256":"377e2ada5a033d463f5da80dfea8eb7d0bd3adab0e024aa6e3cc97625515880e","status":"partial","writer_ok":true,"updated_pairs":18,"updates":{"660":{"record_id":"53b200b64c9f2398f08b0a2e1a2f91333ba548a6e0b7524764e9f4c9d3a2facd","amount":210270,"observed":"2026-12-04T12:23:58Z","departure":"2027-06-01"},"1032":{"record_id":"4268cc6cbf3101d4640e6d89858128ddeccb214799d5bab6e7c2b975d3d8f799","amount":124400,"observed":"2026-12-04T21:18:20Z","departure":"2026-12-07"},"1033":{"record_id":"4824bd66a7f29a8ad8f96836d643c8c2a0e9e439c2de80b191cfa07b9752a3d9","amount":111056,"observed":"2026-12-04T21:18:20Z","departure":"2026-12-07"},"2519":{"record_id":"3ea96fd326a1f7233fc1fd936823af47d0d7c2d722feaf73d8dbeb862331a070","amount":268976,"observed":"2026-12-05T13:49:19Z","departure":"2027-01-12"},"2575":{"record_id":"38d00643c779dd82c48f1faadf84cfe171b91f8f257d97645b577f1d4c7c1b06","amount":183160,"observed":"2026-12-04T09:30:38Z","departure":"2027-01-14"},"22740":{"record_id":"9cc7a98baef4ec06815041749823861d95c3164da5a7068028cf7acd4fc2248f","amount":192465,"observed":"2026-12-05T04:47:00Z","departure":"2026-12-08"},"37360":{"record_id":"0e7bb27188220be34b758feaa14792920c2e62e8d3b7adccaf2de36fb3624ae5","amount":153624,"observed":"2026-12-04T22:48:50Z","departure":"2027-01-20"},"43675":{"record_id":"e29111812ba0690721379bab4b50f567a9ea2558299c8d7223dd16dbd4ec38a7","amount":294037,"observed":"2026-12-05T16:46:51Z","departure":"2026-12-10"},"55205":{"record_id":"d7159210e3c35b8c63b50dbc5fa096c4419cba4fa076331eefc87b7931283341","amount":97679,"observed":"2026-12-05T13:51:19Z","departure":"2027-03-03"},"56478":{"record_id":"158987f8aa19648710f84f2ed2114a12a4cf0115c17bdac7958ff261f344b766","amount":273280,"observed":"2026-12-04T09:17:28Z","departure":"2026-12-08"},"65170":{"record_id":"8cb8838f0874632ba53ced19425908514e2b088a2dc838d2292a6ab920aa2a52","amount":272540,"observed":"2026-12-05T01:47:12Z","departure":"2026-12-14"},"66555":{"record_id":"3940d46b24352a084a027c430bb5e9ec3e6bec968ae67aa29f0ff559ff227cf2","amount":195881,"observed":"2026-12-05T04:47:09Z","departure":"2026-12-13"},"69774":{"record_id":"75b703537957ea910f5f278ef3181636ae7d4f908dd0a4471734d7db333305f0","amount":301261,"observed":"2026-12-04T22:51:21Z","departure":"2027-01-29"},"76032":{"record_id":"5add242c940cd4a549e2961307fd4c47f63808a87c62a363e0016ada791145bb","amount":600646,"observed":"2026-12-04T21:20:06Z","departure":"2026-12-06"},"82751":{"record_id":"b5d53c8101093cfb28caa877fb60390e863b75d7cb2ef4b1f0cbf906611403d1","amount":209280,"observed":"2026-12-04T19:46:55Z","departure":"2026-12-11"},"123247":{"record_id":"e84b246d69cba74d26cbc918f1c53280f2718c9c1a607d4464484071e971b054","amount":582100,"observed":"2026-12-05T03:17:09Z","departure":"2026-12-15"},"128487":{"record_id":"d39f3b5ccee4f40c8eb35432cb1977f26df36d81c88f1c250fd5bb8987d3d5e5","amount":279131,"observed":"2026-12-04T16:46:56Z","departure":"2026-12-14"},"132068":{"record_id":"65cb0b730a0b9912afe427d5dc1864f9ea4675ba0698ae512ed4071ea04f1f14","amount":668931,"observed":"2026-12-04T10:47:17Z","departure":"2026-12-08"}},"promoted":{"status":"deferred_at_primary_cutoff"}}
+          {"run_id":47554956300,"job_id":145782986825,"receipt_sha256":"5b0b47778c353f5174f50b924a2f132ca28057e664f2d01d0fff7655e52dcd0f","status":"partial","writer_ok":true,"updated_pairs":3,"updates":{"1146":{"record_id":"cd28993ea053cc0bab67f0113623b429930c5bbc80e7515f7f43a379ecd64a7d","amount":100467,"observed":"2026-12-05T15:16:41Z","departure":"2026-12-08"},"68971":{"record_id":"20716a6e192cb613fd9d1a06dac599e5b8048364866e721b1c6b3ed485757861","amount":518221,"observed":"2026-12-05T18:21:24Z","departure":"2027-01-16"},"79323":{"record_id":"4ab1f2daa439839c1f8c05cbe92d5310226efb01b65c2b9898174f88eab00fe4","amount":782212,"observed":"2026-12-05T18:21:24Z","departure":"2027-01-20"}},"promoted":{"status":"deferred_at_primary_cutoff","updated":[]}}
           JSON
           base64 -d > "$audit/baseline.json.gz" <<'B64'
           H4sIAAAAAAACA519S87lvK7dXP5u7gHElyjWOE4vyAwu0ksryNxDbVG7rIftrVONAgpf6bMtUXwsLpL/9x9k+OfP//wHUgFI
@@ -499,7 +499,7 @@ jobs:
                   'original_acknowledgement_unavailable':original['updated_pairs'] is None,
                   'original_writer_completed_successfully':original.get('writer_ok'),
                   'reported_pairs_are_confirmed_acknowledgements_only':True,
-                  'observed_freshness_hours_strictly_less_than':36},ensure_ascii=False,separators=(',',':')),flush=True)
+                  'queried_departure_scope':departure_scope(begin),'observed_freshness_hours_strictly_less_than':36},ensure_ascii=False,separators=(',',':')),flush=True)
               groups['all_public_hotel_ids']=sorted(final_ids)
               groups['all_writer_roster_ids']=sorted(roster)
               groups['original_changed_hotel_ids']=sorted(updates)
@@ -663,7 +663,7 @@ jobs:
               tmp=$(mktemp -d /tmp/price-feed-audit.XXXXXX)
               trap "rm -rf -- \"$tmp\"" EXIT
               tar -C "$tmp" -xf -
-              /usr/bin/timeout 40 /usr/bin/php -d display_errors=0 -d log_errors=0 "$tmp/cycle.php" 377e2ada5a033d463f5da80dfea8eb7d0bd3adab0e024aa6e3cc97625515880e || echo "PRICE_ORIGINAL_CYCLE_HOTELS_UNAVAILABLE timeout_or_transport_unknown"
+              /usr/bin/timeout 40 /usr/bin/php -d display_errors=0 -d log_errors=0 "$tmp/cycle.php" 5b0b47778c353f5174f50b924a2f132ca28057e664f2d01d0fff7655e52dcd0f || echo "PRICE_ORIGINAL_CYCLE_HOTELS_UNAVAILABLE timeout_or_transport_unknown"
               python3 -u "$tmp/current-audit.py"
             '
       - name: Remove temporary connection files
