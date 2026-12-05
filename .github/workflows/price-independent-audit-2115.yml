@@ -1,4 +1,4 @@
-name: Verify 21:15 PRICE delivery against three public feeds
+name: Verify 22:45 PRICE delivery against three public feeds
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'fa9478d2dabaa1140b155ca3d15b36c560d18e53'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '2ef07bd4d5c4ca20ae8d3339711b7a8c7fa7a838'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -81,7 +81,7 @@ jobs:
           echo json_encode($result, JSON_THROW_ON_ERROR);
           PHP
           cat > "$audit/original.json" <<'JSON'
-          {"run_id":47554956300,"job_id":145782986825,"receipt_sha256":"5b0b47778c353f5174f50b924a2f132ca28057e664f2d01d0fff7655e52dcd0f","status":"partial","writer_ok":true,"updated_pairs":3,"updates":{"1146":{"record_id":"cd28993ea053cc0bab67f0113623b429930c5bbc80e7515f7f43a379ecd64a7d","amount":100467,"observed":"2026-12-05T15:16:41Z","departure":"2026-12-08"},"68971":{"record_id":"20716a6e192cb613fd9d1a06dac599e5b8048364866e721b1c6b3ed485757861","amount":518221,"observed":"2026-12-05T18:21:24Z","departure":"2027-01-16"},"79323":{"record_id":"4ab1f2daa439839c1f8c05cbe92d5310226efb01b65c2b9898174f88eab00fe4","amount":782212,"observed":"2026-12-05T18:21:24Z","departure":"2027-01-20"}},"promoted":{"status":"deferred_at_primary_cutoff","updated":[]}}
+          {"run_id":47563630642,"job_id":145810381878,"receipt_sha256":"a01cf1f8c5ba404e21b254e67e10b1e03310de05428a40b2b7bba42970fd5168","status":"partial","writer_ok":true,"updated_pairs":6,"updates":{"4078":{"record_id":"77ad5b8d5be9af5b662ec6573918cb1512a3ddd2e57c1d5af249650eb8bcb367","amount":118739,"observed":"2026-12-05T07:48:13Z","departure":"2026-12-16"},"66496":{"record_id":"0ead752cf3a67a3abdaebbda9b2b8c3684cf6ad35b6c114643e127957a33db98","amount":129623,"observed":"2026-12-05T06:16:51Z","departure":"2026-12-10"},"69261":{"record_id":"7b0f89e42243c6d409ee594364e8a99f8c97ec938562227cf8d178b09f8f9dc0","amount":130426,"observed":"2026-12-05T06:16:51Z","departure":"2026-12-10"},"83189":{"record_id":"ea36c0712a9f095829e994c4318f5aca7d59e66c5aaf767b60f7d0e00b3c77da","amount":121415,"observed":"2026-12-05T07:48:13Z","departure":"2026-12-16"},"95165":{"record_id":"bfe570f62a5b041a3a83d06bcc01da741a8251dec057535471319e296ee59a5f","amount":139168,"observed":"2026-12-05T06:16:51Z","departure":"2026-12-09"},"128508":{"record_id":"d772be0c9487861a57547f8e3e6725ed8e71ae20f4a04afa9e97918809f3abe8","amount":131318,"observed":"2026-12-05T09:17:04Z","departure":"2026-12-23"}},"promoted":{"status":"deferred_at_primary_cutoff","updated":[]}}
           JSON
           base64 -d > "$audit/baseline.json.gz" <<'B64'
           H4sIAAAAAAACA519S87lvK7dXP5u7gHElyjWOE4vyAwu0ksryNxDbVG7rIftrVONAgpf6bMtUXwsLpL/9x9k+OfP//wHUgFI
@@ -663,7 +663,7 @@ jobs:
               tmp=$(mktemp -d /tmp/price-feed-audit.XXXXXX)
               trap "rm -rf -- \"$tmp\"" EXIT
               tar -C "$tmp" -xf -
-              /usr/bin/timeout 40 /usr/bin/php -d display_errors=0 -d log_errors=0 "$tmp/cycle.php" 5b0b47778c353f5174f50b924a2f132ca28057e664f2d01d0fff7655e52dcd0f || echo "PRICE_ORIGINAL_CYCLE_HOTELS_UNAVAILABLE timeout_or_transport_unknown"
+              /usr/bin/timeout 40 /usr/bin/php -d display_errors=0 -d log_errors=0 "$tmp/cycle.php" a01cf1f8c5ba404e21b254e67e10b1e03310de05428a40b2b7bba42970fd5168 || echo "PRICE_ORIGINAL_CYCLE_HOTELS_UNAVAILABLE timeout_or_transport_unknown"
               python3 -u "$tmp/current-audit.py"
             '
       - name: Remove temporary connection files
