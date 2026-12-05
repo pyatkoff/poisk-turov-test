@@ -2958,7 +2958,7 @@ function renderFlightPicker(pendingPicker=null){
   $('#modal-body').innerHTML=offerDetailBodyHTML(o,h,false,false,'',true);
  view.ui=window.AnyTourFlightPickerV18.bind($('#tour-flight-options'),money,view.restore?.view,()=>{if(current())rememberUIRoute();});
  $('#modal').classList.add('tour-dialog','tour-flight-editing');$('#modal-footer').hidden=false;
- $('#modal-footer').innerHTML=offerDetailFooterHTML(o,'<div class="tour-flight-actions"><button type="button" class="secondary" data-action="modal-back">Отмена</button><button class="primary" data-action="apply-flight">Выбрать рейсы</button></div>','Предварительный выбор · подтвердите');
+ $('#modal-footer').innerHTML=offerDetailFooterHTML(o,'<div class="tour-flight-actions"><button type="button" class="secondary" data-action="cancel-flight-picker">Отмена</button><button class="primary" data-action="apply-flight">Выбрать рейсы</button></div>','Предварительный выбор · подтвердите');
  $('#modal-footer .footer-total>strong').id='flight-total';$('#modal-footer .footer-price-status').id='flight-price-change';$('#flight-price-change').setAttribute('aria-live','polite');updateFlightPreview();syncDestinationViewport();
 
   if(view.restore){restoreFocus(view.restore.focus,$('#modal-title'),$('#modal'));if(Number.isFinite(view.restore.scroll)&&view.restore.scroll>=0)$('#modal-body').scrollTop=view.restore.scroll;}
@@ -3007,6 +3007,19 @@ function updateFlightPreview(){
  action.textContent=o.pricePending?'Оставить рейс менеджеру':'Выбрать рейсы';
 }
 
+function replaceFlightHistoryStep(renderTour){
+ // Forward can restore the flight picker without a previous dialog to pop.
+ restoringModal=true;
+ try{renderTour();}finally{restoringModal=false;}
+ $('#modal-title').focus({preventScroll:true});
+ rememberUIRoute();
+}
+function cancelFlightPicker(){
+ if(modalType!=='flights'||!flightDraft)return;
+ if(modalHistory.length){modalBack();return;}
+ flightDraft=null;
+ replaceFlightHistoryStep(renderRealOffer);
+}
 function applyFlightPair(){
  if(!flightDraft||terminalOfferQuote(flightDraft.base))return;
  const applied=withFlightPair(flightDraft.base,flightDraft.id);if(!applied)return;
@@ -3029,7 +3042,8 @@ function applyFlightPair(){
   if(contactReturn)openLeadPreview(next);else if(!hotelReturn)renderOfferProgress();
  };
  // Rebuild the room with the applied pair before restoring focus to its action.
- if(hotelReturn){renderAppliedSelection();modalBack();}
+ if(!previousType)replaceFlightHistoryStep(renderAppliedSelection);
+ else if(hotelReturn){renderAppliedSelection();modalBack();}
  else if(!modalBack(contactReturn?renderAppliedSelection:null))renderAppliedSelection();
  window.AnyTourPublicAnalyticsV1?.flight(next,flightPairFor(next),Number(next.flightChoiceId));
 }
@@ -4137,6 +4151,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');
  switch(action){
  case 'toggle-result-calendar':toggleResultCalendarDisclosure();break;
  case 'choose-flight':openFlightPicker();break;case 'apply-flight':applyFlightPair();break;
+ case 'cancel-flight-picker':cancelFlightPicker();break;
  case 'select-anex-tour':if(selectedOffer)refreshLiveHotel(selectedOffer.hotelId,{selectFlights:true});break;
  case 'retry-flight-picker':if(modalType==='flights')renderFlightPicker();break;
  case 'retry-search':if(!searchResponse.pending)runSearch({retain:true,exactRefresh:searchResponse.exactRefresh});break;

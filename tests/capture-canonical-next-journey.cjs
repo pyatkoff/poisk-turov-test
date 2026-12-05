@@ -108,7 +108,8 @@ module.exports = async function captureCanonicalNextJourney(page, output, viewpo
   await frame('retained-flights');
   await action(alternate);
   assert.equal(await value(page.locator('#flight-total')),187700);
-  await action(page.locator('#modal-footer .tour-flight-actions [data-action="modal-back"]'));
+  const cancelFlights=page.locator('#modal-footer .tour-flight-actions [data-action="cancel-flight-picker"]');
+  await action(cancelFlights);
   await retained.waitFor();
   assert.equal(await roomFlightAction.textContent(),'Изменить рейсы');
   assert.equal(await value(roomTotal),189000);
@@ -136,5 +137,32 @@ module.exports = async function captureCanonicalNextJourney(page, output, viewpo
   assert.deepEqual(changedPriceParts,{tour:186400,flight:1300,total:187700});
   await frame('flight-change-applied');
 
-  return {screen,frames,priceParts,retained:true,selectedPair,retainedPrice:189000,changedPair,changedPriceParts,supplierRequests:0,leadSent:0};
+  // Closing the entire dialog and using browser Forward restores a standalone flight draft.
+  await action(contactFlights);
+  await flight.waitFor();
+  await action(flight);
+  assert.equal(await value(page.locator('#flight-total')),189000);
+  await action(page.locator('#modal [data-action="close-modal"]'));
+  await page.locator('#modal').waitFor({state:'hidden'});
+  const historyKey='anytour.prototype.v18.ui.v1';
+  await page.waitForFunction(key=>!history.state?.[key],historyKey);
+  await page.evaluate(()=>history.forward());
+  await cancelFlights.waitFor();
+  assert.equal(await flight.isChecked(),true);
+  assert.equal(await value(page.locator('#flight-total')),189000);
+  await frame('flight-history-draft');
+
+  await action(cancelFlights);
+  const continueRestoredTour=page.locator('#modal[open] [data-action="confirm-tour"]');
+  await continueRestoredTour.waitFor();
+  assert.equal(await value(footer),187700);
+  await frame('flight-history-return');
+  await action(continueRestoredTour);
+  await application.waitFor();
+  assert.equal(await application.locator('.summary-flight-times').innerText(),changedTimes);
+  assert.equal(await value(footer),187700);
+  assert.deepEqual(await readPriceParts(),changedPriceParts);
+  await frame('flight-history-application');
+
+  return {screen,frames,priceParts,retained:true,selectedPair,retainedPrice:189000,changedPair,changedPriceParts,historyCancel:true,supplierRequests:0,leadSent:0};
 };
