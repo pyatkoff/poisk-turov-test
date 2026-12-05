@@ -16,17 +16,17 @@ root = previous.root
 api = root.api
 need = root.need
 SOURCE = 'e3b2ccf8cd36815e06c624a985687906c1b07aa1'
-TREE = 'df90b38cc77836a5cc5f8fb829b5b1f9672a6292'
+TREE = 'df90b38cc77836a5cc5f8fb829c5b1f9672a6292'
 RELEASE = '8ec20573bb799a8a13baeb7e67996834cd1b1a01'
 BUILD = 47223747320
 BROWSER = 47223747422
 ARTIFACT = 15783221348
 ARCHIVE = 'ffc39ddd680def85b504130ccc79d96a810381a4c27c05eba45f1471b1c7d8ff'
 PREDECESSOR_RUN = 47575097442
-OFFER = 'public-search3-anex-contact-5398-r2'
-INVERSE = 'public-search3-anex-contact-5398-r2-rollback'
-APPLY_COMMAND = '/update-search3-anex-contact-5398-r2'
-UNDO_COMMAND = '/rollback-search3-anex-contact-5398-r2'
+OFFER = 'public-search3-anex-contact-5398-r3'
+INVERSE = 'public-search3-anex-contact-5398-r3-rollback'
+APPLY_COMMAND = '/update-search3-anex-contact-5398-r3'
+UNDO_COMMAND = '/rollback-search3-anex-contact-5398-r3'
 JOB = 'search3-anex-contact-5398-public-install'
 CONTRACT_JOB = 'search3-anex-contact-5398-public-contracts'
 DATA = 'prototype-search/data.js'
@@ -194,6 +194,8 @@ def run():
                     and result.get('supplier_calls') == result.get('real_leads') == 0)
     except (RuntimeError, KeyError, ValueError, OSError, subprocess.SubprocessError) as error:
         evidence['error_type'] = type(error).__name__
+        if isinstance(error, RuntimeError) and re.fullmatch(r'[a-z0-9_]{1,80}', str(error)):
+            evidence['error_code'] = str(error)
     finally:
         key.unlink(missing_ok=True)
         known.unlink(missing_ok=True)
