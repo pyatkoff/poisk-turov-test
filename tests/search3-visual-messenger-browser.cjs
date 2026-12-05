@@ -265,7 +265,7 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
  for(const width of [430,1280])for(const scenario of ['', 'expiry-', 'budget-over-', 'budget-equal-', 'budget-within-']){
   const expireOnContact=scenario==='expiry-';
   const budget={'budget-over-':130000,'budget-equal-':143071,'budget-within-':160000}[scenario];
-  const budgetCase=budget!==undefined;
+  const budgetCase=budget!==undefined,expiryBudget=160000;
   const height=width===1280?720:932,transport=fixture(),tv=privateTVFixture(transport,origin),calls=[],errors=[],forbidden=[],navigations=[],shots=[];
   transport.state.anexPackageChoiceCount=1;transport.state.repricingEnabled=true;
   const context=await browser.newContext({viewport:{width,height},hasTouch:width===430,isMobile:width===430,deviceScaleFactor:width===430?3:1}),page=await context.newPage();page.setDefaultTimeout(10000);
@@ -345,7 +345,7 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
      await route.fulfill({status:result.ok===false?502:200,headers,contentType:'application/json',body:JSON.stringify(result)});
     }catch(error){forbidden.push(error.message);await route.abort();}
    });
-   await page.goto(origin+base+'visual-search/?'+new URLSearchParams({...trip,ages:''}));
+   await page.goto(origin+base+'visual-search/?'+new URLSearchParams({...trip,ages:'',...(expireOnContact?{max:String(expiryBudget)}:{})}));
    await page.waitForFunction(()=>!!window.V2_CONFIG);assert.equal(await page.evaluate(()=>window.V2_CONFIG.search3MessengerEnabled),true,'actual NEXT entry enables the flag without a test override');
    assert.equal(await page.evaluate(()=>window.V2_CONFIG.search3TVSessionEnabled),true,'actual NEXT entry enables the private TV session');
    await page.locator('.search-submit:not(:disabled)').waitFor();
@@ -366,7 +366,7 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
    assert.equal(await page.locator('[data-action="anex-application-preview"]').textContent(),'Продолжить');
    assert.match(await page.locator('.selection-steps li').last().textContent(),/Связь/);
    const verifyBudgetWarning=async price=>{
-    assert.equal(new URL(page.url()).searchParams.get('max'),budgetCase?String(budget):null);
+    assert.equal(new URL(page.url()).searchParams.get('max'),expireOnContact?String(expiryBudget):budgetCase?String(budget):null);
     const warning=page.locator('#modal .anex-budget-warning');
     if(budget===130000){
      assert.equal(await warning.count(),1);
@@ -419,7 +419,45 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
      assert.deepEqual(calls.map(call=>call.action),['handoff_token','handoff_freeze']);
      assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);
      await capturePage('returned-offers');
-     records.push({provider:'anex',scenario:'expired-contact',width,height,enabledBefore:2,enabledAfter:0,returnedToOffers:true,searchPreserved:true,createCalls:0,requestsBefore:before,requestsAfter:requests(),shots});
+     const sameRoom=page.locator('#modal-body article.offer[data-offer-key]').filter({hasText:/\bANEX CONCRETE\b/i});
+     const reopen=sameRoom.locator('[data-action="offer"][data-key^="anex%3A"]');
+     await reopen.waitFor({state:'visible'});
+     await reopen.click();
+     assert.equal(await page.locator('#modal-title').textContent(),'Срок действия цены истёк');
+     const expiredFooter=page.locator('#modal-footer');
+     assert.deepEqual(await expiredFooter.locator('button:visible').allTextContents(),['К вариантам тура','Обновить поиск']);
+     for(const button of await expiredFooter.getByRole('button').all()){
+      const bounds=await button.boundingBox();
+      assert(bounds&&bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=width+1&&bounds.y+bounds.height<=height+1,'both recovery actions fit the first screen');
+     }
+     const summary=await page.locator('.expired-package .saved-stay-summary dt').allTextContents();
+     assert.deepEqual(summary.slice(-4),['Отдых','Туристы','Питание','Бюджет']);
+     assert.equal(summary.length,6);
+     assert.match((await page.locator('.expired-package .saved-stay-summary dd').last().textContent()).replace(/\s/gu,''),/До160000₽/);
+     assert.equal(await page.locator('[name="anex-package-choice"],[data-action="anex-package-calculate"],[data-action="anex-application-preview"]').count(),0);
+     assert.deepEqual(requests(),before,'reopening neither searches again nor requests a new quote');
+     assert.equal(new URL(page.url()).search,search,'reopening preserves the active search conditions');
+     await capture('reopened-expired-offer');
+     await expiredFooter.getByRole('button',{name:'К вариантам тура'}).click();
+     await reopen.waitFor({state:'visible'});
+     assert.match(await page.locator('#all-offers-list').innerText(),/Срок действия цены истёк/);
+     assert.deepEqual(requests(),before,'the hotel options are retained even with a sole expired offer');
+     assert.equal(new URL(page.url()).search,search);
+     const afterReturn=requests();
+     await capturePage('returned-after-reopen');
+     await reopen.click();
+     const searchBody=transport.calls.find(call=>call.action==='search').body;
+     await expiredFooter.getByRole('button',{name:'Обновить поиск'}).click();
+     await page.waitForFunction(()=>!document.querySelector('#modal').open&&document.querySelector('.hotel-card')&&document.querySelector('#search-status').hidden);
+     const searches=transport.calls.filter(call=>call.action==='search');
+     assert.equal(searches.length,2,'only the explicit refresh starts one new search');
+     assert.deepEqual(searches[1].body.params,searchBody.params,'refresh resends the applied conditions');
+     assert.deepEqual(requests().filter(action=>action!=='search'),before.filter(action=>action!=='search'));
+     assert.equal(new URL(page.url()).search,search,'refresh preserves the applied URL');
+     assert.deepEqual(calls.map(call=>call.action),['handoff_token','handoff_freeze']);
+     assert.deepEqual(navigations,[]);assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);
+     await capturePage('refreshed-search');
+     records.push({provider:'anex',scenario:'expired-contact',width,height,enabledBefore:2,enabledAfter:0,returnedToOffers:true,reopenedExpiredOffer:true,searchPreserved:true,createCalls:0,requestsBefore:before,requestsAfter:afterReturn,requestsAfterRefresh:requests(),shots});
      continue;
     }
    await page.locator('[data-action="messenger-phone"]').click();await page.locator('[name="phone"]').fill('+7 000 000-00-00');

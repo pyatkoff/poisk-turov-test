@@ -91,7 +91,9 @@ const homeHTML=render('/','profile=review&scenario=family&searched=1');
 assert.equal(homeHTML.status,200);assert(!homeHTML.body.includes('fixture-data.js'));
 assert(homeHTML.body.includes('id="search-form"'),'the actual main root alias renders the HOME form');
 fs.writeFileSync(path.join(output,'entry-home.html'),homeHTML.body);
-const server=http.createServer((req,res)=>{
+const lateCatalogPath='/_preview/search3-next-candidate/data/local-tv-catalog-read-v1.php';
+const lateCatalogFixture=fixture();
+const server=http.createServer(async(req,res)=>{
  try{
   const url=new URL(req.url,'http://fixture');
   assert.equal(req.method,'GET','the local server accepts only static/entry GETs');
@@ -107,6 +109,12 @@ const server=http.createServer((req,res)=>{
   if(url.pathname==='/test-photo.svg'){
    assert.equal(url.search,'','the fixed photo fixture has no query variants');
    res.writeHead(200,{'Content-Type':'image/svg+xml'}).end('<svg xmlns="http://www.w3.org/2000/svg" width="700" height="500"><rect fill="#bacad5" width="700" height="500"/></svg>');return;
+  }
+  // A read-only hotel catalogue lookup can outlive a routed context. Fulfil
+  // only this exact GET with the same validated fixture, never an actual PHP file.
+  if(url.pathname===lateCatalogPath){
+   const value=await lateCatalogFixture.json(url);
+   res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(value));return;
   }
   assert(staticPaths.has(url.pathname),'only exact graph/static manifest paths may reach the server: '+url.pathname);
   const bytes=fs.readFileSync(path.join(site,url.pathname)),metadata=files.get(url.pathname),extension=path.extname(url.pathname);

@@ -27,11 +27,14 @@ const receipt=provider=>({provider,offerRef:provider==='anex'?'anex_online:'+'a'
 // browser/device or fresh-supplier acceptance run.
 function visualOwner(){
  const source=fs.readFileSync(path.join(root,'visual-search/app.js'),'utf8');
- const context=vm.createContext({Date,structuredClone,window:{V2_CONFIG:{}},data:{live:true},state:{search:{origin:'Москва'},filters:{max:null}},countryNames:{4:'Турция'},
+ const context=vm.createContext({Date,structuredClone,window:{V2_CONFIG:{}},data:{live:true},state:{search:{origin:'Москва'},filters:{max:null,meals:[]}},countryNames:{4:'Турция'},
   mealLabel:o=>o.meal,selectedTourHotel:o=>o.testHotel,rememberProviderView(){},retainedProviderView:()=>null,
-  showModal(){},$:()=>({classList:{add(){}}}),providerTourBodyHTML:()=>'',offerDetailFooterHTML:()=>'',esc:String,dateText:String,nightsText:String,guestsText:()=>'',money:String,
+  showModal(){},$:()=>({classList:{add(){}},focus(){}}),providerViews:new Map(),
+  appliedDestination:()=>({country:4}),destinationLabel:()=> 'Турция',departureScopeLabel:()=> 'Вылет',departureScopeValue:()=> '14 ноября',
+  durationText:()=> '9 ночей',appliedPartyLabel:()=> '2 взрослых и 1 ребёнок',budgetLabel:()=> 'Без ограничений',roomLabel:o=>o.room,
+  providerTourBodyHTML:()=>'',offerDetailFooterHTML:()=>'',esc:String,dateText:String,nightsText:String,guestsText:()=>'',money:String,
   anexApplicationDraft:null,selectedOffer:null});
- for(const name of ['andromedaQuoteCurrent','andromedaApplicationReceipt','anexApplicationReceipt','anexBudgetWarningHTML','messengerAvailable','openAnexPackageQuote']){
+ for(const name of ['andromedaQuoteCurrent','andromedaApplicationReceipt','anexApplicationReceipt','anexBudgetWarningHTML','messengerAvailable','openExpiredAnexPackage','openAnexPackageQuote']){
   const marker='function '+name+'(',start=source.indexOf(marker);
   assert(start>=0&&source.indexOf(marker,start+marker.length)===-1,'one real visual owner for '+name);
   const next=source.slice(start+marker.length).search(/^\s*(?:async )?function /m);
