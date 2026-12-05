@@ -499,10 +499,30 @@ jobs:
             | .expires_at' <<< "$handoff")"
           [[ "$window" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
           expiry="$(date -u -d "$window" +%s)"
-          for status in in_progress queued waiting pending requested; do
-            gh api "repos/$repo/actions/workflows/346454799/runs?event=schedule&status=$status&per_page=2" | jq -e --argjson self "$GITHUB_RUN_ID" '
-              .total_count == (.workflow_runs | length) and all(.workflow_runs[]; .id == $self)' >/dev/null
-            gh api "repos/$app/actions/runs?status=$status&per_page=100" | jq -e '.total_count == 0' >/dev/null
+          now="$(date -u +%s)"
+          (( expiry > now && expiry <= now + 600 ))
+          for check in {1..6}; do
+            blocking_status=''
+            for status in in_progress queued waiting pending requested; do
+              if ! gh api "repos/$repo/actions/workflows/346454799/runs?event=schedule&status=$status&per_page=2" | jq -e --argjson self "$GITHUB_RUN_ID" '
+                .total_count == (.workflow_runs | length) and all(.workflow_runs[]; .id == $self)' >/dev/null; then
+                echo "PRICE_SCHEDULED_RUN_CHECK_STOP status=$status"
+                exit 1
+              fi
+              count="$(gh api "repos/$app/actions/runs?status=$status&per_page=100" |
+                jq -er '.total_count | select(type == "number" and . >= 0 and . == floor)')"
+              if (( count > 0 )); then
+                blocking_status="$status"
+                break
+              fi
+            done
+            [[ -n "$blocking_status" ]] || break
+            if (( check == 6 || $(date -u +%s) + 60 >= expiry )); then
+              echo "PRICE_APP_ACTIONS_BUSY_STOP status=$blocking_status"
+              exit 1
+            fi
+            echo "PRICE_APP_ACTIONS_WAIT status=$blocking_status"
+            sleep 4
           done
           test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
           test "$(gh api "repos/$app/issues/1566" --jq .updated_at)" = "$content_updated"
@@ -515,6 +535,7 @@ jobs:
           readback_sha=81b7973d5d53f31a7c34fcc4105433eff7077082094c0d8bea0a5f54b4428ca1
           python3 - "$DEPLOY_USER@$DEPLOY_HOST" "$remote" "$readback_sha" "${opts[@]}" <<'PY'
           import json, os, re, subprocess, sys
+          from concurrent.futures import ThreadPoolExecutor
           from urllib.error import HTTPError, URLError
           from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -528,7 +549,7 @@ jobs:
               'feed': ('max-search-bot/issues/comments/7029866773', ('body',)),
               'handoff': ('max-search-bot/issues/comments/7336465222', ('user', 'updated_at', 'body')),
           }
-          opener = build_opener(RejectRedirect())
+          independent_records = ('main', 'content', 'feed')
           cache = {}
 
           def read_record(name):
@@ -539,9 +560,18 @@ jobs:
                   headers['If-None-Match'] = cache[name][0]
               request = Request('https://api.github.com/repos/pyatkoff/' + path, headers=headers)
               try:
-                  with opener.open(request, timeout=6) as response:
-                      data = json.loads(response.read(262144))
+                  with build_opener(RejectRedirect()).open(request, timeout=6) as response:
+                      limit = 1048576 if name == 'handoff' else 262144
+                      raw = response.read(limit + 1)
+                      if len(raw) > limit:
+                          raise ValueError('PRICE authority response exceeds its size limit')
+                      data = json.loads(raw)
                       value = {key: data[key] for key in keys}
+                      if name == 'handoff':
+                          # The server verifies the last permit line. Preserve it exactly,
+                          # including malformed lines, without relaying the comment history.
+                          value['body'] = next((line for line in reversed(value['body'].split('\n'))
+                                                if line.startswith('PRICE_NATIVE_WINDOW ')), '')
                       cache[name] = response.headers.get('ETag'), value
                       return value
               except HTTPError as error:
@@ -606,8 +636,10 @@ jobs:
           output_lines = 0
           needs_readback = False
           prefix = 'PRICE_AUTHORITY_REQUEST '
-          with subprocess.Popen(['ssh', *ssh_options, target, remote], text=True,
-                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=1) as child:
+          with ThreadPoolExecutor(max_workers=len(independent_records)) as pool, subprocess.Popen(
+                  ['ssh', *ssh_options, target, remote], text=True, stdin=subprocess.PIPE,
+                  stdout=subprocess.PIPE, bufsize=1) as child:
+              window_records = {}
               for line in child.stdout:
                   if not line.startswith(prefix):
                       output_lines += 1
@@ -616,10 +648,16 @@ jobs:
                       print(line, end='', flush=True)
                       continue
                   try:
-                      value = read_record(line.removeprefix(prefix).strip())
+                      name = line.removeprefix(prefix).strip()
+                      if name == 'main':
+                          window_records = dict(zip(independent_records, pool.map(read_record, independent_records)))
+                      if name == 'handoff':
+                          # This remains a new conditional read after the other three.
+                          window_records.clear()
+                      value = window_records.pop(name) if name in window_records else read_record(name)
                       child.stdin.write(json.dumps(value, separators=(',', ':')) + '\n')
                       child.stdin.flush()
-                  except (URLError, OSError, ValueError, KeyError):
+                  except (URLError, OSError, ValueError, KeyError, TypeError, AttributeError):
                       print('PRICE_AUTHORITY_RELAY_STOP', flush=True)
                       child.stdin.close()
                       child.wait()

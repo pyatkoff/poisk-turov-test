@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Execute the collector's real shell with inert SSH/PHP; never query a supplier."""
 from datetime import datetime, timedelta, timezone
+import io
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,10 @@ import shutil
 import subprocess
 import tempfile
 import textwrap
+import threading
 import unittest
+from unittest.mock import patch
+from urllib.error import URLError
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL_SOURCE = Path(os.environ.get('LOCAL_TV_CAPTURE_SOURCE_ROOT', str(ROOT / 'local-tv-source')))
@@ -369,6 +373,11 @@ if path in data:
     value = data[path]
 elif '/actions/' in path and 'runs?' in path:
     value = data['scheduled_runs'] if '/346454799/' in path else data['other_runs']
+    if data.get('app_active_once') and path.startswith('repos/pyatkoff/max-search-bot/actions/runs?status=in_progress'):
+        marker = Path(os.environ['RECORDS_PATH']).with_suffix('.app-observed')
+        if not marker.exists():
+            marker.touch()
+            value = {'total_count': 1, 'workflow_runs': [{'id': 1001, 'status': 'in_progress'}]}
 else:
     raise SystemExit('unexpected fixture endpoint: ' + path)
 if '--jq' in args:
@@ -457,7 +466,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
 
     def run_step(self, name, **extra):
         return subprocess.run(['bash', '-c', step_shell(name)], env=dict(self.env, **extra),
-                              cwd=self.root, text=True, capture_output=True, timeout=8)
+                              cwd=self.root, text=True, capture_output=True, timeout=30)
 
     def test_schedule_selects_only_latest_authorized_receipt(self):
         invalid = [
@@ -505,6 +514,88 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                                        RECEIPT_SHA256=self.receipt)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertFalse(self.ssh_log.exists())
+
+    def exercise_authority_protocol(self, *, reject_feed=False, final_permit=None):
+        script = step_shell('Publish only from the verified native TOP500 receipt')
+        script = script.split("<<'PY'\n", 1)[1].split('\nPY\n', 1)[0]
+        names = ('main', 'content', 'feed', 'handoff')
+        responses = {
+            'main': {'object': {'sha': self.head}},
+            'content': {'updated_at': self.content_at},
+            'feed': {'body': json.dumps({'state': 'FEED55_PERMIT_NONE'})},
+            'handoff': {'updated_at': self.handoff_at, 'user': {'login': 'pyatkoff'},
+                        'body': self.window() + '\n' + 'Цена ' * 33000 + '\n' + (final_permit or self.window())},
+        }
+        paths = {
+            '/git/ref/heads/main': 'main',
+            '/issues/1566': 'content',
+            '/issues/comments/7029866773': 'feed',
+            '/issues/comments/7336465222': 'handoff',
+        }
+        requested = []
+        completed = []
+        barrier = threading.Barrier(3)
+        requests = [f'PRICE_AUTHORITY_REQUEST {name}\n' for name in names]
+        received = []
+
+        class FakeResponse(io.BytesIO):
+            headers = {'ETag': '"fixture"'}
+
+        class FakeOpener:
+            def open(self, request, timeout):
+                name = next(name for suffix, name in paths.items() if request.full_url.endswith(suffix))
+                requested.append(name)
+                if name == 'handoff':
+                    if sorted(completed) != sorted(names[:3]):
+                        raise AssertionError('The final handoff preceded the independent checks')
+                else:
+                    barrier.wait(timeout=2)
+                if name == 'feed' and reject_feed:
+                    raise URLError('synthetic FEED failure')
+                completed.append(name)
+                return FakeResponse(json.dumps(responses[name], ensure_ascii=False).encode())
+
+        class FakeStdin(io.StringIO):
+            def write(self, data):
+                received.append(data)
+                return super().write(data)
+
+        class FakeChild:
+            def __init__(self):
+                self.stdout = iter(requests)
+                self.stdin = FakeStdin()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.stdin.close()
+
+            def wait(self):
+                return 0
+
+        with patch('urllib.request.build_opener', return_value=FakeOpener()), \
+                patch('subprocess.Popen', return_value=FakeChild()), \
+                patch('sys.argv', ['fixture', 'fixture.invalid', 'read-only', '0' * 64]), \
+                patch.dict(os.environ, self.env), patch('sys.stdout', new=io.StringIO()):
+            with self.assertRaises(SystemExit) as status:
+                exec(compile(script, '<price-authority-relay>', 'exec'), {})
+        return status.exception.code, requested, [json.loads(row) for row in received], responses
+
+    def test_authority_parallel_reads_keep_handoff_last_and_preserve_latest_line(self):
+        newest = 'PRICE_NATIVE_WINDOW {malformed new permit'
+        status, requested, actual, source = self.exercise_authority_protocol(final_permit=newest)
+        self.assertEqual(status, 0)
+        self.assertCountEqual(requested[:-1], ('main', 'content', 'feed'))
+        self.assertEqual(requested[-1], 'handoff')
+        self.assertEqual(actual[:3], [source[name] for name in ('main', 'content', 'feed')])
+        self.assertEqual(actual[-1], dict(source['handoff'], body=newest))
+
+    def test_unavailable_independent_authority_stops_before_serving_a_window(self):
+        status, requested, actual, _ = self.exercise_authority_protocol(reject_feed=True)
+        self.assertEqual(status, 1)
+        self.assertCountEqual(requested, ('main', 'content', 'feed'))
+        self.assertEqual(actual, [])
 
     def pending_editor(self, **changes):
         error = 'hook_pending_operation_requires_reconciliation'
@@ -603,5 +694,28 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         self.assertNotIn('--nightly', remote)
         self.assertNotIn('inert-test-value', remote)
 
-if __name__=='__main__':unittest.main()
+    def test_relay_rechecks_transient_app_activity_and_keeps_cutoff(self):
+        stub_sleep = self.root / 'sleep'
+        stub_sleep.write_text('#!/bin/sh\nexit 0\n')
+        stub_sleep.chmod(0o755)
+        self.write_records(self.window())
+        data = json.loads(self.records.read_text())
+        self.records.write_text(json.dumps(dict(data, app_active_once=True)))
+        step = 'Publish only from the verified native TOP500 receipt'
+        cleared = self.run_step(step, RECEIPT_SHA256=self.receipt)
+        self.assertEqual(cleared.returncode, 0, cleared.stderr)
+        self.assertIn('PRICE_APP_ACTIONS_WAIT status=in_progress', cleared.stdout)
+        self.assertTrue(self.ssh_log.exists())
 
+        self.ssh_log.unlink()
+        expiry = datetime.now(timezone.utc) + timedelta(seconds=50)
+        self.write_records(self.window(expires_at=expiry.strftime('%Y-%m-%dT%H:%M:%SZ')))
+        data = json.loads(self.records.read_text())
+        data['other_runs'] = {'total_count': 1, 'workflow_runs': [{'id': 1001}]}
+        self.records.write_text(json.dumps(data))
+        blocked = self.run_step(step, RECEIPT_SHA256=self.receipt)
+        self.assertNotEqual(blocked.returncode, 0, blocked.stdout)
+        self.assertIn('PRICE_APP_ACTIONS_BUSY_STOP status=in_progress', blocked.stdout)
+        self.assertFalse(self.ssh_log.exists())
+
+if __name__=='__main__':unittest.main()
