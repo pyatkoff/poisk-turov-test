@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Execute the collector's real shell with inert SSH/PHP; never query a supplier."""
+import base64
 from datetime import datetime, timedelta, timezone
+import hashlib
 import io
 import json
 import os
@@ -177,16 +179,20 @@ class ExistingCollectorHook(unittest.TestCase):
     def test_exact_native_observer_can_enter_the_existing_writer_without_a_second_collection(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
         trigger = source.split('\n  workflow_run:\n', 1)[1].split('\n  workflow_dispatch:\n', 1)[0]
-        self.assertEqual(trigger, "    workflows: ['Read TOP500 due time and the next native receipt for PRICE']\n    types: [completed]")
+        self.assertIn('      - Read TOP500 due time and the next native receipt for PRICE', trigger)
+        self.assertIn('      - Read TOP500 native receipt at 22:45 MSK for PRICE', trigger)
+        self.assertIn('      - Read TOP500 native receipt for PRICE', trigger)
+        self.assertIn('    types: [completed]', trigger)
         validate = source.split('\n  validate:\n', 1)[1].split('\n  collect-production:\n', 1)[0]
         self.assertIn("github.event.workflow_run.head_sha == '274c8401069f0c8297e2d0ce7d52be0896fbb926'", validate)
         select = workflow_step('Select a current PRICE receipt')
         for value in (
-            'expected_head=274c8401069f0c8297e2d0ce7d52be0896fbb926',
+            '"$expected_head" = 274c8401069f0c8297e2d0ce7d52be0896fbb926',
             'expected_blob=56e467fe8e0c650dfe02268df379dbb926c4e76d',
-            '.workflow_id == 440742620',
+            'expected_workflow=440742620',
+            'expected_workflow=441222060',
             '.run_attempt == 1 and .status == "completed" and .conclusion == "success"',
-            '1796391900 <= start < 1796391960',
+            'slot <= start < slot + 60',
             "and row['source_counts_usable'] is True and row['sql_busy'] is False",
             'and .workflow_sha == $workflow',
         ):
@@ -382,6 +388,8 @@ else:
     raise SystemExit('unexpected fixture endpoint: ' + path)
 if '--jq' in args:
     subprocess.run(['jq', '-r', args[args.index('--jq') + 1]], input=json.dumps(value), text=True, check=True)
+elif path.endswith('/logs'):
+    sys.stdout.write(value)
 else:
     print(json.dumps(value))
 """)
@@ -437,7 +445,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             check(original, dict(validated, **{key: wrong}), False)
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
         validation = source.split('\n  validate:\n', 1)[1].split('\n  collect-production:\n', 1)[0]
-        self.assertIn("if: github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 != ''", validation)
+        self.assertIn("if: github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 != '')", validation)
         self.assertEqual(validation.count("if: steps.native_main_validation.outputs.accepted != 'true'"), 5)
 
     def window(self, **changes):
@@ -475,6 +483,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             ('replaced', self.window() + '\n' + self.window(workflow_sha='0' * 40), 'pyatkoff'),
             ('wrong purpose', self.window(purpose='other'), 'pyatkoff'),
             ('wrong owner', self.window(), 'other'),
+            ('reserved for one observer', self.window(observer_run_id=25), 'pyatkoff'),
         ]
         for label, body, actor in invalid:
             with self.subTest(case=label):
@@ -486,6 +495,72 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         accepted = self.run_step('Select a current PRICE receipt', REQUESTED_RECEIPT='d' * 64)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
         self.assertEqual(self.gh_output.read_text(), f'sha256={self.receipt}\n')
+
+    def test_completed_observer_requires_matching_slot_recipe_and_bound_run(self):
+        repository = 'pyatkoff/poisk-turov-test'
+        repo = f'repos/{repository}'
+        workflow = '.github/workflows/price-native-observer-2115.yml'
+        name = 'Read TOP500 native receipt for PRICE'
+        origin, job_id, head, parent = 25, 27, 'd' * 40, 'e' * 40
+        now = int(datetime.now(timezone.utc).timestamp())
+        slot = (now - 3) // 900 * 900
+        utc = lambda value: datetime.fromtimestamp(value, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        source = (f"name: {name}\n    if: github.event.before == '{parent}'\n"
+                  f"      slot={slot}\n      const SLOT = {slot};\n      read_only\n")
+        # Isolate a reviewed miniature recipe, then exercise the actual selection shell.
+        normalized = (source.replace(name, '<observer>').replace(parent, '<parent>')
+                      .replace(str(slot), '<slot>').encode())
+        digest = hashlib.sha256(normalized).hexdigest()
+        shell = step_shell('Select a current PRICE receipt').replace(
+            'acd1cd95af3174af4eedd7b0b4e3cb56fcd0e77e54009e9fd52276251b63a7d0', digest)
+        shell = shell.replace('sleep 5', ':')
+        event = self.root / 'workflow-event.json'
+        event.write_text(json.dumps({'workflow_run': {'id': origin}}))
+        observer = dict(id=origin, workflow_id=441222060, name=name, path=workflow, event='push',
+                        head_branch='ops/price-hook-reviewed-pass-20261117', head_sha=head,
+                        run_attempt=1, status='completed', conclusion='success', created_at=utc(slot - 60),
+                        actor={'login': 'pyatkoff'}, triggering_actor={'login': 'pyatkoff'},
+                        repository={'full_name': repository}, head_repository={'full_name': repository})
+        native = dict(id=job_id, name='native', head_sha=head, status='completed', conclusion='success')
+        receipt = dict(started_at=utc(slot + 1), finished_at=utc(slot + 2), state='collected', exit=0,
+                       duration_seconds=1, original_sha256=self.receipt, strict_admission_cutoff=utc(slot + 1501),
+                       cycle_deadline=utc(slot + 1801), seconds_to_cutoff_when_finished=1499,
+                       counts=dict(processed=100, logical_processed=125, observations_written=20000, failed=0, partial=0),
+                       source_counts_usable=True, sql_busy=False)
+
+        def verify(accepted, *, upstream=observer, recipe=source, terminal=receipt, owner=origin, duplicate=False):
+            logs = 'step prints PHP emit(\'NATIVE_SLOT_TERMINAL \', ...)\n'
+            row = f'{utc(now)} NATIVE_SLOT_TERMINAL {json.dumps(terminal)}\n'
+            logs += row * (2 if duplicate else 1)
+            self.write_records(self.window(observer_run_id=owner, expires_at=utc(now + 60)))
+            records = json.loads(self.records.read_text())
+            records.update({
+                f'{repo}/actions/runs/{origin}': upstream,
+                f'{repo}/commits/{head}': dict(sha=head, author={'login': 'pyatkoff'},
+                    committer={'login': 'pyatkoff'}, files=[{'filename': workflow}], parents=[{'sha': parent}]),
+                f'{repo}/contents/{workflow}?ref={head}': dict(type='file', sha='0' * 40,
+                    content=base64.b64encode(recipe.encode()).decode()),
+                f'{repo}/actions/runs/{origin}/jobs?filter=latest&per_page=10': dict(total_count=1, jobs=[native]),
+                f'{repo}/actions/jobs/{job_id}/logs': logs,
+            })
+            self.records.write_text(json.dumps(records))
+            self.gh_output.write_text('')
+            result = subprocess.run(['bash', '-c', shell], cwd=self.root, text=True, capture_output=True, timeout=15,
+                                    env=dict(self.env, GITHUB_EVENT_NAME='workflow_run', GITHUB_EVENT_PATH=str(event)))
+            if accepted:
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.gh_output.read_text(), f'sha256={self.receipt}\n')
+            else:
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(self.gh_output.read_text(), '')
+
+        verify(True)
+        verify(False, upstream=dict(observer, run_attempt=2))
+        verify(False, recipe=source.replace('read_only', 'changed_content'))
+        verify(False, terminal=dict(receipt, sql_busy=True))
+        verify(False, terminal=dict(receipt, started_at=utc(slot - 1)))
+        verify(False, duplicate=True)
+        verify(False, owner=origin + 1)
 
     def test_manual_receipt_rejects_replay_and_requires_exact_sha(self):
         for requested, attempt, actor in [('invalid', '1', 'pyatkoff'), (self.receipt, '2', 'pyatkoff'),

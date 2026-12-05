@@ -105,7 +105,10 @@ on:
     # Small resumable passes; each successful/empty target is refreshed once/24h.
     - cron: '7 * * * *'
   workflow_run:
-    workflows: ['Read TOP500 due time and the next native receipt for PRICE']
+    workflows:
+      - Read TOP500 due time and the next native receipt for PRICE
+      - Read TOP500 native receipt at 22:45 MSK for PRICE
+      - Read TOP500 native receipt for PRICE
     types: [completed]
   workflow_dispatch:
     inputs:
@@ -147,7 +150,12 @@ on:
 
 jobs:
   validate:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.head_sha == '274c8401069f0c8297e2d0ce7d52be0896fbb926'
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       (github.event.workflow_run.head_sha == '274c8401069f0c8297e2d0ce7d52be0896fbb926' ||
+        (github.event.workflow_run.workflow_id == 441222060 &&
+         github.event.workflow_run.head_branch == 'ops/price-hook-reviewed-pass-20261117')))
     permissions:
       contents: read
       actions: read
@@ -156,7 +164,7 @@ jobs:
     steps:
       - name: Read the original validation of this exact main revision
         id: native_main_validation
-        if: github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 != ''
+        if: github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 != '')
         env:
           GH_TOKEN: ${{ github.token }}
           RECEIPT_SHA256: ${{ inputs.native_receipt_sha256 }}
@@ -166,7 +174,10 @@ jobs:
           repo=pyatkoff/poisk-turov-test
           if [[ "$GITHUB_REPOSITORY" != "$repo" || "$GITHUB_REF" != refs/heads/main ||
                 "$GITHUB_ACTOR" != pyatkoff || "$GITHUB_RUN_ATTEMPT" != 1 ||
-                ! "$RECEIPT_SHA256" =~ ^[0-9a-f]{64}$ || ! "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+                ! "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            exit 0
+          fi
+          if [[ "$GITHUB_EVENT_NAME" != workflow_run && ! "$RECEIPT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
             exit 0
           fi
           runs="/actions/workflows/346454799/runs?event=push&head_sha=$GITHUB_SHA&per_page=5"
@@ -314,48 +325,102 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" = workflow_run ]]; then
             repo=pyatkoff/poisk-turov-test
             app=pyatkoff/max-search-bot
-            expected_head=274c8401069f0c8297e2d0ce7d52be0896fbb926
-            expected_path=.github/workflows/price-due-forecast-1345.yml
-            expected_blob=56e467fe8e0c650dfe02268df379dbb926c4e76d
             upstream_id="$(jq -er '.workflow_run.id' "$GITHUB_EVENT_PATH")"
+            [[ "$upstream_id" =~ ^[1-9][0-9]*$ ]]
             upstream="$(gh api "repos/$repo/actions/runs/$upstream_id")"
-            jq -e --argjson id "$upstream_id" --arg head "$expected_head" --arg path "$expected_path" '
-              .id == $id and .workflow_id == 440742620
-              and .name == "Read TOP500 due time and the next native receipt for PRICE"
+            observer_name="$(jq -er '.name' <<< "$upstream")"
+            expected_head="$(jq -er '.head_sha | select(test("^[0-9a-f]{40}$"))' <<< "$upstream")"
+            if [[ "$observer_name" = 'Read TOP500 due time and the next native receipt for PRICE' ]]; then
+              [[ "$expected_head" = 274c8401069f0c8297e2d0ce7d52be0896fbb926 ]]
+              expected_workflow=440742620
+              expected_path=.github/workflows/price-due-forecast-1345.yml
+              expected_blob=56e467fe8e0c650dfe02268df379dbb926c4e76d
+              slot=1796391900
+              require_forecast=true
+            else
+              expected_workflow=441222060
+              expected_path=.github/workflows/price-native-observer-2115.yml
+              require_forecast=false
+              case "$observer_name" in
+                'Read TOP500 native receipt at 22:45 MSK for PRICE')
+                  [[ "$upstream_id" = 47555743211 && "$expected_head" = 2ef07bd4d5c4ca20ae8d3339711b7a8c7fa7a838 ]]
+                  expected_blob=b9c479185e9afb32c2871bcb12518909df7b53b3
+                  ;;
+                'Read TOP500 native receipt for PRICE')
+                  expected_blob=''
+                  ;;
+                *) exit 1 ;;
+              esac
+            fi
+            jq -e --argjson id "$upstream_id" --argjson workflow "$expected_workflow" --arg head "$expected_head" --arg path "$expected_path" '
+              .id == $id and .workflow_id == $workflow
               and .path == $path and .event == "push"
               and .head_branch == "ops/price-hook-reviewed-pass-20261117" and .head_sha == $head
               and .run_attempt == 1 and .status == "completed" and .conclusion == "success"
               and .actor.login == "pyatkoff" and .triggering_actor.login == "pyatkoff"
               and .repository.full_name == "pyatkoff/poisk-turov-test"
               and .head_repository.full_name == "pyatkoff/poisk-turov-test"' <<< "$upstream" >/dev/null
-            gh api "repos/$repo/commits/$expected_head" | jq -e --arg head "$expected_head" --arg path "$expected_path" '
+            commit="$(gh api "repos/$repo/commits/$expected_head")"
+            jq -e --arg head "$expected_head" --arg path "$expected_path" '
               .sha == $head and .author.login == "pyatkoff" and .committer.login == "pyatkoff"
-              and (.files | length) == 1 and .files[0].filename == $path' >/dev/null
-            gh api "repos/$repo/contents/$expected_path?ref=$expected_head" | jq -e --arg blob "$expected_blob" '
-              .type == "file" and .sha == $blob' >/dev/null
+              and (.files | length) == 1 and .files[0].filename == $path' <<< "$commit" >/dev/null
+            source="$(gh api "repos/$repo/contents/$expected_path?ref=$expected_head")"
+            jq -e --arg blob "$expected_blob" '.type == "file" and ($blob == "" or .sha == $blob)' <<< "$source" >/dev/null
+            if [[ "$require_forecast" = false ]]; then
+              parent="$(jq -er 'select((.parents | length) == 1) | .parents[0].sha' <<< "$commit")"
+              created="$(jq -er '.created_at' <<< "$upstream")"
+              template="$RUNNER_TEMP/native-price-observer.yml"
+              jq -er '.content | select(type == "string" and length <= 32000)' <<< "$source" | base64 --decode > "$template"
+              # Only the display name, timer minute, and previous branch tip can vary.
+              slot="$(python3 - "$template" "$observer_name" "$parent" "$created" <<'PY'
+          import hashlib, pathlib, re, sys
+          from datetime import datetime
+
+          source = pathlib.Path(sys.argv[1]).read_bytes()
+          name, parent, created = sys.argv[2:]
+          slots = re.findall(rb'(?m)^ +(?:slot=|const SLOT = )([0-9]{10});?$', source)
+          gate = re.findall(rb"github\.event\.before == '([0-9a-f]{40})'", source)
+          if (source.split(b'\n', 1)[0] != f'name: {name}'.encode()
+                  or len(slots) != 2 or slots[0] != slots[1] or gate != [parent.encode()]):
+              raise SystemExit('native_observer_parameters_invalid')
+          slot = int(slots[0])
+          creation = int(datetime.fromisoformat(created).timestamp())
+          if slot % 900 or creation >= slot + 60:
+              raise SystemExit('native_observer_slot_invalid')
+          normalized = re.sub(rb'(?m)^name: .*$', b'name: <observer>', source)
+          normalized = re.sub(rb'(?m)^( +(?:slot=|const SLOT = ))[0-9]{10}(;?)$', rb'\1<slot>\2', normalized)
+          normalized = re.sub(rb"(github\.event\.before == )'[0-9a-f]{40}'", rb"\1'<parent>'", normalized)
+          if hashlib.sha256(normalized).hexdigest() != 'acd1cd95af3174af4eedd7b0b4e3cb56fcd0e77e54009e9fd52276251b63a7d0':
+              raise SystemExit('native_observer_recipe_changed')
+          print(slot)
+          PY
+              )"
+            fi
             jobs="$(gh api "repos/$repo/actions/runs/$upstream_id/jobs?filter=latest&per_page=10")"
-            native_job="$(jq -er --arg head "$expected_head" '
+            native_job="$(jq -er --arg head "$expected_head" --argjson forecast_required "$require_forecast" '
               select(.total_count == (.jobs | length))
               | [.jobs[] | select(.name == "native" and .head_sha == $head
                   and .status == "completed" and .conclusion == "success")] as $native
               | [.jobs[] | select(.name == "forecast" and .head_sha == $head
                   and .status == "completed" and .conclusion == "success")] as $forecast
-              | select(($native | length) == 1 and ($forecast | length) == 1)
+              | select(($native | length) == 1 and
+                  (if $forecast_required then ($forecast | length) == 1 and .total_count == 2 else .total_count == 1 end))
               | $native[0].id' <<< "$jobs")"
+            [[ "$native_job" =~ ^[1-9][0-9]*$ ]]
             log="$RUNNER_TEMP/native-price-observer.log"
             gh api "repos/$repo/actions/jobs/$native_job/logs" > "$log"
-            read -r receipt cutoff <<< "$(python3 - "$log" <<'PY'
+            terminal="$(python3 - "$log" "$slot" <<'PY'
           import json, re, sys, time
-          from datetime import datetime, timezone
+          from datetime import datetime
 
-          prefix = 'NATIVE_SLOT_TERMINAL '
+          prefix = re.compile(r'^\d{4}-\d{2}-\d{2}T[\d:.]+Z NATIVE_SLOT_TERMINAL ')
           rows = []
           for line in open(sys.argv[1], encoding='utf-8', errors='strict'):
-              at = line.find(prefix)
-              if at < 0:
+              match = prefix.match(line)
+              if match is None:
                   continue
-              value, end = json.JSONDecoder().raw_decode(line[at + len(prefix):])
-              if line[at + len(prefix) + end:].strip():
+              value, end = json.JSONDecoder().raw_decode(line[match.end():])
+              if line[match.end() + end:].strip():
                   raise SystemExit('native_terminal_trailing_bytes')
               rows.append(value)
           if len(rows) != 1:
@@ -367,39 +432,42 @@ jobs:
           strict = stamp(row['strict_admission_cutoff'])
           deadline = stamp(row['cycle_deadline'])
           counts = row['counts']
-          if not (1796391900 <= start < 1796391960 and start <= finish < strict
+          slot = int(sys.argv[2])
+          now = time.time()
+          if not (slot <= start < slot + 60 and start <= finish <= now < strict
                   and strict == start + 1500 and deadline == start + 1800
                   and row['duration_seconds'] == finish - start
                   and row['seconds_to_cutoff_when_finished'] == strict - finish
                   and row['source_counts_usable'] is True and row['sql_busy'] is False
-                  and row['state'] in ('collected', 'partial')
-                  and row['exit'] in (0, 2)
+                  and (row['state'], row['exit']) in (('collected', 0), ('partial', 2))
                   and isinstance(counts, dict)
                   and 0 < counts['processed'] <= 100
                   and counts['logical_processed'] > 0 and counts['observations_written'] > 0
                   and 0 <= counts['failed'] <= counts['processed']
                   and 0 <= counts['partial'] <= counts['processed']
-                  and re.fullmatch(r'[0-9a-f]{64}', row['original_sha256'])
-                  and time.time() < strict):
+                  and re.fullmatch(r'[0-9a-f]{64}', row['original_sha256'])):
               raise SystemExit('native_terminal_not_admissible')
           print(row['original_sha256'], strict)
           PY
             )"
+            read -r receipt cutoff <<< "$terminal"
             [[ "$receipt" =~ ^[0-9a-f]{64}$ && "$cutoff" =~ ^[0-9]+$ ]]
-            # The operator binds the exact receipt to the already-open owner handoff.
-            # Wait briefly so the completed observer and the existing comment can meet
-            # without a second writer or an interactive workflow-dispatch form.
+            # The existing handoff binds the receipt and observer run before production.
             bound=''
             for _ in {1..15}; do
               handoff="$(gh api "repos/$app/issues/comments/7336465222")"
-              bound="$(jq -r --arg receipt "$receipt" --arg workflow "$GITHUB_SHA" '
+              bound="$(jq -r --arg receipt "$receipt" --arg workflow "$GITHUB_SHA" --argjson observer "$upstream_id" --argjson cutoff "$cutoff" --argjson legacy "$require_forecast" '
                 select(.user.login == "pyatkoff") | .body | split("\n")
-                | map(select(startswith("PRICE_NATIVE_WINDOW ")) | ltrimstr("PRICE_NATIVE_WINDOW ") | fromjson)
-                | last | select(.purpose == "native-top500-price" and .receipt_sha256 == $receipt
-                    and .workflow_sha == $workflow and (.expires_at | fromdateiso8601) > now
-                    and (.expires_at | fromdateiso8601) <= now + 600)
+                | map(select(startswith("PRICE_NATIVE_WINDOW "))) | last // empty
+                | ltrimstr("PRICE_NATIVE_WINDOW ") | fromjson
+                | select(.purpose == "native-top500-price" and .receipt_sha256 == $receipt
+                    and (if $legacy then .observer_run_id == null else .observer_run_id == $observer end)
+                    and .workflow_sha == $workflow
+                    and ((.expires_at | fromdateiso8601) as $deadline |
+                         $deadline > now and $deadline <= $cutoff and $deadline <= now + 600))
                 | .receipt_sha256' <<< "$handoff")"
               if [[ "$bound" = "$receipt" ]]; then break; fi
+              (( $(date -u +%s) + 5 < cutoff )) || break
               sleep 5
             done
             [[ "$bound" = "$receipt" && "$(date -u +%s)" -lt "$cutoff" ]]
@@ -409,6 +477,7 @@ jobs:
               | map(select(startswith("PRICE_NATIVE_WINDOW "))) | last // empty
               | ltrimstr("PRICE_NATIVE_WINDOW ") | fromjson
               | select(.purpose == "native-top500-price" and .workflow_sha == $workflow)
+              | select(has("observer_run_id") | not)
               | (.expires_at | fromdateiso8601) as $expiry
               | select($expiry > now and $expiry <= now + 600)
               | .receipt_sha256')"
