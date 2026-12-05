@@ -337,9 +337,9 @@ jobs:
       github.event_name == 'issue_comment' && github.event.action == 'created' &&
       github.event.issue.number == 1646 && !github.event.issue.pull_request &&
       github.event.comment.user.id == 226193297 && github.event.comment.author_association == 'OWNER' &&
-      (github.event.comment.body == format('/update-search3-anex-contact-5398-r2 {0} public-search3-anex-contact-5398-r2', github.sha) ||
-       (startsWith(github.event.comment.body, format('/rollback-search3-anex-contact-5398-r2 {0} ', github.sha)) &&
-        endsWith(github.event.comment.body, ' public-search3-anex-contact-5398-r2-rollback')))
+      (github.event.comment.body == format('/update-search3-anex-contact-5398-r3 {0} public-search3-anex-contact-5398-r3', github.sha) ||
+       (startsWith(github.event.comment.body, format('/rollback-search3-anex-contact-5398-r3 {0} ', github.sha)) &&
+        endsWith(github.event.comment.body, ' public-search3-anex-contact-5398-r3-rollback')))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: {contents: read, issues: read, checks: read, actions: read, pull-requests: read}
@@ -347,7 +347,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: {ref: '${{ github.sha }}', persist-credentials: false}
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        if: startsWith(github.event.comment.body, '/update-search3-anex-contact-5398-r2 ')
+        if: startsWith(github.event.comment.body, '/update-search3-anex-contact-5398-r3 ')
         with:
           ref: be5d04ea6580a51e046eeec5d0a2da3b846725c2
           path: anex-contact-baseline
@@ -358,9 +358,9 @@ jobs:
             /v2/prototype-search/data.js
             /v2/prototype-search/messenger-context-v1.js
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        if: startsWith(github.event.comment.body, '/update-search3-anex-contact-5398-r2 ')
+        if: startsWith(github.event.comment.body, '/update-search3-anex-contact-5398-r3 ')
         with: {node-version: '22'}
-      - if: startsWith(github.event.comment.body, '/update-search3-anex-contact-5398-r2 ')
+      - if: startsWith(github.event.comment.body, '/update-search3-anex-contact-5398-r3 ')
         run: |
           npm ci --prefix anex-contact-baseline/scripts/build/search3-js --ignore-scripts --no-audit --no-fund
           node scripts/deploy/search3_public_anex_contact_5398_build.cjs anex-contact-baseline "$RUNNER_TEMP/search3-public-anex-contact-5398-build"
