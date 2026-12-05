@@ -2,11 +2,13 @@
 
 import base64
 from copy import deepcopy
+import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts/deploy'))
 import search3_public_anex_contact_5398 as release
@@ -51,6 +53,7 @@ class Admission(unittest.TestCase):
         changes = [('issue', 'number', 5354), ('comment', 'user', {'id': 1}),
                    ('comment', 'author_association', 'MEMBER'), ('comment', 'updated_at', 'edited'),
                    ('comment', 'body', COMMAND + ' visual-search/app.js'), ('comment', 'body', COMMAND + '\n'),
+                   ('comment', 'body', f'/update-search3-anex-contact-5398 {CONTROL} public-search3-anex-contact-5398-v1'),
                    ('comment', 'body', f'{release.predecessor.APPLY_COMMAND} {CONTROL} {release.predecessor.OFFER}')]
         for section, key, wrong in changes:
             event = deepcopy(EVENT)
@@ -90,6 +93,39 @@ class Admission(unittest.TestCase):
                 (payload / Path(release.CONTEXT).name).write_bytes(b'changed')
                 with self.assertRaisesRegex(RuntimeError, 'candidate_payload'):
                     release.checked_payload(root)
+
+    def test_runner_checks_main_twice_and_accepts_only_the_two_file_receipt(self):
+        def fixture_checkpoint(work, evidence):
+            (work / 'evidence.json').write_text(json.dumps(evidence), encoding='utf-8')
+
+        checkpoint = release.root.home_finish_checkpoint if sys.platform == 'linux' else fixture_checkpoint
+        result = {**IDENT, 'source': release.SOURCE, 'operation': release.OFFER,
+                  'status': 'installed_verified', 'changed': [release.DATA, release.CONTEXT], 'restored': [],
+                  'snapshot_verified': True, 'restore_drill_verified': True, 'supplier_calls': 0, 'real_leads': 0}
+        with tempfile.TemporaryDirectory() as work:
+            event = Path(work) / 'event.json'
+            event.write_text(json.dumps(EVENT), encoding='utf-8')
+            env = {**ENV, 'RUNNER_TEMP': work, 'GITHUB_EVENT_PATH': str(event), 'PREVIEW_HOST': 'fixture.invalid',
+                   'PREVIEW_USER': 'fixture', 'PREVIEW_KEY': '-----BEGIN FIXTURE-----'}
+            transport_responses = [b'fixture-host-key', json.dumps(result).encode()]
+            with (patch.dict(os.environ, env),
+                  patch.object(release, 'check_main', autospec=True) as main,
+                  patch.object(release.previous, 'check_journal', autospec=True) as journal,
+                  patch.object(release, 'check_reviewed_control', autospec=True) as control,
+                  patch.object(release, 'check_candidate', autospec=True) as candidate,
+                  patch.object(release.predecessor, 'original_install', autospec=True) as predecessor,
+                  patch.object(release, 'checked_payload', return_value={}),
+                  patch.object(release.root, 'home_finish_checkpoint', side_effect=checkpoint),
+                  patch.object(release.root.carrier, 'run', side_effect=transport_responses) as transport):
+                release.run()
+            self.assertEqual(main.call_args_list, [call(CONTROL), call(CONTROL)])
+            self.assertEqual(journal.call_args_list, [call(IDENT, COMMAND), call(IDENT, COMMAND)])
+            control.assert_called_once_with(CONTROL)
+            candidate.assert_called_once_with()
+            predecessor.assert_called_once_with(release.PREDECESSOR_RUN)
+            self.assertEqual([x.args[0][0] for x in transport.call_args_list], ['ssh-keyscan', 'ssh'])
+            evidence = Path(work) / 'search3-public-anex-contact-5398' / 'evidence.json'
+            self.assertEqual(json.loads(evidence.read_text(encoding='utf-8'))['remote'], result)
 
 
 @unittest.skipUnless(sys.platform == 'linux', 'Production file primitives require Linux')
