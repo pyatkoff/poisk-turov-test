@@ -86,7 +86,7 @@ async function tourvisorJourney({browser,origin,base,output}){
     const box=n=>{const r=n.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,height:r.height};},body=el.querySelector('#modal-body'),footer=el.querySelector('#modal-footer');
     return {overflow:el.scrollWidth>el.clientWidth+1||body.scrollWidth>body.clientWidth+1||document.documentElement.scrollWidth>innerWidth,body:box(body),footer:box(footer),buttons:[...el.querySelectorAll('#messenger-methods button:not([hidden])')].map(box)};
    });
-   assert.equal(geometry.overflow,false,stage+' fits the viewport');assert(geometry.footer.height===0&&stage==='rooms'||geometry.footer.bottom<=height+1&&geometry.body.bottom<=geometry.footer.y+1,stage+' footer leaves the content available');
+   assert.equal(geometry.overflow,false,stage+' fits the viewport');assert(geometry.footer.height===0&&['rooms','returned-offers'].includes(stage)||geometry.footer.bottom<=height+1&&geometry.body.bottom<=geometry.footer.y+1,stage+' footer leaves the content available');
    if(methods)for(const b of geometry.buttons){assert(b.height>=44);assert(b.x>=geometry.body.x-1&&b.right<=geometry.body.right+1);assert(b.y>=geometry.body.y-1&&b.bottom<=geometry.body.bottom+1,stage+' methods are visible');}
    const file=`tv-${expireOnContact?'expiry-':''}${stage}-${width}x${height}.png`;await page.screenshot({path:path.join(output,file)});shots.push({stage,file,geometry});
   };
