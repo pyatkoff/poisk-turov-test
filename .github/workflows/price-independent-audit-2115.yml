@@ -1,4 +1,4 @@
-name: Verify the 19:45 PRICE delivery against three public feeds
+name: Verify 19:45 PRICE against three feeds and the full publisher scope
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '47e68d8daff6fd22e9d486bbb3903a70d9da03f8'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'a934af7f3e8ba1582c787a8a7a0d52a9b9f6eac6'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -305,10 +305,15 @@ jobs:
               with ThreadPoolExecutor(3) as pool:
                   return dict(pool.map(xml,FEEDS))
 
+          def departure_scope(begin):
+              today = begin.date()
+              first_next_year = today.replace(year=today.year + 1, day=1)
+              return str(today + timedelta(days=1)), str(first_next_year - timedelta(days=1))
+
           def source_batch(ids,begin):
-              next_year = begin.date().replace(year=begin.year+1,day=1)
+              date_from, date_to = departure_scope(begin)
               args = [(f'tourvisorHotelIds[{i}]', h) for i,h in enumerate(ids)] + [
-                  ('departureId',1),('dateFrom',str(begin.date()+timedelta(days=1))),('dateTo',str(next_year-timedelta(days=1)))]
+                  ('departureId', 1), ('dateFrom', date_from), ('dateTo', date_to)]
               url = 'https://anytoour.ru/data/hotel-monitor-prices-read-v1.php?'+urlencode(args)
               try:
                   data = json.loads(get(url))
@@ -317,6 +322,7 @@ jobs:
                           and data['timeBasis']=='database-relative; stored observation timezone is not asserted'
                           and data['source']=='scheduled_monitor' and data['observationWindowHours']==36
                           and set(scope['tourvisorHotelIds'])==set(ids) and scope['departureId']==1 and scope['currency']=='RUB'
+                          and scope['dateFrom']==date_from and scope['dateTo']==date_to
                           and scope['adults']==2 and scope['childrenCount']==0 and scope['nightsFrom']==5 and scope['nightsTo']==14
                           and data['writes']==data['supplierRequests']==0 and len(data['items'])==len(ids)
                           and {v['tourvisorHotelId'] for v in data['items']}==set(ids)):
