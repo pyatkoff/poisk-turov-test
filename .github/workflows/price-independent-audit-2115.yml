@@ -1,4 +1,4 @@
-name: Verify the 16:45 PRICE source against three public feeds
+name: Verify the 18:15 PRICE source against three public feeds
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'c50db26084754d3e9be3a8ea08e7290bdc11f6d9'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '4e482362452edda31cb6f70778d4ed0ea5e0a3ba'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -81,7 +81,7 @@ jobs:
           echo json_encode($result, JSON_THROW_ON_ERROR);
           PHP
           cat > "$audit/original.json" <<'JSON'
-          {"run_id":null,"job_id":null,"receipt_sha256":"13dc45a8df5a9cf749fafce82b069db7a9ef4e4518dceda01f61c0bf958cfb4d","status":"writer_receipt_unbound_registry_audit","writer_ok":null,"updated_pairs":null,"updates":{},"promoted":null}
+          {"run_id":null,"job_id":null,"receipt_sha256":"f36d2ba56b81db26eda70efdc7af70b1d88d66640fe9c2898193cda8909bec11","status":"writer_receipt_unbound_registry_audit","writer_ok":null,"updated_pairs":null,"updates":{},"promoted":null}
           JSON
           base64 -d > "$audit/baseline.json.gz" <<'B64'
           H4sIAAAAAAACA519S87lvK7dXP5u7gHElyjWOE4vyAwu0ksryNxDbVG7rIftrVONAgpf6bMtUXwsLpL/9x9k+OfP//wHUgFI
@@ -657,7 +657,7 @@ jobs:
               tmp=$(mktemp -d /tmp/price-feed-audit.XXXXXX)
               trap "rm -rf -- \"$tmp\"" EXIT
               tar -C "$tmp" -xf -
-              /usr/bin/timeout 40 /usr/bin/php -d display_errors=0 -d log_errors=0 "$tmp/cycle.php" 13dc45a8df5a9cf749fafce82b069db7a9ef4e4518dceda01f61c0bf958cfb4d || echo "PRICE_ORIGINAL_CYCLE_HOTELS_UNAVAILABLE timeout_or_transport_unknown"
+              /usr/bin/timeout 40 /usr/bin/php -d display_errors=0 -d log_errors=0 "$tmp/cycle.php" f36d2ba56b81db26eda70efdc7af70b1d88d66640fe9c2898193cda8909bec11 || echo "PRICE_ORIGINAL_CYCLE_HOTELS_UNAVAILABLE timeout_or_transport_unknown"
               python3 -u "$tmp/current-audit.py"
             '
       - name: Remove temporary connection files
