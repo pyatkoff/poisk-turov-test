@@ -71,11 +71,14 @@ function privateTVFixture(transport,origin,{minimum=false}={}){
 
 async function tourvisorJourney({browser,origin,base,output}){
  const records=[],key='tourvisor%3Avisual-tv-101';
- for(const width of [430,1280]){
-  const height=width===1280?720:900,transport=fixture(),tv=privateTVFixture(transport,origin,{minimum:true}),calls=[],errors=[],forbidden=[],navigations=[],shots=[];
-  const context=await browser.newContext({viewport:{width,height}}),page=await context.newPage();page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
+ for(const width of [430,1280])for(const expireOnContact of [false,true]){
+  const height=width===1280?720:expireOnContact?932:900,transport=fixture(),tv=privateTVFixture(transport,origin,{minimum:true}),calls=[],errors=[],forbidden=[],navigations=[],shots=[];
+  const touch=expireOnContact&&width===430;
+  const context=await browser.newContext({viewport:{width,height},hasTouch:touch,isMobile:touch,deviceScaleFactor:touch?3:1}),page=await context.newPage();
+  if(expireOnContact)await page.clock.install();
+  page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
   const csrf='a'.repeat(64),links={telegram:'https://t.me/Any_tour_bot?start=tv_fixture_only',max:'https://max.ru/id9704048781_bot?start=tv_fixture_only'};
-  let releaseCreate,startedCreate;const createGate=new Promise(resolve=>releaseCreate=resolve),creating=new Promise(resolve=>startedCreate=resolve);
+  let releaseCreate,startedCreate,priceDeadline;const createGate=new Promise(resolve=>releaseCreate=resolve),creating=new Promise(resolve=>startedCreate=resolve);
   const ready=()=>page.waitForFunction(()=>{const buttons=[...document.querySelectorAll('[data-action="messenger-open"]')];return buttons.length===2&&buttons.every(b=>!b.disabled);});
   const amount=()=>page.locator('#modal-footer .footer-total>strong').textContent(),row=()=>page.locator('.room-offer-choice[data-offer-key="'+key+'"]');
   const capture=async(stage,methods=false)=>{
@@ -85,7 +88,7 @@ async function tourvisorJourney({browser,origin,base,output}){
    });
    assert.equal(geometry.overflow,false,stage+' fits the viewport');assert(geometry.footer.height===0&&stage==='rooms'||geometry.footer.bottom<=height+1&&geometry.body.bottom<=geometry.footer.y+1,stage+' footer leaves the content available');
    if(methods)for(const b of geometry.buttons){assert(b.height>=44);assert(b.x>=geometry.body.x-1&&b.right<=geometry.body.right+1);assert(b.y>=geometry.body.y-1&&b.bottom<=geometry.body.bottom+1,stage+' methods are visible');}
-   const file=`tv-${stage}-${width}x${height}.png`;await page.screenshot({path:path.join(output,file)});shots.push({stage,file,geometry});
+   const file=`tv-${expireOnContact?'expiry-':''}${stage}-${width}x${height}.png`;await page.screenshot({path:path.join(output,file)});shots.push({stage,file,geometry});
   };
   try{
    await page.route('**/*',async route=>{
@@ -104,7 +107,10 @@ async function tourvisorJourney({browser,origin,base,output}){
       if(action==='handoff_token'){assert.equal(req.method(),'GET');value={ok:true,csrf};}
       else{
        assert.equal(req.method(),'POST');assert.equal(body.csrf,csrf);
-       if(action==='handoff_freeze'){const {action:_,csrf:__,...pins}=body;value={ok:true,data:tv.freeze(pins)};}
+       if(action==='handoff_freeze'){
+        const {action:_,csrf:__,...pins}=body,prepared=tv.freeze(pins);
+        priceDeadline=prepared.observation.price.expiresAt;value={ok:true,data:prepared};
+       }
        else{assert.equal(action,'handoff_create');assert.deepEqual(Object.keys(body).sort(),['action','csrf','operation_id']);startedCreate();await createGate;value={ok:true,data:{operation_id:body.operation_id,state:'ready',links}};}
       }
      }else value=await transport.json(req.url(),{body:req.postData()});
@@ -164,6 +170,30 @@ async function tourvisorJourney({browser,origin,base,output}){
    await row().locator('[name="flight-pair"][value="1"]').click();await capture('pair-rooms');await page.locator('#hotel-detail-offers').click();await ready();
    await capture('pair-methods',true);assert.match((await amount()).replace(/\s/g,''),/133500/);
    const pairFreeze=calls.filter(c=>c.action==='handoff_freeze').at(-1).body;assert.match(pairFreeze.choice_ref,/^tourvisor_pair:[a-f0-9]{64}$/);assert.equal(pairFreeze.offer_ref,first.offer_ref);assert.equal(pairFreeze.generation,first.generation);
+   if(expireOnContact){
+    const search=page.url(),before={tv:plain(tv.calls),requests:plain(transport.calls),handoff:plain(calls)};
+    const remaining=priceDeadline*1000-await page.evaluate(()=>Date.now());
+    assert(remaining>0,'the retained TV price is usable before its recorded expiry');
+    assert.equal(await page.locator('.application-price-breakdown').isVisible(),true);
+    await page.clock.fastForward(remaining+10);
+    await page.locator('#modal[data-quote-expired="1"]').waitFor({state:'visible'});
+    assert.equal(await page.locator('[data-action="messenger-open"]:disabled').count(),2);
+    assert.equal(await page.locator('#messenger-status').textContent(),'Срок проверки цены истёк. Вернитесь к вариантам тура.');
+    assert.equal(await amount(),'Требует проверки');
+    assert.equal(await page.locator('.application-price-breakdown').isVisible(),false);
+    assert.equal(await page.locator('[data-action="contact-flights"]').isDisabled(),true);
+    const recovery=page.locator('#modal-footer [data-action="all-offers"]');
+    assert.equal(await recovery.textContent(),'К вариантам тура');
+    assert(await recovery.evaluate(button=>{const box=button.getBoundingClientRect();return box.top>=0&&box.bottom<=innerHeight+1&&box.right<=innerWidth+1;}));
+    await capture('price-expired');
+    if(touch)await recovery.tap();else await recovery.click();
+    await page.locator('#all-offers-list [data-key="'+key+'"]').waitFor({state:'visible'});
+    await capture('returned-offers');
+    assert.deepEqual(plain({tv:tv.calls,requests:transport.calls,handoff:calls}),before,'expiry and recovery are passive');
+    assert.equal(page.url(),search);assert.deepEqual(navigations,[]);assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);
+    records.push({provider:'tourvisor',scenario:'expired-contact',width,height,touch,priceDeadline,amountBefore:'133500.5',enabledBefore:2,enabledAfter:0,searchPreserved:true,createCalls:0,shots});
+    continue;
+   }
    await page.locator('[data-action="messenger-phone"]').click();assert.equal(await page.locator('[name="phone"]').inputValue(),'70000001234');assert.equal(await page.locator('[name="comment"]').inputValue(),'Fictional TV family draft');assert.equal(await page.locator('[name="consent"]').isChecked(),false,'changed exact pair resets consent');
    await page.locator('[data-action="messenger-other"]').click();await page.locator('[data-action="messenger-open"][data-platform="telegram"]').click();await waitFor(creating,'TV explicit CREATE');
    await page.locator('[data-action="messenger-phone"]').click();await page.locator('[data-action="messenger-other"]').click();releaseCreate();await ready();
@@ -175,7 +205,7 @@ async function tourvisorJourney({browser,origin,base,output}){
    await Promise.all([page.waitForURL(links.max),page.locator('[data-action="messenger-open"][data-platform="max"]').click()]);assert.deepEqual(navigations,[links.max]);
    assert.equal(calls.filter(c=>c.action==='handoff_create').length,1);assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);
    records.push({provider:'tourvisor',width,height,party:{adults:3,enteredChildAges:[12,0],requestChildAges:[0,12]},managerAmount:'90000',pairAmount:'133500.5',managerSelector:first,pairSelector:pairFreeze,actions:tv.calls.map(c=>c.action),rootTVSearchQuoteHTTP:0,quoteCalls:1,flightCalls:1,selectCalls:2,createCalls:1,draftRetained:true,consentResetOnPair:true,lateNavigationCancelled:true,externalNavigationIntercepted:1,shots});
-  }catch(error){await page.screenshot({path:path.join(output,`tv-failure-${width}.png`)}).catch(()=>{});fs.writeFileSync(path.join(output,`tv-failure-${width}.json`),JSON.stringify({message:error.message,errors,forbidden,calls,tv:tv.calls,shots},null,2));throw error;}
+  }catch(error){await page.screenshot({path:path.join(output,`tv-${expireOnContact?'expiry-':''}failure-${width}.png`)}).catch(()=>{});fs.writeFileSync(path.join(output,`tv-${expireOnContact?'expiry-':''}failure-${width}.json`),JSON.stringify({message:error.message,errors,forbidden,calls,tv:tv.calls,shots},null,2));throw error;}
   finally{releaseCreate();await context.close();}
  }
  return records;
