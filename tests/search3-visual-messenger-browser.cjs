@@ -265,7 +265,7 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
  for(const width of [430,1280])for(const scenario of ['', 'expiry-', 'budget-over-', 'budget-equal-', 'budget-within-']){
   const expireOnContact=scenario==='expiry-';
   const budget={'budget-over-':130000,'budget-equal-':143071,'budget-within-':160000}[scenario];
-  const budgetCase=budget!==undefined;
+  const budgetCase=budget!==undefined,expiryBudget=160000;
   const height=width===1280?720:932,transport=fixture(),tv=privateTVFixture(transport,origin),calls=[],errors=[],forbidden=[],navigations=[],shots=[];
   transport.state.anexPackageChoiceCount=1;transport.state.repricingEnabled=true;
   const context=await browser.newContext({viewport:{width,height},hasTouch:width===430,isMobile:width===430,deviceScaleFactor:width===430?3:1}),page=await context.newPage();page.setDefaultTimeout(10000);
@@ -345,7 +345,7 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
      await route.fulfill({status:result.ok===false?502:200,headers,contentType:'application/json',body:JSON.stringify(result)});
     }catch(error){forbidden.push(error.message);await route.abort();}
    });
-   await page.goto(origin+base+'visual-search/?'+new URLSearchParams({...trip,ages:'',...(expireOnContact?{max:'160000'}:{})}));
+   await page.goto(origin+base+'visual-search/?'+new URLSearchParams({...trip,ages:'',...(expireOnContact?{max:String(expiryBudget)}:{})}));
    await page.waitForFunction(()=>!!window.V2_CONFIG);assert.equal(await page.evaluate(()=>window.V2_CONFIG.search3MessengerEnabled),true,'actual NEXT entry enables the flag without a test override');
    assert.equal(await page.evaluate(()=>window.V2_CONFIG.search3TVSessionEnabled),true,'actual NEXT entry enables the private TV session');
    await page.locator('.search-submit:not(:disabled)').waitFor();
@@ -366,7 +366,7 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
    assert.equal(await page.locator('[data-action="anex-application-preview"]').textContent(),'Продолжить');
    assert.match(await page.locator('.selection-steps li').last().textContent(),/Связь/);
    const verifyBudgetWarning=async price=>{
-    assert.equal(new URL(page.url()).searchParams.get('max'),budgetCase?String(budget):null);
+    assert.equal(new URL(page.url()).searchParams.get('max'),expireOnContact?String(expiryBudget):budgetCase?String(budget):null);
     const warning=page.locator('#modal .anex-budget-warning');
     if(budget===130000){
      assert.equal(await warning.count(),1);
@@ -426,6 +426,10 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
      assert.equal(await page.locator('#modal-title').textContent(),'Срок действия цены истёк');
      const expiredFooter=page.locator('#modal-footer');
      assert.deepEqual(await expiredFooter.locator('button:visible').allTextContents(),['К вариантам тура','Обновить поиск']);
+     for(const button of await expiredFooter.getByRole('button').all()){
+      const bounds=await button.boundingBox();
+      assert(bounds&&bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=width+1&&bounds.y+bounds.height<=height+1,'both recovery actions fit the first screen');
+     }
      const summary=await page.locator('.expired-package .saved-stay-summary dt').allTextContents();
      assert.deepEqual(summary.slice(-4),['Отдых','Туристы','Питание','Бюджет']);
      assert.equal(summary.length,6);
