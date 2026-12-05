@@ -138,18 +138,21 @@ module.exports = async function captureCanonicalNextJourney(page, output, viewpo
   await frame('flight-change-applied');
 
   // Closing the entire dialog and using browser Forward restores a standalone flight draft.
-  await action(contactFlights);
-  await flight.waitFor();
-  await action(flight);
-  assert.equal(await value(page.locator('#flight-total')),189000);
-  await action(page.locator('#modal [data-action="close-modal"]'));
-  await page.locator('#modal').waitFor({state:'hidden'});
-  const historyKey='anytour.prototype.v18.ui.v1';
-  await page.waitForFunction(key=>!history.state?.[key],historyKey);
-  await page.evaluate(()=>history.forward());
-  await cancelFlights.waitFor();
-  assert.equal(await flight.isChecked(),true);
-  assert.equal(await value(page.locator('#flight-total')),189000);
+  const restoreFlightDraft=async()=>{
+    await action(contactFlights);
+    await flight.waitFor();
+    await action(flight);
+    assert.equal(await value(page.locator('#flight-total')),189000);
+    await action(page.locator('#modal [data-action="close-modal"]'));
+    await page.locator('#modal').waitFor({state:'hidden'});
+    const historyKey='anytour.prototype.v18.ui.v1';
+    await page.waitForFunction(key=>!history.state?.[key],historyKey);
+    await page.evaluate(()=>history.forward());
+    await cancelFlights.waitFor();
+    assert.equal(await flight.isChecked(),true);
+    assert.equal(await value(page.locator('#flight-total')),189000);
+  };
+  await restoreFlightDraft();
   await frame('flight-history-draft');
 
   await action(cancelFlights);
@@ -164,5 +167,16 @@ module.exports = async function captureCanonicalNextJourney(page, output, viewpo
   assert.deepEqual(await readPriceParts(),changedPriceParts);
   await frame('flight-history-application');
 
-  return {screen,frames,priceParts,retained:true,selectedPair,retainedPrice:189000,changedPair,changedPriceParts,historyCancel:true,supplierRequests:0,leadSent:0};
+  await restoreFlightDraft();
+  await action(applyFlights);
+  await continueRestoredTour.waitFor();
+  assert.equal(await page.locator('#modal-back').isHidden(),true,'an orphaned picker must not remain in modal history');
+  assert.equal(await value(footer),189000);
+  await action(continueRestoredTour);
+  await application.waitFor();
+  assert.equal(await application.locator('.summary-flight-times').innerText(),selectedTimes);
+  assert.equal(await value(footer),189000);
+  assert.deepEqual(await readPriceParts(),priceParts);
+
+  return {screen,frames,priceParts,retained:true,selectedPair,retainedPrice:189000,changedPair,changedPriceParts,historyCancel:true,historyApply:true,supplierRequests:0,leadSent:0};
 };
