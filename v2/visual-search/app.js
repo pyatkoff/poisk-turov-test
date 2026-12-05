@@ -87,7 +87,7 @@ const cachedPriceNote=o=>data.scenario==='live'?'Цена из базы AnyTour 
 const unknownInfantCharge=o=>o?.provider==='anex'&&o.raw?.infantCharge?.status==='unknown';
 const priceNote=o=>o.provider==='recorded'?(o.recordingKind==='demo'?'Демонстрационная запись · не для бронирования':'Загруженная запись · не для бронирования'):o.provider==='fixture'?'Демонстрационная цена · не для бронирования':o.cached?cachedPriceNote(o):unknownInfantCharge(o)?'Цена из поиска · доплата за младенца уточняется':needsRefresh(o)?'Цена из текущего поиска · требует подтверждения':'Цена предложения · сборы уточняются';
 const cardPriceNote=o=>o.provider==='recorded'?(o.recordingKind==='demo'?'Демо · не для бронирования':'Запись · не для бронирования'):o.provider==='fixture'?'Демо · не для бронирования':o.cached?(data.scenario==='live'?'Цена из базы · требует проверки':'Снимок · цена требует проверки'):priceNote(o);
-const offerMetaNote=o=>needsRefresh(o)?priceNote(o):'Рейсы и багаж — при выборе';
+const offerMetaNote=o=>anexQuoteExpired(retainedProviderView(o))?'Срок действия цены истёк':needsRefresh(o)?priceNote(o):'Рейсы и багаж — при выборе';
 // Meal identities and names are provided by the data adapter; UI does not map supplier aliases.
 const mealLabel=o=>o.meal||'Питание уточняется';
 // "On Request" is a supplier availability placeholder, not a room/meal identity.
@@ -2444,6 +2444,9 @@ let flightDraft=null,andromedaQuoteDraft=null,andromedaApplicationDraft=null,ane
 // Retain only this search's direct-provider outcomes for navigation; never persist them.
 const providerViews=new Map();
 function retainedProviderView(o){const view=providerViews.get(o?.key);return view&&view.offer.raw===o.raw&&offerFromKey(o.key)?.raw===o.raw?view:null;}
+function anexQuoteExpired(view){
+ return view?.type==='anex-quote'&&(view.priceExpired===true||view.result?.state==='quote_verified'&&view.result.expiresAt*1000<=Date.now());
+}
 // Reflect the retained receipt's deadline in this dialog. The canonical adapter
 // still owns attempts, caches and price authority; expiry never starts a request.
 let providerQuoteExpiryTimer=null;
@@ -3333,7 +3336,7 @@ function openAnexApplicationPreview(){
  const contactOnly=window.V2_CONFIG?.search3ContactMode==='messenger-only';
  const view=retainedProviderView(selectedOffer);if(receipt.finalPriceVerified===true&&(modalType!=='anex-quote'||view?.type!=='anex-quote'||view.pending||view.error||view.sealed||view.result?.state!=='quote_verified'||view.choice!==receipt.choiceRef||Number(view.result.finalPrice?.amount)!==receipt.price))return;
  if(receipt.finalPriceVerified===true){
-  if(receipt.expiresAt*1000<=Date.now()){openAnexPackageQuote(selectedOffer,null,'Срок подтверждённой цены истёк.');return;}
+  if(receipt.expiresAt*1000<=Date.now()){openAnexPackageQuote(selectedOffer,view.result);return;}
   window.AnyTourPublicAnalyticsV1?.provider(receipt);
   showModal('anex-application',contactOnly||messengerAvailable(receipt)?'Связь по выбранному туру':'Заявка на тур',contactOnly||messengerAvailable(receipt)?'ВЫБРАННЫЙ ТУР':'ПРОВЕРКА БЕЗ ОТПРАВКИ',providerApplicationBodyHTML(receipt,receipt.flights.map(f=>`<p><strong>${f.direction==='0'?'Туда':'Обратно'}</strong><br>${esc(f.name)}</p>`).join(''),selectedTourHotel(selectedOffer)?.id),true);
   $('#modal').classList.add('application-dialog');$('#modal-footer').hidden=false;$('#modal-footer').innerHTML=providerApplicationFooterHTML(receipt,selectedOffer?.total,anexBudgetWarningHTML(receipt.price));
@@ -3343,10 +3346,31 @@ function openAnexApplicationPreview(){
  $('#modal').classList.add('application-dialog');$('#modal-footer').hidden=false;$('#modal-footer').innerHTML=providerApplicationFooterHTML(receipt);
  if(contactOnly)bindMessenger();else window.AnyTourPrototypeLead.bindProviderApplication(receipt);
 }
+function openExpiredAnexPackage(o,h){
+ const s=state.search,f=state.filters;
+ const conditions=[
+  ['Маршрут',s.origin+' → '+destinationLabel(appliedDestination(),true)],
+  [departureScopeLabel(s),departureScopeValue(s)],
+  ['Отдых',durationText(s)],
+  ['Туристы',appliedPartyLabel(s)],
+  ['Питание',f.meals.join(' · ')||'Любое'],
+  ['Бюджет',budgetLabel(f)]
+ ];
+ selectedOffer={...o,loading:false};anexApplicationDraft=null;
+ providerViews.set(o.key,{offer:selectedOffer,type:'anex-quote',result:null,priceExpired:true});
+ showModal('anex-quote','Срок действия цены истёк','ВЫБРАННЫЙ ТУР',
+  `<div class="expired-package"><p class="expired-package-stay"><strong>${esc(h.name)}</strong> · ${esc(roomLabel(o))}</p><p id="anex-package-status" class="saved-tour-notice" role="status">Посмотрите другие варианты тура или обновите поиск с теми же условиями.</p><section aria-labelledby="expired-package-search"><h3 id="expired-package-search">Ваш поиск</h3><dl class="saved-stay-summary">${conditions.map(([label,value])=>`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl></section></div>`,true);
+ $('#modal').classList.add('tour-dialog','expired-package-dialog');
+ const footer=$('#modal-footer');footer.hidden=false;
+ footer.innerHTML=`<button class="primary" data-action="all-offers" data-id="${h.id}">К вариантам тура</button><button class="secondary" data-action="refresh-expired-package">Обновить поиск</button>`;
+ $('#modal-title').focus({preventScroll:true});
+}
 const anexFlightViews=new WeakMap();
 function openAnexPackageQuote(o,result,error='',pending=false){
  const h=selectedTourHotel(o);if(!h)return;
- const previous=retainedProviderView(o),body=$('#modal-body'),samePicker=typeof modalType!=='undefined'&&modalType==='anex-quote'&&selectedOffer?.raw===o.raw&&(previous?.result?.repricing?.enabled!==true||!previous.sealed)&&!!body.querySelector('[name="anex-package-choice"]');
+ const previous=retainedProviderView(o);
+ if(previous?.priceExpired===true||(result?.state==='quote_verified'&&result.expiresAt*1000<=Date.now())){openExpiredAnexPackage(o,h);return;}
+ const body=$('#modal-body'),samePicker=typeof modalType!=='undefined'&&modalType==='anex-quote'&&selectedOffer?.raw===o.raw&&(previous?.result?.repricing?.enabled!==true||!previous.sealed)&&!!body.querySelector('[name="anex-package-choice"]');
  const focused=samePicker?document.activeElement:null,focusName=focused?.name,focusValue=focused?.value,scroll=body.scrollTop,moreOpen=typeof modalType!=='undefined'&&modalType==='anex-quote'&&selectedOffer?.raw===o.raw&&body.querySelector('.anex-more-options')?.open===true;let anchor=null;
  if(samePicker){
   const bounds=body.getBoundingClientRect(),bottom=Math.min(bounds.bottom,$('#modal-footer').getBoundingClientRect().top);
@@ -3356,7 +3380,6 @@ function openAnexPackageQuote(o,result,error='',pending=false){
    if(rect?.height>0&&control.height>0&&control.top>=bounds.top&&control.bottom<=bottom){anchor={value:input.value,top:rect.top};break;}
   }
  }
- if(result?.state==='quote_verified'&&result.expiresAt*1000<=Date.now()){result=null;error='Срок подтверждённой цены истёк.';}
  rememberProviderView(o,'anex-quote',result,error,pending);selectedOffer={...o,loading:false};anexApplicationDraft=null;
  const view=retainedProviderView(o),repricing=result?.repricing?.enabled===true&&!view?.sealed;
  const knownPrices=repricing&&!pending?data.anexPackagePrices?.(o)||[]:[];
@@ -4089,6 +4112,11 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');
  case 'stop-search':stopSearch();break;
  case 'modal-back':modalBack();break;case 'close-modal':cancelPicker();break;
  case 'return-to-results':closeModal();break;
+ case 'refresh-expired-package':
+  if(modalType==='anex-quote'&&anexQuoteExpired(retainedProviderView(selectedOffer))&&!searchResponse.pending){
+   closeModal();runSearch();$('#results').focus({preventScroll:true});
+  }
+  break;
  case 'hotel-details':openHotelDetails(id,b.dataset.target||'');break;
  case 'accept-selected-price':acceptSelectedOfferPrice(b.dataset.key);break;
  case 'change-room':{const previous=modalHistory.at(-1);if(['hotel-details','all-offers'].includes(previous?.type))modalBack();else if(selectedOffer)openAllOffers(selectedOffer.hotelId);break;}
@@ -4101,11 +4129,15 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');
 
  case 'all-offers':{
   const view=retainedProviderView(selectedOffer);
-  if(modalType==='andromeda-flights'&&view?.sealed&&view.result?.repricing?.enabled===true&&selectedOffer?.hotelId===id){
+  const expiredPackage=modalType==='anex-quote'&&anexQuoteExpired(view);
+  if(selectedOffer?.hotelId===id&&(expiredPackage||modalType==='andromeda-flights'&&view?.sealed&&view.result?.repricing?.enabled===true)){
    let index=-1;for(let i=modalHistory.length-1;i>=0;i--)if(modalHistory[i].type==='all-offers'&&modalHistory[i].route?.id===id){index=i;break;}
    const previous=index>=0?modalHistory[index]:null;
    if(previous)modalHistory.length=index;
-   else for(let i=modalHistory.length-1;i>=0;i--)if(['andromeda-flights','andromeda-verified','provider-application'].includes(modalHistory[i].type)&&modalHistory[i].offer?.raw===selectedOffer.raw)modalHistory.splice(i,1);
+   else{
+    const quoteSteps=expiredPackage?['anex-current','anex-additional','anex-quote','anex-application']:['andromeda-flights','andromeda-verified','provider-application'];
+    for(let i=modalHistory.length-1;i>=0;i--)if(quoteSteps.includes(modalHistory[i].type)&&modalHistory[i].offer?.raw===selectedOffer.raw)modalHistory.splice(i,1);
+   }
    restoringModal=true;
    try{if(previous)reopenUIRoute(previous.route);else openAllOffers(id,offerView?.id===id?{...offerView}:null);}finally{restoringModal=false;}
    if(previous)restoreModalStepFocus(previous);rememberUIRoute();
