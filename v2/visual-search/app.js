@@ -1296,7 +1296,11 @@ function syncHotelFlightSelection(row,listing,preserve=false){
  const price=row.querySelector('.hotel-room-price>strong');if(price)price.textContent=o.pricePending?'Цена уточняется':money(o.total);
  if(o.loading||o.flightsLoading){preview.innerHTML=`<p role="status">${o.loading?'Проверяем цену тура…':'Получаем варианты перелёта…'}</p>`;return;}
  if(o.priceAcceptancePending){preview.innerHTML='';return;}
- if(!o.hotelFlightPreview){preview.innerHTML=`<button type="button" class="text-button" data-action="hotel-flights" data-key="${esc(o.key)}">Выбрать рейсы · необязательно</button>`;return;}
+ if(!o.hotelFlightPreview){
+  const pairSelected=flightPairFor(o)&&!o.pricePending&&!o.quoteError&&!o.flightsError;
+  const label=pairSelected?'Изменить рейсы':'Выбрать рейсы · необязательно';
+  preview.innerHTML=`<button type="button" class="text-button" data-action="hotel-flights" data-key="${esc(o.key)}">${label}</button>`;return;
+ }
  if(preserve&&preview.querySelector('.hotel-flight-inline'))return;
  const key=o.key,raw=o.raw,run=selectionGeneration;
  const current=()=>preview.isConnected&&hotelOfferCheckActive(key)&&selectedOffer?.raw===raw&&selectionGeneration===run;

@@ -36,6 +36,9 @@ module.exports = async function captureCanonicalNextJourney(page, output, viewpo
   const room=page.locator('#modal[open] [data-action="select-hotel-offer"][data-key="demo-flight-24"]');
   await room.waitFor();
   await room.scrollIntoViewIfNeeded();
+  const roomCard=page.locator('#modal[open] .room-offer-choice[data-offer-key="demo-flight-24"]');
+  const roomFlightAction=roomCard.locator('[data-action="hotel-flights"]');
+  assert.equal(await roomFlightAction.textContent(),'Выбрать рейсы · необязательно');
   await frame('hotel');
 
   await action(room);
@@ -49,6 +52,14 @@ module.exports = async function captureCanonicalNextJourney(page, output, viewpo
   await flight.waitFor();
   await action(flight);
   assert.equal(await flight.isChecked(),true);
+  const pairIdentity=option=>option.evaluate(row=>({
+    index:row.dataset.flightIndex,
+    flights:row.dataset.flightSearch,
+    routes:row.querySelector('.flight-compact-routes').textContent.trim(),
+    total:Number(row.dataset.flightPrice)
+  }));
+  const selectedPair=await pairIdentity(page.locator('#tour-flight-options [data-flight-index="2"]'));
+  assert.equal(selectedPair.total,189000);
   await frame('flight');
   await action(page.locator('#modal[open] [data-action="apply-flight"]'));
 
@@ -62,15 +73,31 @@ module.exports = async function captureCanonicalNextJourney(page, output, viewpo
   }
   assert.deepEqual(priceParts,{tour:186400,flight:2600,total:189000});
   assert.equal(await value(footer),189000);
+  const selectedTimes=await application.locator('.summary-flight-times').innerText();
+  assert.match(selectedTimes,/07:10[\s\S]*09:10/);
   await frame('application');
   await breakdown.scrollIntoViewIfNeeded();
   await frame('price');
 
   await action(page.locator('#messenger-entry [data-action="modal-back"]'));
   const retained=page.locator('#modal[open] [data-action="select-hotel-offer"][data-key="demo-flight-24"][aria-pressed="true"]');
-  const offerTotal=page.locator('#modal[open] #detail-total');
-  await retained.or(offerTotal).first().waitFor();
-  if(await offerTotal.isVisible()) assert.equal(await value(offerTotal),189000);
+  await retained.waitFor();
+  assert.equal(await roomFlightAction.textContent(),'Изменить рейсы');
+  const roomTotal=page.locator('#modal[open] #hotel-detail-min');
+  assert.equal(await value(roomTotal),189000);
   await frame('return');
-  return {screen,frames,priceParts,retained:true,supplierRequests:0,leadSent:0};
+
+  await action(roomFlightAction);
+  const reopenedPair=roomCard.locator('.hotel-flight-inline [name="flight-pair"]:checked');
+  await reopenedPair.waitFor();
+  assert.equal(await reopenedPair.inputValue(),selectedPair.index);
+  assert.deepEqual(await pairIdentity(roomCard.locator('.hotel-flight-inline [data-flight-index="2"]')),selectedPair);
+  assert.equal(await value(roomTotal),189000);
+  await frame('retained-flights');
+
+  await action(page.locator('#modal[open] #hotel-detail-offers[data-action="continue-hotel-offer"]'));
+  await application.waitFor();
+  assert.equal(await application.locator('.summary-flight-times').innerText(),selectedTimes);
+  assert.equal(await value(footer),189000);
+  return {screen,frames,priceParts,retained:true,selectedPair,retainedPrice:189000,supplierRequests:0,leadSent:0};
 };
