@@ -107,6 +107,7 @@ on:
   workflow_run:
     workflows:
       - Read TOP500 due time and the next native receipt for PRICE
+      - Read TOP500 native receipt at 21:15 MSK for PRICE
       - Read TOP500 native receipt at 22:45 MSK for PRICE
       - Read TOP500 native receipt for PRICE
     types: [completed]

@@ -2,7 +2,6 @@
 """Execute the collector's real shell with inert SSH/PHP; never query a supplier."""
 import base64
 from datetime import datetime, timedelta, timezone
-import hashlib
 import io
 import json
 import os
@@ -180,9 +179,14 @@ class ExistingCollectorHook(unittest.TestCase):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
         trigger = source.split('\n  workflow_run:\n', 1)[1].split('\n  workflow_dispatch:\n', 1)[0]
         self.assertIn('      - Read TOP500 due time and the next native receipt for PRICE', trigger)
+        self.assertIn('      - Read TOP500 native receipt at 21:15 MSK for PRICE', trigger)
         self.assertIn('      - Read TOP500 native receipt at 22:45 MSK for PRICE', trigger)
         self.assertIn('      - Read TOP500 native receipt for PRICE', trigger)
         self.assertIn('    types: [completed]', trigger)
+        registered = (ROOT / '.github/workflows/price-native-observer-2115.yml').read_text()
+        self.assertIn('name: Read TOP500 native receipt for PRICE\n', registered)
+        self.assertIn("  push:\n    branches: ['ops/price-hook-reviewed-pass-20261117']", registered)
+        self.assertNotIn('\n  schedule:', registered)
         validate = source.split('\n  validate:\n', 1)[1].split('\n  collect-production:\n', 1)[0]
         self.assertIn("github.event.workflow_run.head_sha == '274c8401069f0c8297e2d0ce7d52be0896fbb926'", validate)
         select = workflow_step('Select a current PRICE receipt')
@@ -505,15 +509,10 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         now = int(datetime.now(timezone.utc).timestamp())
         slot = (now - 3) // 900 * 900
         utc = lambda value: datetime.fromtimestamp(value, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-        source = (f"name: {name}\n    if: github.event.before == '{parent}'\n"
-                  f"      slot={slot}\n      const SLOT = {slot};\n      read_only\n")
-        # Isolate a reviewed miniature recipe, then exercise the actual selection shell.
-        normalized = (source.replace(name, '<observer>').replace(parent, '<parent>')
-                      .replace(str(slot), '<slot>').encode())
-        digest = hashlib.sha256(normalized).hexdigest()
-        shell = step_shell('Select a current PRICE receipt').replace(
-            'acd1cd95af3174af4eedd7b0b4e3cb56fcd0e77e54009e9fd52276251b63a7d0', digest)
-        shell = shell.replace('sleep 5', ':')
+        registered = (ROOT / workflow).read_text()
+        source = registered.replace('1796499900', str(slot)).replace(
+            'fd9cd6153fe1002def170801588fbadd02df32cc', parent)
+        shell = step_shell('Select a current PRICE receipt').replace('sleep 5', ':')
         event = self.root / 'workflow-event.json'
         event.write_text(json.dumps({'workflow_run': {'id': origin}}))
         observer = dict(id=origin, workflow_id=441222060, name=name, path=workflow, event='push',
@@ -556,7 +555,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
 
         verify(True)
         verify(False, upstream=dict(observer, run_attempt=2))
-        verify(False, recipe=source.replace('read_only', 'changed_content'))
+        verify(False, recipe=source.replace('checkCollection', 'changedCollection', 1))
         verify(False, terminal=dict(receipt, sql_busy=True))
         verify(False, terminal=dict(receipt, started_at=utc(slot - 1)))
         verify(False, duplicate=True)
