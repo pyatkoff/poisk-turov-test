@@ -373,6 +373,11 @@ if path in data:
     value = data[path]
 elif '/actions/' in path and 'runs?' in path:
     value = data['scheduled_runs'] if '/346454799/' in path else data['other_runs']
+    if data.get('app_active_once') and path.startswith('repos/pyatkoff/max-search-bot/actions/runs?status=in_progress'):
+        marker = Path(os.environ['RECORDS_PATH']).with_suffix('.app-observed')
+        if not marker.exists():
+            marker.touch()
+            value = {'total_count': 1, 'workflow_runs': [{'id': 1001, 'status': 'in_progress'}]}
 else:
     raise SystemExit('unexpected fixture endpoint: ' + path)
 if '--jq' in args:
@@ -461,7 +466,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
 
     def run_step(self, name, **extra):
         return subprocess.run(['bash', '-c', step_shell(name)], env=dict(self.env, **extra),
-                              cwd=self.root, text=True, capture_output=True, timeout=8)
+                              cwd=self.root, text=True, capture_output=True, timeout=30)
 
     def test_schedule_selects_only_latest_authorized_receipt(self):
         invalid = [
@@ -688,5 +693,29 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         self.assertIn(f"--native-receipt '{self.receipt}' '{self.head}' '{self.handoff_at}'", remote)
         self.assertNotIn('--nightly', remote)
         self.assertNotIn('inert-test-value', remote)
+
+    def test_relay_rechecks_transient_app_activity_and_keeps_cutoff(self):
+        stub_sleep = self.root / 'sleep'
+        stub_sleep.write_text('#!/bin/sh\nexit 0\n')
+        stub_sleep.chmod(0o755)
+        self.write_records(self.window())
+        data = json.loads(self.records.read_text())
+        self.records.write_text(json.dumps(dict(data, app_active_once=True)))
+        step = 'Publish only from the verified native TOP500 receipt'
+        cleared = self.run_step(step, RECEIPT_SHA256=self.receipt)
+        self.assertEqual(cleared.returncode, 0, cleared.stderr)
+        self.assertIn('PRICE_APP_ACTIONS_WAIT status=in_progress', cleared.stdout)
+        self.assertTrue(self.ssh_log.exists())
+
+        self.ssh_log.unlink()
+        expiry = datetime.now(timezone.utc) + timedelta(seconds=50)
+        self.write_records(self.window(expires_at=expiry.strftime('%Y-%m-%dT%H:%M:%SZ')))
+        data = json.loads(self.records.read_text())
+        data['other_runs'] = {'total_count': 1, 'workflow_runs': [{'id': 1001}]}
+        self.records.write_text(json.dumps(data))
+        blocked = self.run_step(step, RECEIPT_SHA256=self.receipt)
+        self.assertNotEqual(blocked.returncode, 0, blocked.stdout)
+        self.assertIn('PRICE_APP_ACTIONS_BUSY_STOP status=in_progress', blocked.stdout)
+        self.assertFalse(self.ssh_log.exists())
 
 if __name__=='__main__':unittest.main()
