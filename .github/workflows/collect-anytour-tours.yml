@@ -409,7 +409,9 @@ jobs:
               | $native[0].id' <<< "$jobs")"
             [[ "$native_job" =~ ^[1-9][0-9]*$ ]]
             log="$RUNNER_TEMP/native-price-observer.log"
-            gh api "repos/$repo/actions/jobs/$native_job/logs" > "$log"
+            # Actions logs contain ANSI step decorations. Keep raw bytes in a file
+            # and accept only an exact terminal record, never replay the log to stdout.
+            gh api "repos/$repo/actions/jobs/$native_job/logs" --allow-escape-sequences > "$log"
             terminal="$(python3 - "$log" "$slot" <<'PY'
           import json, re, sys, time
           from datetime import datetime

@@ -393,6 +393,8 @@ else:
 if '--jq' in args:
     subprocess.run(['jq', '-r', args[args.index('--jq') + 1]], input=json.dumps(value), text=True, check=True)
 elif path.endswith('/logs'):
+    if '\x1b' in value and '--allow-escape-sequences' not in args:
+        raise SystemExit('the response contains terminal escape sequences')
     sys.stdout.write(value)
 else:
     print(json.dumps(value))
@@ -528,7 +530,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                        source_counts_usable=True, sql_busy=False)
 
         def verify(accepted, *, upstream=observer, recipe=source, terminal=receipt, owner=origin, duplicate=False):
-            logs = 'step prints PHP emit(\'NATIVE_SLOT_TERMINAL \', ...)\n'
+            logs = f"{utc(now)} \x1b[36;1mPHP emit('NATIVE_SLOT_TERMINAL ', ...)\x1b[0m\n"
             row = f'{utc(now)} NATIVE_SLOT_TERMINAL {json.dumps(terminal)}\n'
             logs += row * (2 if duplicate else 1)
             self.write_records(self.window(observer_run_id=owner, expires_at=utc(now + 60)))
