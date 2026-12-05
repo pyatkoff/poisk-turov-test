@@ -1,0 +1,28 @@
+diff --git a/data.js b/data.js
+--- a/data.js
++++ b/data.js
+@@ -855,7 +855,7 @@
+     if(selectedMeals.length&&!selectedMeals.includes(mealName)){onReject?.('selected_meal');return null;}
+     const flight=String(tour.flight_type||'').toLowerCase(),offerIdentityDigest=await digestRef(offerRef);
+     return {id:offerRef,offerRef,offerIdentityDigest,searchRef,provider:'anex',price:total,date:day,nights,
+-      meal:{name:mealName},roomType:text(tour.room)||'Номер уточняется',placement:'',
++      meal:{name:mealName},anexSourceMeal:text(tour.meal),roomType:text(tour.room)||'Номер уточняется',placement:'',
+       ...(plan?{searchMealPlan:Object.freeze({id:plan.id,code:plan.code,nameRu:plan.nameRu}),searchMealPlanSource:plan.source,searchMealPlanRevision:plan.revision}:{}),
+       operator:{name:'ANEX'},isCharter:flight==='charter'?true:flight==='regular'?false:undefined,
+       cachedListing:false,selectionEnabled:false,finalPriceVerified:false,anexKind:String(tour.kind||''),
+diff --git a/messenger-context-v1.js b/messenger-context-v1.js
+--- a/messenger-context-v1.js
++++ b/messenger-context-v1.js
+@@ -76,7 +76,11 @@
+     const base=readContext({...input,application:undefined,price:{state:'unknown',currency:'RUB',description:''}},capturedAt,now,helpers);
+     const binding=JSON.stringify([base.value,money(o.total),r.offerRef,r.searchRef,r.generation,r.localHotelId,r.choiceRef]);
+     const value=base.value;
+-    value.stay={room:text(r.room,500),meal:text(r.meal,300),placement:text(o.placement,500),operator:text(r.operator,300)};
++    // The producer keeps the linked legacy ID, while Search3 renders the AnyTour ID.
++    if(verified)value.hotel.uiId=r.localHotelId;
++    // Compare the retained supplier terms. The receipt still displays the catalogue labels.
++    const sourceRoom=verified?text(raw.roomType,500):'',sourceMeal=verified?text(raw.anexSourceMeal,300):'';
++    value.stay={room:sourceRoom||text(r.room,500),meal:sourceMeal||text(r.meal,300),placement:text(o.placement,500),operator:text(r.operator,300)};
+     if(!value.stay.meal||!value.stay.operator)invalid();
+     value.flights=verified?{state:'selected',outward:[{label:text(r.flights[0].name,1000)}],inward:[{label:text(r.flights[1].name,1000)}]}
+       :{state:'manager-deferred',outward:[],inward:[]};
