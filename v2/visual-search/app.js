@@ -3016,9 +3016,13 @@ function replaceFlightHistoryStep(renderTour){
 }
 function cancelFlightPicker(){
  if(modalType!=='flights'||!flightDraft)return;
- if(modalHistory.length){modalBack();return;}
- flightDraft=null;
- replaceFlightHistoryStep(renderRealOffer);
+ if(!modalHistory.length){
+  flightDraft=null;
+  replaceFlightHistoryStep(renderRealOffer);
+  return;
+ }
+ modalBack();
+ if(modalType!=='flights')flightDraft=null;
 }
 function applyFlightPair(){
  if(!flightDraft||terminalOfferQuote(flightDraft.base))return;
