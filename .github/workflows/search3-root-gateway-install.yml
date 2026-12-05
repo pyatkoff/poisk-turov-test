@@ -2,7 +2,7 @@ name: Install checked Search3 root gateway
 on:
   pull_request:
     branches: [main]
-    paths: ['.github/workflows/search3-root-gateway-install.yml','scripts/deploy/search3_root_gateway_install.py','scripts/deploy/search3_root_gateway_inspect.py','scripts/deploy/search3_root_gateway_incident.py','tests/search3_root_gateway_install_test.py','scripts/deploy/search3_root_gateway_live_check.py','tests/search3_root_gateway_live_check_test.py','tests/search3_production_readiness_inspect_test.py','scripts/deploy/search3_public_install.py','tests/search3_public_install_test.py','scripts/deploy/search3_public_age_recovery.py','scripts/deploy/search3_public_age_recovery.patch','scripts/deploy/search3_public_age_recovery_build.cjs','tests/search3_public_age_recovery_test.py','scripts/deploy/search3_public_anex_5386.py','scripts/deploy/search3_public_anex_5386.patch','scripts/deploy/search3_public_anex_5386_build.cjs','tests/search3_public_anex_5386_test.py','.github/workflows/deploy-anytoour.yml','tests/anytoour_production_deploy_guard_test.py']
+    paths: ['.github/workflows/search3-root-gateway-install.yml','scripts/deploy/search3_root_gateway_install.py','scripts/deploy/search3_root_gateway_inspect.py','scripts/deploy/search3_root_gateway_incident.py','tests/search3_root_gateway_install_test.py','scripts/deploy/search3_root_gateway_live_check.py','tests/search3_root_gateway_live_check_test.py','tests/search3_production_readiness_inspect_test.py','scripts/deploy/search3_public_install.py','tests/search3_public_install_test.py','scripts/deploy/search3_public_age_recovery.py','scripts/deploy/search3_public_age_recovery.patch','scripts/deploy/search3_public_age_recovery_build.cjs','tests/search3_public_age_recovery_test.py','scripts/deploy/search3_public_anex_5386.py','scripts/deploy/search3_public_anex_5386.patch','scripts/deploy/search3_public_anex_5386_build.cjs','tests/search3_public_anex_5386_test.py','scripts/deploy/search3_public_anex_5423.py','scripts/deploy/search3_public_anex_5423.patch','scripts/deploy/search3_public_anex_5423_build.cjs','tests/search3_public_anex_5423_test.py','.github/workflows/deploy-anytoour.yml','tests/anytoour_production_deploy_guard_test.py']
   issue_comment:
     types: [created]
 permissions: {contents: read}
@@ -228,6 +228,80 @@ jobs:
         with:
           name: 'search3-public-anex-5386-${{ github.run_id }}-${{ github.run_attempt }}'
           path: '${{ runner.temp }}/search3-public-anex-5386/evidence.json'
+          if-no-files-found: warn
+          retention-days: 30
+
+  search3-anex-5423-public-contracts:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: {ref: '${{ github.event.pull_request.head.sha }}', persist-credentials: false}
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: be5d04ea6580a51e046eeec5d0a2da3b846725c2
+          path: anex-5386-baseline
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/build/search3-js/
+            /v2/visual-search/app.js
+            /v2/visual-search/styles.css
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: {node-version: '22'}
+      - run: |
+          npm ci --prefix anex-5386-baseline/scripts/build/search3-js --ignore-scripts --no-audit --no-fund
+          node scripts/deploy/search3_public_anex_5423_build.cjs anex-5386-baseline "$RUNNER_TEMP/search3-public-anex-5423-build"
+          python3 tests/search3_public_anex_5423_test.py
+  search3-anex-5423-public-install:
+    concurrency: {group: deploy-anytoour-production, cancel-in-progress: false}
+    if: >-
+      github.repository == 'pyatkoff/poisk-turov-test' && github.ref == 'refs/heads/main' &&
+      github.workflow_ref == 'pyatkoff/poisk-turov-test/.github/workflows/search3-root-gateway-install.yml@refs/heads/main' &&
+      github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' && github.run_attempt == 1 &&
+      github.event_name == 'issue_comment' && github.event.action == 'created' &&
+      github.event.issue.number == 1646 && !github.event.issue.pull_request &&
+      github.event.comment.user.id == 226193297 && github.event.comment.author_association == 'OWNER' &&
+      (github.event.comment.body == format('/update-search3-anex-5423 {0} public-search3-anex-5423-v1', github.sha) ||
+       (startsWith(github.event.comment.body, format('/rollback-search3-anex-5423 {0} ', github.sha)) &&
+        endsWith(github.event.comment.body, ' public-search3-anex-5423-rollback-v1')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {contents: read, issues: read, checks: read, actions: read, pull-requests: read}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: {ref: '${{ github.sha }}', persist-credentials: false}
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        if: startsWith(github.event.comment.body, '/update-search3-anex-5423 ')
+        with:
+          ref: be5d04ea6580a51e046eeec5d0a2da3b846725c2
+          path: anex-5386-baseline
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/build/search3-js/
+            /v2/visual-search/app.js
+            /v2/visual-search/styles.css
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: startsWith(github.event.comment.body, '/update-search3-anex-5423 ')
+        with: {node-version: '22'}
+      - if: startsWith(github.event.comment.body, '/update-search3-anex-5423 ')
+        run: |
+          npm ci --prefix anex-5386-baseline/scripts/build/search3-js --ignore-scripts --no-audit --no-fund
+          node scripts/deploy/search3_public_anex_5423_build.cjs anex-5386-baseline "$RUNNER_TEMP/search3-public-anex-5423-build"
+      - run: python3 tests/search3_public_anex_5423_test.py
+      - env:
+          GH_TOKEN: '${{ github.token }}'
+          PREVIEW_HOST: '${{ secrets.ANYTOOUR_DEPLOY_HOST }}'
+          PREVIEW_USER: '${{ secrets.ANYTOOUR_DEPLOY_USER }}'
+          PREVIEW_KEY: '${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}'
+        run: python3 scripts/deploy/search3_public_anex_5423.py
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 'search3-public-anex-5423-${{ github.run_id }}-${{ github.run_attempt }}'
+          path: '${{ runner.temp }}/search3-public-anex-5423/evidence.json'
           if-no-files-found: warn
           retention-days: 30
 
