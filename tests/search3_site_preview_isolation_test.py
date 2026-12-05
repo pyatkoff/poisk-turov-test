@@ -21,7 +21,13 @@ class IsolationTest(unittest.TestCase):
                 shutil.copyfile(ROOT / "v2" / name, target)
             shutil.copyfile(payload / "index.php", payload / "search-page-v2.php")
             shutil.copyfile(payload / "home-entry-v1.php", payload / "index.php")
+            visual_assets = ("visual-search/app.js", "visual-search/styles.css")
+            (payload / "visual-search").mkdir()
+            for name in visual_assets:
+                shutil.copyfile(ROOT / "v2" / name, payload / name)
             module.isolate(payload)
+            for name in visual_assets:
+                self.assertEqual((payload / name).read_bytes(), (ROOT / "v2" / name).read_bytes(), name)
             search = (payload / "search-page-v2.php").read_text()
             for forbidden in ("$bitrixProlog", "$siteConf", "v2_metrika_counter_id()", "web-consultant/widget.js"):
                 self.assertNotIn(forbidden, search)
