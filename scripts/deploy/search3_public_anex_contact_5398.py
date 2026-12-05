@@ -7,6 +7,7 @@ import subprocess
 
 import search3_public_anex_5423 as predecessor
 from search3_public_anex_5423 import previous
+from search3_public_anex_5386 import check_main
 from search3_root_gateway_inspect import (
     AGE_RECOVERY_ISSUE, AGE_RECOVERY_OPERATION, AGE_RECOVERY_PREFIX, readiness_event,
 )
@@ -22,10 +23,10 @@ BROWSER = 47223747422
 ARTIFACT = 15783221348
 ARCHIVE = 'ffc39ddd680def85b504130ccc79d96a810381a4c27c05eba45f1471b1c7d8ff'
 PREDECESSOR_RUN = 47575097442
-OFFER = 'public-search3-anex-contact-5398-v1'
-INVERSE = 'public-search3-anex-contact-5398-rollback-v1'
-APPLY_COMMAND = '/update-search3-anex-contact-5398'
-UNDO_COMMAND = '/rollback-search3-anex-contact-5398'
+OFFER = 'public-search3-anex-contact-5398-r2'
+INVERSE = 'public-search3-anex-contact-5398-r2-rollback'
+APPLY_COMMAND = '/update-search3-anex-contact-5398-r2'
+UNDO_COMMAND = '/rollback-search3-anex-contact-5398-r2'
 JOB = 'search3-anex-contact-5398-public-install'
 CONTRACT_JOB = 'search3-anex-contact-5398-public-contracts'
 DATA = 'prototype-search/data.js'
@@ -146,7 +147,7 @@ def run():
         ident, original, command = identity(event, os.environ)
         evidence.update(ident, predecessor_run=PREDECESSOR_RUN, source_artifact=ARTIFACT, next_release=RELEASE)
         control = ident['control_source']
-        predecessor.check_main(control)
+        check_main(control)
         previous.check_journal(ident, command)
         if original:
             accepted = original_install(original)
@@ -175,7 +176,7 @@ def run():
                    '-o', 'GlobalKnownHostsFile=/dev/null', '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes',
                    '-o', 'ConnectTimeout=15']
         previous.check_journal(ident, command)
-        predecessor.check_main(control)
+        check_main(control)
         evidence.update(status='unknown_no_replay', ssh_requested=True)
         root.home_finish_checkpoint(work, evidence)
         output = root.carrier.run(['ssh', *options, user+'@'+host, 'python3 -I -S -B -'],
