@@ -2454,8 +2454,10 @@ function refreshProviderQuoteExpiry(){
  clearTimeout(providerQuoteExpiryTimer);providerQuoteExpiryTimer=null;
  if(typeof document==='undefined')return;
  const modal=$('#modal');if(!modal?.open)return;
- const offer=selectedOffer,view=retainedProviderView(offer),deadline=view?.result?.expiresAt;
- if(!['andromeda-flights','andromeda-verified','provider-application','anex-quote','anex-application'].includes(modalType)||!Number.isSafeInteger(deadline))return;
+ const offer=selectedOffer,view=retainedProviderView(offer);
+ const tourvisorContact=modalType==='selected-tour'&&offer?.provider==='tourvisor'&&messengerUi&&messengerActive(messengerUi);
+ const deadline=tourvisorContact?messengerUi.priceExpiresAt:view?.result?.expiresAt;
+ if(!Number.isSafeInteger(deadline)||!tourvisorContact&&!['andromeda-flights','andromeda-verified','provider-application','anex-quote','anex-application'].includes(modalType))return;
  const remaining=deadline*1000-Date.now();
  if(remaining>0){providerQuoteExpiryTimer=setTimeout(refreshProviderQuoteExpiry,Math.min(remaining,2147483647));return;}
  if(modal.dataset.quoteExpired==='1')return;
@@ -2464,7 +2466,7 @@ function refreshProviderQuoteExpiry(){
  const form=$('#prototype-lead-form'),consent=form?.elements.consent;
  if(consent){consent.checked=false;consent.dispatchEvent(new Event('input',{bubbles:true}));delete form.dataset.checked;}
  for(const input of $$('[name="andromeda-outbound"],[name="andromeda-return"],[name="anex-package-choice"]'))input.disabled=true;
- for(const button of $$('#modal [type="submit"],#modal [data-action="apply-andromeda-flights"],#modal [data-action="anex-package-calculate"],#modal [data-action="edit-anex-flights"],#modal [data-action="edit-andromeda-flights"]'))button.disabled=true;
+ for(const button of $$('#modal [type="submit"],#modal [data-action="apply-andromeda-flights"],#modal [data-action="anex-package-calculate"],#modal [data-action="edit-anex-flights"],#modal [data-action="edit-andromeda-flights"],#modal [data-action="contact-flights"]'))button.disabled=true;
  const total=$('#modal-body .price-line.total strong');if(total)total.textContent='Срок истёк';
  const priceStatus=$('#modal-body .price-line.total span');if(priceStatus)priceStatus.textContent='Цена больше не подтверждена';
  const assurance=$('#modal-body .price-assurance');if(assurance)assurance.textContent='Эта цена больше не подтверждена.';
@@ -2476,9 +2478,16 @@ function refreshProviderQuoteExpiry(){
  // Keep the contact step's heading stable; the alert and footer announce expiry
  // without moving the active field when enlarged text changes the title height.
  if(!form)$('#modal-title').textContent='Цена требует проверки';
- body.insertAdjacentHTML('beforeend',`<p id="provider-price-expiry" class="error-text" role="alert">Срок подтверждения цены истёк. Выберите другой тур или выполните новый поиск.${form?' Контакты сохранены.':''}</p>`);
- $('#modal-footer').innerHTML=offerDetailFooterHTML({total:null,pricePending:true},`<button class="primary" data-action="all-offers" data-id="${offer.hotelId}">К вариантам тура</button>`,'Срок подтверждения цены истёк');
- if(modalType==='anex-application'&&messengerUi)renderMessenger(messengerUi,{state:'expired'});
+ const expiryText=tourvisorContact?'Срок проверки цены истёк':'Срок подтверждения цены истёк';
+ const phoneAction=tourvisorContact?$('#messenger-entry [data-action="messenger-phone"]'):null;
+ if(phoneAction)phoneAction.hidden=true;
+ if(!tourvisorContact)body.insertAdjacentHTML('beforeend',`<p id="provider-price-expiry" class="error-text" role="alert">${expiryText}. Выберите другой тур или выполните новый поиск.${form?' Контакты сохранены.':''}</p>`);
+ else if(form&&!form.closest('[hidden]'))body.insertAdjacentHTML('beforeend','<p id="provider-price-expiry" class="error-text" role="alert">Срок проверки цены истёк. Контакты сохранены.</p>');
+ const recovery=`<button class="primary" data-action="all-offers" data-id="${offer.hotelId}">К вариантам тура</button>`;
+ $('#modal-footer').innerHTML=tourvisorContact
+  ?`<div class="footer-total"><span>Цена за всех туристов</span><strong>Требует проверки</strong><small class="footer-price-status">${expiryText}</small></div>${recovery}`
+  :offerDetailFooterHTML({total:null,pricePending:true},recovery,expiryText);
+ if(messengerUi&&messengerActive(messengerUi))renderMessenger(messengerUi,{state:'expired'});
  // Keep contact input nodes and their viewport position. A removed footer action
  // receives the existing recovery action, without moving an active contact field.
  restoreFocus(focus,$('#modal-footer [data-action="all-offers"]'),modal);body.scrollTop=scroll;
@@ -3254,9 +3263,18 @@ function renderMessenger(ui,result){
   ui.scope.querySelector('#messenger-check').hidden=true;
   return;
  }
- const current=messengerOwners.selection.isCurrent(ui.snapshot),quoteExpired=$('#modal').dataset?.quoteExpired==='1';
+ const modal=$('#modal'),tourvisor=ui.snapshot.source==='tourvisor';
+ const matched=result.observation&&sameMessengerReview(result.observation,ui.snapshot);
+ if(tourvisor&&modal.dataset?.quoteExpired!=='1'){
+  // The prepared observation supplies the deadline when the UI quote has none.
+  const deadlines=[ui.snapshot.price.expiresAt,matched?result.observation.price.expiresAt:null,ui.priceExpiresAt].filter(Number.isSafeInteger);
+  const observedPriceExpired=result.state==='expired'&&!result.observation;
+  ui.priceExpiresAt=observedPriceExpired?0:deadlines.length?Math.min(...deadlines):null;
+  refreshProviderQuoteExpiry();
+ }
+ const current=messengerOwners.selection.isCurrent(ui.snapshot),quoteExpired=modal.dataset?.quoteExpired==='1';
  const state=quoteExpired?'expired':current?result.state:'stale';
- const matched=result.observation&&sameMessengerReview(result.observation,ui.snapshot),ready=matched&&['prepared','ready'].includes(state);
+ const ready=matched&&['prepared','ready'].includes(state);
  for(const button of ui.scope.querySelectorAll('[data-action="messenger-open"]'))button.disabled=!ready||ui.busy;
  const messages={preparing:'Подготавливаем переход…',pending:'Подготавливаем ссылку…',prepared:'Выбранный тур готов к передаче.',ready:'Выбранный тур готов к передаче.',
   unknown:'Пока не удалось подтвердить переход. Проверьте его состояние.',missing:'Переход не подтверждён. Можно выбрать другой способ связи.',
@@ -3275,7 +3293,7 @@ function renderMessenger(ui,result){
  }
  const reason=state==='unavailable'?reasonMessages[result.failure?.code]:null;
  const status=ui.scope.querySelector('#messenger-status');
- status.textContent=quoteExpired?'Срок подтверждения цены истёк. Вернитесь к вариантам тура.'
+ status.textContent=quoteExpired?(tourvisor?'Срок проверки цены истёк. Вернитесь к вариантам тура.':'Срок подтверждения цены истёк. Вернитесь к вариантам тура.')
   :matched||!result.observation?reason||messages[state]||messages.unavailable:'Условия тура изменились. Вернитесь к выбору тура.';
  const check=ui.scope.querySelector('#messenger-check');
  // A status check needs an existing operation. Do not disguise another freeze as a check.

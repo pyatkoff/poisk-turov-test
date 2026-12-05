@@ -10,7 +10,7 @@ const plain=x=>JSON.parse(JSON.stringify(x)),id='f'.repeat(32),csrf='a'.repeat(6
 const defer=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 async function spin(check){for(let i=0;i<150;i++){if(check())return;await Promise.resolve();}throw Error('fixture did not settle');}
 function setup(route,{tv=false,manager=false,publicMode=false,review=false}={}){
-  const input=tv?old.owner.tourvisorFixture(manager):old.owner.applicationFixture(true,'anex_quote:'+'c'.repeat(64)),calls=[],navigation=[],buttons=[{disabled:true},{disabled:true}],submit={hidden:true},phoneInput={value:'',focuses:0,focus(){this.focuses++;}},nodes={
+  const input=tv?old.owner.tourvisorFixture(manager):old.owner.applicationFixture(true,'anex_quote:'+'c'.repeat(64)),calls=[],navigation=[],expiryDeadlines=[],buttons=[{disabled:true},{disabled:true}],submit={hidden:true},phoneInput={value:'',focuses:0,focus(){this.focuses++;}},nodes={
     '#messenger-methods':{hidden:false},'#messenger-phone':{hidden:true},'#messenger-status':{textContent:''},'#messenger-check':{hidden:true,disabled:false},'[name="phone"]':phoneInput};
   const scope={isConnected:true,querySelector:key=>nodes[key],querySelectorAll:()=>buttons},modal={open:true},body={scrollTop:0};
   const retained=tv?null:{type:'anex-quote',choice:input.application.choiceRef,pending:false,error:'',sealed:false,result:{state:'quote_verified',finalPrice:{amount:input.application.price}}};
@@ -31,9 +31,9 @@ function setup(route,{tv=false,manager=false,publicMode=false,review=false}={}){
     delete data.messengerHandoff;}
   ctx=vm.createContext({window,data,selectedOffer:input.offer,anexApplicationDraft:input.application,selectionGeneration:input.revision,modalType:tv?'selected-tour':'anex-application',
     leadReadyOffer:o=>o,flightPairFor:o=>o.flightChoiceId===null?null:o.variants?.[Number(o.flightChoiceId)],
-    selectedTourHotel:()=>input.hotel,retainedProviderView:()=>retained,$:key=>key==='#modal'?modal:key==='#modal-body'?body:key==='#messenger-entry'?scope:key==='[data-messenger-phone-submit]'?submit:null});
-  vm.runInContext(app.slice(start,end)+'\nglobalThis.test={available:messengerAvailable,markup:messengerContactHTML,bind:bindMessenger,open:messengerOpen,phone:messengerPhone,check:messengerCheck,snapshot:()=>messengerUi?.snapshot};',ctx);
-  return {ctx,window,data,input,calls,navigation,buttons,submit,phoneInput,nodes,scope,modal,body,retained,test:ctx.test,settled:()=>spin(()=>buttons.every(b=>!b.disabled))};
+    selectedTourHotel:()=>input.hotel,retainedProviderView:()=>retained,refreshProviderQuoteExpiry:()=>expiryDeadlines.push(ctx.test.priceDeadline()),$:key=>key==='#modal'?modal:key==='#modal-body'?body:key==='#messenger-entry'?scope:key==='[data-messenger-phone-submit]'?submit:null});
+  vm.runInContext(app.slice(start,end)+'\nglobalThis.test={available:messengerAvailable,markup:messengerContactHTML,bind:bindMessenger,open:messengerOpen,phone:messengerPhone,check:messengerCheck,snapshot:()=>messengerUi?.snapshot,priceDeadline:()=>messengerUi?.priceExpiresAt};',ctx);
+  return {ctx,window,data,input,calls,navigation,expiryDeadlines,observation:()=>observation,buttons,submit,phoneInput,nodes,scope,modal,body,retained,test:ctx.test,settled:()=>spin(()=>buttons.every(b=>!b.disabled))};
 }
 const tests=[];const test=(name,fn)=>tests.push({name,fn});
 test('Actual config enables only the explicitly marked original NEXT live entry',async()=>{
@@ -157,6 +157,8 @@ test('Actual TV selected-tour entry freezes manager or exact-pair context before
   const x=setup(undefined,{tv:true,manager});assert.equal(x.test.available(x.input.offer),true);x.test.bind();await x.settled();
   assert.deepEqual(x.calls.map(c=>c.action),['handoff_token','handoff_freeze']);assert.deepEqual(x.calls[1].fields,{...plain(x.input.selector),csrf});
   assert.equal(x.test.snapshot().flights.state,manager?'manager-deferred':'selected');assert.equal(x.test.snapshot().price.finalPriceVerified,false);
+  const deadlines=[x.test.snapshot().price.expiresAt,x.observation().price.expiresAt].filter(Number.isSafeInteger);
+  assert.equal(x.expiryDeadlines.at(-1),Math.min(...deadlines),'the browser schedules expiry using the retained price deadline');
   x.test.phone(true);x.phoneInput.value='TV draft';x.test.phone(false);assert.equal(x.phoneInput.value,'TV draft');
   await x.test.open('max');assert.deepEqual(x.navigation,[links.max]);assert.equal(x.calls.filter(c=>c.action==='handoff_create').length,1);
  }
