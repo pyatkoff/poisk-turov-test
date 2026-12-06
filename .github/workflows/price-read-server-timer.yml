@@ -1,4 +1,4 @@
-name: Read server load ownership without writing
+name: Locate the APP HTTPS stall across nginx and Apache
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '5c547f796869713d9c4a643828aa67e75dee3cd0'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '0d6d84c174c1402f095f90068649a429118375ab'
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -46,11 +46,18 @@ jobs:
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
           ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/timeout 45s /bin/bash -s' <<'READ'
           set -uo pipefail
-          cpu=$(ps -eo comm=,stat=,pcpu= | awk '{n[$1]++;cpu[$1]+=$3;s=substr($2,1,1);state[$1 SUBSEP s]++} END{for(k in n){d=state[k SUBSEP "D"]+0;r=state[k SUBSEP "R"]+0;printf "%.1f|%s|%d|R%d|D%d\n",cpu[k],k,n[k],r,d}}' | sort -t'|' -k1,1nr | head -n 12 | tr '\n' ',' || true)
-          blocked=$(ps -eo comm=,stat=,wchan= | awk 'substr($2,1,1)=="D"{c[$1 "|" $3]++}END{for(k in c)printf "%s=%d,",k,c[k]}' || true)
-          runners=$(ps -eo comm=,stat= | awk '$1 ~ /^(php|python3|node|mysqld|mariadbd|ollama|llama|qwen)/{c[$1]++; if(substr($2,1,1)=="R")r[$1]++}END{for(k in c)printf "%s:%d:R%d,",k,c[k],r[k]+0}' || true)
-          load=$(awk '{print $1","$2","$3}' /proc/loadavg)
-          printf 'PRICE_SERVER_LOAD top=%q blocked=%q selected=%q load=%q\n' "$cpu" "$blocked" "$runners" "$load"
+          host=app.anytoour.ru
+          probe() { local label=$1; shift; local result rc=0; result=$(curl --silent --output /dev/null --connect-timeout 2 --max-time 5 --write-out 'code=%{response_code},http=%{http_version},tls=%{time_appconnect},first=%{time_starttransfer},total=%{time_total}' "$@" 2>/dev/null) || rc=$?; printf 'PRICE_HTTPS_PROBE name=%s rc=%s %s\n' "$label" "$rc" "$result"; }
+          for name in nginx apache2 php8.3-fpm; do printf 'PRICE_WEB_UNIT %s %s\n' "$name" "$(systemctl show "$name" --property=ActiveState,SubState,MainPID --value | paste -sd, -)"; done
+          if command -v sudo >/dev/null && sudo -n -l -- /usr/bin/systemctl reload nginx >/dev/null 2>&1; then echo PRICE_NGINX_RELOAD_ALLOWED=yes; else echo PRICE_NGINX_RELOAD_ALLOWED=no; fi
+          if [ "$(id -u)" = 0 ]; then echo PRICE_SSH_ROLE=root; else echo PRICE_SSH_ROLE=deploy; fi
+          ips=$(ss -H -ltn 'sport = :443' | awk '{sub(/:443$/, "", $4); print $4}' | paste -sd, -); printf 'PRICE_443_LISTENERS %s\n' "${ips:-none}"
+          bound=$(ss -H -ltn 'sport = :443' | awk '$4 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:443$/{sub(/:443$/, "", $4);print $4;exit}');
+          probe public_http1 --http1.1 --head "https://$host/"
+          probe public_http2 --head "https://$host/"
+          if [ -n "$bound" ]; then probe bound_nginx --http1.1 --head --resolve "$host:443:$bound" "https://$host/"; fi
+          for port in 80 8080; do probe "local_$port" --http1.1 --head -H "Host: $host" "http://127.0.0.1:$port/poisk-turov/"; if [ -n "$bound" ]; then probe "bound_$port" --http1.1 --head -H "Host: $host" "http://$bound:$port/poisk-turov/"; fi; done
+          journalctl -u nginx --since '-3 min' -q --no-pager 2>/dev/null | awk '{l=tolower($0);if(l~/upstream.*(timed out|connect\(\) failed)/)u++;if(l~/too many open files|worker_connections.*not enough/)w++}END{printf "PRICE_NGINX_ERRORS upstream=%d exhaustion=%d\n",u,w}'
           READ
       - name: Remove runner connection files
         if: always()
