@@ -2,6 +2,7 @@
 """Execute the collector's real shell with inert SSH/PHP; never query a supplier."""
 import base64
 from datetime import datetime, timedelta, timezone
+import hashlib
 import io
 import json
 import os
@@ -93,8 +94,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = '78fed153c9aa23e43d7f0c2e66b47e0619d693526b56a2c3fd6dd9f2ce8a4464'
-        self.assertEqual(source.count('ref: 7e94a0d3ddf2f7bceff65c6e0d256409d2efc6c9'), 2)
+        expected = 'bcb2223598a41277faddb814b8db7f8fb3da93ebbf0fe7879736be3ededeca70'
+        self.assertEqual(source.count('ref: e763e49b688c03bc5fbf815464632dceb08e17d6'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -109,6 +110,7 @@ class ExistingCollectorHook(unittest.TestCase):
             '45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a',
             '3e4f565d83660372236485ec628f8bdacd64517381eec6e9e5e5c26726df72e5',
             'effa88e89d10dc032d5590ec36665e8eafd11dfc009f490812c16b30bfff400c',
+            'bcb2223598a41277faddb814b8db7f8fb3da93ebbf0fe7879736be3ededeca70',
             '78fed153c9aa23e43d7f0c2e66b47e0619d693526b56a2c3fd6dd9f2ce8a4464',
         ])
         self.assertIn("'bundle_sha256'=>$publisher", registered)
@@ -172,12 +174,12 @@ class ExistingCollectorHook(unittest.TestCase):
         self.assertIn('PRICE_NATIVE_WINDOW ', fallback)
         after_checks = fallback.split('          done\n', 1)[1]
         before_ssh = after_checks.split('          remote=', 1)[0]
-        self.assertIn('.workflow_sha == $workflow and .bundle_sha256 == $bundle', fallback)
+        self.assertIn('.workflow_sha == $workflow and (.bundle_sha256 == $bundle or .bundle_sha256 == $previous)', fallback)
         self.assertIn('.purpose == "native-top500-price"', fallback)
         self.assertIn("'PRICE_AUTHORITY_REQUEST '", after_checks)
         self.assertIn("['ssh', *ssh_options, target, remote]", after_checks)
         self.assertIn("child.stdin.flush()", after_checks)
-        self.assertIn("'$RECEIPT_SHA256' '$GITHUB_SHA' '$handoff_updated'", after_checks)
+        self.assertIn("'$RECEIPT_SHA256' '$GITHUB_SHA' '$authority_revision'", after_checks)
         self.assertIn('repos/$repo/git/ref/heads/main', before_ssh)
         self.assertIn('repos/$app/issues/1566', before_ssh)
         self.assertIn('          verify_feed_permit\n', before_ssh)
@@ -363,7 +365,7 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
 class NativeWindowRouting(unittest.TestCase):
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = '78fed153c9aa23e43d7f0c2e66b47e0619d693526b56a2c3fd6dd9f2ce8a4464'
+    bundle = 'bcb2223598a41277faddb814b8db7f8fb3da93ebbf0fe7879736be3ededeca70'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -474,13 +476,20 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         window.update(changes)
         return 'PRICE_NATIVE_WINDOW ' + json.dumps(window)
 
+    def standing(self, **changes):
+        expiry = datetime.now(timezone.utc) + timedelta(days=1)
+        policy = dict(state='active', scope='price-1000-and-baseline-85',
+                      expires_at=expiry.strftime('%Y-%m-%dT%H:%M:%SZ'))
+        policy.update(changes)
+        return 'PRICE_NATIVE_POLICY ' + json.dumps(policy)
+
     def write_records(self, body, *, feed='FEED55_PERMIT_NONE', actor='pyatkoff', scheduled_ids=()):
         rows = [{'id': run, 'status': 'in_progress', 'event': 'schedule'} for run in scheduled_ids]
         records = {
             'repos/pyatkoff/poisk-turov-test/git/ref/heads/main': {'object': {'sha': self.head}},
             'repos/pyatkoff/max-search-bot/issues/1566': {'updated_at': self.content_at},
             'repos/pyatkoff/max-search-bot/issues/comments/7336465222': {
-                'updated_at': self.handoff_at, 'user': {'login': actor}, 'body': body,
+                'updated_at': self.handoff_at, 'user': {'login': actor, 'id': 226193297}, 'body': body,
             },
             'repos/pyatkoff/max-search-bot/issues/comments/7029866773': {
                 'body': json.dumps({'state': feed}), 'user': {'login': 'pyatkoff'}
@@ -541,11 +550,12 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                        counts=dict(processed=100, logical_processed=125, observations_written=20000, failed=0, partial=0),
                        source_counts_usable=True, sql_busy=False)
 
-        def verify(accepted, *, upstream=observer, recipe=source, terminal=receipt, owner=origin, duplicate=False):
+        def verify(accepted, *, upstream=observer, recipe=source, terminal=receipt, owner=origin, duplicate=False,
+                   policy=None, standing=False):
             logs = f"{utc(now)} \x1b[36;1mPHP emit('NATIVE_SLOT_TERMINAL ', ...)\x1b[0m\n"
             row = f'{utc(now)} NATIVE_SLOT_TERMINAL {json.dumps(terminal)}\n'
             logs += row * (2 if duplicate else 1)
-            self.write_records(self.window(observer_run_id=owner, expires_at=utc(now + 60)))
+            self.write_records(self.window(observer_run_id=owner, expires_at=utc(now + 60)) if policy is None else policy)
             records = json.loads(self.records.read_text())
             records.update({
                 f'{repo}/actions/runs/{origin}': upstream,
@@ -562,7 +572,11 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                                     env=dict(self.env, GITHUB_EVENT_NAME='workflow_run', GITHUB_EVENT_PATH=str(event)))
             if accepted:
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(self.gh_output.read_text(), f'sha256={self.receipt}\n')
+                extra = ''
+                if standing:
+                    digest = hashlib.sha256(policy.encode()).hexdigest()
+                    extra = f'standing_sha256={digest}\nstanding_cutoff={slot + 1501}\n'
+                self.assertEqual(self.gh_output.read_text(), extra + f'sha256={self.receipt}\n')
             else:
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertEqual(self.gh_output.read_text(), '')
@@ -574,6 +588,10 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         verify(False, terminal=dict(receipt, started_at=utc(slot - 1)))
         verify(False, duplicate=True)
         verify(False, owner=origin + 1)
+        verify(True, policy=self.standing(), standing=True)
+        verify(False, policy=self.standing() + '\n' + self.standing(state='revoked'))
+        verify(False, policy=self.standing(scope='all-promoted'))
+        verify(False, policy=self.standing(), terminal=dict(receipt, sql_busy=True))
 
     def test_manual_receipt_rejects_replay_and_requires_exact_sha(self):
         for requested, attempt, actor in [('invalid', '1', 'pyatkoff'), (self.receipt, '2', 'pyatkoff'),
@@ -595,6 +613,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             ('other writer', self.window(), 'FEED55_ACTIVE', 'pyatkoff'),
             ('other owner', self.window(), 'FEED55_PERMIT_NONE', 'other'),
             ('other receipt', self.window(receipt_sha256='d' * 64), 'FEED55_PERMIT_NONE', 'pyatkoff'),
+            ('unreviewed bundle', self.window(bundle_sha256='0' * 64), 'FEED55_PERMIT_NONE', 'pyatkoff'),
         ]:
             with self.subTest(case=label):
                 self.write_records(body, feed=feed, actor=actor)
@@ -603,16 +622,55 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertFalse(self.ssh_log.exists())
 
-    def exercise_authority_protocol(self, *, reject_feed=False, final_permit=None):
+    def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
+        prior = '78fed153c9aa23e43d7f0c2e66b47e0619d693526b56a2c3fd6dd9f2ce8a4464'
+        self.write_records(self.window(bundle_sha256=prior))
+        result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        command = json.loads(self.ssh_log.read_text())[-1]
+        self.assertIn(f'= {prior} &&', command)
+        self.assertIn(f"--native-receipt '{self.receipt}' '{self.head}' '{self.handoff_at}'", command)
+
+    def test_standing_grant_uses_observer_cutoff_and_refuses_changes_before_ssh(self):
+        policy = self.standing()
+        digest = hashlib.sha256(policy.encode()).hexdigest()
+        expiry = int(datetime.now(timezone.utc).timestamp()) + 90
+        args = dict(RECEIPT_SHA256=self.receipt, GITHUB_EVENT_NAME='workflow_run',
+                    PRICE_STANDING_SHA256=digest, PRICE_STANDING_CUTOFF=str(expiry))
+        cases = [
+            (policy + '\n' + self.standing(state='revoked'), 'FEED55_PERMIT_NONE', {}),
+            (policy, 'FEED55_ACTIVE', {}),
+            (policy, 'FEED55_PERMIT_NONE', {'GITHUB_EVENT_NAME': 'workflow_dispatch'}),
+            (policy, 'FEED55_PERMIT_NONE', {'PRICE_STANDING_CUTOFF': str(expiry - 100)}),
+        ]
+        step = 'Publish only from the verified native TOP500 receipt'
+        for body, feed, overrides in cases:
+            with self.subTest(feed=feed, overrides=overrides, body=body):
+                self.write_records(body, feed=feed)
+                result = self.run_step(step, **dict(args, **overrides))
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertFalse(self.ssh_log.exists())
+        self.write_records('Existing note\n' + policy + '\nAnother note')
+        records = json.loads(self.records.read_text())
+        del records['repos/pyatkoff/max-search-bot/issues/1566']
+        self.records.write_text(json.dumps(records))
+        result = self.run_step(step, **args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        command = json.loads(self.ssh_log.read_text())[-1]
+        self.assertIn(f"-lt '{expiry}'", command)
+        self.assertIn(f"--native-receipt '{self.receipt}' '{self.head}' '{digest}'", command)
+
+    def exercise_authority_protocol(self, *, reject_feed=False, final_permit=None, standing=False):
         script = step_shell('Publish only from the verified native TOP500 receipt')
         script = script.split("<<'PY'\n", 1)[1].split('\nPY\n', 1)[0]
-        names = ('main', 'content', 'feed', 'handoff')
+        names = ('main', 'feed', 'handoff') if standing else ('main', 'content', 'feed', 'handoff')
+        permit = self.standing() if standing else self.window()
         responses = {
             'main': {'object': {'sha': self.head}},
             'content': {'updated_at': self.content_at},
             'feed': {'body': json.dumps({'state': 'FEED55_PERMIT_NONE'})},
-            'handoff': {'updated_at': self.handoff_at, 'user': {'login': 'pyatkoff'},
-                        'body': self.window() + '\n' + 'Цена ' * 33000 + '\n' + (final_permit or self.window())},
+            'handoff': {'updated_at': self.handoff_at, 'user': {'login': 'pyatkoff', 'id': 226193297},
+                        'body': permit + '\n' + 'Цена ' * 33000 + '\n' + (final_permit or permit)},
         }
         paths = {
             '/git/ref/heads/main': 'main',
@@ -622,7 +680,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         }
         requested = []
         completed = []
-        barrier = threading.Barrier(3)
+        barrier = threading.Barrier(len(names) - 1)
         requests = [f'PRICE_AUTHORITY_REQUEST {name}\n' for name in names]
         received = []
 
@@ -634,7 +692,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 name = next(name for suffix, name in paths.items() if request.full_url.endswith(suffix))
                 requested.append(name)
                 if name == 'handoff':
-                    if sorted(completed) != sorted(names[:3]):
+                    if sorted(completed) != sorted(names[:-1]):
                         raise AssertionError('The final handoff preceded the independent checks')
                 else:
                     barrier.wait(timeout=2)
@@ -665,7 +723,8 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         with patch('urllib.request.build_opener', return_value=FakeOpener()), \
                 patch('subprocess.Popen', return_value=FakeChild()), \
                 patch('sys.argv', ['fixture', 'fixture.invalid', 'read-only', '0' * 64]), \
-                patch.dict(os.environ, self.env), patch('sys.stdout', new=io.StringIO()):
+                patch.dict(os.environ, dict(self.env, PRICE_STANDING_SHA256='a' * 64 if standing else '')), \
+                patch('sys.stdout', new=io.StringIO()):
             with self.assertRaises(SystemExit) as status:
                 exec(compile(script, '<price-authority-relay>', 'exec'), {})
         return status.exception.code, requested, [json.loads(row) for row in received], responses
@@ -684,6 +743,14 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         self.assertEqual(status, 1)
         self.assertCountEqual(requested, ('main', 'content', 'feed'))
         self.assertEqual(actual, [])
+
+    def test_standing_relay_delivers_latest_policy_without_reading_content_comment_activity(self):
+        revoked = self.standing(state='revoked')
+        status, requested, actual, source = self.exercise_authority_protocol(standing=True, final_permit=revoked)
+        self.assertEqual(status, 0)
+        self.assertCountEqual(requested[:-1], ('main', 'feed'))
+        self.assertEqual(requested[-1], 'handoff')
+        self.assertEqual(actual, [source['main'], source['feed'], dict(source['handoff'], body=revoked)])
 
     def pending_editor(self, **changes):
         error = 'hook_pending_operation_requires_reconciliation'
