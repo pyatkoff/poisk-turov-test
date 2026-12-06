@@ -632,12 +632,11 @@ jobs:
           now="$(date -u +%s)"
           (( expiry > now && expiry <= now + max_window ))
           app_has_no_writers() {
-            local runs="$1" commits sha
+            local runs="$1" checks workflow path sha blob
             jq -e --arg app "$app" '
               (.workflow_runs | type) == "array" and .total_count == (.workflow_runs | length)
               and all(.workflow_runs[];
-                (.id | type == "number" and . > 0) and .workflow_id == 340550044 and .event == "pull_request"
-                and .path == ".github/workflows/regression-tests.yml"
+                (.id | type == "number" and . > 0) and .event == "pull_request"
                 and .repository.full_name == $app and .head_repository.full_name == $app
                 and (.head_sha | type == "string" and test("^[0-9a-f]{40}$"))
                 and (.pull_requests | type == "array" and length == 1)
@@ -646,13 +645,23 @@ jobs:
               <<< "$runs" >/dev/null || return 1
             if jq -e '.total_count == 0' <<< "$runs" >/dev/null; then return 0; fi
             [[ -n "$standing" ]] || return 1
-            # Only the reviewed PR-only regression and its reusable scope job
-            # use isolated runners. Unknown workflows or changes remain blockers.
-            commits="$(jq -er '[.workflow_runs[] | .head_sha, .pull_requests[0].base.sha] | unique[]' <<< "$runs")" || return 1
-            for sha in $commits; do
-              [[ "$(gh api "repos/$app/contents/.github/workflows/regression-tests.yml?ref=$sha" --jq .sha)" = 'b7fe8ae9974e349ab413765b1f54f233c5cf98b9' ]] || return 1
-              [[ "$(gh api "repos/$app/contents/.github/workflows/ci-change-scope.yml?ref=$sha" --jq .sha)" = 'bc80641a2ebf7caac4fe7a23eb28e73971cde196' ]] || return 1
-            done
+            # Only the reviewed definitions of these isolated PR checks are read-only.
+            checks="$(jq -er '[.workflow_runs[] as $run
+              | [$run.head_sha, $run.pull_requests[0].base.sha][] as $ref
+              | [$run.workflow_id, $run.path, $ref]]
+              | unique[] | @tsv' <<< "$runs")" || return 1
+            while IFS=$'\t' read -r workflow path sha; do
+              case "$workflow:$path" in
+                340550044:.github/workflows/regression-tests.yml) blob=b7fe8ae9974e349ab413765b1f54f233c5cf98b9 ;;
+                384671093:.github/workflows/manager-personal-workspace.yml) blob=3b5a481e7b642428cc223fe2f86a6605906102e9 ;;
+                348353174:.github/workflows/retired-domain-guard.yml) blob=fa0391596dde3f8a39e734d2e71d1fdb4597633a ;;
+                *) return 1 ;;
+              esac
+              [[ "$(gh api "repos/$app/contents/$path?ref=$sha" --jq .sha)" = "$blob" ]] || return 1
+              if [[ "$workflow" = 340550044 ]]; then
+                [[ "$(gh api "repos/$app/contents/.github/workflows/ci-change-scope.yml?ref=$sha" --jq .sha)" = 'bc80641a2ebf7caac4fe7a23eb28e73971cde196' ]] || return 1
+              fi
+            done <<< "$checks"
             jq -r '.workflow_runs[] | "PRICE_ISOLATED_APP_TESTS_OK run_id=\(.id)"' <<< "$runs"
           }
           for check in {1..6}; do

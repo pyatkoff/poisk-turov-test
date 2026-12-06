@@ -661,16 +661,22 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         self.assertIn(f"-lt '{expiry}'", command)
         self.assertIn(f"--native-receipt '{self.receipt}' '{self.head}' '{digest}'", command)
 
-    def test_only_exact_isolated_app_regression_can_run_with_standing_price(self):
+    def test_only_exact_isolated_app_pr_checks_can_run_with_standing_price(self):
         app = 'pyatkoff/max-search-bot'
         head, base = '1' * 40, '2' * 40
         path, scope = '.github/workflows/regression-tests.yml', '.github/workflows/ci-change-scope.yml'
         expected = {path: 'b7fe8ae9974e349ab413765b1f54f233c5cf98b9',
-                    scope: 'bc80641a2ebf7caac4fe7a23eb28e73971cde196'}
+                    scope: 'bc80641a2ebf7caac4fe7a23eb28e73971cde196',
+                    '.github/workflows/manager-personal-workspace.yml': '3b5a481e7b642428cc223fe2f86a6605906102e9',
+                    '.github/workflows/retired-domain-guard.yml': 'fa0391596dde3f8a39e734d2e71d1fdb4597633a'}
         regression = dict(id=47713867004, workflow_id=340550044, event='pull_request', path=path,
                           repository={'full_name': app}, head_repository={'full_name': app}, head_sha=head,
                           pull_requests=[{'head': {'sha': head}, 'base': {'sha': base}}])
         deployment = dict(regression, workflow_id=340734782, event='push')
+        manager = dict(regression, id=47714547767, workflow_id=384671093,
+                       path='.github/workflows/manager-personal-workspace.yml')
+        guard = dict(regression, id=47713867058, workflow_id=348353174,
+                     path='.github/workflows/retired-domain-guard.yml')
         policy = self.standing()
         env = dict(RECEIPT_SHA256=self.receipt, GITHUB_EVENT_NAME='workflow_run',
                    PRICE_STANDING_SHA256=hashlib.sha256(policy.encode()).hexdigest(),
@@ -694,7 +700,9 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             if admitted:
                 self.assertIn('PRICE_ISOLATED_APP_TESTS_OK run_id=47713867004', result.stdout)
         verify([regression], True)
+        verify([regression, manager, guard], True)
         verify([regression, deployment], False)
+        verify([regression, dict(guard, event='push')], False)
         verify([regression], False, blob_override=(head, path))
         verify([regression], False, blob_override=(base, scope))
         verify([regression], False, count=2)
