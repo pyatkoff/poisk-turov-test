@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   forecast:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '1861e2e412a74f7b7ce97c8c3b8deaf9cacccacf'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '7ae58a48bd520d264b555cb00e39a13aaad15c6a'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -115,24 +115,30 @@ jobs:
               clockCheck(realpath($root)===$root,'runtime_unavailable');
               $app=trim((string)shell_exec('GIT_OPTIONAL_LOCKS=0 git -C '.escapeshellarg($root).' rev-parse HEAD'));
               clockCheck($app==='fca56435f1979e81c810a728fd6b80880cbb54b5','runtime_advanced');
-              require_once $root.'/config.php';
-              require_once $root.'/services/ChannelPostRuntime.php';
+              clockCheck(chdir($root),'runtime_chdir_failed');
+              ob_start();
+              try {
+                  require_once $root.'/config.php';
+                  require_once $root.'/services/ChannelPostRuntime.php';
+                  require_once $root.'/services/ChannelPostEntryService.php';
+                  require_once $root.'/services/ChannelPostButtonTransport.php';
+              } finally { ob_end_clean(); }
+              $identity=ChannelPostRuntime::identity('max');
+              clockCheck(ProjectConfig::projectId()==='anytour'&&is_array($identity),'native_identity_changed');
               $db=ConversationDb::connection();
-              $db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
+              clockCheck($db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')!==false&&$db->beginTransaction(),'db_readonly_unavailable');
               try {
                   $registry=new ChannelPostRegistryService($db);
-                  $check=$db->prepare("SELECT pp.id,pp.current_version_id FROM post_publications pp
-                     INNER JOIN post_channels pc ON pc.id=pp.post_channel_id
-                     INNER JOIN projects p ON p.id=pc.project_id
-                     WHERE p.project_key='anytour' AND pc.platform='max'
-                        AND pp.external_message_id=? ORDER BY pp.id LIMIT 3");
+                  $channel=$registry->channel('anytour','max',$identity['bot_key'],'-68765999669267');
+                  clockCheck(is_array($channel),'native_channel_unavailable');
+                  $check=$db->prepare('SELECT id,current_version_id FROM post_publications WHERE post_channel_id=? AND external_message_id=? ORDER BY id LIMIT 3');
                   $targets=[
                     [1154,4237,19489,'mid.ffffc1752b045fed019cbd888a39056f','https://max.ru/anytour/AZy9iIo5BW8'],
                     [129406,4236,19488,'mid.ffffc1752b045fed01a0e7baac280aa0','https://max.ru/anytour/AaDnuqwoCqA'],
                   ];
                   $out=[];
                   foreach($targets as [$tv,$id,$version,$mid,$url]) {
-                      $check->execute([$mid]);
+                      $check->execute([(int)$channel['id'],$mid]);
                       $matches=$check->fetchAll(PDO::FETCH_ASSOC);
                       $check->closeCursor();
                       $p=$registry->publication($id);
@@ -145,6 +151,7 @@ jobs:
                           'mid_publication_ids'=>array_map('intval',array_column($matches,'id')),
                           'version'=>(int)($p['version_id']??0),'expected_version'=>$version,
                           'mid_matches'=>($p['external_message_id']??null)===$mid,
+                          'registered_hotel_id'=>(int)($s['metadata']['hotel_catalog_id']??0),
                           'url_matches'=>($s['post_url']??null)===$url,'state'=>$p['state']??null,
                           'caption_sha256'=>hash('sha256',$text),'amounts'=>$amounts[1]??[],
                           'stored_monitor_marker'=>str_contains($text,'Цена найдена мониторингом'),
@@ -153,10 +160,24 @@ jobs:
                       ];
                   }
               } finally {$db->rollBack();}
+              foreach($out as &$row){
+                  $read=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$row['mid'],[],null);
+                  $message=$read['data']??null;
+                  $ok=($read['http']??null)===200&&empty($read['transport_error'])&&is_array($message)
+                      &&($message['body']['mid']??'')===$row['mid'];
+                  $snap=$ok?ChannelPostIncomingAdapter::maxSnapshot($message):null;
+                  $nativeText=(string)($snap['text']??'');
+                  preg_match_all('/(?<!\d)([0-9]+(?:[ \x{00a0}\x{202f}]\d{3})*)\s*₽/u',$nativeText,$nativeAmounts);
+                  $row['native_caption_matches']=is_array($snap)&&hash_equals($row['caption_sha256'],hash('sha256',$nativeText));
+                  $row['native_url_matches']=($snap['post_url']??null)===$row['url'];
+                  $row['native_amounts']=is_array($snap)?($nativeAmounts[1]??[]):null;
+              }
+              unset($row);
+              clockCheck(trim((string)shell_exec('GIT_OPTIONAL_LOCKS=0 git -C '.escapeshellarg($root).' rev-parse HEAD'))===$app,'runtime_advanced');
               return ['mode'=>'read_only','app'=>$app,'checked_at'=>gmdate('c'),'rows'=>$out];
           }
           try {echo 'PRICE_NEW_MAX_READBACK '.json_encode(recentPromotedReadback(),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),PHP_EOL;}
-          catch(Throwable $e) {echo 'PRICE_NEW_MAX_READBACK '.json_encode(['state'=>'unavailable','reason'=>$e instanceof DomainException?$e->getMessage():'read_failed','checked_at'=>gmdate('c')]),PHP_EOL;}
+          catch(Throwable $e) {echo 'PRICE_NEW_MAX_READBACK '.json_encode(['state'=>'unavailable','reason'=>$e instanceof DomainException?$e->getMessage():'read_failed_'.get_debug_type($e),'checked_at'=>gmdate('c')]),PHP_EOL;}
           PHP
       - name: Remove local connection files
         if: always()
