@@ -1717,6 +1717,10 @@ const compactAnexJourney=async(browser,origin,base,evidence)=>{
      query.sort();
      return query.toString();
     };
+    const stored=await page.evaluate(()=>history.state?.['anytour.prototype.v18.anex-application.v1']);
+    assert.deepEqual(Object.keys(stored).sort(),['budget','destination','scope','tour','version']);
+    assert.deepEqual(Object.keys(stored.tour).sort(),['adults','ages','day','flight','hotel','inward','meal','nights','origin','outward','placement','room']);
+    assert(!JSON.stringify(stored).includes('+79990000000'),'the saved selection excludes the contact draft');
     const beforeReload=actionCount(),conditions=searchConditions(page.url());
     assert.equal(new URL(page.url()).searchParams.get('searched'),'1');
     const saved=page.locator('#messenger-return');
