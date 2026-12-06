@@ -1,4 +1,4 @@
-name: Read APP recovery checkout and existing PRICE publisher
+name: Read the active PRICE journal checkpoint
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'cb2148db398a53bd6c0375352047bfa4bb19425b'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e6ee14cba8f89e9d88f6f7333c009e33d4847e76'
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -36,7 +36,7 @@ jobs:
             if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
-      - name: Read aggregate CPU and blocked-process ownership
+      - name: Read installed publisher, prior journal state and native timer receipts
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -64,6 +64,42 @@ jobs:
           test "$head" = abf9f4ad6f920a49e6b10d150f898b2166cce1ac
           tail_hash=$(tail -n 1 "$journal" | sha256sum | cut -d' ' -f1)
           printf 'PRICE_1865_BUNDLE_READBACK {"installed_bundle_sha256":"%s","installed_timer_sha256":"%s","installed_app_sha":"%s","journal_tail_sha256":"%s"}\n' "$bundle" "$timer" "$head" "$tail_hash"
+          /usr/bin/python3 - "$journal" <<'PY'
+          import datetime, hashlib, json, os, pathlib, sys
+
+          journal = pathlib.Path(sys.argv[1])
+          with journal.open('rb') as stream:
+              length = os.fstat(stream.fileno()).st_size
+              stream.seek(max(0, length - 4194304))
+              end = stream.read(4194304)
+          assert end and end.endswith(b'\n')
+          start = end.rfind(b'\n', 0, len(end)-1) + 1
+          assert start > 0 or length == len(end)
+          line = end[start:]
+          state = json.loads(line)
+          cycle = state.get('nightly_cycle') or {}
+          pending = state.get('pending') or {}
+          native = pathlib.Path('/var/www/anytoour/data/hotel-price-monitor')
+          ticks = {}
+          for name in ('last-check', 'last-collection'):
+              path = native / (name + '.json')
+              assert path.resolve() == path and path.is_file()
+              with path.open('rb') as stream:
+                  raw = stream.read(262145)
+              assert len(raw) <= 262144 and raw.endswith(b'\n')
+              tick = json.loads(raw)
+              ticks[name] = {k: tick.get(k) for k in ('started_at','finished_at','state','exit')}
+              ticks[name]['sha256'] = hashlib.sha256(raw).hexdigest()
+          print('PRICE_READY_CHECKPOINT ' + json.dumps({
+              'read_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+              'journal_tail_sha256': hashlib.sha256(line).hexdigest(),
+              'completed_pairs_on_record': len(state.get('completed', [])),
+              'pending': {k: pending.get(k) for k in ('tourvisor_hotel_id', 'phase')},
+              'prior_cycle': {k: cycle.get(k) for k in ('collector_run_id', 'state', 'finished_at')},
+              'tv1582_held': bool(state.get('tv1582_hold')),
+              'ticks': ticks,
+          },separators=(',',':')),flush=True)
+          PY
           READ
       - name: Remove runner connection files
         if: always()
