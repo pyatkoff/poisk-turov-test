@@ -1,4 +1,4 @@
-name: Read current TOP500 timer and due time without publishing
+name: Read TOP500 due time and two existing MAX receipts without write
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   forecast:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '7469c64425d8ff4c310f0b7eb961346526d2604c'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '1861e2e412a74f7b7ce97c8c3b8deaf9cacccacf'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -109,6 +109,54 @@ jobs:
           }
           try {echo 'PRICE_DUE_FORECAST '.json_encode(clockForecast(),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),PHP_EOL;}
           catch(Throwable $e) {echo 'PRICE_DUE_FORECAST '.json_encode(['state'=>'unavailable','reason'=>$e instanceof DomainException?$e->getMessage():'read_failed','checked_at_utc'=>gmdate('c')]),PHP_EOL;}
+
+          function recentPromotedReadback(): array {
+              $root='/var/www/anytoour/data/www/app.anytoour.ru';
+              clockCheck(realpath($root)===$root,'runtime_unavailable');
+              $app=trim((string)shell_exec('GIT_OPTIONAL_LOCKS=0 git -C '.escapeshellarg($root).' rev-parse HEAD'));
+              clockCheck($app==='fca56435f1979e81c810a728fd6b80880cbb54b5','runtime_advanced');
+              require_once $root.'/config.php';
+              require_once $root.'/services/ChannelPostRuntime.php';
+              $db=ConversationDb::connection();
+              $db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
+              try {
+                  $registry=new ChannelPostRegistryService($db);
+                  $check=$db->prepare("SELECT pp.id,pp.current_version_id FROM post_publications pp
+                     INNER JOIN post_channels pc ON pc.id=pp.post_channel_id
+                     INNER JOIN projects p ON p.id=pc.project_id
+                     WHERE p.project_key='anytour' AND pc.platform='max'
+                        AND pp.external_message_id=? ORDER BY pp.id LIMIT 3");
+                  $targets=[
+                    [1154,4237,19489,'mid.ffffc1752b045fed019cbd888a39056f','https://max.ru/anytour/AZy9iIo5BW8'],
+                    [129406,4236,19488,'mid.ffffc1752b045fed01a0e7baac280aa0','https://max.ru/anytour/AaDnuqwoCqA'],
+                  ];
+                  $out=[];
+                  foreach($targets as [$tv,$id,$version,$mid,$url]) {
+                      $check->execute([$mid]);
+                      $matches=$check->fetchAll(PDO::FETCH_ASSOC);
+                      $check->closeCursor();
+                      $p=$registry->publication($id);
+                      $s=$p['snapshot']??[];
+                      $r=$p['receipt']??[];
+                      $text=$s['text']??'';
+                      preg_match_all('/(?<!\d)([0-9]+(?:[ \x{00a0}\x{202f}]\d{3})*)\s*₽/u',$text,$amounts);
+                      $out[]=[
+                          'tv_id_from_original_receipt'=>$tv,'id'=>$id,'mid'=>$mid,'url'=>$url,
+                          'mid_publication_ids'=>array_map('intval',array_column($matches,'id')),
+                          'version'=>(int)($p['version_id']??0),'expected_version'=>$version,
+                          'mid_matches'=>($p['external_message_id']??null)===$mid,
+                          'url_matches'=>($s['post_url']??null)===$url,'state'=>$p['state']??null,
+                          'caption_sha256'=>hash('sha256',$text),'amounts'=>$amounts[1]??[],
+                          'stored_monitor_marker'=>str_contains($text,'Цена найдена мониторингом'),
+                          'media_types'=>array_column($s['attachments']??[],'type'),
+                          'trusted_native_receipt_mode'=>$r['reviewed_readback_mode']??null,
+                      ];
+                  }
+              } finally {$db->rollBack();}
+              return ['mode'=>'read_only','app'=>$app,'checked_at'=>gmdate('c'),'rows'=>$out];
+          }
+          try {echo 'PRICE_NEW_MAX_READBACK '.json_encode(recentPromotedReadback(),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),PHP_EOL;}
+          catch(Throwable $e) {echo 'PRICE_NEW_MAX_READBACK '.json_encode(['state'=>'unavailable','reason'=>$e instanceof DomainException?$e->getMessage():'read_failed','checked_at'=>gmdate('c')]),PHP_EOL;}
           PHP
       - name: Remove local connection files
         if: always()
