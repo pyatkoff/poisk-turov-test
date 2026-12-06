@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '56c3481ecd35b443a8b2b6dd091214635a469018'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'd2cc59430e89e16d0b69e3dfd585bb1cce40b1fb'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -93,7 +93,7 @@ jobs:
           echo json_encode($result, JSON_THROW_ON_ERROR);
           PHP
           cat > "$audit/original.json" <<'JSON'
-          {"updates":{"542":{"amount":184981,"observed":"2026-12-06T00:35:04Z","departure":"2027-05-29","record_id":"da2a3e4eb5447d89a4c8b3cb5448e1e8e128babbcef011b85dc8f6bc360b338d"},"1173":{"amount":78547,"observed":"2026-12-06T09:17:44Z","departure":"2026-12-08","record_id":"1acd80ce2a9505d5aeed48612265fbc068d3c64aea6778e31f071c985569657e"},"1199":{"amount":211028,"observed":"2026-12-05T15:16:42Z","departure":"2026-12-08","record_id":"972d6737ca1b16a464e6c4a1778c0d3fa200cb782840517b02cc0a621b4ebb1c"},"2460":{"amount":326809,"observed":"2026-12-05T21:22:58Z","departure":"2026-12-07","record_id":"2e30dc0aa5f54021bfc6df015c361c25e9063148ae76a22cca2146e5dae7b1c2"},"32342":{"amount":230237,"observed":"2026-12-05T06:16:51Z","departure":"2026-12-13","record_id":"fbf9cf8f1327c3a935e5c957f6ff161d8e5b38e994b4e88868689deb29fa81fd"},"36451":{"amount":115349,"observed":"2026-12-05T16:47:17Z","departure":"2026-12-10","record_id":"6dd2862cc470b9c776fe698eeff440b3b55cd0bdb6ee4c03e0b6499f14e61531"},"41495":{"amount":124805,"observed":"2026-12-05T16:47:17Z","departure":"2026-12-10","record_id":"b54b319a2bf3aa0fecd6e31f1ebe4ba63fc333d3dc2f9320afd497f24b5f712e"},"47470":{"amount":120523,"observed":"2026-12-05T16:47:17Z","departure":"2026-12-10","record_id":"3277cf3a6e5b1af6c7e5e222c8859e5c2f0307bca21456cbd43f01312d8640c7"},"63674":{"amount":203743,"observed":"2026-12-05T06:16:51Z","departure":"2026-12-13","record_id":"b5729b059fdbd9d5b0a2cc6626ed24089f4c8b94614bfd4cd6c2cac0895cb3da"},"82067":{"amount":259550,"observed":"2026-12-05T22:46:52Z","departure":"2026-12-13","record_id":"cffaa7dde7cd7b03563559d19eb7dab848115807e91f8b4685526df9462ae960"},"128087":{"amount":191891,"observed":"2026-12-05T06:34:30Z","departure":"2026-12-08","record_id":"d45388b1e5abc1f8468070e8f65a4e9fe6d35e30ae229d2e0365840d9cdc5900"}},"updated_pairs":11,"writer_ok":true,"receipt_sha256":"b6b20c8fbc44a0a3962054a224a8af4b9430324606c87e8820ab16d54a827534","native_collection_run":47657741858,"writer_run":47658590727}
+          {"updates":{},"updated_pairs":null,"writer_ok":null,"receipt_sha256":"e5eda766d588c44258934041980228f5de8f71e1219235b8a72cf8f64630d7da","native_collection_run":47663737652}
           JSON
           base64 -d > "$audit/baseline.json.gz" <<'B64'
           H4sIAAAAAAACA519S87lvK7dXP5u7gHElyjWOE4vyAwu0ksryNxDbVG7rIftrVONAgpf6bMtUXwsLpL/9x9k+OfP//wHUgFI
@@ -551,6 +551,20 @@ jobs:
                             'outside_no_amount','outside_stale','outside_past']:
                   identifiers=None if label.startswith('original_') and not writer_bound else groups.get(label,[])
                   print('PRICE_HOTEL_IDS '+json.dumps({'type':label,'ids':identifiers},separators=(',',':')),flush=True)
+              watched={415,245,956,1042,1139,1140,1452,1712,50869,67910,70233,70289,75041,90236,121821}
+              extra=watched-ids
+              extra_src=validate(source_source(extra,begin),datetime.now(MSK)) if extra else {}
+              watched_rows=[]
+              for h in sorted(watched):
+                  source_map=src if h in ids else extra_src
+                  source=source_map.get(h)
+                  all_entries=all((final[name][0].get(prefix+str(h)) is not None)
+                                  for name,prefix in (('max','max_'),('telegram','tg_'),('all','max_'),('all','tg_')))
+                  watched_rows.append({'hotel_id':h,'in_price1000':h in roster,'in_public_union':h in final_ids,
+                    'source':'fresh' if isinstance(source,list) and msk_range(source[2],datetime.now(MSK)) else ('unread' if h not in source_map or isinstance(source,dict) else 'read_no_fresh'),
+                    'price_xml':next((state for state in states if h in groups.get('public_'+state,[])),None),
+                    'all_four_present':all_entries,'matches_latest':h in exact_ids})
+              print('PRICE_RECENT_MAX_TARGETS '+json.dumps(watched_rows,separators=(',',':')),flush=True)
           if __name__=='__main__':
               main()
           PY
@@ -744,7 +758,7 @@ jobs:
               trap "rm -rf -- \"$tmp\"" EXIT
               tar -C "$tmp" -xf -
               /usr/bin/timeout 40 /usr/bin/python3 -u "$tmp/runtime-read.py" || echo "PRICE_LIVE_INSTALL_PINS_UNAVAILABLE"
-              /usr/bin/timeout 40 /usr/bin/php -d display_errors=0 -d log_errors=0 "$tmp/cycle.php" b6b20c8fbc44a0a3962054a224a8af4b9430324606c87e8820ab16d54a827534 || echo "PRICE_ORIGINAL_CYCLE_HOTELS_UNAVAILABLE timeout_or_transport_unknown"
+              /usr/bin/timeout 40 /usr/bin/php -d display_errors=0 -d log_errors=0 "$tmp/cycle.php" e5eda766d588c44258934041980228f5de8f71e1219235b8a72cf8f64630d7da || echo "PRICE_ORIGINAL_CYCLE_HOTELS_UNAVAILABLE timeout_or_transport_unknown"
               python3 -u "$tmp/current-audit.py"
             '
       - name: Remove temporary connection files
