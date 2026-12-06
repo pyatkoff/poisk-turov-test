@@ -93,14 +93,25 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = '3e4f565d83660372236485ec628f8bdacd64517381eec6e9e5e5c26726df72e5'
-        self.assertEqual(source.count('ref: 725d1e0e2126a9204f0ff01bdbdc676571b18bb2'), 2)
+        expected = 'effa88e89d10dc032d5590ec36665e8eafd11dfc009f490812c16b30bfff400c'
+        self.assertEqual(source.count('ref: da637ede8b1a398f14da05518d2050dd0ecabc77'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
         production = source.split('\n  collect-production:\n', 1)[1]
         self.assertLess(production.index(guard), production.index('      - name: Prepare SSH key'))
         self.assertNotIn('"$RUNNER_TEMP/monitor-price-hook.php"', collector_shell())
+
+    def test_native_observer_supports_the_admitted_publisher_transition(self):
+        registered = (ROOT / '.github/workflows/price-native-observer-2115.yml').read_text()
+        files = registered.split("'monitor-price-hook.php' => [\n", 1)[1].split('],', 1)[0]
+        self.assertEqual(re.findall(r"'([0-9a-f]{64})'", files), [
+            '45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a',
+            '3e4f565d83660372236485ec628f8bdacd64517381eec6e9e5e5c26726df72e5',
+            'effa88e89d10dc032d5590ec36665e8eafd11dfc009f490812c16b30bfff400c',
+        ])
+        self.assertIn("'bundle_sha256'=>$publisher", registered)
+        self.assertEqual(registered.count('verifyInstalledFiles($publisher);'), 2)
 
     def test_only_production_owns_the_existing_collector_lock(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
@@ -351,7 +362,7 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
 class NativeWindowRouting(unittest.TestCase):
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = '3e4f565d83660372236485ec628f8bdacd64517381eec6e9e5e5c26726df72e5'
+    bundle = 'effa88e89d10dc032d5590ec36665e8eafd11dfc009f490812c16b30bfff400c'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
