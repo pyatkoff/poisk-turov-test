@@ -1,4 +1,4 @@
-name: Audit existing PRICE post prices against public XML
+name: Verify exact MAX message prices against public XML
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   audit:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '5c397bdcbf4e2814bc0d7eddd383d0bb44e329ce'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ba4e420cbeb8b501558a7f3f6f44a9beecd7966f'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -56,7 +56,7 @@ jobs:
           
           def max_text(raw, url):
               text = raw.decode("utf-8")
-              pattern = r'(?<![\w])url:' + re.escape(json.dumps(url)) + r',createdAt:"[^"]+",(?:updatedAt:(?:"[^"]*"|null),)?text:("(?:\\.|[^"\\])*")'
+              pattern = r'(?<![\w])link:' + re.escape(json.dumps(url)) + r',createdAt:"[^"]+",(?:updatedAt:(?:"[^"]*"|null),)?text:("(?:\\.|[^"\\])*")'
               matches = re.findall(pattern, text)
               if len(matches) != 1:
                   raise ValueError("max_exact_message_missing")
@@ -134,7 +134,7 @@ jobs:
               except HTTPError as e:
                   return [h, platform, pub, url, "unread", "http_"+str(e.code)]
               except (TimeoutError, URLError, ValueError, UnicodeError) as e:
-                  return [h, platform, pub, url, "unread", type(e).__name__]
+                  return [h, platform, pub, url, "unread", str(e) if isinstance(e, ValueError) and str(e) in ("redirect", "over_limit", "max_exact_message_missing") else type(e).__name__]
               if has_amount and dep and dep < NOW.date():
                   status = "past"
               elif not has_amount:
@@ -149,6 +149,7 @@ jobs:
           
           with ThreadPoolExecutor(3) as pool:
               FEEDS = dict(pool.map(feed_state, ("max", "telegram", "all")))
+          ROWS = [r for r in ROWS if r[1] == "max"]
           with ThreadPoolExecutor(4) as pool:
               checked = list(pool.map(read_post, ROWS + [NEW_ROW]))
           by = {p: dict(Counter(r[4] for r in checked[:-1] if r[1] == p)) for p in ("max","telegram")}
