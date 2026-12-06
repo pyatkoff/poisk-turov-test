@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   forecast:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'eec9f3f389db3af71de3a187f786a03e130b84f0'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'cd7ed2e31737df40fa53a7b469c6be436b855175'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -109,6 +109,32 @@ jobs:
           }
           try {echo 'PRICE_DUE_FORECAST '.json_encode(clockForecast(),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),PHP_EOL;}
           catch(Throwable $e) {echo 'PRICE_DUE_FORECAST '.json_encode(['state'=>'unavailable','reason'=>$e instanceof DomainException?$e->getMessage():'read_failed','checked_at_utc'=>gmdate('c')]),PHP_EOL;}
+          function partialReceiptDetail(): array {
+              $p='/var/www/anytoour/data/hotel-price-monitor/last-collection.json';
+              $raw=file_get_contents($p,false,null,0,262145);
+              clockCheck(is_string($raw) && strlen($raw)<=262144,'receipt_size');
+              $r=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+              $started=strtotime((string)($r['started_at']??''));
+              $finished=strtotime((string)($r['finished_at']??''));
+              clockCheck(is_int($started)&&$started>0&&is_int($finished)&&$finished>=$started,'receipt_time');
+              $data='/var/www/anytoour/data/www/anytoour.ru/data'; require_once $data.'/db-v1.php';
+              $db=v2_data_db(); $db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
+              try {
+                  $scope="FROM tour_matrix_collection_attempts WHERE criterion='hotel_batch' AND target_key LIKE 'monthly:%' AND started_at>=FROM_UNIXTIME(?) AND started_at<=FROM_UNIXTIME(?)";
+                  $q=$db->prepare("SELECT status,COUNT(*) AS n $scope GROUP BY status ORDER BY status");
+                  $q->execute([$started,$finished]); $status=[];
+                  foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row) $status[(string)$row['status']]=(int)$row['n'];
+                  $bad=$db->prepare("SELECT id,search_id,status,UNIX_TIMESTAMP(started_at) AS started_epoch,UNIX_TIMESTAMP(finished_at) AS finished_epoch $scope AND status NOT IN ('success','empty','timeout') ORDER BY id");
+                  $bad->execute([$started,$finished]); $anomalies=[];
+                  foreach($bad->fetchAll(PDO::FETCH_ASSOC) as $row) $anomalies[]=['id'=>(int)$row['id'],'search_id'=>(string)$row['search_id'],'status'=>(string)$row['status'],'started_msk'=>msk((int)$row['started_epoch']),'finished_msk'=>msk((int)$row['finished_epoch'])];
+              } finally {$db->rollBack();}
+              $result=is_array($r['result']??null)?$r['result']:[];
+              return ['sha256'=>hash('sha256',$raw),'state'=>$r['state']??null,'exit'=>$r['exit']??null,'started_at'=>$r['started_at']??null,'finished_at'=>$r['finished_at']??null,
+                  'result_keys'=>array_keys($result),'counts'=>array_intersect_key($result,array_flip(['processed','logical_processed','observations_written','failed','partial'])),
+                  'cycle_attempt_status_counts'=>$status,'nonterminal_or_failed_attempts'=>$anomalies];
+          }
+          try {echo 'PRICE_PARTIAL_DETAIL '.json_encode(partialReceiptDetail(),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),PHP_EOL;}
+          catch(Throwable $e) {echo 'PRICE_PARTIAL_DETAIL '.json_encode(['state'=>'unavailable','reason'=>$e instanceof DomainException?$e->getMessage():'read_failed','checked_at_utc'=>gmdate('c')]),PHP_EOL;}
 
           PHP
           # The APP and TOP500 readers load different connection configuration.
