@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'da9a149bbd6f4966edf3acfb14b94e4ebc0bde38'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'f82a2a6b5650505a7fff669d1a12d943604f3554'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
