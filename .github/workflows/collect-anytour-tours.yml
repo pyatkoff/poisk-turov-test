@@ -219,7 +219,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: 7e94a0d3ddf2f7bceff65c6e0d256409d2efc6c9
+          ref: 04933021ac887f55dab12c2c33fa90780d1e4515
           path: hotel-price-publisher
           persist-credentials: false
       - name: Validate daily freshness and full-month TOP500 coverage
@@ -293,7 +293,7 @@ jobs:
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-expansion32.php
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 78fed153c9aa23e43d7f0c2e66b47e0619d693526b56a2c3fd6dd9f2ce8a4464
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 9834b0bd670433264d6090c4583f309fd32ce7e1f2994dd4763c5a6ac5e09c28
           python3 tests/monitor_price_hook_workflow_test.py
           echo ANYTOUR_TOP500_MONTHLY_TOOLING_OK
 
@@ -391,7 +391,10 @@ jobs:
           normalized = re.sub(rb'(?m)^name: .*$', b'name: <observer>', source)
           normalized = re.sub(rb'(?m)^( +(?:slot=|const SLOT = ))[0-9]{10}(;?)$', rb'\1<slot>\2', normalized)
           normalized = re.sub(rb"(github\.event\.before == )'[0-9a-f]{40}'", rb"\1'<parent>'", normalized)
-          if hashlib.sha256(normalized).hexdigest() != 'ad4367d387d4f3a4bebc283207f407c60bf2dfcd19a7111d320f331df149f7cf':
+          if hashlib.sha256(normalized).hexdigest() not in (
+              'ad4367d387d4f3a4bebc283207f407c60bf2dfcd19a7111d320f331df149f7cf',
+              '5c94c3abde404eb289f71afe0fbd36baa784ff1f8d3f6faf0b9b07d11b5ff024',
+          ):
               raise SystemExit('native_observer_recipe_changed')
           print(slot)
           PY
@@ -457,6 +460,7 @@ jobs:
             [[ "$receipt" =~ ^[0-9a-f]{64}$ && "$cutoff" =~ ^[0-9]+$ ]]
             # The existing handoff binds the receipt and observer run before production.
             bound=''
+            standing=''
             for _ in {1..15}; do
               handoff="$(gh api "repos/$app/issues/comments/7336465222")"
               bound="$(jq -r --arg receipt "$receipt" --arg workflow "$GITHUB_SHA" --argjson observer "$upstream_id" --argjson cutoff "$cutoff" --argjson legacy "$require_forecast" '
@@ -470,10 +474,32 @@ jobs:
                          $deadline > now and $deadline <= $cutoff and $deadline <= now + 600))
                 | .receipt_sha256' <<< "$handoff")"
               if [[ "$bound" = "$receipt" ]]; then break; fi
+              if [[ "$require_forecast" = false ]]; then
+                policy="$(jq -r '
+                  select(.user.login == "pyatkoff" and .user.id == 226193297) | .body | split("\n")
+                  | map(select(startswith("PRICE_NATIVE_POLICY "))) | last // empty
+                  | select(ltrimstr("PRICE_NATIVE_POLICY ") | fromjson?
+                      | type == "object" and keys == ["expires_at","scope","state"]
+                        and .state == "active" and .scope == "price-1000-and-baseline-85"
+                        and ((.expires_at | fromdateiso8601?) > now))' <<< "$handoff")"
+                if [[ -n "$policy" ]]; then
+                  standing="$(printf '%s' "$policy" | sha256sum | cut -d' ' -f1)"
+                  break
+                fi
+              fi
               (( $(date -u +%s) + 5 < cutoff )) || break
               sleep 5
             done
-            [[ "$bound" = "$receipt" && "$(date -u +%s)" -lt "$cutoff" ]]
+            if [[ "$(date -u +%s)" -ge "$cutoff" ]]; then
+              echo PRICE_DEFERRED_RECEIPT_CUTOFF
+              exit 1
+            fi
+            if [[ -n "$standing" ]]; then
+              printf 'standing_sha256=%s\nstanding_cutoff=%s\n' "$standing" "$cutoff" >> "$GITHUB_OUTPUT"
+            elif [[ "$bound" != "$receipt" ]]; then
+              echo PRICE_DEFERRED_NO_OWNER_GRANT
+              exit 1
+            fi
           elif [[ "$GITHUB_EVENT_NAME" = schedule ]]; then
             receipt="$(gh api repos/pyatkoff/max-search-bot/issues/comments/7336465222 | jq -r --arg workflow "$GITHUB_SHA" '
               select(.user.login == "pyatkoff") | .body | split("\n")
@@ -498,7 +524,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: 7e94a0d3ddf2f7bceff65c6e0d256409d2efc6c9
+          ref: 04933021ac887f55dab12c2c33fa90780d1e4515
           path: hotel-price-publisher
           persist-credentials: false
       - name: Bundle the reviewed existing publisher callback
@@ -507,7 +533,7 @@ jobs:
           set -euo pipefail
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 78fed153c9aa23e43d7f0c2e66b47e0619d693526b56a2c3fd6dd9f2ce8a4464
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 9834b0bd670433264d6090c4583f309fd32ce7e1f2994dd4763c5a6ac5e09c28
 
       - name: Prepare unchanged server connection and host pin
         id: price_connection
@@ -546,6 +572,8 @@ jobs:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
           RECEIPT_SHA256: ${{ steps.price_receipt.outputs.sha256 }}
+          PRICE_STANDING_SHA256: ${{ steps.price_receipt.outputs.standing_sha256 }}
+          PRICE_STANDING_CUTOFF: ${{ steps.price_receipt.outputs.standing_cutoff }}
         shell: bash
         run: |
           set -euo pipefail
@@ -554,25 +582,49 @@ jobs:
           repo=pyatkoff/poisk-turov-test
           app=pyatkoff/max-search-bot
           test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
-          bundle_sha=78fed153c9aa23e43d7f0c2e66b47e0619d693526b56a2c3fd6dd9f2ce8a4464
+          bundle_sha=9834b0bd670433264d6090c4583f309fd32ce7e1f2994dd4763c5a6ac5e09c28
           handoff="$(gh api "repos/$app/issues/comments/7336465222")"
-          handoff_updated="$(jq -er .updated_at <<< "$handoff")"
-          [[ "$handoff_updated" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
-          content_updated="$(gh api "repos/$app/issues/1566" --jq .updated_at)"
+          standing="${PRICE_STANDING_SHA256:-}"
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
           verify_feed_permit() {
             gh api "repos/$app/issues/comments/7029866773" | jq -e '(.body | fromjson | .state) == "FEED55_PERMIT_NONE"' >/dev/null
           }
+          verify_standing() {
+            local policy until
+            policy="$(jq -er '
+              select(.user.login == "pyatkoff" and .user.id == 226193297) | .body | split("\n")
+              | map(select(startswith("PRICE_NATIVE_POLICY "))) | last // empty' <<< "$1")" || return 1
+            [[ "$(printf '%s' "$policy" | sha256sum | cut -d' ' -f1)" = "$standing" ]] || return 1
+            until="$(jq -er 'select(type == "object" and keys == ["expires_at","scope","state"]
+              and .state == "active" and .scope == "price-1000-and-baseline-85") | .expires_at | fromdateiso8601' \
+              <<< "${policy#PRICE_NATIVE_POLICY }")" || return 1
+            (( until > $(date -u +%s) )) || return 1
+            printf '%s\n' "$until"
+          }
+          if [[ -n "$standing" ]]; then
+            [[ "$GITHUB_EVENT_NAME" = workflow_run && "$standing" =~ ^[0-9a-f]{64}$ &&
+                "${PRICE_STANDING_CUTOFF:-}" =~ ^[1-9][0-9]{9}$ ]]
+            authority_revision="$standing"
+            expiry="$(verify_standing "$handoff")"
+            if (( PRICE_STANDING_CUTOFF < expiry )); then expiry="$PRICE_STANDING_CUTOFF"; fi
+            max_window=1500
+          else
+            authority_revision="$(jq -er .updated_at <<< "$handoff")"
+            [[ "$authority_revision" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
+            content_updated="$(gh api "repos/$app/issues/1566" --jq .updated_at)"
+            window="$(jq -er --arg receipt "$RECEIPT_SHA256" --arg updated "$content_updated" --arg workflow "$GITHUB_SHA" --arg bundle "$bundle_sha" '
+              select(.user.login == "pyatkoff") | .body | split("\n")
+              | map(select(startswith("PRICE_NATIVE_WINDOW ")) | ltrimstr("PRICE_NATIVE_WINDOW ") | fromjson)
+              | last | select(.purpose == "native-top500-price" and .receipt_sha256 == $receipt and .content_issue_updated_at == $updated
+                  and .workflow_sha == $workflow and .bundle_sha256 == $bundle and (.app_sha | test("^[0-9a-f]{40}$")))
+              | .expires_at' <<< "$handoff")"
+            [[ "$window" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
+            expiry="$(date -u -d "$window" +%s)"
+            max_window=600
+          fi
           verify_feed_permit
-          window="$(jq -er --arg receipt "$RECEIPT_SHA256" --arg updated "$content_updated" --arg workflow "$GITHUB_SHA" --arg bundle "$bundle_sha" '
-            select(.user.login == "pyatkoff") | .body | split("\n")
-            | map(select(startswith("PRICE_NATIVE_WINDOW ")) | ltrimstr("PRICE_NATIVE_WINDOW ") | fromjson)
-            | last | select(.purpose == "native-top500-price" and .receipt_sha256 == $receipt and .content_issue_updated_at == $updated
-                and .workflow_sha == $workflow and .bundle_sha256 == $bundle and (.app_sha | test("^[0-9a-f]{40}$")))
-            | .expires_at' <<< "$handoff")"
-          [[ "$window" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
-          expiry="$(date -u -d "$window" +%s)"
           now="$(date -u +%s)"
-          (( expiry > now && expiry <= now + 600 ))
+          (( expiry > now && expiry <= now + max_window ))
           for check in {1..6}; do
             blocking_status=''
             for status in in_progress queued waiting pending requested; do
@@ -597,15 +649,19 @@ jobs:
             sleep 4
           done
           test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
-          test "$(gh api "repos/$app/issues/1566" --jq .updated_at)" = "$content_updated"
           verify_feed_permit
-          test "$(gh api "repos/$app/issues/comments/7336465222" --jq .updated_at)" = "$handoff_updated"
+          if [[ -n "$standing" ]]; then
+            verify_standing "$(gh api "repos/$app/issues/comments/7336465222")" >/dev/null
+          else
+            test "$(gh api "repos/$app/issues/1566" --jq .updated_at)" = "$content_updated"
+            test "$(gh api "repos/$app/issues/comments/7336465222" --jq .updated_at)" = "$authority_revision"
+          fi
           now="$(date -u +%s)"
-          (( expiry > now && expiry <= now + 600 ))
+          (( expiry > now && expiry <= now + max_window ))
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
-          remote="test \"\$(date -u +%s)\" -lt '$expiry' && test \"\$(sha256sum /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php | cut -d' ' -f1)\" = $bundle_sha && env -u ANYTOUR_MONITOR_COLLECTION_STARTED_AT -u ANYTOUR_MONITOR_COLLECTOR_RUN_ID /usr/bin/php /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php --native-receipt '$RECEIPT_SHA256' '$GITHUB_SHA' '$handoff_updated'"
+          remote="test \"\$(date -u +%s)\" -lt '$expiry' && test \"\$(sha256sum /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php | cut -d' ' -f1)\" = $bundle_sha && env -u ANYTOUR_MONITOR_COLLECTION_STARTED_AT -u ANYTOUR_MONITOR_COLLECTOR_RUN_ID /usr/bin/php /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php --native-receipt '$RECEIPT_SHA256' '$GITHUB_SHA' '$authority_revision'"
           readback_sha=81b7973d5d53f31a7c34fcc4105433eff7077082094c0d8bea0a5f54b4428ca1
-          python3 - "$DEPLOY_USER@$DEPLOY_HOST" "$remote" "$readback_sha" "${opts[@]}" <<'PY'
+          PRICE_STANDING_SHA256="$standing" python3 - "$DEPLOY_USER@$DEPLOY_HOST" "$remote" "$readback_sha" "${opts[@]}" <<'PY'
           import json, os, re, subprocess, sys
           from concurrent.futures import ThreadPoolExecutor
           from urllib.error import HTTPError, URLError
@@ -621,7 +677,8 @@ jobs:
               'feed': ('max-search-bot/issues/comments/7029866773', ('body',)),
               'handoff': ('max-search-bot/issues/comments/7336465222', ('user', 'updated_at', 'body')),
           }
-          independent_records = ('main', 'content', 'feed')
+          standing = bool(os.environ.get('PRICE_STANDING_SHA256'))
+          independent_records = ('main', 'feed') if standing else ('main', 'content', 'feed')
           cache = {}
 
           def read_record(name):
@@ -642,8 +699,9 @@ jobs:
                       if name == 'handoff':
                           # The server verifies the last permit line. Preserve it exactly,
                           # including malformed lines, without relaying the comment history.
+                          permit_prefix = 'PRICE_NATIVE_POLICY ' if standing else 'PRICE_NATIVE_WINDOW '
                           value['body'] = next((line for line in reversed(value['body'].split('\n'))
-                                                if line.startswith('PRICE_NATIVE_WINDOW ')), '')
+                                                if line.startswith(permit_prefix)), '')
                       cache[name] = response.headers.get('ETag'), value
                       return value
               except HTTPError as error:
