@@ -640,12 +640,13 @@ jobs:
                 and .repository.full_name == $app and .head_repository.full_name == $app
                 and (.head_sha | type == "string" and test("^[0-9a-f]{40}$"))
                 and (.pull_requests | type == "array" and length == 1)
-                and .pull_requests[0].head.sha == .head_sha
+                and (.pull_requests[0].head.sha | type == "string" and test("^[0-9a-f]{40}$"))
                 and (.pull_requests[0].base.sha | type == "string" and test("^[0-9a-f]{40}$")))' \
               <<< "$runs" >/dev/null || return 1
             if jq -e '.total_count == 0' <<< "$runs" >/dev/null; then return 0; fi
             [[ -n "$standing" ]] || return 1
-            # Only the reviewed definitions of these isolated PR checks are read-only.
+            # GitHub can advance the linked PR head while a run still tests its original SHA.
+            # Verify the reviewed workflow blobs at the run SHA and at the linked PR base.
             checks="$(jq -er '[.workflow_runs[] as $run
               | [$run.head_sha, $run.pull_requests[0].base.sha][] as $ref
               | [$run.workflow_id, $run.path, $ref]]
