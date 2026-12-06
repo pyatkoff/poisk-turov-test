@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   forecast:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '67e04743bc14141bdc12a11da4abe541fe845c47'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'eafb08e20e434c501d95007eb1cb838df991bcbd'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -135,6 +135,19 @@ jobs:
           }
           try {echo 'PRICE_PARTIAL_DETAIL '.json_encode(partialReceiptDetail(),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),PHP_EOL;}
           catch(Throwable $e) {echo 'PRICE_PARTIAL_DETAIL '.json_encode(['state'=>'unavailable','reason'=>$e instanceof DomainException?$e->getMessage():'read_failed','checked_at_utc'=>gmdate('c')]),PHP_EOL;}
+          function recoveryLineage(): array {
+              $data='/var/www/anytoour/data/www/anytoour.ru/data'; require_once $data.'/db-v1.php';
+              $db=v2_data_db();$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
+              try {
+                  $one=$db->prepare('SELECT target_key FROM tour_matrix_collection_attempts WHERE id=?');$one->execute([81023]);$key=$one->fetchColumn();
+                  clockCheck(is_string($key)&&$key!=='','original_attempt_unavailable');
+                  $q=$db->prepare('SELECT id,search_id,status,rows_received,observations_written,error_text,UNIX_TIMESTAMP(started_at) started_epoch,UNIX_TIMESTAMP(finished_at) finished_epoch FROM tour_matrix_collection_attempts WHERE target_key=? AND id>=81023 ORDER BY id');$q->execute([$key]);$rows=[];
+                  foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row)$rows[]=['id'=>(int)$row['id'],'search_id'=>(string)$row['search_id'],'status'=>(string)$row['status'],'rows_received'=>(int)$row['rows_received'],'observations_written'=>(int)$row['observations_written'],'error_text'=>$row['error_text'],'started_msk'=>msk((int)$row['started_epoch']),'finished_msk'=>msk((int)$row['finished_epoch'])];
+              } finally {$db->rollBack();}
+              return ['mode'=>'read_only','original_attempt_id'=>81023,'same_target_attempts'=>$rows];
+          }
+          try {echo 'PRICE_RECOVERY_LINEAGE '.json_encode(recoveryLineage(),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),PHP_EOL;}
+          catch(Throwable $e) {echo 'PRICE_RECOVERY_LINEAGE '.json_encode(['state'=>'unavailable','reason'=>$e instanceof DomainException?$e->getMessage():'read_failed','checked_at_utc'=>gmdate('c')]),PHP_EOL;}
           function safeReceiptPart(mixed $v,string $key='',int $depth=0): mixed {
               if($depth>7) return null;
               if(is_scalar($v)||$v===null) return preg_match('/id|status|state|error|reason|message|fail|partial|processed|observ|month|search|attempt|count|complete|page_gap/i',$key)?$v:null;
