@@ -1,4 +1,4 @@
-name: Verify the exact APP release redirect after Apache recovery
+name: Read APP recovery checkout and existing PRICE publisher
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '51a65ddc4b9c3eaab57b37f1c8a51ce65887fa7f'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'cb2148db398a53bd6c0375352047bfa4bb19425b'
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -46,11 +46,24 @@ jobs:
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
           ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/timeout 45s /bin/bash -s' <<'READ'
           set -euo pipefail
-          app=/var/www/anytoour/data/www/app.anytoour.ru
-          test "$(git -C "$app" rev-parse HEAD)" = b150663ee336402e21221403e41c4b7489f4ce4b
-          cd "$app"
-          php tools/search_destination_smoke.php --http
-          printf 'PRICE_APP_EXACT_HTTPS_READY sha=%s\n' "$(git rev-parse HEAD)"
+          base=/var/www/anytoour/data
+          dir="$base/www/anytoour.ru/data"
+          app="$base/www/app.anytoour.ru"
+          journal="$base/channel-post-operations/monitor-price-after-collection-v1.jsonl"
+          for path in "$dir/monitor-price-hook.php" "$dir/hotel-price-timer-v1.php" "$journal"; do
+            test -f "$path" && test ! -L "$path" && test "$(realpath -e "$path")" = "$path" || exit 1
+          done
+          exec 9<"$journal"
+          flock --shared --nonblock 9
+          test "$(stat -Lc '%d:%i' /proc/self/fd/9)" = "$(stat -Lc '%d:%i' "$journal")"
+          test "$(tail -c 1 "$journal" | od -An -tu1 | xargs)" = 10
+          GIT_OPTIONAL_LOCKS=0 git -c core.fsmonitor=false -C "$app" diff-index --quiet HEAD --
+          bundle=$(sha256sum "$dir/monitor-price-hook.php" | cut -d' ' -f1)
+          timer=$(sha256sum "$dir/hotel-price-timer-v1.php" | cut -d' ' -f1)
+          head=$(GIT_OPTIONAL_LOCKS=0 git -C "$app" rev-parse HEAD)
+          test "$head" = abf9f4ad6f920a49e6b10d150f898b2166cce1ac
+          tail_hash=$(tail -n 1 "$journal" | sha256sum | cut -d' ' -f1)
+          printf 'PRICE_1865_BUNDLE_READBACK {"installed_bundle_sha256":"%s","installed_timer_sha256":"%s","installed_app_sha":"%s","journal_tail_sha256":"%s"}\n' "$bundle" "$timer" "$head" "$tail_hash"
           READ
       - name: Remove runner connection files
         if: always()
