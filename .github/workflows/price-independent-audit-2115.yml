@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '5aa331cf97315094ffcf634831db2488fee0a231'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '3bafc287f9aa76b0abacf806ce7e60babef40504'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -41,7 +41,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: da637ede8b1a398f14da05518d2050dd0ecabc77
+          ref: 7e94a0d3ddf2f7bceff65c6e0d256409d2efc6c9
           path: price-publisher-source
           persist-credentials: false
       - name: Fetch the exact installed APP registry
