@@ -1,38 +1,53 @@
-name: Dispatch one bound PRICE receipt before its owner cutoff
+name: Build the exact post-PR1861 PRICE bundle without server write
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
     paths: ['.github/workflows/price-hook-reviewed-pass.yml']
 permissions:
   contents: read
-  issues: read
-  actions: write
 jobs:
-  dispatch:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '9289af929c49b74c66daba50136537b86febd327'
+  build:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '7263fc8be2260adf58a7b56f39d15e99d7201787'
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 8
     steps:
-      - name: Validate the exact transferred receipt and dispatch once
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RECEIPT: 00f48b799bf0cad37344d3ce841bd43021f7690c9db085a8058c1d5bc8c9cc32
+      - name: Fetch exact merged APP source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: b150663ee336402e21221403e41c4b7489f4ce4b
+          persist-credentials: false
+      - name: Build and verify without server access
         shell: bash
         run: |
           set -euo pipefail
-          repo=pyatkoff/poisk-turov-test
-          app=pyatkoff/max-search-bot
-          cutoff=$(date -u -d '2026-12-06T09:40:00Z' +%s)
-          test "$(date -u +%s)" -lt "$cutoff"
-          test "$(gh api repos/$repo/git/ref/heads/main --jq .object.sha)" = 91041fbd8a23e7a607daab50b7d89c911f79ce86
-          body=$(gh api repos/$app/issues/comments/7336465222 --jq .body)
-          test "$(grep -Foc "$RECEIPT" <<<"$body")" -eq 1
-          grep -Fq '"expires_at":"2026-12-06T09:40:00Z"' <<<"$body"
-          grep -Fq '"content_issue_updated_at":"2026-12-06T09:35:48Z"' <<<"$body"
-          test "$(gh api repos/$app/issues/comments/7320449705 --jq .updated_at)" = 2026-12-06T09:35:48Z
-          for status in in_progress queued waiting pending requested; do
-            gh api "repos/$repo/actions/workflows/collect-anytour-tours.yml/runs?status=$status&per_page=10" --jq '.total_count' | grep -qx 0
-          done
-          test "$(date -u +%s)" -lt "$cutoff"
-          gh api --method POST repos/$repo/actions/workflows/collect-anytour-tours.yml/dispatches -f ref=main -f inputs[native_receipt_sha256]="$RECEIPT"
-          echo "PRICE_DISPATCHED receipt=$RECEIPT cutoff=2026-12-06T09:40:00Z"
+          bundle="$RUNNER_TEMP/monitor-price-hook.php"
+          python3 tools/direct_demand/operations/build-monitor-price-hook.py "$bundle"
+          php -l "$bundle"
+          php tools/direct_demand/operations/test-monitor-price-contract.php
+          php tools/direct_demand/operations/test-monitor-price-hook.php
+          php tools/direct_demand/operations/test-monitor-price-promoted-tail.php
+          python3 - "$bundle" <<'PY'
+          import base64, hashlib, json, pathlib, re, sys
+          path=pathlib.Path(sys.argv[1])
+          data=path.read_bytes()
+          m=re.search(rb'const HOOK_RUNTIME_PINS_B64="([A-Za-z0-9+/=]+)";',data)
+          if not m:
+              raise SystemExit('runtime_pins_missing')
+          pins=json.loads(base64.b64decode(m.group(1)))
+          required={
+            'services/PromotedHotelPriceWriter.php',
+            'services/PromotedHotelPriceMaintenance.php',
+            'tools/prepare_promoted_hotel_prices.py',
+            'config/promoted_hotel_price_targets.json',
+          }
+          if not required.issubset(pins):
+              raise SystemExit('promoted_pins_missing')
+          print('PRICE_POST1861_BUNDLE '+json.dumps({
+            'source_sha':'b150663ee336402e21221403e41c4b7489f4ce4b',
+            'sha256':hashlib.sha256(data).hexdigest(),
+            'bytes':len(data),
+            'embedded_pins':len(pins),
+            'promoted_pins':{k:pins[k] for k in sorted(required)},
+          },separators=(',',':')))
+          PY
