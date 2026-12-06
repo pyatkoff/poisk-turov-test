@@ -1,9 +1,13 @@
 <?php
 declare(strict_types=1);
 
-function v2_seo_core_hotel_cohort_source_rows(PDO $pdo,int $limit=500): array
+function v2_seo_core_hotel_cohort_source_rows(PDO $pdo,int $limit=500,?string $asOf=null): array
 {
     $limit=max(1,min(500,$limit));
+    $observationWindow = $asOf === null
+        ? 'o.observed_at>=DATE_SUB(NOW(),INTERVAL 30 DAY)'
+        : 'o.observed_at BETWEEN DATE_SUB(CAST(? AS DATETIME),INTERVAL 30 DAY) AND CAST(? AS DATETIME)';
+    $departureFloor = $asOf === null ? 'CURDATE()' : 'DATE(?)';
     $sql="SELECT
         h.id AS hotel_id,
         h.country_id,
@@ -20,11 +24,16 @@ function v2_seo_core_hotel_cohort_source_rows(PDO $pdo,int $limit=500): array
        AND h.country_id IN (1,4,8)
        AND h.slug IS NOT NULL AND h.slug<>''
        AND c.slug IS NOT NULL AND c.slug<>''
-       AND o.observed_at>=DATE_SUB(NOW(),INTERVAL 30 DAY)
-       AND o.departure_date>=CURDATE()
+       AND {$observationWindow}
+       AND o.departure_date>={$departureFloor}
        AND o.price>0 AND o.currency='RUB'
      GROUP BY h.id,h.country_id,h.name,h.slug,c.slug,c.name,h.country_name
      ORDER BY observation_count DESC,last_observed_at DESC,h.id ASC
      LIMIT {$limit}";
+    if ($asOf !== null) {
+        $statement = $pdo->prepare($sql);
+        $statement->execute([$asOf, $asOf, $asOf]);
+        return $statement->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    }
     return $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC)?:[];
 }
