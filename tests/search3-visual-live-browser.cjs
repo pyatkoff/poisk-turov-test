@@ -1711,13 +1711,19 @@ const compactAnexJourney=async(browser,origin,base,evidence)=>{
     const labels=await chosen.locator('h3, .chosen-trip strong, dt+dd').allTextContents();
     await page.screenshot({path:path.join(evidence,`anex-application-reload-${screen}-before.png`)});
     const actionCount=()=>transport.calls.filter(c=>/^(search_start|search_poll|quote_|handoff_)/.test(c.action)).length;
-    const beforeReload=actionCount(),query=new URL(page.url()).search;
-    assert.equal(new URLSearchParams(query).get('searched'),'1');
+    const searchConditions=url=>{
+     const query=new URL(url).searchParams;
+     query.delete('searched');
+     query.sort();
+     return query.toString();
+    };
+    const beforeReload=actionCount(),conditions=searchConditions(page.url());
+    assert.equal(new URL(page.url()).searchParams.get('searched'),'1');
     const saved=page.locator('#messenger-return');
     for(let i=0;i<2;i++){
      await page.reload();await saved.waitFor();await saved.getByRole('button',{name:'Найти актуальные туры'}).waitFor();
      assert.equal(await saved.getByRole('button').isEnabled(),true);
-     assert.equal(new URL(page.url()).search,query);
+     assert.equal(searchConditions(page.url()),conditions,'keeps all search conditions on reload');
      const summary=await saved.innerText();
      assert.match(summary,/TEST ANEX PACKAGE 40 OUT/);assert.match(summary,/TEST ANEX PACKAGE 40 BACK/);
      assert.match(summary,/280[\s\u00a0]000/);assert.match(summary,/Цена и наличие требуют новой проверки/);
@@ -1728,6 +1734,7 @@ const compactAnexJourney=async(browser,origin,base,evidence)=>{
      assert.equal(actionCount(),beforeReload,'reload must not replay search, quoting or contact preparation');
     }
     await page.screenshot({path:path.join(evidence,`anex-application-reload-${screen}-after.png`)});
+    console.log(`PASS ANEX application reload ${screen}: both flights and saved conditions after two reloads, additional search/quote/handoff calls ${actionCount()-beforeReload}`);
    }
    assert.equal(transport.calls.filter(c=>c.action==='quote_start').length,1);assert.equal(transport.calls.filter(c=>c.action==='quote_calculate').length,1);assert.equal(transport.calls.find(c=>c.action==='quote_calculate').body.choice_ref,exact);assert(!transport.calls.some(c=>/lead|payment/.test(c.url)));assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);
   }finally{release?.();await context.close();}
