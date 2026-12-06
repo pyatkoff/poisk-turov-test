@@ -1,4 +1,4 @@
-name: Build the exact post-PR1861 PRICE bundle without server write
+name: Build the reviewed PRICE bundle for the installed post-PR1861 APP
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,15 +7,15 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '7263fc8be2260adf58a7b56f39d15e99d7201787'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '89c94cf1b3150dbc3e77ac4fa674935c449aeb86'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Fetch exact merged APP source
+      - name: Fetch exact reviewed publisher source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: b150663ee336402e21221403e41c4b7489f4ce4b
+          ref: 725d1e0e2126a9204f0ff01bdbdc676571b18bb2
           persist-credentials: false
       - name: Build and verify without server access
         shell: bash
@@ -27,27 +27,20 @@ jobs:
           php tools/direct_demand/operations/test-monitor-price-contract.php
           php tools/direct_demand/operations/test-monitor-price-hook.php
           php tools/direct_demand/operations/test-monitor-price-promoted-tail.php
+          test "$(sha256sum "$bundle" | cut -d' ' -f1)" = 3e4f565d83660372236485ec628f8bdacd64517381eec6e9e5e5c26726df72e5
           python3 - "$bundle" <<'PY'
           import base64, hashlib, json, pathlib, re, sys
-          path=pathlib.Path(sys.argv[1])
-          data=path.read_bytes()
+          data=pathlib.Path(sys.argv[1]).read_bytes()
           m=re.search(rb'const HOOK_RUNTIME_PINS_B64="([A-Za-z0-9+/=]+)";',data)
           if not m:
               raise SystemExit('runtime_pins_missing')
           pins=json.loads(base64.b64decode(m.group(1)))
-          required={
-            'services/PromotedHotelPriceWriter.php',
-            'services/PromotedHotelPriceMaintenance.php',
-            'tools/prepare_promoted_hotel_prices.py',
-            'config/promoted_hotel_price_targets.json',
-          }
-          if not required.issubset(pins):
-              raise SystemExit('promoted_pins_missing')
+          if len(pins)!=23:
+              raise SystemExit('runtime_pin_count_changed')
           print('PRICE_POST1861_BUNDLE '+json.dumps({
-            'source_sha':'b150663ee336402e21221403e41c4b7489f4ce4b',
+            'source_sha':'725d1e0e2126a9204f0ff01bdbdc676571b18bb2',
             'sha256':hashlib.sha256(data).hexdigest(),
             'bytes':len(data),
             'embedded_pins':len(pins),
-            'promoted_pins':{k:pins[k] for k in sorted(required)},
           },separators=(',',':')))
           PY
