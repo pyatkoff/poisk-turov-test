@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   forecast:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'cd7ed2e31737df40fa53a7b469c6be436b855175'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '294ad377aa4392a4f2cbd1a858aa7515ea0defa8'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -135,6 +135,22 @@ jobs:
           }
           try {echo 'PRICE_PARTIAL_DETAIL '.json_encode(partialReceiptDetail(),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),PHP_EOL;}
           catch(Throwable $e) {echo 'PRICE_PARTIAL_DETAIL '.json_encode(['state'=>'unavailable','reason'=>$e instanceof DomainException?$e->getMessage():'read_failed','checked_at_utc'=>gmdate('c')]),PHP_EOL;}
+          function safeReceiptPart(mixed $v,string $key='',int $depth=0): mixed {
+              if($depth>7) return null;
+              if(is_scalar($v)||$v===null) return preg_match('/id|status|state|error|reason|message|fail|partial|processed|observ|month|search|attempt|count|complete|page_gap/i',$key)?$v:null;
+              if(!is_array($v)) return null;
+              $out=[];
+              foreach($v as $k=>$item){$child=safeReceiptPart($item,is_int($k)?$key:(string)$k,$depth+1);if($child!==null&&$child!==[])$out[$k]=$child;}
+              return $out;
+          }
+          function receiptMonthDetail(): array {
+              $raw=file_get_contents('/var/www/anytoour/data/hotel-price-monitor/last-collection.json',false,null,0,262145);
+              clockCheck(is_string($raw)&&strlen($raw)<=262144,'receipt_size');
+              $r=json_decode($raw,true,32,JSON_THROW_ON_ERROR);$result=is_array($r['result']??null)?$r['result']:[];
+              return ['sha256'=>hash('sha256',$raw),'summary'=>array_intersect_key($result,array_flip(['page_gap_processed','fresh_targets','pending_targets','complete'])),'months'=>safeReceiptPart($result['months']??[])];
+          }
+          try {echo 'PRICE_PARTIAL_MONTHS '.json_encode(receiptMonthDetail(),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),PHP_EOL;}
+          catch(Throwable $e) {echo 'PRICE_PARTIAL_MONTHS '.json_encode(['state'=>'unavailable','reason'=>$e instanceof DomainException?$e->getMessage():'read_failed','checked_at_utc'=>gmdate('c')]),PHP_EOL;}
 
           PHP
           # The APP and TOP500 readers load different connection configuration.
