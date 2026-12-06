@@ -94,8 +94,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = 'bcb2223598a41277faddb814b8db7f8fb3da93ebbf0fe7879736be3ededeca70'
-        self.assertEqual(source.count('ref: e763e49b688c03bc5fbf815464632dceb08e17d6'), 2)
+        expected = '4ea956d1f470d12db18a8e38b36cdd8f5d8096949544b44dc9716b8e9f4e7dbe'
+        self.assertEqual(source.count('ref: 58c8abbbf520566ea39c44c27954a99c7f08f0ea'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -110,6 +110,7 @@ class ExistingCollectorHook(unittest.TestCase):
             '45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a',
             '3e4f565d83660372236485ec628f8bdacd64517381eec6e9e5e5c26726df72e5',
             'effa88e89d10dc032d5590ec36665e8eafd11dfc009f490812c16b30bfff400c',
+            '4ea956d1f470d12db18a8e38b36cdd8f5d8096949544b44dc9716b8e9f4e7dbe',
             'bcb2223598a41277faddb814b8db7f8fb3da93ebbf0fe7879736be3ededeca70',
             '78fed153c9aa23e43d7f0c2e66b47e0619d693526b56a2c3fd6dd9f2ce8a4464',
         ])
@@ -365,7 +366,7 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
 class NativeWindowRouting(unittest.TestCase):
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = 'bcb2223598a41277faddb814b8db7f8fb3da93ebbf0fe7879736be3ededeca70'
+    bundle = '4ea956d1f470d12db18a8e38b36cdd8f5d8096949544b44dc9716b8e9f4e7dbe'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -623,7 +624,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = '78fed153c9aa23e43d7f0c2e66b47e0619d693526b56a2c3fd6dd9f2ce8a4464'
+        prior = 'bcb2223598a41277faddb814b8db7f8fb3da93ebbf0fe7879736be3ededeca70'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -659,6 +660,52 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         command = json.loads(self.ssh_log.read_text())[-1]
         self.assertIn(f"-lt '{expiry}'", command)
         self.assertIn(f"--native-receipt '{self.receipt}' '{self.head}' '{digest}'", command)
+
+    def test_only_exact_isolated_app_pr_checks_can_run_with_standing_price(self):
+        app = 'pyatkoff/max-search-bot'
+        head, base = '1' * 40, '2' * 40
+        path, scope = '.github/workflows/regression-tests.yml', '.github/workflows/ci-change-scope.yml'
+        expected = {path: 'b7fe8ae9974e349ab413765b1f54f233c5cf98b9',
+                    scope: 'bc80641a2ebf7caac4fe7a23eb28e73971cde196',
+                    '.github/workflows/manager-personal-workspace.yml': '3b5a481e7b642428cc223fe2f86a6605906102e9',
+                    '.github/workflows/retired-domain-guard.yml': 'fa0391596dde3f8a39e734d2e71d1fdb4597633a'}
+        regression = dict(id=47713867004, workflow_id=340550044, event='pull_request', path=path,
+                          repository={'full_name': app}, head_repository={'full_name': app}, head_sha=head,
+                          pull_requests=[{'head': {'sha': head}, 'base': {'sha': base}}])
+        deployment = dict(regression, workflow_id=340734782, event='push')
+        manager = dict(regression, id=47714547767, workflow_id=384671093,
+                       path='.github/workflows/manager-personal-workspace.yml')
+        guard = dict(regression, id=47713867058, workflow_id=348353174,
+                     path='.github/workflows/retired-domain-guard.yml')
+        policy = self.standing()
+        env = dict(RECEIPT_SHA256=self.receipt, GITHUB_EVENT_NAME='workflow_run',
+                   PRICE_STANDING_SHA256=hashlib.sha256(policy.encode()).hexdigest(),
+                   PRICE_STANDING_CUTOFF=str(int(datetime.now(timezone.utc).timestamp()) + 45))
+        def verify(rows, admitted, *, blob_override=None, count=None):
+            self.ssh_log.unlink(missing_ok=True)
+            self.write_records(policy)
+            records = json.loads(self.records.read_text())
+            running = f'repos/{app}/actions/runs?status=in_progress&per_page=100'
+            records[running] = {'total_count': len(rows) if count is None else count, 'workflow_runs': rows}
+            for commit in (base, head):
+                for source, digest in expected.items():
+                    records[f'repos/{app}/contents/{source}?ref={commit}'] = {'sha': digest}
+            if blob_override:
+                commit, source = blob_override
+                records[f'repos/{app}/contents/{source}?ref={commit}'] = {'sha': '0' * 40}
+            self.records.write_text(json.dumps(records))
+            result = self.run_step('Publish only from the verified native TOP500 receipt', **env)
+            self.assertEqual(self.ssh_log.exists(), admitted, result.stdout + result.stderr)
+            self.assertEqual(result.returncode == 0, admitted)
+            if admitted:
+                self.assertIn('PRICE_ISOLATED_APP_TESTS_OK run_id=47713867004', result.stdout)
+        verify([regression], True)
+        verify([regression, manager, guard], True)
+        verify([regression, deployment], False)
+        verify([regression, dict(guard, event='push')], False)
+        verify([regression], False, blob_override=(head, path))
+        verify([regression], False, blob_override=(base, scope))
+        verify([regression], False, count=2)
 
     def exercise_authority_protocol(self, *, reject_feed=False, final_permit=None, standing=False):
         script = step_shell('Publish only from the verified native TOP500 receipt')
