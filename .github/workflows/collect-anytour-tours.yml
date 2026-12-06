@@ -662,6 +662,18 @@ jobs:
               if not isinstance(row, dict) or not isinstance(row.get('native_receipt'), dict):
                   return False
               pending = 'hook_pending_operation_requires_reconciliation'
+              # The top-level journal error can also come from unrelated failures. Only
+              # this pre-edit timing signature belongs to the addressed TV1582 recovery.
+              timings = row.get('timings_ms')
+              failure = row.get('child_failure')
+              original_read_failed = (
+                  row.get('error') == 'hook_failed_read_original_journal' and 'skipped' not in row
+                  and isinstance(timings, dict) and type(timings.get('recovery_monitor_read')) is int
+                  and timings['recovery_monitor_read'] >= 0
+                  and timings.keys() <= {'runtime_validation', 'journal_prepared_read', 'writer_permit', 'recovery_monitor_read'}
+                  and isinstance(failure, dict) and type(failure.get('exit_code')) is int
+                  and failure['exit_code'] == 2 and failure.get('error') == 'max_read_failed'
+              )
               counters = ('new_posts', 'supplier_calls', 'site_writes', 'updated_pairs', 'scanned_pairs')
               return (row.get('ok') is False and row.get('nightly_cycle_completed') is False
                       and row.get('mode') == 'existing_monitor_post_feed_hook' and row.get('result_status') == 'blocked'
@@ -669,7 +681,8 @@ jobs:
                       and row['native_receipt'].get('receipt_sha256') == os.environ['RECEIPT_SHA256']
                       and all(type(row.get(key)) is int and row[key] == 0 for key in counters)
                       and ((row.get('error') == pending and row.get('skipped') == pending)
-                           or (row.get('error') == 'tv1582_latest_minimum_changed_stop' and 'skipped' not in row)))
+                           or (row.get('error') == 'tv1582_latest_minimum_changed_stop' and 'skipped' not in row)
+                           or original_read_failed))
 
           def read_original_operation(target, ssh_options, digest):
               # Execute only the previously released, named, read-only CLI. It verifies

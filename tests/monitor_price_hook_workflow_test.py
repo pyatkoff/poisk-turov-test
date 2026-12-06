@@ -727,6 +727,33 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 self.assertEqual(result.returncode, code, result.stderr)
                 self.assertFalse(self.diagnostic_log.exists())
 
+    def test_original_journal_read_failure_runs_only_the_addressed_readback(self):
+        # Receipt from 47308232315/144956720209, reduced to fields used by the guard.
+        original = json.loads(self.pending_editor().split('=', 1)[1])
+        del original['skipped']
+        timings = dict(runtime_validation=83, journal_prepared_read=12, writer_permit=2310, recovery_monitor_read=552)
+        original.update(error='hook_failed_read_original_journal', timings_ms=timings,
+                        child_failure={'exit_code': 2, 'error': 'max_read_failed'})
+        self.install_diagnostic_fixture()
+        for label, changes in [
+            ('unrelated journal failure', {'timings_ms': {'writer_permit': 2310}}),
+            ('invalid recovery timing', {'timings_ms': dict(timings, recovery_monitor_read=False)}),
+            ('post edit attempted', {'timings_ms': dict(timings, post_edit=2)}),
+            ('feed write attempted', {'timings_ms': dict(timings, feed_write=2)}),
+            ('different child failure', {'child_failure': {'exit_code': 2, 'error': 'unknown'}}),
+            ('other receipt', {'native_receipt': {'receipt_sha256': 'd' * 64}}),
+            ('already scanned', {'scanned_pairs': 1}),
+            ('unexpected skip', {'skipped': 'other'}),
+            ('observed journal stop', {}),
+        ]:
+            with self.subTest(case=label):
+                line = 'MONITOR_POST_FEED_RESULT=' + json.dumps(dict(original, **changes)) + '\n'
+                result = self.run_blocked(line, self.diagnostic_receipt(read_status='partial'), diagnostic_exit=3)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(self.diagnostic_log.exists(), not changes, result.stdout)
+                self.assertEqual('PRICE_TV1582_DIAGNOSTIC_EXIT=3' in result.stdout, not changes, result.stdout)
+                self.assertEqual('PRICE_TV1582_READBACK ' in result.stdout, not changes, result.stdout)
+
     def test_diagnostic_preserves_original_failure_and_checks_source_identity(self):
         artifact = self.install_diagnostic_fixture()
         executed = Path(str(self.diagnostic_log) + '.executed')
