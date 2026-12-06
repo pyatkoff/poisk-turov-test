@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   forecast:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e858d872ac777a9e90fc5583ea9ca905784e8ecf'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '9c13b41035b60f191647ea7cf98cda26df71f673'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -47,7 +47,7 @@ jobs:
           ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP' | tee "$RUNNER_TEMP/price-next-tick"
           <?php
           declare(strict_types=1);
-          const ORIG_TARGET=1796521500;
+          const ORIG_TARGET=1796523300;
           const ORIG_TIMER='4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51';
           const ORIG_COLLECTOR='f0c860c383a436c0ad2b50dc124489d296e38ab849b77d43d4de7fcb69abcedc';
           function clockCheck(bool $ok,string $code): void { if (!$ok) throw new DomainException($code); }
