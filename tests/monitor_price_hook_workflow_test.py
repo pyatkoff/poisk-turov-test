@@ -663,15 +663,19 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
 
     def test_only_exact_isolated_app_pr_checks_can_run_with_standing_price(self):
         app = 'pyatkoff/max-search-bot'
-        head, base = '1' * 40, '2' * 40
+        # Run 47713867004 was still active after PR #1877 had advanced.
+        run_head = '806c60e17d874659dae187fe760cfbc180cfe132'
+        pr_head = '857b7753c42afe4e027ce38734b99e0d390c3a0a'
+        base = 'bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f'
         path, scope = '.github/workflows/regression-tests.yml', '.github/workflows/ci-change-scope.yml'
         expected = {path: 'b7fe8ae9974e349ab413765b1f54f233c5cf98b9',
                     scope: 'bc80641a2ebf7caac4fe7a23eb28e73971cde196',
                     '.github/workflows/manager-personal-workspace.yml': '3b5a481e7b642428cc223fe2f86a6605906102e9',
                     '.github/workflows/retired-domain-guard.yml': 'fa0391596dde3f8a39e734d2e71d1fdb4597633a'}
         regression = dict(id=47713867004, workflow_id=340550044, event='pull_request', path=path,
-                          repository={'full_name': app}, head_repository={'full_name': app}, head_sha=head,
-                          pull_requests=[{'head': {'sha': head}, 'base': {'sha': base}}])
+                          repository={'full_name': app}, head_repository={'full_name': app}, head_sha=run_head,
+                          pull_requests=[{'head': {'sha': run_head}, 'base': {'sha': base}}])
+        advanced_pr = dict(regression, pull_requests=[{'head': {'sha': pr_head}, 'base': {'sha': base}}])
         deployment = dict(regression, workflow_id=340734782, event='push')
         manager = dict(regression, id=47714547767, workflow_id=384671093,
                        path='.github/workflows/manager-personal-workspace.yml')
@@ -687,7 +691,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             records = json.loads(self.records.read_text())
             running = f'repos/{app}/actions/runs?status=in_progress&per_page=100'
             records[running] = {'total_count': len(rows) if count is None else count, 'workflow_runs': rows}
-            for commit in (base, head):
+            for commit in (base, run_head):
                 for source, digest in expected.items():
                     records[f'repos/{app}/contents/{source}?ref={commit}'] = {'sha': digest}
             if blob_override:
@@ -700,12 +704,13 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             if admitted:
                 self.assertIn('PRICE_ISOLATED_APP_TESTS_OK run_id=47713867004', result.stdout)
         verify([regression], True)
-        verify([regression, manager, guard], True)
-        verify([regression, deployment], False)
+        verify([advanced_pr, manager, guard], True)
+        verify([advanced_pr, deployment], False)
         verify([regression, dict(guard, event='push')], False)
-        verify([regression], False, blob_override=(head, path))
-        verify([regression], False, blob_override=(base, scope))
-        verify([regression], False, count=2)
+        verify([advanced_pr], False, blob_override=(run_head, path))
+        verify([advanced_pr], False, blob_override=(base, scope))
+        verify([dict(advanced_pr, head_sha='')], False)
+        verify([advanced_pr], False, count=2)
 
     def exercise_authority_protocol(self, *, reject_feed=False, final_permit=None, standing=False):
         script = step_shell('Publish only from the verified native TOP500 receipt')
