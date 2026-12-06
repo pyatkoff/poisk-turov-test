@@ -1,4 +1,4 @@
-name: Recheck APP availability and alternate Apache graceful permissions
+name: Verify the exact APP release redirect after Apache recovery
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '0b843954a65f48028e1425b2e301cad0781b0dcc'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '51a65ddc4b9c3eaab57b37f1c8a51ce65887fa7f'
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -45,12 +45,12 @@ jobs:
           set -euo pipefail
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
           ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/timeout 45s /bin/bash -s' <<'READ'
-          set -uo pipefail
-          for name in '/usr/sbin/service apache2 reload' '/usr/sbin/apache2ctl graceful' '/usr/sbin/apachectl graceful'; do read -r -a args <<< "$name"; if [ -x "${args[0]}" ] && sudo -n -l -- "${args[@]}" >/dev/null 2>&1; then printf 'PRICE_GRACEFUL_PERMISSION %s=yes\n' "${args[0]}"; else printf 'PRICE_GRACEFUL_PERMISSION %s=no\n' "${args[0]}"; fi; done
-          probe() { local label=$1; shift; local result rc=0; result=$(curl --silent --head --output /dev/null --connect-timeout 2 --max-time 6 --write-out 'code=%{response_code},first=%{time_starttransfer},total=%{time_total}' "$@" 2>/dev/null) || rc=$?; printf 'PRICE_FINAL_HTTPS name=%s rc=%s %s\n' "$label" "$rc" "$result"; }
-          probe backend_static -H 'Host: app.anytoour.ru' 'http://127.0.0.1:8080/manager/assets/workspace-v2-ai-draft.js'
-          probe public_app 'https://app.anytoour.ru/poisk-turov/'
-          ss -H -ltn 'sport = :8080' | awk '{printf "PRICE_FINAL_BACKEND_QUEUE pending=%s limit=%s\n",$2,$3}'
+          set -euo pipefail
+          app=/var/www/anytoour/data/www/app.anytoour.ru
+          test "$(git -C "$app" rev-parse HEAD)" = b150663ee336402e21221403e41c4b7489f4ce4b
+          cd "$app"
+          php tools/search_destination_smoke.php --http
+          printf 'PRICE_APP_EXACT_HTTPS_READY sha=%s\n' "$(git rev-parse HEAD)"
           READ
       - name: Remove runner connection files
         if: always()
