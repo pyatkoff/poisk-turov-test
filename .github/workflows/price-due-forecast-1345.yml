@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   forecast:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '294ad377aa4392a4f2cbd1a858aa7515ea0defa8'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ae227d0da2aa2e4b9e17c9547914ff95b796715e'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -124,9 +124,9 @@ jobs:
                   $q=$db->prepare("SELECT status,COUNT(*) AS n $scope GROUP BY status ORDER BY status");
                   $q->execute([$started,$finished]); $status=[];
                   foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row) $status[(string)$row['status']]=(int)$row['n'];
-                  $bad=$db->prepare("SELECT id,search_id,status,UNIX_TIMESTAMP(started_at) AS started_epoch,UNIX_TIMESTAMP(finished_at) AS finished_epoch $scope AND status NOT IN ('success','empty','timeout') ORDER BY id");
+                  $bad=$db->prepare("SELECT id,search_id,status,error_text,UNIX_TIMESTAMP(started_at) AS started_epoch,UNIX_TIMESTAMP(finished_at) AS finished_epoch FROM tour_matrix_collection_attempts WHERE criterion='hotel_batch' AND target_key LIKE 'monthly:%' AND finished_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND status NOT IN ('success','empty','timeout') ORDER BY id");
                   $bad->execute([$started,$finished]); $anomalies=[];
-                  foreach($bad->fetchAll(PDO::FETCH_ASSOC) as $row) $anomalies[]=['id'=>(int)$row['id'],'search_id'=>(string)$row['search_id'],'status'=>(string)$row['status'],'started_msk'=>msk((int)$row['started_epoch']),'finished_msk'=>msk((int)$row['finished_epoch'])];
+                  foreach($bad->fetchAll(PDO::FETCH_ASSOC) as $row) $anomalies[]=['id'=>(int)$row['id'],'search_id'=>(string)$row['search_id'],'status'=>(string)$row['status'],'error_text'=>mb_substr((string)$row['error_text'],0,300),'started_msk'=>msk((int)$row['started_epoch']),'finished_msk'=>msk((int)$row['finished_epoch'])];
               } finally {$db->rollBack();}
               $result=is_array($r['result']??null)?$r['result']:[];
               return ['sha256'=>hash('sha256',$raw),'state'=>$r['state']??null,'exit'=>$r['exit']??null,'started_at'=>$r['started_at']??null,'finished_at'=>$r['finished_at']??null,
