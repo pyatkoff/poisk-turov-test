@@ -1,4 +1,4 @@
-name: Read APP load and connection aggregates without writing
+name: Read server load ownership without writing
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '77b10b34543537f4ba5e510918a6ed08d168550e'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '5c547f796869713d9c4a643828aa67e75dee3cd0'
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -36,7 +36,7 @@ jobs:
             if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
-      - name: Read only aggregate process and socket state
+      - name: Read aggregate CPU and blocked-process ownership
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -46,14 +46,11 @@ jobs:
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
           ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/timeout 45s /bin/bash -s' <<'READ'
           set -uo pipefail
-          apache_states=$(ps -C apache2 -o stat= 2>/dev/null | awk '{s=substr($1,1,1);c[s]++} END{for(k in c)printf "%s=%d,",k,c[k]}' || true)
-          apache_cpu=$(ps -C apache2 -o pcpu= 2>/dev/null | awk '{v+=$1;if($1>m)m=$1}END{printf "sum=%.1f,max=%.1f",v,m}' || true)
-          apache_wait=$(ps -C apache2 -o wchan= 2>/dev/null | awk '{c[$1]++}END{for(k in c)if(c[k]>=5)printf "%s=%d,",k,c[k]}' || true)
-          sockets=$(ss -Htan 2>/dev/null | awk '$4 ~ /:443$/ {c[$1]++; split($5,a,":"); peer=a[1]; p[peer]++; if(p[peer]>max)max=p[peer]} END{for(k in c)printf "%s=%d,",k,c[k]; printf "unique_peers=%d,max_per_peer=%d",length(p),max+0}' || true)
-          journal_lines=$(journalctl -u apache2 --since '-5 min' --no-pager -q 2>/dev/null | wc -l || true)
-          journal_errors=$(journalctl -u apache2 --since '-5 min' --no-pager -q 2>/dev/null | grep -Eic 'error|fail|timeout|limit|busy' || true)
+          cpu=$(ps -eo comm=,stat=,pcpu= | awk '{n[$1]++;cpu[$1]+=$3;s=substr($2,1,1);state[$1 SUBSEP s]++} END{for(k in n){d=state[k SUBSEP "D"]+0;r=state[k SUBSEP "R"]+0;printf "%.1f|%s|%d|R%d|D%d\n",cpu[k],k,n[k],r,d}}' | sort -t'|' -k1,1nr | head -n 12 | tr '\n' ',' || true)
+          blocked=$(ps -eo comm=,stat=,wchan= | awk 'substr($2,1,1)=="D"{c[$1 "|" $3]++}END{for(k in c)printf "%s=%d,",k,c[k]}' || true)
+          runners=$(ps -eo comm=,stat= | awk '$1 ~ /^(php|python3|node|mysqld|mariadbd|ollama|llama|qwen)/{c[$1]++; if(substr($2,1,1)=="R")r[$1]++}END{for(k in c)printf "%s:%d:R%d,",k,c[k],r[k]+0}' || true)
           load=$(awk '{print $1","$2","$3}' /proc/loadavg)
-          printf 'PRICE_APP_AGGREGATE apache_states=%q apache_cpu=%q apache_wait=%q sockets443=%q journal5m_lines=%q journal5m_error_terms=%q load=%q\n' "$apache_states" "$apache_cpu" "$apache_wait" "$sockets" "$journal_lines" "$journal_errors" "$load"
+          printf 'PRICE_SERVER_LOAD top=%q blocked=%q selected=%q load=%q\n' "$cpu" "$blocked" "$runners" "$load"
           READ
       - name: Remove runner connection files
         if: always()
