@@ -661,6 +661,44 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         self.assertIn(f"-lt '{expiry}'", command)
         self.assertIn(f"--native-receipt '{self.receipt}' '{self.head}' '{digest}'", command)
 
+    def test_only_exact_isolated_app_regression_can_run_with_standing_price(self):
+        app = 'pyatkoff/max-search-bot'
+        head, base = '1' * 40, '2' * 40
+        path, scope = '.github/workflows/regression-tests.yml', '.github/workflows/ci-change-scope.yml'
+        expected = {path: 'b7fe8ae9974e349ab413765b1f54f233c5cf98b9',
+                    scope: 'bc80641a2ebf7caac4fe7a23eb28e73971cde196'}
+        regression = dict(id=47713867004, workflow_id=340550044, event='pull_request', path=path,
+                          repository={'full_name': app}, head_repository={'full_name': app}, head_sha=head,
+                          pull_requests=[{'head': {'sha': head}, 'base': {'sha': base}}])
+        deployment = dict(regression, workflow_id=340734782, event='push')
+        policy = self.standing()
+        env = dict(RECEIPT_SHA256=self.receipt, GITHUB_EVENT_NAME='workflow_run',
+                   PRICE_STANDING_SHA256=hashlib.sha256(policy.encode()).hexdigest(),
+                   PRICE_STANDING_CUTOFF=str(int(datetime.now(timezone.utc).timestamp()) + 45))
+        def verify(rows, admitted, *, blob_override=None, count=None):
+            self.ssh_log.unlink(missing_ok=True)
+            self.write_records(policy)
+            records = json.loads(self.records.read_text())
+            running = f'repos/{app}/actions/runs?status=in_progress&per_page=100'
+            records[running] = {'total_count': len(rows) if count is None else count, 'workflow_runs': rows}
+            for commit in (base, head):
+                for source, digest in expected.items():
+                    records[f'repos/{app}/contents/{source}?ref={commit}'] = {'sha': digest}
+            if blob_override:
+                commit, source = blob_override
+                records[f'repos/{app}/contents/{source}?ref={commit}'] = {'sha': '0' * 40}
+            self.records.write_text(json.dumps(records))
+            result = self.run_step('Publish only from the verified native TOP500 receipt', **env)
+            self.assertEqual(self.ssh_log.exists(), admitted, result.stdout + result.stderr)
+            self.assertEqual(result.returncode == 0, admitted)
+            if admitted:
+                self.assertIn('PRICE_ISOLATED_APP_TESTS_OK run_id=47713867004', result.stdout)
+        verify([regression], True)
+        verify([regression, deployment], False)
+        verify([regression], False, blob_override=(head, path))
+        verify([regression], False, blob_override=(base, scope))
+        verify([regression], False, count=2)
+
     def exercise_authority_protocol(self, *, reject_feed=False, final_permit=None, standing=False):
         script = step_shell('Publish only from the verified native TOP500 receipt')
         script = script.split("<<'PY'\n", 1)[1].split('\nPY\n', 1)[0]
