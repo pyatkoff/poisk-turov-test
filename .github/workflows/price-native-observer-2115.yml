@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   native:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '08297e62b7138200bce5350e9b15aaed20492f0b'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '5be6f84cf6a81280caf965270f6327a3797f9865'
     runs-on: ubuntu-latest
     timeout-minutes: 125
     steps:
@@ -15,7 +15,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          slot=1796580900
+          slot=1796586300
           while :; do
             now=$(date -u +%s)
             remaining=$((slot - now))
@@ -61,7 +61,7 @@ jobs:
           <?php
           declare(strict_types=1);
           
-          const SLOT = 1796580900;
+          const SLOT = 1796586300;
           const HORIZON = 1860;
           const DATA = '/var/www/anytoour/data/www/anytoour.ru/data';
           const RECEIPTS = '/var/www/anytoour/data/hotel-price-monitor';
