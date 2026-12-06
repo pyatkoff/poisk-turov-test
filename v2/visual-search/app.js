@@ -1730,12 +1730,12 @@ function rememberMessengerDeparture(observation){
   meal:observation.stay?.meal,placement:observation.stay?.placement,flight:observation.flights?.state,
   outward:flightLabels(observation.flights?.outward),inward:flightLabels(observation.flights?.inward)});
  const record={version:1,at:Date.now(),scope:messengerReturnScope(),tour};
- history.replaceState({...history.state,[uiHistoryKey]:{...route,messengerExit:true,savedTourReturn:record}},'',location.href);
+ history.replaceState({...history.state,[uiHistoryKey]:{...route,messengerExit:true,messengerReturn:record}},'',location.href);
 }
 function readMessengerReturn(route){
  if(!publicMessengerReturn()||performance.getEntriesByType?.('navigation')?.[0]?.type!=='back_forward'
   ||!messengerReturnRoutes.includes(route?.type)||!route.key||route.messengerExit!==true)return null;
- const record=route.savedTourReturn,age=Date.now()-record?.at;
+ const record=route.messengerReturn,age=Date.now()-record?.at;
  const fresh=record?.version===1&&Number.isSafeInteger(record.at)&&age>=0&&age<=messengerReturnTTL&&record.scope===messengerReturnScope();
  // A recognized return without a usable summary is still passive.
  return {tour:fresh?messengerReturnSummary(record.tour):null};
@@ -1836,11 +1836,7 @@ function restorePageReturn(){
  const saved=pageReturn;pageReturn=null;if(saved)restoreFocus(saved.focus,$('#results'));
  if(uiHistoryClosing)pendingPageReturn=saved;else finishPageReturn(saved);
 }
-function providerHistoryRoute(type){
- const route={type,key:selectedOffer?.key,scroll:$('#modal-body').scrollTop,...(type==='andromeda-flights'?{outbound:$('[name="andromeda-outbound"]:checked')?.value,inbound:$('[name="andromeda-return"]:checked')?.value}:{}),...(type==='anex-quote'?{choice:$('[name="anex-package-choice"]:checked')?.value}:{})};
- if(type==='anex-application')route.anexApplicationReload=anexApplicationReloadRecord();
- return route;
-}
+function providerHistoryRoute(type){return {type,key:selectedOffer?.key,scroll:$('#modal-body').scrollTop,...(type==='andromeda-flights'?{outbound:$('[name="andromeda-outbound"]:checked')?.value,inbound:$('[name="andromeda-return"]:checked')?.value}:{}),...(type==='anex-quote'?{choice:$('[name="anex-package-choice"]:checked')?.value}:{})};}
 function uiRoute(){
  if($('#filter-panel').classList.contains('open')){const budget=currentFilterBudgetEdit(filterDraft?.filters);return {type:'filters',draft:filterHistorySnapshot(filterDraft),budget:budget?{minText:budget.minText,maxText:budget.maxText}:null,sections:[...expandedFilterSections],scroll:$('#filter-panel').scrollTop,overviewScroll:Number($('#filter-panel').dataset.overviewScroll)||0};}
  if(inlineSearchPicker?.type==='guests')return {type:'inline-guests',draft:restoredGuestDraft(guestDraft)};
@@ -1866,7 +1862,12 @@ function uiRoute(){
 }
 function rememberUIRoute(){
  if(!uiHistoryOpen||uiHistoryClosing||handlingUIBack)return;
- const route=uiRoute();if(JSON.stringify(history.state?.[uiHistoryKey])!==JSON.stringify(route))history.replaceState({...history.state,[uiHistoryKey]:route},'',location.href);
+ const route=uiRoute();
+ if(route.type==='anex-application'){
+  const snapshot=anexApplicationReloadRecord();
+  if(snapshot)route.anexApplicationReload=snapshot;
+ }
+ if(JSON.stringify(history.state?.[uiHistoryKey])!==JSON.stringify(route))history.replaceState({...history.state,[uiHistoryKey]:route},'',location.href);
 }
 function enterUIHistory(){
  if(uiHistoryOpen)return;
