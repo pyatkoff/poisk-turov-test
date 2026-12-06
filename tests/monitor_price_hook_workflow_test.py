@@ -174,7 +174,7 @@ class ExistingCollectorHook(unittest.TestCase):
         self.assertIn('PRICE_NATIVE_WINDOW ', fallback)
         after_checks = fallback.split('          done\n', 1)[1]
         before_ssh = after_checks.split('          remote=', 1)[0]
-        self.assertIn('.workflow_sha == $workflow and .bundle_sha256 == $bundle', fallback)
+        self.assertIn('.workflow_sha == $workflow and (.bundle_sha256 == $bundle or .bundle_sha256 == $previous)', fallback)
         self.assertIn('.purpose == "native-top500-price"', fallback)
         self.assertIn("'PRICE_AUTHORITY_REQUEST '", after_checks)
         self.assertIn("['ssh', *ssh_options, target, remote]", after_checks)
@@ -613,6 +613,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             ('other writer', self.window(), 'FEED55_ACTIVE', 'pyatkoff'),
             ('other owner', self.window(), 'FEED55_PERMIT_NONE', 'other'),
             ('other receipt', self.window(receipt_sha256='d' * 64), 'FEED55_PERMIT_NONE', 'pyatkoff'),
+            ('unreviewed bundle', self.window(bundle_sha256='0' * 64), 'FEED55_PERMIT_NONE', 'pyatkoff'),
         ]:
             with self.subTest(case=label):
                 self.write_records(body, feed=feed, actor=actor)
@@ -620,6 +621,15 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                                        RECEIPT_SHA256=self.receipt)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertFalse(self.ssh_log.exists())
+
+    def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
+        prior = '78fed153c9aa23e43d7f0c2e66b47e0619d693526b56a2c3fd6dd9f2ce8a4464'
+        self.write_records(self.window(bundle_sha256=prior))
+        result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        command = json.loads(self.ssh_log.read_text())[-1]
+        self.assertIn(f'= {prior} &&', command)
+        self.assertIn(f"--native-receipt '{self.receipt}' '{self.head}' '{self.handoff_at}'", command)
 
     def test_standing_grant_uses_observer_cutoff_and_refuses_changes_before_ssh(self):
         policy = self.standing()

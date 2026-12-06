@@ -583,6 +583,7 @@ jobs:
           app=pyatkoff/max-search-bot
           test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
           bundle_sha=bcb2223598a41277faddb814b8db7f8fb3da93ebbf0fe7879736be3ededeca70
+          previous_bundle_sha=78fed153c9aa23e43d7f0c2e66b47e0619d693526b56a2c3fd6dd9f2ce8a4464
           handoff="$(gh api "repos/$app/issues/comments/7336465222")"
           standing="${PRICE_STANDING_SHA256:-}"
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -612,12 +613,16 @@ jobs:
             authority_revision="$(jq -er .updated_at <<< "$handoff")"
             [[ "$authority_revision" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
             content_updated="$(gh api "repos/$app/issues/1566" --jq .updated_at)"
-            window="$(jq -er --arg receipt "$RECEIPT_SHA256" --arg updated "$content_updated" --arg workflow "$GITHUB_SHA" --arg bundle "$bundle_sha" '
+            # Keep approved one-shot windows usable while the installed publisher is switched.
+            legacy="$(jq -er --arg receipt "$RECEIPT_SHA256" --arg updated "$content_updated" --arg workflow "$GITHUB_SHA" \
+                --arg bundle "$bundle_sha" --arg previous "$previous_bundle_sha" '
               select(.user.login == "pyatkoff") | .body | split("\n")
               | map(select(startswith("PRICE_NATIVE_WINDOW ")) | ltrimstr("PRICE_NATIVE_WINDOW ") | fromjson)
               | last | select(.purpose == "native-top500-price" and .receipt_sha256 == $receipt and .content_issue_updated_at == $updated
-                  and .workflow_sha == $workflow and .bundle_sha256 == $bundle and (.app_sha | test("^[0-9a-f]{40}$")))
-              | .expires_at' <<< "$handoff")"
+                  and .workflow_sha == $workflow and (.bundle_sha256 == $bundle or .bundle_sha256 == $previous)
+                  and (.app_sha | test("^[0-9a-f]{40}$")))
+              | [.expires_at, .bundle_sha256] | @tsv' <<< "$handoff")"
+            read -r window bundle_sha <<< "$legacy"
             [[ "$window" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
             expiry="$(date -u -d "$window" +%s)"
             max_window=600
