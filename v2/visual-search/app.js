@@ -1693,6 +1693,7 @@ function applyQuickFilters(){
 // it altogether. Forward only reuses current-search outcomes held in memory;
 // reload/history never authorizes a request or price. Keep search parameters canonical.
 const uiHistoryKey='anytour.prototype.v18.ui.v1';
+const anexApplicationReloadKey='anytour.prototype.v18.anex-application.v1';
 const messengerReturnTTL=30*60*1000;
 const messengerReturnRoutes=['selected-tour','anex-application'];
 let savedTourReturn=null;
@@ -1753,7 +1754,7 @@ function anexApplicationReloadRecord(){
 }
 function readAnexApplicationReload(route){
  if(route?.type!=='anex-application'||performance.getEntriesByType?.('navigation')?.[0]?.type!=='reload')return null;
- const record=route.anexApplicationReload;
+ const record=history.state?.[anexApplicationReloadKey];
  if(record&&record.scope!==messengerReturnScope())return null;
  const tour=record?.version===1?messengerReturnSummary(record.tour):null;
  return {tour,anexReload:true,
@@ -1782,7 +1783,7 @@ function clearSavedTourReturn(){
  const reload=savedTourReturn.anexReload,savedRoute=history.state?.[uiHistoryKey];
  savedTourReturn=null;$('#messenger-return')?.remove();
  if(savedRoute?.messengerExit===true||reload){
-  const next={...history.state};delete next[uiHistoryKey];try{history.replaceState(next,'',location.href);}catch{}
+  const next={...history.state};delete next[uiHistoryKey];delete next[anexApplicationReloadKey];try{history.replaceState(next,'',location.href);}catch{}
  }
 }
 let uiHistoryOpen=false,uiHistoryClosing=false,restoringUIHistory=false,handlingUIBack=false,actionTrigger=null,pageReturn=null,pendingPageReturn=null;
@@ -1862,12 +1863,13 @@ function uiRoute(){
 }
 function rememberUIRoute(){
  if(!uiHistoryOpen||uiHistoryClosing||handlingUIBack)return;
- const route=uiRoute();
- if(route.type==='anex-application'){
-  const snapshot=anexApplicationReloadRecord();
-  if(snapshot)route.anexApplicationReload=snapshot;
- }
- if(JSON.stringify(history.state?.[uiHistoryKey])!==JSON.stringify(route))history.replaceState({...history.state,[uiHistoryKey]:route},'',location.href);
+ const current=history.state,route=uiRoute();
+ const snapshot=route.type==='anex-application'?anexApplicationReloadRecord():null;
+ if(JSON.stringify(current?.[uiHistoryKey])===JSON.stringify(route)
+  &&JSON.stringify(current?.[anexApplicationReloadKey]??null)===JSON.stringify(snapshot))return;
+ const next={...current,[uiHistoryKey]:route};
+ if(snapshot)next[anexApplicationReloadKey]=snapshot;else delete next[anexApplicationReloadKey];
+ history.replaceState(next,'',location.href);
 }
 function enterUIHistory(){
  if(uiHistoryOpen)return;
