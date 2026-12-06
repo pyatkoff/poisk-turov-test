@@ -391,7 +391,7 @@ jobs:
           normalized = re.sub(rb'(?m)^name: .*$', b'name: <observer>', source)
           normalized = re.sub(rb'(?m)^( +(?:slot=|const SLOT = ))[0-9]{10}(;?)$', rb'\1<slot>\2', normalized)
           normalized = re.sub(rb"(github\.event\.before == )'[0-9a-f]{40}'", rb"\1'<parent>'", normalized)
-          if hashlib.sha256(normalized).hexdigest() != 'faf48584b87a48f0133a1f8c092337a6403c3ab2ca21f6761662edac4ef9f784':
+          if hashlib.sha256(normalized).hexdigest() != '712db8fdf573b82398daefbfcadfebf783d7f02e8a27d2275c1186961662fd27':
               raise SystemExit('native_observer_recipe_changed')
           print(slot)
           PY

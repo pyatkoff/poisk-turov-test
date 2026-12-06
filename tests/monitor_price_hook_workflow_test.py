@@ -102,6 +102,17 @@ class ExistingCollectorHook(unittest.TestCase):
         self.assertLess(production.index(guard), production.index('      - name: Prepare SSH key'))
         self.assertNotIn('"$RUNNER_TEMP/monitor-price-hook.php"', collector_shell())
 
+    def test_native_observer_supports_the_admitted_publisher_transition(self):
+        registered = (ROOT / '.github/workflows/price-native-observer-2115.yml').read_text()
+        files = registered.split("'monitor-price-hook.php' => [\n", 1)[1].split('],', 1)[0]
+        self.assertEqual(re.findall(r"'([0-9a-f]{64})'", files), [
+            '45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a',
+            '3e4f565d83660372236485ec628f8bdacd64517381eec6e9e5e5c26726df72e5',
+            'effa88e89d10dc032d5590ec36665e8eafd11dfc009f490812c16b30bfff400c',
+        ])
+        self.assertIn("'bundle_sha256'=>$publisher", registered)
+        self.assertEqual(registered.count('verifyInstalledFiles($publisher);'), 2)
+
     def test_only_production_owns_the_existing_collector_lock(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
         top, jobs = source.split('\njobs:\n', 1)
