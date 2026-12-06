@@ -1685,7 +1685,7 @@ const terminalAnexExpansionJourney=async(browser,origin,base,evidence)=>{
 };
 const compactAnexJourney=async(browser,origin,base,evidence)=>{
  for(const [width,height] of [[360,900],[390,900],[430,900],[768,900],[1280,900],[1280,720]]){
-  const transport=fixture(),errors=[],forbidden=[],context=await browser.newContext({viewport:{width,height}}),page=await context.newPage();transport.state.anexPackageChoiceCount=40;page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
+  const transport=fixture(),errors=[],forbidden=[],context=await browser.newContext({viewport:{width,height},hasTouch:width===430}),page=await context.newPage();transport.state.anexPackageChoiceCount=40;page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
   let release,mark;const calculating=new Promise(resolve=>mark=resolve);
   try{
    await page.route('**/*',async route=>{
@@ -1695,7 +1695,7 @@ const compactAnexJourney=async(browser,origin,base,evidence)=>{
     if(u.origin===origin&&u.pathname.startsWith(base)&&!u.pathname.includes('/data/')){await route.continue();return;}
     try{const value=await transport.json(req.url(),{body:req.postData()});if(JSON.parse(req.postData()||'{}').action==='quote_calculate'){mark();await new Promise(resolve=>release=resolve);}await route.fulfill({status:value.ok===false?502:200,contentType:'application/json',body:JSON.stringify(value)});}catch(error){forbidden.push(error.message);await route.abort();}
    });
-   await page.goto(origin+base+'visual-search/?'+new URLSearchParams({...trip,ages:''}));await page.waitForFunction(()=>!document.querySelector('.search-submit').disabled);await page.locator('.search-submit').click();await page.waitForFunction(()=>document.querySelector('#results-summary').textContent.includes('3 варианта')&&document.querySelector('#search-status').hidden);
+   await page.goto(origin+base+'visual-search/?'+new URLSearchParams({...trip,ages:'',max:'280000'}));await page.waitForFunction(()=>!document.querySelector('.search-submit').disabled);await page.locator('.search-submit').click();await page.waitForFunction(()=>document.querySelector('#results-summary').textContent.includes('3 варианта')&&document.querySelector('#search-status').hidden);
    await page.locator('[data-action="all-offers"][data-id="501"]').first().click();await page.locator('#all-offers-list').waitFor();await page.locator('[data-action="offer"][data-key^="anex%3A"]').click();await page.locator('[data-action="refresh-hotel"]').click();await page.waitForFunction(()=>document.querySelector('#modal-body').textContent.includes('ANEX CONCRETE'));await page.locator('[data-action="select-anex-tour"]').click();
    const radios=page.locator('[name="anex-package-choice"]');await page.waitForFunction(()=>document.querySelectorAll('[name="anex-package-choice"]').length===40);assert.equal(await radios.count(),40);assert.equal(await page.locator('.anex-package-options>.anex-pair-option').count(),3);assert.equal(await page.locator('.anex-more-options>.anex-pair-option').count(),37);assert.equal(await page.locator('.anex-more-options').evaluate(el=>el.open),false);assert.equal(await radios.nth(3).isVisible(),false);assert.equal(await page.locator('.flight-option-price strong').count(),0);assert.equal(await page.locator('[data-action="anex-application-preview"]').count(),0);
    const closed=await page.locator('#modal').evaluate(el=>{const r=n=>{const x=n.getBoundingClientRect();return{top:x.top,bottom:x.bottom,width:x.width};},body=document.querySelector('#modal-body'),footer=document.querySelector('#modal-footer'),first=document.querySelector('.anex-pair-option');return{context:r(body.querySelector('.tour-main-details')),body:r(body),footer:r(footer),first:r(first),overflow:el.scrollWidth>el.clientWidth+1||body.scrollWidth>body.clientWidth+1||document.documentElement.scrollWidth>innerWidth};});
@@ -1704,6 +1704,38 @@ const compactAnexJourney=async(browser,origin,base,evidence)=>{
    assert.equal(await radios.nth(39).isChecked(),true);assert.equal(await radios.nth(39).isDisabled(),true);const retained=await radios.nth(39).evaluate(input=>{const box=input.getBoundingClientRect(),body=document.querySelector('#modal-body').getBoundingClientRect(),footer=document.querySelector('#modal-footer').getBoundingClientRect();return{top:box.top,bottom:box.bottom,bodyTop:body.top,limit:Math.min(body.bottom,footer.top),scroll:document.querySelector('#modal-body').scrollTop};});assert(retained.scroll>0&&retained.top>=retained.bodyTop-1&&retained.bottom<=retained.limit+1,'chosen pair40 stays visible during legacy pending at '+width+'x'+height);assert.equal(await page.locator('.anex-more-options').evaluate(el=>el.open),true);assert.equal(await page.locator('[data-action="anex-application-preview"]').count(),0);await page.screenshot({path:path.join(evidence,`anex-compact-last-pending-${width}x${height}.png`)});release();await page.locator('[data-action="anex-application-preview"]').waitFor();
    assert.match(await page.locator('#modal-body').textContent(),/TEST ANEX PACKAGE 40 OUT/);assert.match(await page.locator('#modal-body').textContent(),/TEST ANEX PACKAGE 40 BACK/);assert.match((await page.locator('#modal-footer').textContent()).replace(/\s/g,''),/135678,9/);await page.locator('[data-action="anex-application-preview"]').click();await chooseTelephoneIfOffered(page);await page.locator('[name="phone"]').fill('+79990000000');await page.locator('[name="consent"]').check();await contactLayout(page,width,'ANEX compact lastpair');await page.screenshot({path:path.join(evidence,`anex-compact-contact-${width}x${height}.png`)});
    const before=transport.calls.length;await page.locator('#modal-back').click();assert.match(await page.locator('#modal-body').textContent(),/TEST ANEX PACKAGE 40 OUT/);await page.locator('[data-action="anex-application-preview"]').click();await chooseTelephoneIfOffered(page);assert.equal(await page.locator('[name="phone"]').inputValue(),'+79990000000');assert.equal(await page.locator('[name="consent"]').isChecked(),false);await page.locator('[data-action="close-modal"]').click();await page.goForward();await chooseTelephoneIfOffered(page);await page.locator('#prototype-lead-form').waitFor();assert.equal(await page.locator('[name="phone"]').inputValue(),'+79990000000');assert.equal(transport.calls.length,before,'last-pair Back/reopen/Forward supplier-free');
+   if(width===430||width===1280&&height===720){
+    if(width===430)await page.setViewportSize({width,height:932});
+    const screen=width===430?'iphone':'desktop';
+    const chosen=page.locator('.application-choice');
+    const labels=await chosen.locator('h3, .chosen-trip strong, dt+dd').allTextContents();
+    await page.screenshot({path:path.join(evidence,`anex-application-reload-${screen}-before.png`)});
+    const actionCount=()=>transport.calls.filter(c=>/^(search_start|search_poll|quote_|handoff_)/.test(c.action)).length;
+    const searchConditions=url=>{
+     const query=new URL(url).searchParams;
+     query.delete('searched');
+     query.sort();
+     return query.toString();
+    };
+    const beforeReload=actionCount(),conditions=searchConditions(page.url());
+    assert.equal(new URL(page.url()).searchParams.get('searched'),'1');
+    const saved=page.locator('#messenger-return');
+    for(let i=0;i<2;i++){
+     await page.reload();await saved.waitFor();await saved.getByRole('button',{name:'Найти актуальные туры'}).waitFor();
+     assert.equal(await saved.getByRole('button').isEnabled(),true);
+     assert.equal(searchConditions(page.url()),conditions,'keeps all search conditions on reload');
+     const summary=await saved.innerText();
+     assert.match(summary,/TEST ANEX PACKAGE 40 OUT/);assert.match(summary,/TEST ANEX PACKAGE 40 BACK/);
+     assert.match(summary,/280[\s\u00a0]000/);assert.match(summary,/Цена и наличие требуют новой проверки/);
+     assert.match(summary,/2 взрослых/);
+     for(const label of labels.slice(0,4))assert(summary.includes(label),`retained tour label ${label}`);
+     assert.equal(await page.locator('#prototype-lead-form, [data-action="messenger-open"]').count(),0);
+     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+     assert.equal(actionCount(),beforeReload,'reload must not replay search, quoting or contact preparation');
+    }
+    await page.screenshot({path:path.join(evidence,`anex-application-reload-${screen}-after.png`)});
+    console.log(`PASS ANEX application reload ${screen}: both flights and saved conditions after two reloads, additional search/quote/handoff calls ${actionCount()-beforeReload}`);
+   }
    assert.equal(transport.calls.filter(c=>c.action==='quote_start').length,1);assert.equal(transport.calls.filter(c=>c.action==='quote_calculate').length,1);assert.equal(transport.calls.find(c=>c.action==='quote_calculate').body.choice_ref,exact);assert(!transport.calls.some(c=>/lead|payment/.test(c.url)));assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);
   }finally{release?.();await context.close();}
  }
