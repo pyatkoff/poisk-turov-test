@@ -93,8 +93,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = '3e4f565d83660372236485ec628f8bdacd64517381eec6e9e5e5c26726df72e5'
-        self.assertEqual(source.count('ref: 725d1e0e2126a9204f0ff01bdbdc676571b18bb2'), 2)
+        expected = 'f069084b56280e5ed3da7d6c77d52a67fbcd26644665663a10907fdd0025bd06'
+        self.assertEqual(source.count('ref: da637ede8b1a398f14da05518d2050dd0ecabc77'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -351,7 +351,7 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
 class NativeWindowRouting(unittest.TestCase):
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = '3e4f565d83660372236485ec628f8bdacd64517381eec6e9e5e5c26726df72e5'
+    bundle = 'f069084b56280e5ed3da7d6c77d52a67fbcd26644665663a10907fdd0025bd06'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
