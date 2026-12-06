@@ -259,12 +259,13 @@ def execute_direct_anex(command: dict, source_root: Path) -> dict:
     ).hexdigest()
     payload.update(validated_anex_secret_payload())
 
-    encoded = base64.b64encode(zlib.compress(patched_remote().encode(), 9)).decode()
-    remote_command = (
-        "python3 -c 'import base64,zlib;exec(zlib.decompress(base64.b64decode(\"" + encoded + "\")))'"
-    )
-    core.need(len(remote_command.encode()) <= 65536, 'remote_command_size')
     try:
+        remote = core.remote_with_owned_receipt(patched_remote())
+        encoded = base64.b64encode(zlib.compress(remote.encode(), 9)).decode()
+        remote_command = (
+            "python3 -c 'import base64,zlib;exec(zlib.decompress(base64.b64decode(\"" + encoded + "\")))'"
+        )
+        core.need(len(remote_command.encode()) <= 65536, 'remote_command_size')
         run = subprocess.run(
             ['ssh', *options, '-l', user, host, remote_command],
             input=json.dumps(payload, separators=(',', ':')), text=True,
