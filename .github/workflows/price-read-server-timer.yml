@@ -1,4 +1,4 @@
-name: Diagnose the blocked APP redirect without writing
+name: Diagnose the unresponsive APP endpoint without writing
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,25 +7,10 @@ permissions:
   contents: read
 jobs:
   diagnose:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '5b95ec41963f8807e8ae21d39be0b6a144134d96'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '23c136d053bb3425312bd7f0fbb9dc35c2dede1b'
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 5
     steps:
-      - name: Probe public redirect from the runner
-        shell: bash
-        run: |
-          set -u
-          url='https://app.anytoour.ru/poisk-turov/?from=1&country=4&dateFrom=2026-10-05&dateTo=2026-10-05&daysFrom=7&daysTill=7&count_people=2&stars=4&food=7'
-          headers="$RUNNER_TEMP/runner-headers"
-          body="$RUNNER_TEMP/runner-body"
-          set +e
-          metrics=$(curl --silent --show-error --head --connect-timeout 5 --max-time 20 --dump-header "$headers" --output "$body" --write-out 'code=%{http_code} connect=%{time_connect} tls=%{time_appconnect} first=%{time_starttransfer} total=%{time_total} remote=%{remote_ip}' "$url" 2>"$RUNNER_TEMP/runner-error")
-          rc=$?
-          set -e
-          location=$(awk 'BEGIN{IGNORECASE=1} /^location:/{sub(/\r$/,"",$0); sub(/^[^:]*:[[:space:]]*/,"",$0); print; exit}' "$headers")
-          cache=$(awk 'BEGIN{IGNORECASE=1} /^cache-control:/{sub(/\r$/,"",$0); sub(/^[^:]*:[[:space:]]*/,"",$0); print; exit}' "$headers")
-          err=$(tr '\n' ' ' < "$RUNNER_TEMP/runner-error" | sed -E 's/[[:space:]]+/ /g')
-          printf 'PRICE_REDIRECT_RUNNER rc=%s %s location=%q cache=%q error=%q\n' "$rc" "$metrics" "$location" "$cache" "$err"
       - name: Prepare unchanged server connection and host pin
         env:
           KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
@@ -51,7 +36,7 @@ jobs:
             if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
-      - name: Probe the same redirect on the server
+      - name: Read local service and endpoint health
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -59,26 +44,29 @@ jobs:
         run: |
           set -euo pipefail
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/timeout 50s /bin/bash -s' <<'PROBE'
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/timeout 90s /bin/bash -s' <<'PROBE'
           set -u
-          url='https://app.anytoour.ru/poisk-turov/?from=1&country=4&dateFrom=2026-10-05&dateTo=2026-10-05&daysFrom=7&daysTill=7&count_people=2&stars=4&food=7'
           probe() {
             label="$1"; shift
-            headers=$(mktemp); body=$(mktemp); err=$(mktemp)
             set +e
-            metrics=$(curl --silent --show-error --head --connect-timeout 5 --max-time 20 --dump-header "$headers" --output "$body" --write-out 'code=%{http_code} connect=%{time_connect} tls=%{time_appconnect} first=%{time_starttransfer} total=%{time_total} remote=%{remote_ip}' "$@" "$url" 2>"$err")
+            metrics=$(curl --silent --show-error --head --connect-timeout 4 --max-time 12 --output /dev/null --write-out 'code=%{http_code} connect=%{time_connect} tls=%{time_appconnect} first=%{time_starttransfer} total=%{time_total}' "$@" 2>&1)
             rc=$?
             set -e
-            location=$(awk 'BEGIN{IGNORECASE=1} /^location:/{sub(/\r$/,"",$0); sub(/^[^:]*:[[:space:]]*/,"",$0); print; exit}' "$headers")
-            cache=$(awk 'BEGIN{IGNORECASE=1} /^cache-control:/{sub(/\r$/,"",$0); sub(/^[^:]*:[[:space:]]*/,"",$0); print; exit}' "$headers")
-            message=$(tr '\n' ' ' < "$err" | sed -E 's/[[:space:]]+/ /g')
-            printf 'PRICE_REDIRECT_SERVER_%s rc=%s %s location=%q cache=%q error=%q\n' "$label" "$rc" "$metrics" "$location" "$cache" "$message"
-            rm -f -- "$headers" "$body" "$err"
+            printf 'PRICE_APP_PROBE_%s rc=%s %s\n' "$label" "$rc" "$metrics"
           }
-          probe PUBLIC
-          probe LOCAL --resolve app.anytoour.ru:443:127.0.0.1
+          src=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i=="src"){print $(i+1);exit}}')
+          test -n "$src"
+          probe PUBLIC_ROOT 'https://app.anytoour.ru/'
+          probe PUBLIC_ROUTE 'https://app.anytoour.ru/poisk-turov/?from=1&country=4&dateFrom=2026-10-05&dateTo=2026-10-05&daysFrom=7&daysTill=7&count_people=2&stars=4&food=7'
+          probe LOCAL_HTTP -H 'Host: app.anytoour.ru' 'http://127.0.0.1/'
+          probe LOCAL_INTERFACE --resolve "app.anytoour.ru:443:$src" 'https://app.anytoour.ru/poisk-turov/?from=1&country=4&dateFrom=2026-10-05&dateTo=2026-10-05&daysFrom=7&daysTill=7&count_people=2&stars=4&food=7'
+          listeners=$(ss -ltnH 2>/dev/null | awk '{split($4,a,":"); p=a[length(a)]; if(p==80||p==443||p==8080||p==8443)c[p]++} END{printf "80=%d 443=%d 8080=%d 8443=%d",c[80],c[443],c[8080],c[8443]}')
+          units=$(for u in nginx apache2 httpd php8.3-fpm php8.2-fpm php8.1-fpm; do s=$(systemctl is-active "$u" 2>/dev/null || true); test "$s" = active && printf '%s=active ' "$u"; done)
+          load=$(awk '{print $1","$2","$3}' /proc/loadavg)
+          mem=$(awk '/MemAvailable:/{print int($2/1024)}' /proc/meminfo)
+          printf 'PRICE_APP_SERVICE listeners="%s" units="%s" load=%s mem_available_mb=%s\n' "$listeners" "$units" "$load" "$mem"
           PROBE
       - name: Remove runner connection files
         if: always()
         shell: bash
-        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/runner-headers" "$RUNNER_TEMP/runner-body" "$RUNNER_TEMP/runner-error"
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
