@@ -9,7 +9,7 @@ permissions:
   actions: read
 jobs:
   install:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '3d2590c0da24d066dbe6df40e91c2da3919a7aa7'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'aeb7befc0b9f485fbc7a274d5c8e703fa16d05b2'
     concurrency:
       group: anytour-scheduled-tour-collector
       cancel-in-progress: false
@@ -20,7 +20,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: e763e49b688c03bc5fbf815464632dceb08e17d6
+          ref: 58c8abbbf520566ea39c44c27954a99c7f08f0ea
           persist-credentials: false
       - name: Prepare unchanged server connection and host pin
         env:
@@ -54,7 +54,7 @@ jobs:
           bundle="$RUNNER_TEMP/monitor-price-hook.php"
           python3 tools/direct_demand/operations/build-monitor-price-hook.py "$bundle"
           php -l "$bundle"
-          printf '%s  %s\n' bcb2223598a41277faddb814b8db7f8fb3da93ebbf0fe7879736be3ededeca70 "$bundle" | sha256sum --check --status
+          printf '%s  %s\n' 4ea956d1f470d12db18a8e38b36cdd8f5d8096949544b44dc9716b8e9f4e7dbe "$bundle" | sha256sum --check --status
           cat > "$RUNNER_TEMP/price-install-lazy.php" <<'PHP'
           <?php
           declare(strict_types=1);
@@ -90,12 +90,12 @@ jobs:
               $path = $base.'/www/anytoour.ru/data/monitor-price-hook.php';
               $app = $base.'/www/app.anytoour.ru';
               $journalPath = $base.'/channel-post-operations/monitor-price-after-collection-v1.jsonl';
-              $expectedOld = '78fed153c9aa23e43d7f0c2e66b47e0619d693526b56a2c3fd6dd9f2ce8a4464';
-              $expectedNew = 'bcb2223598a41277faddb814b8db7f8fb3da93ebbf0fe7879736be3ededeca70';
+              $expectedOld = 'bcb2223598a41277faddb814b8db7f8fb3da93ebbf0fe7879736be3ededeca70';
+              $expectedNew = '4ea956d1f470d12db18a8e38b36cdd8f5d8096949544b44dc9716b8e9f4e7dbe';
               $appHead = 'bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f';
               $tailHash = '665179fa0c92f9195256b87cfd838af2e6a6e8a3ce8108df02bdd7fba23b640a';
               $bundle = base64_decode($encoded, true);
-              ensurePrice(is_string($bundle) && strlen($bundle) === 873597 && hash('sha256', $bundle) === $expectedNew
+              ensurePrice(is_string($bundle) && strlen($bundle) === 873523 && hash('sha256', $bundle) === $expectedNew
                   && preg_match('/const HOOK_RUNTIME_PINS_B64="([A-Za-z0-9+\/=]+)";/', $bundle, $pinsMatch) === 1,
                   'candidate_invalid');
               $pins = json_decode(base64_decode($pinsMatch[1], true), true, 32, JSON_THROW_ON_ERROR);
@@ -109,7 +109,7 @@ jobs:
               ensurePrice(array_intersect_key($pins, $promoted) === [], 'duplicate_runtime_pin');
               $pins += $promoted;
               $timerPath=dirname($path).'/hotel-price-timer-v1.php';
-              ensurePrice(time()<strtotime('2026-12-06T22:44:30Z'),'reserved_cycle_imminent');
+              ensurePrice(time()<strtotime('2026-12-07T00:14:30Z'),'reserved_cycle_imminent');
               $timerLockPath=$base.'/hotel-price-monitor/timer.lock';
               $timerLockStat=priceNamedFile($timerLockPath);
               $timerLock=fopen($timerLockPath,'rb');
@@ -172,7 +172,7 @@ jobs:
                       && priceNamedFile($timerPath)===$timerStat
                       && priceGit($app, ['rev-parse','HEAD']) === $appHead
                       && priceGit($app, ['status','--porcelain','--untracked-files=no']) === '', 'state_changed_before_install');
-                  ensurePrice(time()<strtotime('2026-12-06T22:44:30Z'),'reserved_cycle_imminent');
+                  ensurePrice(time()<strtotime('2026-12-07T00:14:30Z'),'reserved_cycle_imminent');
                   ensurePrice(rename($stage,$path), 'atomic_install_failed');
                   $stage = null;
                   ensurePrice(hash_file('sha256',$path) === $expectedNew, 'install_readback_failed');
@@ -212,11 +212,11 @@ jobs:
           set -euo pipefail
           repo=pyatkoff/poisk-turov-test
           app=pyatkoff/max-search-bot
-          main=18fbe470e8170370cffdb4e049ffb5417aba11ea
-          (( $(date -u +%s) < $(date -u -d '2026-12-06T22:44:30Z' +%s) ))
+          main=397e4dc0d28b91f10d15424eb67e840598fd3136
+          (( $(date -u +%s) < $(date -u -d '2026-12-07T00:14:30Z' +%s) ))
           test "$(gh api repos/$repo/git/ref/heads/main --jq .object.sha)" = "$main"
           gh api "repos/$repo/contents/.github/workflows/collect-anytour-tours.yml?ref=$main" --jq .content | base64 --decode > "$RUNNER_TEMP/reviewed-price-main.yml"
-          python3 - "$RUNNER_TEMP/reviewed-price-main.yml" 'e763e49b688c03bc5fbf815464632dceb08e17d6' 'bcb2223598a41277faddb814b8db7f8fb3da93ebbf0fe7879736be3ededeca70' <<'PY'
+          python3 - "$RUNNER_TEMP/reviewed-price-main.yml" '58c8abbbf520566ea39c44c27954a99c7f08f0ea' '4ea956d1f470d12db18a8e38b36cdd8f5d8096949544b44dc9716b8e9f4e7dbe' <<'PY'
           import pathlib, sys
           lines = [line.strip() for line in pathlib.Path(sys.argv[1]).read_text().splitlines()]
           source, bundle = sys.argv[2:]
@@ -225,8 +225,8 @@ jobs:
           assert sum(line.startswith('test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php"') and line.endswith(' = ' + bundle) for line in lines) == 2, 'validated_bundle_in_main_changed'
           PY
           test "$(gh api repos/$repo/git/ref/heads/ops/price-hook-reviewed-pass-20261117 --jq .object.sha)" = "$GITHUB_SHA"
-          gh api repos/$repo/actions/runs/47711274828 | jq -e --arg head "$main" '.head_sha == $head and .head_branch == "main" and .event == "push" and .path == ".github/workflows/collect-anytour-tours.yml" and .status == "completed" and .conclusion == "success" and .run_attempt == 1' > /dev/null
-          gh api repos/$repo/actions/runs/47711274828/jobs | jq -e '[.jobs[]|select(.name == "validate" and .status == "completed" and .conclusion == "success")] | length == 1' >/dev/null
+          gh api repos/$repo/actions/runs/47714906939 | jq -e --arg head "$main" '.head_sha == $head and .head_branch == "main" and .event == "push" and .path == ".github/workflows/collect-anytour-tours.yml" and .status == "completed" and .conclusion == "success" and .run_attempt == 1' > /dev/null
+          gh api repos/$repo/actions/runs/47714906939/jobs | jq -e '[.jobs[]|select(.name == "validate" and .status == "completed" and .conclusion == "success")] | length == 1' >/dev/null
           for status in in_progress queued waiting pending requested; do
             gh api "repos/$repo/actions/workflows/346454799/runs?status=$status&per_page=5" | jq -e '.total_count == 0' > /dev/null
             gh api "repos/$app/actions/runs?status=$status&per_page=100" | jq -e '.total_count == (.workflow_runs | length) and all(.workflow_runs[]; ((.head_branch | startswith("ops/anytour-hotel-ranked-plan-")) or (.name | ascii_downcase | test("deploy production|approved hotel|transfer .+ existing anytour|apply .+ hotel|install approved|price"))) | not)' > /dev/null
@@ -235,7 +235,7 @@ jobs:
             IFS='|' read -r id changed body <<< "$spec"
             gh api "repos/$app/issues/comments/$id" | jq -e --arg at "$changed" --arg body "$body" '.user.login == "pyatkoff" and .updated_at == $at and .body == $body' > /dev/null
           done
-          gh api "repos/$app/issues/comments/7336465222" | jq -e '.user.login == "pyatkoff" and .updated_at == "2026-12-06T15:38:52Z" and ([.body|split("\n")[]|select(startswith("PRICE_NATIVE_WINDOW "))|ltrimstr("PRICE_NATIVE_WINDOW ")|fromjson|select((.expires_at|fromdateiso8601)>now)]|length == 0)' >/dev/null
+          gh api "repos/$app/issues/comments/7336465222" | jq -e '.user.login == "pyatkoff" and .updated_at == "2026-12-06T22:40:51Z" and ([.body|split("\n")[]|select(startswith("PRICE_NATIVE_WINDOW "))|ltrimstr("PRICE_NATIVE_WINDOW ")|fromjson|select((.expires_at|fromdateiso8601)>now)]|length == 0)' >/dev/null
           gh api "repos/$app/issues/comments/7320449705" | jq -e '.user.login == "pyatkoff" and .updated_at == "2026-12-06T17:31:13Z"' >/dev/null
           gh api "repos/$app/issues/comments/7029866773" | jq -e '.user.login == "pyatkoff" and (.body | fromjson | .state == "FEED55_PERMIT_NONE")' > /dev/null
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
@@ -248,11 +248,11 @@ jobs:
         run: |
           set -euo pipefail
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=10 -o ServerAliveInterval=12 -o ServerAliveCountMax=2)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'end=$(date -u -d 2026-12-06T22:44:30Z +%s); left=$((end-$(date -u +%s)-2)); test "$left" -gt 0 && exec /usr/bin/timeout --kill-after=1 "$left" /usr/bin/python3 -' <<'PY'
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'end=$(date -u -d 2026-12-07T00:14:30Z +%s); left=$((end-$(date -u +%s)-2)); test "$left" -gt 0 && exec /usr/bin/timeout --kill-after=1 "$left" /usr/bin/python3 -' <<'PY'
           import contextlib, datetime, fcntl, hashlib, json, os, pathlib, stat, subprocess, time
 
-          sha = 'bcb2223598a41277faddb814b8db7f8fb3da93ebbf0fe7879736be3ededeca70'
-          cutoff = datetime.datetime.fromisoformat('2026-12-06T22:44:30+00:00').timestamp()
+          sha = '4ea956d1f470d12db18a8e38b36cdd8f5d8096949544b44dc9716b8e9f4e7dbe'
+          cutoff = datetime.datetime.fromisoformat('2026-12-07T00:14:30+00:00').timestamp()
           utc = lambda value: datetime.datetime.fromtimestamp(value, datetime.timezone.utc).isoformat()
           private = pathlib.Path('/var/www/anytoour/data')
           package = private/'www/anytoour.ru/data/monitor-price-hook.php'
