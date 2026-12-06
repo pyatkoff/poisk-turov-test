@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'efafb234ced1bfb7b2436d7636d0764dfc78abe6'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '5107f7f8db5a85a3006a46578ef0f9f0d61459fa'
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -61,7 +61,7 @@ jobs:
           bundle=$(sha256sum "$dir/monitor-price-hook.php" | cut -d' ' -f1)
           timer=$(sha256sum "$dir/hotel-price-timer-v1.php" | cut -d' ' -f1)
           head=$(GIT_OPTIONAL_LOCKS=0 git -C "$app" rev-parse HEAD)
-          test "$head" = abf9f4ad6f920a49e6b10d150f898b2166cce1ac
+          test "$head" = bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f
           tail_hash=$(tail -n 1 "$journal" | sha256sum | cut -d' ' -f1)
           printf 'PRICE_1865_BUNDLE_READBACK {"installed_bundle_sha256":"%s","installed_timer_sha256":"%s","installed_app_sha":"%s","journal_tail_sha256":"%s"}\n' "$bundle" "$timer" "$head" "$tail_hash"
           /usr/bin/python3 - "$journal" <<'PY'
