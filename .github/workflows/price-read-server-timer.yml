@@ -1,4 +1,4 @@
-name: Locate the APP HTTPS stall across nginx and Apache
+name: Read APP backend saturation and exact recovery permissions
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '0d6d84c174c1402f095f90068649a429118375ab'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ca4a2e156714baa0483ce64423cb1b92a077e0d1'
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -47,17 +47,15 @@ jobs:
           ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/timeout 45s /bin/bash -s' <<'READ'
           set -uo pipefail
           host=app.anytoour.ru
-          probe() { local label=$1; shift; local result rc=0; result=$(curl --silent --output /dev/null --connect-timeout 2 --max-time 5 --write-out 'code=%{response_code},http=%{http_version},tls=%{time_appconnect},first=%{time_starttransfer},total=%{time_total}' "$@" 2>/dev/null) || rc=$?; printf 'PRICE_HTTPS_PROBE name=%s rc=%s %s\n' "$label" "$rc" "$result"; }
-          for name in nginx apache2 php8.3-fpm; do printf 'PRICE_WEB_UNIT %s %s\n' "$name" "$(systemctl show "$name" --property=ActiveState,SubState,MainPID --value | paste -sd, -)"; done
-          if command -v sudo >/dev/null && sudo -n -l -- /usr/bin/systemctl reload nginx >/dev/null 2>&1; then echo PRICE_NGINX_RELOAD_ALLOWED=yes; else echo PRICE_NGINX_RELOAD_ALLOWED=no; fi
-          if [ "$(id -u)" = 0 ]; then echo PRICE_SSH_ROLE=root; else echo PRICE_SSH_ROLE=deploy; fi
-          ips=$(ss -H -ltn 'sport = :443' | awk '{sub(/:443$/, "", $4); print $4}' | paste -sd, -); printf 'PRICE_443_LISTENERS %s\n' "${ips:-none}"
-          bound=$(ss -H -ltn 'sport = :443' | awk '$4 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:443$/{sub(/:443$/, "", $4);print $4;exit}');
-          probe public_http1 --http1.1 --head "https://$host/"
-          probe public_http2 --head "https://$host/"
-          if [ -n "$bound" ]; then probe bound_nginx --http1.1 --head --resolve "$host:443:$bound" "https://$host/"; fi
-          for port in 80 8080; do probe "local_$port" --http1.1 --head -H "Host: $host" "http://127.0.0.1:$port/poisk-turov/"; if [ -n "$bound" ]; then probe "bound_$port" --http1.1 --head -H "Host: $host" "http://$bound:$port/poisk-turov/"; fi; done
-          journalctl -u nginx --since '-3 min' -q --no-pager 2>/dev/null | awk '{l=tolower($0);if(l~/upstream.*(timed out|connect\(\) failed)/)u++;if(l~/too many open files|worker_connections.*not enough/)w++}END{printf "PRICE_NGINX_ERRORS upstream=%d exhaustion=%d\n",u,w}'
+          probe() { local label=$1 path=$2 rc=0 result; result=$(curl --silent --output /dev/null --connect-timeout 2 --max-time 5 --write-out 'code=%{response_code},first=%{time_starttransfer},total=%{time_total}' --http1.1 -H "Host: $host" "http://127.0.0.1:8080$path" 2>/dev/null) || rc=$?; printf 'PRICE_BACKEND name=%s rc=%s %s\n' "$label" "$rc" "$result"; }
+          for unit in apache2 php8.3-fpm; do for action in reload restart; do if sudo -n -l -- /usr/bin/systemctl "$action" "$unit" >/dev/null 2>&1; then allowed=yes; else allowed=no; fi; printf 'PRICE_WEB_PERMISSION unit=%s action=%s allowed=%s\n' "$unit" "$action" "$allowed"; done; done
+          for p in 443 8080; do ss -H -ltn "sport = :$p" | awk -v p="$p" '{printf "PRICE_LISTEN_QUEUE port=%s pending=%s limit=%s\n",p,$2,$3}'; done
+          printf 'PRICE_PHP_PROCESS_STATES executable,owned,state,count\n'; ps -eo uid=,comm=,stat= | awk -v uid="$(id -u)" '$2 ~ /^(apache2|php-cgi|php-fpm|nginx)/{a[$2 "," ($1==uid?"self":"other") "," substr($3,1,1)]++}END{for(k in a) print k "," a[k]}' | sort
+          for p in /usr/local/bin/fastpanel /usr/local/fastpanel2/fastpanel2 /usr/bin/systemctl; do if [ -x "$p" ]; then printf 'PRICE_OPS_COMMAND %s\n' "$(basename "$p")"; fi; done
+          probe static /manager/assets/workspace-v2-ai-draft.js
+          probe redirect /poisk-turov/
+          probe root /
+          for name in apache2 php8.3-fpm; do journalctl -u "$name" --since '-5 min' -q --no-pager 2>/dev/null | awk -v n="$name" '{l=tolower($0);if(l~/maxrequestworkers|max_children|server reached/)a++;if(l~/timeout|timed out|failed|exhausted|resource temporarily unavailable/)b++}END{printf "PRICE_WORKER_ERRORS unit=%s limit=%d timeout_or_failure=%d\n",n,a,b}'; done
           READ
       - name: Remove runner connection files
         if: always()
