@@ -1695,7 +1695,7 @@ function applyQuickFilters(){
 const uiHistoryKey='anytour.prototype.v18.ui.v1';
 const messengerReturnTTL=30*60*1000;
 const messengerReturnRoutes=['selected-tour','anex-application'];
-let messengerReturn=null;
+let savedTourReturn=null;
 function publicMessengerReturn(){
  const config=window.AnyTourPublicConfigV1;
  return config?.valid===true&&config.profile==='live'&&config.entry==='search';
@@ -1730,34 +1730,58 @@ function rememberMessengerDeparture(observation){
   meal:observation.stay?.meal,placement:observation.stay?.placement,flight:observation.flights?.state,
   outward:flightLabels(observation.flights?.outward),inward:flightLabels(observation.flights?.inward)});
  const record={version:1,at:Date.now(),scope:messengerReturnScope(),tour};
- history.replaceState({...history.state,[uiHistoryKey]:{...route,messengerExit:true,messengerReturn:record}},'',location.href);
+ history.replaceState({...history.state,[uiHistoryKey]:{...route,messengerExit:true,savedTourReturn:record}},'',location.href);
 }
 function readMessengerReturn(route){
  if(!publicMessengerReturn()||performance.getEntriesByType?.('navigation')?.[0]?.type!=='back_forward'
   ||!messengerReturnRoutes.includes(route?.type)||!route.key||route.messengerExit!==true)return null;
- const record=route.messengerReturn,age=Date.now()-record?.at;
+ const record=route.savedTourReturn,age=Date.now()-record?.at;
  const fresh=record?.version===1&&Number.isSafeInteger(record.at)&&age>=0&&age<=messengerReturnTTL&&record.scope===messengerReturnScope();
  // A recognized return without a usable summary is still passive.
  return {tour:fresh?messengerReturnSummary(record.tour):null};
 }
-function messengerReturnHTML(){
- const tour=messengerReturn.tour;
- const trip=tour?`<p>${esc(tour.origin)} · ${esc(dateText(tour.day))} · ${esc(nightsText(tour.nights))} · ${esc(appliedPartyLabel(tour))}</p>`:'';
- const stay=tour?[tour.room,tour.meal&&data.meal(tour.meal),tour.placement].filter(Boolean).map(esc).join(' · '):'';
+function anexApplicationReloadRecord(){
+ const receipt=anexApplicationDraft;
+ if(receipt?.provider!=='anex'||selectedOffer?.provider!=='anex'||!receipt.offerRef||receipt.offerRef!==selectedOffer.raw?.offerRef)return null;
+ const names=direction=>receipt.flights.filter(f=>f.direction===direction).map(f=>f.name);
+ // Persist display facts only. A reload cannot restore price authority or consent.
+ const tour=messengerReturnSummary({hotel:receipt.hotel,origin:receipt.departure||selectedOffer.origin||state.search.origin,
+  day:receipt.day,nights:receipt.nights,adults:receipt.adults,ages:receipt.ages,room:receipt.room,meal:receipt.meal,
+  flight:receipt.flights.length?'selected':'manager-deferred',outward:names('0'),inward:names('1')});
+ return tour?{version:1,scope:messengerReturnScope(),tour,
+  destination:[...new Set([receipt.resort,receipt.country].filter(Boolean))].join(', ').slice(0,300),budget:budgetLabel(state.filters)}:null;
+}
+function readAnexApplicationReload(route){
+ if(route?.type!=='anex-application'||performance.getEntriesByType?.('navigation')?.[0]?.type!=='reload')return null;
+ const record=route.anexApplicationReload;
+ if(record&&record.scope!==messengerReturnScope())return null;
+ const tour=record?.version===1?messengerReturnSummary(record.tour):null;
+ return {tour,anexReload:true,
+  destination:boundedHistoryText(record?.destination,'',300),budget:boundedHistoryText(record?.budget,'')};
+}
+function savedTourReturnHTML(){
+ const {tour,anexReload,destination,budget}=savedTourReturn;
+ const route=tour&&destination?`${tour.origin} → ${destination}`:tour?.origin;
+ const dates=tour&&anexReload?rangeText(tour.day,addDays(tour.day,tour.nights)):tour&&dateText(tour.day);
+ const trip=tour?`<p>${esc(route)} · ${esc(dates)} · ${esc(nightsText(tour.nights))} · ${esc(appliedPartyLabel(tour))}</p>`:'';
+ const meal=tour?.meal&&(anexReload?tour.meal:data.meal(tour.meal));
+ const stay=tour?[tour.room,meal,tour.placement].filter(Boolean).map(esc).join(' · '):'';
+ const savedBudget=tour&&budget?`<p>Бюджет поиска: ${esc(budget)}</p>`:'';
  const flights=tour?.flight==='selected'?`<p>Туда: ${tour.outward.map(esc).join(' / ')}</p><p>Обратно: ${tour.inward.map(esc).join(' / ')}</p>`
   :tour?'<p>Перелёт оставлен на потом.</p>':'';
- return `<section id="messenger-return" class="empty pristine-empty" aria-labelledby="messenger-return-title">${icon('suitcase')}<h3 id="messenger-return-title">${tour?'Выбранный тур: '+esc(tour.hotel):'Условия поиска сохранены'}</h3>${trip}${stay?'<p>'+stay+'</p>':''}${flights}<p>${tour?'Это условия ранее выбранного тура. Цена и наличие требуют новой проверки.':'Не удалось восстановить выбранный тур. Можно найти актуальные варианты по сохранённым условиям.'}</p><button class="primary" type="submit" form="search-form"${$('.search-submit').disabled?' disabled':''}>Найти актуальные туры</button></section>`;
+ return `<section id="messenger-return" class="empty pristine-empty" aria-labelledby="messenger-return-title">${icon('suitcase')}<h3 id="messenger-return-title">${tour?'Выбранный тур: '+esc(tour.hotel):'Условия поиска сохранены'}</h3>${trip}${stay?'<p>'+stay+'</p>':''}${flights}${savedBudget}<p>${tour?'Это условия ранее выбранного тура. Цена и наличие требуют новой проверки.':'Не удалось восстановить выбранный тур. Можно найти актуальные варианты по сохранённым условиям.'}</p><button class="primary" type="submit" form="search-form"${$('.search-submit').disabled?' disabled':''}>Найти актуальные туры</button></section>`;
 }
-function showMessengerReturn(){
+function showSavedTourReturn(){
  if($('#messenger-return'))return;
- $('#search-form').insertAdjacentHTML('beforebegin',messengerReturnHTML());
+ $('#search-form').insertAdjacentHTML('beforebegin',savedTourReturnHTML());
  const reveal=()=>requestAnimationFrame(()=>$('#messenger-return')?.scrollIntoView({behavior:'instant',block:'nearest'}));
  if(document.readyState==='complete')reveal();else addEventListener('pageshow',reveal,{once:true});
 }
-function clearMessengerReturn(){
- if(!messengerReturn)return;
- messengerReturn=null;$('#messenger-return')?.remove();
- if(history.state?.[uiHistoryKey]?.messengerExit===true){
+function clearSavedTourReturn(){
+ if(!savedTourReturn)return;
+ const reload=savedTourReturn.anexReload,savedRoute=history.state?.[uiHistoryKey];
+ savedTourReturn=null;$('#messenger-return')?.remove();
+ if(savedRoute?.messengerExit===true||reload){
   const next={...history.state};delete next[uiHistoryKey];try{history.replaceState(next,'',location.href);}catch{}
  }
 }
@@ -1812,7 +1836,11 @@ function restorePageReturn(){
  const saved=pageReturn;pageReturn=null;if(saved)restoreFocus(saved.focus,$('#results'));
  if(uiHistoryClosing)pendingPageReturn=saved;else finishPageReturn(saved);
 }
-function providerHistoryRoute(type){return {type,key:selectedOffer?.key,scroll:$('#modal-body').scrollTop,...(type==='andromeda-flights'?{outbound:$('[name="andromeda-outbound"]:checked')?.value,inbound:$('[name="andromeda-return"]:checked')?.value}:{}),...(type==='anex-quote'?{choice:$('[name="anex-package-choice"]:checked')?.value}:{})};}
+function providerHistoryRoute(type){
+ const route={type,key:selectedOffer?.key,scroll:$('#modal-body').scrollTop,...(type==='andromeda-flights'?{outbound:$('[name="andromeda-outbound"]:checked')?.value,inbound:$('[name="andromeda-return"]:checked')?.value}:{}),...(type==='anex-quote'?{choice:$('[name="anex-package-choice"]:checked')?.value}:{})};
+ if(type==='anex-application')route.anexApplicationReload=anexApplicationReloadRecord();
+ return route;
+}
 function uiRoute(){
  if($('#filter-panel').classList.contains('open')){const budget=currentFilterBudgetEdit(filterDraft?.filters);return {type:'filters',draft:filterHistorySnapshot(filterDraft),budget:budget?{minText:budget.minText,maxText:budget.maxText}:null,sections:[...expandedFilterSections],scroll:$('#filter-panel').scrollTop,overviewScroll:Number($('#filter-panel').dataset.overviewScroll)||0};}
  if(inlineSearchPicker?.type==='guests')return {type:'inline-guests',draft:restoredGuestDraft(guestDraft)};
@@ -3896,7 +3924,7 @@ function prepareSearchRun(options={}){
  if(urlPartyIssues.length){state.hasSearched=false;editSearch();renderResults();updateSearchUI();return null;}
  if(needsResortCatalog(appliedDestination())){state.hasSearched=false;editSearch();renderResults();updateSearchUI();return null;}
  if(!data.preview&&destinationIds(state.filters).some(id=>!destinationHotel(id)?.legacyIds.length)){state.hasSearched=false;editSearch();renderResults();updateSearchUI();return null;}
- clearMessengerReturn();
+ clearSavedTourReturn();
  resultCalendar.controller?.abort();resultCalendar={key:null,hotels:[],observations:[],basePrices:[],remotePrices:[],observationPrices:[],phase:'idle',controller:null};
  selectionGeneration++;providerViews.clear();selectedOffer=null;andromedaQuoteDraft=null;andromedaApplicationDraft=null;anexCurrentDraft=null;window.AnyTourPrototypeLead.reset();updateNav();state.hasSearched=true;
  const key=searchKey(state.search);searchResponse={key,phase:'loading',operators:[],pending:true,exactRefresh:options.exactRefresh===true};collapseSearch();
@@ -4388,7 +4416,7 @@ async function bootRealData(){
   if(run!==catalogLoadGeneration)return;
   updateFixtureDescription();
   if(homeFormOnly){state.hasSearched=false;renderResults();updateSearchUI();return;}
-  if(messengerReturn){showMessengerReturn();return;}
+  if(savedTourReturn){showSavedTourReturn();return;}
   if(state.hasSearched)return;
   if(data.live||data.scenario==='journey'){
    const requestedSearch=prepared?prepared.autoSearch:new URLSearchParams(location.search).get('searched')==='1';state.hasSearched=requestedSearch;renderFilters();renderResults();updateSearchUI();if(requestedSearch)runSearch();
@@ -4422,10 +4450,10 @@ if(fixtureScenario){fixtureScenario.value=data.scenario;fixtureScenario.addEvent
 document.addEventListener('click',event=>{if(event.target.closest('[data-action="more-cards"]')){const next=renderMoreResultCards();$('#cards').children[next]?.querySelector('button')?.focus({preventScroll:true});}});
 
 const initialUIRoute=history.state?.[uiHistoryKey];
-messengerReturn=readMessengerReturn(initialUIRoute);
+savedTourReturn=readMessengerReturn(initialUIRoute)||readAnexApplicationReload(initialUIRoute);
 initInlineSearchPickers();
 hydrate();if(!window.AnyTourPublicBootstrapV1?.selected)restoreURL(true);renderResults({deferFilterPanel:!homeFormOnly&&innerWidth<=1100});bootRealData();
-if(initialUIRoute&&!messengerReturn)addEventListener('pageshow',()=>restoreHistoryView(initialUIRoute),{once:true});
+if(initialUIRoute&&!savedTourReturn)addEventListener('pageshow',()=>restoreHistoryView(initialUIRoute),{once:true});
 if(homeFormOnly)addEventListener('pageshow',()=>{homeNavigationPending=false;state.hasSearched=false;updateSearchUI();});
 // The trip bar follows this document's viewport, including in the responsive preview.
 function updateCompactSearch(){
