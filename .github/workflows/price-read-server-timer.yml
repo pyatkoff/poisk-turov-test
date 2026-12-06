@@ -1,4 +1,4 @@
-name: Read installed PRICE registry after APP 1831
+name: Read installed PRICE and APP hashes for 5428
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'f2d077370575dbef0ec36135f473db960c36987d'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '19402388c50c620485916343368f2b75e3777ef2'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -37,7 +37,7 @@ jobs:
             if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
-      - name: Check installed registry and planner with one public feed read
+      - name: Read four installed hashes
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -45,144 +45,28 @@ jobs:
         run: |
           set -euo pipefail
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
-          reply=$(ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/timeout 75s /usr/bin/python3 -IB -' <<'PRICE_REPORT'
-          import base64
-          from collections import Counter
-          import hashlib
-          import http.client
-          import json
-          from pathlib import Path
-          import re
-          import subprocess
-          import sys
-          import xml.etree.ElementTree as ET
-          
-          BASE = Path("/var/www/anytoour/data/www")
-          APP = BASE / "app.anytoour.ru"
-          PACKAGE = BASE / "anytoour.ru/data/monitor-price-hook.php"
-          DIGEST = "45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a"
-          REGISTRY = "config/promoted_hotel_price_targets.json"
-          PLANNER = "tools/prepare_promoted_hotel_prices.py"
-          REGISTRY_BLOB = "f8872646c7304d74ebf0fe6bcf4fe5f9698ee093"
-          XML_LIMIT = 4_000_000
-          
-          
-          def check(value, reason):
-              if not value:
-                  raise ValueError(reason)
-          
-          
-          def read_file(path):
-              check(path.resolve(strict=True) == path and path.is_file(), "unsafe_path")
-              with path.open("rb") as stream:
-                  value = stream.read(5_000_001)
-              check(len(value) <= 5_000_000, "input_too_large")
-              return value
-          
-          
-          def git(app, *args):
-              return subprocess.check_output(["/usr/bin/git", "-c", "core.fsmonitor=false",
-                                             "-c", "core.untrackedCache=false", "-C", str(app), *args],
-                                            env={"PATH": "/usr/bin:/bin", "GIT_OPTIONAL_LOCKS": "0"}).decode().strip()
-          
-          
-          def blob(raw):
-              return hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
-          
-          
-          def verify_installation(app, package, expected_head):
-              check(re.fullmatch("[0-9a-f]{40}", expected_head), "invalid_expected_head")
-              check(git(app, "rev-parse", "HEAD") == expected_head, "app_sha_mismatch")
-              check(not git(app, "status", "--porcelain", "--untracked-files=no"), "tracked_worktree_changed")
-              bundle = read_file(package)
-              check(hashlib.sha256(bundle).hexdigest() == DIGEST, "bundle_sha_mismatch")
-              runtime = re.findall(rb'^const HOOK_RUNTIME_PINS_B64="([A-Za-z0-9+/=]+)";$', bundle, re.M)
-              check(len(runtime) == 1, "runtime_manifest_missing")
-              pins = json.loads(base64.b64decode(runtime[0], validate=True))
-              check(len(pins) == 23, "unexpected_runtime_pin_count")
-              selector = re.search(rb"hook_need\(\$targetBlob === '([a-f0-9]{40})', 'hook_promoted_app_not_installed'\);\s+\$pins = \[(.*?)\];", bundle, re.S)
-              check(selector and selector[1].decode() == REGISTRY_BLOB, "expanded_registry_pin_missing")
-              promoted = dict(re.findall(r"'([^']+)'=>'([a-f0-9]{40})'", selector[2].decode()))
-              check(set(promoted) == {PLANNER, "services/PromotedHotelPriceWriter.php",
-                                      "services/PromotedHotelPriceMaintenance.php"}, "unexpected_promoted_pin_paths")
-              promoted[REGISTRY] = REGISTRY_BLOB
-              check(not set(pins).intersection(promoted), "overlapping_pin_paths")
-              pins.update(promoted)
-              manifest = git(app, "ls-tree", "-r", expected_head, "--", *pins)
-              committed = {}
-              for line in manifest.splitlines():
-                  header, path = line.split("\t", 1)
-                  mode, kind, digest = header.split()
-                  check(mode == "100644" and kind == "blob", "unexpected_git_mode")
-                  committed[path] = digest
-              check(committed == pins, "git_pins_mismatch")
-              for path, digest in pins.items():
-                  check(blob(read_file(app / path)) == digest, "installed_pin_mismatch")
-              return read_file(app / REGISTRY)
-          
-          
-          def fetch_feed():
-              connection = http.client.HTTPSConnection("app.anytoour.ru", timeout=12)
-              try:
-                  connection.request("GET", "/feed/hotel-posts-all.xml", headers={"Cache-Control": "no-cache"})
-                  response = connection.getresponse()
-                  if response.status != 200:
-                      raise OSError("xml_http_" + str(response.status))
-                  raw = response.read(XML_LIMIT + 1)
-                  check(0 < len(raw) <= XML_LIMIT, "invalid_feed_size")
-                  return raw
-              finally:
-                  connection.close()
-          
-          
-          def verify(app, package, expected_head, fetch):
-              raw = verify_installation(app, package, expected_head)
-              rows = json.loads(raw)
-              promoted = [r for r in rows if "button_url_sha256" in r]
-              phases = Counter(r.get("hold", "native_check") for r in promoted)
-              platforms = Counter(r["platform"] for r in rows)
-              check(len(rows) == 285 and platforms == {"max": 253, "telegram": 32}, "registry_platforms_changed")
-              check(len(promoted) == 200 and all(r["platform"] == "max" for r in promoted)
-                    and phases == {"native_check": 94, "protected_post": 81, "pending_content_verification": 25},
-                    "cohort_counts_changed")
-              result = {"app_sha": expected_head, "bundle_sha256": DIGEST, "committed_and_installed_pins": 27,
-                        "targets_blob": blob(raw), "registry_posts": len(rows), "platforms": platforms,
-                        "legacy_posts": len(rows)-len(promoted), "transfers": phases, "feed_state": "unavailable"}
-              try:
-                  feed = fetch()
-              except (OSError, http.client.HTTPException) as error:
-                  result["feed_error"] = type(error).__name__
-              else:
-                  plan = json.loads(subprocess.run([sys.executable, "-IB", str(app / PLANNER), "-"], input=feed,
-                                                   capture_output=True, check=True, timeout=20,
-                                                   env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "TZ": "UTC"}).stdout)
-                  check(plan["targets_sha256"] == hashlib.sha256(raw).hexdigest()
-                        and plan["feed_sha256"] == hashlib.sha256(feed).hexdigest(), "planner_input_drift")
-                  held = {r["publication_id"] for r in promoted if "hold" in r}
-                  check(len(plan["held_targets"]) == len(held) == 106
-                        and {r["publication_id"] for r in plan["held_targets"]} == held, "planner_hold_drift")
-                  jobs = [r[k] for r in plan["plans"] for k in ("max_publication_id", "telegram_publication_id") if k in r]
-                  allowed = {r["publication_id"] for r in rows} - held
-                  check(len(set(jobs)) == len(jobs) and set(jobs) <= allowed, "unexpected_planner_jobs")
-                  combined = ET.fromstring(feed).findall("shop/offers/offer")
-                  offer_ids = Counter(offer.get("id") for offer in combined)
-                  cohort_pairs = sum(offer_ids["max_" + str(row["hotel_id"])] == 1 and
-                                     offer_ids["tg_" + str(row["hotel_id"])] == 1 for row in promoted)
-                  result.update({"feed_state": "planned", "feed_sha256": plan["feed_sha256"], "checked_at": plan["checked_at"],
-                                 "public_offers": len(combined), "transfers_with_both_offers": cohort_pairs,
-                                 "target_hotels": plan["target_hotels"], "eligible_hotels": plan["eligible_hotels"],
-                                 "eligible_posts": len(jobs), "eligible_transfer_posts": len(set(jobs) & {r["publication_id"] for r in promoted}),
-                                 "held_post_count": len(held),
-                                 "held_hotel_reasons": Counter(r["reason"] for r in plan["held"])})
-              check(verify_installation(app, package, expected_head) == raw, "runtime_changed_during_read")
-              return result
-          
-          
-          if __name__ == "__main__":
-              print(json.dumps(verify(APP, PACKAGE, "cbdc962aada79e5e6f5338107b02cea4d1204574", fetch_feed), separators=(",", ":")))
-          PRICE_REPORT
+          reply=$(ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/timeout 45s /bin/bash -s' <<'PRICE_HASHES'
+          set -euo pipefail
+          base=/var/www/anytoour/data
+          dir="$base/www/anytoour.ru/data"
+          app="$base/www/app.anytoour.ru"
+          journal="$base/channel-post-operations/monitor-price-after-collection-v1.jsonl"
+          for path in "$dir/monitor-price-hook.php" "$dir/hotel-price-timer-v1.php" "$journal"; do
+            test -f "$path" && test ! -L "$path" && test "$(realpath -e "$path")" = "$path" || exit 1
+          done
+          exec 9<"$journal"
+          flock --shared --nonblock 9
+          test "$(stat -Lc '%d:%i' /proc/self/fd/9)" = "$(stat -Lc '%d:%i' "$journal")"
+          test "$(tail -c 1 "$journal" | od -An -tu1 | xargs)" = 10
+          GIT_OPTIONAL_LOCKS=0 git -c core.fsmonitor=false -C "$app" diff-index --quiet HEAD --
+          bundle=$(sha256sum "$dir/monitor-price-hook.php" | cut -d' ' -f1)
+          timer=$(sha256sum "$dir/hotel-price-timer-v1.php" | cut -d' ' -f1)
+          head=$(GIT_OPTIONAL_LOCKS=0 git -C "$app" rev-parse HEAD)
+          tail_hash=$(tail -n 1 "$journal" | sha256sum | cut -d' ' -f1)
+          printf '{"installed_bundle_sha256":"%s","installed_timer_sha256":"%s","installed_app_sha":"%s","journal_tail_sha256":"%s"}\n' "$bundle" "$timer" "$head" "$tail_hash"
+          PRICE_HASHES
           )
-          printf 'PRICE_1831_REGISTRY_READBACK %s\n' "$reply"
+          printf 'PRICE_5428_READBACK %s\n' "$reply"
       - name: Remove runner connection files
         if: always()
         shell: bash
