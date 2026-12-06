@@ -1,4 +1,4 @@
-name: Read TOP500 native receipt at 22:45 MSK for PRICE
+name: Read TOP500 native receipt for PRICE
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   native:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'fd9cd6153fe1002def170801588fbadd02df32cc'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'b011a6f8e5c2eb8ab4e9863176df1a3bd59f26b5'
     runs-on: ubuntu-latest
     timeout-minutes: 125
     steps:
@@ -15,7 +15,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          slot=1796499900
+          slot=1796553900
           while :; do
             now=$(date -u +%s)
             remaining=$((slot - now))
@@ -61,7 +61,7 @@ jobs:
           <?php
           declare(strict_types=1);
           
-          const SLOT = 1796499900;
+          const SLOT = 1796553900;
           const HORIZON = 1860;
           const DATA = '/var/www/anytoour/data/www/anytoour.ru/data';
           const RECEIPTS = '/var/www/anytoour/data/hotel-price-monitor';
@@ -71,17 +71,30 @@ jobs:
               flush();
           }
           
-          function verifyInstalledFiles(): void {
+          function verifyInstalledFiles(?string $observedPublisher = null): string {
               $files = [
-                  'hotel-price-timer-v1.php' => '4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51',
-                  'monitor-price-hook.php' => '45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a',
+                  'hotel-price-timer-v1.php' => ['4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51'],
+                  'monitor-price-hook.php' => [
+                      '45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a',
+                      '3e4f565d83660372236485ec628f8bdacd64517381eec6e9e5e5c26726df72e5',
+                      'effa88e89d10dc032d5590ec36665e8eafd11dfc009f490812c16b30bfff400c',
+                  ],
               ];
+              $digests = [];
               foreach ($files as $name=>$expected) {
                   $path = DATA.'/'.$name;
                   clearstatcache(true,$path);
-                  if (realpath($path)!==$path || !is_file($path) || is_link($path) || hash_file('sha256',$path)!==$expected)
+                  if (realpath($path)!==$path || !is_file($path) || is_link($path))
                       throw new RuntimeException('installed_file_changed_'.$name);
+                  $digest = hash_file('sha256',$path);
+                  if (!in_array($digest,$expected,true))
+                      throw new RuntimeException('installed_file_changed_'.$name);
+                  $digests[$name] = $digest;
               }
+              $publisher = $digests['monitor-price-hook.php'];
+              if ($observedPublisher!==null && $publisher!==$observedPublisher)
+                  throw new RuntimeException('publisher_changed_during_observation');
+              return $publisher;
           }
           
           function readReceipt(string $name): array {
@@ -123,12 +136,12 @@ jobs:
           
           try {
               if (time()<SLOT || time()>=SLOT+HORIZON) throw new RuntimeException('outside_observation_period');
-              verifyInstalledFiles();
+              $publisher = verifyInstalledFiles();
               require_once DATA.'/db-v1.php';
               $db = v2_data_db();
               $busy = sqlBusy($db);
               emit('NATIVE_SLOT_BEGIN',['slot'=>gmdate('c',SLOT),'stop_at'=>gmdate('c',SLOT+HORIZON),
-                  'timer_sha256'=>'4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51','bundle_sha256'=>'45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a','sql_busy'=>$busy]);
+                  'timer_sha256'=>'4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51','bundle_sha256'=>$publisher,'sql_busy'=>$busy]);
               while (time()<SLOT+HORIZON) {
                   [$check,$checkHash] = readReceipt('last-check');
                   [$collection,$collectionHash] = readReceipt('last-collection');
@@ -145,7 +158,7 @@ jobs:
                       if ($finish<$start || $finish>time() || $checkStart<$start || ($checkStart===$start && !hash_equals($checkHash,$collectionHash)))
                           throw new RuntimeException('native_terminal_evidence_mismatch');
                       $counts = checkCollection($collection);
-                      verifyInstalledFiles();
+                      verifyInstalledFiles($publisher);
                       $busy = sqlBusy($db);
                       $remaining = $start+1500-time();
                       emit('NATIVE_SLOT_TERMINAL',['started_at'=>$collection['started_at'],'finished_at'=>$collection['finished_at'],
@@ -160,7 +173,7 @@ jobs:
                       $finish = utcStamp($check['finished_at']);
                       if ($finish<$checkStart || $finish>time() || !in_array($check['state'],['recent','busy','failed'],true))
                           throw new RuntimeException('unexpected_timer_state');
-                      verifyInstalledFiles();
+                      verifyInstalledFiles($publisher);
                       emit('NATIVE_SLOT_CHECK_ONLY',['started_at'=>$check['started_at'],'finished_at'=>$check['finished_at'],
                           'state'=>$check['state'],'exit'=>$check['exit'],'check_sha256'=>$checkHash,'sql_busy'=>sqlBusy($db)]);
                       exit($check['state']==='failed' ? 1 : 0);
