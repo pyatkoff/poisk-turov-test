@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '3bafc287f9aa76b0abacf806ce7e60babef40504'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '767e8df4ae83a50c765c79fa876bd7c2f4e5fcb5'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -93,7 +93,7 @@ jobs:
           echo json_encode($result, JSON_THROW_ON_ERROR);
           PHP
           cat > "$audit/original.json" <<'JSON'
-          {"updates":{},"updated_pairs":null,"writer_ok":null,"receipt_sha256":"782cd5919f96a519c4fa411e2d069f2ab1f905fffc3162f74b44128eda4dc6a3","native_collection_run":47669179402}
+          {"updates":{},"updated_pairs":null,"writer_ok":null,"receipt_sha256":"b95a9cb6241c337ab71b3caa9f1345d20c8c2ee1fc77391483f8901d072a2963","native_collection_run":47677666973}
           JSON
           base64 -d > "$audit/baseline.json.gz" <<'B64'
           H4sIAAAAAAACA519S87lvK7dXP5u7gHElyjWOE4vyAwu0ksryNxDbVG7rIftrVONAgpf6bMtUXwsLpL/9x9k+OfP//wHUgFI
@@ -758,7 +758,7 @@ jobs:
               trap "rm -rf -- \"$tmp\"" EXIT
               tar -C "$tmp" -xf -
               /usr/bin/timeout 40 /usr/bin/python3 -u "$tmp/runtime-read.py" || echo "PRICE_LIVE_INSTALL_PINS_UNAVAILABLE"
-              /usr/bin/timeout 40 /usr/bin/php -d display_errors=0 -d log_errors=0 "$tmp/cycle.php" 782cd5919f96a519c4fa411e2d069f2ab1f905fffc3162f74b44128eda4dc6a3 || echo "PRICE_ORIGINAL_CYCLE_HOTELS_UNAVAILABLE timeout_or_transport_unknown"
+              /usr/bin/timeout 40 /usr/bin/php -d display_errors=0 -d log_errors=0 "$tmp/cycle.php" b95a9cb6241c337ab71b3caa9f1345d20c8c2ee1fc77391483f8901d072a2963 || echo "PRICE_ORIGINAL_CYCLE_HOTELS_UNAVAILABLE timeout_or_transport_unknown"
               python3 -u "$tmp/current-audit.py"
             '
       - name: Remove temporary connection files
