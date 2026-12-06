@@ -1,4 +1,4 @@
-name: Audit 03:15 PRICE source and the 285 existing addresses against three XMLs
+name: Verify PRICE source on the publisher calendar and three XMLs
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '2913ec541cfba171524ef8aa98aa32fb5339b7ca'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '8a347235997e805562e7507778aaa4cfc9f7b6ce'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -319,8 +319,8 @@ jobs:
 
           def departure_scope(begin):
               today = begin.date()
-              first_next_year = today.replace(year=today.year + 1, day=1)
-              return str(today + timedelta(days=1)), str(first_next_year - timedelta(days=1))
+              same_month_next_year = today.replace(year=today.year + 1, day=1)
+              return str(today + timedelta(days=1)), str(same_month_next_year - timedelta(days=1))
 
           def source_batch(ids,begin):
               date_from, date_to = departure_scope(begin)
