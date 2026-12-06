@@ -1,4 +1,4 @@
-name: Read APP backend saturation and exact recovery permissions
+name: Recheck APP availability and alternate Apache graceful permissions
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ca4a2e156714baa0483ce64423cb1b92a077e0d1'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '0b843954a65f48028e1425b2e301cad0781b0dcc'
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -46,16 +46,11 @@ jobs:
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
           ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/timeout 45s /bin/bash -s' <<'READ'
           set -uo pipefail
-          host=app.anytoour.ru
-          probe() { local label=$1 path=$2 rc=0 result; result=$(curl --silent --output /dev/null --connect-timeout 2 --max-time 5 --write-out 'code=%{response_code},first=%{time_starttransfer},total=%{time_total}' --http1.1 -H "Host: $host" "http://127.0.0.1:8080$path" 2>/dev/null) || rc=$?; printf 'PRICE_BACKEND name=%s rc=%s %s\n' "$label" "$rc" "$result"; }
-          for unit in apache2 php8.3-fpm; do for action in reload restart; do if sudo -n -l -- /usr/bin/systemctl "$action" "$unit" >/dev/null 2>&1; then allowed=yes; else allowed=no; fi; printf 'PRICE_WEB_PERMISSION unit=%s action=%s allowed=%s\n' "$unit" "$action" "$allowed"; done; done
-          for p in 443 8080; do ss -H -ltn "sport = :$p" | awk -v p="$p" '{printf "PRICE_LISTEN_QUEUE port=%s pending=%s limit=%s\n",p,$2,$3}'; done
-          printf 'PRICE_PHP_PROCESS_STATES executable,owned,state,count\n'; ps -eo uid=,comm=,stat= | awk -v uid="$(id -u)" '$2 ~ /^(apache2|php-cgi|php-fpm|nginx)/{a[$2 "," ($1==uid?"self":"other") "," substr($3,1,1)]++}END{for(k in a) print k "," a[k]}' | sort
-          for p in /usr/local/bin/fastpanel /usr/local/fastpanel2/fastpanel2 /usr/bin/systemctl; do if [ -x "$p" ]; then printf 'PRICE_OPS_COMMAND %s\n' "$(basename "$p")"; fi; done
-          probe static /manager/assets/workspace-v2-ai-draft.js
-          probe redirect /poisk-turov/
-          probe root /
-          for name in apache2 php8.3-fpm; do journalctl -u "$name" --since '-5 min' -q --no-pager 2>/dev/null | awk -v n="$name" '{l=tolower($0);if(l~/maxrequestworkers|max_children|server reached/)a++;if(l~/timeout|timed out|failed|exhausted|resource temporarily unavailable/)b++}END{printf "PRICE_WORKER_ERRORS unit=%s limit=%d timeout_or_failure=%d\n",n,a,b}'; done
+          for name in '/usr/sbin/service apache2 reload' '/usr/sbin/apache2ctl graceful' '/usr/sbin/apachectl graceful'; do read -r -a args <<< "$name"; if [ -x "${args[0]}" ] && sudo -n -l -- "${args[@]}" >/dev/null 2>&1; then printf 'PRICE_GRACEFUL_PERMISSION %s=yes\n' "${args[0]}"; else printf 'PRICE_GRACEFUL_PERMISSION %s=no\n' "${args[0]}"; fi; done
+          probe() { local label=$1; shift; local result rc=0; result=$(curl --silent --head --output /dev/null --connect-timeout 2 --max-time 6 --write-out 'code=%{response_code},first=%{time_starttransfer},total=%{time_total}' "$@" 2>/dev/null) || rc=$?; printf 'PRICE_FINAL_HTTPS name=%s rc=%s %s\n' "$label" "$rc" "$result"; }
+          probe backend_static -H 'Host: app.anytoour.ru' 'http://127.0.0.1:8080/manager/assets/workspace-v2-ai-draft.js'
+          probe public_app 'https://app.anytoour.ru/poisk-turov/'
+          ss -H -ltn 'sport = :8080' | awk '{printf "PRICE_FINAL_BACKEND_QUEUE pending=%s limit=%s\n",$2,$3}'
           READ
       - name: Remove runner connection files
         if: always()
