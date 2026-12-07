@@ -1,4 +1,4 @@
-name: Measure the failing PRICE source endpoint after the 12:15 cycle
+name: Compare PRICE public HTTPS from AnyTour and the external network
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'db4dd1fd788d8739808c7c983aa5e21146064fbd'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '8f779ea0d08fd0a9496a58d210f274162cfe55e8'
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -126,6 +126,28 @@ jobs:
                   if (amount,dep,obs)==(Decimal(str(price)),when,stamp):
                       verified.append(i)
           print('PRICE_ORIGIN_DIAG '+json.dumps({'finished_at':datetime.now(MSK).isoformat(),'probes':probes,'local_hotels':len(ids),'local_by_state':counts,'local_verified_updated_ids':verified,'local_sha256':{k:v[1] for k,v in local.items()},'local_fresh_ids':ids_by_group['fresh']},separators=(',',':')),flush=True)
+          PY
+      - name: Compare public routes from this independent network
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json,subprocess
+          from concurrent.futures import ThreadPoolExecutor
+          from datetime import datetime,timezone
+          network_urls={
+              'site_home':'https://anytoour.ru/',
+              'max':'https://app.anytoour.ru/feed/hotel-posts-max.xml',
+              'telegram':'https://app.anytoour.ru/feed/hotel-posts-telegram.xml',
+              'all':'https://app.anytoour.ru/feed/hotel-posts-all.xml',
+              'source_single':'https://anytoour.ru/data/hotel-monitor-prices-read-v1.php?tourvisorHotelIds%5B0%5D=213&departureId=1&dateFrom=2026-12-08&dateTo=2027-12-07'
+          }
+          def read(pair):
+              key,url=pair
+              result=subprocess.run(['curl','-sS','--connect-timeout','4','--max-time','8','-o','/dev/null','-w','%{http_code} %{time_namelookup} %{time_connect} %{time_appconnect} %{time_starttransfer} %{size_download}',url],capture_output=True,timeout=10)
+              return [key,result.returncode,result.stdout.decode().split()]
+          with ThreadPoolExecutor(max_workers=5) as pool:
+              rows=list(pool.map(read,network_urls.items()))
+          print('PRICE_EXTERNAL_PROBE '+json.dumps({'finished_at':datetime.now(timezone.utc).isoformat(),'probes':rows},separators=(',',':')),flush=True)
           PY
       - name: Remove connection files
         if: always()
