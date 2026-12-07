@@ -1,4 +1,4 @@
-name: Compare PRICE server routes without writes
+name: Read PRICE release ownership before install
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,91 +7,20 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '8140b208ea585b84bf82323dab42c25be56ef3ff'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '5eaf453ab439aa6380b1ea99a95ff699a474033f'
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 2
     steps:
-      - name: Prepare unchanged server connection and host pin
+      - name: Read current approved ownership and active operations
         env:
-          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
-          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          umask 077
-          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
-            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
-          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
-          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
-          python3 - <<'PY'
-          import os,re,subprocess,base64,hashlib,pathlib
-          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER'];assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
-          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35);matches=[]
-          for line in scan.stdout.splitlines():
-            f=line.split()
-            if len(f)<3 or f[0].startswith('#'):continue
-            try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
-            except Exception:continue
-            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
-          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
-          PY
-
-      - name: Compare retained prices and XMLs across the server paths
-        env:
-          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=2)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/python3 -' <<'PY'
-          from concurrent.futures import ThreadPoolExecutor
-          from datetime import date, datetime, timedelta, timezone
-          import hashlib, json, pathlib, subprocess, time, urllib.parse
-          today=date.today()
-          until=date(today.year+1,today.month,1)-timedelta(days=1)
-          query=urllib.parse.urlencode([('tourvisorHotelIds[]', h) for h in (2984,7898,42509,2948,22836)]+[
-              ('departureId',1),('dateFrom',(today+timedelta(days=1)).isoformat()),('dateTo',until.isoformat())])
-          source='https://anytoour.ru/data/hotel-monitor-prices-read-v1.php?'+query
-          feed='https://app.anytoour.ru/feed/hotel-posts-all.xml'
-          def safe_output(label, start, body, more):
-              output={'path':label,'ms':round((time.monotonic()-start)*1000),**more}
-              if body:
-                  output.update(bytes=len(body),sha256=hashlib.sha256(body).hexdigest())
-                  if label.startswith('source'):
-                      try:
-                          d=json.loads(body)
-                          output.update(ok=d.get('ok') is True,hotels=len(d.get('items',[])),best=sum(isinstance(i,dict) and i.get('state')=='found' for i in d.get('items',[])))
-                      except (ValueError,TypeError):
-                          output['json']=False
-              return output
-          def http(job):
-              label,url,resolve=job; start=time.monotonic()
-              ca=['--resolve',resolve] if resolve else []
-              p=subprocess.run(['/usr/bin/curl','-sS','--connect-timeout','4','--max-time','13','--max-filesize','4000000',*ca,'--write-out','\n%{http_code}|%{time_connect}|%{time_appconnect}|%{time_starttransfer}',url],capture_output=True,timeout=16)
-              body,_,metrics=p.stdout.rpartition(b'\n')
-              stats=metrics.decode('utf-8','replace').split('|')
-              return safe_output(label,start,body if p.returncode==0 and stats[0]=='200' else b'',{'exit':p.returncode,'http_timing':stats})
-          def direct():
-              start=time.monotonic()
-              code='parse_str($argv[1],$_GET);$_SERVER["REQUEST_METHOD"]="GET";require "/var/www/anytoour/data/www/anytoour.ru/data/hotel-monitor-prices-read-v1.php";'
-              p=subprocess.run(['/usr/bin/php','-d','display_errors=0','-d','log_errors=0','-r',code,query],capture_output=True,timeout=21)
-              return safe_output('source_direct',start,p.stdout,{'exit':p.returncode})
-          def file():
-              start=time.monotonic()
-              path=pathlib.Path('/var/www/anytoour/data/www/app.anytoour.ru/feed/hotel-posts-all.xml')
-              assert path.resolve()==path and path.is_file() and path.stat().st_size<=4000000
-              return safe_output('feed_disk',start,path.read_bytes(),{})
-          jobs=[('source_public',source,None),('source_loopback',source,'anytoour.ru:443:127.0.0.1'),('feed_public',feed,None),('feed_loopback',feed,'app.anytoour.ru:443:127.0.0.1')]
-          with ThreadPoolExecutor(max_workers=6) as pool:
-              futures=[(job[0],pool.submit(http,job)) for job in jobs]+[('source_direct',pool.submit(direct)),('feed_disk',pool.submit(file))]
-              for label,task in futures:
-                  try: row=task.result()
-                  except (subprocess.SubprocessError,OSError,ValueError,AssertionError) as error: row={'path':label,'error':type(error).__name__}
-                  print('PRICE_SOURCE_PATH '+json.dumps(row,separators=(',',':')),flush=True)
-          PY
-
-      - name: Remove temporary connection files
-        if: always()
-        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
+          app=pyatkoff/max-search-bot
+          for id in 6682640708 6818332618 7077907800 6930365076 7336465222 7320449705 7029866773; do
+            gh api "repos/$app/issues/comments/$id" | jq -c '{id,updated_at,issue_url,login:.user.login,names:([.body|scan("PR[ #]*[0-9]+")]|unique),state:(if (.body|length)<220 then .body else null end)}' | sed 's/^/PRICE_RELEASE_STATE /'
+          done
+          for status in in_progress queued waiting pending requested; do
+            gh api "repos/$app/actions/runs?status=$status&per_page=100" | jq -c --arg status "$status" '{status:$status, count:.total_count,runs:[.workflow_runs[]|{id,name,head_branch,status}]}' | sed 's/^/PRICE_RELEASE_RUNS /'
+          done
