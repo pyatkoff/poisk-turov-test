@@ -1,4 +1,4 @@
-name: Read four original pending Telegram PRICE revisions
+name: Read the exact remaining 06:15 PRICE post receipts
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '9c444791f126c04e814206e4a577774b1218627a'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '988c36990ffce4b847f3ffbaf4c0884ed09b8b8b'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -37,7 +37,7 @@ jobs:
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
 
-      - name: Read exact Telegram journal, public messages and XML
+      - name: Read exact existing post receipts
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -49,7 +49,7 @@ jobs:
           <?php
           declare(strict_types=1);
           function must(bool $ok,string $why): void {if(!$ok)throw new RuntimeException($why);}
-          function quoteParts(string $text): array{
+          function auditPrice(string $text): array{
               $text=str_replace(["\u{00a0}","\u{202f}"],' ',$text);
               return [
                   'amount'=>preg_match('/^💰 От ([0-9][0-9 ,.]*?) ₽ за двоих$/mu',$text,$m)?str_replace([' ', ','],['','.'],$m[1]):null,
@@ -67,45 +67,47 @@ jobs:
           $registry=new ChannelPostRegistryService(ConversationDb::connection());
           $reader=new ReflectionMethod(PromotedHotelPriceWriter::class,'publicPost');
           $input=json_decode(<<<'INPUT'
-          [{"hotel_id":74503,"platform":"telegram","publication_id":3633,"url":"https://t.me/anytour/474","observed":null,"provider_pending":true},{"hotel_id":1074,"platform":"telegram","publication_id":3676,"url":"https://t.me/anytour/232","observed":null,"provider_pending":true},{"hotel_id":1273,"platform":"telegram","publication_id":3687,"url":"https://t.me/anytour/1098","observed":null,"provider_pending":true},{"hotel_id":1439,"platform":"telegram","publication_id":3688,"url":"https://t.me/anytour/954","observed":null,"provider_pending":true}]
+          {"max":{"platform":"max","publication_id":1192,"url":"https://max.ru/channel_anytour/AaHQDVqxNNI","mid":"mid.ffffb6caf0606fed01a1d00d5ab134d2","text_sha":"5d71167b7b59dcad2d67566febd8608c00b50521ce2709f81d8404b90de2f587","amount":122453,"departure":"2027-04-24","observed":"2026-12-05T18:25:32Z"},"tg":[{"hotel_id":64895,"platform":"telegram","publication_id":3601,"url":"https://t.me/anytour/993","observed":null,"provider_pending":true},{"hotel_id":12112,"platform":"telegram","publication_id":3685,"url":"https://t.me/anytour/1046","observed":null,"provider_pending":true}]}
           INPUT
           ,true,32,JSON_THROW_ON_ERROR);
-          $feeds=[];
-          foreach(['max','telegram','all'] as $name){
-              $raw=PromotedHotelPriceWriter::publicBytes('https://app.anytoour.ru/feed/hotel-posts-'.$name.'.xml');
-              must(stripos($raw,'<!DOCTYPE')===false&&stripos($raw,'<!ENTITY')===false,'xml_declaration');
-              $feeds[$name]=simplexml_load_string($raw,'SimpleXMLElement',LIBXML_NONET);
-          }
+          $r=$input['max'];
+          $m=['publication'=>$r['publication_id'],'url'=>$r['url']];
+          try{
+              $p=$registry->publication($r['publication_id']);
+              must($p['project_key']==='anytour'&&$p['platform']==='max'&&$p['snapshot']['post_url']===$r['url']&&$p['external_message_id']===$r['mid']
+                  &&preg_match('/\Amid\.[A-Za-z0-9._-]{1,187}\z/D',$r['mid'])===1,'original_identity_changed');
+              $b=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$r['mid'],[],null);
+              if(empty($b['transport_error'])&&$b['http']===200&&is_array($b['data'])){
+                  $s=ChannelPostIncomingAdapter::maxSnapshot($b['data']);
+                  must(is_array($s)&&($s['post_url']??null)===$r['url'],'native_post_identity_changed');
+                  $caption=$s['text'];$m['method']='native_get';
+              }else{
+                  $caption=PromotedHotelPriceWriter::maxPublicCaption(PromotedHotelPriceWriter::publicBytes($r['url']),$r['url']);
+                  $m['method']='public';
+              }
+              $m['price']=auditPrice($caption);
+              $obs=(new DateTimeImmutable($r['observed']))->setTimezone(new DateTimeZone('Europe/Moscow'));
+              $expected=['amount'=>(string)$r['amount'],'departure'=>(new DateTimeImmutable($r['departure']))->format('d.m.Y'),'observed'=>$obs->format('d.m.Y H:i')];
+              $m['verified']=$m['price']===$expected&&hash('sha256',$caption)===$r['text_sha']&&time()>=$obs->getTimestamp()&&time()-$obs->getTimestamp()<129600;
+          }catch(Throwable $e){$m['error']=preg_match('/\A[a-z0-9_]+\z/D',$e->getMessage())?$e->getMessage():'original_read_failed';}
           $rows=[];
-          foreach($input as $r){
-              $id=$r['publication_id'];$h=$r['hotel_id'];$url=$r['url'];$result=['hotel'=>$h,'publication'=>$id,'url'=>$url];
+          foreach($input['tg'] as $r){
+              $id=$r['publication_id'];$h=$r['hotel_id'];$url=$r['url'];$status=['hotel'=>$h,'publication'=>$id,'url'=>$url];
               try{
                   $path='/var/www/anytoour/data/channel-post-operations/promoted-hotel-price-revisions-v1/'.$id.'.json';
                   must(realpath($path)===$path&&!is_link($path)&&is_readable($path)&&filesize($path)<=4096,'pending_journal_unavailable');
                   $j=json_decode(file_get_contents($path),true,32,JSON_THROW_ON_ERROR);
-                  $result['journal']=array_intersect_key($j,array_flip(['state','at','version','new_version','next_hash','hotel','url','platform']));
                   must(in_array($j['state']??null,['provider_verified','verified'],true)&&($j['url']??null)===$url&&($j['hotel']??null)===$h&&($j['platform']??null)==='telegram','pending_receipt_identity_changed');
-                  $reg=$registry->publication($id);
-                  must(is_array($reg)&&$reg['platform']==='telegram'&&$reg['project_key']==='anytour'&&$reg['snapshot']['post_url']===$url,'registry_identity_changed');
-                  $result['registry_version']=$reg['version_id'];
-                  $result['journal_version_matches']=(int)$reg['version_id']===(int)$j['new_version'];
-                  $result['journal_caption_matches_registry']=hash('sha256',$reg['snapshot']['text'])===$j['next_hash'];
-                  $result['registry_price']=quoteParts($reg['snapshot']['text']);
-                  foreach(['max:max','telegram:tg','all:max','all:tg'] as $k){
-                      [$feed,$prefix]=explode(':',$k);
-                      $offers=$feeds[$feed]->xpath('./shop/offers/offer[@id="'.$prefix.'_'.$h.'"]');
-                      if(count($offers)===1)$result['feeds'][$k]=['amount'=>(string)$offers[0]->price]+quoteParts((string)$offers[0]->description);
-                  }
-                  try{
-                      $public=$reader->invoke(null,'telegram',$url);
-                      $result['public_price']=quoteParts($public['caption']);
-                      $result['public_caption_matches_receipt']=hash('sha256',$public['caption'])===$j['next_hash'];
-                      $result['public_button_matches_registry']=$public['buttons']===[['text'=>ChannelPostButtonTransport::buttonLabel($reg),'url'=>ChannelPostButtonTransport::buttonUrl($reg)]];
-                  }catch(Throwable $e){$result['public_error']=preg_match('/\A[a-z0-9_]+\z/D',$e->getMessage())?$e->getMessage():'public_read_failed';}
-              }catch(Throwable $e){$result['error']=preg_match('/\A[a-z0-9_]+\z/D',$e->getMessage())?$e->getMessage():'original_read_failed';}
-              $rows[]=$result;
+                  $p=$registry->publication($id);
+                  must($p['platform']==='telegram'&&$p['project_key']==='anytour'&&$p['snapshot']['post_url']===$url,'registry_identity_changed');
+                  $public=$reader->invoke(null,'telegram',$url);
+                  $status['version']=$p['version_id'];$status['journal']=$j['state'];$status['at']=$j['at'];$status['price']=auditPrice($public['caption']);
+                  $status['verified']=(int)$p['version_id']===(int)$j['new_version']&&hash('sha256',$p['snapshot']['text'])===$j['next_hash']
+                      &&hash('sha256',$public['caption'])===$j['next_hash']&&$public['buttons']===[['text'=>ChannelPostButtonTransport::buttonLabel($p),'url'=>ChannelPostButtonTransport::buttonUrl($p)]];
+              }catch(Throwable $e){$status['error']=preg_match('/\A[a-z0-9_]+\z/D',$e->getMessage())?$e->getMessage():'public_read_failed';}
+              $rows[]=$status;
           }
-          echo 'PRICE_PENDING_TG_ORIGINAL '.json_encode(['finished_at'=>gmdate('c'),'rows'=>$rows],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          echo 'PRICE_EXACT_POST_RECHECK '.json_encode(['finished_at'=>gmdate('c'),'max'=>$m,'telegram'=>$rows],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
           PHP
       - name: Remove connection files
         if: always()
