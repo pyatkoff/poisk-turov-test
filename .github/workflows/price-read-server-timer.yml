@@ -1,4 +1,4 @@
-name: Read the active PRICE journal checkpoint
+name: Read native PRICE checkpoint and the three held posts
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '6fd0664a37902d7e3d6f59c61e08ae885e524116'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '295ff25d1e708d1594daf9cd7f671f95f4ea5e45'
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -44,7 +44,7 @@ jobs:
         run: |
           set -euo pipefail
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/timeout 45s /bin/bash -s' <<'READ'
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/timeout 90s /bin/bash -s' <<'READ'
           set -euo pipefail
           base=/var/www/anytoour/data
           dir="$base/www/anytoour.ru/data"
@@ -100,6 +100,80 @@ jobs:
               'ticks': ticks,
           },separators=(',',':')),flush=True)
           PY
+          flock --unlock 9
+          cd "$app"
+          /usr/bin/php -d display_errors=0 -d log_errors=0 <<'PHP'
+          <?php
+          declare(strict_types=1);
+          function requireCheck(bool $ok, string $reason): void {if (!$ok) throw new RuntimeException($reason);}
+          function priceLine(string $text): array {
+              $text=str_replace(["\u{00a0}","\u{202f}","\r\n"],[' ',' ',"\n"],$text);
+              $amount=preg_match('/^💰 От ([0-9][0-9 ,.]*?) ₽ за двоих$/mu',$text,$amt)===1?str_replace([' ', ','],['','.'],$amt[1]):null;
+              $departure=preg_match('/Вылет[^\n]*?(\d{2}\.\d{2}\.\d{4})/u',$text,$dep)===1?$dep[1]:null;
+              $observed=preg_match('/Цена найдена мониторингом (\d{2}\.\d{2}\.\d{4}),?\s+(\d{2}:\d{2})\s+МСК/u',$text,$obs)===1?$obs[1].' '.$obs[2]:null;
+              return ['amount'=>$amount,'departure'=>$departure,'observed_msk'=>$observed];
+          }
+          ob_start();
+          try {
+              foreach (['config.php','services/ChannelPostRuntime.php','services/ChannelPostAdminService.php','services/ChannelPostEntryService.php','integrations/ChannelPostApiTransport.php','services/ChannelPostButtonTransport.php','services/PromotedHotelPriceWriter.php'] as $file) require_once getcwd().'/'.$file;
+          } finally {ob_end_clean();}
+          $phpReader=getcwd().'/services/PromotedHotelPriceWriter.php';
+          $bytes=file_get_contents($phpReader);
+          requireCheck(is_string($bytes)&&sha1('blob '.strlen($bytes)."\0".$bytes)==='3f0eab4a96af1396bf45b4df6174c9514f9d4537','app_reader_changed');
+          $public=new ReflectionMethod(PromotedHotelPriceWriter::class,'publicPost');
+          $input=[
+              70048=>['max'=>[3608,'https://max.ru/anytour/AZ61r6_QcAI'],'telegram'=>[3624,'https://t.me/anytour/37']],
+              43676=>['max'=>[3616,'https://max.ru/anytour/AZ9k6MvNF94'],'telegram'=>[3631,'https://t.me/anytour/414']],
+              73974=>['max'=>[3618,'https://max.ru/anytour/AZ-tLRx7Jzw'],'telegram'=>[3632,'https://t.me/anytour/455']],
+          ];
+          $pdo=ConversationDb::connection();
+          $pdo->exec('START TRANSACTION READ ONLY');
+          $registry=new ChannelPostRegistryService($pdo);
+          $fence=$pdo->prepare("SELECT id,state,write_attempts,claimed_at,updated_at,content_hash,error_reason FROM post_versions WHERE publication_id=? AND (state IN ('claimed','write_started','unknown') OR claim_token IS NOT NULL OR claimed_at IS NOT NULL) ORDER BY id LIMIT 20");
+          $records=[];
+          try {
+              foreach($input as $hotel=>$targets)foreach($targets as $platform=>[$id,$url]){
+                  $p=$registry->publication($id);
+                  requireCheck(($p['project_key']??null)==='anytour'&&($p['platform']??null)===$platform&&($p['snapshot']['post_url']??null)===$url,'registry_identity_changed');
+                  $fence->execute([$id]);
+                  $records[$hotel][$platform]=['id'=>$id,'url'=>$url,'version'=>$p['version_id'],'mid'=>$p['external_message_id'],'state'=>$p['state'],'canonical_caption'=>hash('sha256',$p['snapshot']['text']),
+                     'canonical_price'=>priceLine($p['snapshot']['text']),'blocking_versions'=>$fence->fetchAll(PDO::FETCH_ASSOC)];
+                  $fence->closeCursor();
+              }
+          } finally {$pdo->exec('ROLLBACK');}
+          foreach($records as $hotel=>&$targets)foreach($targets as $platform=>&$record){
+              try {
+                  try {$caption=$public->invoke(null,$platform,$record['url'])['caption'];}
+                  catch(Throwable $e){
+                      requireCheck($platform==='max'&&preg_match('/\Amid\.[A-Za-z0-9._-]{1,187}\z/D',$record['mid'])===1,'public_post_read_unavailable');
+                      $r=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$record['mid'],[],null);
+                      requireCheck(empty($r['transport_error'])&&$r['http']===200&&is_array($r['data']),'max_api_read_failed');
+                      $s=ChannelPostIncomingAdapter::maxSnapshot($r['data']);
+                      requireCheck(is_array($s)&&($s['post_url']??null)===$record['url'],'post_identity_changed');
+                      $caption=$s['text'];
+                  }
+                  $record['read_price']=priceLine($caption);
+                  $record['read_caption_matches_registry']=hash('sha256',$caption)===$record['canonical_caption'];
+                  $record['read_caption_sha256']=hash('sha256',$caption);
+              }catch(Throwable $e){$record['read_status']=preg_match('/\A[a-z0-9_]+\z/D',$e->getMessage())?$e->getMessage():'read_failed';}
+          }
+          unset($targets,$record);
+          $hashes=[];$feeds=[];
+          foreach(['max','telegram','all'] as $name){
+              $raw=PromotedHotelPriceWriter::publicBytes('https://app.anytoour.ru/feed/hotel-posts-'.$name.'.xml');
+              requireCheck(stripos($raw,'<!DOCTYPE')===false&&stripos($raw,'<!ENTITY')===false,'xml_declaration');
+              $hashes[$name]=hash('sha256',$raw);
+              $doc=simplexml_load_string($raw,'SimpleXMLElement',LIBXML_NONET);
+              requireCheck($doc instanceof SimpleXMLElement,'invalid_xml');
+              foreach(array_keys($input) as $hotel)foreach(['max','tg'] as $p){
+                  if($name!=='all'&&$name!==($p==='max'?'max':'telegram'))continue;
+                  $matches=$doc->xpath('./shop/offers/offer[@id="'.$p.'_'.$hotel.'"]');
+                  if(count($matches)===1)
+                      $feeds[$hotel][$name.':'.$p]=['amount'=>(string)$matches[0]->price]+priceLine((string)$matches[0]->description);
+              }
+          }
+          echo 'PRICE_HELD_PROMOTED_READBACK '.json_encode(['finished_at'=>gmdate('c'),'records'=>$records,'feeds'=>$feeds,'xml_sha256'=>$hashes],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";
+          PHP
           READ
       - name: Remove runner connection files
         if: always()
