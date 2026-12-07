@@ -190,7 +190,8 @@ class ExistingCollectorHook(unittest.TestCase):
         self.assertIn('repos/$app/issues/1566', before_ssh)
         self.assertIn('          verify_feed_permit\n', before_ssh)
         self.assertIn('repos/$app/issues/comments/7336465222', before_ssh)
-        self.assertIn('" -lt \'$expiry\' && test', after_checks)
+        self.assertIn('" -lt \'$expiry\' && installed_bundle=', after_checks)
+        self.assertIn('&& { $bundle_guard; } && env', after_checks)
         self.assertIn('GITHUB_RUN_ATTEMPT" = 1', fallback)
         self.assertNotIn('top500-daily-collector-v1.php', fallback)
         self.assertNotIn('scp ', fallback)
@@ -635,7 +636,8 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)
         command = json.loads(self.ssh_log.read_text())[-1]
-        self.assertIn(f'= {prior} &&', command)
+        self.assertIn(f"""test "$installed_bundle" = '{prior}';""", command)
+        self.assertNotIn('|| test "$installed_bundle"', command)
         self.assertIn(f"--native-receipt '{self.receipt}' '{self.head}' '{self.handoff_at}'", command)
 
     def test_standing_grant_uses_observer_cutoff_and_refuses_changes_before_ssh(self):
@@ -666,6 +668,8 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         command = json.loads(self.ssh_log.read_text())[-1]
         self.assertIn(f"-lt '{expiry}'", command)
         self.assertIn(f"--native-receipt '{self.receipt}' '{self.head}' '{digest}'", command)
+        previous = '11c828a299511ae5c7eed277485f5ccb7dbf5e701a574869c11c91c90471fd29'
+        self.assertIn(f"""test "$installed_bundle" = '{self.bundle}' || test "$installed_bundle" = '{previous}';""", command)
 
     def test_only_exact_isolated_app_pr_checks_can_run_with_standing_price(self):
         app = 'pyatkoff/max-search-bot'

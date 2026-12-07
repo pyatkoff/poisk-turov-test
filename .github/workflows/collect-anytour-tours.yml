@@ -709,7 +709,13 @@ jobs:
           now="$(date -u +%s)"
           (( expiry > now && expiry <= now + max_window ))
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
-          remote="test \"\$(date -u +%s)\" -lt '$expiry' && test \"\$(sha256sum /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php | cut -d' ' -f1)\" = $bundle_sha && env -u ANYTOUR_MONITOR_COLLECTION_STARTED_AT -u ANYTOUR_MONITOR_COLLECTOR_RUN_ID /usr/bin/php /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php --native-receipt '$RECEIPT_SHA256' '$GITHUB_SHA' '$authority_revision'"
+          bundle_guard="test \"\$installed_bundle\" = '$bundle_sha'"
+          # A standing window can use either approved installed revision during
+          # a rollout. The existing one-shot handoff still binds one exact file.
+          if [[ -n "$standing" ]]; then
+            bundle_guard+=" || test \"\$installed_bundle\" = '$previous_bundle_sha'"
+          fi
+          remote="test \"\$(date -u +%s)\" -lt '$expiry' && installed_bundle=\$(sha256sum /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php | cut -d' ' -f1) && { $bundle_guard; } && env -u ANYTOUR_MONITOR_COLLECTION_STARTED_AT -u ANYTOUR_MONITOR_COLLECTOR_RUN_ID /usr/bin/php /var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php --native-receipt '$RECEIPT_SHA256' '$GITHUB_SHA' '$authority_revision'"
           readback_sha=81b7973d5d53f31a7c34fcc4105433eff7077082094c0d8bea0a5f54b4428ca1
           PRICE_STANDING_SHA256="$standing" python3 - "$DEPLOY_USER@$DEPLOY_HOST" "$remote" "$readback_sha" "${opts[@]}" <<'PY'
           import json, os, re, subprocess, sys
