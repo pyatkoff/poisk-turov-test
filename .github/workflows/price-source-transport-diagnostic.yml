@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '8b1672a31c530cc34ec9776606ddcd1ea5bdf9d9'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '02fe16642dcb1dab6d28552da6014a85043bb6e8'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -19,9 +19,8 @@ jobs:
           set -euo pipefail
           app=pyatkoff/max-search-bot
           for id in 6682640708 6818332618 7077907800 6930365076 7336465222 7320449705 7029866773; do
-            gh api "repos/$app/issues/comments/$id" | jq -c '{id,updated_at,issue_url,login:.user.login,names:([.body|scan("PR[ #]*[0-9]+")]|unique),state:(if (.body|length)<220 then .body else null end)}' | sed 's/^/PRICE_RELEASE_STATE /'
+            gh api "repos/$app/issues/comments/$id" | jq -c '{id,updated_at,issue_url,login:.user.login,author_id:.user.id,names:([.body|scan("PR[ #]*[0-9]+")]|unique),state:(if (.body|length)<220 then .body else null end)}' | sed 's/^/PRICE_RELEASE_STATE /'
           done
           for status in in_progress queued waiting pending requested; do
             gh api "repos/$app/actions/runs?status=$status&per_page=100" | jq -c --arg status "$status" '{status:$status, count:.total_count,runs:[.workflow_runs[]|{id,name,head_branch,status}]}' | sed 's/^/PRICE_RELEASE_RUNS /'
           done
-          gh api "repos/$app/actions/runs?created=2026-12-07T10:50:00Z..2026-12-07T11:10:00Z&per_page=100" | jq -c '{count:.total_count,runs:[.workflow_runs[]|{id,name,head_branch,head_sha,event,status,conclusion,run_started_at,updated_at,workflow_id}]}' | sed 's/^/PRICE_RELEASE_RECENT /'
