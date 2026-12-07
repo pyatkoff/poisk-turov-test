@@ -1,26 +1,100 @@
-name: Read PRICE release ownership before install
+name: Diagnose AnyTour public XML transport
 on:
   push:
-    branches: ['ops/price-hook-reviewed-pass-20261117']
+    branches: ['ops/price-xml-origin-diagnostic-20261207']
     paths: ['.github/workflows/price-source-transport-diagnostic.yml']
 permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '02fe16642dcb1dab6d28552da6014a85043bb6e8'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '0000000000000000000000000000000000000000'
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 12
     steps:
-      - name: Read current approved ownership and active operations
+      - name: Prepare unchanged server connection and host pin
         env:
-          GH_TOKEN: ${{ github.token }}
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
         shell: bash
         run: |
           set -euo pipefail
-          app=pyatkoff/max-search-bot
-          for id in 6682640708 6818332618 7077907800 6930365076 7336465222 7320449705 7029866773; do
-            gh api "repos/$app/issues/comments/$id" | jq -c '{id,updated_at,issue_url,login:.user.login,author_id:.user.id,names:([.body|scan("PR[ #]*[0-9]+")]|unique),state:(if (.body|length)<220 then .body else null end)}' | sed 's/^/PRICE_RELEASE_STATE /'
-          done
-          for status in in_progress queued waiting pending requested; do
-            gh api "repos/$app/actions/runs?status=$status&per_page=100" | jq -c --arg status "$status" '{status:$status, count:.total_count,runs:[.workflow_runs[]|{id,name,head_branch,status}]}' | sed 's/^/PRICE_RELEASE_RUNS /'
-          done
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER'];assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35);matches=[]
+          for line in scan.stdout.splitlines():
+            f=line.split()
+            if len(f)<3 or f[0].startswith('#'):continue
+            try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+            except Exception:continue
+            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY
+
+      - name: Compare the public HTTP path with the server and database
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=2)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/python3 -' <<'PY'
+          from collections import Counter
+          from concurrent.futures import ThreadPoolExecutor
+          import json, os, pathlib, re, subprocess, time
+          def out(tag,data):
+              print(tag+' '+json.dumps(data,separators=(',',':')),flush=True)
+          def command(*args, deadline=12):
+              return subprocess.run(args,capture_output=True,text=True,timeout=deadline)
+          def endpoint(label,url,host=None):
+              args=['/usr/bin/curl','-sS','-o','/dev/null','--connect-timeout','4','--max-time','10','-H','Cache-Control: no-cache','-w','%{http_code}|%{time_connect}|%{time_appconnect}|%{time_starttransfer}']
+              if host:
+                  args+=['-H','Host: '+host]
+              p=command(*args,url,deadline=13)
+              return {'path':label,'exit':p.returncode,'timing':p.stdout.split('|')}
+          def database():
+              began=time.monotonic()
+              code='require "/var/www/anytoour/data/www/anytoour.ru/data/db-v1.php"; echo (int)v2_data_db()->query("SELECT 1")->fetchColumn();'
+              p=command('/usr/bin/php','-d','display_errors=0','-d','log_errors=0','-r',code)
+              return {'path':'data_mysql_select','exit':p.returncode,'ok':p.stdout=='1','ms':round((time.monotonic()-began)*1000)}
+          def listeners():
+              rows=command('/usr/bin/ss','-ltn').stdout.splitlines()[1:]
+              results={}
+              for row in rows:
+                  fields=row.split()
+                  if len(fields)<5: continue
+                  address,_,port=fields[3].rpartition(':')
+                  if port in ('80','443','8080','8443','8888','3306'):
+                      kind='loopback' if address.startswith(('127.','[::1]')) else 'all' if address in ('*','[::]','0.0.0.0') else 'specific'
+                      results.setdefault(port,[]).append({'bind':kind,'queued':int(fields[1]),'limit':int(fields[2])})
+              return {'path':'local_listeners','ports':results}
+          def resources():
+              mem=dict(re.findall(r'(?m)^([A-Za-z_]+):\s+(\d+)',pathlib.Path('/proc/meminfo').read_text()))
+              disk=os.statvfs('/var/www/anytoour/data')
+              rows=[r.split(maxsplit=1) for r in command('/usr/bin/ps','-eo','stat=,comm=').stdout.splitlines()]
+              blocked=Counter(r[1] for r in rows if len(r)==2 and r[0].startswith('D'))
+              return {'path':'host_resources','cpus':os.cpu_count(),'load':os.getloadavg(),'available_mib':int(mem.get('MemAvailable',0))//1024,
+                      'disk_free_gib':round(disk.f_bavail*disk.f_frsize/1073741824,2),'blocked_processes':dict(blocked.most_common(8))}
+          jobs={
+              'app_public_xml':lambda:endpoint('app_public_xml','https://app.anytoour.ru/feed/hotel-posts-all.xml'),
+              'site_public_root':lambda:endpoint('site_public_root','https://anytoour.ru/'),
+              'app_local_http':lambda:endpoint('app_local_http','http://127.0.0.1/feed/hotel-posts-all.xml','app.anytoour.ru'),
+              'data_mysql_select':database,'local_listeners':listeners,'host_resources':resources,
+          }
+          with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+              futures={name:pool.submit(call) for name,call in jobs.items()}
+              for name,f in futures.items():
+                  try: result=f.result()
+                  except (subprocess.SubprocessError,OSError,ValueError) as error: result={'path':name,'error':type(error).__name__}
+                  out('PRICE_ORIGIN_HEALTH',result)
+          PY
+      - name: Remove temporary connection files
+        if: always()
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
