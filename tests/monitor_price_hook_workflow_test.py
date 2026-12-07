@@ -94,8 +94,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = 'dc55e0ab63a097756d30822209691e0a5801f8bc38ecd631dacad907265f9c8d'
-        self.assertEqual(source.count('ref: 73941263ab0cd094dee4f19d01a9a023474e035b'), 2)
+        expected = '11c828a299511ae5c7eed277485f5ccb7dbf5e701a574869c11c91c90471fd29'
+        self.assertEqual(source.count('ref: 9f88dd7bdead7bc61ac8ede2d809503807df86f6'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -110,6 +110,7 @@ class ExistingCollectorHook(unittest.TestCase):
             '45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a',
             '3e4f565d83660372236485ec628f8bdacd64517381eec6e9e5e5c26726df72e5',
             'effa88e89d10dc032d5590ec36665e8eafd11dfc009f490812c16b30bfff400c',
+            '11c828a299511ae5c7eed277485f5ccb7dbf5e701a574869c11c91c90471fd29',
             'dc55e0ab63a097756d30822209691e0a5801f8bc38ecd631dacad907265f9c8d',
             'f09f90c34084762c7bbfcca96ed07792b77b9a9ed9dac1d47d521073d46840d8',
             'bd7afeb00aeadf74695f2a58f6a8d747e5cfc35aa0388ebe4af798e4f4229cec',
@@ -369,7 +370,7 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
 class NativeWindowRouting(unittest.TestCase):
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = 'dc55e0ab63a097756d30822209691e0a5801f8bc38ecd631dacad907265f9c8d'
+    bundle = '11c828a299511ae5c7eed277485f5ccb7dbf5e701a574869c11c91c90471fd29'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -628,7 +629,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = 'bd7afeb00aeadf74695f2a58f6a8d747e5cfc35aa0388ebe4af798e4f4229cec'
+        prior = 'dc55e0ab63a097756d30822209691e0a5801f8bc38ecd631dacad907265f9c8d'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -672,8 +673,10 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         pr_head = '857b7753c42afe4e027ce38734b99e0d390c3a0a'
         base = 'bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f'
         path, scope = '.github/workflows/regression-tests.yml', '.github/workflows/ci-change-scope.yml'
+        visual_path = '.github/workflows/workspace-v2-visual-qa.yml'
         expected = {path: 'b7fe8ae9974e349ab413765b1f54f233c5cf98b9',
                     scope: 'bc80641a2ebf7caac4fe7a23eb28e73971cde196',
+                    visual_path: 'f11878bd6fadade4c485e84114f463c05651b020',
                     '.github/workflows/manager-personal-workspace.yml': '3b5a481e7b642428cc223fe2f86a6605906102e9',
                     '.github/workflows/retired-domain-guard.yml': 'fa0391596dde3f8a39e734d2e71d1fdb4597633a'}
         regression = dict(id=47713867004, workflow_id=340550044, event='pull_request', path=path,
@@ -685,6 +688,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                        path='.github/workflows/manager-personal-workspace.yml')
         guard = dict(regression, id=47713867058, workflow_id=348353174,
                      path='.github/workflows/retired-domain-guard.yml')
+        visual = dict(regression, id=47805262981, workflow_id=343986842, path=visual_path)
         policy = self.standing()
         env = dict(RECEIPT_SHA256=self.receipt, GITHUB_EVENT_NAME='workflow_run',
                    PRICE_STANDING_SHA256=hashlib.sha256(policy.encode()).hexdigest(),
@@ -708,11 +712,13 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             if admitted:
                 self.assertIn('PRICE_ISOLATED_APP_TESTS_OK run_id=47713867004', result.stdout)
         verify([regression], True)
-        verify([advanced_pr, manager, guard], True)
+        verify([advanced_pr, manager, guard, visual], True)
         verify([advanced_pr, deployment], False)
         verify([regression, dict(guard, event='push')], False)
         verify([advanced_pr], False, blob_override=(run_head, path))
         verify([advanced_pr], False, blob_override=(base, scope))
+        verify([advanced_pr, visual], False, blob_override=(run_head, visual_path))
+        verify([visual], False, blob_override=(base, scope))
         verify([dict(advanced_pr, head_sha='')], False)
         verify([advanced_pr], False, count=2)
 
