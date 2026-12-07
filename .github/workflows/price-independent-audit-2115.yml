@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '40d81ce21bff035482ae3a11e912a70374090770'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '0ab03bbb297322719283bc22802e8d453e04b07b'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -93,7 +93,7 @@ jobs:
           echo json_encode($result, JSON_THROW_ON_ERROR);
           PHP
           cat > "$audit/original.json" <<'JSON'
-          {"updates":{},"updated_pairs":0,"writer_ok":false,"receipt_sha256":"73056a0536cab98e906d5bd06b2a7773bbc8c29ba678f5ad22d3965d6b20da25","native_collection_run":47786301555,"writer_run":47791842710,"promoted":[],"writer_started_at":"2026-12-07T09:38:01+00:00","writer_finished_at":"2026-12-07T10:02:06Z"}
+          {"updates":{},"updated_pairs":0,"writer_ok":false,"receipt_sha256":"73056a0536cab98e906d5bd06b2a7773bbc8c29ba678f5ad22d3965d6b20da25","native_collection_run":47786301555,"writer_run":47791842710,"promoted":[],"writer_started_at":"2026-12-07T09:38:01+00:00","writer_finished_at":"2026-12-07T10:01:46+00:00"}
           JSON
           base64 -d > "$audit/baseline.json.gz" <<'B64'
           H4sIAAAAAAACA519S87lvK7dXP5u7gHElyjWOE4vyAwu0ksryNxDbVG7rIftrVONAgpf6bMtUXwsLpL/9x9k+OfP//wHUgFI
@@ -328,7 +328,16 @@ jobs:
                   ('departureId', 1), ('dateFrom', date_from), ('dateTo', date_to)]
               url = 'https://anytoour.ru/data/hotel-monitor-prices-read-v1.php?'+urlencode(args)
               try:
-                  data = json.loads(get(url))
+                  source = Path('/var/www/anytoour/data/www/anytoour.ru/data/hotel-monitor-prices-read-v1.php')
+                  if source.resolve(strict=True) != source or not source.is_file():
+                      raise ValueError('local retained source path')
+                  php = 'parse_str($argv[1],$_GET);$_SERVER["REQUEST_METHOD"]="GET";require $argv[2];'
+                  reply = subprocess.run(['/usr/bin/php','-d','display_errors=0','-d','log_errors=0','-r',
+                                          php,urlencode(args),str(source)],
+                                         stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=12,check=True)
+                  if not 0 < len(reply.stdout) <= 4000000:
+                      raise ValueError('local retained source response size')
+                  data = json.loads(reply.stdout)
                   scope=data['scope']
                   if not (data['ok'] is True and data['format']=='anytour-hotel-monitor-prices-v1' and data['identityNamespace']=='tourvisor'
                           and data['timeBasis']=='database-relative; stored observation timezone is not asserted'
@@ -340,7 +349,7 @@ jobs:
                           and {v['tourvisorHotelId'] for v in data['items']}==set(ids)):
                       raise ValueError('source identity contract')
                   return url,data
-              except (TimeoutError,OSError,ValueError,KeyError,TypeError) as err:
+              except (TimeoutError,OSError,subprocess.SubprocessError,ValueError,KeyError,TypeError) as err:
                   print('PRICE_SOURCE_RETRY',type(err).__name__,len(ids),file=sys.stderr,flush=True)
                   return None
 
@@ -602,7 +611,7 @@ jobs:
                   for label in ('original_pair_public_signature_matches','original_pair_verified_at_latest_source_and_all_feeds'):
                       original_counts[label]=None
               print('PRICE_FEED_AUDIT '+json.dumps({'started_msk':begin.isoformat(),'finished_msk':now.isoformat(),
-                  'source_checked_asof_msk':now.isoformat(),'baseline_registry_hotels':len(baseline),'registry_hotels':public_union,'writer_hotels':len(roster),
+                  'source_checked_asof_msk':now.isoformat(),'retained_source_transport':'local_cli','baseline_registry_hotels':len(baseline),'registry_hotels':public_union,'writer_hotels':len(roster),
                   'registry_basis':'union of public hotel IDs in three complete XML files','public_union_confirmed_ids':len(final_ids),
                   'four_feed_entries_present':sum(all(k in final[n][0] for n,k in [('max','max_'+str(h)),('telegram','tg_'+str(h)),('all','max_'+str(h)),('all','tg_'+str(h))]) for h in final_ids) if complete_feeds else None,
                   'complete_numerators':full_numerators,'counts_are_confirmed_from_readable_records':True,
