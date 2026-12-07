@@ -9,7 +9,7 @@ permissions:
   actions: read
 jobs:
   install:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '4cee8f59e6bd5ca8ee320fff89bc48e65f4f7199'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'fb2930dfdf6289305e4e26e643d2d2e58e5a8f31'
     concurrency:
       group: anytour-scheduled-tour-collector
       cancel-in-progress: false
@@ -245,6 +245,21 @@ jobs:
               exit 1
             fi
             echo "PRICE_INSTALL_WAIT_APP_RELEASE attempt=$attempt"
+            sleep 15
+          done
+          phase=wait_exact_app_deployment
+          for attempt in {1..28}; do
+            app_release="$(gh api "repos/$app/actions/runs/47831718426")"
+            jq -e --arg sha 'f7ffe2b1a6505a5783f57b0cc0ae569662c1fb61' '.head_sha == $sha and .head_branch == "main" and .event == "push" and .run_attempt == 1' <<< "$app_release" >/dev/null
+            if jq -e '.status == "completed"' <<< "$app_release" >/dev/null; then
+              jq -e '.conclusion == "success"' <<< "$app_release" >/dev/null
+              break
+            fi
+            if (( attempt == 28 || $(date -u +%s) + 60 >= $(date -u -d '2026-12-07T13:44:30Z' +%s) )); then
+              echo PRICE_INSTALL_APP_DEPLOY_NOT_TERMINAL
+              exit 1
+            fi
+            echo "PRICE_INSTALL_WAIT_EXACT_APP_DEPLOY attempt=$attempt"
             sleep 15
           done
           phase=no_active_release_or_editor
