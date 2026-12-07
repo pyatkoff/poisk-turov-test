@@ -675,6 +675,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         expected = {path: 'b7fe8ae9974e349ab413765b1f54f233c5cf98b9',
                     scope: 'bc80641a2ebf7caac4fe7a23eb28e73971cde196',
                     '.github/workflows/manager-personal-workspace.yml': '3b5a481e7b642428cc223fe2f86a6605906102e9',
+                    '.github/workflows/workspace-v2-visual-qa.yml': 'f11878bd6fadade4c485e84114f463c05651b020',
                     '.github/workflows/retired-domain-guard.yml': 'fa0391596dde3f8a39e734d2e71d1fdb4597633a'}
         regression = dict(id=47713867004, workflow_id=340550044, event='pull_request', path=path,
                           repository={'full_name': app}, head_repository={'full_name': app}, head_sha=run_head,
@@ -685,6 +686,8 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                        path='.github/workflows/manager-personal-workspace.yml')
         guard = dict(regression, id=47713867058, workflow_id=348353174,
                      path='.github/workflows/retired-domain-guard.yml')
+        visual = dict(regression, id=47805262981, workflow_id=343986842,
+                      path='.github/workflows/workspace-v2-visual-qa.yml')
         policy = self.standing()
         env = dict(RECEIPT_SHA256=self.receipt, GITHUB_EVENT_NAME='workflow_run',
                    PRICE_STANDING_SHA256=hashlib.sha256(policy.encode()).hexdigest(),
@@ -706,13 +709,16 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             self.assertEqual(self.ssh_log.exists(), admitted, result.stdout + result.stderr)
             self.assertEqual(result.returncode == 0, admitted)
             if admitted:
-                self.assertIn('PRICE_ISOLATED_APP_TESTS_OK run_id=47713867004', result.stdout)
+                for row in rows:
+                    self.assertIn(f'PRICE_ISOLATED_APP_TESTS_OK run_id={row["id"]}', result.stdout)
         verify([regression], True)
-        verify([advanced_pr, manager, guard], True)
+        verify([advanced_pr, manager, guard, visual], True)
+        verify([visual], True)
         verify([advanced_pr, deployment], False)
         verify([regression, dict(guard, event='push')], False)
         verify([advanced_pr], False, blob_override=(run_head, path))
         verify([advanced_pr], False, blob_override=(base, scope))
+        verify([visual], False, blob_override=(run_head, visual['path']))
         verify([dict(advanced_pr, head_sha='')], False)
         verify([advanced_pr], False, count=2)
 

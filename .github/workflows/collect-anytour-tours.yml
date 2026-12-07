@@ -661,6 +661,7 @@ jobs:
               case "$workflow:$path" in
                 340550044:.github/workflows/regression-tests.yml) blob=b7fe8ae9974e349ab413765b1f54f233c5cf98b9 ;;
                 384671093:.github/workflows/manager-personal-workspace.yml) blob=3b5a481e7b642428cc223fe2f86a6605906102e9 ;;
+                343986842:.github/workflows/workspace-v2-visual-qa.yml) blob=f11878bd6fadade4c485e84114f463c05651b020 ;;
                 348353174:.github/workflows/retired-domain-guard.yml) blob=fa0391596dde3f8a39e734d2e71d1fdb4597633a ;;
                 *) return 1 ;;
               esac
