@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'bbbd2279f01740874f2fee08579c37de68facdc4'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'd224a9261b0dcdbccf8e3737b1dfe86618d6647a'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -93,7 +93,7 @@ jobs:
           echo json_encode($result, JSON_THROW_ON_ERROR);
           PHP
           cat > "$audit/original.json" <<'JSON'
-          {"updates":{},"updated_pairs":0,"writer_ok":false,"receipt_sha256":"73056a0536cab98e906d5bd06b2a7773bbc8c29ba678f5ad22d3965d6b20da25","native_collection_run":47786301555,"writer_run":47791842710,"promoted":[],"writer_started_at":"2026-12-07T09:38:01+00:00","writer_finished_at":"2026-12-07T10:01:46+00:00"}
+          {"updates":{},"updated_pairs":0,"writer_ok":false,"receipt_sha256":"0b6ce031ce5d6c9d1d1aba6ec129044767594b274a0e11bb04a629c8af74cdb6","native_collection_run":47800008033,"writer_run":47806861369,"promoted":[],"writer_started_at":"2026-12-07T11:07:39Z","writer_finished_at":"2026-12-07T11:08:06Z"}
           JSON
           base64 -d > "$audit/baseline.json.gz" <<'B64'
           H4sIAAAAAAACA519S87lvK7dXP5u7gHElyjWOE4vyAwu0ksryNxDbVG7rIftrVONAgpf6bMtUXwsLpL/9x9k+OfP//wHUgFI
@@ -925,7 +925,7 @@ jobs:
               trap "rm -rf -- \"$tmp\"" EXIT
               tar -C "$tmp" -xf -
               /usr/bin/timeout 40 /usr/bin/python3 -u "$tmp/runtime-read.py" || echo "PRICE_LIVE_INSTALL_PINS_UNAVAILABLE"
-              /usr/bin/timeout 40 /usr/bin/php -d display_errors=0 -d log_errors=0 "$tmp/cycle.php" 73056a0536cab98e906d5bd06b2a7773bbc8c29ba678f5ad22d3965d6b20da25 || echo "PRICE_ORIGINAL_CYCLE_HOTELS_UNAVAILABLE timeout_or_transport_unknown"
+              /usr/bin/timeout 40 /usr/bin/php -d display_errors=0 -d log_errors=0 "$tmp/cycle.php" 0b6ce031ce5d6c9d1d1aba6ec129044767594b274a0e11bb04a629c8af74cdb6 || echo "PRICE_ORIGINAL_CYCLE_HOTELS_UNAVAILABLE timeout_or_transport_unknown"
               python3 -u "$tmp/current-audit.py"
             '
       - name: Remove temporary connection files
