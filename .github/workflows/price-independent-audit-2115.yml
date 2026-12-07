@@ -1,16 +1,23 @@
 name: Verify PRICE source on the publisher calendar and three XMLs
 on:
   push:
-    branches: ['ops/price-hook-reviewed-pass-20261117']
+    branches: ['ops/price-public-recovery-verification-20261207']
     paths: ['.github/workflows/price-independent-audit-2115.yml']
 permissions:
   contents: read
+  issues: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '8c83d38209b0d63b67a4a6f829483d99fdcbb934'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '0000000000000000000000000000000000000000'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
+      - name: Read current APP release ownership
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh api repos/pyatkoff/max-search-bot/issues/comments/6930365076 | jq -c '{id,updated_at,owner:.user.login,state:(if (.body|length)<150 then .body else null end)}' | sed 's/^/PRICE_RELEASE_NOW /'
       - name: Prepare unchanged server connection and host pin
         env:
           KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
