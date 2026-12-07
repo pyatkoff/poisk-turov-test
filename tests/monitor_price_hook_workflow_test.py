@@ -94,8 +94,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = '4ea956d1f470d12db18a8e38b36cdd8f5d8096949544b44dc9716b8e9f4e7dbe'
-        self.assertEqual(source.count('ref: 58c8abbbf520566ea39c44c27954a99c7f08f0ea'), 2)
+        expected = 'bd7afeb00aeadf74695f2a58f6a8d747e5cfc35aa0388ebe4af798e4f4229cec'
+        self.assertEqual(source.count('ref: 5b28012931f67689ebd4e39930048c8b87ca00af'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -110,6 +110,7 @@ class ExistingCollectorHook(unittest.TestCase):
             '45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a',
             '3e4f565d83660372236485ec628f8bdacd64517381eec6e9e5e5c26726df72e5',
             'effa88e89d10dc032d5590ec36665e8eafd11dfc009f490812c16b30bfff400c',
+            'bd7afeb00aeadf74695f2a58f6a8d747e5cfc35aa0388ebe4af798e4f4229cec',
             '4ea956d1f470d12db18a8e38b36cdd8f5d8096949544b44dc9716b8e9f4e7dbe',
             'bcb2223598a41277faddb814b8db7f8fb3da93ebbf0fe7879736be3ededeca70',
             '78fed153c9aa23e43d7f0c2e66b47e0619d693526b56a2c3fd6dd9f2ce8a4464',
@@ -366,7 +367,7 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
 class NativeWindowRouting(unittest.TestCase):
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = '4ea956d1f470d12db18a8e38b36cdd8f5d8096949544b44dc9716b8e9f4e7dbe'
+    bundle = 'bd7afeb00aeadf74695f2a58f6a8d747e5cfc35aa0388ebe4af798e4f4229cec'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -545,9 +546,10 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                         actor={'login': 'pyatkoff'}, triggering_actor={'login': 'pyatkoff'},
                         repository={'full_name': repository}, head_repository={'full_name': repository})
         native = dict(id=job_id, name='native', head_sha=head, status='completed', conclusion='success')
-        receipt = dict(started_at=utc(slot + 1), finished_at=utc(slot + 2), state='collected', exit=0,
-                       duration_seconds=1, original_sha256=self.receipt, strict_admission_cutoff=utc(slot + 1501),
-                       cycle_deadline=utc(slot + 1801), seconds_to_cutoff_when_finished=1499,
+        finish = now - 1
+        receipt = dict(started_at=utc(slot + 1), finished_at=utc(finish), state='collected', exit=0,
+                       duration_seconds=finish - slot - 1, original_sha256=self.receipt, strict_admission_cutoff=utc(slot + 1501),
+                       cycle_deadline=utc(slot + 1801), seconds_to_cutoff_when_finished=slot + 1501 - finish,
                        counts=dict(processed=100, logical_processed=125, observations_written=20000, failed=0, partial=0),
                        source_counts_usable=True, sql_busy=False)
 
@@ -576,7 +578,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 extra = ''
                 if standing:
                     digest = hashlib.sha256(policy.encode()).hexdigest()
-                    extra = f'standing_sha256={digest}\nstanding_cutoff={slot + 1501}\n'
+                    extra = f'standing_sha256={digest}\nstanding_cutoff={finish + 600}\n'
                 self.assertEqual(self.gh_output.read_text(), extra + f'sha256={self.receipt}\n')
             else:
                 self.assertNotEqual(result.returncode, 0, result.stdout)
@@ -624,7 +626,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = 'bcb2223598a41277faddb814b8db7f8fb3da93ebbf0fe7879736be3ededeca70'
+        prior = '4ea956d1f470d12db18a8e38b36cdd8f5d8096949544b44dc9716b8e9f4e7dbe'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)
