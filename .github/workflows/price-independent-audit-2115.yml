@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '51cdf421ac87bbc943833b36b635c04d9f8a5f0c'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'adf839aa94cafe93ce80cf0a2e8f8aec53f948be'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -344,19 +344,35 @@ jobs:
                   print('PRICE_SOURCE_RETRY',type(err).__name__,len(ids),file=sys.stderr,flush=True)
                   return None
 
+          source_unavailable = False
+          
           def source_source(ids,begin):
+              global source_unavailable
+              if source_unavailable or not ids:
+                  return []
               received=set()
               batches=[]
+              failed_waves=0
               for size in (15,8,1):
                   todo=sorted(ids-received)
                   if not todo or (size==1 and len(todo)>125):
                       break
                   chunks=[todo[i:i+size] for i in range(0,len(todo),size)]
                   with ThreadPoolExecutor(3) as pool:
-                      for item in pool.map(lambda c:source_batch(c,begin),chunks):
-                          if item:
-                              batches.append(item)
-                              received.update(v['tourvisorHotelId'] for v in item[1]['items'])
+                      for offset in range(0,len(chunks),3):
+                          wave=list(pool.map(lambda chunk:source_batch(chunk,begin),chunks[offset:offset+3]))
+                          if any(wave):
+                              failed_waves=0
+                          else:
+                              failed_waves+=1
+                          for item in wave:
+                              if item:
+                                  batches.append(item)
+                                  received.update(v['tourvisorHotelId'] for v in item[1]['items'])
+                          if failed_waves>=2:
+                              source_unavailable=True
+                              print('PRICE_SOURCE_CIRCUIT_OPEN '+json.dumps({'requested':len(ids),'read':len(received),'failed_waves':failed_waves},separators=(',',':')),flush=True)
+                              return batches
               return batches
 
           def validate(batches,now):
