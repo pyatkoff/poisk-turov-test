@@ -8,7 +8,7 @@ permissions:
   issues: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '63d64a0adb28c1e3ad86b23883dd4b0522d506a2'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '79b4eaaca352a4a9c7ea6dad0386c20b14b9d148'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -113,7 +113,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: 28d26cb69bf0994903c4848483b5d895e58f23d2
+          ref: e2cf6dc189d531cc47e1687d883c925e473b7b32
           path: price-app-source
           sparse-checkout: config/promoted_hotel_price_targets.json
           sparse-checkout-cone-mode: false
@@ -172,7 +172,7 @@ jobs:
           echo json_encode($result, JSON_THROW_ON_ERROR);
           PHP
           cat > "$audit/original.json" <<'JSON'
-          {"updates":{},"updated_pairs":0,"writer_ok":false,"receipt_sha256":"0fdcf225c5c090626dbee8e48ecc2614b6916b1a550772a84e93147cfab7fdb2","native_collection_run":47838142558,"writer_run":47856209217,"promoted":[],"writer_started_at":"2026-12-07T15:39:55.000Z","writer_finished_at":"2026-12-07T15:39:55.000Z"}
+          {"updates":{},"updated_pairs":0,"writer_ok":false,"receipt_sha256":"78d2ca1eeef5e2951b1ab5c97e37fa2bfc7be7f096a7b4e4268ac1d53e23dccb","native_collection_run":47860103783,"writer_run":47874015220,"promoted":[],"writer_started_at":"2026-12-07T17:03:45.290Z","writer_finished_at":"2026-12-07T17:03:52.273Z"}
           JSON
           base64 -d > "$audit/baseline.json.gz" <<'B64'
           H4sIAAAAAAACA519S87lvK7dXP5u7gHElyjWOE4vyAwu0ksryNxDbVG7rIftrVONAgpf6bMtUXwsLpL/9x9k+OfP//wHUgFI
@@ -755,7 +755,7 @@ jobs:
               if ($platform === 'max') {
                   auditPostRequire(preg_match('~\Ahttps://max\.ru/[A-Za-z0-9_]{2,36}/[A-Za-z0-9_-]{11}\z~D', $url) === 1, 'max_public_url_invalid');
                   $app = '/var/www/anytoour/data/www/app.anytoour.ru';
-                  auditPostRequire(chdir($app) && trim((string)shell_exec('git rev-parse HEAD')) === '28d26cb69bf0994903c4848483b5d895e58f23d2', 'installed_app_changed');
+                  auditPostRequire(chdir($app) && trim((string)shell_exec('git rev-parse HEAD')) === 'e2cf6dc189d531cc47e1687d883c925e473b7b32', 'installed_app_changed');
                   ob_start();
                   try {
                       foreach (['config.php','services/ChannelPostRuntime.php','services/ChannelPostAdminService.php','services/ChannelPostEntryService.php','integrations/ChannelPostApiTransport.php','services/ChannelPostButtonTransport.php'] as $file) require_once $app.'/'.$file;
@@ -1008,7 +1008,7 @@ jobs:
               trap "rm -rf -- \"$tmp\"" EXIT
               tar -C "$tmp" -xf -
               /usr/bin/timeout 40 /usr/bin/python3 -u "$tmp/runtime-read.py" || echo "PRICE_LIVE_INSTALL_PINS_UNAVAILABLE"
-              /usr/bin/timeout 40 /usr/bin/php -d display_errors=0 -d log_errors=0 "$tmp/cycle.php" 0fdcf225c5c090626dbee8e48ecc2614b6916b1a550772a84e93147cfab7fdb2 || echo "PRICE_ORIGINAL_CYCLE_HOTELS_UNAVAILABLE timeout_or_transport_unknown"
+              /usr/bin/timeout 40 /usr/bin/php -d display_errors=0 -d log_errors=0 "$tmp/cycle.php" 78d2ca1eeef5e2951b1ab5c97e37fa2bfc7be7f096a7b4e4268ac1d53e23dccb || echo "PRICE_ORIGINAL_CYCLE_HOTELS_UNAVAILABLE timeout_or_transport_unknown"
               python3 -u "$tmp/current-audit.py"
             '
       - name: Remove temporary connection files
