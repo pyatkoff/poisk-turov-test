@@ -94,8 +94,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = 'f09f90c34084762c7bbfcca96ed07792b77b9a9ed9dac1d47d521073d46840d8'
-        self.assertEqual(source.count('ref: 8ff9f2e828ec76ce58019c5b876888f26d48f6d8'), 2)
+        expected = 'dc55e0ab63a097756d30822209691e0a5801f8bc38ecd631dacad907265f9c8d'
+        self.assertEqual(source.count('ref: 73941263ab0cd094dee4f19d01a9a023474e035b'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -110,6 +110,7 @@ class ExistingCollectorHook(unittest.TestCase):
             '45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a',
             '3e4f565d83660372236485ec628f8bdacd64517381eec6e9e5e5c26726df72e5',
             'effa88e89d10dc032d5590ec36665e8eafd11dfc009f490812c16b30bfff400c',
+            'dc55e0ab63a097756d30822209691e0a5801f8bc38ecd631dacad907265f9c8d',
             'f09f90c34084762c7bbfcca96ed07792b77b9a9ed9dac1d47d521073d46840d8',
             'bd7afeb00aeadf74695f2a58f6a8d747e5cfc35aa0388ebe4af798e4f4229cec',
             '4ea956d1f470d12db18a8e38b36cdd8f5d8096949544b44dc9716b8e9f4e7dbe',
@@ -368,7 +369,7 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
 class NativeWindowRouting(unittest.TestCase):
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = 'f09f90c34084762c7bbfcca96ed07792b77b9a9ed9dac1d47d521073d46840d8'
+    bundle = 'dc55e0ab63a097756d30822209691e0a5801f8bc38ecd631dacad907265f9c8d'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
