@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '8c66eb2f839f0c2ada56d7c3177f7b8be4499eb6'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '68c2c6ac6105f3f5d44dd6c6de057d159783c283'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -846,10 +846,22 @@ jobs:
               if path.resolve() != path or not path.is_file() or path.stat().st_size > 4096:
                   tg_journals.append([hotel,publication,'read_unavailable'])
                   continue
-              journal = json.loads(path.read_bytes())
-              match = journal.get('hotel') == hotel and journal.get('new_version') == version and journal.get('platform') == 'telegram'
-              tg_journals.append([hotel,publication,version,journal.get('state'),journal.get('at'),match])
+              earlier = json.loads(path.read_bytes())
+              match = earlier.get('hotel') == hotel and earlier.get('new_version') == version and earlier.get('platform') == 'telegram'
+              tg_journals.append([hotel,publication,version,earlier.get('state'),earlier.get('at'),match])
           print('PRICE_PRIOR_TG_JOURNALS '+json.dumps({'read_at':datetime.now(timezone.utc).isoformat(),'rows':tg_journals},separators=(',',':')),flush=True)
+
+          timer_receipts = {}
+          for key in ('last-check', 'last-collection'):
+              path = root / 'hotel-price-monitor' / (key+'.json')
+              if path.resolve() != path or not path.is_file() or path.stat().st_size>262144:
+                  timer_receipts[key] = None
+                  continue
+              raw = path.read_bytes()
+              tick = json.loads(raw)
+              timer_receipts[key] = {k:tick.get(k) for k in ('started_at','finished_at','state','exit')}
+              timer_receipts[key]['sha256'] = hashlib.sha256(raw).hexdigest()
+          print('PRICE_NATIVE_CLOCK '+json.dumps({'read_at':datetime.now(timezone.utc).isoformat(),'ticks':timer_receipts},separators=(',',':')),flush=True)
 
           def git(args):
               return subprocess.check_output(
