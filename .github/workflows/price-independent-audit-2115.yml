@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '0ab03bbb297322719283bc22802e8d453e04b07b'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'bbbd2279f01740874f2fee08579c37de68facdc4'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -328,10 +328,11 @@ jobs:
                   ('departureId', 1), ('dateFrom', date_from), ('dateTo', date_to)]
               url = 'https://anytoour.ru/data/hotel-monitor-prices-read-v1.php?'+urlencode(args)
               try:
-                  source = Path('/var/www/anytoour/data/www/anytoour.ru/data/hotel-monitor-prices-read-v1.php')
-                  if source.resolve(strict=True) != source or not source.is_file():
+                  source = Path('/var/www/anytoour/data/www/anytoour.ru/data')
+                  paths = [source/'db-v1.php',source/'hotel-monitor-prices-v1.php']
+                  if any(p.resolve(strict=True)!=p or not p.is_file() for p in paths):
                       raise ValueError('local retained source path')
-                  php = 'parse_str($argv[1],$_GET);$_SERVER["REQUEST_METHOD"]="GET";require $argv[2];'
+                  php = "require $argv[2].'/db-v1.php';\nrequire $argv[2].'/hotel-monitor-prices-v1.php';\nparse_str($argv[1],$request);\n$pdo=v2_data_db();\n$now=(string)$pdo->query('SELECT NOW()')->fetchColumn();\n$scope=v2_hmp_request($request,substr($now,0,10));\n$statement=$pdo->prepare(v2_hmp_offer_sql(count($scope['tourvisorHotelIds'])));\n$statement->execute([...$scope['tourvisorHotelIds'],$scope['departureId'],$scope['dateFrom'],$scope['dateTo']]);\n$result=v2_hmp_payload($scope,$statement->fetchAll(PDO::FETCH_ASSOC),[],$now,gmdate('Y-m-d\\TH:i:s\\Z'),true);\nforeach($result['items'] as &$item) unset($item['coverage'],$item['diagnostic']);\nunset($item);\necho json_encode($result,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);"
                   reply = subprocess.run(['/usr/bin/php','-d','display_errors=0','-d','log_errors=0','-r',
                                           php,urlencode(args),str(source)],
                                          stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=12,check=True)
@@ -362,7 +363,7 @@ jobs:
               received=set()
               batches=[]
               failed_waves=0
-              for size in (15,8,1):
+              for size in (25,8,1):
                   todo=sorted(ids-received)
                   if not todo or (size==1 and len(todo)>125):
                       break
@@ -611,7 +612,7 @@ jobs:
                   for label in ('original_pair_public_signature_matches','original_pair_verified_at_latest_source_and_all_feeds'):
                       original_counts[label]=None
               print('PRICE_FEED_AUDIT '+json.dumps({'started_msk':begin.isoformat(),'finished_msk':now.isoformat(),
-                  'source_checked_asof_msk':now.isoformat(),'retained_source_transport':'local_cli','baseline_registry_hotels':len(baseline),'registry_hotels':public_union,'writer_hotels':len(roster),
+                  'source_checked_asof_msk':now.isoformat(),'retained_source_transport':'local_minima_query','baseline_registry_hotels':len(baseline),'registry_hotels':public_union,'writer_hotels':len(roster),
                   'registry_basis':'union of public hotel IDs in three complete XML files','public_union_confirmed_ids':len(final_ids),
                   'four_feed_entries_present':sum(all(k in final[n][0] for n,k in [('max','max_'+str(h)),('telegram','tg_'+str(h)),('all','max_'+str(h)),('all','tg_'+str(h))]) for h in final_ids) if complete_feeds else None,
                   'complete_numerators':full_numerators,'counts_are_confirmed_from_readable_records':True,
@@ -861,7 +862,7 @@ jobs:
           public = root / 'www/anytoour.ru/data'
           app = root / 'www/app.anytoour.ru'
           journal = root / 'channel-post-operations/monitor-price-after-collection-v1.jsonl'
-          pins = {"integrations/ChannelPostApiTransport.php":"8c6d048f6167828f17b8b38779050f6b7eb37c78","migrations/033_channel_post_context.sql":"0530458030a4bfe6b6cc55d1e5e441745c29b947","migrations/036_channel_post_member_delivery.sql":"1bda463e52b33130ad12752ddef4ee5c92699c05","migrations/040_channel_post_reconciliation.sql":"0f24b838eacd45333c5ade9a2991d060488c6035","services/ChannelPostAdminService.php":"b80eefc801054bfe6fdb58ec345ecdf687b2e89a","services/ChannelPostAutomationService.php":"9f131fb514cc0261a1e85febba0a516be3eafb91","services/ChannelPostButtonTransport.php":"96732057da765a833df339e41a2c470eaedcec0a","services/ChannelPostEntryService.php":"67495424fdf415b489240e7115e9efedfb1d5c3b","services/ChannelPostMaxAlbumRecovery.php":"de266cd068587cc3b2ff83f308a966ea66887a04","services/ChannelPostMediaService.php":"f794efd0f6f24df916e18909ff6281b0bc928433","services/ChannelPostMemberDeliveryService.php":"20c1d7984898b2a5996a5f9e20e4d2d8c20b4778","services/ChannelPostReconciliationService.php":"9ab5eb8af649a7dd1079071bd086f515f1ffb775","services/ChannelPostReconciliationState.php":"d9583ceca80d1424a44ade3561c21282a23a52f0","services/ChannelPostRegistryService.php":"e193efd41e3eb253d0973876f7f28c990c6832cc","services/ChannelPostRuntime.php":"2f1dd9b77474fdbaa92f0402f3b0aa170c595474","services/ChannelPostTelegramAlbum.php":"faa1a14bc279a4af33936282126bf0d46e343040","services/ChannelPostWebhookConfigService.php":"d5fdcb056088f1e3a541b4046325d97eef6417d9","services/ConversationDb.php":"bb6281faf55aca7beeae7f8a57389d19751936f7","services/MaxTlsConfig.php":"032c0211ee3f39c6f0d27c669abd5b467e321dea","services/MaxTransport.php":"9401ae0787779997fe2fa399837e18789d17ca0e","services/ProjectConfig.php":"63c17c8103412f8cff8cdcc4bbb062e744106af9","services/ConversationRecordClock.php":"8f1d5b9a4888174a0867408594a164fc776ddbe4","services/ProjectConfiguration.php":"07019d473c588e3386ace42977db93092e8112e3","config/promoted_hotel_price_targets.json":"f8872646c7304d74ebf0fe6bcf4fe5f9698ee093","services/PromotedHotelPriceMaintenance.php":"d317d34587c69c0d24b07d2d2478ca61a3c5e37e","services/PromotedHotelPriceWriter.php":"3f0eab4a96af1396bf45b4df6174c9514f9d4537","tools/prepare_promoted_hotel_prices.py":"15c9e8fd248d46ffe1c84a5bb28d0ef4c2e331ea"}
+          pins = {"integrations/ChannelPostApiTransport.php":"c4f8137b45bfb52ecafe7d90ac5ab37add02c6a3","migrations/033_channel_post_context.sql":"0530458030a4bfe6b6cc55d1e5e441745c29b947","migrations/036_channel_post_member_delivery.sql":"1bda463e52b33130ad12752ddef4ee5c92699c05","migrations/040_channel_post_reconciliation.sql":"0f24b838eacd45333c5ade9a2991d060488c6035","services/ChannelPostAdminService.php":"b80eefc801054bfe6fdb58ec345ecdf687b2e89a","services/ChannelPostAutomationService.php":"9f131fb514cc0261a1e85febba0a516be3eafb91","services/ChannelPostButtonTransport.php":"96732057da765a833df339e41a2c470eaedcec0a","services/ChannelPostEntryService.php":"67495424fdf415b489240e7115e9efedfb1d5c3b","services/ChannelPostMaxAlbumRecovery.php":"de266cd068587cc3b2ff83f308a966ea66887a04","services/ChannelPostMediaService.php":"f794efd0f6f24df916e18909ff6281b0bc928433","services/ChannelPostMemberDeliveryService.php":"20c1d7984898b2a5996a5f9e20e4d2d8c20b4778","services/ChannelPostReconciliationService.php":"9ab5eb8af649a7dd1079071bd086f515f1ffb775","services/ChannelPostReconciliationState.php":"d9583ceca80d1424a44ade3561c21282a23a52f0","services/ChannelPostRegistryService.php":"e4b2ebdfb86c6398b6703aa83c32533c1b3070c1","services/ChannelPostRuntime.php":"2f1dd9b77474fdbaa92f0402f3b0aa170c595474","services/ChannelPostTelegramAlbum.php":"faa1a14bc279a4af33936282126bf0d46e343040","services/ChannelPostWebhookConfigService.php":"d5fdcb056088f1e3a541b4046325d97eef6417d9","services/ConversationDb.php":"bb6281faf55aca7beeae7f8a57389d19751936f7","services/MaxTlsConfig.php":"032c0211ee3f39c6f0d27c669abd5b467e321dea","services/MaxTransport.php":"9401ae0787779997fe2fa399837e18789d17ca0e","services/ProjectConfig.php":"63c17c8103412f8cff8cdcc4bbb062e744106af9","services/ConversationRecordClock.php":"8f1d5b9a4888174a0867408594a164fc776ddbe4","services/ProjectConfiguration.php":"07019d473c588e3386ace42977db93092e8112e3","config/promoted_hotel_price_targets.json":"f8872646c7304d74ebf0fe6bcf4fe5f9698ee093","services/PromotedHotelPriceMaintenance.php":"d317d34587c69c0d24b07d2d2478ca61a3c5e37e","services/PromotedHotelPriceWriter.php":"3f0eab4a96af1396bf45b4df6174c9514f9d4537","tools/prepare_promoted_hotel_prices.py":"15c9e8fd248d46ffe1c84a5bb28d0ef4c2e331ea"}
 
           directory = root / 'channel-post-operations/promoted-hotel-price-revisions-v1'
           targets = [(74503,3633,19865),(1074,3676,19868),(1273,3687,19870),(1439,3688,19871),(64895,3601,20009),(12112,3685,20010)]
