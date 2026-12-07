@@ -9,7 +9,7 @@ permissions:
   actions: read
 jobs:
   install:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '0776a85ebfe30804ed61af9c954fa0306e1bf90f'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'c9dae5f7e79ac31956c76a57c93f0aa22f631667'
     concurrency:
       group: anytour-scheduled-tour-collector
       cancel-in-progress: false
@@ -233,6 +233,20 @@ jobs:
           phase=exact_main_validation
           gh api repos/$repo/actions/runs/47808168159 | jq -e --arg head "$main" '.head_sha == $head and .head_branch == "main" and .event == "push" and .path == ".github/workflows/collect-anytour-tours.yml" and .status == "completed" and .conclusion == "success" and .run_attempt == 1' > /dev/null
           gh api repos/$repo/actions/runs/47808168159/jobs | jq -e '[.jobs[]|select(.name == "validate" and .status == "completed" and .conclusion == "success")] | length == 1' >/dev/null
+          phase=wait_for_app_release
+          for attempt in {1..36}; do
+            ownership="$(gh api "repos/$app/issues/comments/6930365076")"
+            if jq -e '.user.login == "pyatkoff" and .user.id == 226193297 and (.body | test("^PR[0-9]+: установлено, выпуск свободен$"))' <<< "$ownership" >/dev/null; then
+              break
+            fi
+            jq -e '.user.login == "pyatkoff" and .user.id == 226193297 and (.body | test("^PR[0-9]+: выпуск занят$"))' <<< "$ownership" >/dev/null
+            if (( attempt == 36 || $(date -u +%s) + 60 >= $(date -u -d '2026-12-07T12:14:30Z' +%s) )); then
+              echo PRICE_INSTALL_APP_RELEASE_NOT_FREE
+              exit 1
+            fi
+            echo "PRICE_INSTALL_WAIT_APP_RELEASE attempt=$attempt"
+            sleep 15
+          done
           phase=no_active_release_or_editor
           for status in in_progress queued waiting pending requested; do
             gh api "repos/$repo/actions/workflows/346454799/runs?status=$status&per_page=5" | jq -e '.total_count == 0' > /dev/null
