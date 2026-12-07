@@ -219,7 +219,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: 73941263ab0cd094dee4f19d01a9a023474e035b
+          ref: 9f88dd7bdead7bc61ac8ede2d809503807df86f6
           path: hotel-price-publisher
           persist-credentials: false
       - name: Validate daily freshness and full-month TOP500 coverage
@@ -293,7 +293,7 @@ jobs:
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-expansion32.php
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = dc55e0ab63a097756d30822209691e0a5801f8bc38ecd631dacad907265f9c8d
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 11c828a299511ae5c7eed277485f5ccb7dbf5e701a574869c11c91c90471fd29
           python3 tests/monitor_price_hook_workflow_test.py
           echo ANYTOUR_TOP500_MONTHLY_TOOLING_OK
 
@@ -398,6 +398,7 @@ jobs:
               '46335605f04e1541b6facc8fa2172e13bf05e7c5ae157eb2c1236c93b5669ffa',
               'd6640e540b5336995efb68f9a8fc7fd2c48b84e9bf8dbebfd44f3bb34c9ad967',
               '4706afc5fae600fbf40985b6a369296bdce21f1f31a6ffd7f126519795dc5b44',
+              '85970f35a7bd5c6ea50bd2e306a4c47bcaa9de6de8d8ca1fbf5119504256ed43',
           ):
               raise SystemExit('native_observer_recipe_changed')
           print(slot)
@@ -531,7 +532,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: 73941263ab0cd094dee4f19d01a9a023474e035b
+          ref: 9f88dd7bdead7bc61ac8ede2d809503807df86f6
           path: hotel-price-publisher
           persist-credentials: false
       - name: Bundle the reviewed existing publisher callback
@@ -540,7 +541,7 @@ jobs:
           set -euo pipefail
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = dc55e0ab63a097756d30822209691e0a5801f8bc38ecd631dacad907265f9c8d
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 11c828a299511ae5c7eed277485f5ccb7dbf5e701a574869c11c91c90471fd29
 
       - name: Prepare unchanged server connection and host pin
         id: price_connection
@@ -589,8 +590,8 @@ jobs:
           repo=pyatkoff/poisk-turov-test
           app=pyatkoff/max-search-bot
           test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
-          bundle_sha=dc55e0ab63a097756d30822209691e0a5801f8bc38ecd631dacad907265f9c8d
-          previous_bundle_sha=bd7afeb00aeadf74695f2a58f6a8d747e5cfc35aa0388ebe4af798e4f4229cec
+          bundle_sha=11c828a299511ae5c7eed277485f5ccb7dbf5e701a574869c11c91c90471fd29
+          previous_bundle_sha=dc55e0ab63a097756d30822209691e0a5801f8bc38ecd631dacad907265f9c8d
           handoff="$(gh api "repos/$app/issues/comments/7336465222")"
           standing="${PRICE_STANDING_SHA256:-}"
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -660,18 +661,21 @@ jobs:
             while IFS=$'\t' read -r workflow path sha; do
               case "$workflow:$path" in
                 340550044:.github/workflows/regression-tests.yml) blob=b7fe8ae9974e349ab413765b1f54f233c5cf98b9 ;;
+                343986842:.github/workflows/workspace-v2-visual-qa.yml) blob=f11878bd6fadade4c485e84114f463c05651b020 ;;
                 384671093:.github/workflows/manager-personal-workspace.yml) blob=3b5a481e7b642428cc223fe2f86a6605906102e9 ;;
                 348353174:.github/workflows/retired-domain-guard.yml) blob=fa0391596dde3f8a39e734d2e71d1fdb4597633a ;;
                 *) return 1 ;;
               esac
               [[ "$(gh api "repos/$app/contents/$path?ref=$sha" --jq .sha)" = "$blob" ]] || return 1
-              if [[ "$workflow" = 340550044 ]]; then
+              if [[ "$workflow" = 340550044 || "$workflow" = 343986842 ]]; then
                 [[ "$(gh api "repos/$app/contents/.github/workflows/ci-change-scope.yml?ref=$sha" --jq .sha)" = 'bc80641a2ebf7caac4fe7a23eb28e73971cde196' ]] || return 1
               fi
             done <<< "$checks"
             jq -r '.workflow_runs[] | "PRICE_ISOLATED_APP_TESTS_OK run_id=\(.id)"' <<< "$runs"
           }
-          for check in {1..6}; do
+          check=0
+          while :; do
+            (( check += 1 ))
             blocking_status=''
             for status in in_progress queued waiting pending requested; do
               if ! gh api "repos/$repo/actions/workflows/346454799/runs?event=schedule&status=$status&per_page=2" | jq -e --argjson self "$GITHUB_RUN_ID" '
@@ -686,12 +690,12 @@ jobs:
               fi
             done
             [[ -n "$blocking_status" ]] || break
-            if (( check == 6 || $(date -u +%s) + 60 >= expiry )); then
+            if (( $(date -u +%s) + 60 >= expiry )) || [[ -z "$standing" && "$check" -ge 6 ]]; then
               echo "PRICE_APP_ACTIONS_BUSY_STOP status=$blocking_status"
               exit 1
             fi
             echo "PRICE_APP_ACTIONS_WAIT status=$blocking_status"
-            sleep 4
+            if [[ -n "$standing" ]]; then sleep 10; else sleep 4; fi
           done
           test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
           verify_feed_permit
