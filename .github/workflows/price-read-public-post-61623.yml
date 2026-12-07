@@ -1,4 +1,4 @@
-name: Read the exact remaining 06:15 PRICE post receipts
+name: Read the exact Telegram channel capability after PRICE preflight stop
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '988c36990ffce4b847f3ffbaf4c0884ed09b8b8b'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '5b8ae95f1cd2b86efe98844deeafb4f520fe6a01'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -37,7 +37,7 @@ jobs:
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
 
-      - name: Read exact existing post receipts
+      - name: Read original no-write journal and channel capability
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -49,65 +49,38 @@ jobs:
           <?php
           declare(strict_types=1);
           function must(bool $ok,string $why): void {if(!$ok)throw new RuntimeException($why);}
-          function auditPrice(string $text): array{
-              $text=str_replace(["\u{00a0}","\u{202f}"],' ',$text);
-              return [
-                  'amount'=>preg_match('/^💰 От ([0-9][0-9 ,.]*?) ₽ за двоих$/mu',$text,$m)?str_replace([' ', ','],['','.'],$m[1]):null,
-                  'departure'=>preg_match('/Вылет[^\n]*?(\d{2}\.\d{2}\.\d{4})/u',$text,$d)?$d[1]:null,
-                  'observed'=>preg_match('/Цена найдена мониторингом (\d{2}\.\d{2}\.\d{4}),?\s+(\d{2}:\d{2})\s+МСК/u',$text,$o)?$o[1].' '.$o[2]:null];
-          }
           $app='/var/www/anytoour/data/www/app.anytoour.ru';
           must(chdir($app)&&trim((string)shell_exec('git rev-parse HEAD'))==='bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f','installed_app_changed');
-          $blob=file_get_contents($app.'/services/PromotedHotelPriceWriter.php');
-          must(is_string($blob)&&sha1('blob '.strlen($blob)."\0".$blob)==='3f0eab4a96af1396bf45b4df6174c9514f9d4537','reader_changed');
+          $blob=file_get_contents($app.'/services/ChannelPostButtonTransport.php');
+          must(is_string($blob)&&sha1('blob '.strlen($blob)."\0".$blob)==='96732057da765a833df339e41a2c470eaedcec0a','reader_changed');
           ob_start();
           try{
-          foreach(['config.php','services/ChannelPostRuntime.php','services/ChannelPostAdminService.php','services/ChannelPostEntryService.php','integrations/ChannelPostApiTransport.php','services/ChannelPostButtonTransport.php','services/PromotedHotelPriceWriter.php'] as $f)require_once $app.'/'.$f;
+          foreach(['config.php','services/ChannelPostRuntime.php','services/ChannelPostAdminService.php','services/ChannelPostEntryService.php','integrations/ChannelPostApiTransport.php','services/ChannelPostButtonTransport.php'] as $f)require_once $app.'/'.$f;
           }finally{ob_end_clean();}
           $registry=new ChannelPostRegistryService(ConversationDb::connection());
-          $reader=new ReflectionMethod(PromotedHotelPriceWriter::class,'publicPost');
-          $input=json_decode(<<<'INPUT'
-          {"max":{"platform":"max","publication_id":1192,"url":"https://max.ru/channel_anytour/AaHQDVqxNNI","mid":"mid.ffffb6caf0606fed01a1d00d5ab134d2","text_sha":"5d71167b7b59dcad2d67566febd8608c00b50521ce2709f81d8404b90de2f587","amount":122453,"departure":"2027-04-24","observed":"2026-12-05T18:25:32Z"},"tg":[{"hotel_id":64895,"platform":"telegram","publication_id":3601,"url":"https://t.me/anytour/993","observed":null,"provider_pending":true},{"hotel_id":12112,"platform":"telegram","publication_id":3685,"url":"https://t.me/anytour/1046","observed":null,"provider_pending":true}]}
-          INPUT
+          $channel=$registry->channel('anytour','telegram','anyru_bot','-1002262666616');
+          must(is_array($channel)&&(int)($channel['id']??0)===10&&($channel['source_key']??null)==='tg_anytour_msk','channel_identity_changed');
+          $case=json_decode(<<<'CASE'
+          {"operation":"commercial-monitor-price-h125-3646fd3a35ad7148583a42c0b97b931d41a34a7bd5f02f2d7663c0e005216837","terminal_sha":"31c90cb8da174726f573c2dcd0443b22a71df353eb0746f57c0948ea8a9efa61"}
+          CASE
           ,true,32,JSON_THROW_ON_ERROR);
-          $r=$input['max'];
-          $m=['publication'=>$r['publication_id'],'url'=>$r['url']];
-          try{
-              $p=$registry->publication($r['publication_id']);
-              must($p['project_key']==='anytour'&&$p['platform']==='max'&&$p['snapshot']['post_url']===$r['url']&&$p['external_message_id']===$r['mid']
-                  &&preg_match('/\Amid\.[A-Za-z0-9._-]{1,187}\z/D',$r['mid'])===1,'original_identity_changed');
-              $b=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$r['mid'],[],null);
-              if(empty($b['transport_error'])&&$b['http']===200&&is_array($b['data'])){
-                  $s=ChannelPostIncomingAdapter::maxSnapshot($b['data']);
-                  must(is_array($s)&&($s['post_url']??null)===$r['url'],'native_post_identity_changed');
-                  $caption=$s['text'];$m['method']='native_get';
-              }else{
-                  $caption=PromotedHotelPriceWriter::maxPublicCaption(PromotedHotelPriceWriter::publicBytes($r['url']),$r['url']);
-                  $m['method']='public';
-              }
-              $m['price']=auditPrice($caption);
-              $obs=(new DateTimeImmutable($r['observed']))->setTimezone(new DateTimeZone('Europe/Moscow'));
-              $expected=['amount'=>(string)$r['amount'],'departure'=>(new DateTimeImmutable($r['departure']))->format('d.m.Y'),'observed'=>$obs->format('d.m.Y H:i')];
-              $m['verified']=$m['price']===$expected&&hash('sha256',$caption)===$r['text_sha']&&time()>=$obs->getTimestamp()&&time()-$obs->getTimestamp()<129600;
-          }catch(Throwable $e){$m['error']=preg_match('/\A[a-z0-9_]+\z/D',$e->getMessage())?$e->getMessage():'original_read_failed';}
-          $rows=[];
-          foreach($input['tg'] as $r){
-              $id=$r['publication_id'];$h=$r['hotel_id'];$url=$r['url'];$status=['hotel'=>$h,'publication'=>$id,'url'=>$url];
-              try{
-                  $path='/var/www/anytoour/data/channel-post-operations/promoted-hotel-price-revisions-v1/'.$id.'.json';
-                  must(realpath($path)===$path&&!is_link($path)&&is_readable($path)&&filesize($path)<=4096,'pending_journal_unavailable');
-                  $j=json_decode(file_get_contents($path),true,32,JSON_THROW_ON_ERROR);
-                  must(in_array($j['state']??null,['provider_verified','verified'],true)&&($j['url']??null)===$url&&($j['hotel']??null)===$h&&($j['platform']??null)==='telegram','pending_receipt_identity_changed');
-                  $p=$registry->publication($id);
-                  must($p['platform']==='telegram'&&$p['project_key']==='anytour'&&$p['snapshot']['post_url']===$url,'registry_identity_changed');
-                  $public=$reader->invoke(null,'telegram',$url);
-                  $status['version']=$p['version_id'];$status['journal']=$j['state'];$status['at']=$j['at'];$status['price']=auditPrice($public['caption']);
-                  $status['verified']=(int)$p['version_id']===(int)$j['new_version']&&hash('sha256',$p['snapshot']['text'])===$j['next_hash']
-                      &&hash('sha256',$public['caption'])===$j['next_hash']&&$public['buttons']===[['text'=>ChannelPostButtonTransport::buttonLabel($p),'url'=>ChannelPostButtonTransport::buttonUrl($p)]];
-              }catch(Throwable $e){$status['error']=preg_match('/\A[a-z0-9_]+\z/D',$e->getMessage())?$e->getMessage():'public_read_failed';}
-              $rows[]=$status;
-          }
-          echo 'PRICE_EXACT_POST_RECHECK '.json_encode(['finished_at'=>gmdate('c'),'max'=>$m,'telegram'=>$rows],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          $path='/var/www/anytoour/data/channel-post-operations/'.$case['operation'].'/receipt.jsonl';
+          must(realpath($path)===$path&&!is_link($path)&&is_readable($path)&&filesize($path)<65536,'original_ledger_unavailable');
+          $lines=explode("\n",trim(file_get_contents($path)));
+          $last=end($lines);
+          $ledger=json_decode($last,true,32,JSON_THROW_ON_ERROR);
+          $shaFacts=[hash('sha256',$last),hash('sha256',$last."\n"),hash_file('sha256',$path)];
+          $terminal=$ledger['terminal']??[];
+          must(in_array($case['terminal_sha'],$shaFacts,true)&&($terminal['state']??null)==='abandoned_before_write'
+              &&($terminal['reason']??null)==='channel_preflight_blocked_before_write'
+              &&($ledger['posts']??null)===[]&&($ledger['configs']??null)===[],'original_preflight_terminal_changed');
+          $proof=(new ChannelPostButtonTransport())->verifyChannel($channel);
+          $safe=[];
+          foreach(($proof['receipt']['http_results']??[]) as $item)$safe[]=array_intersect_key($item,array_flip(['http','transport_error','operation']));
+          $receipt=['state'=>$proof['state']??null,'reason'=>$proof['reason']??null,'http_results'=>$safe,
+                    'write_attempts'=>$proof['receipt']['write_attempts']??null,'request_count'=>$proof['receipt']['request_count']??null];
+          echo 'PRICE_NATIVE_PREFLIGHT_RECHECK '.json_encode(['read_at'=>gmdate('c'),'hotel_id'=>125,'original'=>$case,'posts_started'=>0,
+                                                 'publisher_channel'=>$receipt],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
           PHP
       - name: Remove connection files
         if: always()
