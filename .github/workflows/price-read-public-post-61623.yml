@@ -1,4 +1,4 @@
-name: Independently read the remaining exact MAX PRICE posts
+name: Read four original pending Telegram PRICE revisions
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '7d066b0006ab837cb9efdaf71ceebcc9e4537bdb'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '9c444791f126c04e814206e4a577774b1218627a'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -37,7 +37,7 @@ jobs:
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
 
-      - name: Read exact existing MAX posts with GET
+      - name: Read exact Telegram journal, public messages and XML
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -48,53 +48,64 @@ jobs:
           ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'timeout 90 /usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
           <?php
           declare(strict_types=1);
-          function must(bool $ok, string $reason): void {if (!$ok) throw new RuntimeException($reason);}
+          function must(bool $ok,string $why): void {if(!$ok)throw new RuntimeException($why);}
+          function quoteParts(string $text): array{
+              $text=str_replace(["\u{00a0}","\u{202f}"],' ',$text);
+              return [
+                  'amount'=>preg_match('/^💰 От ([0-9][0-9 ,.]*?) ₽ за двоих$/mu',$text,$m)?str_replace([' ', ','],['','.'],$m[1]):null,
+                  'departure'=>preg_match('/Вылет[^\n]*?(\d{2}\.\d{2}\.\d{4})/u',$text,$d)?$d[1]:null,
+                  'observed'=>preg_match('/Цена найдена мониторингом (\d{2}\.\d{2}\.\d{4}),?\s+(\d{2}:\d{2})\s+МСК/u',$text,$o)?$o[1].' '.$o[2]:null];
+          }
           $app='/var/www/anytoour/data/www/app.anytoour.ru';
           must(chdir($app)&&trim((string)shell_exec('git rev-parse HEAD'))==='bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f','installed_app_changed');
-          must(trim((string)shell_exec('GIT_OPTIONAL_LOCKS=0 git status --porcelain --untracked-files=no'))==='','tracked_tree_changed');
+          $blob=file_get_contents($app.'/services/PromotedHotelPriceWriter.php');
+          must(is_string($blob)&&sha1('blob '.strlen($blob)."\0".$blob)==='3f0eab4a96af1396bf45b4df6174c9514f9d4537','reader_changed');
           ob_start();
-          try {
-              foreach (['config.php','services/ChannelPostRuntime.php','services/ChannelPostAdminService.php','services/ChannelPostEntryService.php','integrations/ChannelPostApiTransport.php','services/ChannelPostButtonTransport.php','services/PromotedHotelPriceWriter.php'] as $file) require_once $app.'/'.$file;
-          } finally {ob_end_clean();}
+          try{
+          foreach(['config.php','services/ChannelPostRuntime.php','services/ChannelPostAdminService.php','services/ChannelPostEntryService.php','integrations/ChannelPostApiTransport.php','services/ChannelPostButtonTransport.php','services/PromotedHotelPriceWriter.php'] as $f)require_once $app.'/'.$f;
+          }finally{ob_end_clean();}
           $registry=new ChannelPostRegistryService(ConversationDb::connection());
-          $rows=json_decode(<<<'INPUT'
-          [{"id":57066,"publication_id":630,"url":"https://max.ru/channel_anytour/AaG2d_XzI9M","scope":"price1000","amount":148268,"departure":"2026-12-09","observed":"2026-12-05T16:47:17Z","mid":"mid.ffffb6caf0606fed01a1b677f5f323d3","text_sha":"4c8f1b4ccb661db3c5599dd3b62dfe3f252b971df257ab1510b65fe53fd8a33a"},{"id":57217,"publication_id":600,"url":"https://max.ru/channel_anytour/AaG2UhmGEHA","scope":"price1000","amount":210495,"departure":"2026-12-13","observed":"2026-12-06T06:17:40Z","mid":"mid.ffffb6caf0606fed01a1b65219861070","text_sha":"d581a9fd61b7f8ce674ce038fd6f828107883abd34a82f3e3526eb94125131c5"},{"id":57650,"publication_id":1091,"url":"https://max.ru/channel_anytour/AaG38Ebjbk0","scope":"price1000","amount":128909,"departure":"2026-12-10","observed":"2026-12-06T18:18:24Z","mid":"mid.ffffb6caf0606fed01a1b7f046e36e4d","text_sha":"9f3433bcce476e8e6e4b777af5ce6c725bcd08d58ea81afbdce35a22759c68fa"},{"id":58473,"publication_id":679,"url":"https://max.ru/channel_anytour/AaG2uTyWUmg","scope":"price1000","amount":190107,"departure":"2027-01-29","observed":"2026-12-05T17:02:01Z","mid":"mid.ffffb6caf0606fed01a1b6b93c965268","text_sha":"d9b7361be19471d411ed9685d21e4117f2b38ab576bbc67fb807ac4848ebd9e9"},{"id":61591,"publication_id":886,"url":"https://max.ru/channel_anytour/AaG3WbfCHxE","scope":"price1000","amount":146751,"departure":"2026-12-09","observed":"2026-12-05T16:47:17Z","mid":"mid.ffffb6caf0606fed01a1b759b7c21f11","text_sha":"52b3a54adc2a8f6d88f36811817c9b96e93473430a5117624fbc09406ee37e93"},{"id":64670,"publication_id":585,"url":"https://max.ru/channel_anytour/AaG2QunfNDE","scope":"price1000","amount":130069,"departure":"2026-12-10","observed":"2026-12-06T18:18:24Z","mid":"mid.ffffb6caf0606fed01a1b642e9df3431","text_sha":"12efd5adc53216697f9f3f20c3cd5780a0dedc6220dfa74cfc816f938c9f552a"},{"id":64672,"publication_id":1077,"url":"https://max.ru/channel_anytour/AaG32U2uQbs","scope":"price1000","amount":122129,"departure":"2026-12-10","observed":"2026-12-05T16:47:17Z","mid":"mid.ffffb6caf0606fed01a1b7d94dae41bb","text_sha":"3b724128e08e2ad5bc8e31bdf96018338a0a1cc26285ed11eed2d6b637e424c1"},{"id":65020,"publication_id":693,"url":"https://max.ru/channel_anytour/AaG2y0knJhI","scope":"price1000","amount":132667,"departure":"2026-12-20","observed":"2026-12-06T21:16:57Z","mid":"mid.ffffb6caf0606fed01a1b6cb49272612","text_sha":"4770dfbd2ca50605b1b2a657d3bca4b14f8138fc9ec46c8a67872ab2dd5dc0e8"},{"id":65031,"publication_id":1737,"url":"https://max.ru/channel_anytour/AaHqCy_Jdp4","scope":"price1000","amount":205944,"departure":"2027-01-22","observed":"2026-12-06T21:21:44Z","mid":"mid.ffffb6caf0606fed01a1ea0b2fc9769e","text_sha":"98c6e411240769855abed65aaafd2126b8815d7789714023716b2fbca39bc318"},{"id":65164,"publication_id":1909,"url":"https://max.ru/channel_anytour/AaHqSo1XXBM","scope":"price1000","amount":151122,"departure":"2026-12-09","observed":"2026-12-05T18:17:21Z","mid":"mid.ffffb6caf0606fed01a1ea4a8d575c13","text_sha":"c354a892799a3edc4a5a4e152201eb6df589f3f686a1d895b268a7c33e2348e4"},{"id":65253,"publication_id":2085,"url":"https://max.ru/channel_anytour/AaHqltmzeDw","scope":"price1000","amount":320400,"departure":"2026-12-13","observed":"2026-12-07T00:16:54Z","mid":"mid.ffffb6caf0606fed01a1ea96d9b3783c","text_sha":"303f2757e871580bf9271c73fbebceb7be70480ee830cfde876d16e8da364105"},{"id":65254,"publication_id":1357,"url":"https://max.ru/channel_anytour/AaHUrFtzf-Q","scope":"price1000","amount":351115,"departure":"2027-02-14","observed":"2026-12-05T13:50:31Z","mid":"mid.ffffb6caf0606fed01a1d4ac5b737fe4","text_sha":"0a156ba601889a8f13a394ae64ac8b3809b4c0b6daa5cc1b324235929ba6b10a"},{"id":65877,"publication_id":563,"url":"https://max.ru/channel_anytour/AaG2NPXdL0M","scope":"price1000","amount":178567,"departure":"2027-01-27","observed":"2026-12-05T14:04:54Z","mid":"mid.ffffb6caf0606fed01a1b634f5dd2f43","text_sha":"7a68853d7c06e97f199e9726ccf8389452cbb7464e72f2a83381da35a7532617"},{"id":67910,"publication_id":70,"url":"https://max.ru/channel_anytour/AaF5iOyMXHU","scope":"price1000","amount":211106,"departure":"2027-01-17","observed":"2026-12-07T00:19:52Z","mid":"mid.ffffb6caf0606fed01a17988ec8c5c75","text_sha":"6374ec8b7efbb0e9d524ab25f5edd193baeef88dd26ea8d4cb04c7da71f53b6c"},{"id":70032,"publication_id":1074,"url":"https://max.ru/channel_anytour/AaG32TMlTDc","scope":"price1000","amount":135154,"departure":"2026-12-10","observed":"2026-12-06T18:18:24Z","mid":"mid.ffffb6caf0606fed01a1b7d933254c37","text_sha":"b42f3cceea5a37b68396f868ea7d68e6f286257e8beb40c3dd6ef9a9b45c458e"},{"id":70033,"publication_id":1089,"url":"https://max.ru/channel_anytour/AaG38DV2Mqg","scope":"price1000","amount":126679,"departure":"2026-12-10","observed":"2026-12-06T18:18:24Z","mid":"mid.ffffb6caf0606fed01a1b7f0357632a8","text_sha":"d6676a56244e97b5e0db118b2f80c86e8f94780dcaafb4f2117b90a3cd41b9b9"},{"id":70048,"publication_id":1155,"url":"https://max.ru/channel_anytour/AaG7kpV6AQI","scope":"price1000","amount":239954,"departure":"2027-06-04","observed":"2026-12-06T15:27:57Z","mid":"mid.ffffb6caf0606fed01a1bb92957a0102","text_sha":"039e38e34d6d876cc01db5c981320b8f88d879643116fcb45290c9f7375d7d71"},{"id":71259,"publication_id":1063,"url":"https://max.ru/channel_anytour/AaG31Qu4aRk","scope":"price1000","amount":153442,"departure":"2026-12-09","observed":"2026-12-05T16:47:17Z","mid":"mid.ffffb6caf0606fed01a1b7d50bb86919","text_sha":"8b3b4ee9bd165b58e59f4a853d951fc352ba628f947db1ac8deec8a587f6d9a2"},{"id":73974,"publication_id":517,"url":"https://max.ru/channel_anytour/AaG15r05E18","scope":"price1000","amount":195460,"departure":"2026-12-09","observed":"2026-12-05T16:47:17Z","mid":"mid.ffffb6caf0606fed01a1b5e6bd39135f","text_sha":"d7cae3ae4370becdbbef87e1715beacfa51733182b7eae424a8c3500af338cbc"},{"id":77942,"publication_id":1768,"url":"https://max.ru/channel_anytour/AaHqHL-lAvk","scope":"price1000","amount":94344,"departure":"2027-01-18","observed":"2026-12-06T15:19:57Z","mid":"mid.ffffb6caf0606fed01a1ea1cbfa502f9","text_sha":"c42a79a419e7975f51b5844b22773e67fe03037e8563daeeedcd2360e22ce00b"},{"id":79071,"publication_id":570,"url":"https://max.ru/channel_anytour/AaG2NTS1FAE","scope":"price1000","amount":233106,"departure":"2027-01-24","observed":"2026-12-05T14:04:54Z","mid":"mid.ffffb6caf0606fed01a1b63534b51401","text_sha":"11aa3e6142b584f827829a99f4ef834171a2899417f896e730588bd4aa4dd55b"},{"id":80713,"publication_id":970,"url":"https://max.ru/channel_anytour/AaG3llzeabw","scope":"price1000","amount":114982,"departure":"2026-12-15","observed":"2026-12-06T03:36:47Z","mid":"mid.ffffb6caf0606fed01a1b7965cde69bc","text_sha":"5b35893b7a208e4ba063d6b8e12459fd5f5da6555730f965a6d54a769109985d"},{"id":82212,"publication_id":1931,"url":"https://max.ru/channel_anytour/AaHqS9f2F60","scope":"price1000","amount":168518,"departure":"2026-12-18","observed":"2026-12-06T06:18:04Z","mid":"mid.ffffb6caf0606fed01a1ea4bd7f617ad","text_sha":"6c6f1fd80ff56c35581d8e8c3a9892a93575c7c0b32728f14c20b46a9f2706ff"},{"id":98713,"publication_id":2061,"url":"https://max.ru/channel_anytour/AaHqlYT2J3Q","scope":"price1000","amount":130515,"departure":"2026-12-10","observed":"2026-12-05T22:46:52Z","mid":"mid.ffffb6caf0606fed01a1ea9584f62774","text_sha":"e6e89ce0902d78c21079e0829c79c85a65ed468a3976c8702a0d10e095fa8592"},{"id":103063,"publication_id":2040,"url":"https://max.ru/channel_anytour/AaHqlE7LdO4","scope":"price1000","amount":177618,"departure":"2026-12-09","observed":"2026-12-05T22:46:52Z","mid":"mid.ffffb6caf0606fed01a1ea944ecb74ee","text_sha":"0435bb214cc05648b15b6352f9699a83211fa719d3bcb30cea63e12f721bb7d9"},{"id":108234,"publication_id":1929,"url":"https://max.ru/channel_anytour/AaHqS8K5NGY","scope":"price1000","amount":164861,"departure":"2026-12-16","observed":"2026-12-06T06:18:04Z","mid":"mid.ffffb6caf0606fed01a1ea4bc2b93466","text_sha":"c687bcf535953afcc43358b8ede0c4cef4e0c43357cf19a296d16547ae9d869e"},{"id":116934,"publication_id":1113,"url":"https://max.ru/channel_anytour/AaG38wzRdy8","scope":"price1000","amount":275152,"departure":"2027-02-04","observed":"2026-12-06T15:26:50Z","mid":"mid.ffffb6caf0606fed01a1b7f30cd1772f","text_sha":"1e710ae35a1ed15e52ef4b69c3bab235a7690262125d867e8a7a1c478aa57e60"},{"id":117935,"publication_id":1064,"url":"https://max.ru/channel_anytour/AaG31RTEWJg","scope":"price1000","amount":129177,"departure":"2026-12-10","observed":"2026-12-06T18:18:24Z","mid":"mid.ffffb6caf0606fed01a1b7d514c45898","text_sha":"921e8d8e4524532eb56026bc4545d9bfa3377166c79a1129d59d394f53e91265"},{"id":132294,"publication_id":1910,"url":"https://max.ru/channel_anytour/AaHqSpaqI74","scope":"price1000","amount":177172,"departure":"2026-12-09","observed":"2026-12-05T18:17:21Z","mid":"mid.ffffb6caf0606fed01a1ea4a96aa23be","text_sha":"fde7480136dce2128d988d133339b6982b659870d130e742fffc9da7be17edf1"},{"id":140013,"publication_id":2111,"url":"https://max.ru/channel_anytour/AaHqum68CBY","scope":"price1000","amount":160578,"departure":"2026-12-09","observed":"2026-12-06T06:17:41Z","mid":"mid.ffffb6caf0606fed01a1eaba6ebc0816","text_sha":"cf9dff50cb4999f6d5f3edfbc4432991c15e3033eb69e50cce54543b3fb7a02f"},{"id":70048,"publication_id":3608,"url":"https://max.ru/anytour/AZ61r6_QcAI","scope":"baseline85","amount":null,"departure":null,"observed":"2026-12-06T15:27:00+00:00","mid":null,"text_sha":null},{"id":43676,"publication_id":3616,"url":"https://max.ru/anytour/AZ9k6MvNF94","scope":"baseline85","amount":null,"departure":null,"observed":"2026-12-05T16:46:00+00:00","mid":null,"text_sha":null},{"id":73974,"publication_id":3618,"url":"https://max.ru/anytour/AZ-tLRx7Jzw","scope":"baseline85","amount":null,"departure":null,"observed":"2026-12-05T16:47:00+00:00","mid":null,"text_sha":null},{"id":65877,"publication_id":3828,"url":"https://max.ru/anytour/AZ-d-XrfADw","scope":"baseline85","amount":null,"departure":null,"observed":"2026-12-05T14:04:00+00:00","mid":null,"text_sha":null},{"id":43689,"publication_id":3833,"url":"https://max.ru/anytour/AaBxuxe-Jxk","scope":"baseline85","amount":null,"departure":null,"observed":"2026-12-05T18:17:00+00:00","mid":null,"text_sha":null}]
+          $reader=new ReflectionMethod(PromotedHotelPriceWriter::class,'publicPost');
+          $input=json_decode(<<<'INPUT'
+          [{"hotel_id":74503,"platform":"telegram","publication_id":3633,"url":"https://t.me/anytour/474","observed":null,"provider_pending":true},{"hotel_id":1074,"platform":"telegram","publication_id":3676,"url":"https://t.me/anytour/232","observed":null,"provider_pending":true},{"hotel_id":1273,"platform":"telegram","publication_id":3687,"url":"https://t.me/anytour/1098","observed":null,"provider_pending":true},{"hotel_id":1439,"platform":"telegram","publication_id":3688,"url":"https://t.me/anytour/954","observed":null,"provider_pending":true}]
           INPUT
           ,true,32,JSON_THROW_ON_ERROR);
-          $out=[];$started=gmdate('c');
-          $raw=PromotedHotelPriceWriter::publicBytes('https://app.anytoour.ru/feed/hotel-posts-all.xml');
-          $feed=null;
-          if (hash('sha256',$raw)==='66501169f53cfeb47a654595081a577b9493c0f5eeb8b225846111561e142532' && stripos($raw,'<!DOCTYPE')===false)
-              $feed=simplexml_load_string($raw, 'SimpleXMLElement', LIBXML_NONET);
-          foreach($rows as $row){
-              $entry=['hotel_id'=>$row['id'],'publication_id'=>$row['publication_id'],'url'=>$row['url'],'scope'=>$row['scope']];
-              try {
-                  $p=$registry->publication($row['publication_id']);
-                  $m=$p['external_message_id']??'';
-                  must(($p['project_key']??null)==='anytour'&&($p['platform']??null)==='max'&&($p['state']??null)==='sent'&&($p['snapshot']['post_url']??null)===$row['url']
-                       &&preg_match('/\Amid\.[A-Za-z0-9._-]{1,187}\z/D',$m)===1&&($row['mid']===null||$row['mid']===$m),'registry_identity_changed');
-                  $r=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$m,[],null);
-                  must(empty($r['transport_error'])&&$r['http']===200&&is_array($r['data']),'max_api_read_failed');
-                  $s=ChannelPostIncomingAdapter::maxSnapshot($r['data']);
-                  must(is_array($s)&&($s['post_url']??'')===$row['url']&&is_string($s['text']??null),'post_identity_changed');
-                  $txt=str_replace(["\u{00a0}","\u{202f}","\r\n"],[' ',' ',"\n"],$s['text']);
-                  $observed=(new DateTimeImmutable($row['observed']))->setTimezone(new DateTimeZone('Europe/Moscow'));
-                  $amount=$row['amount'];$date=$row['departure']===null?null:(new DateTimeImmutable($row['departure']))->format('d.m.Y');
-                  if($row['scope']==='baseline85'){
-                      $offers=$feed instanceof SimpleXMLElement?$feed->xpath('./shop/offers/offer[@id="max_'.$row['id'].'"]'):[];
-                      must(count($offers)===1&&preg_match('/Вылет[^\n]*?(\d{2}\.\d{2}\.\d{4})/u',(string)$offers[0]->description,$d)===1,'original_feed_signature_missing');
-                      $amount=(string)$offers[0]->price;$date=$d[1];
-                  }
-                  must(preg_match('/^💰 От ([0-9][0-9 ,.]*?) ₽ за двоих$/mu',$txt,$price)===1&&(float)str_replace([' ', ','],['','.'],$price[1])===(float)$amount,'price_changed');
-                  must(preg_match('/Вылет[^\n]*?(\d{2}\.\d{2}\.\d{4})/u',$txt,$dep)===1&&$dep[1]===$date,'departure_changed');
-                  must(preg_match('/Цена найдена мониторингом (\d{2}\.\d{2}\.\d{4}),?\s+(\d{2}:\d{2})\s+МСК/u',$txt,$obs)===1
-                       &&$obs[1].' '.$obs[2]===$observed->format('d.m.Y H:i')&&time()-$observed->getTimestamp()<129600&&time()>=$observed->getTimestamp(),'observation_changed');
-                  must($row['text_sha']===null||hash('sha256',$s['text'])===$row['text_sha'],'original_caption_hash_changed');
-                  $entry+=['status'=>'verified','amount'=>$amount,'departure'=>$date,'observed'=>$observed->format(DATE_ATOM)];
-              }catch(Throwable $e){$message=$e->getMessage();$entry['status']=preg_match('/\A[a-z0-9_]+\z/D',$message)?$message:'read_failed';}
-              $out[]=$entry;
+          $feeds=[];
+          foreach(['max','telegram','all'] as $name){
+              $raw=PromotedHotelPriceWriter::publicBytes('https://app.anytoour.ru/feed/hotel-posts-'.$name.'.xml');
+              must(stripos($raw,'<!DOCTYPE')===false&&stripos($raw,'<!ENTITY')===false,'xml_declaration');
+              $feeds[$name]=simplexml_load_string($raw,'SimpleXMLElement',LIBXML_NONET);
           }
-          echo 'PRICE_MAX_GET_READBACK '.json_encode(['started_at'=>$started,'finished_at'=>gmdate('c'),'rows'=>$out],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          $rows=[];
+          foreach($input as $r){
+              $id=$r['publication_id'];$h=$r['hotel_id'];$url=$r['url'];$result=['hotel'=>$h,'publication'=>$id,'url'=>$url];
+              try{
+                  $path='/var/www/anytoour/data/channel-post-operations/promoted-hotel-price-revisions-v1/'.$id.'.json';
+                  must(realpath($path)===$path&&!is_link($path)&&is_readable($path)&&filesize($path)<=4096,'pending_journal_unavailable');
+                  $j=json_decode(file_get_contents($path),true,32,JSON_THROW_ON_ERROR);
+                  $result['journal']=array_intersect_key($j,array_flip(['state','at','version','new_version','next_hash','hotel','url','platform']));
+                  must(in_array($j['state']??null,['provider_verified','verified'],true)&&($j['url']??null)===$url&&($j['hotel']??null)===$h&&($j['platform']??null)==='telegram','pending_receipt_identity_changed');
+                  $reg=$registry->publication($id);
+                  must(is_array($reg)&&$reg['platform']==='telegram'&&$reg['project_key']==='anytour'&&$reg['snapshot']['post_url']===$url,'registry_identity_changed');
+                  $result['registry_version']=$reg['version_id'];
+                  $result['journal_version_matches']=(int)$reg['version_id']===(int)$j['new_version'];
+                  $result['journal_caption_matches_registry']=hash('sha256',$reg['snapshot']['text'])===$j['next_hash'];
+                  $result['registry_price']=quoteParts($reg['snapshot']['text']);
+                  foreach(['max:max','telegram:tg','all:max','all:tg'] as $k){
+                      [$feed,$prefix]=explode(':',$k);
+                      $offers=$feeds[$feed]->xpath('./shop/offers/offer[@id="'.$prefix.'_'.$h.'"]');
+                      if(count($offers)===1)$result['feeds'][$k]=['amount'=>(string)$offers[0]->price]+quoteParts((string)$offers[0]->description);
+                  }
+                  try{
+                      $public=$reader->invoke(null,'telegram',$url);
+                      $result['public_price']=quoteParts($public['caption']);
+                      $result['public_caption_matches_receipt']=hash('sha256',$public['caption'])===$j['next_hash'];
+                      $result['public_button_matches_registry']=$public['buttons']===[['text'=>ChannelPostButtonTransport::buttonLabel($reg),'url'=>ChannelPostButtonTransport::buttonUrl($reg)]];
+                  }catch(Throwable $e){$result['public_error']=preg_match('/\A[a-z0-9_]+\z/D',$e->getMessage())?$e->getMessage():'public_read_failed';}
+              }catch(Throwable $e){$result['error']=preg_match('/\A[a-z0-9_]+\z/D',$e->getMessage())?$e->getMessage():'original_read_failed';}
+              $rows[]=$result;
+          }
+          echo 'PRICE_PENDING_TG_ORIGINAL '.json_encode(['finished_at'=>gmdate('c'),'rows'=>$rows],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
           PHP
       - name: Remove connection files
         if: always()
