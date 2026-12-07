@@ -219,7 +219,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: d634f67bed35aa3d05ecfe341631c43a9ce62e2d
+          ref: 80feb466b783f10ab343f9ec96805ba4b7d386d5
           path: hotel-price-publisher
           persist-credentials: false
       - name: Validate daily freshness and full-month TOP500 coverage
@@ -293,7 +293,7 @@ jobs:
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-expansion32.php
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 0e6e88cb74051888fa82e64939e7ab7c921c5664c637e6d2e31e2618700fcfbe
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 574a728863d1427e08ab678239d599a9a6c25317585099410945b87ad08348f2
           python3 tests/monitor_price_hook_workflow_test.py
           echo ANYTOUR_TOP500_MONTHLY_TOOLING_OK
 
@@ -400,6 +400,7 @@ jobs:
               '4706afc5fae600fbf40985b6a369296bdce21f1f31a6ffd7f126519795dc5b44',
               '85970f35a7bd5c6ea50bd2e306a4c47bcaa9de6de8d8ca1fbf5119504256ed43',
               'd334ca7ab407ec272136df52224b843045ce09ae9a49ff322fffee0c8fa879e5',
+              '24372f31f5797f2fa2bac2cb7481f95c1ac4a3359d85bb78c572c86b0c40f002',
           ):
               raise SystemExit('native_observer_recipe_changed')
           print(slot)
@@ -533,7 +534,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: d634f67bed35aa3d05ecfe341631c43a9ce62e2d
+          ref: 80feb466b783f10ab343f9ec96805ba4b7d386d5
           path: hotel-price-publisher
           persist-credentials: false
       - name: Bundle the reviewed existing publisher callback
@@ -542,7 +543,7 @@ jobs:
           set -euo pipefail
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 0e6e88cb74051888fa82e64939e7ab7c921c5664c637e6d2e31e2618700fcfbe
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 574a728863d1427e08ab678239d599a9a6c25317585099410945b87ad08348f2
 
       - name: Prepare unchanged server connection and host pin
         id: price_connection
@@ -591,7 +592,7 @@ jobs:
           repo=pyatkoff/poisk-turov-test
           app=pyatkoff/max-search-bot
           test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
-          bundle_sha=0e6e88cb74051888fa82e64939e7ab7c921c5664c637e6d2e31e2618700fcfbe
+          bundle_sha=574a728863d1427e08ab678239d599a9a6c25317585099410945b87ad08348f2
           previous_bundle_sha=11c828a299511ae5c7eed277485f5ccb7dbf5e701a574869c11c91c90471fd29
           handoff="$(gh api "repos/$app/issues/comments/7336465222")"
           standing="${PRICE_STANDING_SHA256:-}"
