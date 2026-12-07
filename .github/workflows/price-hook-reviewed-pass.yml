@@ -9,7 +9,7 @@ permissions:
   actions: read
 jobs:
   install:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'c9dae5f7e79ac31956c76a57c93f0aa22f631667'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '5492b51f5d715268439fa2d73798d79f9ded3131'
     concurrency:
       group: anytour-scheduled-tour-collector
       cancel-in-progress: false
@@ -20,7 +20,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: 9f88dd7bdead7bc61ac8ede2d809503807df86f6
+          ref: d634f67bed35aa3d05ecfe341631c43a9ce62e2d
           persist-credentials: false
       - name: Prepare unchanged server connection and host pin
         env:
@@ -54,7 +54,7 @@ jobs:
           bundle="$RUNNER_TEMP/monitor-price-hook.php"
           python3 tools/direct_demand/operations/build-monitor-price-hook.py "$bundle"
           php -l "$bundle"
-          printf '%s  %s\n' 11c828a299511ae5c7eed277485f5ccb7dbf5e701a574869c11c91c90471fd29 "$bundle" | sha256sum --check --status
+          printf '%s  %s\n' 0e6e88cb74051888fa82e64939e7ab7c921c5664c637e6d2e31e2618700fcfbe "$bundle" | sha256sum --check --status
           cat > "$RUNNER_TEMP/price-install-lazy.php" <<'PHP'
           <?php
           declare(strict_types=1);
@@ -90,12 +90,12 @@ jobs:
               $path = $base.'/www/anytoour.ru/data/monitor-price-hook.php';
               $app = $base.'/www/app.anytoour.ru';
               $journalPath = $base.'/channel-post-operations/monitor-price-after-collection-v1.jsonl';
-              $expectedOld = 'dc55e0ab63a097756d30822209691e0a5801f8bc38ecd631dacad907265f9c8d';
-              $expectedNew = '11c828a299511ae5c7eed277485f5ccb7dbf5e701a574869c11c91c90471fd29';
+              $expectedOld = '11c828a299511ae5c7eed277485f5ccb7dbf5e701a574869c11c91c90471fd29';
+              $expectedNew = '0e6e88cb74051888fa82e64939e7ab7c921c5664c637e6d2e31e2618700fcfbe';
               $appBaseline = '3c6174687c26368d57a6d6da22520a7e1e3efd9a';
-              $tailHash = 'a095934e4b42dfc8db3ed5af4bf35fec8a4980729fb212f05b3930e390f6e849';
+              $tailHash = '0e34fe659a376084bf03ce95489ff72fcffb6cdb23f8b1a5b40610c35c6990a0';
               $bundle = base64_decode($encoded, true);
-              ensurePrice(is_string($bundle) && strlen($bundle) === 876847 && hash('sha256', $bundle) === $expectedNew
+              ensurePrice(is_string($bundle) && strlen($bundle) === 877943 && hash('sha256', $bundle) === $expectedNew
                   && preg_match('/const HOOK_RUNTIME_PINS_B64="([A-Za-z0-9+\/=]+)";/', $bundle, $pinsMatch) === 1,
                   'candidate_invalid');
               $pins = json_decode(base64_decode($pinsMatch[1], true), true, 32, JSON_THROW_ON_ERROR);
@@ -109,7 +109,7 @@ jobs:
               ensurePrice(array_intersect_key($pins, $promoted) === [], 'duplicate_runtime_pin');
               $pins += $promoted;
               $timerPath=dirname($path).'/hotel-price-timer-v1.php';
-              ensurePrice(time()<strtotime('2026-12-07T12:14:30Z'),'reserved_cycle_imminent');
+              ensurePrice(time()<strtotime('2026-12-07T13:44:30Z'),'reserved_cycle_imminent');
               $timerLockPath=$base.'/hotel-price-monitor/timer.lock';
               $timerLockStat=priceNamedFile($timerLockPath);
               $timerLock=fopen($timerLockPath,'rb');
@@ -174,7 +174,7 @@ jobs:
                       && priceNamedFile($timerPath)===$timerStat
                       && priceGit($app, ['rev-parse','HEAD']) === $appHead
                       && priceGit($app, ['status','--porcelain','--untracked-files=no']) === '', 'state_changed_before_install');
-                  ensurePrice(time()<strtotime('2026-12-07T12:14:30Z'),'reserved_cycle_imminent');
+                  ensurePrice(time()<strtotime('2026-12-07T13:44:30Z'),'reserved_cycle_imminent');
                   ensurePrice(rename($stage,$path), 'atomic_install_failed');
                   $stage = null;
                   ensurePrice(hash_file('sha256',$path) === $expectedNew, 'install_readback_failed');
@@ -216,11 +216,11 @@ jobs:
           app=pyatkoff/max-search-bot
           phase=main_revision
           trap 'echo "PRICE_INSTALL_GATE_STOP phase=$phase line=$LINENO"' ERR
-          main=bcbb62408512920b7ae38e720c10fffdb387a76c
-          (( $(date -u +%s) < $(date -u -d '2026-12-07T12:14:30Z' +%s) ))
+          main=ab6c91fbd5ff3261d0211d5e3001c1ff65a2a6c4
+          (( $(date -u +%s) < $(date -u -d '2026-12-07T13:44:30Z' +%s) ))
           test "$(gh api repos/$repo/git/ref/heads/main --jq .object.sha)" = "$main"
           gh api "repos/$repo/contents/.github/workflows/collect-anytour-tours.yml?ref=$main" --jq .content | base64 --decode > "$RUNNER_TEMP/reviewed-price-main.yml"
-          python3 - "$RUNNER_TEMP/reviewed-price-main.yml" '9f88dd7bdead7bc61ac8ede2d809503807df86f6' '11c828a299511ae5c7eed277485f5ccb7dbf5e701a574869c11c91c90471fd29' <<'PY'
+          python3 - "$RUNNER_TEMP/reviewed-price-main.yml" 'd634f67bed35aa3d05ecfe341631c43a9ce62e2d' '0e6e88cb74051888fa82e64939e7ab7c921c5664c637e6d2e31e2618700fcfbe' <<'PY'
           import pathlib, sys
           lines = [line.strip() for line in pathlib.Path(sys.argv[1]).read_text().splitlines()]
           source, bundle = sys.argv[2:]
@@ -231,8 +231,8 @@ jobs:
           phase=operation_ref
           test "$(gh api repos/$repo/git/ref/heads/ops/price-hook-reviewed-pass-20261117 --jq .object.sha)" = "$GITHUB_SHA"
           phase=exact_main_validation
-          gh api repos/$repo/actions/runs/47808168159 | jq -e --arg head "$main" '.head_sha == $head and .head_branch == "main" and .event == "push" and .path == ".github/workflows/collect-anytour-tours.yml" and .status == "completed" and .conclusion == "success" and .run_attempt == 1' > /dev/null
-          gh api repos/$repo/actions/runs/47808168159/jobs | jq -e '[.jobs[]|select(.name == "validate" and .status == "completed" and .conclusion == "success")] | length == 1' >/dev/null
+          gh api repos/$repo/actions/runs/47827593727 | jq -e --arg head "$main" '.head_sha == $head and .head_branch == "main" and .event == "push" and .path == ".github/workflows/collect-anytour-tours.yml" and .status == "completed" and .conclusion == "success" and .run_attempt == 1' > /dev/null
+          gh api repos/$repo/actions/runs/47827593727/jobs | jq -e '[.jobs[]|select(.name == "validate" and .status == "completed" and .conclusion == "success")] | length == 1' >/dev/null
           phase=wait_for_app_release
           for attempt in {1..36}; do
             ownership="$(gh api "repos/$app/issues/comments/6930365076")"
@@ -240,7 +240,7 @@ jobs:
               break
             fi
             jq -e '.user.login == "pyatkoff" and .user.id == 226193297 and (.body | test("^PR[0-9]+: выпуск занят$"))' <<< "$ownership" >/dev/null
-            if (( attempt == 36 || $(date -u +%s) + 60 >= $(date -u -d '2026-12-07T12:14:30Z' +%s) )); then
+            if (( attempt == 36 || $(date -u +%s) + 60 >= $(date -u -d '2026-12-07T13:44:30Z' +%s) )); then
               echo PRICE_INSTALL_APP_RELEASE_NOT_FREE
               exit 1
             fi
@@ -275,11 +275,11 @@ jobs:
         run: |
           set -euo pipefail
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=10 -o ServerAliveInterval=12 -o ServerAliveCountMax=2)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'end=$(date -u -d 2026-12-07T12:14:30Z +%s); left=$((end-$(date -u +%s)-2)); test "$left" -gt 0 && exec /usr/bin/timeout --kill-after=1 "$left" /usr/bin/python3 -' <<'PY'
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'end=$(date -u -d 2026-12-07T13:44:30Z +%s); left=$((end-$(date -u +%s)-2)); test "$left" -gt 0 && exec /usr/bin/timeout --kill-after=1 "$left" /usr/bin/python3 -' <<'PY'
           import contextlib, datetime, fcntl, hashlib, json, os, pathlib, stat, subprocess, time
 
-          sha = '11c828a299511ae5c7eed277485f5ccb7dbf5e701a574869c11c91c90471fd29'
-          cutoff = datetime.datetime.fromisoformat('2026-12-07T12:14:30+00:00').timestamp()
+          sha = '0e6e88cb74051888fa82e64939e7ab7c921c5664c637e6d2e31e2618700fcfbe'
+          cutoff = datetime.datetime.fromisoformat('2026-12-07T13:44:30+00:00').timestamp()
           utc = lambda value: datetime.datetime.fromtimestamp(value, datetime.timezone.utc).isoformat()
           private = pathlib.Path('/var/www/anytoour/data')
           package = private/'www/anytoour.ru/data/monitor-price-hook.php'
