@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ba93d3b66c6154b01ac1e9c4686029376142ee2c'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '8c83d38209b0d63b67a4a6f829483d99fdcbb934'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -85,6 +85,7 @@ jobs:
               public=subprocess.run(['/usr/bin/curl','-fsS','--connect-timeout','4','--max-time','15','--max-filesize','4000000',
                  'https://app.anytoour.ru/feed/'+name],capture_output=True,timeout=18)
               return {'xml':name,'server_matches':len(local)==f['bytes'] and hashlib.sha256(local).hexdigest()==f['sha256'],
+                      'expected_sha256':f['sha256'],
                       'public_matches':public.returncode==0 and len(public.stdout)==f['bytes'] and hashlib.sha256(public.stdout).hexdigest()==f['sha256'],
                       'curl_exit':public.returncode}
           with ThreadPoolExecutor(max_workers=3) as pool:
@@ -105,7 +106,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f
+          ref: d3297bee133b0781c4da9c893361ac823890f683
           path: price-app-source
           sparse-checkout: config/promoted_hotel_price_targets.json
           sparse-checkout-cone-mode: false
@@ -119,6 +120,20 @@ jobs:
           set -euo pipefail
           audit="$RUNNER_TEMP/price-independent-audit"
           mkdir -m 700 -- "$audit"
+          for name in all max telegram; do
+            (
+              target="$audit/external-$name.xml"
+              if curl -fSs --retry 2 --retry-max-time 55 --connect-timeout 5 --max-time 16 --max-filesize 4000000 \
+                   -H 'Cache-Control: no-cache' "https://app.anytoour.ru/feed/hotel-posts-$name.xml" -o "$target"; then
+                digest="$(sha256sum "$target" | cut -d' ' -f1)"
+                jq -nc --arg name "$name" --arg digest "$digest" '{xml:$name,sha256:$digest,verified_https:true}' | sed 's/^/PRICE_EXTERNAL_XML /'
+              else
+                : > "$target"
+                jq -nc --arg name "$name" '{xml:$name,verified_https:false}' | sed 's/^/PRICE_EXTERNAL_XML /'
+              fi
+            ) &
+          done
+          wait
           source=price-publisher-source/tools/direct_demand/operations
           cp "$source/monitor-price-contract.php" "$source/monitor-price-expanded-roster-20261111.json.gz" "$audit/"
           promoted=price-app-source/config/promoted_hotel_price_targets.json
@@ -364,7 +379,11 @@ jobs:
 
           def xml(name):
               try:
-                  raw = get('https://app.anytoour.ru/feed/hotel-posts-'+name+'.xml')
+                  outside=HERE/('external-'+name+'.xml')
+                  size=outside.stat().st_size
+                  if size>4000000:
+                      raise ValueError('external XML too large')
+                  raw = outside.read_bytes() if size else get('https://app.anytoour.ru/feed/hotel-posts-'+name+'.xml')
                   return name, (parse_xml(name,raw),hashlib.sha256(raw).hexdigest())
               except (TimeoutError,OSError,ValueError,ET.ParseError,InvalidOperation) as err:
                   print('PRICE_PUBLIC_READ_FAILED',name,type(err).__name__,file=sys.stderr,flush=True)
@@ -392,7 +411,7 @@ jobs:
                   php = "require $argv[2].'/db-v1.php';\nrequire $argv[2].'/hotel-monitor-prices-v1.php';\nparse_str($argv[1],$request);\n$pdo=v2_data_db();\n$now=(string)$pdo->query('SELECT NOW()')->fetchColumn();\n$scope=v2_hmp_request($request,substr($now,0,10));\n$statement=$pdo->prepare(v2_hmp_offer_sql(count($scope['tourvisorHotelIds'])));\n$statement->execute([...$scope['tourvisorHotelIds'],$scope['departureId'],$scope['dateFrom'],$scope['dateTo']]);\n$result=v2_hmp_payload($scope,$statement->fetchAll(PDO::FETCH_ASSOC),[],$now,gmdate('Y-m-d\\TH:i:s\\Z'),true);\nforeach($result['items'] as &$item) unset($item['coverage'],$item['diagnostic']);\nunset($item);\necho json_encode($result,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);"
                   reply = subprocess.run(['/usr/bin/php','-d','display_errors=0','-d','log_errors=0','-r',
                                           php,urlencode(args),str(source)],
-                                         stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=12,check=True)
+                                         stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=18,check=True)
                   if not 0 < len(reply.stdout) <= 4000000:
                       raise ValueError('local retained source response size')
                   data = json.loads(reply.stdout)
@@ -729,7 +748,7 @@ jobs:
               if ($platform === 'max') {
                   auditPostRequire(preg_match('~\Ahttps://max\.ru/[A-Za-z0-9_]{2,36}/[A-Za-z0-9_-]{11}\z~D', $url) === 1, 'max_public_url_invalid');
                   $app = '/var/www/anytoour/data/www/app.anytoour.ru';
-                  auditPostRequire(chdir($app) && trim((string)shell_exec('git rev-parse HEAD')) === 'bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f', 'installed_app_changed');
+                  auditPostRequire(chdir($app) && trim((string)shell_exec('git rev-parse HEAD')) === 'd3297bee133b0781c4da9c893361ac823890f683', 'installed_app_changed');
                   ob_start();
                   try {
                       foreach (['config.php','services/ChannelPostRuntime.php','services/ChannelPostAdminService.php','services/ChannelPostEntryService.php','integrations/ChannelPostApiTransport.php','services/ChannelPostButtonTransport.php'] as $file) require_once $app.'/'.$file;
@@ -975,7 +994,7 @@ jobs:
           },separators=(',',':')),flush=True)
           PY
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
-          tar -C "$audit" -cf - current-audit.py public-post.php validate.php cycle.php runtime-read.py baseline.json.gz original.json promoted.json monitor-price-contract.php monitor-price-expanded-roster-20261111.json.gz |
+          tar -C "$audit" -cf - current-audit.py public-post.php validate.php cycle.php runtime-read.py baseline.json.gz original.json promoted.json monitor-price-contract.php monitor-price-expanded-roster-20261111.json.gz external-all.xml external-max.xml external-telegram.xml |
             ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'set -eu
               umask 077
               tmp=$(mktemp -d /tmp/price-feed-audit.XXXXXX)
