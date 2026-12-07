@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '599f133451f4b222e6085811caee852997b2afb7'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '40d81ce21bff035482ae3a11e912a70374090770'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -93,7 +93,7 @@ jobs:
           echo json_encode($result, JSON_THROW_ON_ERROR);
           PHP
           cat > "$audit/original.json" <<'JSON'
-          {"updates":{},"updated_pairs":0,"writer_ok":false,"receipt_sha256":"73056a0536cab98e906d5bd06b2a7773bbc8c29ba678f5ad22d3965d6b20da25","native_collection_run":47778095308,"writer_run":47791842710,"promoted":[],"writer_started_at":"2026-12-07T09:38:01+00:00","writer_finished_at":"2026-12-07T10:02:06Z"}
+          {"updates":{},"updated_pairs":0,"writer_ok":false,"receipt_sha256":"73056a0536cab98e906d5bd06b2a7773bbc8c29ba678f5ad22d3965d6b20da25","native_collection_run":47786301555,"writer_run":47791842710,"promoted":[],"writer_started_at":"2026-12-07T09:38:01+00:00","writer_finished_at":"2026-12-07T10:02:06Z"}
           JSON
           base64 -d > "$audit/baseline.json.gz" <<'B64'
           H4sIAAAAAAACA519S87lvK7dXP5u7gHElyjWOE4vyAwu0ksryNxDbVG7rIftrVONAgpf6bMtUXwsLpL/9x9k+OfP//wHUgFI
