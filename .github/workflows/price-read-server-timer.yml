@@ -1,4 +1,4 @@
-name: Read the next native PRICE tick and four original Telegram journals
+name: Read the 10:45 PRICE checkpoint and the existing Telegram journals
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'c6b3aa112fea0c9a1050106847a39e862c94e80c'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '42f93aa3e1ca77bfc3968e1cb5f218232c21027b'
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -105,7 +105,7 @@ jobs:
           import datetime, json
           from pathlib import Path
           directory = Path('/var/www/anytoour/data/channel-post-operations/promoted-hotel-price-revisions-v1')
-          targets = [(74503,3633,19865),(1074,3676,19868),(1273,3687,19870),(1439,3688,19871)]
+          targets = [(1273,3687,19870),(64895,3601,20009),(12112,3685,20010)]
           rows = []
           for hotel, publication, version in targets:
               path = directory / f'{publication}.json'
