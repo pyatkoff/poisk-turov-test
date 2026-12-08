@@ -1,0 +1,79 @@
+name: Release isolation shadow observation (review only)
+on:
+  push:
+    branches: [review/anytour-release-shadow-20261208]
+permissions:
+  contents: read
+jobs:
+  observe:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read current APP lock inodes and process roles over the pinned connection
+        env:
+          SHADOW_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          SHADOW_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+          SHADOW_KEY: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/release-shadow.XXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          python3 - "$work" <<'PY'
+          import base64, hashlib, os, pathlib, re, subprocess, sys
+          root = pathlib.Path(sys.argv[1])
+          host, user, secret = (os.environ[n] for n in ('SHADOW_HOST', 'SHADOW_USER', 'SHADOW_KEY'))
+          if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', host) or not re.fullmatch(r'[A-Za-z0-9_-]+', user):
+              raise SystemExit('existing_connection_unavailable')
+          if not secret:
+              raise SystemExit('existing_connection_unavailable')
+          if 'PRIVATE KEY' in secret:
+              key = secret.replace('\\n', '\n').replace('\r', '').rstrip() + '\n'
+              (root / 'identity').write_text(key)
+          else:
+              try:
+                  (root / 'identity').write_bytes(base64.b64decode(secret.strip(), validate=True))
+              except ValueError:
+                  raise SystemExit('existing_connection_invalid') from None
+          scan = subprocess.run(['ssh-keyscan','-T','6','-t','ed25519,ecdsa,rsa',host],
+                                capture_output=True, text=True, timeout=16)
+          result = []
+          for line in scan.stdout.splitlines():
+              parts = line.split()
+              if len(parts) != 3 or parts[0].startswith('#'):
+                  continue
+              try:
+                  digest = hashlib.sha256(base64.b64decode(parts[2], validate=True)).digest()
+              except ValueError:
+                  continue
+              if base64.b64encode(digest).decode().rstrip('=') == '/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':
+                  result.append(line)
+          if not result:
+              raise SystemExit('existing_host_pin_mismatch')
+          (root / 'known_hosts').write_text('\n'.join(result) + '\n')
+          PY
+          unset SHADOW_KEY
+          if ! timeout 45 ssh -T -i "$work/identity" -o BatchMode=yes -o IdentitiesOnly=yes \
+              -o ConnectTimeout=8 -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
+              -o UserKnownHostsFile="$work/known_hosts" -o ClearAllForwardings=yes \
+              "$SHADOW_USER@$SHADOW_HOST" '/usr/bin/python3 -I -B -' \
+              < tests/release_isolation_probe.py > "$work/observations" 2> "$work/transport-error"; then
+            echo "release_shadow_transport_or_probe_failed"
+            exit 1
+          fi
+          python3 - "$work/observations" <<'PY'
+          import json, pathlib, sys
+          prefix = "APP_LOCK_SHADOW "
+          records = [json.loads(line[len(prefix):]) for line in pathlib.Path(sys.argv[1]).read_text().splitlines()
+                     if line.startswith(prefix)]
+          assert [d["sequence"] for d in records] == list(range(1, 7)), "incomplete_bounded_observation"
+          for d in records:
+              assert d["production_writes"] == d["provider_calls"] == d["acquired_locks"] == 0
+              print(prefix + json.dumps(d, separators=(",", ":")))
+          PY
