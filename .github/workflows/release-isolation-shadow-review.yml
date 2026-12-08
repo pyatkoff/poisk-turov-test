@@ -1,7 +1,7 @@
-name: Release isolation shadow observation (review only)
+name: Release isolation stable-runtime observation (review only)
 on:
   push:
-    branches: [review/anytour-release-shadow-20261208]
+    branches: [review/anytour-release-shadow-stable-20261208]
 permissions:
   contents: read
 jobs:
