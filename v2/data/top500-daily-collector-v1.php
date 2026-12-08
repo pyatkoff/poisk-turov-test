@@ -156,7 +156,14 @@ try {
             foreach (array_diff($chunk, $query->fetchAll(PDO::FETCH_COLUMN)) as $id) $missingPrices[$city][$id] = true;
         }
     }
-    $passTargets=v2_seasonal_gap_pass_targets($executionTargets,v2_top500_execution_targets($gapTargets),$budget,$gapReserve,$onlyMonth,$onlyCountry,$missingPrices);
+    // Missing Moscow prices identified by the 8 December PRICE publication audit.
+    // Rank these hotels only while their current source has no eligible minimum.
+    $publicationPriority = [1 => array_fill_keys([
+        1028, 1258, 1474, 1518, 1703, 1712, 2144, 2161, 2948, 2984, 7898,
+        11746, 12170, 14130, 22836, 24744, 27647, 28668, 35313, 42509,
+        48795, 61241, 68971, 79323, 108317, 118713,
+    ], true)];
+    $passTargets=v2_seasonal_gap_pass_targets($executionTargets,v2_top500_execution_targets($gapTargets),$budget,$gapReserve,$onlyMonth,$onlyCountry,$missingPrices,$publicationPriority);
     echo 'TOP500_PRICE_GAPS '.json_encode(['departure_hotel_pairs_without_eligible_observation'=>array_sum(array_map('count',$missingPrices)),
         'observation_window_hours'=>36,'within_due_hotel_batches'=>true],JSON_THROW_ON_ERROR)."\n";
     echo 'TOP500_MONTHLY_PLAN '.json_encode(['source_hotels'=>$plan['source_hotel_count'],'searchable_hotels'=>$plan['hotel_count'],'missing_catalog'=>$plan['missing_catalog_ids'],'no_departure'=>$plan['no_departure_hotels'],'months'=>$plan['months'],'window_days'=>7,'total_targets'=>$plan['batch_count'],'fresh'=>$queue['fresh'],'pending'=>$queue['pending'],'budget'=>$budget],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)."\n";

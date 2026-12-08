@@ -140,4 +140,11 @@ $withGap = v2_seasonal_gap_pass_targets($coverageTargets,[['target_key'=>'seo','
 monthly_check(array_column($withGap,'target_key')===['seo','p2','p3','p4'],'filter before assigning gap and hotel budgets');
 $otherCity = v2_prioritize_missing_hotel_prices([$coverageTargets[1],$coverageTargets[5]],$missing,2);
 monthly_check($otherCity[0]['target_key']==='p1','another departure cannot give a hotel price priority');
+$publicationPriority = [1=>array_fill_keys([20,50,60],true)];
+$priorityRanked = v2_prioritize_missing_hotel_prices($coverageTargets,$missing,5,$publicationPriority);
+monthly_check(array_column($priorityRanked,'target_key')===['p0','p6','p2','p1','p3','p4','p5'],
+    'preferred missing price goes ahead of other gaps; current minima and other departures get no boost');
+$priorityPass = v2_seasonal_gap_pass_targets($coverageTargets,[['target_key'=>'seo','month'=>'2026-12','country_id'=>1]],4,1,'',0,$missing,$publicationPriority);
+monthly_check(array_column($priorityPass,'target_key')===['seo','p0','p6','p1'],
+    'preferred missing price uses the existing first-price slot and preserves reserve and resume');
 echo "TOP500_MONTHLY_PLAN_OK full_calendar=1 leap_tail=1 resume=1 http404_terminal=1 http410_terminal=1 no_starvation=1 many_countries=40 explicit_missing=1\n";
