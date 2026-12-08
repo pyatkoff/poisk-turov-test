@@ -1,4 +1,4 @@
-name: Read the existing TOP500 lock owner and phase
+name: Independently verify the 19:00 PRICE write and three public XMLs
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,9 +7,9 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'c5442140f13b216c664c1fb1688c524bdd49e640'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '552ba4e73eb8111f875c1d67e41793a2e2ae3fc9'
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 8
     steps:
       - name: Prepare unchanged server connection and host pin
         env:
@@ -37,54 +37,213 @@ jobs:
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
 
-      - name: Read, without acquiring, the TOP500 SQL lock and its current phase
+      - name: Read installed PRICE and TOP500 files, HOLD receipts and the three XML files
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
         shell: bash
         run: |
           set -euo pipefail
-          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=2)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/timeout --kill-after=2 32 /usr/bin/python3 -' <<'PY'
-          import json, os, subprocess
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=2)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/timeout 25 /usr/bin/python3 -' <<'PY'
+          from collections import Counter
+          from datetime import datetime, timedelta
+          from hashlib import sha256
+          import json, pathlib, re, subprocess
+          from xml.etree import ElementTree as ET
+          from zoneinfo import ZoneInfo
 
-          ps = subprocess.run(['/usr/bin/ps','-u',str(os.getuid()),'-o','pid=,etimes=,stat=,comm=,args='], capture_output=True, text=True, timeout=5, check=True)
-          rows=[]
-          for line in ps.stdout.splitlines():
-              columns = line.split()
-              if len(columns) < 6 or not columns[3].startswith('php'):
-                  continue
-              for script in ('hotel-price-timer-v1.php','top500-daily-collector-v1.php'):
-                  if any(word.endswith('/' + script) for word in columns[4:]):
-                      rows.append({'script':script,'pid':int(columns[0]),'age_seconds':int(columns[1]),'state':columns[2]})
-          print('TOP500_RUNTIME_PROCESSES',json.dumps(rows),flush=True)
-          php = r"""
-          try {
-              require $argv[1].'/db-v1.php';
-              $pdo = v2_data_db();
-              $owner = $pdo->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1')")->fetchColumn();
-              $out = ['at'=>gmdate('c'),'lock_owner'=>$owner === null ? null : (int) $owner];
-              if ($owner !== null) {
-                  $q = $pdo->prepare('SELECT COMMAND,TIME,STATE,INFO FROM information_schema.PROCESSLIST WHERE ID=?');
-                  $q->execute([$owner]);
-                  if ($row = $q->fetch(PDO::FETCH_ASSOC)) {
-                      $sql = strtolower(preg_replace('/\s+/', ' ', (string) $row['INFO']));
-                      $phase = match (true) {
-                          $sql === '' => 'no_active_statement',
-                          str_contains($sql, 'select distinct o.hotel_id from tour_price_observations') => 'priority_missing_price_lookup',
-                          str_contains($sql, 'tour_matrix_collection_attempts') => 'attempt_ledger',
-                          str_contains($sql, 'tour_price_observations') => 'price_observations',
-                          str_contains($sql, 'catalog_') => 'catalogue',
-                          default => 'other_statement',
-                      };
-                      $out += ['command'=>$row['COMMAND'],'seconds'=>(int)$row['TIME'],'state'=>$row['STATE'],'phase'=>$phase];
-                  }
-              }
-              echo json_encode($out, JSON_THROW_ON_ERROR);
-          } catch (Throwable $e) { echo '{"state":"unavailable"}'; }
-          """
-          data = '/var/www/anytoour/data/www/anytoour.ru/data'
-          p = subprocess.run(['/usr/bin/timeout','--kill-after=2','11','/usr/bin/php','-d','display_errors=0', '-d','log_errors=0','-r',php,data], capture_output=True, timeout=15, check=False)
-          result = json.loads(p.stdout) if p.returncode == 0 else {'state':'read_timeout' if p.returncode in (124,137) else 'read_failed'}
-          print('TOP500_LOCK_READBACK', json.dumps(result), flush=True)
+          base = pathlib.Path('/var/www/anytoour/data')
+          data = base / 'www/anytoour.ru/data'
+          app = base / 'www/app.anytoour.ru'
+          operations = base / 'channel-post-operations'
+          now = datetime.now(ZoneInfo('Europe/Moscow'))
+          groups = {'FEED55': [236, 331, 1589, 2335, 2404, 2522, 2602, 2603, 2685, 2686, 2794, 4533, 8859, 8987, 11751, 11753, 11775, 11791, 11836, 11842, 11847, 11851, 11882, 12104, 12126, 13853, 15910, 17608, 26844, 33531, 57682, 58744, 64330, 64918, 73082, 76288, 77685, 79460, 82504, 109586, 113978, 115677, 127349], 'TOP500': [1028, 1258, 1474, 1518, 1703, 1712, 2144, 2161, 2948, 2984, 7898, 11746, 12170, 14130, 22836, 24744, 27647, 28668, 35313, 42509, 48795, 61241, 68971, 79323, 108317, 118713]}
+          children = {
+              '630': 'commercial-monitor-price-h630-fb267281cce1d086bc7a0c84196c2d0eece28a355b32eebb4f2bea2454087ca5',
+              '1582': 'commercial-monitor-price-h1582-090be3192ced4be979d94452c63d3243001b8f871e49b24dc7704d79ccd6d943',
+          }
+
+          def emit(kind, row):
+              print(kind, json.dumps(row, separators=(',', ':'), sort_keys=True), flush=True)
+
+          def checked_file(p):
+              assert p.resolve(strict=True) == p and p.is_file()
+              return p
+
+          def last_object(p):
+              with checked_file(p).open('rb') as f:
+                  end = f.seek(0, 2)
+                  start = max(0, end - 4194304)
+                  f.seek(start)
+                  raw = f.read(4194304)
+                  assert raw.endswith(b'\n') and f.seek(0, 2) == end
+              offset = raw.rfind(b'\n', 0, len(raw)-1)
+              assert offset >= 0 or start == 0
+              line = raw[offset+1:]
+              return json.loads(line), sha256(line).hexdigest()
+
+          named = ('hotel-price-timer-v1.php', 'monitor-price-hook.php',
+                   'top500-daily-collector-v1.php', 'seasonal-page-gap-plan-v1.php')
+          installed = {name: sha256(checked_file(data / name).read_bytes()).hexdigest() for name in named}
+          installed['app_head'] = subprocess.check_output(['/usr/bin/git', '-C', str(app), 'rev-parse', 'HEAD'], text=True, timeout=5).strip()
+          emit('PRICE_FILE_READBACK', installed)
+
+          def signature(offer):
+              amount = offer.findtext('price')
+              amount = int(amount) if amount and amount.isdigit() else None
+              body = offer.findtext('description') or ''
+              date = re.search(r'Вылет[^\n]*?(\d{2}\.\d{2}\.\d{4})', body)
+              seen = re.search(r'Цена найдена мониторингом\s+(\d{2}\.\d{2}\.\d{4}),\s*(\d{2}:\d{2})', body)
+              date = datetime.strptime(date[1], '%d.%m.%Y').date().isoformat() if date else None
+              seen = datetime.strptime(seen[1]+' '+seen[2], '%d.%m.%Y %H:%M').replace(tzinfo=now.tzinfo).isoformat(timespec='minutes') if seen else None
+              return amount, date, seen
+
+          def price_status(row):
+              amount, date, seen = row
+              if date and date < now.date().isoformat():
+                  return 'past'
+              if amount is None or amount <= 0:
+                  return 'no_amount'
+              if date and seen and now - timedelta(hours=36) < datetime.fromisoformat(seen) <= now:
+                  return 'fresh'
+              return 'stale'
+
+          def ident(p):
+              s = p.stat()
+              return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns
+
+          files = {name: checked_file(app / 'feed' / ('hotel-posts-'+name+'.xml')) for name in ('telegram','max','all')}
+          before = {name: ident(p) for name, p in files.items()}
+          contents = {}
+          meta = {}
+          for name, p in files.items():
+              assert 0 < before[name][2] <= 4000000
+              raw = p.read_bytes()
+              catalog = ET.fromstring(raw)
+              assert catalog.tag == 'yml_catalog'
+              offers = catalog.findall('.//offer')
+              contents[name] = {o.attrib['id']: signature(o) for o in offers}
+              assert len(offers) == len(contents[name]) == (2110 if name == 'all' else 1055)
+              meta[name] = {'sha256': sha256(raw).hexdigest(), 'date': catalog.attrib['date'], 'offers': len(offers)}
+          assert before == {name: ident(p) for name, p in files.items()}
+          tg = contents['telegram']
+          mx = contents['max']
+          ids = sorted(int(k.split('_')[1]) for k in tg)
+          assert len(ids) == len(set(ids)) and set(ids) == {int(k.split('_')[1]) for k in mx}
+          mismatch = []
+          statuses = {}
+          for tv in ids:
+              t, m = f'tg_{tv}', f'max_{tv}'
+              signatures = (tg[t], mx[m], contents['all'][t], contents['all'][m])
+              statuses[tv] = price_status(tg[t]) if len(set(signatures)) == 1 else 'mismatch'
+              if statuses[tv] == 'mismatch':
+                  mismatch.append(tv)
+          emit('PRICE_XML_READBACK', {'at': now.isoformat(timespec='seconds'), 'files': meta,
+              'statuses': dict(Counter(statuses.values())), 'mismatch': mismatch,
+              'groups': {k: dict(Counter(statuses[tv] for tv in g)) for k, g in groups.items()},
+              'holds': {i: {'telegram': tg['tg_'+i], 'max': mx['max_'+i]} for i in children}})
+
+          try:
+              journal, digest = last_object(operations / 'monitor-price-after-collection-v1.jsonl')
+              cycle = journal.get('nightly_cycle') or {}
+              emit('PRICE_GLOBAL_JOURNAL', {'sha256': digest, 'cycle_state': cycle.get('state'),
+                  'collector_run': cycle.get('collector_run_id'), 'native_receipt_sha256': cycle.get('native_receipt_sha256'),
+                  'holders': {tv: isinstance(journal.get('tv'+tv+'_hold'), dict) for tv in children}})
+          except (AssertionError, OSError, ValueError):
+              emit('PRICE_GLOBAL_JOURNAL', {'state': 'unavailable_or_changed'})
+          for tv, operation in children.items():
+              try:
+                  row, digest = last_object(operations / operation / 'receipt.jsonl')
+                  assert row.get('operation') == operation
+                  posts = []
+                  for item in (row.get('posts') or {}).values():
+                      plan = item.get('plan') or {}
+                      posts.append({'platform': plan.get('platform'), 'state': item.get('state'),
+                          'provider_edit_returned': item.get('provider_edit_returned'), 'receipt': isinstance(item.get('receipt'),dict)})
+                  emit('PRICE_HOLD_READBACK', {'hotel': tv, 'operation': operation, 'sha256': digest, 'posts': posts})
+              except (AssertionError, OSError, ValueError):
+                  emit('PRICE_HOLD_READBACK', {'hotel': tv, 'state': 'unavailable_or_changed'})
+          PY
+
+
+      - name: Independently read all three public XML files
+        shell: bash
+        run: |
+          set -euo pipefail
+          audit="$RUNNER_TEMP/price-public-readback"
+          mkdir -m 700 -- "$audit"
+          for name in telegram max all; do
+            (
+              curl -fSs --retry 3 --retry-all-errors --retry-max-time 80 \
+                --connect-timeout 5 --max-time 20 --max-filesize 4000000 \
+                -H 'Cache-Control: no-cache' \
+                "https://app.anytoour.ru/feed/hotel-posts-$name.xml" \
+                -o "$audit/$name.xml"
+            ) &
+          done
+          wait
+          python3 - "$audit" <<'PY'
+          from collections import Counter
+          from datetime import datetime, timedelta
+          from hashlib import sha256
+          import json, pathlib, re, sys
+          from xml.etree import ElementTree as ET
+          from zoneinfo import ZoneInfo
+
+          root = pathlib.Path(sys.argv[1])
+          now = datetime.now(ZoneInfo('Europe/Moscow'))
+          expected = {'telegram':1055, 'max':1055, 'all':2110}
+          rows = {}
+          meta = {}
+
+          def signature(offer):
+              amount = offer.findtext('price')
+              amount = int(amount) if amount and amount.isdigit() else None
+              body = offer.findtext('description') or ''
+              departure = re.search(r'Вылет[^\n]*?(\d{2}\.\d{2}\.\d{4})', body)
+              observed = re.search(r'Цена найдена мониторингом\s+(\d{2}\.\d{2}\.\d{4}),\s*(\d{2}:\d{2})', body)
+              departure = datetime.strptime(departure[1], '%d.%m.%Y').date().isoformat() if departure else None
+              observed = datetime.strptime(observed[1]+' '+observed[2], '%d.%m.%Y %H:%M').replace(tzinfo=now.tzinfo).isoformat(timespec='minutes') if observed else None
+              return amount, departure, observed
+
+          def status(row):
+              amount, departure, observed = row
+              if departure and departure < now.date().isoformat():
+                  return 'past'
+              if amount is None or amount <= 0:
+                  return 'no_amount'
+              if departure and observed and now - timedelta(hours=36) < datetime.fromisoformat(observed) <= now:
+                  return 'fresh'
+              return 'stale'
+
+          for name, count in expected.items():
+              raw = (root/(name+'.xml')).read_bytes()
+              assert 0 < len(raw) <= 4000000
+              catalog = ET.fromstring(raw)
+              assert catalog.tag == 'yml_catalog'
+              offers = catalog.findall('.//offer')
+              assert len(offers) == count
+              rows[name] = {o.attrib['id']: signature(o) for o in offers}
+              assert len(rows[name]) == count
+              meta[name] = {'sha256':sha256(raw).hexdigest(), 'date':catalog.attrib['date'], 'offers':count}
+
+          tg, mx, both = rows['telegram'], rows['max'], rows['all']
+          ids = sorted(int(k.split('_')[1]) for k in tg)
+          assert len(ids) == len(set(ids)) == 1055
+          assert set(ids) == {int(k.split('_')[1]) for k in mx}
+          statuses = {}
+          mismatch = []
+          for tv in ids:
+              t, m = 'tg_'+str(tv), 'max_'+str(tv)
+              values = (tg[t], mx[m], both[t], both[m])
+              statuses[tv] = status(tg[t]) if len(set(values)) == 1 else 'mismatch'
+              if statuses[tv] == 'mismatch':
+                  mismatch.append(tv)
+          print('PRICE_PUBLIC_XML_READBACK '+json.dumps({
+              'at':now.isoformat(timespec='seconds'),
+              'files':meta,
+              'statuses':dict(Counter(statuses.values())),
+              'mismatch':mismatch
+          },separators=(',',':'),sort_keys=True), flush=True)
           PY
