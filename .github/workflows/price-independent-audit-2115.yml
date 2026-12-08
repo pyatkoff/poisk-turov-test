@@ -1,94 +1,35 @@
-name: Read the scheduled TOP500 priority receipts
+name: Stop the stalled TOP500 database inspection after verified file delivery
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
     paths: ['.github/workflows/price-independent-audit-2115.yml']
 permissions:
-  contents: read
+  actions: write
 jobs:
-  read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '292a37cb503e5463756f7c2b8fb13fc0efb7653a'
+  stop:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '45fe25a0f125262745c33f89d95bc8abf5a56f46'
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 2
     steps:
-      - name: Prepare unchanged server connection and host pin
+      - name: Stop only the exact post-copy database inspection supplied by PR 5450
         env:
-          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
-          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          umask 077
-          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
-            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
-          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
-          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
-          python3 - <<'PY'
-          import os,re,subprocess,base64,hashlib,pathlib
-          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER'];assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
-          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35);matches=[]
-          for line in scan.stdout.splitlines():
-            f=line.split()
-            if len(f)<3 or f[0].startswith('#'):continue
-            try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
-            except Exception:continue
-            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
-          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
-          PY
-
-      - name: Read the scheduled collection for the 26 priority hotels
-        env:
-          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=2)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/timeout --kill-after=2 32 /usr/bin/python3 -' <<'PY'
-          import json, pathlib, subprocess
-          from hashlib import sha256
-
-          base = pathlib.Path('/var/www/anytoour/data')
-          for name in ('last-check','last-collection','last-error'):
-              p = base / 'hotel-price-monitor' / (name+'.json')
-              if p.is_file() and p.resolve(strict=True) == p:
-                  raw = p.read_bytes()
-                  row = json.loads(raw)
-                  print('TOP500_TIMER_FILE', json.dumps({'name':name,'sha256':sha256(raw).hexdigest(),
-                      **{k:row.get(k) for k in ('started_at','finished_at','state','exit')}}), flush=True)
-
-          php = r"""
-          try {
-              require $argv[1].'/db-v1.php';
-              require $argv[1].'/hotel-monitor-prices-v1.php';
-              $pdo = v2_data_db();
-              $slot = 1796737500;
-              $ids = [1028,1258,1474,1518,1703,1712,2144,2161,2948,2984,7898,11746,12170,
-                  14130,22836,24744,27647,28668,35313,42509,48795,61241,68971,79323,108317,118713];
-              $states = array_fill_keys($ids, []);
-              $q = $pdo->prepare("SELECT id,hotel_ids_json,status,started_at,finished_at FROM tour_matrix_collection_attempts
-                  WHERE departure_id=1 AND criterion='hotel_batch' AND target_key LIKE 'monthly:%'
-                  AND started_at>=FROM_UNIXTIME(?) AND started_at<FROM_UNIXTIME(?) ORDER BY id LIMIT 200");
-              $q->execute([$slot,$slot+1800]);
-              $attempts = $q->fetchAll(PDO::FETCH_ASSOC);
-              foreach ($attempts as $attempt) {
-                  $targets = json_decode($attempt['hotel_ids_json'],true,16,JSON_THROW_ON_ERROR);
-                  foreach (array_intersect($ids,$targets) as $h) {
-                      $states[$h][] = ['attempt_id'=>(int)$attempt['id'],'status'=>$attempt['status']];
-                  }
-              }
-              $q = $pdo->prepare('SELECT DISTINCT o.hotel_id FROM tour_price_observations o WHERE '.v2_hmp_eligible_where(count($ids)));
-              $q->execute([...$ids,1,'2026-12-09','2027-11-30']);
-              $available = array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));
-              sort($available);
-              echo json_encode(['at'=>gmdate('c'),'slot'=>gmdate('c',$slot),'eligible_fresh_hotel_ids'=>$available,
-                  'moscow_batch_attempts'=>count($attempts),'priority_attempts'=>$states,
-                  'supplier_requests'=>0,'writes'=>0],JSON_THROW_ON_ERROR);
-          } catch (Throwable $e) { echo '{"state":"unavailable"}'; }
-          """
-          data = str(base / 'www/anytoour.ru/data')
-          p = subprocess.run(['/usr/bin/timeout','--kill-after=2','17','/usr/bin/php','-d','display_errors=0', '-d','log_errors=0','-r',php,data], capture_output=True, timeout=21, check=False)
-          result = json.loads(p.stdout) if p.returncode == 0 else {'state':'read_timeout' if p.returncode in (124,137) else 'read_failed'}
-          print('TOP500_PRIORITY_READBACK', json.dumps(result), flush=True)
-          PY
+          repo=pyatkoff/poisk-turov-test
+          run=48068010255
+          job=147483054891
+          meta="$(gh api "repos/$repo/actions/runs/$run")"
+          jq -e --argjson id "$run" '.id == $id and .head_branch == "main" and .event == "push" and .actor.login == "pyatkoff" and .head_sha == "013333aa10d73cf3fdb591d283475fc2b95ed92b" and .path == ".github/workflows/bootstrap-anytour-data.yml" and .run_attempt == 1' <<< "$meta" >/dev/null
+          if jq -e '.status == "completed"' <<< "$meta" >/dev/null; then
+            echo TOP500_DATABASE_INSPECTION_ALREADY_TERMINAL
+            exit 0
+          fi
+          gh api "repos/$repo/actions/runs/48072109664/jobs" | jq -e '[.jobs[] | select(.id==147497371491 and .status=="completed" and .conclusion=="success")] | length==1' >/dev/null
+          gh api "repos/$repo/actions/jobs/$job" | jq -e --argjson id "$job" --argjson run "$run" '
+            .id == $id and .run_id == $run and .name == "bootstrap-data" and .status == "in_progress"
+            and any(.steps[]; .name == "Copy data tooling and verify installed files" and .conclusion == "success")
+            and any(.steps[]; .name == "Initialize changed schema and inspect database" and .status == "in_progress" and .started_at == "2026-12-08T13:16:18Z")' >/dev/null
+          gh api --method POST "repos/$repo/actions/runs/$run/cancel" --silent
+          echo TOP500_DATABASE_INSPECTION_CANCEL_REQUEST_ACCEPTED
