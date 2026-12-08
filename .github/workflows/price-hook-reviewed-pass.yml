@@ -9,7 +9,7 @@ permissions:
   actions: read
 jobs:
   install:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ea9b31a1f2aee7bace215cfd7a00015b38cf0cd9'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'be3bf7e7f13df47a88c71673ab65a0cab5d6039e'
     concurrency:
       group: anytour-scheduled-tour-collector
       cancel-in-progress: false
