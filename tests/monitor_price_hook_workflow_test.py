@@ -734,7 +734,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         verify([dict(advanced_pr, head_sha='')], False)
         verify([advanced_pr], False, count=2)
 
-    def exercise_authority_protocol(self, *, reject_feed=False, final_permit=None, standing=False):
+    def exercise_authority_protocol(self, *, reject_feed=False, final_permit=None, standing=False, child_result=None):
         script = step_shell('Publish only from the verified native TOP500 receipt')
         script = script.split("<<'PY'\n", 1)[1].split('\nPY\n', 1)[0]
         names = ('main', 'feed', 'handoff') if standing else ('main', 'content', 'feed', 'handoff')
@@ -756,6 +756,8 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         completed = []
         barrier = threading.Barrier(len(names) - 1)
         requests = [f'PRICE_AUTHORITY_REQUEST {name}\n' for name in names]
+        if child_result is not None:
+            requests.append(child_result)
         received = []
 
         class FakeResponse(io.BytesIO):
@@ -798,9 +800,11 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 patch('subprocess.Popen', return_value=FakeChild()), \
                 patch('sys.argv', ['fixture', 'fixture.invalid', 'read-only', '0' * 64]), \
                 patch.dict(os.environ, dict(self.env, PRICE_STANDING_SHA256='a' * 64 if standing else '')), \
-                patch('sys.stdout', new=io.StringIO()):
+                patch('sys.stdout', new=io.StringIO()) as output:
             with self.assertRaises(SystemExit) as status:
                 exec(compile(script, '<price-authority-relay>', 'exec'), {})
+        if child_result is not None:
+            self.assertTrue(output.getvalue().endswith(child_result))
         return status.exception.code, requested, [json.loads(row) for row in received], responses
 
     def test_authority_parallel_reads_keep_handoff_last_and_preserve_latest_line(self):
@@ -818,6 +822,14 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         self.assertCountEqual(requested, ('main', 'content', 'feed'))
         self.assertEqual(actual, [])
 
+    def test_refused_authority_drains_large_original_receipt_without_sending_permit(self):
+        receipt = 'MONITOR_POST_FEED_RESULT=' + json.dumps({'padding': 'x' * 131072}) + '\n'
+        status, requested, actual, _ = self.exercise_authority_protocol(
+            reject_feed=True, child_result=receipt)
+        self.assertEqual(status, 1)
+        self.assertCountEqual(requested, ('main', 'content', 'feed'))
+        self.assertEqual(actual, [])
+
     def test_standing_relay_delivers_latest_policy_without_reading_content_comment_activity(self):
         revoked = self.standing(state='revoked')
         status, requested, actual, source = self.exercise_authority_protocol(standing=True, final_permit=revoked)
@@ -825,6 +837,24 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         self.assertCountEqual(requested[:-1], ('main', 'feed'))
         self.assertEqual(requested[-1], 'handoff')
         self.assertEqual(actual, [source['main'], source['feed'], dict(source['handoff'], body=revoked)])
+
+    def test_standing_relay_preserves_exact_feed55_grants_for_server_validation(self):
+        policy = self.standing()
+        exact = 'PRICE_NATIVE_FEED55 178cbce4cabe82cc84a6d6b9ccf2f40882987193283d4667bae584ab1ef6b8e3'
+        malformed = 'PRICE_NATIVE_FEED55 invalid'
+        for grants in ([exact], [exact, exact], [exact, malformed]):
+            with self.subTest(grants=grants):
+                status, _, actual, source = self.exercise_authority_protocol(
+                    standing=True, final_permit='\n'.join([policy, *grants]))
+                self.assertEqual(status, 0)
+                self.assertEqual(actual[-1], dict(source['handoff'], body='\n'.join([policy, *grants])))
+
+    def test_legacy_relay_does_not_forward_standing_feed55_grants(self):
+        window = self.window()
+        status, _, actual, source = self.exercise_authority_protocol(
+            final_permit=window + '\nPRICE_NATIVE_FEED55 ' + 'a' * 64)
+        self.assertEqual(status, 0)
+        self.assertEqual(actual[-1], dict(source['handoff'], body=window))
 
     def pending_editor(self, **changes):
         error = 'hook_pending_operation_requires_reconciliation'

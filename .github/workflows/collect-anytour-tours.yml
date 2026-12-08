@@ -760,11 +760,14 @@ jobs:
                       data = json.loads(raw)
                       value = {key: data[key] for key in keys}
                       if name == 'handoff':
-                          # The server verifies the last permit line. Preserve it exactly,
-                          # including malformed lines, without relaying the comment history.
+                          # Preserve the last permit and every standing FEED55 grant.
+                          # The publisher rejects malformed or duplicate grant lines.
+                          lines = value['body'].split('\n')
                           permit_prefix = 'PRICE_NATIVE_POLICY ' if standing else 'PRICE_NATIVE_WINDOW '
-                          value['body'] = next((line for line in reversed(value['body'].split('\n'))
-                                                if line.startswith(permit_prefix)), '')
+                          permit = next((line for line in reversed(lines)
+                                         if line.startswith(permit_prefix)), '')
+                          grants = [line for line in lines if line.startswith('PRICE_NATIVE_FEED55 ')] if standing else []
+                          value['body'] = '\n'.join([permit, *grants])
                       cache[name] = response.headers.get('ETag'), value
                       return value
               except HTTPError as error:
@@ -852,7 +855,15 @@ jobs:
                       child.stdin.flush()
                   except (URLError, OSError, ValueError, KeyError, TypeError, AttributeError):
                       print('PRICE_AUTHORITY_RELAY_STOP', flush=True)
-                      child.stdin.close()
+                      try:
+                          child.stdin.close()
+                      except BrokenPipeError:
+                          pass
+                      # The server may finish with a receipt larger than the SSH pipe.
+                      # Drain it before waiting so a refused relay cannot hold the queue.
+                      for tail_line in child.stdout:
+                          if not tail_line.startswith(prefix):
+                              print(tail_line, end='', flush=True)
                       child.wait()
                       raise SystemExit(1)
               child.stdin.close()
