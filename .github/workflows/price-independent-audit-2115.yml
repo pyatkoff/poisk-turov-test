@@ -1,4 +1,4 @@
-name: Verify the 23:30 PRICE receipt, posts, and three public XMLs
+name: Retry the retained source read for the original 23:30 PRICE receipt
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '9d6c9439727580e455ace4a19be5809fa660be37'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '32e895e61cd51879443fc44c9ce4377358548261'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -335,7 +335,7 @@ jobs:
                   php = "require $argv[2].'/db-v1.php';\nrequire $argv[2].'/hotel-monitor-prices-v1.php';\nparse_str($argv[1],$request);\n$pdo=v2_data_db();\n$now=(string)$pdo->query('SELECT NOW()')->fetchColumn();\n$scope=v2_hmp_request($request,substr($now,0,10));\n$statement=$pdo->prepare(v2_hmp_offer_sql(count($scope['tourvisorHotelIds'])));\n$statement->execute([...$scope['tourvisorHotelIds'],$scope['departureId'],$scope['dateFrom'],$scope['dateTo']]);\n$result=v2_hmp_payload($scope,$statement->fetchAll(PDO::FETCH_ASSOC),[],$now,gmdate('Y-m-d\\TH:i:s\\Z'),true);\nforeach($result['items'] as &$item) unset($item['coverage'],$item['diagnostic']);\nunset($item);\necho json_encode($result,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);"
                   reply = subprocess.run(['/usr/bin/php','-d','display_errors=0','-d','log_errors=0','-r',
                                           php,urlencode(args),str(source)],
-                                         stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=12,check=True)
+                                         stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=15,check=True)
                   if not 0 < len(reply.stdout) <= 4000000:
                       raise ValueError('local retained source response size')
                   data = json.loads(reply.stdout)
@@ -355,6 +355,8 @@ jobs:
                   return None
 
           source_unavailable = False
+          from time import monotonic
+          source_stop = monotonic() + 175
           
           def source_source(ids,begin):
               global source_unavailable
@@ -363,14 +365,19 @@ jobs:
               received=set()
               batches=[]
               failed_waves=0
-              for size in (25,8,1):
+              for size in (12,4,1):
+                  failed_waves=0
                   todo=sorted(ids-received)
                   if not todo or (size==1 and len(todo)>125):
                       break
                   chunks=[todo[i:i+size] for i in range(0,len(todo),size)]
-                  with ThreadPoolExecutor(3) as pool:
-                      for offset in range(0,len(chunks),3):
-                          wave=list(pool.map(lambda chunk:source_batch(chunk,begin),chunks[offset:offset+3]))
+                  with ThreadPoolExecutor(2) as pool:
+                      for offset in range(0,len(chunks),2):
+                          if monotonic() >= source_stop:
+                              source_unavailable=True
+                              print('PRICE_SOURCE_TIMEBOX',len(received),len(ids),flush=True)
+                              return batches
+                          wave=list(pool.map(lambda chunk:source_batch(chunk,begin),chunks[offset:offset+2]))
                           if any(wave):
                               failed_waves=0
                           else:
@@ -380,9 +387,8 @@ jobs:
                                   batches.append(item)
                                   received.update(v['tourvisorHotelId'] for v in item[1]['items'])
                           if failed_waves>=2:
-                              source_unavailable=True
-                              print('PRICE_SOURCE_CIRCUIT_OPEN '+json.dumps({'requested':len(ids),'read':len(received),'failed_waves':failed_waves},separators=(',',':')),flush=True)
-                              return batches
+                              print('PRICE_SOURCE_SMALLER_BATCH',size,len(received),len(ids),flush=True)
+                              break
               return batches
 
           def validate(batches,now):
