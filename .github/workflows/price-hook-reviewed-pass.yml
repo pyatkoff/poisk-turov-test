@@ -9,7 +9,7 @@ permissions:
   actions: read
 jobs:
   install:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '583adc85d3c908c35c3dcb2ae157419d5c266ba0'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '6099a738e9b2e61c455fa7ef855bc85f9966ff7c'
     concurrency:
       group: anytour-scheduled-tour-collector
       cancel-in-progress: false
@@ -109,7 +109,7 @@ jobs:
               ensurePrice(array_intersect_key($pins, $promoted) === [], 'duplicate_runtime_pin');
               $pins += $promoted;
               $timerPath=dirname($path).'/hotel-price-timer-v1.php';
-              ensurePrice(time()<strtotime('2026-12-08T10:44:30Z'),'reserved_cycle_imminent');
+              ensurePrice(time()<strtotime('2026-12-08T12:14:30Z'),'reserved_cycle_imminent');
               $timerLockPath=$base.'/hotel-price-monitor/timer.lock';
               $timerLockStat=priceNamedFile($timerLockPath);
               $timerLock=fopen($timerLockPath,'rb');
@@ -174,7 +174,7 @@ jobs:
                       && priceNamedFile($timerPath)===$timerStat
                       && priceGit($app, ['rev-parse','HEAD']) === $appHead
                       && priceGit($app, ['status','--porcelain','--untracked-files=no']) === '', 'state_changed_before_install');
-                  ensurePrice(time()<strtotime('2026-12-08T10:44:30Z'),'reserved_cycle_imminent');
+                  ensurePrice(time()<strtotime('2026-12-08T12:14:30Z'),'reserved_cycle_imminent');
                   ensurePrice(rename($stage,$path), 'atomic_install_failed');
                   $stage = null;
                   ensurePrice(hash_file('sha256',$path) === $expectedNew, 'install_readback_failed');
@@ -217,7 +217,7 @@ jobs:
           phase=main_revision
           trap 'echo "PRICE_INSTALL_GATE_STOP phase=$phase line=$LINENO"' ERR
           main=6a0988c609db98e6bf4a0f57fd56f2c3d9559cef
-          (( $(date -u +%s) < $(date -u -d '2026-12-08T10:44:30Z' +%s) ))
+          (( $(date -u +%s) < $(date -u -d '2026-12-08T12:14:30Z' +%s) ))
           test "$(gh api repos/$repo/git/ref/heads/main --jq .object.sha)" = "$main"
           gh api "repos/$repo/contents/.github/workflows/collect-anytour-tours.yml?ref=$main" --jq .content | base64 --decode > "$RUNNER_TEMP/reviewed-price-main.yml"
           python3 - "$RUNNER_TEMP/reviewed-price-main.yml" '61c3209689d9143fbf413684c0409d877397ef2f' 'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5' <<'PY'
@@ -234,7 +234,7 @@ jobs:
           gh api repos/$repo/actions/runs/48039989798 | jq -e --arg head "$main" '.head_sha == $head and .head_branch == "main" and .event == "push" and .path == ".github/workflows/collect-anytour-tours.yml" and .status == "completed" and .conclusion == "success" and .run_attempt == 1' > /dev/null
           gh api repos/$repo/actions/runs/48039989798/jobs | jq -e '[.jobs[]|select(.name == "validate" and .status == "completed" and .conclusion == "success")] | length == 1' >/dev/null
           phase=original_publisher_terminal
-          gh api repos/$repo/actions/runs/48031275054 | jq -e '.head_branch == "main" and .event == "workflow_run" and .path == ".github/workflows/collect-anytour-tours.yml" and .status == "completed" and .run_attempt == 1' > /dev/null
+          gh api repos/$repo/actions/runs/48046563152 | jq -e '.head_branch == "main" and .event == "workflow_run" and .path == ".github/workflows/collect-anytour-tours.yml" and .status == "completed" and .run_attempt == 1' > /dev/null
           phase=wait_for_app_release
           for attempt in {1..36}; do
             ownership="$(gh api "repos/$app/issues/comments/6930365076")"
@@ -242,7 +242,7 @@ jobs:
               break
             fi
             jq -e '.user.login == "pyatkoff" and .user.id == 226193297 and (.body | test("^PR[0-9]+: выпуск занят$"))' <<< "$ownership" >/dev/null
-            if (( attempt == 36 || $(date -u +%s) + 60 >= $(date -u -d '2026-12-08T10:44:30Z' +%s) )); then
+            if (( attempt == 36 || $(date -u +%s) + 60 >= $(date -u -d '2026-12-08T12:14:30Z' +%s) )); then
               echo PRICE_INSTALL_APP_RELEASE_NOT_FREE
               exit 1
             fi
@@ -258,7 +258,7 @@ jobs:
               jq -e '.conclusion == "success"' <<< "$app_release" >/dev/null
               break
             fi
-            if (( attempt == 28 || $(date -u +%s) + 60 >= $(date -u -d '2026-12-08T10:44:30Z' +%s) )); then
+            if (( attempt == 28 || $(date -u +%s) + 60 >= $(date -u -d '2026-12-08T12:14:30Z' +%s) )); then
               echo PRICE_INSTALL_APP_DEPLOY_NOT_TERMINAL
               exit 1
             fi
@@ -294,11 +294,11 @@ jobs:
         run: |
           set -euo pipefail
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=10 -o ServerAliveInterval=12 -o ServerAliveCountMax=2)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'end=$(date -u -d 2026-12-08T10:44:30Z +%s); left=$((end-$(date -u +%s)-2)); test "$left" -gt 0 && exec /usr/bin/timeout --kill-after=1 "$left" /usr/bin/python3 -' <<'PY'
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'end=$(date -u -d 2026-12-08T12:14:30Z +%s); left=$((end-$(date -u +%s)-2)); test "$left" -gt 0 && exec /usr/bin/timeout --kill-after=1 "$left" /usr/bin/python3 -' <<'PY'
           import contextlib, datetime, fcntl, hashlib, json, os, pathlib, stat, subprocess, time
 
           sha = 'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5'
-          cutoff = datetime.datetime.fromisoformat('2026-12-08T10:44:30+00:00').timestamp()
+          cutoff = datetime.datetime.fromisoformat('2026-12-08T12:14:30+00:00').timestamp()
           utc = lambda value: datetime.datetime.fromtimestamp(value, datetime.timezone.utc).isoformat()
           private = pathlib.Path('/var/www/anytoour/data')
           package = private/'www/anytoour.ru/data/monitor-price-hook.php'
