@@ -1,0 +1,46 @@
+name: Retire the PRICE 02:30 observer while it is still waiting
+on:
+  push:
+    branches: ['ops/price-retire-waiter-20261209']
+    paths: ['.github/workflows/price-retire-waiter-20261209.yml']
+permissions:
+  actions: write
+  contents: read
+jobs:
+  retire:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '80a2bd56f596c9efa2c61d6d7356cf1ac1a4870d'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Cancel only the exact old watcher before any server read
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=pyatkoff/poisk-turov-test
+          original=48175936594
+          slot=1796772600
+          (( $(date -u +%s) < slot - 180 ))
+          test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = '80a2bd56f596c9efa2c61d6d7356cf1ac1a4870d'
+          gh api "repos/$repo/actions/runs/$original" | jq -e '
+            .id == 48175936594 and .workflow_id == 441222060 and .run_attempt == 1 and
+            .event == "push" and .status == "in_progress" and
+            .head_sha == "3d57307e46cea522298d73abe90e4b92eac84526" and
+            .head_branch == "ops/price-hook-reviewed-pass-20261117" and
+            .path == ".github/workflows/price-native-observer-2115.yml" and
+            .repository.full_name == "pyatkoff/poisk-turov-test" and .actor.login == "pyatkoff"' >/dev/null
+          gh api "repos/$repo/actions/runs/$original/jobs" | jq -e '
+            .total_count == 1 and .jobs[0].name == "native" and .jobs[0].status == "in_progress" and
+            ([.jobs[0].steps[] | select(.status == "in_progress") | .name] ==
+             ["Wait for the specified minute before communicating with the server"]) and
+            ([.jobs[0].steps[] | select(.name == "Read the exact slot from the native timer files") | .status] == ["pending"])' >/dev/null
+          gh api -X POST "repos/$repo/actions/runs/$original/cancel" >/dev/null
+          for attempt in {1..25}; do
+            if gh api "repos/$repo/actions/runs/$original" | jq -e '.status == "completed" and .conclusion == "cancelled"' >/dev/null; then
+              echo 'PRICE_OBSERVER_RETIRED run=48175936594 server_reads=0'
+              exit 0
+            fi
+            sleep 3
+          done
+          exit 1
