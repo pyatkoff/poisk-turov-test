@@ -9,7 +9,7 @@ permissions:
   actions: read
 jobs:
   install:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '9a4fbf6c2d934b418c3f304383b460d6c6e3b77c'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '7e0d239c78c6cda76a5ffaec0513cb1b51cd052b'
     concurrency:
       group: anytour-scheduled-tour-collector
       cancel-in-progress: false
@@ -296,7 +296,7 @@ jobs:
           import contextlib, datetime, fcntl, hashlib, json, os, pathlib, stat, subprocess, time
 
           sha = '6524f98cc24e10124dd59abc45e49cd6aa8bd543dfc5846f0010b39d82e376cd'
-          cutoff = datetime.datetime.fromisoformat('2026-12-08T00:14:30+00:00').timestamp()
+          cutoff = datetime.datetime.fromisoformat('2026-12-08T03:14:30+00:00').timestamp()
           utc = lambda value: datetime.datetime.fromtimestamp(value, datetime.timezone.utc).isoformat()
           private = pathlib.Path('/var/www/anytoour/data')
           package = private/'www/anytoour.ru/data/monitor-price-hook.php'
