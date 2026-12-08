@@ -95,7 +95,7 @@ class ExistingCollectorHook(unittest.TestCase):
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
         expected = '7301344098f79a6902fa7b81da0c97589d6993af631e49622498f8ad2ca611f1'
-        self.assertEqual(source.count('ref: 59af46dba6cf963369bf14101996c12ad5a38875'), 2)
+        self.assertEqual(source.count('ref: 25af236738d4d646aac932af0147eef38eb0fc95'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)

@@ -219,7 +219,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: 59af46dba6cf963369bf14101996c12ad5a38875
+          ref: 25af236738d4d646aac932af0147eef38eb0fc95
           path: hotel-price-publisher
           persist-credentials: false
       - name: Validate daily freshness and full-month TOP500 coverage
@@ -536,7 +536,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: 59af46dba6cf963369bf14101996c12ad5a38875
+          ref: 25af236738d4d646aac932af0147eef38eb0fc95
           path: hotel-price-publisher
           persist-credentials: false
       - name: Bundle the reviewed existing publisher callback
