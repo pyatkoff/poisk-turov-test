@@ -1,4 +1,4 @@
-name: Read retained minima and database state for PRICE HOLDs
+name: Read PRICE HOLD minima using the existing offer query
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '39197792c8e30f4062e671908de8a946eeb8ac1f'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '4cf261b9c2b394b0f335b23530e7f0e8b312818b'
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -37,7 +37,7 @@ jobs:
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
 
-      - name: Read database availability and the two retained minima
+      - name: Read the two minima with the installed SQL and scope
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -46,59 +46,31 @@ jobs:
           set -euo pipefail
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=2)
           ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/timeout --kill-after=2 30 /usr/bin/python3 -' <<'PY'
-          from concurrent.futures import ThreadPoolExecutor
-          import json, os, subprocess
+          import json, subprocess
 
-          data = '/var/www/anytoour/data/www/anytoour.ru/data'
-          configured = subprocess.run(['/usr/bin/ps', '-u', str(os.getuid()), '-o', 'comm=,args='], capture_output=True, text=True, timeout=5, check=True)
-          scripts = {'bootstrap-schema-v1.php': 0, 'db-doctor-v1.php': 0}
-          for line in configured.stdout.splitlines():
-              columns = line.split()
-              if len(columns) < 2 or not columns[0].startswith('php'):
-                  continue
-              for script in scripts:
-                  if any(word.endswith('/' + script) for word in columns[1:]):
-                      scripts[script] += 1
-          print('TOP500_BOOTSTRAP_PROCESSES', json.dumps(scripts), flush=True)
-
-          database = """
+          php = r"""
           try {
               require $argv[1].'/db-v1.php';
+              require $argv[1].'/hotel-monitor-prices-v1.php';
               $pdo = v2_data_db();
-              $pdo->query('SELECT 1')->fetchColumn();
-              $states = $pdo->query("SELECT STATE, COUNT(*) FROM information_schema.PROCESSLIST WHERE USER=SUBSTRING_INDEX(CURRENT_USER(),'@',1) GROUP BY STATE")->fetchAll(PDO::FETCH_KEY_PAIR);
-              $allowed = ['Waiting for table metadata lock','Waiting for schema metadata lock','Waiting for table level lock','executing','Sending data',''];
-              $states = array_intersect_key($states, array_fill_keys($allowed, true));
-              echo json_encode(['connected'=>true,'states'=>$states],JSON_THROW_ON_ERROR);
-          } catch (Throwable $e) { echo '{"connected":false}'; }
+              $clock = (string) $pdo->query('SELECT NOW()')->fetchColumn();
+              $scope = v2_hmp_request(['tourvisorHotelIds'=>[1582,630],'departureId'=>1,
+                'dateFrom'=>'2026-12-09','dateTo'=>'2027-11-30'], substr($clock,0,10));
+              $q = $pdo->prepare(v2_hmp_offer_sql(count($scope['tourvisorHotelIds'])));
+              $q->execute([...$scope['tourvisorHotelIds'],$scope['departureId'],$scope['dateFrom'],$scope['dateTo']]);
+              $at = gmdate('Y-m-d\TH:i:s\Z');
+              $minima = array_fill_keys($scope['tourvisorHotelIds'], null);
+              foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                  $hotel = (int) $row['hotel_id'];
+                  if ($minima[$hotel] !== null) continue;
+                  $offer = v2_hmp_offer($row, $at);
+                  $minima[$hotel] = array_intersect_key($offer,array_fill_keys(['price','departureDate','observedAtRaw','recordId'],true));
+              }
+              echo json_encode(['at'=>$at, 'supplier_requests'=>0, 'writes'=>0, 'minima'=>$minima],JSON_THROW_ON_ERROR);
+          } catch (Throwable $e) { echo '{"state":"unavailable"}'; }
           """
-          retained = """
-          $_SERVER['REQUEST_METHOD']='GET';
-          $_GET=['tourvisorHotelIds'=>[1582,630],'departureId'=>1,'dateFrom'=>'2026-12-09','dateTo'=>'2027-11-30'];
-          require $argv[1].'/hotel-monitor-prices-read-v1.php';
-          """
-          def read(source):
-              try:
-                  result = subprocess.run(['/usr/bin/timeout','--kill-after=2','11','/usr/bin/php','-d','display_errors=0', '-d','log_errors=0','-r',source,data], capture_output=True, timeout=15, check=False)
-                  if result.returncode:
-                      return {'state':'read_timeout' if result.returncode in (124,137) else 'read_failed','exit':result.returncode}
-                  return json.loads(result.stdout)
-              except (ValueError, subprocess.SubprocessError):
-                  return {'state':'unavailable'}
-
-          with ThreadPoolExecutor(max_workers=2) as pool:
-              db, response = pool.map(read, (database, retained))
-          print('PRICE_RETAINED_DATABASE', json.dumps(db), flush=True)
-          if response.get('ok') is True:
-              assert response['supplierRequests'] == response['writes'] == 0 and response['observationWindowHours'] == 36
-              assert {r['tourvisorHotelId'] for r in response['items']} == {630,1582}
-              rows = []
-              for item in response['items']:
-                  offer = (item['offers'] or [{}])[0]
-                  rows.append({'hotel':item['tourvisorHotelId'], 'stage': item['diagnostic']['stage'],
-                     'minimum': {k:offer[k] for k in ('price','departureDate','ageSecondsAtExport','recordId') if k in offer}})
-              response = {'at':response['generatedAt'], 'supplier_requests':0, 'writes':0, 'rows':rows}
-          else:
-              response = {'state':response.get('state','unavailable')}
-          print('PRICE_HOLD_SOURCE', json.dumps(response), flush=True)
+          data = '/var/www/anytoour/data/www/anytoour.ru/data'
+          p = subprocess.run(['/usr/bin/timeout','--kill-after=2','11','/usr/bin/php','-d','display_errors=0', '-d','log_errors=0','-r',php,data], capture_output=True, timeout=15, check=False)
+          result = json.loads(p.stdout) if p.returncode == 0 else {'state':'read_timeout' if p.returncode in (124,137) else 'read_failed'}
+          print('PRICE_HOLD_OFFER_QUERY', json.dumps(result), flush=True)
           PY
