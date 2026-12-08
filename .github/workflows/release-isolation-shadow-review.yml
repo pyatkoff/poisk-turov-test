@@ -1,7 +1,7 @@
-name: Release isolation stable-runtime observation (review only)
+name: Release isolation PRICE pin confirmation (review only)
 on:
   push:
-    branches: [review/anytour-release-shadow-stable-20261208]
+    branches: [review/anytour-release-shadow-pins-20261208]
 permissions:
   contents: read
 jobs:
@@ -59,12 +59,22 @@ jobs:
           (root / 'known_hosts').write_text('\n'.join(result) + '\n')
           PY
           unset SHADOW_KEY
-          if ! timeout 45 ssh -T -i "$work/identity" -o BatchMode=yes -o IdentitiesOnly=yes \
+          python3 -m py_compile tests/release_isolation_probe.py
+          rc=0
+          timeout 45 ssh -T -i "$work/identity" -o BatchMode=yes -o IdentitiesOnly=yes \
               -o ConnectTimeout=8 -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
               -o UserKnownHostsFile="$work/known_hosts" -o ClearAllForwardings=yes \
               "$SHADOW_USER@$SHADOW_HOST" '/usr/bin/python3 -I -B -' \
-              < tests/release_isolation_probe.py > "$work/observations" 2> "$work/transport-error"; then
-            echo "release_shadow_transport_or_probe_failed"
+              < tests/release_isolation_probe.py > "$work/observations" 2> "$work/transport-error" || rc=$?
+          if [[ "$rc" -ne 0 ]]; then
+            echo "release_shadow_exit=$rc"
+            python3 - "$work/transport-error" <<'PY'
+          import pathlib,re,sys
+          data=pathlib.Path(sys.argv[1]).read_text(errors="replace")
+          for kind in ("SyntaxError", "TypeError", "NameError", "RuntimeError", "PermissionError", "AttributeError", "AssertionError", "No such file", "Permission denied", "timed out"):
+              if kind in data:
+                  print("failure_class=" + kind)
+          PY
             exit 1
           fi
           python3 - "$work/observations" <<'PY'
