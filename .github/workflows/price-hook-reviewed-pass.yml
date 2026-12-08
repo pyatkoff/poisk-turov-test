@@ -9,7 +9,7 @@ permissions:
   actions: read
 jobs:
   install:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '7e0d239c78c6cda76a5ffaec0513cb1b51cd052b'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'abea1e36511bb8a51a2855778b57963062fd95f5'
     concurrency:
       group: anytour-scheduled-tour-collector
       cancel-in-progress: false
@@ -353,7 +353,7 @@ jobs:
               require(remaining>5 and (prior is not None or remaining>=80),'cold_preparation_would_cross_cutoff')
               began=time.time()
               native=subprocess.run(['/usr/bin/php','-d','display_errors=0','-d','log_errors=0',str(package),'--prepare-journal'],
-                                    stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=min(remaining,100),text=True)
+                                    stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=min(remaining,240),text=True)
               require(native.returncode==0,'native_prepare_failed')
               lines=[s for s in native.stdout.splitlines() if s.startswith('MONITOR_POST_FEED_RESULT=')]
               require(len(lines)==1,'native_prepare_receipt_missing')
