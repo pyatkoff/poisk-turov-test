@@ -855,7 +855,15 @@ jobs:
                       child.stdin.flush()
                   except (URLError, OSError, ValueError, KeyError, TypeError, AttributeError):
                       print('PRICE_AUTHORITY_RELAY_STOP', flush=True)
-                      child.stdin.close()
+                      try:
+                          child.stdin.close()
+                      except BrokenPipeError:
+                          pass
+                      # The server may finish with a receipt larger than the SSH pipe.
+                      # Drain it before waiting so a refused relay cannot hold the queue.
+                      for tail_line in child.stdout:
+                          if not tail_line.startswith(prefix):
+                              print(tail_line, end='', flush=True)
                       child.wait()
                       raise SystemExit(1)
               child.stdin.close()

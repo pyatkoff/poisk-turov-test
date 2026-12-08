@@ -734,7 +734,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         verify([dict(advanced_pr, head_sha='')], False)
         verify([advanced_pr], False, count=2)
 
-    def exercise_authority_protocol(self, *, reject_feed=False, final_permit=None, standing=False):
+    def exercise_authority_protocol(self, *, reject_feed=False, final_permit=None, standing=False, child_result=None):
         script = step_shell('Publish only from the verified native TOP500 receipt')
         script = script.split("<<'PY'\n", 1)[1].split('\nPY\n', 1)[0]
         names = ('main', 'feed', 'handoff') if standing else ('main', 'content', 'feed', 'handoff')
@@ -756,6 +756,8 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         completed = []
         barrier = threading.Barrier(len(names) - 1)
         requests = [f'PRICE_AUTHORITY_REQUEST {name}\n' for name in names]
+        if child_result is not None:
+            requests.append(child_result)
         received = []
 
         class FakeResponse(io.BytesIO):
@@ -798,9 +800,11 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 patch('subprocess.Popen', return_value=FakeChild()), \
                 patch('sys.argv', ['fixture', 'fixture.invalid', 'read-only', '0' * 64]), \
                 patch.dict(os.environ, dict(self.env, PRICE_STANDING_SHA256='a' * 64 if standing else '')), \
-                patch('sys.stdout', new=io.StringIO()):
+                patch('sys.stdout', new=io.StringIO()) as output:
             with self.assertRaises(SystemExit) as status:
                 exec(compile(script, '<price-authority-relay>', 'exec'), {})
+        if child_result is not None:
+            self.assertTrue(output.getvalue().endswith(child_result))
         return status.exception.code, requested, [json.loads(row) for row in received], responses
 
     def test_authority_parallel_reads_keep_handoff_last_and_preserve_latest_line(self):
@@ -814,6 +818,14 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
 
     def test_unavailable_independent_authority_stops_before_serving_a_window(self):
         status, requested, actual, _ = self.exercise_authority_protocol(reject_feed=True)
+        self.assertEqual(status, 1)
+        self.assertCountEqual(requested, ('main', 'content', 'feed'))
+        self.assertEqual(actual, [])
+
+    def test_refused_authority_drains_large_original_receipt_without_sending_permit(self):
+        receipt = 'MONITOR_POST_FEED_RESULT=' + json.dumps({'padding': 'x' * 131072}) + '\n'
+        status, requested, actual, _ = self.exercise_authority_protocol(
+            reject_feed=True, child_result=receipt)
         self.assertEqual(status, 1)
         self.assertCountEqual(requested, ('main', 'content', 'feed'))
         self.assertEqual(actual, [])
