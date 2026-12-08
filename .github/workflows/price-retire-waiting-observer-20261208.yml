@@ -1,0 +1,27 @@
+name: Retire the superseded waiting PRICE observer
+on:
+  push:
+    branches: [ops/price-public-recovery-verification-20261207]
+    paths: [.github/workflows/price-retire-waiting-observer-20261208.yml]
+permissions:
+  actions: write
+  contents: read
+jobs:
+  retire:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor_id == '226193297' && github.event.before == 'b44ed91d64872cfafe6b24c0bd65f770e1dff856' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Confirm the observer is still waiting and retire that single run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=pyatkoff/poisk-turov-test
+          run=48038443499
+          (( $(date -u +%s) < $(date -ud '2026-12-08T10:43:30Z' +%s) ))
+          test "$(gh api repos/$repo/git/ref/heads/main --jq .object.sha)" = '6a0988c609db98e6bf4a0f57fd56f2c3d9559cef'
+          gh api repos/$repo/actions/runs/$run | jq -e '.head_sha == "583adc85d3c908c35c3dcb2ae157419d5c266ba0" and .head_branch == "ops/price-hook-reviewed-pass-20261117" and .path == ".github/workflows/price-native-observer-2115.yml" and .event == "push" and .run_attempt == 1 and .status == "in_progress"' >/dev/null
+          gh api repos/$repo/actions/runs/$run/jobs | jq -e '(.jobs | length) == 1 and ([.jobs[0].steps[] | select(.name == "Wait for the specified minute before communicating with the server" and .status == "in_progress")] | length) == 1' >/dev/null
+          gh api --method POST repos/$repo/actions/runs/$run/cancel
+          echo PRICE_WAITING_OBSERVER_CANCEL_REQUESTED
