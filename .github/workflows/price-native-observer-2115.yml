@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   native:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '167bf8c668555dbc27c00360203651dffe2ffa05'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '91c23eb2908920b7bee63705cdfb94d90d8c41d2'
     runs-on: ubuntu-latest
     timeout-minutes: 125
     steps:
@@ -78,6 +78,7 @@ jobs:
                       '45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a',
                       '3e4f565d83660372236485ec628f8bdacd64517381eec6e9e5e5c26726df72e5',
                       'effa88e89d10dc032d5590ec36665e8eafd11dfc009f490812c16b30bfff400c',
+                      'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
                       '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
                       '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
                       '7d2cfb9817073e29fd6fe6df2db1d30eab8704338659c9fbef88d3b837cd56e5',
