@@ -826,6 +826,24 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         self.assertEqual(requested[-1], 'handoff')
         self.assertEqual(actual, [source['main'], source['feed'], dict(source['handoff'], body=revoked)])
 
+    def test_standing_relay_preserves_exact_feed55_grants_for_server_validation(self):
+        policy = self.standing()
+        exact = 'PRICE_NATIVE_FEED55 178cbce4cabe82cc84a6d6b9ccf2f40882987193283d4667bae584ab1ef6b8e3'
+        malformed = 'PRICE_NATIVE_FEED55 invalid'
+        for grants in ([exact], [exact, exact], [exact, malformed]):
+            with self.subTest(grants=grants):
+                status, _, actual, source = self.exercise_authority_protocol(
+                    standing=True, final_permit='\n'.join([policy, *grants]))
+                self.assertEqual(status, 0)
+                self.assertEqual(actual[-1], dict(source['handoff'], body='\n'.join([policy, *grants])))
+
+    def test_legacy_relay_does_not_forward_standing_feed55_grants(self):
+        window = self.window()
+        status, _, actual, source = self.exercise_authority_protocol(
+            final_permit=window + '\nPRICE_NATIVE_FEED55 ' + 'a' * 64)
+        self.assertEqual(status, 0)
+        self.assertEqual(actual[-1], dict(source['handoff'], body=window))
+
     def pending_editor(self, **changes):
         error = 'hook_pending_operation_requires_reconciliation'
         record = dict(ok=False, mode='existing_monitor_post_feed_hook', run_policy='native_timer_saved_monitor',
