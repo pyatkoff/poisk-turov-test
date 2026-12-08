@@ -1,4 +1,4 @@
-name: Read PRICE HOLD minima using the existing offer query
+name: Read the scheduled TOP500 priority receipts
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '4cf261b9c2b394b0f335b23530e7f0e8b312818b'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '292a37cb503e5463756f7c2b8fb13fc0efb7653a'
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -37,7 +37,7 @@ jobs:
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
 
-      - name: Read the two minima with the installed SQL and scope
+      - name: Read the scheduled collection for the 26 priority hotels
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -45,32 +45,50 @@ jobs:
         run: |
           set -euo pipefail
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=2)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/timeout --kill-after=2 30 /usr/bin/python3 -' <<'PY'
-          import json, subprocess
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/timeout --kill-after=2 32 /usr/bin/python3 -' <<'PY'
+          import json, pathlib, subprocess
+          from hashlib import sha256
+
+          base = pathlib.Path('/var/www/anytoour/data')
+          for name in ('last-check','last-collection','last-error'):
+              p = base / 'hotel-price-monitor' / (name+'.json')
+              if p.is_file() and p.resolve(strict=True) == p:
+                  raw = p.read_bytes()
+                  row = json.loads(raw)
+                  print('TOP500_TIMER_FILE', json.dumps({'name':name,'sha256':sha256(raw).hexdigest(),
+                      **{k:row.get(k) for k in ('started_at','finished_at','state','exit')}}), flush=True)
 
           php = r"""
           try {
               require $argv[1].'/db-v1.php';
               require $argv[1].'/hotel-monitor-prices-v1.php';
               $pdo = v2_data_db();
-              $clock = (string) $pdo->query('SELECT NOW()')->fetchColumn();
-              $scope = v2_hmp_request(['tourvisorHotelIds'=>[1582,630],'departureId'=>1,
-                'dateFrom'=>'2026-12-09','dateTo'=>'2027-11-30'], substr($clock,0,10));
-              $q = $pdo->prepare(v2_hmp_offer_sql(count($scope['tourvisorHotelIds'])));
-              $q->execute([...$scope['tourvisorHotelIds'],$scope['departureId'],$scope['dateFrom'],$scope['dateTo']]);
-              $at = gmdate('Y-m-d\TH:i:s\Z');
-              $minima = array_fill_keys($scope['tourvisorHotelIds'], null);
-              foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $row) {
-                  $hotel = (int) $row['hotel_id'];
-                  if ($minima[$hotel] !== null) continue;
-                  $offer = v2_hmp_offer($row, $at);
-                  $minima[$hotel] = array_intersect_key($offer,array_fill_keys(['price','departureDate','observedAtRaw','recordId'],true));
+              $slot = 1796737500;
+              $ids = [1028,1258,1474,1518,1703,1712,2144,2161,2948,2984,7898,11746,12170,
+                  14130,22836,24744,27647,28668,35313,42509,48795,61241,68971,79323,108317,118713];
+              $states = array_fill_keys($ids, []);
+              $q = $pdo->prepare("SELECT id,hotel_ids_json,status,started_at,finished_at FROM tour_matrix_collection_attempts
+                  WHERE departure_id=1 AND criterion='hotel_batch' AND target_key LIKE 'monthly:%'
+                  AND started_at>=FROM_UNIXTIME(?) AND started_at<FROM_UNIXTIME(?) ORDER BY id LIMIT 200");
+              $q->execute([$slot,$slot+1800]);
+              $attempts = $q->fetchAll(PDO::FETCH_ASSOC);
+              foreach ($attempts as $attempt) {
+                  $targets = json_decode($attempt['hotel_ids_json'],true,16,JSON_THROW_ON_ERROR);
+                  foreach (array_intersect($ids,$targets) as $h) {
+                      $states[$h][] = ['attempt_id'=>(int)$attempt['id'],'status'=>$attempt['status']];
+                  }
               }
-              echo json_encode(['at'=>$at, 'supplier_requests'=>0, 'writes'=>0, 'minima'=>$minima],JSON_THROW_ON_ERROR);
+              $q = $pdo->prepare('SELECT DISTINCT o.hotel_id FROM tour_price_observations o WHERE '.v2_hmp_eligible_where(count($ids)));
+              $q->execute([...$ids,1,'2026-12-09','2027-11-30']);
+              $available = array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));
+              sort($available);
+              echo json_encode(['at'=>gmdate('c'),'slot'=>gmdate('c',$slot),'eligible_fresh_hotel_ids'=>$available,
+                  'moscow_batch_attempts'=>count($attempts),'priority_attempts'=>$states,
+                  'supplier_requests'=>0,'writes'=>0],JSON_THROW_ON_ERROR);
           } catch (Throwable $e) { echo '{"state":"unavailable"}'; }
           """
-          data = '/var/www/anytoour/data/www/anytoour.ru/data'
-          p = subprocess.run(['/usr/bin/timeout','--kill-after=2','11','/usr/bin/php','-d','display_errors=0', '-d','log_errors=0','-r',php,data], capture_output=True, timeout=15, check=False)
+          data = str(base / 'www/anytoour.ru/data')
+          p = subprocess.run(['/usr/bin/timeout','--kill-after=2','17','/usr/bin/php','-d','display_errors=0', '-d','log_errors=0','-r',php,data], capture_output=True, timeout=21, check=False)
           result = json.loads(p.stdout) if p.returncode == 0 else {'state':'read_timeout' if p.returncode in (124,137) else 'read_failed'}
-          print('PRICE_HOLD_OFFER_QUERY', json.dumps(result), flush=True)
+          print('TOP500_PRIORITY_READBACK', json.dumps(result), flush=True)
           PY
