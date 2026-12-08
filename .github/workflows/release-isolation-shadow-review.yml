@@ -1,7 +1,7 @@
 name: Release isolation PRICE pin confirmation (review only)
 on:
   push:
-    branches: [review/anytour-release-shadow-pins-20261208]
+    branches: [review/anytour-release-shadow-pins-confirm-20261208]
 permissions:
   contents: read
 jobs:
