@@ -38,8 +38,23 @@ function rollingPhase(bool $enabled, string $day, string $dataset, string $phase
         $emit('error');
         throw $error;
     }
-    $emit('finish', is_int($result) ? ['rows'=>$result] : []);
+    $emit('finish', is_int($result) ? ['rows'=>$result] : (is_array($result) ? $result : []));
     return $result;
+}
+
+function explainRollingQuery(PDO $db, string $day, string $kind, string $phase, string $sql, array $parameters): void
+{
+    try {
+        rollingPhase(true, $day, $kind, $phase, static function () use ($db, $sql, $parameters): array {
+            $statement = $db->prepare('EXPLAIN ' . $sql);
+            $statement->execute($parameters);
+            $fields = array_flip(['table', 'type', 'key', 'rows', 'Extra']);
+            return ['plan'=>array_map(static fn(array $row): array => array_intersect_key($row, $fields),
+                $statement->fetchAll(PDO::FETCH_ASSOC))];
+        });
+    } catch (PDOException) {
+        // A missing plan must not change the existing rehearsal or apply result.
+    }
 }
 
 function snapshotMetadata(array $metadata, int $sourceCount): void
@@ -119,16 +134,32 @@ function compareResult(PDO $db, array $set, string $day, string $kind, bool $dia
     $stage = $set['stage'];
     $identity = sameColumns(['price_date', ...$set['key']]);
     $values = sameColumns($set['columns']);
+    $extraSql = "SELECT COUNT(*) FROM $table old LEFT JOIN $stage incoming ON $identity
+        WHERE old.price_date=? AND incoming.id IS NULL";
+    $changedSql = "SELECT COUNT(*) FROM $stage incoming
+        WHERE NOT EXISTS (SELECT 1 FROM $table old WHERE $identity AND $values)";
+    if ($diagnostics) {
+        explainRollingQuery($db, $day, $kind, 'explain_old_only', $extraSql, [$day]);
+        explainRollingQuery($db, $day, $kind, 'explain_changed', $changedSql, []);
+        try {
+            rollingPhase(true, $day, $kind, 'stored_rows_by_date',
+                static function () use ($db, $table, $day): int {
+                    $statement = $db->prepare("SELECT COUNT(*) FROM $table WHERE price_date=?");
+                    $statement->execute([$day]);
+                    return (int)$statement->fetchColumn();
+                });
+        } catch (PDOException) {
+            // Row counts are supplemental to the comparison and its guards.
+        }
+    }
     $oldOnly = rollingPhase($diagnostics, $day, $kind, 'old_only',
-        static function () use ($db, $table, $stage, $identity, $day): int {
-            $extra = $db->prepare("SELECT COUNT(*) FROM $table old LEFT JOIN $stage incoming ON $identity
-                WHERE old.price_date=? AND incoming.id IS NULL");
+        static function () use ($db, $extraSql, $day): int {
+            $extra = $db->prepare($extraSql);
             $extra->execute([$day]);
             return (int)$extra->fetchColumn();
         });
     $changed = rollingPhase($diagnostics, $day, $kind, 'changed',
-        static fn(): int => (int)$db->query("SELECT COUNT(*) FROM $stage incoming
-            WHERE NOT EXISTS (SELECT 1 FROM $table old WHERE $identity AND $values)")->fetchColumn());
+        static fn(): int => (int)$db->query($changedSql)->fetchColumn());
     return ['old_only'=>$oldOnly, 'changed'=>$changed];
 }
 

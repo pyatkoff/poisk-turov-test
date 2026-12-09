@@ -169,6 +169,9 @@ jobs:
               for phase in ("create_temporary_table", "load_candidate", "verify_candidate_digest", "old_only", "changed"):
                   assert (kind, phase, "start") in rehearsal and (kind, phase, "finish") in rehearsal
               assert rehearsal[kind, "old_only", "finish"]["rows"] == 0
+              assert rehearsal[kind, "explain_old_only", "finish"]["plan"]
+              assert rehearsal[kind, "explain_changed", "finish"]["plan"]
+              assert rehearsal[kind, "stored_rows_by_date", "finish"]["rows"] in (0, 1)
               assert (kind, "publish", "finish") in applied
               assert (kind, "verify_published_digest", "finish") in applied
           assert rehearsal["both", "source_watermark_count", "finish"]["rows"] == 2
