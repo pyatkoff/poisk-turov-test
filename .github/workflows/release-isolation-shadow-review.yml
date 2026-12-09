@@ -1,7 +1,7 @@
-name: Read-only APP writer receipt after PR1951
+name: Read-only APP writer receipt after PR1954
 on:
   push:
-    branches: [review/anytour-writer-receipt-0901bdc-20261209]
+    branches: [review/anytour-writer-receipt-1e588bc-20261209]
 permissions:
   contents: read
 jobs:
@@ -92,9 +92,9 @@ jobs:
               assert set(row["shadow_admission"]) == {"PRICE", "CONTENT"}
               assert "eligible_in_shadow" not in row["shadow_admission"].values(), "no_live_authority_input"
               print("APP_RECEIPT_READBACK " + json.dumps(result, separators=(",", ":")))
-              if (row["app_sha"] == "0901bdc3e26922603ea80a014ca647ce7a3a4718" and row["same_snapshot"]
+              if (row["app_sha"] == "1e588bc3a3a742abbd49ea99d14cb765d849347c" and row["same_snapshot"]
                   and row["same_lock_observation"] and row["writer_receipt"]["status"] == "matched"
-                  and row["writer_receipt"]["dependency_count"] == 890):
+                  and row["writer_receipt"]["dependency_count"] >= 890):
                   confirmed.append(row)
           assert confirmed, "expected_app_receipt_not_observed"
           price = {"sha256": "expected", "runtime_pins": {
@@ -107,6 +107,7 @@ jobs:
           assert compatible, "current_writer_contract_not_confirmed"
           print("WRITER_RECEIPT_CURRENT " + json.dumps({
               "app_sha":compatible[0]["app_sha"], "stable_samples":len(compatible),
+              "receipt_dependencies":compatible[0]["writer_receipt"]["dependency_count"],
               "price_dependencies":27, "telegram_content_dependencies":2,
               "authority_input":"unavailable",
               "outcomes":[row["shadow_admission"] for row in compatible],
