@@ -1,4 +1,4 @@
-name: Read the original PRICE marker and current saved manifest
+name: Continue read-only PRICE journal digest verification
 on:
   push:
     branches: ['ops/price-pilot-sample-20261127']
@@ -10,11 +10,11 @@ concurrency:
   cancel-in-progress: false
 jobs:
   reconcile:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '1a9b79882ff52f8f565dea90dfc41e0e48f86150'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'b813e40148f613a3fe253daebde5ecfa8c520db2'
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 14
     steps:
-      - name: Read eligibility of the exact saved manifest
+      - name: Read remaining production digests while the publisher is idle
         shell: bash
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
@@ -52,7 +52,7 @@ jobs:
           
           UTC = dt.timezone.utc
           release = "83f83d59bf8a1a4db69b3f3bde92c1e79b23f380"
-          deadline = dt.datetime.fromisoformat("2026-12-09T15:00:00+00:00")
+          deadline = dt.datetime.fromisoformat("2026-12-09T14:45:00+00:00")
           incident_first = dt.datetime.fromisoformat("2026-12-05T23:59:54+00:00")
           incident_last = dt.datetime.fromisoformat("2026-12-06T00:00:24+00:00")
           
@@ -128,29 +128,34 @@ jobs:
               spec = importlib.util.spec_from_file_location("stock_price_publication", package / "rolling-publication.py")
               price = importlib.util.module_from_spec(spec)
               spec.loader.exec_module(price)
-              today = now().date()
-              today_key = today.isoformat()
-              dates = price.resolve_window(today, None)
-              with tempfile.TemporaryDirectory(prefix="price-reconcile-", dir=state) as workname:
-                  work = pathlib.Path(workname)
-                  key = state / "return_ed25519"
-                  check(price.private_file(key), "return_access_unavailable")
-                  host_key = (package / "return-vps-host-key.pub").read_text().strip()
-                  check(re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/=]+", host_key) is not None, "return_host_pin_invalid")
-                  hosts = work / "known_hosts"
-                  hosts.write_text(f"{price.VPS} {host_key}\n")
-                  transfer = price.Transfer(key, hosts)
-                  today_manifest = transfer.manifest(today_key)
-                  checked = now()
-                  generated = dt.datetime.fromisoformat(today_manifest["generated_at"].replace("Z", "+00:00"))
-                  age = (checked - generated).total_seconds()
-                  print("PRICE_RECONCILE_MANIFEST_READ " + json.dumps({
-                      "date":today_key, "generated_at":generated.isoformat(), "checked_at":checked.isoformat(),
-                      "age_seconds":age, "eligible":0 <= age < 7200,
-                      "coarse_groups":today_manifest["coarse"]["groups"], "exact_groups":today_manifest["groups"]
-                  }), flush=True)
-                  price.fresh_today(today_manifest, checked)
-                  print("PRICE_RECONCILE_MANIFEST_ELIGIBLE", flush=True)
+              config = data / "db-v1.php"
+              def compare_database(day, sets, preflight):
+                  timeout = min(190, (deadline - now()).total_seconds()) if preflight else 110
+                  check(timeout > 0, "preflight_window_expired")
+                  try:
+                      result = subprocess.run(
+                          ["php", str(package / "rolling-digest.php"), str(config), day],
+                          check=True, capture_output=True, timeout=timeout,
+                      )
+                  except subprocess.TimeoutExpired:
+                      raise SystemExit("PRICE_RECONCILE_STOP digest_timed_out_date=" + day)
+                  reference = json.loads(result.stdout)
+                  expected = {"date":day, **sets["exact"], "coarse":sets["coarse"]}
+                  check(reference.get("date") == day and
+                        price.snapshot_identity(reference) == price.snapshot_identity(expected),
+                        "production_journal_mismatch_date=" + day)
+                  print("PRICE_RECONCILE_DIGEST_VERIFIED date=" + day, flush=True)
+              check(hashlib.sha256(before).hexdigest() == "e4f220d577868abdf6970b171b1e2799d1cb2f5f8275c3f5800e6afcc20da51e",
+                    "publication_journal_changed_since_verified_prefix")
+              print("PRICE_RECONCILE_JOURNAL_CHECKPOINT run=48318169625 verified_through=2026-11-24", flush=True)
+              for day, sets in sorted(previous.items()):
+                  if day <= "2026-11-24":
+                      continue
+                  check(dt.date.fromisoformat(day).isoformat() == day and set(sets) == {"exact", "coarse"},
+                        "invalid_publication_journal_date")
+                  compare_database(day, sets, preflight=True)
+              print("PRICE_RECONCILE_DIGEST_TAIL_COMPLETE verified_through=2026-12-05", flush=True)
+          
           finally:
               os.close(publication_lock)
               os.close(dispatch_lock)
