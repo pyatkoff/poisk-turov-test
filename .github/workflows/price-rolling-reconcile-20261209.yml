@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   reconcile:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'f799849a74058492185b52c8218541201a27d99b'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '8bdf7c4e8de4cb02b50178060753bad62663659e'
     runs-on: ubuntu-latest
     timeout-minutes: 32
     steps:
@@ -129,10 +129,26 @@ jobs:
               price = importlib.util.module_from_spec(spec)
               spec.loader.exec_module(price)
               config = data / "db-v1.php"
+              def compare_database(day, sets, preflight):
+                  timeout = min(110, (deadline - now()).total_seconds()) if preflight else 110
+                  check(timeout > 0, "preflight_window_expired")
+                  try:
+                      result = subprocess.run(
+                          ["php", str(package / "rolling-digest.php"), str(config), day],
+                          check=True, capture_output=True, timeout=timeout,
+                      )
+                  except subprocess.TimeoutExpired:
+                      raise SystemExit("PRICE_RECONCILE_STOP digest_timed_out_date=" + day)
+                  reference = json.loads(result.stdout)
+                  expected = {"date":day, **sets["exact"], "coarse":sets["coarse"]}
+                  check(reference.get("date") == day and
+                        price.snapshot_identity(reference) == price.snapshot_identity(expected),
+                        "production_journal_mismatch_date=" + day)
+                  print("PRICE_RECONCILE_DIGEST_VERIFIED date=" + day, flush=True)
               for day, sets in sorted(previous.items()):
                   check(dt.date.fromisoformat(day).isoformat() == day and set(sets) == {"exact", "coarse"},
                         "invalid_publication_journal_date")
-                  price.compare_reference(config, day, {"date":day, **sets["exact"], "coarse":sets["coarse"]})
+                  compare_database(day, sets, preflight=True)
               print("PRICE_RECONCILE_JOURNAL_PARITY dates=31 datasets=62", flush=True)
           
               today = now().date()
@@ -220,7 +236,7 @@ jobs:
                     "post_publication_window_mismatch")
               for day, sets in sorted(updated["dates"].items()):
                   check(set(sets) == {"exact", "coarse"}, "invalid_post_publication_journal")
-                  price.compare_reference(config, day, {"date":day, **sets["exact"], "coarse":sets["coarse"]})
+                  compare_database(day, sets, preflight=False)
               print("PRICE_RECONCILE_VERIFIED " + json.dumps({
                   "release":release, "date_count":len(dates), "datasets_verified":2*len(dates),
                   "first_date":dates[0], "last_date":dates[-1],
