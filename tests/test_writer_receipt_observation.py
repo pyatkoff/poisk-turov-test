@@ -103,6 +103,20 @@ class WriterReceiptObservation(unittest.TestCase):
             self.assertEqual(probe.price_runtime_pins(package, receipt_pins, overlap),
                              {"state": "unavailable"})
 
+    def test_updated_price_uses_its_installed_pins_without_a_candidate_override(self):
+        package = b"sealed fixture"
+        digest = hashlib.sha256(package).hexdigest()
+        pins = self.record["dependencies_sha256"]
+        matched = {"state": "matched", "matched": 27, "receipt_matched": 27}
+        with patch.object(probe, "UPDATED_PRICE", digest), patch.object(probe, "sealed_read", return_value=(package, None)), \
+                patch.object(probe, "price_runtime_pins", return_value=matched) as compare:
+            self.assertEqual(probe.price_seal(pins, digest), {"sha256": "expected", "runtime_pins": matched})
+            compare.assert_called_once_with(package, pins, probe.PRICE_PROMOTED_PINS)
+        with patch.object(probe, "sealed_read", return_value=(package, None)):
+            self.assertEqual(probe.price_seal(pins, digest), {
+                "sha256": "expected", "runtime_pins": {"state": "unbound_promoted_profile"},
+            })
+
     def test_content_requires_independent_approved_pins(self):
         app = self.root / "app"
         (app / "services").mkdir(parents=True)

@@ -38,7 +38,8 @@ ROLES = {
     b"structured_runtime_log_smoke.php": "runtime_log_smoke",
 }
 EXPECTED_PRICE = "7ef9ab94482470655f3ef1a0d1ac3c99bc83ae3b862ba1646af91bda16ed32d5"
-# Exact promoted-tail pins verified by the installer for this PRICE package.
+UPDATED_PRICE = "add77da5702a16c16227a50f5c49e28a40b382d0a0d579192675bb1eaf516adf"
+# Exact promoted-tail pins verified by the installer for both approved packages.
 PRICE_PROMOTED_PINS = {
     "services/PromotedHotelPriceMaintenance.php": "d317d34587c69c0d24b07d2d2478ca61a3c5e37e",
     "services/PromotedHotelPriceWriter.php": "3f0eab4a96af1396bf45b4df6174c9514f9d4537",
@@ -276,11 +277,12 @@ def price_seal(receipt_pins, expected_price):
         raw, _ = sealed_read(PRICE, 8_000_000)
         if hashlib.sha256(raw).hexdigest() != expected_price:
             return "different"
-        if expected_price != EXPECTED_PRICE:
+        if expected_price not in (EXPECTED_PRICE, UPDATED_PRICE):
             return {"sha256": "expected", "runtime_pins": {"state": "unbound_promoted_profile"}}
-        return {"sha256": "expected",
-                "runtime_pins": price_runtime_pins(raw, receipt_pins, PRICE_PROMOTED_PINS),
-                "candidate_runtime_pins": price_runtime_pins(raw, receipt_pins, PRICE_PROMOTED_PINS, candidate=True)}
+        result = {"sha256": "expected", "runtime_pins": price_runtime_pins(raw, receipt_pins, PRICE_PROMOTED_PINS)}
+        if expected_price == EXPECTED_PRICE:
+            result["candidate_runtime_pins"] = price_runtime_pins(raw, receipt_pins, PRICE_PROMOTED_PINS, candidate=True)
+        return result
     except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
         return "unavailable"
 
