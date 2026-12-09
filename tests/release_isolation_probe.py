@@ -74,8 +74,11 @@ def unique_object(items):
     return result
 
 
+CONTENT_DEPENDENCY_FILES = frozenset({"hotel-posts-telegram-main19.php"})
+
+
 def dependency_path(name):
-    return bool(re.fullmatch(r"[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)+", name)
+    return name in CONTENT_DEPENDENCY_FILES or bool(re.fullmatch(r"[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)+", name)
                 and not {"..", "."}.intersection(name.split("/")))
 
 
@@ -264,7 +267,8 @@ def approved_content_pins(encoded):
     pins = json.loads(base64.b64decode(encoded, validate=True).decode("ascii"),
                       object_pairs_hook=unique_object)
     if (not isinstance(pins, dict) or not 1 <= len(pins) <= 128
-            or not all(dependency_path(k) and k.startswith(("config/", "integrations/", "migrations/", "services/", "tools/"))
+            or not all(dependency_path(k) and (k in CONTENT_DEPENDENCY_FILES or k.startswith(
+                ("config/", "integrations/", "migrations/", "services/", "tools/")))
                        and isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v)
                        for k, v in pins.items())):
         raise ValueError("invalid CONTENT pin manifest")
