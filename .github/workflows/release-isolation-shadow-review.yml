@@ -24,6 +24,13 @@ jobs:
           ref: 485af648a598a9ee414a24f2312c1d290686899d
           path: runtime
           persist-credentials: false
+      - name: Check out the updated PRICE source pins
+        uses: actions/checkout@v4
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: 07c7ca2aedfac881333bcdaf30dc7037375af7ea
+          path: candidate-source
+          persist-credentials: false
       - name: Rebuild the approved bundle and verify the candidate pins
         shell: bash
         run: |
@@ -64,7 +71,7 @@ jobs:
               editor = editor.replace(anchor, value)
               pins[name] = actual[name]
           replacement = {
-              'HOOK_RUNTIME_PINS_B64': base64.b64encode(json.dumps(pins, separators=(',', ':')).encode()).decode(),
+              'HOOK_RUNTIME_PINS_B64': base64.b64encode(json.dumps(pins).encode()).decode(),
               'HOOK_EDITOR_B64': base64.b64encode(editor).decode(),
           }
           candidate = old
@@ -80,6 +87,9 @@ jobs:
               'app_head':'485af648a598a9ee414a24f2312c1d290686899d', 'confirmed_pins':len(actual), 'changed_pins':sorted(changed),
               'pairs':new['HOOK_ROSTER_COUNT'], 'production_writes':0}))
           PY
+          python3 "candidate-source/$ops/build-monitor-price-hook.py" "$RUNNER_TEMP/rebuilt-price-candidate.php"
+          cmp "$RUNNER_TEMP/price-candidate.php" "$RUNNER_TEMP/rebuilt-price-candidate.php"
+          php "candidate-source/$ops/test-monitor-price-hook.php"
           php -l "$RUNNER_TEMP/price-candidate.php"
           php "original/$ops/test-monitor-price-reliability.php"
           php "original/$ops/test-monitor-price-driver-reliability.php"
