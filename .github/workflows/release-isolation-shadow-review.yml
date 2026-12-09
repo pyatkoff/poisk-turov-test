@@ -1,7 +1,7 @@
-name: Offline native PRICE and CONTENT admission replay
+name: Offline native migration and permission refusal replay
 on:
   push:
-    branches: [review/anytour-native-admission-replay-20261209]
+    branches: [review/anytour-native-release-refusals-20261209]
 permissions:
   contents: read
 jobs:
@@ -20,3 +20,4 @@ jobs:
           php -l tests/fixtures/release_legacy_runtime.php
           python3 -B tests/test_writer_receipt_observation.py -v
           python3 -B tests/test_release_legacy_runtime.py -v
+          python3 -B tests/test_release_pending_revocation.py -v
