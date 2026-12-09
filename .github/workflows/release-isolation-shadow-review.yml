@@ -1,7 +1,7 @@
-name: Read-only pair installed PRICE and verified pin candidate
+name: Read the installed APP receipt and PRICE and CONTENT contracts
 on:
   push:
-    branches: [review/anytour-price-registry-fixed-shadow-db07796]
+    branches: [review/anytour-price-content-app-receipt-0901bdc3]
 permissions:
   contents: read
 jobs:
@@ -65,7 +65,7 @@ jobs:
           timeout 45 ssh -T -i "$work/identity" -o BatchMode=yes -o IdentitiesOnly=yes \
               -o ConnectTimeout=8 -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
               -o UserKnownHostsFile="$work/known_hosts" -o ClearAllForwardings=yes \
-              "$SHADOW_USER@$SHADOW_HOST" '/usr/bin/python3 -I -B - --content-pins-b64 eyJob3RlbC1wb3N0cy10ZWxlZ3JhbS1tYWluMTkucGhwIjoiZWIwYjQyMjJjMDdiMDAwN2VkYTliNDMxMmY2MWYwNWM3M2ZlY2NhMzYwYWMzNjFiMTQxZDk1ODBhNGVkZjQ2MiIsInRvb2xzL2FueXRvdXJfZXhpc3RpbmdfcG9zdF9iYXRjaC5waHAiOiJmMTEwZWY4MmM4NGI2MWQ3YWQ5MDFjYzZiYWU4NGRmYmZlYThlOGVkOGY0NWZlM2QxYTViOWU2OWM1YjVlMjA4In0=' \
+              "$SHADOW_USER@$SHADOW_HOST" '/usr/bin/python3 -I -B - --price-sha256 add77da5702a16c16227a50f5c49e28a40b382d0a0d579192675bb1eaf516adf --content-pins-b64 eyJob3RlbC1wb3N0cy10ZWxlZ3JhbS1tYWluMTkucGhwIjoiZWIwYjQyMjJjMDdiMDAwN2VkYTliNDMxMmY2MWYwNWM3M2ZlY2NhMzYwYWMzNjFiMTQxZDk1ODBhNGVkZjQ2MiIsInRvb2xzL2FueXRvdXJfZXhpc3RpbmdfcG9zdF9iYXRjaC5waHAiOiJmMTEwZWY4MmM4NGI2MWQ3YWQ5MDFjYzZiYWU4NGRmYmZlYThlOGVkOGY0NWZlM2QxYTViOWU2OWM1YjVlMjA4In0=' \
               < tests/release_isolation_probe.py > "$work/observations" 2> "$work/transport-error" || rc=$?
           if [[ "$rc" -ne 0 ]]; then
             echo "release_shadow_exit=$rc"
@@ -92,27 +92,23 @@ jobs:
               assert set(row["shadow_admission"]) == {"PRICE", "CONTENT"}
               assert "eligible_in_shadow" not in row["shadow_admission"].values(), "no_live_authority_input"
               print("APP_RECEIPT_READBACK " + json.dumps(result, separators=(",", ":")))
-              if (row["app_sha"] == "db07796cfe423d6b6af0d4daa0907084b87c3dbc" and row["same_snapshot"]
-                  and row["same_lock_observation"] and row["writer_receipt"]["status"] == "matched"
-                  and row["writer_receipt"]["dependency_count"] == 890):
+              if (row["app_sha"] == "0901bdc3e26922603ea80a014ca647ce7a3a4718"
+                  and row["same_snapshot"] and row["same_lock_observation"]
+                  and row["writer_receipt"] == {
+                      "status": "matched",
+                      "sha256": "edde5785791d960fca6af347847a5ba40098cca5c780c83c198e4888db64580e",
+                      "dependency_count": 890,
+                  }):
                   confirmed.append(row)
           assert confirmed, "expected_app_receipt_not_observed"
           price = {"sha256": "expected", "runtime_pins": {
               "state": "matched", "matched": 27, "receipt_matched": 27}}
           content = {"status": "matched", "installed_matched": 2, "receipt_matched": 2, "expected": 2}
-          matches = [row for row in confirmed if row["price_package"] == price and row["content_contract"] == content]
-          changed = [row["price_package"]["runtime_pins"] for row in confirmed
-                     if row["price_package"].get("runtime_pins", {}).get("state") == "changed"]
-          assert len(changed) == len(confirmed) and changed and all(item == changed[0] for item in changed)
-          assert changed[0]["changed_files"] == ["services/ChannelPostRegistryService.php"] and not changed[0]["unreadable_files"]
           for row in confirmed:
-              package = row["price_package"]
-              assert package["candidate_runtime_pins"] == {"state":"matched","matched":27,"receipt_matched":27}
-              assert row["shadow_admission"] == {"PRICE":"contract_changed","CONTENT":"authority_unconfirmed"}
-              print("APP_PRICE_PIN_PAIR " + json.dumps({
-                  "sequence":row["sequence"], "app_sha":row["app_sha"],
-                  "old":package["runtime_pins"], "candidate":package["candidate_runtime_pins"],
-                  "candidate_sha256":"add77da5702a16c16227a50f5c49e28a40b382d0a0d579192675bb1eaf516adf",
-                  "authority":"unconfirmed"
-              }, separators=(",", ":")))
+              assert row["price_package"] == price, "installed_price_contract_changed"
+              assert row["content_contract"] == content, "installed_content_contract_changed"
+              assert set(row["shadow_admission"].values()) <= {
+                  "authority_unconfirmed", "journal_busy", "lock_observation_unconfirmed"
+              }, "unexpected_shadow_admission"
+          print("APP_RECEIPT_CONTRACTS_MATCHED observations=" + str(len(confirmed)))
           PY
