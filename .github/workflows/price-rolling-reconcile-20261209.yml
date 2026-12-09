@@ -1,4 +1,4 @@
-name: Rehearse exact rolling PRICE candidates without publishing
+name: Reconcile rolling PRICE after a five-day rehearsal
 on:
   push:
     branches: ['ops/price-pilot-sample-20261127']
@@ -10,9 +10,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   reconcile:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'b75699ca03c351ad89b700a41ba64d016fdca251'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'c410b5bc00bc11bc20c63de0edace4932912df0d'
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    timeout-minutes: 28
     steps:
       - name: Rehearse saved candidates under both server locks
         shell: bash
@@ -53,7 +53,7 @@ jobs:
           
           UTC = dt.timezone.utc
           release = "83f83d59bf8a1a4db69b3f3bde92c1e79b23f380"
-          deadline = dt.datetime.fromisoformat("2026-12-09T14:47:00+00:00")
+          deadline = dt.datetime.fromisoformat("2026-12-09T15:55:00+00:00")
           incident_first = dt.datetime.fromisoformat("2026-12-05T23:59:54+00:00")
           incident_last = dt.datetime.fromisoformat("2026-12-06T00:00:24+00:00")
           
@@ -87,6 +87,7 @@ jobs:
           journal = state / "publication.json"
           archive = state / "publication-pending.reconciled-20261206"
           dispatcher = state / "dispatch-rolling-price.sh"
+          start_cutoff = deadline - dt.timedelta(seconds=805)
           check(account.pw_name == "anytoour" and pathlib.Path.home() == home, "unexpected_account")
           check(all(p.is_dir() and not p.is_symlink() and p.stat().st_uid == os.getuid()
                     for p in (state, state / "releases", package)), "unexpected_release_directory")
@@ -102,6 +103,15 @@ jobs:
                   raise SystemExit("PRICE_RECONCILE_STOP " + name + "_busy")
               return fd
           
+          publisher = data.parent.parent.parent / "channel-post-operations" / "monitor-price-after-collection-v1.jsonl"
+          publisher_fd = os.open(publisher, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+          publisher_stat = os.fstat(publisher_fd)
+          check(stat.S_ISREG(publisher_stat.st_mode) and publisher_stat.st_uid == os.getuid(), "publisher_journal_ownership")
+          try:
+              fcntl.flock(publisher_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+          except BlockingIOError:
+              raise SystemExit("PRICE_RECONCILE_STOP price_publisher_busy")
+
           dispatch_lock = open_lock("dispatch.lock")
           publication_lock = open_lock("publication.lock")
           try:
@@ -116,6 +126,9 @@ jobs:
               for name, blob in {"rolling-publication.py":"d7c7a23d805110112569d4b2d5265f50f9a82678","rolling-digest.php":"41c3b9868fce6f036b24be5170ec9e3173388dc5","apply-rolling-result.php":"e87141693521713e60c9a61d75d3ba83222e3058","return-vps-host-key.pub":"c69fdb118087b80ed4baf968a4bb7d9a49ec5cee"}.items():
                   check(git_blob(package / name) == blob, name + "_changed")
               before = file_bytes(journal, 262144, private=True)
+              check(hashlib.sha256(expected_marker).hexdigest() == "0a941517a7e7604f55be87517e4647eb3f4caa6b8a205f2ab8838b07ed5d69cb", "original_marker_hash_mismatch")
+              check(now() < start_cutoff, "insufficient_time_for_dispatch")
+              print("PRICE_RECONCILE_PUBLISHER_FREE", flush=True)
               record = json.loads(before)
               previous = record.get("dates")
               check(record.get("version") == 1 and isinstance(previous, dict) and len(previous) == 31,
@@ -135,7 +148,9 @@ jobs:
               print("PRICE_RECONCILE_JOURNAL_PARITY_CHECKPOINT runs=48318169625,48325092508 dates=31 datasets=62", flush=True)
               today = now().date()
               today_key = today.isoformat()
+              check(today_key == "2026-12-09", "calendar_day_changed")
               dates = price.resolve_window(today, None)
+              rehearsal_dates = dates[-5:]
               with tempfile.TemporaryDirectory(prefix="price-reconcile-", dir=state) as workname:
                   work = pathlib.Path(workname)
                   key = state / "return_ed25519"
@@ -153,12 +168,14 @@ jobs:
                       "source":today_manifest["source"]
                   }), flush=True)
                   for day in dates:
-                      check(now() < deadline and now().date() == today, "preflight_window_expired")
+                      check(now() < start_cutoff and now().date() == today, "preflight_window_expired")
                       if day not in planned:
                           planned[day] = transfer.manifest(day)
-                  changed = []
-                  for day in dates:
-                      check(now() < deadline and now().date() == today, "preflight_window_expired")
+                  changed = [day for day in dates if previous.get(day) != price.snapshot_identity(planned[day])]
+                  print("PRICE_RECONCILE_WINDOW " + json.dumps({"rehearsal_days":rehearsal_dates, "changed_days":changed, "stock_dispatch_days":len(dates)}), flush=True)
+                  check(set(changed).issubset(rehearsal_dates), "changed_manifests_outside_rehearsed_window")
+                  for day in rehearsal_dates:
+                      check(now() < start_cutoff and now().date() == today, "preflight_window_expired")
                       manifest = planned[day]
                       if previous.get(day) == price.snapshot_identity(manifest):
                           continue
@@ -168,8 +185,8 @@ jobs:
                       check(set(datasets) == {"coarse", "exact"} and all(
                           results.get("old_only") == 0 for results in datasets.values()
                       ), "would_remove_history")
-                      changed.append(day)
-                  check(now() < deadline and now().date() == today, "start_window_expired")
+                      print("PRICE_RECONCILE_DAY_OK date=" + day, flush=True)
+                  check(now() < start_cutoff and now().date() == today, "start_window_expired")
                   stable_current = transfer.manifest(today_key)
                   price.fresh_today(stable_current, now())
                   check(stable_current == today_manifest, "current_manifest_changed_during_preflight")
@@ -177,8 +194,8 @@ jobs:
                   check(file_bytes(marker, 256, private=True) == expected_marker, "pending_changed")
                   check(file_bytes(active, 128, private=True) == (release + "\n").encode(), "active_release_changed")
                   check(not os.path.lexists(archive), "archive_already_exists")
-                  check(now() < deadline and now().date() == today, "start_window_expired")
-                  print("PRICE_RECONCILE_PREFLIGHT_OK " + json.dumps({"target_days":dates,"changed_days":changed}), flush=True)
+                  check(now() < start_cutoff and now().date() == today, "start_window_expired")
+                  print("PRICE_RECONCILE_PREFLIGHT_OK " + json.dumps({"target_days":rehearsal_dates,"changed_days":changed}), flush=True)
                   plan_digest = hashlib.sha256(json.dumps(planned, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
                   print("PRICE_RECONCILE_REHEARSAL_VERIFIED " + json.dumps({
                       "manifest_set_sha256": plan_digest, "changed_days": changed,
@@ -186,7 +203,54 @@ jobs:
                       "journal_sha256": hashlib.sha256(before).hexdigest(),
                       "original_marker_sha256": hashlib.sha256(expected_marker).hexdigest()
                   }), flush=True)
+                  check(now() < start_cutoff, "insufficient_time_for_dispatch")
+                  os.link(marker, archive, follow_symlinks=False)
+                  check(file_bytes(archive, 256, private=True) == expected_marker and os.path.samefile(marker, archive),
+                        "archive_verification_failed")
+                  marker.unlink()
+                  sync_dir = os.open(state, os.O_RDONLY | os.O_DIRECTORY)
+                  try:
+                      os.fsync(sync_dir)
+                  finally:
+                      os.close(sync_dir)
+                  print("PRICE_RECONCILE_ARCHIVED " + archive.name, flush=True)
           finally:
               os.close(publication_lock)
               os.close(dispatch_lock)
+          
+          # The stock dispatcher reacquires these locks and applies only changed manifests.
+          # Its active-release branch always checks the 31-day calendar.
+          with subprocess.Popen(["bash", str(dispatcher), str(data), "both", "5"],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as proc:
+              lines = []
+              for line in proc.stdout:
+                  if line.startswith(("PRICE_ROLLING_", "PRICE_PUBLICATION_", "PRICE_DISPATCH_")):
+                      print(line, end="", flush=True)
+                      lines.append(line.rstrip("\n"))
+              status = proc.wait()
+          check(status == 0, f"dispatcher_exit_{status}")
+          check(any(line.startswith("PRICE_PUBLICATION_OK days=31 ") for line in lines), "publication_terminal_missing")
+          check(f"PRICE_DISPATCH_REMOTE_OK release={release} caller=both" in lines, "dispatcher_terminal_missing")
+          
+          dispatch_lock = open_lock("dispatch.lock")
+          publication_lock = open_lock("publication.lock")
+          try:
+              check(not os.path.lexists(marker), "new_pending_present")
+              check(file_bytes(archive, 256, private=True) == expected_marker, "archived_evidence_changed")
+              after = file_bytes(journal, 262144, private=True)
+              updated = json.loads(after)
+              check(updated.get("version") == 1 and set(updated.get("dates", {})) == set(dates),
+                    "post_publication_window_mismatch")
+              for day in dates:
+                  check(updated["dates"][day] == price.snapshot_identity(planned[day]),
+                        "post_publication_snapshot_mismatch_date=" + day)
+              print("PRICE_RECONCILE_VERIFIED " + json.dumps({
+                  "first_checked_date":"2026-12-06", "last_checked_date":today_key,
+                  "changed_days":changed, "journal_changed":after != before,
+                  "pending":False, "archived":archive.name
+              }), flush=True)
+          finally:
+              os.close(publication_lock)
+              os.close(dispatch_lock)
+              os.close(publisher_fd)
           PRICE_RECONCILE
