@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   reconcile:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '0d6fa7550767f9ef8c991ee8e743647b7ca6964e'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '450427e4447ea9f363cca860955ba2139c69f744'
     runs-on: ubuntu-latest
     timeout-minutes: 115
     steps:
@@ -40,7 +40,8 @@ jobs:
           
           def api(path):
               return subprocess.check_output(
-                  ["gh", "api", f"repos/{REPO}/{path}"], encoding="utf-8", timeout=20
+                  ["gh", "api", "--allow-escape-sequences", f"repos/{REPO}/{path}"],
+                  encoding="utf-8", timeout=20
               )
           
           
