@@ -1,22 +1,147 @@
-name: Reconcile rolling PRICE after a five-day rehearsal
+name: Profile the original rolling PRICE rehearsal after the 19:00 cycle
 on:
   push:
     branches: ['ops/price-pilot-sample-20261127']
     paths: ['.github/workflows/price-rolling-reconcile-20261209.yml']
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: anytour-price-rollup-production
   cancel-in-progress: false
 jobs:
   reconcile:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '1616fb61175e061167e781c7a4cdecb01502ada6'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '0d6fa7550767f9ef8c991ee8e743647b7ca6964e'
     runs-on: ubuntu-latest
-    timeout-minutes: 28
+    timeout-minutes: 115
     steps:
-      - name: Rehearse saved candidates under both server locks
+      - name: Wait for the original TOP500 observer and its exact publisher
+        id: original
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B - <<'PRICE_WAIT'
+          import base64
+          import datetime as dt
+          import json
+          import os
+          import re
+          import subprocess
+          import time
+          
+          
+          UTC = dt.timezone.utc
+          OBSERVER_RUN = 48336227671
+          OBSERVATION_SLOT = dt.datetime.fromisoformat("2026-12-09T16:00:00+00:00")
+          STOP_WAITING = OBSERVATION_SLOT + dt.timedelta(minutes=75)
+          REPO = "pyatkoff/poisk-turov-test"
+          
+          
+          def api(path):
+              return subprocess.check_output(
+                  ["gh", "api", f"repos/{REPO}/{path}"], encoding="utf-8", timeout=20
+              )
+          
+          
+          def get(path):
+              return json.loads(api(path))
+          
+          
+          def utc(value):
+              return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+          
+          
+          def stop(reason):
+              raise SystemExit("PRICE_REHEARSE_WAIT_STOP " + reason)
+          
+          
+          def wait_for_original_observer():
+              while dt.datetime.now(UTC) < STOP_WAITING:
+                  run = get(f"actions/runs/{OBSERVER_RUN}")
+                  if run["status"] != "completed":
+                      time.sleep(20)
+                      continue
+                  if run["conclusion"] != "success" or run["run_attempt"] != 1:
+                      stop("original_observer_did_not_complete_successfully")
+                  jobs = get(f"actions/runs/{OBSERVER_RUN}/jobs")["jobs"]
+                  if len(jobs) != 1 or jobs[0]["name"] != "native" or jobs[0]["conclusion"] != "success":
+                      stop("original_observer_job_unproved")
+                  log = api(f"actions/jobs/{jobs[0]['id']}/logs")
+                  matches = re.findall(r"^\S+ NATIVE_SLOT_TERMINAL (\{.*\})\s*$", log, re.M)
+                  if len(matches) != 1:
+                      stop("original_observer_receipt_missing")
+                  receipt = json.loads(matches[0])
+                  began, finished = utc(receipt["started_at"]), utc(receipt["finished_at"])
+                  if not (OBSERVATION_SLOT <= began < OBSERVATION_SLOT + dt.timedelta(minutes=1)
+                          and began < finished and receipt["sql_busy"] is False
+                          and receipt["source_counts_usable"]
+                          and (receipt["state"], receipt["exit"]) in (("collected", 0), ("partial", 2))):
+                      stop("original_observer_receipt_unproved")
+                  if not re.fullmatch(r"[a-f0-9]{64}", receipt["original_sha256"]):
+                      stop("invalid_native_receipt_sha")
+                  return receipt, finished
+              stop("original_observer_not_terminal")
+          
+          
+          def wait_for_matching_writer(receipt, finished):
+              checked = set()
+              matches = {}
+              while dt.datetime.now(UTC) < STOP_WAITING:
+                  created = finished.strftime("%Y-%m-%dT%H:%M:%SZ")
+                  result = get("actions/workflows/346454799/runs"
+                               f"?branch=main&event=workflow_run&created=%3E%3D{created}&per_page=50")
+                  runs = result["workflow_runs"]
+                  if len(runs) != result["total_count"]:
+                      stop("writer_list_incomplete")
+                  unfinished = False
+                  for run in runs:
+                      if run["status"] != "completed":
+                          unfinished = True
+                          continue
+                      if run["id"] in checked:
+                          continue
+                      jobs = get(f"actions/runs/{run['id']}/jobs")["jobs"]
+                      candidates = [job for job in jobs if job["name"] == "collect-production"
+                                    and job.get("started_at") and job["conclusion"] != "skipped"]
+                      for job in candidates:
+                          log = api(f"actions/jobs/{job['id']}/logs")
+                          if receipt["original_sha256"] in log:
+                              matches[run["id"]] = (run, job)
+                      checked.add(run["id"])
+                  if len(matches) > 1:
+                      stop("multiple_native_writers")
+                  if matches and not unfinished:
+                      run, job = next(iter(matches.values()))
+                      if run["run_attempt"] != 1:
+                          stop("writer_coordination_not_clear")
+                      return run["id"], job["id"]
+                  if dt.datetime.now(UTC) > finished + dt.timedelta(minutes=14) and not unfinished:
+                      stop("matching_native_writer_receipt_missing")
+                  time.sleep(20)
+              stop("matching_native_writer_not_terminal")
+          
+          
+          receipt, collection_finished = wait_for_original_observer()
+          writer_id, writer_job = wait_for_matching_writer(receipt, collection_finished)
+          check_every = 15 * 60
+          eligible_after = int(collection_finished.timestamp()) + 65 * 60
+          next_slot = (eligible_after + check_every - 1) // check_every * check_every
+          deadline = next_slot - 5 * 60
+          if time.time() + 470 >= deadline:
+              stop("not_enough_time_before_next_native_collection")
+          print("PRICE_REHEARSE_ORIGINAL_WRITER_TERMINAL " + json.dumps(
+              {"observer_run": OBSERVER_RUN, "writer_run": writer_id, "writer_job": writer_job,
+               "source_sha256": receipt["original_sha256"], "deadline_epoch": deadline},
+              separators=(",", ":")
+          ), flush=True)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"deadline={deadline}", file=output)
+          PRICE_WAIT
+      - name: Profile one candidate date under the existing server locks
+        shell: bash
+        env:
+          PROFILE_DEADLINE: ${{ steps.original.outputs.deadline }}
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
           DEPLOY_KEY: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
@@ -32,11 +157,13 @@ jobs:
             printf '%s\n' "$DEPLOY_KEY" | base64 --decode > "$scratch/key"
           fi
           printf '%s %s\n' "$DEPLOY_HOST" 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXxjWqpuN07MTGcXrRnshpTX3KKK/wvQeaYl03RY8DA' > "$scratch/known_hosts"
+          [[ "$PROFILE_DEADLINE" =~ ^[0-9]{10}$ ]]
           ssh -4 -T -i "$scratch/key" -o BatchMode=yes -o IdentitiesOnly=yes \
             -o ConnectTimeout=8 -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 \
             -o UserKnownHostsFile="$scratch/known_hosts" -o GlobalKnownHostsFile=/dev/null \
             -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \
-            "$DEPLOY_USER@$DEPLOY_HOST" 'umask 077; exec python3 -B -' <<'PRICE_RECONCILE'
+            "$DEPLOY_USER@$DEPLOY_HOST" "umask 077; exec python3 -B - $PROFILE_DEADLINE" <<'PRICE_RECONCILE'
+          import base64
           import datetime as dt
           import fcntl
           import hashlib
@@ -54,7 +181,7 @@ jobs:
           
           UTC = dt.timezone.utc
           release = "83f83d59bf8a1a4db69b3f3bde92c1e79b23f380"
-          deadline = dt.datetime.fromisoformat("2026-12-09T15:55:00+00:00")
+          deadline = dt.datetime.fromtimestamp(int(sys.argv[1]), UTC)
           incident_first = dt.datetime.fromisoformat("2026-12-05T23:59:54+00:00")
           incident_last = dt.datetime.fromisoformat("2026-12-06T00:00:24+00:00")
           
@@ -88,7 +215,7 @@ jobs:
           journal = state / "publication.json"
           archive = state / "publication-pending.reconciled-20261206"
           dispatcher = state / "dispatch-rolling-price.sh"
-          start_cutoff = deadline - dt.timedelta(seconds=805)
+          start_cutoff = deadline - dt.timedelta(seconds=465)
           check(account.pw_name == "anytoour" and pathlib.Path.home() == home, "unexpected_account")
           check(all(p.is_dir() and not p.is_symlink() and p.stat().st_uid == os.getuid()
                     for p in (state, state / "releases", package)), "unexpected_release_directory")
@@ -134,6 +261,18 @@ jobs:
               check(hashlib.sha256(expected_marker).hexdigest() == "0a941517a7e7604f55be87517e4647eb3f4caa6b8a205f2ab8838b07ed5d69cb", "original_marker_hash_mismatch")
               check(now() < start_cutoff, "insufficient_time_for_dispatch")
               print("PRICE_RECONCILE_PUBLISHER_FREE", flush=True)
+              with os.fdopen(os.dup(publisher_fd), "rb") as stream:
+                  size = os.fstat(stream.fileno()).st_size
+                  stream.seek(max(0, size - 4194304))
+                  journal_tail = stream.read()
+              check(journal_tail.endswith(b"\n") and b"\n" in journal_tail[:-1], "publisher_journal_tail_unproved")
+              publisher_state = json.loads(journal_tail.splitlines()[-1])
+              cycle = publisher_state.get("nightly_cycle") or {}
+              check(publisher_state.get("pending") is None and cycle.get("state") != "started",
+                    "publisher_journal_has_open_operation")
+              print("PRICE_REHEARSE_PUBLISHER_JOURNAL_CLOSED " + json.dumps({
+                  "cycle_state":cycle.get("state"), "sha256":hashlib.sha256(journal_tail.splitlines()[-1]).hexdigest()
+              }), flush=True)
               record = json.loads(before)
               previous = record.get("dates")
               check(record.get("version") == 1 and isinstance(previous, dict) and len(previous) == 31,
@@ -151,12 +290,8 @@ jobs:
               check(hashlib.sha256(before).hexdigest() == "e4f220d577868abdf6970b171b1e2799d1cb2f5f8275c3f5800e6afcc20da51e",
                     "publication_journal_changed_since_parity")
               print("PRICE_RECONCILE_JOURNAL_PARITY_CHECKPOINT runs=48318169625,48325092508 dates=31 datasets=62", flush=True)
-              today = now().date()
-              today_key = today.isoformat()
-              check(today_key == "2026-12-09", "calendar_day_changed")
-              dates = price.resolve_window(today, None)
-              rehearsal_dates = dates[-5:]
-              with tempfile.TemporaryDirectory(prefix="price-reconcile-", dir=state) as workname:
+              day = "2026-12-05"
+              with tempfile.TemporaryDirectory(prefix="price-profile-", dir=state) as workname:
                   work = pathlib.Path(workname)
                   key = state / "return_ed25519"
                   check(price.private_file(key), "return_access_unavailable")
@@ -165,95 +300,31 @@ jobs:
                   hosts = work / "known_hosts"
                   hosts.write_text(f"{price.VPS} {host_key}\n")
                   transfer = price.Transfer(key, hosts)
-                  today_manifest = transfer.manifest(today_key)
-                  price.fresh_today(today_manifest, now())
-                  planned = {today_key: today_manifest}
-                  print("PRICE_RECONCILE_FRESH_CURRENT " + json.dumps({
-                      "date":today_key, "generated_at":today_manifest["generated_at"],
-                      "source":today_manifest["source"]
+                  manifest = transfer.manifest(day)
+                  print("PRICE_REHEARSE_PROFILE_MANIFEST " + json.dumps({
+                      "date":day, "source":manifest["source"], "groups":{
+                          "exact":manifest["groups"], "coarse":manifest["coarse"]["groups"]
+                      }
                   }), flush=True)
-                  for day in dates:
-                      check(now() < start_cutoff and now().date() == today, "preflight_window_expired")
-                      if day not in planned:
-                          planned[day] = transfer.manifest(day)
-                  changed = [day for day in dates if previous.get(day) != price.snapshot_identity(planned[day])]
-                  print("PRICE_RECONCILE_WINDOW " + json.dumps({"rehearsal_days":rehearsal_dates, "changed_days":changed, "stock_dispatch_days":len(dates)}), flush=True)
-                  check(set(changed).issubset(rehearsal_dates), "changed_manifests_outside_rehearsed_window")
-                  for day in rehearsal_dates:
-                      check(now() < start_cutoff and now().date() == today, "preflight_window_expired")
-                      manifest = planned[day]
-                      if previous.get(day) == price.snapshot_identity(manifest):
-                          continue
-                      with tempfile.TemporaryDirectory(prefix="day-", dir=work) as directory:
-                          receipt = price.run_transfer(transfer, config, pathlib.Path(directory), manifest, "--rehearse")
-                      datasets = receipt.get("datasets", {})
-                      check(set(datasets) == {"coarse", "exact"} and all(
-                          results.get("old_only") == 0 for results in datasets.values()
-                      ), "would_remove_history")
-                      print("PRICE_RECONCILE_DAY_OK date=" + day, flush=True)
-                  check(now() < start_cutoff and now().date() == today, "start_window_expired")
-                  stable_current = transfer.manifest(today_key)
-                  price.fresh_today(stable_current, now())
-                  check(stable_current == today_manifest, "current_manifest_changed_during_preflight")
+                  for kind in ("exact", "coarse"):
+                      check(now() < deadline - dt.timedelta(seconds=110), "archive_time_budget_exhausted")
+                      transfer.archive(day, manifest if kind == "exact" else manifest["coarse"], work / f"{kind}.jsonl.gz")
+                  price.safe_json(work / "manifest.json", manifest)
+                  profile = work / "profile.php"
+                  profile.write_bytes(base64.b64decode("PD9waHAKZGVjbGFyZShzdHJpY3RfdHlwZXM9MSk7CgppZiAoUEhQX1NBUEkgIT09ICdjbGknKSBleGl0KDIpOwpkYXRlX2RlZmF1bHRfdGltZXpvbmVfc2V0KCdVVEMnKTsKdW1hc2soMDA3Nyk7Cgokc2V0cyA9IFsKICAgICdleGFjdCcgPT4gWwogICAgICAgICd0YWJsZSc9Pid0b3VyX3ByaWNlX2RhaWx5X2V4YWN0JywKICAgICAgICAna2V5Jz0+WydzZWdtZW50X2ZpbmdlcnByaW50J10sCiAgICAgICAgJ2NvbHVtbnMnPT5leHBsb2RlKCcgJywgJ3NlZ21lbnRfZmluZ2VycHJpbnQgZGVwYXJ0dXJlX2lkIGNvdW50cnlfaWQgcmVnaW9uX2lkIHN1YnJlZ2lvbl9pZCBob3RlbF9pZCBkZXBhcnR1cmVfZGF0ZSBuaWdodHMgYWR1bHRzIGNoaWxkcmVuX2NvdW50IGNoaWxkX2FnZXNfc2lnbmF0dXJlIG1lYWxfaWQgcm9vbV9pZCByb29tX3R5cGUgb3BlcmF0b3JfaWQgY3VycmVuY3kgbWluX3ByaWNlIG1lZGlhbl9wcmljZSBtYXhfcHJpY2Ugb2JzZXJ2YXRpb25fY291bnQgaW5kZXBlbmRlbnRfc2VhcmNoX2NvdW50JyksCiAgICAgICAgJ29yZGVyJz0+J3NlZ21lbnRfZmluZ2VycHJpbnQnLAogICAgXSwKICAgICdjb2Fyc2UnID0+IFsKICAgICAgICAndGFibGUnPT4ndG91cl9wcmljZV9kYWlseScsCiAgICAgICAgJ2tleSc9PmV4cGxvZGUoJyAnLCAnZGVwYXJ0dXJlX2lkIGhvdGVsX2lkIGRlcGFydHVyZV95ZWFyIGRlcGFydHVyZV9tb250aCBuaWdodHMgYWR1bHRzIGNoaWxkcmVuX2NvdW50IGNoaWxkX2FnZXNfc2lnbmF0dXJlIG1lYWxfaWQgY3VycmVuY3knKSwKICAgICAgICAnY29sdW1ucyc9PmV4cGxvZGUoJyAnLCAnZGVwYXJ0dXJlX2lkIGhvdGVsX2lkIGRlcGFydHVyZV95ZWFyIGRlcGFydHVyZV9tb250aCBuaWdodHMgYWR1bHRzIGNoaWxkcmVuX2NvdW50IGNoaWxkX2FnZXNfc2lnbmF0dXJlIG1lYWxfaWQgY3VycmVuY3kgY291bnRyeV9pZCByZWdpb25faWQgbWluX3ByaWNlIG1lZGlhbl9wcmljZSBtYXhfcHJpY2Ugb2JzZXJ2YXRpb25fY291bnQnKSwKICAgIF0sCl07CiRzZXRzWydjb2Fyc2UnXVsnb3JkZXInXSA9IGltcGxvZGUoJywnLCAkc2V0c1snY29hcnNlJ11bJ2NvbHVtbnMnXSk7CgpmdW5jdGlvbiBwcm9maWxlU3RhcnQoc3RyaW5nICRuYW1lLCBhcnJheSAkZmllbGRzID0gW10pOiBpbnQKewogICAgJHN0YXJ0ID0gaHJ0aW1lKHRydWUpOwogICAgcHJvZmlsZUVtaXQoJG5hbWUsIFsnZXZlbnQnPT4nc3RhcnQnXSArICRmaWVsZHMpOwogICAgcmV0dXJuICRzdGFydDsKfQoKZnVuY3Rpb24gcHJvZmlsZUVuZChzdHJpbmcgJG5hbWUsIGludCAkc3RhcnQsIGFycmF5ICRmaWVsZHMgPSBbXSk6IHZvaWQKewogICAgcHJvZmlsZUVtaXQoJG5hbWUsIFsnZXZlbnQnPT4nZmluaXNoJywgJ21zJz0+cm91bmQoKGhydGltZSh0cnVlKS0kc3RhcnQpLzEwMDAwMDAsIDEpXSArICRmaWVsZHMpOwp9CgpmdW5jdGlvbiBwcm9maWxlRW1pdChzdHJpbmcgJG5hbWUsIGFycmF5ICRmaWVsZHMpOiB2b2lkCnsKICAgIGZ3cml0ZShTVERFUlIsICdQUklDRV9SRUhFQVJTRV9QUk9GSUxFICcgLiBqc29uX2VuY29kZShbJ3N0YWdlJz0+JG5hbWVdICsgJGZpZWxkcywgSlNPTl9USFJPV19PTl9FUlJPUikgLiAiXG4iKTsKICAgIGZmbHVzaChTVERFUlIpOwp9CgpmdW5jdGlvbiBwcm9maWxlRXhwbGFpbihQRE8gJGRiLCBzdHJpbmcgJHBoYXNlLCBzdHJpbmcgJHNxbCwgYXJyYXkgJHBhcmFtcyA9IFtdKTogdm9pZAp7CiAgICAkc3RhcnQgPSBwcm9maWxlU3RhcnQoJHBoYXNlKTsKICAgICRleHBsYWluID0gJGRiLT5wcmVwYXJlKCdFWFBMQUlOICcgLiAkc3FsKTsKICAgICRleHBsYWluLT5leGVjdXRlKCRwYXJhbXMpOwogICAgJGZpZWxkcyA9IGFycmF5X2ZsaXAoWyd0YWJsZScsICd0eXBlJywgJ3Bvc3NpYmxlX2tleXMnLCAna2V5JywgJ2tleV9sZW4nLCAncmVmJywgJ3Jvd3MnLCAnRXh0cmEnXSk7CiAgICAkcGxhbiA9IGFycmF5X21hcChmbigkcm93KSA9PiBhcnJheV9pbnRlcnNlY3Rfa2V5KCRyb3csICRmaWVsZHMpLCAkZXhwbGFpbi0+ZmV0Y2hBbGwoUERPOjpGRVRDSF9BU1NPQykpOwogICAgcHJvZmlsZUVuZCgkcGhhc2UsICRzdGFydCwgWydwbGFuJz0+JHBsYW5dKTsKfQoKZnVuY3Rpb24gc25hcHNob3RNZXRhZGF0YShhcnJheSAkbWV0YWRhdGEsIGludCAkc291cmNlQ291bnQpOiB2b2lkCnsKICAgIGZvcmVhY2ggKFsnc2hhMjU2JywgJ2d6aXBfc2hhMjU2J10gYXMgJGZpZWxkKSB7CiAgICAgICAgaWYgKCFpc19zdHJpbmcoJG1ldGFkYXRhWyRmaWVsZF0gPz8gbnVsbCkgfHwgIXByZWdfbWF0Y2goJy9cQVswLTlhLWZdezY0fVx6L0QnLCAkbWV0YWRhdGFbJGZpZWxkXSkpIHsKICAgICAgICAgICAgdGhyb3cgbmV3IFJ1bnRpbWVFeGNlcHRpb24oJ1NOQVBTSE9UX0RJR0VTVCcpOwogICAgICAgIH0KICAgIH0KICAgIGZvcmVhY2ggKFsnYnl0ZXMnLCAnZ3JvdXBzJywgJ29ic2VydmF0aW9ucyddIGFzICRmaWVsZCkgewogICAgICAgIGlmICghaXNfaW50KCRtZXRhZGF0YVskZmllbGRdID8/IG51bGwpIHx8ICRtZXRhZGF0YVskZmllbGRdIDwgMCkgewogICAgICAgICAgICB0aHJvdyBuZXcgUnVudGltZUV4Y2VwdGlvbignU05BUFNIT1RfVE9UQUwnKTsKICAgICAgICB9CiAgICB9CiAgICBpZiAoJG1ldGFkYXRhWydieXRlcyddIDwgMSB8fCAkbWV0YWRhdGFbJ2J5dGVzJ10gPiAyNTYgKiAxMDI0ICogMTAyNAogICAgICAgIHx8ICRtZXRhZGF0YVsnZ3JvdXBzJ10gPiAkbWV0YWRhdGFbJ29ic2VydmF0aW9ucyddIHx8ICRtZXRhZGF0YVsnb2JzZXJ2YXRpb25zJ10gPiAkc291cmNlQ291bnQpIHsKICAgICAgICB0aHJvdyBuZXcgUnVudGltZUV4Y2VwdGlvbignU05BUFNIT1RfTElNSVQnKTsKICAgIH0KfQoKZnVuY3Rpb24gc3RhZ2VSZXN1bHQoUERPICRkYiwgYXJyYXkgJHNldCwgYXJyYXkgJG1ldGFkYXRhLCBzdHJpbmcgJGFyY2hpdmUsIHN0cmluZyAkZGF5LCBzdHJpbmcgJGNyZWF0ZWQpOiB2b2lkCnsKICAgIGlmICghaXNfZmlsZSgkYXJjaGl2ZSkgfHwgaXNfbGluaygkYXJjaGl2ZSkgfHwgZmlsZXNpemUoJGFyY2hpdmUpICE9PSAkbWV0YWRhdGFbJ2J5dGVzJ10KICAgICAgICB8fCBoYXNoX2ZpbGUoJ3NoYTI1NicsICRhcmNoaXZlKSAhPT0gJG1ldGFkYXRhWydnemlwX3NoYTI1NiddKSB7CiAgICAgICAgdGhyb3cgbmV3IFJ1bnRpbWVFeGNlcHRpb24oJ0FSQ0hJVkVfSU5URUdSSVRZJyk7CiAgICB9CiAgICAkc3RyZWFtID0gZ3pvcGVuKCRhcmNoaXZlLCAncmInKTsKICAgIGlmICgkc3RyZWFtID09PSBmYWxzZSkgdGhyb3cgbmV3IFJ1bnRpbWVFeGNlcHRpb24oJ0FSQ0hJVkVfUkVBRCcpOwogICAgJGNvbHVtbnMgPSAkc2V0Wydjb2x1bW5zJ107CiAgICAkcm93UGF0dGVybiA9ICcoJyAuIGltcGxvZGUoJywnLCBhcnJheV9maWxsKDAsIGNvdW50KCRjb2x1bW5zKSArIDIsICc/JykpIC4gJyknOwogICAgJGluc2VydCA9ICdJTlNFUlQgSU5UTyAnIC4gJHNldFsnc3RhZ2UnXSAuICcgKHByaWNlX2RhdGUsY2FsY3VsYXRlZF9hdCwnIC4gaW1wbG9kZSgnLCcsICRjb2x1bW5zKSAuICcpIFZBTFVFUyAnOwogICAgJGhhc2ggPSBoYXNoX2luaXQoJ3NoYTI1NicpOwogICAgJGNvdW50ID0gJG9ic2VydmF0aW9ucyA9IDA7CiAgICAkYmF0Y2ggPSBbXTsKICAgICRvYnNlcnZhdGlvbkNvbHVtbiA9IGFycmF5X3NlYXJjaCgnb2JzZXJ2YXRpb25fY291bnQnLCAkY29sdW1ucywgdHJ1ZSk7CiAgICB0cnkgewogICAgICAgIHdoaWxlICgoJGxpbmUgPSBnemdldHMoJHN0cmVhbSwgODE5MikpICE9PSBmYWxzZSkgewogICAgICAgICAgICBpZiAoIXN0cl9lbmRzX3dpdGgoJGxpbmUsICJcbiIpIHx8ICsrJGNvdW50ID4gJG1ldGFkYXRhWydncm91cHMnXSkgdGhyb3cgbmV3IFJ1bnRpbWVFeGNlcHRpb24oJ0FSQ0hJVkVfUk9XX0JPVU5EJyk7CiAgICAgICAgICAgICR2YWx1ZXMgPSBqc29uX2RlY29kZSgkbGluZSwgdHJ1ZSwgMTYsIEpTT05fVEhST1dfT05fRVJST1IpOwogICAgICAgICAgICBpZiAoIWlzX2FycmF5KCR2YWx1ZXMpIHx8ICFhcnJheV9pc19saXN0KCR2YWx1ZXMpIHx8IGNvdW50KCR2YWx1ZXMpICE9PSBjb3VudCgkY29sdW1ucykKICAgICAgICAgICAgICAgIHx8ICFpc19zdHJpbmcoJHZhbHVlc1skb2JzZXJ2YXRpb25Db2x1bW5dKQogICAgICAgICAgICAgICAgfHwgIXByZWdfbWF0Y2goJy9cQVsxLTldWzAtOV17MCw5fVx6L0QnLCAkdmFsdWVzWyRvYnNlcnZhdGlvbkNvbHVtbl0pKSB7CiAgICAgICAgICAgICAgICB0aHJvdyBuZXcgUnVudGltZUV4Y2VwdGlvbignQVJDSElWRV9ST1dfRk9STUFUJyk7CiAgICAgICAgICAgIH0KICAgICAgICAgICAgZm9yZWFjaCAoJHZhbHVlcyBhcyAkdmFsdWUpIHsKICAgICAgICAgICAgICAgIGlmICgkdmFsdWUgIT09IG51bGwgJiYgIWlzX3N0cmluZygkdmFsdWUpKSB0aHJvdyBuZXcgUnVudGltZUV4Y2VwdGlvbignQVJDSElWRV9ST1dfVFlQRScpOwogICAgICAgICAgICB9CiAgICAgICAgICAgICRvYnNlcnZhdGlvbnMgKz0gKGludCkkdmFsdWVzWyRvYnNlcnZhdGlvbkNvbHVtbl07CiAgICAgICAgICAgIGlmICgkb2JzZXJ2YXRpb25zID4gJG1ldGFkYXRhWydvYnNlcnZhdGlvbnMnXSkgdGhyb3cgbmV3IFJ1bnRpbWVFeGNlcHRpb24oJ0FSQ0hJVkVfT0JTRVJWQVRJT05TJyk7CiAgICAgICAgICAgIGhhc2hfdXBkYXRlKCRoYXNoLCAkbGluZSk7CiAgICAgICAgICAgICRiYXRjaFtdID0gWyRkYXksICRjcmVhdGVkLCAuLi4kdmFsdWVzXTsKICAgICAgICAgICAgaWYgKGNvdW50KCRiYXRjaCkgPT09IDI1NikgewogICAgICAgICAgICAgICAgJGRiLT5wcmVwYXJlKCRpbnNlcnQgLiBpbXBsb2RlKCcsJywgYXJyYXlfZmlsbCgwLCBjb3VudCgkYmF0Y2gpLCAkcm93UGF0dGVybikpKQogICAgICAgICAgICAgICAgICAgIC0+ZXhlY3V0ZShhcnJheV9tZXJnZSguLi4kYmF0Y2gpKTsKICAgICAgICAgICAgICAgICRiYXRjaCA9IFtdOwogICAgICAgICAgICAgICAgaWYgKCRjb3VudCAlIDMyNzY4ID09PSAwKSBwcm9maWxlRW1pdCgnc3RhZ2VfaW5zZXJ0JywgWyd0YWJsZSc9PiRzZXRbJ3RhYmxlJ10sICdyb3dzJz0+JGNvdW50XSk7CiAgICAgICAgICAgIH0KICAgICAgICB9CiAgICAgICAgaWYgKCFnemVvZigkc3RyZWFtKSB8fCAkY291bnQgIT09ICRtZXRhZGF0YVsnZ3JvdXBzJ10gfHwgJG9ic2VydmF0aW9ucyAhPT0gJG1ldGFkYXRhWydvYnNlcnZhdGlvbnMnXQogICAgICAgICAgICB8fCBoYXNoX2ZpbmFsKCRoYXNoKSAhPT0gJG1ldGFkYXRhWydzaGEyNTYnXSkgdGhyb3cgbmV3IFJ1bnRpbWVFeGNlcHRpb24oJ0FSQ0hJVkVfQ09OVEVOVCcpOwogICAgICAgIGlmICgkYmF0Y2ggIT09IFtdKSB7CiAgICAgICAgICAgICRkYi0+cHJlcGFyZSgkaW5zZXJ0IC4gaW1wbG9kZSgnLCcsIGFycmF5X2ZpbGwoMCwgY291bnQoJGJhdGNoKSwgJHJvd1BhdHRlcm4pKSkKICAgICAgICAgICAgICAgIC0+ZXhlY3V0ZShhcnJheV9tZXJnZSguLi4kYmF0Y2gpKTsKICAgICAgICB9CiAgICB9IGZpbmFsbHkgewogICAgICAgIGd6Y2xvc2UoJHN0cmVhbSk7CiAgICB9Cn0KCmZ1bmN0aW9uIHNhbWVDb2x1bW5zKGFycmF5ICRjb2x1bW5zKTogc3RyaW5nCnsKICAgIHJldHVybiBpbXBsb2RlKCcgQU5EICcsIGFycmF5X21hcChzdGF0aWMgZm4oJG5hbWUpID0+ICJvbGQuJG5hbWUgPD0+IGluY29taW5nLiRuYW1lIiwgJGNvbHVtbnMpKTsKfQoKZnVuY3Rpb24gY29tcGFyZVJlc3VsdChQRE8gJGRiLCBhcnJheSAkc2V0LCBzdHJpbmcgJGRheSk6IGFycmF5CnsKICAgICR0YWJsZSA9ICRzZXRbJ3RhYmxlJ107CiAgICAkc3RhZ2UgPSAkc2V0WydzdGFnZSddOwogICAgJGlkZW50aXR5ID0gc2FtZUNvbHVtbnMoWydwcmljZV9kYXRlJywgLi4uJHNldFsna2V5J11dKTsKICAgICR2YWx1ZXMgPSBzYW1lQ29sdW1ucygkc2V0Wydjb2x1bW5zJ10pOwogICAgJGNvdW50U3FsID0gIlNFTEVDVCBDT1VOVCgqKSBGUk9NICR0YWJsZSBXSEVSRSBwcmljZV9kYXRlPT8iOwogICAgcHJvZmlsZUV4cGxhaW4oJGRiLCAiJHRhYmxlLmV4cGxhaW5fY291bnQiLCAkY291bnRTcWwsIFskZGF5XSk7CiAgICAkc3RhcnRlZCA9IHByb2ZpbGVTdGFydCgiJHRhYmxlLmNvdW50X2J5X2RhdGUiLCBbJ2RhdGUnPT4kZGF5XSk7CiAgICAkY291bnQgPSAkZGItPnByZXBhcmUoJGNvdW50U3FsKTsKICAgICRjb3VudC0+ZXhlY3V0ZShbJGRheV0pOwogICAgcHJvZmlsZUVuZCgiJHRhYmxlLmNvdW50X2J5X2RhdGUiLCAkc3RhcnRlZCwgWydyb3dzJz0+KGludCkkY291bnQtPmZldGNoQ29sdW1uKCldKTsKICAgICRleHRyYVNxbCA9ICJTRUxFQ1QgQ09VTlQoKikgRlJPTSAkdGFibGUgb2xkIExFRlQgSk9JTiAkc3RhZ2UgaW5jb21pbmcgT04gJGlkZW50aXR5CiAgICAgICAgV0hFUkUgb2xkLnByaWNlX2RhdGU9PyBBTkQgaW5jb21pbmcuaWQgSVMgTlVMTCI7CiAgICAkY2hhbmdlZFNxbCA9ICJTRUxFQ1QgQ09VTlQoKikgRlJPTSAkc3RhZ2UgaW5jb21pbmcKICAgICAgICBXSEVSRSBOT1QgRVhJU1RTIChTRUxFQ1QgMSBGUk9NICR0YWJsZSBvbGQgV0hFUkUgJGlkZW50aXR5IEFORCAkdmFsdWVzKSI7CiAgICBwcm9maWxlRXhwbGFpbigkZGIsICIkdGFibGUuZXhwbGFpbl9vbGRfb25seSIsICRleHRyYVNxbCwgWyRkYXldKTsKICAgIHByb2ZpbGVFeHBsYWluKCRkYiwgIiR0YWJsZS5leHBsYWluX2NoYW5nZWQiLCAkY2hhbmdlZFNxbCk7CiAgICAkc3RhcnRlZCA9IHByb2ZpbGVTdGFydCgiJHRhYmxlLm9sZF9vbmx5Iik7CiAgICAkZXh0cmEgPSAkZGItPnByZXBhcmUoJGV4dHJhU3FsKTsKICAgICRleHRyYS0+ZXhlY3V0ZShbJGRheV0pOwogICAgJG9sZE9ubHkgPSAoaW50KSRleHRyYS0+ZmV0Y2hDb2x1bW4oKTsKICAgIHByb2ZpbGVFbmQoIiR0YWJsZS5vbGRfb25seSIsICRzdGFydGVkLCBbJ3Jvd3MnPT4kb2xkT25seV0pOwogICAgJHN0YXJ0ZWQgPSBwcm9maWxlU3RhcnQoIiR0YWJsZS5jaGFuZ2VkIik7CiAgICAkY2hhbmdlZCA9IChpbnQpJGRiLT5xdWVyeSgkY2hhbmdlZFNxbCktPmZldGNoQ29sdW1uKCk7CiAgICBwcm9maWxlRW5kKCIkdGFibGUuY2hhbmdlZCIsICRzdGFydGVkLCBbJ3Jvd3MnPT4kY2hhbmdlZF0pOwogICAgcmV0dXJuIFsnb2xkX29ubHknPT4kb2xkT25seSwgJ2NoYW5nZWQnPT4kY2hhbmdlZF07Cn0KCmZ1bmN0aW9uIHZlcmlmeVN0b3JlZFJlc3VsdChQRE8gJGRiLCBhcnJheSAkc2V0LCBzdHJpbmcgJHRhYmxlLCBzdHJpbmcgJGRheSwgYXJyYXkgJG1ldGFkYXRhKTogdm9pZAp7CiAgICAkc3FsID0gJ1NFTEVDVCAnIC4gaW1wbG9kZSgnLCcsICRzZXRbJ2NvbHVtbnMnXSkgLiAiIEZST00gJHRhYmxlIFdIRVJFIHByaWNlX2RhdGU9PyBPUkRFUiBCWSAiIC4gJHNldFsnb3JkZXInXTsKICAgICRkYi0+c2V0QXR0cmlidXRlKFBETzo6TVlTUUxfQVRUUl9VU0VfQlVGRkVSRURfUVVFUlksIGZhbHNlKTsKICAgICRxdWVyeSA9ICRkYi0+cHJlcGFyZSgkc3FsKTsKICAgICRxdWVyeS0+ZXhlY3V0ZShbJGRheV0pOwogICAgJGhhc2ggPSBoYXNoX2luaXQoJ3NoYTI1NicpOwogICAgJGdyb3VwcyA9IDA7CiAgICB3aGlsZSAoKCRyb3cgPSAkcXVlcnktPmZldGNoKFBETzo6RkVUQ0hfTlVNKSkgIT09IGZhbHNlKSB7CiAgICAgICAgaGFzaF91cGRhdGUoJGhhc2gsIGpzb25fZW5jb2RlKGFycmF5X21hcCgKICAgICAgICAgICAgc3RhdGljIGZuKCR2YWx1ZSkgPT4gJHZhbHVlID09PSBudWxsID8gbnVsbCA6IChzdHJpbmcpJHZhbHVlLAogICAgICAgICAgICAkcm93CiAgICAgICAgKSwgSlNPTl9USFJPV19PTl9FUlJPUiB8IEpTT05fVU5FU0NBUEVEX1VOSUNPREUgfCBKU09OX1VORVNDQVBFRF9TTEFTSEVTKSAuICJcbiIpOwogICAgICAgICsrJGdyb3VwczsKICAgIH0KICAgICRxdWVyeS0+Y2xvc2VDdXJzb3IoKTsKICAgICRkYi0+c2V0QXR0cmlidXRlKFBETzo6TVlTUUxfQVRUUl9VU0VfQlVGRkVSRURfUVVFUlksIHRydWUpOwogICAgaWYgKCRncm91cHMgIT09ICRtZXRhZGF0YVsnZ3JvdXBzJ10gfHwgaGFzaF9maW5hbCgkaGFzaCkgIT09ICRtZXRhZGF0YVsnc2hhMjU2J10pIHsKICAgICAgICB0aHJvdyBuZXcgUnVudGltZUV4Y2VwdGlvbignU1RPUkVEX1JFU1VMVF9ESUdFU1QnKTsKICAgIH0KfQoKdHJ5IHsKICAgIFskc2NyaXB0LCAkY29uZmlnLCAkbWFuaWZlc3RQYXRoLCAkZXhhY3QsICRjb2Fyc2UsICRtb2RlXSA9ICRhcmd2ICsgYXJyYXlfZmlsbCgwLCA2LCAnJyk7CiAgICBpZiAoJG1vZGUgIT09ICctLXJlaGVhcnNlJyB8fCAhaXNfZmlsZSgkY29uZmlnKQogICAgICAgIHx8ICFpc19maWxlKCRtYW5pZmVzdFBhdGgpIHx8IGZpbGVzaXplKCRtYW5pZmVzdFBhdGgpID4gMTYzODQpIHRocm93IG5ldyBSdW50aW1lRXhjZXB0aW9uKCdBUkdVTUVOVCcpOwogICAgJG1hbmlmZXN0ID0ganNvbl9kZWNvZGUoKHN0cmluZylmaWxlX2dldF9jb250ZW50cygkbWFuaWZlc3RQYXRoKSwgdHJ1ZSwgMTYsIEpTT05fVEhST1dfT05fRVJST1IpOwogICAgJGRheSA9ICRtYW5pZmVzdFsnZGF0ZSddID8/ICcnOwogICAgJHBhcnNlZERheSA9IERhdGVUaW1lSW1tdXRhYmxlOjpjcmVhdGVGcm9tRm9ybWF0KCchWS1tLWQnLCAkZGF5KTsKICAgIGlmICgoJG1hbmlmZXN0Wydjb250cmFjdCddID8/IG51bGwpICE9PSAxIHx8ICEkcGFyc2VkRGF5IHx8ICRwYXJzZWREYXktPmZvcm1hdCgnWS1tLWQnKSAhPT0gJGRheQogICAgICAgIHx8ICgkbWFuaWZlc3RbJ3NvdXJjZSddWydkYXRlJ10gPz8gbnVsbCkgIT09ICRkYXkKICAgICAgICB8fCAhaXNfaW50KCRtYW5pZmVzdFsnc291cmNlJ11bJ29ic2VydmF0aW9ucyddID8/IG51bGwpIHx8ICRtYW5pZmVzdFsnc291cmNlJ11bJ29ic2VydmF0aW9ucyddIDwgMAogICAgICAgIHx8ICFpc19zdHJpbmcoJG1hbmlmZXN0Wydzb3VyY2UnXVsndXBwZXJfaWQnXSA/PyBudWxsKQogICAgICAgIHx8ICFwcmVnX21hdGNoKCcvXEEoPzowfFsxLTldWzAtOV17MCwxN30pXHovRCcsICRtYW5pZmVzdFsnc291cmNlJ11bJ3VwcGVyX2lkJ10pKSB7CiAgICAgICAgdGhyb3cgbmV3IFJ1bnRpbWVFeGNlcHRpb24oJ01BTklGRVNUJyk7CiAgICB9CiAgICAkdG9kYXkgPSBuZXcgRGF0ZVRpbWVJbW11dGFibGUoJ3RvZGF5Jyk7CiAgICBpZiAoJG1vZGUgPT09ICctLWFwcGx5JyAmJiAoJHBhcnNlZERheSA+ICR0b2RheSB8fCAkcGFyc2VkRGF5IDwgJHRvZGF5LT5tb2RpZnkoJy0zMCBkYXlzJykpKSB7CiAgICAgICAgdGhyb3cgbmV3IFJ1bnRpbWVFeGNlcHRpb24oJ1BVQkxJQ0FUSU9OX1dJTkRPVycpOwogICAgfQogICAgcmVxdWlyZSAkY29uZmlnOwogICAgJGRiID0gdjJfZGF0YV9kYigpOwogICAgJHNvdXJjZUNvdW50ID0gJG1hbmlmZXN0Wydzb3VyY2UnXVsnb2JzZXJ2YXRpb25zJ107CiAgICAkY3JlYXRlZCA9IChuZXcgRGF0ZVRpbWVJbW11dGFibGUoJ25vdycpKS0+Zm9ybWF0KCdZLW0tZCBIOmk6cycpOwogICAgJG1ldGFkYXRhID0gWydleGFjdCc9PiRtYW5pZmVzdCwgJ2NvYXJzZSc9PiRtYW5pZmVzdFsnY29hcnNlJ11dOwogICAgJGFyY2hpdmVzID0gWydleGFjdCc9PiRleGFjdCwgJ2NvYXJzZSc9PiRjb2Fyc2VdOwogICAgZm9yZWFjaCAoJHNldHMgYXMgJGtpbmQgPT4gJiRzZXQpIHsKICAgICAgICBzbmFwc2hvdE1ldGFkYXRhKCRtZXRhZGF0YVska2luZF0sICRzb3VyY2VDb3VudCk7CiAgICAgICAgJHNldFsnc3RhZ2UnXSA9ICdwcmljZV9jYW5kaWRhdGVfJyAuICRraW5kOwogICAgICAgICRzdGFydGVkID0gcHJvZmlsZVN0YXJ0KCIka2luZC5jcmVhdGVfdGVtcCIpOwogICAgICAgICRkYi0+ZXhlYygnQ1JFQVRFIFRFTVBPUkFSWSBUQUJMRSAnIC4gJHNldFsnc3RhZ2UnXSAuICcgTElLRSAnIC4gJHNldFsndGFibGUnXSk7CiAgICAgICAgcHJvZmlsZUVuZCgiJGtpbmQuY3JlYXRlX3RlbXAiLCAkc3RhcnRlZCk7CiAgICAgICAgJHN0YXJ0ZWQgPSBwcm9maWxlU3RhcnQoIiRraW5kLnN0YWdlIiwgWydncm91cHMnPT4kbWV0YWRhdGFbJGtpbmRdWydncm91cHMnXSwgJ2J5dGVzJz0+JG1ldGFkYXRhWyRraW5kXVsnYnl0ZXMnXV0pOwogICAgICAgIHN0YWdlUmVzdWx0KCRkYiwgJHNldCwgJG1ldGFkYXRhWyRraW5kXSwgJGFyY2hpdmVzWyRraW5kXSwgJGRheSwgJGNyZWF0ZWQpOwogICAgICAgIHByb2ZpbGVFbmQoIiRraW5kLnN0YWdlIiwgJHN0YXJ0ZWQpOwogICAgICAgICRzdGFydGVkID0gcHJvZmlsZVN0YXJ0KCIka2luZC5zdGFnZV9kaWdlc3QiKTsKICAgICAgICB2ZXJpZnlTdG9yZWRSZXN1bHQoJGRiLCAkc2V0LCAkc2V0WydzdGFnZSddLCAkZGF5LCAkbWV0YWRhdGFbJGtpbmRdKTsKICAgICAgICBwcm9maWxlRW5kKCIka2luZC5zdGFnZV9kaWdlc3QiLCAkc3RhcnRlZCk7CiAgICB9CiAgICB1bnNldCgkc2V0KTsKICAgICRkYi0+YmVnaW5UcmFuc2FjdGlvbigpOwogICAgJHNvdXJjZVNxbCA9ICdTRUxFQ1QgQ09VTlQoKikgRlJPTSB0b3VyX3ByaWNlX29ic2VydmF0aW9ucyBXSEVSRSBvYnNlcnZlZF9hdD49PyBBTkQgb2JzZXJ2ZWRfYXQ8PyBBTkQgaWQ8PT8nOwogICAgJGJvdW5kcyA9IFskZGF5LCAkcGFyc2VkRGF5LT5tb2RpZnkoJysxIGRheScpLT5mb3JtYXQoJ1ktbS1kJyksICRtYW5pZmVzdFsnc291cmNlJ11bJ3VwcGVyX2lkJ11dOwogICAgcHJvZmlsZUV4cGxhaW4oJGRiLCAnc291cmNlLmV4cGxhaW5fd2F0ZXJtYXJrX2NvdW50JywgJHNvdXJjZVNxbCwgJGJvdW5kcyk7CiAgICAkc3RhcnRlZCA9IHByb2ZpbGVTdGFydCgnc291cmNlLndhdGVybWFya19jb3VudCcsIFsnZGF0ZSc9PiRkYXldKTsKICAgICRzb3VyY2UgPSAkZGItPnByZXBhcmUoJHNvdXJjZVNxbCk7CiAgICAkc291cmNlLT5leGVjdXRlKCRib3VuZHMpOwogICAgJHNvdXJjZVJvd3MgPSAoaW50KSRzb3VyY2UtPmZldGNoQ29sdW1uKCk7CiAgICBwcm9maWxlRW5kKCdzb3VyY2Uud2F0ZXJtYXJrX2NvdW50JywgJHN0YXJ0ZWQsIFsncm93cyc9PiRzb3VyY2VSb3dzXSk7CiAgICBpZiAoJHNvdXJjZVJvd3MgIT09ICRzb3VyY2VDb3VudCkgdGhyb3cgbmV3IFJ1bnRpbWVFeGNlcHRpb24oJ1NPVVJDRV9XQVRFUk1BUksnKTsKICAgICRyZXN1bHQgPSBbXTsKICAgIGZvcmVhY2ggKCRzZXRzIGFzICRraW5kID0+ICRzZXQpIHsKICAgICAgICAkcmVzdWx0WyRraW5kXSA9IGNvbXBhcmVSZXN1bHQoJGRiLCAkc2V0LCAkZGF5KTsKICAgICAgICBpZiAoJHJlc3VsdFska2luZF1bJ29sZF9vbmx5J10gIT09IDApIHRocm93IG5ldyBSdW50aW1lRXhjZXB0aW9uKCdXT1VMRF9SRU1PVkVfSElTVE9SWScpOwogICAgfQogICAgJGRiLT5yb2xsQmFjaygpOwogICAgZWNobyAnUFJJQ0VfUk9MTElOR18nIC4gKCRtb2RlID09PSAnLS1hcHBseScgPyAnQVBQTElFRCcgOiAnUkVIRUFSU0VEJykgLiAnICcgLgogICAgICAgIGpzb25fZW5jb2RlKFsnZGF0ZSc9PiRkYXksICdzb3VyY2UnPT4kbWFuaWZlc3RbJ3NvdXJjZSddLCAnZGF0YXNldHMnPT4kcmVzdWx0XSwgSlNPTl9USFJPV19PTl9FUlJPUikgLiAiXG4iOwp9IGNhdGNoIChUaHJvd2FibGUgJGVycm9yKSB7CiAgICBpZiAoaXNzZXQoJGRiKSAmJiAkZGItPmluVHJhbnNhY3Rpb24oKSkgJGRiLT5yb2xsQmFjaygpOwogICAgJHJlYXNvbiA9ICRlcnJvciBpbnN0YW5jZW9mIFBET0V4Y2VwdGlvbgogICAgICAgID8gJ0RBVEFCQVNFXycgLiAoc3RyaW5nKSgkZXJyb3ItPmVycm9ySW5mb1sxXSA/PyAnVU5LTk9XTicpCiAgICAgICAgOiAkZXJyb3ItPmdldE1lc3NhZ2UoKTsKICAgIGZ3cml0ZShTVERFUlIsICdQUklDRV9ST0xMSU5HX0FQUExZX0ZBSUxFRCAnIC4gcHJlZ19yZXBsYWNlKCcvW15BLVowLTlfXS8nLCAnJywgJHJlYXNvbikgLiAiXG4iKTsKICAgIGV4aXQoNCk7Cn0K", validate=True))
+                  lint = subprocess.run(["php", "-l", str(profile)], capture_output=True, timeout=8)
+                  check(lint.returncode == 0, "profile_php_lint_failed")
+                  minutes_available = (deadline - now()).total_seconds()
+                  check(minutes_available >= 280, "profile_time_budget_exhausted")
+                  php_status = subprocess.run(
+                      ["php", str(profile), str(config), str(work / "manifest.json"),
+                       str(work / "exact.jsonl.gz"), str(work / "coarse.jsonl.gz"), "--rehearse"],
+                      timeout=min(360, int(minutes_available)-15),
+                  ).returncode
+                  check(php_status == 0, "profile_rehearsal_failed")
                   check(file_bytes(journal, 262144, private=True) == before, "publication_journal_changed")
                   check(file_bytes(marker, 256, private=True) == expected_marker, "pending_changed")
-                  check(file_bytes(active, 128, private=True) == (release + "\n").encode(), "active_release_changed")
-                  check(not os.path.lexists(archive), "archive_already_exists")
-                  check(now() < start_cutoff and now().date() == today, "start_window_expired")
-                  print("PRICE_RECONCILE_PREFLIGHT_OK " + json.dumps({"target_days":rehearsal_dates,"changed_days":changed}), flush=True)
-                  plan_digest = hashlib.sha256(json.dumps(planned, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-                  print("PRICE_RECONCILE_REHEARSAL_VERIFIED " + json.dumps({
-                      "manifest_set_sha256": plan_digest, "changed_days": changed,
-                      "checked_at": now().isoformat(), "old_only_coarse": 0, "old_only_exact": 0,
-                      "journal_sha256": hashlib.sha256(before).hexdigest(),
-                      "original_marker_sha256": hashlib.sha256(expected_marker).hexdigest()
-                  }), flush=True)
-                  check(now() < start_cutoff, "insufficient_time_for_dispatch")
-                  os.link(marker, archive, follow_symlinks=False)
-                  check(file_bytes(archive, 256, private=True) == expected_marker and os.path.samefile(marker, archive),
-                        "archive_verification_failed")
-                  marker.unlink()
-                  sync_dir = os.open(state, os.O_RDONLY | os.O_DIRECTORY)
-                  try:
-                      os.fsync(sync_dir)
-                  finally:
-                      os.close(sync_dir)
-                  print("PRICE_RECONCILE_ARCHIVED " + archive.name, flush=True)
-          finally:
-              os.close(publication_lock)
-              os.close(dispatch_lock)
-          
-          # The stock dispatcher reacquires these locks and applies only changed manifests.
-          # Its active-release branch always checks the 31-day calendar.
-          with subprocess.Popen(["bash", str(dispatcher), str(data), "both", "5"],
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as proc:
-              lines = []
-              for line in proc.stdout:
-                  if line.startswith(("PRICE_ROLLING_", "PRICE_PUBLICATION_", "PRICE_DISPATCH_")):
-                      print(line, end="", flush=True)
-                      lines.append(line.rstrip("\n"))
-              status = proc.wait()
-          check(status == 0, f"dispatcher_exit_{status}")
-          check(any(line.startswith("PRICE_PUBLICATION_OK days=31 ") for line in lines), "publication_terminal_missing")
-          check(f"PRICE_DISPATCH_REMOTE_OK release={release} caller=both" in lines, "dispatcher_terminal_missing")
-          
-          dispatch_lock = open_lock("dispatch.lock")
-          publication_lock = open_lock("publication.lock")
-          try:
-              check(not os.path.lexists(marker), "new_pending_present")
-              check(file_bytes(archive, 256, private=True) == expected_marker, "archived_evidence_changed")
-              after = file_bytes(journal, 262144, private=True)
-              updated = json.loads(after)
-              check(updated.get("version") == 1 and set(updated.get("dates", {})) == set(dates),
-                    "post_publication_window_mismatch")
-              for day in dates:
-                  check(updated["dates"][day] == price.snapshot_identity(planned[day]),
-                        "post_publication_snapshot_mismatch_date=" + day)
-              print("PRICE_RECONCILE_VERIFIED " + json.dumps({
-                  "first_checked_date":"2026-12-06", "last_checked_date":today_key,
-                  "changed_days":changed, "journal_changed":after != before,
-                  "pending":False, "archived":archive.name
-              }), flush=True)
+                  print("PRICE_REHEARSE_PROFILE_DONE original_marker_preserved=1", flush=True)
           finally:
               os.close(publication_lock)
               os.close(dispatch_lock)
