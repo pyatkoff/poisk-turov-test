@@ -1,7 +1,7 @@
-name: Read-only PRICE and CONTENT receipt baseline
+name: Read-only PRICE and CONTENT after APP receipt release
 on:
   push:
-    branches: [review/anytour-release-receipt-baseline-20261209]
+    branches: [review/anytour-release-receipt-1952-20261209]
 permissions:
   contents: read
 jobs:
@@ -89,17 +89,16 @@ jobs:
               assert row["production_writes"] == row["provider_calls"] == row["acquired_locks"] == 0
               result = {key: row[key] for key in ("sequence", "app_sha", "same_lock_observation",
                         "writer_receipt", "content_contract", "price_package")}
-              print("APP_RECEIPT_BASELINE " + json.dumps(result, separators=(",", ":")))
-              if (row["app_sha"] == "7e575491a86d5fad1952ea6686aedb67d824f5c9" and row["same_snapshot"]
+              print("APP_RECEIPT_READBACK " + json.dumps(result, separators=(",", ":")))
+              if (row["app_sha"] == "32bf2773407eb912785eecd0cc85d3596d85d73e" and row["same_snapshot"]
                   and row["same_lock_observation"] and row["writer_receipt"]["status"] == "matched"
-                  and row["writer_receipt"]["dependency_count"] == 889):
+                  and row["writer_receipt"]["dependency_count"] == 890):
                   confirmed.append(row)
           assert confirmed, "expected_app_receipt_not_observed"
-          assert any(row["price_package"] == {
-              "sha256": "expected", "runtime_pins": {"state": "matched", "matched": 27, "receipt_matched": 27}
-          } for row in confirmed), "price_pin_comparison_unconfirmed"
-          assert any(row["content_contract"] == {
-              "status": "changed", "installed_matched": 2, "receipt_matched": 1, "expected": 2
-          } for row in confirmed), "content_baseline_gap_unconfirmed"
-          print("APP_RECEIPT_BASELINE_VERIFIED", len(confirmed), "of", len(records))
+          price = {"sha256": "expected", "runtime_pins": {
+              "state": "matched", "matched": 27, "receipt_matched": 27}}
+          content = {"status": "matched", "installed_matched": 2, "receipt_matched": 2, "expected": 2}
+          matches = [row for row in confirmed if row["price_package"] == price and row["content_contract"] == content]
+          assert matches, "price_and_content_not_confirmed_together"
+          print("APP_RECEIPT_READBACK_VERIFIED", len(matches), "of", len(records))
           PY
