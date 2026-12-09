@@ -1,4 +1,4 @@
-name: Read live PRICE pins and feed coverage after ROUTE 1934
+name: Read live PRICE pins and feed coverage after APP 1944
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '14d57385f7e8330a20e0049645fe78b5896db3ef'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e224503e4eee59a6af24150548c2cbcf6c2011cb'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -48,7 +48,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: ad369f22e76ff283ebbe4654ad1f183aa016e577
+          ref: 745966892875759619805ef836c2353e54c66f5d
           path: price-app-source
           sparse-checkout: config/promoted_hotel_price_targets.json
           sparse-checkout-cone-mode: false
@@ -690,7 +690,7 @@ jobs:
               if ($platform === 'max') {
                   auditPostRequire(preg_match('~\Ahttps://max\.ru/[A-Za-z0-9_]{2,36}/[A-Za-z0-9_-]{11}\z~D', $url) === 1, 'max_public_url_invalid');
                   $app = '/var/www/anytoour/data/www/app.anytoour.ru';
-                  auditPostRequire(chdir($app) && trim((string)shell_exec('git rev-parse HEAD')) === 'ad369f22e76ff283ebbe4654ad1f183aa016e577', 'installed_app_changed');
+                  auditPostRequire(chdir($app) && trim((string)shell_exec('git rev-parse HEAD')) === '745966892875759619805ef836c2353e54c66f5d', 'installed_app_changed');
                   ob_start();
                   try {
                       foreach (['config.php','services/ChannelPostRuntime.php','services/ChannelPostAdminService.php','services/ChannelPostEntryService.php','integrations/ChannelPostApiTransport.php','services/ChannelPostButtonTransport.php'] as $file) require_once $app.'/'.$file;
