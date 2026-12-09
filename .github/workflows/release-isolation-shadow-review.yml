@@ -1,7 +1,7 @@
-name: Release isolation PRICE pin confirmation (review only)
+name: Release isolation read-only APP and PRICE confirmation after #1930
 on:
   push:
-    branches: [review/anytour-release-shadow-pins-confirm-20261208]
+    branches: [review/anytour-release-shadow-after-1930-20261209]
 permissions:
   contents: read
 jobs:
@@ -86,4 +86,5 @@ jobs:
           for d in records:
               assert d["production_writes"] == d["provider_calls"] == d["acquired_locks"] == 0
               print(prefix + json.dumps(d, separators=(",", ":")))
+          print("APP_LOCK_SHADOW_CONFIRMED", sum(1 for row in records if row["app_sha"] == "5b9309f112bd3fe95efe8ccec8510518ad4f81f1" and row["same_snapshot"] and row["proc_locks"] == "observed" and row["price_package"] == {"sha256":"expected", "runtime_pins":{"state":"matched", "matched":23}}), "of", len(records))
           PY
