@@ -1,4 +1,4 @@
-name: Independently read the original 23:30 TOP500 receipt and three PRICE feeds
+name: Independently read the 01:00 TOP500 receipt and confirmed PRICE delivery
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'cbc2bc26014a3950ab68c451d9422d6a1c638b0a'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '1828ababfa205662b0685bf221edaa66c0d90350'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -93,7 +93,7 @@ jobs:
           echo json_encode($result, JSON_THROW_ON_ERROR);
           PHP
           cat > "$audit/original.json" <<'JSON'
-          {"updates":{},"updated_pairs":0,"writer_ok":false,"writer_state":"skipped_after_observer_package_change","receipt_sha256":null,"native_collection_run":48390265071,"writer_run":48402104376,"writer_started_at":null,"writer_finished_at":null,"promoted":[],"watch_scope":[]}
+          {"updates":{},"updated_pairs":0,"writer_ok":false,"writer_state":"blocked_by_app_actions_before_server","receipt_sha256":"e1e958ae4bdec731f319540f8f392752b6cd46ca46dec58aa3dddf0e2f68a059","native_collection_run":48402794832,"writer_run":48418935355,"writer_started_at":null,"writer_finished_at":"2026-12-09T22:28:17.7744002Z","promoted":[],"watch_scope":[]}
           JSON
           base64 -d > "$audit/baseline.json.gz" <<'B64'
           H4sIAAAAAAACA519S87lvK7dXP5u7gHElyjWOE4vyAwu0ksryNxDbVG7rIftrVONAgpf6bMtUXwsLpL/9x9k+OfP//wHUgFI
@@ -832,10 +832,11 @@ jobs:
               cycle_check(is_string($raw) && strlen($raw)<=262144 && strlen($raw)>0,'original_receipt_superseded');
               $r=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
               $start=strtotime($r['started_at']??''); $end=strtotime($r['finished_at']??''); $result=$r['result']??[];
-              $slot=strtotime('2026-12-09T20:30:00Z');
+              $slot=strtotime('2026-12-09T22:00:00Z');
               cycle_check($start!==false && $start>=$slot && $start<$slot+60 &&
-                  $end!==false && $end>=$start && $end<=$slot+1860 && $end<=time(),'original_2330_collection_unproved');
+                  $end!==false && $end>=$start && $end<=$slot+1860 && $end<=time(),'original_0100_collection_unproved');
               $expected=hash('sha256',$raw);
+              cycle_check(hash_equals('e1e958ae4bdec731f319540f8f392752b6cd46ca46dec58aa3dddf0e2f68a059',$expected),'expected_0100_receipt_changed');
               foreach (['processed','logical_processed','observations_written','failed'] as $key) {
                   cycle_check(is_int($result[$key]??null) && $result[$key]>=0,'invalid_receipt_totals');
               }
