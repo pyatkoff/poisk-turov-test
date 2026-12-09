@@ -1,0 +1,48 @@
+name: Search3 retained artifact integrity proof
+on:
+  push:
+    branches: ['review/search3-retained-candidate-preflight-20261209']
+permissions:
+  contents: read
+  actions: read
+  checks: read
+jobs:
+  verify:
+    if: github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify the original artifact without contacting the site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B - <<'PY'
+          import json, os, sys
+          from pathlib import Path
+          sys.path.insert(0, "scripts/deploy")
+          from search3_preview_publish import Github, prepare_zip, verify_provenance
+          q = dict(source_sha="1474c12852fe4e65571b33bc81409f68f7ca4da9", release_sha="b5a7bac09607a0d83b46f9b2adefce3a31bd3513",
+                   build_run=47658187533, artifact_id=15991446282,
+                   deploy_run=int(os.environ["GITHUB_RUN_ID"]), attempt=1)
+          api = Github(os.environ["GH_TOKEN"])
+          tree, archive_digest = verify_provenance(api, q, "ebbbaa704e9313a76b6327b8422689919bdc5ab6")
+          assert archive_digest == "2fb6012d35643a8298fd2677391ba9d0e97bf6ea63903ff4111c585de3b4bd1b"
+          work = Path(os.environ["RUNNER_TEMP"]) / "retained-search3-proof"
+          files = prepare_zip(api.download(q["artifact_id"]), q, tree, archive_digest, work)
+          evidence = dict(source_sha=q["source_sha"], release_sha=q["release_sha"],
+                          build_run=q["build_run"], artifact_id=q["artifact_id"],
+                          zip_sha256=archive_digest, manifest_sha256=q["manifest_sha256"],
+                          file_count=len(files), status="checked_not_published")
+          (work / "evidence.json").write_text(json.dumps(evidence) + "\n")
+          print("SEARCH3_RETAINED_PACKAGE " + json.dumps(evidence, sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: search3-retained-package-proof
+          path: ${{ runner.temp }}/retained-search3-proof/evidence.json
+          if-no-files-found: error
+          retention-days: 14
