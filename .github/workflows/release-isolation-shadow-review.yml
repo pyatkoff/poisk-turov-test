@@ -1,94 +1,31 @@
-name: Offline PRICE build for APP PR1933
+name: Diagnose the isolated PRICE native registry regression
 on:
   push:
-    branches: [review/price-candidate-pr1933-validation-20261209]
+    branches: [review/price-native-registry-ci-pr1933-20261209]
 permissions:
   contents: read
 jobs:
-  verify:
+  diagnose:
     if: github.repository == 'pyatkoff/poisk-turov-test' && github.event.created && github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 5
     steps:
-      - name: Check out the installed package source
+      - name: Check out the exact candidate source
         uses: actions/checkout@v4
         with:
           repository: pyatkoff/max-search-bot
-          ref: 5361e9353492d7521417eb2a513130bf63687f20
-          path: original
+          ref: b6b4360551e810de1e22b8ac1a285a531d8850e7
           persist-credentials: false
-      - name: Check out the candidate package source
-        uses: actions/checkout@v4
-        with:
-          repository: pyatkoff/max-search-bot
-          ref: 8679cac9fda88e843079fedd3e415eb062a6c32c
-          path: candidate
-          persist-credentials: false
-      - name: Check out the target APP revision
-        uses: actions/checkout@v4
-        with:
-          repository: pyatkoff/max-search-bot
-          ref: db07796cfe423d6b6af0d4daa0907084b87c3dbc
-          path: runtime
-          persist-credentials: false
-      - name: Build and verify the exact package and APP dependencies
-        shell: bash
+      - name: Replay the exact native test with pin diagnostics
         run: |
           set -euo pipefail
-          test "$(git -C original rev-parse HEAD)" = '5361e9353492d7521417eb2a513130bf63687f20'
-          test "$(git -C candidate rev-parse HEAD)" = '8679cac9fda88e843079fedd3e415eb062a6c32c'
-          test "$(git -C runtime rev-parse HEAD)" = 'db07796cfe423d6b6af0d4daa0907084b87c3dbc'
-          ops=tools/direct_demand/operations
-          python3 "original/$ops/build-monitor-price-hook.py" "$RUNNER_TEMP/installed.php"
-          python3 "candidate/$ops/build-monitor-price-hook.py" "$RUNNER_TEMP/price-candidate.php"
-          php -l "$RUNNER_TEMP/price-candidate.php"
-          python3 - "$RUNNER_TEMP/installed.php" "$RUNNER_TEMP/price-candidate.php" <<'PY'
-          import base64, hashlib, json, pathlib, re, subprocess, sys
-          installed, candidate = [pathlib.Path(name).read_bytes() for name in sys.argv[1:]]
-          approved = "7ef9ab94482470655f3ef1a0d1ac3c99bc83ae3b862ba1646af91bda16ed32d5"
-          assert hashlib.sha256(installed).hexdigest() == approved, "original_PACKAGE_sha_mismatch"
-
-          def header(bundle):
-              return dict((key.decode(), json.loads(value))
-                          for key, value in re.findall(rb"^const (HOOK_[A-Z0-9_]+)=(.+);$", b"\n".join(bundle.splitlines()[:12]), re.M))
-
-          old, new = header(installed), header(candidate)
-          assert set(old) == set(new)
-          assert {key for key in old if old[key] != new[key]} == {"HOOK_RUNTIME_PINS_B64", "HOOK_EDITOR_B64"}
-          assert new["HOOK_ROSTER_COUNT"] == old["HOOK_ROSTER_COUNT"] == 1000
-          before, after = [json.loads(base64.b64decode(item["HOOK_RUNTIME_PINS_B64"], validate=True))
-                           for item in (old, new)]
-          path = "services/ChannelPostRegistryService.php"
-          assert len(before) == len(after) == 23 and before.keys() == after.keys()
-          assert {name for name in before if before[name] != after[name]} == {path}
-          old_pin, new_pin = "a8a968feec5f16b30f73a7a0f6c00e7eeb8014cd", "d155b5ec7a1c16bd2532c0f0f1c280a3f0cbfee3"
-          assert before[path] == old_pin and after[path] == new_pin
-          editor = base64.b64decode(old["HOOK_EDITOR_B64"], validate=True)
-          anchor = ("'" + path + "'=>'" + old_pin + "'").encode()
-          updated = ("'" + path + "'=>'" + new_pin + "'").encode()
-          assert editor.count(anchor) == 1
-          assert editor.replace(anchor, updated) == base64.b64decode(new["HOOK_EDITOR_B64"], validate=True)
-          tail = dict([["services/PromotedHotelPriceMaintenance.php","d317d34587c69c0d24b07d2d2478ca61a3c5e37e"],["services/PromotedHotelPriceWriter.php","3f0eab4a96af1396bf45b4df6174c9514f9d4537"],["tools/prepare_promoted_hotel_prices.py","15c9e8fd248d46ffe1c84a5bb28d0ef4c2e331ea"],["config/promoted_hotel_price_targets.json","f8872646c7304d74ebf0fe6bcf4fe5f9698ee093"]])
-          assert len(tail) == 4 and not (tail.keys() & after.keys())
-          all_pins = {**after, **tail}
-          actual = subprocess.check_output(["git", "-C", "runtime", "hash-object", "--", *all_pins],
-                                           text=True).splitlines()
-          assert actual == list(all_pins.values()), "new_app_pins_not_verified"
-          print("PRICE_CANDIDATE " + json.dumps({"sha256":hashlib.sha256(candidate).hexdigest(),
-              "app":"db07796cfe423d6b6af0d4daa0907084b87c3dbc", "confirmed_pins":len(all_pins),
-              "changed_pin":path, "pairs":new["HOOK_ROSTER_COUNT"], "production_writes":0}))
+          python3 - <<'PY'
+          from pathlib import Path
+          file = Path("tools/direct_demand/operations/test-monitor-price-hook.php")
+          source = file.read_text()
+          anchor = "hook_test_check(count($monitorPins)===23"
+          assert source.count(anchor) == 1
+          trace = 'fwrite(STDERR, "PRICE_PIN_DIAGNOSTIC " . json_encode($monitorPins) . "\n");'
+          file.write_text(source.replace(anchor, trace + '\n' + anchor))
           PY
-      - name: Run existing isolated publisher regressions
-        run: |
-          set -euo pipefail
-          ops=tools/direct_demand/operations
-          php "candidate/$ops/test-monitor-price-reliability.php"
-          php "candidate/$ops/test-monitor-price-driver-reliability.php"
-          php "candidate/$ops/test-monitor-price-promoted-tail.php"
-      - name: Retain the review-only package
-        uses: actions/upload-artifact@v4
-        with:
-          name: price-pr1933-review-candidate
-          path: ${{ runner.temp }}/price-candidate.php
-          if-no-files-found: error
-          retention-days: 7
+          php tools/direct_demand/operations/test-monitor-price-hook.php
