@@ -1,7 +1,7 @@
-name: Read-only identify installed PRICE dependency drift
+name: Read-only pair installed PRICE and verified pin candidate
 on:
   push:
-    branches: [review/anytour-price-pin-drift-db07796-20261209]
+    branches: [review/anytour-price-registry-fixed-shadow-db07796]
 permissions:
   contents: read
 jobs:
@@ -104,6 +104,15 @@ jobs:
           changed = [row["price_package"]["runtime_pins"] for row in confirmed
                      if row["price_package"].get("runtime_pins", {}).get("state") == "changed"]
           assert len(changed) == len(confirmed) and changed and all(item == changed[0] for item in changed)
-          assert changed[0]["changed_files"] or changed[0]["unreadable_files"]
-          print("APP_PRICE_CONTRACT_DRIFT " + json.dumps(changed[0], separators=(",", ":")))
+          assert changed[0]["changed_files"] == ["services/ChannelPostRegistryService.php"] and not changed[0]["unreadable_files"]
+          for row in confirmed:
+              package = row["price_package"]
+              assert package["candidate_runtime_pins"] == {"state":"matched","matched":27,"receipt_matched":27}
+              assert row["shadow_admission"] == {"PRICE":"contract_changed","CONTENT":"authority_unconfirmed"}
+              print("APP_PRICE_PIN_PAIR " + json.dumps({
+                  "sequence":row["sequence"], "app_sha":row["app_sha"],
+                  "old":package["runtime_pins"], "candidate":package["candidate_runtime_pins"],
+                  "candidate_sha256":"add77da5702a16c16227a50f5c49e28a40b382d0a0d579192675bb1eaf516adf",
+                  "authority":"unconfirmed"
+              }, separators=(",", ":")))
           PY

@@ -218,7 +218,7 @@ def read_head():
 
 
 
-def price_runtime_pins(package, receipt_pins, promoted_pins):
+def price_runtime_pins(package, receipt_pins, promoted_pins, *, candidate=False):
     header = package.split(b"\n", 12)[:12]
     pin_values = [m[1] for line in header
                   if (m := re.fullmatch(rb'const HOOK_RUNTIME_PINS_B64="([A-Za-z0-9+/=]+)";', line))]
@@ -229,6 +229,11 @@ def price_runtime_pins(package, receipt_pins, promoted_pins):
     pins = json.loads(base64.b64decode(pin_values[0], validate=True), object_pairs_hook=unique_object)
     if not isinstance(pins, dict) or len(pins) != 23 or pins.keys() & promoted_pins.keys():
         return {"state": "unavailable"}
+    if candidate:
+        registry = "services/ChannelPostRegistryService.php"
+        if pins.get(registry) != "a8a968feec5f16b30f73a7a0f6c00e7eeb8014cd":
+            return {"state": "unavailable"}
+        pins[registry] = "d155b5ec7a1c16bd2532c0f0f1c280a3f0cbfee3"
     pins.update(promoted_pins)
     git = subprocess.run(
         ["git", "-c", "core.fsmonitor=false", "-C", str(APP), "merge-base", "--is-ancestor",
@@ -273,7 +278,9 @@ def price_seal(receipt_pins, expected_price):
             return "different"
         if expected_price != EXPECTED_PRICE:
             return {"sha256": "expected", "runtime_pins": {"state": "unbound_promoted_profile"}}
-        return {"sha256": "expected", "runtime_pins": price_runtime_pins(raw, receipt_pins, PRICE_PROMOTED_PINS)}
+        return {"sha256": "expected",
+                "runtime_pins": price_runtime_pins(raw, receipt_pins, PRICE_PROMOTED_PINS),
+                "candidate_runtime_pins": price_runtime_pins(raw, receipt_pins, PRICE_PROMOTED_PINS, candidate=True)}
     except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
         return "unavailable"
 
@@ -370,6 +377,7 @@ def snapshot(sequence, expected_price, content_pins):
         content = {"status": "snapshot_changed"}
         if isinstance(seal, dict):
             seal["runtime_pins"].pop("receipt_matched", None)
+            seal.get("candidate_runtime_pins", {}).pop("receipt_matched", None)
     result = {
         "sequence": sequence, "utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "elapsed_ms": round((time.monotonic() - initial) * 1000),
