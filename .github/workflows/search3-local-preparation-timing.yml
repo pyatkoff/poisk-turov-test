@@ -1,0 +1,61 @@
+name: Search3 retained archive local phase comparison
+on:
+  push:
+    branches: ['review/search3-package-preparation-timing-20261210']
+permissions:
+  contents: read
+  actions: read
+  checks: read
+jobs:
+  verify:
+    if: github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Compare original archive processing with and without a checked receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B - <<'PY'
+          import json, os, statistics, sys, tempfile, time
+          from pathlib import Path
+          sys.path.insert(0, 'scripts/deploy')
+          from search3_preview_publish import Github, prepare_zip, verify_provenance, PREFLIGHT_RECEIPT_FIELDS
+          original = dict(source_sha='1474c12852fe4e65571b33bc81409f68f7ca4da9',
+                          release_sha='b5a7bac09607a0d83b46f9b2adefce3a31bd3513',
+                          build_run=47658187533, artifact_id=15991446282,
+                          deploy_run=int(os.environ['GITHUB_RUN_ID']), attempt=1)
+          api = Github(os.environ['GH_TOKEN'])
+          tree, sha = verify_provenance(api, original, 'ebbbaa704e9313a76b6327b8422689919bdc5ab6')
+          assert sha == '2fb6012d35643a8298fd2677391ba9d0e97bf6ea63903ff4111c585de3b4bd1b'
+          raw = api.download(original['artifact_id'])
+          with tempfile.TemporaryDirectory() as work:
+              work = Path(work)
+              baseline = dict(original)
+              files = prepare_zip(raw, baseline, tree, sha, work / 'preflight')
+              # This fixture is constructed from the verified bytes in this job. It never grants publication.
+              receipt = {key: baseline[key] for key in PREFLIGHT_RECEIPT_FIELDS}
+              receipt['ZIP_sha256'] = sha
+              samples = {'full_unpack_ms': [], 'reuse_ms': []}
+              for iteration in range(3):
+                  order = (False, True) if iteration % 2 == 0 else (True, False)
+                  for reuse in order:
+                      target = work / f'{iteration}-{reuse}'
+                      started = time.monotonic_ns()
+                      observed = prepare_zip(raw, dict(original), tree, sha, target,
+                                             preflight_receipt=receipt if reuse else None)
+                      label = 'reuse_ms' if reuse else 'full_unpack_ms'
+                      samples[label].append(round((time.monotonic_ns() - started) / 1e6, 3))
+                      assert observed == files
+                      assert (target / 'payload.tar.gz').read_bytes() == (work / 'preflight' / 'payload.tar.gz').read_bytes()
+                      if reuse:
+                          assert not (target / 'release').exists()
+              print('SEARCH3_LOCAL_PREPARATION ' + json.dumps(dict(
+                  artifact=original['artifact_id'], files=len(files), samples=samples,
+                  median={key: statistics.median(values) for key, values in samples.items()},
+                  phase='local_package_preparation_only', publication=False)))
+          PY
