@@ -1,0 +1,103 @@
+name: Offline PRICE build for APP PR1965
+on:
+  push:
+    branches: [review/price-candidate-pr1965-validation-20261209]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check out the currently approved PRICE sources
+        uses: actions/checkout@v4
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: ee2253877927feca1bdaa5350816ada1daa5c69c
+          path: original
+          persist-credentials: false
+      - name: Check out the exact APP candidate
+        uses: actions/checkout@v4
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: 6aacaff54b9a94d6fa5d68e1053c63c3884405d2
+          path: runtime
+          persist-credentials: false
+      - name: Check out the updated PRICE source pins
+        uses: actions/checkout@v4
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: af5a4ca650e9c75a3820b6b032189de1c6202eb3
+          path: candidate-source
+          persist-credentials: false
+      - name: Rebuild the approved bundle and verify the candidate pins
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C original rev-parse HEAD)" = 'ee2253877927feca1bdaa5350816ada1daa5c69c'
+          test "$(git -C runtime rev-parse HEAD)" = '6aacaff54b9a94d6fa5d68e1053c63c3884405d2'
+          ops=tools/direct_demand/operations
+          python3 "original/$ops/build-monitor-price-hook.py" "$RUNNER_TEMP/installed.php"
+          python3 - "$RUNNER_TEMP/installed.php" "$RUNNER_TEMP/price-candidate.php" <<'PY'
+          import base64, hashlib, json, pathlib, re, subprocess, sys
+          old = pathlib.Path(sys.argv[1]).read_bytes()
+          approved = '39d76213927ea7f8dab0dd92106c19bdc2af7d53f4b0f79558fa3b823afb9200'
+          assert hashlib.sha256(old).hexdigest() == approved, 'original_PACKAGE_sha_mismatch'
+          def header(bundle):
+              return {key.decode(): json.loads(value)
+                      for key, value in re.findall(rb'^const (HOOK_[A-Z0-9_]+)=(.+);$', b'\n'.join(bundle.splitlines()[:12]), re.M)}
+          h = header(old)
+          pins = json.loads(base64.b64decode(h['HOOK_RUNTIME_PINS_B64'], validate=True))
+          editor = base64.b64decode(h['HOOK_EDITOR_B64'], validate=True)
+          tail = {
+              'services/PromotedHotelPriceMaintenance.php':'d317d34587c69c0d24b07d2d2478ca61a3c5e37e',
+              'services/PromotedHotelPriceWriter.php':'3f0eab4a96af1396bf45b4df6174c9514f9d4537',
+              'tools/prepare_promoted_hotel_prices.py':'15c9e8fd248d46ffe1c84a5bb28d0ef4c2e331ea',
+              'config/promoted_hotel_price_targets.json':'f8872646c7304d74ebf0fe6bcf4fe5f9698ee093',
+          }
+          assert len(pins) == 23 and not (pins.keys() & tail.keys()) and h['HOOK_ROSTER_COUNT'] == 1000
+          names = list(pins) + list(tail)
+          actual = dict(zip(names, subprocess.check_output(['git', '-C', 'runtime', 'hash-object', '--', *names],
+                                                           text=True).splitlines(), strict=True))
+          assert all(actual[name] == sha for name, sha in tail.items()), 'promoted_tail_changed'
+          changed = {name for name, sha in pins.items() if actual[name] != sha}
+          allowed = {'services/ChannelPostRegistryService.php'}
+          assert 'services/ChannelPostRegistryService.php' in changed and changed <= allowed, 'unexpected_APP_pin_changes'
+          for name in sorted(changed):
+              anchor = ("'" + name + "'=>'" + pins[name] + "'").encode()
+              value = ("'" + name + "'=>'" + actual[name] + "'").encode()
+              assert editor.count(anchor) == 1, 'editor_pin_missing'
+              editor = editor.replace(anchor, value)
+              pins[name] = actual[name]
+          replacement = {
+              'HOOK_RUNTIME_PINS_B64': base64.b64encode(json.dumps(pins).encode()).decode(),
+              'HOOK_EDITOR_B64': base64.b64encode(editor).decode(),
+          }
+          candidate = old
+          for key, value in replacement.items():
+              pattern = re.compile(rb'^const ' + key.encode() + rb'=(.+);$', re.M)
+              candidate, count = pattern.subn(lambda _: b'const ' + key.encode() + b'=' + json.dumps(value).encode() + b';', candidate)
+              assert count == 1
+          new = header(candidate)
+          assert {key for key in h if h[key] != new[key]} == replacement.keys()
+          assert pins | tail == actual
+          pathlib.Path(sys.argv[2]).write_bytes(candidate)
+          print('PRICE_CANDIDATE ' + json.dumps({'sha256':hashlib.sha256(candidate).hexdigest(),
+              'app_head':'6aacaff54b9a94d6fa5d68e1053c63c3884405d2', 'confirmed_pins':len(actual), 'changed_pins':sorted(changed),
+              'pairs':new['HOOK_ROSTER_COUNT'], 'production_writes':0}))
+          PY
+          python3 "candidate-source/$ops/build-monitor-price-hook.py" "$RUNNER_TEMP/rebuilt-price-candidate.php"
+          cmp "$RUNNER_TEMP/price-candidate.php" "$RUNNER_TEMP/rebuilt-price-candidate.php"
+          php "candidate-source/$ops/test-monitor-price-hook.php"
+          php -l "$RUNNER_TEMP/price-candidate.php"
+          php "original/$ops/test-monitor-price-reliability.php"
+          php "original/$ops/test-monitor-price-driver-reliability.php"
+          php "original/$ops/test-monitor-price-promoted-tail.php"
+      - name: Retain the verified offline candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: price-pr1965-review-candidate
+          path: ${{ runner.temp }}/price-candidate.php
+          if-no-files-found: error
+          retention-days: 7
