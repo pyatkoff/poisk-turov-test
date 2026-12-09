@@ -38,7 +38,7 @@ ROLES = {
     b"structured_runtime_log_smoke.php": "runtime_log_smoke",
 }
 EXPECTED_PRICE = "7ef9ab94482470655f3ef1a0d1ac3c99bc83ae3b862ba1646af91bda16ed32d5"
-UPDATED_PRICE = "add77da5702a16c16227a50f5c49e28a40b382d0a0d579192675bb1eaf516adf"
+UPDATED_PRICE = "39d76213927ea7f8dab0dd92106c19bdc2af7d53f4b0f79558fa3b823afb9200"
 # Exact promoted-tail pins verified by the installer for both approved packages.
 PRICE_PROMOTED_PINS = {
     "services/PromotedHotelPriceMaintenance.php": "d317d34587c69c0d24b07d2d2478ca61a3c5e37e",
