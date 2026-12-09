@@ -2,7 +2,7 @@ name: Validate rolling PRICE shadow calculation
 
 on:
   push:
-    branches: [ops/price-pilot-sample-20261127]
+    branches: [ops/price-pilot-sample-20261127, fix/rolling-price-diagnostics-20261209]
     paths:
       - 'ops/price-pilot/rolling-*'
       - 'ops/price-pilot/sync-day.php'
@@ -141,10 +141,58 @@ jobs:
           sql <<< "DELETE FROM tour_price_daily WHERE price_date='$fixture_day' AND hotel_id=2;"
           php apply-rolling-result.php "${args[@]}" --rehearse | tee rehearsed.txt
           grep -q '"exact":{"old_only":0,"changed":1},"coarse":{"old_only":0,"changed":1}' rehearsed.txt
-          php apply-rolling-result.php "${args[@]}" --apply | tee applied.txt
+          php apply-rolling-result.php "${args[@]}" --rehearse --diagnostics > profiled.txt 2> rehearsal.ndjson
+          cmp rehearsed.txt profiled.txt
+          [[ "$(sql <<< "SELECT COUNT(*) FROM tour_price_daily_exact WHERE price_date='$fixture_day'")" == 0 ]]
+          php apply-rolling-result.php "${args[@]}" --apply --diagnostics 2> apply.ndjson | tee applied.txt
           grep -q '"exact":{"old_only":0,"changed":1},"coarse":{"old_only":0,"changed":1}' applied.txt
           php apply-rolling-result.php "${args[@]}" --apply | tee retried.txt
           grep -q '"exact":{"old_only":0,"changed":0},"coarse":{"old_only":0,"changed":0}' retried.txt
+          python3 - <<'PY'
+          import importlib.util
+          import json
+          from pathlib import Path
+          import subprocess
+          import sys
+          from contextlib import redirect_stderr
+          from io import StringIO
+
+          prefix = "PRICE_ROLLING_DIAG "
+          def phases(path):
+              events = [json.loads(line.removeprefix(prefix)) for line in Path(path).read_text().splitlines()]
+              assert all(event["elapsed_ms"] >= 0 for event in events)
+              return {(event["dataset"], event["phase"], event["event"]): event for event in events}
+
+          rehearsal = phases("rehearsal.ndjson")
+          applied = phases("apply.ndjson")
+          for kind in ("exact", "coarse"):
+              for phase in ("create_temporary_table", "load_candidate", "verify_candidate_digest", "old_only", "changed"):
+                  assert (kind, phase, "start") in rehearsal and (kind, phase, "finish") in rehearsal
+              assert rehearsal[kind, "old_only", "finish"]["rows"] == 0
+              assert (kind, "publish", "finish") in applied
+              assert (kind, "verify_published_digest", "finish") in applied
+          assert rehearsal["both", "source_watermark_count", "finish"]["rows"] == 2
+          assert rehearsal["both", "rollback", "finish"]["production_writes"] == 0
+          assert ("both", "commit", "finish") in applied and ("both", "rollback", "finish") not in applied
+
+          spec = importlib.util.spec_from_file_location("rolling", "rolling-publication.py")
+          rolling = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(rolling)
+          phase_record = prefix + '{"event":"start","phase":"changed"}'
+          stderr = StringIO()
+          with redirect_stderr(stderr):
+              try:
+                  rolling.run_php([sys.executable, "-c",
+                      "import sys,time; print(sys.argv[1], file=sys.stderr, flush=True); "
+                      "print('private diagnostic', file=sys.stderr, flush=True); time.sleep(20)",
+                      phase_record], True, timeout=1)
+              except subprocess.TimeoutExpired:
+                  pass
+              else:
+                  raise AssertionError("slow fixture did not time out")
+          assert stderr.getvalue().splitlines() == [phase_record]
+          print("PRICE_ROLLING_DIAGNOSTICS_FIXTURE_OK")
+          PY
           echo PRICE_ROLLING_APPLY_FIXTURE_OK
 
           php -l rollup-price-daily-exact-batch.php

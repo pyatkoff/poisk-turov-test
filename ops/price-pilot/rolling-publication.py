@@ -11,14 +11,75 @@ import re
 import resource
 import stat
 import subprocess
+import sys
 import tempfile
 import time
+from contextlib import contextmanager
+from threading import Thread
 
 UTC = dt.timezone.utc
 PACKAGE = pathlib.Path(__file__).resolve().parent
 VPS = "45.67.128.147"
 DIGEST = re.compile(r"[0-9a-f]{64}")
 MAX_ARCHIVE = 256 * 1024 * 1024
+DIAGNOSTIC_PREFIX = "PRICE_ROLLING_DIAG "
+
+
+@contextmanager
+def phase(enabled, day, dataset, name, **counts):
+    if not enabled:
+        yield
+        return
+    started = time.monotonic()
+
+    def emit(event):
+        record = {"date": day, "dataset": dataset, "phase": name, "event": event,
+                  "elapsed_ms": round((time.monotonic() - started) * 1000, 3), **counts}
+        print(DIAGNOSTIC_PREFIX + json.dumps(record, separators=(",", ":")), file=sys.stderr, flush=True)
+
+    emit("start")
+    try:
+        yield
+    except subprocess.TimeoutExpired:
+        emit("timeout")
+        raise
+    except Exception:
+        emit("error")
+        raise
+    emit("finish")
+
+
+def run_php(command, diagnostics, timeout=240):
+    if not diagnostics:
+        return subprocess.run(command, check=True, text=True, capture_output=True, timeout=timeout)
+
+    # Keep stdout separate and forward phase records as PHP emits them. A timeout
+    # in the child or its caller must not discard a preceding phase boundary.
+    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as stdout:
+        with subprocess.Popen(command, stdout=stdout, stderr=subprocess.PIPE, text=True, encoding="utf-8") as child:
+            failures = []
+
+            def read_stderr():
+                for line in child.stderr:
+                    if line.startswith(DIAGNOSTIC_PREFIX):
+                        print(line, end="", file=sys.stderr, flush=True)
+                    elif re.fullmatch(r"PRICE_ROLLING_APPLY_FAILED [A-Z0-9_]+\n", line):
+                        failures[:] = [line]
+
+            reader = Thread(target=read_stderr, daemon=True)
+            reader.start()
+            try:
+                status = child.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+                raise
+            finally:
+                reader.join()
+            stdout.seek(0)
+            result = subprocess.CompletedProcess(command, status, stdout.read(), "".join(failures))
+            result.check_returncode()
+            return result
 
 
 def private_file(path):
@@ -74,7 +135,8 @@ def limit_output(size):
 
 
 class Transfer:
-    def __init__(self, key, hosts):
+    def __init__(self, key, hosts, diagnostics=False):
+        self.diagnostics = diagnostics
         self.ssh = [
             "ssh", "-4", "-n", "-T", "-F", "/dev/null", "-i", str(key),
             "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=8",
@@ -85,10 +147,11 @@ class Transfer:
         ]
 
     def manifest(self, day):
-        wire = subprocess.run(
-            self.ssh + [f"manifest {day}"], capture_output=True, check=True, timeout=18
-        ).stdout
-        return read_manifest(wire, day)
+        with phase(self.diagnostics, day, "both", "fetch_manifest"):
+            wire = subprocess.run(
+                self.ssh + [f"manifest {day}"], capture_output=True, check=True, timeout=18
+            ).stdout
+            return read_manifest(wire, day)
 
     def archive(self, day, dataset, target):
         digest, size = dataset["sha256"], dataset["bytes"]
@@ -111,17 +174,22 @@ def compare_reference(config, day, manifest):
         raise RuntimeError(f"PRICE aggregates differ for {day}")
 
 
-def run_transfer(transfer, config, directory, manifest, mode):
+def run_transfer(transfer, config, directory, manifest, mode, diagnostics=False):
+    day = manifest["date"]
     targets = {name: directory / f"{name}.jsonl.gz" for name in ("exact", "coarse")}
-    transfer.archive(manifest["date"], manifest, targets["exact"])
-    transfer.archive(manifest["date"], manifest["coarse"], targets["coarse"])
+    for kind, dataset in (("exact", manifest), ("coarse", manifest["coarse"])):
+        with phase(diagnostics, day, kind, "fetch_packed_snapshot",
+                   candidate_groups=dataset["groups"], archive_bytes=dataset["bytes"]):
+            transfer.archive(day, dataset, targets[kind])
     manifest_file = directory / "manifest.json"
-    safe_json(manifest_file, manifest)
-    result = subprocess.run(
-        ["php", str(PACKAGE / "apply-rolling-result.php"), str(config), str(manifest_file),
-         str(targets["exact"]), str(targets["coarse"]), mode],
-        check=True, text=True, capture_output=True, timeout=240,
-    )
+    with phase(diagnostics, day, "both", "pack_local_manifest"):
+        safe_json(manifest_file, manifest)
+    command = ["php", str(PACKAGE / "apply-rolling-result.php"), str(config), str(manifest_file),
+               str(targets["exact"]), str(targets["coarse"]), mode]
+    if diagnostics:
+        command.append("--diagnostics")
+    with phase(diagnostics, day, "both", "php_" + mode.removeprefix("--")):
+        result = run_php(command, diagnostics)
     prefix = "PRICE_ROLLING_APPLIED " if mode == "--apply" else "PRICE_ROLLING_REHEARSED "
     if not result.stdout.startswith(prefix):
         raise RuntimeError("PRICE publication receipt is absent")
@@ -209,7 +277,11 @@ def main():
     parser.add_argument("--day")
     parser.add_argument("--baseline-manifest", type=pathlib.Path)
     parser.add_argument("--resume-initialize", action="store_true")
+    parser.add_argument("--diagnostics", action="store_true",
+                        help="report dated phase timings on stderr for rehearsal or apply")
     args = parser.parse_args()
+    if args.diagnostics and args.mode not in ("rehearse", "apply"):
+        parser.error("--diagnostics requires rehearsal or apply")
     if bool(args.day) != (args.mode == "rehearse"):
         parser.error("--day is required for rehearsal only")
     if args.baseline_manifest and args.mode not in ("verify-baseline", "initialize"):
@@ -247,14 +319,14 @@ def main():
             directory = pathlib.Path(temp)
             hosts = directory / "known_hosts"
             hosts.write_text(f"{VPS} {host_key}\n")
-            transfer = Transfer(identity, hosts)
+            transfer = Transfer(identity, hosts, args.diagnostics)
             now = dt.datetime.now(UTC)
             dates = resolve_window(now.date(), args.day)
             manifests = {day: transfer.manifest(day) for day in dates}
             if str(now.date()) in manifests:
                 fresh_today(manifests[str(now.date())], dt.datetime.now(UTC))
             if args.mode == "rehearse":
-                run_transfer(transfer, config, directory, manifests[dates[0]], "--rehearse")
+                run_transfer(transfer, config, directory, manifests[dates[0]], "--rehearse", args.diagnostics)
                 return
             if args.mode in ("verify-baseline", "initialize"):
                 if args.mode == "initialize" and journal.exists() and not args.resume_initialize:
@@ -293,7 +365,7 @@ def main():
                 if results.get(day) == signature:
                     continue
                 with tempfile.TemporaryDirectory(prefix="day-", dir=directory) as subdirectory:
-                    run_transfer(transfer, config, pathlib.Path(subdirectory), manifest, "--apply")
+                    run_transfer(transfer, config, pathlib.Path(subdirectory), manifest, "--apply", args.diagnostics)
                 results[day] = signature
                 safe_json(journal, record)
                 applied += 1
