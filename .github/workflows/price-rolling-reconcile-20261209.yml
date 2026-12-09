@@ -10,16 +10,16 @@ concurrency:
   cancel-in-progress: false
 jobs:
   reconcile:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '11bb5a6f09b037e233c5c480b23d0da9c0131493'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'f799849a74058492185b52c8218541201a27d99b'
     runs-on: ubuntu-latest
     timeout-minutes: 32
     steps:
       - name: Verify the original operation and reconcile once
         shell: bash
         env:
-          DEPLOY_HOST: ${{ secrets.ANYTOUR_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.ANYTOUR_DEPLOY_USER }}
-          DEPLOY_KEY: ${{ secrets.ANYTOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
         run: |
           set -euo pipefail
           umask 077
