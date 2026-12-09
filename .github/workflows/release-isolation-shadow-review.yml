@@ -1,7 +1,7 @@
-name: Release isolation read-only APP and PRICE confirmation after #1930
+name: Read-only PRICE and CONTENT receipt baseline
 on:
   push:
-    branches: [review/anytour-release-shadow-after-1930-20261209]
+    branches: [review/anytour-release-receipt-baseline-20261209]
 permissions:
   contents: read
 jobs:
@@ -14,7 +14,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Read current APP lock inodes and process roles over the pinned connection
+      - name: Test the observer on isolated files
+        run: python3 -B tests/test_writer_receipt_observation.py
+      - name: Read installed APP, PRICE pins and CONTENT file coverage
         env:
           SHADOW_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           SHADOW_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -59,12 +61,11 @@ jobs:
           (root / 'known_hosts').write_text('\n'.join(result) + '\n')
           PY
           unset SHADOW_KEY
-          python3 -m py_compile tests/release_isolation_probe.py
           rc=0
           timeout 45 ssh -T -i "$work/identity" -o BatchMode=yes -o IdentitiesOnly=yes \
               -o ConnectTimeout=8 -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
               -o UserKnownHostsFile="$work/known_hosts" -o ClearAllForwardings=yes \
-              "$SHADOW_USER@$SHADOW_HOST" '/usr/bin/python3 -I -B -' \
+              "$SHADOW_USER@$SHADOW_HOST" '/usr/bin/python3 -I -B - --content-pins-b64 eyJob3RlbC1wb3N0cy10ZWxlZ3JhbS1tYWluMTkucGhwIjoiZWIwYjQyMjJjMDdiMDAwN2VkYTliNDMxMmY2MWYwNWM3M2ZlY2NhMzYwYWMzNjFiMTQxZDk1ODBhNGVkZjQ2MiIsInRvb2xzL2FueXRvdXJfZXhpc3RpbmdfcG9zdF9iYXRjaC5waHAiOiJmMTEwZWY4MmM4NGI2MWQ3YWQ5MDFjYzZiYWU4NGRmYmZlYThlOGVkOGY0NWZlM2QxYTViOWU2OWM1YjVlMjA4In0=' \
               < tests/release_isolation_probe.py > "$work/observations" 2> "$work/transport-error" || rc=$?
           if [[ "$rc" -ne 0 ]]; then
             echo "release_shadow_exit=$rc"
@@ -83,8 +84,22 @@ jobs:
           records = [json.loads(line[len(prefix):]) for line in pathlib.Path(sys.argv[1]).read_text().splitlines()
                      if line.startswith(prefix)]
           assert [d["sequence"] for d in records] == list(range(1, 7)), "incomplete_bounded_observation"
-          for d in records:
-              assert d["production_writes"] == d["provider_calls"] == d["acquired_locks"] == 0
-              print(prefix + json.dumps(d, separators=(",", ":")))
-          print("APP_LOCK_SHADOW_CONFIRMED", sum(1 for row in records if row["app_sha"] == "5b9309f112bd3fe95efe8ccec8510518ad4f81f1" and row["same_snapshot"] and row["proc_locks"] == "observed" and row["price_package"] == {"sha256":"expected", "runtime_pins":{"state":"matched", "matched":23}}), "of", len(records))
+          confirmed = []
+          for row in records:
+              assert row["production_writes"] == row["provider_calls"] == row["acquired_locks"] == 0
+              result = {key: row[key] for key in ("sequence", "app_sha", "same_lock_observation",
+                        "writer_receipt", "content_contract", "price_package")}
+              print("APP_RECEIPT_BASELINE " + json.dumps(result, separators=(",", ":")))
+              if (row["app_sha"] == "7e575491a86d5fad1952ea6686aedb67d824f5c9" and row["same_snapshot"]
+                  and row["same_lock_observation"] and row["writer_receipt"]["status"] == "matched"
+                  and row["writer_receipt"]["dependency_count"] == 889):
+                  confirmed.append(row)
+          assert confirmed, "expected_app_receipt_not_observed"
+          assert any(row["price_package"] == {
+              "sha256": "expected", "runtime_pins": {"state": "matched", "matched": 27, "receipt_matched": 27}
+          } for row in confirmed), "price_pin_comparison_unconfirmed"
+          assert any(row["content_contract"] == {
+              "status": "changed", "installed_matched": 2, "receipt_matched": 1, "expected": 2
+          } for row in confirmed), "content_baseline_gap_unconfirmed"
+          print("APP_RECEIPT_BASELINE_VERIFIED", len(confirmed), "of", len(records))
           PY
