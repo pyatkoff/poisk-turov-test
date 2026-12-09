@@ -11,12 +11,17 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import sys
 import time
 
 APP = Path("/var/www/anytoour/data/www/app.anytoour.ru")
 PRIVATE = APP.parent / "max-search-bot-private-logs"
 OPS = APP.parents[1] / "channel-post-operations"
 PRICE = APP.parent / "anytoour.ru/data/monitor-price-hook.php"
+WRITER_STATE = PRIVATE / "app-writer-state.json"
+RECEIPT_FIELDS = {"schema", "app_sha", "pending", "checksum_mismatch", "dependencies_sha256"}
+MAX_RECEIPT_BYTES = 512 * 1024
+MAX_DEPENDENCIES = 2048
 LOCKS = {
     "journal": OPS / "monitor-price-after-collection-v1.jsonl",
     "catalogue": PRIVATE / "hotel-catalogue-releases/operation.lock",
@@ -36,6 +41,80 @@ EXPECTED_PRICE = "928ac44999ae000de17df4f23c6ebd8307ad3e9898097247c70bc4ea08f6ac
 
 def key(info):
     return os.major(info.st_dev), os.minor(info.st_dev), info.st_ino
+
+def file_version(info):
+    return key(info), info.st_size, info.st_ctime_ns
+
+
+def sealed_read(path, limit, required_mode=None):
+    info = path.lstat()
+    if (path.resolve(strict=True) != path or not stat.S_ISREG(info.st_mode)
+            or info.st_size > limit
+            or (required_mode is not None and stat.S_IMODE(info.st_mode) != required_mode)):
+        raise ValueError("untrusted file")
+    version = file_version(info)
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        if file_version(os.fstat(stream.fileno())) != version:
+            raise ValueError("file changed before reading")
+        data = stream.read(info.st_size + 1)
+        if file_version(os.fstat(stream.fileno())) != version:
+            raise ValueError("file changed during reading")
+    if len(data) != info.st_size or file_version(path.lstat()) != version:
+        raise ValueError("file changed after reading")
+    return data, version
+
+
+def unique_object(items):
+    result = {}
+    for key, value in items:
+        if key in result:
+            raise ValueError("duplicate key")
+        result[key] = value
+    return result
+
+
+def dependency_path(name):
+    return bool(re.fullmatch(r"[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)+", name)
+                and not {"..", "."}.intersection(name.split("/")))
+
+
+def read_writer_receipt(expected_app, path=WRITER_STATE):
+    try:
+        raw, version = sealed_read(path, MAX_RECEIPT_BYTES, required_mode=0o600)
+        receipt = json.loads(raw.decode("ascii"), object_pairs_hook=unique_object)
+        if (not isinstance(receipt, dict) or set(receipt) != RECEIPT_FIELDS
+                or receipt["schema"] != "anytour.app-writer-state.v1"
+                or not isinstance(receipt["app_sha"], str)
+                or not re.fullmatch(r"[0-9a-f]{40}", receipt["app_sha"])
+                or type(receipt["pending"]) is not int or receipt["pending"] < 0
+                or type(receipt["checksum_mismatch"]) is not int or receipt["checksum_mismatch"] < 0):
+            return {"status": "invalid"}, None, version
+        if not expected_app or receipt["app_sha"] != expected_app:
+            return {"status": "stale"}, None, version
+        if receipt["pending"] or receipt["checksum_mismatch"]:
+            return {"status": "migration_unconfirmed"}, None, version
+        pins = receipt["dependencies_sha256"]
+        if (not isinstance(pins, dict) or not 1 <= len(pins) <= MAX_DEPENDENCIES
+                or not all(dependency_path(k) and isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v)
+                           for k, v in pins.items())):
+            return {"status": "invalid"}, None, version
+        return {"status": "matched", "sha256": hashlib.sha256(raw).hexdigest(),
+                "dependency_count": len(pins)}, pins, version
+    except FileNotFoundError:
+        return {"status": "missing"}, None, None
+    except OSError:
+        return {"status": "unavailable"}, None, None
+    except (ValueError, RecursionError):
+        return {"status": "invalid"}, None, None
+
+
+def receipt_consistent(version, path=WRITER_STATE):
+    try:
+        return file_version(path.lstat()) == version
+    except FileNotFoundError:
+        return version is None
+    except OSError:
+        return False
 
 
 def lock_stat(path):
@@ -128,7 +207,7 @@ def read_head():
 
 
 
-def price_runtime_pins(package):
+def price_runtime_pins(package, receipt_pins=None):
     header = package.split(b"\n", 12)[:12]
     pin_values = [m[1] for line in header
                   if (m := re.fullmatch(rb'const HOOK_RUNTIME_PINS_B64="([A-Za-z0-9+/=]+)";', line))]
@@ -136,7 +215,7 @@ def price_runtime_pins(package):
              if (m := re.fullmatch(rb'const HOOK_ACCEPTED_BASE="([0-9a-f]{40})";', line))]
     if len(pin_values) != 1 or len(bases) != 1:
         return {"state": "unavailable"}
-    pins = json.loads(base64.b64decode(pin_values[0], validate=True))
+    pins = json.loads(base64.b64decode(pin_values[0], validate=True), object_pairs_hook=unique_object)
     if not isinstance(pins, dict) or len(pins) != 23:
         return {"state": "unavailable"}
     git = subprocess.run(
@@ -149,48 +228,32 @@ def price_runtime_pins(package):
     if git.returncode:
         return {"state": "accepted_base_unconfirmed"}
     checked = 0
+    receipt_matches = 0
     for name, digest in pins.items():
-        parts = name.split("/")
-        if not re.fullmatch(r"[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)*", name) or "." in parts or ".." in parts:
+        if not dependency_path(name) or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{40}", digest):
             return {"state": "unavailable"}
-        if not re.fullmatch(r"[a-f0-9]{40}", digest):
-            return {"state": "unavailable"}
-        file = APP / name
-        before = file.lstat()
-        if file.resolve(strict=True) != file or not stat.S_ISREG(before.st_mode) or before.st_size > 4_000_000:
-            return {"state": "changed", "matched": checked}
-        with os.fdopen(os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
-            observed = os.fstat(stream.fileno())
-            if key(observed) != key(before) or observed.st_size != before.st_size:
-                return {"state": "changed", "matched": checked}
-            raw = stream.read(before.st_size + 1)
-            final = os.fstat(stream.fileno())
-        last = file.lstat()
-        if len(raw) != before.st_size or final.st_ctime_ns != before.st_ctime_ns or key(last) != key(before):
+        try:
+            raw, _ = sealed_read(APP / name, 4_000_000)
+        except (OSError, ValueError):
             return {"state": "changed", "matched": checked}
         if hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest() != digest:
             return {"state": "changed", "matched": checked}
         checked += 1
-    return {"state": "matched", "matched": checked}
+        if receipt_pins is not None and receipt_pins.get(name) == hashlib.sha256(raw).hexdigest():
+            receipt_matches += 1
+    result = {"state": "matched", "matched": checked}
+    if receipt_pins is not None:
+        result["receipt_matched"] = receipt_matches
+    return result
 
-def price_seal():
+
+def price_seal(receipt_pins=None):
     try:
-        before = PRICE.lstat()
-        if PRICE.resolve(strict=True) != PRICE or not stat.S_ISREG(before.st_mode) or before.st_size > 8_000_000:
-            return "untrusted_path"
-        with os.fdopen(os.open(PRICE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
-            observed = os.fstat(stream.fileno())
-            if key(observed) != key(before) or observed.st_size != before.st_size:
-                return "changed"
-            raw = stream.read(before.st_size + 1)
-            final = os.fstat(stream.fileno())
-        last = PRICE.lstat()
-        if len(raw) != before.st_size or final.st_ctime_ns != before.st_ctime_ns or key(last) != key(before):
-            return "changed"
+        raw, _ = sealed_read(PRICE, 8_000_000)
         if hashlib.sha256(raw).hexdigest() != EXPECTED_PRICE:
             return "different"
-        return {"sha256": "expected", "runtime_pins": price_runtime_pins(raw)}
-    except (OSError, ValueError, subprocess.SubprocessError):
+        return {"sha256": "expected", "runtime_pins": price_runtime_pins(raw, receipt_pins)}
+    except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
         return "unavailable"
 
 
@@ -200,14 +263,21 @@ def snapshot(sequence):
     before = {name: lock_stat(file) for name, file in LOCKS.items()}
     roles, fds, visibility = proc_inventory()
     proc_status, observed = locks_snapshot(before, roles, fds)
-    seal = price_seal()
+    receipt, pins, receipt_version = read_writer_receipt(head)
+    seal = price_seal(pins)
     after = {name: lock_stat(file) for name, file in LOCKS.items()}
     end_head = read_head()
     stable = bool(head and head == end_head and before == after)
+    if not stable or not receipt_consistent(receipt_version):
+        receipt = {"status": "snapshot_changed"}
+        if isinstance(seal, dict):
+            seal["runtime_pins"].pop("receipt_matched", None)
     return {
         "sequence": sequence, "utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "elapsed_ms": round((time.monotonic() - initial) * 1000),
         "app_sha": head, "same_snapshot": stable,
+
+        "writer_receipt": receipt,
         "price_package": seal, "proc_locks": proc_status, "visibility": visibility,
         "process_roles": {role: list(roles.values()).count(role) for role in sorted(set(roles.values()))},
         "locks": {name: dict(before[name], **observed[name]) for name in LOCKS},
@@ -215,7 +285,10 @@ def snapshot(sequence):
     }
 
 
-for number in range(1, 7):
-    print("APP_LOCK_SHADOW " + json.dumps(snapshot(number), separators=(",", ":")), flush=True)
-    if number < 6:
-        time.sleep(2)
+if __name__ == "__main__":
+    if len(sys.argv) != 1:
+        sys.exit("unexpected arguments")
+    for number in range(1, 7):
+        print("APP_LOCK_SHADOW " + json.dumps(snapshot(number), separators=(",", ":")), flush=True)
+        if number < 6:
+            time.sleep(2)
