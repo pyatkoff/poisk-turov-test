@@ -62,7 +62,7 @@ class WriterReceiptObservation(unittest.TestCase):
         self.path.symlink_to(other)
         self.assertEqual(probe.read_writer_receipt(self.app, self.path)[0]["status"], "invalid")
 
-    def test_legacy_price_pins_and_receipt_compare_the_same_bytes(self):
+    def test_price_matches_runtime_and_promoted_tail_pins(self):
         app = self.root / "app"
         (app / "services").mkdir(parents=True)
         legacy_pins = {}
@@ -73,19 +73,31 @@ class WriterReceiptObservation(unittest.TestCase):
             (app / name).write_bytes(data)
             legacy_pins[name] = hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
             receipt_pins[name] = hashlib.sha256(data).hexdigest()
+        promoted_pins = {}
+        for name in probe.PRICE_PROMOTED_PINS:
+            path = app / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = name.encode()
+            path.write_bytes(data)
+            promoted_pins[name] = hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+            receipt_pins[name] = hashlib.sha256(data).hexdigest()
         encoded = base64.b64encode(json.dumps(legacy_pins).encode())
         package = (b'<?php\nconst HOOK_RUNTIME_PINS_B64="' + encoded +
                    b'";\nconst HOOK_ACCEPTED_BASE="' + self.app.encode() + b'";\n')
         with patch.object(probe, "APP", app), patch.object(probe.subprocess, "run") as git:
             git.return_value.returncode = 0
-            self.assertEqual(probe.price_runtime_pins(package, receipt_pins),
-                             {"state": "matched", "matched": 23, "receipt_matched": 23})
-            receipt_pins["services/0.php"] = "0" * 64
-            self.assertEqual(probe.price_runtime_pins(package, receipt_pins),
-                             {"state": "matched", "matched": 23, "receipt_matched": 22})
-            (app / "services/0.php").write_bytes(b"changed")
-            self.assertEqual(probe.price_runtime_pins(package, receipt_pins),
-                             {"state": "changed", "matched": 0})
+            self.assertEqual(probe.price_runtime_pins(package, receipt_pins, promoted_pins),
+                             {"state": "matched", "matched": 27, "receipt_matched": 27})
+            name = next(iter(promoted_pins))
+            receipt_pins[name] = "0" * 64
+            self.assertEqual(probe.price_runtime_pins(package, receipt_pins, promoted_pins),
+                             {"state": "matched", "matched": 27, "receipt_matched": 26})
+            (app / name).write_bytes(b"changed")
+            self.assertEqual(probe.price_runtime_pins(package, receipt_pins, promoted_pins),
+                             {"state": "changed", "matched": 23})
+            overlap = {**promoted_pins, "services/0.php": legacy_pins["services/0.php"]}
+            self.assertEqual(probe.price_runtime_pins(package, receipt_pins, overlap),
+                             {"state": "unavailable"})
 
     def test_content_requires_independent_approved_pins(self):
         app = self.root / "app"

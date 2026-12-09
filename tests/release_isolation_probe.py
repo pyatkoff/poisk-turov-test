@@ -37,7 +37,14 @@ ROLES = {
     b"hotel_retirement_ops.php": "hotel_migration_or_retirement",
     b"structured_runtime_log_smoke.php": "runtime_log_smoke",
 }
-EXPECTED_PRICE = "928ac44999ae000de17df4f23c6ebd8307ad3e9898097247c70bc4ea08f6ac12"
+EXPECTED_PRICE = "7ef9ab94482470655f3ef1a0d1ac3c99bc83ae3b862ba1646af91bda16ed32d5"
+# Exact promoted-tail pins verified by the installer for this PRICE package.
+PRICE_PROMOTED_PINS = {
+    "services/PromotedHotelPriceMaintenance.php": "d317d34587c69c0d24b07d2d2478ca61a3c5e37e",
+    "services/PromotedHotelPriceWriter.php": "3f0eab4a96af1396bf45b4df6174c9514f9d4537",
+    "tools/prepare_promoted_hotel_prices.py": "15c9e8fd248d46ffe1c84a5bb28d0ef4c2e331ea",
+    "config/promoted_hotel_price_targets.json": "f8872646c7304d74ebf0fe6bcf4fe5f9698ee093",
+}
 
 
 def key(info):
@@ -211,7 +218,7 @@ def read_head():
 
 
 
-def price_runtime_pins(package, receipt_pins=None):
+def price_runtime_pins(package, receipt_pins, promoted_pins):
     header = package.split(b"\n", 12)[:12]
     pin_values = [m[1] for line in header
                   if (m := re.fullmatch(rb'const HOOK_RUNTIME_PINS_B64="([A-Za-z0-9+/=]+)";', line))]
@@ -220,8 +227,9 @@ def price_runtime_pins(package, receipt_pins=None):
     if len(pin_values) != 1 or len(bases) != 1:
         return {"state": "unavailable"}
     pins = json.loads(base64.b64decode(pin_values[0], validate=True), object_pairs_hook=unique_object)
-    if not isinstance(pins, dict) or len(pins) != 23:
+    if not isinstance(pins, dict) or len(pins) != 23 or pins.keys() & promoted_pins.keys():
         return {"state": "unavailable"}
+    pins.update(promoted_pins)
     git = subprocess.run(
         ["git", "-c", "core.fsmonitor=false", "-C", str(APP), "merge-base", "--is-ancestor",
          bases[0].decode(), "HEAD"],
@@ -256,7 +264,9 @@ def price_seal(receipt_pins, expected_price):
         raw, _ = sealed_read(PRICE, 8_000_000)
         if hashlib.sha256(raw).hexdigest() != expected_price:
             return "different"
-        return {"sha256": "expected", "runtime_pins": price_runtime_pins(raw, receipt_pins)}
+        if expected_price != EXPECTED_PRICE:
+            return {"sha256": "expected", "runtime_pins": {"state": "unbound_promoted_profile"}}
+        return {"sha256": "expected", "runtime_pins": price_runtime_pins(raw, receipt_pins, PRICE_PROMOTED_PINS)}
     except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
         return "unavailable"
 
