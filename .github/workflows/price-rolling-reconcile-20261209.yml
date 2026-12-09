@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   reconcile:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'c410b5bc00bc11bc20c63de0edace4932912df0d'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '1616fb61175e061167e781c7a4cdecb01502ada6'
     runs-on: ubuntu-latest
     timeout-minutes: 28
     steps:
@@ -50,6 +50,7 @@ jobs:
           import sys
           import subprocess
           import tempfile
+          import time
           
           UTC = dt.timezone.utc
           release = "83f83d59bf8a1a4db69b3f3bde92c1e79b23f380"
@@ -107,10 +108,14 @@ jobs:
           publisher_fd = os.open(publisher, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
           publisher_stat = os.fstat(publisher_fd)
           check(stat.S_ISREG(publisher_stat.st_mode) and publisher_stat.st_uid == os.getuid(), "publisher_journal_ownership")
-          try:
-              fcntl.flock(publisher_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-          except BlockingIOError:
-              raise SystemExit("PRICE_RECONCILE_STOP price_publisher_busy")
+          publisher_wait_until = min(start_cutoff, now() + dt.timedelta(seconds=105))
+          while True:
+              try:
+                  fcntl.flock(publisher_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                  break
+              except BlockingIOError:
+                  check(now() < publisher_wait_until, "price_publisher_busy")
+                  time.sleep(2)
 
           dispatch_lock = open_lock("dispatch.lock")
           publication_lock = open_lock("publication.lock")
