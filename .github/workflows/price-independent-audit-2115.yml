@@ -1,4 +1,4 @@
-name: Independently verify the 22:00 PRICE receipt, posts, feeds and runtime pins
+name: Independently read the original 23:30 TOP500 receipt and three PRICE feeds
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'c9473fa2ba6aa617959342ad8c6bb0fb0d18d8c7'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'cbc2bc26014a3950ab68c451d9422d6a1c638b0a'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -48,7 +48,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: 58ce3cba7d462538bacdef43da282e4063cf21d8
+          ref: 6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54
           path: price-app-source
           sparse-checkout: config/promoted_hotel_price_targets.json
           sparse-checkout-cone-mode: false
@@ -93,7 +93,7 @@ jobs:
           echo json_encode($result, JSON_THROW_ON_ERROR);
           PHP
           cat > "$audit/original.json" <<'JSON'
-          {"updates":{},"updated_pairs":0,"writer_ok":false,"writer_state":"blocked","receipt_sha256":"cf0d224fc5f2178cd93bd7acfd258387f6044633906b7f878cbf9220bde1b901","native_collection_run":48369125108,"writer_run":48385047889,"writer_started_at":null,"writer_finished_at":"2026-12-09T19:28:46.6413640Z","promoted":[],"watch_scope":[]}
+          {"updates":{},"updated_pairs":0,"writer_ok":false,"writer_state":"skipped_after_observer_package_change","receipt_sha256":null,"native_collection_run":48390265071,"writer_run":48402104376,"writer_started_at":null,"writer_finished_at":null,"promoted":[],"watch_scope":[]}
           JSON
           base64 -d > "$audit/baseline.json.gz" <<'B64'
           H4sIAAAAAAACA519S87lvK7dXP5u7gHElyjWOE4vyAwu0ksryNxDbVG7rIftrVONAgpf6bMtUXwsLpL/9x9k+OfP//wHUgFI
@@ -690,7 +690,7 @@ jobs:
               if ($platform === 'max') {
                   auditPostRequire(preg_match('~\Ahttps://max\.ru/[A-Za-z0-9_]{2,36}/[A-Za-z0-9_-]{11}\z~D', $url) === 1, 'max_public_url_invalid');
                   $app = '/var/www/anytoour/data/www/app.anytoour.ru';
-                  auditPostRequire(chdir($app) && trim((string)shell_exec('git rev-parse HEAD')) === '58ce3cba7d462538bacdef43da282e4063cf21d8', 'installed_app_changed');
+                  auditPostRequire(chdir($app) && trim((string)shell_exec('git rev-parse HEAD')) === '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54', 'installed_app_changed');
                   ob_start();
                   try {
                       foreach (['config.php','services/ChannelPostRuntime.php','services/ChannelPostAdminService.php','services/ChannelPostEntryService.php','integrations/ChannelPostApiTransport.php','services/ChannelPostButtonTransport.php'] as $file) require_once $app.'/'.$file;
@@ -824,16 +824,18 @@ jobs:
                       'resumed_logical_attempts'=>count(array_filter($members,fn($a)=>(int)$a['start_ts']<$begin))];
           }
 
-          function cycle_run(string $expected,array &$originalTotals): array {
-              cycle_check((bool)preg_match('/^[a-f0-9]{64}$/D',$expected),'invalid_receipt_hash');
+          function cycle_run(string &$expected,array &$originalTotals): array {
               $dir='/var/www/anytoour/data/www/anytoour.ru/data';
               $path='/var/www/anytoour/data/hotel-price-monitor/last-collection.json';
               cycle_check(realpath($path)===$path && !is_link($path),'original_receipt_path_unavailable');
               $raw=file_get_contents($path,false,null,0,262145);
-              cycle_check(is_string($raw) && strlen($raw)<=262144 && hash_equals($expected,hash('sha256',$raw)),'original_receipt_superseded');
+              cycle_check(is_string($raw) && strlen($raw)<=262144 && strlen($raw)>0,'original_receipt_superseded');
               $r=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
               $start=strtotime($r['started_at']??''); $end=strtotime($r['finished_at']??''); $result=$r['result']??[];
-              cycle_check($start!==false && $end!==false && $end>=$start,'invalid_receipt_times');
+              $slot=strtotime('2026-12-09T20:30:00Z');
+              cycle_check($start!==false && $start>=$slot && $start<$slot+60 &&
+                  $end!==false && $end>=$start && $end<=$slot+1860 && $end<=time(),'original_2330_collection_unproved');
+              $expected=hash('sha256',$raw);
               foreach (['processed','logical_processed','observations_written','failed'] as $key) {
                   cycle_check(is_int($result[$key]??null) && $result[$key]>=0,'invalid_receipt_totals');
               }
@@ -896,7 +898,7 @@ jobs:
           public = root / 'www/anytoour.ru/data'
           app = root / 'www/app.anytoour.ru'
           journal = root / 'channel-post-operations/monitor-price-after-collection-v1.jsonl'
-          pins = {"integrations/ChannelPostApiTransport.php":"0026c33318f8c2f355696227d4d07336a575f8a8","migrations/033_channel_post_context.sql":"0530458030a4bfe6b6cc55d1e5e441745c29b947","migrations/036_channel_post_member_delivery.sql":"1bda463e52b33130ad12752ddef4ee5c92699c05","migrations/040_channel_post_reconciliation.sql":"0f24b838eacd45333c5ade9a2991d060488c6035","services/ChannelPostAdminService.php":"b80eefc801054bfe6fdb58ec345ecdf687b2e89a","services/ChannelPostAutomationService.php":"9f131fb514cc0261a1e85febba0a516be3eafb91","services/ChannelPostButtonTransport.php":"96732057da765a833df339e41a2c470eaedcec0a","services/ChannelPostEntryService.php":"67495424fdf415b489240e7115e9efedfb1d5c3b","services/ChannelPostMaxAlbumRecovery.php":"de266cd068587cc3b2ff83f308a966ea66887a04","services/ChannelPostMediaService.php":"31b49594a7cc59ca4ccbef54d920e32860fbbe15","services/ChannelPostMemberDeliveryService.php":"20c1d7984898b2a5996a5f9e20e4d2d8c20b4778","services/ChannelPostReconciliationService.php":"9ab5eb8af649a7dd1079071bd086f515f1ffb775","services/ChannelPostReconciliationState.php":"d9583ceca80d1424a44ade3561c21282a23a52f0","services/ChannelPostRegistryService.php":"d155b5ec7a1c16bd2532c0f0f1c280a3f0cbfee3","services/ChannelPostRuntime.php":"2f1dd9b77474fdbaa92f0402f3b0aa170c595474","services/ChannelPostTelegramAlbum.php":"faa1a14bc279a4af33936282126bf0d46e343040","services/ChannelPostWebhookConfigService.php":"d5fdcb056088f1e3a541b4046325d97eef6417d9","services/ConversationDb.php":"bb6281faf55aca7beeae7f8a57389d19751936f7","services/MaxTlsConfig.php":"032c0211ee3f39c6f0d27c669abd5b467e321dea","services/MaxTransport.php":"9401ae0787779997fe2fa399837e18789d17ca0e","services/ProjectConfig.php":"63c17c8103412f8cff8cdcc4bbb062e744106af9","services/ConversationRecordClock.php":"8f1d5b9a4888174a0867408594a164fc776ddbe4","services/ProjectConfiguration.php":"07019d473c588e3386ace42977db93092e8112e3","config/promoted_hotel_price_targets.json":"f8872646c7304d74ebf0fe6bcf4fe5f9698ee093","services/PromotedHotelPriceMaintenance.php":"d317d34587c69c0d24b07d2d2478ca61a3c5e37e","services/PromotedHotelPriceWriter.php":"3f0eab4a96af1396bf45b4df6174c9514f9d4537","tools/prepare_promoted_hotel_prices.py":"15c9e8fd248d46ffe1c84a5bb28d0ef4c2e331ea"}
+          pins = {"integrations/ChannelPostApiTransport.php":"5f947f3410bb1b532f61d5494bb2ca230f95029f","migrations/033_channel_post_context.sql":"0530458030a4bfe6b6cc55d1e5e441745c29b947","migrations/036_channel_post_member_delivery.sql":"1bda463e52b33130ad12752ddef4ee5c92699c05","migrations/040_channel_post_reconciliation.sql":"0f24b838eacd45333c5ade9a2991d060488c6035","services/ChannelPostAdminService.php":"b80eefc801054bfe6fdb58ec345ecdf687b2e89a","services/ChannelPostAutomationService.php":"9f131fb514cc0261a1e85febba0a516be3eafb91","services/ChannelPostButtonTransport.php":"96732057da765a833df339e41a2c470eaedcec0a","services/ChannelPostEntryService.php":"67495424fdf415b489240e7115e9efedfb1d5c3b","services/ChannelPostMaxAlbumRecovery.php":"de266cd068587cc3b2ff83f308a966ea66887a04","services/ChannelPostMediaService.php":"31b49594a7cc59ca4ccbef54d920e32860fbbe15","services/ChannelPostMemberDeliveryService.php":"20c1d7984898b2a5996a5f9e20e4d2d8c20b4778","services/ChannelPostReconciliationService.php":"9ab5eb8af649a7dd1079071bd086f515f1ffb775","services/ChannelPostReconciliationState.php":"d9583ceca80d1424a44ade3561c21282a23a52f0","services/ChannelPostRegistryService.php":"50ee427b7fb22b49b6277681a6d7edba427cde72","services/ChannelPostRuntime.php":"2f1dd9b77474fdbaa92f0402f3b0aa170c595474","services/ChannelPostTelegramAlbum.php":"faa1a14bc279a4af33936282126bf0d46e343040","services/ChannelPostWebhookConfigService.php":"d5fdcb056088f1e3a541b4046325d97eef6417d9","services/ConversationDb.php":"bb6281faf55aca7beeae7f8a57389d19751936f7","services/MaxTlsConfig.php":"032c0211ee3f39c6f0d27c669abd5b467e321dea","services/MaxTransport.php":"9401ae0787779997fe2fa399837e18789d17ca0e","services/ProjectConfig.php":"63c17c8103412f8cff8cdcc4bbb062e744106af9","services/ConversationRecordClock.php":"8f1d5b9a4888174a0867408594a164fc776ddbe4","services/ProjectConfiguration.php":"07019d473c588e3386ace42977db93092e8112e3","config/promoted_hotel_price_targets.json":"f8872646c7304d74ebf0fe6bcf4fe5f9698ee093","services/PromotedHotelPriceMaintenance.php":"d317d34587c69c0d24b07d2d2478ca61a3c5e37e","services/PromotedHotelPriceWriter.php":"3f0eab4a96af1396bf45b4df6174c9514f9d4537","tools/prepare_promoted_hotel_prices.py":"15c9e8fd248d46ffe1c84a5bb28d0ef4c2e331ea"}
 
           timer_receipts = {}
           for key in ('last-check', 'last-collection'):
@@ -952,7 +954,9 @@ jobs:
               trap "rm -rf -- \"$tmp\"" EXIT
               tar -C "$tmp" -xf -
               /usr/bin/timeout 40 /usr/bin/python3 -u "$tmp/runtime-read.py" || echo "PRICE_LIVE_INSTALL_PINS_UNAVAILABLE"
-              /usr/bin/timeout 40 /usr/bin/php -d display_errors=0 -d log_errors=0 "$tmp/cycle.php" cf0d224fc5f2178cd93bd7acfd258387f6044633906b7f878cbf9220bde1b901 || echo "PRICE_ORIGINAL_CYCLE_HOTELS_UNAVAILABLE timeout_or_transport_unknown"
+              /usr/bin/timeout 40 /usr/bin/php -d display_errors=0 -d log_errors=0 "$tmp/cycle.php" > "$tmp/original-cycle.out" || echo "PRICE_ORIGINAL_CYCLE_HOTELS_UNAVAILABLE timeout_or_transport_unknown"
+              cat "$tmp/original-cycle.out"
+              python3 -c "import json,pathlib,sys; p=pathlib.Path(sys.argv[1]); a=json.loads(p.read_text()); rows=pathlib.Path(sys.argv[2]).read_text().splitlines(); prefix=\"PRICE_ORIGINAL_CYCLE_HOTELS \"; found=[json.loads(line[len(prefix):]) for line in rows if line.startswith(prefix)]; a[\"receipt_sha256\"]=found[0][\"receipt_sha256\"] if len(found)==1 and found[0][\"receipt_sha256\"] else None; p.write_text(json.dumps(a))" "$tmp/original.json" "$tmp/original-cycle.out"
               python3 -u "$tmp/current-audit.py"
             '
       - name: Remove temporary connection files
