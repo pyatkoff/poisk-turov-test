@@ -1,4 +1,4 @@
-name: Reconcile original rolling PRICE operation from December 6
+name: Read the original PRICE marker and current saved manifest
 on:
   push:
     branches: ['ops/price-pilot-sample-20261127']
@@ -10,11 +10,11 @@ concurrency:
   cancel-in-progress: false
 jobs:
   reconcile:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '8bdf7c4e8de4cb02b50178060753bad62663659e'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '1a9b79882ff52f8f565dea90dfc41e0e48f86150'
     runs-on: ubuntu-latest
-    timeout-minutes: 32
+    timeout-minutes: 3
     steps:
-      - name: Verify the original operation and reconcile once
+      - name: Read eligibility of the exact saved manifest
         shell: bash
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
@@ -52,7 +52,7 @@ jobs:
           
           UTC = dt.timezone.utc
           release = "83f83d59bf8a1a4db69b3f3bde92c1e79b23f380"
-          deadline = dt.datetime.fromisoformat("2026-12-09T14:10:00+00:00")
+          deadline = dt.datetime.fromisoformat("2026-12-09T15:00:00+00:00")
           incident_first = dt.datetime.fromisoformat("2026-12-05T23:59:54+00:00")
           incident_last = dt.datetime.fromisoformat("2026-12-06T00:00:24+00:00")
           
@@ -128,29 +128,6 @@ jobs:
               spec = importlib.util.spec_from_file_location("stock_price_publication", package / "rolling-publication.py")
               price = importlib.util.module_from_spec(spec)
               spec.loader.exec_module(price)
-              config = data / "db-v1.php"
-              def compare_database(day, sets, preflight):
-                  timeout = min(110, (deadline - now()).total_seconds()) if preflight else 110
-                  check(timeout > 0, "preflight_window_expired")
-                  try:
-                      result = subprocess.run(
-                          ["php", str(package / "rolling-digest.php"), str(config), day],
-                          check=True, capture_output=True, timeout=timeout,
-                      )
-                  except subprocess.TimeoutExpired:
-                      raise SystemExit("PRICE_RECONCILE_STOP digest_timed_out_date=" + day)
-                  reference = json.loads(result.stdout)
-                  expected = {"date":day, **sets["exact"], "coarse":sets["coarse"]}
-                  check(reference.get("date") == day and
-                        price.snapshot_identity(reference) == price.snapshot_identity(expected),
-                        "production_journal_mismatch_date=" + day)
-                  print("PRICE_RECONCILE_DIGEST_VERIFIED date=" + day, flush=True)
-              for day, sets in sorted(previous.items()):
-                  check(dt.date.fromisoformat(day).isoformat() == day and set(sets) == {"exact", "coarse"},
-                        "invalid_publication_journal_date")
-                  compare_database(day, sets, preflight=True)
-              print("PRICE_RECONCILE_JOURNAL_PARITY dates=31 datasets=62", flush=True)
-          
               today = now().date()
               today_key = today.isoformat()
               dates = price.resolve_window(today, None)
@@ -164,85 +141,16 @@ jobs:
                   hosts.write_text(f"{price.VPS} {host_key}\n")
                   transfer = price.Transfer(key, hosts)
                   today_manifest = transfer.manifest(today_key)
-                  price.fresh_today(today_manifest, now())
-                  planned = {today_key: today_manifest}
-                  print("PRICE_RECONCILE_FRESH_CURRENT " + json.dumps({
-                      "date":today_key, "generated_at":today_manifest["generated_at"],
-                      "source":today_manifest["source"]
+                  checked = now()
+                  generated = dt.datetime.fromisoformat(today_manifest["generated_at"].replace("Z", "+00:00"))
+                  age = (checked - generated).total_seconds()
+                  print("PRICE_RECONCILE_MANIFEST_READ " + json.dumps({
+                      "date":today_key, "generated_at":generated.isoformat(), "checked_at":checked.isoformat(),
+                      "age_seconds":age, "eligible":0 <= age < 7200,
+                      "coarse_groups":today_manifest["coarse"]["groups"], "exact_groups":today_manifest["groups"]
                   }), flush=True)
-                  for day in dates:
-                      check(now() < deadline and now().date() == today, "preflight_window_expired")
-                      if day not in planned:
-                          planned[day] = transfer.manifest(day)
-                  changed = []
-                  for day in dates:
-                      check(now() < deadline and now().date() == today, "preflight_window_expired")
-                      manifest = planned[day]
-                      if previous.get(day) == price.snapshot_identity(manifest):
-                          continue
-                      with tempfile.TemporaryDirectory(prefix="day-", dir=work) as directory:
-                          receipt = price.run_transfer(transfer, config, pathlib.Path(directory), manifest, "--rehearse")
-                      datasets = receipt.get("datasets", {})
-                      check(set(datasets) == {"coarse", "exact"} and all(
-                          results.get("old_only") == 0 for results in datasets.values()
-                      ), "would_remove_history")
-                      changed.append(day)
-                  check(now() < deadline and now().date() == today, "start_window_expired")
-                  stable_current = transfer.manifest(today_key)
-                  price.fresh_today(stable_current, now())
-                  check(stable_current == today_manifest, "current_manifest_changed_during_preflight")
-                  check(file_bytes(journal, 262144, private=True) == before, "publication_journal_changed")
-                  check(file_bytes(marker, 256, private=True) == expected_marker, "pending_changed")
-                  check(file_bytes(active, 128, private=True) == (release + "\n").encode(), "active_release_changed")
-                  check(not os.path.lexists(archive), "archive_already_exists")
-                  check(now() < deadline and now().date() == today, "start_window_expired")
-                  print("PRICE_RECONCILE_PREFLIGHT_OK " + json.dumps({"target_days":dates,"changed_days":changed}), flush=True)
-                  os.link(marker, archive, follow_symlinks=False)
-                  check(file_bytes(archive, 256, private=True) == expected_marker and os.path.samefile(marker, archive),
-                        "archive_verification_failed")
-                  marker.unlink()
-                  dirfd = os.open(state, os.O_RDONLY | os.O_DIRECTORY)
-                  try:
-                      os.fsync(dirfd)
-                  finally:
-                      os.close(dirfd)
-                  print("PRICE_RECONCILE_ARCHIVED " + archive.name, flush=True)
-          finally:
-              os.close(publication_lock)
-              os.close(dispatch_lock)
-          
-          # The stock entry point must acquire its own dispatch and publication locks.
-          with tempfile.TemporaryFile() as output:
-              proc = subprocess.Popen(["bash", str(dispatcher), str(data), "both", "31"],
-                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-              for line in proc.stdout:
-                  print(line, end="", flush=True)
-                  output.write(line.encode())
-              status = proc.wait()
-              output.seek(0)
-              lines = output.read().decode().splitlines()
-          check(status == 0, f"dispatcher_exit_{status}")
-          check(any(line.startswith("PRICE_PUBLICATION_OK days=31 ") for line in lines), "publication_terminal_missing")
-          check(f"PRICE_DISPATCH_REMOTE_OK release={release} caller=both" in lines, "dispatcher_terminal_missing")
-          
-          dispatch_lock = open_lock("dispatch.lock")
-          publication_lock = open_lock("publication.lock")
-          try:
-              check(not os.path.lexists(marker), "new_pending_present")
-              check(file_bytes(archive, 256, private=True) == expected_marker, "archived_evidence_changed")
-              after = file_bytes(journal, 262144, private=True)
-              updated = json.loads(after)
-              check(updated.get("version") == 1 and set(updated.get("dates", {})) == set(dates),
-                    "post_publication_window_mismatch")
-              for day, sets in sorted(updated["dates"].items()):
-                  check(set(sets) == {"exact", "coarse"}, "invalid_post_publication_journal")
-                  compare_database(day, sets, preflight=False)
-              print("PRICE_RECONCILE_VERIFIED " + json.dumps({
-                  "release":release, "date_count":len(dates), "datasets_verified":2*len(dates),
-                  "first_date":dates[0], "last_date":dates[-1],
-                  "journal_changed":after != before, "journal_sha256":hashlib.sha256(after).hexdigest(),
-                  "pending":False, "archived":archive.name
-              }), flush=True)
+                  price.fresh_today(today_manifest, checked)
+                  print("PRICE_RECONCILE_MANIFEST_ELIGIBLE", flush=True)
           finally:
               os.close(publication_lock)
               os.close(dispatch_lock)
