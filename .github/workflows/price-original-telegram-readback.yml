@@ -1,0 +1,196 @@
+name: Read four original Telegram PRICE operations without editing
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-original-telegram-readback.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e748198c7996d063834a568d31380070340fd6f5'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Wait for the original 20:30 publisher to finish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          until_at=$(( $(date -u +%s) + 32*60 ))
+          while (( $(date -u +%s) < until_at )); do
+            if state=$(gh api repos/pyatkoff/poisk-turov-test/actions/runs/48366061071 --jq '.status'); then
+              [[ "$state" == completed ]] && exit 0
+            fi
+            sleep 15
+          done
+          echo PRICE_TG_ORIGINAL_READBACK_STOP active_price_publisher
+          exit 2
+      - name: Prepare unchanged server connection and host pin
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER'];assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35);matches=[]
+          for line in scan.stdout.splitlines():
+            f=line.split()
+            if len(f)<3 or f[0].startswith('#'):continue
+            try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+            except Exception:continue
+            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY
+
+      - name: Read four pinned original provider receipts and Telegram posts
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          cat > "$RUNNER_TEMP/price-four-telegram.php" <<'PRICE_READBACK_PHP'
+          <?php
+          declare(strict_types=1);
+          
+          const APP = '/var/www/anytoour/data/www/app.anytoour.ru';
+          const OPERATIONS = '/var/www/anytoour/data/channel-post-operations';
+          const ORIGINAL_RECEIPT = '27005a49c3069f71c86188551470eed2c845a4cd714b0bd585ddd1ac1750b0f5';
+          const TARGETS = [[174,3575,'1792'],[64895,3601,'993'],[74503,3633,'474'],[218,3673,'579']];
+          
+          function safeJournal(string $path): array {
+              clearstatcache(true, $path);
+              $start = @stat($path);
+              if (!$start || realpath($path) !== $path || $start['size'] > 4096 || ($start['mode'] & 0077) !== 0) return [];
+              $raw = file_get_contents($path, false, null, 0, 4097);
+              clearstatcache(true, $path);
+              $end = @stat($path);
+              if (!is_string($raw) || !$end) return [];
+              foreach (['dev','ino','size','mtime','ctime','mode'] as $field) if ($start[$field] !== $end[$field]) return [];
+              $value = json_decode($raw, true, 16, JSON_THROW_ON_ERROR);
+              return is_array($value) ? [$value, hash('sha256', $raw)] : [];
+          }
+          
+          function captionSignature(string $text): array {
+              preg_match('/^💰 От ([0-9 \x{00a0}\x{202f}]+)\s*₽/mu', $text, $amount);
+              preg_match('/^Цена найдена мониторингом ([0-9.]{10}, [0-9:]{5}) МСК\./mu', $text, $when);
+              return ['sha256'=>hash('sha256',$text), 'amount'=>isset($amount[1])?(int)preg_replace('/[^0-9]/','',$amount[1]):null,
+                  'observation_msk'=>$when[1]??null];
+          }
+          
+          function versionRow(PDO $pdo, int $publication, int $version): ?array {
+              $query = $pdo->prepare('SELECT id,version_number,state,snapshot_json FROM post_versions WHERE publication_id=? AND id=?');
+              $query->execute([$publication,$version]);
+              $row = $query->fetch();
+              if (!$row) return null;
+              $row['snapshot'] = json_decode($row['snapshot_json'],true,32,JSON_THROW_ON_ERROR);
+              unset($row['snapshot_json']);
+              return $row;
+          }
+          
+          try {
+              $fp = fopen(OPERATIONS.'/monitor-price-after-collection-v1.jsonl', 'rb');
+              if (!$fp || !flock($fp, LOCK_SH | LOCK_NB)) throw new RuntimeException('price_lock_busy');
+              $head = trim((string)shell_exec('git -C '.escapeshellarg(APP).' rev-parse HEAD'));
+              if (!preg_match('/\A[a-f0-9]{40}\z/D',$head)) throw new RuntimeException('app_head_unavailable');
+              $expectedPins = json_decode('{"integrations/ChannelPostApiTransport.php":"0026c33318f8c2f355696227d4d07336a575f8a8","migrations/033_channel_post_context.sql":"0530458030a4bfe6b6cc55d1e5e441745c29b947","migrations/036_channel_post_member_delivery.sql":"1bda463e52b33130ad12752ddef4ee5c92699c05","migrations/040_channel_post_reconciliation.sql":"0f24b838eacd45333c5ade9a2991d060488c6035","services/ChannelPostAdminService.php":"b80eefc801054bfe6fdb58ec345ecdf687b2e89a","services/ChannelPostAutomationService.php":"9f131fb514cc0261a1e85febba0a516be3eafb91","services/ChannelPostButtonTransport.php":"96732057da765a833df339e41a2c470eaedcec0a","services/ChannelPostEntryService.php":"67495424fdf415b489240e7115e9efedfb1d5c3b","services/ChannelPostMaxAlbumRecovery.php":"de266cd068587cc3b2ff83f308a966ea66887a04","services/ChannelPostMediaService.php":"31b49594a7cc59ca4ccbef54d920e32860fbbe15","services/ChannelPostMemberDeliveryService.php":"20c1d7984898b2a5996a5f9e20e4d2d8c20b4778","services/ChannelPostReconciliationService.php":"9ab5eb8af649a7dd1079071bd086f515f1ffb775","services/ChannelPostReconciliationState.php":"d9583ceca80d1424a44ade3561c21282a23a52f0","services/ChannelPostRegistryService.php":"d155b5ec7a1c16bd2532c0f0f1c280a3f0cbfee3","services/ChannelPostRuntime.php":"2f1dd9b77474fdbaa92f0402f3b0aa170c595474","services/ChannelPostTelegramAlbum.php":"faa1a14bc279a4af33936282126bf0d46e343040","services/ChannelPostWebhookConfigService.php":"d5fdcb056088f1e3a541b4046325d97eef6417d9","services/ConversationDb.php":"bb6281faf55aca7beeae7f8a57389d19751936f7","services/MaxTlsConfig.php":"032c0211ee3f39c6f0d27c669abd5b467e321dea","services/MaxTransport.php":"9401ae0787779997fe2fa399837e18789d17ca0e","services/ProjectConfig.php":"63c17c8103412f8cff8cdcc4bbb062e744106af9","services/ConversationRecordClock.php":"8f1d5b9a4888174a0867408594a164fc776ddbe4","services/ProjectConfiguration.php":"07019d473c588e3386ace42977db93092e8112e3","config/promoted_hotel_price_targets.json":"f8872646c7304d74ebf0fe6bcf4fe5f9698ee093","services/PromotedHotelPriceMaintenance.php":"d317d34587c69c0d24b07d2d2478ca61a3c5e37e","services/PromotedHotelPriceWriter.php":"3f0eab4a96af1396bf45b4df6174c9514f9d4537","tools/prepare_promoted_hotel_prices.py":"15c9e8fd248d46ffe1c84a5bb28d0ef4c2e331ea"}',true,32,JSON_THROW_ON_ERROR);
+              foreach ($expectedPins as $file=>$expected) {
+                  $data = file_get_contents(APP.'/'.$file);
+                  if (!is_string($data) || sha1('blob '.strlen($data)."\0".$data)!==$expected) throw new RuntimeException('app_pin_changed');
+              }
+              $bundle = hash_file('sha256', '/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php');
+              if ($bundle !== 'add77da5702a16c16227a50f5c49e28a40b382d0a0d579192675bb1eaf516adf') throw new RuntimeException('installed_bundle_changed');
+              ob_start();
+              try { foreach (['config.php','services/ChannelPostRuntime.php','services/PromotedHotelPriceWriter.php','services/ChannelPostButtonTransport.php'] as $file) require_once APP.'/'.$file; }
+              finally { ob_end_clean(); }
+              $pdo = ConversationDb::connection();
+              $registry = new ChannelPostRegistryService($pdo);
+              $pdo->exec('START TRANSACTION READ ONLY');
+              $publicReader = new ReflectionMethod(PromotedHotelPriceWriter::class,'publicPost');
+              $publicReader->setAccessible(true);
+              echo 'PRICE_TG_ORIGINAL_READBACK_BEGIN ',json_encode(['run_id'=>48348156879,'job_id'=>148461065654,'receipt_sha256'=>ORIGINAL_RECEIPT,
+                  'checked_at'=>date(DATE_ATOM),'app_head'=>$head,'package_sha256'=>$bundle,'runtime_pins'=>count($expectedPins)]),PHP_EOL;
+              foreach (TARGETS as [$hotel,$publication,$mid]) {
+                  $url = 'https://t.me/anytour/'.$mid;
+                  $out = ['tvid'=>$hotel,'publication'=>$publication,'mid'=>$mid,'url'=>$url,'status'=>'fail_closed'];
+                  try {
+                      $path = OPERATIONS.'/promoted-hotel-price-revisions-v1/'.$publication.'.json';
+                      $proof = safeJournal($path);
+                      $prior = $proof[0]??[];
+                      $at = $prior['at']??null;
+                      $out['journal'] = ['state'=>$prior['state']??null,'at_ms'=>$at,'previous_version'=>$prior['version']??null,
+                          'new_version'=>$prior['new_version']??null,'expected_caption_sha256'=>$prior['next_hash']??null,'sha256'=>$proof[1]??null];
+                      $start = strtotime('2026-12-09T16:46:29Z')*1000;
+                      $end = strtotime('2026-12-09T16:48:48Z')*1000;
+                      $original = is_int($at) && $at >= $start && $at < $end && $at > 0 && ($prior['hotel']??null)===$hotel
+                          && ($prior['platform']??null)==='telegram' && ($prior['url']??null)===$url
+                          && in_array($prior['state']??null,['provider_verified','verified'],true)
+                          && is_int($prior['version']??null) && is_int($prior['new_version']??null)
+                          && preg_match('/\A[a-f0-9]{64}\z/D',$prior['next_hash']??'');
+                      $post = $registry->publication($publication);
+                      $out['current_version'] = $post['version_id']??null;
+                      $identity = $post && $post['project_key']==='anytour' && $post['platform']==='telegram'
+                          && (string)$post['channel_id']==='-1001845835645' && (string)$post['external_message_id']===$mid
+                          && $post['snapshot']['post_url']===$url;
+                      $receipt = $original ? versionRow($pdo,$publication,$prior['new_version']) : null;
+                      $previous = $original ? versionRow($pdo,$publication,$prior['version']) : null;
+                      $snapshot = $receipt['snapshot']??[];
+                      $metadata = $snapshot['metadata']??[];
+                      $out['native_caption'] = $receipt ? captionSignature((string)($snapshot['text']??'')) : null;
+                      $event = 'promoted-price:'.$publication.':'.$at;
+                      $out['native_source_event'] = $receipt && ($metadata['source_event_id']??null)===$event ? $event : null;
+                      $native = $identity && $original && $receipt && $previous && $receipt['state']==='sent'
+                          && (int)$previous['version_number'] < (int)$receipt['version_number']
+                          && ($snapshot['post_url']??null)===$url
+                          && (!isset($metadata['hotel_catalog_id']) || (int)$metadata['hotel_catalog_id']===$hotel)
+                          && $out['native_source_event']!==null
+                          && ($metadata['observation_kind']??null)==='authorized_admin_content_edit'
+                          && hash_equals($prior['next_hash'],$out['native_caption']['sha256']);
+                      $out['native_match'] = (bool)$native;
+                      $out['native_current'] = (bool)($native && $post['version_id']===$prior['new_version'] && $post['state']==='sent');
+                      $guard = $pdo->prepare("SELECT COUNT(*) FROM post_versions WHERE publication_id=? AND (state IN ('claimed','write_started','unknown') OR claim_token IS NOT NULL OR claimed_at IS NOT NULL)");
+                      $guard->execute([$publication]);
+                      $out['open_claims']=(int)$guard->fetchColumn();
+                      try {
+                          $public = $publicReader->invoke(null,'telegram',$url);
+                          $out['public_caption'] = captionSignature($public['caption']);
+                          $out['public_caption_matches_original'] = (bool)($native && hash_equals($prior['next_hash'],$out['public_caption']['sha256']));
+                          $buttonText = $identity ? ChannelPostButtonTransport::buttonLabel($post) : '';
+                          $buttonUrl = $identity ? ChannelPostButtonTransport::buttonUrl($post) : '';
+                          $out['public_button_matches_current'] = $buttonText!=='' && $buttonUrl!=='' && $public['buttons']===[['text'=>$buttonText,'url'=>$buttonUrl]];
+                      } catch (Throwable $publicError) {
+                          $out['public_error'] = preg_match('/\A[a-z0-9_]{1,80}\z/D',$publicError->getMessage()) ? $publicError->getMessage() : 'public_read_unavailable';
+                      }
+                      $out['journal_stable'] = $proof!==[] && safeJournal($path)===$proof;
+                      if ($out['journal_stable'] && $native && $out['native_current'] && !$out['open_claims']
+                          && ($out['public_caption_matches_original']??false) && ($out['public_button_matches_current']??false)) $out['status']='original_verified_read_only';
+                  } catch (Throwable $error) { $out['error']='original_evidence_read_failed'; }
+                  echo 'PRICE_TG_ORIGINAL_OPERATION ',json_encode($out, JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;
+              }
+              $pdo->exec('ROLLBACK');
+              fclose($fp);
+              echo "PRICE_TG_ORIGINAL_READBACK_COMPLETE\n";
+          } catch (Throwable $error) {
+              $reason=$error->getMessage();
+              echo 'PRICE_TG_ORIGINAL_READBACK_STOP ',preg_match('/\A[a-z0-9_]{1,80}\z/D',$reason)?$reason:'evidence_unavailable',PHP_EOL;
+              exit(2);
+          }
+          PRICE_READBACK_PHP
+          if command -v php >/dev/null; then php -l "$RUNNER_TEMP/price-four-telegram.php"; fi
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'exec timeout 85 php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/price-four-telegram.php"
+      - name: Remove temporary connection files
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/price-four-telegram.php"
