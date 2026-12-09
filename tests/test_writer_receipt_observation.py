@@ -21,7 +21,8 @@ class WriterReceiptObservation(unittest.TestCase):
         self.app = "a" * 40
         self.record = {
             "schema": "anytour.app-writer-state.v1", "app_sha": self.app, "pending": 0,
-            "checksum_mismatch": 0, "dependencies_sha256": {"services/example.php": "b" * 64},
+            "checksum_mismatch": 0,
+            "dependencies_sha256": {"services/example.php": "b" * 64, "hotel-posts-telegram-main19.php": "c" * 64},
         }
 
     def write(self, payload):
@@ -92,18 +93,23 @@ class WriterReceiptObservation(unittest.TestCase):
         dependency = "services/example.php"
         (app / dependency).write_bytes(b"approved source")
         digest = hashlib.sha256(b"approved source").hexdigest()
-        manifest = base64.b64encode(json.dumps({dependency: digest}).encode())
+        feed_reader = app / "hotel-posts-telegram-main19.php"
+        feed_reader.write_bytes(b"approved feed reader")
+        pins = {dependency: digest, feed_reader.name: hashlib.sha256(feed_reader.read_bytes()).hexdigest()}
+        manifest = base64.b64encode(json.dumps(pins).encode())
         approved = probe.approved_content_pins(manifest)
         with patch.object(probe, "APP", app):
             self.assertEqual(probe.content_contract(None, approved)["status"], "no_bound_content_manifest")
             self.assertEqual(probe.content_contract(approved, None)["status"], "receipt_unavailable")
             self.assertEqual(probe.content_contract(approved, approved)["status"], "matched")
             self.assertEqual(probe.content_contract(approved, {})["status"], "changed")
-            (app / dependency).write_bytes(b"wrong source")
+            feed_reader.write_bytes(b"wrong source")
             self.assertEqual(probe.content_contract(approved, approved)["status"], "changed")
-        invalid = base64.b64encode(json.dumps({"services/../config.php": digest}).encode())
-        with self.assertRaises(ValueError):
-            probe.approved_content_pins(invalid)
+        for name in ("services/../config.php", "config.php"):
+            with self.subTest(name=name):
+                invalid = base64.b64encode(json.dumps({name: digest}).encode())
+                with self.assertRaises(ValueError):
+                    probe.approved_content_pins(invalid)
 
 
 if __name__ == "__main__":
