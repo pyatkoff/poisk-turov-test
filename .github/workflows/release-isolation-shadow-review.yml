@@ -1,7 +1,7 @@
-name: Read-only PRICE and CONTENT admission matrix
+name: Read-only PRICE and CONTENT pins on the installed APP
 on:
   push:
-    branches: [review/anytour-receipt-admission-matrix-20261209]
+    branches: [review/anytour-receipt-pins-db07796-20261209]
 permissions:
   contents: read
 jobs:
@@ -92,7 +92,7 @@ jobs:
               assert set(row["shadow_admission"]) == {"PRICE", "CONTENT"}
               assert "eligible_in_shadow" not in row["shadow_admission"].values(), "no_live_authority_input"
               print("APP_RECEIPT_READBACK " + json.dumps(result, separators=(",", ":")))
-              if (row["app_sha"] == "32bf2773407eb912785eecd0cc85d3596d85d73e" and row["same_snapshot"]
+              if (row["app_sha"] == "db07796cfe423d6b6af0d4daa0907084b87c3dbc" and row["same_snapshot"]
                   and row["same_lock_observation"] and row["writer_receipt"]["status"] == "matched"
                   and row["writer_receipt"]["dependency_count"] == 890):
                   confirmed.append(row)
