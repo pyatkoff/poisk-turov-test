@@ -12,7 +12,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/poisk-turov-test' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '9c3ce05081f1068ce0e02c078d3551d890dab31f' &&
+      github.event.before == '2ffeebaf68a6f6b5975b6d881fab416f75fb1aec' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -55,7 +55,7 @@ jobs:
       group: anytour-scheduled-tour-collector
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 18
     steps:
       - name: Check out the exact approved publisher package source
         uses: actions/checkout@v4
@@ -278,7 +278,7 @@ jobs:
           test "$(gh api "repos/$app/issues/comments/6930365076" --jq .body)" = 'PR1966: установлено, выпуск свободен'
           options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
                    -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          for attempt in {1..13}; do
+          for attempt in {1..42}; do
             test "$(gh api "repos/$app/git/ref/heads/main" --jq .object.sha)" = 6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54
             test "$(gh api "repos/$app/issues/comments/6930365076" --jq .body)" = 'PR1966: установлено, выпуск свободен'
             rc=0
@@ -288,7 +288,7 @@ jobs:
               sed -n 's/^PRICE_CODE_INSTALL //p' "$RUNNER_TEMP/install-result.jsonl" | jq -e 'select(.new=="9d30a93c276578942748ff4975e0986f3f56f67de6e9670a956bd11648607f3e" and .app=="6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54" and .pins==27 and .publisher_calls==0 and .collector_calls==0 and .feed_writes==0)' >/dev/null
               exit 0
             fi
-            test "$rc" -eq 2 && grep -Exq 'PRICE_CODE_INSTALL_BLOCKED (native_timer_busy|top500_busy|price_writer_busy)' "$RUNNER_TEMP/install-result.jsonl" && test "$attempt" -lt 13 || exit "$rc"
+            test "$rc" -eq 2 && grep -Exq 'PRICE_CODE_INSTALL_BLOCKED (native_timer_busy|top500_busy|price_writer_busy)' "$RUNNER_TEMP/install-result.jsonl" && test "$attempt" -lt 42 || exit "$rc"
             sleep 15
           done
       - name: Discard temporary SSH files
