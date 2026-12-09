@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read only named file metadata and a bounded set of procfs observations."""
 
+import argparse
 import base64
 import datetime
 import errno
@@ -247,29 +248,65 @@ def price_runtime_pins(package, receipt_pins=None):
     return result
 
 
-def price_seal(receipt_pins=None):
+def price_seal(receipt_pins, expected_price):
     try:
         raw, _ = sealed_read(PRICE, 8_000_000)
-        if hashlib.sha256(raw).hexdigest() != EXPECTED_PRICE:
+        if hashlib.sha256(raw).hexdigest() != expected_price:
             return "different"
         return {"sha256": "expected", "runtime_pins": price_runtime_pins(raw, receipt_pins)}
     except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
         return "unavailable"
 
 
-def snapshot(sequence):
+def approved_content_pins(encoded):
+    if not encoded or len(encoded) > 32768:
+        raise ValueError("unbound CONTENT pin manifest")
+    pins = json.loads(base64.b64decode(encoded, validate=True).decode("ascii"),
+                      object_pairs_hook=unique_object)
+    if (not isinstance(pins, dict) or not 1 <= len(pins) <= 128
+            or not all(dependency_path(k) and k.startswith(("config/", "integrations/", "migrations/", "services/", "tools/"))
+                       and isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v)
+                       for k, v in pins.items())):
+        raise ValueError("invalid CONTENT pin manifest")
+    return pins
+
+
+def content_contract(approved_pins, receipt_pins):
+    if approved_pins is None:
+        return {"status": "no_bound_content_manifest"}
+    if receipt_pins is None:
+        return {"status": "receipt_unavailable"}
+    receipt_matches = sum(receipt_pins.get(name) == digest for name, digest in approved_pins.items())
+    matched = 0
+    for name, expected in approved_pins.items():
+        try:
+            raw, _ = sealed_read(APP / name, 8_000_000)
+        except (OSError, ValueError):
+            return {"status": "installed_file_unavailable"}
+        if hashlib.sha256(raw).hexdigest() == expected:
+            matched += 1
+    total = len(approved_pins)
+    return {"status": "matched" if matched == receipt_matches == total else "changed",
+            "installed_matched": matched, "receipt_matched": receipt_matches, "expected": total}
+
+
+def snapshot(sequence, expected_price, content_pins):
     initial = time.monotonic()
     head = read_head()
     before = {name: lock_stat(file) for name, file in LOCKS.items()}
     roles, fds, visibility = proc_inventory()
     proc_status, observed = locks_snapshot(before, roles, fds)
     receipt, pins, receipt_version = read_writer_receipt(head)
-    seal = price_seal(pins)
+    seal = price_seal(pins, expected_price)
+    content = content_contract(content_pins, pins)
     after = {name: lock_stat(file) for name, file in LOCKS.items()}
+    final_proc_status, final_observed = locks_snapshot(after, roles, fds)
     end_head = read_head()
     stable = bool(head and head == end_head and before == after)
-    if not stable or not receipt_consistent(receipt_version):
+    same_locks = proc_status == final_proc_status == "observed" and observed == final_observed
+    if not stable or not same_locks or not receipt_consistent(receipt_version):
         receipt = {"status": "snapshot_changed"}
+        content = {"status": "snapshot_changed"}
         if isinstance(seal, dict):
             seal["runtime_pins"].pop("receipt_matched", None)
     return {
@@ -277,7 +314,8 @@ def snapshot(sequence):
         "elapsed_ms": round((time.monotonic() - initial) * 1000),
         "app_sha": head, "same_snapshot": stable,
 
-        "writer_receipt": receipt,
+        "writer_receipt": receipt, "same_lock_observation": same_locks,
+        "content_contract": content,
         "price_package": seal, "proc_locks": proc_status, "visibility": visibility,
         "process_roles": {role: list(roles.values()).count(role) for role in sorted(set(roles.values()))},
         "locks": {name: dict(before[name], **observed[name]) for name in LOCKS},
@@ -286,9 +324,18 @@ def snapshot(sequence):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 1:
-        sys.exit("unexpected arguments")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--price-sha256", default=EXPECTED_PRICE)
+    parser.add_argument("--content-pins-b64")
+    args = parser.parse_args()
+    if not re.fullmatch(r"[0-9a-f]{64}", args.price_sha256):
+        sys.exit("invalid PRICE package digest")
+    try:
+        content_pins = approved_content_pins(args.content_pins_b64) if args.content_pins_b64 is not None else None
+    except (ValueError, RecursionError):
+        sys.exit("invalid CONTENT pin manifest")
     for number in range(1, 7):
-        print("APP_LOCK_SHADOW " + json.dumps(snapshot(number), separators=(",", ":")), flush=True)
+        record = snapshot(number, args.price_sha256, content_pins)
+        print("APP_LOCK_SHADOW " + json.dumps(record, separators=(",", ":")), flush=True)
         if number < 6:
             time.sleep(2)
