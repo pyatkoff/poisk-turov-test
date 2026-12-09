@@ -1,7 +1,7 @@
-name: Read-only PRICE and CONTENT after APP receipt release
+name: Read-only PRICE and CONTENT admission matrix
 on:
   push:
-    branches: [review/anytour-release-receipt-1952-20261209]
+    branches: [review/anytour-receipt-admission-matrix-20261209]
 permissions:
   contents: read
 jobs:
@@ -88,7 +88,9 @@ jobs:
           for row in records:
               assert row["production_writes"] == row["provider_calls"] == row["acquired_locks"] == 0
               result = {key: row[key] for key in ("sequence", "app_sha", "same_lock_observation",
-                        "writer_receipt", "content_contract", "price_package")}
+                        "writer_receipt", "content_contract", "price_package", "shadow_admission")}
+              assert set(row["shadow_admission"]) == {"PRICE", "CONTENT"}
+              assert "eligible_in_shadow" not in row["shadow_admission"].values(), "no_live_authority_input"
               print("APP_RECEIPT_READBACK " + json.dumps(result, separators=(",", ":")))
               if (row["app_sha"] == "32bf2773407eb912785eecd0cc85d3596d85d73e" and row["same_snapshot"]
                   and row["same_lock_observation"] and row["writer_receipt"]["status"] == "matched"

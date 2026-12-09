@@ -304,6 +304,46 @@ def content_contract(approved_pins, receipt_pins):
             "installed_matched": matched, "receipt_matched": receipt_matches, "expected": total}
 
 
+def shadow_writer_admission(observation, lane, authority=None):
+    """Classify a receipt observation without granting a write permit."""
+    if lane not in ("PRICE", "CONTENT"):
+        raise ValueError("unknown shadow writer")
+    journal = observation["locks"]["journal"]
+    if (not observation["same_snapshot"] or not observation["same_lock_observation"]
+            or journal["state"] != "observed"):
+        return "lock_observation_unconfirmed"
+    if journal["holders"]:
+        return "journal_busy"
+
+    receipt_status = observation["writer_receipt"]["status"]
+    if receipt_status == "migration_unconfirmed":
+        return "migration_unconfirmed"
+    if receipt_status != "matched":
+        return "receipt_unconfirmed"
+
+    if lane == "PRICE":
+        package = observation["price_package"]
+        pins = package.get("runtime_pins", {}) if isinstance(package, dict) else {}
+        if package == "different" or pins.get("state") == "changed":
+            return "contract_changed"
+        if not isinstance(package, dict) or package.get("sha256") != "expected" or pins.get("state") != "matched":
+            return "contract_unconfirmed"
+        if pins.get("matched") != 27 or pins.get("receipt_matched") != 27:
+            return "contract_changed"
+    else:
+        status = observation["content_contract"]["status"]
+        if status == "changed":
+            return "contract_changed"
+        if status != "matched":
+            return "contract_unconfirmed"
+
+    if authority == "revoked":
+        return "authority_revoked"
+    if authority != "confirmed":
+        return "authority_unconfirmed"
+    return "eligible_in_shadow"
+
+
 def snapshot(sequence, expected_price, content_pins):
     initial = time.monotonic()
     head = read_head()
@@ -323,7 +363,7 @@ def snapshot(sequence, expected_price, content_pins):
         content = {"status": "snapshot_changed"}
         if isinstance(seal, dict):
             seal["runtime_pins"].pop("receipt_matched", None)
-    return {
+    result = {
         "sequence": sequence, "utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "elapsed_ms": round((time.monotonic() - initial) * 1000),
         "app_sha": head, "same_snapshot": stable,
@@ -335,6 +375,8 @@ def snapshot(sequence, expected_price, content_pins):
         "locks": {name: dict(before[name], **observed[name]) for name in LOCKS},
         "production_writes": 0, "provider_calls": 0, "acquired_locks": 0,
     }
+    result["shadow_admission"] = {lane: shadow_writer_admission(result, lane) for lane in ("PRICE", "CONTENT")}
+    return result
 
 
 if __name__ == "__main__":

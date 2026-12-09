@@ -2,9 +2,12 @@
 """Exercise the receipt observer on isolated files, with no server access."""
 
 import base64
+import fcntl
 import hashlib
 import json
 from pathlib import Path
+import re
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -122,6 +125,81 @@ class WriterReceiptObservation(unittest.TestCase):
                 invalid = base64.b64encode(json.dumps({name: digest}).encode())
                 with self.assertRaises(ValueError):
                     probe.approved_content_pins(invalid)
+
+
+    def test_candidate_agrees_with_existing_exclusive_flock_on_busy_journal(self):
+        journal = self.root / "writer.jsonl"
+        catalogue = self.root / "catalogue.lock"
+        journal.touch()
+        catalogue.touch()
+        paths = {"journal": journal, "catalogue": catalogue}
+        before = {name: probe.lock_stat(path) for name, path in paths.items()}
+        with patch.object(probe, "LOCKS", paths), journal.open("rb") as owner, journal.open("rb") as contender:
+            fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            status, state = probe.locks_snapshot(before, {}, {})
+            self.assertEqual(status, "observed")
+            snapshot = {"same_snapshot": True, "same_lock_observation": True,
+                        "locks": {name: dict(before[name], **state[name]) for name in paths}}
+            for lane in ("PRICE", "CONTENT"):
+                with self.subTest(lane=lane):
+                    self.assertEqual(probe.shadow_writer_admission(snapshot, lane), "journal_busy")
+
+    def test_shadow_refuses_migrations_changed_contract_and_revoked_permission(self):
+        self.write(json.dumps({**self.record, "pending": 1}))
+        pending, _, _ = probe.read_writer_receipt(self.app, self.path)
+        self.write(json.dumps(self.record))
+        receipt, _, _ = probe.read_writer_receipt(self.app, self.path)
+        snapshot = {
+            "same_snapshot": True,
+            "same_lock_observation": True,
+            "locks": {"journal": {"state": "observed", "holders": []}},
+            "writer_receipt": receipt,
+            "price_package": {"sha256": "expected",
+                              "runtime_pins": {"state": "matched", "matched": 27, "receipt_matched": 27}},
+            "content_contract": {"status": "matched"},
+        }
+        changed = {"price_package": "different", "content_contract": {"status": "changed"}}
+        for lane in ("PRICE", "CONTENT"):
+            with self.subTest(lane=lane):
+                self.assertEqual(probe.shadow_writer_admission(snapshot, lane), "authority_unconfirmed")
+                self.assertEqual(probe.shadow_writer_admission(snapshot, lane, "confirmed"), "eligible_in_shadow")
+                self.assertEqual(probe.shadow_writer_admission(snapshot, lane, "revoked"), "authority_revoked")
+                self.assertEqual(probe.shadow_writer_admission(
+                    {**snapshot, "writer_receipt": pending}, lane, "confirmed"), "migration_unconfirmed")
+                self.assertEqual(probe.shadow_writer_admission(
+                    {**snapshot, **changed}, lane, "confirmed"), "contract_changed")
+                self.assertEqual(probe.shadow_writer_admission(
+                    {**snapshot, "same_lock_observation": False}, lane, "confirmed"), "lock_observation_unconfirmed")
+
+
+    def test_unrelated_app_run_is_only_a_legacy_price_blocker(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github"
+                    / "workflows" / "collect-anytour-tours.yml").read_text()
+        match = re.search(r"^([ ]+)app_has_no_writers\(\) \{\n[\s\S]*?^\1\}", workflow, re.M)
+        self.assertIsNotNone(match)
+        function = "\n".join(line[len(match[1]):] for line in match[0].splitlines())
+        app = "pyatkoff/max-search-bot"
+        replay = ('app="$1"; standing=; gh() { return 99; };\n' + function
+                  + '\napp_has_no_writers "$(cat)"')
+        unrelated = {"id": 1, "event": "push", "repository": {"full_name": app},
+                     "head_repository": {"full_name": app}}
+        for runs, expected in (([], 0), ([unrelated], 1)):
+            with self.subTest(active_runs=len(runs)):
+                result = subprocess.run(
+                    ["bash", "-eu", "-c", replay, "price-shadow", app],
+                    input=json.dumps({"total_count": len(runs), "workflow_runs": runs}),
+                    text=True, capture_output=True, check=False)
+                self.assertEqual(result.returncode, expected, result.stderr)
+        observation = {
+            "same_snapshot": True, "same_lock_observation": True,
+            "locks": {"journal": {"state": "observed", "holders": []}},
+            "writer_receipt": {"status": "matched"},
+            "price_package": {"sha256": "expected",
+                              "runtime_pins": {"state": "matched", "matched": 27, "receipt_matched": 27}},
+        }
+        self.assertEqual(probe.shadow_writer_admission(observation, "PRICE", "confirmed"), "eligible_in_shadow")
 
 
 if __name__ == "__main__":
