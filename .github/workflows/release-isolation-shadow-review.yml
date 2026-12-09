@@ -21,14 +21,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: pyatkoff/max-search-bot
-          ref: 485af648a598a9ee414a24f2312c1d290686899d
+          ref: 2f5b57061cda7032cb12a9e81c4c0c2a620b2250
           path: runtime
           persist-credentials: false
       - name: Check out the updated PRICE source pins
         uses: actions/checkout@v4
         with:
           repository: pyatkoff/max-search-bot
-          ref: 07c7ca2aedfac881333bcdaf30dc7037375af7ea
+          ref: ee2253877927feca1bdaa5350816ada1daa5c69c
           path: candidate-source
           persist-credentials: false
       - name: Rebuild the approved bundle and verify the candidate pins
@@ -36,7 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git -C original rev-parse HEAD)" = '4a5853b6cc5b91ae363928b2c4e2d59d06256fda'
-          test "$(git -C runtime rev-parse HEAD)" = '485af648a598a9ee414a24f2312c1d290686899d'
+          test "$(git -C runtime rev-parse HEAD)" = '2f5b57061cda7032cb12a9e81c4c0c2a620b2250'
           ops=tools/direct_demand/operations
           python3 "original/$ops/build-monitor-price-hook.py" "$RUNNER_TEMP/installed.php"
           python3 - "$RUNNER_TEMP/installed.php" "$RUNNER_TEMP/price-candidate.php" <<'PY'
@@ -84,7 +84,7 @@ jobs:
           assert pins | tail == actual
           pathlib.Path(sys.argv[2]).write_bytes(candidate)
           print('PRICE_CANDIDATE ' + json.dumps({'sha256':hashlib.sha256(candidate).hexdigest(),
-              'app_head':'485af648a598a9ee414a24f2312c1d290686899d', 'confirmed_pins':len(actual), 'changed_pins':sorted(changed),
+              'app_head':'2f5b57061cda7032cb12a9e81c4c0c2a620b2250', 'confirmed_pins':len(actual), 'changed_pins':sorted(changed),
               'pairs':new['HOOK_ROSTER_COUNT'], 'production_writes':0}))
           PY
           python3 "candidate-source/$ops/build-monitor-price-hook.py" "$RUNNER_TEMP/rebuilt-price-candidate.php"
