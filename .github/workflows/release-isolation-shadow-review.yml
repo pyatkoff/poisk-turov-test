@@ -1,7 +1,7 @@
-name: Read-only PRICE and CONTENT pins on the installed APP
+name: Read-only identify installed PRICE dependency drift
 on:
   push:
-    branches: [review/anytour-receipt-pins-db07796-20261209]
+    branches: [review/anytour-price-pin-drift-db07796-20261209]
 permissions:
   contents: read
 jobs:
@@ -101,6 +101,9 @@ jobs:
               "state": "matched", "matched": 27, "receipt_matched": 27}}
           content = {"status": "matched", "installed_matched": 2, "receipt_matched": 2, "expected": 2}
           matches = [row for row in confirmed if row["price_package"] == price and row["content_contract"] == content]
-          assert matches, "price_and_content_not_confirmed_together"
-          print("APP_RECEIPT_READBACK_VERIFIED", len(matches), "of", len(records))
+          changed = [row["price_package"]["runtime_pins"] for row in confirmed
+                     if row["price_package"].get("runtime_pins", {}).get("state") == "changed"]
+          assert len(changed) == len(confirmed) and changed and all(item == changed[0] for item in changed)
+          assert changed[0]["changed_files"] or changed[0]["unreadable_files"]
+          print("APP_PRICE_CONTRACT_DRIFT " + json.dumps(changed[0], separators=(",", ":")))
           PY

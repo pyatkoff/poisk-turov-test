@@ -241,18 +241,25 @@ def price_runtime_pins(package, receipt_pins, promoted_pins):
         return {"state": "accepted_base_unconfirmed"}
     checked = 0
     receipt_matches = 0
+    changed = []
+    unreadable = []
     for name, digest in pins.items():
         if not dependency_path(name) or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{40}", digest):
             return {"state": "unavailable"}
         try:
             raw, _ = sealed_read(APP / name, 4_000_000)
         except (OSError, ValueError):
-            return {"state": "changed", "matched": checked}
+            unreadable.append(name)
+            continue
         if hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest() != digest:
-            return {"state": "changed", "matched": checked}
+            changed.append(name)
+            continue
         checked += 1
         if receipt_pins is not None and receipt_pins.get(name) == hashlib.sha256(raw).hexdigest():
             receipt_matches += 1
+    if changed or unreadable:
+        return {"state": "changed", "matched": checked, "changed_files": sorted(changed),
+                "unreadable_files": sorted(unreadable)}
     result = {"state": "matched", "matched": checked}
     if receipt_pins is not None:
         result["receipt_matched"] = receipt_matches

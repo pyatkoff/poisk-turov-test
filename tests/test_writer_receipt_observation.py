@@ -97,7 +97,8 @@ class WriterReceiptObservation(unittest.TestCase):
                              {"state": "matched", "matched": 27, "receipt_matched": 26})
             (app / name).write_bytes(b"changed")
             self.assertEqual(probe.price_runtime_pins(package, receipt_pins, promoted_pins),
-                             {"state": "changed", "matched": 23})
+                             {"state": "changed", "matched": 26, "changed_files": [name],
+                              "unreadable_files": []})
             overlap = {**promoted_pins, "services/0.php": legacy_pins["services/0.php"]}
             self.assertEqual(probe.price_runtime_pins(package, receipt_pins, overlap),
                              {"state": "unavailable"})
