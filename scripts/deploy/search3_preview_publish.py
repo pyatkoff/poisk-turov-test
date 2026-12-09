@@ -29,6 +29,9 @@ DESIGN_RELEASE = 'release/search3-design-v2'
 API = 'https://api.github.com/repos/' + REPO
 ORIGIN = 'https://anytoour.ru'
 BUILD = '.github/workflows/build-search3-whole-site-preview.yml'
+PUBLISH_WORKFLOW = '.github/workflows/deploy-search3-whole-site-preview.yml'
+PREFLIGHT_RECEIPT_FIELDS = ('source_sha', 'release_sha', 'artifact_id', 'build_run', 'source_tree',
+                            'archive_sha256', 'manifest_sha256', 'payload_sha256', 'file_count')
 PREFIX = '/publish-search3-preview '
 REVIEW_ROBOTS = '<meta name="robots" content="noindex, nofollow, noarchive">'
 LEGACY_ROBOTS = '<meta name="robots" content="noindex,follow,max-image-preview:large'
@@ -147,7 +150,49 @@ def verify_provenance(api, q, control_sha, *, release_branch=RELEASE):
     return source_tree, artifact['digest'][7:]
 
 
-def prepare_zip(content, q, source_tree, expected_digest, directory):
+def read_preflight_receipt(api, run_id, artifact_id, current_run, control_sha):
+    need(0 < run_id < current_run and artifact_id > 0, 'preflight_reference')
+    run = api.get('/actions/runs/' + str(run_id))
+    need(run.get('id') == run_id and run.get('path') == PUBLISH_WORKFLOW
+         and run.get('event') == 'workflow_dispatch' and run.get('head_branch') == 'main'
+         and run.get('head_sha') == control_sha and run.get('run_attempt') == 1
+         and run.get('status') == 'completed' and run.get('conclusion') == 'success'
+         and all(run.get(key, {}).get('full_name') == REPO for key in ('repository', 'head_repository'))
+         and all(run.get(key, {}).get('id') == OWNER_ID for key in ('actor', 'triggering_actor')),
+         'preflight_run_identity')
+    result = api.get(f'/actions/runs/{run_id}/attempts/1/jobs?per_page=100')
+    jobs = result['jobs']
+    need(result.get('total_count') == len(jobs), 'preflight_jobs_incomplete')
+    for name, conclusion in (('verify-preview-artifact', 'success'), ('publish-preview', 'skipped')):
+        exact = [job for job in jobs if job.get('name') == name]
+        need(len(exact) == 1 and exact[0].get('run_id') == run_id and exact[0].get('run_attempt') == 1
+             and exact[0].get('status') == 'completed' and exact[0].get('conclusion') == conclusion,
+             'preflight_job_identity')
+
+    artifact = api.get('/actions/artifacts/' + str(artifact_id))
+    bound_run = artifact.get('workflow_run') or {}
+    need(artifact.get('id') == artifact_id and artifact.get('expired') is False
+         and bound_run.get('id') == run_id and bound_run.get('head_sha') == control_sha
+         and artifact.get('name') == f'search3-site-preflight-{run_id}-1'
+         and re.fullmatch('sha256:[0-9a-f]{64}', artifact.get('digest') or '')
+         and type(artifact.get('size_in_bytes')) is int
+         and 0 < artifact['size_in_bytes'] <= 65536, 'preflight_artifact_identity')
+    content = api.download(artifact_id)
+    need(len(content) <= 65536 and digest(content) == artifact['digest'][7:], 'preflight_receipt_zip_digest')
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        entries = archive.infolist()
+        need(len(entries) == 1 and entries[0].filename == 'evidence.json'
+             and 0 < entries[0].file_size <= 8192
+             and (entries[0].external_attr >> 16) & 0o170000 in (0, 0o100000),
+             'preflight_receipt_inventory')
+        evidence = json.loads(archive.read(entries[0]))
+    need(isinstance(evidence, dict) and evidence.get('status') == 'checked_not_published'
+         and evidence.get('control_sha') == control_sha and evidence.get('preflight_run') == run_id
+         and evidence.get('route') == ROUTE, 'preflight_receipt_identity')
+    return evidence
+
+
+def prepare_zip(content, q, source_tree, expected_digest, directory, *, preflight_receipt=None):
     need(digest(content) == expected_digest, 'artifact_ZIP_digest')
     names = {'search3-whole-site-preview.tar.gz', 'search3-whole-site-preview.tar.gz.sha256',
              'search3-site-release.txt', 'search3-site-release/control/manifest.json', 'search3-site-release/control/payload.sha256'}
@@ -168,10 +213,19 @@ def prepare_zip(content, q, source_tree, expected_digest, directory):
         archive = z.read('search3-whole-site-preview.tar.gz')
         need(digest(archive) == q['archive_sha256'], 'archive_digest')
         need(z.read('search3-whole-site-preview.tar.gz.sha256').decode().split()[0] == q['archive_sha256'], 'archive_receipt_digest')
-        need(digest(z.read('search3-site-release/control/manifest.json')) == q['manifest_sha256'], 'ZIP_manifest_digest')
+        manifest = z.read('search3-site-release/control/manifest.json')
+        need(digest(manifest) == q['manifest_sha256'], 'ZIP_manifest_digest')
         need(digest(z.read('search3-site-release/control/payload.sha256')) == q['payload_sha256'], 'ZIP_checksums_digest')
+        if preflight_receipt is not None:
+            need(preflight_receipt.get('ZIP_sha256') == expected_digest and
+                 all(preflight_receipt.get(key) == q[key] for key in PREFLIGHT_RECEIPT_FIELDS),
+                 'preflight_package_mismatch')
         directory.mkdir(mode=0o700)
         (directory / 'payload.tar.gz').write_bytes(archive)
+    if preflight_receipt is not None:
+        files = {entry['path']: entry['sha256'] for entry in json.loads(manifest)['files']}
+        need(len(files) == q['file_count'], 'preflight_manifest_inventory')
+        return files
     safe_extract(directory / 'payload.tar.gz', directory / 'release')
     return verify_payload(directory / 'release', q)
 
@@ -235,6 +289,13 @@ def main(*, preflight=False):
     selected = event.get('inputs', {}).get('preflight_only', False) if manual else False
     need(type(selected) is bool or selected in ('true', 'false'), 'invalid_preflight_selection')
     need(preflight == (selected is True or selected == 'true'), 'preflight_mode_mismatch')
+    inputs = event.get('inputs', {}) if manual else {}
+    preflight_run = inputs.get('preflight_run', '')
+    preflight_artifact = inputs.get('preflight_artifact', '')
+    reuse = bool(preflight_run or preflight_artifact)
+    if reuse:
+        need(not preflight and all(isinstance(value, str) and re.fullmatch(r'[1-9][0-9]{0,14}', value)
+                                   for value in (preflight_run, preflight_artifact)), 'preflight_reference')
     q.update(deploy_run=int(env['GITHUB_RUN_ID']), attempt=1)
     api = Github(env['GH_TOKEN'])
     if env['GITHUB_EVENT_NAME'] == 'issue_comment':
@@ -242,15 +303,24 @@ def main(*, preflight=False):
         need(fresh['body'] == event['comment']['body'] and fresh['user']['id'] == OWNER_ID, 'command_changed_or_revoked')
     tree, zip_digest = verify_provenance(api, q, env['GITHUB_SHA'])
     work = Path(env['RUNNER_TEMP']) / 'search3-preview-publish'
-    files = prepare_zip(api.download(q['artifact_id']), q, tree, zip_digest, work)
+    receipt = (read_preflight_receipt(api, int(preflight_run), int(preflight_artifact),
+                                     q['deploy_run'], env['GITHUB_SHA']) if reuse else None)
+    if receipt is None:
+        files = prepare_zip(api.download(q['artifact_id']), q, tree, zip_digest, work)
+    else:
+        files = prepare_zip(api.download(q['artifact_id']), q, tree, zip_digest, work, preflight_receipt=receipt)
+        need(verify_provenance(api, q, env['GITHUB_SHA']) == (tree, zip_digest),
+             'preflight_provenance_changed')
     evidence = {'source_sha': q['source_sha'], 'release_sha': q['release_sha'], 'artifact_id': q['artifact_id'],
                 'build_run': q['build_run'], 'ZIP_sha256': zip_digest, 'route': ROUTE, 'status': 'checked_not_published'}
     if preflight:
-        evidence.update(archive_sha256=q['archive_sha256'], manifest_sha256=q['manifest_sha256'],
-                        payload_sha256=q['payload_sha256'], file_count=len(files))
+        evidence.update({key: q[key] for key in PREFLIGHT_RECEIPT_FIELDS},
+                        control_sha=env['GITHUB_SHA'], preflight_run=q['deploy_run'])
         (work / 'evidence.json').write_bytes(json_bytes(evidence))
         print(json.dumps(evidence, indent=2))
         return
+    if reuse:
+        evidence.update(preflight_run=int(preflight_run), preflight_artifact=int(preflight_artifact))
     host = env['PREVIEW_HOST']; user = env['PREVIEW_USER']
     need(re.fullmatch('[A-Za-z0-9][A-Za-z0-9.-]*', host) and re.fullmatch('[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}', user), 'SSH_identity')
     key = work / 'key'; known = work / 'known_hosts'
@@ -289,6 +359,9 @@ def main(*, preflight=False):
         else:
             # Refresh the release pin immediately before the first activation write.
             need(api.get('/git/ref/heads/' + RELEASE)['object']['sha'] == q['release_sha'], 'release_pin_changed_before_activation')
+            if reuse:
+                need(verify_provenance(api, q, env['GITHUB_SHA']) == (tree, zip_digest),
+                     'preflight_provenance_changed_before_activation')
             q['archive'] = remote('upload', {})['archive']
             need(re.fullmatch(r'/tmp/search3-site\.[A-Za-z0-9_\-]+\.tar\.gz', q['archive']), 'remote_upload_path')
             command(['scp',*options,str(work/'payload.tar.gz'),user+'@'+host+':'+q['archive']])

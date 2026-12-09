@@ -502,4 +502,94 @@ class Provenance(unittest.TestCase):
         self.assertIn("previous = latest.get(c['name'])", source)
         self.assertIn("(c.get('started_at') or '') > (previous.get('started_at') or '')", source)
 
+class RetainedPreflight(unittest.TestCase):
+    def setUp(self):
+        self.control = 'd' * 40
+        self.q, self.files, _, self.package = fixture()
+        self.receipt = {key: self.q[key] for key in publish.PREFLIGHT_RECEIPT_FIELDS}
+        self.receipt.update(control_sha=self.control, preflight_run=41,
+                            status='checked_not_published', route=remote.ROUTE,
+                            ZIP_sha256=remote.digest(self.package))
+        remote_repo = {'full_name': publish.REPO}
+        owner = {'id': publish.OWNER_ID}
+        self.run = dict(id=41, path=publish.PUBLISH_WORKFLOW, event='workflow_dispatch',
+                        head_branch='main', head_sha=self.control, run_attempt=1,
+                        status='completed', conclusion='success', repository=remote_repo,
+                        head_repository=remote_repo, actor=owner, triggering_actor=owner)
+        self.jobs = [dict(name=name, run_id=41, run_attempt=1, status='completed', conclusion=result)
+                     for name, result in [('verify-preview-artifact', 'success'), ('publish-preview', 'skipped')]]
+        self.artifact = dict(id=84, expired=False, name='search3-site-preflight-41-1',
+                             workflow_run=dict(id=41, head_sha=self.control))
+        self.api = unittest.mock.Mock()
+        self.api.get.side_effect = {
+            '/actions/runs/41': self.run,
+            '/actions/runs/41/attempts/1/jobs?per_page=100': dict(jobs=self.jobs, total_count=len(self.jobs)),
+            '/actions/artifacts/84': self.artifact,
+        }.__getitem__
+        self.receipt_archive()
+
+    def receipt_archive(self, *, extra=False):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, 'w') as archive:
+            archive.writestr('evidence.json', json.dumps(self.receipt))
+            if extra:
+                archive.writestr('extra.json', '{}')
+        payload = buffer.getvalue()
+        self.artifact.update(size_in_bytes=len(payload), digest='sha256:' + remote.digest(payload))
+        self.api.download.return_value = payload
+
+    def read(self):
+        return publish.read_preflight_receipt(self.api, 41, 84, 99, self.control)
+
+    def test_exact_receipt_skips_runner_tar_expansion(self):
+        evidence = self.read()
+        with tempfile.TemporaryDirectory() as root, patch.object(publish, 'safe_extract') as extract:
+            directory = Path(root) / 'package'
+            hashes = publish.prepare_zip(self.package, self.q, TREE, evidence['ZIP_sha256'],
+                                         directory, preflight_receipt=evidence)
+            self.assertEqual(hashes, {name: remote.digest(data) for name, data in self.files.items()})
+            self.assertTrue((directory / 'payload.tar.gz').is_file())
+            extract.assert_not_called()
+
+    def test_wrong_owner_main_attempt_failed_job_and_receipt_bundle(self):
+        for field, invalid in [('actor', {'id': 5}), ('head_sha', SOURCE),
+                               ('run_attempt', 2), ('path', 'review-proof.yml')]:
+            before = self.run[field]
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'preflight_run_identity'):
+                self.run[field] = invalid
+                self.read()
+            self.run[field] = before
+        with self.assertRaisesRegex(ValueError, 'preflight_job_identity'):
+            self.jobs[0]['conclusion'] = 'failure'
+            self.read()
+        self.jobs[0]['conclusion'] = 'success'
+        with self.assertRaisesRegex(ValueError, 'preflight_artifact_identity'):
+            self.artifact['expired'] = True
+            self.read()
+        self.artifact['expired'] = False
+        with self.assertRaisesRegex(ValueError, 'preflight_receipt_inventory'):
+            self.receipt_archive(extra=True)
+            self.read()
+
+    def test_edited_receipt_or_different_package_refuses(self):
+        payload = self.api.download.return_value
+        self.api.download.return_value = payload[:-1]
+        with self.assertRaisesRegex(ValueError, 'preflight_receipt_zip_digest'):
+            self.read()
+        self.receipt['source_sha'] = 'f' * 40
+        self.receipt_archive()
+        with tempfile.TemporaryDirectory() as root:
+            directory = Path(root) / 'package'
+            with self.assertRaisesRegex(ValueError, 'preflight_package_mismatch'):
+                publish.prepare_zip(self.package, self.q, TREE, self.receipt['ZIP_sha256'],
+                                    directory, preflight_receipt=self.read())
+            self.assertFalse(directory.exists())
+
+    def test_admission_is_refreshed_before_upload_and_server_gate_stays(self):
+        source = (Path(__file__).resolve().parents[1] / 'scripts/deploy/search3_preview_publish.py').read_text()
+        refreshed = source.index("'preflight_provenance_changed_before_activation'")
+        self.assertLess(refreshed, source.index("q['archive'] = remote('upload'"))
+        self.assertLess(refreshed, source.index("evidence['activation'] = remote('activate'"))
+
+
 if __name__=='__main__':unittest.main()

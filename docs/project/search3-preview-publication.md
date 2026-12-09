@@ -49,6 +49,16 @@ publication. The receipt reports `checked_not_published`. Publication still
 checks fresh provenance, activates under its existing locks, and retains its
 own live acceptance and rollback evidence.
 
+To reuse the completed check, pass its exact run and receipt artifact IDs as
+`preflight_run` and `preflight_artifact` on a manual publication. Both are required
+together. The preflight must have succeeded from the current trusted main on the
+owner's original attempt. The publisher rereads the original ZIP and binds its
+hash, manifest, and source/release pins to the checked receipt. The runner skips
+the second local tar extraction. GitHub admission is refreshed after download
+and before activation, and the server still verifies the payload under the
+existing lock. An invalid or expired receipt stops the requested reuse. The
+ordinary owner command in the publication journal retains its existing checks.
+
 ## Gates and evidence
 
 The trusted control code comes only from main, not the source/artifact branch.
