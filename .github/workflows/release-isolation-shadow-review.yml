@@ -1,11 +1,11 @@
-name: Read-only PRICE and CONTENT admission matrix
+name: Offline native PRICE and CONTENT admission replay
 on:
   push:
-    branches: [review/anytour-receipt-admission-matrix-20261209]
+    branches: [review/anytour-native-admission-replay-20261209]
 permissions:
   contents: read
 jobs:
-  observe:
+  replay:
     if: github.repository == 'pyatkoff/poisk-turov-test' && github.event.created && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -14,93 +14,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Test the observer on isolated files
-        run: python3 -B tests/test_writer_receipt_observation.py
-      - name: Read installed APP, PRICE pins and CONTENT file coverage
-        env:
-          SHADOW_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
-          SHADOW_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
-          SHADOW_KEY: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
-        shell: bash
+      - name: Replay native runtime gates and candidate safety scenarios
         run: |
           set -euo pipefail
-          umask 077
-          work="$(mktemp -d "$RUNNER_TEMP/release-shadow.XXXXXX")"
-          trap 'rm -rf -- "$work"' EXIT
-          python3 - "$work" <<'PY'
-          import base64, hashlib, os, pathlib, re, subprocess, sys
-          root = pathlib.Path(sys.argv[1])
-          host, user, secret = (os.environ[n] for n in ('SHADOW_HOST', 'SHADOW_USER', 'SHADOW_KEY'))
-          if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', host) or not re.fullmatch(r'[A-Za-z0-9_-]+', user):
-              raise SystemExit('existing_connection_unavailable')
-          if not secret:
-              raise SystemExit('existing_connection_unavailable')
-          if 'PRIVATE KEY' in secret:
-              key = secret.replace('\\n', '\n').replace('\r', '').rstrip() + '\n'
-              (root / 'identity').write_text(key)
-          else:
-              try:
-                  (root / 'identity').write_bytes(base64.b64decode(secret.strip(), validate=True))
-              except ValueError:
-                  raise SystemExit('existing_connection_invalid') from None
-          scan = subprocess.run(['ssh-keyscan','-T','6','-t','ed25519,ecdsa,rsa',host],
-                                capture_output=True, text=True, timeout=16)
-          result = []
-          for line in scan.stdout.splitlines():
-              parts = line.split()
-              if len(parts) != 3 or parts[0].startswith('#'):
-                  continue
-              try:
-                  digest = hashlib.sha256(base64.b64decode(parts[2], validate=True)).digest()
-              except ValueError:
-                  continue
-              if base64.b64encode(digest).decode().rstrip('=') == '/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':
-                  result.append(line)
-          if not result:
-              raise SystemExit('existing_host_pin_mismatch')
-          (root / 'known_hosts').write_text('\n'.join(result) + '\n')
-          PY
-          unset SHADOW_KEY
-          rc=0
-          timeout 45 ssh -T -i "$work/identity" -o BatchMode=yes -o IdentitiesOnly=yes \
-              -o ConnectTimeout=8 -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
-              -o UserKnownHostsFile="$work/known_hosts" -o ClearAllForwardings=yes \
-              "$SHADOW_USER@$SHADOW_HOST" '/usr/bin/python3 -I -B - --content-pins-b64 eyJob3RlbC1wb3N0cy10ZWxlZ3JhbS1tYWluMTkucGhwIjoiZWIwYjQyMjJjMDdiMDAwN2VkYTliNDMxMmY2MWYwNWM3M2ZlY2NhMzYwYWMzNjFiMTQxZDk1ODBhNGVkZjQ2MiIsInRvb2xzL2FueXRvdXJfZXhpc3RpbmdfcG9zdF9iYXRjaC5waHAiOiJmMTEwZWY4MmM4NGI2MWQ3YWQ5MDFjYzZiYWU4NGRmYmZlYThlOGVkOGY0NWZlM2QxYTViOWU2OWM1YjVlMjA4In0=' \
-              < tests/release_isolation_probe.py > "$work/observations" 2> "$work/transport-error" || rc=$?
-          if [[ "$rc" -ne 0 ]]; then
-            echo "release_shadow_exit=$rc"
-            python3 - "$work/transport-error" <<'PY'
-          import pathlib,re,sys
-          data=pathlib.Path(sys.argv[1]).read_text(errors="replace")
-          for kind in ("SyntaxError", "TypeError", "NameError", "RuntimeError", "PermissionError", "AttributeError", "AssertionError", "No such file", "Permission denied", "timed out"):
-              if kind in data:
-                  print("failure_class=" + kind)
-          PY
-            exit 1
-          fi
-          python3 - "$work/observations" <<'PY'
-          import json, pathlib, sys
-          prefix = "APP_LOCK_SHADOW "
-          records = [json.loads(line[len(prefix):]) for line in pathlib.Path(sys.argv[1]).read_text().splitlines()
-                     if line.startswith(prefix)]
-          assert [d["sequence"] for d in records] == list(range(1, 7)), "incomplete_bounded_observation"
-          confirmed = []
-          for row in records:
-              assert row["production_writes"] == row["provider_calls"] == row["acquired_locks"] == 0
-              result = {key: row[key] for key in ("sequence", "app_sha", "same_lock_observation",
-                        "writer_receipt", "content_contract", "price_package", "shadow_admission")}
-              assert set(row["shadow_admission"]) == {"PRICE", "CONTENT"}
-              assert "eligible_in_shadow" not in row["shadow_admission"].values(), "no_live_authority_input"
-              print("APP_RECEIPT_READBACK " + json.dumps(result, separators=(",", ":")))
-              if (row["app_sha"] == "32bf2773407eb912785eecd0cc85d3596d85d73e" and row["same_snapshot"]
-                  and row["same_lock_observation"] and row["writer_receipt"]["status"] == "matched"
-                  and row["writer_receipt"]["dependency_count"] == 890):
-                  confirmed.append(row)
-          assert confirmed, "expected_app_receipt_not_observed"
-          price = {"sha256": "expected", "runtime_pins": {
-              "state": "matched", "matched": 27, "receipt_matched": 27}}
-          content = {"status": "matched", "installed_matched": 2, "receipt_matched": 2, "expected": 2}
-          matches = [row for row in confirmed if row["price_package"] == price and row["content_contract"] == content]
-          assert matches, "price_and_content_not_confirmed_together"
-          print("APP_RECEIPT_READBACK_VERIFIED", len(matches), "of", len(records))
-          PY
+          php -l tests/fixtures/release_legacy_runtime.php
+          python3 -B tests/test_writer_receipt_observation.py -v
+          python3 -B tests/test_release_legacy_runtime.py -v
