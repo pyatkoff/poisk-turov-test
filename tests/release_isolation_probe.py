@@ -31,7 +31,7 @@ ROLES = {
     b"hotel_retirement_ops.php": "hotel_migration_or_retirement",
     b"structured_runtime_log_smoke.php": "runtime_log_smoke",
 }
-EXPECTED_PRICE = "5f36af7994f125a0484827d54a9f79e3315de5aae5879887805f16227758cff5"
+EXPECTED_PRICE = "928ac44999ae000de17df4f23c6ebd8307ad3e9898097247c70bc4ea08f6ac12"
 
 
 def key(info):

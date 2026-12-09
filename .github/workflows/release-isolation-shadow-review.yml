@@ -1,12 +1,12 @@
-name: Release isolation PRICE pin confirmation (review only)
+name: APP PR1930 release isolation shadow (read only)
 on:
   push:
-    branches: [review/anytour-release-shadow-pins-confirm-20261208]
+    branches: [review/anytour-release-shadow-after-pr1930-20261209]
 permissions:
   contents: read
 jobs:
   observe:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.event.created && github.run_attempt == 1
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.event.created && github.event.sender.id == 226193297 && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
