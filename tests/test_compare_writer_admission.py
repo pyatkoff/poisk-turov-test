@@ -2,7 +2,14 @@ import copy
 import json
 import unittest
 
-from compare_writer_admission import EXPECTED_REASON, SCENARIOS, bind_original_logs, compare_pairs, unique_fields
+from compare_writer_admission import (
+    EXPECTED_REASON,
+    SCENARIOS,
+    bind_original_logs,
+    collect_original_pairs,
+    compare_pairs,
+    unique_fields,
+)
 
 
 def fixture_pairs():
@@ -163,6 +170,34 @@ class OriginalEvidenceTest(unittest.TestCase):
     def test_pins_are_independent_and_required_for_every_job(self):
         with self.assertRaisesRegex(ValueError, "native_pins_missing"):
             bind_original_logs(self.pairs, self.pins[:1], self.api.__getitem__)
+
+    def test_collection_compares_all_twelve_pairs_without_saved_input(self):
+        collected = collect_original_pairs(self.pins[::-1], self.api.__getitem__)
+        self.assertEqual(compare_pairs(collected), compare_pairs(self.pairs))
+
+    def test_collection_refuses_a_decision_from_a_different_job(self):
+        path = "repos/pyatkoff/max-search-bot/actions/jobs/8/logs"
+        self.api[path] = self.api[path].replace('"job_id": 8', '"job_id": 99', 1)
+        with self.assertRaisesRegex(ValueError, "native_decision_origin"):
+            collect_original_pairs(self.pins, self.api.__getitem__)
+
+    def test_collection_refuses_a_missing_side(self):
+        path = "repos/pyatkoff/max-search-bot/actions/jobs/8/logs"
+        self.api[path] = "\n".join(self.api[path].splitlines()[:-1])
+        with self.assertRaisesRegex(ValueError, "native_decisions_missing"):
+            collect_original_pairs(self.pins, self.api.__getitem__)
+
+    def test_collection_refuses_two_jobs_claiming_the_same_side(self):
+        root = "repos/pyatkoff/max-search-bot/actions"
+        extra = {**self.pins[0], "run_id": 17, "job_id": 18}
+        self.api[f"{root}/runs/17"] = json.dumps({**json.loads(self.api[f"{root}/runs/7"]), "id": 17})
+        original = json.loads(self.api[f"{root}/runs/7/attempts/1/jobs?per_page=100"])
+        original["jobs"][0].update(id=18, run_id=17)
+        self.api[f"{root}/runs/17/attempts/1/jobs?per_page=100"] = json.dumps(original)
+        line = self.api[f"{root}/jobs/8/logs"].splitlines()[0]
+        self.api[f"{root}/jobs/18/logs"] = line.replace('"job_id": 8', '"job_id": 18').replace('"run_id": 7', '"run_id": 17')
+        with self.assertRaisesRegex(ValueError, "native_decision_not_exact"):
+            collect_original_pairs([*self.pins, extra], self.api.__getitem__)
 
 
 if __name__ == "__main__":

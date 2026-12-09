@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Compare saved native read-only decisions without granting authority.
+"""Compare read-only decisions from saved pairs or exact original GitHub jobs.
 
-The caller authenticates each original run and verifies what its input digests
-cover. This tool compares exported evidence without contacting either runtime.
+The caller supplies independently approved pins and verifies what the input
+digests cover. This tool never contacts either runtime or grants authority.
 """
 import argparse
 import json
@@ -157,8 +157,52 @@ def read_native_job(pin, get):
     return get(f"repos/{repo}/actions/jobs/{job_id}/logs")
 
 
+def index_pins(pins):
+    require(type(pins) is list, "native_pins_invalid")
+    indexed = {}
+    for pin in pins:
+        require(type(pin) is dict and set(pin) == ORIGIN_FIELDS
+                and all(type(pin[key]) is int and pin[key] > 0 for key in ("run_id", "job_id", "owner_id"))
+                and all(isinstance(pin[key], str) for key in ORIGIN_FIELDS - {"run_id", "job_id", "owner_id"})
+                and pin["writer"] in ("PRICE", "CONTENT")
+                and pin["repository"] in REPOSITORIES
+                and re.fullmatch(r"[a-f0-9]{40}", pin["head_sha"])
+                and re.fullmatch(r"\.github/workflows/[a-zA-Z0-9_-]+\.ya?ml", pin["workflow_path"])
+                and pin["event"] in ("workflow_dispatch", "push") and bool(pin["job_name"]),
+                "native_pin_invalid")
+        key = pin["writer"], pin["run_id"], pin["job_id"]
+        require(key not in indexed, "native_pin_scope")
+        indexed[key] = pin
+    require(len({(pin["repository"], pin["job_id"]) for pin in pins}) == len(pins),
+            "native_pin_scope")
+    return indexed
+
+
+def original_decisions(pin, get):
+    records = {}
+    for line in read_native_job(pin, get).splitlines():
+        match = LINE.fullmatch(line)
+        if not match:
+            continue
+        frame = json.loads(match[1], object_pairs_hook=unique_fields)
+        require(type(frame) is dict and set(frame) == {"side", "decision"}
+                and frame["side"] in ("old", "receipt") and type(frame["decision"]) is dict,
+                "native_frame_shape")
+        record = frame["decision"]
+        scenario = record.get("scenario")
+        require(type(scenario) is str and scenario in SCENARIOS, "native_frame_shape")
+        validate_decision(record, pin["writer"], scenario, SCENARIOS[scenario][0])
+        require((record["source"]["run_id"], record["source"]["job_id"]) ==
+                (pin["run_id"], pin["job_id"]), "native_decision_origin")
+        key = scenario, frame["side"]
+        require(key not in records, "native_decision_not_exact")
+        records[key] = record
+    require(bool(records), "native_decisions_missing")
+    return records
+
+
 def bind_original_logs(pairs, pins, get=gh_get):
-    """Match the compared bytes to independently supplied owner pins and original GitHub job logs."""
+    """Match supplied decisions to independently pinned original GitHub job logs."""
     wanted = {}
     for pair in pairs:
         for side in ("old", "receipt"):
@@ -166,53 +210,54 @@ def bind_original_logs(pairs, pins, get=gh_get):
             src = decision["source"]
             key = pair["writer"], src["run_id"], src["job_id"]
             wanted.setdefault(key, {})[(pair["scenario"], side)] = decision
-
-    require(type(pins) is list, "native_pins_invalid")
-    seen = set()
-    for pin in pins:
-        require(type(pin) is dict and set(pin) == ORIGIN_FIELDS
-                and all(type(pin[key]) is int and pin[key] > 0 for key in ("run_id", "job_id", "owner_id"))
-                and all(isinstance(pin[key], str) for key in ORIGIN_FIELDS - {"run_id", "job_id", "owner_id"})
-                and pin["repository"] in REPOSITORIES
-                and re.fullmatch(r"[a-f0-9]{40}", pin["head_sha"])
-                and re.fullmatch(r"\.github/workflows/[a-zA-Z0-9_-]+\.ya?ml", pin["workflow_path"])
-                and pin["event"] in ("workflow_dispatch", "push") and bool(pin["job_name"]),
-                "native_pin_invalid")
-        key = pin["writer"], pin["run_id"], pin["job_id"]
-        require(key in wanted and key not in seen, "native_pin_scope")
-        seen.add(key)
+    indexed = index_pins(pins)
+    require(indexed.keys() <= wanted.keys(), "native_pin_scope")
+    require(indexed.keys() == wanted.keys(), "native_pins_missing")
+    for key, pin in indexed.items():
+        found = original_decisions(pin, get)
         expected = wanted[key]
-        found = set()
-        for line in read_native_job(pin, get).splitlines():
-            match = LINE.fullmatch(line)
-            if not match:
-                continue
-            frame = json.loads(match[1], object_pairs_hook=unique_fields)
-            require(type(frame) is dict and set(frame) == {"side", "decision"}
-                    and type(frame["side"]) is str and type(frame["decision"]) is dict,
-                    "native_frame_shape")
-            record = frame["decision"]
-            require(type(record.get("scenario")) is str, "native_frame_shape")
-            identity = record["scenario"], frame["side"]
-            require(identity in expected and identity not in found
-                    and json.dumps(record, sort_keys=True) == json.dumps(expected[identity], sort_keys=True),
-                    "native_decision_not_exact")
-            found.add(identity)
-        require(found == set(expected), "native_decisions_missing")
-    require(seen == set(wanted), "native_pins_missing")
+        require(found.keys() <= expected.keys(), "native_decision_not_exact")
+        require(found.keys() == expected.keys(), "native_decisions_missing")
+        require(all(json.dumps(record, sort_keys=True) == json.dumps(expected[identity], sort_keys=True)
+                    for identity, record in found.items()), "native_decision_not_exact")
+
+
+def collect_original_pairs(pins, get=gh_get):
+    indexed = index_pins(pins)
+    require({pin["writer"] for pin in indexed.values()} == {"PRICE", "CONTENT"}, "native_pins_missing")
+    pairs = {}
+    for pin in indexed.values():
+        writer = pin["writer"]
+        for (scenario, side), decision in original_decisions(pin, get).items():
+            pair = pairs.setdefault((writer, scenario), {"writer": writer, "scenario": scenario})
+            require(side not in pair, "native_decision_not_exact")
+            pair[side] = decision
+    require(all("old" in pair and "receipt" in pair for pair in pairs.values()), "native_decisions_missing")
+    return list(pairs.values())
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("pairs", type=Path)
+    parser.add_argument("pairs", type=Path, nargs="?", help="saved pairs to compare")
     parser.add_argument("--native-origin-pins", type=Path,
                         help="independently approved exact GitHub job pins; fetches only original job evidence")
+    parser.add_argument("--collect-native", action="store_true",
+                        help="read pairs directly from the jobs in --native-origin-pins")
     args = parser.parse_args()
+    if args.collect_native and (not args.native_origin_pins or args.pairs):
+        parser.error("--collect-native requires --native-origin-pins and no saved pairs")
+    if not args.collect_native and not args.pairs:
+        parser.error("supply saved pairs or --collect-native")
     try:
-        pairs = json.loads(args.pairs.read_text(), object_pairs_hook=unique_fields)
-        result = compare_pairs(pairs)
+        pins = None
         if args.native_origin_pins:
             pins = json.loads(args.native_origin_pins.read_text(), object_pairs_hook=unique_fields)
+        if args.collect_native:
+            pairs = collect_original_pairs(pins)
+        else:
+            pairs = json.loads(args.pairs.read_text(), object_pairs_hook=unique_fields)
+        result = compare_pairs(pairs)
+        if args.native_origin_pins and not args.collect_native:
             bind_original_logs(pairs, pins)
     except (OSError, ValueError, subprocess.SubprocessError, KeyError, TypeError) as error:
         parser.exit(2, f"writer admission comparison refused: {error}\n")
