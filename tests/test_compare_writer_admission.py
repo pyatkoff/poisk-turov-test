@@ -1,7 +1,8 @@
 import copy
+import json
 import unittest
 
-from compare_writer_admission import EXPECTED_REASON, SCENARIOS, compare_pairs, unique_fields
+from compare_writer_admission import EXPECTED_REASON, SCENARIOS, bind_original_logs, compare_pairs, unique_fields
 
 
 def fixture_pairs():
@@ -98,6 +99,70 @@ class CompareWriterAdmissionTest(unittest.TestCase):
     def test_duplicate_fields_are_refused(self):
         with self.assertRaisesRegex(ValueError, "duplicate_field"):
             unique_fields([("decision", "deny"), ("decision", "allow")])
+
+
+
+class OriginalEvidenceTest(unittest.TestCase):
+    def setUp(self):
+        self.pairs = fixture_pairs()
+        self.pins = []
+        self.api = {}
+        for writer, run_id, job_id in (("PRICE", 7, 8), ("CONTENT", 9, 10)):
+            pin = dict(writer=writer, repository="pyatkoff/max-search-bot", run_id=run_id, job_id=job_id,
+                       workflow_path=f".github/workflows/{writer.lower()}-admission.yml",
+                       head_sha="a" * 40, event="workflow_dispatch", job_name="admission", owner_id=50)
+            self.pins.append(pin)
+            repo = {"full_name": pin["repository"]}
+            owner = {"id": pin["owner_id"]}
+            run = dict(id=run_id, path=pin["workflow_path"], event=pin["event"], head_sha=pin["head_sha"],
+                       status="completed", conclusion="success", run_attempt=1,
+                       repository=repo, head_repository=repo, actor=owner, triggering_actor=owner)
+            jobs = dict(total_count=1, jobs=[dict(id=job_id, run_id=run_id, run_attempt=1,
+                       head_sha=pin["head_sha"], name=pin["job_name"], status="completed", conclusion="success")])
+            root = f'repos/{pin["repository"]}/actions'
+            self.api[f"{root}/runs/{run_id}"] = json.dumps(run)
+            self.api[f"{root}/runs/{run_id}/attempts/1/jobs?per_page=100"] = json.dumps(jobs)
+            lines = []
+            for pair in self.pairs:
+                if pair["writer"] != writer:
+                    continue
+                for side in ("old", "receipt"):
+                    decision = pair[side]
+                    decision["source"].update(run_id=run_id, job_id=job_id)
+                    lines.append("2026-12-10T00:00:00.1Z WRITER_ADMISSION_DECISION "
+                                 + json.dumps(dict(side=side, decision=decision)))
+            self.api[f"{root}/jobs/{job_id}/logs"] = "\n".join(lines)
+
+    def test_exact_original_logs(self):
+        self.assertEqual(len(compare_pairs(self.pairs)), 12)
+        bind_original_logs(self.pairs, self.pins, self.api.__getitem__)
+
+    def test_comparator_input_cannot_substitute_a_native_decision(self):
+        self.pairs[0]["old"]["phases_ms"]["admission_check_ms"] += 1
+        self.assertEqual(len(compare_pairs(self.pairs)), 12)
+        with self.assertRaisesRegex(ValueError, "native_decision_not_exact"):
+            bind_original_logs(self.pairs, self.pins, self.api.__getitem__)
+
+    def test_second_attempt_or_wrong_owner_are_refused(self):
+        path = "repos/pyatkoff/max-search-bot/actions/runs/7"
+        original = self.api[path]
+        for extra in ({"run_attempt": 2}, {"triggering_actor": {"id": 99}}):
+            self.api[path] = json.dumps({**json.loads(original), **extra})
+            with self.assertRaisesRegex(ValueError, "native_run_identity"):
+                bind_original_logs(self.pairs, self.pins, self.api.__getitem__)
+
+    def test_log_with_a_missing_or_duplicate_frame_is_refused(self):
+        path = "repos/pyatkoff/max-search-bot/actions/jobs/8/logs"
+        lines = self.api[path].splitlines()
+        for invalid, reason in ((lines[:-1], "native_decisions_missing"),
+                                (lines + [lines[0]], "native_decision_not_exact")):
+            self.api[path] = "\n".join(invalid)
+            with self.assertRaisesRegex(ValueError, reason):
+                bind_original_logs(self.pairs, self.pins, self.api.__getitem__)
+
+    def test_pins_are_independent_and_required_for_every_job(self):
+        with self.assertRaisesRegex(ValueError, "native_pins_missing"):
+            bind_original_logs(self.pairs, self.pins[:1], self.api.__getitem__)
 
 
 if __name__ == "__main__":

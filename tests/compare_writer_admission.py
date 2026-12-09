@@ -7,6 +7,7 @@ cover. This tool compares exported evidence without contacting either runtime.
 import argparse
 import json
 import re
+import subprocess
 from pathlib import Path
 
 
@@ -120,16 +121,103 @@ def unique_fields(items):
     return result
 
 
+
+ORIGIN_FIELDS = {"writer", "repository", "workflow_path", "event", "head_sha",
+                 "run_id", "job_id", "job_name", "owner_id"}
+LINE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z WRITER_ADMISSION_DECISION (.+)")
+REPOSITORIES = {"pyatkoff/max-search-bot", "pyatkoff/poisk-turov-test"}
+
+
+def gh_get(path):
+    return subprocess.check_output(["gh", "api", "--method", "GET", path],
+                                   text=True, timeout=30, stderr=subprocess.DEVNULL)
+
+
+def read_native_job(pin, get):
+    repo, run_id, job_id = (pin[key] for key in ("repository", "run_id", "job_id"))
+    root = f"repos/{repo}/actions/runs/{run_id}"
+    run = json.loads(get(root), object_pairs_hook=unique_fields)
+    require(run.get("id") == run_id and run.get("path") == pin["workflow_path"]
+            and run.get("event") == pin["event"] and run.get("head_sha") == pin["head_sha"]
+            and run.get("status") == "completed" and run.get("conclusion") == "success"
+            and run.get("run_attempt") == 1
+            and all(run.get(key, {}).get("full_name") == repo for key in ("repository", "head_repository"))
+            and all(run.get(key, {}).get("id") == pin["owner_id"] for key in ("actor", "triggering_actor")),
+            "native_run_identity")
+    response = json.loads(get(root + "/attempts/1/jobs?per_page=100"), object_pairs_hook=unique_fields)
+    jobs = response["jobs"]
+    candidates = [job for job in jobs if job.get("id") == job_id]
+    require(response.get("total_count") == len(jobs) and len(candidates) == 1,
+            "native_job_inventory")
+    job = candidates[0]
+    require(job.get("run_id") == run_id and job.get("run_attempt") == 1
+            and job.get("head_sha") == pin["head_sha"] and job.get("name") == pin["job_name"]
+            and job.get("status") == "completed" and job.get("conclusion") == "success",
+            "native_job_identity")
+    return get(f"repos/{repo}/actions/jobs/{job_id}/logs")
+
+
+def bind_original_logs(pairs, pins, get=gh_get):
+    """Match the compared bytes to independently supplied owner pins and original GitHub job logs."""
+    wanted = {}
+    for pair in pairs:
+        for side in ("old", "receipt"):
+            decision = pair[side]
+            src = decision["source"]
+            key = pair["writer"], src["run_id"], src["job_id"]
+            wanted.setdefault(key, {})[(pair["scenario"], side)] = decision
+
+    require(type(pins) is list, "native_pins_invalid")
+    seen = set()
+    for pin in pins:
+        require(type(pin) is dict and set(pin) == ORIGIN_FIELDS
+                and all(type(pin[key]) is int and pin[key] > 0 for key in ("run_id", "job_id", "owner_id"))
+                and all(isinstance(pin[key], str) for key in ORIGIN_FIELDS - {"run_id", "job_id", "owner_id"})
+                and pin["repository"] in REPOSITORIES
+                and re.fullmatch(r"[a-f0-9]{40}", pin["head_sha"])
+                and re.fullmatch(r"\.github/workflows/[a-zA-Z0-9_-]+\.ya?ml", pin["workflow_path"])
+                and pin["event"] in ("workflow_dispatch", "push") and bool(pin["job_name"]),
+                "native_pin_invalid")
+        key = pin["writer"], pin["run_id"], pin["job_id"]
+        require(key in wanted and key not in seen, "native_pin_scope")
+        seen.add(key)
+        expected = wanted[key]
+        found = set()
+        for line in read_native_job(pin, get).splitlines():
+            match = LINE.fullmatch(line)
+            if not match:
+                continue
+            frame = json.loads(match[1], object_pairs_hook=unique_fields)
+            require(type(frame) is dict and set(frame) == {"side", "decision"}
+                    and type(frame["side"]) is str and type(frame["decision"]) is dict,
+                    "native_frame_shape")
+            record = frame["decision"]
+            require(type(record.get("scenario")) is str, "native_frame_shape")
+            identity = record["scenario"], frame["side"]
+            require(identity in expected and identity not in found
+                    and json.dumps(record, sort_keys=True) == json.dumps(expected[identity], sort_keys=True),
+                    "native_decision_not_exact")
+            found.add(identity)
+        require(found == set(expected), "native_decisions_missing")
+    require(seen == set(wanted), "native_pins_missing")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pairs", type=Path)
+    parser.add_argument("--native-origin-pins", type=Path,
+                        help="independently approved exact GitHub job pins; fetches only original job evidence")
     args = parser.parse_args()
     try:
         pairs = json.loads(args.pairs.read_text(), object_pairs_hook=unique_fields)
         result = compare_pairs(pairs)
-    except (OSError, ValueError) as error:
+        if args.native_origin_pins:
+            pins = json.loads(args.native_origin_pins.read_text(), object_pairs_hook=unique_fields)
+            bind_original_logs(pairs, pins)
+    except (OSError, ValueError, subprocess.SubprocessError, KeyError, TypeError) as error:
         parser.exit(2, f"writer admission comparison refused: {error}\n")
-    print(json.dumps({"pairs": result, "release_authority": False}, sort_keys=True))
+    print(json.dumps({"pairs": result, "original_logs_checked": bool(args.native_origin_pins),
+                      "release_authority": False}, sort_keys=True))
 
 
 if __name__ == "__main__":
