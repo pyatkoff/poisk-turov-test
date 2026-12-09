@@ -1,0 +1,21 @@
+name: Search3 retained preflight offline proof
+on:
+  push:
+    branches: ['review/search3-preview-reuse-proof-20261210']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    if: github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate owner receipt and ordinary server transaction contracts
+        run: |
+          python3 -m py_compile scripts/deploy/search3_preview_publish.py
+          python3 tests/search3_preview_publish_test.py -v
