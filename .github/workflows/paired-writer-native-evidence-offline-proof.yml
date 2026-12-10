@@ -1,0 +1,24 @@
+name: Original writer admission CI overlap offline proof
+on:
+  push:
+    branches: ['review/paired-writer-ci-overlap-proof-20261210']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify the exact candidate files
+        run: |
+          test "$(git rev-parse HEAD^)" = '8be63aff828685057ee0527b3ce94fb8f0b9c7c3'
+          git diff --exit-code HEAD^ HEAD -- tests/compare_writer_admission.py tests/test_compare_writer_admission.py
+          test "$(git hash-object tests/compare_writer_admission.py)" = 'aac20683ca7c5033f105d3d41d5477091f340eba'
+          test "$(git hash-object tests/test_compare_writer_admission.py)" = 'c0966be4cddbab6c4e51ced6ae6b88d717efa406'
+      - run: python3 -B tests/test_compare_writer_admission.py -v
