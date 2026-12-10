@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   readback:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'f551a0618d6a6ef020b6b433c2d2bf67b4e3de48'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '6d5dffa8b077abaf5ad6a7c8eb3858cf62f69aca'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -70,9 +70,9 @@ jobs:
           require_once $app.'/services/ChannelPostRuntime.php';
           require_once $app.'/services/ChannelPostAdminService.php';
           $registry=new ChannelPostRegistryService(ConversationDb::connection());
-          // Use the same SSH working directory as the production hook, which
-          // resolves all three feeds as getcwd().'/feed'.
-          $feedDir=getcwd().'/feed';
+          // The production hook changes into the exact live APP root before
+          // resolving getcwd().'/feed'. Mirror that read-only location.
+          $feedDir=$app.'/feed';
           $docs=[];
           foreach(['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'] as $name){
             $path=$feedDir.'/'.$name;
