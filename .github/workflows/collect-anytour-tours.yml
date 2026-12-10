@@ -219,7 +219,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: b4c39ecd87ca7dedbeecfd15319865291d4f919b
+          ref: 09dfb4c9972d669962df54051affda4d2ec5fb09
           path: hotel-price-publisher
           persist-credentials: false
       - name: Validate daily freshness and full-month TOP500 coverage
@@ -294,7 +294,7 @@ jobs:
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-expansion32.php
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 3b5aaafba1b7f3fde254b2b2f6ae8e876a53e65bbbfce749ccc13433b0dc351b
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 3537312843236f84241725c7500790a102c5a87a170e619a615db387fcaefb01
           python3 tests/monitor_price_hook_workflow_test.py
           echo ANYTOUR_TOP500_MONTHLY_TOOLING_OK
 
@@ -403,6 +403,7 @@ jobs:
               '3266e8191e90c03548fa97df5e007b5f64c3eda5d80428e53fa653d41ade2985',
               '91a183d19cdf3ba0ce33b2adaf96567476f635504be4cae5d7f62dc3b5862d05',
               '48823cf6cc5f00f1fa8ff37d1f7eb34204ec1f5668b65d5b98f14d8134f7881c',
+              'ef5b4a1cf1b549c0fe6100c9ee42ba7ef6d4a350bbc9daec088d29af63afda82',
               '663790951ffb88a39829712eb0281875d06d81e6348adf626ea94f565470a673',
               'de0652b0fa7c52617d5f518d5d17a6371fedf95dff77895f173d13034eeab970',
               '46335605f04e1541b6facc8fa2172e13bf05e7c5ae157eb2c1236c93b5669ffa',
@@ -550,7 +551,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: b4c39ecd87ca7dedbeecfd15319865291d4f919b
+          ref: 09dfb4c9972d669962df54051affda4d2ec5fb09
           path: hotel-price-publisher
           persist-credentials: false
       - name: Bundle the reviewed existing publisher callback
@@ -559,7 +560,7 @@ jobs:
           set -euo pipefail
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 3b5aaafba1b7f3fde254b2b2f6ae8e876a53e65bbbfce749ccc13433b0dc351b
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 3537312843236f84241725c7500790a102c5a87a170e619a615db387fcaefb01
 
       - name: Prepare unchanged server connection and host pin
         id: price_connection
@@ -608,8 +609,8 @@ jobs:
           repo=pyatkoff/poisk-turov-test
           app=pyatkoff/max-search-bot
           test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
-          bundle_sha=3b5aaafba1b7f3fde254b2b2f6ae8e876a53e65bbbfce749ccc13433b0dc351b
-          previous_bundle_sha=dd4b2c4d152016490284530d95a7e23762cd5b4af92650a370e128ae81e58a39
+          bundle_sha=3537312843236f84241725c7500790a102c5a87a170e619a615db387fcaefb01
+          previous_bundle_sha=3b5aaafba1b7f3fde254b2b2f6ae8e876a53e65bbbfce749ccc13433b0dc351b
           handoff="$(gh api "repos/$app/issues/comments/7336465222")"
           standing="${PRICE_STANDING_SHA256:-}"
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
