@@ -9,7 +9,7 @@ permissions:
   actions: read
 jobs:
   preflight:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '0bb63bf074cd0a6fa3e03c22ab71446c3c155877'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'f9fd4e50d15bed3134ad6a0787cc4de4890cb231'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -80,7 +80,7 @@ jobs:
               ensurePrice(is_string($raw) && strlen($raw) === $size-$start && str_ends_with($raw, "\n"), 'journal_tail_invalid');
               $offset = strrpos(substr($raw, 0, -1), "\n");
               ensurePrice($start === 0 || $offset !== false, 'journal_tail_incomplete');
-              return hash('sha256', substr($raw, $offset === false ? 0 : $offset+1));
+              return substr($raw, $offset === false ? 0 : $offset+1);
           }
           function priceNamedFile(string $path): array {
               clearstatcache(true, $path);
@@ -130,7 +130,10 @@ jobs:
               $journal=fopen($journalPath,'rb');
               ensurePrice(is_resource($journal)&&flock($journal,LOCK_EX|LOCK_NB),'price_content_editor_busy');
               $opened=fstat($journal);
-              ensurePrice($opened['dev']===$journalStat['dev']&&$opened['ino']===$journalStat['ino']&&priceJournalTail($journal)===$tailHash,'original_journal_changed');
+              ensurePrice($opened['dev']===$journalStat['dev']&&$opened['ino']===$journalStat['ino'],'original_journal_changed');
+              $tail=priceJournalTail($journal);
+              ensurePrice(hash_equals($tailHash,hash('sha256',substr($tail,0,-1))),'original_journal_changed');
+              $tailHash=hash('sha256',$tail);
               $appHead=priceGit($app,['rev-parse','HEAD']);
               ensurePrice($appHead==='75821d104973687ee9d830239cdc175ada7dda25'
                   && priceGit($app,['status','--porcelain','--untracked-files=no'])===''
