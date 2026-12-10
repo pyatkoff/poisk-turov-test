@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   readback:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '6d5dffa8b077abaf5ad6a7c8eb3858cf62f69aca'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'a9a1284570906bd0f684a0618edc2a781179f0ed'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -69,7 +69,15 @@ jobs:
           require_once $app.'/config.php';
           require_once $app.'/services/ChannelPostRuntime.php';
           require_once $app.'/services/ChannelPostAdminService.php';
-          $registry=new ChannelPostRegistryService(ConversationDb::connection());
+          $pdo=ConversationDb::connection();
+          $registry=new ChannelPostRegistryService($pdo);
+          $q=$pdo->prepare("SELECT pp.id FROM post_publications pp JOIN post_channels pc ON pc.id=pp.post_channel_id JOIN projects p ON p.id=pc.project_id WHERE p.project_key='anytour' AND pc.platform='telegram' AND pc.bot_key='anyru_bot' AND pc.channel_id='-1001845835645' AND pp.external_message_id='1725'");
+          if(!$q||!$q->execute())throw new RuntimeException('canonical_query_failed');
+          $canonicalIds=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));
+          if(count($canonicalIds)!==1)throw new RuntimeException('canonical_identity_changed');
+          $canonical=$registry->publication($canonicalIds[0]);
+          if(!is_array($canonical))throw new RuntimeException('canonical_unreadable');
+          $canonical50261=['publication_id'=>$canonical['id']??null,'version_id'=>$canonical['version_id']??null,'state'=>$canonical['state']??null,'external_message_id'=>$canonical['external_message_id']??null,'post_url'=>$canonical['snapshot']['post_url']??null,'hotel_catalog_id'=>$canonical['snapshot']['metadata']['hotel_catalog_id']??null];
           // The production hook changes into the exact live APP root before
           // resolving getcwd().'/feed'. Mirror that read-only location.
           $feedDir=$app.'/feed';
@@ -105,9 +113,9 @@ jobs:
               $names=$platform==='max'?['hotel-posts-max.xml','hotel-posts-all.xml']:['hotel-posts-telegram.xml','hotel-posts-all.xml'];
               foreach($names as $name){$value=$offer($docs[$name],$oid);$value['expected']=$target;$value['match']=($value['url_count']??0)===1&&($value['url']??null)===$target&&($value['description_count']??0)===1&&($value['price_count']??0)<=1&&($value['currency_count']??0)<=1;$checks[$name]=$value;}
             }
-            $rows[]=['id'=>(int)$id,'operation'=>$op,'binding_destinations'=>$b['destinations'],'offer_ids'=>$b['offer_ids'],'posts'=>$posts,'feeds'=>$checks];
+            $rows[]=['id'=>(int)$id,'operation'=>$op,'manifest_hash'=>$b['manifest_hash']??null,'binding_posts'=>$b['posts']??null,'binding_destinations'=>$b['destinations'],'offer_ids'=>$b['offer_ids'],'posts'=>$posts,'feeds'=>$checks];
           }
-          printf("PRICE_1730_PENDING_DESTINATION_READBACK %s\n",json_encode(['at'=>gmdate('c'),'app'=>$appHead,'installed'=>hash_file('sha256',$root.'/www/anytoour.ru/data/monitor-price-hook.php'),'journal_tail'=>hash('sha256',$last),'receipt'=>$state['nightly_cycle']['native_receipt_sha256']??null,'pending_ids'=>$ids,'rows'=>$rows],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES));
+          printf("PRICE_1730_PENDING_DESTINATION_READBACK %s\n",json_encode(['at'=>gmdate('c'),'app'=>$appHead,'installed'=>hash_file('sha256',$root.'/www/anytoour.ru/data/monitor-price-hook.php'),'journal_tail'=>hash('sha256',$last),'receipt'=>$state['nightly_cycle']['native_receipt_sha256']??null,'pending_ids'=>$ids,'canonical_tv50261'=>$canonical50261,'rows'=>$rows],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES));
           PHP
       - name: Remove temporary connection files
         if: always()
