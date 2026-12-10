@@ -1,4 +1,4 @@
-name: Read the 17:30 PRICE pending destination mismatch
+name: Validate exact TV50261 PRICE recovery bundle
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -6,118 +6,37 @@ on:
 permissions:
   contents: read
 jobs:
-  readback:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'a9a1284570906bd0f684a0618edc2a781179f0ed'
+  validate:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'd8a4fed7709c38442e86d948d232e10206a00cee'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
-      - name: Prepare unchanged server connection and host pin
-        env:
-          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
-          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+      - name: Check out the exact reviewed PRICE source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: cfccdbb47cd8a9dde5d4d335670dc5b57049f070
+          path: source
+          persist-credentials: false
+      - name: Run exact synthetic recovery and bundle checks
         shell: bash
         run: |
           set -euo pipefail
-          umask 077
-          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
-            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
-          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
-          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
-          python3 - <<'PY'
-          import os,re,subprocess,base64,hashlib,pathlib
-          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER'];assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
-          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35);matches=[]
-          for line in scan.stdout.splitlines():
-            f=line.split()
-            if len(f)<3 or f[0].startswith('#'):continue
-            try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
-            except Exception:continue
-            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
-          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
-          PY
-      - name: Compare the frozen pending bindings with APP and all three XML files
-        env:
-          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/timeout 40 /usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
-          <?php
-          declare(strict_types=1);
-          set_exception_handler(static function(Throwable $e):void{$m=$e->getMessage();if(preg_match('/\A[a-z0-9_]+\z/D',$m)!==1)$m='audit_failed';fwrite(STDOUT,"PRICE_1730_PENDING_DESTINATION_STOP ".$m."\n");exit(1);});
-          $root='/var/www/anytoour/data';
-          $app=$root.'/www/app.anytoour.ru';
-          $journal=$root.'/channel-post-operations/monitor-price-after-collection-v1.jsonl';
-          if(realpath($journal)!==$journal||is_link($journal))throw new RuntimeException('journal_path_changed');
-          $f=fopen($journal,'rb');
-          if(!is_resource($f)||!flock($f,LOCK_SH|LOCK_NB))throw new RuntimeException('price_content_editor_busy');
-          $len=fstat($f)['size'];$start=max(0,$len-4194304);
-          if(fseek($f,$start)!==0)throw new RuntimeException('journal_seek_failed');
-          $raw=stream_get_contents($f);
-          if(!is_string($raw)||!str_ends_with($raw,"\n"))throw new RuntimeException('journal_unreadable');
-          $lines=explode("\n",rtrim($raw,"\n"));$last=end($lines);
-          $state=json_decode($last,true,64,JSON_THROW_ON_ERROR);
-          $batch=$state['feed_batch']??null;
-          $ids=array_map('intval',array_keys($batch['pairs']??[]));sort($ids,SORT_NUMERIC);
-          $expected=[2490,2588,2610,2611,2612,2936,32322,48184,50261,64957];
-          if($ids!==$expected||($state['nightly_cycle']['native_receipt_sha256']??null)!=='9897c6784468b08027d5466d50571c7616c7d07d505d340169cbff0b1ed480ac')throw new RuntimeException('pending_batch_changed');
-          $appHead=trim((string)shell_exec('git -C '.escapeshellarg($app).' rev-parse HEAD'));
-          if($appHead!=='75821d104973687ee9d830239cdc175ada7dda25')throw new RuntimeException('app_changed');
-          require_once $app.'/config.php';
-          require_once $app.'/services/ChannelPostRuntime.php';
-          require_once $app.'/services/ChannelPostAdminService.php';
-          $pdo=ConversationDb::connection();
-          $registry=new ChannelPostRegistryService($pdo);
-          $q=$pdo->prepare("SELECT pp.id FROM post_publications pp JOIN post_channels pc ON pc.id=pp.post_channel_id JOIN projects p ON p.id=pc.project_id WHERE p.project_key='anytour' AND pc.platform='telegram' AND pc.bot_key='anyru_bot' AND pc.channel_id='-1001845835645' AND pp.external_message_id='1725'");
-          if(!$q||!$q->execute())throw new RuntimeException('canonical_query_failed');
-          $canonicalIds=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));
-          if(count($canonicalIds)!==1)throw new RuntimeException('canonical_identity_changed');
-          $canonical=$registry->publication($canonicalIds[0]);
-          if(!is_array($canonical))throw new RuntimeException('canonical_unreadable');
-          $canonical50261=['publication_id'=>$canonical['id']??null,'version_id'=>$canonical['version_id']??null,'state'=>$canonical['state']??null,'external_message_id'=>$canonical['external_message_id']??null,'post_url'=>$canonical['snapshot']['post_url']??null,'hotel_catalog_id'=>$canonical['snapshot']['metadata']['hotel_catalog_id']??null];
-          // The production hook changes into the exact live APP root before
-          // resolving getcwd().'/feed'. Mirror that read-only location.
-          $feedDir=$app.'/feed';
-          $docs=[];
-          foreach(['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'] as $name){
-            $path=$feedDir.'/'.$name;
-            if(realpath($path)!==$path||is_link($path)||filesize($path)>4000000)throw new RuntimeException('feed_path_changed');
-            $doc=new DOMDocument();if(!$doc->load($path,LIBXML_NONET))throw new RuntimeException('feed_unreadable');$docs[$name]=$doc;
-          }
-          $offer=function(DOMDocument $doc,string $id):array{
-            foreach($doc->getElementsByTagName('offer') as $e)if($e->getAttribute('id')===$id){
-              $urls=$e->getElementsByTagName('url');
-              return ['url_count'=>$urls->length,'url'=>$urls->length===1?$urls->item(0)->textContent:null,'description_count'=>$e->getElementsByTagName('description')->length,'price_count'=>$e->getElementsByTagName('price')->length,'currency_count'=>$e->getElementsByTagName('currencyId')->length];
-            }
-            return ['missing'=>true];
-          };
-          $rows=[];
-          foreach($batch['pairs'] as $id=>$row){
-            $b=$row['binding'];$op=$b['operation'];
-            if(!preg_match('/\Acommercial-monitor-price-h[1-9][0-9]*-[a-f0-9]{64}\z/D',$op))throw new RuntimeException('bad_operation');
-            $child=$root.'/channel-post-operations/'.$op.'/receipt.jsonl';
-            if(realpath($child)!==$child||is_link($child)||!is_file($child)||filesize($child)>10000000)throw new RuntimeException('bad_child_journal');
-            $bytes=file_get_contents($child);if(!is_string($bytes)||!str_ends_with($bytes,"\n"))throw new RuntimeException('child_unreadable');
-            $parts=explode("\n",rtrim($bytes,"\n"));$log=json_decode(end($parts),true,64,JSON_THROW_ON_ERROR);
-            $posts=[];
-            foreach($log['posts']??[] as $entry){
-              $p=$entry['receipt']??[];$platform=$p['platform']??null;$pub=$registry->publication((int)($p['publication_id']??0));
-              $posts[$platform]=['receipt_url'=>$p['post_url']??null,'publication_id'=>$p['publication_id']??null,'receipt_version'=>$p['version_id']??null,'live_url'=>$pub['snapshot']['post_url']??null,'live_version'=>$pub['version_id']??null,'live_state'=>$pub['state']??null];
-            }
-            $checks=[];
-            foreach(['max','telegram'] as $platform){
-              $oid=$b['offer_ids'][$platform];$target=$b['destinations'][$platform];
-              $names=$platform==='max'?['hotel-posts-max.xml','hotel-posts-all.xml']:['hotel-posts-telegram.xml','hotel-posts-all.xml'];
-              foreach($names as $name){$value=$offer($docs[$name],$oid);$value['expected']=$target;$value['match']=($value['url_count']??0)===1&&($value['url']??null)===$target&&($value['description_count']??0)===1&&($value['price_count']??0)<=1&&($value['currency_count']??0)<=1;$checks[$name]=$value;}
-            }
-            $rows[]=['id'=>(int)$id,'operation'=>$op,'manifest_hash'=>$b['manifest_hash']??null,'binding_posts'=>$b['posts']??null,'binding_destinations'=>$b['destinations'],'offer_ids'=>$b['offer_ids'],'posts'=>$posts,'feeds'=>$checks];
-          }
-          printf("PRICE_1730_PENDING_DESTINATION_READBACK %s\n",json_encode(['at'=>gmdate('c'),'app'=>$appHead,'installed'=>hash_file('sha256',$root.'/www/anytoour.ru/data/monitor-price-hook.php'),'journal_tail'=>hash('sha256',$last),'receipt'=>$state['nightly_cycle']['native_receipt_sha256']??null,'pending_ids'=>$ids,'canonical_tv50261'=>$canonical50261,'rows'=>$rows],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES));
-          PHP
-      - name: Remove temporary connection files
-        if: always()
-        shell: bash
-        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
+          php source/tools/direct_demand/operations/test-monitor-price-contract.php
+          php source/tools/direct_demand/operations/test-monitor-price-hook.php
+          php source/tools/direct_demand/operations/test-monitor-price-promoted-tail.php
+          php source/tools/direct_demand/operations/test-monitor-price-nightly-policy.php
+          php source/tools/direct_demand/operations/test-monitor-price-27316-cycle.php
+          php source/tools/direct_demand/operations/test-monitor-price-reliability.php
+          php source/tools/direct_demand/operations/test-monitor-price-driver-reliability.php
+          php source/tools/direct_demand/operations/test-reconcile-stale-feed-20261116.php
+          php source/tools/direct_demand/operations/test-monitor-price-link.php
+          python3 source/tools/direct_demand/operations/test-monitor-price-expansion1000-prefix.py
+          python3 source/tools/direct_demand/operations/test-monitor-price-expansion877.py
+          python3 source/tools/direct_demand/operations/test-monitor-price-expansion1000.py
+          python3 source/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
+          php -l "$RUNNER_TEMP/monitor-price-hook.php"
+          printf 'PRICE_TV50261_CANDIDATE source=%s bundle_sha256=%s bytes=%s writes=0\n' \
+            cfccdbb47cd8a9dde5d4d335670dc5b57049f070 \
+            "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" \
+            "$(wc -c < "$RUNNER_TEMP/monitor-price-hook.php")"
