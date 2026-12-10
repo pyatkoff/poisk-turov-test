@@ -94,8 +94,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = '5da1fb87b4794641ef829ccce956bdac3d6250bbac0359456a66c4b6ce9a2111'
-        self.assertEqual(source.count('ref: 45e8db39b294b11531422069cb413f3b6e836fe8'), 2)
+        expected = 'e5c2024eee2dc5045526d7370e588b5087dd21acae00c6c774741ce3572656c9'
+        self.assertEqual(source.count('ref: 9fc7097339f73ce688012e9e65529bcf49adb573'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -117,6 +117,7 @@ class ExistingCollectorHook(unittest.TestCase):
             '39d76213927ea7f8dab0dd92106c19bdc2af7d53f4b0f79558fa3b823afb9200',
             '9d30a93c276578942748ff4975e0986f3f56f67de6e9670a956bd11648607f3e',
             '5da1fb87b4794641ef829ccce956bdac3d6250bbac0359456a66c4b6ce9a2111',
+            'e5c2024eee2dc5045526d7370e588b5087dd21acae00c6c774741ce3572656c9',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -385,7 +386,7 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
 class NativeWindowRouting(unittest.TestCase):
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = '5da1fb87b4794641ef829ccce956bdac3d6250bbac0359456a66c4b6ce9a2111'
+    bundle = 'e5c2024eee2dc5045526d7370e588b5087dd21acae00c6c774741ce3572656c9'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -644,7 +645,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = '9d30a93c276578942748ff4975e0986f3f56f67de6e9670a956bd11648607f3e'
+        prior = '5da1fb87b4794641ef829ccce956bdac3d6250bbac0359456a66c4b6ce9a2111'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -681,7 +682,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         command = json.loads(self.ssh_log.read_text())[-1]
         self.assertIn(f"-lt '{expiry}'", command)
         self.assertIn(f"--native-receipt '{self.receipt}' '{self.head}' '{digest}'", command)
-        previous = '9d30a93c276578942748ff4975e0986f3f56f67de6e9670a956bd11648607f3e'
+        previous = '5da1fb87b4794641ef829ccce956bdac3d6250bbac0359456a66c4b6ce9a2111'
         self.assertIn(f"""test "$installed_bundle" = '{self.bundle}' || test "$installed_bundle" = '{previous}';""", command)
 
     def test_only_exact_isolated_app_pr_checks_can_run_with_standing_price(self):
