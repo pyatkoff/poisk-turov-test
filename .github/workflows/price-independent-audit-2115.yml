@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   readback:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '6eb7ac7f5ebb6e2c49d42dcec04298307a488b8d'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e900a4fd7594d5f68db7478a6fa94cae998fa9d3'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -47,6 +47,7 @@ jobs:
           ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/timeout 40 /usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
           <?php
           declare(strict_types=1);
+          set_exception_handler(static function(Throwable $e):void{$m=$e->getMessage();if(preg_match('/\A[a-z0-9_]+\z/D',$m)!==1)$m='audit_failed';fwrite(STDOUT,"PRICE_1730_PENDING_DESTINATION_STOP ".$m."\n");exit(1);});
           $root='/var/www/anytoour/data';
           $app=$root.'/www/app.anytoour.ru';
           $journal=$root.'/channel-post-operations/monitor-price-after-collection-v1.jsonl';
