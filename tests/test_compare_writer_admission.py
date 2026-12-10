@@ -14,6 +14,7 @@ from compare_writer_admission import (
     compare_pairs,
     main,
     unique_fields,
+    verify_app_ci_overlap,
 )
 
 
@@ -241,6 +242,75 @@ class OriginalEvidenceTest(unittest.TestCase):
         self.api[f"{root}/jobs/18/logs"] = line.replace('"job_id": 8', '"job_id": 18').replace('"run_id": 7', '"run_id": 17')
         with self.assertRaisesRegex(ValueError, "native_decision_not_exact"):
             collect_original_pairs([*self.pins, extra], self.api.__getitem__)
+
+    def app_ci_overlap_fixture(self):
+        repository = "pyatkoff/max-search-bot"
+        root = f"repos/{repository}/actions/runs/3"
+        run = dict(id=3, event="pull_request", run_attempt=1, status="completed",
+                   path=".github/workflows/workspace-v2-visual-qa.yml", head_sha="f" * 40,
+                   repository={"full_name": repository}, head_repository={"full_name": repository})
+        job = dict(id=42, name="WebKit", run_id=3, run_attempt=1, head_sha=run["head_sha"],
+                   status="completed", conclusion="success",
+                   started_at="2026-12-09T23:59:59Z", completed_at="2026-12-10T00:00:01Z")
+        self.api[root] = json.dumps(run)
+        self.api[root + "/attempts/1/jobs?per_page=100"] = json.dumps(
+            dict(total_count=2, jobs=[job, {**job, "id": 43, "conclusion": "skipped"}]))
+        pairs, evidence = collect_original_pairs(self.pins, self.api.__getitem__)
+        evidence["PRICE", "unrelated_app_ci", "old"]["logged_at"] = job["completed_at"]
+        return root, job, compare_pairs(pairs), evidence
+
+    def test_overlap_uses_original_job_and_receipt_timestamp(self):
+        _, job, rows, evidence = self.app_ci_overlap_fixture()
+        verify_app_ci_overlap(rows, evidence, self.api.__getitem__)
+        overlaps = {row["writer"]: row["original_app_pr_overlap"]
+                    for row in rows if row["scenario"] == "unrelated_app_ci"}
+        self.assertEqual(len(overlaps), 2)
+        self.assertEqual(overlaps["PRICE"]["old"]["jobs"], [])
+        self.assertEqual(overlaps["PRICE"]["receipt"]["decision_logged_at"],
+                         "2026-12-10T00:00:00.1Z")
+        self.assertEqual([x["id"] for x in overlaps["PRICE"]["receipt"]["jobs"]], [job["id"]])
+
+    def test_overlap_refuses_unrelated_run_without_active_original_job(self):
+        root, job, rows, evidence = self.app_ci_overlap_fixture()
+        path = root + "/attempts/1/jobs?per_page=100"
+        self.api[path] = json.dumps(dict(total_count=1, jobs=[{**job, "completed_at": "2026-12-10T00:00:00Z"}]))
+        with self.assertRaisesRegex(ValueError, "receipt_decision_did_not_overlap_app_pr_job"):
+            verify_app_ci_overlap(rows, evidence, self.api.__getitem__)
+
+    def test_overlap_refuses_rerun_and_incomplete_original_job_list(self):
+        root, job, rows, evidence = self.app_ci_overlap_fixture()
+        initial = self.api[root]
+        self.api[root] = json.dumps({**json.loads(initial), "run_attempt": 2})
+        with self.assertRaisesRegex(ValueError, "app_pr_ci_run_unconfirmed"):
+            verify_app_ci_overlap(rows, evidence, self.api.__getitem__)
+        self.api[root] = initial
+        self.api[root + "/attempts/1/jobs?per_page=100"] = json.dumps(dict(total_count=2, jobs=[job]))
+        with self.assertRaisesRegex(ValueError, "app_pr_ci_jobs_unconfirmed"):
+            verify_app_ci_overlap(rows, evidence, self.api.__getitem__)
+
+    def test_overlap_cli_requires_original_admission_logs(self):
+        args = ["compare_writer_admission", "saved-pairs.json", "--verify-app-ci-overlap"]
+        with patch("sys.argv", args), patch("sys.stderr", new_callable=io.StringIO) as stderr, \
+                self.assertRaises(SystemExit) as result:
+            main()
+        self.assertEqual(result.exception.code, 2)
+        self.assertIn("requires --native-origin-pins", stderr.getvalue())
+
+    def test_native_cli_reports_original_app_pr_overlap(self):
+        self.app_ci_overlap_fixture()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "pins.json"
+            path.write_text(json.dumps(self.pins))
+            args = ["compare_writer_admission", "--collect-native", "--native-origin-pins",
+                    str(path), "--verify-app-ci-overlap"]
+            with patch("sys.argv", args), patch("sys.stdout", new_callable=io.StringIO) as stdout, \
+                    patch("compare_writer_admission.gh_get", side_effect=self.api.__getitem__), \
+                    patch("compare_writer_admission.read_native_job", side_effect=lambda pin, _: self.api[
+                        f'repos/{pin["repository"]}/actions/jobs/{pin["job_id"]}/logs']):
+                main()
+            report = json.loads(stdout.getvalue())
+        self.assertIs(report["release_authority"], False)
+        self.assertEqual(sum("original_app_pr_overlap" in row for row in report["pairs"]), 2)
 
 
 if __name__ == "__main__":

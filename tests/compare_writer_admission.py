@@ -8,6 +8,8 @@ import argparse
 import json
 import re
 import subprocess
+from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 
 
@@ -247,6 +249,60 @@ def collect_original_pairs(pins, get=gh_get):
     return list(pairs.values()), evidence
 
 
+def utc_instant(value):
+    match = re.fullmatch(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?Z", value or "")
+    require(match is not None, "invalid_ci_overlap_timestamp")
+    return datetime.fromisoformat(match[1]), Decimal(match[2] or "0")
+
+
+def original_app_pr_jobs(run_id, get):
+    repo = "pyatkoff/max-search-bot"
+    root = f"repos/{repo}/actions/runs/{run_id}"
+    run = json.loads(get(root), object_pairs_hook=unique_fields)
+    require(run.get("id") == run_id and run.get("event") == "pull_request"
+            and run.get("status") == "completed" and run.get("run_attempt") == 1
+            and all(run.get(key, {}).get("full_name") == repo for key in ("repository", "head_repository"))
+            and re.fullmatch(r"[a-f0-9]{40}", run.get("head_sha", ""))
+            and re.fullmatch(r"\.github/workflows/[a-zA-Z0-9_-]+\.ya?ml", run.get("path", "")),
+            "app_pr_ci_run_unconfirmed")
+    inventory = json.loads(get(root + "/attempts/1/jobs?per_page=100"), object_pairs_hook=unique_fields)
+    jobs = inventory["jobs"]
+    require(inventory.get("total_count") == len(jobs)
+            and len({job.get("id") for job in jobs}) == len(jobs)
+            and all(type(job.get("id")) is int and job["id"] > 0
+                    and job.get("run_id") == run_id and job.get("run_attempt") == 1
+                    and job.get("head_sha") == run["head_sha"] and job.get("status") == "completed"
+                    for job in jobs), "app_pr_ci_jobs_unconfirmed")
+    ran = [job for job in jobs if job.get("conclusion") in ("success", "failure")]
+    return {key: run[key] for key in ("id", "path", "head_sha", "run_attempt")}, ran
+
+
+def verify_app_ci_overlap(rows, evidence, get):
+    """Verify timing only. Workflow isolation remains part of the admission evidence."""
+    app_runs = {}
+    for row in rows:
+        if row["scenario"] != "unrelated_app_ci":
+            continue
+        run_id = row["unrelated_app_ci_run_id"]
+        if run_id not in app_runs:
+            app_runs[run_id] = original_app_pr_jobs(run_id, get)
+        run, jobs = app_runs[run_id]
+        matched = {}
+        for side in ("old", "receipt"):
+            logged_at = evidence[row["writer"], row["scenario"], side]["logged_at"]
+            stamp = utc_instant(logged_at)
+            matched[side] = {
+                "decision_logged_at": logged_at,
+                "jobs": [
+                    {key: job[key] for key in ("id", "name", "started_at", "completed_at")}
+                    for job in jobs
+                    if utc_instant(job["started_at"]) < stamp < utc_instant(job["completed_at"])
+                ],
+            }
+        require(bool(matched["receipt"]["jobs"]), "receipt_decision_did_not_overlap_app_pr_job")
+        row["original_app_pr_overlap"] = {"run": run, **matched}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pairs", type=Path, nargs="?", help="saved pairs to compare")
@@ -254,11 +310,15 @@ def main():
                         help="independently approved exact GitHub job pins; fetches only original job evidence")
     parser.add_argument("--collect-native", action="store_true",
                         help="read pairs directly from the jobs in --native-origin-pins")
+    parser.add_argument("--verify-app-ci-overlap", action="store_true",
+                        help="verify actual APP PR job overlap for the original receipt decisions")
     args = parser.parse_args()
     if args.collect_native and (not args.native_origin_pins or args.pairs):
         parser.error("--collect-native requires --native-origin-pins and no saved pairs")
     if not args.collect_native and not args.pairs:
         parser.error("supply saved pairs or --collect-native")
+    if args.verify_app_ci_overlap and not args.native_origin_pins:
+        parser.error("--verify-app-ci-overlap requires --native-origin-pins")
     try:
         pins = None
         if args.native_origin_pins:
@@ -277,6 +337,8 @@ def main():
                     side: evidence[row["writer"], row["scenario"], side]
                     for side in ("old", "receipt")
                 }
+        if args.verify_app_ci_overlap:
+            verify_app_ci_overlap(result, evidence, gh_get)
     except (OSError, ValueError, subprocess.SubprocessError, KeyError, TypeError) as error:
         parser.exit(2, f"writer admission comparison refused: {error}\n")
     print(json.dumps({"pairs": result, "original_logs_checked": bool(args.native_origin_pins),
