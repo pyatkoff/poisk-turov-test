@@ -1,4 +1,4 @@
-name: Independently read the installed PRICE 5463 package on APP 1970
+name: Verify the server window for the TV2458 PRICE repair
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -8,16 +8,16 @@ permissions:
   issues: read
   actions: read
 jobs:
-  readback:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '85f2669b568d0538128d4df65352d8f9fdd58d7e'
+  preflight:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '0bb63bf074cd0a6fa3e03c22ab71446c3c155877'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Fetch the exact package source pinned by PR 5463
+      - name: Fetch the exact package source pinned by PR 5465
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: 45e8db39b294b11531422069cb413f3b6e836fe8
+          ref: 9fc7097339f73ce688012e9e65529bcf49adb573
           persist-credentials: false
       - name: Prepare unchanged server connection and host pin
         env:
@@ -44,7 +44,7 @@ jobs:
             if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
-      - name: Read the installed bundle and all 27 pins from the server
+      - name: Verify exact candidate and read the existing server locks
         env:
           GH_TOKEN: ${{ github.token }}
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
@@ -55,7 +55,7 @@ jobs:
           bundle="$RUNNER_TEMP/monitor-price-hook.php"
           python3 tools/direct_demand/operations/build-monitor-price-hook.py "$bundle"
           php -l "$bundle"
-          printf '%s  %s\n' 5da1fb87b4794641ef829ccce956bdac3d6250bbac0359456a66c4b6ce9a2111 "$bundle" | sha256sum --check --status
+          printf '%s  %s\n' e5c2024eee2dc5045526d7370e588b5087dd21acae00c6c774741ce3572656c9 "$bundle" | sha256sum --check --status
           test "$(gh api repos/pyatkoff/poisk-turov-test/git/ref/heads/main --jq .object.sha)" = f45e688a721a4286d232fce5710144a9fe1859d9
           test "$(gh api repos/pyatkoff/max-search-bot/git/ref/heads/main --jq .object.sha)" = 75821d104973687ee9d830239cdc175ada7dda25
           gh api repos/pyatkoff/max-search-bot/issues/comments/6930365076 | jq -e '.user.id == 226193297 and .body == "PR1970: установлено, выпуск свободен"' >/dev/null
@@ -89,17 +89,17 @@ jobs:
               ensurePrice(is_array($stat), 'stat_unavailable');
               return array_intersect_key($stat,array_flip(['dev','ino','mode','uid','gid','size','mtime','ctime']));
           }
-          function readbackReviewedPrice(string $encoded): array {
+          function preflightReviewedPrice(string $encoded): array {
               $base = '/var/www/anytoour/data';
               $path = $base.'/www/anytoour.ru/data/monitor-price-hook.php';
               $app = $base.'/www/app.anytoour.ru';
               $journalPath = $base.'/channel-post-operations/monitor-price-after-collection-v1.jsonl';
-              $expectedOld = '9d30a93c276578942748ff4975e0986f3f56f67de6e9670a956bd11648607f3e';
-              $expectedNew = '5da1fb87b4794641ef829ccce956bdac3d6250bbac0359456a66c4b6ce9a2111';
+              $expectedOld = '5da1fb87b4794641ef829ccce956bdac3d6250bbac0359456a66c4b6ce9a2111';
+              $expectedNew = 'e5c2024eee2dc5045526d7370e588b5087dd21acae00c6c774741ce3572656c9';
               $appBaseline = '3c6174687c26368d57a6d6da22520a7e1e3efd9a';
-              $tailHash = '0d63a5d5a63b1b35a993f7125e758a6bee47fad2b3589d6f3f4b8e14ad0a9aa7';
+              $tailHash = '29f615f585e83d18eb18fce2161ff50395aa403c3aa37c4a949c379426580b34';
               $bundle = base64_decode($encoded, true);
-              ensurePrice(is_string($bundle) && strlen($bundle) === 975271 && hash('sha256', $bundle) === $expectedNew
+              ensurePrice(is_string($bundle) && strlen($bundle) === 979050 && hash('sha256', $bundle) === $expectedNew
                   && preg_match('/const HOOK_RUNTIME_PINS_B64="([A-Za-z0-9+\/=]+)";/', $bundle, $pinsMatch) === 1,
                   'candidate_invalid');
               $pins = json_decode(base64_decode($pinsMatch[1], true), true, 32, JSON_THROW_ON_ERROR);
@@ -113,27 +113,36 @@ jobs:
               ensurePrice(array_intersect_key($pins, $promoted) === [], 'duplicate_runtime_pin');
               $pins += $promoted;
               $timerPath=dirname($path).'/hotel-price-timer-v1.php';
+              ensurePrice(time()<strtotime('2026-12-10T14:28:30Z'),'reserved_cycle_imminent');
+              $timerLockPath=$base.'/hotel-price-monitor/timer.lock';
+              $timerLockStat=priceNamedFile($timerLockPath);
+              $timerLock=fopen($timerLockPath,'rb');
+              ensurePrice(is_resource($timerLock)&&flock($timerLock,LOCK_EX|LOCK_NB),'native_timer_busy');
+              $openedTimer=fstat($timerLock);
+              ensurePrice($openedTimer['ino']===$timerLockStat['ino']&&$openedTimer['dev']===$timerLockStat['dev'],'native_timer_lock_changed');
+              $timerStat=priceNamedFile($timerPath);
               ensurePrice(hash_file('sha256',$timerPath)==='4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51','accepted_timer_missing');
+              require_once dirname($path).'/db-v1.php';
+              $pdo = v2_data_db();
+              ensurePrice((int)$pdo->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1') IS NULL")->fetchColumn() === 1, 'top500_busy');
+              $journal = null;
               $journalStat=priceNamedFile($journalPath);
               $journal=fopen($journalPath,'rb');
-              ensurePrice(is_resource($journal),'price_journal_unreadable');
+              ensurePrice(is_resource($journal)&&flock($journal,LOCK_EX|LOCK_NB),'price_content_editor_busy');
               $opened=fstat($journal);
-              ensurePrice($opened['dev']===$journalStat['dev']&&$opened['ino']===$journalStat['ino'],'original_journal_changed');
-              $tail=priceJournalTail($journal);
-              ensurePrice(hash_equals($tailHash,$tail),'original_journal_changed');
+              ensurePrice($opened['dev']===$journalStat['dev']&&$opened['ino']===$journalStat['ino']&&priceJournalTail($journal)===$tailHash,'original_journal_changed');
               $appHead=priceGit($app,['rev-parse','HEAD']);
               ensurePrice($appHead==='75821d104973687ee9d830239cdc175ada7dda25'
                   && priceGit($app,['status','--porcelain','--untracked-files=no'])===''
                   && explode("\n",priceGit($app,array_merge(['hash-object','--'],array_keys($pins))))===array_values($pins),'app_pins_changed');
-              $installed=hash_file('sha256',$path);
-              ensurePrice($installed===$expectedNew && priceGit($app,['rev-parse','HEAD'])===$appHead,'installed_bundle_readback_mismatch');
-              return ['app'=>$appHead,'pins'=>count($pins),'installed'=>$installed,'journal_tail'=>$tail,'at'=>gmdate('c')];
+              ensurePrice(hash_file('sha256',$path)===$expectedOld,'original_bundle_changed');
+              return ['app'=>$appHead,'pins'=>count($pins),'installed'=>$expectedOld,'candidate'=>$expectedNew,'timer_lock'=>'free','price_content_editor_lock'=>'free','top500_lock'=>'free','journal_tail'=>$tailHash,'at'=>gmdate('c')];
           }
           try {
-              echo 'PRICE_INSTALL_INDEPENDENT_READBACK '.json_encode(readbackReviewedPrice(PRICE_BUNDLE_B64),JSON_THROW_ON_ERROR).PHP_EOL;
+              echo 'PRICE_INSTALL_PREFLIGHT '.json_encode(preflightReviewedPrice(PRICE_BUNDLE_B64),JSON_THROW_ON_ERROR).PHP_EOL;
           } catch (Throwable $e) {
               $reason=$e instanceof RuntimeException && preg_match('/\A[a-z0-9_]{1,60}\z/D',$e->getMessage()) ? $e->getMessage() : 'unexpected_preflight_error';
-              echo 'PRICE_INSTALL_INDEPENDENT_READBACK_STOP '.$reason.PHP_EOL;
+              echo 'PRICE_INSTALL_PREFLIGHT_STOP '.$reason.PHP_EOL;
               exit(1);
           }
           PHP
