@@ -1,4 +1,4 @@
-name: Read the 10:00 PRICE timer receipt and three existing feeds
+name: Verify the retained 10:00 PRICE receipt after a recent timer check
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '718a14353201a7fa8f838b8bc1ad824fd37c796c'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'a96ac83a1f41a56e7a268bb309f500b9ef2b7626'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -867,11 +867,19 @@ jobs:
                   $terminal=file_get_contents($path,false,null,0,262145);
                   $checkRaw=file_get_contents($check,false,null,0,262145);
                   if (is_string($terminal) && is_string($checkRaw) && strlen($terminal)<=262144 &&
-                      $terminal===$checkRaw) {
+                      strlen($checkRaw)<=262144 && hash_equals('1ff2f49ca9c724596db2057e3d3579d4c869060dc945c0c5da767cefc3ac906b',hash('sha256',$terminal))) {
                       $tick=json_decode($terminal,true,32,JSON_THROW_ON_ERROR);
+                      $checkTick=json_decode($checkRaw,true,32,JSON_THROW_ON_ERROR);
                       $started=strtotime($tick['started_at']??'');
+                      $finished=strtotime($tick['finished_at']??'');
+                      $checked=strtotime($checkTick['started_at']??'');
+                      $checkFinished=strtotime($checkTick['finished_at']??'');
+                      $recentAfterCollection=($checkTick['state']??null)==='recent' && ($checkTick['exit']??null)===0 &&
+                          $finished!==false && $checked!==false && $checked>=$finished &&
+                          $checkFinished!==false && $checkFinished>=$checked && $checkFinished<=time();
                       if ($started!==false && $started>=$slot && $started<$slot+60 &&
-                          in_array($tick['state']??null,['collected','partial'],true)) {
+                          in_array($tick['state']??null,['collected','partial'],true) &&
+                          ($terminal===$checkRaw || $recentAfterCollection)) {
                           $raw=$terminal;
                           break;
                       }
