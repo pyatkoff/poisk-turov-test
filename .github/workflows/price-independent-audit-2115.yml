@@ -1,4 +1,4 @@
-name: Read the ten pending PRICE receipts and the approved TV2458 destination
+name: Read the 17:30 PRICE pending destination mismatch
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   readback:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '5c904d43d214fd01a051ea6b00368eb3bd07623e'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '6eb7ac7f5ebb6e2c49d42dcec04298307a488b8d'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -36,7 +36,7 @@ jobs:
             if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
-      - name: Read the retained confirmation and current publication identity
+      - name: Compare the frozen pending bindings with APP and all three XML files
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -44,56 +44,69 @@ jobs:
         run: |
           set -euo pipefail
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/timeout 35 /usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/timeout 40 /usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
           <?php
           declare(strict_types=1);
           $root='/var/www/anytoour/data';
           $app=$root.'/www/app.anytoour.ru';
           $journal=$root.'/channel-post-operations/monitor-price-after-collection-v1.jsonl';
-          if(realpath($journal)!==$journal||is_link($journal)) throw new RuntimeException('journal_path_changed');
+          if(realpath($journal)!==$journal||is_link($journal))throw new RuntimeException('journal_path_changed');
           $f=fopen($journal,'rb');
-          if(!is_resource($f)||!flock($f,LOCK_SH|LOCK_NB)) throw new RuntimeException('price_content_editor_busy');
-          $len=fstat($f)['size']; $start=max(0,$len-4194304);
-          if(fseek($f,$start)!==0) throw new RuntimeException('journal_seek_failed');
+          if(!is_resource($f)||!flock($f,LOCK_SH|LOCK_NB))throw new RuntimeException('price_content_editor_busy');
+          $len=fstat($f)['size'];$start=max(0,$len-4194304);
+          if(fseek($f,$start)!==0)throw new RuntimeException('journal_seek_failed');
           $raw=stream_get_contents($f);
-          if(!is_string($raw)||!str_ends_with($raw,"\n")) throw new RuntimeException('journal_unreadable');
+          if(!is_string($raw)||!str_ends_with($raw,"\n"))throw new RuntimeException('journal_unreadable');
           $lines=explode("\n",rtrim($raw,"\n"));$last=end($lines);
           $state=json_decode($last,true,64,JSON_THROW_ON_ERROR);
           $batch=$state['feed_batch']??null;
-          $native=$state['nightly_cycle']['native_receipt_sha256']??null;
-          $rows=[];
-          if(is_array($batch)&&is_array($batch['pairs']??null)){
-            foreach($batch['pairs'] as $id=>$row){
-              $binding=$row['binding']; $op=$binding['operation'];
-              if(!preg_match('/\Acommercial-monitor-price-h[1-9][0-9]*-[a-f0-9]{64}\z/D',$op))throw new RuntimeException('bad_operation');
-              $child=$root.'/channel-post-operations/'.$op.'/receipt.jsonl';
-              if(realpath($child)!==$child||is_link($child)||!is_file($child)||filesize($child)>10000000)throw new RuntimeException('bad_child_journal');
-              $bytes=file_get_contents($child);
-              if(!is_string($bytes)||!str_ends_with($bytes,"\n"))throw new RuntimeException('child_unreadable');
-              $parts=explode("\n",rtrim($bytes,"\n"));
-              $log=json_decode(end($parts),true,64,JSON_THROW_ON_ERROR);
-              $receipts=[];
-              foreach($log['posts']??[] as $entry){$p=$entry['receipt']??[];$receipts[]=['platform'=>$p['platform']??null,'post_url'=>$p['post_url']??null,'publication_id'=>$p['publication_id']??null,'version_id'=>$p['version_id']??null,'state'=>$entry['state']??null,'provider_write_attempts'=>$entry['provider_write_attempts']??null,'observed_at'=>$p['monitor_price']['observed_at']??null];}
-              $b=$binding;unset($b['operation'],$b['manifest_hash']);
-              $rows[]=['id'=>$id,'op'=>$op,'manifest'=>$binding['manifest_hash'],'binding_matches'=>($log['feed_binding']??null)===$b&&($log['manifest_hash']??null)===$binding['manifest_hash'],'complete'=>$log['complete']??false,'destinations'=>$binding['destinations'],'receipts'=>$receipts];
-            }
-          }
+          $ids=array_map('intval',array_keys($batch['pairs']??[]));sort($ids,SORT_NUMERIC);
+          $expected=[2490,2588,2610,2611,2612,2936,32322,48184,50261,64957];
+          if($ids!==$expected||($state['nightly_cycle']['native_receipt_sha256']??null)!=='9897c6784468b08027d5466d50571c7616c7d07d505d340169cbff0b1ed480ac')throw new RuntimeException('pending_batch_changed');
           $appHead=trim((string)shell_exec('git -C '.escapeshellarg($app).' rev-parse HEAD'));
           if($appHead!=='75821d104973687ee9d830239cdc175ada7dda25')throw new RuntimeException('app_changed');
           require_once $app.'/config.php';
           require_once $app.'/services/ChannelPostRuntime.php';
           require_once $app.'/services/ChannelPostAdminService.php';
           $registry=new ChannelPostRegistryService(ConversationDb::connection());
-          $pub=$registry->publication(4243);
-          $canonical=['publication_id'=>4243,'version_id'=>$pub['version_id']??null,'message_id'=>$pub['external_message_id']??null,'state'=>$pub['state']??null,'post_url'=>$pub['snapshot']['post_url']??null,'text_sha256'=>hash('sha256',(string)($pub['snapshot']['text']??''))];
-          foreach($rows as &$row){foreach($row['receipts'] as &$receipt){
-              $live=$registry->publication((int)$receipt['publication_id']);
-              $receipt['current_post_matches']=($live['state']??null)==='sent'&&(int)($live['version_id']??0)===(int)$receipt['version_id']&&($live['snapshot']['post_url']??null)===$receipt['post_url'];
-          }unset($receipt);}unset($row);
-          printf("PRICE_1600_PENDING_READBACK %s\n",json_encode(['at'=>gmdate('c'),'app'=>$appHead,'installed'=>hash_file('sha256',$root.'/www/anytoour.ru/data/monitor-price-hook.php'),'journal_tail'=>hash('sha256',$last),'receipt'=>$native,'feed_started'=>$batch['started']??null,'pending_ids'=>array_keys($batch['pairs']??[]),'rows'=>$rows,'canonical'=>$canonical],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES));
+          $feedDir=$root.'/www/anytoour.ru/feed';
+          $docs=[];
+          foreach(['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'] as $name){
+            $path=$feedDir.'/'.$name;
+            if(realpath($path)!==$path||is_link($path)||filesize($path)>4000000)throw new RuntimeException('feed_path_changed');
+            $doc=new DOMDocument();if(!$doc->load($path,LIBXML_NONET))throw new RuntimeException('feed_unreadable');$docs[$name]=$doc;
+          }
+          $offer=function(DOMDocument $doc,string $id):array{
+            foreach($doc->getElementsByTagName('offer') as $e)if($e->getAttribute('id')===$id){
+              $urls=$e->getElementsByTagName('url');
+              return ['url_count'=>$urls->length,'url'=>$urls->length===1?$urls->item(0)->textContent:null,'description_count'=>$e->getElementsByTagName('description')->length,'price_count'=>$e->getElementsByTagName('price')->length,'currency_count'=>$e->getElementsByTagName('currencyId')->length];
+            }
+            return ['missing'=>true];
+          };
+          $rows=[];
+          foreach($batch['pairs'] as $id=>$row){
+            $b=$row['binding'];$op=$b['operation'];
+            if(!preg_match('/\Acommercial-monitor-price-h[1-9][0-9]*-[a-f0-9]{64}\z/D',$op))throw new RuntimeException('bad_operation');
+            $child=$root.'/channel-post-operations/'.$op.'/receipt.jsonl';
+            if(realpath($child)!==$child||is_link($child)||!is_file($child)||filesize($child)>10000000)throw new RuntimeException('bad_child_journal');
+            $bytes=file_get_contents($child);if(!is_string($bytes)||!str_ends_with($bytes,"\n"))throw new RuntimeException('child_unreadable');
+            $parts=explode("\n",rtrim($bytes,"\n"));$log=json_decode(end($parts),true,64,JSON_THROW_ON_ERROR);
+            $posts=[];
+            foreach($log['posts']??[] as $entry){
+              $p=$entry['receipt']??[];$platform=$p['platform']??null;$pub=$registry->publication((int)($p['publication_id']??0));
+              $posts[$platform]=['receipt_url'=>$p['post_url']??null,'publication_id'=>$p['publication_id']??null,'receipt_version'=>$p['version_id']??null,'live_url'=>$pub['snapshot']['post_url']??null,'live_version'=>$pub['version_id']??null,'live_state'=>$pub['state']??null];
+            }
+            $checks=[];
+            foreach(['max','telegram'] as $platform){
+              $oid=$b['offer_ids'][$platform];$target=$b['destinations'][$platform];
+              $names=$platform==='max'?['hotel-posts-max.xml','hotel-posts-all.xml']:['hotel-posts-telegram.xml','hotel-posts-all.xml'];
+              foreach($names as $name){$value=$offer($docs[$name],$oid);$value['expected']=$target;$value['match']=($value['url_count']??0)===1&&($value['url']??null)===$target&&($value['description_count']??0)===1&&($value['price_count']??0)<=1&&($value['currency_count']??0)<=1;$checks[$name]=$value;}
+            }
+            $rows[]=['id'=>(int)$id,'operation'=>$op,'binding_destinations'=>$b['destinations'],'offer_ids'=>$b['offer_ids'],'posts'=>$posts,'feeds'=>$checks];
+          }
+          printf("PRICE_1730_PENDING_DESTINATION_READBACK %s\n",json_encode(['at'=>gmdate('c'),'app'=>$appHead,'installed'=>hash_file('sha256',$root.'/www/anytoour.ru/data/monitor-price-hook.php'),'journal_tail'=>hash('sha256',$last),'receipt'=>$state['nightly_cycle']['native_receipt_sha256']??null,'pending_ids'=>$ids,'rows'=>$rows],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES));
           PHP
       - name: Remove temporary connection files
         if: always()
         shell: bash
         run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
-
