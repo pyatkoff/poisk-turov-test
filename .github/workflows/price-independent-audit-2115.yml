@@ -1,4 +1,4 @@
-name: Independently read the 01:00 TOP500 receipt and confirmed PRICE delivery
+name: Independently audit the 02:30 PRICE receipt, feeds and Step 3 TOP500 scope
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '1828ababfa205662b0685bf221edaa66c0d90350'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'b516f7e53f1cae65da731b9a5c54011bb6d42caa'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -93,7 +93,7 @@ jobs:
           echo json_encode($result, JSON_THROW_ON_ERROR);
           PHP
           cat > "$audit/original.json" <<'JSON'
-          {"updates":{},"updated_pairs":0,"writer_ok":false,"writer_state":"blocked_by_app_actions_before_server","receipt_sha256":"e1e958ae4bdec731f319540f8f392752b6cd46ca46dec58aa3dddf0e2f68a059","native_collection_run":48402794832,"writer_run":48418935355,"writer_started_at":null,"writer_finished_at":"2026-12-09T22:28:17.7744002Z","promoted":[],"watch_scope":[]}
+          {"updates":{},"updated_pairs":0,"writer_ok":false,"writer_state":"blocked_by_app_actions_before_server","receipt_sha256":"e7d40dbc55b285ee2491e5e5601c1a2293bdeffc6ab46fa8bc2e3d86e5de017b","native_collection_run":48421400496,"writer_run":48434511855,"writer_started_at":null,"writer_finished_at":"2026-12-10T00:01:13.1705224Z","promoted":[],"watch_scope":[]}
           JSON
           base64 -d > "$audit/baseline.json.gz" <<'B64'
           H4sIAAAAAAACA519S87lvK7dXP5u7gHElyjWOE4vyAwu0ksryNxDbVG7rIftrVONAgpf6bMtUXwsLpL/9x9k+OfP//wHUgFI
@@ -523,6 +523,8 @@ jobs:
                   (HERE/'monitor-price-expanded-roster-20261111.json.gz').read_bytes()))['rows']}
               assert len(baseline)==1055 and len(roster)==1000 and roster<=baseline.keys()
               original=json.loads((HERE/'original.json').read_text())
+              step3=set(json.loads((HERE/'step3-targets.json').read_text()))
+              assert len(step3)==227 and not (step3 & baseline.keys())
               begin=datetime.now(MSK)
               pre=load_feeds()
               promoted=json.loads((HERE/'promoted.json').read_text())
@@ -559,6 +561,10 @@ jobs:
                   public_sig=None
                   if complete_feeds and all(o is None for o in four):
                       add('known_absent_from_all_public_feeds',h)
+                  elif complete_feeds and h in step3 and four[0] is None and four[2] is None and four[1] is not None and four[1]==four[3]:
+                      public_sig=four[1][0]
+                      add('expected_telegram_only',h)
+                      add('public_'+kind(public_sig,now),h)
                   elif any(o is None for o in four):
                       add('feed_membership_missing',h)
                   elif four[0]!=four[2] or four[1]!=four[3]:
@@ -629,6 +635,10 @@ jobs:
               if not writer_bound:
                   for label in ('original_pair_public_signature_matches','original_pair_verified_at_latest_source_and_all_feeds'):
                       original_counts[label]=None
+              print('PRICE_STEP3_SOURCE_COUNTS '+json.dumps({
+                  'expected':len(step3),'telegram_only_verified':counts['expected_telegram_only'],
+                  'fresh':len(step3 & fresh_ids),'unread':len(step3 & set(groups.get('source_unread',[]))),
+                  'fresh_ids':sorted(step3 & fresh_ids)},separators=(',',':')),flush=True)
               print('PRICE_FEED_AUDIT '+json.dumps({'started_msk':begin.isoformat(),'finished_msk':now.isoformat(),
                   'source_checked_asof_msk':now.isoformat(),'retained_source_transport':'local_minima_query','baseline_registry_hotels':len(baseline),'registry_hotels':public_union,'writer_hotels':len(roster),
                   'registry_basis':'union of public hotel IDs in three complete XML files','public_union_confirmed_ids':len(final_ids),
@@ -832,11 +842,11 @@ jobs:
               cycle_check(is_string($raw) && strlen($raw)<=262144 && strlen($raw)>0,'original_receipt_superseded');
               $r=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
               $start=strtotime($r['started_at']??''); $end=strtotime($r['finished_at']??''); $result=$r['result']??[];
-              $slot=strtotime('2026-12-09T22:00:00Z');
+              $slot=strtotime('2026-12-09T23:30:00Z');
               cycle_check($start!==false && $start>=$slot && $start<$slot+60 &&
-                  $end!==false && $end>=$start && $end<=$slot+1860 && $end<=time(),'original_0100_collection_unproved');
+                  $end!==false && $end>=$start && $end<=$slot+1860 && $end<=time(),'original_0230_collection_unproved');
               $expected=hash('sha256',$raw);
-              cycle_check(hash_equals('e1e958ae4bdec731f319540f8f392752b6cd46ca46dec58aa3dddf0e2f68a059',$expected),'expected_0100_receipt_changed');
+              cycle_check(hash_equals('e7d40dbc55b285ee2491e5e5601c1a2293bdeffc6ab46fa8bc2e3d86e5de017b',$expected),'expected_0230_receipt_changed');
               foreach (['processed','logical_processed','observations_written','failed'] as $key) {
                   cycle_check(is_int($result[$key]??null) && $result[$key]>=0,'invalid_receipt_totals');
               }
@@ -947,13 +957,119 @@ jobs:
               'journal_tail_sha256':tail_sha, 'journal_stable':stable, 'last_cycle':cycle_state,
           },separators=(',',':')),flush=True)
           PY
+          cat > "$audit/step3-plan.php" <<'PHP'
+          <?php
+          declare(strict_types=1);
+
+          function step3_plan_require(bool $condition, string $reason): void
+          {
+              if (!$condition) {
+                  throw new RuntimeException($reason);
+              }
+          }
+
+          try {
+              $receiptHash = $argv[1] ?? '';
+              $expectedReceiptHash = 'e7d40dbc55b285ee2491e5e5601c1a2293bdeffc6ab46fa8bc2e3d86e5de017b';
+              step3_plan_require($receiptHash === $expectedReceiptHash, 'wrong_receipt');
+              $notBefore = new DateTimeImmutable('2026-12-10 03:15:00 Europe/Moscow');
+              step3_plan_require(time() >= $notBefore->getTimestamp(), 'outside_allowed_window');
+
+              $rows = json_decode(stream_get_contents(STDIN), true, 16, JSON_THROW_ON_ERROR);
+              step3_plan_require(is_array($rows) && array_is_list($rows) && count($rows) === 227, 'wrong_target_count');
+              foreach ($rows as $id) {
+                  step3_plan_require(is_int($id) && $id > 0, 'bad_hotel_id');
+              }
+              step3_plan_require(count(array_unique($rows)) === 227, 'duplicate_hotel_id');
+              sort($rows, SORT_NUMERIC);
+
+              $root = '/var/www/anytoour/data';
+              $path = $root.'/www/anytoour.ru/data';
+              step3_plan_require(hash_file('sha256', $root.'/hotel-price-monitor/last-collection.json') === $receiptHash, 'original_receipt_not_current');
+              require_once $path.'/db-v1.php';
+              require_once $path.'/top500-monthly-plan-v1.php';
+              require_once $path.'/published-hotels-monitor-v1.php';
+
+              $pdo = v2_data_db();
+              $lock = "SELECT IS_FREE_LOCK('anytour_top500_monthly_v1')";
+              step3_plan_require((int)$pdo->query($lock)->fetchColumn() === 1, 'top500_sql_lock_busy');
+              $pdo->exec('START TRANSACTION READ ONLY');
+              try {
+                  $registry = v2_top500_registry($pdo);
+                  step3_plan_require($registry !== null, 'top500_anex_registry_unavailable');
+                  $priority = v2_all_hotel_monitor_input_ids($registry);
+                  $topOnly = array_values(array_diff(v2_priority_hotel_ids($registry), v2_collection_priority_hotel_ids()));
+                  step3_plan_require($priority !== [], 'unexpected_empty_roster');
+                  $csv = implode(',', array_map('intval', array_values(array_unique(array_merge($priority, $rows)))));
+                  $hotels = $pdo->query("SELECT id,country_id,country_name,is_active FROM catalog_hotels WHERE id IN ($csv) ORDER BY id")
+                      ->fetchAll(PDO::FETCH_ASSOC);
+                  $departures = $pdo->query("SELECT dc.departure_id,dc.country_id,dc.is_active
+                      FROM catalog_departure_countries dc
+                      JOIN catalog_departures d ON d.id=dc.departure_id AND d.is_active=1
+                      JOIN catalog_countries c ON c.id=dc.country_id AND c.is_active=1
+                      WHERE dc.is_active=1 ORDER BY dc.country_id,dc.departure_id")->fetchAll(PDO::FETCH_ASSOC);
+                  $today = (string)$pdo->query('SELECT CURDATE()')->fetchColumn();
+                  $base = v2_top500_monthly_plan($topOnly, $hotels, $departures, $today, 12, 1, true);
+                  $plan = v2_append_published_hotel_monthly_plan($base, $hotels, $departures, $today, 12, 1, true);
+                  $targetIds = [];
+                  foreach ($plan['targets'] as $target) {
+                      foreach ($target['hotel_ids'] as $id) {
+                          $targetIds[(int)$id] = true;
+                      }
+                  }
+                  $candidate = v2_top500_monthly_plan($rows, $hotels, $departures, $today, 12, 1, true);
+                  $candidateIds = [];
+                  foreach ($candidate['targets'] as $target) {
+                      foreach ($target['hotel_ids'] as $id) {
+                          $candidateIds[(int)$id] = true;
+                      }
+                  }
+                  $prioritySet = array_fill_keys($priority, true);
+                  $result = ['already_in_effective_plan' => [], 'roster_without_search_target' => [],
+                      'outside_roster_searchable' => [], 'outside_roster_blocked' => []];
+                  foreach ($rows as $id) {
+                      $key = isset($targetIds[$id]) ? 'already_in_effective_plan' :
+                          (isset($prioritySet[$id]) ? 'roster_without_search_target' :
+                              (isset($candidateIds[$id]) ? 'outside_roster_searchable' : 'outside_roster_blocked'));
+                      $result[$key][] = $id;
+                  }
+                  $pdo->exec('ROLLBACK');
+              } catch (Throwable $err) {
+                  $pdo->exec('ROLLBACK');
+                  throw $err;
+              }
+              step3_plan_require((int)$pdo->query($lock)->fetchColumn() === 1, 'top500_sql_lock_became_busy');
+              step3_plan_require(hash_file('sha256', $root.'/hotel-price-monitor/last-collection.json') === $receiptHash, 'original_receipt_changed');
+              $hashes = [];
+              foreach (['published-hotels-monitor-v1.php', 'top500-daily-collector-v1.php', 'top500-monthly-plan-v1.php',
+                  'top500-daily-plan-v1.php', 'top500-anex-priority-v1.php', 'top-hotels-v1.php'] as $name) {
+                  $hashes[$name] = hash_file('sha256', $path.'/'.$name);
+              }
+              echo 'STEP3_EFFECTIVE_TOP500 '.json_encode([
+                  'source_receipt_sha256' => $receiptHash, 'read_at' => gmdate('c'), 'server_files_sha256' => $hashes,
+                  'effective_roster_size' => count($prioritySet), 'effective_plan_size' => count($targetIds),
+                  'counts' => array_map('count', $result), 'hotel_ids' => $result, 'supplier_requests' => 0, 'writes' => 0,
+              ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES).PHP_EOL;
+          } catch (Throwable $error) {
+              $reason = $error instanceof RuntimeException && preg_match('/^[a-z0-9_]+$/D', $error->getMessage())
+                  ? $error->getMessage() : 'read_failed';
+              fwrite(STDERR, 'STEP3_EFFECTIVE_TOP500_STOP '.$reason.PHP_EOL);
+              exit(1);
+          }
+
+          PHP
+          php -l "$audit/step3-plan.php"
+          cat > "$audit/step3-targets.json" <<'JSON'
+          [229, 560, 562, 571, 590, 622, 671, 680, 731, 734, 738, 740, 783, 793, 810, 1590, 1598, 1635, 1670, 1675, 1998, 2032, 2045, 2063, 2244, 2412, 2413, 2414, 2423, 2434, 2447, 2484, 2507, 2625, 2634, 2666, 2672, 2693, 2805, 2846, 2856, 2932, 2997, 3027, 3034, 4056, 4313, 4317, 4369, 4372, 4394, 4454, 4514, 4960, 7470, 7838, 7871, 7988, 7990, 8005, 8007, 8017, 8078, 8162, 8220, 8876, 8892, 8934, 8953, 8978, 9228, 11401, 11748, 11755, 11758, 11760, 11761, 11767, 11796, 11829, 12141, 12143, 12189, 13841, 15758, 15788, 15794, 15859, 15916, 17368, 17569, 20969, 22664, 23199, 23253, 23760, 24925, 26061, 26062, 28564, 32213, 32230, 32354, 32571, 33306, 34556, 35165, 37931, 37932, 37936, 37940, 39191, 40908, 42552, 43513, 43537, 43657, 43789, 44420, 44432, 44480, 45152, 45573, 45674, 45728, 47026, 47466, 47496, 49251, 50644, 52102, 52217, 52872, 54252, 54732, 55550, 55569, 56063, 57086, 57326, 57332, 57631, 57680, 57721, 58095, 58474, 58538, 58676, 60132, 61633, 62503, 62816, 62819, 63684, 63690, 64066, 64555, 64582, 64632, 64753, 65249, 65251, 66289, 66523, 66525, 66558, 66561, 66637, 67096, 67243, 67402, 68025, 68217, 68218, 69077, 69846, 70031, 70572, 71248, 71256, 72203, 74122, 74239, 77986, 78714, 78860, 79076, 79499, 80074, 80757, 80894, 81379, 83124, 83646, 100315, 102203, 103130, 103222, 103281, 103396, 104497, 108039, 109849, 109852, 111554, 111709, 112365, 112751, 113788, 115740, 116719, 116721, 116764, 116893, 118530, 125787, 126102, 126329, 126441, 126756, 128156, 128515, 129510, 132315, 132999, 142309, 151010]
+          JSON
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
-          tar -C "$audit" -cf - current-audit.py public-post.php validate.php cycle.php runtime-read.py baseline.json.gz original.json promoted.json monitor-price-contract.php monitor-price-expanded-roster-20261111.json.gz |
+          tar -C "$audit" -cf - current-audit.py public-post.php validate.php cycle.php runtime-read.py baseline.json.gz original.json promoted.json monitor-price-contract.php monitor-price-expanded-roster-20261111.json.gz step3-plan.php step3-targets.json |
             ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'set -eu
               umask 077
               tmp=$(mktemp -d /tmp/price-feed-audit.XXXXXX)
               trap "rm -rf -- \"$tmp\"" EXIT
               tar -C "$tmp" -xf -
+              /usr/bin/timeout 35 /usr/bin/php -d display_errors=0 -d log_errors=0 "$tmp/step3-plan.php" e7d40dbc55b285ee2491e5e5601c1a2293bdeffc6ab46fa8bc2e3d86e5de017b < "$tmp/step3-targets.json"
               /usr/bin/timeout 40 /usr/bin/python3 -u "$tmp/runtime-read.py" || echo "PRICE_LIVE_INSTALL_PINS_UNAVAILABLE"
               /usr/bin/timeout 40 /usr/bin/php -d display_errors=0 -d log_errors=0 "$tmp/cycle.php" > "$tmp/original-cycle.out" || echo "PRICE_ORIGINAL_CYCLE_HOTELS_UNAVAILABLE timeout_or_transport_unknown"
               cat "$tmp/original-cycle.out"
