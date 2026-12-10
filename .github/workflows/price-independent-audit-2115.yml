@@ -1,4 +1,4 @@
-name: Verify the retained 10:00 PRICE receipt after a recent timer check
+name: Read the 11:30 PRICE timer receipt and three existing feeds
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'a96ac83a1f41a56e7a268bb309f500b9ef2b7626'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '393301fde0563f7909290e26fb1b6eda783b233f'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -859,7 +859,7 @@ jobs:
               $dir='/var/www/anytoour/data/www/anytoour.ru/data';
               $path='/var/www/anytoour/data/hotel-price-monitor/last-collection.json';
               cycle_check(realpath($path)===$path && !is_link($path),'original_receipt_path_unavailable');
-              $slot=strtotime('2026-12-10T07:00:00Z');
+              $slot=strtotime('2026-12-10T08:30:00Z');
               $check=dirname($path).'/last-check.json';
               cycle_check(realpath($check)===$check && !is_link($check),'original_check_path_unavailable');
               $raw=false;
@@ -867,19 +867,11 @@ jobs:
                   $terminal=file_get_contents($path,false,null,0,262145);
                   $checkRaw=file_get_contents($check,false,null,0,262145);
                   if (is_string($terminal) && is_string($checkRaw) && strlen($terminal)<=262144 &&
-                      strlen($checkRaw)<=262144 && hash_equals('1ff2f49ca9c724596db2057e3d3579d4c869060dc945c0c5da767cefc3ac906b',hash('sha256',$terminal))) {
+                      $terminal===$checkRaw) {
                       $tick=json_decode($terminal,true,32,JSON_THROW_ON_ERROR);
-                      $checkTick=json_decode($checkRaw,true,32,JSON_THROW_ON_ERROR);
                       $started=strtotime($tick['started_at']??'');
-                      $finished=strtotime($tick['finished_at']??'');
-                      $checked=strtotime($checkTick['started_at']??'');
-                      $checkFinished=strtotime($checkTick['finished_at']??'');
-                      $recentAfterCollection=($checkTick['state']??null)==='recent' && ($checkTick['exit']??null)===0 &&
-                          $finished!==false && $checked!==false && $checked>=$finished &&
-                          $checkFinished!==false && $checkFinished>=$checked && $checkFinished<=time();
                       if ($started!==false && $started>=$slot && $started<$slot+60 &&
-                          in_array($tick['state']??null,['collected','partial'],true) &&
-                          ($terminal===$checkRaw || $recentAfterCollection)) {
+                          in_array($tick['state']??null,['collected','partial'],true)) {
                           $raw=$terminal;
                           break;
                       }
@@ -890,9 +882,9 @@ jobs:
               $r=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
               $start=strtotime($r['started_at']??''); $end=strtotime($r['finished_at']??''); $result=$r['result']??[];
               cycle_check($start!==false && $start>=$slot && $start<$slot+60 &&
-                  $end!==false && $end>=$start && $end<=$slot+1860 && $end<=time(),'original_1000_collection_unproved');
+                  $end!==false && $end>=$start && $end<=$slot+1860 && $end<=time(),'original_1130_collection_unproved');
               $expected=hash('sha256',$raw);
-              cycle_check(hash_equals($expected,hash_file('sha256',$path)),'original_1000_receipt_changed');
+              cycle_check(hash_equals($expected,hash_file('sha256',$path)),'original_1130_receipt_changed');
               foreach (['processed','logical_processed','observations_written','failed'] as $key) {
                   cycle_check(is_int($result[$key]??null) && $result[$key]>=0,'invalid_receipt_totals');
               }
@@ -1018,7 +1010,7 @@ jobs:
               cat "$tmp/original-cycle.out"
               /usr/bin/timeout 40 /usr/bin/python3 -u "$tmp/runtime-read.py" || echo "PRICE_LIVE_INSTALL_PINS_UNAVAILABLE"
               if ! grep -Eq "^PRICE_ORIGINAL_CYCLE_HOTELS .*\"receipt_sha256\":\"[0-9a-f]{64}\"" "$tmp/original-cycle.out"; then
-                echo "PRICE_FEED_READ_DEFERRED original_1000_receipt_unconfirmed"
+                echo "PRICE_FEED_READ_DEFERRED original_1130_receipt_unconfirmed"
                 exit 0
               fi
               python3 -c "import json,pathlib,sys; p=pathlib.Path(sys.argv[1]); a=json.loads(p.read_text()); rows=pathlib.Path(sys.argv[2]).read_text().splitlines(); prefix=\"PRICE_ORIGINAL_CYCLE_HOTELS \"; found=[json.loads(line[len(prefix):]) for line in rows if line.startswith(prefix)]; a[\"receipt_sha256\"]=found[0][\"receipt_sha256\"] if len(found)==1 and found[0][\"receipt_sha256\"] else None; p.write_text(json.dumps(a))" "$tmp/original.json" "$tmp/original-cycle.out"
