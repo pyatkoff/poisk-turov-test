@@ -1,4 +1,4 @@
-name: Read the 05:30 PRICE timer receipt and three existing feeds
+name: Read the 07:00 PRICE timer receipt and three existing feeds
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,9 +7,9 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '7176c98e0bbb9ab46e8f664067894d78dda46651'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ad965414d736a6e3cd755b9b677ffcdab7a8ac92'
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - name: Prepare unchanged server connection and host pin
         env:
@@ -859,11 +859,11 @@ jobs:
               $dir='/var/www/anytoour/data/www/anytoour.ru/data';
               $path='/var/www/anytoour/data/hotel-price-monitor/last-collection.json';
               cycle_check(realpath($path)===$path && !is_link($path),'original_receipt_path_unavailable');
-              $slot=strtotime('2026-12-10T02:30:00Z');
+              $slot=strtotime('2026-12-10T04:00:00Z');
               $check=dirname($path).'/last-check.json';
               cycle_check(realpath($check)===$check && !is_link($check),'original_check_path_unavailable');
               $raw=false;
-              for ($tries=0;$tries<=60;++$tries) {
+              for ($tries=0;$tries<=210;++$tries) {
                   $terminal=file_get_contents($path,false,null,0,262145);
                   $checkRaw=file_get_contents($check,false,null,0,262145);
                   if (is_string($terminal) && is_string($checkRaw) && strlen($terminal)<=262144 &&
@@ -876,15 +876,15 @@ jobs:
                           break;
                       }
                   }
-                  if ($tries<60 && time()<$slot+1860) sleep(3); else break;
+                  if ($tries<210 && time()<$slot+1860) sleep(3); else break;
               }
               cycle_check(is_string($raw) && strlen($raw)<=262144 && strlen($raw)>0,'original_receipt_superseded');
               $r=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
               $start=strtotime($r['started_at']??''); $end=strtotime($r['finished_at']??''); $result=$r['result']??[];
               cycle_check($start!==false && $start>=$slot && $start<$slot+60 &&
-                  $end!==false && $end>=$start && $end<=$slot+1860 && $end<=time(),'original_0530_collection_unproved');
+                  $end!==false && $end>=$start && $end<=$slot+1860 && $end<=time(),'original_0700_collection_unproved');
               $expected=hash('sha256',$raw);
-              cycle_check(hash_equals($expected,hash_file('sha256',$path)),'original_0530_receipt_changed');
+              cycle_check(hash_equals($expected,hash_file('sha256',$path)),'original_0700_receipt_changed');
               foreach (['processed','logical_processed','observations_written','failed'] as $key) {
                   cycle_check(is_int($result[$key]??null) && $result[$key]>=0,'invalid_receipt_totals');
               }
@@ -1006,11 +1006,11 @@ jobs:
               tmp=$(mktemp -d /tmp/price-feed-audit.XXXXXX)
               trap "rm -rf -- \"$tmp\"" EXIT
               tar -C "$tmp" -xf -
-              /usr/bin/timeout 220 /usr/bin/php -d display_errors=0 -d log_errors=0 "$tmp/cycle.php" > "$tmp/original-cycle.out"
+              /usr/bin/timeout 670 /usr/bin/php -d display_errors=0 -d log_errors=0 "$tmp/cycle.php" > "$tmp/original-cycle.out"
               cat "$tmp/original-cycle.out"
               /usr/bin/timeout 40 /usr/bin/python3 -u "$tmp/runtime-read.py" || echo "PRICE_LIVE_INSTALL_PINS_UNAVAILABLE"
               if ! grep -Eq "^PRICE_ORIGINAL_CYCLE_HOTELS .*\"receipt_sha256\":\"[0-9a-f]{64}\"" "$tmp/original-cycle.out"; then
-                echo "PRICE_FEED_READ_DEFERRED original_0530_receipt_unconfirmed"
+                echo "PRICE_FEED_READ_DEFERRED original_0700_receipt_unconfirmed"
                 exit 0
               fi
               python3 -c "import json,pathlib,sys; p=pathlib.Path(sys.argv[1]); a=json.loads(p.read_text()); rows=pathlib.Path(sys.argv[2]).read_text().splitlines(); prefix=\"PRICE_ORIGINAL_CYCLE_HOTELS \"; found=[json.loads(line[len(prefix):]) for line in rows if line.startswith(prefix)]; a[\"receipt_sha256\"]=found[0][\"receipt_sha256\"] if len(found)==1 and found[0][\"receipt_sha256\"] else None; p.write_text(json.dumps(a))" "$tmp/original.json" "$tmp/original-cycle.out"
