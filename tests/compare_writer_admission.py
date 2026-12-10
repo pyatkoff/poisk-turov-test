@@ -105,6 +105,7 @@ def compare_pairs(pairs):
             "scenario": scenario,
             "old_source": old["source"],
             "receipt_source": receipt["source"],
+            "snapshot": old_snapshot,
             "unrelated_app_ci_run_id": old.get("unrelated_app_ci_run_id"),
             "old_ms": old["phases_ms"],
             "receipt_ms": receipt["phases_ms"],
@@ -124,7 +125,10 @@ def unique_fields(items):
 
 ORIGIN_FIELDS = {"writer", "repository", "workflow_path", "event", "head_sha",
                  "run_id", "job_id", "job_name", "owner_id"}
-LINE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z WRITER_ADMISSION_DECISION (.+)")
+LINE = re.compile(
+    r"(?P<timestamp>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)"
+    r" WRITER_ADMISSION_DECISION (?P<frame>.+)"
+)
 REPOSITORIES = {"pyatkoff/max-search-bot", "pyatkoff/poisk-turov-test"}
 
 
@@ -184,7 +188,7 @@ def original_decisions(pin, get):
         match = LINE.fullmatch(line)
         if not match:
             continue
-        frame = json.loads(match[1], object_pairs_hook=unique_fields)
+        frame = json.loads(match["frame"], object_pairs_hook=unique_fields)
         require(type(frame) is dict and set(frame) == {"side", "decision"}
                 and frame["side"] in ("old", "receipt") and type(frame["decision"]) is dict,
                 "native_frame_shape")
@@ -196,7 +200,7 @@ def original_decisions(pin, get):
                 (pin["run_id"], pin["job_id"]), "native_decision_origin")
         key = scenario, frame["side"]
         require(key not in records, "native_decision_not_exact")
-        records[key] = record
+        records[key] = record, {**pin, "logged_at": match["timestamp"]}
     require(bool(records), "native_decisions_missing")
     return records
 
@@ -213,27 +217,34 @@ def bind_original_logs(pairs, pins, get=gh_get):
     indexed = index_pins(pins)
     require(indexed.keys() <= wanted.keys(), "native_pin_scope")
     require(indexed.keys() == wanted.keys(), "native_pins_missing")
+    evidence = {}
     for key, pin in indexed.items():
         found = original_decisions(pin, get)
         expected = wanted[key]
         require(found.keys() <= expected.keys(), "native_decision_not_exact")
         require(found.keys() == expected.keys(), "native_decisions_missing")
-        require(all(json.dumps(record, sort_keys=True) == json.dumps(expected[identity], sort_keys=True)
-                    for identity, record in found.items()), "native_decision_not_exact")
+        for identity, (record, origin) in found.items():
+            require(json.dumps(record, sort_keys=True) == json.dumps(expected[identity], sort_keys=True),
+                    "native_decision_not_exact")
+            scenario, side = identity
+            evidence[pin["writer"], scenario, side] = origin
+    return evidence
 
 
 def collect_original_pairs(pins, get=gh_get):
     indexed = index_pins(pins)
     require({pin["writer"] for pin in indexed.values()} == {"PRICE", "CONTENT"}, "native_pins_missing")
     pairs = {}
+    evidence = {}
     for pin in indexed.values():
         writer = pin["writer"]
-        for (scenario, side), decision in original_decisions(pin, get).items():
+        for (scenario, side), (decision, origin) in original_decisions(pin, get).items():
             pair = pairs.setdefault((writer, scenario), {"writer": writer, "scenario": scenario})
             require(side not in pair, "native_decision_not_exact")
             pair[side] = decision
+            evidence[writer, scenario, side] = origin
     require(all("old" in pair and "receipt" in pair for pair in pairs.values()), "native_decisions_missing")
-    return list(pairs.values())
+    return list(pairs.values()), evidence
 
 
 def main():
@@ -252,13 +263,20 @@ def main():
         pins = None
         if args.native_origin_pins:
             pins = json.loads(args.native_origin_pins.read_text(), object_pairs_hook=unique_fields)
+        evidence = {}
         if args.collect_native:
-            pairs = collect_original_pairs(pins)
+            pairs, evidence = collect_original_pairs(pins)
         else:
             pairs = json.loads(args.pairs.read_text(), object_pairs_hook=unique_fields)
         result = compare_pairs(pairs)
         if args.native_origin_pins and not args.collect_native:
-            bind_original_logs(pairs, pins)
+            evidence = bind_original_logs(pairs, pins)
+        if evidence:
+            for row in result:
+                row["original_evidence"] = {
+                    side: evidence[row["writer"], row["scenario"], side]
+                    for side in ("old", "receipt")
+                }
     except (OSError, ValueError, subprocess.SubprocessError, KeyError, TypeError) as error:
         parser.exit(2, f"writer admission comparison refused: {error}\n")
     print(json.dumps({"pairs": result, "original_logs_checked": bool(args.native_origin_pins),

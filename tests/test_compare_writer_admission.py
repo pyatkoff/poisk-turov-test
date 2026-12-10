@@ -1,6 +1,10 @@
 import copy
+import io
 import json
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 from compare_writer_admission import (
     EXPECTED_REASON,
@@ -8,6 +12,7 @@ from compare_writer_admission import (
     bind_original_logs,
     collect_original_pairs,
     compare_pairs,
+    main,
     unique_fields,
 )
 
@@ -172,8 +177,46 @@ class OriginalEvidenceTest(unittest.TestCase):
             bind_original_logs(self.pairs, self.pins[:1], self.api.__getitem__)
 
     def test_collection_compares_all_twelve_pairs_without_saved_input(self):
-        collected = collect_original_pairs(self.pins[::-1], self.api.__getitem__)
+        collected, origins = collect_original_pairs(self.pins[::-1], self.api.__getitem__)
         self.assertEqual(compare_pairs(collected), compare_pairs(self.pairs))
+        self.assertEqual(len(origins), 24)
+        self.assertEqual(origins, bind_original_logs(self.pairs, self.pins, self.api.__getitem__))
+
+    def test_collection_records_exact_original_timestamps_independently_per_side(self):
+        path = "repos/pyatkoff/max-search-bot/actions/jobs/8/logs"
+        lines = self.api[path].splitlines()
+        lines[0] = lines[0].replace("00:00:00.1Z", "00:00:00.1234567Z", 1)
+        self.api[path] = "\n".join(lines)
+        _, origins = collect_original_pairs(self.pins, self.api.__getitem__)
+        self.assertEqual(origins["PRICE", "free_lock", "old"],
+                         {**self.pins[0], "logged_at": "2026-12-10T00:00:00.1234567Z"})
+        self.assertEqual(origins["PRICE", "free_lock", "receipt"]["logged_at"],
+                         "2026-12-10T00:00:00.1Z")
+        first = compare_pairs(self.pairs)[0]
+        self.assertEqual(first["snapshot"], self.pairs[0]["old"]["snapshot"])
+
+    def test_native_cli_reports_both_sources_and_no_release_authority(self):
+        gathered, origins = collect_original_pairs(self.pins, self.api.__getitem__)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            (path / "pins.json").write_text(json.dumps(self.pins))
+            (path / "pairs.json").write_text(json.dumps(gathered))
+            for mode in ("--collect-native", str(path / "pairs.json")):
+                # Inject the same verified fixtures without making a network request.
+                args = ["compare_writer_admission", mode, "--native-origin-pins", str(path / "pins.json")]
+                with patch("sys.argv", args), patch("sys.stdout", new_callable=io.StringIO) as stdout, \
+                        patch("compare_writer_admission.read_native_job",
+                              side_effect=lambda pin, _: self.api[
+                                  f'repos/{pin["repository"]}/actions/jobs/{pin["job_id"]}/logs']):
+                    main()
+                report = json.loads(stdout.getvalue())
+                self.assertIs(report["release_authority"], False)
+                self.assertIs(report["original_logs_checked"], True)
+                self.assertEqual(len(report["pairs"]), 12)
+                for row in report["pairs"]:
+                    for side in ("old", "receipt"):
+                        self.assertEqual(row["original_evidence"][side],
+                                         origins[row["writer"], row["scenario"], side])
 
     def test_collection_refuses_a_decision_from_a_different_job(self):
         path = "repos/pyatkoff/max-search-bot/actions/jobs/8/logs"
