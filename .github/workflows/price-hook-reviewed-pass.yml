@@ -1,4 +1,4 @@
-name: Install the verified PRICE route isolation package without invoking the editor
+name: Install the verified PRICE pending-batch recovery without invoking the editor
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -9,18 +9,18 @@ permissions:
   actions: read
 jobs:
   install:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '7bd198c44d2151549699048dfce1e432e3eb86da'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '8f9fd455340801c0269fb215ae622071a9fbc9b4'
     concurrency:
       group: anytour-scheduled-tour-collector
       cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Fetch the exact package source pinned by merged PR 5469
+      - name: Fetch the exact package source pinned by merged PR 5470
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: 8c5fe813c221203919b8d95768f4dcbfcef07a9e
+          ref: 418d2eb585ccc894ce214d40a6b1d6208c534491
           persist-credentials: false
       - name: Prepare unchanged server connection and host pin
         env:
@@ -54,7 +54,7 @@ jobs:
           bundle="$RUNNER_TEMP/monitor-price-hook.php"
           python3 tools/direct_demand/operations/build-monitor-price-hook.py "$bundle"
           php -l "$bundle"
-          printf '%s  %s\n' a53a482d3f1b50f64e92eae337814ac0c23a2f41f4f7a8c2a261605b507923a8 "$bundle" | sha256sum --check --status
+          printf '%s  %s\n' be7ea6fe9ea8f797372df0b75e4fc9924c08cc2ba5447d0ac15c7580d908ea21 "$bundle" | sha256sum --check --status
           cat > "$RUNNER_TEMP/price-install-lazy.php" <<'PHP'
           <?php
           declare(strict_types=1);
@@ -109,12 +109,12 @@ jobs:
               $path = $base.'/www/anytoour.ru/data/monitor-price-hook.php';
               $app = $base.'/www/app.anytoour.ru';
               $journalPath = $base.'/channel-post-operations/monitor-price-after-collection-v1.jsonl';
-              $expectedOld = '3b5aaafba1b7f3fde254b2b2f6ae8e876a53e65bbbfce749ccc13433b0dc351b';
-              $expectedNew = 'a53a482d3f1b50f64e92eae337814ac0c23a2f41f4f7a8c2a261605b507923a8';
+              $expectedOld = 'a53a482d3f1b50f64e92eae337814ac0c23a2f41f4f7a8c2a261605b507923a8';
+              $expectedNew = 'be7ea6fe9ea8f797372df0b75e4fc9924c08cc2ba5447d0ac15c7580d908ea21';
               $appBaseline = 'e7aa6930f8b39191dd74c3948fa54785a5eb1aed';
               $tailHash = '889c20fbc3ce76cd003b238706a5a2fe318a50186cb570706af3f256aeea1439';
               $bundle = base64_decode($encoded, true);
-              ensurePrice(is_string($bundle) && strlen($bundle) === 1011135 && hash('sha256', $bundle) === $expectedNew
+              ensurePrice(is_string($bundle) && strlen($bundle) === 1016459 && hash('sha256', $bundle) === $expectedNew
                   && preg_match('/const HOOK_RUNTIME_PINS_B64="([A-Za-z0-9+\/=]+)";/', $bundle, $pinsMatch) === 1,
                   'candidate_invalid');
               $pins = json_decode(base64_decode($pinsMatch[1], true), true, 32, JSON_THROW_ON_ERROR);
@@ -149,6 +149,15 @@ jobs:
                   $opened = fstat($journal);
                   ensurePrice($opened['dev'] === $journalStat['dev'] && $opened['ino'] === $journalStat['ino']
                       && priceJournalTail($journal,$evidence) === $tailHash, 'original_journal_changed');
+                  foreach ([
+                      'telegram' => '31fe7fc561c5dff02f02cb7740f1dd19b694af2dded7b954d8cd05bffbb61444',
+                      'max' => '58e7c7dcec57326bacd31a2a2c6d04852d601264adb41947258eaa1c71098a8c',
+                      'all' => '9323144788ec3da003a35c65c9b1e3cab5cbd4ed62fa5a870a868f440221a61a',
+                  ] as $feed => $sha) {
+                      $feedPath=$app.'/feed/hotel-posts-'.$feed.'.xml';
+                      priceNamedFile($feedPath);
+                      ensurePrice(hash_file('sha256',$feedPath)===$sha,'feed_preimage_changed');
+                  }
                   $appHead=priceGit($app,['rev-parse','HEAD']);
                   priceGit($app,['merge-base','--is-ancestor',$appBaseline,$appHead]);
                   ensurePrice($appHead==='e7aa6930f8b39191dd74c3948fa54785a5eb1aed'
@@ -235,11 +244,11 @@ jobs:
           app=pyatkoff/max-search-bot
           phase=main_revision
           trap 'echo "PRICE_INSTALL_GATE_STOP phase=$phase line=$LINENO"' ERR
-          main=7dcf60ef3681621e5228ea7fbee3eb36f9966cf0
+          main=03d782a5ac1f14a384292bb68d1c36cb37fd7bb0
           (( $(date -u +%s) < $(date -u -d '2026-12-11T00:58:30Z' +%s) ))
           test "$(gh api repos/$repo/git/ref/heads/main --jq .object.sha)" = "$main"
           gh api "repos/$repo/contents/.github/workflows/collect-anytour-tours.yml?ref=$main" --jq .content | base64 --decode > "$RUNNER_TEMP/reviewed-price-main.yml"
-          python3 - "$RUNNER_TEMP/reviewed-price-main.yml" '8c5fe813c221203919b8d95768f4dcbfcef07a9e' 'a53a482d3f1b50f64e92eae337814ac0c23a2f41f4f7a8c2a261605b507923a8' <<'PY'
+          python3 - "$RUNNER_TEMP/reviewed-price-main.yml" '418d2eb585ccc894ce214d40a6b1d6208c534491' 'be7ea6fe9ea8f797372df0b75e4fc9924c08cc2ba5447d0ac15c7580d908ea21' <<'PY'
           import pathlib, sys
           lines = [line.strip() for line in pathlib.Path(sys.argv[1]).read_text().splitlines()]
           source, bundle = sys.argv[2:]
@@ -247,13 +256,13 @@ jobs:
           assert lines.count('bundle_sha=' + bundle) == 1, 'production_bundle_in_main_changed'
           assert sum(line.startswith('test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php"') and line.endswith(' = ' + bundle) for line in lines) == 2, 'validated_bundle_in_main_changed'
           PY
-          gh api repos/$app/pulls/1981 | jq -e '.merged and .head.sha=="8c5fe813c221203919b8d95768f4dcbfcef07a9e" and .merge_commit_sha=="53d1ad3f4a785c84d5ea53942ab22fcada73cc0a" and .base.ref=="review/price-feed-tv2458-proof-20261210"' >/dev/null
+          gh api repos/$app/pulls/1982 | jq -e '.merged and .head.sha=="418d2eb585ccc894ce214d40a6b1d6208c534491" and .merge_commit_sha=="498f421eb28fa0fe93ac8b89faeed93b294a81d4" and .base.ref=="review/price-feed-tv2458-proof-20261210"' >/dev/null
           phase=operation_ref
           test "$(gh api repos/$repo/git/ref/heads/ops/price-hook-reviewed-pass-20261117 --jq .object.sha)" = "$GITHUB_SHA"
           phase=exact_main_validation
-          approved=0d94ecb47cf43346f3b5507046ea9113014ea8d5
-          gh api repos/$repo/pulls/5469 | jq -e --arg head "$approved" --arg main "$main" '.merged and .head.sha == $head and .merge_commit_sha == $main and .base.ref == "main"' >/dev/null
-          for ci in 48674481720 48674481750; do
+          approved=6ca45fdf420590e9a5487fe0bc23df14008070b3
+          gh api repos/$repo/pulls/5470 | jq -e --arg head "$approved" --arg main "$main" '.merged and .head.sha == $head and .merge_commit_sha == $main and .base.ref == "main"' >/dev/null
+          for ci in 48677953967 48677953846; do
             gh api "repos/$repo/actions/runs/$ci" | jq -e --arg head "$approved" '.head_sha == $head and .status == "completed" and .conclusion == "success" and .run_attempt == 1' > /dev/null
           done
           for attempt in {1..18}; do
@@ -269,6 +278,7 @@ jobs:
           done
           phase=original_publisher_terminal
           gh api repos/$repo/actions/runs/48676264120 | jq -e '.head_branch == "main" and .event == "workflow_run" and .path == ".github/workflows/collect-anytour-tours.yml" and .status == "completed" and .run_attempt == 1' > /dev/null
+          gh api repos/$repo/actions/runs/48677217136 | jq -e '.head_sha == "ad40db4f02bd1f56ddab695ab30f1c499e256cd1" and .status == "completed" and .conclusion == "success" and .run_attempt == 1' > /dev/null
           phase=wait_for_app_release
           for attempt in {1..36}; do
             ownership="$(gh api "repos/$app/issues/comments/6930365076")"
