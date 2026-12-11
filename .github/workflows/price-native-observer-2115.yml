@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   native:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '46361cb174b0a338a6f61ea080f975626b62d7e0'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'd6fadb738b40bbe907425a26f373e1e7bfe46f2a'
     runs-on: ubuntu-latest
     timeout-minutes: 125
     steps:
@@ -15,7 +15,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          slot=1796945400
+          slot=1796950800
           while :; do
             now=$(date -u +%s)
             remaining=$((slot - now))
@@ -61,7 +61,7 @@ jobs:
           <?php
           declare(strict_types=1);
           
-          const SLOT = 1796945400;
+          const SLOT = 1796950800;
           const HORIZON = 1860;
           const DATA = '/var/www/anytoour/data/www/anytoour.ru/data';
           const RECEIPTS = '/var/www/anytoour/data/hotel-price-monitor';
@@ -88,6 +88,7 @@ jobs:
                       'e5c2024eee2dc5045526d7370e588b5087dd21acae00c6c774741ce3572656c9',
                       'dd4b2c4d152016490284530d95a7e23762cd5b4af92650a370e128ae81e58a39',
                       '3b5aaafba1b7f3fde254b2b2f6ae8e876a53e65bbbfce749ccc13433b0dc351b',
+                      'be7ea6fe9ea8f797372df0b75e4fc9924c08cc2ba5447d0ac15c7580d908ea21',
                       'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
                       '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
                       '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
