@@ -111,7 +111,10 @@ generate()
 
 import csv,html,zipfile,shutil,base64
 E=lambda x:html.escape(str(x),quote=True)
-rub=lambda n:f'{n:,.0f} ₽'.replace(',',' ')
+def rub(n):
+ return f'{n:,.0f} руб.'.replace(',',' ')
+def day(value):
+ return dt.date.fromisoformat(value).strftime('%d.%m.%Y')
 def clean(x):return E(" ".join(html.unescape(re.sub('<[^>]*>',' ',str(x or ''))).split()))
 root=Path('review');root.mkdir(exist_ok=True)
 (root/'hotels').mkdir(exist_ok=True)
@@ -129,7 +132,7 @@ def chart(o):
   bars+=f'''<button title="{d} · {rub(p)}" onclick="this.parentNode.nextElementSibling.textContent=this.title"><i style="height:{p*90/hi:.1f}%"></i>{d[8:]}.{d[5:7]}</button>'''
   t+=f'<tr><td>{d}</td><td>{rub(p)}</td><td>{rub(r["medianPrice"])}</td><td>{rub(r["maxPrice"])}</td><td>{r["observationCount"]}</td></tr>'
  low=min(a,key=lambda r:r['minPrice'])
- summary=f'<p>Минимум за период — <b>{rub(low["minPrice"])}</b> ({E(low["date"])}). Последнее наблюдение — {rub(a[-1]["minPrice"])} ({E(a[-1]["date"])}).</p>' if len(a)>1 else '<p>Пока есть данные только за один день.</p>'
+ summary=f'<p>Минимум за период — <b>{rub(low["minPrice"])}</b> ({day(low["date"])}). Минимум за последний день — {rub(a[-1]["minPrice"])} ({day(a[-1]["date"])}).</p>' if len(a)>1 else '<p>Пока есть данные только за один день.</p>'
  return f'''<section id="history"><h2>История цены тура</h2>{summary}<p>Дней с ценами за последние 90 дней — {len(a)}. Сравниваем один отель, оператора, вылет, номер, питание, длительность и состав туристов. Дни без наблюдений пропущены.</p><div id="hist">{bars}</div><output>{a[-1]['date']} · {rub(a[-1]['minPrice'])}</output><details><summary>Все данные PRICE по дням</summary><div class="scroll"><table><tr><th>Дата</th><th>Мин.</th><th>Медиана</th><th>Макс.</th><th>Набл.</th></tr>{t}</table></div></details></section>'''
 def controls(o):
     when=dt.date.fromisoformat(o['departureDate']).isoformat() if o else ''
@@ -162,7 +165,7 @@ def controls(o):
 def archive_panel(o):
  if not o or not o['series'] or not archived(o):return ''
  return (f'<section><h2>Архив PRICE</h2><p>Это прошлые наблюдения. Для расчёта выберите новые даты.</p>'
-         f'<p>Москва · вылет {E(o["departureDate"])} · {int(o["nights"])} ночей · 2 взрослых<br>'
+         f'<p>Москва · вылет {day(o["departureDate"])} · {int(o["nights"])} ночей · 2 взрослых<br>'
          f'{clean(o["roomType"])} · {clean(meals.get(o["mealId"],"Питание не уточнено"))}</p></section>'+chart(o))
 
 def held(k,title,raw):
@@ -174,11 +177,36 @@ def held(k,title,raw):
         details=f'<p>{clean(evidence["supplier"])} · {clean(evidence["country"])} · {clean(evidence["region"])}</p>'
         details+=f'<p>Источник — Tourvisor, ID {k}. Снимок справочника от 12 декабря 2026 г.</p>'
         if raw and raw['series'] and raw['countryId']==evidence['countryId'] and raw['departureId']==1 and raw['hotelId']==k and not archived(raw):
-            details+=f'<section><h2>Исторические данные</h2><p>Москва · {E(raw["departureDate"])} · {int(raw["nights"])} ночей · 2 взрослых<br>{clean(raw["roomType"])}</p></section>'+chart(raw)
+            details+=f'<section><h2>Исторические данные</h2><p>Москва · {day(raw["departureDate"])} · {int(raw["nights"])} ночей · 2 взрослых<br>{clean(raw["roomType"])}</p></section>'+chart(raw)
         elif raw and raw['countryId']==evidence['countryId'] and raw['departureId']==1 and raw['hotelId']==k:
             details+=archive_panel(raw)
     return doc(title,f'<h1>{E(title)}</h1><div class="note"><h3>{reason}</h3><p>Переход отключён до проверки связи. TV {k}</p></div><article class="info">{details}</article>')
 
+
+def info_sections(info):
+    def group(key):
+        value=info.get(key)
+        return value if isinstance(value,dict) else {}
+    services,meals,facilities=map(group,['services','meals','infrastructure'])
+    blocks=[
+        ('Номера', [('',info.get('roomTypes')),('В номере',services.get('inRoom'))]),
+        ('Пляж', [('',facilities.get('beach'))]),
+        ('Питание', [('Типы питания',meals.get('list')),('Рестораны и расписание',meals.get('description'))]),
+        ('Для детей', [('',services.get('child'))]),
+        ('Территория и развлечения', [('На территории',facilities.get('territory')),('Развлечения',services.get('animation'))]),
+        ('Услуги', [('Бесплатно',services.get('free')),('За дополнительную плату',services.get('servicesPay')),('Другие услуги',services.get('available'))])]
+    result=[]
+    for title,parts in blocks:
+        body=[]
+        for heading,raw in parts:
+            if not isinstance(raw,str):continue
+            entries=[clean(x) for x in re.split(r'(?i)</?(?:li|ul|ol|p|div|br)\b[^>]*>',raw)]
+            lines=list(dict.fromkeys(x for x in entries if x and x not in ('-','—','нет данных')))
+            if not lines:continue
+            if heading:body.append(f'<h3>{heading}</h3>')
+            body.append('<ul>'+''.join(f'<li>{x}</li>' for x in lines)+'</ul>')
+        if body:result.append(f'<details class="hotel-facts"><summary>{title}</summary>{"".join(body)}</details>')
+    return ''.join(result)
 
 def card(k,h,title,o,url):
  country=clean(h['country']['name']);reg=clean((h.get('region') or {}).get('name'))
@@ -191,18 +219,14 @@ def card(k,h,title,o,url):
  sections='<section><h2>Об отеле</h2><p>'+info+'</p></section>' if info else ''
  for key,label in [('place','Расположение'),('address','Адрес'),('repair','Ремонт')]:
   if h.get(key):sections+=f'<p><b>{label}</b> · {clean(h[key])}</p>'
- for key,label in [('roomTypes','Номера'),('meals','Питание'),('services','Услуги'),('infrastructure','Инфраструктура')]:
-  part=(h.get('hotelInformation') or {}).get(key)
-  if isinstance(part,dict):
-   lines=[clean(line) for line in part.values() if isinstance(line,str) and clean(line)]
-   if lines:sections+='<details><summary>'+label+'</summary><p>'+'</p><p>'.join(lines)+'</p></details>'
+ sections+=info_sections(h.get('hotelInformation') or {})
  loc=h.get('coordinates') or {}
  if loc.get('latitude') and loc.get('longitude'):
   sections+=f'<a class="blue" href="https://yandex.ru/maps/?pt={float(loc["longitude"])},{float(loc["latitude"])},pm2blm&amp;z=16">На карте ↗</a>'
  cost='<h2>Туры из Москвы</h2><p>Выберите даты и состав туристов ниже. Свежей цены для карточки пока нет.</p>'
  if o:
   meal=E(o['meal'] or 'Без фильтра питания в поиске')
-  cost=f'''<small>Найдено {o["priceDate"]}</small><br><b class="cost">{rub(o["price"])}</b> за двоих<p>Москва · {o["departureDate"]}<br>Ночей — {o["nights"]} · {meal}<br>{clean(o['roomType'])}</p><small>Минимум PRICE за {o['priceDate']}. Наличие и сборы уточняются в поиске.</small>'''
+  cost=f'''<small>Найдено {day(o["priceDate"])}</small><br><b class="cost">{rub(o["price"])}</b> за двоих<p>Москва · {day(o["departureDate"])}<br>Ночей — {o["nights"]} · {meal}<br>{clean(o['roomType'])}</p><small>Минимум PRICE за {day(o['priceDate'])}. Наличие и сборы уточняются в поиске.</small>'''
  sections+=chart(o)
  raw=prices.get(k)
  if not o and raw and raw['departureId']==1 and str(raw['countryId']) in countries[h['country']['name']]['tourvisorIds']:
