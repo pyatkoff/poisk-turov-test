@@ -28,7 +28,8 @@ test -O "$state/releases"
 test ! -L "$state/dispatch-rolling-price.sh"
 if test -e "$state/dispatch-rolling-price.sh" &&
     ! cmp -s dispatch-rolling-price.sh "$state/dispatch-rolling-price.sh"; then
-    printf '%s  %s\n' 605b9b308023e2b0e4e52c4498d3d6bee3355cd7ef726ee9756642d89bde1212 "$state/dispatch-rolling-price.sh" |
+    # Exact dispatcher staged and activated by PRICE release 83f83d59.
+    printf '%s  %s\n' f7ce6209f6abff9ca7ce5b1583d43a796143a0ba212d5f11b17aa1c1b36e4079 "$state/dispatch-rolling-price.sh" |
         sha256sum --check --status
 fi
 target="$state/releases/$release"
