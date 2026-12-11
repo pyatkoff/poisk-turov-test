@@ -78,7 +78,7 @@ function v2_seo_core_hotel_cohort_records(array $rows,int $limit=500): array
                         'Финальным источником коммерческих параметров остаётся поиск AnyTour.'
                     ]],
                 ],
-                'related_title'=>$countryName.' — туры по месяцам',
+                'related_title'=>'Туры '.[1=>'в Египет',4=>'в Турцию',8=>'на Мальдивы'][$countryId].' по месяцам',
                 'related'=>$related,
                 'internal_links'=>[[
                     'title'=>'Подбор тура',
