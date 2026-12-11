@@ -87,11 +87,15 @@ def route(k,o):
   if o['meal'] in meals.values():q['meals']=o['meal']
  q['searched']=1
  return 'https://anytoour.ru/poisk-turov/?'+u.urlencode(q)
+def archived(o):
+ return (o.get("archiveOnly",False) or o["departureDate"]<=str(today)
+         or o["priceDate"]<str(today-dt.timedelta(days=6)))
+
 def normalize(k,o):
  if not o or k not in m:return None
  c=countries[items[m[k]]['country']['name']]
  if str(o['countryId']) not in c['tourvisorIds'] or o['hotelId']!=k or o['departureId']!=1:return None
- if o['departureDate']<=str(today) or not 1<=o['nights']<=28:return None
+ if archived(o) or o['priceDate']>str(today) or not 1<=o['nights']<=28:return None
  assert all(z['minPrice']<=z['medianPrice']<=z['maxPrice'] and z['minPrice']>0 for z in o['series'])
  return dict(o,meal=meals.get(o['mealId'],''),source='PRICE')
 def generate():
@@ -124,7 +128,9 @@ def chart(o):
   d=E(r['date']);p=r['minPrice']
   bars+=f'''<button title="{d} · {rub(p)}" onclick="this.parentNode.nextElementSibling.textContent=this.title"><i style="height:{p*90/hi:.1f}%"></i>{d[8:]}.{d[5:7]}</button>'''
   t+=f'<tr><td>{d}</td><td>{rub(p)}</td><td>{rub(r["medianPrice"])}</td><td>{rub(r["maxPrice"])}</td><td>{r["observationCount"]}</td></tr>'
- return f'''<section id="history"><h2>История цены тура</h2><p>Дней с ценами за последние 90 дней — {len(a)}. Сравниваем один отель, оператора, вылет, номер, питание, длительность и состав туристов. Дни без наблюдений пропущены.</p><div id="hist">{bars}</div><output>{a[-1]['date']} · {rub(a[-1]['minPrice'])}</output><details><summary>Все данные PRICE по дням</summary><div class="scroll"><table><tr><th>Дата</th><th>Мин.</th><th>Медиана</th><th>Макс.</th><th>Набл.</th></tr>{t}</table></div></details></section>'''
+ low=min(a,key=lambda r:r['minPrice'])
+ summary=f'<p>Минимум за период — <b>{rub(low["minPrice"])}</b> ({E(low["date"])}). Последнее наблюдение — {rub(a[-1]["minPrice"])} ({E(a[-1]["date"])}).</p>' if len(a)>1 else '<p>Пока есть данные только за один день.</p>'
+ return f'''<section id="history"><h2>История цены тура</h2>{summary}<p>Дней с ценами за последние 90 дней — {len(a)}. Сравниваем один отель, оператора, вылет, номер, питание, длительность и состав туристов. Дни без наблюдений пропущены.</p><div id="hist">{bars}</div><output>{a[-1]['date']} · {rub(a[-1]['minPrice'])}</output><details><summary>Все данные PRICE по дням</summary><div class="scroll"><table><tr><th>Дата</th><th>Мин.</th><th>Медиана</th><th>Макс.</th><th>Набл.</th></tr>{t}</table></div></details></section>'''
 def controls(o):
     when=dt.date.fromisoformat(o['departureDate']).isoformat() if o else ''
     nights=o['nights'] if o else 7
@@ -153,6 +159,12 @@ def controls(o):
     };
     </script>""").replace("START_DAY",when).replace("STAY_N",str(nights))
 
+def archive_panel(o):
+ if not o or not o['series'] or not archived(o):return ''
+ return (f'<section><h2>Архив PRICE</h2><p>Это прошлые наблюдения. Для расчёта выберите новые даты.</p>'
+         f'<p>Москва · вылет {E(o["departureDate"])} · {int(o["nights"])} ночей · 2 взрослых<br>'
+         f'{clean(o["roomType"])} · {clean(meals.get(o["mealId"],"Питание не уточнено"))}</p></section>'+chart(o))
+
 def held(k,title,raw):
     evidence=pending.get(k)
     reason='Нет подтверждённого перехода в Search3'
@@ -161,8 +173,10 @@ def held(k,title,raw):
         reason='Нужна привязка Tourvisor к Search3'
         details=f'<p>{clean(evidence["supplier"])} · {clean(evidence["country"])} · {clean(evidence["region"])}</p>'
         details+=f'<p>Источник — Tourvisor, ID {k}. Снимок справочника от 12 декабря 2026 г.</p>'
-        if raw and raw['series'] and raw['countryId']==evidence['countryId'] and raw['departureId']==1 and raw['hotelId']==k and raw['departureDate']>str(today):
+        if raw and raw['series'] and raw['countryId']==evidence['countryId'] and raw['departureId']==1 and raw['hotelId']==k and not archived(raw):
             details+=f'<section><h2>Исторические данные</h2><p>Москва · {E(raw["departureDate"])} · {int(raw["nights"])} ночей · 2 взрослых<br>{clean(raw["roomType"])}</p></section>'+chart(raw)
+        elif raw and raw['countryId']==evidence['countryId'] and raw['departureId']==1 and raw['hotelId']==k:
+            details+=archive_panel(raw)
     return doc(title,f'<h1>{E(title)}</h1><div class="note"><h3>{reason}</h3><p>Переход отключён до проверки связи. TV {k}</p></div><article class="info">{details}</article>')
 
 
@@ -190,6 +204,9 @@ def card(k,h,title,o,url):
   meal=E(o['meal'] or 'Без фильтра питания в поиске')
   cost=f'''<small>Найдено {o["priceDate"]}</small><br><b class="cost">{rub(o["price"])}</b> за двоих<p>Москва · {o["departureDate"]}<br>Ночей — {o["nights"]} · {meal}<br>{clean(o['roomType'])}</p><small>Минимум PRICE за {o['priceDate']}. Наличие и сборы уточняются в поиске.</small>'''
  sections+=chart(o)
+ raw=prices.get(k)
+ if not o and raw and raw['departureId']==1 and str(raw['countryId']) in countries[h['country']['name']]['tourvisorIds']:
+  sections+=archive_panel(raw)
  return doc(title,f'''<h1>{E(title)} <span class="stars">{stars}</span></h1><p>{country} · {reg}{rating}</p><div class="gallery">{gallery}</div><div class="grid"><article class="info">{sections}<p>TV {k} · Search3 {h['id']}</p></article><aside>{cost}<a class="action" href="{E(url)}">{"Смотреть туры" if o else "Открыть стандартный поиск"} →</a>{controls(o)}<small>Окончательная стоимость после выбора рейса и подтверждения тура.</small></aside></div>
  <dialog id="viewer"><img id="photo" alt="Фото отеля"><div class="row"><button id="prev">Назад</button><button id="end">Закрыть</button><button id="next">Далее</button></div></dialog>
  <script>const photos={json.dumps(imgs).replace('<', chr(92)+'u003c')},d=document.querySelector('dialog');let n=0;
@@ -199,10 +216,14 @@ def card(k,h,title,o,url):
 d=load('xml-price.json');stamp=E(d['asOf']);offers=load('selected.json');urls=load('routes.json');checks=load('checks.json')
 assert set(d['ids'])==set(tv)
 prices={o['hotelId']:o for o in d['items']}
+assert len(prices)==len(d['items'])
+for r in prices.values():
+ assert r['hotelId'] in tv and str(today-dt.timedelta(days=89))<=r['priceDate']<=str(today)
+ assert all(str(today-dt.timedelta(days=89))<=p['date']<=r['priceDate'] and 0<p['minPrice']<=p['medianPrice']<=p['maxPrice'] for p in r['series'])
 pending={r['tv']:r for r in load(Path(__file__).with_name('pending.json'))}
 index=[];stats=collections.Counter()
 with open(root/'search3.csv','w',encoding='utf-8-sig',newline='') as f:
- w=csv.writer(f,delimiter=';');w.writerow(['TVID','TG','MAX','Название XML','ID Search3','Отель Search3','Страна','Проверка Search3','Цена PRICE','Вылет','Дата цены','Дней истории','URL','Живая проверка выдачи'])
+ w=csv.writer(f,delimiter=';');w.writerow(['TVID','TG','MAX','Название XML','ID Search3','Отель Search3','Страна','Проверка Search3','Статус PRICE','Цена PRICE','Вылет','Дата цены','Дней истории','URL','Живая проверка выдачи'])
  for k,x in tv.items():
   key=str(k);title=name(x);h=items.get(m.get(k),{});o=offers.get(key);raw=prices.get(k,{})
   valid=h and checks.get(key)=='OK' and urls.get(key)==route(k,o)
@@ -211,11 +232,12 @@ with open(root/'search3.csv','w',encoding='utf-8-sig',newline='') as f:
    if o and o['series']:stats['price']+=1;stats['days']+=len(o['series'])
   else:
    status='Нужна привязка к Search3' if not h else 'Проверить переход';url='';s=held(k,title,raw);stats['hold']+=1
+  if 'id="hist"' in s:stats['archive' if archived(raw) else 'history']+=1
   (root/'hotels'/f'{k}.html').write_text(s)
   label=(rub(o['price']) if o else 'На свои даты') if valid else 'На проверке'
   index.append((0 if k==108 else 1 if valid and o else 2 if valid else 3,title,f'<li><a href="hotels/{k}.html"><b>{E(title)}</b> · {label}<br><small>{clean((h.get("country") or {}).get("name"))} · TV {k} · {status}</small></a></li>'))
-  row=[k,'tg_'+key,'max_'+key if 'max_'+key in mx else '',title,m.get(k),h.get('name'),(h.get('country') or {}).get('name'),status,raw.get('price'),raw.get('departureDate'),raw.get('priceDate'),len(raw.get('series',[])),url,'не проверялась в этом цикле']
+  row=[k,'tg_'+key,'max_'+key if 'max_'+key in mx else '',title,m.get(k),h.get('name'),(h.get('country') or {}).get('name'),status,('Архив' if archived(raw) else 'Наблюдение за 7 дней') if raw else 'Нет наблюдений по условиям за 90 дней',raw.get('price'),raw.get('departureDate'),raw.get('priceDate'),len(raw.get('series',[])),url,'не проверялась в этом цикле']
   w.writerow(["'"+z if isinstance(z,str) and z.lstrip().startswith(('=','+','-','@')) else z for z in row])
 print(stats)
-(root/'index.html').write_text(doc('Каталог AnyTour',f'''<h1>Отели AnyTour</h1><p>Отелей в XML — {len(tv)} · Переходов — {stats['ok']} · С переходом и историей PRICE — {stats['price']} · На проверке — {stats['hold']}</p><p><a class="blue" href="search3.csv">Реестр переходов CSV</a> · <a class="blue" href="xml-price.json">Данные PRICE</a></p><input placeholder="Найти отель, страну или TVID" oninput="for(let li of document.querySelectorAll('li'))li.hidden=!li.textContent.toLowerCase().includes(this.value.toLowerCase())"><ul>'''+''.join(x[2] for x in sorted(index))+'</ul>',''))
+(root/'index.html').write_text(doc('Каталог AnyTour',f'''<h1>Отели AnyTour</h1><p>Отелей в XML — {len(tv)} · Переходов — {stats['ok']} · С переходом и историей PRICE — {stats['price']} · Только архив PRICE — {stats['archive']} · На проверке — {stats['hold']}</p><p><a class="blue" href="search3.csv">Реестр переходов CSV</a> · <a class="blue" href="xml-price.json">Данные PRICE</a></p><input placeholder="Найти отель, страну или TVID" oninput="for(let li of document.querySelectorAll('li'))li.hidden=!li.textContent.toLowerCase().includes(this.value.toLowerCase())"><ul>'''+''.join(x[2] for x in sorted(index))+'</ul>',''))
 shutil.copy('xml-price.json',root/'xml-price.json')
