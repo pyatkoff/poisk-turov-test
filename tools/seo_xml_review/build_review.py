@@ -6,6 +6,15 @@ from urllib.request import urlopen
 import xml.etree.ElementTree as ET
 
 def read(url):
+    from urllib.error import URLError, HTTPError
+    for attempt in range(3):
+        try:
+            return fetch(url)
+        except (URLError,TimeoutError) as e:
+            if attempt==2 or isinstance(e,HTTPError) and e.code<500: raise
+            time.sleep(2**attempt)
+
+def fetch(url):
     with urlopen(url,timeout=25) as f:
         if f.geturl()!=url: raise ValueError('redirect')
         return f.read(12_000_000)
@@ -45,10 +54,15 @@ def setup():
     countries={x['name']:x for x in api(base+'search3-destination-read-v1.php?action=countries&departureId=1')['items']}
     meals={3:'Завтраки',4:'Полупансион',7:'Всё включено',9:'Ультра всё включено'}
     m={};items={}
-    for i in range(0,len(ids),40):
+    from concurrent.futures import ThreadPoolExecutor
+    def fetch_batch(i):
         chunk=ids[i:i+40]
         r=api(base+'hotel-details-read-v1.php?catalog=anytour'+''.join('&legacyHotelIds%5B%5D='+str(k) for k in chunk))
         assert r['source']=='anytour-canonical-catalog' and r['requestedLegacyIds']==chunk
+        return r,chunk
+    with ThreadPoolExecutor(3) as pool:
+        batches=list(pool.map(fetch_batch,range(0,len(ids),40)))
+    for r,chunk in batches:
         for h in r['items']:
             assert h['catalog']=='anytour' and type(h['id']) is int and h['id']>0
             items[h['id']]=h
@@ -56,7 +70,7 @@ def setup():
             k=x['legacyHotelId']
             assert k in chunk and k not in m
             m[k]=x['anytourHotelId']
-        time.sleep(.2)
+
     verified=set(Path(__file__).with_name('verified.txt').read_text().splitlines())
     counts=collections.Counter(m.values())
     m={k:v for k,v in m.items() if v in items and counts[v]==1 and sig(k) in verified and items[v]['country']['name'] in countries}
