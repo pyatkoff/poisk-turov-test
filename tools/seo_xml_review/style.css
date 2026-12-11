@@ -14,3 +14,14 @@ aside:has(.options) > h2 {margin-top:0}
 aside:not(:has(.cost)):has(.options) > a.action {order:2;background:#eef5ff;color:var(--b);font-size:14px;padding:11px}
 aside:not(:has(.cost)):has(.options) {display:flex;flex-direction:column}
 aside .options button {order:0}
+.hotel-facts h3{margin:18px 0 6px;font-size:15px}
+.hotel-facts ul{margin:10px 0 0;padding-left:1.25em}
+.hotel-facts li{list-style:disc;border:0;padding:3px 0;overflow-wrap:anywhere}
+.hotel-facts li::marker{color:var(--b)}
+.hotel-facts summary{font-size:17px}
+.hotel-facts summary{display:flex;align-items:center;justify-content:space-between}
+.hotel-facts summary::-webkit-details-marker{display:none}
+.hotel-facts summary::after{content:'+';color:var(--b);font-size:21px}
+.hotel-facts[open] summary::after{content:'−'}
+.hotel-facts li{list-style:none;position:relative}
+.hotel-facts li::before{content:'';position:absolute;left:-15px;top:.82em;width:5px;height:5px;border-radius:50%;background:#437bdd}
