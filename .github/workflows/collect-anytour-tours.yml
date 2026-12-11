@@ -418,7 +418,7 @@ jobs:
               'eacf5ee648746124aab9d3e219fa018c58dd3ce02596c59224691c40d938b204',
               'eeda94c09b4b42803d4d4cfb3df87d3678b57f12bc9edecb1c1af5f9def75fa6',
               '975b8556aa27b249b4cf10de40a9818f2b6e49b22c845e5839588d6a51ae6431',
-              '8c1547fc75d5d8862eea13da152fb0a82c7e3bc6553ac346ec47f8f994711f69',
+              'fcb00ee66e92658826dab3d0925373137d936dbb93fdebff8a4790ead98d54dd',
           ):
               raise SystemExit('native_observer_recipe_changed')
           print(slot)
@@ -611,7 +611,7 @@ jobs:
           app=pyatkoff/max-search-bot
           test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
           bundle_sha=be7ea6fe9ea8f797372df0b75e4fc9924c08cc2ba5447d0ac15c7580d908ea21
-          previous_bundle_sha=3b5aaafba1b7f3fde254b2b2f6ae8e876a53e65bbbfce749ccc13433b0dc351b
+          previous_bundle_sha=a53a482d3f1b50f64e92eae337814ac0c23a2f41f4f7a8c2a261605b507923a8
           handoff="$(gh api "repos/$app/issues/comments/7336465222")"
           standing="${PRICE_STANDING_SHA256:-}"
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]

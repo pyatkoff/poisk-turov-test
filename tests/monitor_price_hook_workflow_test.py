@@ -119,7 +119,7 @@ class ExistingCollectorHook(unittest.TestCase):
             '5da1fb87b4794641ef829ccce956bdac3d6250bbac0359456a66c4b6ce9a2111',
             'e5c2024eee2dc5045526d7370e588b5087dd21acae00c6c774741ce3572656c9',
             'dd4b2c4d152016490284530d95a7e23762cd5b4af92650a370e128ae81e58a39',
-            '3b5aaafba1b7f3fde254b2b2f6ae8e876a53e65bbbfce749ccc13433b0dc351b',
+            'a53a482d3f1b50f64e92eae337814ac0c23a2f41f4f7a8c2a261605b507923a8',
             'be7ea6fe9ea8f797372df0b75e4fc9924c08cc2ba5447d0ac15c7580d908ea21',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
@@ -648,7 +648,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = '3b5aaafba1b7f3fde254b2b2f6ae8e876a53e65bbbfce749ccc13433b0dc351b'
+        prior = 'a53a482d3f1b50f64e92eae337814ac0c23a2f41f4f7a8c2a261605b507923a8'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -685,7 +685,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         command = json.loads(self.ssh_log.read_text())[-1]
         self.assertIn(f"-lt '{expiry}'", command)
         self.assertIn(f"--native-receipt '{self.receipt}' '{self.head}' '{digest}'", command)
-        previous = '3b5aaafba1b7f3fde254b2b2f6ae8e876a53e65bbbfce749ccc13433b0dc351b'
+        previous = 'a53a482d3f1b50f64e92eae337814ac0c23a2f41f4f7a8c2a261605b507923a8'
         self.assertIn(f"""test "$installed_bundle" = '{self.bundle}' || test "$installed_bundle" = '{previous}';""", command)
 
     def test_only_exact_isolated_app_pr_checks_can_run_with_standing_price(self):
