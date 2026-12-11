@@ -9,8 +9,8 @@ function v2_seo_core_resort_month_links(string $countrySlug,string $countryName,
         'september'=>'Сентябрь','october'=>'Октябрь','november'=>'Ноябрь','december'=>'Декабрь',
     ];
     $links=[
-        ['label'=>'Все туры в '.$countryName,'href'=>'/country/'.$countrySlug.'/'],
-        ['label'=>'Туры в '.$regionName,'href'=>'/country/'.$countrySlug.'/'.$regionSlug.'/'],
+        ['label'=>$countryName.' — все туры','href'=>'/country/'.$countrySlug.'/'],
+        ['label'=>$regionName.' — туры и отели','href'=>'/country/'.$countrySlug.'/'.$regionSlug.'/'],
     ];
     foreach($months as $slug=>$label){
         $links[]=['label'=>$regionName.' — '.$label,'href'=>'/country/'.$countrySlug.'/'.$regionSlug.'/'.$slug.'/'];
@@ -52,22 +52,22 @@ function v2_seo_core_resort_cohort_records(array $rows,int $limit=80): array
             'status'=>'approved','path'=>$basePath,'type'=>'resort',
             'data'=>[
                 'name'=>$regionName,
-                'title'=>'Туры в '.$regionName.' — отдых в '.$countryName.' и подбор тура | AnyTour',
-                'description'=>'Подберите тур в '.$regionName.': сравните даты, отели и варианты поездки, а также туры по месяцам в AnyTour.',
-                'h1'=>'Туры в '.$regionName,
+                'title'=>$regionName.', '.$countryName.' — туры и отели | AnyTour',
+                'description'=>$regionName.', '.$countryName.' — сравните отели, даты вылета и продолжительность отдыха. Проверьте стоимость тура в поиске AnyTour.',
+                'h1'=>$regionName.' — туры и отели',
                 'eyebrow'=>$countryName.' · курорты AnyTour',
-                'intro'=>$regionName.' — одно из направлений '.$countryName.' в каталоге AnyTour. На странице можно перейти к актуальному поиску туров, сравнить поездку по месяцам и выбрать подходящий отель без фиксации меняющихся цен и наличия в постоянном тексте.',
+                'intro'=>'Сравните отели и даты поездки. Если планы гибкие, выберите месяц и проверьте, как меняется стоимость тура при переносе вылета на несколько дней.',
                 'breadcrumbs'=>[
                     ['label'=>'Главная','href'=>'/'],
                     ['label'=>$countryName,'href'=>'/country/'.$countrySlug.'/'],
                     ['label'=>$regionName],
                 ],
                 'sections'=>[
-                    ['id'=>'choose-tour','title'=>'Как выбрать тур в '.$regionName,'paragraphs'=>[
+                    ['id'=>'choose-tour','title'=>'Как выбрать тур','paragraphs'=>[
                         'Сначала определите город вылета, даты и продолжительность поездки. Затем сравните доступные отели и состав конкретных предложений в поиске AnyTour.',
                         'Стоимость и наличие меняются, поэтому актуальные коммерческие параметры нужно проверять непосредственно перед заявкой.'
                     ]],
-                    ['id'=>'choose-month','title'=>'Туры в '.$regionName.' по месяцам','paragraphs'=>[
+                    ['id'=>'choose-month','title'=>'Как выбрать месяц поездки','paragraphs'=>[
                         'Если даты ещё не выбраны, используйте месячные страницы направления. Они связывают курорт с календарём поездки и помогают перейти к поиску на нужный период.',
                         'Месячная навигация остаётся постоянной, а цены и доступность подставляются только из актуальных данных.'
                     ]],
@@ -76,7 +76,7 @@ function v2_seo_core_resort_cohort_records(array $rows,int $limit=80): array
                         'Финальный выбор делайте по актуальной выдаче, потому что набор доступных вариантов может меняться.'
                     ]],
                 ],
-                'related_title'=>'Туры в '.$regionName.' по месяцам',
+                'related_title'=>$regionName.' — туры по месяцам',
                 'related'=>$related,
                 'internal_links'=>[[
                     'title'=>'Подбор тура',
