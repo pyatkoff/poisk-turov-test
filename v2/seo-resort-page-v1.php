@@ -31,7 +31,7 @@ function v2_seo_render_resort(array $record): void
     }
 
     $rawPage = is_array($record['data'] ?? null) ? $record['data'] : [];
-    $resortName = trim((string)($rawPage['name'] ?? '')) ?: 'этот курорт';
+    $resortName = trim((string)($rawPage['name'] ?? '')) ?: 'Курорт';
     $page = v2_seo_page_contract($rawPage);
     $context = sp_context($path, $page['title'], $page['description']);
     if ($status !== 'approved') {
@@ -46,7 +46,7 @@ function v2_seo_render_resort(array $record): void
         $page['h1'],
         $page['intro'],
         v2_seo_search_handoff_url('/poisk-turov/', $page['search_state']),
-        'Подобрать тур в ' . $resortName
+        'Подобрать тур'
     );
 
     echo '<main class="sp-main sp-seo-editorial-page sp-resort-page">';
@@ -72,7 +72,7 @@ function v2_seo_render_resort(array $record): void
         : [];
 
     if ($offers) {
-        echo '<section class="sp-card sp-offer-snapshot"><h2>Актуальные туры в '.sp_e($resortName).'</h2>';
+        echo '<section class="sp-card sp-offer-snapshot"><h2>'.sp_e($resortName).' — актуальные туры</h2>';
         echo '<p>Предложения собраны из свежих ценовых наблюдений AnyTour. Стоимость и доступность перепроверяются в поиске перед заявкой.</p>';
         echo '<div class="sp-offer-list">';
         foreach ($offers as $offer) {
@@ -89,7 +89,7 @@ function v2_seo_render_resort(array $record): void
             echo '<article class="sp-offer-item">';
             echo '<h3>'.sp_e($hotel).'</h3>';
             echo '<div class="sp-offer-meta">';
-            if ($departure !== '') echo '<span class="sp-offer-fact">Вылет из '.sp_e($departure).'</span>';
+            if ($departure !== '') echo '<span class="sp-offer-fact">Город вылета — '.sp_e($departure).'</span>';
             echo '<span class="sp-offer-fact">'.sp_e($date).'</span>';
             echo '<span class="sp-offer-fact">'.sp_e((string)$nights).' ночей</span>';
             echo '</div>';
@@ -100,7 +100,7 @@ function v2_seo_render_resort(array $record): void
         echo '</div></section>';
     }
 
-    echo v2_seo_render_price_calendar($priceCalendar, $page['search_state'], 'Цены на туры в ' . $resortName . ' по датам вылета');
+    echo v2_seo_render_price_calendar($priceCalendar, $page['search_state'], $resortName . ' — цены по датам вылета');
 
     $links = [];
     foreach ($page['related'] as $link) {
