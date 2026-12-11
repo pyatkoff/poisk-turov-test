@@ -172,11 +172,13 @@ try {
             $xml = @file_get_contents($feedPath, false, null, 0, V2_PUBLISHED_FEED_MAX_BYTES + 1);
             if ($xml !== false) {
                 $feedGaps = v2_published_feed_price_gaps($xml, $eligibleHotelIds);
-                $publicationPriority[1] = ($feedGaps ?? []) + $publicationPriority[1];
             }
         }
     }
-    $passTargets=v2_seasonal_gap_pass_targets($executionTargets,v2_top500_execution_targets($gapTargets),$budget,$gapReserve,$onlyMonth,$onlyCountry,$missingPrices,$publicationPriority);
+    $passTargets = v2_seasonal_gap_pass_targets(
+        $executionTargets, v2_top500_execution_targets($gapTargets), $budget, $gapReserve,
+        $onlyMonth, $onlyCountry, $missingPrices, $publicationPriority, $feedGaps ? [1 => $feedGaps] : [],
+    );
     $selectedFeedGaps = [];
     if ($feedGaps) {
         foreach ($passTargets as $target) {

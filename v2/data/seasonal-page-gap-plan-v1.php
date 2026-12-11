@@ -89,23 +89,37 @@ function v2_seasonal_page_gap_plan(array $records, array $departures, array $fre
 }
 
 /** The gap reserve is part of the existing pass budget, not additional searches. */
-function v2_seasonal_gap_pass_targets(array $hotelTargets,array $gapTargets,int $budget,int $reserve=8,string $onlyMonth='',int $onlyCountry=0,array $hotelsWithoutPrice=[],array $priorityMissingHotels=[]):array
-{
+function v2_seasonal_gap_pass_targets(
+    array $hotelTargets,
+    array $gapTargets,
+    int $budget,
+    int $reserve = 8,
+    string $onlyMonth = '',
+    int $onlyCountry = 0,
+    array $hotelsWithoutPrice = [],
+    array $priorityMissingHotels = [],
+    array $publishedFeedGaps = [],
+): array {
     if($budget<1||$budget>100||$reserve<0||$reserve>8)throw new InvalidArgumentException('invalid gap budget');
     $accept=static fn(array $t):bool=>($onlyMonth===''||$t['month']===$onlyMonth)&&($onlyCountry===0||(int)$t['country_id']===$onlyCountry);
     $hotelTargets=array_values(array_filter($hotelTargets,$accept));$gapTargets=array_values(array_filter($gapTargets,$accept));
     $gapCount=min(count($gapTargets),$reserve,max(0,$budget-($hotelTargets?1:0)));
     $hotelBudget = $budget - $gapCount;
     if ($hotelsWithoutPrice && $hotelBudget > 1) {
-        $hotelTargets = v2_prioritize_missing_hotel_prices($hotelTargets, $hotelsWithoutPrice, $hotelBudget, $priorityMissingHotels);
+        $hotelTargets = v2_prioritize_missing_hotel_prices($hotelTargets, $hotelsWithoutPrice, $hotelBudget, $priorityMissingHotels, $publishedFeedGaps);
     }
     return array_merge(array_slice($gapTargets,0,$gapCount),array_slice($hotelTargets,0,$hotelBudget));
 }
 
 /** Reserve up to half of the hotel slots for a first price. Keep retained search IDs first
  * and the original all-month order for the rest. Never split a physical supplier search. */
-function v2_prioritize_missing_hotel_prices(array $targets, array $missing, int $budget, array $priorityMissingHotels = []): array
-{
+function v2_prioritize_missing_hotel_prices(
+    array $targets,
+    array $missing,
+    int $budget,
+    array $priorityMissingHotels = [],
+    array $publishedFeedGaps = [],
+): array {
     $first = [];
     $candidates = [];
     foreach ($targets as $index => $target) {
@@ -119,6 +133,16 @@ function v2_prioritize_missing_hotel_prices(array $targets, array $missing, int 
     $slots = intdiv(max(0, $budget - count($first)), 2);
     usort($candidates, static fn(int $a, int $b): int =>
         strcmp($targets[$a]['date_from'], $targets[$b]['date_from']) ?: ($a <=> $b));
+    if ($publishedFeedGaps && $slots > 0) {
+        $selected = v2_select_price_coverage_batches($targets, $candidates, $missing, $publishedFeedGaps, $slots);
+        foreach ($selected as $index) {
+            $first[$index] = $targets[$index];
+            foreach ($targets[$index]['hotel_ids'] as $id) {
+                unset($missing[$targets[$index]['departure_id']][$id]);
+            }
+        }
+        $slots -= count($selected);
+    }
     $priorityPasses = $priorityMissingHotels === [] ? [null] : [$priorityMissingHotels, null];
     foreach ($priorityPasses as $priorityByDeparture) {
         foreach ($candidates as $index) {
@@ -136,6 +160,46 @@ function v2_prioritize_missing_hotel_prices(array $targets, array $missing, int 
         }
     }
     return array_values($first + $targets);
+}
+
+/** Use the existing date and queue order to break ties between equally useful searches. */
+function v2_select_price_coverage_batches(
+    array $targets,
+    array $candidates,
+    array $missing,
+    array $publishedFeedGaps,
+    int $slots,
+): array {
+    $uncovered = [];
+    foreach ($publishedFeedGaps as $departure => $hotelIds) {
+        $uncovered[$departure] = array_intersect_key($hotelIds, $missing[$departure] ?? []);
+    }
+    $matches = [];
+    foreach ($candidates as $index) {
+        $target = $targets[$index];
+        $ids = array_intersect_key(array_flip($target['hotel_ids']), $uncovered[$target['departure_id']] ?? []);
+        if ($ids) $matches[$index] = $ids;
+    }
+
+    $selected = [];
+    while (count($selected) < $slots && $matches) {
+        $bestIndex = null;
+        $bestGain = 0;
+        foreach ($matches as $index => $ids) {
+            $departure = $targets[$index]['departure_id'];
+            $gain = count(array_intersect_key($ids, $uncovered[$departure]));
+            if ($gain > $bestGain) {
+                $bestIndex = $index;
+                $bestGain = $gain;
+            }
+        }
+        if ($bestIndex === null) break;
+        $selected[] = $bestIndex;
+        $departure = $targets[$bestIndex]['departure_id'];
+        $uncovered[$departure] = array_diff_key($uncovered[$departure], $matches[$bestIndex]);
+        unset($matches[$bestIndex]);
+    }
+    return $selected;
 }
 
 /** Preserve existing hotel-ID search parameters; gap targets use verified scope. */
