@@ -2,7 +2,7 @@
 
 First derive/retain the checked artifact without SSH secrets. The publisher then
 rechecks provenance and exact derived bytes before any server write. Only bounded
-route-discovery and public-review literals change; supplier APIs stay put.
+preview routes are eligible. Design 2.1 derives a search-only bundle; supplier APIs stay put.
 """
 from __future__ import annotations
 import copy
@@ -19,11 +19,13 @@ import subprocess
 import sys
 import tarfile
 import zipfile
-from search3_v17_preview_remote import EARLY_INTENT_PINS, INVARIANTS, NEXT_PUBLIC_ROUTE_COUNTS, Preview, ROUTE, digest, inventory, json_bytes, need, route_transform, verify
+from search3_v17_preview_remote import DESIGN21_PINS, EARLY_INTENT_PINS, INVARIANTS, NEXT_PUBLIC_ROUTE_COUNTS, Preview, ROUTE, digest, inventory, json_bytes, need, route_transform, verify
 
 PREFIX = '/create-search3-next-preview '
 EARLY_INTENT_PREFIX = '/create-search3-early-intent-preview '
 EARLY_INTENT_ISSUE = 4709
+DESIGN21_ISSUE = 1646
+DESIGN21_PREFIX = '/create-search3-design-21-preview '
 OLD_ROUTE = '/_preview/search3-site-candidate/'
 REPO = 'pyatkoff/poisk-turov-test'
 RELEASE = 'release/search3-production-ready-v1'
@@ -38,17 +40,24 @@ def checked_request(event, env):
     need(event.get('sender', {}).get('id') == 226193297 and event['sender'].get('login') == 'pyatkoff', 'sender_identity')
     need(env.get('GITHUB_EVENT_NAME') == 'issue_comment' and event.get('action') == 'created', 'new_command_only')
     issue = event.get('issue', {}); c = event.get('comment', {})
-    need(issue.get('number') in (4217, EARLY_INTENT_ISSUE) and 'pull_request' not in issue, 'coordination_only')
+    need(issue.get('number') in (4217, EARLY_INTENT_ISSUE, DESIGN21_ISSUE) and 'pull_request' not in issue, 'coordination_only')
     early_intent = issue['number'] == EARLY_INTENT_ISSUE
-    prefix = EARLY_INTENT_PREFIX if early_intent else PREFIX
+    design21 = issue['number'] == DESIGN21_ISSUE
+    prefix = DESIGN21_PREFIX if design21 else EARLY_INTENT_PREFIX if early_intent else PREFIX
     need(c.get('user', {}).get('id') == 226193297 and c.get('author_association') == 'OWNER', 'comment_owner')
     body = c.get('body', '')
     need(isinstance(body, str) and body.startswith(prefix) and '\n' not in body and '\r' not in body, 'command_syntax')
     parts = body[len(prefix):].split(' ')
+    if design21:
+        need(len(parts) == 5 and re.fullmatch('[a-f0-9]{40}', parts[-1])
+             and parts.pop() == env.get('GITHUB_SHA'), 'design21_control_sha')
     need(len(parts) == 4 and all(re.fullmatch('[0-9a-f]{40}', x) for x in parts[:2])
          and all(re.fullmatch('[1-9][0-9]{0,14}', x) for x in parts[2:]), 'exact_pins')
     q = {'source_sha': parts[0], 'release_sha': parts[1], 'build_run': int(parts[2]),
          'artifact_id': int(parts[3]), 'deploy_run': int(env['GITHUB_RUN_ID']), 'attempt': 1}
+    if design21:
+        need(all(q[k] == DESIGN21_PINS[k] for k in ('source_sha', 'release_sha', 'build_run', 'artifact_id')),
+             'design21_source_pins')
     if early_intent:
         need(all(q[k] == EARLY_INTENT_PINS[k] for k in ('source_sha', 'build_run', 'artifact_id')),
              'early_intent_pins')
@@ -59,6 +68,17 @@ def derive(source, output, request, zip_digest, preview=Preview.NEXT, *, origina
     """Input is the original artifact already verified by prepare_zip()."""
     need(not output.exists(), 'derived_output_exists')
     source_payload = source / 'payload'
+    if preview is Preview.DESIGN21:
+        from design21.build import build
+        need(zip_digest == DESIGN21_PINS['source_ZIP_sha256'] and
+             all(request[k] == v for k, v in DESIGN21_PINS.items()
+                 if k not in ('source_ZIP_sha256', 'payload_sha256')), 'design21_source')
+        need(inventory(source_payload) == original_files, 'design21_original_inventory')
+        (output / 'control').mkdir(parents=True)
+        build(source_payload, output / 'payload')
+        files = inventory(output / 'payload')
+        return package(source, output, request, zip_digest, preview, files, route_transform(files, preview))
+
     if preview is Preview.EARLY_INTENT:
         visual = source_payload / 'visual-search'
         need(visual.is_dir() and not visual.is_symlink(), 'missing_next_visual_source')
@@ -90,6 +110,10 @@ def derive(source, output, request, zip_digest, preview=Preview.NEXT, *, origina
     files = inventory(output / 'payload', forbidden_bytes=OLD_ROUTE.rstrip('/').encode())
     need(previous.keys() - removed == files.keys()
          and {n for n in files if files[n] != previous[n]} == changed, 'unexpected_payload_delta')
+    return package(source, output, request, zip_digest, preview, files, transform)
+
+
+def package(source, output, request, zip_digest, preview, files, transform):
     m = json.loads((source / 'control/manifest.json').read_bytes())
     invariants = {**INVARIANTS, 'preview_lead_path': preview.route + 'preview-lead-disabled.php'}
     m.update(target=preview.stem + '-preview', route=preview.route, invariants=invariants,
@@ -135,6 +159,9 @@ def render_search_markers(route, preview=Preview.NEXT):
 
 
 def render_checks(root, preview=Preview.NEXT):
+    if preview is Preview.DESIGN21:
+        from design21.checks import offline
+        return offline(root / 'payload', preview.route)
     # Build job only, before SSH secrets. The source is already isolated.
     php = "$_SERVER['DOCUMENT_ROOT']=$argv[1]; $_SERVER['HTTP_HOST']='anytoour.ru'; $_SERVER['SCRIPT_NAME']=$argv[2]; include $argv[3];"
     empty = root / 'empty-document-root'; empty.mkdir()
@@ -173,6 +200,10 @@ def authorized():
     need(fresh.get('body') == event['comment']['body'] and fresh.get('user', {}).get('id') == 226193297, 'command_revoked')
     tree, zip_hash = verify_provenance(api, q, env['GITHUB_SHA'])
     preview = Preview.EARLY_INTENT if event['issue']['number'] == EARLY_INTENT_ISSUE else Preview.NEXT
+    if event['issue']['number'] == DESIGN21_ISSUE:
+        preview = Preview.DESIGN21
+        need(tree == DESIGN21_PINS['source_tree'] and zip_hash == DESIGN21_PINS['source_ZIP_sha256'],
+             'design21_artifact_identity')
     if preview is Preview.EARLY_INTENT:
         need(tree == EARLY_INTENT_PINS['source_tree'] and zip_hash == EARLY_INTENT_PINS['source_ZIP_sha256'],
              'early_intent_artifact_identity')
@@ -192,13 +223,16 @@ def prepare():
     (retained / 'next-preview.tar.gz').write_bytes(archive)
     (retained / 'request.json').write_bytes(json_bytes(ready))
     derived_files = inventory(work / 'derived/payload')
-    changed = sorted(n for n in derived_files if derived_files[n] != original_files[n])
+    changed = sorted(n for n in derived_files if derived_files[n] != original_files.get(n))
     print(json.dumps({'status': 'prepared_not_published', 'route': preview.route, 'archive_sha256': ready['archive_sha256'], 'changed_payload_files': changed}))
 
 
 def live_checks(files, preview=Preview.NEXT):
     from search3_preview_publish import http
     base = preview.route
+    if preview is Preview.DESIGN21:
+        from design21.checks import online
+        return online(http, files, base)
     for route in ('', 'poisk-turov/', 'poisk-turov-old/', 'country/', 'country/turkey/', 'hot/', 'contacts/', 'rb/', 'how-to-buy/'):
         status, html = http(base + route)
         need(status == 200 and render_robots_marker(route) in html, 'live_route:' + route)
@@ -294,10 +328,10 @@ def publish():
         source = Path(__file__).with_name('search3_v17_preview_remote.py').read_bytes()
         def remote(action, request):
             shell = 'python3 - ' + shlex.quote(action) + ' ' + shlex.quote(json.dumps(request, separators=(',', ':')))
-            if preview is Preview.EARLY_INTENT:
-                shell += ' early-intent'
+            if preview in (Preview.EARLY_INTENT, Preview.DESIGN21):
+                shell += ' ' + preview.value
             return json.loads(command(['ssh', *opts, user + '@' + host, shell], source, 180))
-        if preview is Preview.EARLY_INTENT:
+        if preview in (Preview.EARLY_INTENT, Preview.DESIGN21):
             before = remote('snapshot', {})
             need(before['target'] is None and before['owner'] is None, 'create_only_target_exists')
             need(http(preview.route)[0] == 404 and http(preview.route + 'poisk-turov/')[0] == 404,
@@ -316,6 +350,11 @@ def publish():
         need(before['target'] is None and before['owner'] is None, 'create_only_target_exists')
         need(api.get('/git/ref/heads/' + RELEASE)['object']['sha'] == q['release_sha'], 'release_changed_before_activation')
         need(api.get('/git/ref/heads/main')['object']['sha'] == os.environ['GITHUB_SHA'], 'main_changed_before_activation')
+        if preview is Preview.DESIGN21:
+            event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_bytes())
+            fresh = api.get('/issues/comments/' + str(event['comment']['id']))
+            need(fresh.get('body') == event['comment']['body'] and fresh.get('user', {}).get('id') == 226193297,
+                 'design21_command_revoked')
         q['archive'] = remote('upload', {})['archive']
         need(re.fullmatch('/tmp/' + re.escape(preview.stem) + r'\.[A-Za-z0-9_-]+\.tar\.gz', q['archive']), 'remote_upload_path')
         command(['scp', *opts, str(work / 'next-preview.tar.gz'), user + '@' + host + ':' + q['archive']])

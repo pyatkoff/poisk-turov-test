@@ -1,0 +1,165 @@
+/* Presentation only. Keep the existing radio controls, labels, dialogs and receipt. */
+(() => {
+  'use strict';
+  const option = '.anex-package-options .anex-pair-option .anex-package-leg > .flight-option-leg, ' +
+                 '.replay21 .anex-pair-option .anex-package-leg > .flight-option-leg';
+  const summary = '.flight-summary > p, .summary-flight-details > p';
+  const time = /^(?:[01]\d|2[0-3]):[0-5]\d(?:\+1)?$/;
+  const number = /^[A-Z0-9А-Я]{2,3}(?:\([A-Z0-9А-Я]{2,3}\))?[ \u00a0-]?\d{1,5}[A-ZА-Я]?$/iu;
+
+  // Match only the observed six-field ANEX format. Preserve the separators verbatim.
+  // Never infer dates, connections, airports, baggage or a fare from this label.
+  function parseLeg(label) {
+    if (!label || label.length > 6000) return null;
+    const sections = label.split(/(\s+\/\s+)/u);
+    const rows = [];
+    for (let i = 0; i < sections.length; i += 2) {
+      const fields = sections[i].split(/(\s+·\s+)/u);
+      if (fields.length !== 11 || !number.test(fields[2]) ||
+          !time.test(fields[4]) || !time.test(fields[6]) ||
+          [fields[0], fields[8], fields[10]].some(v => !v.trim() || /[·/]/u.test(v))) return null;
+      rows.push([fields.slice(0, 3).join(''), ...fields.slice(3), sections[i+1] || '']);
+    }
+    return rows;
+  }
+
+  const slot = ['carrier','separator','from-time','separator','to-time',
+                'separator','origin','separator','destination','separator'];
+  function enhance(host) {
+    if (host.classList.contains('at21-leg')) {
+      if (host.querySelector(':scope > .at21-segment')) return;
+      host.classList.remove('at21-leg');
+    }
+    const isOption = host.matches(option);
+    if (!isOption && (host.childNodes.length !== 3 ||
+        host.firstChild.nodeName !== 'STRONG' ||
+        !/^(?:Туда|Обратно)$/.test(host.firstChild.textContent.trim()) ||
+        host.firstChild.nextSibling.nodeName !== 'BR' ||
+        !(host.closest('.flight-summary')?.querySelector('#anex-package-status') ||
+          host.closest('.application-dialog .summary-flight-details')))) return;
+    if (isOption && host.childNodes.length !== 1) return;
+    const source = host.lastChild;
+    if (!source || source.nodeType !== Node.TEXT_NODE) return;
+    const rows = parseLeg(source.data);
+    if (!rows) return;
+
+    // Split the actual source into inline runs, so textContent and the accessible
+    // name remain complete. No duplicate/hidden copy of the itinerary.
+    const group = document.createDocumentFragment();
+    let remaining = source;
+    for (const fields of rows) {
+      const row = document.createElement('span');
+      row.className = 'at21-segment';
+      fields.forEach((value,i) => {
+        if (!value) return;
+        const field = document.createElement('span');
+        field.className = 'at21-' + slot[i];
+        const tail = value.length < remaining.length ? remaining.splitText(value.length) : null;
+        // Keep the entire carrier code together. Only mark an explicit +1,
+        // without inferring any dates from the ordering of the clock times.
+        const offset = slot[i] === 'carrier' ? value.match(/\s+·\s+/u)?.[0] : null;
+        const cut = offset ? value.indexOf(offset) + offset.length :
+          (slot[i].endsWith('-time') && value.endsWith('+1') ? 5 : 0);
+        if (cut) {
+          const suffix = document.createElement('span');
+          suffix.className = offset ? 'at21-number' : 'at21-day';
+          suffix.append(remaining.splitText(cut));
+          field.append(remaining, suffix);
+        } else field.append(remaining);
+        remaining = tail;
+        row.append(field);
+      });
+      group.append(row);
+    }
+    host.append(group);
+    host.classList.add('at21-leg');
+  }
+
+  function routeFilter(list){
+    if (list.querySelector('.at21-find')) return;
+    const routes=[...list.querySelectorAll('label.anex-pair-option')];
+    if (routes.length<6) return;
+    const groups=new Map();
+    const meta=routes.map(row=>{
+      const first=row.querySelector('.at21-segment');
+      if(!first)return null;
+      const flight=first.querySelector('.at21-carrier').textContent.split('·')[0].trim();
+      const when=first.querySelector('.at21-from-time').textContent;
+      const key=flight.toLowerCase()+'-'+when;
+      if(!groups.has(key))groups.set(key,{name:flight+' · '+when,count:0});
+      groups.get(key).count++;
+      return key;
+    });
+    if(groups.size<2||meta.includes(null))return;
+    const box=document.createElement('div'),select=document.createElement('select'),help=document.createElement('small');
+    box.className='at21-find';help.setAttribute('role','status');
+    select.setAttribute('aria-label','Перевозчик и время первого вылета');
+    select.add(new Option('Все вылеты ('+routes.length+')',''));
+    for(const [key,value] of groups)select.add(new Option(value.name+' ('+value.count+')',key));
+    const details=list.querySelector('details.anex-more-options');
+    const wasOpen=details?.open;
+    const apply=()=>{
+      let kept=-1,matched=0;
+      routes.forEach((row,i)=>{
+        const visible=!select.value||meta[i]===select.value;
+        const chosen=row.querySelector('input:checked');
+        if(!visible&&chosen)kept=i;
+        if(visible)matched++;
+        row.classList.toggle('at21-not-in-group',!visible&&!chosen);
+      });
+      if(details){
+        details.open=select.value?true:wasOpen||!!details.querySelector('input:checked');
+        details.classList.toggle('at21-opened',!!select.value);
+      }
+      help.textContent=kept<0?'':'Найдено '+matched+'. Выбранный вариант №'+(kept+1)+' также оставлен в списке.';
+      help.hidden=!help.textContent;
+    };
+    select.addEventListener('change',apply);
+    list.addEventListener('change',e=>{if(e.target.type==='radio'&&select.value)apply()});
+    help.hidden=true;box.append(select,help);routes[0].before(box);
+  }
+  function duplicatePrices(root){
+    for(const list of root.querySelectorAll('.room-offer-list')){
+      if(list.querySelector('.at21-compare'))continue;
+      const rows=[...list.querySelectorAll('.room-offer-choice')];
+      const info=rows.map(row=>{
+        const text=row.querySelector('[aria-label^="Подробности тура:"]')?.getAttribute('aria-label')||'';
+        return text.replace(/,\s*[\d\s]+\s*₽\s*$/u,'');
+      });
+      const prices=rows.map(r=>r.querySelector('.hotel-room-price strong')?.textContent.trim());
+      if(rows.length<2||!info[0]||info.some(x=>x!==info[0])||prices.some(x=>!x)||new Set(prices).size<2)continue;
+      const hint=document.createElement('div');
+      hint.className='at21-compare';
+      hint.textContent='Даты, питание и оператор совпадают. Причина разницы в цене не указана.';
+      list.prepend(hint);
+      const more=list.querySelector('.room-more-closed');
+      const count=Number(more?.textContent.match(/\d+/)?.[0]);
+      const unit=count%100>=11&&count%100<=14?'вариантов':count%10===1?'вариант':count%10>=2&&count%10<=4?'варианта':'вариантов';
+      if(count&&more)more.textContent='Ещё '+count+' '+unit+' цены';
+    }
+  }
+
+  const selector = option + ', ' + summary;
+  function draw(root = document.getElementById('modal-body')) {
+    if (!root) return;
+    if (root.matches?.(selector)) enhance(root);
+    else root.querySelectorAll(selector).forEach(enhance);
+    root.querySelectorAll('.anex-package-options').forEach(routeFilter);
+    duplicatePrices(root);
+  }
+  // The standalone viewer can call this after updating only a nested list.
+  window.AnyTourFlights21 = Object.freeze({enhance: draw});
+  function mount() {
+    const body = document.getElementById('modal-body');
+    if (!body) return;
+    // Search3 replaces the contents of #modal-body on every quote or dialog change.
+    // Observe just this boundary, never the whole search results tree.
+    new MutationObserver(records=>{
+      if(records.some(r=>r.target===body || [...r.addedNodes].some(n=>n.nodeType===1&&
+        (n.matches('.room-offer-list,.anex-pair-option,.room-offer-choice')||n.querySelector('.room-offer-list,.anex-pair-option')))))draw(body);
+    }).observe(body, {childList:true,subtree:true});
+    draw(body);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount, {once:true});
+  else mount();
+})();

@@ -1,0 +1,122 @@
+/* Keep Search3's native focus, selected/disabled states and price controls. */
+.replay21 #modal-body .anex-package-leg:has(> .at21-leg) {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+.replay21 #modal-body .flight-option-leg.at21-leg {
+  display: block;
+  margin: 0;
+}
+#modal-body .anex-pair-option:has(.at21-leg) {
+  padding: 12px;
+}
+#modal-body .anex-pair-option:has(.at21-leg) .flight-option-caption {
+  min-height: 24px;
+  margin-bottom: 0;
+}
+#modal-body .anex-pair-option:has(.at21-leg) .flight-option-price {
+  margin-top: 0;
+  padding-top: 8px;
+  line-height: 1.35;
+}
+#modal-body .anex-package-leg:has(> .at21-leg) > strong,
+#modal-body p.at21-leg > strong {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: .8125rem;
+  font-weight: 650;
+  color: var(--brand, #2743cb);
+}
+#modal-body .anex-package-leg:has(> .at21-leg) > strong::after,
+#modal-body p.at21-leg > strong::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--line, #dee4ef);
+}
+#modal-body .at21-leg {
+  min-width: 0;
+  text-align: start;
+}
+#modal-body p.at21-leg > br { display: none; }
+#modal-body .at21-leg .at21-segment {
+  display: grid;
+  position: relative;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 2px 12px;
+  padding: 3px 0;
+  min-width: 0;
+  color: var(--ink, #172439);
+  font-size: .8125rem;
+  font-weight: 450;
+  line-height: 1.32;
+  overflow-wrap: anywhere;
+}
+#modal-body .at21-segment + .at21-segment {
+  margin-top: 3px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--line, #dee4ef);
+}
+#modal-body .at21-segment > .at21-carrier {
+  grid-area: 1 / 1 / 2 / -1;
+  align-self: center;
+  justify-self: center;
+  max-width: calc(100% - 9rem);
+  text-align: center;
+  text-wrap: balance;
+  font-weight: 550;
+  color: var(--muted, #52617a);
+}
+#modal-body .at21-segment > :is(.at21-from-time, .at21-to-time) {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  letter-spacing: -.02em;
+  font-size: 1rem;
+  align-self: center;
+}
+#modal-body .at21-carrier > .at21-number {
+  display: inline-block;
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+#modal-body .at21-segment .at21-day {
+  margin-inline-start: .1em;
+  font-size: .75em;
+  vertical-align: super;
+  line-height: 0;
+  color: var(--brand, #2743cb);
+}
+#modal-body .at21-from-time { grid-area: 1 / 1; }
+#modal-body .at21-to-time { grid-area: 1 / 2; text-align: end; }
+#modal-body .at21-origin { grid-area: 2 / 1; }
+#modal-body .at21-destination { grid-area: 2 / 2; text-align: end; }
+#modal-body .at21-segment > .at21-separator {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  white-space: pre;
+  overflow: hidden;
+}
+@supports (container-type: inline-size) {
+  #modal-body .at21-leg { container: flight21 / inline-size; }
+  @container flight21 (max-width: 16rem) {
+    #modal-body .at21-segment > .at21-carrier {
+      grid-row: 3;
+      max-width: 100%;
+      justify-self: start;
+      text-align: start;
+    }
+  }
+}
+.at21-find{margin:0 0 12px;min-width:0;width:100%;display:grid;grid-column:1/-1;gap:6px}
+.at21-find select{width:100%;min-height:44px;background:white;border-radius:12px;border:1px solid #d5deec;color:#2743cb;font-size:.925rem;padding:8px 12px;font-weight:600;cursor:pointer}
+.at21-find small{color:#516681;font-size:.85rem;line-height:1.35}
+.at21-find [hidden],.at21-opened>summary,.anex-package-options .at21-not-in-group{display:none!important}
+#modal-body .at21-compare{color:#4d617b;background:#f3f6fa;font-size:.84rem;line-height:1.45;padding:10px 12px;border-radius:9px;grid-column:1/-1;margin:7px 0}
+#modal-body .at21-segment + .at21-segment .at21-from-time:not(:has(.at21-day))::after{
+ content:'дата не указана';display:block;font-size:.72rem;font-weight:460;color:#657389;letter-spacing:normal
+}

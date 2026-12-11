@@ -8,6 +8,9 @@ on:
       - 'scripts/deploy/search3_v17_preview.py'
       - 'scripts/deploy/search3_v17_preview_remote.py'
       - 'tests/search3_v17_preview_test.py'
+      - 'scripts/deploy/design21/**'
+      - 'tests/search3_design21_test.py'
+      - 'tests/search3_preview_publish_test.py'
   issue_comment:
     types: [created]
 
@@ -19,6 +22,9 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -28,7 +34,24 @@ jobs:
         run: |
           python3 -m py_compile scripts/deploy/search3_v17_preview.py scripts/deploy/search3_v17_preview_remote.py
           python3 tests/search3_v17_preview_test.py -v
+          python3 tests/search3_design21_test.py
           python3 tests/search3_preview_publish_test.py -v
+
+      - name: Verify the pinned Design 2.1 donor and simulate create and rollback
+        if: github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'codex/search3-design-21-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PYTHON'
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, 'scripts/deploy')
+          from search3_preview_publish import Github
+          from search3_v17_preview_remote import DESIGN21_PINS
+          data = Github(os.environ['GH_TOKEN']).download(DESIGN21_PINS['artifact_id'])
+          Path(os.environ['RUNNER_TEMP'], 'design21.zip').write_bytes(data)
+          PYTHON
+          SEARCH3_DESIGN21_ZIP="$RUNNER_TEMP/design21.zip" python3 tests/search3_design21_test.py -v
 
   prepare-next-preview:
     if: >-
@@ -39,7 +62,10 @@ jobs:
       !github.event.issue.pull_request && github.event.comment.user.id == 226193297 &&
       github.event.comment.author_association == 'OWNER' &&
       ((github.event.issue.number == 4217 && startsWith(github.event.comment.body, '/create-search3-next-preview ')) ||
-      (github.event.issue.number == 4709 && startsWith(github.event.comment.body, '/create-search3-early-intent-preview ')))
+      (github.event.issue.number == 4709 && startsWith(github.event.comment.body, '/create-search3-early-intent-preview ')) ||
+      (github.event.issue.number == 1646 && startsWith(github.event.comment.body, '/create-search3-design-21-preview ') &&
+       github.event.action == 'created' && github.run_attempt == 1 && github.actor_id == 226193297 &&
+       github.event.sender.id == 226193297))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -62,6 +88,7 @@ jobs:
       - name: Offline authorization and transaction tests
         run: |
           python3 tests/search3_v17_preview_test.py
+          python3 tests/search3_design21_test.py
           python3 tests/search3_preview_publish_test.py
       - name: Derive checked new-route artifact without SSH credentials
         env:
@@ -71,7 +98,7 @@ jobs:
         id: retain
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: ${{ startsWith(github.event.comment.body, '/create-search3-early-intent-preview ') && 'search3-early-intent' || 'search3-next' }}-ready-${{ github.run_id }}
+          name: ${{ startsWith(github.event.comment.body, '/create-search3-design-21-preview ') && 'search3-design-21' || startsWith(github.event.comment.body, '/create-search3-early-intent-preview ') && 'search3-early-intent' || 'search3-next' }}-ready-${{ github.run_id }}
           path: ${{ runner.temp }}/search3-next-prepare/retained/
           if-no-files-found: error
           retention-days: 30
@@ -97,7 +124,9 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Recheck next preview transaction
-        run: python3 tests/search3_v17_preview_test.py
+        run: |
+          python3 tests/search3_v17_preview_test.py
+          python3 tests/search3_design21_test.py
       - name: Create only the checked preview from retained bytes
         env:
           GH_TOKEN: ${{ github.token }}
@@ -110,7 +139,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: ${{ startsWith(github.event.comment.body, '/create-search3-early-intent-preview ') && 'search3-early-intent' || 'search3-next' }}-deployment-${{ github.run_id }}
+          name: ${{ startsWith(github.event.comment.body, '/create-search3-design-21-preview ') && 'search3-design-21' || startsWith(github.event.comment.body, '/create-search3-early-intent-preview ') && 'search3-early-intent' || 'search3-next' }}-deployment-${{ github.run_id }}
           path: ${{ runner.temp }}/search3-next-publish/evidence.json
           if-no-files-found: warn
           retention-days: 30

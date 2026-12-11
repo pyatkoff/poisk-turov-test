@@ -1,4 +1,4 @@
-"""Create-only transactions for two fixed Search3 preview routes.
+"""Create-only transactions for fixed Search3 preview routes.
 
 No configurable destination, production writes, source execution or overwrite.
 An existing/unknown target requires a separate reviewed update, never takeover.
@@ -20,6 +20,7 @@ from contextlib import contextmanager
 class Preview(Enum):
     NEXT = 'next'
     EARLY_INTENT = 'early-intent'
+    DESIGN21 = 'design-21'
 
     @property
     def stem(self):
@@ -27,7 +28,7 @@ class Preview(Enum):
 
     @property
     def name_on_site(self):
-        return self.stem + '-candidate'
+        return self.stem if self is Preview.DESIGN21 else self.stem + '-candidate'
 
     @property
     def route(self):
@@ -46,6 +47,16 @@ NEXT_PUBLIC_ROUTE_COUNTS = {
     'visual-search/public-entry-v1.php': 3,
     'visual-search/entry-v1.php': 2,
     'visual-search/public-config-v1.js': 2,
+}
+# Accepted NEXT #5431. This profile serves only the exact, separately checked UI.
+DESIGN21_PINS = {
+    'source_sha': '1474c12852fe4e65571b33bc81409f68f7ca4da9',
+    'release_sha': 'b5a7bac09607a0d83b46f9b2adefce3a31bd3513',
+    'source_tree': 'de687a092efbea71a1ba5344bc704841a7eefd50',
+    'build_run': 47658187533,
+    'artifact_id': 15991446282,
+    'source_ZIP_sha256': '2fb6012d35643a8298fd2677391ba9d0e97bf6ea63903ff4111c585de3b4bd1b',
+    'payload_sha256': '7dc6616911d4e687a99ce078b4adcf99f90643696b51bf959e0e5795f880e7f9',
 }
 EARLY_INTENT_PINS = {
     'source_sha': '041b339df4fcddbea8d015919a9de5a0bf3039aa',
@@ -145,6 +156,8 @@ def validate(q, preview=Preview.NEXT):
         need(isinstance(q.get(k), str) and re.fullmatch('[0-9a-f]{64}', q[k]), 'invalid_' + k)
     need(q.get('attempt') == 1, 'no_replay')
     need(type(q.get('file_count')) is int and 0 < q['file_count'] < 10000, 'invalid_file_count')
+    if preview is Preview.DESIGN21:
+        need(all(q.get(k) == v for k, v in DESIGN21_PINS.items()), 'design21_pins')
     if preview is Preview.EARLY_INTENT:
         need(all(q.get(k) == v for k, v in EARLY_INTENT_PINS.items()), 'early_intent_pins')
 
@@ -174,6 +187,12 @@ def verify(root, q, preview=Preview.NEXT):
     need(checksums == ''.join(f'{expected[n]}  ./{n}\n' for n in sorted(expected)).encode(), 'checksums_inventory')
     need(all(p not in expected for p in ('config.php', 'api.php', 'api-v2.php', 'lead-adapter.php',
         'lead-adapter-v2.php', 'lead-bridge-v1.php', 'lead-receiver-v1.php')), 'protected_payload_endpoint')
+    if preview is Preview.DESIGN21:
+        need({n for n in expected if n.endswith('.php')} ==
+             {'poisk-turov/index.php', 'preview-lead-disabled.php'}, 'design21_php_only')
+        need('visual-search/app.js' in expected and 'prototype-search/data.js' in expected,
+             'design21_runtime')
+        return expected
     if preview is Preview.EARLY_INTENT:
         need(not any(name.startswith('visual-search/') for name in expected), 'next_visual_present')
     need(all(p in expected for p in ('.htaccess', 'preview-lead-disabled.php', 'search-page-v2.php',
@@ -209,9 +228,11 @@ class Site:
     def lock(self):
         p = self.parent / ('.' + self.preview.stem + '-lock')
         busy = ['site', 'local', 'v17', 'v18']
-        if self.preview is Preview.EARLY_INTENT:
+        if self.preview in (Preview.EARLY_INTENT, Preview.DESIGN21):
             busy += ['next', 'design-v2']
-        exists = os.path.lexists if self.preview is Preview.EARLY_INTENT else Path.exists
+        if self.preview is Preview.DESIGN21:
+            busy += ['early-intent', 'anex']
+        exists = os.path.lexists if self.preview in (Preview.EARLY_INTENT, Preview.DESIGN21) else Path.exists
         need(not any(exists(self.parent / ('.search3-' + name + '-lock')) for name in busy),
              'existing_preview_busy')
         p.mkdir(mode=0o700)
@@ -231,11 +252,13 @@ class Site:
             else:
                 need(name not in REQUIRED, 'protected_missing'); result[name] = None
         siblings = ['search3-site-candidate', 'search3-candidate', 'search3-local-candidate', 'search3-v17-candidate', 'search3-v18-candidate']
-        if self.preview is Preview.EARLY_INTENT:
+        if self.preview in (Preview.EARLY_INTENT, Preview.DESIGN21):
             siblings += [Preview.NEXT.name_on_site, 'search3-design-v2-candidate']
+        if self.preview is Preview.DESIGN21:
+            siblings += [Preview.EARLY_INTENT.name_on_site, 'search3-anex-candidate']
         for name in siblings:
             p = self.parent / name
-            if self.preview is Preview.EARLY_INTENT:
+            if self.preview in (Preview.EARLY_INTENT, Preview.DESIGN21):
                 need(not p.is_symlink(), 'protected_link')
             result['preview:' + name] = digest(json_bytes(inventory(p))) if p.exists() else None
         return result
@@ -294,7 +317,7 @@ class Site:
                 payload_digest = digest(json_bytes(files))
                 owner = json_bytes({'run': q['deploy_run'], 'source': q['source_sha'],
                     'digest': payload_digest, 'status': 'activated'})
-                if self.preview is Preview.EARLY_INTENT:
+                if self.preview in (Preview.EARLY_INTENT, Preview.DESIGN21):
                     # Prepare a complete owner record before making the directory visible.
                     owner_stage = stage / 'owner.json'
                     owner_stage.write_bytes(owner); owner_stage.chmod(0o600)
@@ -328,7 +351,10 @@ class Site:
         with self.lock():
             need(not self.owner.is_symlink(), 'target_or_owner_link')
             owner = json.loads(self.owner.read_text()) if self.owner.exists() else None
-            recover = self.preview is Preview.EARLY_INTENT and rollback and os.path.lexists(self.target)
+            if self.preview is Preview.DESIGN21 and owner is not None:
+                need(owner.get('status') == 'activated'
+                     and not os.path.lexists(self.receipt(q) / 'result.json'), 'design21_already_finished')
+            recover = self.preview in (Preview.EARLY_INTENT, Preview.DESIGN21) and rollback and os.path.lexists(self.target)
             if owner is None:
                 if not recover:
                     need(self.snapshot() == q['before'], 'outcome_unknown'); return {'status': 'not_activated'}
@@ -336,7 +362,7 @@ class Site:
             else:
                 need(owner.get('run') == q['deploy_run'] and owner.get('source') == q['source_sha'], 'different_owner')
                 expected = owner['digest']
-                if self.preview is Preview.EARLY_INTENT:
+                if self.preview in (Preview.EARLY_INTENT, Preview.DESIGN21):
                     need(self.recorded_activation(q)['digest'] == expected, 'different_activation_digest')
             need(digest(json_bytes(inventory(self.target))) == expected, 'modified_target')
             if rollback:
@@ -357,8 +383,8 @@ class Site:
 
 def main():
     need(len(sys.argv) in (3, 4) and len(sys.argv[2]) < 131072, 'usage')
-    need(len(sys.argv) == 3 or sys.argv[3] == Preview.EARLY_INTENT.value, 'fixed_target')
-    preview = Preview.EARLY_INTENT if len(sys.argv) == 4 else Preview.NEXT
+    need(len(sys.argv) == 3 or sys.argv[3] in (Preview.EARLY_INTENT.value, Preview.DESIGN21.value), 'fixed_target')
+    preview = Preview(sys.argv[3]) if len(sys.argv) == 4 else Preview.NEXT
     action = sys.argv[1]; q = json.loads(sys.argv[2]); site = Site(Path.home() / 'www/anytoour.ru', preview)
     if action == 'snapshot':
         result = site.snapshot()
