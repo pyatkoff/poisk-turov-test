@@ -15,6 +15,11 @@ for($i=1;$i<=520;$i++){
     ];
 }
 $rows[1]['hotel_slug']='hotel-2-10002';
+$sample=array_slice($rows,0,3);
+foreach(['egipet','turciya','maldivy'] as $k=>$alias)$sample[$k]['country_slug']=$alias;
+if(v2_seo_core_hotel_cohort_records($sample)!==v2_seo_core_hotel_cohort_records(array_slice($rows,0,3)))exit(51);
+$sample[0]['country_slug']='turciya';
+if(v2_seo_core_hotel_cohort_records($sample)['count']!==2)exit(52);
 $result=v2_seo_core_hotel_cohort_records($rows,500);
 if(($result['state']??'')!=='review_only_core_hotel_cohort_ready')exit(1);
 if(($result['count']??0)!==500||count($result['records']??[])!==500)exit(2);
