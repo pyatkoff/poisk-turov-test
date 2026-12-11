@@ -163,8 +163,9 @@ try {
         11746, 12170, 14130, 22836, 24744, 27647, 28668, 35313, 42509,
         48795, 61241, 68971, 79323, 108317, 118713,
     ], true)];
+    // The timer may start while the collector and its helper are deployed separately.
     $feedGaps = null;
-    if (!$resumeOnly && !empty($missingPrices[1])) {
+    if (!$resumeOnly && !empty($missingPrices[1]) && function_exists('v2_published_feed_price_gaps')) {
         $eligibleHotelIds = array_intersect_key($missingPrices[1], array_fill_keys($publishedPriorityIds, true));
         $feedPath = dirname(__DIR__, 2).'/app.anytoour.ru/feed/hotel-posts-all.xml';
         if ($eligibleHotelIds && is_file($feedPath) && !is_link($feedPath)) {
