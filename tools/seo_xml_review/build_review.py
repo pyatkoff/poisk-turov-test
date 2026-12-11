@@ -112,7 +112,8 @@ def clean(x):return E(" ".join(html.unescape(re.sub('<[^>]*>',' ',str(x or '')))
 root=Path('review');root.mkdir(exist_ok=True)
 (root/'hotels').mkdir(exist_ok=True)
 shutil.copy('logo.svg',root/'logo.svg')
-css=Path(__file__).with_name('style.css').read_text()
+css=Path(__file__).with_name('style.css').read_text()+'''
+.options{margin:14px 0;width:100%}aside:has(.options[open]){position:static}.options label{display:block;font-size:14px;font-weight:600;min-width:0;margin:10px 0}.options input,.options select{border:1px solid var(--l);border-radius:11px;width:100%;padding:11px;margin:6px 0 0;background:white;min-width:0}.options button{margin-top:14px}.options .row label{flex:1}.options summary{color:var(--b)}.note{margin:18px 0}'''
 (root/'style.css').write_text(css)
 def doc(title,content,up='../'):
  return f'<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>{E(title)} · AnyTour</title><link rel="stylesheet" href="{up}style.css"><body><header><a href="{up}index.html"><img width="125" src="{up}logo.svg" alt="AnyTour"></a><a href="{up}index.html">Каталог отелей</a></header><main><div class="crumb">AnyTour · Проверка карточек · {stamp}</div>'+content+'</main></body></html>'
@@ -124,6 +125,47 @@ def chart(o):
   bars+=f'''<button title="{d} · {rub(p)}" onclick="this.parentNode.nextElementSibling.textContent=this.title"><i style="height:{p*90/hi:.1f}%"></i>{d[8:]}.{d[5:7]}</button>'''
   t+=f'<tr><td>{d}</td><td>{rub(p)}</td><td>{rub(r["medianPrice"])}</td><td>{rub(r["maxPrice"])}</td><td>{r["observationCount"]}</td></tr>'
  return f'''<section id="history"><h2>История цены тура</h2><p>Дней с ценами за последние 90 дней — {len(a)}. Сравниваем один отель, оператора, вылет, номер, питание, длительность и состав туристов. Дни без наблюдений пропущены.</p><div id="hist">{bars}</div><output>{a[-1]['date']} · {rub(a[-1]['minPrice'])}</output><details><summary>Все данные PRICE по дням</summary><div class="scroll"><table><tr><th>Дата</th><th>Мин.</th><th>Медиана</th><th>Макс.</th><th>Набл.</th></tr>{t}</table></div></details></section>'''
+def controls(o):
+    when=dt.date.fromisoformat(o['departureDate']).isoformat() if o else ''
+    nights=o['nights'] if o else 7
+    return ("""<details class="options" """+('' if o else 'open')+"""><summary>Выбрать даты и туристов</summary>
+    <form id="personal"><label>Вылет из Москвы<input required id="start" type="date" value="START_DAY"></label>
+    <div class="row"><label>Ночей<input required id="stay" type="number" min="1" max="28" value="STAY_N"></label>
+    <label>Взрослых<input required id="adults" type="number" min="1" max="6" value="2"></label></div>
+    <label>Детей <select id="kids"><option>0</option><option>1</option><option>2</option><option>3</option></select></label>
+    <div id="ages"></div><button class="action">Рассчитать на мои даты →</button></form></details>
+    <script>
+    const get=id=>document.getElementById(id);
+    get('start').min=new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Moscow'});
+    get('kids').onchange=()=>{
+        get('ages').innerHTML=Array.from({length:Number(get('kids').value)},(_,i)=>
+            '<label>Возраст ребёнка '+(i+1)+' на дату возвращения<input type="number" min="0" max="17" required></label>').join('');
+    };
+    get('personal').onsubmit=e=>{
+        e.preventDefault();
+        let u=new URL(document.querySelector('aside a.action').href), p=u.searchParams;
+        for(let k of ['from','to'])p.set(k,get('start').value);
+        for(let k of ['minNights','maxNights'])p.set(k,get('stay').value);
+        p.set('adults',get('adults').value);
+        let ages=Array.from(document.querySelectorAll('#ages input'),x=>x.value);
+        if(ages.length)p.set('ages',ages.join(','));else p.delete('ages');
+        location.assign(u.href);
+    };
+    </script>""").replace("START_DAY",when).replace("STAY_N",str(nights))
+
+def held(k,title,raw):
+    evidence=pending.get(k)
+    reason='Нет подтверждённого перехода в Search3'
+    details=''
+    if evidence and evidence['feed']==title:
+        reason='Нужна привязка Tourvisor к Search3'
+        details=f'<p>{clean(evidence["supplier"])} · {clean(evidence["country"])} · {clean(evidence["region"])}</p>'
+        details+=f'<p>Источник — Tourvisor, ID {k}. Снимок справочника от 12 декабря 2026 г.</p>'
+        if raw and raw['series'] and raw['countryId']==evidence['countryId'] and raw['departureId']==1 and raw['hotelId']==k and raw['departureDate']>str(today):
+            details+=f'<section><h2>Исторические данные</h2><p>Москва · {E(raw["departureDate"])} · {int(raw["nights"])} ночей · 2 взрослых<br>{clean(raw["roomType"])}</p></section>'+chart(raw)
+    return doc(title,f'<h1>{E(title)}</h1><div class="note"><h3>{reason}</h3><p>Переход отключён до проверки связи. TV {k}</p></div><article class="info">{details}</article>')
+
+
 def card(k,h,title,o,url):
  country=clean(h['country']['name']);reg=clean((h.get('region') or {}).get('name'))
  imgs=[i for i in h.get('images',[]) if i.startswith('https://') and '/main400/' not in i] or [h.get('primaryImage') or tv[k].findtext('picture') or '']
@@ -143,12 +185,12 @@ def card(k,h,title,o,url):
  loc=h.get('coordinates') or {}
  if loc.get('latitude') and loc.get('longitude'):
   sections+=f'<a class="blue" href="https://yandex.ru/maps/?pt={float(loc["longitude"])},{float(loc["latitude"])},pm2blm&amp;z=16">На карте ↗</a>'
- cost='<h2>Туры из Москвы</h2><p>Выберите даты и состав туристов в поиске. Свежей цены для карточки пока нет.</p>'
+ cost='<h2>Туры из Москвы</h2><p>Выберите даты и состав туристов ниже. Свежей цены для карточки пока нет.</p>'
  if o:
   meal=E(o['meal'] or 'Без фильтра питания в поиске')
-  cost=f'''<b class="cost">{rub(o["price"])}</b> за двоих<p>Москва · {o["departureDate"]}<br>Ночей — {o["nights"]} · {meal}<br>{clean(o['roomType'])}</p><small>Минимум PRICE за {o['priceDate']}. Наличие и сборы уточняются в поиске.</small>'''
+  cost=f'''<small>Найдено {o["priceDate"]}</small><br><b class="cost">{rub(o["price"])}</b> за двоих<p>Москва · {o["departureDate"]}<br>Ночей — {o["nights"]} · {meal}<br>{clean(o['roomType'])}</p><small>Минимум PRICE за {o['priceDate']}. Наличие и сборы уточняются в поиске.</small>'''
  sections+=chart(o)
- return doc(title,f'''<h1>{E(title)} <span class="stars">{stars}</span></h1><p>{country} · {reg}{rating}</p><div class="gallery">{gallery}</div><div class="grid"><article class="info">{sections}<p>TV {k} · Search3 {h['id']}</p></article><aside>{cost}<a class="action" href="{E(url)}">Смотреть туры →</a><small>Окончательная стоимость после выбора рейса и подтверждения тура.</small></aside></div>
+ return doc(title,f'''<h1>{E(title)} <span class="stars">{stars}</span></h1><p>{country} · {reg}{rating}</p><div class="gallery">{gallery}</div><div class="grid"><article class="info">{sections}<p>TV {k} · Search3 {h['id']}</p></article><aside>{cost}<a class="action" href="{E(url)}">{"Смотреть туры" if o else "Открыть стандартный поиск"} →</a>{controls(o)}<small>Окончательная стоимость после выбора рейса и подтверждения тура.</small></aside></div>
  <dialog id="viewer"><img id="photo" alt="Фото отеля"><div class="row"><button id="prev">Назад</button><button id="end">Закрыть</button><button id="next">Далее</button></div></dialog>
  <script>const photos={json.dumps(imgs).replace('<', chr(92)+'u003c')},d=document.querySelector('dialog');let n=0;
  function openPic(i){{n=(i+photos.length)%photos.length;d.querySelector('img').src=photos[n];if(!d.open)d.showModal()}}
@@ -157,6 +199,7 @@ def card(k,h,title,o,url):
 d=load('xml-price.json');stamp=E(d['asOf']);offers=load('selected.json');urls=load('routes.json');checks=load('checks.json')
 assert set(d['ids'])==set(tv)
 prices={o['hotelId']:o for o in d['items']}
+pending={r['tv']:r for r in load(Path(__file__).with_name('pending.json'))}
 index=[];stats=collections.Counter()
 with open(root/'search3.csv','w',encoding='utf-8-sig',newline='') as f:
  w=csv.writer(f,delimiter=';');w.writerow(['TVID','TG','MAX','Название XML','ID Search3','Отель Search3','Страна','Проверка Search3','Цена PRICE','Вылет','Дата цены','Дней истории','URL','Живая проверка выдачи'])
@@ -165,14 +208,14 @@ with open(root/'search3.csv','w',encoding='utf-8-sig',newline='') as f:
   valid=h and checks.get(key)=='OK' and urls.get(key)==route(k,o)
   if valid:
    status='ID и название сверены с проверенным реестром';url=urls[key];s=card(k,h,title,o,url);stats['ok']+=1
-   if o:stats['price']+=1;stats['days']+=len(o['series'])
+   if o and o['series']:stats['price']+=1;stats['days']+=len(o['series'])
   else:
-   status='Нет связи с каталогом' if not h else 'Проверить переход';url='';s=doc(title,f'<h1>{E(title)}</h1><p>TV {k} · {status}. Ссылка на тур отключена.</p>');stats['hold']+=1
+   status='Нужна привязка к Search3' if not h else 'Проверить переход';url='';s=held(k,title,raw);stats['hold']+=1
   (root/'hotels'/f'{k}.html').write_text(s)
   label=(rub(o['price']) if o else 'На свои даты') if valid else 'На проверке'
   index.append((0 if k==108 else 1 if valid and o else 2 if valid else 3,title,f'<li><a href="hotels/{k}.html"><b>{E(title)}</b> · {label}<br><small>{clean((h.get("country") or {}).get("name"))} · TV {k} · {status}</small></a></li>'))
   row=[k,'tg_'+key,'max_'+key if 'max_'+key in mx else '',title,m.get(k),h.get('name'),(h.get('country') or {}).get('name'),status,raw.get('price'),raw.get('departureDate'),raw.get('priceDate'),len(raw.get('series',[])),url,'не проверялась в этом цикле']
   w.writerow(["'"+z if isinstance(z,str) and z.lstrip().startswith(('=','+','-','@')) else z for z in row])
 print(stats)
-(root/'index.html').write_text(doc('Каталог AnyTour',f'''<h1>Отели AnyTour</h1><p>Отелей в XML — {len(tv)} · Переходов — {stats['ok']} · С историей PRICE — {stats['price']} · На проверке — {stats['hold']}</p><p><a class="blue" href="search3.csv">Реестр переходов CSV</a> · <a class="blue" href="xml-price.json">Данные PRICE</a></p><input placeholder="Найти отель, страну или TVID" oninput="for(let li of document.querySelectorAll('li'))li.hidden=!li.textContent.toLowerCase().includes(this.value.toLowerCase())"><ul>'''+''.join(x[2] for x in sorted(index))+'</ul>',''))
+(root/'index.html').write_text(doc('Каталог AnyTour',f'''<h1>Отели AnyTour</h1><p>Отелей в XML — {len(tv)} · Переходов — {stats['ok']} · С переходом и историей PRICE — {stats['price']} · На проверке — {stats['hold']}</p><p><a class="blue" href="search3.csv">Реестр переходов CSV</a> · <a class="blue" href="xml-price.json">Данные PRICE</a></p><input placeholder="Найти отель, страну или TVID" oninput="for(let li of document.querySelectorAll('li'))li.hidden=!li.textContent.toLowerCase().includes(this.value.toLowerCase())"><ul>'''+''.join(x[2] for x in sorted(index))+'</ul>',''))
 shutil.copy('xml-price.json',root/'xml-price.json')
