@@ -254,6 +254,14 @@ jobs:
             AND price_date BETWEEN DATE_SUB(CURDATE(), INTERVAL 6 DAY) AND CURDATE()
             AND currency='RUB' AND adults=2 AND children_count=0 AND min_price>0 AND nights BETWEEN 1 AND 28
             ORDER BY price_date DESC,min_price,departure_date,segment_fingerprint LIMIT 1");
+          $past=$db->prepare("SELECT hotel_id hotelId,country_id countryId,departure_id departureId,
+            departure_date departureDate,nights,meal_id mealId,room_type roomType,operator_id operatorId,
+            price_date priceDate,min_price price,segment_fingerprint segmentFingerprint
+            FROM tour_price_daily_exact FORCE INDEX(idx_price_daily_exact_hotel_departure)
+            WHERE hotel_id=? AND departure_id=1 AND departure_date>=price_date
+            AND price_date BETWEEN DATE_SUB(CURDATE(), INTERVAL 89 DAY) AND CURDATE()
+            AND currency='RUB' AND adults=2 AND children_count=0 AND min_price>0 AND nights BETWEEN 1 AND 28
+            ORDER BY price_date DESC,min_price,departure_date,segment_fingerprint LIMIT 1");
           $items=[];
           foreach(array_chunk($ids,40) as $chunk){
               $offers=[];
@@ -261,9 +269,16 @@ jobs:
                   $stmt->execute([$id]);
                   $o=$stmt->fetch(PDO::FETCH_ASSOC);
                   $stmt->closeCursor();
+                  if(!$o){
+                      $past->execute([$id]);
+                      $o=$past->fetch(PDO::FETCH_ASSOC);
+                      $past->closeCursor();
+                  }
                   if(!$o)continue;
                   foreach(['hotelId','countryId','departureId','nights','operatorId','mealId'] as $k)$o[$k]=(int)$o[$k];
                   $o['price']=(float)$o['price'];
+                  $o['archiveOnly']=$o['departureDate']<=substr($now,0,10)
+                      || $o['priceDate']<(new DateTimeImmutable($now))->modify('-6 days')->format('Y-m-d');
                   $offers[]=$o;
               }
               foreach(v2_seo_enrich_offer_prices($offers,90) as $o){
@@ -286,6 +301,7 @@ jobs:
           for o in d['items']:
               assert o['hotelId'] in d['ids'] and o['price']>0 and o['departureId']==1
               assert all(x['minPrice']>0 and x['date']<=d['asOf'][:10] for x in o['series'])
+          print('Archive only',sum(o['archiveOnly'] for o in d['items']))
           print('XML PRICE',len(d['ids']),len(d['items']),sum(bool(o['series']) for o in d['items']))
           PY
       - name: Save XML price history without publishing routes
