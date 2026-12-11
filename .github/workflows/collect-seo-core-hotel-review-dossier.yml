@@ -26,6 +26,8 @@ concurrency:
 
 jobs:
   collect:
+    outputs:
+      xml_ready: ${{ steps.xml_prices.outcome }}
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     permissions:
       contents: read
@@ -292,4 +294,31 @@ jobs:
         with:
           name: seo-xml-price-history
           path: ${{ runner.temp }}/xml-price.json
+          retention-days: 3
+
+  xml-review:
+    needs: collect
+    if: needs.collect.outputs.xml_ready == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: seo-xml-price-history
+          path: ${{ runner.temp }}/hotel-review
+      - name: Build private noindex pages from fresh PRICE and current Search3 profiles
+        run: |
+          cd "$RUNNER_TEMP/hotel-review"
+          python3 "$GITHUB_WORKSPACE/tools/seo_xml_review/build_review.py"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seo-xml-review-pages
+          path: ${{ runner.temp }}/hotel-review/review/
+          if-no-files-found: error
           retention-days: 3

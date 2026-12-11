@@ -89,7 +89,16 @@ class SeoEvidenceGateTest(unittest.TestCase):
         """Also runnable against baseline YAML without executing any embedded command."""
         dossier = workflow_jobs("collect-seo-core-hotel-review-dossier.yml")
         pilot = workflow_jobs("collect-seo-hotel-pilot-live-evidence.yml")
-        self.assertEqual(set(dossier), {"collect"})
+        self.assertEqual(set(dossier), {"collect", "xml-review"})
+        self.assertEqual(dossier["xml-review"]["if"], "needs.collect.outputs.xml_ready == 'success'")
+        self.assertEqual([step["name"] for step in dossier["xml-review"]["steps"]], [
+            "actions/checkout@v4", "actions/download-artifact@v4",
+            "Build private noindex pages from fresh PRICE and current Search3 profiles",
+            "actions/upload-artifact@v4",
+        ])
+        price = next(s for s in dossier["collect"]["steps"] if s["name"].startswith("Refresh XML hotel PRICE"))
+        self.assertIn("steps.gate.outputs.run_collection == 'true'", price["if"])
+        self.assertIn("github.ref == 'refs/heads/main'", price["if"])
         self.assertEqual(set(pilot), {"fast-contract", "live-evidence"})
         event, run, jobs = parent_fixture("dossier", "skipped")
         denied = gate.classify_parent("dossier", event, REPOSITORY, run, jobs)
