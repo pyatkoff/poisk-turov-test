@@ -28,6 +28,7 @@ env:
 
 jobs:
   control-contract:
+    if: github.event_name == 'pull_request' || (github.event_name == 'issue_comment' && github.event.issue.number == 3419)
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
