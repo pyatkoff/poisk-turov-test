@@ -8,3 +8,9 @@
 
 .gallery a{min-height:0}.gallery a:first-child{grid-row:span 2}.gallery a:only-child{grid-column:span 3}.gallery a:only-child img{object-fit:contain;background:#f3f6fa}.gallery img{width:100%;height:100%;object-fit:cover}.grid{align-items:flex-start}.info{overflow-wrap:anywhere}#hist{display:flex;height:165px;gap:4px;overflow-x:auto;margin-top:12px}#hist button{display:flex;flex-direction:column;justify-content:end;align-items:center;min-width:34px;flex:auto;font-size:12px;padding:3px 0}#hist i{display:block;width:87%;max-height:88%;background:#76a9ff;border-radius:6px 6px 0 0;margin-bottom:4px}#hist button:hover i,#hist button:last-child i{background:#008872}output{color:#08775f;font-weight:700;display:block;margin:10px 0}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;font-size:14px}td,th{border-bottom:1px solid var(--l);padding:10px;white-space:nowrap;text-align:left}li{list-style:none;padding:11px 0;border-bottom:1px solid var(--l)}ul{padding:0}input{width:100%;padding:14px;border:1px solid var(--l);margin:18px 0;border-radius:14px}aside .price:after{display:none}.cost{font-size:29px;font-weight:800}.gallery{margin-top:20px}main{padding-bottom:30px}
 @media(max-width:740px){.gallery{display:flex;overflow-x:auto;scroll-snap-type:x mandatory}.gallery a{flex:0 0 100%;scroll-snap-align:start}.grid{display:flex;flex-direction:column-reverse}}
+/* Keep the review card in reading order on desktop and mobile. */
+aside > a.action {order:0}
+aside:has(.options) > h2 {margin-top:0}
+aside:not(:has(.cost)):has(.options) > a.action {order:2;background:#eef5ff;color:var(--b);font-size:14px;padding:11px}
+aside:not(:has(.cost)):has(.options) {display:flex;flex-direction:column}
+aside .options button {order:0}
