@@ -46,6 +46,7 @@ jobs:
           set -euo pipefail
           cd ops/price-pilot
           bash -n rolling-day.sh
+          python3 -B rolling-dispatch-test.py
           php -l sync-day.php
           php -l rolling-digest.php
           for file in db-v1.php price-segment-v1.php rollup-price-daily-exact-v1.php rollup-price-daily-v1.php schema-v1.sql; do

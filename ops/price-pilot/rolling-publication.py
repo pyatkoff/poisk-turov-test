@@ -322,7 +322,16 @@ def main():
             transfer = Transfer(identity, hosts, args.diagnostics)
             now = dt.datetime.now(UTC)
             dates = resolve_window(now.date(), args.day)
-            manifests = {day: transfer.manifest(day) for day in dates}
+            try:
+                manifests = {day: transfer.manifest(day) for day in dates}
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+                if args.mode != "apply":
+                    raise
+                # The dispatcher may clear its marker on this acknowledgement.
+                # All manifest reads finish before the first publication write.
+                reason = f"exit={error.returncode}" if isinstance(error, subprocess.CalledProcessError) else "timeout"
+                print(f"PRICE_PUBLICATION_MANIFEST_READ_FAILED {reason}", file=sys.stderr, flush=True)
+                raise SystemExit(76) from None
             if str(now.date()) in manifests:
                 fresh_today(manifests[str(now.date())], dt.datetime.now(UTC))
             if args.mode == "rehearse":

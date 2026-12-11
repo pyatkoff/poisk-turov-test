@@ -29,12 +29,23 @@ if test -s "$state/active-release"; then
     read -r release < "$state/active-release"
     [[ "$release" =~ ^[0-9a-f]{40}$ ]]
     package="$state/releases/$release"
-    printf '%s %s %s\n' "$release" "$mode" "$(date -u +%FT%TZ)" > "$pending"
+    operation="$release $mode $(date -u +%FT%TZ)"
+    printf '%s\n' "$operation" > "$pending"
     if test -r "$package/rolling-publication.py" &&
         time -p timeout 480 python3 "$package/rolling-publication.py" apply; then
         rm -- "$pending"
         echo "PRICE_DISPATCH_REMOTE_OK release=$release caller=$mode"
         exit 0
+    else
+        status=$?
+    fi
+    # Exit 76 acknowledges a remote manifest read failure before any day could
+    # reach the writer. Clear only this invocation's marker under the same lock.
+    if [[ "$status" == 76 && -f "$pending" && -O "$pending" && ! -L "$pending" ]] &&
+        cmp -s -- "$pending" <(printf '%s\n' "$operation"); then
+        rm -- "$pending"
+        echo "PRICE_DISPATCH_MANIFEST_READ_FAILED_NO_WRITES release=$release caller=$mode" >&2
+        exit 76
     fi
     echo "PRICE_DISPATCH_RECONCILIATION_REQUIRED release=$release caller=$mode" >&2
     exit 75
