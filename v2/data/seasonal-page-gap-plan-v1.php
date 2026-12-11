@@ -2,6 +2,55 @@
 /** Bounded repair of empty existing seasonal pages; no publication or supplier I/O. */
 declare(strict_types=1);
 
+const V2_PUBLISHED_FEED_MAX_BYTES = 4_000_000;
+
+/** Match empty prices in the existing ALL feed. Eligibility comes from the caller. */
+function v2_published_feed_price_gaps(string $xml, array $eligibleHotelIds): ?array
+{
+    if ($xml === '' || strlen($xml) > V2_PUBLISHED_FEED_MAX_BYTES || !class_exists(DOMDocument::class)) {
+        return null;
+    }
+
+    $catalog = new DOMDocument();
+    if (!$catalog->loadXML($xml, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING) || $catalog->doctype !== null) {
+        return null;
+    }
+    $xpath = new DOMXPath($catalog);
+    if ($xpath->query('/yml_catalog/shop')->length !== 1
+        || $xpath->query('/yml_catalog/shop/offers')->length !== 1) {
+        return null;
+    }
+
+    $emptyPrices = [];
+    $ambiguousHotels = [];
+    foreach ($xpath->query('/yml_catalog/shop/offers/offer') as $offer) {
+        if (!preg_match('/\A(tg|max)_([1-9][0-9]{0,8})\z/', $offer->getAttribute('id'), $match)) {
+            continue;
+        }
+        [, $channel, $hotelId] = $match;
+        if (!isset($eligibleHotelIds[$hotelId])) {
+            continue;
+        }
+        $prices = $xpath->query('price', $offer);
+        $price = trim($prices->item(0)->textContent ?? '');
+        if (isset($emptyPrices[$hotelId][$channel]) || $prices->length > 1
+            || ($price !== '' && !preg_match('/\A[0-9]+(?:\.[0-9]+)?\z/', $price))) {
+            $ambiguousHotels[$hotelId] = true;
+            continue;
+        }
+        $emptyPrices[$hotelId][$channel] = $price === '' || (float)$price === 0.0;
+    }
+
+    $gaps = [];
+    foreach ($emptyPrices as $hotelId => $channels) {
+        if (isset($channels['tg'], $channels['max'])
+            && !isset($ambiguousHotels[$hotelId]) && ($channels['tg'] || $channels['max'])) {
+            $gaps[$hotelId] = true;
+        }
+    }
+    return $gaps;
+}
+
 function v2_seasonal_page_gap_plan(array $records, array $departures, array $freshKeys, array $publishedPaths, string $today, int $months=12): array
 {
     $date=DateTimeImmutable::createFromFormat('!Y-m-d',$today);

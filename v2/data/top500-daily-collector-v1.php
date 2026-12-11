@@ -156,26 +156,38 @@ try {
             foreach (array_diff($chunk, $query->fetchAll(PDO::FETCH_COLUMN)) as $id) $missingPrices[$city][$id] = true;
         }
     }
-    // Moscow gaps from the price publication audits on 8 and 11 December.
+    // Missing Moscow prices identified by the 8 December PRICE publication audit.
     // Rank these hotels only while their current source has no eligible minimum.
     $publicationPriority = [1 => array_fill_keys([
-        269, 541, 548, 796, 797, 968, 969, 1028, 1258, 1465, 1474, 1518, 1647, 1672, 1684, 1690,
-        1703, 1712, 2144, 2161, 2478, 2948, 2968, 2984, 2986, 3006, 3018, 3021, 3022, 4235, 4262,
-        4283, 4403, 7449, 7458, 7856, 7898, 7935, 8019, 8105, 8169, 9230, 9395, 11746, 12170, 12201,
-        13935, 14130, 15852, 15857, 15862, 17683, 22718, 22785, 22789, 22836, 23264, 23721, 23723,
-        23738, 23755, 23756, 24744, 27647, 28662, 28668, 28704, 32226, 32412, 35036, 35313, 37172,
-        37470, 38640, 40895, 41494, 41498, 42509, 44984, 45232, 45287, 45733, 46569, 46747, 47185,
-        47213, 47460, 48795, 49176, 49287, 51931, 52256, 53706, 55570, 57466, 60589, 60787, 60788,
-        61241, 61615, 62505, 63901, 64775, 66375, 66450, 66666, 66681, 68194, 68663, 68971, 69130,
-        69179, 70050, 70778, 72910, 74110, 74114, 74509, 75658, 76121, 76125, 76208, 78456, 78669,
-        78845, 79323, 80057, 80955, 82422, 82545, 82631, 83059, 97001, 99319, 99608, 102031, 102191,
-        102321, 102527, 102774, 103021, 103124, 103272, 103273, 104035, 104626, 108317, 109149,
-        110940, 111414, 111489, 112772, 113292, 113553, 115812, 116451, 118713, 121699, 125550,
-        126101, 126417, 127009, 127988, 128830, 131884, 143790, 158417,
+        1028, 1258, 1474, 1518, 1703, 1712, 2144, 2161, 2948, 2984, 7898,
+        11746, 12170, 14130, 22836, 24744, 27647, 28668, 35313, 42509,
+        48795, 61241, 68971, 79323, 108317, 118713,
     ], true)];
+    $feedGaps = null;
+    if (!$resumeOnly && !empty($missingPrices[1])) {
+        $eligibleHotelIds = array_intersect_key($missingPrices[1], array_fill_keys($publishedPriorityIds, true));
+        $feedPath = dirname(__DIR__, 2).'/app.anytoour.ru/feed/hotel-posts-all.xml';
+        if ($eligibleHotelIds && is_file($feedPath) && !is_link($feedPath)) {
+            $xml = @file_get_contents($feedPath, false, null, 0, V2_PUBLISHED_FEED_MAX_BYTES + 1);
+            if ($xml !== false) {
+                $feedGaps = v2_published_feed_price_gaps($xml, $eligibleHotelIds);
+                $publicationPriority[1] = ($feedGaps ?? []) + $publicationPriority[1];
+            }
+        }
+    }
     $passTargets=v2_seasonal_gap_pass_targets($executionTargets,v2_top500_execution_targets($gapTargets),$budget,$gapReserve,$onlyMonth,$onlyCountry,$missingPrices,$publicationPriority);
+    $selectedFeedGaps = [];
+    if ($feedGaps) {
+        foreach ($passTargets as $target) {
+            if ($target['departure_id'] === 1 && $target['criterion'] === 'hotel_batch') {
+                $selectedFeedGaps += array_intersect_key($feedGaps, array_flip($target['hotel_ids']));
+            }
+        }
+    }
     echo 'TOP500_PRICE_GAPS '.json_encode(['departure_hotel_pairs_without_eligible_observation'=>array_sum(array_map('count',$missingPrices)),
-        'observation_window_hours'=>36,'within_due_hotel_batches'=>true],JSON_THROW_ON_ERROR)."\n";
+        'observation_window_hours'=>36,'within_due_hotel_batches'=>true,
+        'published_feed_hotels_without_price'=>$feedGaps === null ? null : count($feedGaps),
+        'published_feed_hotels_in_pass'=>$feedGaps === null ? null : count($selectedFeedGaps)],JSON_THROW_ON_ERROR)."\n";
     echo 'TOP500_MONTHLY_PLAN '.json_encode(['source_hotels'=>$plan['source_hotel_count'],'searchable_hotels'=>$plan['hotel_count'],'missing_catalog'=>$plan['missing_catalog_ids'],'no_departure'=>$plan['no_departure_hotels'],'months'=>$plan['months'],'window_days'=>7,'total_targets'=>$plan['batch_count'],'fresh'=>$queue['fresh'],'pending'=>$queue['pending'],'budget'=>$budget],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)."\n";
     echo 'TOP500_EXECUTION_PLAN '.json_encode(['logical_due'=>count($queue['targets']),'physical_due'=>count($executionTargets),'pass_requests'=>count($passTargets),'hotel_cap'=>30,'request_budget'=>$budget],JSON_UNESCAPED_SLASHES)."\n";
     if ($resumeOnly) {
