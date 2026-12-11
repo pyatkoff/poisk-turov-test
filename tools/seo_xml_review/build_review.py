@@ -98,8 +98,15 @@ def normalize(k,o):
  if archived(o) or o['priceDate']>str(today) or not 1<=o['nights']<=28:return None
  assert all(z['minPrice']<=z['medianPrice']<=z['maxPrice'] and z['minPrice']>0 for z in o['series'])
  return dict(o,meal=meals.get(o['mealId'],''),source='PRICE')
+def price_window():
+ data=load('xml-price.json')
+ cutoff=today-dt.timedelta(days=data['days']-1)
+ for o in data['items']:
+  o['series']=[x for x in o['series'] if dt.date.fromisoformat(x['date'])>=cutoff]
+ return data
+
 def generate():
- data=load('xml-price.json') if Path('xml-price.json').exists() else {'items':[]}
+ data=price_window()
  prices={o['hotelId']:o for o in data['items']}
  offers={k:normalize(k,prices.get(k)) for k in m}
  save('selected.json',offers)
@@ -237,7 +244,7 @@ def card(k,h,title,o,url):
  function openPic(i){{n=(i+photos.length)%photos.length;d.querySelector('img').src=photos[n];if(!d.open)d.showModal()}}
  document.querySelectorAll('.gallery a').forEach((a,i)=>a.onclick=e=>{{e.preventDefault();openPic(i)}});document.getElementById('end').onclick=()=>d.close();
  document.getElementById('prev').onclick=()=>openPic(n-1);document.getElementById('next').onclick=()=>openPic(n+1);</script>''')
-d=load('xml-price.json');stamp=E(d['asOf']);offers=load('selected.json');urls=load('routes.json');checks=load('checks.json')
+d=price_window();stamp=E(d['asOf']);offers=load('selected.json');urls=load('routes.json');checks=load('checks.json')
 assert set(d['ids'])==set(tv)
 prices={o['hotelId']:o for o in d['items']}
 assert len(prices)==len(d['items'])
@@ -264,4 +271,4 @@ with open(root/'search3.csv','w',encoding='utf-8-sig',newline='') as f:
   w.writerow(["'"+z if isinstance(z,str) and z.lstrip().startswith(('=','+','-','@')) else z for z in row])
 print(stats)
 (root/'index.html').write_text(doc('Каталог AnyTour',f'''<h1>Отели AnyTour</h1><p>Отелей в XML — {len(tv)} · Переходов — {stats['ok']} · С переходом и историей PRICE — {stats['price']} · Только архив PRICE — {stats['archive']} · На проверке — {stats['hold']}</p><p><a class="blue" href="search3.csv">Реестр переходов CSV</a> · <a class="blue" href="xml-price.json">Данные PRICE</a></p><input placeholder="Найти отель, страну или TVID" oninput="for(let li of document.querySelectorAll('li'))li.hidden=!li.textContent.toLowerCase().includes(this.value.toLowerCase())"><ul>'''+''.join(x[2] for x in sorted(index))+'</ul>',''))
-shutil.copy('xml-price.json',root/'xml-price.json')
+save(root/'xml-price.json',d)
