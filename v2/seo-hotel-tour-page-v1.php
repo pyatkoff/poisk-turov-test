@@ -3,6 +3,21 @@ require_once __DIR__ . '/site-page-shell-v1.php';
 require_once __DIR__ . '/seo-page-contract-v1.php';
 require_once __DIR__ . '/seo-offer-snapshot-v1.php';
 
+/** Reject cards that cannot be reproduced by the public package search. */
+function v2_seo_hotel_review_offers(array $offers, int $hotelId, string $today): array
+{
+    return array_values(array_filter($offers, static function ($offer) use ($hotelId, $today): bool {
+        if (!is_array($offer) || (int)($offer['hotelId'] ?? 0) !== $hotelId) return false;
+        $date = (string)($offer['departureDate'] ?? '');
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/D', $date) || $date < $today) return false;
+        $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+        $nights = (int)($offer['nights'] ?? 0);
+        return $parsed && $parsed->format('Y-m-d') === $date
+            && $nights >= 1 && $nights <= 28 && (int)($offer['departureId'] ?? 0) > 0
+            && (float)($offer['price'] ?? 0) > 0 && ($offer['currency'] ?? 'RUB') === 'RUB';
+    }));
+}
+
 /**
  * Render a review-only "Туры в отель" SEO page.
  *
@@ -55,28 +70,29 @@ function v2_seo_render_hotel_tour_review(array $record): void
     }
     echo '</div>';
 
-    $offers = v2_seo_hotel_snapshot_offers($countryId, $hotelId, 6);
+    $offers = v2_seo_hotel_review_offers(
+        v2_seo_hotel_snapshot_offers($countryId, $hotelId, 12), $hotelId, date('Y-m-d')
+    );
+    $offers = v2_seo_enrich_offer_prices(array_slice($offers, 0, 6), 30);
     if ($offers) {
         echo '<section class="sp-card sp-offer-snapshot"><h2>Актуальные туры в '.sp_e($hotelName).'</h2>';
-        echo '<p>Предложения взяты из свежих ценовых наблюдений AnyTour. Стоимость и доступность перепроверяются в поиске перед заявкой.</p>';
+        echo '<p>Стоимость указана за двоих взрослых. Стоимость и доступность перепроверяются в поиске перед заявкой.</p>';
         echo '<div class="sp-offer-list">';
         foreach ($offers as $offer) {
             $departure = trim((string)($offer['departureName'] ?? ''));
             $date = v2_seo_offer_date_label((string)($offer['departureDate'] ?? ''));
             $nights = (int)($offer['nights'] ?? 0);
-            $price = v2_seo_offer_price_label((float)($offer['price'] ?? 0), (string)($offer['currency'] ?? 'RUB'));
-            $searchState = $page['search_state'];
-            $departureId = (int)($offer['departureId'] ?? 0);
-            if ($departureId > 0) $searchState['from'] = $departureId;
+            $priceMarkup = v2_seo_offer_price_markup($offer);
+            $searchState = v2_seo_offer_search_state($page['search_state'], $offer);
             $href = v2_seo_search_handoff_url('/poisk-turov/', $searchState);
 
             echo '<article class="sp-offer-item sp-offer-item--hotel">';
             echo '<div class="sp-offer-meta">';
-            if ($departure !== '') echo '<span class="sp-offer-fact">Вылет из '.sp_e($departure).'</span>';
+            if ($departure !== '') echo '<span class="sp-offer-fact">Город вылета — '.sp_e($departure).'</span>';
             echo '<span class="sp-offer-fact">'.sp_e($date).'</span>';
             echo '<span class="sp-offer-fact">'.sp_e((string)$nights).' ночей</span>';
             echo '</div>';
-            echo '<div class="sp-offer-bottom"><div class="sp-offer-price"><span>от</span><strong>'.sp_e($price).'</strong></div>';
+            echo '<div class="sp-offer-bottom">'.$priceMarkup;
             echo '<a class="sp-secondary sp-offer-action" href="'.sp_e($href).'">Посмотреть тур</a></div>';
             echo '</article>';
         }
