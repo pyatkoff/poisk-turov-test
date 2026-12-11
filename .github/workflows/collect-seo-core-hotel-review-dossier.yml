@@ -134,3 +134,83 @@ jobs:
           name: seo-top500-hotel-review-dossier
           path: ${{ runner.temp }}/seo-top500-hotel-review-dossier.json
           retention-days: 7
+
+      - name: Read current hotel offers for manual review only
+        if: steps.gate.outputs.run_collection == 'true' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' && github.run_attempt == 1
+        env:
+          HOST_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          python3 - <<'PY' > ids.txt
+          import json
+          rows=json.load(open("seo-top500-hotel-review-dossier.json"))["records"]
+          ids={r["data"]["search_state"]["hotel"]:r["data"]["search_state"]["country"] for r in rows}
+          assert len(ids)==500 and all(type(i) is int and i>0 and c in (1,4,8) for i,c in ids.items())
+          print(json.dumps(ids))
+          PY
+          cat > extract.php <<'PHP'
+          <?php
+          declare(strict_types=1);
+          ini_set('display_errors','0');
+          require_once 'seo-offer-snapshot-v1.php';
+          $ids=json_decode('__IDS__',true,512,JSON_THROW_ON_ERROR);
+          $db=v2_data_db();
+          $db->exec('START TRANSACTION READ ONLY');
+          $out=[];
+          $when=$db->query("SELECT NOW()")->fetchColumn();
+          $day=substr($when,0,10);
+          $keys=array_flip(['hotelId','hotelName','regionName','departureDate','nights','price','currency','observedAt','roomType','mealId','operatorId','hotelCategory','segmentFingerprint','hotelImage']);
+          foreach(array_chunk(array_keys($ids),50) as $chunk){
+              $params=implode(',',array_fill(0,count($chunk),'?'));
+              $q=$db->prepare("SELECT s.country_id,s.hotel_id,s.departure_id,d.name AS city,s.expires_at,s.offers_json
+                FROM seo_offer_snapshots s JOIN catalog_departures d ON d.id=s.departure_id
+                WHERE s.page_type='hotel' AND s.hotel_id IN ($params) AND s.expires_at>NOW()
+                AND s.currency='RUB' AND s.offer_count>0 ORDER BY s.hotel_id,s.departure_id");
+              $q->execute($chunk);
+              while($r=$q->fetch(PDO::FETCH_ASSOC)){
+                  $id=(int)$r['hotel_id'];
+                  if((int)$r['country_id']!==$ids[$id]||(int)$r['departure_id']<=0)continue;
+                  foreach(json_decode($r['offers_json'],true,512,JSON_THROW_ON_ERROR) as $o){
+                      if(($o['hotelId']??0)!==$id||($o['adults']??0)!==2||($o['childrenCount']??-1)!==0||($o['currency']??'')!=='RUB')continue;
+                      $date=$o['departureDate']??'';
+                      $dt=DateTimeImmutable::createFromFormat('!Y-m-d',$date);
+                      if(!$dt||$dt->format('Y-m-d')!==$date||$date<$day||$o['nights']<1||$o['nights']>28||$o['price']<=0)continue;
+                      if(isset($out[$id]) && $out[$id]['price']<=$o['price'])continue;
+                      $out[$id]=array_intersect_key($o,$keys)+['city'=>$r['city'],'departureId'=>(int)$r['departure_id'],'expires'=>$r['expires_at']];
+                  }
+              }
+          }
+          $items=[];
+          foreach(array_chunk(array_values($out),50) as $chunk){
+              foreach(v2_seo_enrich_offer_prices($chunk,30) as $o){
+                  $o['imageUrlPresent']=v2_seo_offer_image_url($o)!==null;
+                  unset($o['hotelImage'],$o['segmentFingerprint']);
+                  $o['history']=array_intersect_key($o['priceIntelligence']??[],array_flip(['observedDays','historyReady','historicalLowPrice','medianDailyPrice','referencePrice','referenceDate','showPromoDrop']));
+                  unset($o['priceIntelligence']);
+                  $items[]=$o;
+              }
+          }
+          $db->rollBack();
+          echo json_encode(['asOf'=>$when,'reviewOnly'=>true,'items'=>$items],JSON_THROW_ON_ERROR);
+          PHP
+          php -l extract.php
+          sed "s/__IDS__/$(cat ids.txt)/" extract.php | ssh -i "$RUNNER_TEMP/anytoour_key" -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15 "$USER_VALUE@$HOST_VALUE" 'cd "$HOME/www/anytoour.ru" && php -d display_errors=0' > offers.json
+          python3 - <<'PY'
+          import json
+          data=json.load(open("offers.json"))
+          offers=data["items"]
+          ids=json.load(open('ids.txt'))
+          assert data["reviewOnly"] and len({o["hotelId"] for o in offers})==len(offers)
+          assert all(str(o['hotelId']) in ids and o['price']>0 and o['currency']=='RUB' for o in offers)
+          print("TOP500 review snapshot",data['asOf'],len(offers),"indexation=0")
+          PY
+      - name: Save separate private review evidence
+        if: steps.gate.outputs.run_collection == 'true' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' && github.run_attempt == 1
+        uses: actions/upload-artifact@v4
+        with:
+          name: seo-top500-review-offers
+          path: ${{ runner.temp }}/offers.json
+          retention-days: 3
