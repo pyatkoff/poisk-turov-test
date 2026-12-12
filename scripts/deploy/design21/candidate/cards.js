@@ -140,17 +140,22 @@
   function abovePhoto(panel, action, top, bottom) {
     if (mobile.matches || !top || !summary?.matches('.compact-search') ||
         getComputedStyle(summary).position !== 'fixed' ||
-        panel.parentElement.matches('.compact-gallery,.no-hotel-photo')) return false;
+        panel.parentElement.matches('.compact-gallery')) return false;
     const photos = panel.nextElementSibling;
-    if (!photos?.matches('.hotel-photos:not(.photo-unavailable)')) return false;
+    if (!photos?.matches('.hotel-photos')) return false;
+    const missing = photos.classList.contains('photo-unavailable');
+    if (missing !== panel.parentElement.classList.contains('no-hotel-photo')) return false;
     const image = photos.querySelector(':scope > .hotel-image-wrap');
     if (!image) return false;
     const frame = image.getBoundingClientRect();
     const button = action.getBoundingClientRect();
-    const gap = Math.max(0, top - frame.top);
+    const covered = Math.max(0, top - frame.top);
+    const spare = Math.min(frame.height - 200, bottom - frame.top) - covered - button.height - 16;
+    if (covered > button.height || frame.width < button.width + 16 || spare < 0) return false;
+    // On a blank placeholder, allow a small scroll before the header reaches
+    // the action. Keep the full image area available on real galleries.
+    const gap = covered + (missing ? Math.min(spare, button.height) : 0);
     const space = gap + button.height + 16;
-    if (gap > button.height || frame.width < button.width + 16 ||
-        frame.height - space < 200 || frame.top + space > bottom) return false;
     // The score shares the heading row with the hotel name. Only borrow
     // empty space in this column, without making the row taller.
     const score = panel.parentElement.querySelector(':scope > .hotel-info-top > .rating-block');
