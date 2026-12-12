@@ -1,18 +1,14 @@
 {
   "lane": "search3",
   "last": {
-    "deadline_utc": "2026-12-12T17:51:16+00:00",
-    "elapsed_s": 72,
-    "finish_utc": "2026-12-12T17:46:28+00:00",
-    "lag_s": 76,
-    "over_budget": false,
-    "result": "search3:9a6a925df5c14bcdc12b8b027a5a01f955d53a4f412fcfdf5c71110a391fbbef:16627198998. 48999560279: 1589 TVID, 1521 URL, 68 HOLD. TV108→3, TV502→230. Офлайн 6084 OK, прежние 33 даты вне окна #5486. Без живой выдачи.",
-    "run": "worker-ac9965bba65a43bb8481e96f3dea5aa9",
-    "slot": 1797097440,
-    "start_utc": "2026-12-12T17:45:16+00:00",
-    "started": 1797097516,
-    "status": "done",
-    "task": "search3:9a6a925df5c14bcdc12b8b027a5a01f955d53a4f412fcfdf5c71110a391fbbef:16627198998"
+    "deadline_utc": "2026-12-12T22:51:23+00:00",
+    "lag_s": 83,
+    "run": "worker-e1227eda2deffe9a65c048574108837f",
+    "slot": 1797115440,
+    "start_utc": "2026-12-12T22:45:23+00:00",
+    "started": 1797115523,
+    "status": "running",
+    "task": "search3:9a6a925df5c14bcdc12b8b027a5a01f955d53a4f412fcfdf5c71110a391fbbef:16640553635"
   },
   "seen": [
     "bc0186d46927deaac8628729fdefe9f61d92e0a23442b93cc398599830782473",
