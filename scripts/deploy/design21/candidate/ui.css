@@ -371,3 +371,14 @@
     display:inline;
   }
 }
+
+/* Keep the confirmation title intact between Back and Close at large
+   text sizes. A missing connection date can wrap under the departure. */
+@media (max-width: 389px) {
+  #modal.tour-dialog:has(.anex-package-options) #modal-title {
+    font-size: clamp(1.125rem, 7vw, 1.375rem);
+  }
+}
+#modal-body .at21-segment + .at21-segment .at21-from-time:not(:has(.at21-day))::after {
+  white-space: normal;
+}

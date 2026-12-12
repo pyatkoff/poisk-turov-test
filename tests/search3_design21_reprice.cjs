@@ -7,7 +7,8 @@ const {chromium} = require('playwright');
 const script = path.join(process.argv[2], 'visual-search/flights.js');
 
 async function run(browser, mode) {
-  const page = await browser.newPage({viewport:{width:1280,height:720},serviceWorkers:'block'});
+  const viaLabel=mode==='label'||mode==='touch';
+  const page = await browser.newPage({viewport:{width:1280,height:720},hasTouch:mode==='touch',serviceWorkers:'block'});
   const errors = [];
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*', r=>r.request().isNavigationRequest()
@@ -53,24 +54,39 @@ async function run(browser, mode) {
   const settle = ()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))));
   const y = n=>control(n).evaluate(e=>e.getBoundingClientRect().top);
   await settle();
-  if(mode==='partial'){
-    await control(1).evaluate(e=>{
+  if(mode==='partial'||viaLabel){
+    await control(1).evaluate((e,offset)=>{
       const body=e.closest('main');
-      body.scrollTop+=e.getBoundingClientRect().top-body.getBoundingClientRect().top+5;
-    });
+      body.scrollTop+=e.getBoundingClientRect().top-body.getBoundingClientRect().top+offset;
+    },viaLabel?66:5);
     await settle();
   }
   const initial=await y(1);
   const box=await control(1).boundingBox();
   if(mode==='keyboard')await control(2).press('ArrowUp');
-  else await page.mouse.click(box.x+10,box.y+10);
+  else if(viaLabel){
+    // Locator.click() could scroll the input into view before the label is hit.
+    const point=await control(1).evaluate(e=>{
+      const row=e.closest('label'),bounds=e.closest('main').getBoundingClientRect();
+      const x=bounds.left+80,y=bounds.top+30;
+      return {x,y,hidden:e.getBoundingClientRect().bottom<=bounds.top,
+        hit:document.elementFromPoint(x,y)?.closest('label')===row};
+    });
+    assert.ok(point.hidden && point.hit);
+    if(mode==='touch')await page.touchscreen.tap(point.x,point.y);
+    else await page.mouse.click(point.x,point.y);
+  } else await page.mouse.click(box.x+10,box.y+10);
   await settle();
   if(['other','query','ignored'].includes(mode)){
     if(mode==='ignored'){await page.evaluate(()=>window.finish());await settle();}
     assert.equal(await page.locator('main').evaluate(e=>e.scrollTop),0,mode);
   } else {
     const expected=mode==='partial'?await page.locator('main').evaluate(e=>e.getBoundingClientRect().top):initial;
-    assert.ok(Math.abs(await y(1)-expected)<=1,mode+' first redraw');
+    if(viaLabel){
+      const gap=await control(1).evaluate(e=>e.closest('label').getBoundingClientRect().top-
+        e.closest('main').getBoundingClientRect().top);
+      assert.ok(Math.abs(gap)<=1,mode+' nearest edge, actual gap '+gap);
+    } else assert.ok(Math.abs(await y(1)-expected)<=1,mode+' first redraw');
     if(mode!=='cached'){
       if(mode==='reading'){
         await page.locator('main').evaluate(e=>e.scrollTop=310);
@@ -81,7 +97,7 @@ async function run(browser, mode) {
       await settle();
       assert.ok(Math.abs(await y(n)-before)<=1,mode+' response');
     }
-    if(mode!=='reading'){
+    if(mode!=='reading'&&!viaLabel){
       assert.equal(await page.evaluate(({x,y})=>document.elementFromPoint(x+10,y+10)?.value,box),'1');
     }
     assert.ok(await control(1).evaluate(e=>e.checked && document.activeElement===e));
@@ -94,6 +110,6 @@ async function run(browser, mode) {
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
-    for (const mode of ['mouse','keyboard','partial','cached','reading','other','query','ignored']) await run(browser, mode);
+    for (const mode of ['label','touch','mouse','keyboard','partial','cached','reading','other','query','ignored']) await run(browser, mode);
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -589,6 +589,21 @@
       rememberTail(body,pending.point);
     }
     body.addEventListener('scroll',trackReading,{passive:true});
+    // A click on the lower leg can focus an offscreen radio and centre it
+    // before change fires. Reveal just the row header before native activation.
+    body.addEventListener('click',event=>{
+      if (!event.detail || event.defaultPrevented) return;
+      const label = event.target.closest('label.anex-pair-option');
+      const radio = label?.control;
+      if (!radio || radio === event.target ||
+          !radio.matches('input[type="radio"][name="anex-package-choice"]:enabled')) return;
+      const box = body.getBoundingClientRect();
+      const rect = radio.getBoundingClientRect();
+      if (rect.height && rect.bottom <= box.top) {
+        const row = label.getBoundingClientRect();
+        if (row.bottom > box.top) body.scrollTop += row.top - box.top;
+      }
+    });
     body.addEventListener('change',event=>{
       trackReading();
       // Selecting a radio can itself start a synchronous quote. The list

@@ -32,7 +32,9 @@ async function check(browser, width, height, size, columns) {
   await page.route('**/*', route => route.abort());
   await page.setContent(`<!doctype html><html lang="ru"><meta charset="utf-8">
     <style>html{font-size:${size}px!important} #modal-body{max-width:1000px}</style>
-    <div class="tour-dialog"><main id="modal-body">
+    <div class="tour-dialog" ${width===320?'id="modal"':''}>
+    ${width===320?'<div class="modal-header"><h2 id="modal-title" style="width:176px">Цена тура подтверждена</h2></div>':''}
+    <main id="modal-body" ${width===320?'style="padding-inline:16px"':''}>
     <div class="flight-summary"><fieldset class="flight-options anex-package-options">
       ${row(1,back,'Цена тура с этими рейсами требует расчёта')}
       ${row(2,back.replace('208','209'),'<strong>102 000 ₽</strong> Весь тур за всех')}
@@ -44,19 +46,27 @@ async function check(browser, width, height, size, columns) {
   await page.addScriptTag({path:path.join(assets,'flights.js')});
   const rows = page.locator('.anex-pair-option');
   await rows.first().locator('.at21-segment').first().waitFor();
-  const measure = () => rows.evaluateAll(nodes => nodes.map(node => {
+  const measure = () => rows.evaluateAll((nodes,short) => nodes.map(node => {
     const rect = e => e.getBoundingClientRect();
     const [a,b] = [...node.querySelectorAll('.anex-package-leg')].map(rect);
     const price = rect(node.querySelector('.flight-option-price'));
     return {
-      top:rect(node).top, bottom:rect(node).bottom,
+      // The short viewport can scroll the document during keyboard navigation.
+      top:rect(node).top+(short?scrollY:0), bottom:rect(node).bottom+(short?scrollY:0),
       side:a.right <= b.left && a.top === b.top && price.bottom <= a.top,
       stacked:a.bottom <= b.top && b.bottom <= price.top,
       overflow:node.scrollWidth-node.clientWidth,
       legs:[...node.querySelectorAll('.flight-option-leg')].map(el=>el.textContent)
     };
-  }));
+  }),width===320);
   const before = await measure();
+  const note=rows.first().locator('.at21-segment + .at21-segment .at21-from-time');
+  assert.ok(await note.evaluate(e=>e.scrollWidth<=e.clientWidth+1),'connection date overflow');
+  if(width===320) {
+    const lines=await page.locator('#modal-title').evaluate(el=>
+      el.getBoundingClientRect().height/parseFloat(getComputedStyle(el).lineHeight));
+    assert.ok(lines<=2.01,'split confirmation title');
+  }
   assert.deepEqual(before[0].legs,[out,back]);
   assert.equal(before[2].legs[1],unknown);
   assert.ok(before[2].stacked,'unparsed return must keep its own line');
@@ -81,6 +91,6 @@ async function check(browser, width, height, size, columns) {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
     for (const args of [[1280,720,16,true],[1440,900,16,true],[1280,720,20,false],
-                        [390,844,16,false],[430,932,16,false]]) await check(browser,...args);
+                        [320,568,20,false],[390,844,16,false],[430,932,16,false]]) await check(browser,...args);
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});
