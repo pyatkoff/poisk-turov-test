@@ -1,0 +1,225 @@
+name: Rehearse the two empty PRICE dates in session-only tables
+on:
+  push:
+    branches: ['ops/price-pilot-sample-20261127']
+    paths: ['.github/workflows/price-rolling-reconcile-20261212.yml']
+permissions:
+  contents: read
+concurrency:
+  group: anytour-price-rollup-production
+  cancel-in-progress: false
+jobs:
+  reconcile:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'c4a49600a9d6d9220f143cdbb6f642ebdc1f7cae'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: ops/price-pilot
+      - name: Check both dates under PRICE locks without changing any stored rows
+        shell: bash
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          scratch=$(mktemp -d)
+          trap 'rm -f -- "$scratch/key" "$scratch/known_hosts"; rmdir -- "$scratch"' EXIT
+          [[ "$DEPLOY_USER" == anytoour && -n "$DEPLOY_KEY" && "$DEPLOY_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]+$ ]]
+          if [[ "$DEPLOY_KEY" == *'PRIVATE KEY'* ]]; then
+            printf '%s\n' "$DEPLOY_KEY" | tr -d '\r' > "$scratch/key"
+          else
+            printf '%s\n' "$DEPLOY_KEY" | base64 --decode > "$scratch/key"
+          fi
+          printf '%s %s\n' "$DEPLOY_HOST" 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXxjWqpuN07MTGcXrRnshpTX3KKK/wvQeaYl03RY8DA' > "$scratch/known_hosts"
+          {
+            python3 -c 'from pathlib import Path; print("program =",repr(Path("ops/price-pilot/recover-dec12.php").read_bytes()))'
+            cat <<'PRICE_RECONCILE'
+          import datetime as dt
+          import fcntl
+          import hashlib
+          import importlib.util
+          import json
+          import os
+          import pathlib
+          import pwd
+          import re
+          import stat
+          import subprocess
+          import tempfile
+
+          UTC = dt.timezone.utc
+          RELEASE = '83f83d59bf8a1a4db69b3f3bde92c1e79b23f380'
+          INCIDENT_START = dt.datetime.fromisoformat('2026-12-11T03:16:21+00:00')
+          INCIDENT_END = dt.datetime.fromisoformat('2026-12-11T03:20:19+00:00')
+          WINDOW_END = dt.datetime.fromisoformat('2026-12-12T09:58:00+00:00')
+          ACCOUNT = pwd.getpwuid(os.getuid())
+          HOME_PATH = pathlib.Path(ACCOUNT.pw_dir)
+          STATE = HOME_PATH / '.anytour-price-result'
+          PACKAGE = STATE / 'releases' / RELEASE
+          PINS = {
+              'dispatcher': '3b92f39081be6f6f12523b6138297dc3384a14ac',
+              'digest': '41c3b9868fce6f036b24be5170ec9e3173388dc5',
+              'reader': 'd7c7a23d805110112569d4b2d5265f50f9a82678',
+          }
+
+
+          class ReadStopped(Exception):
+              pass
+
+
+          def check(condition, reason):
+              if not condition:
+                  raise ReadStopped(reason)
+
+
+          def read_file(path, limit, private=False):
+              with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+                  opened = os.fstat(stream.fileno())
+                  check(stat.S_ISREG(opened.st_mode) and opened.st_uid == os.getuid(), 'file_ownership')
+                  check(not private or stat.S_IMODE(opened.st_mode) == 0o600, 'private_file_mode')
+                  data = stream.read(limit + 1)
+                  named = path.lstat()
+                  fields = ('st_dev', 'st_ino', 'st_size', 'st_ctime_ns', 'st_mtime_ns')
+                  check(0 < len(data) <= limit and all(getattr(opened, key) == getattr(named, key) for key in fields), 'file_changed')
+                  return data
+
+
+          def pinned_file(path, blob):
+              content = read_file(path, 262144)
+              pin = hashlib.sha1(f'blob {len(content)}\0'.encode() + content).hexdigest()
+              check(pin == blob, 'source_pin_changed')
+              return content
+
+
+          def take_lock(path):
+              fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+              try:
+                  attrs = os.fstat(fd)
+                  named = path.lstat()
+                  check(stat.S_ISREG(attrs.st_mode) and attrs.st_uid == os.getuid()
+                        and attrs.st_ino == named.st_ino and attrs.st_dev == named.st_dev, 'lock_identity')
+                  fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                  return fd
+              except Exception:
+                  os.close(fd)
+                  raise
+
+
+          def signature(record):
+              keys = ('groups', 'observations', 'sha256')
+              values = tuple(record[key] for key in keys)
+              check(all(type(count) is int and count >= 0 for count in values[:2])
+                    and re.fullmatch('[a-f0-9]{64}', values[2]), 'invalid_digest_shape')
+              return values
+
+
+          def read_incident():
+              check(ACCOUNT.pw_name == 'anytoour' and pathlib.Path.home() == HOME_PATH, 'unexpected_account')
+              check(dt.datetime.now(UTC) < WINDOW_END, 'outside_read_window')
+              check(all(p.is_dir() and not p.is_symlink() and p.stat().st_uid == os.getuid()
+                        for p in (STATE, STATE / 'releases', PACKAGE)), 'unexpected_release_directory')
+              pinned_file(STATE / 'dispatch-rolling-price.sh', PINS['dispatcher'])
+              pinned_file(PACKAGE / 'return-vps-host-key.pub', 'c69fdb118087b80ed4baf968a4bb7d9a49ec5cee')
+              native_reader = pinned_file(PACKAGE / 'rolling-digest.php', PINS['digest'])
+              transaction = b"    $db->exec('START TRANSACTION READ ONLY');"
+              check(native_reader.count(transaction) == 1, 'read_only_transaction_changed')
+              consistent = b"    $db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');\n" + transaction
+              native_reader = native_reader.replace(transaction, consistent)
+              pinned_file(PACKAGE / 'rolling-publication.py', PINS['reader'])
+
+              locks = []
+              data_dir = HOME_PATH / 'www/anytoour.ru/data'
+              pinned_file(data_dir / 'price-segment-v1.php', '778c75808a302fcb9af7f25ab5b1bceebb604f74')
+              pinned_file(data_dir / 'db-v1.php', '4ac8258ee4933c74ac20c2c9b771dfc88ab7537c')
+              publisher = HOME_PATH / 'channel-post-operations/monitor-price-after-collection-v1.jsonl'
+              try:
+                  locks.append(take_lock(publisher))
+                  with os.fdopen(os.dup(locks[0]), 'rb') as f:
+                      f.seek(max(0, os.fstat(f.fileno()).st_size-4194304))
+                      tail = f.read()
+                  check(tail.endswith(b'\n') and b'\n' in tail[:-1], 'incomplete_publisher_state')
+                  prior = json.loads(tail.splitlines()[-1])
+                  check('pending' in prior and prior['pending'] is None and (prior.get('nightly_cycle') or {}).get('state') != 'started', 'publisher_operation_open')
+                  for name in ('dispatch.lock', 'publication.lock'):
+                      locks.append(take_lock(STATE / name))
+                  marker = read_file(STATE / 'publication-pending', 256, private=True)
+                  binding = re.fullmatch(rb'([0-9a-f]{40}) both ([0-9]{4}-[0-9-]+T[0-9:]+Z)\n', marker)
+                  check(binding is not None and binding[1].decode() == RELEASE, 'original_marker_mismatch')
+                  marked_at = dt.datetime.fromisoformat(binding[2].decode().replace('Z', '+00:00'))
+                  check(INCIDENT_START <= marked_at <= INCIDENT_END, 'original_marker_time_mismatch')
+                  check(read_file(STATE / 'active-release', 128, private=True) == (RELEASE + '\n').encode(), 'active_release_mismatch')
+                  journal_path = STATE / 'publication.json'
+                  journal = read_file(journal_path, 262144, private=True)
+                  check(hashlib.sha256(marker).hexdigest() == '9d8c89a78e3dd8fde9b79538719ce258f9176ed7b712b7e8bd6997213d332046'
+                        and hashlib.sha256(journal).hexdigest() == '428c42c04b05fec712b79fa3deba5420fdded3277ac26dbb6cc842560a047de6', 'original_checkpoint_changed')
+                  data = json.loads(journal)
+                  days = data.get('dates')
+                  check(data.get('version') == 1 and isinstance(days, dict) and 1 <= len(days) <= 32, 'publication_journal_shape')
+                  for day, sets in days.items():
+                      check(dt.date.fromisoformat(day).isoformat() == day and set(sets) == {'exact', 'coarse'}, 'publication_journal_date')
+                      signature(sets['exact'])
+                      signature(sets['coarse'])
+                  result = {
+                      'release': RELEASE, 'caller': 'both', 'marked_at': marked_at.isoformat(),
+                      'marker_sha256': hashlib.sha256(marker).hexdigest(),
+                      'journal_sha256': hashlib.sha256(journal).hexdigest(),
+                      'journal_dates': len(days), 'first_journal_date': min(days), 'last_journal_date': max(days),
+                      'server_writes': 0, 'comparison_scope': 'fresh_candidate_window',
+                  }
+                  check(dt.datetime.now(UTC).date().isoformat() == '2026-12-12', 'candidate_window_changed')
+                  check(len(days) == 31 and max(days) == '2026-12-10', 'unexpected_journal_end')
+                  config = HOME_PATH / 'www/anytoour.ru/data/db-v1.php'
+                  result['database'] = []
+                  for day in ('2026-12-11', '2026-12-12'):
+                      seconds = min(55, (WINDOW_END - dt.datetime.now(UTC)).total_seconds())
+                      check(seconds > 0, 'outside_read_window')
+                      output = subprocess.run(
+                          ['php', '-d', 'display_errors=0', '-d', 'log_errors=0', '--', str(config), day],
+                          input=native_reader, capture_output=True, timeout=seconds,
+                      )
+                      check(output.returncode == 0 and 0 < len(output.stdout) <= 4096, 'native_read_failed')
+                      current = json.loads(output.stdout)
+                      check(current.get('date') == day, 'current_digest_date_mismatch')
+                      exact, coarse = signature(current), signature(current['coarse'])
+                      result['database'].append({'day': day, 'exact_groups': exact[0], 'coarse_groups': coarse[0],
+                                                 'exact_count': exact[1], 'coarse_count': coarse[1]})
+                  print('PRICE_DB_CHECK ' + json.dumps(result['database']), flush=True)
+
+                  check(all(not any(v for k,v in row.items() if k != 'day') for row in result['database']), 'days_not_empty')
+                  check(set(days) == {str(dt.date(2026,12,10)-dt.timedelta(days=i)) for i in range(31)},'calendar_changed')
+                  check((WINDOW_END-dt.datetime.now(UTC)).total_seconds()>515,'short_window')
+                  check(hashlib.sha256(program).hexdigest() == '78651a822f903fe72a2a115fec2df0a8dcd5e2cc397909d242e63d8e3d5139c0', 'source_changed')
+                  with tempfile.TemporaryDirectory(prefix='price-recovery-',dir=STATE) as folder:
+                      script=pathlib.Path(folder)/'two-days.php'
+                      script.write_bytes(program)
+                      os.chmod(script,0o600)
+                      result=subprocess.run(['php','-d','display_errors=0','-d','log_errors=0','-d','memory_limit=192M',str(script),str(data_dir),'rehearse'],
+                          input=b'',capture_output=True,timeout=500,pass_fds=tuple(locks))
+                      for line in result.stdout.splitlines():
+                          if line.startswith((b'PRICE_RECOVERY_STOP ',b'PRICE_RECOVERY_STAGED ',b'PRICE_RECOVERY_REHEARSED ')):
+                              print(line.decode(),flush=True)
+                      check(result.returncode == 0 and b'PRICE_RECOVERY_REHEARSED ' in result.stdout,'rehearsal_failed')
+                  check(read_file(journal_path,262144,True)==journal and read_file(STATE/'publication-pending',256,True)==marker,'checkpoint_changed')
+                  print('PRICE_REHEARSAL_OK stored_rows_changed=0',flush=True)
+              finally:
+                  for fd in reversed(locks): os.close(fd)
+
+          try:
+              read_incident()
+          except BlockingIOError:
+              raise SystemExit('PRICE_ROLLING_READ_STOP busy')
+          except ReadStopped as error:
+              raise SystemExit('PRICE_ROLLING_READ_STOP '+str(error))
+          except (OSError,ValueError,TypeError,KeyError,subprocess.TimeoutExpired):
+              raise SystemExit('PRICE_ROLLING_READ_STOP incomplete')
+          PRICE_RECONCILE
+          } | ssh -4 -T -i "$scratch/key" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o ConnectTimeout=8 -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 \
+            -o UserKnownHostsFile="$scratch/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \
+            "$DEPLOY_USER@$DEPLOY_HOST" 'umask 077; exec python3 -B -'
