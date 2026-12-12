@@ -41,6 +41,16 @@
   }).observe(cards, {childList:true, subtree:true});
 
   const mobile = matchMedia('(max-width:760px)');
+  // On narrow screens a wrapped summary can be taller than half its
+  // width. Use its aspect ratio so hiding browser chrome won't pin it
+  // back over the selection. Mobile results also have an edit action below.
+  const summary = document.getElementById('compact-search');
+  if (summary) {
+    new ResizeObserver(() => {
+      summary.classList.toggle('at21-tall', mobile.matches && summary.offsetHeight > summary.offsetWidth / 2);
+    }).observe(summary);
+  }
+
   let opened, returned;
   let prior, lastY = scrollY, lastMove = -Infinity;
   // Never start a correction during a swipe. Our own instant scroll can also
@@ -229,7 +239,7 @@
       missing.set(card.id, {bottom:rect.bottom + scrollY, height:rect.height});
     }
     const pending = !!document.querySelector('#search-status:not([hidden]) [data-action="stop-search"]');
-    const header = document.getElementById('compact-search')?.getBoundingClientRect().height || 0;
+    const header = summary && getComputedStyle(summary).top !== 'auto' ? summary.getBoundingClientRect().height : 0;
     const footer = document.querySelector('.mobile-bottom')?.getBoundingClientRect().height || 0;
     return {missing, ids, rows, pending, compact, header, footer, width:bounds.width, url:location.search,
             top:bounds.top + scrollY, bottom:bounds.bottom + scrollY};

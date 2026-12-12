@@ -477,6 +477,44 @@ async function checkResume(browser) {
     assert.equal(result.hit,['entry','repeat','visible'].includes(mode),mode);
     assert.ok(result.stable,mode);
   }
+  // At 200% the mobile route alone can wrap to three lines. Keep it in
+  // flow when the duplicate edit control is available below the list.
+  await page.setViewportSize({width:320,height:700});
+  await page.evaluate(()=>{
+    document.body.classList.add('mobile-results');
+    const bar = document.querySelector('#compact-search');
+    bar.className = 'compact-search';
+    bar.style.cssText = 'display:block;height:204px';
+    document.getElementById('cards').style.width='300px';
+    const panel = document.querySelector('.current-card-selection');
+    scrollBy({top:panel.getBoundingClientRect().bottom-121,behavior:'instant'});
+  });
+  const bar = page.locator('#compact-search');
+  await page.waitForFunction(()=>document.querySelector('#compact-search').getBoundingClientRect().bottom<=0,
+    null,{timeout:2000});
+  const start = await page.evaluate(()=>scrollY);
+  await page.evaluate(()=>{
+    document.querySelector('[data-card-entry]').click();
+    dispatchEvent(new PopStateEvent('popstate'));
+  });
+  const resume = page.locator('[data-card-selection]');
+  await page.waitForFunction(()=>document.querySelector('.at21-resume'));
+  const visible = () => resume.evaluate(button=>{
+    const r = button.getBoundingClientRect();
+    return r.top>=0 && r.bottom<=121 && document.elementFromPoint(r.left+r.width/2,r.top+2)===button;
+  });
+  assert.ok(await visible());
+  assert.equal(await page.evaluate(()=>scrollY),start);
+  await page.setViewportSize({width:320,height:900});
+  await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+  assert.ok(await visible());
+  assert.equal(await page.evaluate(()=>scrollY),start);
+  // Keep the fixture's document coordinates fixed while testing a short bar.
+  await bar.evaluate(el=>Object.assign(el.style,{height:'44px',marginBottom:'160px'}));
+  await page.waitForFunction(()=>document.querySelector('#compact-search').getBoundingClientRect().top===0);
+  assert.equal((await bar.boundingBox()).height,44);
+  assert.ok(await visible());
+  assert.equal(await page.evaluate(()=>scrollY),start);
   await page.close();
   console.log('PASS resume action on return without moving the hotel');
 }
