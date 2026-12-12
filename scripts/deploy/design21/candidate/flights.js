@@ -704,6 +704,7 @@
   function guardRoomTouches(body, dialog) {
     let press, notice, highlighted, shown, timer, anchor, late;
     const repeatWindow = 1500;
+    const mealWindow = 500;
     const disclosureTails = new WeakMap();
     let returnSpace, reading, visit = 0;
     // Compare the full description except for its displayed trailing amount.
@@ -878,17 +879,28 @@
     dialog.addEventListener('close',cancelReturn);
     window.addEventListener('resize',cancelReturn);
     // A tariff can move out of "more tours" when its price changes. Keep
-    // the two actions where the user was reading, without changing order
-    // or treating a new tap on a neighbouring offer as a repeat.
+    // both actions in place only when all other conditions still match.
     function followPromotedOffer(next,saved) {
       if (!saved.disclosed || next.row.closest('details.hotel-room-more') ||
-          next.room !== saved.room || next.meal !== saved.meal ||
-          next.price === saved.price || !terms(saved) || terms(next) !== terms(saved) ||
+          next.room !== saved.room || next.price === saved.price || !terms(saved) ||
           window.visualViewport?.scale > 1) return;
       const {rect,scroll} = saved;
       const max = body.scrollHeight - body.clientHeight;
       if (Math.abs(body.scrollTop - Math.min(scroll,max)) > 1) return;
       const now = next.button.getBoundingClientRect();
+      if (next.meal !== saved.meal) {
+        // A reused key with a new meal is no longer the original tariff.
+        // Leave the list alone. Only a quick touch displaced onto another
+        // action in this room should reveal the change, once.
+        if (!next.meal || !saved.meal || !terms(saved).includes(saved.meal) ||
+            terms(saved).replace(saved.meal,next.meal) !== terms(next) || now.bottom >= rect.top) return;
+        late = {...saved,cards:next.cards,updated:next.button,scroll:body.scrollTop,
+          until:performance.now()+mealWindow};
+        clearTimeout(timer);
+        timer = setTimeout(forget,mealWindow);
+        return;
+      }
+      if (terms(next) !== terms(saved)) return;
       const target = body.scrollTop + now.top - rect.top;
       if (target < 0 || target >= body.scrollTop - 1 ||
           ['left','width','height'].some(k=>Math.abs(now[k]-rect[k]) > 1)) return;
@@ -921,8 +933,13 @@
       const rect = next.button.getBoundingClientRect();
       if (Math.abs(body.scrollTop - saved.scroll) <= 1 &&
           ['top','left','width','height'].every(k=>Math.abs(rect[k]-saved.rect[k]) <= 1) &&
-          next.button.contains(document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2)))
-        reading = {cards,saved,button:next.button};
+          next.button.contains(document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2))) {
+        const price = next.row.querySelector('button[data-action="select-hotel-offer"]');
+        const box = price?.getBoundingClientRect();
+        const priceRect = box && !price.disabled && price.dataset.key === saved.key &&
+          price.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)) ? box : null;
+        reading = {cards,saved:{...saved,priceRect},button:next.button};
+      }
     }
     function restoreRoomReturn() {
       // After Back a later batch can drop the spacer again. Track only the
@@ -948,7 +965,7 @@
     // A sibling-only update can rebuild every button. Keep the original
     // deadline and hit area until the visible offer actually changes.
     const replacement = new MutationObserver(()=>{
-      if (!late || late.button.isConnected) return;
+      if (!late || late.updated || late.button.isConnected) return;
       const next = findOffer(late);
       const unchanged = sameOffer(late,next);
       if (unchanged) restoreDisclosureSpace(next,late);
@@ -1055,17 +1072,18 @@
     body.addEventListener('change',forget);
     body.addEventListener('scroll',()=>{
       if (reading && Math.abs(body.scrollTop - reading.saved.scroll) > 1) reading = null;
-      if (late && !late.until && Math.abs(body.scrollTop - late.scroll) > 1) forget();
+      if (late && (!late.until || late.updated) && Math.abs(body.scrollTop - late.scroll) > 1) forget();
     },{passive:true});
     window.addEventListener('pointerdown',event=>{
       if (!event.isPrimary) return;
       // Ignore one repeat on the former button if the meal has changed.
-      const inside = point => point && event.pointerType === 'touch' && performance.now() < point.until &&
-        event.clientX >= point.rect.left && event.clientX <= point.rect.right &&
-        event.clientY >= point.rect.top && event.clientY <= point.rect.bottom;
+      const inside = (point,rect=point?.rect) => rect && event.pointerType === 'touch' && performance.now() < point.until &&
+        event.clientX >= rect.left && event.clientX <= rect.right &&
+        event.clientY >= rect.top && event.clientY <= rect.bottom;
       const stale = anchor?.changed && inside(anchor) && shown.cards.contains(event.target) &&
         body.clientWidth === anchor.width && Math.abs(body.scrollTop - anchor.scroll) <= 1;
-      const previous = inside(late) ? late : null;
+      const valid = !late?.updated || (late.updated.isConnected && Math.abs(body.scrollTop-late.scroll) <= 1);
+      const previous = valid && (inside(late) || (late?.priceRect && inside(late,late.priceRect))) ? late : null;
       if (stale) anchor = null;
       else reset();
       if (event.pointerType !== 'touch') return;
@@ -1075,9 +1093,10 @@
         event.target.closest('.hotel-room-card')?.dataset.room === previous.room &&
         ((offer && offer.key !== previous.key) || event.target.closest('.hotel-room-more > summary'));
       const moved = displaced && findOffer(previous);
+      const changedMeal = moved && previous.updated === moved.button ? previous : null;
       const blank = body.contains(event.target) && event.target.closest?.('.hotel-room-cards') &&
         !event.target.closest('button,a,input,label,[data-action]');
-      if (offer || blank || stale || moved) press = {offer, stale, moved, id:event.pointerId, x:event.clientX, y:event.clientY, time:event.timeStamp};
+      if (offer || blank || stale || moved) press = {offer, stale, moved, changedMeal, id:event.pointerId, x:event.clientX, y:event.clientY, time:event.timeStamp};
     },{capture:true,passive:true});
     window.addEventListener('pointerup',event=>{
       if (event.pointerId === press?.id) press.time = event.timeStamp;
@@ -1092,7 +1111,7 @@
         if (event.pointerType !== 'touch' || event.pointerId !== press.id) return;
       } else if (event.timeStamp - press.time > 1500 ||
           Math.hypot(event.clientX - press.x,event.clientY - press.y) > 24) return;
-      const {offer:old, stale, moved} = press;
+      const {offer:old, stale, moved, changedMeal} = press;
       press = null;
       const next = read(event.target);
       if (!stale && !moved && ((!old && !next) || sameOffer(old,next))) return;
@@ -1107,7 +1126,14 @@
       if (moved) {
         // Point back to the original offer, not the row that replaced it.
         const current = findOffer(moved);
-        explain(null,current?.button.getClientRects().length ? current : next);
+        if (changedMeal && current?.button === changedMeal.updated && sameOffer(current,moved)) {
+          explain(changedMeal,current);
+          // Bring meal, amount and explanation below the sticky section tabs.
+          const top = Math.max(body.getBoundingClientRect().top,
+            body.querySelector('.hotel-section-nav')?.getBoundingClientRect().bottom || 0);
+          const delta = current.row.getBoundingClientRect().top - top - 8;
+          if (delta < 0) body.scrollTop += Math.floor(delta);
+        } else explain(null,current?.button.getClientRects().length ? current : next);
         return;
       }
       explain(old,next);

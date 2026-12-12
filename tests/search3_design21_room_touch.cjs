@@ -251,7 +251,7 @@ async function checkPromotion(page,mode) {
     const row = (key,price,meal='AI') => `<div class="room-offer-choice" data-offer-key="${key}">
       <div class="room-offer-conditions"><button data-key="${key}" data-action="offer" aria-label="Garden ${meal}, ${price} ₽">
       <span class="room-offer-meal">${meal}</span></button></div>
-      <div class="hotel-room-price"><strong>${price} ₽</strong></div></div>`;
+      <div class="hotel-room-price"><strong>${price} ₽</strong><button style="width:140px" data-key="${key}" data-action="select-hotel-offer">Цена</button></div></div>`;
     const render = (first,second)=>`<article class="hotel-room-card" data-room="Garden" style="padding:360px 0">
       ${first}<details open class="hotel-room-more"><summary>Ещё туры</summary>${second}</details></article>`;
     const list = body.querySelector('.hotel-room-cards');
@@ -268,12 +268,14 @@ async function checkPromotion(page,mode) {
       };
       window.promote = mode=>{
         const scroll = body.scrollTop;
-        shell.innerHTML = render(row('A',100,mode==='meal'?'BB':'AI'),row('B',110));
+        shell.innerHTML = render(row('A',100,mode.startsWith('meal')?'BB':'AI'),row('B',110));
         queueMicrotask(()=>{body.scrollTop=scroll;});
       };
     },{once:true});
   });
-  const button = page.locator('[data-key=A]');
+  const button = page.locator('[data-action=offer][data-key=A]');
+  const price = page.locator('[data-action=select-hotel-offer][data-key=A]');
+  const priceBox = await price.boundingBox();
   const box = await button.boundingBox();
   await button.tap();
   assert.deepEqual(await page.evaluate(()=>actions.splice(0)),[['offer','A',true]]);
@@ -288,14 +290,29 @@ async function checkPromotion(page,mode) {
   await page.evaluate(mode=>window.promote(mode),mode);
   assert.deepEqual(await page.evaluate(()=>actions),[]);
   assert.equal(await body.locator('button').first().getAttribute('data-key'),'A');
-  if (mode==='meal' || mode==='scroll') {
+  if (mode.startsWith('meal') || mode==='scroll') {
     assert.equal(await body.evaluate(b=>b.scrollTop),y);
     assert.equal(await body.locator('.room-update-notice').count(),0);
+    if (mode.startsWith('meal')) {
+      const target = mode==='meal-cost' ? priceBox : box;
+      const tap = ()=>page.touchscreen.tap(target.x+target.width/2,target.y+target.height/2);
+      if (mode==='meal-later') await page.waitForTimeout(650);
+      if (mode==='meal-scroll') await body.evaluate(b=>b.scrollTop-=8);
+      await tap();
+      if (mode==='meal-later' || mode==='meal-scroll') {
+        assert.deepEqual(await page.evaluate(()=>actions),[['offer','B',true]]);
+      } else {
+        assert.deepEqual(await page.evaluate(()=>actions),[]);
+        assert.match(await body.locator('.room-update-notice').innerText(),/питание и цена/);
+        await (mode==='meal-cost' ? price : button).tap();
+        assert.deepEqual(await page.evaluate(()=>actions),[[mode==='meal-cost'?'select-hotel-offer':'offer','A',true]]);
+      }
+    }
   } else {
     assert.deepEqual(await button.boundingBox(),box);
     assert.equal(await body.locator('.room-update-notice').innerText(),'Было 120 ₽');
     const key = mode==='other' ? 'B' : 'A';
-    if (key==='B') await page.locator('[data-key=B]').tap();
+    if (key==='B') await page.locator('[data-action=offer][data-key=B]').tap();
     else await page.touchscreen.tap(box.x+box.width/2,box.y+box.height/2);
     assert.deepEqual(await page.evaluate(()=>actions),[['offer',key,true]]);
   }
@@ -337,7 +354,7 @@ async function checkPromotion(page,mode) {
     `});
     await checkGroup(page,send,'late-limit');
     await checkGroup(page,send,'late-reprice');
-    for (const mode of ['same','other','meal','scroll']) await checkPromotion(page,mode);
+    for (const mode of ['same','other','meal','meal-cost','meal-later','meal-scroll','scroll']) await checkPromotion(page,mode);
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});
