@@ -75,6 +75,75 @@ async function check(browser, width, height) {
     assert.ok(Math.abs(await position(n)-top)<=1,'reading position #'+n);
     if (n===40) assert.ok(await radio(n).evaluate(el=>document.activeElement===el));
   }
+  // A host redraw can clamp the temporary unformatted list to a different
+  // position. Keep only the visible selection from this calculation.
+  await page.evaluate(()=>{
+    const dialog=document.querySelector('dialog');
+    const body=document.querySelector('main');
+    const footer=document.createElement('footer');
+    footer.id='modal-footer';
+    dialog.append(footer);
+    window.renderQuote=(pending=false)=>{
+      window.showList();
+      body.insertAdjacentHTML('beforeend','<p role="status" id="anex-package-status">'+
+        (pending?'Уточняем полную цену тура с выбранным перелётом…':'')+'</p>');
+      footer.innerHTML='<div class="footer-total"><strong>Цена уточняется</strong>'+
+        '<small class="footer-price-status">'+(pending?'Уточняем полную цену тура…':'Цена требует подтверждения')+
+        '</small></div><button data-action="anex-package-calculate" '+(pending?'disabled':'')+
+        '>Уточнить цену с этими рейсами</button>';
+    };
+    footer.addEventListener('click',()=>{
+      if (window.ignore) return;
+      if (window.other) window.fixture.key='other';
+      window.renderQuote(true);
+    });
+    window.renderQuote();
+  });
+  const calculate=page.locator('[data-action="anex-package-calculate"]');
+  const prepare=async()=>{
+    await filter.selectOption('sky-10:00');
+    await radio(40).evaluate(el=>el.scrollIntoView({block:'center'}));
+    assert.equal(await page.locator('footer strong').innerText(),'Нужен расчёт');
+    return position(40);
+  };
+  const initial=await prepare();
+  await calculate.click();
+  assert.ok(await calculate.isDisabled());
+  assert.equal(await calculate.innerText(),'Идёт расчёт…');
+  assert.equal(await filter.inputValue(),'sky-10:00');
+  assert.ok(Math.abs(await position(40)-initial)<=1);
+  assert.ok(await radio(40).isChecked());
+  // Ignore a late redraw after an unhandled click and a new offer with
+  // identical choices. Neither should be pulled down to the last radio.
+  for (const mode of ['ignore','other','offscreen']) {
+    await page.evaluate(mode=>{
+      window.ignore=mode==='ignore';
+      window.other=mode==='other';
+      window.renderQuote();
+    },mode);
+    await prepare();
+    if (mode==='offscreen') await page.locator('main').evaluate(el=>el.scrollTop=0);
+    await calculate.click();
+    if (mode==='ignore') await page.evaluate(()=>new Promise(done=>setTimeout(()=>{
+      window.renderQuote(true);
+      done(true);
+    },0)));
+    assert.equal(await page.locator('main').evaluate(el=>el.scrollTop),0,mode);
+  }
+  await page.evaluate(()=>{
+    const status=document.querySelector('#anex-package-status');
+    status.role='alert';
+    status.textContent='Попробуйте позже';
+    document.querySelector('footer strong').textContent='123 456 ₽';
+    document.querySelector('main').append(document.createElement('span'));
+  });
+  assert.equal(await page.locator('footer strong').innerText(),'123 456 ₽');
+  assert.equal(await page.getByRole('alert').innerText(),'Попробуйте позже');
+  await page.evaluate(()=>{
+    document.querySelector('footer').remove();
+    window.fixture.key='same';
+    window.showList();
+  });
   await traverse({key:'different'});
   assert.equal(await filter.inputValue(),'');
   await filter.selectOption('sky-10:00');
@@ -89,7 +158,7 @@ async function check(browser, width, height) {
   assert.equal(await page.locator('.anex-pair-option:visible').count(),40);
   assert.equal(await page.evaluate(()=>window.changes),0);
   assert.deepEqual(errors,[]);
-  console.log('PASS history, reading, isolation, unknown outbound',width,height);
+  console.log('PASS history, quote, reading, isolation, unknown outbound',width,height);
   await page.close();
 }
 

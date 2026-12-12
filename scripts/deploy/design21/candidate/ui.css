@@ -29,3 +29,24 @@
     }
   }
 }
+
+/* Keep progress readable on the disabled control without changing its size. */
+#modal-footer .primary.at21-calculating:disabled {
+  opacity:1;
+  background:#edf2ff;
+  border-color:#d5defc;
+  box-shadow:none;
+  color:#243e9d;
+  cursor:progress;
+}
+
+/* This same message is visible in the fixed footer. Preserve the live
+   region and its space at the end of the list, including at max scroll. */
+#anex-package-status.at21-quote-live[role="status"] {
+  clip-path:inset(50%);
+}
+@media (min-width:761px) {
+  .tour-dialog #modal-footer [data-action="anex-package-calculate"] {
+    min-inline-size:min(19.5rem,50%);
+  }
+}

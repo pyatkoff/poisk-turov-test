@@ -82,23 +82,52 @@
   // offer with its list while it is still open.
   const pickers = new WeakMap();
   let returnPoint = null;
-  function rememberList(body) {
+  function rememberList(body, calculating = false) {
     const list = body.querySelector('.anex-package-options');
     const picker = pickers.get(list);
     if (!picker || !body.closest('dialog[open]')) return;
     const {key,signature,select,details} = picker;
     const box = body.getBoundingClientRect();
+    const footer = body.closest('dialog').querySelector('#modal-footer');
+    const bottom = footer?.offsetHeight ? Math.min(box.bottom,footer.getBoundingClientRect().top) : box.bottom;
     const inputs = [...list.querySelectorAll('input[name="anex-package-choice"]')];
     const checked = inputs.find(input=>input.checked);
     const visible = input=>{
       const rect = input.getBoundingClientRect();
-      return rect.height && rect.top >= box.top && rect.bottom <= box.bottom;
+      return rect.height && rect.top >= box.top && rect.bottom <= bottom;
     };
+    if (calculating && (!checked || !visible(checked))) return;
     const anchor = checked && visible(checked) ? checked : inputs.find(visible);
     returnPoint = {key,signature,filter:select.value,open:details?.open,choice:checked?.value,
       anchor:anchor?.value,top:anchor && anchor.getBoundingClientRect().top - box.top,
-      focused:anchor === document.activeElement};
-    savedFilter = null;
+      focused:!calculating && anchor === document.activeElement,calculating};
+    if (!calculating) savedFilter = null;
+    else {
+      // A calculation redraws synchronously. Never replay an ignored click
+      // on a later response or when the user opens the same offer again.
+      const snapshot = returnPoint;
+      setTimeout(()=>{if (returnPoint === snapshot) returnPoint = null;},0);
+    }
+  }
+  function quoteFooter(body) {
+    const footer = body.closest('dialog[open]')?.querySelector('#modal-footer');
+    const button = footer?.querySelector('[data-action="anex-package-calculate"]');
+    const title = footer?.querySelector('.footer-total > strong');
+    const note = footer?.querySelector('.footer-price-status');
+    const status = body.querySelector('#anex-package-status[role="status"]');
+    if (!button || !status || title?.textContent !== 'Цена уточняется') return;
+    if (!button.disabled && !status.textContent && note?.textContent === 'Цена требует подтверждения') {
+      title.textContent = 'Нужен расчёт';
+      note.textContent = 'С выбранными рейсами';
+    } else if (button.disabled && note?.textContent === 'Уточняем полную цену тура…' &&
+               status.textContent === 'Уточняем полную цену тура с выбранным перелётом…' &&
+               button.textContent === 'Уточнить цену с этими рейсами') {
+      title.textContent = 'Уточняем цену';
+      note.textContent = 'С выбранными рейсами';
+      button.textContent = 'Идёт расчёт…';
+      button.classList.add('at21-calculating');
+      status.classList.add('at21-quote-live');
+    }
   }
   function routeFilter(list){
     if (list.querySelector('.at21-find')) return;
@@ -166,10 +195,17 @@
       if (saved?.key !== route.key || saved.signature !== signature ||
           saved.choice !== list.querySelector('input:checked')?.value) return;
       if (saved.filter && !groups.has(saved.filter)) return;
-      select.value = saved.filter;
-      savedFilter = saved.filter ? {signature,value:saved.filter} : null;
-      apply();
-      if (details && saved.open) details.open = true;
+      if (saved.calculating) {
+        // The host can clamp scrollTop against the temporary unfiltered
+        // list. Use the position before click only for this pending render.
+        if (select.value !== saved.filter ||
+            !list.closest('dialog[open]')?.querySelector('#modal-footer [data-action="anex-package-calculate"]:disabled')) return;
+      } else {
+        select.value = saved.filter;
+        savedFilter = saved.filter ? {signature,value:saved.filter} : null;
+        apply();
+        if (details && saved.open) details.open = true;
+      }
       const anchor = routes[ids.indexOf(saved.anchor)]?.querySelector('input[name="anex-package-choice"]');
       const body = list.closest('#modal-body');
       if (!body || !anchor?.getClientRects().length) return;
@@ -209,6 +245,7 @@
   // The dialog has already restored its scroll position when the observer runs.
   // Adding a comparison note or filtering the rebuilt rows changes it again.
   function drawInPlace(body) {
+    quoteFooter(body);
     const focused = document.activeElement;
     const radio = 'input[name="anex-package-choice"]';
     const target = body.contains(focused) && focused.matches(radio + ', .room-offer-choice button')
@@ -231,6 +268,7 @@
     const dialog = body.closest('dialog');
     dialog?.addEventListener('close',()=>{savedFilter=null});
     dialog?.addEventListener('click',event=>{
+      if (event.target.closest('[data-action="anex-package-calculate"]:enabled')) rememberList(body,true);
       if (event.target.closest('#modal-back,[data-action="close-modal"]')) rememberList(body);
     },true);
     dialog?.addEventListener('keydown',event=>{
