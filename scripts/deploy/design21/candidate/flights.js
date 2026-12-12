@@ -617,6 +617,65 @@
     dialog.addEventListener('close',cancel);
     return capture;
   }
+  // A late supplier can insert a cheaper room above the only existing
+  // tariff. Restoring the old scrollTop alone then exposes a different
+  // action under the pointer. Track only the initial, selected room.
+  function followSingleRoom(body, dialog) {
+    const selected = '.room-offer-choice[aria-current="true"] [data-action="select-hotel-offer"]';
+    let single, point, release;
+    function capture() {
+      point = null;
+      if (!single?.isConnected || !dialog.open || window.visualViewport?.scale > 1) return;
+      const rect = single.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      if (!rect.height || !single.contains(hit)) return;
+      point = {cards:single.closest('.hotel-room-cards'),
+        top:rect.top, scroll:body.scrollTop, key:single.dataset.key,
+        label:single.getAttribute('aria-label'), width:body.clientWidth};
+    }
+    function reset() {
+      single = point = null;
+      release?.();
+      release = null;
+    }
+    body.addEventListener('scroll', capture, {passive:true});
+    body.addEventListener('change', reset, true);
+    dialog.addEventListener('close', reset);
+    window.addEventListener('resize', reset);
+    return () => {
+      const cards = body.querySelector('.hotel-room-cards');
+      const saved = single && !single.isConnected ? point : null;
+      reset();
+      if (!cards) return;
+      if (cards.classList.contains('single-direct-offer')) {
+        single = cards.querySelector(selected);
+        capture();
+        return;
+      }
+      if (!saved?.key || saved.cards !== cards) return;
+      // The host queues its final scroll restoration after replacing the rows.
+      queueMicrotask(() => {
+        if (!dialog.open || !cards.isConnected || body.clientWidth !== saved.width ||
+            Math.abs(body.scrollTop - saved.scroll) > 1) return;
+        const next = cards.querySelector(selected);
+        if (next?.dataset.key !== saved.key || next.getAttribute('aria-label') !== saved.label) return;
+        const rect = next.getBoundingClientRect();
+        const shift = rect.top - saved.top;
+        if (!rect.height || shift < 1) return;
+        const target = body.scrollTop + shift;
+        const missing = target - (body.scrollHeight - body.clientHeight);
+        if (missing > 0) {
+          const section = cards.closest('.hotel-room-section');
+          if (!section) return;
+          const original = section.style.marginBottom;
+          const margin = parseFloat(getComputedStyle(section).marginBottom) || 0;
+          section.style.marginBottom = (margin + Math.ceil(missing)) + 'px';
+          release = () => { section.style.marginBottom = original; };
+        }
+        body.scrollTop = target;
+      });
+    };
+  }
   function mount() {
     const body = document.getElementById('modal-body');
     if (!body) return;
@@ -626,6 +685,7 @@
     window.addEventListener('resize',resetTail);
     body.addEventListener('change',resetTail);
     const captureViewport = dialog && followViewport(body,dialog);
+    const refreshRoom = dialog && followSingleRoom(body,dialog);
     // A user can read other pairs during the request. Sample only while the
     // pending list is mounted and consume the point on its immediate replacement.
     let pending = null;
@@ -715,6 +775,7 @@
       pending = null;
       body.classList.remove('at21-pricing');
       drawInPlace(body);
+      if (refreshRoom) refreshRoom();
       if (captureViewport) queueMicrotask(captureViewport);
       const list = body.querySelector('.anex-package-options');
       if (list && dialog?.querySelector('#modal-footer .at21-calculating:disabled')) {
