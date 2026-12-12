@@ -29,8 +29,8 @@ function inventory(firstCount, secondCount, names) {
   return JSON.stringify(data);
 }
 
-// On a tall room a tap should expose its start. Tab must then reach both
-// controls in DOM order, with no extra stop on the way back.
+// On a tall room a tap should expose its start. Tab must then reach the
+// offer action directly, with no extra stop on the way back.
 async function checkReadingOrder(page, key) {
   const initial = await page.evaluate(()=>{
     const row = document.activeElement;
@@ -51,21 +51,21 @@ async function checkReadingOrder(page, key) {
   await page.keyboard.press('Shift+Tab');
   assert.equal(await page.evaluate(()=>document.activeElement.dataset.key),previous,
     'reverse Tab did not reach the previous offer');
-  for (const [press,operator] of [['Tab',true],['Tab',false],['Shift+Tab',true],['Tab',false]]) {
+  for (const [press,expected] of [['Tab',key],['Shift+Tab',previous],['Tab',key]]) {
     await page.keyboard.press(press);
     const focus = await page.evaluate(()=>{
       const e=document.activeElement, row=e.closest('.grouped-offer');
       const r=e.getBoundingClientRect(), box=document.querySelector('#modal-body').getBoundingClientRect();
       return {
         key:row?.dataset.offerKey,
-        control:e.matches('.operator-logo') ? 'logo' : e.dataset.action,
+        control:e.dataset.action,
         tooltip:!!row?.querySelector('.operator-tooltip')?.offsetWidth,
         visible:e.matches(':focus-visible') && r.top>=box.top+6 && r.bottom<=box.bottom-6 &&
           e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),
         temporary:row?.hasAttribute('tabindex')
       };
     });
-    assert.deepEqual(focus,{key,control:operator?'logo':'offer',tooltip:false,
+    assert.deepEqual(focus,{key:expected,control:'offer',tooltip:false,
       visible:true,temporary:false},press+' after expanding a tall room');
   }
 }
@@ -118,48 +118,50 @@ async function checkDistantInsertion(page, list, touch) {
   assert.equal(await list.locator('.at21-arrival').count(),0);
 }
 
-// Check actual grouped buttons, including escaped names and the text fallback.
-async function checkOperators(page,list,names) {
+// A name isn't an action. Clicking the static label must neither open the
+// tour nor leave a stale operator toast behind when the modal closes.
+async function checkOperators(page,list,names,touch) {
+  const rows = list.locator('.grouped-offer');
+  const toast = page.locator('#toast');
+  assert.equal(await rows.count(),names.length);
+  assert.equal(await list.locator('[data-action="operator-info"]').count(),0);
+  assert.ok(await toast.isHidden());
+  const actions = rows.locator('button[data-action="offer"]');
   for (const name of names) {
-    const button = list.getByRole('button',{name:'Туроператор: '+name,exact:true});
-    assert.equal(await button.count(),1,name);
-    await button.scrollIntoViewIfNeeded();
-    const read = ()=>button.evaluate(e=>{
-      const row = e.closest('article'), rect = row.getBoundingClientRect();
-      const label = getComputedStyle(e,'::after'), img = e.querySelector('img');
-      const price = row.querySelector('.offer-price').getBoundingClientRect();
+    const label = list.locator('.at21-operator').filter({has:page.getByText(name,{exact:true})});
+    assert.equal(await label.innerText(),'Туроператор '+name);
+    assert.equal(await label.count(),1,name);
+    await label.scrollIntoViewIfNeeded();
+    const read = ()=>label.evaluate(e=>{
+      const row=e.closest('article'), body=e.closest('#modal-body');
+      const action=row.querySelector('button[data-action="offer"]');
+      const r=e.getBoundingClientRect(), price=action.getBoundingClientRect();
       return {
-        geometry:[e.offsetWidth,e.offsetHeight,rect.height,price.left,price.top-rect.top],
-        text:img ? label.visibility==='visible' && label.content===JSON.stringify(e.dataset.operator)
-          : e.innerText.trim()===e.dataset.operator,
-        logo:!!img && getComputedStyle(img).display!=='none' && getComputedStyle(img).visibility==='visible',
-        fits:e.clientWidth>=(img?105:44) && e.clientHeight>=44 && e.scrollWidth<=e.clientWidth+1 &&
-          row.scrollWidth<=row.clientWidth+1 && !e.hasAttribute('title') &&
-          !e.querySelector('.operator-tooltip')?.offsetWidth,
-        hover:matchMedia('(hover:hover)').matches && !document.documentElement.classList.contains('quality-text-200')
+        key:row.dataset.offerKey, action:action.getAttribute('aria-label'),
+        geometry:[r.left,r.top,r.width,r.height,price.top,price.left,body.scrollTop],
+        fits:r.width>0 && r.height>0 && e.scrollWidth<=e.clientWidth+1 &&
+          row.scrollWidth<=row.clientWidth+1 && body.scrollWidth<=body.clientWidth+1,
+        passive:!e.closest('button,a,[data-action],[title],[role="button"]') && e.tabIndex<0,
+        open:body.closest('dialog').open
       };
     });
-    const start = await read();
-    assert.ok(start.fits && (start.text || (start.hover && start.logo)),JSON.stringify({name,start}));
-    if (start.hover) await button.hover();
-    else await button.tap();
-    for (const step of ['pointer','keyboard']) {
-      if (step==='keyboard') {
-        await page.mouse.move(0,0);
-        await button.focus();
-        await page.keyboard.press('Tab');
-        await page.keyboard.press('Shift+Tab');
-        assert.ok(await button.evaluate(e=>e===document.activeElement));
-      }
-      const active = await read();
-      assert.ok(active.text && !active.logo && active.fits,JSON.stringify({name,step,active}));
-      assert.deepEqual(active.geometry,start.geometry,name);
-    }
+    const before = await read();
+    assert.ok(before.fits && before.passive && before.open && before.action.includes(name),
+      JSON.stringify({name,before}));
+    if (touch) await label.tap();
+    else await label.click();
+    assert.deepEqual(await read(),before,name);
+    assert.ok(await toast.isHidden());
+  }
+  await actions.first().focus();
+  for (let i=1;i<names.length;i++) {
     await page.keyboard.press('Tab');
-    assert.deepEqual(await read(),start,name);
+    assert.ok(await actions.nth(i).evaluate(e=>e===document.activeElement),'extra stop before offer '+i);
   }
   await page.keyboard.press('Escape');
   await page.locator('#modal').waitFor({state:'hidden'});
+  assert.ok(await toast.isHidden());
+  assert.equal(await page.evaluate(()=>document.activeElement.dataset.action),'all-offers');
 }
 
 async function check(browser,width,height,scale,countA,countB,touch=false,distant=false,names) {
@@ -194,7 +196,7 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
   await page.addStyleTag({content:'html{font-size:'+scale+'px!important}'});
   await page.evaluate(()=>document.fonts.ready.then(()=>true));
   if (names) {
-    await checkOperators(page,list,names);
+    await checkOperators(page,list,names,touch);
     assert.deepEqual(errors,[]);
     await page.close();
     console.log('PASS operators',width,scale,names.length);
@@ -251,8 +253,8 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined});
   try {
-    const names = ['ANEX','Coral Travel','FUN&SUN','Библио-Глобус','LOTI','Тест "А" & Б','Оператор'.repeat(6)];
-    for (const [w,h,size] of [[320,568,32],[390,844,16],[1280,720,16]]) {
+    const names = ['ANEX','Coral Travel','FUN&SUN','Библио-Глобус','LOTI','Тест <А> & Б','Оператор'.repeat(6)];
+    for (const [w,h,size] of [[320,568,32],[390,844,16],[430,932,32],[1280,720,16],[1440,900,32]]) {
       await check(browser,w,h,size,names.length,0,w<760,false,names);
     }
     for (const args of [[320,568,32,17,5,true,true],

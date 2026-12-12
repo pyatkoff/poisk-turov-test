@@ -504,52 +504,30 @@
   }
 }
 
-/* Keep the name in the normal flow, clear of room and price text.
-   Text-only operators already have a visible label. */
-#all-offers-list .grouped-offer .operator-logo {
-  display:inline-grid;
-  grid-template-columns:minmax(0,1fr);
-  place-items:center;
-  min-width:44px;
+/* Match the flight details grid on phones. Let long names wrap inside
+   the column without taking space from the price or action. */
+#all-offers-list .at21-operator {
+  flex:1 1 6.5rem;
+  min-width:0;
   max-width:100%;
-  padding:1px 0;
-  color:#304465;
+  color:var(--muted);
   font-size:.8125rem;
-  font-weight:600;
-  line-height:1.25;
-  white-space:normal;
+  line-height:1.35;
   overflow-wrap:anywhere;
 }
-/* Keep the original logo hit area even when only its name is shown. */
-#all-offers-list .grouped-offer .operator-logo:not(.operator-text) {
-  min-width:min(105px,100%);
+#all-offers-list .at21-operator b {
+  color:#304465;
+  font-weight:600;
 }
-#all-offers-list .grouped-offer .operator-logo img {
-  display:none;
-}
-#all-offers-list .grouped-offer .operator-logo:not(.operator-text)::after {
-  content:attr(data-operator);
-  grid-area:1/1;
-  max-width:100%;
-}
-#all-offers-list .grouped-offer .operator-logo .operator-tooltip {
-  display:none!important;
-}
-/* Mouse users can scan the logos. Reserve space for both states so
-   focus and hover never move the price or the neighbouring buttons. */
-@media (hover:hover) {
-  html:not(.quality-text-200) #all-offers-list .grouped-offer .operator-logo img {
-    display:block;
-    grid-area:1/1;
-  }
-  html:not(.quality-text-200) #all-offers-list .grouped-offer .operator-logo:is(:focus,:hover) img,
-  html:not(.quality-text-200) #all-offers-list .grouped-offer .operator-logo:not(:focus,:hover)::after {
-    visibility:hidden;
+@media (max-width:760px) {
+  #all-offers-list .at21-operator {
+    grid-column:1/-1;
+    grid-row:3;
   }
 }
 
 /* Keep keyboard focus rings clear of the dialog edges. */
-#all-offers-list .grouped-offer :is(.operator-logo, button[data-action="offer"]):focus-visible {
+#all-offers-list .grouped-offer button[data-action="offer"]:focus-visible {
   scroll-margin-block:8px;
 }
 
