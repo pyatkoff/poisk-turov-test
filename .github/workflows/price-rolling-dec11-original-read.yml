@@ -1,4 +1,4 @@
-name: Read the remaining rolling PRICE journal dates and the incident date
+name: Read the current rolling PRICE candidate window
 on:
   push:
     branches: ['ops/price-pilot-sample-20261127']
@@ -10,11 +10,11 @@ concurrency:
   cancel-in-progress: false
 jobs:
   reconcile:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'a3750612ecd104a1e5e600646cc0037f381ecb75'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '04a87349447fd601347d3dbdc3d5ff929b4ebac6'
     runs-on: ubuntu-latest
-    timeout-minutes: 17
+    timeout-minutes: 6
     steps:
-      - name: Read pinned original journal dates without repeating the three already verified
+      - name: Read fresh candidate signatures without publishing
         shell: bash
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
@@ -40,6 +40,7 @@ jobs:
           import datetime as dt
           import fcntl
           import hashlib
+          import importlib.util
           import json
           import os
           import pathlib
@@ -47,6 +48,7 @@ jobs:
           import re
           import stat
           import subprocess
+          import tempfile
 
           UTC = dt.timezone.utc
           RELEASE = '83f83d59bf8a1a4db69b3f3bde92c1e79b23f380'
@@ -120,11 +122,7 @@ jobs:
               check(all(p.is_dir() and not p.is_symlink() and p.stat().st_uid == os.getuid()
                         for p in (STATE, STATE / 'releases', PACKAGE)), 'unexpected_release_directory')
               pinned_file(STATE / 'dispatch-rolling-price.sh', PINS['dispatcher'])
-              native_reader = pinned_file(PACKAGE / 'rolling-digest.php', PINS['digest'])
-              transaction = b"    $db->exec('START TRANSACTION READ ONLY');"
-              check(native_reader.count(transaction) == 1, 'read_only_transaction_changed')
-              consistent = b"    $db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');\n" + transaction
-              native_reader = native_reader.replace(transaction, consistent)
+              pinned_file(PACKAGE / 'return-vps-host-key.pub', 'c69fdb118087b80ed4baf968a4bb7d9a49ec5cee')
               pinned_file(PACKAGE / 'rolling-publication.py', PINS['reader'])
 
               locks = []
@@ -153,36 +151,59 @@ jobs:
                       'marker_sha256': hashlib.sha256(marker).hexdigest(),
                       'journal_sha256': hashlib.sha256(journal).hexdigest(),
                       'journal_dates': len(days), 'first_journal_date': min(days), 'last_journal_date': max(days),
-                      'server_writes': 0, 'comparison_scope': 'remaining_journal_dates_and_incident_day', 'days': [],
+                      'server_writes': 0, 'comparison_scope': 'fresh_candidate_window',
                   }
-                  print('PRICE_ROLLING_ORIGINAL ' + json.dumps({k: v for k, v in result.items() if k != 'days'}), flush=True)
-                  config = HOME_PATH / 'www/anytoour.ru/data/db-v1.php'
-                  first_result_dates = {'2026-12-08', '2026-12-09', '2026-12-10'}
-                  incident_day = '2026-12-11'
-                  check(incident_day not in days and first_result_dates <= set(days), 'checkpoint_date_scope_changed')
-                  for day in [*sorted(days.keys() - first_result_dates), incident_day]:
-                      seconds = min(110, (WINDOW_END - dt.datetime.now(UTC)).total_seconds())
-                      check(seconds > 0, 'outside_read_window')
-                      output = subprocess.run(
-                          ['php', '-d', 'display_errors=0', '-d', 'log_errors=0', '--', str(config), day],
-                          input=native_reader, capture_output=True, timeout=seconds,
-                      )
-                      check(output.returncode == 0 and 0 < len(output.stdout) <= 4096, 'native_read_failed')
-                      current = json.loads(output.stdout)
-                      check(current.get('date') == day, 'current_digest_date_mismatch')
-                      exact, coarse = signature(current), signature(current['coarse'])
-                      if day == incident_day:
-                          result['incident_date'] = {
-                              'date': day, 'journal_recorded': False,
-                              'exact_groups': exact[0], 'coarse_groups': coarse[0],
-                              'exact_sha256': exact[2], 'coarse_sha256': coarse[2],
-                          }
-                      else:
-                          result['days'].append({
-                              'date': day,
-                              'exact_matches_saved_journal': exact == signature(days[day]['exact']),
-                              'coarse_matches_saved_journal': coarse == signature(days[day]['coarse']),
-                          })
+                  check(dt.datetime.now(UTC).date().isoformat() == '2026-12-12', 'candidate_window_changed')
+                  spec = importlib.util.spec_from_file_location('pinned_rolling_price', PACKAGE / 'rolling-publication.py')
+                  price = importlib.util.module_from_spec(spec)
+                  spec.loader.exec_module(price)
+                  key = STATE / 'return_ed25519'
+                  check(price.private_file(key), 'return_access_unavailable')
+                  host_key = (PACKAGE / 'return-vps-host-key.pub').read_text().strip()
+                  check(re.fullmatch(r'ssh-ed25519 [A-Za-z0-9+/=]+', host_key), 'return_host_pin_invalid')
+                  current_day = '2026-12-12'
+                  names = price.resolve_window(dt.date.fromisoformat(current_day), None)
+                  with tempfile.TemporaryDirectory(prefix='price-read-', dir=STATE) as folder:
+                      known_hosts = pathlib.Path(folder) / 'known_hosts'
+                      known_hosts.write_text(f'{price.VPS} {host_key}\n')
+                      transfer = price.Transfer(key, known_hosts)
+                      current = None
+                      changed = []
+                      same = []
+                      for day in names:
+                          check(dt.datetime.now(UTC) < WINDOW_END, 'outside_read_window')
+                          try:
+                              candidate = transfer.manifest(day)
+                          except subprocess.CalledProcessError as error:
+                              print('PRICE_ROLLING_RETURN_READ_STOP ' + json.dumps({
+                                  'stage': 'manifest_read', 'day': day, 'dependency_exit': error.returncode,
+                                  'remaining_days': len(names) - len(changed) - len(same),
+                                  'server_writes': 0,
+                              }), flush=True)
+                              raise ReadStopped('return_manifest_read_failed')
+                          candidate_signature = price.snapshot_identity(candidate)
+                          if days.get(day) == candidate_signature:
+                              same.append(day)
+                          else:
+                              changed.append({
+                                  'date': day,
+                                  'journal_has_date': day in days,
+                                  'generated_at': candidate['generated_at'],
+                                  'exact_groups': candidate_signature['exact']['groups'],
+                                  'coarse_groups': candidate_signature['coarse']['groups'],
+                              })
+                          if day == current_day:
+                              current = candidate
+                      check(current is not None, 'current_manifest_missing')
+                      checked = dt.datetime.now(UTC)
+                      generated = dt.datetime.fromisoformat(current['generated_at'])
+                      result.update({
+                          'window_start': names[0], 'window_end': names[-1],
+                          'days_matching_saved_journal': len(same),
+                          'changed_candidates': changed,
+                          'current_generated_at': current['generated_at'],
+                          'current_candidate_eligible': dt.timedelta(0) <= checked - generated < dt.timedelta(hours=2),
+                      })
                   check(read_file(journal_path, 262144, private=True) == journal
                         and read_file(STATE / 'publication-pending', 256, private=True) == marker, 'original_state_changed_during_read')
                   result['original_candidate_bound'] = False
@@ -198,7 +219,7 @@ jobs:
               raise SystemExit('PRICE_ROLLING_READ_STOP busy')
           except ReadStopped as error:
               raise SystemExit('PRICE_ROLLING_READ_STOP ' + str(error))
-          except (OSError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired):
+          except (OSError, RuntimeError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired):
               raise SystemExit('PRICE_ROLLING_READ_STOP evidence_unavailable')
           print('PRICE_ROLLING_READBACK ' + json.dumps(snapshot), flush=True)
           PRICE_RECONCILE
