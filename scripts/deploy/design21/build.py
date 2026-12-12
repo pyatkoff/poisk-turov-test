@@ -113,6 +113,7 @@ def build(source: Path, target: Path, *, local_candidate=False):
     # Opt-in offline comparison only. The create-only publisher must keep
     # deriving the exact pinned #5484 payload with its original checksums.
     if local_candidate:
+        files['visual-search/ui.js'] += b'\n' + (HERE / 'candidate/cards.js').read_bytes()
         files['visual-search/flights.js'] = (HERE / 'candidate/flights.js').read_bytes()
         files['visual-search/ui.css'] += b'\n' + (HERE / 'candidate/ui.css').read_bytes()
 
