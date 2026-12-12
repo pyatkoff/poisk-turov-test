@@ -28,7 +28,7 @@
     if (!mobile.matches && !price) return null;
     const bounds = cards.getBoundingClientRect();
     if (!bounds.height) return null;
-    const ids = [], missing = new Map(), rows = new Map();
+    const ids = [], missing = new Map(), rows = new Map(), compact = new Set();
     for (const card of cards.children) {
       if (!card.matches('article.hotel-card')) continue;
       ids.push(card.id);
@@ -36,14 +36,18 @@
         const rect = card.getBoundingClientRect();
         rows.set(card.id, {top:rect.top + scrollY, bottom:rect.bottom + scrollY});
       }
-      if (!mobile.matches || !card.classList.contains('no-hotel-photo')) continue;
+      if (!mobile.matches) continue;
+      if (card.classList.contains('compact-gallery')) compact.add(card.id);
+      if (!card.classList.contains('no-hotel-photo')) continue;
       const strip = card.querySelector('.hotel-photos.photo-unavailable');
       if (!strip) continue;
       const rect = strip.getBoundingClientRect();
       missing.set(card.id, {bottom:rect.bottom + scrollY, height:rect.height});
     }
     const pending = !!document.querySelector('#search-status:not([hidden]) [data-action="stop-search"]');
-    return {missing, ids, rows, pending, width:bounds.width, url:location.search,
+    const header = document.getElementById('compact-search')?.getBoundingClientRect().height || 0;
+    const footer = document.querySelector('.mobile-bottom')?.getBoundingClientRect().height || 0;
+    return {missing, ids, rows, pending, compact, header, footer, width:bounds.width, url:location.search,
             top:bounds.top + scrollY, bottom:bounds.bottom + scrollY};
   }
 
@@ -51,12 +55,28 @@
   // keep that edge fixed. Never scroll its visible centre out of view.
   const pastPhoto = (strip, top) => strip && strip.bottom - strip.height / 2 <= top;
 
+  // A placeholder already being read becomes a thumbnail in the same slot.
+  // Carry this choice across fresh markup for that result, never to new hotels.
+  function keepVisiblePhotos(records) {
+    if (!mobile.matches || !prior || prior.url !== location.search) return;
+    const top = lastY + (lastY > prior.top ? prior.header : 0);
+    const end = lastY + innerHeight - prior.footer;
+    for (const record of records) for (const card of record.addedNodes) {
+      if (card.nodeType !== 1 || !card.matches('article.hotel-card:not(.no-hotel-photo)')) continue;
+      const old = prior.missing.get(card.id);
+      if (prior.compact.has(card.id) ||
+          (old && !pastPhoto(old, top) && old.bottom - old.height / 2 < end)) {
+        card.classList.add('compact-gallery');
+      }
+    }
+  }
+
   // Check rows independently so unrelated height changes cannot cancel out.
   function rowGrowth(before, after, id, readingTop) {
     const old = before.rows.get(id), row = after.rows.get(id);
     const strip = before.missing.get(id);
     let extra = 0;
-    if (strip && !after.missing.has(id)) {
+    if (strip && !after.missing.has(id) && !after.compact.has(id)) {
       if (!pastPhoto(strip, readingTop)) return null;
       const gallery = document.getElementById(id)?.querySelector('.hotel-photos:not(.photo-unavailable)');
       if (!gallery) return null;
@@ -167,8 +187,9 @@
   layout.observe(cards);
   // Growth above and shrinkage below can cancel out. Re-arm the size observation
   // on card replacement so both cases use the same post-layout, pre-paint pass.
-  new MutationObserver(() => {
+  new MutationObserver(records => {
     if (!mobile.matches && !byPrice()) return;
+    keepVisiblePhotos(records);
     // Record the pre-layout position before Chromium can dispatch a native
     // scroll event for a disappearing banner. Never read layout in this callback.
     if (prior?.rows.size && prior.startY === undefined) {

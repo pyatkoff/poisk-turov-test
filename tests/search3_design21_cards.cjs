@@ -101,8 +101,9 @@ async function offlinePage(browser,width,height,scale,fixture) {
 }
 
 async function checkInsertion(browser,width,height,mode) {
+  const compact = mode==='mixed-visible';
   const edge = mode==='mixed-edge';
-  const own = edge || mode==='mixed-own';
+  const own = compact || edge || mode==='mixed-own';
   const focused = own || mode==='focus' || mode==='mixed-finish';
   const filtered = own || mode==='finish' || mode==='mixed-finish';
   const mixed = mode.startsWith('mixed');
@@ -144,14 +145,15 @@ async function checkInsertion(browser,width,height,mode) {
     await gallery.evaluate((e,offset)=>{
       const edge = document.getElementById('compact-search').getBoundingClientRect().bottom;
       scrollBy({top:e.getBoundingClientRect().bottom-edge+offset,behavior:'instant'});
-    },edge ? -20 : 12);
+    },compact ? -46 : edge ? -20 : 12);
   }
   await page.waitForTimeout(220);
   const strip = mixed && await gallery.boundingBox();
   if (mixed) {
     const header = await page.locator('#compact-search').boundingBox();
     const visible = strip.y+strip.height-header.y-header.height;
-    if (edge) assert.ok(Math.abs(visible-20)<=1,'expected bottom edge of placeholder');
+    if (compact) assert.ok(Math.abs(visible-46)<=1,'expected visible placeholder centre');
+    else if (edge) assert.ok(Math.abs(visible-20)<=1,'expected bottom edge of placeholder');
     else assert.ok(visible<=0,'expected a hidden placeholder');
   }
   const point = await button.evaluate(e=>{
@@ -173,7 +175,10 @@ async function checkInsertion(browser,width,height,mode) {
   assert.equal(await page.inputValue('#sort'),'price');
   if (mixed) {
     const now = await gallery.boundingBox();
-    assert.ok(now.height-strip.height>100,'no late gallery');
+    if (compact) {
+      assert.equal(now.height,strip.height,'late gallery displaced a visible action');
+      assert.ok(await gallery.locator('.hotel-image-button').isEnabled());
+    } else assert.ok(now.height-strip.height>100,'no late gallery');
     if (own) assert.ok(Math.abs(now.y+now.height-strip.y-strip.height)<=1,'photo edge moved');
   }
   if (moving) {
@@ -241,10 +246,65 @@ async function check(browser,width,height,scale) {
   console.log('PASS gallery, empty card and details return',width,height,scale);
   await page.close();
 }
+async function checkCompact(browser,width,height,scale,single) {
+  const fixture = adapter.replace("emit({type: 'results', hotels: clone(selectedRows(s))});",`
+      const rows=clone(selectedRows(s)), initial=clone(rows);
+      initial.find(h=>h.id===3678).photos=[];
+      if (${single}) rows.find(h=>h.id===3678).photos=rows.find(h=>h.id===3678).photos.slice(1,2);
+      emit({type:'results',hotels:initial});
+      await new Promise(resolve=>{window.sendPhotos=resolve;});
+      emit({type:'results',hotels:clone(rows)});
+      await new Promise(resolve=>{window.updateAgain=resolve;});
+      emit({type:'results',hotels:rows});
+  `);
+  const {page,errors}=await offlinePage(browser,width,height,scale,fixture);
+  const card=page.locator('#hotel-3678'), strip=card.locator('.hotel-photos');
+  const action=card.locator('.hotel-price>.primary'), gallery=strip.locator('.hotel-image-button');
+  await page.goto(origin+prefix+'poisk-turov/');
+  await page.waitForFunction(()=>!!window.sendPhotos);
+  await page.addStyleTag({content:'html{font-size:'+scale+'px!important}'});
+  await page.evaluate(()=>document.fonts.ready.then(()=>true));
+  await card.evaluate(e=>scrollBy({top:e.getBoundingClientRect().top-135,behavior:'instant'}));
+  await page.waitForTimeout(200);
+  const initial=await strip.boundingBox(), top=(await action.boundingBox()).y;
+  assert.ok(await gallery.isDisabled());
+  const verify=async()=>{
+    const box=await gallery.boundingBox();
+    assert.ok(box.height>=44 && Math.abs(box.height-initial.height)<=1,'late gallery height');
+    assert.ok(Math.abs((await action.boundingBox()).y-top)<=1,'offer action moved');
+    assert.ok(await gallery.evaluate(e=>e.scrollWidth<=e.clientWidth+1 && e.scrollHeight<=e.clientHeight+1),'thumbnail overflow');
+    assert.equal(await strip.locator('.photo-count').isVisible(),!single);
+    assert.equal(await strip.locator('.card-photo-arrow:visible').count(),0);
+  };
+  await page.evaluate(()=>window.sendPhotos());
+  await page.waitForFunction(()=>!!window.updateAgain);
+  if(single) await page.waitForFunction(()=>document.querySelector('#hotel-3678 .hotel-image').naturalWidth>0);
+  else await card.locator('.hotel-photos.photo-failed').waitFor();
+  await verify();
+  await page.evaluate(()=>window.updateAgain());
+  await page.locator('#search-status [data-action=stop-search]').waitFor({state:'hidden'});
+  await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))));
+  await verify();
+  await gallery.focus();
+  await gallery.press('Enter');
+  const stage=page.locator('.gallery-stage[data-hotel-id="3678"]');
+  await stage.waitFor();
+  if(!single) await stage.locator('[data-action=gallery-next]').click();
+  await page.waitForFunction(()=>document.querySelector('#gallery-image').naturalWidth>0);
+  await page.keyboard.press('Escape');
+  await page.locator('#modal[open]').waitFor({state:'hidden'});
+  await page.waitForFunction(()=>document.activeElement===document.querySelector('#hotel-3678 .hotel-image-button'));
+  await verify();
+  assert.deepEqual(errors,[]);
+  console.log('PASS late thumbnail, rerender, keyboard gallery and return',width,height,scale,single);
+  await page.close();
+}
+
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
-    for (const size of [[430,932,'mixed-edge'],[390,844,'mixed-own'],
+    for (const size of [[390,844,16,false],[320,568,20,true]]) await checkCompact(browser,...size);
+    for (const size of [[390,844,'mixed-visible'],[430,932,'mixed-edge'],[390,844,'mixed-own'],
                         [390,844,'mixed'],[430,932,'mixed-finish'],[390,844,'mixed-moving'],
                         [390,844,'price'],[430,932,'finish'],[1280,720,'finish'],
                         [1440,900,'focus'],[390,844,'moving']]) {

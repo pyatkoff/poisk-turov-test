@@ -262,3 +262,38 @@
 #cards .hotel-info-top h3 button>.icon{display:block;flex:none;width:16px;height:16px;color:var(--at-blue)}
 #cards .hotel-info-top h3 button:focus-visible{outline:2px solid var(--at-blue);outline-offset:2px}
 #cards .hotel-info-top{padding-bottom:7px}
+
+/* A visible 64px placeholder can acquire a gallery in a later batch.
+   The existing gallery button still opens the full-size viewer. */
+@media (max-width:760px) {
+  #cards .compact-gallery .hotel-image-wrap {
+    height:64px;aspect-ratio:auto;background:#f2f6fc;
+  }
+  #cards .compact-gallery .hotel-image-button {
+    display:flex;align-items:center;gap:12px;padding:8px 14px;
+    color:var(--at-blue);font-weight:650;font-size:.9375rem;line-height:1.2;
+  }
+  #cards .compact-gallery .hotel-image-button:focus-visible {
+    outline:2px solid var(--at-blue);outline-offset:-3px;
+  }
+  #cards .compact-gallery .hotel-image {
+    width:72px;height:48px;flex:none;border-radius:7px;
+  }
+  #cards .compact-gallery .hotel-image-button::after {
+    content:"Открыть фото";position:static;background:none;
+  }
+  #cards .compact-gallery .hotel-image-button:has(.photo-count:not([hidden]))::after {
+    content:"Все фото";
+  }
+  #cards .compact-gallery .photo-count {
+    position:static;order:1;margin-left:auto;white-space:nowrap;color:#364e74;
+    background:#e1eaf9;padding:5px 8px;
+  }
+  #cards .compact-gallery .card-photo-arrow,
+  #cards .compact-gallery .photo-count svg {display:none}
+  #cards .compact-gallery .photo-missing-label {
+    inset:8px auto 8px 14px;width:72px;justify-content:center;
+    background:#e1eaf9;border-radius:7px;font-size:0;gap:0;
+  }
+  #cards .compact-gallery .photo-missing-label svg {width:22px;height:22px}
+}
