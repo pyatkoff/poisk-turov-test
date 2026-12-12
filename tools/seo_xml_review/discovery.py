@@ -58,7 +58,7 @@ def price_question(title, offer):
     if not offer or offer.get('archiveOnly') or len(offer['series']) < 2:
         return ''
     series = offer['series']
-    low = min(series, key=lambda row: row['minPrice'])
+    first = series[0]
     last = series[-1]
     if last['date'] != offer['priceDate'] or last['minPrice'] != offer['price']:
         return ''
@@ -67,14 +67,15 @@ def price_question(title, offer):
         return date.fromisoformat(value).strftime('%d.%m.%Y')
 
     def money(value):
-        return f'{value:,.0f} ₽'.replace(',', ' ')
+        return f'{value:,.0f} ₽'.replace(',', ' ').replace(' ', ' ')
 
-    gap = last['minPrice'] - low['minPrice']
-    phrase = f'выше минимума на {money(gap)}' if gap > 0 else 'совпадает с минимумом'
+    gap = last['minPrice'] - first['minPrice']
+    phrase = 'не изменился'
+    if gap:
+        phrase = ('вырос на ' if gap > 0 else 'снизился на ') + money(abs(gap))
     return (f'<details class="hotel-facts"><summary>Как менялась цена тура в {escape(title)}?</summary>'
-            f'<p>Для двоих из Москвы с вылетом {when(offer["departureDate"])} '
-            f'на {int(offer["nights"])} ноч. минимум среди наблюдений составил '
-            f'{money(low["minPrice"])} ({when(low["date"])}). '
-            f'Последнее наблюдение за {when(last["date"])} — {money(last["minPrice"])}, '
-            f'{phrase}. Сравнение относится только к этому номеру, оператору и питанию. '
+            f'<p>С {when(first["date"])} по {when(last["date"])} дневной минимум {phrase}. '
+            f'В начале периода он составлял {money(first["minPrice"])}, в конце — {money(last["minPrice"])}. '
+            f'Сравниваем вылет из Москвы {when(offer["departureDate"])} для двоих '
+            f'на {int(offer["nights"])} ноч. с тем же номером, оператором и питанием. '
             'Наличие и стоимость на момент покупки нужно проверить в поиске.</p></details>')

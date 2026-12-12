@@ -231,10 +231,10 @@ def card(k,h,title,o,url):
  for key,label in [('place','Расположение'),('address','Адрес'),('repair','Ремонт')]:
   if h.get(key):sections+=f'<p><b>{label}</b> · {clean(h[key])}</p>'
  sections+=info_sections(h.get('hotelInformation') or {})
- sections+=price_question(title,o)+related.get(k,'')
  loc=h.get('coordinates') or {}
  if loc.get('latitude') and loc.get('longitude'):
-  sections+=f'<a class="blue" href="https://yandex.ru/maps/?pt={float(loc["longitude"])},{float(loc["latitude"])},pm2blm&amp;z=16">На карте ↗</a>'
+  sections+=f'<a class="blue" href="https://yandex.ru/maps/?pt={float(loc["longitude"])},{float(loc["latitude"])},pm2blm&amp;z=16">Показать отель на карте</a>'
+ sections+=price_question(title,o)+related.get(k,'')
  cost='<h2>Туры из Москвы</h2><p>Выберите даты и состав туристов ниже. Свежей цены для карточки пока нет.</p>'
  if o:
   meal=E(o['meal'] or 'Без фильтра питания в поиске')

@@ -29,7 +29,7 @@ class DiscoveryTest(unittest.TestCase):
         rows = [dict(date='2026-12-01', minPrice=90000), dict(date='2026-12-02', minPrice=90123)]
         offer = dict(priceDate='2026-12-02', price=90123, nights=7,
                      departureDate='2027-01-17', series=rows)
-        self.assertIn('выше минимума на 123', price_question('A', offer))
+        self.assertIn('вырос на 123', price_question('A', offer))
         for changes in [dict(archiveOnly=True), dict(price=12), dict(series=rows[:1])]:
             self.assertFalse(price_question('A', dict(offer, **changes)))
 
