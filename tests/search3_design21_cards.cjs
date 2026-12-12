@@ -300,9 +300,71 @@ async function checkCompact(browser,width,height,scale,single) {
   await page.close();
 }
 
+// The host restores the tapped hotel's original Y on history traversal.
+// Insert a cheaper result above it, then return on a shorter screen.
+async function checkRotatedReturn(browser) {
+  const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
+  const errors = [];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><style>
+    body {margin:0;height:4000px;overflow-anchor:none}
+    #compact-search {position:fixed;inset:0 0 auto;height:74px}
+    .mobile-bottom {position:fixed;inset:auto 0 0;height:68px}
+    #cards {padding-top:1200px}
+    .current-card-selection {height:190px}
+    @media (orientation:portrait) {#cards {padding-top:2400px}}
+    </style><header id="compact-search"></header><div id="cards">
+      <article id="hotel-4" class="hotel-card"><button data-action="hotel-details">Hotel</button></article>
+    </div><footer class="mobile-bottom"></footer>`);
+  await page.evaluate(()=>addEventListener('popstate',()=>requestAnimationFrame(()=>{
+    const card = document.getElementById('hotel-4');
+    scrollBy(0,card.getBoundingClientRect().top-window.originalTop);
+  })));
+  await page.addScriptTag({path:path.join(bundle,'visual-search/ui.js')});
+  const frames = () => page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)))));
+  for (const mode of ['return','visible','swipe','changed']) {
+    const initial = mode==='visible' ? 100 : 470;
+    await page.evaluate(y=>{
+      document.getElementById('cards').innerHTML='<article id="hotel-4" class="hotel-card"><button data-action="hotel-details">Hotel</button></article>';
+      window.originalTop=y;
+      scrollTo(0,2400-y);
+    },initial);
+    await page.locator('button').tap();
+    await page.setViewportSize({width:844,height:390});
+    await page.evaluate(()=>{
+      const card=document.getElementById('hotel-4');
+      card.insertAdjacentHTML('beforebegin','<article class="hotel-card" id="hotel-9" style="height:300px"></article>');
+      card.insertAdjacentHTML('afterbegin','<section class="current-card-selection" data-selected-key="offer-1"></section>');
+      card.querySelector('button').focus({preventScroll:true});
+      dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await frames();
+    const panel = page.locator('.current-card-selection');
+    const box = await panel.boundingBox();
+    assert.ok(box.y>=74 && box.y+box.height<=322,mode);
+    if (mode==='visible') assert.equal(box.y,initial);
+    if (mode==='swipe') await page.mouse.wheel(0,120);
+    if (mode==='changed') await panel.evaluate(el=>el.dataset.selectedKey='offer-2');
+    await frames();
+    const y = await page.evaluate(()=>scrollY);
+    await page.setViewportSize({width:390,height:844});
+    await frames();
+    if (mode==='swipe'||mode==='changed') assert.equal(await page.evaluate(()=>scrollY),y);
+    else {
+      const upright = await panel.boundingBox();
+      assert.ok(upright.y>=74 && upright.y+upright.height<=776,mode);
+    }
+  }
+  assert.deepEqual(errors,[]);
+  await page.close();
+  console.log('PASS selected hotel after rotation, existing visibility, user scroll and changed offer');
+}
+
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await checkRotatedReturn(browser);
     for (const size of [[390,844,16,false],[320,568,20,true]]) await checkCompact(browser,...size);
     for (const size of [[390,844,'mixed-visible'],[430,932,'mixed-edge'],[390,844,'mixed-own'],
                         [390,844,'mixed'],[430,932,'mixed-finish'],[390,844,'mixed-moving'],
