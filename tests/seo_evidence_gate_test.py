@@ -76,8 +76,8 @@ def admitted(node, result, event="workflow_run", schedule=None):
         "steps.gate.outputs.run_contract == 'true'": result["run_contract"],
         "steps.gate.outputs.run_collection == 'true'": result["run_collection"],
         "steps.gate.outputs.run_guard_tests == 'true'": result["run_guard_tests"],
-        "steps.gate.outputs.run_collection == 'true' && (github.event_name != 'schedule' || github.event.schedule == '11 */6 * * *')":
-            result["run_collection"] and (event != "schedule" or schedule == "11 */6 * * *"),
+        "steps.gate.outputs.run_collection == 'true' && steps.gate.outputs.xml_only != 'true' && (github.event_name != 'schedule' || github.event.schedule == '11 */6 * * *')":
+            result["run_collection"] and not result.get("xml_only") and (event != "schedule" or schedule == "11 */6 * * *"),
         "always()": True,
     }
     condition = node.get("if", "")
@@ -87,6 +87,61 @@ def admitted(node, result, event="workflow_run", schedule=None):
 
 
 class SeoEvidenceGateTest(unittest.TestCase):
+    def test_native_receipt_refresh(self):
+        now = gate.datetime.fromisoformat('2026-12-12T08:00:00+00:00')
+        event, run, jobs = parent_fixture("dossier")
+        run.update(name=gate.PRICE_WORKFLOW, path=gate.PRICE_PATH, workflow_id=346454799,
+                   event="workflow_run", run_attempt=1, conclusion="failure", actor={"login":"pyatkoff"})
+        event["workflow_run"] = copy.deepcopy(run)
+        jobs[0].update(name="collect-production", run_attempt=1, conclusion="failure",
+                       steps=[dict(name=name, status="completed", conclusion="success") for name in
+                              ("Select a current PRICE receipt","Prepare unchanged server connection and host pin")])
+
+        def read(route):
+            if route.endswith("/attempts/1"):
+                return run
+            if "/jobs?" in route:
+                return dict(total_count=len(jobs),jobs=jobs)
+            if "/artifacts?" in route:
+                return dict(artifacts=[])
+            raise AssertionError(route)
+
+        def result():
+            return gate.price_callback(event, REPOSITORY, read, now)
+        self.assertEqual(result()["reason"], "native-price-xml-only")
+        jobs[0]["steps"][1]["conclusion"] = "skipped"
+        self.assertFalse(result()["run_collection"])
+        jobs[0]["steps"][1]["conclusion"] = "success"
+        event["workflow_run"]["head_branch"] = "untrusted"
+        with self.assertRaises(gate.GateError):
+            result()
+        event["workflow_run"]["head_branch"] = "main"
+        run["event"] = event["workflow_run"]["event"] = "pull_request"
+        self.assertFalse(result()["run_collection"])
+        heavy = next(s for s in workflow_jobs("collect-seo-core-hotel-review-dossier.yml")["collect"]["steps"]
+                     if s["name"] == "Collect fresh production review dossier")
+        self.assertFalse(admitted(heavy, {"run_contract":True,"run_collection":True,
+                                         "xml_only":True,"run_guard_tests":False}))
+
+    def test_only_a_recent_successful_pair_suppresses_callback(self):
+        now = gate.datetime.fromisoformat('2026-12-12T08:00:00+00:00')
+        def check(age=300, other=41, conclusion="success", expired=False):
+            def read(route):
+                if "/artifacts?" in route:
+                    name = route.split("name=")[1].split("&")[0]
+                    item = dict(name=name, created_at=gate.datetime.fromtimestamp(
+                        now.timestamp()-age, gate.timezone.utc).isoformat(), expired=expired,
+                        workflow_run=dict(head_branch="main",id=41 if name.endswith("pages") else other))
+                    return dict(artifacts=[item])
+                self.assertEqual(route, "/actions/runs/41")
+                return dict(id=41,conclusion=conclusion,head_branch="main",path=gate.PARENTS["pilot"][1])
+            return gate.needs_xml_refresh(read, now)
+        self.assertFalse(check())
+        self.assertTrue(check(age=3000))
+        self.assertTrue(check(other=42))
+        self.assertTrue(check(conclusion="failure"))
+        self.assertTrue(check(expired=True))
+
     def test_intermediate_hours_skip_heavy_dossier(self):
         steps = workflow_jobs("collect-seo-core-hotel-review-dossier.yml")["collect"]["steps"]
         heavy = next(s for s in steps if s["name"] == "Collect fresh production review dossier")

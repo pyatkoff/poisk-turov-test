@@ -2,6 +2,7 @@
 """Admit existing SEO work only from proven source changes or a real parent step."""
 
 import argparse
+from datetime import datetime, timezone
 import fnmatch
 import json
 import os
@@ -279,6 +280,72 @@ def classify_parent(target, event, repository, run, jobs):
     return decision("parent-required-step-succeeded", True, True)
 
 
+PRICE_WORKFLOW = "Collect AnyTour tour observations"
+PRICE_PATH = ".github/workflows/collect-anytour-tours.yml"
+REVIEW_READER = "tools/seo_xml_review/review_prices.php"
+
+
+def needs_xml_refresh(read, now):
+    # The ordinary :11 schedule is authoritative. Only suppress supplemental
+    # reads if a successful main run actually produced both private artifacts.
+    records = {}
+    for name in ("seo-xml-price-history", "seo-xml-review-pages"):
+        page = read(f"/actions/artifacts?name={name}&per_page=10")
+        require(isinstance(page.get("artifacts"), list), "missing-artifact-list")
+        ids = set()
+        for item in page["artifacts"]:
+            run = item.get("workflow_run") or {}
+            if item.get("name") != name or item.get("expired") is not False or run.get("head_branch") != "main":
+                continue
+            age = now - datetime.fromisoformat(item["created_at"].replace("Z", "+00:00"))
+            require(age.total_seconds() >= 0, "future-artifact")
+            if age.total_seconds() < 3000:
+                ids.add(positive_int(run.get("id")))
+        records[name] = ids
+    for run_id in set.intersection(*records.values()):
+        run = read(f"/actions/runs/{run_id}")
+        if (run.get("id") == run_id and run.get("conclusion") == "success"
+                and run.get("head_branch") == "main" and run.get("path") == PARENTS["pilot"][1]):
+            return False
+    return True
+
+
+def price_callback(event, repository, read, now):
+    # A publication failure does not invalidate already stored observations.
+    # Do not consume code, payloads or artifacts from the parent.
+    run, jobs = read_parent(event, read)
+    parent = event["workflow_run"]
+    require(event.get("action") == "completed" and repository == "pyatkoff/poisk-turov-test",
+            "wrong-price-repository")
+    for item in (parent, run):
+        require(item.get("workflow_id") == 346454799 and item.get("name") == PRICE_WORKFLOW
+                and item.get("path") == PRICE_PATH and item.get("run_attempt") == 1
+                and item.get("head_branch") == "main" and item.get("status") == "completed"
+                and item.get("repository", {}).get("full_name") == repository
+                and item.get("head_repository", {}).get("full_name") == repository
+                and item.get("actor", {}).get("login") == "pyatkoff", "wrong-price-parent")
+        sha(item.get("head_sha"))
+    require(all(run[k] == parent[k] for k in ("id","head_sha","event","conclusion")), "price-attempt-mismatch")
+    if run["event"] != "workflow_run" or run["conclusion"] not in ("success", "failure"):
+        return decision("not-native-price")
+    matches = [job for job in jobs if job.get("name") == "collect-production"]
+    if len(matches) != 1:
+        return decision("no-unique-price-job")
+    job = matches[0]
+    require(job.get("run_id") == run["id"] and job.get("head_sha") == run["head_sha"]
+            and job.get("head_branch") == "main" and job.get("run_attempt", 1) == 1,
+            "price-job-mismatch")
+    if job.get("status") != "completed" or job.get("conclusion") not in ("success", "failure"):
+        return decision("no-price-job-result")
+    for name in ("Select a current PRICE receipt", "Prepare unchanged server connection and host pin"):
+        steps = [s for s in job["steps"] if s["name"] == name]
+        if len(steps) != 1 or steps[0]["status"] != "completed" or steps[0]["conclusion"] != "success":
+            return decision("no-native-receipt")
+    if not needs_xml_refresh(read, now):
+        return decision("recent-xml-pair")
+    return decision("native-price-xml-only", True, True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", choices=tuple(PARENTS), required=True)
@@ -293,11 +360,16 @@ def main():
         if event_name in {"workflow_dispatch", "schedule"}:
             result = decision("explicit-manual" if event_name == "workflow_dispatch" else "existing-schedule", True, True)
         elif event_name == "push":
-            result = classify_changes(args.target, event_name, *prove_push(event, checkout_sha))
+            paths, deleted = prove_push(event, checkout_sha)
+            result = classify_changes(args.target, event_name, paths, deleted)
+            if args.target == "dossier" and REVIEW_READER in paths - deleted and not result["run_collection"]:
+                result = decision("reader-change-xml-only", True, True)
         elif event_name in {"pull_request", "workflow_run"}:
             read = github_reader(repository, os.environ.get("GH_TOKEN", ""))
             if event_name == "pull_request":
                 result = classify_changes(args.target, event_name, *prove_pr(event, repository, read))
+            elif args.target == "dossier" and event.get("workflow_run", {}).get("name") == PRICE_WORKFLOW:
+                result = price_callback(event, repository, read, datetime.now(timezone.utc))
             else:
                 result = classify_parent(args.target, event, repository, *read_parent(event, read))
         else:
@@ -305,6 +377,9 @@ def main():
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             for key in ("run_contract", "run_collection", "run_guard_tests"):
                 output.write(key + "=" + str(result[key]).lower() + "\n")
+            if args.target == "dossier":
+                xml_only = result["reason"] in ("native-price-xml-only", "reader-change-xml-only")
+                output.write("xml_only=" + str(xml_only).lower() + "\n")
         print(json.dumps({"target": args.target, "event": event_name, **result}, sort_keys=True))
         return 0
     except (GateError, KeyError, OSError, UnicodeError, json.JSONDecodeError, AttributeError, TypeError) as exc:
