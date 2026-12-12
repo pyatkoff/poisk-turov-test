@@ -1,0 +1,102 @@
+name: Verify the installed first-price coverage selection in the existing collector
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-dec12-first-fill-installed.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: price-dec12-first-fill-installed
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'fd4ed8a0015502989e133cbda876905dd79556e0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require the exact successful file delivery before reading
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for run in 48917482162; do
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .head_sha)" = 9f6b805cec5e2e3949d0aaa90a07a458e2b2cdeb
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/150448011734" --jq '.steps[] | select(.name=="Copy data tooling and verify installed files") | .conclusion')" = success
+          done
+      - name: Prepare unchanged server connection and host pin
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER'];assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35);matches=[]
+          for line in scan.stdout.splitlines():
+            f=line.split()
+            if len(f)<3 or f[0].startswith('#'):continue
+            try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+            except Exception:continue
+            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY
+
+      - name: Read both installed files and use the installed parser on the real local XML
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          source_file="$RUNNER_TEMP/price-dec12-first-fill-installed.php"
+          cat > "$source_file" <<'EXACT_PHP'
+          <?php
+          declare(strict_types=1);
+          const DATA = '/var/www/anytoour/data/www/anytoour.ru/data';
+          const FEED = '/var/www/anytoour/data/www/app.anytoour.ru/feed/hotel-posts-all.xml';
+          const PINNED = [
+              'top500-daily-collector-v1.php' => '06ef459fd9fe4c5154bba9ebfe1449d4eb412728cde93dcde710303ecff96445',
+              'seasonal-page-gap-plan-v1.php' => '84d033ff6afd003c9ada3bddd911283e1929e32dacfecc1e2c97bb48edb65654',
+          ];
+          try {
+              foreach (PINNED as $file => $expected) {
+                  $path = DATA . '/' . $file;
+                  if (realpath($path) !== $path || hash_file('sha256', $path) !== $expected) {
+                      throw new RuntimeException('collector_files_changed');
+                  }
+              }
+              require DATA . '/seasonal-page-gap-plan-v1.php';
+              if (!is_file(FEED) || is_link(FEED)) throw new RuntimeException('local_feed_unavailable');
+              $xml = file_get_contents(FEED, false, null, 0, V2_PUBLISHED_FEED_MAX_BYTES + 1);
+              if (!is_string($xml)) throw new RuntimeException('local_feed_unavailable');
+              $ids = [269, 548, 968, 969, 1465, 1647, 1672, 1684, 1690, 4283, 7458, 27647, 28704, 60589, 62505, 74509, 78456, 82545, 97001, 102031, 102774, 103021, 103124, 109149, 113292, 1028, 17683, 24744, 28662, 37172, 37470, 60787, 60788, 66450, 72910, 75658, 76121, 76125, 76208, 78669, 78845, 83059, 99319, 99608, 102321, 103273, 104626, 125550, 127009, 143790, 2478, 3021, 3022, 7449, 7856, 9230, 9395, 32226, 32412, 35036, 38640, 41498, 44984, 45287, 46747, 47460, 57466, 61615, 63901, 69179, 102527, 103272, 104035, 110940, 158417, 796, 797, 2968, 3018, 4262, 7935, 12201, 23723, 45232, 45733, 46569, 47213, 64775, 66681, 68194, 68663, 69130, 80057, 80955, 82631, 102191, 112772, 116451, 126101, 128830, 541, 2986, 3006, 4403, 8105, 8169, 15852, 15857, 15862, 22718, 22785, 22789, 23721, 41494, 51931, 52256, 70778, 74110, 82422, 111414, 113553, 115812, 121699, 126417, 131884, 4235, 8019, 13935, 23264, 23738, 23755, 23756, 40895, 47185, 49176, 49287, 53706, 55570, 66375, 66666, 70050, 74114, 111489, 127988];
+              $found = v2_published_feed_price_gaps($xml, array_fill_keys($ids, true));
+              if ($found === null) throw new RuntimeException('local_feed_parse_rejected');
+              echo 'PRICE_COVERAGE_INSTALLED ', json_encode(['ok'=>true,'checked_at'=>gmdate('c'),
+                  'verified_files'=>count(PINNED),'sample_hotel_count'=>count($ids),'sample_feed_gaps'=>count($found),
+                  'data_writes'=>0,'supplier_calls'=>0], JSON_THROW_ON_ERROR), PHP_EOL;
+          } catch (Throwable $e) {
+              $reason = $e->getMessage();
+              echo 'PRICE_COVERAGE_INSTALLED_STOP ', preg_match('/\A[a-z_]+\z/D', $reason) ? $reason : 'read_failed', PHP_EOL;
+              exit(2);
+          }
+          EXACT_PHP
+          printf '%s  %s\n' '117cc4a9db92f16b3c5457473a417164a10cc9d6afc0bc6c0251361ac1395894' "$source_file" | sha256sum --check --status
+          php -l "$source_file" >/dev/null
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=2)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'exec timeout 25 /usr/bin/php -d display_errors=0 -d log_errors=0' < "$source_file"
+      - name: Remove runner-local connection material and source copy
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/price-dec12-first-fill-installed.php"
