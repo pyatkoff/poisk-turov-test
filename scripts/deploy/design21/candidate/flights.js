@@ -644,7 +644,11 @@
         target = segments[segments.length-1] || target;
       }
       const atPrice = end && !!body.querySelector(':scope > .footer-total');
-      point = {list,target,width,atPrice,top:target.getBoundingClientRect().top-box.top,
+      const top = target.getBoundingClientRect().top - box.top;
+      // Distinguish a break between cards from a centred flight. Keep
+      // the same target for the return trip and across a quote refusal.
+      const boundary = target.matches('input') && top > box.height / 2;
+      point = {list,target,width,atPrice,top,boundary,
         query:location.search,pending:body.classList.contains('at21-pricing'),
         filter:picker.select?.value,open:picker.details?.open,choice:list.querySelector('input:checked')};
     }
@@ -686,7 +690,24 @@
       // On a landscape phone leave room below the heading for the first leg.
       const offset = heading ? rect.top - row.getBoundingClientRect().top + 2
                              : (box.height - rect.height) / 2;
-      const top = width === point.width ? point.top : offset;
+      let top = width === point.width ? point.top : offset;
+      if (landscape && width !== point.width && !point.atPrice) {
+        if (point.boundary) {
+          // Price and heading straddle the reading line. Only keep a
+          // stacked prompt here, never a price in the other column.
+          let previous = row.previousElementSibling;
+          while (previous?.matches('.at21-not-in-group,[hidden]')) previous = previous.previousElementSibling;
+          const price = previous?.querySelector('.flight-option-price[data-at21-prompt]')?.getBoundingClientRect();
+          if (price?.height && price.top >= previous.querySelector('.anex-package-leg')?.getBoundingClientRect().bottom &&
+              rect.bottom - price.top < box.height - 16) {
+            top = Math.max(top, rect.top - price.top + 8);
+          }
+        } else if (!heading && point.target === row.querySelector('.at21-segment')) {
+          // Keep the first flight identifiable if its heading also fits.
+          const start = rect.top - row.getBoundingClientRect().top + 2;
+          if (start + rect.height <= box.height - 2) top = Math.max(top, start);
+        }
+      }
       if (point.atPrice) body.scrollTop = body.scrollHeight;
       else body.scrollTop += rect.top - box.top - top;
       adjusted = body.scrollTop;
