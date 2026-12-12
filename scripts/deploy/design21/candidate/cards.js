@@ -29,6 +29,7 @@
   }
 
   // Results can replace whole cards or just the selection on dialog close.
+  let placed;
   cards.querySelectorAll(selection).forEach(describeSelection);
   new MutationObserver(records => {
     for (const record of records) {
@@ -36,6 +37,15 @@
         if (node.nodeType !== 1) continue;
         if (node.matches(selection)) describeSelection(node);
         else if (node.matches('article.hotel-card')) node.querySelectorAll(selection).forEach(describeSelection);
+      }
+    }
+    // A gallery close rebuilds the selection without another offer click.
+    // Carry the layout only across a replacement in this mutation batch.
+    if (placed && !cards.contains(placed.panel)) {
+      const {panel, anchor, height} = placed;
+      placed = null;
+      if (panel.classList.contains('at21-resume') && panel.dataset.selectedKey === anchor.key) {
+        placeResume(anchor, height);
       }
     }
   }).observe(cards, {childList:true, subtree:true});
@@ -92,26 +102,32 @@
 
   // Entry through "Номера и цены" can leave only the tail of the
   // selection visible. Keep the hotel anchored and use that space.
-  function placeResume(anchor) {
-    if (returned !== anchor || anchor.url !== location.search || anchor.width !== innerWidth ||
+  function placeResume(anchor, previousHeight) {
+    if (anchor.url !== location.search || anchor.width !== innerWidth ||
         document.querySelector('dialog[open], #filter-panel.open')) return;
     const card = document.getElementById(anchor.id);
     const panel = card?.querySelector(selection);
     const action = panel?.querySelector('[data-card-selection="true"][data-action="offer"]');
-    if (!action || action.dataset.key !== anchor.key || panel.dataset.selectedKey !== anchor.key) return;
+    if (!action || !cards.contains(panel) || action.dataset.key !== anchor.key ||
+        panel.dataset.selectedKey !== anchor.key) return;
+    const before = panel.getBoundingClientRect();
+    // During a full repaint the hotel can briefly sit above the viewport.
+    // Keep the existing order for an equivalent panel until layout settles.
+    const preserve = previousHeight && Math.abs(before.height - previousHeight) <= 1;
     const header = document.getElementById('compact-search')?.getBoundingClientRect();
     const top = header?.top <= 0 ? Math.max(0, header.bottom) : 0;
     const button = action.getBoundingClientRect();
-    const before = panel.getBoundingClientRect();
-    if (button.top >= top || before.bottom < top + button.height) return;
+    if (!preserve && (button.top >= top || before.bottom < top + button.height)) return;
     const footer = document.querySelector('.mobile-bottom')?.getBoundingClientRect();
     const bottom = footer?.height ? Math.min(innerHeight, footer.top) : innerHeight;
     panel.classList.add('at21-resume');
     const after = action.getBoundingClientRect();
-    if (after.top < top || after.bottom > bottom ||
+    if ((!preserve && (after.top < top || after.bottom > bottom)) ||
         Math.abs(panel.getBoundingClientRect().height - before.height) > 1) {
       panel.classList.remove('at21-resume');
+      return;
     }
+    placed = {panel, anchor, height:before.height};
   }
 
   function selectedBox(anchor) {
@@ -149,8 +165,9 @@
       // The host restores scroll on the first frame after closing the dialog.
       returned = anchor;
       requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        if (returned !== anchor) return;
         placeResume(anchor);
-        if (returned === anchor) returned = null;
+        returned = null;
       }));
       return;
     }

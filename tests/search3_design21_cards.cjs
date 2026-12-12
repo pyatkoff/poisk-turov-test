@@ -515,6 +515,31 @@ async function checkResume(browser) {
   assert.equal((await bar.boundingBox()).height,44);
   assert.ok(await visible());
   assert.equal(await page.evaluate(()=>scrollY),start);
+  // Closing the gallery recreates just the selection. A results repaint
+  // may replace the article as well. Exercise both without another popstate.
+  const replace = mode => page.evaluate(mode=>{
+    const card = document.querySelector('article');
+    const old = mode==='panel' ? card.querySelector('section') : card;
+    const next = old.cloneNode(true);
+    const panel = next.querySelector('section') || next;
+    panel.classList.remove('at21-resume');
+    if (mode==='card') next.style.transform='translateY(-150px)';
+    if (mode==='changed') panel.dataset.selectedKey = panel.querySelector('button').dataset.key = 'anex%3Anew';
+    old.replaceWith(next);
+    if (mode==='card') return new Promise(done=>requestAnimationFrame(()=>{
+      next.style.transform='';
+      done();
+    }));
+  },mode);
+  const box = await resume.boundingBox();
+  for (const mode of ['panel','card']) {
+    await replace(mode);
+    assert.ok(await visible(),mode);
+    assert.deepEqual(await resume.boundingBox(),box);
+    assert.equal(await page.evaluate(()=>scrollY),start);
+  }
+  await replace('changed');
+  assert.equal(await page.locator('.at21-resume').count(),0);
   await page.close();
   console.log('PASS resume action on return without moving the hotel');
 }
