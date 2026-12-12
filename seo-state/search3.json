@@ -1,18 +1,14 @@
 {
   "lane": "search3",
   "last": {
-    "deadline_utc": "2026-12-12T06:06:34+00:00",
-    "elapsed_s": 166,
-    "finish_utc": "2026-12-12T06:03:20+00:00",
-    "lag_s": 64,
-    "over_budget": false,
-    "result": "search3:9a6a925df5c14bcdc12b8b027a5a01f955d53a4f412fcfdf5c71110a391fbbef:16600738570. 48937997983: 1589 TVID, 1521 URL, 68 HOLD без ссылок. TV108→3, TV502→230. 19 дат вне окна #5486. 6084 формы OK. Replay офлайн, без живой выдачи.",
-    "run": "worker-71f76d12e218ef1ae95389d8468f2762",
-    "slot": 1797055170,
-    "start_utc": "2026-12-12T06:00:34+00:00",
-    "started": 1797055234,
-    "status": "done",
-    "task": "search3:9a6a925df5c14bcdc12b8b027a5a01f955d53a4f412fcfdf5c71110a391fbbef:16600738570"
+    "deadline_utc": "2026-12-12T11:53:37+00:00",
+    "lag_s": 217,
+    "run": "worker-7837426231d8021179d509887186546a",
+    "slot": 1797075840,
+    "start_utc": "2026-12-12T11:47:37+00:00",
+    "started": 1797076057,
+    "status": "running",
+    "task": "search3:9a6a925df5c14bcdc12b8b027a5a01f955d53a4f412fcfdf5c71110a391fbbef:16612517841"
   },
   "seen": [
     "bc0186d46927deaac8628729fdefe9f61d92e0a23442b93cc398599830782473"
