@@ -78,8 +78,12 @@
         const name = document.createRange();
         name.selectNodeContents(label.parentNode);
         name.setStartAfter(label);
-        hidden = top - name.getBoundingClientRect().top;
-        if (hidden <= 0 || spare < hidden) return;
+        // Similar rooms may differ only at the end. Show as many
+        // complete lines as fit above the action and its focus ring.
+        const line = Array.from(name.getClientRects()).find(rect =>
+          rect.width > 0 && top - rect.top <= spare);
+        if (!line || line.top >= top) return;
+        hidden = top - line.top;
       }
       body.scrollBy({top:-Math.round(hidden), behavior:'instant'});
     }

@@ -187,7 +187,7 @@ async function useLongTerms(list) {
 
 // Exercise native Tab scrolling with a large root font, independently of
 // the quality-text-200 layout. Only the suffix distinguishes these rooms.
-async function checkRoomContext(page,list,width,longTerms,spaced,paragraphs) {
+async function checkRoomContext(page,list,width,longTerms,spaced,paragraphs,checkEnding) {
   const actions = list.locator('.grouped-offer button[data-action="offer"]');
   await actions.first().focus();
   for (const [i,key] of [[1,'Tab'],[2,'Tab'],[1,'Shift+Tab']]) {
@@ -202,6 +202,9 @@ async function checkRoomContext(page,list,width,longTerms,spaced,paragraphs) {
       const range = document.createRange();
       range.selectNodeContents(row.querySelector('.card-room-label').parentNode.lastChild);
       const lines = [...range.getClientRects()].filter(r=>r.width>0);
+      const name = range.startContainer;
+      range.setStart(name,name.length-name.textContent.split('_').at(-1).length);
+      const ending = [...range.getClientRects()].every(r=>visible(r));
       const amount = row.querySelector('.offer-price strong');
       range.selectNodeContents(amount);
       const rect = button.getBoundingClientRect();
@@ -211,7 +214,7 @@ async function checkRoomContext(page,list,width,longTerms,spaced,paragraphs) {
         hit:button.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)),
         keyboard:button.matches(':focus-visible') && ring>0,
         focused:button===document.activeElement && row.dataset.offerKey===button.dataset.key,
-        title:lines.every(r=>visible(r)), suffix:visible(lines.at(-1)),
+        ending, title:lines.every(r=>visible(r)), suffix:visible(lines.at(-1)),
         meal:visible(row.querySelector('.offer-conditions p:not(:has(.card-room-label))').getBoundingClientRect()),
         note:note && visible(note.getBoundingClientRect()),
         ring:visible(button.getBoundingClientRect(),ring),
@@ -223,7 +226,8 @@ async function checkRoomContext(page,list,width,longTerms,spaced,paragraphs) {
     });
     // On the shortest phone the name and the action cannot fit together.
     const required = ['focused','price','date','action','ring'];
-    if (paragraphs) required.push('meal');
+    if (checkEnding) required.push('ending');
+    else if (paragraphs) required.push('meal');
     if (spaced) required.push('single','hit','keyboard');
     if (width>=390 || !spaced) required.push('suffix');
     if (width!==320 && !spaced) required.push('title');
@@ -233,7 +237,8 @@ async function checkRoomContext(page,list,width,longTerms,spaced,paragraphs) {
 }
 
 async function check(browser,width,height,scale,countA,countB,touch=false,distant=false,names,roomContext) {
-  const paragraphs = roomContext==='paragraphs' || roomContext==='selectedParagraphs';
+  const checkEnding = roomContext==='ending' || roomContext==='selectedEnding';
+  const paragraphs = checkEnding || roomContext==='paragraphs' || roomContext==='selectedParagraphs';
   const spaced = paragraphs || roomContext==='spaced' || roomContext==='selected';
   const shortSelected = roomContext==='shortSelected';
   const longTerms = shortSelected || spaced || roomContext==='long' || roomContext==='operator';
@@ -292,7 +297,15 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
         for (const label of labels) label.textContent = 'Длинное имя туроператора';
       });
     }
-    if (shortSelected || roomContext==='selected' || roomContext==='selectedParagraphs') {
+    if (checkEnding) {
+      await list.locator('.grouped-offer .card-room-label').evaluateAll(labels=>{
+        for (const [index,label] of labels.entries()) {
+          const suffix = index===1 ? 'WEST' : 'SOUTH';
+          label.parentNode.lastChild.textContent = ' FAMILY_SUITE_WITH_TWO_BEDROOMS_AND_TERRACE_'+suffix;
+        }
+      });
+    }
+    if (shortSelected || roomContext==='selectedEnding' || roomContext==='selected' || roomContext==='selectedParagraphs') {
       await list.locator('.grouped-offer').nth(1).evaluate(row=>{
         row.classList.add('is-selected');
         const badge = document.createElement('span');
@@ -324,7 +337,7 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
       assert.equal(await page.getByRole('dialog',{name,exact:true}).count(),1);
       assert.ok(await page.locator('.offer-list-context p').isVisible());
     }
-    await checkRoomContext(page,list,width,longTerms,spaced,paragraphs);
+    await checkRoomContext(page,list,width,longTerms,spaced,paragraphs,checkEnding);
     assert.deepEqual(errors,[]);
     await page.close();
     console.log('PASS room context',width,height,scale,roomContext);
@@ -388,6 +401,12 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined});
   try {
+    // The last line may contain only one letter of the distinguishing word.
+    for (const width of [320,360,390]) {
+      for (const mode of ['ending','selectedEnding']) {
+        await check(browser,width,701,32,3,3,false,false,null,mode);
+      }
+    }
     // The meal cannot fit, but the room name fits without its label.
     await check(browser,360,701,32,3,3,false,false,null,'shortSelected');
     // At large text sizes the action can wrap. Keep the meal visible
