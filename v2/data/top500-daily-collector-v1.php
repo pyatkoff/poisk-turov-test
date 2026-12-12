@@ -163,9 +163,34 @@ try {
         11746, 12170, 14130, 22836, 24744, 27647, 28668, 35313, 42509,
         48795, 61241, 68971, 79323, 108317, 118713,
     ], true)];
-    $passTargets=v2_seasonal_gap_pass_targets($executionTargets,v2_top500_execution_targets($gapTargets),$budget,$gapReserve,$onlyMonth,$onlyCountry,$missingPrices,$publicationPriority);
+    // The timer may start while the collector and its helper are deployed separately.
+    $feedGaps = null;
+    if (!$resumeOnly && !empty($missingPrices[1]) && function_exists('v2_published_feed_price_gaps')) {
+        $eligibleHotelIds = array_intersect_key($missingPrices[1], array_fill_keys($publishedPriorityIds, true));
+        $feedPath = dirname(__DIR__, 2).'/app.anytoour.ru/feed/hotel-posts-all.xml';
+        if ($eligibleHotelIds && is_file($feedPath) && !is_link($feedPath)) {
+            $xml = @file_get_contents($feedPath, false, null, 0, V2_PUBLISHED_FEED_MAX_BYTES + 1);
+            if ($xml !== false) {
+                $feedGaps = v2_published_feed_price_gaps($xml, $eligibleHotelIds);
+            }
+        }
+    }
+    $passTargets = v2_seasonal_gap_pass_targets(
+        $executionTargets, v2_top500_execution_targets($gapTargets), $budget, $gapReserve,
+        $onlyMonth, $onlyCountry, $missingPrices, $publicationPriority, $feedGaps ? [1 => $feedGaps] : [],
+    );
+    $selectedFeedGaps = [];
+    if ($feedGaps) {
+        foreach ($passTargets as $target) {
+            if ($target['departure_id'] === 1 && $target['criterion'] === 'hotel_batch') {
+                $selectedFeedGaps += array_intersect_key($feedGaps, array_flip($target['hotel_ids']));
+            }
+        }
+    }
     echo 'TOP500_PRICE_GAPS '.json_encode(['departure_hotel_pairs_without_eligible_observation'=>array_sum(array_map('count',$missingPrices)),
-        'observation_window_hours'=>36,'within_due_hotel_batches'=>true],JSON_THROW_ON_ERROR)."\n";
+        'observation_window_hours'=>36,'within_due_hotel_batches'=>true,
+        'published_feed_hotels_without_price'=>$feedGaps === null ? null : count($feedGaps),
+        'published_feed_hotels_in_pass'=>$feedGaps === null ? null : count($selectedFeedGaps)],JSON_THROW_ON_ERROR)."\n";
     echo 'TOP500_MONTHLY_PLAN '.json_encode(['source_hotels'=>$plan['source_hotel_count'],'searchable_hotels'=>$plan['hotel_count'],'missing_catalog'=>$plan['missing_catalog_ids'],'no_departure'=>$plan['no_departure_hotels'],'months'=>$plan['months'],'window_days'=>7,'total_targets'=>$plan['batch_count'],'fresh'=>$queue['fresh'],'pending'=>$queue['pending'],'budget'=>$budget],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)."\n";
     echo 'TOP500_EXECUTION_PLAN '.json_encode(['logical_due'=>count($queue['targets']),'physical_due'=>count($executionTargets),'pass_requests'=>count($passTargets),'hotel_cap'=>30,'request_budget'=>$budget],JSON_UNESCAPED_SLASHES)."\n";
     if ($resumeOnly) {
