@@ -61,6 +61,12 @@
   // selection can fall outside the viewport in either direction.
   const landscape = matchMedia('(orientation: landscape)');
   cards.addEventListener('click', event => {
+    const entry = event.target.closest('[data-card-entry="true"], [data-card-selection="true"]')
+      ?.closest('article.hotel-card');
+    if (entry) {
+      opened = {id:entry.id, url:location.search, width:innerWidth, entry:true};
+      return;
+    }
     const button = event.target.closest('[data-action="hotel-details"], [data-action="all-offers"]');
     const card = button?.closest('article.hotel-card');
     const wide = landscape.matches;
@@ -73,6 +79,30 @@
     opened = card && (wide ? matchMedia('(pointer: coarse)').matches : mobile.matches)
       ? {id:card.id, url:location.search, width:innerWidth, wide} : null;
   }, true);
+
+  // Entry through "Номера и цены" can leave only the tail of the
+  // selection visible. Keep the hotel anchored and use that space.
+  function placeResume(anchor) {
+    if (returned !== anchor || anchor.url !== location.search || anchor.width !== innerWidth ||
+        document.querySelector('dialog[open], #filter-panel.open')) return;
+    const card = document.getElementById(anchor.id);
+    const panel = card?.querySelector(selection);
+    const action = panel?.querySelector('[data-card-selection="true"][data-action="offer"]');
+    if (!action || action.dataset.key !== anchor.key || panel.dataset.selectedKey !== anchor.key) return;
+    const header = document.getElementById('compact-search')?.getBoundingClientRect();
+    const top = header?.top <= 0 ? Math.max(0, header.bottom) : 0;
+    const button = action.getBoundingClientRect();
+    const before = panel.getBoundingClientRect();
+    if (button.top >= top || before.bottom < top + button.height) return;
+    const footer = document.querySelector('.mobile-bottom')?.getBoundingClientRect();
+    const bottom = footer?.height ? Math.min(innerHeight, footer.top) : innerHeight;
+    panel.classList.add('at21-resume');
+    const after = action.getBoundingClientRect();
+    if (after.top < top || after.bottom > bottom ||
+        Math.abs(panel.getBoundingClientRect().height - before.height) > 1) {
+      panel.classList.remove('at21-resume');
+    }
+  }
 
   function selectedBox(anchor) {
     if (returned !== anchor || anchor.url !== location.search ||
@@ -103,6 +133,17 @@
     if (!opened || document.querySelector('dialog[open]')) return;
     const anchor = opened;
     opened = null;
+    if (anchor.entry) {
+      anchor.key = document.getElementById(anchor.id)?.querySelector(selection)?.dataset.selectedKey;
+      if (!anchor.key) return;
+      // The host restores scroll on the first frame after closing the dialog.
+      returned = anchor;
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        placeResume(anchor);
+        if (returned === anchor) returned = null;
+      }));
+      return;
+    }
     // Let the host finish its own return first. Only a fully visible
     // desktop selection is a reading position worth retaining on resize.
     if (anchor.desktop) {
