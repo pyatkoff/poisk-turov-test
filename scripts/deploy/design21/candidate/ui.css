@@ -191,3 +191,65 @@
 #modal-footer .at21-calculating > span {
   grid-area:1/1;
 }
+
+/* Age prompts need room for the native select arrow as well as its text.
+   Keep the number of travellers in its own two-column row. */
+#search-form.search-form-next #inline-guest-ages {
+  container:at21-ages / inline-size;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,11.5rem),1fr));
+}
+@container at21-ages (min-width:19rem) and (max-width:23.49rem) {
+  #search-form.search-form-next #inline-guest-ages label {
+    grid-template-columns:minmax(0,1fr) 11.5rem;
+    align-items:center;
+    gap:8px;
+  }
+}
+#search-form.search-form-next #inline-search-guests .picker-caption {
+  margin-top:8px;
+  color:var(--muted);
+  font-size:.875rem;
+  line-height:1.45;
+}
+#search-form.search-form-next #form-ages-recheck:not([hidden]) {
+  padding:8px 12px;
+  border-left:3px solid var(--brand);
+  background:var(--soft-blue);
+  color:var(--ink);
+  border-radius:6px;
+}
+@media (max-width:1100px) {
+  #search-form.search-form-next:not([hidden]):has(> #form-ages-recheck:not([hidden])) {
+    display:flex;
+    flex-direction:column;
+  }
+  #search-form.search-form-next > .search-primary,
+  #search-form.search-form-next > #inline-search-guests {
+    order:-2;
+  }
+  #search-form.search-form-next > #form-ages-recheck:not([hidden]) {
+    order:-1;
+    margin-top:8px;
+  }
+}
+
+/* A short viewport can be entirely covered by the sticky calendar scope.
+   Allow the full context to scroll with the days. */
+@media (max-width:760px) and (max-height:600px) {
+  /* The host subtracts the tools box height from the month offset.
+     Flatten only the anonymous wrapper so scrolling starts at that month. */
+  dialog.form-picker.dates-dialog .date-choice-tools {display:contents}
+  dialog.form-picker.dates-dialog .calendar-month {scroll-margin-top:0}
+}
+@media (min-width:520px) and (max-width:760px) and (max-height:480px) {
+  dialog.form-picker.dates-dialog .modal-header {min-height:52px;padding-block:4px}
+  dialog.form-picker.dates-dialog #modal-footer {padding-block:8px max(8px,env(safe-area-inset-bottom))}
+  dialog.form-picker.dates-dialog .date-footer {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) minmax(210px,.8fr);
+    align-items:center;
+    gap:4px 12px;
+  }
+  dialog.form-picker.dates-dialog .date-footer > * {grid-column:1}
+  dialog.form-picker.dates-dialog .date-footer .picker-apply {grid-column:2;grid-row:1/span 4}
+}
