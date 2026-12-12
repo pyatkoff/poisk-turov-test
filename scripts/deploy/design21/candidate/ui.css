@@ -427,3 +427,50 @@
     grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));
   }
 }
+
+/* A supplier's unbroken room code in the expansion action must not
+   determine the intrinsic width of every offer in the grid. */
+.offers-dialog #all-offers-list > .group-more {
+  min-width:0;
+  max-width:100%;
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
+.offers-dialog #all-offers-list > .group-more > svg {
+  flex:none;
+}
+@media (max-width:760px) {
+  html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-body > .selection-steps {
+    grid-column:1/-1;
+  }
+  html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) .offer-filter-disclosure[open] ~ #offer-local-selected:not([hidden]) {
+    grid-row:3;
+    margin-block:0;
+  }
+  html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) .offer-filter-disclosure[open] ~ #offer-local-selected:not([hidden]) ~ .offer-list-toolbar {
+    grid-row:4;
+  }
+}
+
+/* Keep the existing full selection just below native controls on small
+   phones. Never override a hidden filter or the large-text layout. */
+@media (min-width:320px) and (max-width:359px) {
+  html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) .offer-controls label:not([hidden]) {
+    display:grid;
+    grid-template-columns:4.75em minmax(0,1fr);
+    column-gap:6px;
+    align-items:center;
+    overflow-wrap:anywhere;
+  }
+  html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) .offer-controls select {
+    margin-top:0;
+    min-width:0;
+  }
+  html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) .selection-steps {
+    margin-bottom:0;
+  }
+  html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) .selection-steps li > span {
+    display:flex;
+    margin:0 0 2px;
+  }
+}
