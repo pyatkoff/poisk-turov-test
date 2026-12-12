@@ -241,6 +241,67 @@ async function checkGroup(page, send, mode) {
   console.log('PASS grouped',mode);
 }
 
+// The open group is not at the bottom, so there is no disclosure spacer.
+// Back restores the same tariff before the next result promotes it.
+async function checkPromotion(page,mode) {
+  await page.evaluate(()=>{
+    window.actions = [];
+    const body = document.querySelector('#modal-body');
+    body.innerHTML = '<nav hidden class="hotel-section-nav" data-hotel-id="501"></nav><div class="hotel-room-cards"></div>';
+    const row = (key,price,meal='AI') => `<div class="room-offer-choice" data-offer-key="${key}">
+      <div class="room-offer-conditions"><button data-key="${key}" data-action="offer" aria-label="Garden ${meal}, ${price} ₽">
+      <span class="room-offer-meal">${meal}</span></button></div>
+      <div class="hotel-room-price"><strong>${price} ₽</strong></div></div>`;
+    const render = (first,second)=>`<article class="hotel-room-card" data-room="Garden" style="padding:360px 0">
+      ${first}<details open class="hotel-room-more"><summary>Ещё туры</summary>${second}</details></article>`;
+    const list = body.querySelector('.hotel-room-cards');
+    list.innerHTML = render(row('B',110),row('A',120));
+    body.scrollTop = 325;
+    document.addEventListener('click',()=>{
+      const shell = list.cloneNode(false);
+      const y = body.scrollTop;
+      list.replaceWith('Условия');
+      window.restoreList = ()=>{
+        body.replaceChildren(body.querySelector('nav'),shell);
+        shell.innerHTML = list.innerHTML;
+        body.scrollTop = y;
+      };
+      window.promote = mode=>{
+        const scroll = body.scrollTop;
+        shell.innerHTML = render(row('A',100,mode==='meal'?'BB':'AI'),row('B',110));
+        queueMicrotask(()=>{body.scrollTop=scroll;});
+      };
+    },{once:true});
+  });
+  const button = page.locator('[data-key=A]');
+  const box = await button.boundingBox();
+  await button.tap();
+  assert.deepEqual(await page.evaluate(()=>actions.splice(0)),[['offer','A',true]]);
+  await page.evaluate(()=>window.restoreList());
+  assert.deepEqual(await button.boundingBox(),box);
+  const body = page.locator('#modal-body');
+  if (mode==='scroll') {
+    await body.evaluate(b=>b.scrollTop-=40);
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  }
+  const y = await body.evaluate(b=>b.scrollTop);
+  await page.evaluate(mode=>window.promote(mode),mode);
+  assert.deepEqual(await page.evaluate(()=>actions),[]);
+  assert.equal(await body.locator('button').first().getAttribute('data-key'),'A');
+  if (mode==='meal' || mode==='scroll') {
+    assert.equal(await body.evaluate(b=>b.scrollTop),y);
+    assert.equal(await body.locator('.room-update-notice').count(),0);
+  } else {
+    assert.deepEqual(await button.boundingBox(),box);
+    assert.equal(await body.locator('.room-update-notice').innerText(),'Было 120 ₽');
+    const key = mode==='other' ? 'B' : 'A';
+    if (key==='B') await page.locator('[data-key=B]').tap();
+    else await page.touchscreen.tap(box.x+box.width/2,box.y+box.height/2);
+    assert.deepEqual(await page.evaluate(()=>actions),[['offer',key,true]]);
+  }
+  console.log('PASS promotion',mode);
+}
+
 (async()=>{
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
@@ -276,6 +337,7 @@ async function checkGroup(page, send, mode) {
     `});
     await checkGroup(page,send,'late-limit');
     await checkGroup(page,send,'late-reprice');
+    for (const mode of ['same','other','meal','scroll']) await checkPromotion(page,mode);
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});

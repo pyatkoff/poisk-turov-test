@@ -883,6 +883,11 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
   text-wrap:balance;
 }
 
+#modal .room-update-notice.at21-prior-price {
+  color:#526179;
+  font-weight:500;
+}
+
 /* A replacement meal needs review. Keep it distinct from a blue selection. */
 #modal .room-offer-choice:has(.at21-meal-change) {
   outline-color:#b65312;

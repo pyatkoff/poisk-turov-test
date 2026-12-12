@@ -853,15 +853,21 @@
     }
     body.addEventListener('click',event=>{
       const offer = read(event.target);
-      if (!dialog.open || !event.isTrusted || event.defaultPrevented || offer?.action !== 'offer') return;
+      if (!dialog.open || !event.isTrusted || event.defaultPrevented || !offer) return;
+      if (offer.action === 'select-hotel-offer') {
+        // The quote footer will show its own before/after amounts.
+        offer.row.querySelector('.at21-prior-price')?.remove();
+        return;
+      }
       const {cards,row,button,...signature} = offer;
       const tail = disclosureTails.get(cards);
-      if (tail?.parentNode !== cards || button.disabled) return;
+      const disclosed = !!row.closest('details.hotel-room-more[open]');
+      if ((!disclosed && tail?.parentNode !== cards) || button.disabled) return;
       const view = context(cards);
       if (!view.hotel) return;
       const id = String(++visit);
       cards.dataset.at21Return = id;
-      returnSpace = {...signature,id,view,tail:tail.cloneNode(false),
+      returnSpace = {...signature,id,view,disclosed,tail:tail?.parentNode === cards ? tail.cloneNode(false) : null,
         rect:button.getBoundingClientRect(),scroll:body.scrollTop};
       setTimeout(()=>{
         if (cards.dataset.at21Return === id) delete cards.dataset.at21Return;
@@ -871,12 +877,52 @@
     const cancelReturn = ()=>{ returnSpace = null; };
     dialog.addEventListener('close',cancelReturn);
     window.addEventListener('resize',cancelReturn);
-    function restoreReading(cards,saved) {
+    // A tariff can move out of "more tours" when its price changes. Keep
+    // the two actions where the user was reading, without changing order
+    // or treating a new tap on a neighbouring offer as a repeat.
+    function followPromotedOffer(next,saved) {
+      if (!saved.disclosed || next.row.closest('details.hotel-room-more') ||
+          next.room !== saved.room || next.meal !== saved.meal ||
+          next.price === saved.price || !terms(saved) || terms(next) !== terms(saved) ||
+          window.visualViewport?.scale > 1) return;
+      const {rect,scroll} = saved;
+      const max = body.scrollHeight - body.clientHeight;
+      if (Math.abs(body.scrollTop - Math.min(scroll,max)) > 1) return;
+      const now = next.button.getBoundingClientRect();
+      const target = body.scrollTop + now.top - rect.top;
+      if (target < 0 || target >= body.scrollTop - 1 ||
+          ['left','width','height'].some(k=>Math.abs(now[k]-rect[k]) > 1)) return;
+      body.scrollTop = target;
+      const conditions = next.row.querySelector('.room-offer-conditions');
+      if (!conditions) return;
+      const hint = document.createElement('span');
+      hint.className = 'room-update-notice at21-inline at21-prior-price';
+      hint.textContent = 'Было ' + saved.price;
+      const height = next.row.offsetHeight;
+      conditions.append(hint);
+      const after = next.button.getBoundingClientRect();
+      if (next.row.offsetHeight !== height || Math.abs(after.top-rect.top)>1 ||
+          Math.abs(after.left-rect.left)>1 || hint.scrollWidth > hint.clientWidth + 1) hint.remove();
+    }
+    function restoreReading(cards,saved,refreshing=false) {
       const view = context(cards);
       if (Object.keys(view).some(k=>view[k] !== saved.view[k])) return;
       const next = findOffer({...saved,cards});
-      if (sameOffer(saved,next) && !next.button.disabled && next.button.getClientRects().length &&
-          restoreDisclosureSpace(next,saved)) reading = {cards,saved};
+      if (!next || next.button.disabled || !next.button.getClientRects().length) return;
+      if (!sameOffer(saved,next)) {
+        // The host and selected-room tracker restore their scroll in
+        // microtasks. Resolve the reading position after those writes.
+        if (refreshing) queueMicrotask(()=>{
+          if (dialog.open && body.contains(next.button)) followPromotedOffer(next,saved);
+        });
+        return;
+      }
+      restoreDisclosureSpace(next,saved);
+      const rect = next.button.getBoundingClientRect();
+      if (Math.abs(body.scrollTop - saved.scroll) <= 1 &&
+          ['top','left','width','height'].every(k=>Math.abs(rect[k]-saved.rect[k]) <= 1) &&
+          next.button.contains(document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2)))
+        reading = {cards,saved,button:next.button};
     }
     function restoreRoomReturn() {
       // After Back a later batch can drop the spacer again. Track only the
@@ -884,9 +930,9 @@
       if (reading) {
         const {cards,saved} = reading;
         if (dialog.open && body.contains(cards)) {
-          if (saved.tail.parentNode === cards) return;
+          if (reading.button.isConnected) return;
           reading = null;
-          return restoreReading(cards,saved);
+          return restoreReading(cards,saved,true);
         }
         reading = null;
       }
