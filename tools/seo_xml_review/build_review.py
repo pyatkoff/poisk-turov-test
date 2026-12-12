@@ -231,6 +231,7 @@ def card(k,h,title,o,url):
  for key,label in [('place','Расположение'),('address','Адрес'),('repair','Ремонт')]:
   if h.get(key):sections+=f'<p><b>{label}</b> · {clean(h[key])}</p>'
  sections+=info_sections(h.get('hotelInformation') or {})
+ sections+=price_question(title,o)+related.get(k,'')
  loc=h.get('coordinates') or {}
  if loc.get('latitude') and loc.get('longitude'):
   sections+=f'<a class="blue" href="https://yandex.ru/maps/?pt={float(loc["longitude"])},{float(loc["latitude"])},pm2blm&amp;z=16">На карте ↗</a>'
@@ -238,11 +239,10 @@ def card(k,h,title,o,url):
  if o:
   meal=E(o['meal'] or 'Без фильтра питания в поиске')
   cost=f'''<small>Найдено {day(o["priceDate"])}</small><br><b class="cost">{rub(o["price"])}</b> за двоих<p>Москва · {day(o["departureDate"])}<br>Ночей — {o["nights"]} · {meal}<br>{clean(o['roomType'])}</p><small>Минимум PRICE за {day(o['priceDate'])}. Наличие и сборы уточняются в поиске.</small>'''
- sections+=price_question(title,o)+chart(o)
+ sections+=chart(o)
  raw=prices.get(k)
  if not o and raw and raw['departureId']==1 and str(raw['countryId']) in countries[h['country']['name']]['tourvisorIds']:
   sections+=archive_panel(raw)
- sections+=related.get(k,'')
  return doc(title,f'''<h1>{E(title)} <span class="stars">{stars}</span></h1><p>{country} · {reg}{rating}</p><div class="gallery">{gallery}</div><div class="grid"><article class="info">{sections}<p>TV {k} · Search3 {h['id']}</p></article><aside>{cost}<a class="action" href="{E(url)}">{"Смотреть туры" if o else "Открыть стандартный поиск"} →</a>{controls(o)}<small>Окончательная стоимость после выбора рейса и подтверждения тура.</small></aside></div>
  <dialog id="viewer"><img id="photo" alt="Фото отеля"><div class="row"><button id="prev">Назад</button><button id="end">Закрыть</button><button id="next">Далее</button></div></dialog>
  <script>const photos={json.dumps(imgs).replace('<', chr(92)+'u003c')},d=document.querySelector('dialog');let n=0;
