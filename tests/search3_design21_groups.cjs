@@ -187,7 +187,7 @@ async function useLongTerms(list) {
 
 // Exercise native Tab scrolling with a large root font, independently of
 // the quality-text-200 layout. Only the suffix distinguishes these rooms.
-async function checkRoomContext(page,list,width,longTerms,spaced) {
+async function checkRoomContext(page,list,width,longTerms,spaced,paragraphs) {
   const actions = list.locator('.grouped-offer button[data-action="offer"]');
   await actions.first().focus();
   for (const [i,key] of [[1,'Tab'],[2,'Tab'],[1,'Shift+Tab']]) {
@@ -212,6 +212,7 @@ async function checkRoomContext(page,list,width,longTerms,spaced) {
         keyboard:button.matches(':focus-visible') && ring>0,
         focused:button===document.activeElement && row.dataset.offerKey===button.dataset.key,
         title:lines.every(r=>visible(r)), suffix:visible(lines.at(-1)),
+        meal:visible(row.querySelector('.offer-conditions p').getBoundingClientRect()),
         note:note && visible(note.getBoundingClientRect()),
         ring:visible(button.getBoundingClientRect(),ring),
         price:visible(row.querySelector('.offer-price strong').getBoundingClientRect()),
@@ -222,6 +223,7 @@ async function checkRoomContext(page,list,width,longTerms,spaced) {
     });
     // On the shortest phone the name and the action cannot fit together.
     const required = ['focused','price','date','action','ring'];
+    if (paragraphs) required.push('meal');
     if (spaced) required.push('single','hit','keyboard');
     if (width>=390 || !spaced) required.push('suffix');
     if (width!==320 && !spaced) required.push('title');
@@ -231,7 +233,8 @@ async function checkRoomContext(page,list,width,longTerms,spaced) {
 }
 
 async function check(browser,width,height,scale,countA,countB,touch=false,distant=false,names,roomContext) {
-  const spaced = roomContext==='spaced' || roomContext==='selected';
+  const paragraphs = roomContext==='paragraphs' || roomContext==='selectedParagraphs';
+  const spaced = paragraphs || roomContext==='spaced' || roomContext==='selected';
   const longTerms = spaced || roomContext==='long' || roomContext==='operator';
   const recorded = inventory(countA,countB,names);
   const page = await browser.newPage({viewport:{width,height},locale:'ru-RU',
@@ -276,7 +279,13 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
         for (const label of labels) label.textContent = 'Библио-Глобус';
       });
     }
-    if (roomContext==='selected') {
+    if (paragraphs) {
+      await page.addStyleTag({content:'#modal-body p { margin-bottom:2em !important }'});
+      await list.locator('.at21-operator b').evaluateAll(labels=>{
+        for (const label of labels) label.textContent = 'Длинное имя туроператора';
+      });
+    }
+    if (roomContext==='selected' || roomContext==='selectedParagraphs') {
       await list.locator('.grouped-offer').nth(1).evaluate(row=>{
         row.classList.add('is-selected');
         const badge = document.createElement('span');
@@ -299,7 +308,7 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
       assert.equal(await page.getByRole('dialog',{name,exact:true}).count(),1);
       assert.ok(await page.locator('.offer-list-context p').isVisible());
     }
-    await checkRoomContext(page,list,width,longTerms,spaced);
+    await checkRoomContext(page,list,width,longTerms,spaced,paragraphs);
     assert.deepEqual(errors,[]);
     await page.close();
     console.log('PASS room context',width,height,scale,roomContext);
@@ -363,6 +372,11 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined});
   try {
+    for (const [w,h] of [[761,568],[800,680],[820,640],[761,667]]) {
+      for (const mode of ['paragraphs','selectedParagraphs']) {
+        await check(browser,w,h,32,3,3,false,false,null,mode);
+      }
+    }
     await check(browser,761,568,32,3,3,false,false,null,'selected');
     for (const [w,h,size] of [[761,568,32],[800,680,24],[1024,768,32],[1100,640,16]]) {
       await check(browser,w,h,size,3,3,false,false,null,'spaced');

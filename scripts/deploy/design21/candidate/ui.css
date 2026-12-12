@@ -727,6 +727,29 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
   }
 }
 
+/* On short tablets the modal gutters cost an extra line of room text
+   and can split the flight tag from the operator. Let the room list use
+   the viewport, keeping user paragraph spacing and the full price note. */
+@media (min-width:761px) and (max-width:860px) and (max-height:700px) {
+  html:not(.quality-text-200) #modal.offers-dialog:not(.tour-comparison-dialog):has(#all-offers-list) {
+    width:100%;
+    max-width:100%;
+    max-height:100dvh;
+    border-radius:0;
+    & #modal-body {
+      padding-inline:16px;
+    }
+  }
+  @container at21-rooms (width < 27rem) {
+    #all-offers-list > .grouped-offer .offer-flight-details {
+      column-gap:4px;
+    }
+    #modal-body #all-offers-list > .grouped-offer .offer-price button[data-action="offer"]:focus-visible {
+      scroll-margin-block-start:9rem;
+    }
+  }
+}
+
 /* The complete hotel name is repeated above the filters. Limit only the
    pinned heading, keeping its accessible name and the history title. */
 @media (max-width:390px) and (max-height:700px),
