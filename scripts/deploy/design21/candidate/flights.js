@@ -382,10 +382,128 @@
   }
   // The standalone viewer can call this after updating only a nested list.
   window.AnyTourFlights21 = Object.freeze({enhance: draw});
+  // The host moves the total between the footer and the scrolling body on
+  // short screens. Keep the reading position independently of the selection.
+  function followViewport(body, dialog) {
+    let width = innerWidth, landscape = innerWidth > innerHeight;
+    let point, adjusted, settling;
+    function capture() {
+      if (settling || width !== innerWidth || !dialog.open) return;
+      if (adjusted === body.scrollTop && point?.list.isConnected) return;
+      if (adjusted != null && point?.pending && !point.list.isConnected && reconnect()) {
+        restore();
+        return;
+      }
+      adjusted = point = null;
+      if (!body.scrollTop) return;
+      const list = body.querySelector('.anex-package-options');
+      const picker = pickers.get(list);
+      if (!picker) return;
+      const box = body.getBoundingClientRect();
+      const centre = box.top + box.height / 2;
+      // Only inspect the rows at the reading line and just below it. The
+      // centre can fall in the gap immediately before a variant heading.
+      const at = y => document.elementFromPoint(box.left + box.width/2, y)?.closest('.anex-pair-option');
+      const row = at(centre);
+      const below = at(centre + Math.min(80,box.height/3));
+      let target, distance = Infinity;
+      for (const card of new Set([row,below])) {
+        if (!card || !list.contains(card)) continue;
+        for (const el of card.querySelectorAll('input,.at21-segment')) {
+          const r = el.getBoundingClientRect();
+          if (!r.height || r.top >= box.bottom || r.bottom <= box.top) continue;
+          const gap = Math.abs(r.top + r.height/2 - centre);
+          if (gap < distance) {target=el;distance=gap;}
+        }
+      }
+      if (!target) return;
+      // At the end of a tall card the last leg may not reach the centre.
+      const end = body.scrollHeight - body.clientHeight - body.scrollTop <= 1;
+      if (end && !target.matches('input')) {
+        const segments = target.closest('.anex-pair-option').querySelectorAll('.at21-segment');
+        target = segments[segments.length-1] || target;
+      }
+      const atPrice = end && !!body.querySelector(':scope > .footer-total');
+      point = {list,target,width,atPrice,top:target.getBoundingClientRect().top-box.top,
+        query:location.search,pending:body.classList.contains('at21-pricing'),
+        filter:picker.select?.value,open:picker.details?.open,choice:list.querySelector('input:checked')};
+    }
+    // A refusal can replace the pending list between the resize and its
+    // next paint. Rebind only a matching pair from that same calculation.
+    function reconnect() {
+      const list = body.querySelector('.anex-package-options');
+      const old = pickers.get(point.list), current = pickers.get(list);
+      if (!current || current.key !== old.key || current.signature !== old.signature ||
+          !dialog.querySelector(declinedTotal) || !point.choice ||
+          list.querySelector('input:checked')?.value !== point.choice.value) return false;
+      const row = point.target.closest('.anex-pair-option');
+      const id = row.querySelector('input').value;
+      const radio = [...list.querySelectorAll('input')].find(el=>el.value===id);
+      if (!radio) return false;
+      const index = [...row.querySelectorAll('.at21-segment')].indexOf(point.target);
+      const target = index < 0 ? radio : radio.closest('.anex-pair-option').querySelectorAll('.at21-segment')[index];
+      if (!target) return false;
+      Object.assign(point,{list,target,choice:list.querySelector('input:checked'),pending:false});
+      return true;
+    }
+    function cancel() {
+      clearTimeout(settling);
+      settling = adjusted = point = null;
+      width = innerWidth;
+      landscape = innerWidth > innerHeight;
+    }
+    function restore() {
+      if (point?.pending && !point.list.isConnected) reconnect();
+      const picker = pickers.get(point?.list);
+      if (!picker || !dialog.open || point.query !== location.search || !body.contains(point.target) ||
+          point.filter !== picker.select?.value || point.open !== picker.details?.open ||
+          point.choice !== point.list.querySelector('input:checked') ||
+          (window.visualViewport && visualViewport.scale !== 1)) return cancel();
+      const box = body.getBoundingClientRect(), rect = point.target.getBoundingClientRect();
+      if (!rect.height) return cancel();
+      const row = point.target.closest('.anex-pair-option');
+      const heading = point.target.matches('input');
+      // On a landscape phone leave room below the heading for the first leg.
+      const offset = heading ? rect.top - row.getBoundingClientRect().top + 2
+                             : (box.height - rect.height) / 2;
+      const top = width === point.width ? point.top : offset;
+      if (point.atPrice) body.scrollTop = body.scrollHeight;
+      else body.scrollTop += rect.top - box.top - top;
+      adjusted = body.scrollTop;
+    }
+    window.addEventListener('resize',()=>{
+      // Some browsers publish width and height separately. Allow the second
+      // resize to complete a turn without snapping on a desktop width change.
+      if (width === innerWidth && !settling) return;
+      clearTimeout(settling);
+      settling = null;
+      width = innerWidth;
+      if (!point) {landscape = innerWidth > innerHeight;return;}
+      if (landscape === (innerWidth > innerHeight)) {
+        settling = setTimeout(()=>{settling = adjusted = null;capture();},600);
+        return;
+      }
+      landscape = innerWidth > innerHeight;
+      // Correct during resize, before the first frame in the new layout.
+      restore();
+    });
+    body.addEventListener('scroll',capture,{passive:true});
+    body.addEventListener('toggle',capture,true);
+    for (const event of ['pointerdown','wheel','keydown','change']) {
+      dialog.addEventListener(event, ()=>{
+        if (!settling && adjusted == null && event !== 'change') return;
+        cancel();
+        requestAnimationFrame(capture);
+      }, {passive:true,capture:true});
+    }
+    dialog.addEventListener('close',cancel);
+    return capture;
+  }
   function mount() {
     const body = document.getElementById('modal-body');
     if (!body) return;
     const dialog = body.closest('dialog');
+    const captureViewport = dialog && followViewport(body,dialog);
     // A user can read other pairs during the request. Sample only while the
     // pending list is mounted and consume the point on its immediate replacement.
     let pending = null;
@@ -424,6 +542,7 @@
       pending = null;
       body.classList.remove('at21-pricing');
       drawInPlace(body);
+      if (captureViewport) queueMicrotask(captureViewport);
       const list = body.querySelector('.anex-package-options');
       if (list && dialog?.querySelector('#modal-footer .at21-calculating:disabled')) {
         body.classList.add('at21-pricing');

@@ -78,6 +78,57 @@ async function check(browser, width, height) {
     assert.ok(Math.abs(await position(n)-top)<=1,'reading position #'+n);
     if (n===40) assert.ok(await radio(n).evaluate(el=>document.activeElement===el));
   }
+  // Portrait -> landscape changes the available height. The user can read
+  // another pair while the host keeps #40 selected. The first test also
+  // exercises a round trip with no user scroll between the two turns.
+  if (width < height) {
+    const style = await page.addStyleTag({content:
+      '@media(orientation:landscape){#modal-body{height:135px}.anex-pair-option{min-height:270px}}'});
+    const body = page.locator('main');
+    const settle = () => page.evaluate(()=>new Promise(resolve=>{
+      let frames=5;
+      const tick=()=>--frames ? requestAnimationFrame(tick) : resolve(true);
+      requestAnimationFrame(tick);
+    }));
+    const turn = async landscape => {
+      await page.setViewportSize(landscape ? {width:height,height:width} : {width,height});
+      await settle();
+      assert.equal(await filter.inputValue(),'sky-10:00');
+      assert.ok(await radio(40).isChecked());
+    };
+    const visible = el => el.evaluate(node=>{
+      const box=node.closest('main').getBoundingClientRect(), r=node.getBoundingClientRect();
+      return r.height>0 && r.top>=box.top-1 && r.bottom<=box.bottom+1;
+    });
+    const centre = async el=>{
+      await el.evaluate(node=>node.scrollIntoView({block:'center',behavior:'instant'}));
+      await settle();
+    };
+    const leg = radio(8).locator('..').locator('.at21-segment').last();
+    for (const el of [radio(8),leg]) {
+      await centre(el);
+      const start=await body.evaluate(node=>node.scrollTop);
+      await turn(true);
+      assert.ok(await visible(el),'reading #8 after rotation');
+      await turn(false);
+      assert.ok(Math.abs(await body.evaluate(node=>node.scrollTop)-start)<=1,'round trip');
+    }
+    await centre(radio(8));
+    // The browser may report the new width before the shorter viewport.
+    await page.setViewportSize({width:height,height});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>resolve(true))));
+    await turn(true);
+    assert.ok(await visible(radio(8)),'staged rotation');
+    await centre(radio(12));
+    await turn(false);
+    assert.ok(await visible(radio(12)),'manual scroll supersedes the old position');
+    await body.evaluate(node=>node.scrollTop=0);
+    await settle();
+    await turn(true);
+    assert.equal(await body.evaluate(node=>node.scrollTop),0);
+    await turn(false);
+    await style.evaluate(el=>el.remove());
+  }
   // A host redraw can clamp the temporary unformatted list to a different
   // position. Keep only the visible selection from this calculation.
   await page.evaluate(()=>{
