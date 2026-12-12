@@ -123,6 +123,12 @@ def build(source: Path, target: Path, *, local_candidate=False):
             '<span class="${s.length===1 ? "sr-only" : "at21-more-context"}">'
             '${m(K(e.offers[0]))}, ${m(p(e.offers[0]))}</span></span>',
         ).encode()
+        # Grouped rows show the operator inline. Suppress the browser's
+        # duplicate hover title here only, retaining the native button label.
+        files[offers] = once(
+            files[offers].decode(), '${I(f.operator)}',
+            '${I(f.operator).replace(/ title="[^"]*"/,"")}',
+        ).encode()
         files['visual-search/ui.js'] += b'\n' + (HERE / 'candidate/cards.js').read_bytes()
         files['visual-search/ui.js'] += b'\n' + (HERE / 'candidate/groups.js').read_bytes()
         files['visual-search/flights.js'] = (HERE / 'candidate/flights.js').read_bytes()

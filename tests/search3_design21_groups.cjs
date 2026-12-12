@@ -16,13 +16,14 @@ const adapter = fs.readFileSync(path.join(fixtures,'fixture-data.js'),'utf8');
 const snapshot = 'fixtures/live-search-2026-09-23.json';
 // Interleave synthetic offers from two rooms that differ at the very end.
 const room = 'FAMILY_SEAVIEW_INTERCONNECTING_ROOMS_WITH_BALCONY_';
-function inventory(firstCount, secondCount) {
+function inventory(firstCount, secondCount, names) {
   const data = JSON.parse(fs.readFileSync(path.join(fixtures,snapshot),'utf8'));
   const hotel = data.hotels[0], sample = hotel.offers[0];
   data.hotels = [hotel];
   hotel.offers = Array.from({length:firstCount+secondCount},(_,i)=>{
     const a = i<firstCount;
     const offset = a ? i*2 : (i-firstCount)*2+1;
+    if (names) return {...sample,key:'op-'+i,operator:names[i],room:'Standard '+i};
     return {...sample,key:'demo-'+i,room:room+(a?'A':'B'),price:(100000+offset*100)+' ₽'};
   });
   return JSON.stringify(data);
@@ -64,7 +65,7 @@ async function checkReadingOrder(page, key) {
         temporary:row?.hasAttribute('tabindex')
       };
     });
-    assert.deepEqual(focus,{key,control:operator?'logo':'offer',tooltip:operator,
+    assert.deepEqual(focus,{key,control:operator?'logo':'offer',tooltip:false,
       visible:true,temporary:false},press+' after expanding a tall room');
   }
 }
@@ -117,8 +118,52 @@ async function checkDistantInsertion(page, list, touch) {
   assert.equal(await list.locator('.at21-arrival').count(),0);
 }
 
-async function check(browser,width,height,scale,countA,countB,touch=false,distant=false) {
-  const recorded = inventory(countA,countB);
+// Check actual grouped buttons, including escaped names and the text fallback.
+async function checkOperators(page,list,names) {
+  for (const name of names) {
+    const button = list.getByRole('button',{name:'Туроператор: '+name,exact:true});
+    assert.equal(await button.count(),1,name);
+    await button.scrollIntoViewIfNeeded();
+    const read = ()=>button.evaluate(e=>{
+      const row = e.closest('article'), rect = row.getBoundingClientRect();
+      const label = getComputedStyle(e,'::after'), img = e.querySelector('img');
+      const price = row.querySelector('.offer-price').getBoundingClientRect();
+      return {
+        geometry:[e.offsetWidth,e.offsetHeight,rect.height,price.left,price.top-rect.top],
+        text:img ? label.visibility==='visible' && label.content===JSON.stringify(e.dataset.operator)
+          : e.innerText.trim()===e.dataset.operator,
+        logo:!!img && getComputedStyle(img).display!=='none' && getComputedStyle(img).visibility==='visible',
+        fits:e.clientWidth>=(img?105:44) && e.clientHeight>=44 && e.scrollWidth<=e.clientWidth+1 &&
+          row.scrollWidth<=row.clientWidth+1 && !e.hasAttribute('title') &&
+          !e.querySelector('.operator-tooltip')?.offsetWidth,
+        hover:matchMedia('(hover:hover)').matches && !document.documentElement.classList.contains('quality-text-200')
+      };
+    });
+    const start = await read();
+    assert.ok(start.fits && (start.text || (start.hover && start.logo)),JSON.stringify({name,start}));
+    if (start.hover) await button.hover();
+    else await button.tap();
+    for (const step of ['pointer','keyboard']) {
+      if (step==='keyboard') {
+        await page.mouse.move(0,0);
+        await button.focus();
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Shift+Tab');
+        assert.ok(await button.evaluate(e=>e===document.activeElement));
+      }
+      const active = await read();
+      assert.ok(active.text && !active.logo && active.fits,JSON.stringify({name,step,active}));
+      assert.deepEqual(active.geometry,start.geometry,name);
+    }
+    await page.keyboard.press('Tab');
+    assert.deepEqual(await read(),start,name);
+  }
+  await page.keyboard.press('Escape');
+  await page.locator('#modal').waitFor({state:'hidden'});
+}
+
+async function check(browser,width,height,scale,countA,countB,touch=false,distant=false,names) {
+  const recorded = inventory(countA,countB,names);
   const page = await browser.newPage({viewport:{width,height},locale:'ru-RU',
     isMobile:width<760,hasTouch:width<760,reducedMotion:'reduce',serviceWorkers:'block'});
   const errors = [];
@@ -148,6 +193,13 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
   await list.waitFor();
   await page.addStyleTag({content:'html{font-size:'+scale+'px!important}'});
   await page.evaluate(()=>document.fonts.ready.then(()=>true));
+  if (names) {
+    await checkOperators(page,list,names);
+    assert.deepEqual(errors,[]);
+    await page.close();
+    console.log('PASS operators',width,scale,names.length);
+    return;
+  }
   if (distant) {
     await checkDistantInsertion(page,list,touch);
     assert.deepEqual(errors,[]);
@@ -199,6 +251,10 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined});
   try {
+    const names = ['ANEX','Coral Travel','FUN&SUN','Библио-Глобус','LOTI','Тест "А" & Б','Оператор'.repeat(6)];
+    for (const [w,h,size] of [[320,568,32],[390,844,16],[1280,720,16]]) {
+      await check(browser,w,h,size,names.length,0,w<760,false,names);
+    }
     for (const args of [[320,568,32,17,5,true,true],
       [320,568,32,17,5,false,true],[1280,720,16,17,5,false,true],
       [320,568,20,9,0],[390,844,16,17,5],[430,932,16,9,9],

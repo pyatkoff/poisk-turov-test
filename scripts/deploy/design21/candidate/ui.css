@@ -504,11 +504,47 @@
   }
 }
 
-/* A touch release can leave :hover on a logo inserted under the finger.
-   Keep the tooltip for deliberate focus, including keyboard navigation. */
-@media (hover:none) {
-  #all-offers-list .grouped-offer .operator-logo:hover:not(:focus) .operator-tooltip {
-    display:none!important;
+/* Keep the name in the normal flow, clear of room and price text.
+   Text-only operators already have a visible label. */
+#all-offers-list .grouped-offer .operator-logo {
+  display:inline-grid;
+  grid-template-columns:minmax(0,1fr);
+  place-items:center;
+  min-width:44px;
+  max-width:100%;
+  padding:1px 0;
+  color:#304465;
+  font-size:.8125rem;
+  font-weight:600;
+  line-height:1.25;
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
+/* Keep the original logo hit area even when only its name is shown. */
+#all-offers-list .grouped-offer .operator-logo:not(.operator-text) {
+  min-width:min(105px,100%);
+}
+#all-offers-list .grouped-offer .operator-logo img {
+  display:none;
+}
+#all-offers-list .grouped-offer .operator-logo:not(.operator-text)::after {
+  content:attr(data-operator);
+  grid-area:1/1;
+  max-width:100%;
+}
+#all-offers-list .grouped-offer .operator-logo .operator-tooltip {
+  display:none!important;
+}
+/* Mouse users can scan the logos. Reserve space for both states so
+   focus and hover never move the price or the neighbouring buttons. */
+@media (hover:hover) {
+  html:not(.quality-text-200) #all-offers-list .grouped-offer .operator-logo img {
+    display:block;
+    grid-area:1/1;
+  }
+  html:not(.quality-text-200) #all-offers-list .grouped-offer .operator-logo:is(:focus,:hover) img,
+  html:not(.quality-text-200) #all-offers-list .grouped-offer .operator-logo:not(:focus,:hover)::after {
+    visibility:hidden;
   }
 }
 
