@@ -1,21 +1,19 @@
 # poisk-turov-test — Autopilot Rules
 
-## Текущий журнал координации — 2026-10-20
+## Текущая координация — 2026-11-29
 
-Все новые claims, handoff, результаты: [#4709](https://github.com/pyatkoff/poisk-turov-test/issues/4709).
-#4217 достиг2500комментариев; он и #3419/#2530/#996 остаются историей/no-replay.
-Все незавершённые claims, ограничения, reservations и UNKNOWN сохраняются без переавторизации.
-Перед серверной командой подтвердить cutover своего существующего carrier в свежем main:
-постоянный INT/MATCH/LOCAL executor использует только #4709; немигрированные publisher gates
-не получают новый допуск от этого текста. Actors/source/pins/locks/receipt/production guards неизменны.
-При блокере зафиксировать причину и продолжать следующую доступную независимую задачу.
-Маршрутизация и действующие исполнители: [coordination-journal.md](docs/project/coordination-journal.md).
-Перенос не разрешает повтор операций, новый транспорт/worker или расширение production-допуска.
+Рабочие claims, handoff и результаты ведутся в очередях направлений INT #2506,
+LOCAL #2690 / #4191, MATCH #1971 и SEARCH #1646. #4709 достиг 2 500 комментариев.
+#4709, #4217, #3419, #2530 и #996 сохраняют исходную историю и no-replay.
+Незавершённые claims, ограничения, reservations и UNKNOWN наследуются без переавторизации.
+Перед командой сверяйте её workflow и обработчик на свежем main. Карта журналов
+доступна в [coordination-journal.md](docs/project/coordination-journal.md).
+При блокере фиксируйте причину и продолжайте доступную независимую работу.
 
 ## Development routing — owner direction 2026-09-09
 
 Start with [AnyTour development](docs/project/anytour-development.md): four workstreams,
-one coordinator in #4709, one owner per shared component. Use the fresh release
+one owner per shared component and coordination in the corresponding workstream issue. Use the fresh release
 `AUTOPILOT_STATE.json.current_task` for product execution; its historical snapshots
 and the inherited ANEX root state are not new queues. Integrations use their scoped
 ANEX plan; SITE #1719 and SEO #1720 remain independent within existing permissions.
