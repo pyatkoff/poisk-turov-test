@@ -158,8 +158,9 @@
     const footer = body.closest('dialog[open]')?.querySelector('#modal-footer');
     failedQuote(body,footer);
     const button = footer?.querySelector('[data-action="anex-package-calculate"]');
-    const title = footer?.querySelector('.footer-total > strong');
-    const note = footer?.querySelector('.footer-price-status');
+    const total = footer?.querySelector('.footer-total') || body.querySelector(':scope > .footer-total');
+    const title = total?.querySelector(':scope > strong');
+    const note = total?.querySelector('.footer-price-status');
     const status = body.querySelector('#anex-package-status[role="status"]');
     if (!button || !status || title?.textContent !== 'Цена уточняется') return;
     if (!button.disabled && !status.textContent && note?.textContent === 'Цена требует подтверждения') {
@@ -170,7 +171,10 @@
                button.textContent === 'Уточнить цену с этими рейсами') {
       title.textContent = 'Уточняем цену';
       note.textContent = 'С выбранными рейсами';
-      button.textContent = 'Идёт расчёт…';
+      button.dataset.at21Label = button.textContent;
+      const progress = document.createElement('span');
+      progress.textContent = 'Идёт расчёт…';
+      button.replaceChildren(progress);
       button.classList.add('at21-calculating');
       status.classList.add('at21-quote-live');
     }
@@ -223,7 +227,19 @@
       savedFilter = signature && select.value ? {signature, value:select.value} : null;
       apply();
     });
-    list.addEventListener('change',e=>{if(e.target.type==='radio'&&select.value)apply()});
+    list.addEventListener('change',e=>{
+      if (!select.value || !e.target.matches('input[type="radio"][name="anex-package-choice"]:checked')) return;
+      // The previous choice may be pinned above the filtered results.
+      // Removing it and its hint must not scroll the new choice offscreen.
+      const body = list.closest('#modal-body');
+      const before = e.target.getBoundingClientRect();
+      const box = body?.getBoundingClientRect();
+      apply();
+      if (box && before.height && before.top >= box.top && before.bottom <= box.bottom) {
+        const delta = e.target.getBoundingClientRect().top - before.top;
+        if (Math.abs(delta) >= 0.5) body.scrollTop += delta;
+      }
+    });
     help.hidden=true;box.append(select,help);routes[0].before(box);
     if(signature && savedFilter?.signature===signature && groups.has(savedFilter.value)){
       select.value=savedFilter.value;

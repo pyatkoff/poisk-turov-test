@@ -214,14 +214,64 @@ async function check(browser, width, height) {
   assert.equal(await filter.count(),0,'do not derive the outbound filter from a return leg');
   assert.equal(await page.locator('.anex-pair-option:visible').count(),40);
   assert.equal(await page.evaluate(()=>window.changes),0);
+  // When a previously pinned choice disappears, keep the new radio in view.
+  await page.evaluate(()=>{
+    Object.assign(window.fixture,{choice:1,broken:false,changed:false});
+    window.showList();
+  });
+  await filter.selectOption('sky-10:00');
+  assert.equal(await page.locator('.anex-pair-option:visible').count(),21);
+  await radio(40).evaluate(el=>el.scrollIntoView({block:'center'}));
+  const beforePick=await position(40);
+  await radio(40).check();
+  assert.equal(await page.locator('.anex-pair-option:visible').count(),20);
+  assert.ok(Math.abs(await position(40)-beforePick)<=1,'choice jumped after unpinning');
   assert.deepEqual(errors,[]);
   console.log('PASS history, quote, rejection, reading, isolation, unknown outbound',width,height);
   await page.close();
 }
 
+async function largeText(browser) {
+  const page=await browser.newPage({viewport:{width:320,height:660}});
+  await page.setContent(`<!doctype html><meta charset="utf-8">
+    <style>
+      html{font-size:20px}
+      dialog{width:288px;padding:0}
+      .footer-total{display:grid;grid-template-columns:minmax(0,1fr) auto;overflow-wrap:anywhere}
+      .primary{width:100%;font:inherit;padding:12px}
+    </style>
+    <dialog class="tour-dialog" open><main id="modal-body"></main><footer id="modal-footer"></footer></dialog>`);
+  await page.addStyleTag({path:path.join(root,'candidate/ui.css')});
+  await page.addScriptTag({path:path.join(root,'candidate/flights.js')});
+  for (const parent of ['footer','main']) {
+    const render=async pending=>{
+      await page.evaluate(({parent,pending})=>{
+        const body=document.querySelector('main');
+        body.innerHTML='<p id="anex-package-status" role="status">'+
+          (pending?'Уточняем полную цену тура с выбранным перелётом…':'')+'</p>';
+        document.querySelector('footer').innerHTML='<button class="primary" data-action="anex-package-calculate" '+
+          (pending?'disabled':'')+'>Уточнить цену с этими рейсами</button>';
+        document.querySelector(parent).insertAdjacentHTML('afterbegin',
+          '<div class="footer-total"><span>За всех туристов</span><strong>Цена уточняется</strong>'+
+          '<small class="footer-price-status">'+(pending?'Уточняем полную цену тура…':'Цена требует подтверждения')+
+          '</small></div>');
+      },{parent,pending});
+      assert.equal(await page.locator('strong').innerText(),pending?'Уточняем цену':'Нужен расчёт');
+      return page.evaluate(()=>['.footer-total','button'].map(s=>document.querySelector(s).offsetHeight));
+    };
+    const ready=await render(false);
+    assert.equal(await page.locator('.footer-total').evaluate(e=>getComputedStyle(e).display),'flex');
+    assert.deepEqual(await render(true),ready);
+    assert.equal(await page.getByRole('button',{name:'Идёт расчёт…',exact:true}).count(),1);
+  }
+  await page.close();
+  console.log('PASS large text, moved total, progress name and height');
+}
+
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await largeText(browser);
     for (const size of [[390,844],[430,932],[1280,720],[1440,900]]) await check(browser,...size);
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

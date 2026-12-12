@@ -81,3 +81,45 @@
   block-size:100vh;
   flex-shrink:0;
 }
+
+/* The host moves the total between the footer and the scrolling body.
+   Keep the summary equally compact on either side of that boundary. */
+@media (max-width:760px) {
+  .tour-dialog:has(#modal-footer > :is([data-action="anex-package-calculate"],[data-action="anex-application-preview"])) :is(#modal-body,#modal-footer) {
+    container:at21-quote / inline-size;
+  }
+  @container at21-quote (max-width:22rem) {
+    .tour-dialog :is(#modal-body,#modal-footer) > .footer-total {
+      display:flex;
+      flex-wrap:wrap;
+      gap:2px 12px;
+      align-items:baseline;
+    }
+    .tour-dialog :is(#modal-body,#modal-footer) > .footer-total > strong {
+      order:-1;
+      flex-basis:100%;
+      text-align:left;
+      font-size:1.125rem;
+    }
+    .tour-dialog :is(#modal-body,#modal-footer) > .footer-total > :is(span,small) {
+      font-size:.875rem;
+      line-height:1.35;
+      margin:0;
+    }
+  }
+}
+
+/* Reserve the original label's line count, including at larger text sizes. */
+#modal-footer .primary.at21-calculating {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  place-items:center;
+}
+#modal-footer .at21-calculating::before {
+  content:attr(data-at21-label);
+  visibility:hidden;
+  grid-area:1/1;
+}
+#modal-footer .at21-calculating > span {
+  grid-area:1/1;
+}
