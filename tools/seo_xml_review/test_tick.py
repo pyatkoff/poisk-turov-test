@@ -1,6 +1,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from cycle import Stop, stamp
 from tick import TIMERS, identify, ledger, transact, unix
@@ -33,6 +34,73 @@ class TimerTest(unittest.TestCase):
         with self.assertRaises(Stop):
             self.start(native='no-time')
         self.assertEqual(self.start(native='correct',scheduled=stamp(self.slot))['run'],'correct')
+
+    def test_search3_early_dispatch_waits_without_holding_lock(self):
+        started = '2026-12-12T01:09:08.550658+00:00'
+        s = int(unix('2026-12-12T01:09:30Z'))
+        def waiting(seconds):
+            self.assertEqual(seconds, 10)
+            self.assertFalse(self.db.in_transaction)
+            self.assertEqual(self.db.execute('SELECT count(*) FROM ticks').fetchone()[0], 0)
+        with patch('tick.time.time', side_effect=[s-10, s]), patch('tick.time.sleep', waiting):
+            row = transact(self.db, 'search3', 'begin', started=started,
+                           upcoming='2026-12-12T03:09:30+02:00')
+        self.assertEqual((row['slot'], row['admitted_utc'], row['observed_start']),
+                         (s, stamp(s), started))
+        self.assertEqual(row['lag_ms'], -21449)
+        self.assertIsNone(row['native_run_id'])
+        self.assertEqual(row['deadline_utc'], '2026-12-12T01:15:08+00:00')
+        with self.assertRaisesRegex(Stop, 'budget'):
+            transact(self.db, 'search3', 'check', run=row['run'], now=unix(started)+360)
+
+    def test_search3_waiter_loses_race_and_cannot_replay_after_close(self):
+        s = self.slot+30
+        other = ledger(self.path)
+        self.addCleanup(other.close)
+        def on_time(seconds):
+            winner = transact(other, 'search3', 'begin', started=stamp(s),
+                              upcoming=stamp(s+600), now=s)
+            transact(other, 'search3', 'idle', run=winner['run'], result='OK', now=s+1)
+        with patch('tick.time.time', side_effect=[s-1, s+2]), patch('tick.time.sleep', on_time):
+            with self.assertRaisesRegex(Stop, 'replayed'):
+                transact(self.db, 'search3', 'begin', started=stamp(s-21), upcoming=stamp(s))
+        self.assertEqual(len(transact(other, 'search3', 'history')['recent']), 1)
+
+    def test_search3_native_and_calendar_boundaries(self):
+        s = self.slot+30
+        for nxt in (s, s+600):
+            for delta in (-30, -1, 0, 1):
+                row = identify('search3', stamp(s+delta), stamp(nxt), 'qa', stamp(s), s+5)
+                self.assertEqual((row['slot'], row['run']), (s, 'qa'))
+        for delta, nxt, native, scheduled, now in [
+                (-31, s, None, None, s), (-20, s-600, None, None, s),
+                (-20, s, 'qa', stamp(s-600), s), (-20, s, 'qa', None, s),
+                (-20, s, None, None, s-21), (-20, s, None, None, s-1),
+                (-20, s, None, None, s+340)]:
+            with self.assertRaises(Stop):
+                transact(self.db, 'search3', 'begin', started=stamp(s+delta), upcoming=stamp(nxt),
+                         native=native, scheduled=scheduled, now=now)
+        self.assertFalse(transact(self.db, 'search3', 'history')['recent'])
+        for lane, (anchor, period) in TIMERS.items():
+            if lane != 'search3':
+                t = int(unix(anchor))+period
+                with self.assertRaises(Stop):
+                    identify(lane, stamp(t-20), stamp(t), None, None, t)
+
+    def test_search3_early_winner_blocks_late_duplicate_and_preserves_series(self):
+        s = self.slot+30
+        for n in range(3):
+            slot = s+600*n
+            row = transact(self.db, 'search3', 'begin', started=stamp(slot-22),
+                           upcoming=stamp(slot+600), now=slot+2)
+            for closed in (False, True):
+                if closed:
+                    transact(self.db, 'search3', 'idle', run=row['run'], result='OK', now=slot+5)
+                with self.assertRaisesRegex(Stop, 'replayed' if closed else 'unresolved'):
+                    transact(self.db, 'search3', 'begin', started=stamp(slot+3),
+                             upcoming=stamp(slot+600), native='late', scheduled=stamp(slot),
+                             now=slot+6)
+        self.assertTrue(transact(self.db, 'search3', 'history')['consecutive'])
 
     def test_all_timers_near_boundary(self):
         for lane,(origin,period) in TIMERS.items():
