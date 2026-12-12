@@ -428,9 +428,54 @@ async function checkRotatedReturn(browser, startWide, hasTouch=true, shortSide=3
   console.log('PASS selected hotel after rotation', {startWide,hasTouch,shortSide});
 }
 
+async function checkSelectionPrice(browser) {
+  const page = await browser.newPage({serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><main id="cards" style="display:block">
+    <section class="current-card-selection" data-selected-key="anex%3Aoffer">
+      <div class="card-selection-copy">Ваш выбор</div>
+      <div class="card-selection-price"><span>Цена из поиска</span><strong></strong>
+        <small>Проверка цены и условий — в деталях</small></div>
+      <button class="secondary">Продолжить выбор</button>
+      <div class="card-selection-trip">Перелёт — в деталях тура</div>
+    </section></main>`);
+  for (const css of ['styles.css','ui.css']) {
+    await page.addStyleTag({path:path.join(bundle,'visual-search',css)});
+  }
+  for (const [width,scale] of [[320,24],[320,32],[390,16],[430,24],[761,32],[1280,32]]) {
+    await page.setViewportSize({width,height:850});
+    for (const amount of ['123\u00a0000 ₽','12\u00a0345\u00a0678,99 ₽','Уточняется']) {
+      const result = await page.evaluate(({width,scale,amount})=>{
+        document.documentElement.style.fontSize = scale+'px';
+        const panel = document.querySelector('.current-card-selection');
+        panel.style.width = Math.min(width-20,900)+'px';
+        const price = panel.querySelector('strong');
+        price.textContent = amount;
+        const range = new Range();
+        range.selectNodeContents(price);
+        const button = panel.querySelector('button').getBoundingClientRect();
+        const rects = Array.from(range.getClientRects());
+        return {
+          lines:new Set(rects.map(rect=>rect.top)).size,
+          fits:price.scrollWidth<=price.clientWidth && panel.scrollWidth<=panel.clientWidth,
+          clear:rects.every(rect=>rect.right<=button.left || rect.bottom<=button.top),
+          stacked:price.getBoundingClientRect().bottom<=button.top
+        };
+      },{width,scale,amount});
+      const label = [width,scale,amount,JSON.stringify(result)].join(' ');
+      assert.ok(result.lines===1 && result.fits && result.clear,label);
+      if (width===390 && scale===16 && amount.startsWith('123')) assert.ok(!result.stacked,label);
+      if (width===320 && amount.startsWith('123')) assert.ok(result.stacked,label);
+    }
+  }
+  await page.close();
+  console.log('PASS selection amount stays together and clear of the button');
+}
+
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await checkSelectionPrice(browser);
     await checkRotatedReturn(browser,false);
     await checkRotatedReturn(browser,true);
     await checkRotatedReturn(browser,true,false);
