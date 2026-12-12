@@ -617,24 +617,24 @@
     dialog.addEventListener('close',cancel);
     return capture;
   }
-  // A late supplier can insert a cheaper room above the only existing
-  // tariff. Restoring the old scrollTop alone then exposes a different
-  // action under the pointer. Track only the initial, selected room.
-  function followSingleRoom(body, dialog) {
+  // A supplier may insert cheaper rooms in several batches. The host
+  // preserves scrollTop but replaces the buttons, including the one being
+  // pressed. Follow the visible selection without replaying any input.
+  function followSelectedRoom(body, dialog) {
     const selected = '.room-offer-choice[aria-current="true"] [data-action="select-hotel-offer"]';
-    let single, point, release;
+    let button, point, release;
     function capture() {
       point = null;
-      if (!single?.isConnected || !dialog.open || window.visualViewport?.scale > 1) return;
-      const rect = single.getBoundingClientRect();
+      if (!button?.isConnected || !dialog.open || window.visualViewport?.scale > 1) return;
+      const rect = button.getBoundingClientRect();
       const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-      if (!rect.height || !single.contains(hit)) return;
-      point = {cards:single.closest('.hotel-room-cards'),
-        top:rect.top, scroll:body.scrollTop, key:single.dataset.key,
-        label:single.getAttribute('aria-label'), width:body.clientWidth};
+      if (!rect.height || !button.contains(hit)) return;
+      point = {cards:button.closest('.hotel-room-cards'), key:button.dataset.key,
+        offset:rect.top + body.scrollTop, width:body.clientWidth,
+        label:button.getAttribute('aria-label')};
     }
     function reset() {
-      single = point = null;
+      button = point = null;
       release?.();
       release = null;
     }
@@ -644,35 +644,40 @@
     window.addEventListener('resize', reset);
     return () => {
       const cards = body.querySelector('.hotel-room-cards');
-      const saved = single && !single.isConnected ? point : null;
-      reset();
-      if (!cards) return;
-      if (cards.classList.contains('single-direct-offer')) {
-        single = cards.querySelector(selected);
+      const next = cards?.querySelector(selected);
+      if (!next) return reset();
+      if (next === button) return capture();
+      const saved = point;
+      if (!saved?.key || saved.cards !== cards || next.dataset.key !== saved.key ||
+          next.getAttribute('aria-label') !== saved.label) {
+        reset();
+        button = next;
         capture();
         return;
       }
-      if (!saved?.key || saved.cards !== cards) return;
-      // The host queues its final scroll restoration after replacing the rows.
+      button = next;
+      point = null;
+      // Finish after the host's own queued restoration. Measure the change
+      // in content coordinates, so any intervening swipe is still applied.
       queueMicrotask(() => {
-        if (!dialog.open || !cards.isConnected || body.clientWidth !== saved.width ||
-            Math.abs(body.scrollTop - saved.scroll) > 1) return;
-        const next = cards.querySelector(selected);
-        if (next?.dataset.key !== saved.key || next.getAttribute('aria-label') !== saved.label) return;
-        const rect = next.getBoundingClientRect();
-        const shift = rect.top - saved.top;
-        if (!rect.height || shift < 1) return;
-        const target = body.scrollTop + shift;
+        if (button !== next || !next.isConnected) return;
+        if (!dialog.open || body.clientWidth !== saved.width || !next.offsetHeight) return reset();
+        const shift = next.getBoundingClientRect().top + body.scrollTop - saved.offset;
+        const target = body.scrollTop + Math.max(0, shift);
+        // Removing the previous allowance can clamp scrollTop immediately.
+        // Save the absolute destination first, even for an identical batch.
+        release?.();
+        release = null;
         const missing = target - (body.scrollHeight - body.clientHeight);
-        if (missing > 0) {
-          const section = cards.closest('.hotel-room-section');
-          if (!section) return;
+        const section = cards.closest('.hotel-room-section');
+        if (section && missing > 0) {
           const original = section.style.marginBottom;
           const margin = parseFloat(getComputedStyle(section).marginBottom) || 0;
           section.style.marginBottom = (margin + Math.ceil(missing)) + 'px';
           release = () => { section.style.marginBottom = original; };
         }
-        body.scrollTop = target;
+        if (Math.abs(body.scrollTop - target) >= 0.5) body.scrollTop = target;
+        capture();
       });
     };
   }
@@ -685,7 +690,7 @@
     window.addEventListener('resize',resetTail);
     body.addEventListener('change',resetTail);
     const captureViewport = dialog && followViewport(body,dialog);
-    const refreshRoom = dialog && followSingleRoom(body,dialog);
+    const refreshRoom = dialog && followSelectedRoom(body,dialog);
     // A user can read other pairs during the request. Sample only while the
     // pending list is mounted and consume the point on its immediate replacement.
     let pending = null;
