@@ -1141,7 +1141,7 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
 /* Keep the route, dates and edit control visible in a single row if they fit. */
 @media (width > 760px) {
   #compact-search.at21-brief {
-    & > .wrap { min-height:44px; padding-block:0; }
+    & > .wrap { min-height:44px; padding:0 12px; gap:12px; }
     & .secondary { padding-block:2px; }
     & .compact-route-block { display:flex; gap:18px; align-items:center; }
     & .compact-route-block > span { margin-top:0; }
