@@ -38,15 +38,18 @@
     lastMove = performance.now();
   }, {passive:true});
 
-  // The host restores the original card top on popstate. A portrait
-  // coordinate can fall entirely below a short landscape viewport.
+  // The host restores the card's old Y on popstate. After rotation the
+  // selection can fall outside the viewport in either direction.
   const landscape = matchMedia('(orientation: landscape)');
   let opened, returned;
   cards.addEventListener('click', event => {
     const button = event.target.closest('[data-action="hotel-details"], [data-action="all-offers"]');
     const card = button?.closest('article.hotel-card');
-    opened = card && mobile.matches && !landscape.matches
-      ? {id:card.id, url:location.search, width:innerWidth} : null;
+    const wide = landscape.matches;
+    // Landscape phones can use the desktop layout. Require touch input
+    // there and a mobile portrait viewport on return.
+    opened = card && (wide ? matchMedia('(pointer: coarse)').matches : mobile.matches)
+      ? {id:card.id, url:location.search, width:innerWidth, wide} : null;
   }, true);
 
   function revealSelection(anchor) {
@@ -71,22 +74,23 @@
     if (!opened || document.querySelector('dialog[open]')) return;
     const anchor = opened;
     opened = null;
-    if (!landscape.matches || innerWidth === anchor.width) return;
+    if (landscape.matches === anchor.wide || innerWidth === anchor.width) return;
+    if (anchor.wide && !mobile.matches) return;
     const panel = document.getElementById(anchor.id)?.querySelector('.current-card-selection');
     if (!panel?.dataset.selectedKey) return;
     anchor.key = panel.dataset.selectedKey;
     returned = anchor;
     requestAnimationFrame(() => {
-      if (landscape.matches) revealSelection(anchor);
+      if (landscape.matches !== anchor.wide) revealSelection(anchor);
     });
   });
-  // Follow the same selection once on the way back to portrait. A new
-  // gesture always takes priority over this automatic adjustment.
+  // Follow the selection once back to the opening orientation, unless
+  // a gesture has already taken priority.
   landscape.addEventListener('change', () => {
-    if (!returned || landscape.matches) return;
+    if (!returned || landscape.matches !== returned.wide) return;
     const anchor = returned;
     requestAnimationFrame(() => {
-      revealSelection(anchor);
+      if (landscape.matches === anchor.wide) revealSelection(anchor);
       if (returned === anchor) returned = null;
     });
   });

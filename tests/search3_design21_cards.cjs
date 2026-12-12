@@ -301,9 +301,14 @@ async function checkCompact(browser,width,height,scale,single) {
 }
 
 // The host restores the tapped hotel's original Y on history traversal.
-// Insert a cheaper result above it, then return on a shorter screen.
-async function checkRotatedReturn(browser) {
-  const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
+// A cheaper result arrives while the phone is turned. Check both directions
+// and leave the host in charge for mouse windows and wide tablets.
+async function checkRotatedReturn(browser, startWide, hasTouch=true, shortSide=390) {
+  const portrait = {width:shortSide,height:844};
+  const landscape = {width:844,height:shortSide};
+  const start = startWide ? landscape : portrait;
+  const end = startWide ? portrait : landscape;
+  const page = await browser.newPage({viewport:start,hasTouch});
   const errors = [];
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*',route=>route.abort());
@@ -323,15 +328,20 @@ async function checkRotatedReturn(browser) {
   })));
   await page.addScriptTag({path:path.join(bundle,'visual-search/ui.js')});
   const frames = () => page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)))));
-  for (const mode of ['return','visible','swipe','changed']) {
-    const initial = mode==='visible' ? 100 : 470;
+  const phone = hasTouch && shortSide===390;
+  for (const mode of phone ? ['return','visible','swipe','changed'] : ['excluded']) {
+    const initial = mode==='visible' ? 100 : startWide ? -110 : 470;
     await page.evaluate(y=>{
       document.getElementById('cards').innerHTML='<article id="hotel-4" class="hotel-card"><button data-action="hotel-details">Hotel</button></article>';
       window.originalTop=y;
-      scrollTo(0,2400-y);
+      // A tall card can begin above the viewport while its action is visible.
+      if (y<0) document.querySelector('button').style.marginTop='240px';
+      scrollTo(0,document.getElementById('hotel-4').getBoundingClientRect().top+scrollY-y);
     },initial);
-    await page.locator('button').tap();
-    await page.setViewportSize({width:844,height:390});
+    const button = page.locator('button');
+    if (hasTouch) await button.tap();
+    else await button.click();
+    await page.setViewportSize(end);
     await page.evaluate(()=>{
       const card=document.getElementById('hotel-4');
       card.insertAdjacentHTML('beforebegin','<article class="hotel-card" id="hotel-9" style="height:300px"></article>');
@@ -342,29 +352,36 @@ async function checkRotatedReturn(browser) {
     await frames();
     const panel = page.locator('.current-card-selection');
     const box = await panel.boundingBox();
-    assert.ok(box.y>=74 && box.y+box.height<=322,mode);
+    if (!phone) {
+      assert.equal(box.y,initial,'ordinary window resize');
+      continue;
+    }
+    assert.ok(box.y>=74 && box.y+box.height<=end.height-68,mode);
     if (mode==='visible') assert.equal(box.y,initial);
     if (mode==='swipe') await page.mouse.wheel(0,120);
     if (mode==='changed') await panel.evaluate(el=>el.dataset.selectedKey='offer-2');
     await frames();
     const y = await page.evaluate(()=>scrollY);
-    await page.setViewportSize({width:390,height:844});
+    await page.setViewportSize(start);
     await frames();
     if (mode==='swipe'||mode==='changed') assert.equal(await page.evaluate(()=>scrollY),y);
     else {
-      const upright = await panel.boundingBox();
-      assert.ok(upright.y>=74 && upright.y+upright.height<=776,mode);
+      const restored = await panel.boundingBox();
+      assert.ok(restored.y>=74 && restored.y+restored.height<=start.height-68,mode);
     }
   }
   assert.deepEqual(errors,[]);
   await page.close();
-  console.log('PASS selected hotel after rotation, existing visibility, user scroll and changed offer');
+  console.log('PASS selected hotel after rotation', {startWide,hasTouch,shortSide});
 }
 
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
-    await checkRotatedReturn(browser);
+    await checkRotatedReturn(browser,false);
+    await checkRotatedReturn(browser,true);
+    await checkRotatedReturn(browser,true,false);
+    await checkRotatedReturn(browser,true,true,768);
     for (const size of [[390,844,16,false],[320,568,20,true]]) await checkCompact(browser,...size);
     for (const size of [[390,844,'mixed-visible'],[430,932,'mixed-edge'],[390,844,'mixed-own'],
                         [390,844,'mixed'],[430,932,'mixed-finish'],[390,844,'mixed-moving'],
