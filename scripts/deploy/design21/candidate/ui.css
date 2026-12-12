@@ -935,3 +935,13 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
     }
   }
 }
+
+/* Keep differing codes in place without adding a line to the option. */
+#modal-body .anex-pair-option .at21-code {
+  white-space:nowrap;
+  font-weight:700;
+  color:#743506;
+  background:#ffedc7;
+  border-radius:3px;
+  box-shadow:0 0 0 1px #ffedc7;
+}

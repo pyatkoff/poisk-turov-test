@@ -9,15 +9,17 @@ const assets = path.resolve(process.argv[2], 'visual-search');
 const out = 'Jet · SU 108 · 10:00 · 14:25 · Москва SVO · Стамбул IST / Sky · SU 256 · 16:00 · 17:20 · Стамбул IST · Анталья AYT';
 const back = 'Sky · SU 208 · 16:00 · 20:30 · Анталья AYT · Москва SVO';
 const unknown = 'Обратный перелёт уточняется';
+const different = out.replace('Стамбул IST /', 'Стамбул SAW /');
+const incomplete = out.replace('Стамбул IST /', 'Стамбул /');
 
-function row(id, flight, price) {
+function row(id, flight, price, outbound = out) {
   return `<label class="flight-option anex-pair-option">
     <div class="flight-option-heading">
       <input type="radio" name="anex-package-choice" value="${id}" ${id===1?'checked':''}>
       <span>
         <span class="flight-option-caption"><strong>Вариант ${id}</strong>
           <em class="flight-option-selected">Выбрано</em></span>
-        <span class="anex-package-leg"><strong>Туда</strong><small class="flight-option-leg">${out}</small></span>
+        <span class="anex-package-leg"><strong>Туда</strong><small class="flight-option-leg">${outbound}</small></span>
         <span class="anex-package-leg"><strong>Обратно</strong><small class="flight-option-leg">${flight}</small></span>
         <small class="flight-option-price">${price}</small>
       </span>
@@ -37,8 +39,8 @@ async function check(browser, width, height, size, columns) {
     <main id="modal-body" ${width===320?'style="padding-inline:16px"':''}>
     <div class="flight-summary"><fieldset class="flight-options anex-package-options">
       ${row(1,back,'Цена тура с этими рейсами требует расчёта')}
-      ${row(2,back.replace('208','209'),'<strong>102 000 ₽</strong> Весь тур за всех')}
-      ${row(3,unknown,'Цена не подтверждена')}
+      ${row(2,back.replace('208','209'),'<strong>102 000 ₽</strong> Весь тур за всех',different)}
+      ${row(3,unknown,'Цена не подтверждена',incomplete)}
     </fieldset></div></main></div></html>`);
   for (const file of ['styles.css','mobile-controls-v1.css','ui.css','flights.css']) {
     await page.addStyleTag({path:path.join(assets,file)});
@@ -68,15 +70,24 @@ async function check(browser, width, height, size, columns) {
     assert.ok(lines<=2.01,'split confirmation title');
   }
   assert.deepEqual(before[0].legs,[out,back]);
-  assert.equal(before[2].legs[1],unknown);
+  assert.deepEqual(before[1].legs,[different,back.replace('208','209')]);
+  assert.deepEqual(before[2].legs,[incomplete,unknown]);
+  const codes = rows.locator('.at21-code');
+  assert.deepEqual(await codes.allTextContents(),['SAW','IST']);
+  assert.ok(await codes.evaluateAll(nodes=>nodes.every(e=>
+    e.getClientRects().length===1 && getComputedStyle(e).fontWeight==='700')));
   assert.ok(before[2].stacked,'unparsed return must keep its own line');
   for (const item of before.slice(0,2)) {
     assert.ok(columns ? item.side : item.stacked,'directions and price layout');
     assert.ok(item.overflow<=1,'horizontal overflow');
   }
   if (columns) assert.ok(before[1].bottom-before[0].top <= 453,'two complete options');
-  await rows.nth(1).locator('.anex-package-leg').last().click();
+  await rows.nth(1).locator('.at21-code').first().click();
   const checked = page.locator('input:checked');
+  assert.equal(await checked.inputValue(),'2');
+  await rows.first().locator('.anex-package-leg').last().click();
+  assert.equal(await checked.inputValue(),'1');
+  await rows.nth(1).locator('.anex-package-leg').last().click();
   assert.equal(await checked.inputValue(),'2');
   assert.equal(await rows.nth(1).locator('.flight-option-price strong').innerText(),'102 000 ₽');
   await checked.press('ArrowUp');
