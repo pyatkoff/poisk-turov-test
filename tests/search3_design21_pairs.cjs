@@ -168,12 +168,20 @@ async function middle(browser) {
   const pair = rows.nth(1);
   await pair.locator('.at21-segment').first().waitFor();
   await rows.first().evaluate(el=>{el.hidden=true;});
-  const labels = () => rows.locator('.at21-carrier').evaluateAll(nodes=>nodes.map(el=>
+  const labels = () => pair.locator('.at21-middle-note').evaluateAll(nodes=>nodes.map(el=>
     getComputedStyle(el,'::after').content).filter(label=>label!=='none'));
   const segments = pair.locator('.at21-segment:nth-child(2)');
   assert.equal(await segments.count(),2);
   const height = () => segments.evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().height));
   const withLabels = await height();
+  assert.equal(await pair.evaluate(el=>{
+    const changes = new MutationObserver(()=>{});
+    changes.observe(el,{subtree:true,attributeFilter:['data-at21-middle']});
+    window.AnyTourFlights21.enhance();
+    const count = changes.takeRecords().length;
+    changes.disconnect();
+    return count;
+  }),0,'unchanged labels should not trigger a new layout');
   assert.deepEqual(await pair.locator('.flight-option-leg').allTextContents(),[triple,triple]);
   assert.ok(await segments.evaluateAll(nodes=>nodes.every(el=>{
     const rect = s=>el.querySelector(s).getBoundingClientRect();
@@ -199,6 +207,40 @@ async function middle(browser) {
       await page.setViewportSize({width:932,height:430});
     } else assert.deepEqual(ids,[]);
   }
+
+  // The second line belongs to the carrier first. Check actual wrapping
+  // with the same number of characters and different glyph widths.
+  const last = rows.last();
+  const extra = last.locator('.at21-middle-note');
+  const notes = () => extra.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el,'::after').content));
+  assert.equal(await extra.count(),2);
+  assert.equal((await notes())[0],'none','departure already includes +1');
+  assert.ok((await notes())[1].includes('Обратно · Вариант 3'));
+  const line = last.locator('.at21-carrier-line').last();
+  for (const glyph of ['Ш','i','Ш']) {
+    await line.evaluate((el,g)=>{el.firstChild.data=g.repeat(36)+' · ';},glyph);
+    const route = last.locator('.at21-segment:nth-child(2)').last();
+    const marked = await route.boundingBox();
+    const wraps = await line.evaluate(el=>el.offsetHeight>parseFloat(getComputedStyle(el).lineHeight)+1);
+    assert.equal(wraps,glyph==='Ш');
+    assert.equal((await notes())[1].includes('Вариант 3'),!wraps);
+    await page.setViewportSize({width:932,height:501});
+    assert.deepEqual(await notes(),['none','none']);
+    assert.equal((await route.boundingBox()).height,marked.height);
+    await page.setViewportSize({width:932,height:430});
+  }
+
+  // At the narrowest supported width keep the wrapped name clear of
+  // the departure date and the arrival time, even with wide glyphs.
+  await last.locator('.at21-leg').last().evaluate(el=>{el.style.width='26rem';});
+  assert.ok(await line.evaluate(el=>{
+    const segment=el.closest('.at21-segment').getBoundingClientRect();
+    const text=el.getBoundingClientRect();
+    const rem=parseFloat(getComputedStyle(document.documentElement).fontSize);
+    return text.left-segment.left>=6*rem-1 && segment.right-text.right>=4.5*rem-1 &&
+      el.scrollWidth<=el.clientWidth+1;
+  }));
+  assert.equal((await notes())[1],'none');
 
   // With two columns only long routes need the extra caption on a short screen.
   await page.locator('.anex-package-options').evaluate((list,html)=>{

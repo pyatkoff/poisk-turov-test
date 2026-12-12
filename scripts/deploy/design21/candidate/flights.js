@@ -555,23 +555,36 @@
   }
 
   // In short landscape views the middle flight can fill the whole
-  // reading area. Only annotate compact carriers between two segments.
+  // reading area. Only annotate flights between two other segments.
   function markMiddleFlights(pair, caption) {
-    for (const carrier of pair.querySelectorAll('[data-at21-middle]')) {
-      delete carrier.dataset.at21Middle;
-    }
-    if (!caption) return;
-    for (const leg of pair.querySelectorAll('.anex-package-leg')) {
+    // Rewriting even identical captions invalidates the container layout
+    // of every middle segment when the host refreshes a long list.
+    const stale = new Set(pair.querySelectorAll('[data-at21-middle]'));
+    const legs = caption ? pair.querySelectorAll('.anex-package-leg') : [];
+    for (const leg of legs) {
       const direction = leg.querySelector(':scope > strong')?.textContent;
       if (direction !== 'Туда' && direction !== 'Обратно') continue;
       const segments = leg.querySelectorAll('.at21-segment');
       for (let i = 1; i < segments.length - 1; i++) {
         const carrier = segments[i].querySelector('.at21-carrier');
-        if (carrier && carrier.textContent.length <= 16) {
-          carrier.dataset.at21Middle = direction + ' · ' + caption;
+        if (!carrier) continue;
+        let note = carrier.querySelector('.at21-middle-note');
+        if (!note) {
+          // Keep the original label intact. CSS can use the space left
+          // below it only if the actual name and flight number fit.
+          const line = document.createElement('span');
+          line.className = 'at21-carrier-line';
+          line.append(...carrier.childNodes);
+          note = document.createElement('span');
+          note.className = 'at21-middle-note';
+          carrier.append(line, note);
         }
+        stale.delete(note);
+        const label = direction + ' · ' + caption;
+        if (note.dataset.at21Middle !== label) note.dataset.at21Middle = label;
       }
     }
+    for (const note of stale) delete note.dataset.at21Middle;
   }
 
   // In stacked itineraries the option heading may be a screen above
