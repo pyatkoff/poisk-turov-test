@@ -513,13 +513,20 @@ async function check(browser, width, height) {
     Object.assign(window.fixture,{choice:1,key:'comparison'});
     window.renderQuote();
   });
+  // At this width one digit fits on the first line, but two wrap.
+  await page.addStyleTag({content:'#modal-footer button{font:12px monospace;width:24ch;padding:0;border:0}'});
+  const buttonHeight=()=>calculate.evaluate(el=>el.offsetHeight);
   const note=page.locator('.footer-price-status');
   assert.equal(await note.innerText(),'Выбран вариант 1');
+  const singleDigitHeight=await buttonHeight();
   assert.equal(await calculate.innerText(),'Уточнить цену варианта\u00a01');
+  const reserved=await calculate.getAttribute('data-at21-label');
+  assert.match(reserved,/варианта\u00a0\d{2}$/);
   await filter.selectOption('sky-10:00');
   await radio(18).check();
   assert.equal(await note.innerText(),'Выбран вариант 18');
   assert.equal(await calculate.innerText(),'Уточнить цену варианта\u00a018');
+  assert.equal(await buttonHeight(),singleDigitHeight);
   await page.evaluate(()=>{window.fixture.choice=18;});
   await radio(30).evaluate(el=>el.scrollIntoView({block:'center'}));
   const reading=await position(30);
@@ -527,7 +534,8 @@ async function check(browser, width, height) {
   await calculate.click();
   assert.equal(await note.innerText(),'Выбран вариант 18');
   assert.equal(await calculate.innerText(),'Расчёт варианта\u00a018…');
-  assert.equal(await calculate.getAttribute('data-at21-label'),'Уточнить цену варианта\u00a018');
+  assert.equal(await calculate.getAttribute('data-at21-label'),reserved);
+  assert.equal(await buttonHeight(),singleDigitHeight);
   assert.ok(await calculate.isDisabled());
   assert.equal(await filter.inputValue(),'sky-10:00');
   assert.ok(await radio(18).isChecked());

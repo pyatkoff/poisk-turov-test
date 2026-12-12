@@ -312,20 +312,18 @@
     const text = number ? 'Выбран вариант ' + number : 'С выбранными рейсами';
     if (note.textContent !== text) note.textContent = text;
 
-    // Use the checked caption even when a different pair is in view.
-    const label = number ? 'Уточнить цену варианта\u00a0' + number : calculateLabel;
-    if (button.disabled) {
-      // The hidden ready label reserves the same space while waiting.
-      button.dataset.at21Label = label;
-      const progress = document.createElement('span');
-      progress.textContent = number ? 'Расчёт варианта\u00a0' + number + '…' : 'Идёт расчёт…';
-      button.replaceChildren(progress);
-      button.classList.add('at21-calculating');
-    } else if (!button.childElementCount &&
-               (button.textContent === calculateLabel || button.textContent === button.dataset.at21Label)) {
-      button.dataset.at21Label = label;
-      if (button.textContent !== label) button.textContent = label;
-    }
+    // Only change the host's original action or our own previous label.
+    const previous = button.querySelector(':scope > span.at21-choice-label:only-child');
+    if (!previous && (button.childElementCount || button.textContent !== calculateLabel)) return;
+    const ready = number ? 'Уточнить цену варианта\u00a0' + number : calculateLabel;
+    const waiting = number ? 'Расчёт варианта\u00a0' + number + '…' : 'Идёт расчёт…';
+    // Reserve both digits even for pair 1, including while calculating.
+    button.dataset.at21Label = number ? 'Уточнить цену варианта\u00a000' : calculateLabel;
+    const label = previous || document.createElement('span');
+    label.className = 'at21-choice-label';
+    label.textContent = button.disabled ? waiting : ready;
+    if (!previous) button.replaceChildren(label);
+    if (button.disabled) button.classList.add('at21-calculating');
   }
   function quoteFooter(body) {
     const footer = body.closest('dialog[open]')?.querySelector('#modal-footer');
