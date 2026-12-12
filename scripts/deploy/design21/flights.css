@@ -1,10 +1,10 @@
 /* Keep Search3's native focus, selected/disabled states and price controls. */
-.replay21 #modal-body .anex-package-leg:has(> .at21-leg) {
+#modal-body .anex-package-leg:has(> .at21-leg) {
   display: grid;
   min-width: 0;
   gap: 3px;
 }
-.replay21 #modal-body .flight-option-leg.at21-leg {
+#modal-body .flight-option-leg.at21-leg {
   display: block;
   margin: 0;
 }

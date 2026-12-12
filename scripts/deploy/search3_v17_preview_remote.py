@@ -56,7 +56,7 @@ DESIGN21_PINS = {
     'build_run': 47658187533,
     'artifact_id': 15991446282,
     'source_ZIP_sha256': '2fb6012d35643a8298fd2677391ba9d0e97bf6ea63903ff4111c585de3b4bd1b',
-    'payload_sha256': '7dc6616911d4e687a99ce078b4adcf99f90643696b51bf959e0e5795f880e7f9',
+    'payload_sha256': '819f091a432580b96acf14821cd5fc6f792554b9fae837d25f1497403f61f422',
 }
 EARLY_INTENT_PINS = {
     'source_sha': '041b339df4fcddbea8d015919a9de5a0bf3039aa',
@@ -351,8 +351,8 @@ class Site:
         with self.lock():
             need(not self.owner.is_symlink(), 'target_or_owner_link')
             owner = json.loads(self.owner.read_text()) if self.owner.exists() else None
-            if self.preview is Preview.DESIGN21 and owner is not None:
-                need(owner.get('status') == 'activated'
+            if self.preview is Preview.DESIGN21:
+                need((owner is None or owner.get('status') == 'activated')
                      and not os.path.lexists(self.receipt(q) / 'result.json'), 'design21_already_finished')
             recover = self.preview in (Preview.EARLY_INTENT, Preview.DESIGN21) and rollback and os.path.lexists(self.target)
             if owner is None:

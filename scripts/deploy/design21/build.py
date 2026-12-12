@@ -45,7 +45,21 @@ def once(text, old, new):
     return text.replace(old, new)
 
 
+STORAGE_KEYS = ('anytour.prototype.v18.destinations.v1', 'anytour.departures.v1',
+                'anytour.prototype.v18.favorites.v1')
+NEXT_APP = '458f997e01eb70eb16e96341d938e1a9803503c1614ae1e17e5e63262c308cde'
+
+
 def transform(name, text):
+    if name == 'visual-search/app.js':
+        if sha256(text.encode()).hexdigest() != NEXT_APP:
+            raise ValueError('Unexpected NEXT app')
+        # Separate persistent preferences on the same origin. History state belongs to each tab.
+        for key in STORAGE_KEYS:
+            if text.count("'" + key + "'") != 2:
+                raise ValueError('Unexpected storage key ' + key)
+            text = text.replace("'" + key + "'", "'design21." + key + "'")
+        return text
     if name == 'prototype-search/config.js':
         config = text.split('search3TVSessionEnabled:', 1)[0]
         if "api:'/api-v2.php'" not in config or "anexApi:'/_preview/search3-anex-candidate/api-anex-search3-preview.php'" not in config:

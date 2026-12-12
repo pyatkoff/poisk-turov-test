@@ -107,6 +107,8 @@ class Design21(unittest.TestCase):
             root = base / 'one/payload'
             checks.offline(root, PROFILE.route, php=bool(shutil.which('php')))
             def get(path, binary=False):
+                if path in ('/', '/poisk-turov/'):
+                    return 200, 'production'
                 self.assertTrue(path.startswith(PROFILE.route))
                 name = path[len(PROFILE.route):].split('?')[0]
                 if name == 'poisk-turov/':

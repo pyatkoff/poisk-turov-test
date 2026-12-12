@@ -3,7 +3,7 @@ import re
 import subprocess
 
 from search3_v17_preview_remote import digest, inventory, need
-from .build import HEADERS, NOTICE, PAGE, SCRIPTS
+from .build import HEADERS, NEXT_APP, NOTICE, PAGE, SCRIPTS, STORAGE_KEYS
 
 
 def page(html, files, base):
@@ -22,8 +22,11 @@ def page(html, files, base):
 
 def offline(root, base, *, php=True):
     files = inventory(root)
-    need(files.get('visual-search/app.js') ==
-         '458f997e01eb70eb16e96341d938e1a9803503c1614ae1e17e5e63262c308cde', 'design21_next')
+    app = (root / 'visual-search/app.js').read_text()
+    for key in STORAGE_KEYS:
+        need(app.count("'design21." + key + "'") == 2 and "'" + key + "'" not in app, 'design21_storage')
+        app = app.replace("'design21." + key + "'", "'" + key + "'")
+    need(digest(app.encode()) == NEXT_APP, 'design21_next')
     need(files.get('preview-lead-disabled.php') ==
          '15d1c61b6fde806caa52820748050b8bd55c82345499390d5f2a8e04577c2f5d', 'design21_sink')
     config = (root / 'prototype-search/config.js').read_text()
@@ -62,4 +65,5 @@ def online(http, files, base):
         status, body = http(base + name + '?v=' + checksum[:12], binary=True)
         need(status == 200 and digest(body) == checksum, 'design21_https:' + name)
         checked += 1
-    return {'verified_static_files': checked, 'lead_disabled': True, 'search_page': PAGE}
+    need(http('/')[0] == 200 and http('/poisk-turov/')[0] == 200, 'production_pages_unhealthy')
+    return {'production_routes_200': 2, 'verified_static_files': checked, 'lead_disabled': True, 'search_page': PAGE}

@@ -75,6 +75,8 @@
     host.classList.add('at21-leg');
   }
 
+  // ANEX rebuilds this fieldset during a quote. Only retain the filter for the same choices.
+  let savedFilter = null;
   function routeFilter(list){
     if (list.querySelector('.at21-find')) return;
     const routes=[...list.querySelectorAll('label.anex-pair-option')];
@@ -114,9 +116,18 @@
       help.textContent=kept<0?'':'Найдено '+matched+'. Выбранный вариант №'+(kept+1)+' также оставлен в списке.';
       help.hidden=!help.textContent;
     };
-    select.addEventListener('change',apply);
+    const ids = routes.map(row=>row.querySelector('input[name="anex-package-choice"]')?.value);
+    const signature = ids.every(Boolean) ? JSON.stringify(ids) : null;
+    select.addEventListener('change',()=>{
+      savedFilter = signature && select.value ? {signature, value:select.value} : null;
+      apply();
+    });
     list.addEventListener('change',e=>{if(e.target.type==='radio'&&select.value)apply()});
     help.hidden=true;box.append(select,help);routes[0].before(box);
+    if(signature && savedFilter?.signature===signature && groups.has(savedFilter.value)){
+      select.value=savedFilter.value;
+      apply();
+    } else savedFilter=null;
   }
   function duplicatePrices(root){
     for(const list of root.querySelectorAll('.room-offer-list')){
@@ -152,6 +163,7 @@
   function mount() {
     const body = document.getElementById('modal-body');
     if (!body) return;
+    body.closest('dialog')?.addEventListener('close',()=>{savedFilter=null});
     // Search3 replaces the contents of #modal-body on every quote or dialog change.
     // Observe just this boundary, never the whole search results tree.
     new MutationObserver(records=>{

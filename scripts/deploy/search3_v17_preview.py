@@ -361,6 +361,10 @@ def publish():
         attempted = True; evidence['activation'] = remote('activate', q)
         evidence.update(live_checks(files, preview))
         evidence['completion'] = remote('complete', q)
+        if preview is Preview.DESIGN21:
+            result = evidence['completion']
+            need(result.get('status') == 'published' and result.get('route') == preview.route
+                 and result.get('source_sha') == q['source_sha'], 'design21_receipt')
         evidence.update(status='published', production_unchanged=True, existing_preview_unchanged=True)
     except Exception as exc:
         evidence.update(status='failed_not_accepted', reason=str(exc))
