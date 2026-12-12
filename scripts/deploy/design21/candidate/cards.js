@@ -4,6 +4,30 @@
   'use strict';
   const cards = document.getElementById('cards');
   if (!cards || !window.ResizeObserver) return;
+  // ANEX keeps its calculation separately. The generic fallback cannot
+  // distinguish an unselected flight from a quote the user can reopen.
+  const selection = '.current-card-selection[data-selected-key^="anex%3A"]';
+  function describeFlight(panel) {
+    const button = panel.querySelector('[data-card-selection="true"][data-action="offer"]');
+    if (button?.dataset.key !== panel.dataset.selectedKey) return;
+    const line = panel.querySelector('.card-selection-trip > p:last-child');
+    if (line && !line.childElementCount && line.textContent === 'Рейс пока не выбран') {
+      line.textContent = 'Перелёт — в деталях тура';
+    }
+  }
+
+  // Results can replace whole cards or just the selection on dialog close.
+  cards.querySelectorAll(selection).forEach(describeFlight);
+  new MutationObserver(records => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (node.nodeType !== 1) continue;
+        if (node.matches(selection)) describeFlight(node);
+        else if (node.matches('article.hotel-card')) node.querySelectorAll(selection).forEach(describeFlight);
+      }
+    }
+  }).observe(cards, {childList:true, subtree:true});
+
   const mobile = matchMedia('(max-width:760px)');
   let prior, lastY = scrollY, lastMove = -Infinity;
   // Never start a correction during a swipe. Our own instant scroll can also

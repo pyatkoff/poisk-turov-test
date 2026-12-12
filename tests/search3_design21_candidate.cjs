@@ -152,9 +152,47 @@ async function checkQuoteMessages(browser) {
   console.log('PASS quote message position, wrapping and isolation');
 }
 
+async function checkSelectionSummary(browser) {
+  const page = await browser.newPage({serviceWorkers:'block'});
+  await page.route('**/*', route => route.abort());
+  const fallback = 'Рейс пока не выбран';
+  const hint = 'Перелёт — в деталях тура';
+  const key = 'anex%3Atest';
+  const panel = (text, selected = key, offer = selected) =>
+    `<section class="current-card-selection" data-selected-key="${selected}">
+      <button data-card-selection="true" data-action="offer" data-key="${offer}">123 000 ₽</button>
+      <div class="card-selection-trip"><p>26 дек</p><p>${text}</p></div>
+    </section>`;
+  const card = html => `<article class="hotel-card">${html}</article>`;
+  await page.setContent('<main id="cards">'+card(panel(fallback))+'</main>');
+  const lines = page.locator('.card-selection-trip p:last-child');
+  const button = await page.locator('button').elementHandle();
+  await page.addScriptTag({path:path.join(root,'candidate/cards.js')});
+  assert.deepEqual(await lines.allTextContents(),[hint]);
+  assert.ok(await button.evaluate(el => el === document.querySelector('button') && el.textContent === '123 000 ₽'));
+  const itinerary = 'SU 422 · 10:25';
+  const alert = 'Срок действия цены истёк';
+  const controls = [
+    panel(fallback), panel(itinerary), panel(alert), panel(fallback,'other%3Atest'),
+    panel(fallback,key,'anex%3Aother'), panel('<mark>'+fallback+'</mark>'),
+    panel(fallback).replace(/<button.*?<\/button>/,'')
+  ];
+  await page.locator('#cards').evaluate((el,html) => { el.innerHTML = html; },controls.map(card).join(''));
+  assert.deepEqual(await lines.allTextContents(),[hint,itinerary,alert,fallback,fallback,fallback,fallback]);
+  assert.equal(await page.locator('mark').count(),1);
+  for (const text of [itinerary,fallback,fallback]) {
+    await page.locator('section').first().evaluate((el,html) => { el.outerHTML = html; },panel(text));
+    assert.equal(await lines.first().textContent(),text === itinerary ? itinerary : hint);
+    assert.equal(await lines.count(),controls.length);
+  }
+  await page.close();
+  console.log('PASS ANEX selection summary, refresh and provider isolation');
+}
+
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await checkSelectionSummary(browser);
     await checkQuoteMessages(browser);
     for (const size of [[390,844],[430,932],[1280,720],[1440,900]]) await check(browser,...size);
   } finally { await browser.close(); }
