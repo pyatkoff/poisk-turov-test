@@ -40,10 +40,61 @@
   cursor:progress;
 }
 
-/* This same message is visible in the fixed footer. Preserve the live
-   region and its space at the end of the list, including at max scroll. */
-#anex-package-status.at21-quote-live[role="status"] {
-  clip-path:inset(50%);
+/* The host puts the progress message after the list, but the instruction
+   and the final refusal before it. Give all three the same grid row. */
+.tour-dialog .flight-summary:has(> .anex-package-options) {
+  container:at21-flights / inline-size;
+}
+.tour-dialog .flight-summary:has(> #anex-package-status.at21-quote-live) > .anex-package-options {
+  order:1;
+}
+/* Keep the empty live region in the accessibility tree without adding
+   one trailing grid gap that vanishes when calculation starts. */
+.tour-dialog .flight-summary > #anex-flight-price-status + .anex-package-options
+  + #anex-package-status[role="status"]:empty {
+  position:absolute;
+}
+.tour-dialog .flight-summary > :is(
+  #anex-flight-price-status:has(+ .anex-package-options),
+  #anex-package-status.at21-quote-live,
+  #anex-package-status[role="alert"]:has(+ .anex-package-options)
+) {
+  display:grid;
+  align-content:center;
+  min-block-size:calc(var(--at21-message-lines,2) * 1lh + 12px);
+  padding:6px 10px;
+  border-radius:8px;
+  background:#f3f6fc;
+  color:#374968;
+  overflow-wrap:anywhere;
+}
+@container at21-flights (width < 19rem) {
+  .tour-dialog .flight-summary > p {
+    --at21-message-lines:3;
+  }
+}
+@container at21-flights (width < 14rem) {
+  .tour-dialog .flight-summary > p {
+    --at21-message-lines:4;
+  }
+}
+.tour-dialog .flight-summary > #anex-package-status[role="alert"]:has(+ .anex-package-options) {
+  color:#872910;
+  background:#fff4ec;
+}
+
+/* A single flight is priced automatically. On a short list the height
+   of the total determines the position of the entire dialog. */
+.tour-dialog:has(.anex-package-options > .anex-pair-option:only-of-type)
+  #modal-footer:has(> :is(.at21-calculating,.at21-decline-status)) > .footer-total {
+  min-block-size:3.35rem;
+  align-content:center;
+}
+@media (min-width:761px) {
+  .tour-dialog:has(.anex-package-options > .anex-pair-option:only-of-type)
+    #modal-footer:has(> :is(.at21-calculating,.at21-decline-status)) > .footer-total {
+    min-block-size:4.9rem;
+  }
 }
 @media (min-width:761px) {
   .tour-dialog #modal-footer [data-action="anex-package-calculate"] {

@@ -96,9 +96,66 @@ async function check(browser, width, height) {
   await page.close();
 }
 
+// Keep the supplier's original status node, even though the host renders
+// progress after the fieldset and a terminal refusal before it.
+async function checkQuoteMessages(browser) {
+  const page = await browser.newPage({serviceWorkers:'block'});
+  await page.route('**/*', route=>route.abort());
+  await page.setContent(`<!doctype html><meta charset="utf-8"><style>
+    * {box-sizing:border-box}
+    body {margin:0;padding:16px;font-family:Arial,sans-serif}
+    section {display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}
+    p {margin:0;font-size:.875rem;line-height:1.5}
+    fieldset {min-width:0;margin:0;height:200px}
+    .error-text {padding:12px}
+    </style><div class="tour-dialog"><section class="flight-summary"></section></div>`);
+  await page.addStyleTag({path:path.join(root,'candidate/ui.css')});
+  for (const [width,size] of [[390,16],[430,20],[320,24],[900,16]]) {
+    await page.setViewportSize({width,height:844});
+    const {ready,pending,failed,long,other} = await page.evaluate(size=>{
+      document.documentElement.style.fontSize=size+'px';
+      const host=document.querySelector('section');
+      const list='<fieldset class="anex-package-options"><legend>Перелёт туда и обратно</legend></fieldset>';
+      const render=markup=>{
+        host.innerHTML=markup;
+        const field=host.querySelector('fieldset').getBoundingClientRect();
+        const message=host.querySelector('p');
+        const rect=message.getBoundingClientRect();
+        return {y:field.top,bottom:field.bottom,end:rect.bottom,clip:getComputedStyle(message).clipPath,
+          height:rect.height,overflow:message.scrollWidth-message.clientWidth,
+          alerts:host.querySelectorAll('[role="alert"]').length};
+      };
+      const text='ANEX не подтвердил расчёт выбранного тура. Цена и наличие требуют уточнения.';
+      const alert='<p role="alert" id="anex-package-status" class="error-text">';
+      return {
+        ready:render('<p id="anex-flight-price-status">Выберите перелёт для расчёта полной цены тура.</p>'+
+          list+'<p role="status" id="anex-package-status"></p>'),
+        pending:render(list+'<p role="status" class="at21-quote-live" id="anex-package-status">'+
+          'Уточняем полную цену тура с выбранным перелётом…</p>'),
+        failed:render(alert+text+'</p>'+list),
+        long:render(alert+(text+' ').repeat(5)+'</p>'+list),
+        other:render(list+alert+text+'</p>')
+      };
+    },size);
+    for (const state of [ready,pending,failed,long]) {
+      assert.ok(state.end<=state.y && state.height>0 && state.overflow<=1,JSON.stringify({width,state}));
+      assert.equal(state.clip,'none');
+    }
+    assert.equal(ready.y,pending.y);
+    assert.equal(pending.y,failed.y);
+    assert.equal(ready.bottom,pending.bottom);
+    assert.equal(failed.alerts,1);
+    assert.ok(long.height>failed.height);
+    assert.ok(other.end>other.bottom,'non-terminal messages stay below the list');
+  }
+  await page.close();
+  console.log('PASS quote message position, wrapping and isolation');
+}
+
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await checkQuoteMessages(browser);
     for (const size of [[390,844],[430,932],[1280,720],[1440,900]]) await check(browser,...size);
   } finally { await browser.close(); }
 })().catch(error => {console.error(error);process.exitCode=1;});

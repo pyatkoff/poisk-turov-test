@@ -321,12 +321,12 @@
       const reference = saved.byRow ? anchor.closest('.anex-pair-option') : anchor;
       const desired = saved.failed ? saved.top : body.getBoundingClientRect().top + saved.top;
       const target = body.scrollTop + reference.getBoundingClientRect().top - desired;
-      // The pending live region used to sit below the last pair. Its removal
-      // can leave too little scroll range for the final visible row.
+      // The selected pair's price note may wrap onto fewer lines during
+      // calculation or refusal, reducing the available scroll range.
       const missing = target - (body.scrollHeight - body.clientHeight);
       // Reopening rebuilds the list without its earlier bottom allowance.
       // Never add a whole blank viewport after a resize or a reorder.
-      if (missing > 0.5 && (saved.failed || (reopening && missing < body.clientHeight))) {
+      if (missing > 0.5 && (saved.failed || ((reopening || saved.calculating) && missing < body.clientHeight))) {
         list.style.marginBottom = (parseFloat(getComputedStyle(list).marginBottom) + Math.ceil(missing)) + 'px';
       }
       body.scrollTop = target;
