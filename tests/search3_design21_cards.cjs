@@ -523,8 +523,13 @@ async function checkResume(browser) {
     const next = old.cloneNode(true);
     const panel = next.querySelector('section') || next;
     panel.classList.remove('at21-resume');
+    if (mode==='card') next.style.transform='translateY(-150px)';
     if (mode==='changed') panel.dataset.selectedKey = panel.querySelector('button').dataset.key = 'anex%3Anew';
     old.replaceWith(next);
+    if (mode==='card') return new Promise(done=>requestAnimationFrame(()=>{
+      next.style.transform='';
+      done();
+    }));
   },mode);
   const box = await resume.boundingBox();
   for (const mode of ['panel','card']) {
