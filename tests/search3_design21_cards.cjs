@@ -656,7 +656,12 @@ async function checkBrief(browser, mobile, origin='Москва') {
         return [2,r.height/2,r.height-2].every(d=>el.contains(document.elementFromPoint(r.x+r.width/2,r.y+d)));
       };
       const result = [];
-      for (const repaint of [false,true]) {
+      for (const mode of ['photo','repaint','missing']) {
+        const repaint = mode === 'repaint';
+        const missing = mode === 'missing';
+        card.classList.toggle('no-hotel-photo', missing);
+        photo.parentElement.classList.toggle('photo-unavailable', missing);
+        photo.innerHTML = missing ? '<span class="photo-missing-label">Нет фотографий</span>' : '<button>Фото</button>';
         card.querySelector('.hotel-info-top > div').style.height = repaint ? '210px' : '90px';
         route.textContent = repaint ? 'Санкт-Петербург → Турция' : 'Санкт-Петербург → Объединённые Арабские Эмираты';
         panel.replaceWith(clean.cloneNode(true));
@@ -679,6 +684,19 @@ async function checkBrief(browser, mobile, origin='Москва') {
         }
         const button = panel.querySelector('button');
         const first = exposed(button);
+        const anchored = () => scrollY === y && Math.abs(box(card).top - top) <= 1 &&
+          Math.abs(box(photo).bottom - end) <= 1;
+        const initialPosition = anchored();
+        if (missing) {
+          // A small scroll should not immediately hide the action under the header.
+          scrollBy({top:32,behavior:'instant'});
+          await frame();
+          const label = photo.querySelector('.photo-missing-label');
+          if (scrollY !== y + 32 || !exposed(button) || box(button).bottom > box(label).top ||
+              label.scrollWidth > label.clientWidth + 1) throw Error('Clipped placeholder or resume action');
+          scrollTo({top:y,behavior:'instant'});
+          await frame();
+        }
         // The gallery can also move the hotel down before restoring scroll.
         panel.replaceWith(clean.cloneNode(true));
         panel = card.querySelector('section');
@@ -696,7 +714,7 @@ async function checkBrief(browser, mobile, origin='Москва') {
           visible:exposed(card.querySelector('.rating-block strong')) &&
             box(card.querySelector('.rating-block')).top >= box(header).bottom &&
             first && second && exposed(restored) && exposed(edit) && exposed(route) && exposed(route.nextElementSibling),
-          stable:y===scrollY && box(card).top===top && Math.abs(box(photo).bottom-end)<=1,
+          stable:initialPosition && anchored(),
           space:box(restored).bottom<=box(photo).top && box(photo).height>=200 && box(restored).top>=box(header).bottom
         });
       }
