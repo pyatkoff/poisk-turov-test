@@ -1,6 +1,15 @@
 {
   "lane": "price",
-  "last": null,
+  "last": {
+    "deadline_utc": "2026-12-12T07:15:34+00:00",
+    "lag_s": 394,
+    "run": "worker-3718014aa201f5304a91e3d285fa359c",
+    "slot": 1797058980,
+    "start_utc": "2026-12-12T07:09:34+00:00",
+    "started": 1797059374,
+    "status": "running",
+    "task": "price:9f6b805cec5e2e3949d0aaa90a07a458e2b2cdeb:16601351719-16600738570"
+  },
   "seen": [],
   "version": 1
 }
