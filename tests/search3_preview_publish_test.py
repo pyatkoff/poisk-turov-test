@@ -125,8 +125,8 @@ class Authorization(unittest.TestCase):
                 guards = re.findall(r'github\.event\.issue\.number == (\d+)', (root / name).read_text())
                 self.assertEqual(guards, ['5360'] if name == 'inspect-search3-local-preview.yml' else ['4217'])
         create = (root / 'create-search3-v17-preview.yml').read_text()
-        self.assertEqual(re.findall(r'github\.event\.issue\.number == (\d+)', create), ['4217', '4709'])
-        for issue, prefix in [(4217, 'next'), (4709, 'early-intent')]:
+        self.assertEqual(re.findall(r'github\.event\.issue\.number == (\d+)', create), ['4217', '4709', '1646'])
+        for issue, prefix in [(4217, 'next'), (4709, 'early-intent'), (1646, 'design-21')]:
             self.assertIn(f"github.event.issue.number == {issue} && "
                           f"startsWith(github.event.comment.body, '/create-search3-{prefix}-preview ')", create)
         update_guards = re.findall(r'github\.event\.issue\.number == (\d+)',
