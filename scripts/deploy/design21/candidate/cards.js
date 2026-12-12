@@ -19,6 +19,7 @@
         status?.textContent === 'Цена из выдачи · требует проверки' &&
         !caption.childElementCount && !status.childElementCount &&
         price.querySelector(':scope > strong')?.textContent.includes('₽')) {
+      price.classList.add('at21-search-price');
       caption.textContent = 'Цена из поиска';
       status.textContent = 'Проверка цены и условий — в\u00a0деталях';
     }
@@ -46,7 +47,8 @@
       const {panel, anchor} = previous;
       if (previous.bar) summary.classList.remove('at21-brief');
       placed = null;
-      if (panel.classList.contains('at21-resume') && panel.dataset.selectedKey === anchor.key) {
+      if ((previous.captionOnly || panel.classList.contains('at21-resume')) &&
+          panel.dataset.selectedKey === anchor.key) {
         placeResume(anchor, previous);
       }
     }
@@ -129,6 +131,26 @@
     return 0;
   }
 
+  // At large text sizes the search price can look like the confirmed
+  // quote when only the lower part of the selection is on screen.
+  function showPriceCaption(panel, top, bottom, preserveOrder) {
+    const price = panel.querySelector(':scope > .at21-search-price');
+    if (!price || price.children.length !== 3) return false;
+    const [caption, amount, note] = price.children;
+    const box = price.getBoundingClientRect();
+    // During a gallery repaint only an equivalent selection can keep
+    // its layout while the host is restoring the scroll position.
+    if (!preserveOrder && (box.top >= top || box.bottom > bottom ||
+        box.top + note.getBoundingClientRect().height < top)) return false;
+    price.classList.add('at21-caption-last');
+    if (Math.abs(price.getBoundingClientRect().height - box.height) > 1 ||
+        (!preserveOrder && (amount.getBoundingClientRect().top < top || caption.getBoundingClientRect().bottom > bottom))) {
+      price.classList.remove('at21-caption-last');
+      return false;
+    }
+    return true;
+  }
+
   // Entry through "Номера и цены" can leave only the tail of the
   // selection visible. Keep the hotel anchored and use that space.
   function placeResume(anchor, previous) {
@@ -146,9 +168,15 @@
     const header = document.getElementById('compact-search')?.getBoundingClientRect();
     const top = header?.top <= 0 ? Math.max(0, header.bottom) : 0;
     const button = action.getBoundingClientRect();
-    if (!preserve && (button.top >= top || before.bottom <= 0)) return;
+    if (!preserve && before.bottom <= 0) return;
     const footer = document.querySelector('.mobile-bottom')?.getBoundingClientRect();
     const bottom = footer?.height ? Math.min(innerHeight, footer.top) : innerHeight;
+    if (preserve ? previous.captionOnly : button.top >= top) {
+      if (showPriceCaption(panel, top, bottom, preserve && previous.captionLast)) {
+        placed = {panel, anchor, height:before.height, captionOnly:true, captionLast:true};
+      }
+      return;
+    }
     panel.classList.add('at21-resume');
     let after = action.getBoundingClientRect();
     // When only a sliver of the selection is visible, use one button's
@@ -181,7 +209,9 @@
         return;
       }
     }
-    placed = {panel, anchor, height:before.height, compact:!!frame, bar, action};
+    const edge = bar ? Math.max(0, summary.getBoundingClientRect().bottom) : top;
+    const captionLast = showPriceCaption(panel, edge, bottom, preserve && previous.captionLast);
+    placed = {panel, anchor, height:before.height, compact:!!frame, bar, action, captionLast};
   }
 
   function selectedBox(anchor) {

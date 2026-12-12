@@ -428,6 +428,64 @@ async function checkRotatedReturn(browser, startWide, hasTouch=true, shortSide=3
   console.log('PASS selected hotel after rotation', {startWide,hasTouch,shortSide});
 }
 
+async function checkReturnCaption(browser) {
+  const page = await browser.newPage({viewport:{width:430,height:932},serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><html style="font-size:32px"><body style="height:4000px">
+    <main id="cards" style="display:block;padding-top:1300px;width:398px">
+      <article id="hotel-5" class="hotel-card">
+        <section class="current-card-selection" data-selected-key="anex%3Aoffer">
+          <div class="card-selection-copy">Ваш выбор</div>
+          <div class="card-selection-price"><span>Цена и условия требуют проверки</span><strong>123 000 ₽</strong>
+            <small>Цена из выдачи · требует проверки</small></div>
+          <button class="secondary" data-card-selection="true" data-action="offer"
+                  data-key="anex%3Aoffer">Продолжить выбор</button>
+          <div class="card-selection-trip">26 дек · 7 ночей · 2 взрослых</div>
+        </section>
+        <button data-card-entry="true">Номера и цены</button>
+      </article>
+    </main></body></html>`);
+  for (const css of ['styles.css','ui.css']) {
+    await page.addStyleTag({path:path.join(bundle,'visual-search',css)});
+  }
+  const markup = await page.locator('section').evaluate(el=>el.outerHTML);
+  await page.addScriptTag({path:path.join(bundle,'visual-search/ui.js')});
+  const result = await page.evaluate(async markup=>{
+    const frame = ()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
+    const rect = sel=>document.querySelector('section '+sel).getBoundingClientRect();
+    const visible = ()=>rect('strong').top >= 0 && rect('span').top >= rect('strong').bottom &&
+      rect('span').bottom < innerHeight && rect('button').top >= 0;
+    const geometry = ()=>[scrollY,rect('.card-selection-price').height,rect('button').top,
+      document.querySelector('article').getBoundingClientRect().bottom];
+    const replace = async html=>{
+      document.querySelector('section').outerHTML = html;
+      await frame();
+    };
+    const back = async offset=>{
+      scrollBy({top:rect('span').top+offset,behavior:'instant'});
+      await frame();
+      const start = geometry();
+      document.querySelector('[data-card-entry]').click();
+      dispatchEvent(new PopStateEvent('popstate'));
+      await frame();
+      return start;
+    };
+    const start = await back(24);
+    const first = visible();
+    await replace(markup);
+    const gallery = visible(), end = geometry();
+    await replace(markup.replace('Цена из выдачи · требует проверки','Особые условия'));
+    const specific = rect('span').top < rect('strong').top;
+    await replace(markup);
+    await back(rect('.card-selection-price').height - 20);
+    return {first,gallery,start,end,specific,limited:rect('span').top < rect('strong').top};
+  },markup);
+  assert.deepEqual(result.end,result.start);
+  assert.ok(result.first && result.gallery && result.specific && result.limited,JSON.stringify(result));
+  await page.close();
+  console.log('PASS returned search price and label fit together without moving the action');
+}
+
 async function checkBrief(browser, mobile) {
   const viewport = mobile ? {width:320,height:700} : {width:1280,height:720};
   const page = await browser.newPage({viewport,serviceWorkers:'block'});
@@ -797,6 +855,7 @@ async function checkSelectionPrice(browser) {
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await checkReturnCaption(browser);
     for (const mobile of [true,false]) await checkBrief(browser,mobile);
     await checkResume(browser);
     await checkStartingPrice(browser);

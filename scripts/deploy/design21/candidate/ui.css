@@ -1037,6 +1037,10 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
   & > .card-selection-price {
     min-width:min-content;
   }
+  & > .card-selection-price.at21-caption-last {
+    display:flex;
+    flex-direction:column-reverse;
+  }
   & > .card-selection-price > strong {
     white-space:nowrap;
     font-size:min(1.375rem,12cqi);
