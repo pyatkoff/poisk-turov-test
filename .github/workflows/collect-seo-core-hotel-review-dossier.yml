@@ -16,13 +16,15 @@ on:
   workflow_dispatch:
   schedule:
     - cron: '11 */6 * * *'
+    # Other UTC hours refresh XML cards only, with no second TOP500 dossier.
+    - cron: '11 1-5,7-11,13-17,19-23 * * *'
 
 permissions:
   contents: read
 
 concurrency:
   group: collect-seo-top500-hotel-review-dossier
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   collect:
@@ -73,7 +75,7 @@ jobs:
           ssh-keygen -y -f "$key" >/dev/null
 
       - name: Collect fresh production review dossier
-        if: steps.gate.outputs.run_collection == 'true'
+        if: steps.gate.outputs.run_collection == 'true' && (github.event_name != 'schedule' || github.event.schedule == '11 */6 * * *')
         env:
           HOST_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -87,7 +89,7 @@ jobs:
           scp "${opts[@]}" "$remote:/tmp/seo-top500-hotel-review-dossier.json" "$RUNNER_TEMP/seo-top500-hotel-review-dossier.json"
 
       - name: Fail closed unless all 500 records remain review-only
-        if: steps.gate.outputs.run_collection == 'true'
+        if: steps.gate.outputs.run_collection == 'true' && (github.event_name != 'schedule' || github.event.schedule == '11 */6 * * *')
         shell: bash
         run: |
           set -euo pipefail
@@ -130,7 +132,7 @@ jobs:
           PY
 
       - name: Upload review dossier artifact
-        if: steps.gate.outputs.run_collection == 'true'
+        if: steps.gate.outputs.run_collection == 'true' && (github.event_name != 'schedule' || github.event.schedule == '11 */6 * * *')
         uses: actions/upload-artifact@v4
         with:
           name: seo-top500-hotel-review-dossier
