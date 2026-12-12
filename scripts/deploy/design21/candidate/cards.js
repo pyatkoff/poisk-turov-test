@@ -29,6 +29,7 @@
   }).observe(cards, {childList:true, subtree:true});
 
   const mobile = matchMedia('(max-width:760px)');
+  let opened, returned;
   let prior, lastY = scrollY, lastMove = -Infinity;
   // Never start a correction during a swipe. Our own instant scroll can also
   // emit a scroll event between two profile batches, so remember its destination.
@@ -36,23 +37,32 @@
     if (lastY === scrollY) return;
     lastY = scrollY;
     lastMove = performance.now();
+    // Native anchoring may change scrollY after resize while leaving the
+    // panel exactly where it was. Only release it if the reader moved.
+    if (returned?.desktop && returned.width === innerWidth) {
+      const box = selectedBox(returned);
+      if (!box || Math.abs(box.rect.top - returned.currentTop) > 1) returned = null;
+    }
   }, {passive:true});
 
   // The host restores the card's old Y on popstate. After rotation the
   // selection can fall outside the viewport in either direction.
   const landscape = matchMedia('(orientation: landscape)');
-  let opened, returned;
   cards.addEventListener('click', event => {
     const button = event.target.closest('[data-action="hotel-details"], [data-action="all-offers"]');
     const card = button?.closest('article.hotel-card');
     const wide = landscape.matches;
+    if (card && !mobile.matches && matchMedia('(pointer: fine)').matches) {
+      opened = {id:card.id, url:location.search, desktop:true};
+      return;
+    }
     // Landscape phones can use the desktop layout. Require touch input
     // there and a mobile portrait viewport on return.
     opened = card && (wide ? matchMedia('(pointer: coarse)').matches : mobile.matches)
       ? {id:card.id, url:location.search, width:innerWidth, wide} : null;
   }, true);
 
-  function revealSelection(anchor) {
+  function selectedBox(anchor) {
     if (returned !== anchor || anchor.url !== location.search ||
         document.querySelector('dialog[open], #filter-panel.open')) return;
     const card = document.activeElement?.closest('#cards article.hotel-card');
@@ -63,7 +73,14 @@
     const top = header?.top <= 0 ? Math.max(0, header.bottom) : 0;
     const bottom = footer?.height ? Math.min(innerHeight, footer.top) : innerHeight;
     const rect = panel.getBoundingClientRect();
-    if (!rect.height || bottom <= top || (rect.top >= top - 1 && rect.bottom <= bottom + 1)) return;
+    if (!rect.height || bottom <= top) return;
+    return {top, bottom, rect, visible:rect.top >= top - 1 && rect.bottom <= bottom + 1};
+  }
+
+  function revealSelection(anchor) {
+    const box = selectedBox(anchor);
+    if (!box || box.visible) return;
+    const {top,bottom,rect} = box;
     const pad = Math.min(12, Math.max(0, (bottom - top - rect.height) / 2));
     window.scrollBy({top:rect.top - top - pad, behavior:'instant'});
     lastY = scrollY;
@@ -74,6 +91,21 @@
     if (!opened || document.querySelector('dialog[open]')) return;
     const anchor = opened;
     opened = null;
+    // Let the host finish its own return first. Only a fully visible
+    // desktop selection is a reading position worth retaining on resize.
+    if (anchor.desktop) {
+      const panel = document.getElementById(anchor.id)?.querySelector(selection);
+      if (!panel) return;
+      anchor.key = panel.dataset.selectedKey;
+      returned = anchor;
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        if (returned !== anchor) return;
+        const box = selectedBox(anchor);
+        if (!box?.visible) { returned = null; return; }
+        Object.assign(anchor,{width:innerWidth, originalTop:box.rect.top, currentTop:box.rect.top});
+      }));
+      return;
+    }
     if (landscape.matches === anchor.wide || innerWidth === anchor.width) return;
     if (anchor.wide && !mobile.matches) return;
     const panel = document.getElementById(anchor.id)?.querySelector('.current-card-selection');
@@ -84,10 +116,25 @@
       if (landscape.matches !== anchor.wide) revealSelection(anchor);
     });
   });
+  // A split desktop window can change the height of every earlier card
+  // without changing orientation. Track only width, until the reader moves.
+  window.addEventListener('resize', () => {
+    const anchor = returned;
+    if (!anchor?.desktop || !anchor.width || anchor.width === innerWidth) return;
+    const box = selectedBox(anchor);
+    if (!box || box.rect.height > box.bottom - box.top) { returned = null; return; }
+    const y = Math.max(box.top, Math.min(anchor.originalTop, box.bottom - box.rect.height));
+    if (Math.abs(box.rect.top - y) > 1) {
+      window.scrollBy({top:box.rect.top - y, behavior:'instant'});
+      lastY = scrollY;
+    }
+    anchor.width = innerWidth;
+    anchor.currentTop = y;
+  });
   // Follow the selection once back to the opening orientation, unless
   // a gesture has already taken priority.
   landscape.addEventListener('change', () => {
-    if (!returned || landscape.matches !== returned.wide) return;
+    if (!returned || returned.desktop || landscape.matches !== returned.wide) return;
     const anchor = returned;
     requestAnimationFrame(() => {
       if (landscape.matches === anchor.wide) revealSelection(anchor);
