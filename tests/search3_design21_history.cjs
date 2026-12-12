@@ -251,6 +251,55 @@ async function check(browser, width, height) {
       document.querySelector('[data-action="return-to-results"]').click();
     });
   });
+  // At the bottom of a short scrollport the radio is offscreen. Replace
+  // the pending total with a shorter summary, then simulate a taller CTA.
+  if (width===390) {
+    const sizing=await page.addStyleTag({content:
+      'main#modal-body{height:210px} .anex-pair-option{min-height:320px}'+
+      'main>.footer-total{margin-top:20px;padding-top:16px}'+
+      'main>#anex-package-status{height:40px;margin:0} footer{height:90px}'});
+    for (const grow of [false,true]) {
+      await page.evaluate(()=>{
+        window.fixture.key='same';
+        window.renderQuote(true);
+        const body=document.querySelector('main');
+        body.querySelector('.anex-package-options + div').remove();
+        body.prepend(document.querySelector('#anex-package-status'));
+        const total=document.querySelector('footer .footer-total');
+        total.style.height='105px';
+        body.append(total);
+      });
+      await filter.selectOption('sky-10:00');
+      const body=page.locator('main');
+      await body.evaluate(el=>{
+        el.scrollTop=el.scrollHeight;
+        return new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))));
+      });
+      const before=await position(40);
+      assert.ok(before < await body.evaluate(el=>el.getBoundingClientRect().top));
+      for (let attempt=0;attempt<3;attempt++) {
+        if (attempt) await closeToResults();
+        await page.evaluate(grow=>{
+          const body=document.querySelector('main'), scroll=body.scrollTop;
+          window.rejectQuote('moved');
+          body.querySelector('.anex-package-options + div').remove();
+          body.querySelector('.footer-total').style.height=grow?'125px':'72px';
+          body.scrollTop=scroll;
+        },grow);
+        const after=await position(40);
+        assert.ok(Math.abs(after-before)<=1,'last pair '+before+' to '+after);
+        assert.equal(await filter.inputValue(),'sky-10:00');
+        assert.ok(await radio(40).isChecked());
+        assert.ok(await body.evaluate(el=>{
+          const price=el.querySelector('.footer-total strong').getBoundingClientRect();
+          const b=el.getBoundingClientRect();
+          return price.top>=b.top && price.bottom<=b.bottom+1 &&
+            el.scrollHeight-el.clientHeight-el.scrollTop<=1;
+        }));
+      }
+    }
+    await sizing.evaluate(el=>el.remove());
+  }
   // The host closes immediately and reopens the rejected quote without
   // another calculation. A different context must not inherit the filter.
   for (const mode of ['same','partial','offer','choice','set','search','fresh']) {

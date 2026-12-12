@@ -134,6 +134,12 @@
   text-wrap:balance;
 }
 
+/* The host can move this same element into the fixed footer on resize. */
+#modal #modal-body > .footer-total.at21-declined.at21-tail {
+  padding-top:var(--at21-padding);
+  margin-block:var(--at21-before) var(--at21-after);
+}
+
 /* During the host's synchronous replacement, leave one viewport after the
    raw list so it can restore even the last row without clipping scrollTop.
    The observer removes the class before the error screen is painted. */

@@ -110,6 +110,7 @@
     if (!calculating && body.closest('dialog')?.querySelector(declinedTotal)) {
       if (!point.choice) return;
       point.reopenQuery = location.search;
+      rememberTail(body,point);
       // A short screen can show only the lower half of a pair, without
       // any visible radio. Anchor that row by identity, not list index.
       if (!point.anchor && point.scroll) {
@@ -134,6 +135,50 @@
       setTimeout(()=>{if (returnPoint === snapshot) returnPoint = null;},0);
     }
   }
+  // A short viewport can end inside a tall pair with every radio offscreen.
+  // Remember the last row and the price only while the user is reading them.
+  function rememberTail(body,point) {
+    if (!point?.scroll || point.anchor) return;
+    const price = body.querySelector(':scope > .footer-total strong')?.getBoundingClientRect();
+    const box = body.getBoundingClientRect();
+    if (!price?.height || price.top >= box.bottom || price.bottom <= box.top) return;
+    const row = [...body.querySelectorAll('.anex-pair-option')].reverse().find(el=>el.offsetHeight);
+    if (!row || row.getBoundingClientRect().bottom <= box.top) return;
+    Object.assign(point,{anchor:row.querySelector('input')?.value,byRow:true,
+      top:row.getBoundingClientRect().top-box.top,
+      tail:{width:box.width,price:price.top,end:body.scrollHeight-body.clientHeight-point.scroll <= 1}});
+  }
+  function restoreTail(body,tail,target) {
+    const total = body.querySelector(':scope > .footer-total.at21-declined');
+    const price = total?.querySelector('strong');
+    const box = body.getBoundingClientRect();
+    if (!price || box.width !== tail.width) return false;
+    const limit = body.scrollHeight - body.clientHeight;
+    const gap = Math.round(target - limit);
+    if (gap && Math.abs(gap) < box.height && (gap > 0 || tail.end)) {
+      // Divide lost scroll range around the total so neither the last leg
+      // nor the amount jumps. Keep the entire summary above the controls.
+      const shift = body.scrollTop - limit;
+      const room = total.getBoundingClientRect().top + shift - box.top;
+      const style = getComputedStyle(total);
+      const margin = parseFloat(style.marginTop);
+      const padding = parseFloat(style.paddingTop);
+      const after = Math.max(0, Math.min(room, gap + Math.max(0,margin-8),
+        price.getBoundingClientRect().top + shift - tail.price));
+      const before = margin + gap - after;
+      // At large font sizes the controls can grow more than the summary
+      // shrinks. Spend existing whitespace first, without hiding the price.
+      const trim = Math.max(0, Math.min(8-before, padding-4));
+      total.classList.add('at21-tail');
+      total.style.setProperty('--at21-before', Math.max(Math.min(8,margin),before) + 'px');
+      total.style.setProperty('--at21-padding', (padding-trim) + 'px');
+      total.style.setProperty('--at21-after', after + 'px');
+    }
+    // If the error controls grew, stay at the end only for a reader who
+    // was already there. Never pull someone browsing up the list back down.
+    body.scrollTop = tail.end ? body.scrollHeight : target;
+    return true;
+  }
   function captureFailure(body,point) {
     if (!point || !body.scrollTop) return;
     const list = body.querySelector('.anex-package-options');
@@ -146,12 +191,18 @@
     const rect = checked.getBoundingClientRect();
     const box = body.getBoundingClientRect();
     const anchored = rect.height && rect.top >= box.top && rect.bottom <= box.bottom;
+    // The raw unformatted list can itself be shorter than the saved offset.
+    // Accept only that exact clamp, never an unrelated intervening scroll.
+    if (point.tail) {
+      const expected = Math.min(point.scroll, body.scrollHeight - body.clientHeight);
+      if (anchored || Math.abs(expected - body.scrollTop) > 1) return;
+    }
     if (!anchored && !point.anchor) return;
     // A compact error footer can also move a vertically centred dialog.
     const top = anchored ? checked.closest('.anex-pair-option').getBoundingClientRect().top
-                         : point.bodyTop + point.top + point.scroll - body.scrollTop;
+                         : point.bodyTop + point.top + (point.tail ? 0 : point.scroll - body.scrollTop);
     failurePoints.set(list,{...point,top,anchor:anchored ? point.choice : point.anchor,
-      byRow:anchored,failed:true,focused:false});
+      byRow:anchored || point.byRow,failed:true,focused:false});
   }
   function failedQuote(body,footer,total) {
     const note = total?.querySelector('small');
@@ -321,6 +372,7 @@
       const reference = saved.byRow ? anchor.closest('.anex-pair-option') : anchor;
       const desired = saved.failed ? saved.top : body.getBoundingClientRect().top + saved.top;
       const target = body.scrollTop + reference.getBoundingClientRect().top - desired;
+      if (saved.tail && restoreTail(body,saved.tail,target)) return;
       // The selected pair's price note may wrap onto fewer lines during
       // calculation or refusal, reducing the available scroll range.
       const missing = target - (body.scrollHeight - body.clientHeight);
@@ -503,6 +555,10 @@
     const body = document.getElementById('modal-body');
     if (!body) return;
     const dialog = body.closest('dialog');
+    // Measurements are local to one layout and route filter.
+    const resetTail = ()=>dialog?.querySelector('.footer-total.at21-tail')?.classList.remove('at21-tail');
+    window.addEventListener('resize',resetTail);
+    body.addEventListener('change',resetTail);
     const captureViewport = dialog && followViewport(body,dialog);
     // A user can read other pairs during the request. Sample only while the
     // pending list is mounted and consume the point on its immediate replacement.
@@ -510,6 +566,7 @@
     function trackReading() {
       if (!pending?.list.isConnected) return;
       pending.point = listPoint(body);
+      rememberTail(body,pending.point);
     }
     body.addEventListener('scroll',trackReading,{passive:true});
     body.addEventListener('change',trackReading);
