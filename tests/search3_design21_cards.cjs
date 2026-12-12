@@ -486,6 +486,61 @@ async function checkReturnCaption(browser) {
   console.log('PASS returned search price and label fit together without moving the action');
 }
 
+async function checkFilterClearance(browser) {
+  const page = await browser.newPage({viewport:{width:1101,height:720},serviceWorkers:'block'});
+  await page.route('**/*',r=>r.abort());
+  await page.setContent(`<!doctype html><body>
+    <div id="compact-search" class="compact-search" style="height:73px"></div>
+    <main style="display:grid;grid-template-columns:260px 1fr;align-items:start">
+      <aside id="filter-panel" class="filter-panel">
+        <div class="filter-top"><h3>Фильтры</h3><button class="text-button filter-desktop-reset">Сбросить</button></div>
+        <div style="height:1400px"></div><button id="end">Последний фильтр</button>
+      </aside>
+      <div id="cards" style="height:2500px"></div>
+    </main></body>`);
+  for (const css of ['styles.css','ui.css']) {
+    await page.addStyleTag({path:path.join(bundle,'visual-search',css)});
+  }
+  await page.addScriptTag({path:path.join(bundle,'visual-search/ui.js')});
+  const positions = await page.evaluate(async ()=>{
+    const panel = document.querySelector('#filter-panel');
+    const summary = document.querySelector('#compact-search');
+    const frame = ()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+    const clear = el=>{
+      const r = el.getBoundingClientRect();
+      return [2,r.height/2,r.height-2].every(d=>el.contains(document.elementFromPoint(r.left+r.width/2,r.top+d)));
+    };
+    scrollTo({top:650,behavior:'instant'});
+    const rows = [];
+    // Font changes and a newly wrapped route need not trigger scroll or resize.
+    for (const height of [73,103,0,148]) {
+      summary.hidden = !height;
+      summary.style.height = height+'px';
+      panel.scrollTop = 0;
+      await frame();
+      const {top,bottom} = panel.getBoundingClientRect();
+      const controls = clear(panel.querySelector('h3')) && clear(panel.querySelector('button'));
+      panel.scrollTop = panel.scrollHeight;
+      await frame();
+      rows.push([top,innerHeight-bottom,controls,clear(panel.querySelector('#end')),scrollY]);
+    }
+    return rows;
+  });
+  assert.deepEqual(positions,[88,111,88,156].map(top=>[top,16,true,true,650]));
+  await page.setViewportSize({width:1100,height:720});
+  const drawer = await page.locator('#filter-panel').evaluate(panel=>{
+    panel.classList.add('open');
+    panel.style.setProperty('--filter-viewport-top','7px');
+    return [getComputedStyle(panel).position,getComputedStyle(panel).top];
+  });
+  assert.deepEqual(drawer,['fixed','7px']);
+  await page.locator('#filter-panel').evaluate(panel=>panel.classList.remove('open'));
+  await page.setViewportSize({width:1101,height:720});
+  await page.waitForFunction(()=>document.querySelector('#filter-panel').getBoundingClientRect().top===156);
+  await page.close();
+  console.log('PASS sticky filter clearance, internal scroll and drawer');
+}
+
 async function checkBrief(browser, mobile, origin='Москва') {
   const viewport = mobile ? {width:320,height:700} : {width:1280,height:720};
   const page = await browser.newPage({viewport,serviceWorkers:'block'});
@@ -591,7 +646,9 @@ async function checkBrief(browser, mobile, origin='Москва') {
       const clean = panel.cloneNode(true);
       entry.insertAdjacentHTML('beforebegin',`
         <div class="hotel-photos"><div class="hotel-image-wrap"><button>Фото</button></div></div>
-        <div class="hotel-info-top" style="min-height:580px">Отель</div>`);
+        <div class="hotel-info-top"><div style="height:210px">Отель</div>
+          <div class="rating-block"><strong>4,7</strong></div></div>
+        <div class="hotel-facts" style="min-height:370px">Условия</div>`);
       const photo = card.querySelector('.hotel-image-wrap');
       const box = el=>el.getBoundingClientRect();
       const exposed = el=>{
@@ -600,6 +657,7 @@ async function checkBrief(browser, mobile, origin='Москва') {
       };
       const result = [];
       for (const repaint of [false,true]) {
+        card.querySelector('.hotel-info-top > div').style.height = repaint ? '210px' : '90px';
         route.textContent = repaint ? 'Санкт-Петербург → Турция' : 'Санкт-Петербург → Объединённые Арабские Эмираты';
         panel.replaceWith(clean.cloneNode(true));
         panel = card.querySelector('section');
@@ -635,7 +693,9 @@ async function checkBrief(browser, mobile, origin='Москва') {
         dispatchEvent(new PopStateEvent('popstate'));
         await frame();
         result.push({
-          visible:first && second && exposed(restored) && exposed(edit) && exposed(route) && exposed(route.nextElementSibling),
+          visible:exposed(card.querySelector('.rating-block strong')) &&
+            box(card.querySelector('.rating-block')).top >= box(header).bottom &&
+            first && second && exposed(restored) && exposed(edit) && exposed(route) && exposed(route.nextElementSibling),
           stable:y===scrollY && box(card).top===top && Math.abs(box(photo).bottom-end)<=1,
           space:box(restored).bottom<=box(photo).top && box(photo).height>=200 && box(restored).top>=box(header).bottom
         });
@@ -940,6 +1000,7 @@ async function checkSelectionPrice(browser) {
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await checkFilterClearance(browser);
     await checkBrief(browser,false,'Санкт-Петербург');
     await checkReturnCaption(browser);
     for (const mobile of [true,false]) await checkBrief(browser,mobile);

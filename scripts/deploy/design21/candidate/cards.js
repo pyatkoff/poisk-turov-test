@@ -61,7 +61,11 @@
   const summary = document.getElementById('compact-search');
   if (summary) {
     new ResizeObserver(() => {
-      summary.classList.toggle('at21-tall', mobile.matches && summary.offsetHeight > summary.offsetWidth / 2);
+      const height = summary.offsetHeight;
+      summary.classList.toggle('at21-tall', mobile.matches && height > summary.offsetWidth / 2);
+      // A route or font can wrap without a scroll or window resize.
+      const filters = document.getElementById('filter-panel');
+      if (filters) filters.style.setProperty('--at21-summary-height', height + 'px');
     }).observe(summary);
   }
 
@@ -147,6 +151,15 @@
     const space = gap + button.height + 16;
     if (gap > button.height || frame.width < button.width + 16 ||
         frame.height - space < 200 || frame.top + space > bottom) return false;
+    // The score shares the heading row with the hotel name. Only borrow
+    // empty space in this column, without making the row taller.
+    const score = panel.parentElement.querySelector(':scope > .hotel-info-top > .rating-block');
+    if (score?.previousElementSibling) {
+      const badge = score.getBoundingClientRect();
+      const room = score.previousElementSibling.getBoundingClientRect().bottom - badge.bottom;
+      const offset = Math.max(0, Math.min(room, top + 8 - badge.top));
+      score.style.setProperty('--at21-score-offset', offset + 'px');
+    }
     photos.style.setProperty('--at21-space', space + 'px');
     panel.style.setProperty('--at21-x', (frame.left + (frame.width - button.width) / 2 - button.left) + 'px');
     panel.style.setProperty('--at21-y', (frame.top + gap + 8 - button.top) + 'px');
