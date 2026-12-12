@@ -428,6 +428,85 @@ async function checkRotatedReturn(browser, startWide, hasTouch=true, shortSide=3
   console.log('PASS selected hotel after rotation', {startWide,hasTouch,shortSide});
 }
 
+async function checkBrief(browser, mobile) {
+  const viewport = mobile ? {width:320,height:700} : {width:1280,height:720};
+  const page = await browser.newPage({viewport,serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><html style="font-size:${mobile?24:32}px">
+    <body class="${mobile?'mobile-results':''}" style="height:4000px">
+      <div class="compact-search" id="compact-search">
+        <div class="wrap">
+          <div class="compact-route-block"><strong>Москва → Турция</strong>
+            <span>Вылет 26 дек · 7 ночей · 2 взрослых</span></div>
+          <button class="secondary" data-action="top">Изменить поиск</button>
+        </div>
+      </div>
+      <main id="cards" style="display:block;padding-top:1300px;width:${mobile?300:930}px">
+        <article id="hotel-5" class="hotel-card">
+          <section class="current-card-selection" data-selected-key="anex%3Aoffer">
+            <div class="card-selection-copy">Ваш выбор<br>Номер с видом на море</div>
+            <div class="card-selection-price"><span>Цена из поиска</span><strong>123 000 ₽</strong>
+              <small>Проверка цены и условий — в деталях</small></div>
+            <button class="secondary" data-card-selection="true" data-action="offer"
+                    data-key="anex%3Aoffer">Продолжить выбор</button>
+            <div class="card-selection-trip">26 дек · 7 ночей · 2 взрослых<p>Перелёт — в деталях тура</p></div>
+          </section>
+          <button data-card-entry="true" data-action="offer">Номера и цены</button>
+        </article>
+      </main>
+      <div class="mobile-bottom"><button data-action="top">Изменить поиск</button></div>
+    </body></html>`);
+  for (const css of ['styles.css','ui.css']) {
+    await page.addStyleTag({path:path.join(bundle,'visual-search',css)});
+  }
+  await page.addScriptTag({path:path.join(bundle,'visual-search/ui.js')});
+  const result = await page.evaluate(async mobile=>{
+    const frame = ()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
+    const panel = document.querySelector('section');
+    const header = document.querySelector('#compact-search');
+    const button = panel.querySelector('button');
+    const edit = document.querySelector(mobile?'.mobile-bottom [data-action=top]':'#compact-search [data-action=top]');
+    const box = el=>el.getBoundingClientRect();
+    const hit = el=>{
+      const r = box(el);
+      return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+    };
+    scrollBy({top:box(panel).bottom-(mobile?130:123),behavior:'instant'});
+    await frame();
+    const y = scrollY, start = box(panel), bar = box(header).bottom;
+    document.querySelector('[data-card-entry]').click();
+    dispatchEvent(new PopStateEvent('popstate'));
+    await frame();
+    const stable = scrollY===y && box(panel).top===start.top && box(panel).height===start.height;
+    const visible = hit(button) && hit(edit) && box(button).top>=Math.max(0,box(header).bottom);
+    scrollBy({top:-8,behavior:'instant'});
+    await frame();
+    const near = hit(button);
+    scrollBy({top:-150,behavior:'instant'});
+    await frame();
+    return {stable,visible,near,restored:bar===box(header).bottom && hit(button)};
+  },mobile);
+  assert.deepEqual(result,{stable:true,visible:true,near:true,restored:true},JSON.stringify(viewport));
+  // Without a second edit control, or with a route that still wraps,
+  // the original header must remain available.
+  const fallback = await page.evaluate(async mobile=>{
+    const panel = document.querySelector('section');
+    panel.classList.remove('at21-resume');
+    if (mobile) document.querySelector('.mobile-bottom').remove();
+    else document.querySelector('.compact-route-block strong').textContent = 'Санкт-Петербург → Турция '.repeat(3);
+    scrollBy({top:panel.getBoundingClientRect().bottom-(mobile?130:123),behavior:'instant'});
+    const header = document.querySelector('#compact-search');
+    const start = header.getBoundingClientRect().bottom;
+    document.querySelector('[data-card-entry]').click();
+    dispatchEvent(new PopStateEvent('popstate'));
+    await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
+    return !header.classList.contains('at21-brief') && header.getBoundingClientRect().bottom===start;
+  },mobile);
+  assert.ok(fallback);
+  await page.close();
+  console.log('PASS resume under search header',viewport);
+}
+
 async function checkResume(browser) {
   const page = await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'});
   await page.route('**/*',route=>route.abort());
@@ -718,6 +797,7 @@ async function checkSelectionPrice(browser) {
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    for (const mobile of [true,false]) await checkBrief(browser,mobile);
     await checkResume(browser);
     await checkStartingPrice(browser);
     await checkSelectionPrice(browser);

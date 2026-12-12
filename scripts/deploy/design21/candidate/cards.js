@@ -44,6 +44,7 @@
     if (placed && !cards.contains(placed.panel)) {
       const previous = placed;
       const {panel, anchor} = previous;
+      if (previous.bar) summary.classList.remove('at21-brief');
       placed = null;
       if (panel.classList.contains('at21-resume') && panel.dataset.selectedKey === anchor.key) {
         placeResume(anchor, previous);
@@ -70,6 +71,10 @@
     if (lastY === scrollY) return;
     lastY = scrollY;
     lastMove = performance.now();
+    if (placed?.bar) {
+      const rect = placed.action.getBoundingClientRect();
+      if (rect.bottom <= 0 || rect.top >= placed.bar || placed.anchor.url !== location.search) restoreBar();
+    }
     // Native anchoring may change scrollY after resize while leaving the
     // panel exactly where it was. Only release it if the reader moved.
     if (returned?.desktop && returned.width === innerWidth) {
@@ -84,6 +89,7 @@
   cards.addEventListener('click', event => {
     const entry = event.target.closest('[data-card-entry="true"], [data-card-selection="true"]')
       ?.closest('article.hotel-card');
+    if (placed?.bar && entry && entry.id !== placed.anchor.id) restoreBar();
     if (entry) {
       opened = {id:entry.id, url:location.search, width:innerWidth, entry:true};
       return;
@@ -100,6 +106,28 @@
     opened = card && (wide ? matchMedia('(pointer: coarse)').matches : mobile.matches)
       ? {id:card.id, url:location.search, width:innerWidth, wide} : null;
   }, true);
+
+  // The standard header can return as soon as it no longer covers the action.
+  function restoreBar() {
+    summary.classList.remove('at21-brief');
+    placed.bar = 0;
+  }
+
+  // A mobile header can scroll away only if editing is still available below.
+  function canReleaseBar() {
+    return mobile.matches && summary?.matches('body.mobile-results > .compact-search') &&
+      getComputedStyle(summary).position === 'sticky' &&
+      !!document.querySelector('.mobile-bottom [data-action="top"]')?.offsetHeight;
+  }
+
+  function tryBrief(top, actionTop, previousBar) {
+    if (mobile.matches ? !canReleaseBar() :
+        !summary?.classList.contains('compact-search') || getComputedStyle(summary).position !== 'fixed') return 0;
+    summary.classList.add('at21-brief');
+    if (previousBar || summary.getBoundingClientRect().bottom <= actionTop) return previousBar || top;
+    summary.classList.remove('at21-brief');
+    return 0;
+  }
 
   // Entry through "Номера и цены" can leave only the tail of the
   // selection visible. Keep the hotel anchored and use that space.
@@ -118,14 +146,15 @@
     const header = document.getElementById('compact-search')?.getBoundingClientRect();
     const top = header?.top <= 0 ? Math.max(0, header.bottom) : 0;
     const button = action.getBoundingClientRect();
-    if (!preserve && (button.top >= top || before.bottom <= top)) return;
+    if (!preserve && (button.top >= top || before.bottom <= 0)) return;
     const footer = document.querySelector('.mobile-bottom')?.getBoundingClientRect();
     const bottom = footer?.height ? Math.min(innerHeight, footer.top) : innerHeight;
     panel.classList.add('at21-resume');
     let after = action.getBoundingClientRect();
     // When only a sliver of the selection is visible, use one button's
     // worth of the photo. Keep the title and the rest of the list still.
-    const frame = (preserve ? previous.compact : after.top < top) && mobile.matches &&
+    const partial = before.bottom > top && after.top < top && (after.top < 0 || !canReleaseBar());
+    const frame = (preserve ? previous.compact : partial) && mobile.matches &&
       !card.matches('.compact-gallery,.no-hotel-photo') &&
       panel.nextElementSibling?.matches('.hotel-photos:not(.photo-unavailable)') &&
       panel.nextElementSibling.querySelector(':scope > .hotel-image-wrap');
@@ -139,12 +168,20 @@
         return;
       }
     }
-    if ((!preserve && (after.top < top || after.bottom > bottom)) ||
+    if ((!preserve && (after.top < 0 || after.bottom > bottom)) ||
         (!frame && Math.abs(panel.getBoundingClientRect().height - before.height) > 1)) {
       panel.classList.remove('at21-room', 'at21-resume');
       return;
     }
-    placed = {panel, anchor, height:before.height, compact:!!frame};
+    let bar = 0;
+    if (preserve ? previous.bar : after.top < top) {
+      bar = tryBrief(top, after.top, preserve && previous.bar);
+      if (!preserve && !bar) {
+        panel.classList.remove('at21-room', 'at21-resume');
+        return;
+      }
+    }
+    placed = {panel, anchor, height:before.height, compact:!!frame, bar, action};
   }
 
   function selectedBox(anchor) {
@@ -216,6 +253,7 @@
   // A split desktop window can change the height of every earlier card
   // without changing orientation. Track only width, until the reader moves.
   window.addEventListener('resize', () => {
+    if (placed?.bar && placed.anchor.width !== innerWidth) restoreBar();
     // A different width can put the price and action on the same row.
     if (placed?.compact && placed.anchor.width !== innerWidth) {
       placed.panel.classList.remove('at21-room');
