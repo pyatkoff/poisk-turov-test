@@ -1,0 +1,104 @@
+name: Update Search3 Design 2.1 only
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/update-search3-design-21-preview.yml'
+      - 'scripts/deploy/design21/**'
+      - 'tests/search3_design21_*'
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  issues: read
+
+env:
+  PYTHONPATH: scripts/deploy
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  verify-design21:
+    if: >-
+      github.repository == 'pyatkoff/poisk-turov-test' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+       (github.event_name == 'issue_comment' && github.event.action == 'created' &&
+        github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
+        github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' &&
+        github.actor_id == 226193297 && github.event.sender.id == 226193297 &&
+        github.event.comment.user.id == 226193297 && github.event.comment.author_association == 'OWNER' &&
+        !github.event.issue.pull_request && github.event.issue.number == 1646 &&
+        startsWith(github.event.comment.body, '/update-search3-design-21-preview ')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      artifact_id: ${{ steps.retain.outputs.artifact-id }}
+    env:
+      MODE: ${{ github.event_name == 'issue_comment' && 'prepare' || 'test' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify pinned donor and derive the exact UI without SSH
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m design21.update "$MODE"
+      - name: Check protected routes, update and rollback
+        run: |
+          export SEARCH3_DESIGN21_ZIP="$RUNNER_TEMP/design21-$MODE/donor.zip"
+          python3 tests/search3_design21_test.py -v
+          python3 tests/search3_design21_update_test.py -v
+      - name: Offline Chromium smoke tests
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pw" --ignore-scripts --no-audit --no-fund playwright@1.56.1
+          export NODE_PATH="$RUNNER_TEMP/pw/node_modules"
+          export CHROMIUM="$(command -v google-chrome)"
+          for suite in candidate room_touch history return; do
+            node "tests/search3_design21_${suite}.cjs" "$RUNNER_TEMP/design21-$MODE/candidate"
+          done
+      - name: Retain the verified UI and exact request
+        id: retain
+        if: github.event_name == 'issue_comment'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: design21-ready-${{ github.run_id }}
+          path: ${{ runner.temp }}/design21-prepare/ready/
+          if-no-files-found: error
+          retention-days: 30
+
+  publish-design21:
+    needs: verify-design21
+    if: >-
+      github.event_name == 'issue_comment' && github.ref == 'refs/heads/main' &&
+      github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' &&
+      github.run_attempt == 1 && needs.verify-design21.outputs.artifact_id != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: deploy-anytoour-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Rebuild, compare retained bytes and update only Design 2.1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          READY_ARTIFACT_ID: ${{ needs.verify-design21.outputs.artifact_id }}
+          PREVIEW_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          PREVIEW_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+          PREVIEW_KEY: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+        run: python3 -m design21.update publish
+      - name: Retain receipt
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: design21-deployment-${{ github.run_id }}
+          path: ${{ runner.temp }}/design21-publish/evidence.json
+          if-no-files-found: warn
+          retention-days: 30

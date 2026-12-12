@@ -110,8 +110,8 @@ def build(source: Path, target: Path, *, local_candidate=False):
             name = layer + '.' + ext
             files['visual-search/' + name] = (HERE / name).read_bytes()
 
-    # Opt-in offline comparison only. The create-only publisher must keep
-    # deriving the exact pinned #5484 payload with its original checksums.
+    # Opt-in comparison and verified update. The create-only publisher keeps
+    # the exact pinned #5484 payload with its original checksums.
     if local_candidate:
         # The pinned app expands at most eight offers per click. Buttons
         # follow the entire sorted list, even when only one group has more.
