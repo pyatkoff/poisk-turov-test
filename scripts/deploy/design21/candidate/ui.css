@@ -253,3 +253,12 @@
   dialog.form-picker.dates-dialog .date-footer > * {grid-column:1}
   dialog.form-picker.dates-dialog .date-footer .picker-apply {grid-column:2;grid-row:1/span 4}
 }
+
+/* Result cards. Keep the gallery footprint while an individual image loads or fails. */
+#cards .hotel-photos .card-photo-arrow{width:44px;height:44px}
+#cards .hotel-info-top>div:first-child{flex:1;gap:2px}
+#cards .hotel-info-top h3{width:100%;min-width:0}
+#cards .hotel-info-top h3 button{width:100%;min-height:44px;min-width:0}
+#cards .hotel-info-top h3 button>.icon{display:block;flex:none;width:16px;height:16px;color:var(--at-blue)}
+#cards .hotel-info-top h3 button:focus-visible{outline:2px solid var(--at-blue);outline-offset:2px}
+#cards .hotel-info-top{padding-bottom:7px}
