@@ -699,7 +699,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         visual_path = '.github/workflows/workspace-v2-visual-qa.yml'
         expected = {path: 'b7fe8ae9974e349ab413765b1f54f233c5cf98b9',
                     scope: 'bc80641a2ebf7caac4fe7a23eb28e73971cde196',
-                    visual_path: 'f11878bd6fadade4c485e84114f463c05651b020',
+                    visual_path: '750a0f43bfbb6b82c4da4655b9664f20b8ead996',
                     '.github/workflows/manager-personal-workspace.yml': '3b5a481e7b642428cc223fe2f86a6605906102e9',
                     '.github/workflows/retired-domain-guard.yml': 'fa0391596dde3f8a39e734d2e71d1fdb4597633a'}
         regression = dict(id=47713867004, workflow_id=340550044, event='pull_request', path=path,
@@ -711,7 +711,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                        path='.github/workflows/manager-personal-workspace.yml')
         guard = dict(regression, id=47713867058, workflow_id=348353174,
                      path='.github/workflows/retired-domain-guard.yml')
-        visual = dict(regression, id=47805262981, workflow_id=343986842, path=visual_path)
+        visual = dict(regression, id=48977882878, workflow_id=343986842, path=visual_path)
         policy = self.standing()
         env = dict(RECEIPT_SHA256=self.receipt, GITHUB_EVENT_NAME='workflow_run',
                    PRICE_STANDING_SHA256=hashlib.sha256(policy.encode()).hexdigest(),
