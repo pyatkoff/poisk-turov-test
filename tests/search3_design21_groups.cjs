@@ -187,7 +187,7 @@ async function useLongTerms(list) {
 
 // Exercise native Tab scrolling with a large root font, independently of
 // the quality-text-200 layout. Only the suffix distinguishes these rooms.
-async function checkRoomContext(page,list,width,longTerms) {
+async function checkRoomContext(page,list,width,longTerms,spaced) {
   const actions = list.locator('.grouped-offer button[data-action="offer"]');
   await actions.first().focus();
   for (const [i,key] of [[1,'Tab'],[2,'Tab'],[1,'Shift+Tab']]) {
@@ -202,8 +202,14 @@ async function checkRoomContext(page,list,width,longTerms) {
       const range = document.createRange();
       range.selectNodeContents(row.querySelector('.card-room-label').parentNode.lastChild);
       const lines = [...range.getClientRects()].filter(r=>r.width>0);
+      const amount = row.querySelector('.offer-price strong');
+      range.selectNodeContents(amount);
+      const rect = button.getBoundingClientRect();
       const note = row.querySelector('.offer-flight-details small');
       return {
+        single:range.getClientRects().length===1 && amount.scrollWidth<=amount.clientWidth+1,
+        hit:button.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)),
+        keyboard:button.matches(':focus-visible') && ring>0,
         focused:button===document.activeElement && row.dataset.offerKey===button.dataset.key,
         title:lines.every(r=>visible(r)), suffix:visible(lines.at(-1)),
         note:note && visible(note.getBoundingClientRect()),
@@ -215,15 +221,18 @@ async function checkRoomContext(page,list,width,longTerms) {
       };
     });
     // On the shortest phone the name and the action cannot fit together.
-    const required = ['focused','suffix','price','date','action','ring'];
-    if (width!==320) required.push('title');
+    const required = ['focused','price','date','action','ring'];
+    if (spaced) required.push('single','hit','keyboard');
+    if (width>=390 || !spaced) required.push('suffix');
+    if (width!==320 && !spaced) required.push('title');
     if (longTerms) required.push('note','operator');
     for (const field of required) assert.ok(state[field],width+' '+key+' '+i+' '+field);
   }
 }
 
 async function check(browser,width,height,scale,countA,countB,touch=false,distant=false,names,roomContext) {
-  const longTerms = roomContext==='long' || roomContext==='operator';
+  const spaced = roomContext==='spaced';
+  const longTerms = spaced || roomContext==='long' || roomContext==='operator';
   const recorded = inventory(countA,countB,names);
   const page = await browser.newPage({viewport:{width,height},locale:'ru-RU',
     isMobile:width<760,hasTouch:width<760,reducedMotion:'reduce',serviceWorkers:'block'});
@@ -256,6 +265,17 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
   await page.evaluate(()=>document.fonts.ready.then(()=>true));
   if (roomContext) {
     if (longTerms) await useLongTerms(list);
+    if (spaced) {
+      await page.addStyleTag({content:`
+        #modal-body *, #modal-title {
+          line-height:1.5 !important;
+          letter-spacing:.12em !important;
+          word-spacing:.16em !important;
+        }`});
+      await list.locator('.at21-operator b').evaluateAll(labels=>{
+        for (const label of labels) label.textContent = 'Библио-Глобус';
+      });
+    }
     if (roomContext==='operator') {
       const name = await list.evaluate(container=>{
         const title = document.querySelector('#modal-title').textContent;
@@ -268,7 +288,7 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
       assert.equal(await page.getByRole('dialog',{name,exact:true}).count(),1);
       assert.ok(await page.locator('.offer-list-context p').isVisible());
     }
-    await checkRoomContext(page,list,width,longTerms);
+    await checkRoomContext(page,list,width,longTerms,spaced);
     assert.deepEqual(errors,[]);
     await page.close();
     console.log('PASS room context',width,height,scale,roomContext);
@@ -332,6 +352,9 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined});
   try {
+    for (const [w,h,size] of [[320,641,32],[384,568,32],[390,844,32],[1280,720,16],[1440,900,32]]) {
+      await check(browser,w,h,size,3,3,false,false,null,'spaced');
+    }
     await check(browser,320,568,32,3,3,false,false,null,'operator');
     for (const [w,h,size] of [[320,568,32],[761,568,32],[761,640,16],[761,641,24]]) {
       await check(browser,w,h,size,3,3,false,false,null,'long');
