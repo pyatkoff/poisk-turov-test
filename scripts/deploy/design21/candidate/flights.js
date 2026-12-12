@@ -246,11 +246,31 @@
       price.textContent = 'Цена не подтверждена';
     }
   }
+  // A failed recalculation can replace the entire selector with an alert.
+  // Only the placeholder is expendable. The host moves totals on rotation,
+  // so keep the outcome beside the return action and leave the alert alone.
+  function unconfirmedTotal(body,footer,total) {
+    if (!total || total.matches('[aria-live],[role]') || !body.closest('dialog.tour-dialog[open]') ||
+        body.querySelector('.anex-package-options') ||
+        !body.querySelector('.flight-summary > #anex-package-status.error-text[role="alert"]')?.textContent.trim() ||
+        !footer?.querySelector(':scope > button[data-action="return-to-results"]:only-of-type') ||
+        footer.querySelector('[data-action]:not([data-action="return-to-results"])')) return;
+    const [label,title,note] = total.children;
+    if (total.childNodes.length !== 3 || total.children.length !== 3 ||
+        !label.matches('span') || !title.matches('strong') ||
+        !note.matches('small.footer-price-status') || label.textContent !== 'За всех туристов' ||
+        title.textContent !== 'Цена уточняется' || note.textContent !== 'Цена требует подтверждения') return;
+    title.textContent = 'Цена не подтверждена';
+    title.classList.add('at21-no-quote');
+    footer.prepend(title);
+    total.remove();
+  }
   function quoteFooter(body) {
     const footer = body.closest('dialog[open]')?.querySelector('#modal-footer');
     const button = footer?.querySelector('[data-action="anex-package-calculate"]');
     const total = footer?.querySelector('.footer-total') || body.querySelector(':scope > .footer-total');
     failedQuote(body,footer,total);
+    unconfirmedTotal(body,footer,total);
     const title = total?.querySelector(':scope > strong');
     const note = total?.querySelector('.footer-price-status');
     const status = body.querySelector('#anex-package-status[role="status"]');
