@@ -60,8 +60,15 @@ async function check(browser, width, height, size, columns) {
       overflow:node.scrollWidth-node.clientWidth,
       legs:[...node.querySelectorAll('.flight-option-leg')].map(el=>el.textContent)
     };
-  }),width===320);
+  }),width===320 || size===24);
   const before = await measure();
+  const returns = rows.locator('.anex-package-leg + .anex-package-leg > strong');
+  const labels = () => returns.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el,'::before').content));
+  const ids = await labels();
+  assert.deepEqual(await returns.allTextContents(),['Обратно','Обратно','Обратно']);
+  assert.equal(ids[2],'none','unparsed return');
+  if (columns) assert.deepEqual(ids,['none','none','none']);
+  else assert.ok(ids[0].includes('Вариант 1') && ids[1].includes('Вариант 2'));
   const note=rows.first().locator('.at21-segment + .at21-segment .at21-from-time');
   assert.ok(await note.evaluate(e=>e.scrollWidth<=e.clientWidth+1),'connection date overflow');
   if(width===320) {
@@ -93,6 +100,20 @@ async function check(browser, width, height, size, columns) {
   await checked.press('ArrowUp');
   assert.equal(await checked.inputValue(),'1');
   assert.deepEqual(await measure(),before);
+  // Visible order and selected radio must not supply the return caption.
+  await rows.first().evaluate(el=>{el.hidden=true;});
+  await rows.nth(1).evaluate(el=>{
+    el.querySelector('.flight-option-caption strong').textContent='Вариант 21';
+    window.AnyTourFlights21.enhance();
+  });
+  if (!columns) assert.ok((await labels())[1].includes('Вариант 21'));
+  await returns.nth(1).click();
+  assert.equal(await checked.inputValue(),'2');
+  await rows.nth(1).evaluate(el=>{
+    el.querySelector('.flight-option-caption strong').textContent='Другой маршрут';
+    window.AnyTourFlights21.enhance();
+  });
+  assert.equal(await returns.nth(1).getAttribute('data-at21-pair'),null);
   assert.deepEqual(errors,[]);
   console.log('PASS pairs',width,height,size);
   await page.close();
@@ -102,6 +123,6 @@ async function check(browser, width, height, size, columns) {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
     for (const args of [[1280,720,16,true],[1440,900,16,true],[1280,720,20,false],
-                        [320,568,20,false],[390,844,16,false],[430,932,16,false]]) await check(browser,...args);
+                        [320,568,20,false],[390,844,24,false],[390,844,16,false],[430,932,16,false]]) await check(browser,...args);
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});
