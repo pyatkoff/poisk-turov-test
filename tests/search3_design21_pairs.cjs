@@ -294,6 +294,7 @@ async function enlargedDialog(browser) {
   for (const file of ['styles.css','mobile-controls-v1.css','ui.css','flights.css']) {
     await page.addStyleTag({path:path.join(assets,file)});
   }
+  await page.evaluate(()=>history.replaceState({'anytour.prototype.v18.ui.v1':{type:'anex-quote',key:'pairs'}},''));
   await page.addScriptTag({path:path.join(assets,'flights.js')});
   await page.locator('.at21-segment').first().waitFor();
   const dialog = page.locator('#modal');
@@ -322,6 +323,34 @@ async function enlargedDialog(browser) {
     el.classList.add('tour-flight-editing');
   });
   assert.equal((await dialog.boundingBox()).width,1000);
+  // Read a different return while the first pair remains selected.
+  const list = page.locator('.anex-package-options');
+  await list.evaluate((el,html)=>{
+    const next = el.cloneNode(false);
+    next.innerHTML=html;
+    el.replaceWith(next);
+  },
+    Array.from({length:8},(_,i)=>row(i+1,i===4?other:inbound,prompt)).join(''));
+  const segment = page.locator('.at21-segment').filter({hasText:'SU 424'});
+  await segment.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+  const position = ()=>segment.evaluate(el=>{
+    const r = el.getBoundingClientRect(), box = document.querySelector('#modal-body').getBoundingClientRect();
+    return {top:r.top-box.top,space:box.bottom-r.bottom};
+  });
+  const painted = ()=>page.evaluate(()=>new Promise(resolve=>{
+    requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)));
+  }));
+  await painted();
+  const start = await position();
+  assert.ok(start.top>0 && start.space>0,JSON.stringify(start));
+  for (const width of [1120,1280]) {
+    await page.setViewportSize({width,height:720});
+    await painted();
+    const result = await position();
+    assert.ok(result.top>=0 && result.space>=0,JSON.stringify(result));
+    assert.equal(await list.locator('input:checked').inputValue(),'1');
+    if (width===1280) assert.ok(Math.abs(result.top-start.top)<=1);
+  }
   await page.close();
   console.log('PASS enlarged ANEX dialog and adjacent return segments');
 }
