@@ -70,16 +70,19 @@
 }
 /* The original heading stays first. Use part of the divider for the
    pair caption, without adding it to the radio's accessible name. */
+#modal-body strong[data-at21-pair]::before {
+  font-size:.94em;
+  order:1;
+  color:#526380;
+  font-weight:500;
+  white-space:nowrap;
+}
+#modal-body strong[data-at21-pair]::after { order:2 }
+
 @container at21-flights (calc(9rem + 72px) <= width < max(832px, 52rem)) {
   #modal-body strong[data-at21-pair]::before {
     content:"· " attr(data-at21-pair) / "";
-    font-size:.94em;
-    order:1;
-    color:#526380;
-    font-weight:500;
-    white-space:nowrap;
   }
-  #modal-body strong[data-at21-pair]::after { order:2 }
 }
 
 @container at21-flights (width < max(832px, 52rem)) {
@@ -115,6 +118,14 @@
     .flight-option-caption + .anex-package-leg + .anex-package-leg + .flight-option-price
   ):not(:has(.flight-option-leg:not(.at21-leg))) {
     padding-block:8px;
+
+    /* In short landscape views the heading can scroll off while both
+       columns of a long itinerary are still in view. Label the pair once. */
+    @media (max-height: 500px) {
+      &:has(.at21-segment + .at21-segment + .at21-segment) strong[data-at21-pair]::before {
+        content:"· " attr(data-at21-pair) / "";
+      }
+    }
 
     /* The disclosure already supplies spacing before the fourth option. */
     .anex-more-options > summary + & {margin-top:0}
