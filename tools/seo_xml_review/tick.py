@@ -17,9 +17,8 @@ TIMERS = {
     'audit': ('2026-12-12T00:05:00Z', 86400),
 }
 DB = Path('/workspace/work/seo-timer/receipts.sqlite3')
-# The :30 QA timer can be delivered at the start of its scheduled minute.
-# Its preceding slot has already expired (600 - 30 > STALE).
-SEARCH3_EARLY = 30
+# Dispatch may precede the anchor. Never overlap the preceding admission window.
+EARLY_SECONDS = 30
 
 
 def unix(value):
@@ -35,7 +34,7 @@ def identify(lane, started, upcoming, native, scheduled, now):
     origin = int(unix(anchor))
     seen = unix(started)
     slot = origin + int((seen-origin)//period)*period
-    if lane == 'search3' and slot+period-seen <= SEARCH3_EARLY:
+    if period - EARLY_SECONDS > STALE and slot+period-seen <= EARLY_SECONDS:
         slot += period
     # peek may still report this slot as next while dispatching it.
     if slot < origin or unix(upcoming) not in (slot, slot+period):
@@ -62,7 +61,7 @@ def ledger(path):
 def transact(db, lane, action, run=None, result=None, started=None, upcoming=None,
              native=None, scheduled=None, now=None):
     # Never sleep with a write lock. Revalidate time and ownership after waking.
-    if action == 'begin' and lane == 'search3' and now is None and started and upcoming:
+    if action == 'begin' and now is None and started and upcoming:
         start = time.time()
         target = identify(lane, started, upcoming, native, scheduled, start)['slot']
         if target > start:

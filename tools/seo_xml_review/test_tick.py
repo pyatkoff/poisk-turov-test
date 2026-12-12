@@ -81,11 +81,33 @@ class TimerTest(unittest.TestCase):
                 transact(self.db, 'search3', 'begin', started=stamp(s+delta), upcoming=stamp(nxt),
                          native=native, scheduled=scheduled, now=now)
         self.assertFalse(transact(self.db, 'search3', 'history')['recent'])
+
+    def test_early_boundaries_all_lanes(self):
         for lane, (anchor, period) in TIMERS.items():
-            if lane != 'search3':
-                t = int(unix(anchor))+period
-                with self.assertRaises(Stop):
-                    identify(lane, stamp(t-20), stamp(t), None, None, t)
+            t = int(unix(anchor))+period
+            for nxt in (t,t+period):
+                with self.subTest(lane=lane, nxt=nxt):
+                    self.assertEqual(identify(lane,stamp(t-30),stamp(nxt),None,None,t)['slot'],t)
+                    self.assertEqual(identify(lane,stamp(t-1),stamp(nxt),'id',stamp(t),t)['slot'],t)
+                    with self.assertRaises(Stop):
+                        identify(lane,stamp(t-31),stamp(nxt),None,None,t)
+                    with self.assertRaises(Stop):
+                        identify(lane,stamp(t-1),stamp(nxt),'id',stamp(t-period),t)
+
+    def test_development_0849_dispatch_and_duplicate(self):
+        s = int(unix('2026-12-12T08:49:00Z'))
+        started = '2026-12-12T08:48:52.501852+00:00'
+        def waiting(seconds):
+            self.assertEqual(seconds, 4)
+            self.assertFalse(self.db.in_transaction)
+        with patch('tick.time.time', side_effect=[s-4, s]), patch('tick.time.sleep', waiting):
+            row = transact(self.db,'development','begin',started=started,
+                           upcoming='2026-12-12T10:59:00+02:00')
+        self.assertEqual((row['slot'],row['lag_ms'],row['observed_start']), (s,-7498,started))
+        self.assertEqual(row['deadline_utc'], '2026-12-12T08:54:52+00:00')
+        transact(self.db,'development','idle',run=row['run'],result='OK',now=s+10)
+        with self.assertRaisesRegex(Stop,'replayed'):
+            transact(self.db,'development','begin',started=stamp(s+1),upcoming=stamp(s+600),now=s+12)
 
     def test_search3_early_winner_blocks_late_duplicate_and_preserves_series(self):
         s = self.slot+30
