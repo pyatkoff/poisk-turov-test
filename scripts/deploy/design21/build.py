@@ -129,6 +129,13 @@ def build(source: Path, target: Path, *, local_candidate=False):
             files[offers].decode(), '${I(f.operator)}',
             '<span class="at21-operator">Туроператор <b>${m(f.operator)}</b></span>',
         ).encode()
+        # Preserve the donor's offer rendering and all delegated handlers.
+        # Only the opt-in candidate changes how the resulting HTML is mounted.
+        rooms = 'visual-search/hotel-details-v1.js'
+        helper = (HERE / 'candidate/room-press.js').read_text(encoding='utf-8')
+        markup = once(files[rooms].decode(), 'P.innerHTML=B+C.map',
+                      '\n' + helper + '\nrenderRoomCards(P,B+C.map')
+        files[rooms] = once(markup, "</p>');if(F.length)", "</p>'));if(F.length)").encode()
         files['visual-search/ui.js'] += b'\n' + (HERE / 'candidate/cards.js').read_bytes()
         files['visual-search/ui.js'] += b'\n' + (HERE / 'candidate/groups.js').read_bytes()
         files['visual-search/flights.js'] = (HERE / 'candidate/flights.js').read_bytes()

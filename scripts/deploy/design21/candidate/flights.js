@@ -654,11 +654,11 @@
     body.addEventListener('change', reset, true);
     dialog.addEventListener('close', reset);
     window.addEventListener('resize', reset);
-    return () => {
+    return listChanged => {
       const cards = body.querySelector('.hotel-room-cards');
       const next = cards?.querySelector(selected);
       if (!next) return reset();
-      if (next === button) return capture();
+      if (next === button && !listChanged) return capture();
       const saved = point;
       if (!saved?.key || saved.cards !== cards || next.dataset.key !== saved.key ||
           next.getAttribute('aria-label') !== saved.label) {
@@ -783,7 +783,9 @@
     // Search3 replaces the contents of #modal-body on every quote or dialog change.
     // Observe just this boundary, never the whole search results tree.
     new MutationObserver(records=>{
-      if (!records.some(r=>r.target===body || [...r.addedNodes].some(n=>n.nodeType===1&&
+      // A pressed room can stay connected while a sibling disappears.
+      const roomsChanged = records.some(r=>r.target.matches?.('.hotel-room-cards'));
+      if (!roomsChanged && !records.some(r=>r.target===body || [...r.addedNodes].some(n=>n.nodeType===1&&
         (n.matches('.room-offer-list,.anex-pair-option,.room-offer-choice')||n.querySelector('.room-offer-list,.anex-pair-option'))))) return;
       if (pending && !pending.list.isConnected) {
         const {point} = pending;
@@ -798,7 +800,7 @@
       pending = null;
       body.classList.remove('at21-pricing');
       drawInPlace(body);
-      if (refreshRoom) refreshRoom();
+      if (refreshRoom) refreshRoom(roomsChanged);
       if (captureViewport) queueMicrotask(captureViewport);
       const list = body.querySelector('.anex-package-options');
       if (list && dialog?.querySelector('#modal-footer .at21-calculating:disabled')) {
