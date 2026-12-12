@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'a674d1263c0795b4ae935c61089b55bef4318abe'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '6d1a16adf5d1e64c0c04a38145dc7699e0926a66'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -177,7 +177,7 @@ jobs:
               exit(2);
           }
           EXACT_PHP
-          printf '6be8fbd1fdbb71e34e702b40698c8ee5b58a7337c46c4f1c743895d89883dcd0' 'c1de249060734f1bfaa71cf859eb86440c1e2560310f2e46a57ed4befb7425a2' "$source_file" | sha256sum --check --status
+          printf '%s  %s\n' '6be8fbd1fdbb71e34e702b40698c8ee5b58a7337c46c4f1c743895d89883dcd0' "$source_file" | sha256sum --check --status
           php -l "$source_file" >/dev/null
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=2)
           ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'exec timeout 210 /usr/bin/php -d display_errors=0 -d log_errors=0' < "$source_file"
