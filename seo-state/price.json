@@ -2,17 +2,22 @@
   "lane": "price",
   "last": {
     "deadline_utc": "2026-12-12T14:09:27+00:00",
+    "elapsed_s": 60,
+    "finish_utc": "2026-12-12T14:04:27+00:00",
     "lag_s": 27,
+    "over_budget": false,
+    "result": "price:acb7c5d5045c38345c8a9c2b2be5f928b717a2d3:16619267425-16618697444. 48979756515 workflow_run 13:28 UTC. daily=priceDate 12.12, obsHotels=0 #5492. 1589 TVID, 888/240/461, 10617 дней. PRICE +46131 partial. Нет schedule 13:11.",
     "run": "worker-c1ef8a3007e56055da8940910d6451d9",
     "slot": 1797084180,
     "start_utc": "2026-12-12T14:03:27+00:00",
     "started": 1797084207,
-    "status": "running",
+    "status": "done",
     "task": "price:acb7c5d5045c38345c8a9c2b2be5f928b717a2d3:16619267425-16618697444"
   },
   "seen": [
     "8f1482567d26f86c097635e40bb81fbdc1c18dd2af9b66f425c793febebb96cb",
-    "530ce2aa32d2378b2939fc7722dede9f8b61a65089031fe295d434d5d9f67794"
+    "530ce2aa32d2378b2939fc7722dede9f8b61a65089031fe295d434d5d9f67794",
+    "1ef2696472b12131e1496643dab75159d36f7e5af85e783f2b26b9f9973ff7eb"
   ],
   "version": 1
 }
