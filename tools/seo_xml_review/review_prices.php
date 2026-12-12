@@ -4,8 +4,16 @@ if (PHP_SAPI !== 'cli') exit(1);
 require_once 'seo-offer-snapshot-v1.php';
 require_once 'data/price-segment-v1.php';
 
-// Read only recent observations missing from the daily materialization. A raw
-// observation is evidence for a day, never a quote or a completed rollup.
+// A daily snapshot taken during the current day is incomplete. Read the
+// whole current day so the median and distinct search count remain exact.
+// Include yesterday only when it is missing from the end of the daily series.
+function reviewObservationStart(string $asOf, ?string $latestDaily): string
+{
+    $today = substr($asOf, 0, 10);
+    $yesterday = (new DateTimeImmutable($today))->modify('-1 day')->format('Y-m-d');
+    return $latestDaily !== null && $latestDaily >= $yesterday ? $today : $yesterday;
+}
+
 function reviewRecent(PDO $db, array $ids, string $now, string $from): array
 {
     $wanted = array_fill_keys($ids, true);
@@ -81,10 +89,8 @@ $db=v2_data_db();
 $db->exec('START TRANSACTION READ ONLY');
 $now=$db->query('SELECT NOW()')->fetchColumn();
 $latestDaily = $db->query('SELECT MAX(price_date) FROM tour_price_daily_exact WHERE price_date<=CURDATE()')->fetchColumn();
-$today = new DateTimeImmutable(substr($now,0,10));
-$from = $today->modify('-1 day')->format('Y-m-d');
-if ($latestDaily) $from = max($from, (new DateTimeImmutable($latestDaily))->modify('+1 day')->format('Y-m-d'));
-$recent = $from <= $today->format('Y-m-d') ? reviewRecent($db,$ids,$now,$from) : [];
+$from = reviewObservationStart($now, $latestDaily ?: null);
+$recent = reviewRecent($db, $ids, $now, $from);
 $history = $db->prepare("SELECT hotel_id, departure_id, departure_date, nights, meal_id, room_id,
     room_type, operator_id, price, adults, children_count, child_ages_signature, currency,
     DATE(observed_at) AS price_date, search_id FROM tour_price_observations FORCE INDEX(idx_price_hotel_date)
