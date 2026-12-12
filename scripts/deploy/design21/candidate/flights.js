@@ -641,11 +641,17 @@
   function followViewport(body, dialog) {
     let width = innerWidth, landscape = innerWidth > innerHeight;
     let point, adjusted, settling;
+    function sideBySide(target) {
+      const [out,back] = target.closest('.anex-pair-option')?.querySelectorAll('.anex-package-leg') || [];
+      if (!back) return;
+      const a = out.getBoundingClientRect(), b = back.getBoundingClientRect();
+      if (a.width && b.width) return a.right <= b.left;
+    }
     function capture() {
       if (settling || width !== innerWidth || !dialog.open) return;
       if (adjusted === body.scrollTop && point?.list.isConnected) return;
       if (adjusted != null && point?.pending && !point.list.isConnected && reconnect()) {
-        restore();
+        restore(point.reflow);
         return;
       }
       adjusted = point = null;
@@ -660,12 +666,14 @@
       const at = y => document.elementFromPoint(box.left + box.width/2, y)?.closest('.anex-pair-option');
       const row = at(centre);
       const below = at(centre + Math.min(80,box.height/3));
+      const centred = [];
       let target, distance = Infinity;
       for (const card of new Set([row,below])) {
         if (!card || !list.contains(card)) continue;
         for (const el of card.querySelectorAll('input,.at21-segment')) {
           const r = el.getBoundingClientRect();
           if (!r.height || r.top >= box.bottom || r.bottom <= box.top) continue;
+          if (r.top <= centre && centre <= r.bottom && el.matches('.at21-segment')) centred.push(el);
           const gap = Math.abs(r.top + r.height/2 - centre);
           if (gap < distance) {target=el;distance=gap;}
         }
@@ -682,7 +690,9 @@
       // Distinguish a break between cards from a centred flight. Keep
       // the same target for the return trip and across a quote refusal.
       const boundary = target.matches('input') && top > box.height / 2;
-      point = {list,target,width,atPrice,top,boundary,
+      const columns = sideBySide(target);
+      const peer = columns && centred.includes(target) && centred.find(el=>el!==target);
+      point = {list,target,width,atPrice,top,boundary,columns,peer,
         query:location.search,pending:body.classList.contains('at21-pricing'),
         filter:picker.select?.value,open:picker.details?.open,choice:list.querySelector('input:checked')};
     }
@@ -698,10 +708,13 @@
       const id = row.querySelector('input').value;
       const radio = [...list.querySelectorAll('input')].find(el=>el.value===id);
       if (!radio) return false;
-      const index = [...row.querySelectorAll('.at21-segment')].indexOf(point.target);
-      const target = index < 0 ? radio : radio.closest('.anex-pair-option').querySelectorAll('.at21-segment')[index];
+      const oldSegments = [...row.querySelectorAll('.at21-segment')];
+      const segments = radio.closest('.anex-pair-option').querySelectorAll('.at21-segment');
+      const index = oldSegments.indexOf(point.target);
+      const target = index < 0 ? radio : segments[index];
+      const peer = segments[oldSegments.indexOf(point.peer)];
       if (!target) return false;
-      Object.assign(point,{list,target,choice:list.querySelector('input:checked'),pending:false});
+      Object.assign(point,{list,target,peer,choice:list.querySelector('input:checked'),pending:false});
       return true;
     }
     function cancel() {
@@ -710,7 +723,7 @@
       width = innerWidth;
       landscape = innerWidth > innerHeight;
     }
-    function restore() {
+    function restore(reflow = false) {
       if (point?.pending && !point.list.isConnected) reconnect();
       const picker = pickers.get(point?.list);
       if (!picker || !dialog.open || point.query !== location.search || !body.contains(point.target) ||
@@ -742,6 +755,19 @@
           if (start + rect.height <= box.height - 2) top = Math.max(top, start);
         }
       }
+      point.columns = sideBySide(point.target);
+      point.reflow = reflow;
+      // The reading line can cross two flights. Keep both in view when
+      // stacking them, without changing the selected pair or its filter.
+      if (reflow && !point.columns && point.peer && row.contains(point.peer)) {
+        const other = point.peer.getBoundingClientRect();
+        const low = Math.max(0, rect.top - other.top);
+        const high = box.height - (Math.max(rect.bottom,other.bottom) - rect.top);
+        if (low <= high) {
+          const inset = Math.min(8,(high-low)/2);
+          top = Math.max(low+inset,Math.min(high-inset,top));
+        }
+      }
       if (point.atPrice) body.scrollTop = body.scrollHeight;
       else body.scrollTop += rect.top - box.top - top;
       adjusted = body.scrollTop;
@@ -755,6 +781,14 @@
       width = innerWidth;
       if (!point) {landscape = innerWidth > innerHeight;return;}
       if (landscape === (innerWidth > innerHeight)) {
+        const columns = sideBySide(point.target);
+        if (columns != null && point.columns != null && columns !== point.columns) {
+          restore(true);
+          return;
+        }
+        // The drag can continue past the column change. Keep the original
+        // reading point until the user scrolls or interacts with the list.
+        if (point.reflow && adjusted === body.scrollTop && point.list.isConnected) return;
         settling = setTimeout(()=>{settling = adjusted = null;capture();},600);
         return;
       }
