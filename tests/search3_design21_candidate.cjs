@@ -158,17 +158,27 @@ async function checkSelectionSummary(browser) {
   const fallback = 'Рейс пока не выбран';
   const hint = 'Перелёт — в деталях тура';
   const key = 'anex%3Atest';
-  const panel = (text, selected = key, offer = selected) =>
+  const warning = 'Цена и условия требуют проверки';
+  const source = 'Цена из выдачи · требует проверки';
+  const labels = (caption, status, amount) =>
+    `<span>${caption}</span><strong>${amount}</strong><small>${status}</small>`;
+  const panel = (text, selected = key, offer = selected, price = labels(warning,source,'123 000 ₽')) =>
     `<section class="current-card-selection" data-selected-key="${selected}">
       <button data-card-selection="true" data-action="offer" data-key="${offer}">123 000 ₽</button>
+      <div class="card-selection-price">${price}</div>
       <div class="card-selection-trip"><p>26 дек</p><p>${text}</p></div>
     </section>`;
   const card = html => `<article class="hotel-card">${html}</article>`;
   await page.setContent('<main id="cards">'+card(panel(fallback))+'</main>');
   const lines = page.locator('.card-selection-trip p:last-child');
+  const prices = page.locator('.card-selection-price');
+  const priceText = () => prices.evaluateAll(nodes => nodes.map(node => [...node.children].map(el => el.textContent)));
+  const revised = ['Цена из поиска', '123 000 ₽', 'Проверка цены и условий — в\u00a0деталях'];
+  const original = [warning, '123 000 ₽', source];
   const button = await page.locator('button').elementHandle();
   await page.addScriptTag({path:path.join(root,'candidate/cards.js')});
   assert.deepEqual(await lines.allTextContents(),[hint]);
+  assert.deepEqual(await priceText(),[revised]);
   assert.ok(await button.evaluate(el => el === document.querySelector('button') && el.textContent === '123 000 ₽'));
   const itinerary = 'SU 422 · 10:25';
   const alert = 'Срок действия цены истёк';
@@ -180,10 +190,23 @@ async function checkSelectionSummary(browser) {
   await page.locator('#cards').evaluate((el,html) => { el.innerHTML = html; },controls.map(card).join(''));
   assert.deepEqual(await lines.allTextContents(),[hint,itinerary,alert,fallback,fallback,fallback,fallback]);
   assert.equal(await page.locator('mark').count(),1);
+  assert.deepEqual(await priceText(),[revised,revised,revised,original,original,revised,original]);
   for (const text of [itinerary,fallback,fallback]) {
     await page.locator('section').first().evaluate((el,html) => { el.outerHTML = html; },panel(text));
     assert.equal(await lines.first().textContent(),text === itinerary ? itinerary : hint);
     assert.equal(await lines.count(),controls.length);
+    assert.deepEqual((await priceText())[0],revised);
+  }
+  for (const [caption,status,amount = '123 000 ₽'] of [
+    [warning,source,'Уточняется'],
+    ['За всех туристов',source], [warning,'Цена из выдачи · не подтверждена'],
+    [warning,'Доплата за младенца уточняется'], [warning,'Цена после актуализации'],
+    [warning,'<b>'+source+'</b>'], ['<b>'+warning+'</b>',source]
+  ]) {
+    const price = labels(caption,status,amount);
+    const html = panel(fallback,key,key,price);
+    await page.locator('#cards').evaluate((el,html) => { el.innerHTML = html; },html);
+    assert.equal(await prices.innerHTML(),price);
   }
   await page.close();
   console.log('PASS ANEX selection summary, refresh and provider isolation');
