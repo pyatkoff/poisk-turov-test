@@ -47,9 +47,29 @@
             top:bounds.top + scrollY, bottom:bounds.bottom + scrollY};
   }
 
-  // Follow an already visible result only for insertions above it. Previously
-  // displayed hotels must still be in the same order through the reading point.
-  function insertionShift(before, after, readingTop, startY) {
+  // If only the lower edge of a placeholder remains below the sticky header,
+  // keep that edge fixed. Never scroll its visible centre out of view.
+  const pastPhoto = (strip, top) => strip && strip.bottom - strip.height / 2 <= top;
+
+  // Check rows independently so unrelated height changes cannot cancel out.
+  function rowGrowth(before, after, id, readingTop) {
+    const old = before.rows.get(id), row = after.rows.get(id);
+    const strip = before.missing.get(id);
+    let extra = 0;
+    if (strip && !after.missing.has(id)) {
+      if (!pastPhoto(strip, readingTop)) return null;
+      const gallery = document.getElementById(id)?.querySelector('.hotel-photos:not(.photo-unavailable)');
+      if (!gallery) return null;
+      extra = gallery.getBoundingClientRect().height - strip.height;
+      if (extra <= 0) return null;
+    }
+    const change = (row.bottom - row.top) - (old.bottom - old.top);
+    return Math.abs(change - extra) <= 1 ? extra : null;
+  }
+
+  // A single results batch can insert hotels and fill in missing photos.
+  // Only follow a stable prefix of the old list through the reading point.
+  function batchShift(before, after, readingTop, startY) {
     if (!before.pending || !before.rows.size || !after.rows.size ||
         before.rows.size !== before.ids.length || after.rows.size !== after.ids.length) return 0;
     const bar = document.querySelector('.mobile-bottom')?.getBoundingClientRect();
@@ -60,30 +80,41 @@
     for (const [id, row] of before.rows) {
       if (row.bottom <= readingTop || row.top >= end) continue;
       if (id === focus) { anchor = id; break; }
-      if (row.top <= middle && row.bottom >= middle) anchor = id;
+      // In a gap, keep the preceding visible row as the reading point.
+      if (row.top <= middle) anchor = id;
     }
     if (!anchor || anchor === before.ids[0] || !after.rows.has(anchor)) return 0;
-    let kept = 0, inserted = 0;
+    let kept = 0, inserted = 0, growth = 0;
     for (const [index,id] of after.ids.entries()) {
       if (id === anchor) break;
       if (before.rows.has(id)) {
         if (id !== before.ids[kept++]) return 0;
+        const extra = rowGrowth(before, after, id, readingTop);
+        if (extra === null) return 0;
+        growth += extra;
       } else {
         inserted += after.rows.get(after.ids[index+1]).top - after.rows.get(id).top;
       }
     }
-    if (!inserted || before.ids[kept] !== anchor) return 0;
+    if (before.ids[kept] !== anchor) return 0;
+    // When the reader is already below the anchor's own photo, preserve
+    // the text and action beneath it, not the off-screen top of the card.
+    const own = pastPhoto(before.missing.get(anchor), readingTop)
+      ? rowGrowth(before, after, anchor, readingTop) : 0;
+    if (own === null || !(inserted || growth || own)) return 0;
     const shift = after.rows.get(anchor).top - before.rows.get(anchor).top;
     const listMove = after.top - before.top;
-    if (Math.abs(shift - listMove - inserted) > 1) return 0;
+    if (Math.abs(shift - listMove - inserted - growth) > 1) return 0;
 
     // The last batch may also collapse the progress banner. Depending on frame
     // timing, native scroll anchoring may already have absorbed that movement.
     const nativeMove = scrollY - startY;
     const finished = !after.pending && listMove < 0;
     if (Math.abs(listMove) > 1 && !finished) return 0;
-    if (nativeMove && !(finished && Math.abs(nativeMove - listMove) <= 1)) return 0;
-    return shift - nativeMove;
+    // Restoring keyboard focus may round the scroll offset by one CSS pixel.
+    const rounded = focus === anchor && Math.abs(nativeMove) <= 1;
+    if (nativeMove && !rounded && !(finished && Math.abs(nativeMove - listMove) <= 1)) return 0;
+    return shift + own - nativeMove;
   }
 
   const layout = new ResizeObserver(() => {
@@ -102,7 +133,7 @@
       const startY = before.startY ?? lastY;
       if (startY <= before.top || startY >= before.bottom ||
           performance.now() - (before.lastMove ?? lastMove) < 100) return;
-      const shift = insertionShift(before, prior, startY + covered, startY);
+      const shift = batchShift(before, prior, startY + covered, startY);
       if (shift > 1) {
         window.scrollBy({top:shift,behavior:'instant'});
         lastY = scrollY;

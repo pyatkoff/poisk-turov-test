@@ -101,20 +101,28 @@ async function offlinePage(browser,width,height,scale,fixture) {
 }
 
 async function checkInsertion(browser,width,height,mode) {
+  const edge = mode==='mixed-edge';
+  const own = edge || mode==='mixed-own';
+  const focused = own || mode==='focus' || mode==='mixed-finish';
+  const filtered = own || mode==='finish' || mode==='mixed-finish';
+  const mixed = mode.startsWith('mixed');
+  const moving = mode==='moving' || mode==='mixed-moving';
+  const photoId = own ? 1813 : filtered ? 2123 : 1783;
   // Supply the recorded offers in two batches without altering a single price.
   const line = "emit({type: 'results', hotels: clone(selectedRows(s))});";
   assert.ok(adapter.includes(line));
   const fixture = adapter.replace(line,`
       const inventory = clone(selectedRows(s));
-      emit({type:'results',hotels:clone(inventory.slice(0,-150))});
+      const initial = clone(inventory.slice(0,-150));
+      if (${mixed}) initial.find(h=>h.id===${photoId}).photos=[];
+      emit({type:'results',hotels:initial});
       await new Promise(resolve=>{window.moreOffers=resolve;});
       emit({type:'results',hotels:inventory});
-      if (${mode!=='finish'}) await new Promise(resolve=>{window.endSearch=resolve;});
+      if (${!filtered}) await new Promise(resolve=>{window.endSearch=resolve;});
   `);
   const {page,errors} = await offlinePage(browser,width,height,16,fixture);
   await page.goto(origin+prefix+'poisk-turov/');
   await page.waitForFunction(()=>!!window.moreOffers);
-  const filtered = mode==='finish';
   if (filtered) {
     if (width<=1100) await page.locator('[data-action=filters]:visible').first().click();
     await page.locator('#filter-panel [data-action=star][data-value="3"]').click();
@@ -128,18 +136,34 @@ async function checkInsertion(browser,width,height,mode) {
   const ids = await list(), id = ids[2];
   const card = page.locator('#'+id), button = card.locator('.hotel-price > .primary');
   await card.evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}));
-  if (mode==='focus') await button.focus();
+  const gallery = page.locator('#hotel-'+photoId+' .hotel-photos');
+  if (mixed) await page.locator('#hotel-'+photoId+' .photo-unavailable').waitFor();
+  if (focused) await button.focus();
+  if (own) {
+    assert.equal(id,'hotel-'+photoId);
+    await gallery.evaluate((e,offset)=>{
+      const edge = document.getElementById('compact-search').getBoundingClientRect().bottom;
+      scrollBy({top:e.getBoundingClientRect().bottom-edge+offset,behavior:'instant'});
+    },edge ? -20 : 12);
+  }
   await page.waitForTimeout(220);
+  const strip = mixed && await gallery.boundingBox();
+  if (mixed) {
+    const header = await page.locator('#compact-search').boundingBox();
+    const visible = strip.y+strip.height-header.y-header.height;
+    if (edge) assert.ok(Math.abs(visible-20)<=1,'expected bottom edge of placeholder');
+    else assert.ok(visible<=0,'expected a hidden placeholder');
+  }
   const point = await button.evaluate(e=>{
     const r=e.getBoundingClientRect();
     return {x:r.x+r.width/2,y:r.y+r.height/2,scroll:scrollY};
   });
   const hit = ()=>button.evaluate((e,p)=>e.contains(document.elementFromPoint(p.x,p.y)),point);
   assert.ok(await hit(),'original target not visible');
-  await page.evaluate(m=>{
-    if (m==='moving') scrollTo({top:scrollY+32,behavior:'instant'});
+  await page.evaluate(scrolling=>{
+    if (scrolling) scrollTo({top:scrollY+32,behavior:'instant'});
     window.moreOffers();
-  },mode);
+  },moving);
   if (filtered) await page.locator('#search-status [data-action=stop-search]').waitFor({state:'hidden'});
   else await page.waitForFunction(()=>!!window.endSearch);
   await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
@@ -147,7 +171,12 @@ async function checkInsertion(browser,width,height,mode) {
   assert.equal(updated.indexOf(id),filtered?4:3,'new cheaper hotels must appear before the reader');
   assert.equal(page.url(),url);
   assert.equal(await page.inputValue('#sort'),'price');
-  if (mode==='moving') {
+  if (mixed) {
+    const now = await gallery.boundingBox();
+    assert.ok(now.height-strip.height>100,'no late gallery');
+    if (own) assert.ok(Math.abs(now.y+now.height-strip.y-strip.height)<=1,'photo edge moved');
+  }
+  if (moving) {
     assert.equal(await page.evaluate(()=>scrollY),point.scroll+32,'manual scrolling interrupted');
   } else {
     const dy = await button.evaluate((e,y)=>{
@@ -156,7 +185,7 @@ async function checkInsertion(browser,width,height,mode) {
     },point.y);
     assert.ok(Math.abs(dy)<=1,'CTA moved by '+dy+' px');
     assert.ok(await hit(),'old screen coordinates no longer hit the same tour');
-    if (mode==='focus') assert.ok(await button.evaluate(e=>document.activeElement===e));
+    if (focused) assert.ok(await button.evaluate(e=>document.activeElement===e));
   }
   if (!filtered) await page.evaluate(()=>window.endSearch());
   assert.deepEqual(errors,[]);
@@ -215,7 +244,9 @@ async function check(browser,width,height,scale) {
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
-    for (const size of [[390,844,'price'],[430,932,'finish'],[1280,720,'finish'],
+    for (const size of [[430,932,'mixed-edge'],[390,844,'mixed-own'],
+                        [390,844,'mixed'],[430,932,'mixed-finish'],[390,844,'mixed-moving'],
+                        [390,844,'price'],[430,932,'finish'],[1280,720,'finish'],
                         [1440,900,'focus'],[390,844,'moving']]) {
       await checkInsertion(browser,...size);
     }
