@@ -1,6 +1,15 @@
 {
   "lane": "development",
-  "last": null,
+  "last": {
+    "deadline_utc": "2026-12-12T00:17:23+00:00",
+    "lag_s": 0,
+    "run": "accept-ed2e56e5ce52493eb2da7af64049600c",
+    "slot": 1797034283,
+    "start_utc": "2026-12-12T00:11:23+00:00",
+    "started": 1797034283,
+    "status": "running",
+    "task": "cross-host-guard-20261212"
+  },
   "seen": [],
   "version": 1
 }
