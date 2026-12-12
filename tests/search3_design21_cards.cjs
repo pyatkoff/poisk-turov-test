@@ -576,6 +576,76 @@ async function checkBrief(browser, mobile, origin='Москва') {
     return !header.classList.contains('at21-brief') && header.getBoundingClientRect().bottom===start;
   },mobile);
   assert.ok(fallback);
+  if (!mobile && origin==='Санкт-Петербург') {
+    // A long destination can wrap in both the summary and the hotel.
+    // Verify actual pointer targets before Playwright can scroll them into view.
+    const wrapped = await page.evaluate(async ()=>{
+      const frame = ()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
+      const header = document.querySelector('#compact-search');
+      const route = header.querySelector('strong');
+      const edit = header.querySelector('button');
+      const card = document.querySelector('article');
+      const entry = card.querySelector('[data-card-entry]');
+      let panel = card.querySelector('section');
+      panel.classList.remove('at21-resume');
+      const clean = panel.cloneNode(true);
+      entry.insertAdjacentHTML('beforebegin',`
+        <div class="hotel-photos"><div class="hotel-image-wrap"><button>Фото</button></div></div>
+        <div class="hotel-info-top" style="min-height:580px">Отель</div>`);
+      const photo = card.querySelector('.hotel-image-wrap');
+      const box = el=>el.getBoundingClientRect();
+      const exposed = el=>{
+        const r = box(el);
+        return [2,r.height/2,r.height-2].every(d=>el.contains(document.elementFromPoint(r.x+r.width/2,r.y+d)));
+      };
+      const result = [];
+      for (const repaint of [false,true]) {
+        route.textContent = repaint ? 'Санкт-Петербург → Турция' : 'Санкт-Петербург → Объединённые Арабские Эмираты';
+        panel.replaceWith(clean.cloneNode(true));
+        panel = card.querySelector('section');
+        await frame();
+        scrollBy({top:box(panel).bottom-(repaint?123:59),behavior:'instant'});
+        await frame();
+        const y = scrollY, top = box(card).top, end = box(photo).bottom;
+        entry.click();
+        dispatchEvent(new PopStateEvent('popstate'));
+        await frame();
+        if (repaint) {
+          route.textContent = 'Санкт-Петербург → Объединённые Арабские Эмираты';
+          panel.replaceWith(clean.cloneNode(true));
+          panel = card.querySelector('section');
+          scrollBy({top:150,behavior:'instant'});
+          requestAnimationFrame(()=>scrollTo({top:y,behavior:'instant'}));
+          await frame();
+          await frame();
+        }
+        const button = panel.querySelector('button');
+        const first = exposed(button);
+        // The gallery can also move the hotel down before restoring scroll.
+        panel.replaceWith(clean.cloneNode(true));
+        panel = card.querySelector('section');
+        scrollBy({top:-76,behavior:'instant'});
+        requestAnimationFrame(()=>scrollTo({top:y,behavior:'instant'}));
+        await frame();
+        await frame();
+        const restored = panel.querySelector('button');
+        const second = exposed(restored);
+
+        restored.click();
+        dispatchEvent(new PopStateEvent('popstate'));
+        await frame();
+        result.push({
+          visible:first && second && exposed(restored) && exposed(edit) && exposed(route) && exposed(route.nextElementSibling),
+          stable:y===scrollY && box(card).top===top && Math.abs(box(photo).bottom-end)<=1,
+          space:box(restored).bottom<=box(photo).top && box(photo).height>=200 && box(restored).top>=box(header).bottom
+        });
+      }
+      return result;
+    });
+    for (const sample of wrapped) assert.deepEqual(sample,{visible:true,stable:true,space:true},JSON.stringify(wrapped));
+    await page.setViewportSize({width:1100,height:720});
+    await page.waitForFunction(()=>!document.querySelector('.at21-above-photo'));
+  }
   await page.close();
   console.log('PASS resume under search header',viewport);
 }
