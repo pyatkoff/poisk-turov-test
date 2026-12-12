@@ -623,15 +623,27 @@
   function followSelectedRoom(body, dialog) {
     const selected = '.room-offer-choice[aria-current="true"] [data-action="select-hotel-offer"]';
     let button, point, release;
+    function detailsOf(choice) {
+      const link = choice.closest('.room-offer-choice')?.querySelector('[data-action="offer"]');
+      return link?.dataset.key === choice.dataset.key ? link : null;
+    }
+    function visibleRect(action) {
+      const rect = action?.getBoundingClientRect();
+      if (!rect?.height) return null;
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return action.contains(hit) ? rect : null;
+    }
     function capture() {
       point = null;
       if (!button?.isConnected || !dialog.open || window.visualViewport?.scale > 1) return;
-      const rect = button.getBoundingClientRect();
-      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-      if (!rect.height || !button.contains(hit)) return;
+      // The sticky total can cover the selection while its details link
+      // is still in view. Measure the same action on both renders.
+      const choice = visibleRect(button);
+      const rect = choice || visibleRect(detailsOf(button));
+      if (!rect) return;
       point = {cards:button.closest('.hotel-room-cards'), key:button.dataset.key,
-        offset:rect.top + body.scrollTop, width:body.clientWidth,
-        label:button.getAttribute('aria-label')};
+        offset:rect.top + body.scrollTop, scroll:body.scrollTop, width:body.clientWidth,
+        details:!choice, label:button.getAttribute('aria-label')};
     }
     function reset() {
       button = point = null;
@@ -661,9 +673,15 @@
       // in content coordinates, so any intervening swipe is still applied.
       queueMicrotask(() => {
         if (button !== next || !next.isConnected) return;
-        if (!dialog.open || body.clientWidth !== saved.width || !next.offsetHeight) return reset();
-        const shift = next.getBoundingClientRect().top + body.scrollTop - saved.offset;
-        const target = body.scrollTop + Math.max(0, shift);
+        const anchor = saved.details ? detailsOf(next) : next;
+        if (!dialog.open || body.clientWidth !== saved.width || !anchor?.offsetHeight) return reset();
+        const shift = anchor.getBoundingClientRect().top + body.scrollTop - saved.offset;
+        // If a cheaper room disappears, the browser may already have
+        // clamped the old position to the shorter list. Count that movement
+        // once. Away from the end, keep any intervening user scroll.
+        const clamped = shift < 0 && body.scrollTop < saved.scroll &&
+          body.scrollTop >= body.scrollHeight - body.clientHeight - 0.5;
+        const target = Math.max(0, (clamped ? saved.scroll : body.scrollTop) + shift);
         // Removing the previous allowance can clamp scrollTop immediately.
         // Save the absolute destination first, even for an identical batch.
         release?.();

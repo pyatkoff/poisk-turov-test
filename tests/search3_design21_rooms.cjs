@@ -67,6 +67,25 @@ async function check(browser, width, mode) {
         key:document.elementFromPoint(before.left+10,before.top+70)?.dataset.key,
         first:cards.querySelector('button').dataset.key});
     }
+    if (mode==='withdraw') {
+      // Keep the last room while the cheaper one is withdrawn. At the
+      // bottom Chromium already compensates some or all of the lost height.
+      const first = room('new','B') + room('old','A');
+      // At 210 only the details action is still visible.
+      for (const distance of [0, 45, 140, 210]) {
+        cards.innerHTML = room('cheaper','C') + first + room('last','D');
+        await frame();
+        body.scrollTop = body.scrollHeight - body.clientHeight - distance;
+        await frame();
+        const top = selected().getBoundingClientRect().top;
+        const previous = body.scrollTop;
+        cards.innerHTML = first + room('last','D');
+        queueMicrotask(() => {body.scrollTop = previous;});
+        await frame();
+        steps.push({delta:selected().getBoundingClientRect().top-top,
+          moved:previous-body.scrollTop});
+      }
+    }
     cards.dispatchEvent(new Event('change',{bubbles:true}));
     return {delta, key:hit?.key, action:hit?.action, moved:scroll-y,
       extra:section.style.marginBottom, steps};
@@ -83,6 +102,8 @@ async function check(browser, width, mode) {
       assert.equal(step.key,'old');
       assert.ok(Math.abs(step.delta-(index===3?50:0))<=1,JSON.stringify(result.steps));
     }
+  } else if (mode==='withdraw') {
+    assert.deepEqual(result.steps, Array(4).fill({delta:0,moved:120}));
   } else assert.equal(result.moved,0,mode);
   console.log('PASS',width,mode);
 }
@@ -91,7 +112,7 @@ async function check(browser, width, mode) {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
     for (const width of [390,1280]) {
-      for (const mode of ['late','changed','removed','filter','offscreen']) await check(browser,width,mode);
+      for (const mode of ['late','withdraw','changed','removed','filter','offscreen']) await check(browser,width,mode);
     }
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});
