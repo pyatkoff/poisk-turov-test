@@ -209,6 +209,7 @@ async function checkRoomContext(page,list,width,longTerms) {
         note:note && visible(note.getBoundingClientRect()),
         ring:visible(button.getBoundingClientRect(),ring),
         price:visible(row.querySelector('.offer-price strong').getBoundingClientRect()),
+        operator:visible(row.querySelector('.at21-operator').getBoundingClientRect()),
         date:visible(row.querySelector('.offer-departure strong').getBoundingClientRect()),
         action:visible(button.getBoundingClientRect())
       };
@@ -216,13 +217,13 @@ async function checkRoomContext(page,list,width,longTerms) {
     // On the shortest phone the name and the action cannot fit together.
     const required = ['focused','suffix','price','date','action','ring'];
     if (width!==320) required.push('title');
-    if (longTerms) required.push('note');
+    if (longTerms) required.push('note','operator');
     for (const field of required) assert.ok(state[field],width+' '+key+' '+i+' '+field);
   }
 }
 
 async function check(browser,width,height,scale,countA,countB,touch=false,distant=false,names,roomContext) {
-  const longTerms = roomContext==='long';
+  const longTerms = roomContext==='long' || roomContext==='operator';
   const recorded = inventory(countA,countB,names);
   const page = await browser.newPage({viewport:{width,height},locale:'ru-RU',
     isMobile:width<760,hasTouch:width<760,reducedMotion:'reduce',serviceWorkers:'block'});
@@ -255,6 +256,18 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
   await page.evaluate(()=>document.fonts.ready.then(()=>true));
   if (roomContext) {
     if (longTerms) await useLongTerms(list);
+    if (roomContext==='operator') {
+      const name = await list.evaluate(container=>{
+        const title = document.querySelector('#modal-title').textContent;
+        document.querySelector('.offer-list-context p').textContent = title+' · 7 ночей · 2 взр.';
+        for (const label of container.querySelectorAll('.at21-operator b')) {
+          label.textContent = 'Длинное имя туроператора';
+        }
+        return title;
+      });
+      assert.equal(await page.getByRole('dialog',{name,exact:true}).count(),1);
+      assert.ok(await page.locator('.offer-list-context p').isVisible());
+    }
     await checkRoomContext(page,list,width,longTerms);
     assert.deepEqual(errors,[]);
     await page.close();
@@ -319,6 +332,7 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined});
   try {
+    await check(browser,320,568,32,3,3,false,false,null,'operator');
     for (const [w,h,size] of [[320,568,32],[761,568,32],[761,640,16],[761,641,24]]) {
       await check(browser,w,h,size,3,3,false,false,null,'long');
     }

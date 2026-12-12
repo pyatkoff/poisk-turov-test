@@ -620,6 +620,15 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
   #all-offers-list > .grouped-offer .offer-price strong {
     line-height:1.15;
   }
+  @media (max-width:383px) {
+    #all-offers-list > .grouped-offer .at21-operator {
+      line-height:1.25;
+    }
+    /* Reserve the header and a two-line action below the room suffix. */
+    #modal-body #all-offers-list > .grouped-offer .offer-price button[data-action="offer"]:focus-visible {
+      scroll-margin-block-start:clamp(8px,100dvh - 64px - 3.5rem,20rem);
+    }
+  }
   /* Leave the full outline visible below a multi-line hotel heading. */
   #all-offers-list > .grouped-offer .offer-price button[data-action="offer"]:focus-visible {
     scroll-margin-block-end:16px;
@@ -645,6 +654,21 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
 @container at21-rooms (width >= 24rem) {
   #all-offers-list > .grouped-offer .offer-price button[data-action="offer"]:focus-visible {
     scroll-margin-block:3rem min(7rem,33vh);
+  }
+}
+
+/* The complete hotel name is repeated above the filters. Limit only the
+   pinned heading, keeping its accessible name and the history title. */
+@media (max-width:383px) and (max-height:640px) {
+  html:not(.quality-text-200) #modal.offers-dialog:not(.tour-comparison-dialog):has(#modal-body > .offer-list-context > p) {
+    & .modal-header {
+      padding-block:6px;
+    }
+    & #modal-title {
+      white-space:nowrap;
+      overflow:hidden;
+      text-overflow:ellipsis;
+    }
   }
 }
 
