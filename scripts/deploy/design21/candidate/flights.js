@@ -705,7 +705,7 @@
     let press, notice, highlighted, shown, timer, anchor, late;
     const repeatWindow = 1500;
     const disclosureTails = new WeakMap();
-    let returnSpace, visit = 0;
+    let returnSpace, reading, visit = 0;
     // Compare the full description except for its displayed trailing amount.
     // A matching key alone is insufficient after a supplier refresh.
     function terms(offer) {
@@ -839,6 +839,7 @@
       if (extra > 0) tail.style.height = Math.max(0,tail.offsetHeight - extra) + 'px';
       disclosureTails.set(next.cards,tail);
       body.scrollTop = scroll;
+      return true;
     }
     // The modal stack saves the empty list shell and rebuilds its children
     // on Back. Tag only this visit, without retaining the old hotel tree.
@@ -870,7 +871,25 @@
     const cancelReturn = ()=>{ returnSpace = null; };
     dialog.addEventListener('close',cancelReturn);
     window.addEventListener('resize',cancelReturn);
+    function restoreReading(cards,saved) {
+      const view = context(cards);
+      if (Object.keys(view).some(k=>view[k] !== saved.view[k])) return;
+      const next = findOffer({...saved,cards});
+      if (sameOffer(saved,next) && !next.button.disabled && next.button.getClientRects().length &&
+          restoreDisclosureSpace(next,saved)) reading = {cards,saved};
+    }
     function restoreRoomReturn() {
+      // After Back a later batch can drop the spacer again. Track only the
+      // restored list, independently of the short repeat-tap protection.
+      if (reading) {
+        const {cards,saved} = reading;
+        if (dialog.open && body.contains(cards)) {
+          if (saved.tail.parentNode === cards) return;
+          reading = null;
+          return restoreReading(cards,saved);
+        }
+        reading = null;
+      }
       if (!returnSpace || !dialog.open) return;
       const cards = body.querySelector('.hotel-room-cards[data-at21-return]');
       if (!cards || disclosureTails.has(cards)) return;
@@ -878,12 +897,7 @@
       returnSpace = null;
       const id = cards.dataset.at21Return;
       delete cards.dataset.at21Return;
-      if (id !== saved.id) return;
-      const view = context(cards);
-      if (Object.keys(view).some(k=>view[k] !== saved.view[k])) return;
-      const next = findOffer({...saved,cards});
-      if (sameOffer(saved,next) && !next.button.disabled && next.button.getClientRects().length)
-        restoreDisclosureSpace(next,saved);
+      if (id === saved.id) restoreReading(cards,saved);
     }
     // A sibling-only update can rebuild every button. Keep the original
     // deadline and hit area until the visible offer actually changes.
@@ -906,7 +920,7 @@
       timer = setTimeout(forget,repeatWindow);
     });
     function forget() {
-      anchor = late = null;
+      reading = anchor = late = null;
       replacement.disconnect();
     }
     function expireReveal() {
@@ -994,6 +1008,7 @@
     body.addEventListener('wheel',forget,{passive:true});
     body.addEventListener('change',forget);
     body.addEventListener('scroll',()=>{
+      if (reading && Math.abs(body.scrollTop - reading.saved.scroll) > 1) reading = null;
       if (late && !late.until && Math.abs(body.scrollTop - late.scroll) > 1) forget();
     },{passive:true});
     window.addEventListener('pointerdown',event=>{

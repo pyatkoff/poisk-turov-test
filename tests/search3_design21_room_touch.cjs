@@ -107,7 +107,7 @@ async function checkGroup(page, send, mode) {
   }
   if (late) {
     await notice.waitFor({state:'detached',timeout:7000});
-    if (mode==='late-limit') {
+    if (mode==='late-limit' || mode==='late-reprice') {
       const body = page.locator('#modal-body');
       const stable = await button.boundingBox();
       const y = await body.evaluate(b=>b.scrollTop);
@@ -123,6 +123,14 @@ async function checkGroup(page, send, mode) {
       // The host saves an empty list shell when opening conditions.
       await body.evaluate(b=>b.insertAdjacentHTML('beforeend',
         '<nav hidden class="hotel-section-nav" data-hotel-id="501"></nav>'));
+      const refreshPrice = (key,price)=>body.evaluate((b,{key,price})=>{
+        const list = b.querySelector('.hotel-room-cards');
+        const room = list.querySelector('article').cloneNode(true);
+        const row = room.querySelector('[data-offer-key="' + key + '"]');
+        row.querySelector('strong').textContent = price + ' ₽';
+        row.querySelector('button').setAttribute('aria-label','Garden, ' + price + ' ₽');
+        list.replaceChildren(room);
+      },{key,price});
       for (const changed of [false,false,true]) {
         await body.evaluate((b,changed)=>{
           document.addEventListener('click',()=>{
@@ -149,8 +157,29 @@ async function checkGroup(page, send, mode) {
         else {
           assert.deepEqual(await button.boundingBox(),stable);
           assert.equal(await body.evaluate(b=>b.scrollTop),y);
+          // More results may arrive *after* Back. Rebuild the whole group
+          // twice, changing only B. A must still accept the next real tap.
+          for (const price of [96,97]) {
+            await refreshPrice('B',price);
+            assert.deepEqual(await button.boundingBox(),stable);
+            assert.equal(await body.evaluate(b=>b.scrollTop),y);
+            assert.equal(await body.evaluate(b=>b.scrollHeight-b.clientHeight),y);
+            assert.equal(await body.locator('.hotel-room-cards > [aria-hidden=true]').count(),1);
+            assert.equal(await notice.count(),0);
+          }
+          if (mode==='late-reprice') {
+            // Same key and geometry, but the offer being read has changed.
+            await refreshPrice('A',130);
+            assert.equal(await body.locator('.hotel-room-cards > [aria-hidden=true]').count(),0);
+            assert.ok(await body.evaluate(b=>b.scrollTop)<y);
+            assert.equal(await button.getAttribute('aria-label'),'Garden, 130 ₽');
+            assert.deepEqual(await page.evaluate(()=>actions),[]);
+            console.log('PASS grouped',mode);
+            return;
+          }
         }
       }
+      console.log('PASS grouped sibling refresh while reading after return');
       console.log('PASS grouped',mode);
       console.log('PASS grouped return twice and changed terms');
       return;
@@ -246,6 +275,7 @@ async function checkGroup(page, send, mode) {
       .hotel-room-cards{display:grid;gap:12px}summary{line-height:18px}
     `});
     await checkGroup(page,send,'late-limit');
+    await checkGroup(page,send,'late-reprice');
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});
