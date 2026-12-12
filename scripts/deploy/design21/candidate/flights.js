@@ -23,6 +23,22 @@
     return rows;
   }
 
+  // The labels are free text. Emphasize literal differences within one leg
+  // without asserting a transfer, airport identity or a change of terminal.
+  function compareCodes(arrival, departure) {
+    const code = /(?:^|\s)([A-Z]{3})$/u;
+    const left = arrival.textContent.match(code)?.[1];
+    const right = departure.textContent.match(code)?.[1];
+    if (!left || !right || left === right) return;
+    for (const field of [arrival, departure]) {
+      const text = field.firstChild;
+      const mark = document.createElement('span');
+      mark.className = 'at21-code';
+      mark.append(text.length === 3 ? text : text.splitText(text.length - 3));
+      field.append(mark);
+    }
+  }
+
   const slot = ['carrier','separator','from-time','separator','to-time',
                 'separator','origin','separator','destination','separator'];
   function enhance(host) {
@@ -47,6 +63,7 @@
     // name remain complete. No duplicate/hidden copy of the itinerary.
     const group = document.createDocumentFragment();
     let remaining = source;
+    let arrival;
     for (const fields of rows) {
       const row = document.createElement('span');
       row.className = 'at21-segment';
@@ -66,6 +83,8 @@
           suffix.append(remaining.splitText(cut));
           field.append(remaining, suffix);
         } else field.append(remaining);
+        if (isOption && slot[i] === 'origin' && arrival) compareCodes(arrival, field);
+        if (slot[i] === 'destination') arrival = field;
         remaining = tail;
         row.append(field);
       });
