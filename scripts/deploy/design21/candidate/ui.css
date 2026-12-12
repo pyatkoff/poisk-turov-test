@@ -132,6 +132,16 @@
   }
 }
 
+/* Allow the 52rem grid to fit at larger text sizes when the viewport
+   has room. Keep the host gutters, single fares and other steps intact. */
+@media (min-width:1100px) {
+  dialog.tour-dialog.tour-flight-editing:has(
+    .flight-summary > .anex-package-options > .anex-pair-option ~ .anex-pair-option
+  ) {
+    width:min(max(1000px,60rem),100% - 40px);
+  }
+}
+
 /* Compare the two directions of one fare on wide screens. Keep the
    original single column for unparsed routes and for larger text. */
 @container at21-flights (min-width: max(832px, 52rem)) {
