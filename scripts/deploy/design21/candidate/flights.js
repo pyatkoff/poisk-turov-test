@@ -260,6 +260,7 @@
     replacementPoints.set(list,{...point,top,anchor:anchored ? point.choice : point.anchor,
       byRow:anchored || point.byRow,failed:true,focused:false});
   }
+  const pricePrompt = 'Цена тура с этими рейсами требует расчёта';
   function failedQuote(body,footer,total) {
     const note = total?.querySelector('small');
     const selected = body.querySelector('.anex-pair-option input[name="anex-package-choice"]:checked');
@@ -281,7 +282,7 @@
     status.textContent = note.textContent;
     footer.prepend(status);
     const price = row.querySelector('.flight-option-price');
-    if (price?.textContent === 'Цена тура с этими рейсами требует расчёта') {
+    if (price?.textContent === pricePrompt) {
       price.textContent = 'Цена не подтверждена';
     }
   }
@@ -535,20 +536,38 @@
     }
   }
 
+  // Preserve the exact prompt for failedQuote. Only shorten it visually
+  // where the price follows both legs, far from the option heading.
+  function markPricePrompt(pair, caption) {
+    const price = pair.querySelector('.flight-option-price');
+    if (!price) return;
+    if (!caption || price.textContent !== pricePrompt) {
+      delete price.dataset.at21Prompt;
+      return;
+    }
+    if (!price.childElementCount) {
+      const detail = document.createElement('span');
+      detail.className = 'at21-prompt-detail';
+      detail.textContent = 'с этими рейсами ';
+      price.replaceChildren('Цена тура ', detail, 'требует расчёта');
+    }
+    if (price.querySelector(':scope > .at21-prompt-detail')) price.dataset.at21Prompt = caption;
+  }
+
   // In stacked itineraries the option heading may be a screen above
   // the return leg. Repeat its own caption, never the filtered row index.
   function markReturnLegs(list) {
     const pairs = list.querySelectorAll('label.anex-pair-option');
     for (const pair of pairs) {
       const heading = pair.querySelector('.anex-package-leg + .anex-package-leg > strong');
-      if (!heading) continue;
       const caption = pair.querySelector('.flight-option-caption > strong')?.textContent;
-      if (pairs.length > 1 && heading.textContent === 'Обратно' &&
+      if (pairs.length > 1 && heading?.textContent === 'Обратно' &&
           /^Вариант [1-9]\d?$/.test(caption) &&
           pair.querySelectorAll('.flight-option-leg.at21-leg').length === 2 &&
           pair.querySelector('.at21-segment + .at21-segment')) {
         heading.dataset.at21Pair = caption;
-      } else delete heading.dataset.at21Pair;
+      } else if (heading) delete heading.dataset.at21Pair;
+      markPricePrompt(pair, heading?.dataset.at21Pair);
     }
   }
 

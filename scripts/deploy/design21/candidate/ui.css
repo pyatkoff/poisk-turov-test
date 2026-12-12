@@ -82,6 +82,13 @@
   #modal-body strong[data-at21-pair]::after { order:2 }
 }
 
+@container at21-flights (width < max(832px, 52rem)) {
+  #modal-body .flight-option-price[data-at21-prompt]:has(> .at21-prompt-detail)::before {
+    content:attr(data-at21-prompt) " · " / "";
+  }
+  #modal-body [data-at21-prompt] > .at21-prompt-detail {display:none}
+}
+
 /* Compare the two directions of one fare on wide screens. Keep the
    original single column for unparsed routes and for larger text. */
 @container at21-flights (min-width: max(832px, 52rem)) {
