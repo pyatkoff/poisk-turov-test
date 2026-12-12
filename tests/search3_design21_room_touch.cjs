@@ -107,6 +107,24 @@ async function checkGroup(page, send, mode) {
   }
   if (late) {
     await notice.waitFor({state:'detached',timeout:7000});
+    if (mode==='late-limit') {
+      const body = page.locator('#modal-body');
+      const stable = await button.boundingBox();
+      const y = await body.evaluate(b=>b.scrollTop);
+      assert.ok(y > 0);
+      for (let i=0; i<2; i++) {
+        await update('sibling');
+        assert.deepEqual(await button.boundingBox(),stable);
+        assert.equal(await body.evaluate(b=>b.scrollTop),y);
+        assert.equal(await notice.count(),0);
+        assert.equal(await body.locator('.hotel-room-cards > [aria-hidden=true]').count(),1);
+        assert.equal(await body.evaluate(b=>b.scrollHeight-b.clientHeight),y);
+      }
+      await page.touchscreen.tap(pos.x+30,tapY);
+      assert.deepEqual(await page.evaluate(()=>actions),[['offer','A',true]]);
+      console.log('PASS grouped',mode);
+      return;
+    }
     if (mode==='late-sibling') {
       const stable = await button.boundingBox();
       await update('sibling');
@@ -191,6 +209,13 @@ async function checkGroup(page, send, mode) {
       .room-update-notice.at21-inline{position:static;font-size:13px;line-height:18px}
     `});
     for (const mode of ['neighbour','price','remove','duplicate','move','return','meal','leave','flat','inline','read','late','late-sibling']) await checkGroup(page,send,mode);
+    // Two 90 px rows, 180 px padding and a native summary reach the
+    // viewport edge. The temporary spacer is itself a grid item.
+    await page.addStyleTag({content:`
+      #modal-body{height:378px}article{height:auto}
+      .hotel-room-cards{display:grid;gap:12px}summary{line-height:18px}
+    `});
+    await checkGroup(page,send,'late-limit');
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});

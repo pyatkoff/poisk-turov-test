@@ -780,6 +780,7 @@
           tail.setAttribute('aria-hidden','true');
           tail.style.height = Math.ceil(missing) + 'px';
           next.cards.append(tail);
+          point.tail = tail;
         }
         if (Math.abs(delta) >= .5) body.scrollTop = target;
         point.scroll = body.scrollTop;
@@ -815,12 +816,35 @@
         room:row.closest('.hotel-room-card')?.dataset.room
       };
     }
+    // Replacing the cards also removes our disclosure spacer. Restore only
+    // a bottom clamp, never a change of row position within the content.
+    function restoreDisclosureSpace(next) {
+      const {tail,scroll,rect} = late;
+      if (!tail || tail.isConnected || body.scrollTop >= scroll ||
+          body.scrollTop < body.scrollHeight - body.clientHeight - .5) return;
+      const now = next.button.getBoundingClientRect();
+      const lost = scroll - body.scrollTop;
+      if (Math.abs(now.top - rect.top - lost) > 1 || Math.abs(now.height - rect.height) > 1 ||
+          Math.abs(now.left - rect.left) > 1 || Math.abs(now.width - rect.width) > 1) return;
+      // Reuse the original allowance, including the grid gap. A shorter
+      // list for unrelated reasons must not create a larger empty area.
+      next.cards.append(tail);
+      const extra = body.scrollHeight - body.clientHeight - scroll;
+      if (extra < 0) {
+        tail.remove();
+        return;
+      }
+      if (extra > 0) tail.style.height = Math.max(0,tail.offsetHeight - extra) + 'px';
+      body.scrollTop = scroll;
+    }
     // A sibling-only update can rebuild every button. Keep the original
     // deadline and hit area until the visible offer actually changes.
     const replacement = new MutationObserver(()=>{
       if (!late || late.button.isConnected) return;
       const next = findOffer(late);
-      if (sameOffer(late,next) && Math.abs(body.scrollTop - late.scroll) <= 1) {
+      const unchanged = sameOffer(late,next);
+      if (unchanged) restoreDisclosureSpace(next);
+      if (unchanged && Math.abs(body.scrollTop - late.scroll) <= 1) {
         const rect = next.button.getBoundingClientRect();
         if (['left','right','top','bottom'].every(k=>Math.abs(rect[k] - late.rect[k]) <= 1) &&
             next.button.contains(document.elementFromPoint(rect.left + rect.width/2,rect.top + rect.height/2))) {
@@ -839,13 +863,14 @@
     }
     function expireReveal() {
       const offer = shown;
+      const tail = anchor?.tail;
       const idle = anchor && offer?.button.isConnected &&
         Math.abs(body.scrollTop - anchor.scroll) <= 1;
       dismiss();
       if (!idle) return;
       const rect = offer.button.getBoundingClientRect();
       if (!offer.button.contains(document.elementFromPoint(rect.left + rect.width/2,rect.top + rect.height/2))) return;
-      late = {...offer, rect, scroll:body.scrollTop};
+      late = {...offer, rect, tail, scroll:body.scrollTop};
       replacement.observe(offer.cards,{childList:true});
       timer = setTimeout(forget,60000);
     }
