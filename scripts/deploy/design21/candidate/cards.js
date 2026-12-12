@@ -42,10 +42,11 @@
     // A gallery close rebuilds the selection without another offer click.
     // Carry the layout only across a replacement in this mutation batch.
     if (placed && !cards.contains(placed.panel)) {
-      const {panel, anchor, height} = placed;
+      const previous = placed;
+      const {panel, anchor} = previous;
       placed = null;
       if (panel.classList.contains('at21-resume') && panel.dataset.selectedKey === anchor.key) {
-        placeResume(anchor, height);
+        placeResume(anchor, previous);
       }
     }
   }).observe(cards, {childList:true, subtree:true});
@@ -102,32 +103,48 @@
 
   // Entry through "Номера и цены" can leave only the tail of the
   // selection visible. Keep the hotel anchored and use that space.
-  function placeResume(anchor, previousHeight) {
+  function placeResume(anchor, previous) {
     if (anchor.url !== location.search || anchor.width !== innerWidth ||
         document.querySelector('dialog[open], #filter-panel.open')) return;
     const card = document.getElementById(anchor.id);
     const panel = card?.querySelector(selection);
     const action = panel?.querySelector('[data-card-selection="true"][data-action="offer"]');
     if (!action || !cards.contains(panel) || action.dataset.key !== anchor.key ||
-        panel.dataset.selectedKey !== anchor.key) return;
+        panel.dataset.selectedKey !== anchor.key || panel.classList.contains('at21-room')) return;
     const before = panel.getBoundingClientRect();
     // During a full repaint the hotel can briefly sit above the viewport.
     // Keep the existing order for an equivalent panel until layout settles.
-    const preserve = previousHeight && Math.abs(before.height - previousHeight) <= 1;
+    const preserve = previous && Math.abs(before.height - previous.height) <= 1;
     const header = document.getElementById('compact-search')?.getBoundingClientRect();
     const top = header?.top <= 0 ? Math.max(0, header.bottom) : 0;
     const button = action.getBoundingClientRect();
-    if (!preserve && (button.top >= top || before.bottom < top + button.height)) return;
+    if (!preserve && (button.top >= top || before.bottom <= top)) return;
     const footer = document.querySelector('.mobile-bottom')?.getBoundingClientRect();
     const bottom = footer?.height ? Math.min(innerHeight, footer.top) : innerHeight;
     panel.classList.add('at21-resume');
-    const after = action.getBoundingClientRect();
+    let after = action.getBoundingClientRect();
+    // When only a sliver of the selection is visible, use one button's
+    // worth of the photo. Keep the title and the rest of the list still.
+    const frame = (preserve ? previous.compact : after.top < top) && mobile.matches &&
+      !card.matches('.compact-gallery,.no-hotel-photo') &&
+      panel.nextElementSibling?.matches('.hotel-photos:not(.photo-unavailable)') &&
+      panel.nextElementSibling.querySelector(':scope > .hotel-image-wrap');
+    if (frame) {
+      const end = frame.getBoundingClientRect().bottom;
+      panel.classList.add('at21-room');
+      const photo = frame.getBoundingClientRect();
+      after = action.getBoundingClientRect();
+      if (Math.abs(photo.bottom - end) > 1 || photo.height < 110 || after.bottom > photo.top) {
+        panel.classList.remove('at21-room', 'at21-resume');
+        return;
+      }
+    }
     if ((!preserve && (after.top < top || after.bottom > bottom)) ||
-        Math.abs(panel.getBoundingClientRect().height - before.height) > 1) {
-      panel.classList.remove('at21-resume');
+        (!frame && Math.abs(panel.getBoundingClientRect().height - before.height) > 1)) {
+      panel.classList.remove('at21-room', 'at21-resume');
       return;
     }
-    placed = {panel, anchor, height:before.height};
+    placed = {panel, anchor, height:before.height, compact:!!frame};
   }
 
   function selectedBox(anchor) {
@@ -199,6 +216,11 @@
   // A split desktop window can change the height of every earlier card
   // without changing orientation. Track only width, until the reader moves.
   window.addEventListener('resize', () => {
+    // A different width can put the price and action on the same row.
+    if (placed?.compact && placed.anchor.width !== innerWidth) {
+      placed.panel.classList.remove('at21-room');
+      placed.compact = false;
+    }
     const anchor = returned;
     if (!anchor?.desktop || !anchor.width || anchor.width === innerWidth) return;
     const box = selectedBox(anchor);

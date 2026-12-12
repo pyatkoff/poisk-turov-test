@@ -1116,6 +1116,19 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
   }
 }
 
+/* Add 18px before each group even when price and action share a row. */
+@media (max-width:760px) {
+  #cards .hotel-card:not(.compact-gallery,.no-hotel-photo) > .current-card-selection.at21-resume.at21-room {
+    padding-block-start:38px;
+    & > .card-selection-copy, & > .card-selection-trip { margin-bottom:18px; }
+    & + .hotel-photos {
+      container-type:inline-size;
+      & > .hotel-image-wrap { height:calc(100cqi / 1.8 - 54px); }
+      & .photo-count { left:50%; right:auto; transform:translateX(-50%); }
+    }
+  }
+}
+
 /* Keep the full route and dates in flow. Preserve the host’s scroll targets. */
 @media (max-width:760px) {
   body.mobile-results > #compact-search.at21-tall { top:auto; }
