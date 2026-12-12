@@ -229,18 +229,20 @@
   }
 }
 
-/* Reserve the original label's line count, including at larger text sizes. */
-#modal-footer .primary.at21-calculating {
+/* Keep the same height across pair numbers and during calculation. */
+#modal-footer [data-action="anex-package-calculate"][data-at21-label] {
+  font-variant-numeric:tabular-nums;
   display:grid;
   grid-template-columns:minmax(0,1fr);
   place-items:center;
 }
-#modal-footer .at21-calculating::before {
+#modal-footer [data-at21-label]::before {
   content:attr(data-at21-label);
   visibility:hidden;
   grid-area:1/1;
 }
-#modal-footer .at21-calculating > span {
+#modal-footer .at21-choice-label {
+  pointer-events:none;
   grid-area:1/1;
 }
 
