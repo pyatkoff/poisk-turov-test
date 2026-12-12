@@ -164,9 +164,30 @@ async function checkOperators(page,list,names,touch) {
   assert.equal(await page.evaluate(()=>document.activeElement.dataset.action),'all-offers');
 }
 
+// The recorded adapter has short prices and demo wording. Stress the same
+// rendered rows with a seven-digit price and a wrapping confirmation note.
+async function useLongTerms(list) {
+  await list.evaluate(container=>{
+    document.querySelector('#modal-title').textContent = 'Вымышленный отель · интеграционная проверка';
+    for (const row of container.querySelectorAll('.grouped-offer')) {
+      row.querySelector('.offer-departure strong').textContent = '26 дек → 2 янв · 7 ночей';
+      row.querySelector('.at21-operator b').textContent = 'ANEX';
+      row.querySelector('.offer-price strong').textContent = '8\u00a0888\u00a0888 ₽';
+      const details = row.querySelector('.offer-flight-details');
+      const tag = document.createElement('span');
+      tag.className = 'flight-tag charter';
+      tag.textContent = 'Чартер';
+      details.prepend(tag);
+      const note = details.querySelector('small') || details.appendChild(document.createElement('small'));
+      note.textContent = 'Цена из текущего поиска · требует подтверждения';
+      row.querySelector('.offer-price button').firstChild.textContent = 'Смотреть условия ';
+    }
+  });
+}
+
 // Exercise native Tab scrolling with a large root font, independently of
 // the quality-text-200 layout. Only the suffix distinguishes these rooms.
-async function checkRoomContext(page,list,width) {
+async function checkRoomContext(page,list,width,longTerms) {
   const actions = list.locator('.grouped-offer button[data-action="offer"]');
   await actions.first().focus();
   for (const [i,key] of [[1,'Tab'],[2,'Tab'],[1,'Shift+Tab']]) {
@@ -174,26 +195,34 @@ async function checkRoomContext(page,list,width) {
     const state = await actions.nth(i).evaluate(button=>{
       const row = button.closest('.grouped-offer');
       const box = row.closest('#modal-body').getBoundingClientRect();
-      const visible = r=>r.top>=box.top-1 && r.bottom<=box.bottom+1 &&
-        r.left>=box.left-1 && r.right<=box.right+1;
+      const visible = (r,inset=0)=>r.top>=box.top+inset-1 && r.bottom<=box.bottom-inset+1 &&
+        r.left>=box.left+inset-1 && r.right<=box.right-inset+1;
+      const style = getComputedStyle(button);
+      const ring = parseFloat(style.outlineWidth)+parseFloat(style.outlineOffset);
       const range = document.createRange();
       range.selectNodeContents(row.querySelector('.card-room-label').parentNode.lastChild);
       const lines = [...range.getClientRects()].filter(r=>r.width>0);
+      const note = row.querySelector('.offer-flight-details small');
       return {
         focused:button===document.activeElement && row.dataset.offerKey===button.dataset.key,
-        title:lines.every(visible), suffix:visible(lines.at(-1)),
+        title:lines.every(r=>visible(r)), suffix:visible(lines.at(-1)),
+        note:note && visible(note.getBoundingClientRect()),
+        ring:visible(button.getBoundingClientRect(),ring),
         price:visible(row.querySelector('.offer-price strong').getBoundingClientRect()),
         date:visible(row.querySelector('.offer-departure strong').getBoundingClientRect()),
         action:visible(button.getBoundingClientRect())
       };
     });
     // On the shortest phone the name and the action cannot fit together.
-    const required = width===320 ? ['focused','suffix','price','action'] : Object.keys(state);
+    const required = ['focused','suffix','price','date','action','ring'];
+    if (width!==320) required.push('title');
+    if (longTerms) required.push('note');
     for (const field of required) assert.ok(state[field],width+' '+key+' '+i+' '+field);
   }
 }
 
-async function check(browser,width,height,scale,countA,countB,touch=false,distant=false,names,roomContext=false) {
+async function check(browser,width,height,scale,countA,countB,touch=false,distant=false,names,roomContext) {
+  const longTerms = roomContext==='long';
   const recorded = inventory(countA,countB,names);
   const page = await browser.newPage({viewport:{width,height},locale:'ru-RU',
     isMobile:width<760,hasTouch:width<760,reducedMotion:'reduce',serviceWorkers:'block'});
@@ -225,10 +254,11 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
   await page.addStyleTag({content:'html{font-size:'+scale+'px!important}'});
   await page.evaluate(()=>document.fonts.ready.then(()=>true));
   if (roomContext) {
-    await checkRoomContext(page,list,width);
+    if (longTerms) await useLongTerms(list);
+    await checkRoomContext(page,list,width,longTerms);
     assert.deepEqual(errors,[]);
     await page.close();
-    console.log('PASS room context',width,height);
+    console.log('PASS room context',width,height,scale,roomContext);
     return;
   }
   if (names) {
@@ -289,8 +319,11 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined});
   try {
+    for (const [w,h,size] of [[320,568,32],[761,568,32],[761,640,16],[761,641,24]]) {
+      await check(browser,w,h,size,3,3,false,false,null,'long');
+    }
     for (const [w,h] of [[390,844],[430,932],[320,568],[761,568]]) {
-      await check(browser,w,h,32,3,3,false,false,null,true);
+      await check(browser,w,h,32,3,3,false,false,null,'standard');
     }
     const names = ['ANEX','Coral Travel','FUN&SUN','Библио-Глобус','LOTI','Тест <А> & Б','Оператор'.repeat(6)];
     for (const [w,h,size] of [[320,568,32],[390,844,16],[430,932,32],[1280,720,16],[1440,900,32]]) {
