@@ -1,4 +1,4 @@
-name: Read the original rolling PRICE stop from December 11
+name: Read the remaining rolling PRICE journal dates and the incident date
 on:
   push:
     branches: ['ops/price-pilot-sample-20261127']
@@ -10,11 +10,11 @@ concurrency:
   cancel-in-progress: false
 jobs:
   reconcile:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '46fd9386333768146e45be220cdc1f4584d333ce'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'a3750612ecd104a1e5e600646cc0037f381ecb75'
     runs-on: ubuntu-latest
-    timeout-minutes: 7
+    timeout-minutes: 17
     steps:
-      - name: Read only the pinned incident and its newest saved digests
+      - name: Read pinned original journal dates without repeating the three already verified
         shell: bash
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
@@ -52,7 +52,7 @@ jobs:
           RELEASE = '83f83d59bf8a1a4db69b3f3bde92c1e79b23f380'
           INCIDENT_START = dt.datetime.fromisoformat('2026-12-11T03:16:21+00:00')
           INCIDENT_END = dt.datetime.fromisoformat('2026-12-11T03:20:19+00:00')
-          WINDOW_END = dt.datetime.fromisoformat('2026-12-12T00:50:00+00:00')
+          WINDOW_END = dt.datetime.fromisoformat('2026-12-12T00:52:00+00:00')
           ACCOUNT = pwd.getpwuid(os.getuid())
           HOME_PATH = pathlib.Path(ACCOUNT.pw_dir)
           STATE = HOME_PATH / '.anytour-price-result'
@@ -139,6 +139,8 @@ jobs:
                   check(read_file(STATE / 'active-release', 128, private=True) == (RELEASE + '\n').encode(), 'active_release_mismatch')
                   journal_path = STATE / 'publication.json'
                   journal = read_file(journal_path, 262144, private=True)
+                  check(hashlib.sha256(marker).hexdigest() == '9d8c89a78e3dd8fde9b79538719ce258f9176ed7b712b7e8bd6997213d332046'
+                        and hashlib.sha256(journal).hexdigest() == '428c42c04b05fec712b79fa3deba5420fdded3277ac26dbb6cc842560a047de6', 'original_checkpoint_changed')
                   data = json.loads(journal)
                   days = data.get('dates')
                   check(data.get('version') == 1 and isinstance(days, dict) and 1 <= len(days) <= 32, 'publication_journal_shape')
@@ -151,13 +153,14 @@ jobs:
                       'marker_sha256': hashlib.sha256(marker).hexdigest(),
                       'journal_sha256': hashlib.sha256(journal).hexdigest(),
                       'journal_dates': len(days), 'first_journal_date': min(days), 'last_journal_date': max(days),
-                      'server_writes': 0, 'comparison_scope': 'last_three_journal_dates', 'days': [],
+                      'server_writes': 0, 'comparison_scope': 'remaining_journal_dates_and_incident_day', 'days': [],
                   }
                   print('PRICE_ROLLING_ORIGINAL ' + json.dumps({k: v for k, v in result.items() if k != 'days'}), flush=True)
-                  # Compare the newest retained dates, which can distinguish a mismatch with the
-                  # recorded state. This does not identify which attempt created current values.
                   config = HOME_PATH / 'www/anytoour.ru/data/db-v1.php'
-                  for day in sorted(days)[-3:]:
+                  first_result_dates = {'2026-12-08', '2026-12-09', '2026-12-10'}
+                  incident_day = '2026-12-11'
+                  check(incident_day not in days and first_result_dates <= set(days), 'checkpoint_date_scope_changed')
+                  for day in [*sorted(days.keys() - first_result_dates), incident_day]:
                       seconds = min(110, (WINDOW_END - dt.datetime.now(UTC)).total_seconds())
                       check(seconds > 0, 'outside_read_window')
                       output = subprocess.run(
@@ -167,11 +170,19 @@ jobs:
                       check(output.returncode == 0 and 0 < len(output.stdout) <= 4096, 'native_read_failed')
                       current = json.loads(output.stdout)
                       check(current.get('date') == day, 'current_digest_date_mismatch')
-                      result['days'].append({
-                          'date': day,
-                          'exact_matches_saved_journal': signature(current) == signature(days[day]['exact']),
-                          'coarse_matches_saved_journal': signature(current['coarse']) == signature(days[day]['coarse']),
-                      })
+                      exact, coarse = signature(current), signature(current['coarse'])
+                      if day == incident_day:
+                          result['incident_date'] = {
+                              'date': day, 'journal_recorded': False,
+                              'exact_groups': exact[0], 'coarse_groups': coarse[0],
+                              'exact_sha256': exact[2], 'coarse_sha256': coarse[2],
+                          }
+                      else:
+                          result['days'].append({
+                              'date': day,
+                              'exact_matches_saved_journal': exact == signature(days[day]['exact']),
+                              'coarse_matches_saved_journal': coarse == signature(days[day]['coarse']),
+                          })
                   check(read_file(journal_path, 262144, private=True) == journal
                         and read_file(STATE / 'publication-pending', 256, private=True) == marker, 'original_state_changed_during_read')
                   result['original_candidate_bound'] = False
