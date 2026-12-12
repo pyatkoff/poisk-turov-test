@@ -1,0 +1,94 @@
+'use strict';
+// Offline regression for the grouped room list in the Design 2.1 candidate.
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const {chromium} = require('playwright');
+const assets = path.resolve(process.argv[2], 'visual-search');
+
+function row(date, meal, operator, price, action) {
+  return `<article class="offer grouped-offer">
+    <div class="offer-departure"><strong>${date} · 7 ночей</strong></div>
+    <div class="offer-conditions"><p>${meal}</p>
+      <p><span class="card-room-label">Номер</span> FAMILY SUITE WITH SEPARATE BEDROOM AND SEA VIEW</p></div>
+    <div class="offer-flight-details"><span>${operator}</span></div>
+    <div class="offer-price"><strong>${price}</strong>
+      <button class="primary" data-action="offer">${action}</button></div>
+  </article>`;
+}
+
+async function check(browser, width, size, stacked) {
+  const page = await browser.newPage({viewport:{width,height:844},serviceWorkers:'block'});
+  const errors = [];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.route('**/*',route=>{
+    const url = new URL(route.request().url());
+    if (url.origin!=='https://rooms.invalid') return route.abort();
+    if (/^\/assets\/inter-[a-z-]+\.woff2$/.test(url.pathname)) {
+      return route.fulfill({path:path.join(assets,url.pathname)});
+    }
+    if (url.pathname!=='/') return route.abort();
+    return route.fulfill({contentType:'text/html',body:`<!doctype html><html lang="ru" class="${size===32?'quality-text-200':''}">
+      <meta charset="utf-8"><style>html{font-size:${size}px!important}main{padding-inline:18px}</style>
+      <main class="offers-dialog">
+      <details open class="offer-filter-disclosure"><summary>Уточнить варианты</summary>
+        <div class="offer-controls">
+          <label>Перелёт<select><option>Любой · 10 туров</option></select></label>
+          <label>Номер<select><option>Любой · 10 туров</option>
+            <option>FAMILY SUITE WITH SEPARATE BEDROOM AND SEA VIEW · 9 туров</option></select></label>
+          <label>Питание<select><option>Завтраки · 9 туров</option></select></label>
+        </div>
+      </details>
+      ${row('26 дек','Всё включено','A','123&nbsp;100 ₽','Смотреть условия')}
+      ${row('27 дек','Завтраки','B','122&nbsp;400 ₽','Смотреть тур')}
+      ${row('28 дек','Завтраки','B','1&nbsp;234&nbsp;500 ₽','Выбрать тур')}
+      </main></html>`});
+  });
+  await page.goto('https://rooms.invalid/');
+  for (const name of ['styles.css','mobile-controls-v1.css','ui.css']) {
+    await page.addStyleTag({path:path.join(assets,name)});
+  }
+  const state = await page.evaluate(async()=>{
+    await document.fonts.ready;
+    const rect = e=> e.getBoundingClientRect();
+    const fields = [...document.querySelectorAll('select')];
+    const prices = [...document.querySelectorAll('.offer-price')].map(el=>{
+      const amount = el.querySelector('strong'), button = el.querySelector('button');
+      const range = document.createRange();
+      range.selectNodeContents(amount);
+      const a = rect(amount), b = rect(button);
+      return {lines:range.getClientRects().length, stacked:b.top>=a.bottom,
+        height:b.height, overlap:a.right>b.left && a.bottom>b.top,
+        overflow:Math.max(...[el,button,amount].map(e=>e.scrollWidth-e.clientWidth))};
+    });
+    const context = document.createElement('canvas').getContext('2d');
+    const fits = fields.map(field=>{
+      const style = getComputedStyle(field);
+      context.font = style.font;
+      const width = context.measureText(field.selectedOptions[0].textContent).width;
+      const padding = parseFloat(style.paddingLeft)+parseFloat(style.paddingRight);
+      return width+padding+20 <= field.clientWidth;
+    });
+    return {prices, fits, widths:fields.map(e=>e.clientWidth),
+      single:rect(fields[0]).bottom<=rect(fields[1]).top};
+  });
+  assert.equal(state.prices.length,3);
+  for (const price of state.prices) {
+    assert.equal(price.lines,1,JSON.stringify({width,size,price}));
+    assert.ok(!price.overlap && price.overflow<=1 && price.height>=44,JSON.stringify(price));
+  }
+  assert.equal(state.prices[0].stacked,stacked);
+  assert.deepEqual(state.fits,[true,true,true],JSON.stringify(state.widths));
+  if (width<=390) assert.ok(state.single);
+  if (width>=430) assert.ok(!state.single);
+  assert.deepEqual(errors,[]);
+  await page.close();
+  console.log('PASS room prices and filters',width,size);
+}
+
+(async()=>{
+  const browser = await chromium.launch({executablePath:process.env.CHROMIUM||undefined});
+  try {
+    for (const sample of [[320,20,true],[320,16,true],[360,20,true],[390,16,false],
+      [390,20,true],[430,20,false],[760,16,false],[390,32,true],[430,32,true],[320,32,true]]) await check(browser,...sample);
+  } finally {await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});

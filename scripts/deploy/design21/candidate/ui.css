@@ -403,3 +403,27 @@
   background: #f6f8ff;
   box-shadow: 0 -4px #f6f8ff, 0 5px #f6f8ff;
 }
+
+/* Keep the amount and currency together. Wrap the action as a unit when
+   the actual text size leaves too little room for a side-by-side pair. */
+@media (max-width:760px) {
+  .offers-dialog .grouped-offer .offer-price {
+    display:flex;
+    flex-wrap:wrap;
+  }
+  .offers-dialog .grouped-offer .offer-price > strong {
+    flex:10 1 max-content;
+    min-width:0;
+    max-width:100%;
+  }
+  .offers-dialog .grouped-offer .offer-price > .primary {
+    flex:1 1 auto;
+    width:auto;
+    min-width:min(100%,11em);
+    max-width:100%;
+  }
+  /* Allow for the native arrow and a two-digit tour count. */
+  .offers-dialog:not(.tour-comparison-dialog) .offer-filter-disclosure .offer-controls {
+    grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));
+  }
+}
