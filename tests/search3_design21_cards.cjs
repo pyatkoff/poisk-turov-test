@@ -486,15 +486,20 @@ async function checkReturnCaption(browser) {
   console.log('PASS returned search price and label fit together without moving the action');
 }
 
-async function checkBrief(browser, mobile) {
+async function checkBrief(browser, mobile, origin='Москва') {
   const viewport = mobile ? {width:320,height:700} : {width:1280,height:720};
   const page = await browser.newPage({viewport,serviceWorkers:'block'});
   await page.route('**/*',route=>route.abort());
+  // The fallback font can fit a route that wraps with the shipped typeface.
+  await page.route(/^https:\/\/fixture\.invalid\/assets\/inter-(?:latin|cyrillic(?:-ext)?)\.woff2$/,route=>
+    route.fulfill({path:path.join(bundle,'visual-search','assets',path.basename(route.request().url())),
+      headers:{'Access-Control-Allow-Origin':'*'}}));
   await page.setContent(`<!doctype html><html style="font-size:${mobile?24:32}px">
+    <head><base href="https://fixture.invalid/"></head>
     <body class="${mobile?'mobile-results':''}" style="height:4000px">
       <div class="compact-search" id="compact-search">
         <div class="wrap">
-          <div class="compact-route-block"><strong>Москва → Турция</strong>
+          <div class="compact-route-block"><strong>${origin} → Турция</strong>
             <span>Вылет 26 дек · 7 ночей · 2 взрослых</span></div>
           <button class="secondary" data-action="top">Изменить поиск</button>
         </div>
@@ -517,6 +522,12 @@ async function checkBrief(browser, mobile) {
   for (const css of ['styles.css','ui.css']) {
     await page.addStyleTag({path:path.join(bundle,'visual-search',css)});
   }
+  const inter = await page.evaluate(async ()=>{
+    const fonts = await document.fonts.load('bold 32px Inter','Турция');
+    await document.fonts.ready;
+    return fonts.some(font=>font.status==='loaded');
+  });
+  assert.ok(inter,'Load the bundled Cyrillic font for header measurements');
   await page.addScriptTag({path:path.join(bundle,'visual-search/ui.js')});
   const result = await page.evaluate(async mobile=>{
     const frame = ()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
@@ -536,7 +547,11 @@ async function checkBrief(browser, mobile) {
     dispatchEvent(new PopStateEvent('popstate'));
     await frame();
     const stable = scrollY===y && box(panel).top===start.top && box(panel).height===start.height;
-    const visible = hit(button) && hit(edit) && box(button).top>=Math.max(0,box(header).bottom);
+    const route = header.querySelector('strong');
+    const details = route.nextElementSibling;
+    const fits = mobile || (box(route).right < box(details).left && box(details).right < box(edit).left &&
+      box(edit).right <= document.documentElement.clientWidth && header.scrollWidth <= header.clientWidth);
+    const visible = fits && hit(button) && hit(edit) && box(button).top>=Math.max(0,box(header).bottom);
     scrollBy({top:-8,behavior:'instant'});
     await frame();
     const near = hit(button);
@@ -855,6 +870,7 @@ async function checkSelectionPrice(browser) {
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await checkBrief(browser,false,'Санкт-Петербург');
     await checkReturnCaption(browser);
     for (const mobile of [true,false]) await checkBrief(browser,mobile);
     await checkResume(browser);
