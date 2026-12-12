@@ -1,0 +1,187 @@
+name: Read the exact Telegram captions against the original PRICE receipts
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-dec12-promoted-exact-caption.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: price-dec12-promoted-exact-caption
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'a674d1263c0795b4ae935c61089b55bef4318abe'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify the published cycle has reached a terminal GitHub status
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for run in 48912331721; do
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .status)" = completed
+          done
+      - name: Prepare unchanged server connection and host pin
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER'];assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35);matches=[]
+          for line in scan.stdout.splitlines():
+            f=line.split()
+            if len(f)<3 or f[0].startswith('#'):continue
+            try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+            except Exception:continue
+            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY
+
+      - name: Compare the native public reader with the unchanged original journals
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          source_file="$RUNNER_TEMP/price-dec12-promoted-caption.php"
+          cat > "$source_file" <<'EXACT_PHP'
+          <?php
+          declare(strict_types=1);
+          
+          const OPS = '/var/www/anytoour/data/channel-post-operations';
+          const APP = '/var/www/anytoour/data/www/app.anytoour.ru';
+          const BUNDLE = '/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php';
+          const BUNDLE_SHA = '188ec1a4b4d5048f145118c7bcde1bbc5947a24f1245616db3e56cc964b529ac';
+          
+          function requireRead(bool $condition, string $reason): void
+          {
+              if (!$condition) {
+                  throw new RuntimeException($reason);
+              }
+          }
+          
+          function readJournalEnd(string $path, int $bound, array &$locks, ?int $expectedBytes = null, bool $tailOnly = false): array
+          {
+              requireRead(realpath($path) === $path && !is_link($path) && is_file($path), 'journal_path_changed');
+              $file = fopen($path, 'rb');
+              requireRead(is_resource($file), 'journal_open_refused');
+              $locks[] = $file;
+              requireRead(flock($file, LOCK_SH | LOCK_NB), 'journal_busy');
+              $before = fstat($file);
+              $named = lstat($path);
+              requireRead(is_array($before) && is_array($named) && $before['size'] > 0, 'journal_stat_invalid');
+              requireRead($tailOnly || ($expectedBytes === null ? $before['size'] <= $bound : $before['size'] === $expectedBytes), 'journal_size_changed');
+              $offset = max(0, $before['size'] - $bound);
+              requireRead(fseek($file, $offset) === 0, 'journal_seek_failed');
+              $raw = stream_get_contents($file, $bound + 1);
+              requireRead(is_string($raw) && strlen($raw) === $before['size'] - $offset && str_ends_with($raw, "\n"), 'journal_read_incomplete');
+              clearstatcache(true, $path);
+              $after = fstat($file);
+              $namedAfter = lstat($path);
+              foreach (['dev', 'ino', 'size', 'mtime', 'ctime'] as $field) {
+                  requireRead(($after[$field] ?? null) === $before[$field] && ($named[$field] ?? null) === $before[$field]
+                      && ($namedAfter[$field] ?? null) === $before[$field], 'journal_identity_changed');
+              }
+              $withoutNewline = substr($raw, 0, -1);
+              $lastSeparator = strrpos($withoutNewline, "\n");
+              requireRead($offset === 0 || $lastSeparator !== false, 'journal_line_exceeds_bound');
+              $lastLine = substr($withoutNewline, $lastSeparator === false ? 0 : $lastSeparator + 1);
+              $state = json_decode($lastLine, true, 64, JSON_THROW_ON_ERROR);
+              requireRead(is_array($state), 'journal_record_invalid');
+              return ['record' => $state, 'tail_sha256' => hash('sha256', $lastLine . "\n"), 'read_sha256' => hash('sha256', $raw)];
+          }
+          
+          const TARGET_IDS = [3575, 3623, 20, 3601, 3673, 3676, 3683, 3677, 3678, 3681, 3687];
+          const TAIL = 'aef931a233f245022766036895ed4685b2326e057bb80c03234a422000b45fc5';
+          
+          function pinnedBytes(string $path, int $max, string $gitBlob): string
+          {
+              requireRead(realpath($path) === $path && is_file($path) && filesize($path) <= $max, 'promoted_source_changed');
+              $bytes = file_get_contents($path);
+              requireRead(is_string($bytes) && sha1('blob ' . strlen($bytes) . "\0" . $bytes) === $gitBlob, 'promoted_source_changed');
+              return $bytes;
+          }
+          
+          function readOriginals(): array
+          {
+              $locks = [];
+              try {
+                  $parent = readJournalEnd(OPS . '/monitor-price-after-collection-v1.jsonl', 4194304, $locks, null, true);
+                  requireRead($parent['tail_sha256'] === TAIL && hash_file('sha256', BUNDLE) === BUNDLE_SHA, 'original_cycle_changed');
+                  $config = pinnedBytes(APP . '/config/promoted_hotel_price_targets.json', 100000, 'f8872646c7304d74ebf0fe6bcf4fe5f9698ee093');
+                  $targets = array_column(json_decode($config, true, 32, JSON_THROW_ON_ERROR), null, 'publication_id');
+                  $dir = OPS . '/promoted-hotel-price-revisions-v1';
+                  requireRead(realpath($dir) === $dir && is_dir($dir) && (fileperms($dir) & 0077) === 0, 'promoted_journal_path_changed');
+                  $selected = [];
+                  foreach (TARGET_IDS as $id) {
+                      $target = $targets[$id] ?? [];
+                      $file = $dir . '/' . $id . '.json';
+                      requireRead(realpath($file) === $file && is_file($file) && filesize($file) <= 4096, 'promoted_journal_changed');
+                      $raw = file_get_contents($file, false, null, 0, 4097);
+                      requireRead(is_string($raw) && strlen($raw) <= 4096, 'promoted_journal_changed');
+                      $row = json_decode($raw, true, 16, JSON_THROW_ON_ERROR);
+                      requireRead(($row['state'] ?? null) === 'provider_verified' && ($row['platform'] ?? null) === 'telegram'
+                          && ($target['platform'] ?? null) === 'telegram' && ($row['hotel'] ?? null) === ($target['hotel_id'] ?? 0)
+                          && ($row['url'] ?? null) === ($target['url'] ?? '') && preg_match('~\Ahttps://t\.me/anytour/[1-9][0-9]{0,9}\z~D', $row['url']) === 1
+                          && preg_match('/\A[0-9a-f]{64}\z/D', $row['next_hash'] ?? '') === 1, 'promoted_journal_binding_changed');
+                      $selected[$id] = ['row' => $row, 'fingerprint' => hash('sha256', $raw)];
+                  }
+                  return $selected;
+              } finally {
+                  foreach (array_reverse($locks) as $lock) fclose($lock);
+              }
+          }
+          
+          try {
+              $originals = readOriginals();
+              $writer = APP . '/services/PromotedHotelPriceWriter.php';
+              pinnedBytes($writer, 45000, '3f0eab4a96af1396bf45b4df6174c9514f9d4537');
+              require_once $writer;
+              $read = new ReflectionMethod(PromotedHotelPriceWriter::class, 'publicPost');
+              $results = [];
+              foreach ($originals as $id => $original) {
+                  $row = $original['row'];
+                  $result = ['publication_id' => $id, 'hotel_id' => $row['hotel']];
+                  try {
+                      $public = $read->invoke(null, 'telegram', $row['url']);
+                      $result += ['status' => 'read', 'caption_matches_original' =>
+                          hash_equals($row['next_hash'], hash('sha256', $public['caption'])), 'public_button_count' => count($public['buttons'])];
+                  } catch (Throwable $error) {
+                      $reason = $error->getMessage();
+                      $result['status'] = in_array($reason, ['public_http_read_failed','telegram_public_html_unavailable',
+                          'telegram_public_identity_unverified','telegram_public_caption_unavailable'], true) ? $reason : 'public_read_failed';
+                  }
+                  $results[] = $result;
+              }
+              requireRead(readOriginals() === $originals, 'promoted_originals_changed_during_public_read');
+              echo 'PRICE_PROMOTED_PUBLIC_ORIGINALS ', json_encode(['ok' => true, 'rows' => $results,
+                  'checked_at' => gmdate('c'), 'server_writes' => 0], JSON_THROW_ON_ERROR), PHP_EOL;
+          } catch (Throwable $error) {
+              $reason = $error->getMessage();
+              echo 'PRICE_PROMOTED_PUBLIC_ORIGINALS_STOP ', preg_match('/\A[a-z_]+\z/D', $reason) ? $reason : 'read_failed', PHP_EOL;
+              exit(2);
+          }
+          EXACT_PHP
+          printf '6be8fbd1fdbb71e34e702b40698c8ee5b58a7337c46c4f1c743895d89883dcd0' 'c1de249060734f1bfaa71cf859eb86440c1e2560310f2e46a57ed4befb7425a2' "$source_file" | sha256sum --check --status
+          php -l "$source_file" >/dev/null
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=2)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'exec timeout 210 /usr/bin/php -d display_errors=0 -d log_errors=0' < "$source_file"
+      - name: Remove runner-local connection material and source copy
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/price-dec12-promoted-caption.php"
