@@ -127,6 +127,23 @@ async function check(browser, width, height) {
       await turn(false);
       assert.ok(Math.abs(await body.evaluate(node=>node.scrollTop)-start)<=1,'round trip');
     }
+    // At a filtered card boundary the price belongs to #6, not the
+    // hidden #7. Exercise the short layout with the heading below centre.
+    const prompt = radio(6).locator('..').locator('.flight-option-price');
+    await prompt.evaluate(el=>{
+      el.dataset.at21Prompt='Вариант 6';
+      el.parentNode.style.position='relative';
+      el.style.cssText='position:absolute;bottom:0;left:0';
+    });
+    await centre(radio(8));
+    await body.evaluate(el=>el.scrollTop-=24);
+    await settle();
+    const start = await position(8);
+    assert.ok(await visible(prompt));
+    await turn(true);
+    assert.ok(await visible(prompt) && await visible(radio(8)), 'filtered boundary after turn');
+    await turn(false);
+    assert.ok(Math.abs(await position(8)-start)<=1, 'filtered boundary round trip');
     await centre(radio(8));
     // The browser may report the new width before the shorter viewport.
     await page.setViewportSize({width:height,height});
