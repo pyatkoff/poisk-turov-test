@@ -554,6 +554,26 @@
     if (price.querySelector(':scope > .at21-prompt-detail')) price.dataset.at21Prompt = caption;
   }
 
+  // In short landscape views the middle flight can fill the whole
+  // reading area. Only annotate compact carriers between two segments.
+  function markMiddleFlights(pair, caption) {
+    for (const carrier of pair.querySelectorAll('[data-at21-middle]')) {
+      delete carrier.dataset.at21Middle;
+    }
+    if (!caption) return;
+    for (const leg of pair.querySelectorAll('.anex-package-leg')) {
+      const direction = leg.querySelector(':scope > strong')?.textContent;
+      if (direction !== 'Туда' && direction !== 'Обратно') continue;
+      const segments = leg.querySelectorAll('.at21-segment');
+      for (let i = 1; i < segments.length - 1; i++) {
+        const carrier = segments[i].querySelector('.at21-carrier');
+        if (carrier && carrier.textContent.length <= 16) {
+          carrier.dataset.at21Middle = direction + ' · ' + caption;
+        }
+      }
+    }
+  }
+
   // In stacked itineraries the option heading may be a screen above
   // the return leg. Repeat its own caption, never the filtered row index.
   function markReturnLegs(list) {
@@ -568,6 +588,7 @@
         heading.dataset.at21Pair = caption;
       } else if (heading) delete heading.dataset.at21Pair;
       markPricePrompt(pair, heading?.dataset.at21Pair);
+      markMiddleFlights(pair, heading?.dataset.at21Pair);
     }
   }
 
