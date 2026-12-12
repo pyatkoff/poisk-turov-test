@@ -93,7 +93,7 @@ window.AnyTourPublicConfigV1=Object.freeze({valid:true,profile:'live',entry:'sea
     return text
 
 
-def build(source: Path, target: Path):
+def build(source: Path, target: Path, *, local_candidate=False):
     if target.is_symlink() or (target.exists() and any(target.iterdir())):
         raise ValueError('Expected empty output directory')
     files = {}
@@ -109,6 +109,44 @@ def build(source: Path, target: Path):
         for ext in ('js', 'css'):
             name = layer + '.' + ext
             files['visual-search/' + name] = (HERE / name).read_bytes()
+
+    # Opt-in comparison and verified update. The create-only publisher keeps
+    # the exact pinned #5484 payload with its original checksums.
+    if local_candidate:
+        # The pinned app expands at most eight offers per click. Buttons
+        # follow the entire sorted list, even when only one group has more.
+        offers = 'visual-search/offer-list-v1.js'
+        files[offers] = once(
+            files[offers].decode(),
+            'Ещё варианты: ${m(K(e.offers[0]))}, ${m(p(e.offers[0]))} (${e.offers.length-t})',
+            '<span>Показать ещё ${e.offers.length-t>8 ? "8 из "+(e.offers.length-t) : w(e.offers.length-t).replace(" ", "&nbsp;")} '
+            '<span class="${s.length===1 ? "sr-only" : "at21-more-context"}">'
+            '${m(K(e.offers[0]))}, ${m(p(e.offers[0]))}</span></span>',
+        ).encode()
+        # In grouped offers the badge action only repeats the operator name
+        # in a page toast behind the modal. Render the escaped name in place.
+        files[offers] = once(
+            files[offers].decode(), '${I(f.operator)}',
+            '<span class="at21-operator">Туроператор <b>${m(f.operator)}</b></span>',
+        ).encode()
+        # Preserve the donor's offer rendering and all delegated handlers.
+        # Only the opt-in candidate changes how the resulting HTML is mounted.
+        rooms = 'visual-search/hotel-details-v1.js'
+        helper = (HERE / 'candidate/room-press.js').read_text(encoding='utf-8')
+        markup = once(files[rooms].decode(), 'P.innerHTML=B+C.map',
+                      '\n' + helper + '\nrenderRoomCards(P,B+C.map')
+        # Large lists normally defer the third and later tariffs. Keep the
+        # group with a live price notice available for identity checks.
+        markup = once(markup, 'renderRoomCards(P,B+C.map',
+                      "const noticedKey=P.querySelector('.room-offer-choice.at21-updated')?.dataset.offerKey;"
+                      "renderRoomCards(P,B+C.map")
+        markup = once(markup, 'c.every(e=>e.key!==J&&e.key!==g',
+                      'c.every(e=>e.key!==noticedKey&&e.key!==J&&e.key!==g')
+        files[rooms] = once(markup, "</p>');if(F.length)", "</p>'));if(F.length)").encode()
+        files['visual-search/ui.js'] += b'\n' + (HERE / 'candidate/cards.js').read_bytes()
+        files['visual-search/ui.js'] += b'\n' + (HERE / 'candidate/groups.js').read_bytes()
+        files['visual-search/flights.js'] = (HERE / 'candidate/flights.js').read_bytes()
+        files['visual-search/ui.css'] += b'\n' + (HERE / 'candidate/ui.css').read_bytes()
 
     def asset(name):
         return '../' + name + '?v=' + sha256(files[name]).hexdigest()[:12]

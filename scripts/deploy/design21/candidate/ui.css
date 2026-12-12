@@ -1,0 +1,937 @@
+/* Give both prices the full row. The dialog can still move prices into
+   the scrollable body when the keyboard reduces the available height. */
+@media (max-width:760px) {
+  .application-dialog #modal-footer:has(> .anex-application-price > .anex-application-listing) {
+    display:grid;
+    grid-template-columns:minmax(0,1fr);
+  }
+  .application-dialog #modal-footer:has(> .anex-application-price > .anex-application-listing) .primary {
+    width:100%;
+    max-width:none;
+  }
+  .application-dialog #modal-footer .anex-application-price {
+    max-width:none;
+  }
+  .application-dialog .anex-application-price:has(> .anex-application-listing) > strong {
+    font-size:clamp(1.125rem,5.6vw,1.625rem);
+  }
+  .application-dialog :is(#modal-body, #modal-footer):has(> .anex-application-price > .anex-application-listing) {
+    container-type:inline-size;
+  }
+  @container (max-width:21rem) {
+    .application-dialog .footer-total.anex-application-price:has(> .anex-application-listing) {
+      grid-template-columns:minmax(0,1fr);
+    }
+    .application-dialog .anex-application-price > .anex-application-listing {
+      grid-column:1;
+      grid-row:auto;
+      text-align:left;
+    }
+  }
+}
+
+/* Keep progress readable on the disabled control without changing its size. */
+#modal-footer .primary.at21-calculating:disabled {
+  opacity:1;
+  background:#edf2ff;
+  border-color:#d5defc;
+  box-shadow:none;
+  color:#243e9d;
+  cursor:progress;
+}
+
+/* The host puts the progress message after the list, but the instruction
+   and the final refusal before it. Give all three the same grid row. */
+.tour-dialog .flight-summary:has(> .anex-package-options) {
+  container:at21-flights / inline-size;
+}
+.tour-dialog .flight-summary:has(> #anex-package-status.at21-quote-live) > .anex-package-options {
+  order:1;
+}
+/* Keep the empty live region in the accessibility tree without adding
+   one trailing grid gap that vanishes when calculation starts. */
+.tour-dialog .flight-summary > #anex-flight-price-status + .anex-package-options
+  + #anex-package-status[role="status"]:empty {
+  position:absolute;
+}
+.tour-dialog .flight-summary > :is(
+  #anex-flight-price-status:has(+ .anex-package-options),
+  #anex-package-status.at21-quote-live,
+  #anex-package-status[role="alert"]:has(+ .anex-package-options)
+) {
+  display:grid;
+  align-content:center;
+  min-block-size:calc(var(--at21-message-lines,2) * 1lh + 12px);
+  padding:6px 10px;
+  border-radius:8px;
+  background:#f3f6fc;
+  color:#374968;
+  overflow-wrap:anywhere;
+}
+/* Compare the two directions of one fare on wide screens. Keep the
+   original single column for unparsed routes and for larger text. */
+@container at21-flights (min-width: max(832px, 52rem)) {
+  #modal-body .anex-pair-option:has(
+    .flight-option-caption + .anex-package-leg + .anex-package-leg + .flight-option-price
+  ):not(:has(.flight-option-leg:not(.at21-leg))) {
+    padding-block:8px;
+
+    /* The disclosure already supplies spacing before the fourth option. */
+    .anex-more-options > summary + & {margin-top:0}
+
+    & .flight-option-heading > span {
+      grid-template-columns:repeat(2,minmax(0,1fr));
+      gap:4px 40px;
+      align-items:start;
+    }
+
+    & .flight-option-caption {
+      justify-content:flex-start;
+      min-height:28px;
+      gap:12px;
+    }
+    & .flight-option-price {
+      grid-area:1 / 2;
+      align-self:center;
+      border:0;
+      padding-top:0;
+      text-align:end;
+      overflow-wrap:anywhere;
+    }
+    & .flight-option-price strong {display:inline}
+    & .anex-package-leg + .anex-package-leg {
+      position:relative;
+      align-self:stretch;
+      align-content:start;
+    }
+    & .anex-package-leg + .anex-package-leg::before {
+      content:"";
+      position:absolute;
+      inset:6px auto 6px -20px;
+      border-left:1px solid var(--line);
+    }
+  }
+}
+
+@container at21-flights (width < 19rem) {
+  .tour-dialog .flight-summary > p {
+    --at21-message-lines:3;
+  }
+}
+@container at21-flights (width < 14rem) {
+  .tour-dialog .flight-summary > p {
+    --at21-message-lines:4;
+  }
+}
+.tour-dialog .flight-summary > #anex-package-status[role="alert"]:has(+ .anex-package-options) {
+  color:#872910;
+  background:#fff4ec;
+}
+
+/* A single flight is priced automatically. On a short list the height
+   of the total determines the position of the entire dialog. */
+.tour-dialog:has(.anex-package-options > .anex-pair-option:only-of-type)
+  #modal-footer:has(> :is(.at21-calculating,.at21-decline-status)) > .footer-total {
+  min-block-size:3.35rem;
+  align-content:center;
+}
+@media (min-width:761px) {
+  .tour-dialog:has(.anex-package-options > .anex-pair-option:only-of-type)
+    #modal-footer:has(> :is(.at21-calculating,.at21-decline-status)) > .footer-total {
+    min-block-size:4.9rem;
+  }
+}
+@media (min-width:761px) {
+  .tour-dialog #modal-footer [data-action="anex-package-calculate"] {
+    min-inline-size:min(19.5rem,50%);
+  }
+}
+
+#modal #modal-footer > .at21-no-quote {
+  color:#932713;
+  font-size:1rem;
+  line-height:1.3;
+  text-wrap:balance;
+}
+
+/* Failure belongs to the selected pair. The search amount is a reference. */
+#modal :is(#modal-footer,#modal-body) > .footer-total.at21-declined {
+  display:flex;
+  flex-flow:row wrap;
+  align-items:baseline;
+  gap:3px 8px;
+}
+#modal #modal-footer .footer-total.at21-declined > small,
+#modal #modal-footer > .at21-decline-status {
+  flex-basis:100%;
+  color:#932713;
+  font-size:1rem;
+  line-height:1.3;
+  font-weight:700;
+}
+#modal :is(#modal-footer,#modal-body) > .footer-total.at21-declined > :is(span,strong) {
+  font-size:0.875rem;
+  line-height:1.45;
+  letter-spacing:normal;
+  color:#465675;
+}
+
+/* Keep the outcome next to the action when only the reference price scrolls. */
+#modal-body > .footer-total.at21-declined > small,
+#modal-footer > .at21-decline-status {
+  display:none;
+}
+#modal:has(#modal-body > .footer-total.at21-declined) #modal-footer > .at21-decline-status {
+  display:block;
+  text-wrap:balance;
+}
+
+/* The host can move this same element into the fixed footer on resize. */
+#modal #modal-body > .footer-total.at21-declined.at21-tail {
+  padding-top:var(--at21-padding);
+  margin-block:var(--at21-before) var(--at21-after);
+}
+
+/* During the host's synchronous replacement, leave one viewport after the
+   raw list so it can restore even the last row without clipping scrollTop.
+   The observer removes the class before the error screen is painted. */
+#modal-body.at21-pricing:has(#anex-package-status[role="alert"]):has(.anex-package-options)::after {
+  content:"";
+  display:block;
+  block-size:100vh;
+  flex-shrink:0;
+}
+
+/* The host moves the total between the footer and the scrolling body.
+   Keep the summary equally compact on either side of that boundary. */
+@media (max-width:760px) {
+  .tour-dialog:has(#modal-footer > :is([data-action="anex-package-calculate"],[data-action="anex-application-preview"])) :is(#modal-body,#modal-footer) {
+    container:at21-quote / inline-size;
+  }
+  @container at21-quote (max-width:22rem) {
+    .tour-dialog :is(#modal-body,#modal-footer) > .footer-total {
+      display:flex;
+      flex-wrap:wrap;
+      gap:2px 12px;
+      align-items:baseline;
+    }
+    .tour-dialog :is(#modal-body,#modal-footer) > .footer-total > strong {
+      order:-1;
+      flex-basis:100%;
+      text-align:left;
+      font-size:1.125rem;
+    }
+    .tour-dialog :is(#modal-body,#modal-footer) > .footer-total > :is(span,small) {
+      font-size:.875rem;
+      line-height:1.35;
+      margin:0;
+    }
+  }
+}
+
+/* Reserve the original label's line count, including at larger text sizes. */
+#modal-footer .primary.at21-calculating {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  place-items:center;
+}
+#modal-footer .at21-calculating::before {
+  content:attr(data-at21-label);
+  visibility:hidden;
+  grid-area:1/1;
+}
+#modal-footer .at21-calculating > span {
+  grid-area:1/1;
+}
+
+/* Age prompts need room for the native select arrow as well as its text.
+   Keep the number of travellers in its own two-column row. */
+#search-form.search-form-next #inline-guest-ages {
+  container:at21-ages / inline-size;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,11.5rem),1fr));
+}
+@container at21-ages (min-width:19rem) and (max-width:23.49rem) {
+  #search-form.search-form-next #inline-guest-ages label {
+    grid-template-columns:minmax(0,1fr) 11.5rem;
+    align-items:center;
+    gap:8px;
+  }
+}
+#search-form.search-form-next #inline-search-guests .picker-caption {
+  margin-top:8px;
+  color:var(--muted);
+  font-size:.875rem;
+  line-height:1.45;
+}
+#search-form.search-form-next #form-ages-recheck:not([hidden]) {
+  padding:8px 12px;
+  border-left:3px solid var(--brand);
+  background:var(--soft-blue);
+  color:var(--ink);
+  border-radius:6px;
+}
+@media (max-width:1100px) {
+  #search-form.search-form-next:not([hidden]):has(> #form-ages-recheck:not([hidden])) {
+    display:flex;
+    flex-direction:column;
+  }
+  #search-form.search-form-next > .search-primary,
+  #search-form.search-form-next > #inline-search-guests {
+    order:-2;
+  }
+  #search-form.search-form-next > #form-ages-recheck:not([hidden]) {
+    order:-1;
+    margin-top:8px;
+  }
+}
+
+/* A short viewport can be entirely covered by the sticky calendar scope.
+   Allow the full context to scroll with the days. */
+@media (max-width:760px) and (max-height:600px) {
+  /* The host subtracts the tools box height from the month offset.
+     Flatten only the anonymous wrapper so scrolling starts at that month. */
+  dialog.form-picker.dates-dialog .date-choice-tools {display:contents}
+  dialog.form-picker.dates-dialog .calendar-month {scroll-margin-top:0}
+}
+@media (min-width:520px) and (max-width:760px) and (max-height:480px) {
+  dialog.form-picker.dates-dialog .modal-header {min-height:52px;padding-block:4px}
+  dialog.form-picker.dates-dialog #modal-footer {padding-block:8px max(8px,env(safe-area-inset-bottom))}
+  dialog.form-picker.dates-dialog .date-footer {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) minmax(210px,.8fr);
+    align-items:center;
+    gap:4px 12px;
+  }
+  dialog.form-picker.dates-dialog .date-footer > * {grid-column:1}
+  dialog.form-picker.dates-dialog .date-footer .picker-apply {grid-column:2;grid-row:1/span 4}
+}
+
+/* Result cards. Keep the gallery footprint while an individual image loads or fails. */
+#cards .hotel-photos .card-photo-arrow{width:44px;height:44px}
+#cards .hotel-info-top>div:first-child{flex:1;gap:2px}
+#cards .hotel-info-top h3{width:100%;min-width:0}
+#cards .hotel-info-top h3 button{width:100%;min-height:44px;min-width:0}
+#cards .hotel-info-top h3 button>.icon{display:block;flex:none;width:16px;height:16px;color:var(--at-blue)}
+#cards .hotel-info-top h3 button:focus-visible{outline:2px solid var(--at-blue);outline-offset:2px}
+#cards .hotel-info-top{padding-bottom:7px}
+
+/* A visible 64px placeholder can acquire a gallery in a later batch.
+   The existing gallery button still opens the full-size viewer. */
+@media (max-width:760px) {
+  #cards .compact-gallery .hotel-image-wrap {
+    height:64px;aspect-ratio:auto;background:#f2f6fc;
+  }
+  #cards .compact-gallery .hotel-image-button {
+    display:flex;align-items:center;gap:12px;padding:8px 14px;
+    color:var(--at-blue);font-weight:650;font-size:.9375rem;line-height:1.2;
+  }
+  #cards .compact-gallery .hotel-image-button:focus-visible {
+    outline:2px solid var(--at-blue);outline-offset:-3px;
+  }
+  #cards .compact-gallery .hotel-image {
+    width:72px;height:48px;flex:none;border-radius:7px;
+  }
+  #cards .compact-gallery .hotel-image-button::after {
+    content:"Открыть фото";position:static;background:none;
+  }
+  #cards .compact-gallery .hotel-image-button:has(.photo-count:not([hidden]))::after {
+    content:"Все фото";
+  }
+  #cards .compact-gallery .photo-count {
+    position:static;order:1;margin-left:auto;white-space:nowrap;color:#364e74;
+    background:#e1eaf9;padding:5px 8px;
+  }
+  #cards .compact-gallery .card-photo-arrow,
+  #cards .compact-gallery .photo-count svg {display:none}
+  #cards .compact-gallery .photo-missing-label {
+    inset:8px auto 8px 14px;width:72px;justify-content:center;
+    background:#e1eaf9;border-radius:7px;font-size:0;gap:0;
+  }
+  #cards .compact-gallery .photo-missing-label svg {width:22px;height:22px}
+}
+
+/* Keep the selected badge within the caption. A confirmed fare shares
+   a line with its basis when the price prompt fits, otherwise reserve
+   two lines through the pending state. Longer content can still wrap. */
+@container at21-flights (width < 52rem) {
+  #modal-body .anex-pair-option:has(.at21-leg) .flight-option-selected {
+    padding-block:2px;
+  }
+  #modal-body .anex-pair-option:has(.at21-leg) .flight-option-price strong {
+    line-height:inherit;
+  }
+}
+/* Use the radio gutter for the price when the narrow column alone
+   would wrap a single short line. Keep the type size unchanged. */
+@container at21-flights (350px <= width < 375px) {
+  #modal-body .anex-pair-option:has(.at21-leg) .flight-option-price {
+    margin-inline-start:-24px;
+  }
+}
+@container at21-flights (width < 350px) {
+  #modal-body .anex-pair-option:has(.at21-leg) .flight-option-price {
+    min-block-size:calc(2lh + 9px);
+  }
+}
+@container at21-flights (350px <= width < 52rem) {
+  #modal-body .anex-pair-option:has(.at21-leg) .flight-option-price strong {
+    display:inline;
+  }
+}
+
+/* Keep the confirmation title intact between Back and Close at large
+   text sizes. A missing connection date can wrap under the departure. */
+@media (max-width: 389px) {
+  #modal.tour-dialog:has(.anex-package-options) #modal-title {
+    font-size: clamp(1.125rem, 7vw, 1.375rem);
+  }
+}
+#modal-body .at21-segment + .at21-segment .at21-from-time:not(:has(.at21-day))::after {
+  white-space: normal;
+}
+
+/* Keep the real control and its caption inside a tall flight option.
+   Leave the rest of the dialog and its price controls in normal flow. */
+#modal-body .at21-reading .flight-option-heading > input {
+  position: sticky;
+  top: calc(8px - var(--at21-inset));
+}
+#modal-body .at21-reading .flight-option-caption {
+  position: sticky;
+  top: calc(4px - var(--at21-inset));
+  z-index: 1;
+  background: #f6f8ff;
+  box-shadow: 0 -4px #f6f8ff, 0 5px #f6f8ff;
+}
+
+/* Keep the amount and currency together. Wrap the action as a unit when
+   the actual text size leaves too little room for a side-by-side pair. */
+@media (max-width:760px) {
+  /* Let wrapped room names use the space below their label. */
+  html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #all-offers-list > .grouped-offer .offer-conditions p:has(.card-room-label) {
+    display:block;
+  }
+  /* Keep room and dates in view on Tab. Reserve space for the header
+     and a two-line action on short screens. */
+  html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #all-offers-list > .grouped-offer .offer-price button[data-action="offer"]:focus-visible {
+    scroll-margin-block-start:clamp(8px,100dvh - 8rem,20rem);
+  }
+  .offers-dialog .grouped-offer .offer-price {
+    display:flex;
+    flex-wrap:wrap;
+  }
+  .offers-dialog .grouped-offer .offer-price > strong {
+    flex:10 1 max-content;
+    min-width:0;
+    max-width:100%;
+  }
+  .offers-dialog .grouped-offer .offer-price > .primary {
+    flex:1 1 auto;
+    width:auto;
+    min-width:min(100%,11em);
+    max-width:100%;
+  }
+  /* Allow for the native arrow and a two-digit tour count. */
+  .offers-dialog:not(.tour-comparison-dialog) .offer-filter-disclosure .offer-controls {
+    grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));
+  }
+}
+
+/* A supplier's unbroken room code in the expansion action must not
+   determine the intrinsic width of every offer in the grid. */
+.offers-dialog #all-offers-list > .group-more {
+  min-width:0;
+  justify-content:center;
+  font-size:.875rem;
+  max-width:100%;
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
+.offers-dialog #all-offers-list > .group-more > span {
+  min-width:0;
+}
+.offers-dialog .group-more .at21-more-context {
+  display:block;
+  margin-top:2px;
+  color:var(--ink);
+  font-weight:400;
+}
+.offers-dialog #all-offers-list > .group-more > svg {
+  flex:none;
+}
+@media (max-width:760px) {
+  html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-body > .selection-steps {
+    container:at21-steps / inline-size;
+    row-gap:6px;
+    grid-column:1/-1;
+  }
+  html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) .offer-filter-disclosure[open] ~ #offer-local-selected:not([hidden]) {
+    grid-row:3;
+    margin-block:0;
+  }
+  html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) .offer-filter-disclosure[open] ~ #offer-local-selected:not([hidden]) ~ .offer-list-toolbar {
+    grid-row:4;
+  }
+}
+
+/* Keep the existing full selection just below native controls on small
+   phones. Never override a hidden filter or the large-text layout. */
+@media (min-width:320px) and (max-width:359px) {
+  html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) .offer-controls label:not([hidden]) {
+    display:grid;
+    grid-template-columns:4.75em minmax(0,1fr);
+    column-gap:6px;
+    align-items:center;
+    overflow-wrap:anywhere;
+  }
+  html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) .offer-controls select {
+    margin-top:0;
+    min-width:0;
+  }
+  html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) .selection-steps {
+    margin-bottom:0;
+  }
+  html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) .selection-steps li > span {
+    display:flex;
+    margin:0 0 2px;
+  }
+}
+
+/* Size the circles with the text. When the three labels and their
+   numbers no longer fit across the room list, keep all steps visible. */
+html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-body > .selection-steps > li > span {
+  min-width:1rem;
+  min-height:1rem;
+}
+@container at21-steps (width < calc(16.5rem + 16px)) {
+  #modal-body > .selection-steps > li {
+    grid-column:1/-1;
+    display:flex;
+    align-items:center;
+    padding:0;
+    border:0;
+    line-height:1.25;
+  }
+  #modal-body > .selection-steps > li > span {
+    margin:0;
+  }
+}
+
+/* Wrap the preview version at its space when enlarged text no longer
+   fits beside the logo. Keep the normal single-line height. */
+@media (max-width:540px) {
+  .at-global-header__inner > span.at-global-header__actions {
+    flex-shrink:1;
+    white-space:normal;
+    text-align:center;
+  }
+}
+/* Only tighten leading for large type on the narrowest screens.
+   Keep the original 1.5 line box plus both 7px insets for one line. */
+@media (max-width:359px) {
+  .at-global-header__inner > span.at-global-header__actions {
+    line-height:clamp(1.2em,27px,1.5em);
+    min-height:calc(1.5em + 14px);
+  }
+}
+
+/* Match the flight details grid on phones. Let long names wrap inside
+   the column without taking space from the price or action. */
+#all-offers-list .at21-operator {
+  flex:1 1 6.5rem;
+  min-width:0;
+  max-width:100%;
+  color:var(--muted);
+  font-size:.8125rem;
+  line-height:1.35;
+  overflow-wrap:anywhere;
+}
+#all-offers-list .at21-operator b {
+  color:#304465;
+  font-weight:600;
+}
+@media (max-width:760px) {
+  #all-offers-list .at21-operator {
+    grid-column:1/-1;
+    grid-row:3;
+  }
+}
+
+/* Keep a shared right edge for seven-digit totals as the text grows.
+   The host uses three tracks on tablets and four on wider screens. */
+@media (min-width:761px) {
+  html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #all-offers-list {
+    container:at21-rooms / inline-size;
+  }
+}
+@container at21-rooms (width >= 40rem) {
+  #all-offers-list > .grouped-offer {
+    grid-template-columns:126px minmax(0,1.5fr) minmax(0,.85fr) max(164px,9rem);
+  }
+  @media (max-width:1100px) {
+    #all-offers-list > .grouped-offer {
+      grid-template-columns:126px minmax(0,1fr) max(164px,9rem);
+    }
+  }
+}
+/* Budget for seven digits, spaced thousands and the currency symbol. */
+@media (min-width:761px) {
+  html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #all-offers-list > .grouped-offer .offer-price {
+    container:at21-amount / inline-size;
+  }
+}
+@container at21-amount (width > 0px) {
+  #all-offers-list > .grouped-offer .offer-price > strong {
+    font-size:clamp(1rem,12cqi,1.5rem);
+  }
+}
+
+/* Give dates and room names the space left of the action. The operator
+   and flight terms can wrap independently across the full row below. */
+@container at21-rooms (width < 40rem) {
+  #all-offers-list > .grouped-offer {
+    grid-template-columns:minmax(0,1fr) 9rem;
+    row-gap:6px;
+  }
+  #all-offers-list > .grouped-offer .offer-conditions {
+    grid-column:1;
+    grid-row:2;
+  }
+  #all-offers-list > .grouped-offer .offer-conditions p:has(.card-room-label) {
+    display:block;
+  }
+  #all-offers-list > .grouped-offer .offer-price {
+    grid-column:2;
+    grid-row:1/3;
+  }
+  #all-offers-list > .grouped-offer .offer-flight-details {
+    grid-column:1/-1;
+    grid-row:3;
+    column-gap:1rem;
+  }
+  #all-offers-list > .grouped-offer .at21-operator {
+    flex:0 1 auto;
+  }
+  #all-offers-list > .grouped-offer .offer-flight-details > small {
+    flex:1 1 auto;
+    margin:0;
+  }
+}
+
+/* On phones the amount can wrap mid-digit with increased letter and
+   word spacing. Scale against the list, never below the root text size. */
+@media (max-width:760px) {
+  html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #all-offers-list {
+    container:at21-phone-rooms / inline-size;
+  }
+}
+@container at21-phone-rooms (width < 13rem) {
+  #all-offers-list > .grouped-offer {
+    margin-inline:-8px;
+    column-gap:4px;
+  }
+  /* Keep a room suffix above the price and a wrapped action at large
+     text sizes. Scale secondary details with the available width, keeping
+     full labels and user line, word and paragraph spacing. */
+  #all-offers-list > .grouped-offer .offer-departure > strong {
+    font-size:clamp(.75rem,7.8cqi,.9375rem);
+  }
+  #all-offers-list > .grouped-offer .offer-flight-details > :is(.at21-operator,small) {
+    font-size:clamp(.75rem,6.3cqi,.8125rem);
+  }
+  #all-offers-list > .grouped-offer .offer-price strong {
+    font-size:clamp(1rem,11.5cqi,1.375rem);
+  }
+  #all-offers-list > .grouped-offer .offer-price button {
+    padding-inline:6px;
+  }
+  @media (max-height:700px) {
+    #all-offers-list > .grouped-offer :is(.offer-departure strong,.offer-flight-details small,.offer-price button,.at21-operator) {
+      line-height:1.25;
+    }
+    #all-offers-list > .grouped-offer .offer-price strong {
+      line-height:1.15;
+    }
+    #all-offers-list > .grouped-offer .offer-price button[data-action="offer"]:focus-visible {
+      scroll-margin-block-end:16px;
+    }
+  }
+}
+@container at21-rooms (width < 24rem) {
+  /* Leave room for the price confirmation note below a focused action. */
+  #all-offers-list > .grouped-offer .offer-price button[data-action="offer"]:focus-visible {
+    scroll-margin-block-end:min(7rem,33vh);
+  }
+  /* A wrapped action on a short tablet can push the amount above the fold. */
+  @media (max-height:640px) {
+    #all-offers-list > .grouped-offer :is(.offer-departure strong,.offer-conditions p,.offer-flight-details small) {
+      line-height:1.25;
+    }
+    #all-offers-list > .grouped-offer .offer-price button[data-action="offer"]:focus-visible {
+      scroll-margin-block-start:1rem;
+    }
+  }
+}
+/* Reserve the price above the button on reverse Tab and the note below
+   it on forward Tab when both fit alongside the room description. */
+@container at21-rooms (width >= 24rem) {
+  #all-offers-list > .grouped-offer .offer-price button[data-action="offer"]:focus-visible {
+    scroll-margin-block:3rem min(7rem,33vh);
+    /* Leave room for user-defined paragraph and word spacing. */
+    @media (min-width:1101px) and (min-height:680px) {
+      scroll-margin-block:2.5rem min(11rem,48vh);
+    }
+  }
+}
+
+/* When the list is narrow relative to the text, keep dates above the total. Anchor both
+   columns just above the operator and price qualification so a long
+   room description cannot push those details away from the action. */
+@media (min-width:761px) and (max-width:1100px) {
+  @container at21-rooms (width >= 40rem) {
+    #all-offers-list > .grouped-offer .offer-price button[data-action="offer"]:focus-visible {
+      scroll-margin-block-end:min(9rem,38vh);
+    }
+  }
+}
+@media (min-width:761px) {
+  @container at21-rooms (width < 40rem) {
+    #all-offers-list > .grouped-offer {
+      grid-template-rows:1fr auto auto;
+      margin-inline:-12px;
+      padding-inline:10px;
+      column-gap:10px;
+    }
+    #all-offers-list > .grouped-offer .offer-flight-details {
+      column-gap:8px;
+    }
+    #all-offers-list > .grouped-offer .offer-conditions {
+      grid-row:1/3;
+      align-self:end;
+    }
+    #all-offers-list > .grouped-offer .offer-departure {
+      grid-column:2;
+      align-self:end;
+      text-align:right;
+    }
+    #all-offers-list > .grouped-offer .offer-price {
+      grid-row:2;
+    }
+    #all-offers-list > .grouped-offer .offer-price button[data-action="offer"]:focus-visible {
+      scroll-margin-block:6rem min(6rem,38vh);
+    }
+    /* The selected badge adds a line between dates and amount. */
+    #all-offers-list > .grouped-offer.is-selected .offer-departure {
+      gap:2px;
+    }
+    #all-offers-list > .grouped-offer.is-selected .offer-selected {
+      justify-self:end;
+    }
+    #all-offers-list > .grouped-offer.is-selected .offer-price button[data-action="offer"]:focus-visible {
+      scroll-margin-block-start:8rem;
+    }
+    @media (min-height:700px) {
+      #all-offers-list > .grouped-offer .offer-price button[data-action="offer"]:focus-visible {
+        scroll-margin-block-start:9rem;
+      }
+    }
+  }
+}
+
+/* On short tablets the modal gutters cost an extra line of room text
+   and can split the flight tag from the operator. Let the room list use
+   the viewport, keeping user paragraph spacing and the full price note. */
+@media (min-width:761px) and (max-width:1100px) and (max-height:700px) {
+  html:not(.quality-text-200) #modal.offers-dialog:not(.tour-comparison-dialog):has(#all-offers-list) {
+    width:min(100%,970px);
+    max-width:100%;
+    max-height:100dvh;
+    border-radius:0;
+    & #modal-body {
+      padding-inline:16px;
+    }
+  }
+}
+/* Restore dialog gutters gradually once the room text fits. */
+@media (min-width:761px) and (height > 700px), (min-width:1101px) {
+  html:not(.quality-text-200) #modal.offers-dialog:not(.tour-comparison-dialog):has(#all-offers-list) {
+    max-height:clamp(90dvh,26rem,100dvh);
+    width:min(970px,clamp(100% - 40px,27rem,100%));
+    max-width:100%;
+  }
+}
+@media (min-width:761px) {
+  @container at21-rooms (width < 32rem) {
+    #all-offers-list > .grouped-offer .offer-flight-details {
+      column-gap:4px;
+    }
+    #modal-body #all-offers-list > .grouped-offer .offer-price button[data-action="offer"]:focus-visible {
+      scroll-margin-block-start:9rem;
+    }
+  }
+}
+
+/* The complete hotel name is repeated above the filters. Limit only the
+   pinned heading, keeping its accessible name and the history title. */
+@media (max-width:390px) and (max-height:700px),
+       (min-width:761px) and (max-width:1100px) and (max-height:640px) {
+  html:not(.quality-text-200) #modal.offers-dialog:not(.tour-comparison-dialog):has(#modal-body > .offer-list-context > p) {
+    /* The larger scroll margin assumes this one-line header. */
+    @container at21-phone-rooms (width < 13rem) {
+      & #all-offers-list > .grouped-offer .offer-price button[data-action="offer"]:focus-visible {
+        scroll-margin-block-start:clamp(8px,100dvh - 64px - 3.5rem,20rem);
+      }
+    }
+    & .modal-header {
+      padding-block:6px;
+    }
+    & #modal-title {
+      white-space:nowrap;
+      overflow:hidden;
+      text-overflow:ellipsis;
+    }
+  }
+}
+
+@media (max-width:760px) and (height > 700px) {
+  html:not(.quality-text-200) #modal.offers-dialog:not(.tour-comparison-dialog):has(#modal-body > .offer-list-context > p) {
+    /* Keep enough space above the focused action for the meal on reverse
+       Tab, and below it for a wrapped label and its focus ring. */
+    & .modal-header {
+      container:at21-room-heading / inline-size;
+    }
+    @container at21-room-heading (width < 15rem) {
+      & #modal-title {
+        display:-webkit-box;
+        -webkit-line-clamp:2;
+        -webkit-box-orient:vertical;
+        overflow:hidden;
+      }
+    }
+    & #all-offers-list > .grouped-offer .offer-price button[data-action="offer"]:focus-visible {
+      scroll-margin-block-start:clamp(8px,100dvh - 80px - 3.75rem,25rem);
+      /* A full heading may use more than two lines. */
+      @container at21-phone-rooms (width >= 15rem) {
+        scroll-margin-block-start:clamp(8px,100dvh - 8rem,25rem);
+      }
+    }
+  }
+}
+
+/* Keep keyboard focus rings clear of the dialog edges. */
+#all-offers-list .grouped-offer button[data-action="offer"]:focus-visible {
+  scroll-margin-block:8px;
+}
+
+/* Keep the destination of a long jump distinct from a selected tour.
+   An inset accent does not displace the card or change the tab order. */
+#all-offers-list .grouped-offer.at21-arrival:not(.is-selected) {
+  background-color:#f4f7ff;
+  box-shadow:inset 3px 0 #2743cb;
+}
+
+/* This button opens the tour details, even when the only visible fact
+   is the meal. Keep the cue inside the existing hit area. */
+#modal .room-offer-conditions .room-tariff-details[data-action="offer"] {
+  display:inline-flex;
+  min-width:min(100%,9rem);
+  flex-direction:column;
+  justify-content:center;
+  align-items:flex-start;
+  gap:0;
+}
+#modal .room-tariff-details[data-action="offer"] > span[aria-hidden="true"] {
+  max-width:100%;
+  overflow-wrap:anywhere;
+  font-size:.8125rem;
+  font-weight:500;
+  line-height:1.35;
+}
+#modal .room-tariff-details[data-action="offer"] > span[aria-hidden="true"]::before {
+  content:"Условия тура\00a0";
+}
+
+#modal .room-update-notice:not(.at21-inline) {
+  position:absolute;
+  z-index:12;
+  inset-inline:12px;
+  max-width:25rem;
+  margin-inline:auto;
+  padding:10px 14px;
+  border-radius:12px;
+  background:#18365b;
+  color:#fff;
+  font-size:.9375rem;
+  font-weight:500;
+  line-height:1.4;
+  text-align:center;
+  text-wrap:balance;
+  pointer-events:none;
+  box-shadow:0 3px 12px #13254226;
+}
+#modal .room-offer-choice.at21-updated {
+  outline:2px solid #325ae5;
+  outline-offset:-2px;
+}
+
+#modal .room-update-notice.at21-inline {
+  font-size:13px;
+  line-height:1.35;
+  font-weight:600;
+  color:#173fa4;
+  overflow-wrap:anywhere;
+  text-wrap:balance;
+}
+
+#modal .room-update-notice.at21-prior-price {
+  color:#526179;
+  font-weight:500;
+}
+
+/* A replacement meal needs review. Keep it distinct from a blue selection. */
+#modal .room-offer-choice:has(.at21-meal-change) {
+  outline-color:#b65312;
+  background:#fff9ef;
+}
+#modal .room-offer-conditions:has(> .at21-meal-change) > .room-tariff-details {
+  align-self:flex-start;
+}
+#modal .room-update-notice.at21-meal-change {
+  color:#883a09;
+}
+
+/* Use spare width beside a tall meal label before adding a line. Leave
+   selected tariffs, layout warnings and extra flight facts in their grid. */
+#modal .room-offer-conditions:has(> .room-tariff-details:first-child + .room-choice-selected[hidden] + .at21-inline) {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  column-gap:8px;
+}
+#modal .room-offer-conditions > .room-update-notice.at21-inline {
+  flex:1 1 126px;
+  min-width:0;
+}
+
+/* Let the action and total stack when enlarged text cannot fit beside it. */
+@media (max-width:760px) {
+  #modal.hotel-details-dialog #modal-footer:has(> [data-action="continue-hotel-offer"]) {
+    display:flex;
+    flex-wrap:wrap;
+  }
+  #modal.hotel-details-dialog #modal-footer:has(> [data-action="continue-hotel-offer"]) > .footer-total {
+    flex:999 1 7.8rem;
+  }
+  #modal.hotel-details-dialog #modal-footer > [data-action="continue-hotel-offer"] {
+    flex:1 1 max(138px,calc(5.25rem + 24px));
+    min-width:0;
+  }
+  #modal .hotel-room-card .room-offer-list {
+    container:tariff / inline-size;
+  }
+  @container tariff (width < 15rem) {
+    #modal .room-offer-choice:not(.selected) {
+      grid-template-columns:minmax(0,1fr);
+    }
+  }
+}

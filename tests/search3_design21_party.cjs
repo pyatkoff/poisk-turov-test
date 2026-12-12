@@ -1,0 +1,111 @@
+'use strict';
+// Run with the directory produced by build(..., local_candidate=True) and
+// the fixture directory v2/visual-search containing the 2026-09-23 snapshot.
+// No server required. Only the local page and its static assets are served.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {chromium} = require('playwright');
+
+const [bundle,fixtures] = process.argv.slice(2);
+assert.ok(bundle && fixtures, 'Expected local candidate directory and v2/visual-search fixture directory');
+const origin = 'https://party.invalid';
+const prefix = '/_preview/search3-design-21/';
+const html = fs.readFileSync(path.join(bundle,'poisk-turov/index.php'),'utf8').split('?>\n').at(-1);
+const adapter = fs.readFileSync(path.join(fixtures,'fixture-data.js'),'utf8');
+const snapshot = 'fixtures/live-search-2026-09-23.json';
+const recorded = fs.readFileSync(path.join(fixtures,snapshot));
+
+async function check(browser,width,height,scale) {
+  const page = await browser.newPage({viewport:{width,height},locale:'ru-RU',
+    isMobile:true,hasTouch:true,reducedMotion:'reduce',serviceWorkers:'block'});
+  const errors = [];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.setDefaultTimeout(4500);
+  await page.route('**/*',route=>{
+    const request = route.request(), url = new URL(request.url());
+    if (request.method() !== 'GET' || url.origin !== origin || !url.pathname.startsWith(prefix)) {
+      if (request.resourceType() !== 'image') errors.push(request.method()+' '+url.pathname);
+      return route.abort();
+    }
+    const file = url.pathname.slice(prefix.length);
+    if (file === 'poisk-turov/') return route.fulfill({contentType:'text/html',body:html});
+    if (file === 'visual-search/'+snapshot) return route.fulfill({contentType:'application/json',body:recorded});
+    const local = path.join(bundle,file);
+    if (file === 'visual-search/app.js') {
+      return route.fulfill({contentType:'application/javascript',body:adapter+'\n'+fs.readFileSync(local,'utf8')});
+    }
+    if (fs.existsSync(local) && fs.statSync(local).isFile()) return route.fulfill({path:local});
+    return route.abort();
+  });
+  const first = s=>page.locator(s).first();
+  const tap = action=>first('[data-action="'+action+'"]:visible').tap();
+  await page.goto(origin+prefix+'poisk-turov/');
+  const card = first('#cards .hotel-card');
+  await card.waitFor();
+  await page.addStyleTag({content:'html{font-size:'+scale+'px!important}'});
+  const initial = await card.getAttribute('id'), initialUrl = page.url();
+  await first('[data-action="edit-search"]:visible,[data-action="top"]:visible').tap();
+  await tap('guests');
+  const count = first('#inline-children');
+  const age = i=>first('[data-inline-child-age="'+i+'"]');
+  const done = first('[data-action="apply-guests"]');
+  await count.selectOption('3');
+  assert.ok(await done.isDisabled());
+  await page.evaluate(()=>document.fonts.ready.then(()=>true));
+  for (const [index,value] of ['0','17','8'].entries()) {
+    const room = await age(index).evaluate(select=>{
+      const css = getComputedStyle(select), ctx = document.createElement('canvas').getContext('2d');
+      ctx.font = css.fontSize+' '+css.fontFamily;
+      return select.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)
+        - ctx.measureText(select.selectedOptions[0].text).width;
+    });
+    assert.ok(room>=20,'insufficient space for native arrow, '+room+' px at '+width);
+    await age(index).selectOption(value);
+  }
+  assert.ok(await done.isEnabled());
+  await count.selectOption('2');
+  assert.equal(await age(1).inputValue(),'17');
+  await count.selectOption('3');
+  assert.equal(await age(2).inputValue(),'');
+  assert.ok(await done.isDisabled());
+  await age(2).selectOption('8');
+  await tap('apply-guests');
+  await tap('dates');
+  const day = id=>first('[data-action="day-pick"][data-date="2026-10-'+id+'"]');
+  if (width===568) {
+    assert.ok(await day('03').evaluate(el=>{
+      const r=el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+    }),'selected month is covered');
+  }
+  await day('03').tap();
+  await day('27').tap();
+  assert.match(await first('#date-error').innerText(),/22/);
+  await day('05').tap();
+  await tap('apply-dates');
+  assert.match(await first('#dates-label').innerText(),/3–5/);
+  const notice = first('#form-ages-recheck');
+  assert.ok(await notice.isVisible());
+  const warning = await notice.boundingBox();
+  assert.ok(warning.y+warning.height <= (await first('.search-submit').boundingBox()).y);
+  await tap('guests');
+  for (const [i,value] of ['0','17','8'].entries()) assert.equal(await age(i).inputValue(),value);
+  await age(0).selectOption('1');
+  await tap('apply-guests');
+  assert.ok(await notice.isHidden());
+  assert.match(await first('#guests-detail').innerText(),/1 год · 17 лет · 8 лет/);
+  await first('#search-return').tap();
+  await first('#search-form').waitFor({state:'hidden'});
+  assert.equal(page.url(), initialUrl);
+  assert.equal(await card.getAttribute('id'),initial);
+  assert.deepEqual(errors,[]);
+  console.log('PASS family, invalid range, correction, cancel',width,height,scale);
+  await page.close();
+}
+(async()=>{
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
+  try {
+    for (const size of [[390,844,16],[568,320,16],[320,568,20],[430,932,20]]) await check(browser,...size);
+  } finally {await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});
