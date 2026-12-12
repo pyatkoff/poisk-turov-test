@@ -522,7 +522,7 @@ async function checkResume(browser) {
     const old = mode==='panel' ? card.querySelector('section') : card;
     const next = old.cloneNode(true);
     const panel = next.querySelector('section') || next;
-    panel.classList.remove('at21-resume');
+    panel.classList.remove('at21-resume','at21-room');
     if (mode==='card') next.style.transform='translateY(-150px)';
     if (mode==='changed') panel.dataset.selectedKey = panel.querySelector('button').dataset.key = 'anex%3Anew';
     old.replaceWith(next);
@@ -540,6 +540,79 @@ async function checkResume(browser) {
   }
   await replace('changed');
   assert.equal(await page.locator('.at21-resume').count(),0);
+  // A tap in the middle of a short screen can leave just 15px of the
+  // selection below the header. Keep the photo usable and the title in place.
+  const initial = await page.evaluate(()=>{
+    const panel = document.querySelector('.current-card-selection');
+    panel.insertAdjacentHTML('afterend', `<div class="hotel-photos"><div class="hotel-image-wrap">
+      <button class="hotel-image-button"><span class="photo-count">119 / 120</span></button>
+      <button class="card-photo-arrow prev"></button><button class="card-photo-arrow next"></button>
+    </div></div>`);
+    scrollBy({top:panel.getBoundingClientRect().bottom-59,behavior:'instant'});
+    const card = panel.parentElement.getBoundingClientRect();
+    const end = panel.nextElementSibling.getBoundingClientRect().bottom;
+    document.querySelector('[data-card-entry]').click();
+    dispatchEvent(new PopStateEvent('popstate'));
+    return {y:scrollY,top:card.top,height:card.height,end};
+  });
+  await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+  for (const mode of ['return','panel','card']) {
+    if (mode!=='return') await replace(mode);
+    const check = await resume.evaluate((button,initial)=>{
+      const rect = el=>el.getBoundingClientRect();
+      const card = rect(button.closest('article'));
+      const photo = rect(document.querySelector('.hotel-image-wrap'));
+      const count = rect(document.querySelector('.photo-count'));
+      const r = rect(button);
+      const hit = (el,box)=>document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)===el;
+      return {
+        visible:r.top>=44 && r.height>=48 && r.bottom<=photo.top && hit(button,r),
+        stable:initial.y===scrollY && card.top===initial.top && Math.abs(card.height-initial.height)<=1 &&
+          Math.abs(photo.bottom-initial.end)<=1,
+        arrows:photo.height>=110 && [...document.querySelectorAll('.card-photo-arrow')].every(el=>{
+          const box = rect(el);
+          return hit(el,box) && (box.right<=count.left || box.left>=count.right);
+        })
+      };
+    },initial);
+    assert.deepEqual(check,{visible:true,stable:true,arrows:true},mode);
+  }
+  await page.setViewportSize({width:390,height:844});
+  await page.waitForFunction(()=>!document.querySelector('.at21-room'),null,{timeout:2000});
+  // A wider panel fits price and action on the same row. The number of
+  // gaps is different, but the photo must still end at exactly the same Y.
+  await page.setViewportSize({width:430,height:932});
+  const wide = await page.evaluate(async ()=>{
+    const panel = document.querySelector('.current-card-selection');
+    panel.classList.remove('at21-resume');
+    document.querySelector('#cards').style.width='396px';
+    const button = panel.querySelector('button');
+    button.style.height='64px';
+    scrollBy({top:panel.getBoundingClientRect().bottom-68,behavior:'instant'});
+    const end = ()=>panel.nextElementSibling.getBoundingClientRect().bottom;
+    const y = scrollY, start = end();
+    document.querySelector('[data-card-entry]').click();
+    dispatchEvent(new PopStateEvent('popstate'));
+    await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
+    const r = button.getBoundingClientRect();
+    const price = panel.querySelector('.card-selection-price').getBoundingClientRect();
+    return {sameRow:price.right<=r.left,visible:r.top>=44,stable:y===scrollY && Math.abs(start-end())<=1};
+  });
+  assert.deepEqual(wide,{sameRow:true,visible:true,stable:true});
+  await page.setViewportSize({width:320,height:700});
+  await page.evaluate(()=>{
+    const panel = document.querySelector('.current-card-selection');
+    panel.classList.remove('at21-resume');
+    document.querySelector('#cards').style.width='300px';
+    panel.querySelector('button').style.height='';
+    panel.parentElement.classList.add('compact-gallery');
+    scrollBy({top:panel.getBoundingClientRect().bottom-59,behavior:'instant'});
+    document.querySelector('[data-card-entry]').click();
+    dispatchEvent(new PopStateEvent('popstate'));
+    return new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
+  });
+  assert.equal(await page.locator('.at21-room').count(),0);
+  assert.equal((await page.locator('.hotel-image-wrap').boundingBox()).height,64);
   await page.close();
   console.log('PASS resume action on return without moving the hotel');
 }
