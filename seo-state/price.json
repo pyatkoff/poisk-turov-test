@@ -1,18 +1,14 @@
 {
   "lane": "price",
   "last": {
-    "deadline_utc": "2026-12-12T20:14:40+00:00",
-    "elapsed_s": 115,
-    "finish_utc": "2026-12-12T20:10:35+00:00",
-    "lag_s": 340,
-    "over_budget": false,
-    "result": "price:81166fe1a93aafd3e431dab740848e4d05f0f69e:16634329620-16635080662 49016425808 workflow_run 19:31, нет schedule 19:11. БД 12.12 22:29, obsHotels=0. +43291 partial, срез прежний #5492. 888/240/461. Сбои 49015630208, 48992551399.",
-    "run": "worker-921aea7a55c646dbebf5fa5a156f293a",
-    "slot": 1797105780,
-    "start_utc": "2026-12-12T20:08:40+00:00",
-    "started": 1797106120,
-    "status": "done",
-    "task": "price:81166fe1a93aafd3e431dab740848e4d05f0f69e:16634329620-16635080662"
+    "deadline_utc": "2026-12-12T21:14:33+00:00",
+    "lag_s": 333,
+    "run": "worker-2db9aefdbdee8634e319ba7a1b77f4d3",
+    "slot": 1797109380,
+    "start_utc": "2026-12-12T21:08:33+00:00",
+    "started": 1797109713,
+    "status": "running",
+    "task": "price:0085caa25efc619c4110aa3eeac4b8a3d9805b06:16638531418-16637992911"
   },
   "seen": [
     "8f1482567d26f86c097635e40bb81fbdc1c18dd2af9b66f425c793febebb96cb",
