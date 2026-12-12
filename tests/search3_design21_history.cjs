@@ -28,15 +28,15 @@ async function check(browser, width, height) {
     window.fixture = {key:'same',choice:40,changed:false,broken:false};
     document.addEventListener('change', e => { if (e.target.type==='radio') window.changes++; });
     window.showList = () => {
-      const {key,choice,changed,broken} = window.fixture;
+      const {key,choice,changed,broken,count=40,singleGroup,duplicate} = window.fixture;
       history.replaceState({[route]:{type:'anex-quote',key}},'');
       const leg = text => `<div class="anex-package-leg"><div class="flight-option-leg">${text}</div></div>`;
-      const rows = Array.from({length:40},(_,index) => {
+      const rows = Array.from({length:count},(_,index) => {
         const n = index+1;
         const out = broken && n===1 ? 'Рейс пока неизвестен' :
-          `${n%2?'Jet':'Sky'} · SU ${100+n} · 10:00 · 14:00 · SVO · IST / Sky · SU 500 · 16:00 · 17:30 · IST · AYT`;
+          `${!singleGroup && n%2?'Jet':'Sky'} · SU ${100+n} · 10:00 · 14:00 · SVO · IST / Sky · SU 500 · 16:00 · 17:30 · IST · AYT`;
         return `<label class="anex-pair-option"><input type="radio" name="anex-package-choice"
-          value="${changed && n===1?'other':n}" ${choice===n?'checked':''}>
+          value="${changed && n===1?'other':duplicate && n===1?2:n}" ${choice===n?'checked':''}>
           <span class="flight-option-caption"><strong>Вариант ${n}</strong><em class="flight-option-selected">Выбрано</em></span>
           <small class="flight-option-price">Цена тура с этими рейсами требует расчёта</small>
           ${leg(out)}${leg('Air · SU 700 · 10:00 · 15:00 · AYT · SVO')}</label>`;
@@ -193,6 +193,13 @@ async function check(browser, width, height) {
       }
     }
   }
+  const closeToResults=()=>page.evaluate(()=>{
+    const dialog=document.querySelector('dialog');
+    return new Promise(resolve=>{
+      dialog.addEventListener('close',()=>resolve(true),{once:true});
+      document.querySelector('[data-action="return-to-results"]').click();
+    });
+  });
   // The host closes immediately and reopens the rejected quote without
   // another calculation. A different context must not inherit the filter.
   for (const mode of ['same','partial','offer','choice','set','search','fresh']) {
@@ -210,13 +217,7 @@ async function check(browser, width, height) {
       if (partial) body.scrollTop+=65;
       return el.getBoundingClientRect().top;
     },mode==='partial');
-    await page.evaluate(()=>{
-      const dialog=document.querySelector('dialog');
-      return new Promise(resolve=>{
-        dialog.addEventListener('close',()=>resolve(true),{once:true});
-        document.querySelector('[data-action="return-to-results"]').click();
-      });
-    });
+    await closeToResults();
     await page.evaluate(mode=>{
       if (mode==='offer') window.fixture.key='different';
       if (mode==='choice') window.fixture.choice=38;
@@ -232,6 +233,36 @@ async function check(browser, width, height) {
     else assert.equal(await page.locator('main').evaluate(el=>el.scrollTop),0,mode);
     await page.locator('main').evaluate(el=>el.style.removeProperty('height'));
   }
+  // Short lists and lists with one outbound group have no filter. Their
+  // position still belongs to a specific quote, selection and set of IDs.
+  for (const mode of ['two','five','one-group','choice','set','duplicate','search','unknown']) {
+    const count=mode==='two'?2:mode==='one-group'?10:5;
+    await page.evaluate(({count,mode})=>{
+      window.fixture={key:'short',choice:count,count,singleGroup:mode==='one-group',
+        duplicate:mode==='duplicate',broken:mode==='unknown'};
+      history.replaceState(history.state,'','?adults=2');
+      window.renderQuote();
+      window.rejectQuote('reading');
+    },{count,mode});
+    assert.equal(await filter.count(),0);
+    await radio(count).evaluate(el=>el.scrollIntoView({block:'center'}));
+    const before=await page.locator('main').evaluate(body=>body.scrollTop);
+    assert.ok(before>0,mode);
+    await closeToResults();
+    await page.evaluate(mode=>{
+      if (mode==='choice') window.fixture.choice=3;
+      if (mode==='set') window.fixture.changed=true;
+      if (mode==='search') history.replaceState(history.state,'','?adults=3');
+      window.renderQuote();
+      window.rejectQuote('reading');
+    },mode);
+    const match=['two','five','one-group'].includes(mode);
+    assert.equal(await page.locator('main').evaluate(body=>body.scrollTop),match?before:0,mode);
+    assert.ok(await radio(mode==='choice'?3:count).isChecked());
+    assert.equal(await filter.count(),0);
+    assert.equal(await page.getByRole('alert').count(),1);
+  }
+  await page.evaluate(()=>{window.fixture={key:'same',choice:40};});
   // The same controls can be reached via browser traversal while still
   // open. Do not apply a rejection snapshot to different search conditions.
   await page.evaluate(()=>{

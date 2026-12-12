@@ -99,7 +99,7 @@
     };
     if (calculating && (!checked || !visible(checked))) return;
     const anchor = checked && visible(checked) ? checked : inputs.find(visible);
-    return {key,signature,scroll:body.scrollTop,bodyTop:box.top,filter:select.value,open:details?.open,choice:checked?.value,
+    return {key,signature,scroll:body.scrollTop,bodyTop:box.top,filter:select?.value ?? '',open:details?.open,choice:checked?.value,
       anchor:anchor?.value,top:anchor && anchor.getBoundingClientRect().top - box.top,
       focused:!calculating && anchor === document.activeElement,calculating};
   }
@@ -203,28 +203,12 @@
       status.classList.add('at21-quote-live');
     }
   }
-  function routeFilter(list){
-    if (list.querySelector('.at21-find')) return;
-    const routes=[...list.querySelectorAll('label.anex-pair-option')];
-    if (routes.length<6) {savedFilter=null;returnPoint=null;return;}
-    const groups=new Map();
-    const meta=routes.map(row=>{
-      const first=row.querySelector('.anex-package-leg')?.querySelector('.at21-segment');
-      if(!first)return null;
-      const flight=first.querySelector('.at21-carrier').textContent.split('·')[0].trim();
-      const when=first.querySelector('.at21-from-time').textContent;
-      const key=flight.toLowerCase()+'-'+when;
-      if(!groups.has(key))groups.set(key,{name:flight+' · '+when,count:0});
-      groups.get(key).count++;
-      return key;
-    });
-    if(groups.size<2||meta.includes(null)){savedFilter=null;returnPoint=null;return;}
+  function addRouteFilter(list, {routes, groups, meta, details, signature}) {
     const box=document.createElement('div'),select=document.createElement('select'),help=document.createElement('small');
     box.className='at21-find';help.setAttribute('role','status');
     select.setAttribute('aria-label','Перевозчик и время первого вылета');
     select.add(new Option('Все вылеты ('+routes.length+')',''));
     for(const [key,value] of groups)select.add(new Option(value.name+' ('+value.count+')',key));
-    const details=list.querySelector('details.anex-more-options');
     const wasOpen=details?.open;
     // The active filter can be several screens above the pinned choice.
     const exception = document.createElement('span');
@@ -247,11 +231,6 @@
       help.textContent=kept<0?'':'Найдено '+matched+'. Выбранный вариант №'+(kept+1)+' также оставлен в списке.';
       help.hidden=!help.textContent;
     };
-    const ids = routes.map(row=>row.querySelector('input[name="anex-package-choice"]')?.value);
-    // Supplier order may change while the same pairs are being priced.
-    const signature = ids.every(Boolean) && new Set(ids).size===ids.length
-      ? JSON.stringify(ids.map((id,i)=>[id,meta[i]]).sort(([a],[b])=>a<b?-1:a>b?1:0))
-      : null;
     select.addEventListener('change',()=>{
       savedFilter = signature && select.value ? {signature, value:select.value} : null;
       apply();
@@ -270,14 +249,42 @@
       }
     });
     help.hidden=true;box.append(select,help);routes[0].before(box);
-    if(signature && savedFilter?.signature===signature && groups.has(savedFilter.value)){
+    return {select,apply};
+  }
+  function routeFilter(list){
+    if (pickers.has(list) || list.querySelector('.at21-find')) return;
+    const routes=[...list.querySelectorAll('label.anex-pair-option')];
+    if (!routes.length) {savedFilter=null;returnPoint=null;return;}
+    const groups=new Map();
+    const meta=routes.map(row=>{
+      const first=row.querySelector('.anex-package-leg')?.querySelector('.at21-segment');
+      if(!first)return null;
+      const flight=first.querySelector('.at21-carrier').textContent.split('·')[0].trim();
+      const when=first.querySelector('.at21-from-time').textContent;
+      const key=flight.toLowerCase()+'-'+when;
+      if(!groups.has(key))groups.set(key,{name:flight+' · '+when,count:0});
+      groups.get(key).count++;
+      return key;
+    });
+    if(meta.includes(null)){savedFilter=null;returnPoint=null;return;}
+    const ids = routes.map(row=>row.querySelector('input[name="anex-package-choice"]')?.value);
+    // Supplier order may change while the same pairs are being priced.
+    const signature = ids.every(Boolean) && new Set(ids).size===ids.length
+      ? JSON.stringify(ids.map((id,i)=>[id,meta[i]]).sort(([a],[b])=>a<b?-1:a>b?1:0))
+      : null;
+    // Tracking a pair belongs to the list, even when filtering adds no value.
+    const details = list.querySelector('details.anex-more-options');
+    const filter = routes.length >= 6 && groups.size >= 2
+      ? addRouteFilter(list, {routes, groups, meta, details, signature}) : null;
+    const select = filter?.select;
+    if (select && signature && savedFilter?.signature===signature && groups.has(savedFilter.value)) {
       select.value=savedFilter.value;
-      apply();
+      filter.apply();
     } else savedFilter=null;
     // showModal publishes the route in a microtask. Restore geometry only
     // after its synchronous scroll correction and our own row formatting.
     queueMicrotask(()=>{
-      if (!list.isConnected) return;
+      if (!list.isConnected || pickers.has(list)) return;
       const saved = failurePoints.get(list) || returnPoint;
       failurePoints.delete(list);
       returnPoint = null;
@@ -286,22 +293,27 @@
       pickers.set(list,{key:route.key,signature,select,details});
       if (saved?.key !== route.key || saved.signature !== signature ||
           saved.choice !== list.querySelector('input:checked')?.value) return;
-      if (saved.filter && !groups.has(saved.filter)) return;
+      if (saved.filter && (!select || !groups.has(saved.filter))) return;
       const reopening = saved.reopenQuery !== undefined;
       if (reopening && saved.reopenQuery !== location.search) return;
       if ((reopening || saved.failed) && !list.closest('dialog[open]')?.querySelector(declinedTotal)) return;
+      const currentFilter = select?.value ?? '';
       if (saved.failed) {
-        if (select.value !== saved.filter) return;
+        if (currentFilter !== saved.filter) return;
       } else if (saved.calculating) {
         // The host can clamp scrollTop against the temporary unfiltered
         // list. Use the position before click only for this pending render.
-        if (select.value !== saved.filter ||
+        if (currentFilter !== saved.filter ||
             !list.closest('dialog[open]')?.querySelector('#modal-footer [data-action="anex-package-calculate"]:disabled')) return;
-      } else {
+      } else if (filter) {
         select.value = saved.filter;
         savedFilter = saved.filter ? {signature,value:saved.filter} : null;
-        apply();
-        if (details && saved.open) details.open = true;
+        filter.apply();
+      }
+      // Without a filter the host can collapse the remaining pairs during
+      // a redraw. Reveal a previously expanded row before measuring it.
+      if (details && saved.open && (!filter || (!saved.failed && !saved.calculating))) {
+        details.open = true;
       }
       const anchor = routes[ids.indexOf(saved.anchor)]?.querySelector('input[name="anex-package-choice"]');
       const body = list.closest('#modal-body');
