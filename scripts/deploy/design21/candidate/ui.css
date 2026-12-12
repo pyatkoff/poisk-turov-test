@@ -850,3 +850,26 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
 #modal .room-tariff-details[data-action="offer"] > span[aria-hidden="true"]::before {
   content:"Условия тура\00a0";
 }
+
+#modal .room-update-notice {
+  position:absolute;
+  z-index:12;
+  inset-inline:12px;
+  max-width:25rem;
+  margin-inline:auto;
+  padding:10px 14px;
+  border-radius:12px;
+  background:#18365b;
+  color:#fff;
+  font-size:.9375rem;
+  font-weight:500;
+  line-height:1.4;
+  text-align:center;
+  text-wrap:balance;
+  pointer-events:none;
+  box-shadow:0 3px 12px #13254226;
+}
+#modal .room-offer-choice.at21-updated {
+  outline:2px solid #325ae5;
+  outline-offset:-2px;
+}

@@ -699,10 +699,103 @@
       });
     };
   }
+  // A touch click can land on a newly rendered row at the original coordinates.
+  // Compare the actual offer, not DOM identity. Never synthesize or replay input.
+  function guardRoomTouches(body, dialog) {
+    let press, notice, highlighted, shownPrice, timer;
+    const refresh = new MutationObserver(()=>{
+      if (!highlighted?.isConnected ||
+          highlighted.querySelector('.hotel-room-price strong')?.textContent !== shownPrice) dismiss();
+    });
+    function read(target) {
+      const button = target.closest?.('button[data-action="offer"],button[data-action="select-hotel-offer"]');
+      const row = button?.closest('.hotel-room-cards .room-offer-choice');
+      if (!row || !body.contains(row) || !button.dataset.key) return null;
+      return {
+        row, key:button.dataset.key, action:button.dataset.action,
+        label:button.getAttribute('aria-label'),
+        price:row.querySelector('.hotel-room-price strong')?.textContent,
+        meal:row.querySelector('.room-offer-meal')?.textContent,
+        room:row.closest('.hotel-room-card')?.dataset.room
+      };
+    }
+    function dismiss() {
+      refresh.disconnect();
+      notice?.remove();
+      highlighted?.classList.remove('at21-updated');
+      clearTimeout(timer);
+      notice = highlighted = null;
+    }
+    function explain(old, next) {
+      if (!dialog.open || !body.querySelector('.hotel-room-cards')) return;
+      const same = old && next && next.key === old.key && next.room === old.room;
+      notice = document.createElement('div');
+      notice.className = 'room-update-notice';
+      notice.setAttribute('role','status');
+      notice.textContent = !same ? 'Список изменился. Выберите тур ещё раз.' :
+        next.price && old.price !== next.price ? 'Новая цена тура — ' + next.price.replace(/\s+/gu,'\u00a0') + '. Нажмите ещё раз.' :
+        'Условия тура изменились. Проверьте их и нажмите ещё раз.';
+      dialog.append(notice);
+      const area = body.getBoundingClientRect();
+      const card = next?.row.closest('.hotel-room-card');
+      const anchor = card?.querySelectorAll('.room-offer-choice').length === 1 ? card : next?.row;
+      const box = anchor?.getBoundingClientRect();
+      const height = notice.offsetHeight;
+      const above = box && box.top - height - 8;
+      const top = !box ? area.top + 8 : above >= area.top ? above :
+        Math.min(box.bottom + 8, area.bottom - height - 8);
+      notice.style.top = (top - dialog.getBoundingClientRect().top - dialog.clientTop) + 'px';
+      if (same) {
+        shownPrice = next.price;
+        highlighted = next.row;
+        highlighted.classList.add('at21-updated');
+        refresh.observe(body,{childList:true,subtree:true,characterData:true});
+      }
+      timer = setTimeout(dismiss, 5000);
+    }
+    function reset() {
+      press = null;
+      dismiss();
+    }
+    dialog.addEventListener('close',reset);
+    window.addEventListener('blur',reset);
+    window.addEventListener('pointerdown',event=>{
+      if (!event.isPrimary) return;
+      reset();
+      if (event.pointerType !== 'touch') return;
+      const offer = read(event.target);
+      const blank = body.contains(event.target) && event.target.closest?.('.hotel-room-cards') &&
+        !event.target.closest('button,a,input,label,[data-action]');
+      if (offer || blank) press = {offer, id:event.pointerId, x:event.clientX, y:event.clientY, time:event.timeStamp};
+    },{capture:true,passive:true});
+    window.addEventListener('pointerup',event=>{
+      if (event.pointerId === press?.id) press.time = event.timeStamp;
+    },true);
+    window.addEventListener('pointercancel',event=>{
+      if (event.pointerId === press?.id) reset();
+    },true);
+    window.addEventListener('click',event=>{
+      if (!press || !event.isTrusted || !event.detail) return;
+      // Older compatibility clicks are MouseEvents without a pointer ID.
+      if (event.pointerType) {
+        if (event.pointerType !== 'touch' || event.pointerId !== press.id) return;
+      } else if (event.timeStamp - press.time > 1500 ||
+          Math.hypot(event.clientX - press.x,event.clientY - press.y) > 24) return;
+      const old = press.offer;
+      press = null;
+      const next = read(event.target);
+      if (!old && !next) return;
+      if (old && next && ['key','action','label','price','meal','room'].every(k=>old[k] === next[k])) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      explain(old,next);
+    },true);
+  }
   function mount() {
     const body = document.getElementById('modal-body');
     if (!body) return;
     const dialog = body.closest('dialog');
+    if (dialog) guardRoomTouches(body,dialog);
     // Measurements are local to one layout and route filter.
     const resetTail = ()=>dialog?.querySelector('.footer-total.at21-tail')?.classList.remove('at21-tail');
     window.addEventListener('resize',resetTail);
