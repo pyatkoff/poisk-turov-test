@@ -212,7 +212,7 @@ async function checkRoomContext(page,list,width,longTerms,spaced,paragraphs) {
         keyboard:button.matches(':focus-visible') && ring>0,
         focused:button===document.activeElement && row.dataset.offerKey===button.dataset.key,
         title:lines.every(r=>visible(r)), suffix:visible(lines.at(-1)),
-        meal:visible(row.querySelector('.offer-conditions p').getBoundingClientRect()),
+        meal:visible(row.querySelector('.offer-conditions p:not(:has(.card-room-label))').getBoundingClientRect()),
         note:note && visible(note.getBoundingClientRect()),
         ring:visible(button.getBoundingClientRect(),ring),
         price:visible(row.querySelector('.offer-price strong').getBoundingClientRect()),
@@ -280,6 +280,12 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
       });
     }
     if (paragraphs) {
+      const hotel = 'Большой загородный отель с видом на горы, набережную и парк у залива';
+      await page.evaluate(name=>{
+        document.querySelector('#modal-title').textContent = name;
+        document.querySelector('.offer-list-context p').textContent = name+' · 7 ночей · 2 взр.';
+      },hotel);
+      assert.equal(await page.getByRole('dialog',{name:hotel,exact:true}).count(),1);
       await page.addStyleTag({content:'#modal-body p { margin-bottom:2em !important }'});
       await list.locator('.at21-operator b').evaluateAll(labels=>{
         for (const label of labels) label.textContent = 'Длинное имя туроператора';
@@ -372,7 +378,13 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined});
   try {
-    for (const [w,h] of [[761,568],[800,680],[820,640],[761,667]]) {
+    // Reserve the meal above the action on reverse Tab even when the
+    // selected hotel uses multiple lines in the pinned header.
+    for (const [w,h] of [[390,844],[430,932]]) {
+      await check(browser,w,h,24,3,3,false,false,null,'paragraphs');
+    }
+    for (const [w,h] of [[761,568],[800,680],[820,640],[761,667],
+                          [761,701],[861,568],[1101,640],[1280,720]]) {
       for (const mode of ['paragraphs','selectedParagraphs']) {
         await check(browser,w,h,32,3,3,false,false,null,mode);
       }
