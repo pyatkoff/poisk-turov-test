@@ -1,4 +1,4 @@
-name: Rehearse the two empty PRICE dates in session-only tables
+name: Restore the two empty PRICE dates with verified rehearsal digests
 on:
   push:
     branches: ['ops/price-pilot-sample-20261127']
@@ -10,15 +10,15 @@ concurrency:
   cancel-in-progress: false
 jobs:
   reconcile:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'c4a49600a9d6d9220f143cdbb6f642ebdc1f7cae'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '599e276321f95b2ae4ecfc9ae65f6456862a1f88'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           sparse-checkout: ops/price-pilot
-      - name: Check both dates under PRICE locks without changing any stored rows
+      - name: Verify the same snapshots and insert both empty dates in one transaction
         shell: bash
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
@@ -192,20 +192,23 @@ jobs:
 
                   check(all(not any(v for k,v in row.items() if k != 'day') for row in result['database']), 'days_not_empty')
                   check(set(days) == {str(dt.date(2026,12,10)-dt.timedelta(days=i)) for i in range(31)},'calendar_changed')
-                  check((WINDOW_END-dt.datetime.now(UTC)).total_seconds()>515,'short_window')
+                  check((WINDOW_END-dt.datetime.now(UTC)).total_seconds()>805,'short_window')
                   check(hashlib.sha256(program).hexdigest() == '78651a822f903fe72a2a115fec2df0a8dcd5e2cc397909d242e63d8e3d5139c0', 'source_changed')
+                  proof = {'2026-12-11': {'source': {'observations': 715418, 'upper_id': 23224840, 'priced': 715418}, 'exact': {'groups': 612760, 'observations': 715418, 'sha256': '1fe59f621d03eecb1fe0d012a552dd28c16064c17cc08564d8ba878b06562795'}, 'coarse': {'groups': 33629, 'observations': 715418, 'sha256': '44589c76489e6e4e4012e4269c8f298b6bf9b5d95ec87dc709e8f2cd3d7bb13d'}}, '2026-12-12': {'source': {'observations': 401719, 'upper_id': 23626559, 'priced': 401719}, 'exact': {'groups': 346591, 'observations': 401719, 'sha256': '7098050527b55b808769d2ad4f575019d2cdf81bec5f1d8e14aa9049b68719e0'}, 'coarse': {'groups': 26602, 'observations': 401719, 'sha256': 'cad48f905af20b46f8f902628ff9dcd23bc55c1d6ffb2b101fcf42e97fc486f5'}}}
                   with tempfile.TemporaryDirectory(prefix='price-recovery-',dir=STATE) as folder:
                       script=pathlib.Path(folder)/'two-days.php'
                       script.write_bytes(program)
                       os.chmod(script,0o600)
-                      result=subprocess.run(['php','-d','display_errors=0','-d','log_errors=0','-d','memory_limit=192M',str(script),str(data_dir),'rehearse'],
-                          input=b'',capture_output=True,timeout=500,pass_fds=tuple(locks))
+                      result=subprocess.run(['php','-d','display_errors=0','-d','log_errors=0','-d','memory_limit=192M',str(script),str(data_dir),'apply'],
+                          input=json.dumps(proof).encode(),capture_output=True,timeout=780,pass_fds=tuple(locks))
                       for line in result.stdout.splitlines():
-                          if line.startswith((b'PRICE_RECOVERY_STOP ',b'PRICE_RECOVERY_STAGED ',b'PRICE_RECOVERY_REHEARSED ')):
+                          if line.startswith((b'PRICE_RECOVERY_STOP ',b'PRICE_RECOVERY_STAGED ',b'PRICE_RECOVERY_VERIFIED ')):
                               print(line.decode(),flush=True)
-                      check(result.returncode == 0 and b'PRICE_RECOVERY_REHEARSED ' in result.stdout,'rehearsal_failed')
+                      check(result.returncode == 0 and b'PRICE_RECOVERY_VERIFIED ' in result.stdout,'inspect_original_result_do_not_replay')
                   check(read_file(journal_path,262144,True)==journal and read_file(STATE/'publication-pending',256,True)==marker,'checkpoint_changed')
-                  print('PRICE_REHEARSAL_OK stored_rows_changed=0',flush=True)
+                  verified = [json.loads(row.split(b' ',1)[1]) for row in result.stdout.splitlines() if row.startswith(b'PRICE_RECOVERY_VERIFIED ')]
+                  check(verified == [proof], 'unexpected_receipt')
+                  print('PRICE_DB_COMMIT_VERIFIED dates=2 tables=2',flush=True)
               finally:
                   for fd in reversed(locks): os.close(fd)
 
