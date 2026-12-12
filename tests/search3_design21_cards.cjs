@@ -428,6 +428,59 @@ async function checkRotatedReturn(browser, startWide, hasTouch=true, shortSide=3
   console.log('PASS selected hotel after rotation', {startWide,hasTouch,shortSide});
 }
 
+async function checkResume(browser) {
+  const page = await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><html style="font-size:32px">
+    <body style="height:4000px;overflow-anchor:none">
+      <header id="compact-search" style="display:block;position:fixed;top:0;height:162px;z-index:10"></header>
+      <main id="cards" style="display:block;padding-top:1300px;width:356px">
+        <article id="hotel-4" class="hotel-card">
+          <section class="current-card-selection" data-selected-key="anex%3Aoffer">
+            <div class="card-selection-copy">Ваш выбор</div>
+            <div class="card-selection-price"><span>Цена из поиска</span><strong>123 000 ₽</strong></div>
+            <button class="secondary" data-card-selection="true" data-action="offer"
+                    data-key="anex%3Aoffer">Продолжить выбор</button>
+            <div class="card-selection-trip">26 дек · 7 ночей · 2 взрослых<p>Перелёт — в деталях тура</p></div>
+          </section>
+          <button data-card-entry="true" data-action="offer">Номера и цены</button>
+        </article>
+      </main></body></html>`);
+  for (const css of ['styles.css','ui.css']) {
+    await page.addStyleTag({path:path.join(bundle,'visual-search',css)});
+  }
+  await page.addScriptTag({path:path.join(bundle,'visual-search/ui.js')});
+  for (const mode of ['entry','repeat','visible','wheel','changed','hidden']) {
+    const result = await page.evaluate(async mode=>{
+      const panel = document.querySelector('.current-card-selection');
+      const button = panel.querySelector('button');
+      panel.classList.remove('at21-resume');
+      panel.dataset.selectedKey = button.dataset.key;
+      const bottom = mode==='visible' ? 680 : mode==='hidden' ? 120 : 265;
+      scrollBy({top:panel.getBoundingClientRect().bottom-bottom,behavior:'instant'});
+      const before = panel.getBoundingClientRect();
+      const y = scrollY;
+      (mode==='repeat' ? button : document.querySelector('[data-card-entry]')).click();
+      dispatchEvent(new PopStateEvent('popstate'));
+      if (mode==='wheel') dispatchEvent(new WheelEvent('wheel'));
+      if (mode==='changed') panel.dataset.selectedKey = button.dataset.key = 'anex%3Aother';
+      await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
+      const rect = button.getBoundingClientRect();
+      return {
+        moved:panel.classList.contains('at21-resume'),
+        hit:rect.top>=document.querySelector('#compact-search').getBoundingClientRect().bottom &&
+          document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2)===button,
+        stable:scrollY===y && panel.getBoundingClientRect().bottom===before.bottom
+      };
+    },mode);
+    assert.equal(result.moved,['entry','repeat'].includes(mode),mode);
+    assert.equal(result.hit,['entry','repeat','visible'].includes(mode),mode);
+    assert.ok(result.stable,mode);
+  }
+  await page.close();
+  console.log('PASS resume action on return without moving the hotel');
+}
+
 async function checkStartingPrice(browser) {
   const page = await browser.newPage({serviceWorkers:'block'});
   await page.route('**/*',route=>route.abort());
@@ -529,6 +582,7 @@ async function checkSelectionPrice(browser) {
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await checkResume(browser);
     await checkStartingPrice(browser);
     await checkSelectionPrice(browser);
     await checkRotatedReturn(browser,false);

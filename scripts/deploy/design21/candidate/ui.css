@@ -1104,3 +1104,14 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
     }
   }
 }
+
+/* Keep the same rows and overall padding, with the action at the bottom. */
+#cards .current-card-selection.at21-resume {
+  padding-block:24px 8px;
+  & > .card-selection-trip { order:-1; }
+  & > .secondary { align-self:end; }
+  @media (max-width:760px) {
+    padding-block:20px 8px;
+    & > .card-selection-copy { order:-2; }
+  }
+}
