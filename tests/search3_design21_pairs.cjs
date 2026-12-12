@@ -273,9 +273,63 @@ async function middle(browser) {
   console.log('PASS middle segments');
 }
 
+// Exercise the host dialog itself. The fixed-width fixture above still
+// covers the stacked fallback when its container cannot grow.
+async function enlargedDialog(browser) {
+  const page = await browser.newPage({viewport:{width:1280,height:720},serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  const prompt = 'Цена тура с этими рейсами требует расчёта';
+  const inbound = 'Sky · SU 244 · 06:00 · 07:45 · Анталья AYT · Стамбул IST / '+
+    'Северные авиалинии · SU 422 · 23:05 · 00:25+1 · Стамбул SAW · Сочи AER / '+
+    'Jet · SU 327 · 07:30 · 11:55 · Сочи AER · Москва SVO';
+  const other = inbound.replace('SU 422 · 23:05 · 00:25+1 · Стамбул SAW','SU 424 · 21:40 · 23:00 · Стамбул IST');
+  await page.setContent(`<!doctype html><html lang="ru"><meta charset="utf-8">
+    <dialog id="modal" class="tour-dialog tour-flight-editing" open>
+      <main id="modal-body"><div class="flight-summary">
+        <fieldset class="flight-options anex-package-options">
+          ${row(1,inbound,prompt)}${row(2,other,prompt)}
+        </fieldset>
+      </div></main>
+    </dialog></html>`);
+  for (const file of ['styles.css','mobile-controls-v1.css','ui.css','flights.css']) {
+    await page.addStyleTag({path:path.join(assets,file)});
+  }
+  await page.addScriptTag({path:path.join(assets,'flights.js')});
+  await page.locator('.at21-segment').first().waitFor();
+  const dialog = page.locator('#modal');
+  for (const [width,size,expected,side] of [[1280,16,1000,true],[1280,20,1200,true],
+      [1440,24,1400,true],[1280,24,1240,false],[1280,20,1200,true]]) {
+    await page.setViewportSize({width,height:720});
+    await page.evaluate(px=>document.documentElement.style.setProperty('font-size',px+'px','important'),size);
+    const result = await dialog.evaluate(el=>{
+      const pairs = [...el.querySelectorAll('.anex-pair-option')];
+      const legs = pairs.map(pair=>pair.querySelectorAll('.anex-package-leg'));
+      const segments = legs.map(pair=>pair[1].querySelectorAll('.at21-segment')[1].getBoundingClientRect());
+      return {room:document.documentElement.clientWidth-40,width:el.getBoundingClientRect().width,
+        span:segments[1].bottom-segments[0].top,
+        side:legs.map(([a,b])=>a.getBoundingClientRect().right<=b.getBoundingClientRect().left),
+        overflow:pairs.some(pair=>pair.scrollWidth>pair.clientWidth+1)};
+    });
+    assert.equal(result.width,Math.min(result.room,expected));
+    assert.deepEqual(result.side,[side,side]);
+    assert.equal(result.overflow,false);
+    if (size===20) assert.ok(result.span<=432,JSON.stringify(result));
+  }
+  await dialog.evaluate(el=>el.classList.remove('tour-flight-editing'));
+  assert.equal((await dialog.boundingBox()).width,1000);
+  await dialog.evaluate(el=>{
+    el.querySelector('.anex-pair-option:last-child').remove();
+    el.classList.add('tour-flight-editing');
+  });
+  assert.equal((await dialog.boundingBox()).width,1000);
+  await page.close();
+  console.log('PASS enlarged ANEX dialog and adjacent return segments');
+}
+
 (async()=>{
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await enlargedDialog(browser);
     await middle(browser);
     for (const args of [[1280,720,16,true],[1440,900,16,true],[1280,720,20,false],
                         [320,568,20,false],[390,844,24,false],[390,844,16,false],[430,932,16,false]]) await check(browser,...args);
