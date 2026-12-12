@@ -12,7 +12,7 @@ from cycle import BUDGET, STALE, Stop, stamp
 # UTC anchors of the four existing timers. Reject schedule changes until reviewed.
 TIMERS = {
     'development': ('2026-12-11T23:59:00Z', 600),
-    'search3': ('2026-12-11T23:59:30Z', 600),
+    'search3': ('2026-12-12T09:44:00Z', 3600),
     'price': ('2026-12-12T00:03:00Z', 3600),
     'audit': ('2026-12-12T00:05:00Z', 86400),
 }
