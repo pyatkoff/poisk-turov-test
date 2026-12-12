@@ -92,19 +92,40 @@
   #modal-body [data-at21-prompt] > .at21-prompt-detail {display:none}
 }
 
+#modal-body .at21-carrier-line > .at21-number {
+  display:inline-block;
+  max-width:100%;
+  font-variant-numeric:tabular-nums;
+}
+.at21-middle-note {display:none}
+
 /* Use the second line already reserved for the departure date.
    Keep both time columns clear, including the next-day marker. */
 @media (orientation: landscape) and (max-height: 500px) {
   @container at21-flights (width < max(832px, 52rem)) {
     @container flight21 (min-width: 26rem) {
-      #modal-body .at21-segment:not(:has(.at21-from-time .at21-day)) > .at21-carrier[data-at21-middle] {
-        max-width:calc(100% - 14rem);
-        &::after {
-          content:attr(data-at21-middle) / "";
+      /* A size-contained note can never increase the height of the
+         route. A wrapped name leaves too little room for the repeat. */
+      #modal-body .at21-segment:not(:has(.at21-from-time .at21-day)) > .at21-carrier:has(.at21-middle-note[data-at21-middle]) {
+        align-self:stretch;
+        display:flex;
+        flex-direction:column;
+        /* Reserve 6rem for the date at left and 4.5rem for arrival. */
+        min-width:10rem;
+        max-width:calc(100% - 10.5rem);
+        margin-inline-start:1.5rem;
+        & > .at21-middle-note {
           display:block;
+          flex:1;
+          container:at21-space / size;
           font-size:.72rem;
           font-weight:500;
           color:#526380;
+        }
+      }
+      @container at21-space (min-height: 1rem) {
+        .at21-middle-note::after {
+          content:attr(data-at21-middle) / "";
         }
       }
     }
