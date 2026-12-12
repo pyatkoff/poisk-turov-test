@@ -95,6 +95,36 @@ async function check(browser, width, size, stacked) {
   }
   if (width<=390) assert.ok(state.single);
   if (!desktop && width>=430) assert.ok(!state.single);
+  // In the hotel sheet, the meal and the caption share one details action.
+  // Keep both separate from the adjacent price check, including long meals.
+  const tariff = await page.evaluate(() => {
+    document.querySelector('main').outerHTML = `<main id="modal"><article class="hotel-room-card">
+      <div class="room-offer-choice">
+        <div class="room-offer-conditions">
+          <button class="room-tariff-details text-button" data-action="offer">
+            <strong class="room-offer-meal">Ультра всё включено</strong><span aria-hidden="true">›</span>
+          </button>
+        </div>
+        <div class="hotel-room-price">
+          <button class="primary" data-action="select-hotel-offer">Проверить цену</button>
+        </div>
+      </div></article></main>`;
+    const button = document.querySelector('.room-tariff-details');
+    const cue = button.querySelector('span');
+    const box = button.getBoundingClientRect();
+    const line = cue.getBoundingClientRect();
+    const price = document.querySelector('.hotel-room-price').getBoundingClientRect();
+    return {
+      label:getComputedStyle(cue,'::before').content,
+      fits:cue.scrollWidth<=cue.clientWidth+1 && button.scrollWidth<=button.clientWidth+1,
+      inside:line.top>=box.top && line.bottom<=box.bottom && line.height>0,
+      distinct:box.right<=price.left || box.bottom<=price.top,
+      hit:box.height>=44 && box.width>=Math.min(144,button.parentElement.clientWidth)-1
+    };
+  });
+  assert.match(tariff.label,/Условия тура/);
+  assert.ok(tariff.fits && tariff.inside && tariff.distinct && tariff.hit,
+    JSON.stringify({width,size,tariff}));
   assert.deepEqual(errors,[]);
   await page.close();
   console.log('PASS room prices and filters',width,size);

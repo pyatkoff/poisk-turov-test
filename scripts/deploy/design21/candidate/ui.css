@@ -829,3 +829,24 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
   background-color:#f4f7ff;
   box-shadow:inset 3px 0 #2743cb;
 }
+
+/* This button opens the tour details, even when the only visible fact
+   is the meal. Keep the cue inside the existing hit area. */
+#modal .room-offer-conditions .room-tariff-details[data-action="offer"] {
+  display:inline-flex;
+  min-width:min(100%,9rem);
+  flex-direction:column;
+  justify-content:center;
+  align-items:flex-start;
+  gap:0;
+}
+#modal .room-tariff-details[data-action="offer"] > span[aria-hidden="true"] {
+  max-width:100%;
+  overflow-wrap:anywhere;
+  font-size:.8125rem;
+  font-weight:500;
+  line-height:1.35;
+}
+#modal .room-tariff-details[data-action="offer"] > span[aria-hidden="true"]::before {
+  content:"Условия тура\00a0";
+}
