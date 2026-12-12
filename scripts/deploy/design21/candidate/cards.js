@@ -14,6 +14,62 @@
     lastMove = performance.now();
   }, {passive:true});
 
+  // The host restores the original card top on popstate. A portrait
+  // coordinate can fall entirely below a short landscape viewport.
+  const landscape = matchMedia('(orientation: landscape)');
+  let opened, returned;
+  cards.addEventListener('click', event => {
+    const button = event.target.closest('[data-action="hotel-details"], [data-action="all-offers"]');
+    const card = button?.closest('article.hotel-card');
+    opened = card && mobile.matches && !landscape.matches
+      ? {id:card.id, url:location.search, width:innerWidth} : null;
+  }, true);
+
+  function revealSelection(anchor) {
+    if (returned !== anchor || anchor.url !== location.search ||
+        document.querySelector('dialog[open], #filter-panel.open')) return;
+    const card = document.activeElement?.closest('#cards article.hotel-card');
+    const panel = card?.querySelector('.current-card-selection[data-selected-key]');
+    if (card?.id !== anchor.id || !panel || panel.dataset.selectedKey !== anchor.key) return;
+    const header = document.getElementById('compact-search')?.getBoundingClientRect();
+    const footer = document.querySelector('.mobile-bottom')?.getBoundingClientRect();
+    const top = header?.top <= 0 ? Math.max(0, header.bottom) : 0;
+    const bottom = footer?.height ? Math.min(innerHeight, footer.top) : innerHeight;
+    const rect = panel.getBoundingClientRect();
+    if (!rect.height || bottom <= top || (rect.top >= top - 1 && rect.bottom <= bottom + 1)) return;
+    const pad = Math.min(12, Math.max(0, (bottom - top - rect.height) / 2));
+    window.scrollBy({top:rect.top - top - pad, behavior:'instant'});
+    lastY = scrollY;
+  }
+
+  window.addEventListener('popstate', () => {
+    returned = null;
+    if (!opened || document.querySelector('dialog[open]')) return;
+    const anchor = opened;
+    opened = null;
+    if (!landscape.matches || innerWidth === anchor.width) return;
+    const panel = document.getElementById(anchor.id)?.querySelector('.current-card-selection');
+    if (!panel?.dataset.selectedKey) return;
+    anchor.key = panel.dataset.selectedKey;
+    returned = anchor;
+    requestAnimationFrame(() => {
+      if (landscape.matches) revealSelection(anchor);
+    });
+  });
+  // Follow the same selection once on the way back to portrait. A new
+  // gesture always takes priority over this automatic adjustment.
+  landscape.addEventListener('change', () => {
+    if (!returned || landscape.matches) return;
+    const anchor = returned;
+    requestAnimationFrame(() => {
+      revealSelection(anchor);
+      if (returned === anchor) returned = null;
+    });
+  });
+  for (const type of ['pointerdown','wheel','touchstart']) {
+    window.addEventListener(type, () => { returned = null; }, {capture:true, passive:true});
+  }
+
   const byPrice = () => document.getElementById('sort')?.value === 'price' &&
     document.getElementById('mobile-sort')?.value === 'price';
   const reset = () => { prior = null; };
