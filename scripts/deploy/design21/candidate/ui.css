@@ -1071,3 +1071,36 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
     }
   }
 }
+
+/* Wrap the rooms button only when the full price row no longer fits. */
+#cards .hotel-price {
+  container:at21-entry / inline-size;
+  --at21-price-size:1.875rem;
+  --at21-price-limit:15cqi;
+  &.price-wide {
+    --at21-price-size:1.625rem;
+    --at21-price-limit:12cqi;
+  }
+  @media (max-width:760px) {
+    &, &.price-wide { --at21-price-size:1.44rem; }
+  }
+  & > .starting-price > strong {
+    font-size:min(var(--at21-price-size),var(--at21-price-limit));
+  }
+  /* Allow for the optional prefix even with large text and fractional rubles. */
+  & > .starting-price > .starting-from + strong {
+    font-size:min(var(--at21-price-size),var(--at21-price-limit) - .21rem);
+  }
+  @media (min-width:358px) and (max-width:760px), (min-width:860px) {
+    display:flex;
+    flex-flow:row wrap;
+    /* Give spare space to the price, or to the button on its own line. */
+    & > .starting-price { flex:999 1 max-content; min-width:0; }
+    & > .primary { order:1; flex:1 1 max-content; width:auto; }
+    & > .fuel-note { order:2; flex:0 0 100%; }
+    /* Try two lines of button text before adding another row. */
+    @container at21-entry (width < calc(14rem + 32px)) {
+      & > .primary { flex-basis:5.75em; min-width:min-content; }
+    }
+  }
+}
