@@ -328,6 +328,59 @@ async function checkRotatedReturn(browser, startWide, hasTouch=true, shortSide=3
   })));
   await page.addScriptTag({path:path.join(bundle,'visual-search/ui.js')});
   const frames = () => page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)))));
+  if (!hasTouch) {
+    // A full-width window can be snapped to one side during a quote or
+    // after closing it. Never pull a reader back after explicit input.
+    for (const mode of ['during','after','wheel','changed','hidden','blurred','scrolled']) {
+      const full = {width:1280,height:720}, half = {width:640,height:720};
+      await page.setViewportSize(full);
+      await page.evaluate(()=>{
+        document.getElementById('cards').style.removeProperty('margin-top');
+        document.getElementById('cards').innerHTML='<article id="hotel-4" class="hotel-card"><button data-action="hotel-details">Hotel</button></article>';
+        window.originalTop=210;
+        scrollTo(0,990);
+      });
+      await page.locator('button').click();
+      if (mode==='during') await page.setViewportSize(half);
+      await page.evaluate(hidden=>{
+        const card=document.getElementById('hotel-4');
+        if (hidden) window.originalTop=-230;
+        card.insertAdjacentHTML('afterbegin','<section class="current-card-selection" data-selected-key="anex%3Aoffer"></section>');
+        card.querySelector('button').focus({preventScroll:true});
+        dispatchEvent(new PopStateEvent('popstate'));
+      },mode==='hidden');
+      await frames();
+      const panel = page.locator('.current-card-selection');
+      if (mode==='wheel') {
+        await page.mouse.wheel(0,130);
+        await page.waitForFunction(()=>scrollY>990);
+      }
+      if (mode==='changed') await panel.evaluate(el=>el.dataset.selectedKey='anex%3Aother');
+      if (mode==='blurred') await page.locator('button').evaluate(el=>el.blur());
+      if (mode==='scrolled') {
+        await page.evaluate(()=>scrollBy(0,90));
+        await frames();
+      }
+      const y = await page.evaluate(()=>scrollY);
+      await page.setViewportSize(mode==='during'?full:half);
+      await frames();
+      if (mode==='during'||mode==='after') {
+        assert.equal((await panel.boundingBox()).y,210,mode);
+        // Model native scroll anchoring after a preceding result grows.
+        if (mode==='after') {
+          await page.evaluate(()=>{
+            document.getElementById('cards').style.marginTop='100px';
+            scrollBy(0,100);
+          });
+          await frames();
+          assert.equal((await panel.boundingBox()).y,210,mode);
+        }
+        await page.setViewportSize(full);
+        await frames();
+        assert.equal((await panel.boundingBox()).y,210,mode);
+      } else assert.equal(await page.evaluate(()=>scrollY),y,mode);
+    }
+  }
   const phone = hasTouch && shortSide===390;
   for (const mode of phone ? ['return','visible','swipe','changed'] : ['excluded']) {
     const initial = mode==='visible' ? 100 : startWide ? -110 : 470;
