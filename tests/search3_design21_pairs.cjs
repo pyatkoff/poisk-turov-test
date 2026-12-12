@@ -1,0 +1,86 @@
+'use strict';
+// Offline CSS regression using the local_candidate=True bundle, with the
+// same label structure as the ANEX quote and no supplier or API calls.
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const {chromium} = require('playwright');
+const assets = path.resolve(process.argv[2], 'visual-search');
+
+const out = 'Jet · SU 108 · 10:00 · 14:25 · Москва SVO · Стамбул IST / Sky · SU 256 · 16:00 · 17:20 · Стамбул IST · Анталья AYT';
+const back = 'Sky · SU 208 · 16:00 · 20:30 · Анталья AYT · Москва SVO';
+const unknown = 'Обратный перелёт уточняется';
+
+function row(id, flight, price) {
+  return `<label class="flight-option anex-pair-option">
+    <div class="flight-option-heading">
+      <input type="radio" name="anex-package-choice" value="${id}" ${id===1?'checked':''}>
+      <span>
+        <span class="flight-option-caption"><strong>Вариант ${id}</strong>
+          <em class="flight-option-selected">Выбрано</em></span>
+        <span class="anex-package-leg"><strong>Туда</strong><small class="flight-option-leg">${out}</small></span>
+        <span class="anex-package-leg"><strong>Обратно</strong><small class="flight-option-leg">${flight}</small></span>
+        <small class="flight-option-price">${price}</small>
+      </span>
+    </div>
+  </label>`;
+}
+
+async function check(browser, width, height, size, columns) {
+  const page = await browser.newPage({viewport:{width,height}, serviceWorkers:'block'});
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.route('**/*', route => route.abort());
+  await page.setContent(`<!doctype html><html lang="ru"><meta charset="utf-8">
+    <style>html{font-size:${size}px!important} #modal-body{max-width:1000px}</style>
+    <div class="tour-dialog"><main id="modal-body">
+    <div class="flight-summary"><fieldset class="flight-options anex-package-options">
+      ${row(1,back,'Цена тура с этими рейсами требует расчёта')}
+      ${row(2,back.replace('208','209'),'<strong>102 000 ₽</strong> Весь тур за всех')}
+      ${row(3,unknown,'Цена не подтверждена')}
+    </fieldset></div></main></div></html>`);
+  for (const file of ['styles.css','mobile-controls-v1.css','ui.css','flights.css']) {
+    await page.addStyleTag({path:path.join(assets,file)});
+  }
+  await page.addScriptTag({path:path.join(assets,'flights.js')});
+  const rows = page.locator('.anex-pair-option');
+  await rows.first().locator('.at21-segment').first().waitFor();
+  const measure = () => rows.evaluateAll(nodes => nodes.map(node => {
+    const rect = e => e.getBoundingClientRect();
+    const [a,b] = [...node.querySelectorAll('.anex-package-leg')].map(rect);
+    const price = rect(node.querySelector('.flight-option-price'));
+    return {
+      top:rect(node).top, bottom:rect(node).bottom,
+      side:a.right <= b.left && a.top === b.top && price.bottom <= a.top,
+      stacked:a.bottom <= b.top && b.bottom <= price.top,
+      overflow:node.scrollWidth-node.clientWidth,
+      legs:[...node.querySelectorAll('.flight-option-leg')].map(el=>el.textContent)
+    };
+  }));
+  const before = await measure();
+  assert.deepEqual(before[0].legs,[out,back]);
+  assert.equal(before[2].legs[1],unknown);
+  assert.ok(before[2].stacked,'unparsed return must keep its own line');
+  for (const item of before.slice(0,2)) {
+    assert.ok(columns ? item.side : item.stacked,'directions and price layout');
+    assert.ok(item.overflow<=1,'horizontal overflow');
+  }
+  if (columns) assert.ok(before[1].bottom-before[0].top <= 453,'two complete options');
+  await rows.nth(1).locator('.anex-package-leg').last().click();
+  const checked = page.locator('input:checked');
+  assert.equal(await checked.inputValue(),'2');
+  assert.equal(await rows.nth(1).locator('.flight-option-price strong').innerText(),'102 000 ₽');
+  await checked.press('ArrowUp');
+  assert.equal(await checked.inputValue(),'1');
+  assert.deepEqual(await measure(),before);
+  assert.deepEqual(errors,[]);
+  console.log('PASS pairs',width,height,size);
+  await page.close();
+}
+
+(async()=>{
+  const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
+  try {
+    for (const args of [[1280,720,16,true],[1440,900,16,true],[1280,720,20,false],
+                        [390,844,16,false],[430,932,16,false]]) await check(browser,...args);
+  } finally { await browser.close(); }
+})().catch(error=>{console.error(error);process.exitCode=1;});

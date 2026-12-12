@@ -68,6 +68,51 @@
   color:#374968;
   overflow-wrap:anywhere;
 }
+/* Compare the two directions of one fare on wide screens. Keep the
+   original single column for unparsed routes and for larger text. */
+@container at21-flights (min-width: max(832px, 52rem)) {
+  #modal-body .anex-pair-option:has(
+    .flight-option-caption + .anex-package-leg + .anex-package-leg + .flight-option-price
+  ):not(:has(.flight-option-leg:not(.at21-leg))) {
+    padding-block:8px;
+
+    /* The disclosure already supplies spacing before the fourth option. */
+    .anex-more-options > summary + & {margin-top:0}
+
+    & .flight-option-heading > span {
+      grid-template-columns:repeat(2,minmax(0,1fr));
+      gap:4px 40px;
+      align-items:start;
+    }
+
+    & .flight-option-caption {
+      justify-content:flex-start;
+      min-height:28px;
+      gap:12px;
+    }
+    & .flight-option-price {
+      grid-area:1 / 2;
+      align-self:center;
+      border:0;
+      padding-top:0;
+      text-align:end;
+      overflow-wrap:anywhere;
+    }
+    & .flight-option-price strong {display:inline}
+    & .anex-package-leg + .anex-package-leg {
+      position:relative;
+      align-self:stretch;
+      align-content:start;
+    }
+    & .anex-package-leg + .anex-package-leg::before {
+      content:"";
+      position:absolute;
+      inset:6px auto 6px -20px;
+      border-left:1px solid var(--line);
+    }
+  }
+}
+
 @container at21-flights (width < 19rem) {
   .tour-dialog .flight-summary > p {
     --at21-message-lines:3;
