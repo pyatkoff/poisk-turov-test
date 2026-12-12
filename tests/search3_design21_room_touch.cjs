@@ -62,9 +62,9 @@ async function checkGroup(page, send, mode) {
           <span class="room-offer-meal">${step==='meal' && key==='A'?'Полный пансион':'Завтраки'}</span></button></div>
         <div class="hotel-room-price"><strong>${price} ₽</strong></div></div>`;
       cards.innerHTML = '<article class="hotel-room-card" data-room="Garden">' +
-        row('B',step==='neighbour'?95:90) +
+        (step==='swap'?row('A',100):row('B',step==='neighbour'?95:90)) +
         (step==='move'?'<details class="hotel-room-more"><summary>Ещё 1 тур</summary>'+row('A',120)+'</details>':
-          step==='remove'?'':row('A',step==='start'?100:step==='price'?110:105)) +
+          step==='swap'?row('C',120):step==='remove'?'':row('A',step==='start'?100:step==='price'?110:105)) +
         (step==='meal'||step==='return'?row('C',140):'') +
         (step==='duplicate'?row('A',105):'') + '</article>';
     };
@@ -73,7 +73,10 @@ async function checkGroup(page, send, mode) {
   });
   const button = page.locator('button[data-key="A"]').first();
   const pos = await button.boundingBox();
-  await send('touchStart',[{x:pos.x+30,y:pos.y+20,id:1}]);
+  // After a disclosure collapses, the previous and adjacent buttons in
+  // this fixture overlap only across the first 17 px of the former button.
+  const tapY = pos.y + (mode==='late' ? 10 : 20);
+  await send('touchStart',[{x:pos.x+30,y:tapY,id:1}]);
   await page.evaluate(()=>window.updateOffers('changed'));
   await send('touchEnd',[]);
   const notice = page.locator('.room-offer-choice[data-offer-key="A"] .room-update-notice');
@@ -86,16 +89,37 @@ async function checkGroup(page, send, mode) {
   });
   assert.ok(first.visible);
   const before = await button.boundingBox();
-  const move = ['move','return','meal','leave'].includes(mode);
+  const move = ['move','return','meal','leave','late'].includes(mode);
+  const flat = ['flat','inline','read'].includes(mode);
   const update = async step=>{
     await page.evaluate(step=>window.updateOffers(step),step);
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   };
-  await update(move?'move':mode);
+  if (mode==='inline') {
+    await button.locator('.room-offer-meal').evaluate(node=>node.textContent='Полный пансион');
+  } else await update(move?'move':flat?'meal':mode);
   if (move) {
     assert.equal(await page.locator('details.hotel-room-more[open]').count(),1);
     assert.ok(Math.abs((await button.boundingBox()).y-before.y)<=1);
     assert.match(await notice.innerText(),/снова/);
+  }
+  if (mode==='late') {
+    await notice.waitFor({state:'detached',timeout:7000});
+    await update('swap');
+    const target = await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest('button')?.dataset.key,
+      {x:pos.x+30,y:tapY});
+    assert.equal(target,'C');
+    await page.touchscreen.tap(pos.x+30,tapY);
+    assert.match(await notice.innerText(),/Список изменился/);
+  }
+  if (flat) {
+    assert.match(await notice.innerText(),/Было «Завтраки»/);
+    assert.equal(await page.locator('#modal-body').evaluate(b=>b.scrollTop),first.y);
+    if (mode==='read') await page.waitForTimeout(1650);
+    else {
+      await page.touchscreen.tap(pos.x+30,tapY);
+      assert.match(await notice.innerText(),/новое питание/);
+    }
   }
   if (mode==='leave') {
     await page.locator('#modal-body').evaluate(b=>b.scrollTop=100);
@@ -107,17 +131,17 @@ async function checkGroup(page, send, mode) {
     await update(mode);
     if (mode==='return') {
       assert.ok(Math.abs((await button.boundingBox()).y-before.y)<=1);
-      await page.touchscreen.tap(pos.x+30,pos.y+20);
+      await page.touchscreen.tap(pos.x+30,tapY);
       assert.deepEqual(await page.evaluate(()=>actions),[['offer','A',true]]);
       console.log('PASS grouped',mode);
       return;
     }
-    assert.match(await notice.innerText(),/Питание изменилось/);
-    await page.touchscreen.tap(pos.x+30,pos.y+20);
+    assert.match(await notice.innerText(),/Изменились питание и цена/);
+    await page.touchscreen.tap(pos.x+30,tapY);
     assert.deepEqual(await page.evaluate(()=>actions),[]);
     assert.match(await notice.innerText(),/новое питание/);
   }
-  const active = mode==='neighbour' || mode==='move' || mode==='meal';
+  const active = flat || ['neighbour','move','meal','late'].includes(mode);
   assert.equal(await page.locator('.room-update-notice').count(),active?1:0,mode);
   assert.deepEqual(await page.evaluate(()=>actions),[]);
   if (active) {
@@ -155,7 +179,7 @@ async function checkGroup(page, send, mode) {
       .room-offer-choice{display:grid;grid-template-columns:175px auto;height:90px}
       .room-update-notice.at21-inline{position:static;font-size:13px;line-height:18px}
     `});
-    for (const mode of ['neighbour','price','remove','duplicate','move','return','meal','leave']) await checkGroup(page,send,mode);
+    for (const mode of ['neighbour','price','remove','duplicate','move','return','meal','leave','flat','inline','read','late']) await checkGroup(page,send,mode);
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});

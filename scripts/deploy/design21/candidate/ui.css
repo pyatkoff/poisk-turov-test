@@ -888,6 +888,9 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
   outline-color:#b65312;
   background:#fff9ef;
 }
+#modal .room-offer-conditions:has(> .at21-meal-change) > .room-tariff-details {
+  align-self:flex-start;
+}
 #modal .room-update-notice.at21-meal-change {
   color:#883a09;
 }
