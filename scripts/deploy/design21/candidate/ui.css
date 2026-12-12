@@ -1115,3 +1115,8 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
     & > .card-selection-copy { order:-2; }
   }
 }
+
+/* Keep the full route and dates in flow. Preserve the host’s scroll targets. */
+@media (max-width:760px) {
+  body.mobile-results > #compact-search.at21-tall { top:auto; }
+}
