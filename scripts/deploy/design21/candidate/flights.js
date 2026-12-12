@@ -81,9 +81,9 @@
   // checked radio. A popstate handler sees the destination, so associate the
   // offer with its list while it is still open.
   const pickers = new WeakMap();
-  const failurePoints = new WeakMap();
+  const replacementPoints = new WeakMap();
   let returnPoint = null;
-  function listPoint(body, calculating = false) {
+  function listPoint(body, calculating = false, allowPartial = false) {
     const list = body.querySelector('.anex-package-options');
     const picker = pickers.get(list);
     if (!picker || !body.closest('dialog[open]')) return;
@@ -95,17 +95,22 @@
     const checked = inputs.find(input=>input.checked);
     const visible = input=>{
       const rect = input.getBoundingClientRect();
+      // A pointer can activate a partially covered radio. Restore only
+      // as far as needed to bring the entire native control into view.
+      if (allowPartial && input === checked) return rect.height && rect.bottom > box.top && rect.top < bottom;
       return rect.height && rect.top >= box.top && rect.bottom <= bottom;
     };
     if (calculating && (!checked || !visible(checked))) return;
     const anchor = checked && visible(checked) ? checked : inputs.find(visible);
-    return {key,signature,scroll:body.scrollTop,bodyTop:box.top,filter:select?.value ?? '',open:details?.open,choice:checked?.value,
+    return {key,signature,query:location.search,width:box.width,scroll:body.scrollTop,bodyTop:box.top,
+      filter:select?.value ?? '',open:details?.open,choice:checked?.value,
       anchor:anchor?.value,top:anchor && anchor.getBoundingClientRect().top - box.top,
       focused:!calculating && anchor === document.activeElement,calculating};
   }
   const declinedTotal = ':is(#modal-footer,#modal-body) > .footer-total.at21-declined';
-  function rememberList(body, calculating = false) {
-    const point = listPoint(body,calculating);
+  function rememberList(body, reason = 'navigation') {
+    const calculating = reason !== 'navigation';
+    const point = listPoint(body,calculating,reason === 'radio');
     if (!point) return;
     if (!calculating && body.closest('dialog')?.querySelector(declinedTotal)) {
       if (!point.choice) return;
@@ -126,6 +131,7 @@
         }
       }
     }
+    if (reason === 'radio') point.automatic = true;
     returnPoint = point;
     if (!calculating) savedFilter = null;
     else {
@@ -201,7 +207,7 @@
     // A compact error footer can also move a vertically centred dialog.
     const top = anchored ? checked.closest('.anex-pair-option').getBoundingClientRect().top
                          : point.bodyTop + point.top + (point.tail ? 0 : point.scroll - body.scrollTop);
-    failurePoints.set(list,{...point,top,anchor:anchored ? point.choice : point.anchor,
+    replacementPoints.set(list,{...point,top,anchor:anchored ? point.choice : point.anchor,
       byRow:anchored || point.byRow,failed:true,focused:false});
   }
   function failedQuote(body,footer,total) {
@@ -336,8 +342,8 @@
     // after its synchronous scroll correction and our own row formatting.
     queueMicrotask(()=>{
       if (!list.isConnected || pickers.has(list)) return;
-      const saved = failurePoints.get(list) || returnPoint;
-      failurePoints.delete(list);
+      const saved = replacementPoints.get(list) || returnPoint;
+      replacementPoints.delete(list);
       returnPoint = null;
       const route = history.state?.['anytour.prototype.v18.ui.v1'];
       if (!signature || route?.type !== 'anex-quote' || !route.key) return;
@@ -349,7 +355,14 @@
       if (reopening && saved.reopenQuery !== location.search) return;
       if ((reopening || saved.failed) && !list.closest('dialog[open]')?.querySelector(declinedTotal)) return;
       const currentFilter = select?.value ?? '';
-      if (saved.failed) {
+      if (saved.automatic) {
+        const dialog = list.closest('dialog[open]');
+        const footer = dialog?.querySelector('#modal-footer');
+        const width = list.closest('#modal-body')?.getBoundingClientRect().width;
+        if (currentFilter !== saved.filter || saved.query !== location.search ||
+            width !== saved.width || saved.open !== details?.open ||
+            !footer?.querySelector('[data-action="anex-package-calculate"]:disabled, [data-action="anex-application-preview"]')) return;
+      } else if (saved.failed) {
         if (currentFilter !== saved.filter) return;
       } else if (saved.calculating) {
         // The host can clamp scrollTop against the temporary unfiltered
@@ -370,7 +383,14 @@
       const body = list.closest('#modal-body');
       if (!body || !anchor?.getClientRects().length) return;
       const reference = saved.byRow ? anchor.closest('.anex-pair-option') : anchor;
-      const desired = saved.failed ? saved.top : body.getBoundingClientRect().top + saved.top;
+      // A confirmed title can wrap onto another line. Use the viewport
+      // coordinate unless the new header or footer would hide the radio.
+      const bounds = body.getBoundingClientRect();
+      let desired = saved.failed ? saved.top : bounds.top + saved.top;
+      if (saved.automatic) {
+        const bottom = Math.min(bounds.bottom, body.closest('dialog').querySelector('#modal-footer').getBoundingClientRect().top);
+        desired = Math.max(bounds.top, Math.min(bottom - anchor.offsetHeight, saved.bodyTop + saved.top));
+      }
       const target = body.scrollTop + reference.getBoundingClientRect().top - desired;
       if (saved.tail && restoreTail(body,saved.tail,target)) return;
       // The selected pair's price note may wrap onto fewer lines during
@@ -569,14 +589,21 @@
       rememberTail(body,pending.point);
     }
     body.addEventListener('scroll',trackReading,{passive:true});
-    body.addEventListener('change',trackReading);
+    body.addEventListener('change',event=>{
+      trackReading();
+      // Selecting a radio can itself start a synchronous quote. The list
+      // filter has already run, but the host has not replaced the rows yet.
+      if (event.target.matches('input[type="radio"][name="anex-package-choice"]:checked:enabled')) {
+        rememberList(body,'radio');
+      }
+    });
     dialog?.addEventListener('close',()=>{
       savedFilter=null;
       pending=null;
       body.classList.remove('at21-pricing');
     });
     dialog?.addEventListener('click',event=>{
-      if (event.target.closest('[data-action="anex-package-calculate"]:enabled')) rememberList(body,true);
+      if (event.target.closest('[data-action="anex-package-calculate"]:enabled')) rememberList(body,'calculate');
       // Return to results can close the dialog before the history traversal.
       if (event.target.closest('#modal-back,[data-action="close-modal"],[data-action="return-to-results"]')) {
         rememberList(body);
@@ -595,7 +622,16 @@
     new MutationObserver(records=>{
       if (!records.some(r=>r.target===body || [...r.addedNodes].some(n=>n.nodeType===1&&
         (n.matches('.room-offer-list,.anex-pair-option,.room-offer-choice')||n.querySelector('.room-offer-list,.anex-pair-option'))))) return;
-      if (pending && !pending.list.isConnected) captureFailure(body,pending.point);
+      if (pending && !pending.list.isConnected) {
+        const {point} = pending;
+        const next = body.querySelector('.anex-package-options');
+        // The pending view may have been scrolled while waiting. Keep only
+        // the latest visible row when the price arrives in the same list.
+        if (next && point?.choice && point.anchor && !point.byRow &&
+            dialog?.querySelector('#modal-footer [data-action="anex-application-preview"]')) {
+          replacementPoints.set(next,{...point,automatic:true,calculating:true,focused:false});
+        } else captureFailure(body,point);
+      }
       pending = null;
       body.classList.remove('at21-pricing');
       drawInPlace(body);

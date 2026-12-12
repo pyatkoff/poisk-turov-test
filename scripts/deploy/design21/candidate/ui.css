@@ -342,3 +342,32 @@
   }
   #cards .compact-gallery .photo-missing-label svg {width:22px;height:22px}
 }
+
+/* Keep the selected badge within the caption. A confirmed fare shares
+   a line with its basis when the price prompt fits, otherwise reserve
+   two lines through the pending state. Longer content can still wrap. */
+@container at21-flights (width < 52rem) {
+  #modal-body .anex-pair-option:has(.at21-leg) .flight-option-selected {
+    padding-block:2px;
+  }
+  #modal-body .anex-pair-option:has(.at21-leg) .flight-option-price strong {
+    line-height:inherit;
+  }
+}
+/* Use the radio gutter for the price when the narrow column alone
+   would wrap a single short line. Keep the type size unchanged. */
+@container at21-flights (350px <= width < 375px) {
+  #modal-body .anex-pair-option:has(.at21-leg) .flight-option-price {
+    margin-inline-start:-24px;
+  }
+}
+@container at21-flights (width < 350px) {
+  #modal-body .anex-pair-option:has(.at21-leg) .flight-option-price {
+    min-block-size:calc(2lh + 9px);
+  }
+}
+@container at21-flights (350px <= width < 52rem) {
+  #modal-body .anex-pair-option:has(.at21-leg) .flight-option-price strong {
+    display:inline;
+  }
+}
