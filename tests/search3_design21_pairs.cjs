@@ -148,9 +148,65 @@ async function check(browser, width, height, size, columns) {
   await page.close();
 }
 
+async function middle(browser) {
+  const page = await browser.newPage({viewport:{width:932,height:430},serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  const triple = different.replace('16:00 · 17:20','23:15 · 00:35+1')+' / '+back;
+  const long = triple.replace('Sky','Длинное название перевозчика');
+  await page.setContent(`<!doctype html><html lang="ru"><style>html{font-size:24px!important}</style>
+    <div class="tour-dialog"><main id="modal-body"><div class="flight-summary">
+    <fieldset class="flight-options anex-package-options">
+      ${row(1,back,'',out)}
+      ${row(40,triple,'',triple)}
+      ${row(3,long,'',triple.replace('23:15','23:15+1'))}
+    </fieldset></div></main></div></html>`);
+  for (const file of ['styles.css','mobile-controls-v1.css','ui.css','flights.css']) {
+    await page.addStyleTag({path:path.join(assets,file)});
+  }
+  await page.addScriptTag({path:path.join(assets,'flights.js')});
+  const rows = page.locator('.anex-pair-option');
+  const pair = rows.nth(1);
+  await pair.locator('.at21-segment').first().waitFor();
+  await rows.first().evaluate(el=>{el.hidden=true;});
+  const labels = () => rows.locator('.at21-carrier').evaluateAll(nodes=>nodes.map(el=>
+    getComputedStyle(el,'::after').content).filter(label=>label!=='none'));
+  const segments = pair.locator('.at21-segment:nth-child(2)');
+  assert.equal(await segments.count(),2);
+  const height = () => segments.evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().height));
+  const withLabels = await height();
+  assert.deepEqual(await pair.locator('.flight-option-leg').allTextContents(),[triple,triple]);
+  assert.ok(await segments.evaluateAll(nodes=>nodes.every(el=>{
+    const rect = s=>el.querySelector(s).getBoundingClientRect();
+    const carrier = rect('.at21-carrier');
+    const range = document.createRange();
+    range.selectNodeContents(el.querySelector('.at21-to-time'));
+    return carrier.left-rect('.at21-from-time').left >= 7*24 &&
+      carrier.right < range.getBoundingClientRect().left && el.scrollWidth<=el.clientWidth+1;
+  })));
+  for (const caption of ['Вариант 40','Вариант 23','Другой маршрут']) {
+    await pair.evaluate((el,value)=>{
+      el.querySelector('.flight-option-caption strong').textContent=value;
+      window.AnyTourFlights21.enhance();
+      window.AnyTourFlights21.enhance();
+    },caption);
+    const ids = await labels();
+    if (caption.startsWith('Вариант')) {
+      assert.equal(ids.length,2);
+      assert.ok(ids[0].includes('Туда · '+caption) && ids[1].includes('Обратно · '+caption));
+      await page.setViewportSize({width:932,height:501});
+      assert.deepEqual(await labels(),[]);
+      assert.deepEqual(await height(),withLabels);
+      await page.setViewportSize({width:932,height:430});
+    } else assert.deepEqual(ids,[]);
+  }
+  await page.close();
+  console.log('PASS middle segments');
+}
+
 (async()=>{
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await middle(browser);
     for (const args of [[1280,720,16,true],[1440,900,16,true],[1280,720,20,false],
                         [320,568,20,false],[390,844,24,false],[390,844,16,false],[430,932,16,false]]) await check(browser,...args);
   } finally { await browser.close(); }

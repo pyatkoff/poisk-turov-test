@@ -89,6 +89,25 @@
   #modal-body [data-at21-prompt] > .at21-prompt-detail {display:none}
 }
 
+/* Use the second line already reserved for the departure date.
+   Keep both time columns clear, including the next-day marker. */
+@media (orientation: landscape) and (max-height: 500px) {
+  @container at21-flights (width < max(832px, 52rem)) {
+    @container flight21 (min-width: 26rem) {
+      #modal-body .at21-segment:not(:has(.at21-from-time .at21-day)) > .at21-carrier[data-at21-middle] {
+        max-width:calc(100% - 14rem);
+        &::after {
+          content:attr(data-at21-middle) / "";
+          display:block;
+          font-size:.72rem;
+          font-weight:500;
+          color:#526380;
+        }
+      }
+    }
+  }
+}
+
 /* Compare the two directions of one fare on wide screens. Keep the
    original single column for unparsed routes and for larger text. */
 @container at21-flights (min-width: max(832px, 52rem)) {
