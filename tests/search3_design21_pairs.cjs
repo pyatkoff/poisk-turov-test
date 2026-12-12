@@ -199,6 +199,34 @@ async function middle(browser) {
       await page.setViewportSize({width:932,height:430});
     } else assert.deepEqual(ids,[]);
   }
+
+  // With two columns only long routes need the extra caption on a short screen.
+  await page.locator('.anex-package-options').evaluate((list,html)=>{
+    document.documentElement.style.setProperty('font-size','16px','important');
+    list.innerHTML=html;
+    window.AnyTourFlights21.enhance();
+  },row(1,out,'',out)+row(40,back,'',triple)+row(24,triple,'',back)+row(5,unknown,'',triple));
+  const headings = rows.locator('.anex-package-leg + .anex-package-leg > strong');
+  const captions = () => headings.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el,'::before').content));
+  const geometry = () => rows.evaluateAll(nodes=>nodes.slice(0,3).map(el=>{
+    const [a,b]=[...el.querySelectorAll('.anex-package-leg')].map(e=>e.getBoundingClientRect());
+    const title=el.querySelector('.anex-package-leg + .anex-package-leg > strong');
+    return [a.right<=b.left && a.top===b.top,el.offsetHeight,title.offsetHeight,title.scrollWidth-title.clientWidth];
+  }));
+  await page.setViewportSize({width:932,height:501});
+  const tall=await geometry();
+  assert.ok(tall.every(([side,,,overflow])=>side && overflow<=1));
+  assert.deepEqual(await captions(),['none','none','none','none']);
+  await page.setViewportSize({width:932,height:500});
+  assert.deepEqual(await geometry(),tall);
+  assert.equal((await captions())[0],'none','two segments per direction');
+  await rows.first().evaluate(el=>{el.hidden=true;window.AnyTourFlights21.enhance();});
+  const short=await captions();
+  assert.equal(short[0],'none');
+  assert.ok(short[1].includes('Вариант 40') && short[2].includes('Вариант 24'));
+  assert.equal(short[3],'none');
+  await headings.nth(1).click({position:{x:90,y:8}});
+  assert.equal(await page.locator('input:checked').inputValue(),'40');
   await page.close();
   console.log('PASS middle segments');
 }
