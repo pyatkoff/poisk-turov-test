@@ -235,7 +235,8 @@ async function checkRoomContext(page,list,width,longTerms,spaced,paragraphs) {
 async function check(browser,width,height,scale,countA,countB,touch=false,distant=false,names,roomContext) {
   const paragraphs = roomContext==='paragraphs' || roomContext==='selectedParagraphs';
   const spaced = paragraphs || roomContext==='spaced' || roomContext==='selected';
-  const longTerms = spaced || roomContext==='long' || roomContext==='operator';
+  const shortSelected = roomContext==='shortSelected';
+  const longTerms = shortSelected || spaced || roomContext==='long' || roomContext==='operator';
   const recorded = inventory(countA,countB,names);
   const page = await browser.newPage({viewport:{width,height},locale:'ru-RU',
     isMobile:width<760,hasTouch:touch || width<760,reducedMotion:'reduce',serviceWorkers:'block'});
@@ -291,7 +292,7 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
         for (const label of labels) label.textContent = 'Длинное имя туроператора';
       });
     }
-    if (roomContext==='selected' || roomContext==='selectedParagraphs') {
+    if (shortSelected || roomContext==='selected' || roomContext==='selectedParagraphs') {
       await list.locator('.grouped-offer').nth(1).evaluate(row=>{
         row.classList.add('is-selected');
         const badge = document.createElement('span');
@@ -300,6 +301,15 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
         badge.textContent = '✓ Выбран';
         row.querySelector('.offer-departure').append(badge);
         row.querySelector('.offer-price button').firstChild.textContent = 'Смотреть тур ';
+      });
+    }
+    if (shortSelected) {
+      await page.evaluate(()=>{
+        document.querySelector('#modal-title').textContent = 'Море';
+        document.querySelector('.offer-list-context p').textContent = 'Море · 7 ночей · 2 взр.';
+        for (const label of document.querySelectorAll('#all-offers-list .at21-operator b')) {
+          label.textContent = 'Библио-Глобус';
+        }
       });
     }
     if (roomContext==='operator') {
@@ -378,6 +388,13 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined});
   try {
+    // The meal cannot fit, but the room name fits without its label.
+    await check(browser,360,701,32,3,3,false,false,null,'shortSelected');
+    // At large text sizes the action can wrap. Keep the meal visible
+    // when there is room for it and the entire focus outline.
+    for (const [w,h] of [[430,932],[412,915],[480,840]]) {
+      await check(browser,w,h,32,3,3,false,false,null,'paragraphs');
+    }
     // Reserve the meal above the action on reverse Tab even when the
     // selected hotel uses multiple lines in the pinned header.
     for (const [w,h] of [[390,844],[430,932]]) {

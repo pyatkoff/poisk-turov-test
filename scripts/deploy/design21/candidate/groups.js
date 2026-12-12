@@ -51,6 +51,42 @@
     }
   }
 
+  // Native Tab scrolling uses a CSS margin estimated for a wrapped action.
+  // Reclaim unused space for the meal or room name without losing focus.
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Tab' || !event.isTrusted || event.altKey || event.ctrlKey || event.metaKey ||
+        !matchMedia('(max-width:760px)').matches) return;
+    const dialog = event.target.closest?.('html:not(.quality-text-200) #modal.offers-dialog:not(.tour-comparison-dialog)');
+    if (!dialog) return;
+    function onFocus({target}) {
+      if (event.defaultPrevented || !target.matches('#all-offers-list > .grouped-offer .offer-price button[data-action="offer"]:focus-visible')) return;
+      const body = target.closest('#modal-body');
+      const conditions = target.closest('.grouped-offer').querySelector('.offer-conditions');
+      const meal = conditions?.querySelector('p:not(:has(.card-room-label))');
+      if (!body || !meal || !meal.offsetHeight) return;
+      const box = body.getBoundingClientRect();
+      const top = box.top + body.clientTop;
+      let hidden = top - meal.getBoundingClientRect().top;
+      if (hidden <= 0) return;
+      const style = getComputedStyle(target);
+      const outline = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+      const spare = box.bottom - target.getBoundingClientRect().bottom - outline;
+      if (spare < hidden) {
+        // On tall rows even the label can take a separate line.
+        const label = conditions.querySelector('.card-room-label');
+        if (!label || spare <= 0) return;
+        const name = document.createRange();
+        name.selectNodeContents(label.parentNode);
+        name.setStartAfter(label);
+        hidden = top - name.getBoundingClientRect().top;
+        if (hidden <= 0 || spare < hidden) return;
+      }
+      body.scrollBy({top:-Math.round(hidden), behavior:'instant'});
+    }
+    dialog.addEventListener('focusin', onFocus, {once:true});
+    requestAnimationFrame(() => dialog.removeEventListener('focusin', onFocus));
+  });
+
   document.addEventListener('click', event => {
     const list = event.target.closest?.('#all-offers-list > button[data-action="group-more"]')?.parentElement;
     if (!list) return;
