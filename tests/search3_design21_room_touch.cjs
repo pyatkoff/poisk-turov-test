@@ -120,9 +120,39 @@ async function checkGroup(page, send, mode) {
         assert.equal(await body.locator('.hotel-room-cards > [aria-hidden=true]').count(),1);
         assert.equal(await body.evaluate(b=>b.scrollHeight-b.clientHeight),y);
       }
-      await page.touchscreen.tap(pos.x+30,tapY);
-      assert.deepEqual(await page.evaluate(()=>actions),[['offer','A',true]]);
+      // The host saves an empty list shell when opening conditions.
+      await body.evaluate(b=>b.insertAdjacentHTML('beforeend',
+        '<nav hidden class="hotel-section-nav" data-hotel-id="501"></nav>'));
+      for (const changed of [false,false,true]) {
+        await body.evaluate((b,changed)=>{
+          document.addEventListener('click',()=>{
+            const list = b.querySelector('.hotel-room-cards');
+            const shell = list.cloneNode(false);
+            const room = list.querySelector('article').cloneNode(true);
+            if (changed) room.querySelector('[data-key=A]').setAttribute('aria-label','Garden, 130 ₽');
+            const nav = b.querySelector('nav');
+            const y = b.scrollTop;
+            b.replaceChildren('Условия тура');
+            window.backToRooms = ()=>{
+              b.replaceChildren(shell,nav);
+              shell.append(room);
+              b.scrollTop = y;
+            };
+          },{once:true});
+        },changed);
+        await page.touchscreen.tap(pos.x+30,tapY);
+        assert.deepEqual(await page.evaluate(()=>actions.splice(0)),[['offer','A',true]]);
+        await page.evaluate(()=>window.backToRooms());
+        assert.equal(await body.locator('[data-at21-return]').count(),0);
+        assert.equal(await body.locator('.hotel-room-cards > [aria-hidden=true]').count(),changed?0:1);
+        if (changed) assert.ok(await body.evaluate(b=>b.scrollTop)<y);
+        else {
+          assert.deepEqual(await button.boundingBox(),stable);
+          assert.equal(await body.evaluate(b=>b.scrollTop),y);
+        }
+      }
       console.log('PASS grouped',mode);
+      console.log('PASS grouped return twice and changed terms');
       return;
     }
     if (mode==='late-sibling') {

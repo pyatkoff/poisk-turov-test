@@ -704,6 +704,8 @@
   function guardRoomTouches(body, dialog) {
     let press, notice, highlighted, shown, timer, anchor, late;
     const repeatWindow = 1500;
+    const disclosureTails = new WeakMap();
+    let returnSpace, visit = 0;
     // Compare the full description except for its displayed trailing amount.
     // A matching key alone is insufficient after a supplier refresh.
     function terms(offer) {
@@ -781,6 +783,7 @@
           tail.style.height = Math.ceil(missing) + 'px';
           next.cards.append(tail);
           point.tail = tail;
+          disclosureTails.set(next.cards,tail);
         }
         if (Math.abs(delta) >= .5) body.scrollTop = target;
         point.scroll = body.scrollTop;
@@ -818,8 +821,7 @@
     }
     // Replacing the cards also removes our disclosure spacer. Restore only
     // a bottom clamp, never a change of row position within the content.
-    function restoreDisclosureSpace(next) {
-      const {tail,scroll,rect} = late;
+    function restoreDisclosureSpace(next,{tail,scroll,rect}) {
       if (!tail || tail.isConnected || body.scrollTop >= scroll ||
           body.scrollTop < body.scrollHeight - body.clientHeight - .5) return;
       const now = next.button.getBoundingClientRect();
@@ -835,7 +837,53 @@
         return;
       }
       if (extra > 0) tail.style.height = Math.max(0,tail.offsetHeight - extra) + 'px';
+      disclosureTails.set(next.cards,tail);
       body.scrollTop = scroll;
+    }
+    // The modal stack saves the empty list shell and rebuilds its children
+    // on Back. Tag only this visit, without retaining the old hotel tree.
+    function context(cards) {
+      return {
+        hotel:body.querySelector('.hotel-section-nav')?.dataset.hotelId,
+        mealFilter:body.querySelector('#hotel-room-meal')?.value,
+        selected:cards.querySelector('[aria-current=true][data-offer-key]')?.dataset.offerKey,
+        query:location.search, width:body.clientWidth, height:body.clientHeight
+      };
+    }
+    body.addEventListener('click',event=>{
+      const offer = read(event.target);
+      if (!dialog.open || !event.isTrusted || event.defaultPrevented || offer?.action !== 'offer') return;
+      const {cards,row,button,...signature} = offer;
+      const tail = disclosureTails.get(cards);
+      if (tail?.parentNode !== cards || button.disabled) return;
+      const view = context(cards);
+      if (!view.hotel) return;
+      const id = String(++visit);
+      cards.dataset.at21Return = id;
+      returnSpace = {...signature,id,view,tail:tail.cloneNode(false),
+        rect:button.getBoundingClientRect(),scroll:body.scrollTop};
+      setTimeout(()=>{
+        if (cards.dataset.at21Return === id) delete cards.dataset.at21Return;
+        if (returnSpace?.id === id && cards.isConnected) returnSpace = null;
+      },0);
+    },true);
+    const cancelReturn = ()=>{ returnSpace = null; };
+    dialog.addEventListener('close',cancelReturn);
+    window.addEventListener('resize',cancelReturn);
+    function restoreRoomReturn() {
+      if (!returnSpace || !dialog.open) return;
+      const cards = body.querySelector('.hotel-room-cards[data-at21-return]');
+      if (!cards || disclosureTails.has(cards)) return;
+      const saved = returnSpace;
+      returnSpace = null;
+      const id = cards.dataset.at21Return;
+      delete cards.dataset.at21Return;
+      if (id !== saved.id) return;
+      const view = context(cards);
+      if (Object.keys(view).some(k=>view[k] !== saved.view[k])) return;
+      const next = findOffer({...saved,cards});
+      if (sameOffer(saved,next) && !next.button.disabled && next.button.getClientRects().length)
+        restoreDisclosureSpace(next,saved);
     }
     // A sibling-only update can rebuild every button. Keep the original
     // deadline and hit area until the visible offer actually changes.
@@ -843,7 +891,7 @@
       if (!late || late.button.isConnected) return;
       const next = findOffer(late);
       const unchanged = sameOffer(late,next);
-      if (unchanged) restoreDisclosureSpace(next);
+      if (unchanged) restoreDisclosureSpace(next,late);
       if (unchanged && Math.abs(body.scrollTop - late.scroll) <= 1) {
         const rect = next.button.getBoundingClientRect();
         if (['left','right','top','bottom'].every(k=>Math.abs(rect[k] - late.rect[k]) <= 1) &&
@@ -1003,12 +1051,13 @@
       }
       explain(old,next);
     },true);
+    return restoreRoomReturn;
   }
   function mount() {
     const body = document.getElementById('modal-body');
     if (!body) return;
     const dialog = body.closest('dialog');
-    if (dialog) guardRoomTouches(body,dialog);
+    const restoreRoom = dialog && guardRoomTouches(body,dialog);
     // Measurements are local to one layout and route filter.
     const resetTail = ()=>dialog?.querySelector('.footer-total.at21-tail')?.classList.remove('at21-tail');
     window.addEventListener('resize',resetTail);
@@ -1107,6 +1156,7 @@
       body.classList.remove('at21-pricing');
       drawInPlace(body);
       if (refreshRoom) refreshRoom(roomsChanged);
+      restoreRoom?.();
       if (captureViewport) queueMicrotask(captureViewport);
       const list = body.querySelector('.anex-package-options');
       if (list && dialog?.querySelector('#modal-footer .at21-calculating:disabled')) {
