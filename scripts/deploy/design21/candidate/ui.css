@@ -895,3 +895,26 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
   flex:1 1 126px;
   min-width:0;
 }
+
+/* Let the action and total stack when enlarged text cannot fit beside it. */
+@media (max-width:760px) {
+  #modal.hotel-details-dialog #modal-footer:has(> [data-action="continue-hotel-offer"]) {
+    display:flex;
+    flex-wrap:wrap;
+  }
+  #modal.hotel-details-dialog #modal-footer:has(> [data-action="continue-hotel-offer"]) > .footer-total {
+    flex:999 1 7.8rem;
+  }
+  #modal.hotel-details-dialog #modal-footer > [data-action="continue-hotel-offer"] {
+    flex:1 1 max(138px,calc(5.25rem + 24px));
+    min-width:0;
+  }
+  #modal .hotel-room-card .room-offer-list {
+    container:tariff / inline-size;
+  }
+  @container tariff (width < 15rem) {
+    #modal .room-offer-choice:not(.selected) {
+      grid-template-columns:minmax(0,1fr);
+    }
+  }
+}

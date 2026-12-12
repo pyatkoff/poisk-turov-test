@@ -702,7 +702,57 @@
   // A touch click can land on a newly rendered row at the original coordinates.
   // Compare the actual offer, not DOM identity. Never synthesize or replay input.
   function guardRoomTouches(body, dialog) {
-    let press, notice, highlighted, shown, timer;
+    let press, notice, highlighted, shown, timer, anchor;
+    // Compare the full description except for its displayed trailing amount.
+    // A matching key alone is insufficient after a supplier refresh.
+    function terms(offer) {
+      if (!offer.price || !offer.label?.endsWith(offer.price)) return null;
+      return offer.label.slice(0,-offer.price.length);
+    }
+    function rememberAction(offer) {
+      const rect = offer.button.getBoundingClientRect();
+      const area = body.getBoundingClientRect();
+      const y = rect.top + rect.height / 2;
+      if (!offer.button.contains(document.elementFromPoint(rect.left + rect.width / 2,y))) return;
+      anchor = {y:y-area.top, scroll:body.scrollTop, width:body.clientWidth,
+        meal:body.querySelector('#hotel-room-meal')?.value};
+    }
+    function revealMovedOffer(next) {
+      const more = next?.row.closest('details.hotel-room-more');
+      if (!anchor || !more || more.open || !dialog.open || next.button.disabled ||
+          !more.querySelector('summary')?.getClientRects().length ||
+          next.row.closest('details.room-overview:not([open])') ||
+          !next.row.querySelector('.room-offer-conditions') ||
+          next.room !== shown.room || next.meal !== shown.meal ||
+          !terms(shown) || terms(shown) !== terms(next) ||
+          anchor.width !== body.clientWidth || Math.abs(body.scrollTop - anchor.scroll) > 1 ||
+          anchor.meal !== body.querySelector('#hotel-room-meal')?.value) return false;
+      const point = anchor;
+      anchor = null;
+      notice.textContent = next.price !== shown.price ?
+        'Цена снова изменилась. Проверьте сумму.' : 'Тариф переместился. Проверьте условия.';
+      more.open = true;
+      attach(next);
+      // Host and selected-room scroll restoration run in microtasks. Keep
+      // the same button under the finger, without replaying the cancelled tap.
+      requestAnimationFrame(()=>{
+        if (shown !== next || !dialog.open || !next.button.isConnected || !more.open ||
+            body.clientWidth !== point.width || !next.button.getClientRects().length) return;
+        const rect = next.button.getBoundingClientRect();
+        const delta = rect.top + rect.height / 2 - body.getBoundingClientRect().top - point.y;
+        const target = body.scrollTop + delta;
+        const missing = target - (body.scrollHeight - body.clientHeight);
+        // At the end of the list allow just enough travel for this render.
+        if (missing > .5) {
+          const tail = document.createElement('div');
+          tail.setAttribute('aria-hidden','true');
+          tail.style.height = Math.ceil(missing) + 'px';
+          next.cards.append(tail);
+        }
+        if (Math.abs(delta) >= .5) body.scrollTop = target;
+      });
+      return true;
+    }
     const sameOffer = (a,b) => a && b &&
       ['key','action','label','price','meal','room'].every(k=>a[k] === b[k]);
     const refresh = new MutationObserver(()=>{
@@ -716,6 +766,7 @@
       const matches = [...shown.cards.querySelectorAll('button[data-key]')].filter(b=>
         b.dataset.key === shown.key && b.dataset.action === shown.action);
       const next = matches.length === 1 && read(matches[0]);
+      if (next && revealMovedOffer(next)) return;
       if (!sameOffer(shown,next) || !next.button.getClientRects().length || !attach(next)) dismiss();
     });
     function read(target) {
@@ -735,7 +786,7 @@
       notice?.remove();
       highlighted?.classList.remove('at21-updated');
       clearTimeout(timer);
-      notice = highlighted = shown = null;
+      notice = highlighted = shown = anchor = null;
     }
     function attach(next) {
       const conditions = next.row.querySelector('.room-offer-conditions');
@@ -786,6 +837,7 @@
           highlighted.classList.add('at21-updated');
         }
       }
+      if (grouped && same && shown) rememberAction(next);
       if (shown) refresh.observe(body,{childList:true,subtree:true,characterData:true});
       timer = setTimeout(dismiss, 5000);
     }
