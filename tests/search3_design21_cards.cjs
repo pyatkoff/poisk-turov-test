@@ -64,11 +64,10 @@ async function checkReading(page,card,width) {
   console.log('PASS late photo URLs, hit target and completion',width);
 }
 
-async function check(browser,width,height,scale) {
+async function offlinePage(browser,width,height,scale,fixture) {
   const page = await browser.newPage({viewport:{width,height},locale:'ru-RU',
     isMobile:width<=760,hasTouch:width<=760,reducedMotion:'reduce',serviceWorkers:'block'});
   const errors = [];
-  const fixture = scale===16 ? delayedProfile(adapter,width) : adapter;
   const sample = JSON.parse(recorded);
   const photos = sample.hotels[0].photos;
   if (scale > 16) {
@@ -98,6 +97,76 @@ async function check(browser,width,height,scale) {
     if (fs.existsSync(local) && fs.statSync(local).isFile()) return route.fulfill({path:local});
     return route.abort();
   });
+  return {page,errors};
+}
+
+async function checkInsertion(browser,width,height,mode) {
+  // Supply the recorded offers in two batches without altering a single price.
+  const line = "emit({type: 'results', hotels: clone(selectedRows(s))});";
+  assert.ok(adapter.includes(line));
+  const fixture = adapter.replace(line,`
+      const inventory = clone(selectedRows(s));
+      emit({type:'results',hotels:clone(inventory.slice(0,-150))});
+      await new Promise(resolve=>{window.moreOffers=resolve;});
+      emit({type:'results',hotels:inventory});
+      if (${mode!=='finish'}) await new Promise(resolve=>{window.endSearch=resolve;});
+  `);
+  const {page,errors} = await offlinePage(browser,width,height,16,fixture);
+  await page.goto(origin+prefix+'poisk-turov/');
+  await page.waitForFunction(()=>!!window.moreOffers);
+  const filtered = mode==='finish';
+  if (filtered) {
+    if (width<=1100) await page.locator('[data-action=filters]:visible').first().click();
+    await page.locator('#filter-panel [data-action=star][data-value="3"]').click();
+    if (width<=1100) await page.locator('#apply-filters').click();
+    await page.waitForFunction(()=>new URLSearchParams(location.search).get('stars')==='3');
+  }
+  await page.selectOption('#sort','price');
+  await page.evaluate(()=>document.fonts.ready.then(()=>true));
+  const url = page.url();
+  const list = ()=>page.locator('#cards article').evaluateAll(els=>els.map(e=>e.id));
+  const ids = await list(), id = ids[2];
+  const card = page.locator('#'+id), button = card.locator('.hotel-price > .primary');
+  await card.evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}));
+  if (mode==='focus') await button.focus();
+  await page.waitForTimeout(220);
+  const point = await button.evaluate(e=>{
+    const r=e.getBoundingClientRect();
+    return {x:r.x+r.width/2,y:r.y+r.height/2,scroll:scrollY};
+  });
+  const hit = ()=>button.evaluate((e,p)=>e.contains(document.elementFromPoint(p.x,p.y)),point);
+  assert.ok(await hit(),'original target not visible');
+  await page.evaluate(m=>{
+    if (m==='moving') scrollTo({top:scrollY+32,behavior:'instant'});
+    window.moreOffers();
+  },mode);
+  if (filtered) await page.locator('#search-status [data-action=stop-search]').waitFor({state:'hidden'});
+  else await page.waitForFunction(()=>!!window.endSearch);
+  await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+  const updated = await list();
+  assert.equal(updated.indexOf(id),filtered?4:3,'new cheaper hotels must appear before the reader');
+  assert.equal(page.url(),url);
+  assert.equal(await page.inputValue('#sort'),'price');
+  if (mode==='moving') {
+    assert.equal(await page.evaluate(()=>scrollY),point.scroll+32,'manual scrolling interrupted');
+  } else {
+    const dy = await button.evaluate((e,y)=>{
+      const r=e.getBoundingClientRect();
+      return r.y+r.height/2-y;
+    },point.y);
+    assert.ok(Math.abs(dy)<=1,'CTA moved by '+dy+' px');
+    assert.ok(await hit(),'old screen coordinates no longer hit the same tour');
+    if (mode==='focus') assert.ok(await button.evaluate(e=>document.activeElement===e));
+  }
+  if (!filtered) await page.evaluate(()=>window.endSearch());
+  assert.deepEqual(errors,[]);
+  console.log('PASS cheaper offers',width,height,mode);
+  await page.close();
+}
+
+async function check(browser,width,height,scale) {
+  const fixture = scale===16 ? delayedProfile(adapter,width) : adapter;
+  const {page,errors} = await offlinePage(browser,width,height,scale,fixture);
   const first = s=>page.locator(s).first();
   const activate = button=>width<=760 ? button.tap() : button.click();
   const gallery = first('#hotel-3678');
@@ -146,6 +215,10 @@ async function check(browser,width,height,scale) {
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    for (const size of [[390,844,'price'],[430,932,'finish'],[1280,720,'finish'],
+                        [1440,900,'focus'],[390,844,'moving']]) {
+      await checkInsertion(browser,...size);
+    }
     for (const size of [[390,844,16],[430,932,16],[1280,720,16],[1440,900,16],[320,568,20],[860,900,20]]) {
       await check(browser,...size);
     }
