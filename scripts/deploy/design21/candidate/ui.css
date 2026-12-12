@@ -1,0 +1,31 @@
+/* Give both prices the full row. The dialog can still move prices into
+   the scrollable body when the keyboard reduces the available height. */
+@media (max-width:760px) {
+  .application-dialog #modal-footer:has(> .anex-application-price > .anex-application-listing) {
+    display:grid;
+    grid-template-columns:minmax(0,1fr);
+  }
+  .application-dialog #modal-footer:has(> .anex-application-price > .anex-application-listing) .primary {
+    width:100%;
+    max-width:none;
+  }
+  .application-dialog #modal-footer .anex-application-price {
+    max-width:none;
+  }
+  .application-dialog .anex-application-price:has(> .anex-application-listing) > strong {
+    font-size:clamp(1.125rem,5.6vw,1.625rem);
+  }
+  .application-dialog :is(#modal-body, #modal-footer):has(> .anex-application-price > .anex-application-listing) {
+    container-type:inline-size;
+  }
+  @container (max-width:21rem) {
+    .application-dialog .footer-total.anex-application-price:has(> .anex-application-listing) {
+      grid-template-columns:minmax(0,1fr);
+    }
+    .application-dialog .anex-application-price > .anex-application-listing {
+      grid-column:1;
+      grid-row:auto;
+      text-align:left;
+    }
+  }
+}

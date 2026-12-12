@@ -93,7 +93,7 @@ window.AnyTourPublicConfigV1=Object.freeze({valid:true,profile:'live',entry:'sea
     return text
 
 
-def build(source: Path, target: Path):
+def build(source: Path, target: Path, *, local_candidate=False):
     if target.is_symlink() or (target.exists() and any(target.iterdir())):
         raise ValueError('Expected empty output directory')
     files = {}
@@ -109,6 +109,12 @@ def build(source: Path, target: Path):
         for ext in ('js', 'css'):
             name = layer + '.' + ext
             files['visual-search/' + name] = (HERE / name).read_bytes()
+
+    # Opt-in offline comparison only. The create-only publisher must keep
+    # deriving the exact pinned #5484 payload with its original checksums.
+    if local_candidate:
+        files['visual-search/flights.js'] = (HERE / 'candidate/flights.js').read_bytes()
+        files['visual-search/ui.css'] += b'\n' + (HERE / 'candidate/ui.css').read_bytes()
 
     def asset(name):
         return '../' + name + '?v=' + sha256(files[name]).hexdigest()[:12]
