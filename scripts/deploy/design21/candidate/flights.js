@@ -815,10 +815,19 @@
         room:row.closest('.hotel-room-card')?.dataset.room
       };
     }
-    // After a disclosure expires, stop scrolling and highlighting. Watch
-    // only the next replacement of the visible list, never the full dialog.
+    // A sibling-only update can rebuild every button. Keep the original
+    // deadline and hit area until the visible offer actually changes.
     const replacement = new MutationObserver(()=>{
       if (!late || late.button.isConnected) return;
+      const next = findOffer(late);
+      if (sameOffer(late,next) && Math.abs(body.scrollTop - late.scroll) <= 1) {
+        const rect = next.button.getBoundingClientRect();
+        if (['left','right','top','bottom'].every(k=>Math.abs(rect[k] - late.rect[k]) <= 1) &&
+            next.button.contains(document.elementFromPoint(rect.left + rect.width/2,rect.top + rect.height/2))) {
+          late.button = next.button;
+          return;
+        }
+      }
       replacement.disconnect();
       late.until = performance.now() + repeatWindow;
       clearTimeout(timer);
@@ -836,8 +845,7 @@
       if (!idle) return;
       const rect = offer.button.getBoundingClientRect();
       if (!offer.button.contains(document.elementFromPoint(rect.left + rect.width/2,rect.top + rect.height/2))) return;
-      late = {button:offer.button, cards:offer.cards, key:offer.key, action:offer.action,
-        room:offer.room, rect, scroll:body.scrollTop};
+      late = {...offer, rect, scroll:body.scrollTop};
       replacement.observe(offer.cards,{childList:true});
       timer = setTimeout(forget,60000);
     }
