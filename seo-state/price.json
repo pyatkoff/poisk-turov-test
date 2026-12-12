@@ -2,14 +2,20 @@
   "lane": "price",
   "last": {
     "deadline_utc": "2026-12-12T07:15:34+00:00",
+    "elapsed_s": 106,
+    "finish_utc": "2026-12-12T07:11:20+00:00",
     "lag_s": 394,
+    "over_budget": false,
+    "result": "price:9f6b805cec5e2e3949d0aaa90a07a458e2b2cdeb:16601351719-16600738570. 48937997983 schedule 05:46 UTC. asOf БД 08:49:39, цены по 10.12. TV 1589, 1128 серий, 10439 дней, 887 свежих, 241 архив, 461 пробел. 06:11 нет запуска.",
     "run": "worker-3718014aa201f5304a91e3d285fa359c",
     "slot": 1797058980,
     "start_utc": "2026-12-12T07:09:34+00:00",
     "started": 1797059374,
-    "status": "running",
+    "status": "done",
     "task": "price:9f6b805cec5e2e3949d0aaa90a07a458e2b2cdeb:16601351719-16600738570"
   },
-  "seen": [],
+  "seen": [
+    "8f1482567d26f86c097635e40bb81fbdc1c18dd2af9b66f425c793febebb96cb"
+  ],
   "version": 1
 }
