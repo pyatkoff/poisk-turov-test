@@ -66,7 +66,7 @@ def workflow_jobs(filename):
     return jobs
 
 
-def admitted(node, result, event="workflow_run"):
+def admitted(node, result, event="workflow_run", schedule=None):
     # The exact supported expressions make a newly unrecognised condition fail the test.
     expressions = {
         "": True,
@@ -76,6 +76,8 @@ def admitted(node, result, event="workflow_run"):
         "steps.gate.outputs.run_contract == 'true'": result["run_contract"],
         "steps.gate.outputs.run_collection == 'true'": result["run_collection"],
         "steps.gate.outputs.run_guard_tests == 'true'": result["run_guard_tests"],
+        "steps.gate.outputs.run_collection == 'true' && (github.event_name != 'schedule' || github.event.schedule == '11 */6 * * *')":
+            result["run_collection"] and (event != "schedule" or schedule == "11 */6 * * *"),
         "always()": True,
     }
     condition = node.get("if", "")
@@ -85,6 +87,20 @@ def admitted(node, result, event="workflow_run"):
 
 
 class SeoEvidenceGateTest(unittest.TestCase):
+    def test_intermediate_hours_skip_heavy_dossier(self):
+        steps = workflow_jobs("collect-seo-core-hotel-review-dossier.yml")["collect"]["steps"]
+        heavy = next(s for s in steps if s["name"] == "Collect fresh production review dossier")
+        key = next(s for s in steps if s["name"] == "Prepare SSH key")
+        for hour in range(24):
+            full = hour % 6 == 0
+            cron = "11 */6 * * *" if full else "11 1-5,7-11,13-17,19-23 * * *"
+            gate_result = {"run_collection": True, "run_contract": True, "run_guard_tests": False}
+            self.assertEqual(admitted(heavy, gate_result, "schedule", cron), full)
+            self.assertTrue(admitted(key, gate_result, "schedule", cron))
+            self.assertTrue(admitted(heavy, gate_result, "workflow_dispatch"))
+            gate_result["run_collection"] = False
+            self.assertFalse(admitted(heavy, gate_result, "schedule", cron))
+
     def test_files_only_parent_admits_no_old_work(self):
         """Also runnable against baseline YAML without executing any embedded command."""
         dossier = workflow_jobs("collect-seo-core-hotel-review-dossier.yml")
@@ -99,6 +115,18 @@ class SeoEvidenceGateTest(unittest.TestCase):
         price = next(s for s in dossier["collect"]["steps"] if s["name"].startswith("Refresh XML hotel PRICE"))
         self.assertIn("steps.gate.outputs.run_collection == 'true'", price["if"])
         self.assertIn("github.ref == 'refs/heads/main'", price["if"])
+        self.assertNotIn("github.event.schedule", price["if"])
+        self.assertIn("github.event_name == 'schedule'", price["if"])
+        source = Path(os.environ.get("SEO_EVIDENCE_WORKFLOW_ROOT", str(ROOT))) / ".github/workflows/collect-seo-core-hotel-review-dossier.yml"
+        yaml_text = source.read_text()
+        self.assertIn("cancel-in-progress: false", yaml_text)
+        self.assertEqual([line.strip() for line in yaml_text.splitlines() if line.strip().startswith("- cron:")],
+                         ["- cron: '11 */6 * * *'", "- cron: '11 1-5,7-11,13-17,19-23 * * *'"])
+        full_only = [step["name"] for step in dossier["collect"]["steps"]
+                     if "github.event.schedule == '11 */6 * * *'" in step.get("if", "")]
+        self.assertEqual(full_only, ["Collect fresh production review dossier",
+                                    "Fail closed unless all 500 records remain review-only",
+                                    "Upload review dossier artifact"])
         self.assertEqual(set(pilot), {"fast-contract", "live-evidence"})
         event, run, jobs = parent_fixture("dossier", "skipped")
         denied = gate.classify_parent("dossier", event, REPOSITORY, run, jobs)
