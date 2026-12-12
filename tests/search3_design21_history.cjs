@@ -271,6 +271,34 @@ async function check(browser, width, height) {
       'main#modal-body{height:210px} .anex-pair-option{min-height:320px}'+
       'main>.footer-total{margin-top:20px;padding-top:16px}'+
       'main>#anex-package-status{height:40px;margin:0} footer{height:90px}'});
+    // The middle of a tall pair can fill the entire viewport. Keep that
+    // pair on calculate, then follow a new reading position while waiting.
+    await page.evaluate(()=>{
+      window.fixture.key='same';
+      window.renderQuote();
+    });
+    await filter.selectOption('sky-10:00');
+    const readMiddle=async n=>{
+      await radio(n).evaluate(el=>{
+        el.closest('label').scrollIntoView({block:'center',behavior:'instant'});
+        return new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))));
+      });
+      assert.ok(await radio(n).evaluate(el=>{
+        const box=el.closest('main').getBoundingClientRect();
+        const row=el.closest('label').getBoundingClientRect();
+        return el.getBoundingClientRect().bottom<box.top && row.bottom>box.bottom;
+      }));
+      return position(n);
+    };
+    const reading=await readMiddle(8);
+    await calculate.click();
+    assert.ok(await calculate.isDisabled());
+    assert.ok(Math.abs(await position(8)-reading)<=1,'tall pair on calculate');
+    const moved=await readMiddle(12);
+    await page.evaluate(()=>window.rejectQuote('reading'));
+    assert.ok(Math.abs(await position(12)-moved)<=1,'tall pair after scrolling during quote');
+    assert.equal(await filter.inputValue(),'sky-10:00');
+    assert.ok(await radio(40).isChecked());
     for (const grow of [false,true]) {
       await page.evaluate(()=>{
         window.fixture.key='same';
