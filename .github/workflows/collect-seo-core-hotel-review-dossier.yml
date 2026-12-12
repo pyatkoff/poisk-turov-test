@@ -10,8 +10,9 @@ on:
       - '.github/workflows/collect-seo-core-hotel-review-dossier.yml'
       - 'scripts/deploy/seo_evidence_gate.py'
       - 'tests/seo_evidence_gate_test.py'
+      - 'tools/seo_xml_review/review_prices.php'
   workflow_run:
-    workflows: ['Bootstrap AnyTour data database']
+    workflows: ['Bootstrap AnyTour data database', 'Collect AnyTour tour observations']
     types: [completed]
   workflow_dispatch:
   schedule:
@@ -30,7 +31,7 @@ jobs:
   collect:
     outputs:
       xml_ready: ${{ steps.xml_prices.outcome }}
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' || (github.event.workflow_run.workflow_id == 346454799 && github.event.workflow_run.event == 'workflow_run' && github.event.workflow_run.conclusion == 'failure')
     permissions:
       contents: read
       actions: read
@@ -56,6 +57,7 @@ jobs:
           php -l v2/data/seo-core-hotel-cohort-source-v1.php >/dev/null
           php -l v2/seo-core-hotel-cohort-v1.php >/dev/null
           php tests/seo-core-hotel-cohort-smoke.php
+          php tests/seo-review-prices.php
 
       - name: Prepare SSH key
         if: steps.gate.outputs.run_collection == 'true'
@@ -75,7 +77,7 @@ jobs:
           ssh-keygen -y -f "$key" >/dev/null
 
       - name: Collect fresh production review dossier
-        if: steps.gate.outputs.run_collection == 'true' && (github.event_name != 'schedule' || github.event.schedule == '11 */6 * * *')
+        if: steps.gate.outputs.run_collection == 'true' && steps.gate.outputs.xml_only != 'true' && (github.event_name != 'schedule' || github.event.schedule == '11 */6 * * *')
         env:
           HOST_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -89,7 +91,7 @@ jobs:
           scp "${opts[@]}" "$remote:/tmp/seo-top500-hotel-review-dossier.json" "$RUNNER_TEMP/seo-top500-hotel-review-dossier.json"
 
       - name: Fail closed unless all 500 records remain review-only
-        if: steps.gate.outputs.run_collection == 'true' && (github.event_name != 'schedule' || github.event.schedule == '11 */6 * * *')
+        if: steps.gate.outputs.run_collection == 'true' && steps.gate.outputs.xml_only != 'true' && (github.event_name != 'schedule' || github.event.schedule == '11 */6 * * *')
         shell: bash
         run: |
           set -euo pipefail
@@ -132,7 +134,7 @@ jobs:
           PY
 
       - name: Upload review dossier artifact
-        if: steps.gate.outputs.run_collection == 'true' && (github.event_name != 'schedule' || github.event.schedule == '11 */6 * * *')
+        if: steps.gate.outputs.run_collection == 'true' && steps.gate.outputs.xml_only != 'true' && (github.event_name != 'schedule' || github.event.schedule == '11 */6 * * *')
         uses: actions/upload-artifact@v4
         with:
           name: seo-top500-hotel-review-dossier
@@ -220,7 +222,7 @@ jobs:
           retention-days: 3
 
       - name: Refresh XML hotel PRICE series (private review only)
-        if: steps.gate.outputs.run_collection == 'true' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff'))
+        if: steps.gate.outputs.run_collection == 'true' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || (github.event_name == 'workflow_run' && steps.gate.outputs.xml_only == 'true') || (github.event_name == 'workflow_dispatch' && github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff'))
         id: xml_prices
         env:
           HOST_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
@@ -240,59 +242,7 @@ jobs:
           assert 1<=len(ids)<=2500
           print(json.dumps(ids))
           PY
-          cat > exact.php <<'PHP'
-          <?php
-          declare(strict_types=1);
-          require_once 'seo-offer-snapshot-v1.php';
-          $ids=json_decode('__IDS__',true,512,JSON_THROW_ON_ERROR);
-          $db=v2_data_db();
-          $db->exec('START TRANSACTION READ ONLY');
-          $now=$db->query('SELECT NOW()')->fetchColumn();
-          $stmt=$db->prepare("SELECT hotel_id hotelId,country_id countryId,departure_id departureId,
-            departure_date departureDate,nights,meal_id mealId,room_type roomType,operator_id operatorId,
-            price_date priceDate,min_price price,segment_fingerprint segmentFingerprint
-            FROM tour_price_daily_exact FORCE INDEX(idx_price_daily_exact_hotel_departure)
-            WHERE hotel_id=? AND departure_date>CURDATE() AND departure_id=1
-            AND price_date BETWEEN DATE_SUB(CURDATE(), INTERVAL 6 DAY) AND CURDATE()
-            AND currency='RUB' AND adults=2 AND children_count=0 AND min_price>0 AND nights BETWEEN 1 AND 28
-            ORDER BY price_date DESC,min_price,departure_date,segment_fingerprint LIMIT 1");
-          $past=$db->prepare("SELECT hotel_id hotelId,country_id countryId,departure_id departureId,
-            departure_date departureDate,nights,meal_id mealId,room_type roomType,operator_id operatorId,
-            price_date priceDate,min_price price,segment_fingerprint segmentFingerprint
-            FROM tour_price_daily_exact FORCE INDEX(idx_price_daily_exact_hotel_departure)
-            WHERE hotel_id=? AND departure_id=1 AND departure_date>=price_date
-            AND price_date BETWEEN DATE_SUB(CURDATE(), INTERVAL 89 DAY) AND CURDATE()
-            AND currency='RUB' AND adults=2 AND children_count=0 AND min_price>0 AND nights BETWEEN 1 AND 28
-            ORDER BY price_date DESC,min_price,departure_date,segment_fingerprint LIMIT 1");
-          $items=[];
-          foreach(array_chunk($ids,40) as $chunk){
-              $offers=[];
-              foreach($chunk as $id){
-                  $stmt->execute([$id]);
-                  $o=$stmt->fetch(PDO::FETCH_ASSOC);
-                  $stmt->closeCursor();
-                  if(!$o){
-                      $past->execute([$id]);
-                      $o=$past->fetch(PDO::FETCH_ASSOC);
-                      $past->closeCursor();
-                  }
-                  if(!$o)continue;
-                  foreach(['hotelId','countryId','departureId','nights','operatorId','mealId'] as $k)$o[$k]=(int)$o[$k];
-                  $o['price']=(float)$o['price'];
-                  $o['archiveOnly']=$o['departureDate']<=substr($now,0,10)
-                      || $o['priceDate']<(new DateTimeImmutable($now))->modify('-6 days')->format('Y-m-d');
-                  $offers[]=$o;
-              }
-              foreach(v2_seo_enrich_offer_prices($offers,90) as $o){
-                  $o['series']=$o['priceIntelligence']['series']??[];
-                  unset($o['priceIntelligence']);
-                  $items[]=$o;
-              }
-              usleep(50000);
-          }
-          $db->rollBack();
-          echo json_encode(['asOf'=>$now,'reviewOnly'=>true,'days'=>90,'ids'=>$ids,'items'=>$items],JSON_THROW_ON_ERROR);
-          PHP
+          cp "$GITHUB_WORKSPACE/tools/seo_xml_review/review_prices.php" exact.php
           php -l exact.php
           sed "s/__IDS__/$(cat hotel-ids.json)/" exact.php | timeout 180 ssh -i "$RUNNER_TEMP/anytoour_key" -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15 "$USER_VALUE@$HOST_VALUE" 'cd "$HOME/www/anytoour.ru" && php -d display_errors=0' > xml-price.json
           python3 - <<'PY'
@@ -303,6 +253,8 @@ jobs:
           for o in d['items']:
               assert o['hotelId'] in d['ids'] and o['price']>0 and o['departureId']==1
               assert all(x['minPrice']>0 and x['date']<=d['asOf'][:10] for x in o['series'])
+          print('Daily table through',d['latestDaily'],'observation hotels',d['observationHotels'],
+                'last price',max((o['priceDate'] for o in d['items']),default=None))
           print('Archive only',sum(o['archiveOnly'] for o in d['items']))
           print('XML PRICE',len(d['ids']),len(d['items']),sum(bool(o['series']) for o in d['items']))
           PY

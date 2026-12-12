@@ -147,4 +147,55 @@ monthly_check(array_column($priorityRanked,'target_key')===['p0','p6','p2','p1',
 $priorityPass = v2_seasonal_gap_pass_targets($coverageTargets,[['target_key'=>'seo','month'=>'2026-12','country_id'=>1]],4,1,'',0,$missing,$publicationPriority);
 monthly_check(array_column($priorityPass,'target_key')===['seo','p0','p6','p1'],
     'preferred missing price uses the existing first-price slot and preserves reserve and resume');
+
+$feed = <<<'XML'
+<yml_catalog><shop><offers>
+    <offer id="tg_20"/><offer id="max_20"/>
+    <offer id="tg_30"><price>120000</price></offer><offer id="max_30"><price>124000</price></offer>
+    <offer id="tg_40"><price>0.00</price></offer>
+    <offer id="tg_50"/><offer id="max_50"/>
+    <offer id="tg_60"><price> </price></offer><offer id="max_60"><price>110000</price></offer>
+    <offer id="tg_70"/><offer id="tg_70"><price>100000</price></offer><offer id="max_70"/>
+    <offer id="tg_80"><price>unknown</price></offer><offer id="max_80"/>
+</offers></shop></yml_catalog>
+XML;
+$noFreshApproved = $missing[1] + [70=>true,80=>true];
+$noFreshApproved = array_intersect_key($noFreshApproved, array_fill_keys([20,30,40,60,70,80], true));
+$feedGaps = v2_published_feed_price_gaps($feed, $noFreshApproved);
+monthly_check($feedGaps === [60=>true], 'prioritize only unambiguous published pairs with a gap and no fresh source');
+$feedRanked = v2_seasonal_gap_pass_targets($coverageTargets, [], 5, 0, '', 0, $missing, [], [1=>$feedGaps]);
+monthly_check(array_column($feedRanked,'target_key')===['p0','p6','p2','p1','p3'],
+    'integrated feed hint fills first-price slots within budget and after retained searches');
+
+$batches = [];
+foreach ([
+    ['retained', [101], '2026-12-01', 1, 123],
+    ['ordinary', [120], '2026-12-01', 1, null],
+    ['early', [101,102], '2026-12-01', 1, null],
+    ['wide', range(103,112), '2026-12-02', 1, null],
+    ['overlap', [...range(103,111),113], '2026-12-03', 1, null],
+    ['distinct', [114,115], '2026-12-04', 1, null],
+    ['equally-wide-later', [116,117], '2026-12-05', 1, null],
+    ['other-departure', range(101,119), '2026-12-01', 2, null],
+] as [$key,$hotelIds,$date,$departure,$searchId]) {
+    $batches[] = ['criterion'=>'hotel_batch','target_key'=>$key,'hotel_ids'=>$hotelIds,
+        'departure_id'=>$departure,'country_id'=>1,'date_from'=>$date,'month'=>'2026-12','resume_search_id'=>$searchId];
+}
+$emptyFeedPrices = [1=>array_fill_keys(range(101,119), true)];
+$seoReserve = [['target_key'=>'seo','month'=>'2026-12','country_id'=>1]];
+$sameBudget = v2_seasonal_gap_pass_targets($batches, $seoReserve, 6, 1, '', 0, $emptyFeedPrices, [], $emptyFeedPrices);
+monthly_check(array_column($sameBudget,'target_key')===['seo','retained','wide','distinct','ordinary','early'],
+    'wider published coverage uses the same reserve, discounts overlap and retained hotels, breaks ties by date');
+$fallback = v2_seasonal_gap_pass_targets($batches, $seoReserve, 6, 1, '', 0, $emptyFeedPrices);
+monthly_check(array_column($fallback,'target_key')===['seo','retained','early','wide','ordinary','overlap'],
+    'without a feed hint the existing scheduling order is preserved');
+
+monthly_check(v2_published_feed_price_gaps('<yml_catalog><shop>', $noFreshApproved) === null,
+    'truncated feed falls back to normal scheduling');
+monthly_check(v2_published_feed_price_gaps('<!DOCTYPE yml_catalog SYSTEM "file:///synthetic.xml">'.$feed, $noFreshApproved) === null,
+    'external declarations are rejected');
+monthly_check(v2_published_feed_price_gaps(str_repeat(' ', V2_PUBLISHED_FEED_MAX_BYTES + 1), $noFreshApproved) === null,
+    'oversized snapshot falls back to normal scheduling');
+monthly_check(v2_published_feed_price_gaps($feed, [20=>true]) === [20=>true],
+    'both channels with no price fields are recognized when otherwise eligible');
 echo "TOP500_MONTHLY_PLAN_OK full_calendar=1 leap_tail=1 resume=1 http404_terminal=1 http410_terminal=1 no_starvation=1 many_countries=40 explicit_missing=1\n";
