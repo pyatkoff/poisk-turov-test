@@ -52,6 +52,16 @@ jobs:
           export SEARCH3_DESIGN21_ZIP="$RUNNER_TEMP/design21-$MODE/donor.zip"
           python3 tests/search3_design21_test.py -v
           python3 tests/search3_design21_update_test.py -v
+      - name: Read offline search fixtures from the pinned Design 2.1 source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 1474c12852fe4e65571b33bc81409f68f7ca4da9
+          path: design21-fixtures
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /v2/visual-search/fixture-data.js
+            /v2/visual-search/fixtures/live-search-2026-09-23.json
       - name: Offline Chromium smoke tests
         run: |
           npm install --prefix "$RUNNER_TEMP/pw" --ignore-scripts --no-audit --no-fund playwright@1.56.1
@@ -60,6 +70,9 @@ jobs:
           "$CHROMIUM" --version
           for suite in history candidate room_touch return; do
             node "tests/search3_design21_${suite}.cjs" "$RUNNER_TEMP/design21-$MODE/candidate"
+          done
+          for suite in cards groups party; do
+            node "tests/search3_design21_${suite}.cjs" "$RUNNER_TEMP/design21-$MODE/candidate" design21-fixtures/v2/visual-search
           done
       - name: Retain the verified UI and exact request
         id: retain
