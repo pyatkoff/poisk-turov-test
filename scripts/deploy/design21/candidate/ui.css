@@ -452,6 +452,8 @@
 }
 @media (max-width:760px) {
   html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-body > .selection-steps {
+    container:at21-steps / inline-size;
+    row-gap:6px;
     grid-column:1/-1;
   }
   html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) .offer-filter-disclosure[open] ~ #offer-local-selected:not([hidden]) {
@@ -483,6 +485,26 @@
   html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) .selection-steps li > span {
     display:flex;
     margin:0 0 2px;
+  }
+}
+
+/* Size the circles with the text. When the three labels and their
+   numbers no longer fit across the room list, keep all steps visible. */
+html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-body > .selection-steps > li > span {
+  min-width:1rem;
+  min-height:1rem;
+}
+@container at21-steps (width < calc(16.5rem + 16px)) {
+  #modal-body > .selection-steps > li {
+    grid-column:1/-1;
+    display:flex;
+    align-items:center;
+    padding:0;
+    border:0;
+    line-height:1.25;
+  }
+  #modal-body > .selection-steps > li > span {
+    margin:0;
   }
 }
 

@@ -8,6 +8,36 @@ const assets = path.resolve(process.argv[2],'visual-search');
 const room = 'FAMILY_SEAVIEW_INTERCONNECTING_ROOMS_WITH_BALCONY';
 const action = 'Ещё варианты: '+room+', Завтраки (5)';
 
+// Enlarging the root font alone does not activate the QA layout. Check
+// individual text fragments since they can collide without a scrollbar.
+async function checkSteps(page) {
+  for (const width of [320,359,360,390,430,540,760,761,1280]) {
+    await page.setViewportSize({width,height:844});
+    for (const size of [16,22,26,32]) {
+      const state = await page.evaluate(size=>{
+        document.documentElement.style.setProperty('font-size',size+'px','important');
+        const fits = (node,box)=>{
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const lines = [...range.getClientRects()];
+          return lines.length>0 && lines.every(r=>r.width>0 && r.height>0 &&
+            r.left>=box.left-.5 && r.right<=box.right+.5 &&
+            r.top>=box.top-.5 && r.bottom<=box.bottom+.5);
+        };
+        const steps = [...document.querySelectorAll('.selection-steps > li')];
+        return {
+          count:steps.length,
+          fits:steps.every(li=>fits(li.lastChild,li.getBoundingClientRect()) &&
+            fits(li.firstElementChild,li.firstElementChild.getBoundingClientRect())),
+          rows:new Set(steps.map(li=>li.getBoundingClientRect().top)).size
+        };
+      },size);
+      assert.ok(state.count===3 && state.fits,JSON.stringify({width,size,state}));
+      if (size===16) assert.equal(state.rows,1);
+    }
+  }
+}
+
 async function check(browser, width, size) {
   const page = await browser.newPage({viewport:{width,height:844},serviceWorkers:'block'});
   const errors = [];
@@ -17,8 +47,9 @@ async function check(browser, width, size) {
     <meta charset="utf-8"><style>html{font-size:${size}px!important}
     #modal-body{padding-inline:18px;max-height:600px;overflow:auto}</style>
     <div class="offers-dialog"><main id="modal-body">
-    <ol class="selection-steps"><li><span>1</span>Номер и питание</li>
-      <li><span>2</span>Перелёт</li><li><span>3</span>Заявка</li></ol>
+    <ol class="selection-steps" aria-label="Этапы выбора тура">
+      <li class="current" aria-current="step"><span aria-hidden="true">1</span>Номер и питание</li>
+      <li><span aria-hidden="true">2</span>Перелёт</li><li><span aria-hidden="true">3</span>Заявка</li></ol>
     <div class="offer-list-context">Два туриста</div>
     <details class="offer-filter-disclosure" open><summary>Уточнить варианты</summary>
       <div class="offer-controls">
@@ -74,6 +105,7 @@ async function check(browser, width, size) {
   }
   await page.getByRole('button',{name:action}).click();
   assert.equal(await page.locator('#offer-room').inputValue(),room+' · 9 туров');
+  if (width===390 && size===16) await checkSteps(page);
   assert.deepEqual(errors,[]);
   await page.close();
   console.log('PASS more',width,size);
