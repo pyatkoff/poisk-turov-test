@@ -516,3 +516,10 @@
 #all-offers-list .grouped-offer :is(.operator-logo, button[data-action="offer"]):focus-visible {
   scroll-margin-block:8px;
 }
+
+/* Keep the destination of a long jump distinct from a selected tour.
+   An inset accent does not displace the card or change the tab order. */
+#all-offers-list .grouped-offer.at21-arrival:not(.is-selected) {
+  background-color:#f4f7ff;
+  box-shadow:inset 3px 0 #2743cb;
+}

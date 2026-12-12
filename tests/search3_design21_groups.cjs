@@ -69,7 +69,55 @@ async function checkReadingOrder(page, key) {
   }
 }
 
-async function check(browser,width,height,scale,countA,countB,touch=false) {
+// After exhausting A, the last item in B sorts many rows above the
+// trigger. Check the first frame, not just the eventual scroll position.
+async function checkDistantInsertion(page, list, touch) {
+  const more = list.locator('.group-more').first();
+  const keys = () => list.locator('article').evaluateAll(rows=>rows.map(row=>row.dataset.offerKey));
+  for (let i=0;i<2;i++) await more.press('Enter');
+  const before = await keys();
+  assert.equal(before.length,21);
+  assert.ok(!before.includes('demo-21'));
+  await more.evaluate(e=>e.scrollIntoView({block:'end',behavior:'instant'}));
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await list.evaluate(el=>{
+    el.addEventListener('focusin', function firstFocus(event) {
+      const row = event.target.closest('.grouped-offer');
+      if (!row) return;
+      el.removeEventListener('focusin',firstFocus,true);
+      const body = el.closest('#modal-body');
+      const start = body.scrollTop;
+      el.firstOfferFrame = new Promise(resolve=>requestAnimationFrame(()=>{
+        const active=document.activeElement, rect=active.getBoundingClientRect();
+        const box=body.getBoundingClientRect();
+        resolve({
+          key:active.closest('article')?.dataset.offerKey,
+          offset:rect.top-box.top, bottom:rect.bottom-box.bottom,
+          distance:start-body.scrollTop, height:body.clientHeight,
+          position:body.scrollTop, isRow:active===row
+        });
+      }));
+    },{capture:true});
+  });
+  if (touch) await more.tap();
+  else await more.press('Space');
+  const frame=await list.evaluate(el=>el.firstOfferFrame);
+  assert.equal(frame.key,'demo-21');
+  assert.ok(frame.distance>frame.height,'distant row was not revealed in the first frame');
+  assert.equal(frame.isRow,touch);
+  assert.ok(frame.offset>=-1 && (touch ? frame.offset<=1 : frame.bottom<=0));
+  const after=await keys();
+  assert.equal(after.length,22);
+  assert.deepEqual(after.filter(key=>key!=='demo-21'),before);
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))));
+  assert.equal(await page.locator('#modal-body').evaluate(e=>e.scrollTop),frame.position);
+  assert.equal(await list.locator('.at21-arrival').count(),1);
+  if (touch) await checkReadingOrder(page,'demo-21');
+  else await page.keyboard.press('Shift+Tab');
+  assert.equal(await list.locator('.at21-arrival').count(),0);
+}
+
+async function check(browser,width,height,scale,countA,countB,touch=false,distant=false) {
   const recorded = inventory(countA,countB);
   const page = await browser.newPage({viewport:{width,height},locale:'ru-RU',
     isMobile:width<760,hasTouch:width<760,reducedMotion:'reduce',serviceWorkers:'block'});
@@ -100,6 +148,13 @@ async function check(browser,width,height,scale,countA,countB,touch=false) {
   await list.waitFor();
   await page.addStyleTag({content:'html{font-size:'+scale+'px!important}'});
   await page.evaluate(()=>document.fonts.ready.then(()=>true));
+  if (distant) {
+    await checkDistantInsertion(page,list,touch);
+    assert.deepEqual(errors,[]);
+    await page.close();
+    console.log('PASS distant',touch?'touch':'keyboard',width,scale);
+    return;
+  }
   const expand = list.locator('.group-more');
   const keys = ()=>list.locator('.grouped-offer').evaluateAll(all=>all.map(e=>e.dataset.offerKey));
   const remaining = [countA-4,countB-4];
@@ -144,7 +199,9 @@ async function check(browser,width,height,scale,countA,countB,touch=false) {
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined});
   try {
-    for (const args of [[320,568,20,9,0],[390,844,16,17,5],[430,932,16,9,9],
+    for (const args of [[320,568,32,17,5,true,true],
+      [320,568,32,17,5,false,true],[1280,720,16,17,5,false,true],
+      [320,568,20,9,0],[390,844,16,17,5],[430,932,16,9,9],
       [320,568,32,13,4],[760,800,20,12,0],[1280,720,16,8,6],[1440,900,16,4,4],
       [320,568,32,17,5,true],[390,844,32,17,5,true],[430,932,16,9,9,true]]) {
       await check(browser,...args);
