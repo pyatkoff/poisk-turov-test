@@ -7,9 +7,21 @@
   // ANEX keeps its calculation separately. The generic fallback cannot
   // distinguish an unselected flight from a quote the user can reopen.
   const selection = '.current-card-selection[data-selected-key^="anex%3A"]';
-  function describeFlight(panel) {
+  function describeSelection(panel) {
     const button = panel.querySelector('[data-card-selection="true"][data-action="offer"]');
     if (button?.dataset.key !== panel.dataset.selectedKey) return;
+    // The search amount can coexist with a different quote in the dialog.
+    // Only clarify the two generic labels. Keep specific statuses intact.
+    const price = panel.querySelector('.card-selection-price');
+    const caption = price?.querySelector(':scope > span');
+    const status = price?.querySelector(':scope > small');
+    if (caption?.textContent === 'Цена и условия требуют проверки' &&
+        status?.textContent === 'Цена из выдачи · требует проверки' &&
+        !caption.childElementCount && !status.childElementCount &&
+        price.querySelector(':scope > strong')?.textContent.includes('₽')) {
+      caption.textContent = 'Цена из поиска';
+      status.textContent = 'Проверка цены и условий — в\u00a0деталях';
+    }
     const line = panel.querySelector('.card-selection-trip > p:last-child');
     if (line && !line.childElementCount && line.textContent === 'Рейс пока не выбран') {
       line.textContent = 'Перелёт — в деталях тура';
@@ -17,13 +29,13 @@
   }
 
   // Results can replace whole cards or just the selection on dialog close.
-  cards.querySelectorAll(selection).forEach(describeFlight);
+  cards.querySelectorAll(selection).forEach(describeSelection);
   new MutationObserver(records => {
     for (const record of records) {
       for (const node of record.addedNodes) {
         if (node.nodeType !== 1) continue;
-        if (node.matches(selection)) describeFlight(node);
-        else if (node.matches('article.hotel-card')) node.querySelectorAll(selection).forEach(describeFlight);
+        if (node.matches(selection)) describeSelection(node);
+        else if (node.matches('article.hotel-card')) node.querySelectorAll(selection).forEach(describeSelection);
       }
     }
   }).observe(cards, {childList:true, subtree:true});
