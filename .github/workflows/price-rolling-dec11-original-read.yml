@@ -1,4 +1,4 @@
-name: Read the current rolling PRICE candidate window
+name: Identify the stopped PRICE manifest read stage without publishing
 on:
   push:
     branches: ['ops/price-pilot-sample-20261127']
@@ -10,11 +10,11 @@ concurrency:
   cancel-in-progress: false
 jobs:
   reconcile:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '04a87349447fd601347d3dbdc3d5ff929b4ebac6'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e17bf7bae09b8e99ab0a9ad390953e578ed119d8'
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 4
     steps:
-      - name: Read fresh candidate signatures without publishing
+      - name: Read one exact candidate with existing SSH identity and sanitized failure codes
         shell: bash
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
@@ -161,49 +161,30 @@ jobs:
                   check(price.private_file(key), 'return_access_unavailable')
                   host_key = (PACKAGE / 'return-vps-host-key.pub').read_text().strip()
                   check(re.fullmatch(r'ssh-ed25519 [A-Za-z0-9+/=]+', host_key), 'return_host_pin_invalid')
-                  current_day = '2026-12-12'
-                  names = price.resolve_window(dt.date.fromisoformat(current_day), None)
+                  day = '2026-11-12'
                   with tempfile.TemporaryDirectory(prefix='price-read-', dir=STATE) as folder:
                       known_hosts = pathlib.Path(folder) / 'known_hosts'
                       known_hosts.write_text(f'{price.VPS} {host_key}\n')
                       transfer = price.Transfer(key, known_hosts)
-                      current = None
-                      changed = []
-                      same = []
-                      for day in names:
-                          check(dt.datetime.now(UTC) < WINDOW_END, 'outside_read_window')
-                          try:
-                              candidate = transfer.manifest(day)
-                          except subprocess.CalledProcessError as error:
-                              print('PRICE_ROLLING_RETURN_READ_STOP ' + json.dumps({
-                                  'stage': 'manifest_read', 'day': day, 'dependency_exit': error.returncode,
-                                  'remaining_days': len(names) - len(changed) - len(same),
-                                  'server_writes': 0,
-                              }), flush=True)
-                              raise ReadStopped('return_manifest_read_failed')
-                          candidate_signature = price.snapshot_identity(candidate)
-                          if days.get(day) == candidate_signature:
-                              same.append(day)
-                          else:
-                              changed.append({
-                                  'date': day,
-                                  'journal_has_date': day in days,
-                                  'generated_at': candidate['generated_at'],
-                                  'exact_groups': candidate_signature['exact']['groups'],
-                                  'coarse_groups': candidate_signature['coarse']['groups'],
-                              })
-                          if day == current_day:
-                              current = candidate
-                      check(current is not None, 'current_manifest_missing')
-                      checked = dt.datetime.now(UTC)
-                      generated = dt.datetime.fromisoformat(current['generated_at'])
-                      result.update({
-                          'window_start': names[0], 'window_end': names[-1],
-                          'days_matching_saved_journal': len(same),
-                          'changed_candidates': changed,
-                          'current_generated_at': current['generated_at'],
-                          'current_candidate_eligible': dt.timedelta(0) <= checked - generated < dt.timedelta(hours=2),
-                      })
+                      try:
+                          candidate = transfer.manifest(day)
+                          result.update({'date': day, 'status': 'manifest_read_confirmed',
+                                         'generated_at': candidate['generated_at']})
+                      except subprocess.CalledProcessError as error:
+                          message = error.stderr.lower() if error.stderr else b''
+                          reasons = [
+                              ('ssh_host_key_mismatch', rb'host key verification failed|host identification has changed'),
+                              ('ssh_auth_refused', rb'permission denied|authentication failed|no supported authentication'),
+                              ('ssh_identity_unavailable', rb'bad permissions|bad owner|load key|error in libcrypto|identity file .* not accessible'),
+                              ('ssh_network_timeout', rb'timed out|operation timeout'),
+                              ('ssh_network_refused', rb'connection refused|no route to host|network is unreachable'),
+                              ('ssh_name_resolution', rb'could not resolve hostname|name or service not known'),
+                              ('ssh_connection_closed', rb'connection closed|connection reset|broken pipe|kex_exchange_identification'),
+                              ('ssh_algorithm_mismatch', rb'no matching host key type|no mutual signature|no matching key exchange'),
+                          ]
+                          reason = next((name for name, pattern in reasons if re.search(pattern, message)),
+                                        'unclassified_dependency_error')
+                          result.update({'date': day, 'status': reason, 'dependency_exit': error.returncode})
                   check(read_file(journal_path, 262144, private=True) == journal
                         and read_file(STATE / 'publication-pending', 256, private=True) == marker, 'original_state_changed_during_read')
                   result['original_candidate_bound'] = False
