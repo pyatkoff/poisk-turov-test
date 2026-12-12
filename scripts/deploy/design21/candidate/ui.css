@@ -1029,3 +1029,45 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
   border-radius:3px;
   box-shadow:0 0 0 1px #ffedc7;
 }
+
+/* Keep the ANEX search amount together. Reserve its intrinsic width before
+   sharing the remaining space with the continuation button. */
+#cards .current-card-selection[data-selected-key^="anex%3A"] {
+  container:at21-selection / inline-size;
+  & > .card-selection-price {
+    min-width:min-content;
+  }
+  & > .card-selection-price > strong {
+    white-space:nowrap;
+    font-size:min(1.375rem,12cqi);
+  }
+  html.quality-text-200 & > .card-selection-price {
+    max-width:none;
+  }
+  @media (max-width:760px) {
+    html:not(.quality-text-200) & { display:flex; }
+    flex-wrap:wrap;
+    & > .card-selection-copy, & > .card-selection-trip {
+      flex-basis:100%;
+    }
+    & > .card-selection-price, & > .secondary {
+      flex:1 1 128px;
+      width:auto;
+    }
+    & > .secondary {
+      min-width:0;
+    }
+  }
+  /* Leave space for the room description beside a long amount and button. */
+  @media (width > 760px) {
+    @container at21-selection (width < calc(19rem + 216px)) {
+      & > .card-selection-copy {
+        grid-column:1/-1;
+      }
+      html:not(.quality-text-200) & > .card-selection-price {
+        grid-column:1/3;
+        max-width:none;
+      }
+    }
+  }
+}
