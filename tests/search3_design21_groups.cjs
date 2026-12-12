@@ -28,7 +28,48 @@ function inventory(firstCount, secondCount) {
   return JSON.stringify(data);
 }
 
-async function check(browser,width,height,scale,countA,countB) {
+// On a tall room a tap should expose its start. Tab must then reach both
+// controls in DOM order, with no extra stop on the way back.
+async function checkReadingOrder(page, key) {
+  const initial = await page.evaluate(()=>{
+    const row = document.activeElement;
+    const body = document.querySelector('#modal-body');
+    return {
+      key:row.dataset.offerKey,
+      delta:row.getBoundingClientRect().top - body.getBoundingClientRect().top,
+      tall:row.offsetHeight > body.clientHeight,
+      margin:row.style.scrollMarginBlockEnd,
+      tips:Array.from(document.querySelectorAll('#all-offers-list .operator-tooltip')).some(t=>t.offsetWidth)
+    };
+  });
+  assert.equal(initial.key,key,'tap skipped the new room');
+  assert.ok(initial.tall && Math.abs(initial.delta)<=1,'room start is obscured');
+  assert.ok(!initial.margin && !initial.tips,'stale margin or tooltip');
+  const previous = await page.evaluate(()=>document.activeElement.previousElementSibling?.dataset.offerKey);
+  assert.ok(previous && previous!==key);
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await page.evaluate(()=>document.activeElement.dataset.key),previous,
+    'reverse Tab did not reach the previous offer');
+  for (const [press,operator] of [['Tab',true],['Tab',false],['Shift+Tab',true],['Tab',false]]) {
+    await page.keyboard.press(press);
+    const focus = await page.evaluate(()=>{
+      const e=document.activeElement, row=e.closest('.grouped-offer');
+      const r=e.getBoundingClientRect(), box=document.querySelector('#modal-body').getBoundingClientRect();
+      return {
+        key:row?.dataset.offerKey,
+        control:e.matches('.operator-logo') ? 'logo' : e.dataset.action,
+        tooltip:!!row?.querySelector('.operator-tooltip')?.offsetWidth,
+        visible:e.matches(':focus-visible') && r.top>=box.top+6 && r.bottom<=box.bottom-6 &&
+          e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),
+        temporary:row?.hasAttribute('tabindex')
+      };
+    });
+    assert.deepEqual(focus,{key,control:operator?'logo':'offer',tooltip:operator,
+      visible:true,temporary:false},press+' after expanding a tall room');
+  }
+}
+
+async function check(browser,width,height,scale,countA,countB,touch=false) {
   const recorded = inventory(countA,countB);
   const page = await browser.newPage({viewport:{width,height},locale:'ru-RU',
     isMobile:width<760,hasTouch:width<760,reducedMotion:'reduce',serviceWorkers:'block'});
@@ -77,17 +118,19 @@ async function check(browser,width,height,scale,countA,countB) {
       return e.clientHeight>=44 && e.scrollWidth<=e.clientWidth+1 && box.scrollWidth<=box.clientWidth+1;
     }));
     const old = await keys();
-    await button.press(n===9?'Space':'Enter');
+    if (touch) await button.tap();
+    else await button.press(n===9?'Space':'Enter');
     await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)))));
+    const added = (await keys()).filter(k=>!old.includes(k));
+    assert.equal(added.length,add);
+    if (touch && width===320) await checkReadingOrder(page,added[0]);
     assert.ok(await page.evaluate(()=>{
       const e = document.activeElement, r = e.getBoundingClientRect();
       const box = document.querySelector('#modal-body').getBoundingClientRect();
       return r.top >= box.top-1 && r.bottom <= box.bottom+1 &&
         e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)) &&
         !e.closest('article').style.scrollMarginBlockStart;
-    }),'new keyboard focus is obscured');
-    const added = (await keys()).filter(k=>!old.includes(k));
-    assert.equal(added.length,add);
+    }),'new offer focus is obscured');
     assert.equal(await page.evaluate(()=>document.activeElement.dataset.key),added[0]);
     remaining[index]-=add;
   }
@@ -95,14 +138,15 @@ async function check(browser,width,height,scale,countA,countB) {
   assert.equal(new Set(await keys()).size,countA+countB);
   assert.deepEqual(errors,[]);
   await page.close();
-  console.log('PASS groups',width,scale,countA,countB);
+  console.log('PASS groups',touch?'touch':'keyboard',width,scale,countA,countB);
 }
 
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined});
   try {
     for (const args of [[320,568,20,9,0],[390,844,16,17,5],[430,932,16,9,9],
-      [320,568,32,13,4],[760,800,20,12,0],[1280,720,16,8,6],[1440,900,16,4,4]]) {
+      [320,568,32,13,4],[760,800,20,12,0],[1280,720,16,8,6],[1440,900,16,4,4],
+      [320,568,32,17,5,true],[390,844,32,17,5,true],[430,932,16,9,9,true]]) {
       await check(browser,...args);
     }
   } finally {await browser.close();}

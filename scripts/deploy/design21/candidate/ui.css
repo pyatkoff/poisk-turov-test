@@ -503,3 +503,16 @@
     min-height:calc(1.5em + 14px);
   }
 }
+
+/* A touch release can leave :hover on a logo inserted under the finger.
+   Keep the tooltip for deliberate focus, including keyboard navigation. */
+@media (hover:none) {
+  #all-offers-list .grouped-offer .operator-logo:hover:not(:focus) .operator-tooltip {
+    display:none!important;
+  }
+}
+
+/* Keep keyboard focus rings clear of the dialog edges. */
+#all-offers-list .grouped-offer :is(.operator-logo, button[data-action="offer"]):focus-visible {
+  scroll-margin-block:8px;
+}
