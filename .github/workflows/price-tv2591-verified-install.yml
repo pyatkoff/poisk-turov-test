@@ -9,7 +9,7 @@ permissions:
   actions: read
 jobs:
   install:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '396f51b59c681d8fa310772c5c88118aead46ccd'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'cb00bacc272fa3f49931fdbbeea5b83278d9d203'
     concurrency:
       group: anytour-scheduled-tour-collector
       cancel-in-progress: false
@@ -265,8 +265,18 @@ jobs:
           gh api "repos/$repo/pulls/5488" | jq -e --arg head 'a0e248663a463deb234b495aeee08754f663c659' --arg main "$main" '.merged and .head.sha == $head and .merge_commit_sha == $main and .base.ref == "main"' >/dev/null
           gh api "repos/$app/actions/runs/48904096414" | jq -e --arg head "$source" '.head_sha == $head and .status == "completed" and .conclusion == "success" and .run_attempt == 1' > /dev/null
           gh api "repos/$repo/actions/runs/48904172337" | jq -e --arg head 'a0e248663a463deb234b495aeee08754f663c659' '.head_sha == $head and .status == "completed" and .conclusion == "success" and .run_attempt == 1' > /dev/null
-          gh api "repos/$app/actions/runs/48772398512" | jq -e --arg head "$app_head" '.head_sha == $head and .head_branch == "main" and .status == "completed" and .conclusion == "success" and .run_attempt == 1' > /dev/null
-          gh api "repos/$app/actions/runs/48772398512/jobs" | jq -e '[.jobs[]|select(.name == "deploy" or .name == "verify")|select(.status == "completed" and .conclusion == "success")]|length == 2' >/dev/null
+          phase=closed_app_release
+          gh api "repos/$app/actions/runs/48772398512/attempts/1/jobs" | jq -e '[.jobs[]|select(.id == 149941780195 and .name == "deploy" and .status == "completed" and .conclusion == "success")]|length == 1' > /dev/null
+          gh api "repos/$app/actions/runs/48772398512/attempts/2" | jq -e --arg head "$app_head" '.head_sha == $head and .head_branch == "main" and .event == "push" and .status == "completed" and .conclusion == "success" and .run_attempt == 2 and .triggering_actor.login == "pyatkoff"' > /dev/null
+          gh api "repos/$app/actions/runs/48772398512/attempts/2/jobs" | jq -e '[.jobs[]|select(.id == 149944747213 and .name == "verify" and .status == "completed" and .conclusion == "success")]|length == 1' > /dev/null
+          gh api "repos/$app/contents/deploy_status.json?ref=5069671ce1ee51863e4f145ba52ff74abaf2065e" | jq -er 'select(.sha == "77a00694c142c95a56671ff879123b10ad6640fb") | .content' | base64 --decode | jq -e --arg head "$app_head" '
+            .sha == $head and .run_id == "48772398512" and .install_attempt == 1
+              and .smoke_attempt == 1 and .diagnostics_attempt == 1
+              and .sync == "success" and .smoke == "success" and .diagnostics == "success"
+              and .repository_release.application_sha == $head and .repository_release.repository_sha == $head
+          ' > /dev/null
+          gh api "repos/$app/actions/runs/48774053870" | jq -e --arg head "$app_head" '.head_sha == $head and .run_attempt == 1 and .status == "completed" and .conclusion == "success"' > /dev/null
+          gh api "repos/$app/actions/runs/48774053870/jobs" | jq -e '[.jobs[]|select(.id == 149945233013 and .name == "release-slot" and .status == "completed" and .conclusion == "success")]|length == 1' > /dev/null
           gh api "repos/$repo/actions/runs/48902916810" | jq -e '.head_sha == "396f51b59c681d8fa310772c5c88118aead46ccd" and .status == "completed" and .conclusion == "success" and .run_attempt == 1' > /dev/null
           phase=post_merge_validation
           gh api "repos/$repo/actions/runs/48904898562" | jq -e --arg main "$main" '.head_sha == $main and .head_branch == "main" and .event == "push" and .status == "completed" and .conclusion == "success" and .run_attempt == 1' > /dev/null
