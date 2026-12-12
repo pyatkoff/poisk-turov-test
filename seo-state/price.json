@@ -1,18 +1,14 @@
 {
   "lane": "price",
   "last": {
-    "deadline_utc": "2026-12-12T13:09:22+00:00",
-    "elapsed_s": 137,
-    "finish_utc": "2026-12-12T13:05:39+00:00",
-    "lag_s": 22,
-    "over_budget": false,
-    "result": "price:92535980f8731100029b66a554e1c56301daa26b:16613032598-16612517841. 48965145965 workflow_run 10:50 UTC. daily=priceDate=12.12, obsHotels=0 #5492. 1589 TVID, 888/240/461. Нет 12:11. 48965919937 PRICE_DISPATCH_RECONCILIATION_REQUIRED",
-    "run": "worker-6fc4c6376523a7308b7ba846e1125130",
-    "slot": 1797080580,
-    "start_utc": "2026-12-12T13:03:22+00:00",
-    "started": 1797080602,
-    "status": "done",
-    "task": "price:92535980f8731100029b66a554e1c56301daa26b:16613032598-16612517841"
+    "deadline_utc": "2026-12-12T14:09:27+00:00",
+    "lag_s": 27,
+    "run": "worker-c1ef8a3007e56055da8940910d6451d9",
+    "slot": 1797084180,
+    "start_utc": "2026-12-12T14:03:27+00:00",
+    "started": 1797084207,
+    "status": "running",
+    "task": "price:acb7c5d5045c38345c8a9c2b2be5f928b717a2d3:16619267425-16618697444"
   },
   "seen": [
     "8f1482567d26f86c097635e40bb81fbdc1c18dd2af9b66f425c793febebb96cb",
