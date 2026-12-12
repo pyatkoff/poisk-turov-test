@@ -59,12 +59,13 @@ async function checkGroup(page, send, mode) {
     window.updateOffers = step=>{
       const row = (key,price) => `<div class="room-offer-choice" data-offer-key="${key}">
         <div class="room-offer-conditions"><button data-key="${key}" data-action="offer" aria-label="Garden, ${price} ₽">
-          <span class="room-offer-meal">Завтраки</span></button></div>
+          <span class="room-offer-meal">${step==='meal' && key==='A'?'Полный пансион':'Завтраки'}</span></button></div>
         <div class="hotel-room-price"><strong>${price} ₽</strong></div></div>`;
       cards.innerHTML = '<article class="hotel-room-card" data-room="Garden">' +
         row('B',step==='neighbour'?95:90) +
         (step==='move'?'<details class="hotel-room-more"><summary>Ещё 1 тур</summary>'+row('A',120)+'</details>':
           step==='remove'?'':row('A',step==='start'?100:step==='price'?110:105)) +
+        (step==='meal'||step==='return'?row('C',140):'') +
         (step==='duplicate'?row('A',105):'') + '</article>';
     };
     window.updateOffers('start');
@@ -85,14 +86,38 @@ async function checkGroup(page, send, mode) {
   });
   assert.ok(first.visible);
   const before = await button.boundingBox();
-  await page.evaluate(mode=>window.updateOffers(mode),mode);
-  if (mode==='move') {
+  const move = ['move','return','meal','leave'].includes(mode);
+  const update = async step=>{
+    await page.evaluate(step=>window.updateOffers(step),step);
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  };
+  await update(move?'move':mode);
+  if (move) {
     assert.equal(await page.locator('details.hotel-room-more[open]').count(),1);
     assert.ok(Math.abs((await button.boundingBox()).y-before.y)<=1);
     assert.match(await notice.innerText(),/снова/);
   }
-  const active = mode==='neighbour' || mode==='move';
+  if (mode==='leave') {
+    await page.locator('#modal-body').evaluate(b=>b.scrollTop=100);
+    await update('return');
+    assert.equal(await page.locator('#modal-body').evaluate(b=>b.scrollTop),100);
+    assert.equal(await notice.count(),0);
+  }
+  if (mode==='return' || mode==='meal') {
+    await update(mode);
+    if (mode==='return') {
+      assert.ok(Math.abs((await button.boundingBox()).y-before.y)<=1);
+      await page.touchscreen.tap(pos.x+30,pos.y+20);
+      assert.deepEqual(await page.evaluate(()=>actions),[['offer','A',true]]);
+      console.log('PASS grouped',mode);
+      return;
+    }
+    assert.match(await notice.innerText(),/Питание изменилось/);
+    await page.touchscreen.tap(pos.x+30,pos.y+20);
+    assert.deepEqual(await page.evaluate(()=>actions),[]);
+    assert.match(await notice.innerText(),/новое питание/);
+  }
+  const active = mode==='neighbour' || mode==='move' || mode==='meal';
   assert.equal(await page.locator('.room-update-notice').count(),active?1:0,mode);
   assert.deepEqual(await page.evaluate(()=>actions),[]);
   if (active) {
@@ -130,7 +155,7 @@ async function checkGroup(page, send, mode) {
       .room-offer-choice{display:grid;grid-template-columns:175px auto;height:90px}
       .room-update-notice.at21-inline{position:static;font-size:13px;line-height:18px}
     `});
-    for (const mode of ['neighbour','price','remove','duplicate','move']) await checkGroup(page,send,mode);
+    for (const mode of ['neighbour','price','remove','duplicate','move','return','meal','leave']) await checkGroup(page,send,mode);
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});

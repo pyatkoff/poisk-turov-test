@@ -718,25 +718,48 @@
         meal:body.querySelector('#hotel-room-meal')?.value};
     }
     function revealMovedOffer(next) {
-      const more = next?.row.closest('details.hotel-room-more');
-      if (!anchor || !more || more.open || !dialog.open || next.button.disabled ||
-          !more.querySelector('summary')?.getClientRects().length ||
+      const more = next.row.closest('details.hotel-room-more');
+      if (!anchor || !dialog.open || next.button.disabled || next.room !== shown.room ||
           next.row.closest('details.room-overview:not([open])') ||
           !next.row.querySelector('.room-offer-conditions') ||
-          next.room !== shown.room || next.meal !== shown.meal ||
-          !terms(shown) || terms(shown) !== terms(next) ||
-          anchor.width !== body.clientWidth || Math.abs(body.scrollTop - anchor.scroll) > 1 ||
+          anchor.width !== body.clientWidth ||
           anchor.meal !== body.querySelector('#hotel-room-meal')?.value) return false;
+      // Removing the temporary tail can clamp the old scroll position.
+      const maxScroll = body.scrollHeight - body.clientHeight;
+      if (Math.abs(body.scrollTop - Math.min(maxScroll,anchor.scroll)) > 1) return false;
       const point = anchor;
-      anchor = null;
-      notice.textContent = next.price !== shown.price ?
-        'Цена снова изменилась. Проверьте сумму.' : 'Тариф переместился. Проверьте условия.';
-      more.open = true;
+      if (point.revealed && next.meal !== shown.meal && next.button.getClientRects().length) {
+        // A different meal isn't the same tariff, even when its key was reused.
+        notice.textContent = 'Питание изменилось. Выберите тур заново.';
+        notice.classList.add('at21-meal-change');
+        point.changed = true;
+        attach(next);
+        // The host may realign the selected room after laying out this notice.
+        // Compare future gestures with that settled position.
+        requestAnimationFrame(()=>{
+          if (anchor === point && shown === next) point.scroll = body.scrollTop;
+        });
+        return true;
+      }
+      if (point.changed || next.meal !== shown.meal || !terms(shown) ||
+          terms(shown) !== terms(next)) return false;
+      const firstMove = !point.revealed;
+      if (firstMove) {
+        if (!more || more.open || !more.querySelector('summary')?.getClientRects().length) return false;
+        more.open = true;
+        point.revealed = true;
+        // A second poll can arrive after the initial message expires. Allow
+        // one reading interval from disclosure, never extend it on later polls.
+        clearTimeout(timer);
+        timer = setTimeout(dismiss,5000);
+      } else if (!next.button.getClientRects().length) return false;
+      if (next.price !== shown.price) notice.textContent = 'Цена снова изменилась. Проверьте сумму.';
+      else if (firstMove) notice.textContent = 'Тариф переместился. Проверьте условия.';
       attach(next);
       // Host and selected-room scroll restoration run in microtasks. Keep
       // the same button under the finger, without replaying the cancelled tap.
       requestAnimationFrame(()=>{
-        if (shown !== next || !dialog.open || !next.button.isConnected || !more.open ||
+        if (anchor !== point || shown !== next || !dialog.open || !next.button.isConnected ||
             body.clientWidth !== point.width || !next.button.getClientRects().length) return;
         const rect = next.button.getBoundingClientRect();
         const delta = rect.top + rect.height / 2 - body.getBoundingClientRect().top - point.y;
@@ -750,6 +773,8 @@
           next.cards.append(tail);
         }
         if (Math.abs(delta) >= .5) body.scrollTop = target;
+        point.scroll = body.scrollTop;
+        point.rect = next.button.getBoundingClientRect();
       });
       return true;
     }
@@ -761,7 +786,7 @@
         return;
       }
       // A new batch replaces the whole group, even when only a sibling changed.
-      // Reattach once to an unambiguous, unchanged offer within the same list.
+      // Only track one unambiguous match within the same list.
       if (!notice?.classList.contains('at21-inline') || !shown.cards.isConnected) return dismiss();
       const matches = [...shown.cards.querySelectorAll('button[data-key]')].filter(b=>
         b.dataset.key === shown.key && b.dataset.action === shown.action);
@@ -847,14 +872,24 @@
     }
     dialog.addEventListener('close',reset);
     window.addEventListener('blur',reset);
+    window.addEventListener('resize',()=>{anchor = null;});
+    body.addEventListener('wheel',()=>{anchor = null;},{passive:true});
+    body.addEventListener('change',()=>{anchor = null;});
     window.addEventListener('pointerdown',event=>{
       if (!event.isPrimary) return;
-      reset();
+      // Ignore one repeat on the former button if the meal has changed.
+      const rect = anchor?.changed && anchor.rect;
+      const stale = rect && event.pointerType === 'touch' && shown.cards.contains(event.target) &&
+        body.clientWidth === anchor.width && Math.abs(body.scrollTop - anchor.scroll) <= 1 &&
+        event.clientX >= rect.left && event.clientX <= rect.right &&
+        event.clientY >= rect.top && event.clientY <= rect.bottom;
+      if (stale) anchor = null;
+      else reset();
       if (event.pointerType !== 'touch') return;
       const offer = read(event.target);
       const blank = body.contains(event.target) && event.target.closest?.('.hotel-room-cards') &&
         !event.target.closest('button,a,input,label,[data-action]');
-      if (offer || blank) press = {offer, id:event.pointerId, x:event.clientX, y:event.clientY, time:event.timeStamp};
+      if (offer || blank || stale) press = {offer, stale, id:event.pointerId, x:event.clientX, y:event.clientY, time:event.timeStamp};
     },{capture:true,passive:true});
     window.addEventListener('pointerup',event=>{
       if (event.pointerId === press?.id) press.time = event.timeStamp;
@@ -869,13 +904,18 @@
         if (event.pointerType !== 'touch' || event.pointerId !== press.id) return;
       } else if (event.timeStamp - press.time > 1500 ||
           Math.hypot(event.clientX - press.x,event.clientY - press.y) > 24) return;
-      const old = press.offer;
+      const {offer:old, stale} = press;
       press = null;
       const next = read(event.target);
-      if (!old && !next) return;
-      if (sameOffer(old,next)) return;
+      if (!stale && ((!old && !next) || sameOffer(old,next))) return;
       event.preventDefault();
       event.stopImmediatePropagation();
+      if (stale) {
+        // The repeat can hit an unrelated row or its disclosure. Keep the
+        // explanation on the row whose meal changed, never on the neighbour.
+        if (notice) notice.textContent = 'Проверьте новое питание и выберите тур.';
+        return;
+      }
       explain(old,next);
     },true);
   }

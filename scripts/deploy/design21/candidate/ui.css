@@ -883,6 +883,15 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
   text-wrap:balance;
 }
 
+/* A replacement meal needs review. Keep it distinct from a blue selection. */
+#modal .room-offer-choice:has(.at21-meal-change) {
+  outline-color:#b65312;
+  background:#fff9ef;
+}
+#modal .room-update-notice.at21-meal-change {
+  color:#883a09;
+}
+
 /* Use spare width beside a tall meal label before adding a line. Leave
    selected tariffs, layout warnings and extra flight facts in their grid. */
 #modal .room-offer-conditions:has(> .room-tariff-details:first-child + .room-choice-selected[hidden] + .at21-inline) {
