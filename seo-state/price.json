@@ -1,18 +1,14 @@
 {
   "lane": "price",
   "last": {
-    "deadline_utc": "2026-12-12T18:13:40+00:00",
-    "elapsed_s": 125,
-    "finish_utc": "2026-12-12T18:09:45+00:00",
-    "lag_s": 280,
-    "over_budget": false,
-    "result": "price:c91b53a2cb6be301471629f703b514f7460130a3:16627726113-16627198998 48999560279 workflow_run 16:47. Нет schedule 16/17:11. 12.12 obsHotels=0 #5492. 888/240/461. +38305 без сдвига, +34619 partial. Сбои 48997087778, 48992551399.",
-    "run": "worker-620f40e2683ff9464188d52d1e433236",
-    "slot": 1797098580,
-    "start_utc": "2026-12-12T18:07:40+00:00",
-    "started": 1797098860,
-    "status": "done",
-    "task": "price:c91b53a2cb6be301471629f703b514f7460130a3:16627726113-16627198998"
+    "deadline_utc": "2026-12-12T19:11:41+00:00",
+    "lag_s": 161,
+    "run": "worker-73c02040c1c532d847294db580a33d79",
+    "slot": 1797102180,
+    "start_utc": "2026-12-12T19:05:41+00:00",
+    "started": 1797102341,
+    "status": "running",
+    "task": "price:394c98505a08dadc4f3fe6b35dff5023233f8330:16631078151-16630663630"
   },
   "seen": [
     "8f1482567d26f86c097635e40bb81fbdc1c18dd2af9b66f425c793febebb96cb",
