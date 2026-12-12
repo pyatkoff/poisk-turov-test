@@ -1,6 +1,15 @@
 {
   "lane": "search3",
-  "last": null,
+  "last": {
+    "deadline_utc": "2026-12-12T06:06:34+00:00",
+    "lag_s": 64,
+    "run": "worker-71f76d12e218ef1ae95389d8468f2762",
+    "slot": 1797055170,
+    "start_utc": "2026-12-12T06:00:34+00:00",
+    "started": 1797055234,
+    "status": "running",
+    "task": "search3:9a6a925df5c14bcdc12b8b027a5a01f955d53a4f412fcfdf5c71110a391fbbef:16600738570"
+  },
   "seen": [],
   "version": 1
 }
