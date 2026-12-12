@@ -96,14 +96,57 @@ class TimerTest(unittest.TestCase):
     def test_early_boundaries_all_lanes(self):
         for lane, (anchor, period) in TIMERS.items():
             t = int(unix(anchor))+period
+            early = 180 if lane == 'price' else 30
             for nxt in (t,t+period):
                 with self.subTest(lane=lane, nxt=nxt):
-                    self.assertEqual(identify(lane,stamp(t-30),stamp(nxt),None,None,t)['slot'],t)
+                    self.assertEqual(identify(lane,stamp(t-early),stamp(nxt),None,None,t)['slot'],t)
                     self.assertEqual(identify(lane,stamp(t-1),stamp(nxt),'id',stamp(t),t)['slot'],t)
                     with self.assertRaises(Stop):
-                        identify(lane,stamp(t-31),stamp(nxt),None,None,t)
+                        identify(lane,stamp(t-early-1),stamp(nxt),None,None,t)
                     with self.assertRaises(Stop):
                         identify(lane,stamp(t-1),stamp(nxt),'id',stamp(t-period),t)
+
+    def test_price_dispatch_1203_waits_once_and_preserves_budget(self):
+        started = '2026-12-12T12:01:05.821118+00:00'
+        upcoming = '2026-12-12T14:03:00+02:00'
+        slot = int(unix(upcoming))
+        def wait(seconds):
+            self.assertEqual(seconds, 100)
+            self.assertFalse(self.db.in_transaction)
+            self.assertEqual(self.db.execute('SELECT count(*) FROM ticks').fetchone()[0], 0)
+        with patch('tick.time.time', side_effect=[slot-100, slot]), patch('tick.time.sleep', wait):
+            row = transact(self.db, 'price', 'begin', started=started, upcoming=upcoming)
+        self.assertEqual(row['slot'], slot)
+        self.assertEqual(row['observed_start'], started)
+        self.assertEqual(row['lag_ms'], -114179)
+        self.assertIsNone(row['native_run_id'])
+        self.assertEqual(row['deadline_utc'], '2026-12-12T12:07:05+00:00')
+        with self.assertRaisesRegex(Stop, 'budget'):
+            transact(self.db, 'price', 'check', run=row['run'], now=unix(started)+360)
+
+    def test_price_cannot_replay_or_fill_a_missed_hour(self):
+        first = int(unix('2026-12-12T12:03:00Z'))
+        for offset in (0, 2, 3, 4):
+            t = first + 3600*offset
+            nxt = stamp(t+3600)
+            row = transact(self.db, 'price', 'begin', started=stamp(t-180),
+                           upcoming=nxt, scheduled=stamp(t), native=f'p{offset}', now=t)
+            self.assertEqual(row['slot'], t)
+            with self.assertRaisesRegex(Stop, 'unresolved'):
+                transact(self.db, 'price', 'begin', started=stamp(t), upcoming=nxt, now=t+1)
+            transact(self.db, 'price', 'idle', run=row['run'], result='test', now=t+2)
+            with self.assertRaisesRegex(Stop, 'replayed'):
+                transact(self.db, 'price', 'begin', started=stamp(t+1), upcoming=nxt, now=t+3)
+            self.assertEqual(transact(self.db, 'price', 'history')['consecutive'], offset==4)
+
+    def test_price_rejects_bad_evidence(self):
+        t = int(unix('2026-12-12T12:03:00Z'))
+        for start, nxt, now in [(t-181,t,t), (t-114,t+600,t), (t-114,t,t-1),
+                                (t-114,t,t+246), (t+1,t+3600,t)]:
+            with self.assertRaises(Stop):
+                transact(self.db, 'price', 'begin', started=stamp(start),
+                         upcoming=stamp(nxt), now=now)
+        self.assertEqual(transact(self.db, 'price', 'history')['recent'], [])
 
     def test_development_0849_dispatch_and_duplicate(self):
         s = int(unix('2026-12-12T08:49:00Z'))

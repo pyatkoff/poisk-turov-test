@@ -19,6 +19,8 @@ TIMERS = {
 DB = Path('/workspace/work/seo-timer/receipts.sqlite3')
 # Dispatch may precede the anchor. Never overlap the preceding admission window.
 EARLY_SECONDS = 30
+# Hourly Price Sync can arrive nearly two minutes early. Reserve at least half the budget.
+PRICE_EARLY_SECONDS = 180
 
 
 def unix(value):
@@ -34,7 +36,8 @@ def identify(lane, started, upcoming, native, scheduled, now):
     origin = int(unix(anchor))
     seen = unix(started)
     slot = origin + int((seen-origin)//period)*period
-    if period - EARLY_SECONDS > STALE and slot+period-seen <= EARLY_SECONDS:
+    early = min(PRICE_EARLY_SECONDS, BUDGET // 2) if lane == 'price' else EARLY_SECONDS
+    if period - early > STALE and slot+period-seen <= early:
         slot += period
     # peek may still report this slot as next while dispatching it.
     if slot < origin or unix(upcoming) not in (slot, slot+period):
