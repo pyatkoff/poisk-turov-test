@@ -485,3 +485,21 @@
     margin:0 0 2px;
   }
 }
+
+/* Wrap the preview version at its space when enlarged text no longer
+   fits beside the logo. Keep the normal single-line height. */
+@media (max-width:540px) {
+  .at-global-header__inner > span.at-global-header__actions {
+    flex-shrink:1;
+    white-space:normal;
+    text-align:center;
+  }
+}
+/* Only tighten leading for large type on the narrowest screens.
+   Keep the original 1.5 line box plus both 7px insets for one line. */
+@media (max-width:359px) {
+  .at-global-header__inner > span.at-global-header__actions {
+    line-height:clamp(1.2em,27px,1.5em);
+    min-height:calc(1.5em + 14px);
+  }
+}
