@@ -128,7 +128,6 @@
     // the reading position without bringing the chosen row back on screen.
     if (calculating && (!checked || (!visible(checked) && (allowPartial || !body.scrollTop)))) return;
     const anchor = checked && visible(checked) ? checked : inputs.find(visible);
-    if (calculating && !anchor) return;
     // A sticky control is stationary while its flight scrolls underneath.
     // Use the ordinary row coordinate for that choice across quote redraws.
     const pinned = anchor?.closest('.at21-reading');
@@ -141,10 +140,24 @@
       focused:!calculating && anchor === document.activeElement,calculating};
   }
   const declinedTotal = ':is(#modal-footer,#modal-body) > .footer-total.at21-declined';
+  // At large text sizes the reader may see only the middle of a single
+  // pair. Track that label by choice ID without moving the checked radio.
+  function rememberReadingRow(body,point) {
+    if (!point?.scroll || point.anchor || !point.choice) return;
+    const box = body.getBoundingClientRect();
+    const row = document.elementFromPoint(box.left + box.width/2, box.top + box.height/2)
+      ?.closest('label.anex-pair-option');
+    if (!row || !body.contains(row)) return;
+    const input = row.querySelector('input[name="anex-package-choice"]');
+    if (!input?.value) return;
+    Object.assign(point,{anchor:input.value,byRow:true,top:row.getBoundingClientRect().top-box.top});
+  }
   function rememberList(body, reason = 'navigation') {
     const calculating = reason !== 'navigation';
     const point = listPoint(body,calculating,reason === 'radio');
     if (!point) return;
+    if (reason === 'calculate') rememberReadingRow(body,point);
+    if (calculating && !point.anchor) return;
     if (!calculating && body.closest('dialog')?.querySelector(declinedTotal)) {
       if (!point.choice) return;
       point.reopenQuery = location.search;
@@ -229,7 +242,9 @@
     // we observed was still showing a different pair.
     const rect = checked.getBoundingClientRect();
     const box = body.getBoundingClientRect();
-    const anchored = rect.height && rect.top >= box.top && rect.bottom <= box.bottom;
+    const copiedRow = point.byRow && !point.tail &&
+      Math.abs(Math.min(point.scroll,body.scrollHeight-body.clientHeight)-body.scrollTop) <= 1;
+    const anchored = !copiedRow && rect.height && rect.top >= box.top && rect.bottom <= box.bottom;
     // The raw unformatted list can itself be shorter than the saved offset.
     // Accept only that exact clamp, never an unrelated intervening scroll.
     if (point.tail) {
@@ -239,7 +254,7 @@
     if (!anchored && !point.anchor) return;
     // A compact error footer can also move a vertically centred dialog.
     const top = anchored ? checked.closest('.anex-pair-option').getBoundingClientRect().top
-                         : point.bodyTop + point.top + (point.tail ? 0 : point.scroll - body.scrollTop);
+                         : point.bodyTop + point.top + (point.tail || copiedRow ? 0 : point.scroll - body.scrollTop);
     replacementPoints.set(list,{...point,top,anchor:anchored ? point.choice : point.anchor,
       byRow:anchored || point.byRow,failed:true,focused:false});
   }
@@ -1215,6 +1230,7 @@
       if (!pending?.list.isConnected) return;
       pending.point = listPoint(body);
       rememberTail(body,pending.point);
+      rememberReadingRow(body,pending.point);
     }
     body.addEventListener('scroll',trackReading,{passive:true});
     // A click on the lower leg can focus an offscreen radio and centre it
