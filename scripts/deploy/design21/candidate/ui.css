@@ -382,3 +382,17 @@
 #modal-body .at21-segment + .at21-segment .at21-from-time:not(:has(.at21-day))::after {
   white-space: normal;
 }
+
+/* Keep the real control and its caption inside a tall flight option.
+   Leave the rest of the dialog and its price controls in normal flow. */
+#modal-body .at21-reading .flight-option-heading > input {
+  position: sticky;
+  top: calc(8px - var(--at21-inset));
+}
+#modal-body .at21-reading .flight-option-caption {
+  position: sticky;
+  top: calc(4px - var(--at21-inset));
+  z-index: 1;
+  background: #f6f8ff;
+  box-shadow: 0 -4px #f6f8ff, 0 5px #f6f8ff;
+}

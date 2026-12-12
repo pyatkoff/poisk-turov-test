@@ -83,6 +83,11 @@
   const pickers = new WeakMap();
   const replacementPoints = new WeakMap();
   let returnPoint = null;
+  function pinHeading(row, body) {
+    // Sticky offsets start at the scrollport's padding edge in this layout.
+    row.style.setProperty('--at21-inset',getComputedStyle(body).paddingTop);
+    row.classList.add('at21-reading');
+  }
   function listPoint(body, calculating = false, allowPartial = false) {
     const list = body.querySelector('.anex-package-options');
     const picker = pickers.get(list);
@@ -102,9 +107,15 @@
     };
     if (calculating && (!checked || !visible(checked))) return;
     const anchor = checked && visible(checked) ? checked : inputs.find(visible);
+    // A sticky control is stationary while its flight scrolls underneath.
+    // Use the ordinary row coordinate for that choice across quote redraws.
+    const pinned = anchor?.closest('.at21-reading');
+    const back = pinned?.querySelectorAll('.anex-package-leg')[1]?.getBoundingClientRect();
+    const keepBack = back && back.bottom <= bottom + 0.5 &&
+      back.top >= pinned.querySelector('.flight-option-caption').getBoundingClientRect().bottom + 5;
     return {key,signature,query:location.search,width:box.width,scroll:body.scrollTop,bodyTop:box.top,
       filter:select?.value ?? '',open:details?.open,choice:checked?.value,
-      anchor:anchor?.value,top:anchor && anchor.getBoundingClientRect().top - box.top,
+      anchor:anchor?.value,pinned:!!pinned,keepBack,top:anchor && (pinned || anchor).getBoundingClientRect().top - box.top,
       focused:!calculating && anchor === document.activeElement,calculating};
   }
   const declinedTotal = ':is(#modal-footer,#modal-body) > .footer-total.at21-declined';
@@ -297,11 +308,13 @@
       // The previous choice may be pinned above the filtered results.
       // Removing it and its hint must not scroll the new choice offscreen.
       const body = list.closest('#modal-body');
+      const ref = e.target.closest('.at21-reading') || e.target;
       const before = e.target.getBoundingClientRect();
+      const top = ref.getBoundingClientRect().top;
       const box = body?.getBoundingClientRect();
       apply();
       if (box && before.height && before.top >= box.top && before.bottom <= box.bottom) {
-        const delta = e.target.getBoundingClientRect().top - before.top;
+        const delta = ref.getBoundingClientRect().top - top;
         if (Math.abs(delta) >= 0.5) body.scrollTop += delta;
       }
     });
@@ -382,14 +395,27 @@
       const anchor = routes[ids.indexOf(saved.anchor)]?.querySelector('input[name="anex-package-choice"]');
       const body = list.closest('#modal-body');
       if (!body || !anchor?.getClientRects().length) return;
-      const reference = saved.byRow ? anchor.closest('.anex-pair-option') : anchor;
+      const reference = saved.byRow || saved.pinned ? anchor.closest('.anex-pair-option') : anchor;
+      if (saved.pinned && anchor.checked) pinHeading(reference,body);
       // A confirmed title can wrap onto another line. Use the viewport
       // coordinate unless the new header or footer would hide the radio.
       const bounds = body.getBoundingClientRect();
       let desired = saved.failed ? saved.top : bounds.top + saved.top;
       if (saved.automatic) {
         const bottom = Math.min(bounds.bottom, body.closest('dialog').querySelector('#modal-footer').getBoundingClientRect().top);
-        desired = Math.max(bounds.top, Math.min(bottom - anchor.offsetHeight, saved.bodyTop + saved.top));
+        desired = saved.pinned ? saved.bodyTop + saved.top :
+          Math.max(bounds.top, Math.min(bottom - anchor.offsetHeight, saved.bodyTop + saved.top));
+        // The pending footer can grow. Avoid clipping a previously visible
+        // return flight, but do not undo a deliberate scroll past the leg.
+        if (saved.keepBack) {
+          const back = reference.querySelectorAll('.anex-package-leg')[1]?.getBoundingClientRect();
+          const heading = reference.querySelector('.flight-option-caption');
+          const start = bounds.top + (heading?.offsetHeight || 0) + 12;
+          if (back && back.height <= bottom - start) {
+            const offset = back.top - reference.getBoundingClientRect().top;
+            desired = Math.max(start - offset, Math.min(bottom - back.height - offset,desired));
+          }
+        }
       }
       const target = body.scrollTop + reference.getBoundingClientRect().top - desired;
       if (saved.tail && restoreTail(body,saved.tail,target)) return;
@@ -601,7 +627,21 @@
       const rect = radio.getBoundingClientRect();
       if (rect.height && rect.bottom <= box.top) {
         const row = label.getBoundingClientRect();
-        if (row.bottom > box.top) body.scrollTop += row.top - box.top;
+        if (row.bottom <= box.top) return;
+        const leg = event.target.closest('.anex-package-leg')?.getBoundingClientRect();
+        const caption = label.querySelector('.flight-option-caption');
+        // When the tapped flight cannot fit under the original heading,
+        // keep the actual controls in their own columns above the flight.
+        if (leg && caption && leg.bottom - row.top > box.height &&
+            pickers.has(label.closest('.anex-package-options'))) {
+          pinHeading(label,body);
+          const start = box.top + caption.offsetHeight + 12;
+          const end = box.bottom - leg.height;
+          if (start <= end) body.scrollTop += leg.top - Math.max(start, Math.min(end,leg.top));
+          else if (event.clientY < start) body.scrollTop += event.clientY - start;
+          return;
+        }
+        body.scrollTop += row.top - box.top;
       }
     });
     body.addEventListener('change',event=>{
@@ -609,6 +649,11 @@
       // Selecting a radio can itself start a synchronous quote. The list
       // filter has already run, but the host has not replaced the rows yet.
       if (event.target.matches('input[type="radio"][name="anex-package-choice"]:checked:enabled')) {
+        for (const row of body.querySelectorAll('.at21-reading')) {
+          if (row.contains(event.target)) continue;
+          row.classList.remove('at21-reading');
+          row.style.removeProperty('--at21-inset');
+        }
         rememberList(body,'radio');
       }
     });
