@@ -1147,3 +1147,10 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
     & .compact-route-block > span { margin-top:0; }
   }
 }
+
+@media (width > 760px) {
+  #cards .current-card-selection.at21-above-photo {
+    & > .secondary { position:relative; z-index:1; translate:var(--at21-x) var(--at21-y); }
+    & + .hotel-photos { padding-top:var(--at21-space); background:#f3f6ff; }
+  }
+}

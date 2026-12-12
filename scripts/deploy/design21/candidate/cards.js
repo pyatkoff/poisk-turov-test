@@ -126,9 +126,37 @@
     if (mobile.matches ? !canReleaseBar() :
         !summary?.classList.contains('compact-search') || getComputedStyle(summary).position !== 'fixed') return 0;
     summary.classList.add('at21-brief');
-    if (previousBar || summary.getBoundingClientRect().bottom <= actionTop) return previousBar || top;
+    if ((previousBar && mobile.matches) || summary.getBoundingClientRect().bottom <= actionTop) return previousBar || top;
     summary.classList.remove('at21-brief');
     return 0;
+  }
+
+  // If even the compact header covers the last row, use the space above
+  // a tall desktop photo. Never cover the image controls or grow the card.
+  function abovePhoto(panel, action, top, bottom) {
+    if (mobile.matches || !top || !summary?.matches('.compact-search') ||
+        getComputedStyle(summary).position !== 'fixed' ||
+        panel.parentElement.matches('.compact-gallery,.no-hotel-photo')) return false;
+    const photos = panel.nextElementSibling;
+    if (!photos?.matches('.hotel-photos:not(.photo-unavailable)')) return false;
+    const image = photos.querySelector(':scope > .hotel-image-wrap');
+    if (!image) return false;
+    const frame = image.getBoundingClientRect();
+    const button = action.getBoundingClientRect();
+    const gap = Math.max(0, top - frame.top);
+    const space = gap + button.height + 16;
+    if (gap > button.height || frame.width < button.width + 16 ||
+        frame.height - space < 200 || frame.top + space > bottom) return false;
+    photos.style.setProperty('--at21-space', space + 'px');
+    panel.style.setProperty('--at21-x', (frame.left + (frame.width - button.width) / 2 - button.left) + 'px');
+    panel.style.setProperty('--at21-y', (frame.top + gap + 8 - button.top) + 'px');
+    panel.classList.add('at21-above-photo');
+    const after = image.getBoundingClientRect();
+    const placedButton = action.getBoundingClientRect();
+    if (Math.abs(after.bottom - frame.bottom) <= 1 && placedButton.top >= top &&
+        placedButton.bottom <= after.top && placedButton.left >= after.left && placedButton.right <= after.right) return true;
+    panel.classList.remove('at21-above-photo');
+    return false;
   }
 
   // At large text sizes the search price can look like the confirmed
@@ -161,6 +189,8 @@
     const action = panel?.querySelector('[data-card-selection="true"][data-action="offer"]');
     if (!action || !cards.contains(panel) || action.dataset.key !== anchor.key ||
         panel.dataset.selectedKey !== anchor.key || panel.classList.contains('at21-room')) return;
+    // The host can reuse this panel after reopening the same offer.
+    panel.classList.remove('at21-above-photo');
     const before = panel.getBoundingClientRect();
     // During a full repaint the hotel can briefly sit above the viewport.
     // Keep the existing order for an equivalent panel until layout settles.
@@ -196,22 +226,39 @@
         return;
       }
     }
-    if ((!preserve && (after.top < 0 || after.bottom > bottom)) ||
+    if ((!preserve && ((mobile.matches && after.top < 0) || after.bottom > bottom)) ||
         (!frame && Math.abs(panel.getBoundingClientRect().height - before.height) > 1)) {
       panel.classList.remove('at21-room', 'at21-resume');
       return;
     }
-    let bar = 0;
-    if (preserve ? previous.bar : after.top < top) {
-      bar = tryBrief(top, after.top, preserve && previous.bar);
-      if (!preserve && !bar) {
-        panel.classList.remove('at21-room', 'at21-resume');
-        return;
+    let bar = 0, above = false;
+    if (preserve && mobile.matches ? previous.bar : after.top < top) {
+      if (after.top >= 0 || mobile.matches) bar = tryBrief(top, after.top, preserve && previous.bar);
+      if (!bar) {
+        above = abovePhoto(panel, action, top, bottom);
+        if (!above && !preserve) {
+          panel.classList.remove('at21-room', 'at21-resume');
+          return;
+        }
       }
     }
     const edge = bar ? Math.max(0, summary.getBoundingClientRect().bottom) : top;
     const captionLast = showPriceCaption(panel, edge, bottom, preserve && previous.captionLast);
-    placed = {panel, anchor, height:before.height, compact:!!frame, bar, action, captionLast};
+    placed = {panel, anchor, height:before.height, compact:!!frame, bar, above, action, captionLast};
+    // Closing the gallery can move the card in either direction for one
+    // frame. Recheck desktop clearance at the restored scroll position.
+    if (preserve && !mobile.matches && (previous.bar || previous.above || after.top < top)) {
+      const pending = placed;
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        if (placed !== pending || !cards.contains(panel) || anchor.url !== location.search ||
+            anchor.width !== innerWidth || panel.dataset.selectedKey !== anchor.key ||
+            document.querySelector('dialog[open], #filter-panel.open')) return;
+        if (pending.bar) restoreBar();
+        placed = null;
+        panel.classList.remove('at21-resume', 'at21-above-photo');
+        placeResume(anchor);
+      }));
+    }
   }
 
   function selectedBox(anchor) {
@@ -283,6 +330,10 @@
   // A split desktop window can change the height of every earlier card
   // without changing orientation. Track only width, until the reader moves.
   window.addEventListener('resize', () => {
+    if (placed?.above && placed.anchor.width !== innerWidth) {
+      placed.panel.classList.remove('at21-above-photo');
+      placed.above = false;
+    }
     if (placed?.bar && placed.anchor.width !== innerWidth) restoreBar();
     // A different width can put the price and action on the same row.
     if (placed?.compact && placed.anchor.width !== innerWidth) {
