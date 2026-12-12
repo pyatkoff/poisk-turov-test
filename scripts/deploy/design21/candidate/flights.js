@@ -77,13 +77,36 @@
 
   // ANEX rebuilds this fieldset during a quote. Only retain the filter for the same choices.
   let savedFilter = null;
+  // Only remember the last list in this tab. The host owns history and the
+  // checked radio. A popstate handler sees the destination, so associate the
+  // offer with its list while it is still open.
+  const pickers = new WeakMap();
+  let returnPoint = null;
+  function rememberList(body) {
+    const list = body.querySelector('.anex-package-options');
+    const picker = pickers.get(list);
+    if (!picker || !body.closest('dialog[open]')) return;
+    const {key,signature,select,details} = picker;
+    const box = body.getBoundingClientRect();
+    const inputs = [...list.querySelectorAll('input[name="anex-package-choice"]')];
+    const checked = inputs.find(input=>input.checked);
+    const visible = input=>{
+      const rect = input.getBoundingClientRect();
+      return rect.height && rect.top >= box.top && rect.bottom <= box.bottom;
+    };
+    const anchor = checked && visible(checked) ? checked : inputs.find(visible);
+    returnPoint = {key,signature,filter:select.value,open:details?.open,choice:checked?.value,
+      anchor:anchor?.value,top:anchor && anchor.getBoundingClientRect().top - box.top,
+      focused:anchor === document.activeElement};
+    savedFilter = null;
+  }
   function routeFilter(list){
     if (list.querySelector('.at21-find')) return;
     const routes=[...list.querySelectorAll('label.anex-pair-option')];
-    if (routes.length<6) {savedFilter=null;return;}
+    if (routes.length<6) {savedFilter=null;returnPoint=null;return;}
     const groups=new Map();
     const meta=routes.map(row=>{
-      const first=row.querySelector('.at21-segment');
+      const first=row.querySelector('.anex-package-leg')?.querySelector('.at21-segment');
       if(!first)return null;
       const flight=first.querySelector('.at21-carrier').textContent.split('·')[0].trim();
       const when=first.querySelector('.at21-from-time').textContent;
@@ -92,7 +115,7 @@
       groups.get(key).count++;
       return key;
     });
-    if(groups.size<2||meta.includes(null)){savedFilter=null;return;}
+    if(groups.size<2||meta.includes(null)){savedFilter=null;returnPoint=null;return;}
     const box=document.createElement('div'),select=document.createElement('select'),help=document.createElement('small');
     box.className='at21-find';help.setAttribute('role','status');
     select.setAttribute('aria-label','Перевозчик и время первого вылета');
@@ -131,6 +154,28 @@
       select.value=savedFilter.value;
       apply();
     } else savedFilter=null;
+    // showModal publishes the route in a microtask. Restore geometry only
+    // after its synchronous scroll correction and our own row formatting.
+    queueMicrotask(()=>{
+      if (!list.isConnected) return;
+      const saved = returnPoint;
+      returnPoint = null;
+      const route = history.state?.['anytour.prototype.v18.ui.v1'];
+      if (!signature || route?.type !== 'anex-quote' || !route.key) return;
+      pickers.set(list,{key:route.key,signature,select,details});
+      if (saved?.key !== route.key || saved.signature !== signature ||
+          saved.choice !== list.querySelector('input:checked')?.value) return;
+      if (saved.filter && !groups.has(saved.filter)) return;
+      select.value = saved.filter;
+      savedFilter = saved.filter ? {signature,value:saved.filter} : null;
+      apply();
+      if (details && saved.open) details.open = true;
+      const anchor = routes[ids.indexOf(saved.anchor)]?.querySelector('input[name="anex-package-choice"]');
+      const body = list.closest('#modal-body');
+      if (!body || !anchor?.getClientRects().length) return;
+      body.scrollTop += anchor.getBoundingClientRect().top - body.getBoundingClientRect().top - saved.top;
+      if (saved.focused) anchor.focus({preventScroll:true});
+    });
   }
   function duplicatePrices(root){
     for(const list of root.querySelectorAll('.room-offer-list')){
@@ -183,7 +228,19 @@
   function mount() {
     const body = document.getElementById('modal-body');
     if (!body) return;
-    body.closest('dialog')?.addEventListener('close',()=>{savedFilter=null});
+    const dialog = body.closest('dialog');
+    dialog?.addEventListener('close',()=>{savedFilter=null});
+    dialog?.addEventListener('click',event=>{
+      if (event.target.closest('#modal-back,[data-action="close-modal"]')) rememberList(body);
+    },true);
+    dialog?.addEventListener('keydown',event=>{
+      if (event.key==='Escape') rememberList(body);
+    },true);
+    // The app consumes popstate before this overlay. Capture the old dialog
+    // at traversal start, without intercepting navigation or writing history.
+    window.navigation?.addEventListener('navigate',event=>{
+      if (event.navigationType==='traverse') rememberList(body);
+    });
     // Search3 replaces the contents of #modal-body on every quote or dialog change.
     // Observe just this boundary, never the whole search results tree.
     new MutationObserver(records=>{
