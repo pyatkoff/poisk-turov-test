@@ -428,6 +428,60 @@ async function checkRotatedReturn(browser, startWide, hasTouch=true, shortSide=3
   console.log('PASS selected hotel after rotation', {startWide,hasTouch,shortSide});
 }
 
+async function checkStartingPrice(browser) {
+  const page = await browser.newPage({serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><main id="cards" style="display:block">
+    <div class="hotel-price">
+      <div class="starting-price"></div>
+      <span class="fuel-note">Цена требует подтверждения</span>
+      <button class="primary" data-card-entry="true"><span>Номера и цены</span></button>
+    </div></main>`);
+  for (const css of ['styles.css','ui.css']) {
+    await page.addStyleTag({path:path.join(bundle,'visual-search',css)});
+  }
+  for (const [width,cardWidth,scale] of [[390,356,24],[390,356,16],[320,300,32],
+                                       [430,396,28],[761,429,32],[1280,557,32]]) {
+    await page.setViewportSize({width,height:850});
+    for (const value of [122000,999999.99,12345678.99]) {
+      for (const from of [false,true]) {
+        const result = await page.evaluate(({width,cardWidth,scale,value,from})=>{
+          document.documentElement.style.fontSize = scale+'px';
+          const panel = document.querySelector('.hotel-price');
+          panel.style.width = cardWidth+'px';
+          panel.classList.toggle('price-wide',value>=1000000);
+          document.documentElement.classList.toggle('quality-text-200',width===761);
+          panel.parentElement.classList.toggle('no-hotel-photo',width===430);
+          const startPrice = panel.querySelector('.starting-price');
+          const prefix = from ? '<small class="starting-from">от</small> ' : '';
+          startPrice.innerHTML = '<span>За 2 взр. · весь тур</span>'+prefix+'<strong></strong>';
+          const price = startPrice.querySelector('strong');
+          price.textContent = value.toLocaleString('ru-RU')+' ₽';
+          const range = new Range();
+          range.selectNodeContents(price);
+          const rects = [...range.getClientRects()];
+          const button = panel.querySelector('button').getBoundingClientRect();
+          const note = panel.querySelector('.fuel-note').getBoundingClientRect();
+          const start = price.parentElement.getBoundingClientRect();
+          return {
+            lines:new Set(rects.map(r=>r.top)).size,
+            prefix:!from || panel.querySelector('small').getBoundingClientRect().bottom>rects[0].top,
+            clear:rects.every(r=>r.right<=start.right+1 && (r.right<=button.left || r.bottom<=button.top)),
+            fits:panel.scrollWidth<=panel.clientWidth && button.bottom<=note.top && button.height>=44,
+            stacked:start.bottom<=button.top
+          };
+        },{width,cardWidth,scale,value,from});
+        const label = [width,scale,value,from,JSON.stringify(result)].join(' ');
+        assert.ok(result.lines===1 && result.clear && result.fits && result.prefix,label);
+        if (width===390 && value===122000 && !from) assert.ok(!result.stacked,label);
+        if (width===320 || (width===390 && scale===24 && value>=1000000)) assert.ok(result.stacked,label);
+      }
+    }
+  }
+  await page.close();
+  console.log('PASS starting amount and rooms button fit without overlap');
+}
+
 async function checkSelectionPrice(browser) {
   const page = await browser.newPage({serviceWorkers:'block'});
   await page.route('**/*',route=>route.abort());
@@ -475,6 +529,7 @@ async function checkSelectionPrice(browser) {
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await checkStartingPrice(browser);
     await checkSelectionPrice(browser);
     await checkRotatedReturn(browser,false);
     await checkRotatedReturn(browser,true);
