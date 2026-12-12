@@ -2,14 +2,20 @@
   "lane": "development",
   "last": {
     "deadline_utc": "2026-12-12T00:17:23+00:00",
+    "elapsed_s": 5,
+    "finish_utc": "2026-12-12T00:11:28+00:00",
     "lag_s": 0,
+    "over_budget": false,
+    "result": "Concurrent claim test: 1 admitted, 1 rejected. Same-lane overlap refused.",
     "run": "accept-ed2e56e5ce52493eb2da7af64049600c",
     "slot": 1797034283,
     "start_utc": "2026-12-12T00:11:23+00:00",
     "started": 1797034283,
-    "status": "running",
+    "status": "done",
     "task": "cross-host-guard-20261212"
   },
-  "seen": [],
+  "seen": [
+    "3c8994078974abc52fa75df5b78a05e9442c05c93688339bbcf7c8ddabd6cba1"
+  ],
   "version": 1
 }
