@@ -432,9 +432,20 @@
    determine the intrinsic width of every offer in the grid. */
 .offers-dialog #all-offers-list > .group-more {
   min-width:0;
+  justify-content:center;
+  font-size:.875rem;
   max-width:100%;
   white-space:normal;
   overflow-wrap:anywhere;
+}
+.offers-dialog #all-offers-list > .group-more > span {
+  min-width:0;
+}
+.offers-dialog .group-more .at21-more-context {
+  display:block;
+  margin-top:2px;
+  color:var(--ink);
+  font-weight:400;
 }
 .offers-dialog #all-offers-list > .group-more > svg {
   flex:none;
