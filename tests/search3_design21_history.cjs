@@ -37,7 +37,7 @@ async function check(browser, width, height) {
           `${n%2?'Jet':'Sky'} · SU ${100+n} · 10:00 · 14:00 · SVO · IST / Sky · SU 500 · 16:00 · 17:30 · IST · AYT`;
         return `<label class="anex-pair-option"><input type="radio" name="anex-package-choice"
           value="${changed && n===1?'other':n}" ${choice===n?'checked':''}>
-          <span class="flight-option-caption"><strong>Вариант ${n}</strong></span>
+          <span class="flight-option-caption"><strong>Вариант ${n}</strong><em class="flight-option-selected">Выбрано</em></span>
           <small class="flight-option-price">Цена тура с этими рейсами требует расчёта</small>
           ${leg(out)}${leg('Air · SU 700 · 10:00 · 15:00 · AYT · SVO')}</label>`;
       });
@@ -95,7 +95,11 @@ async function check(browser, width, height) {
         '</small></div><button data-action="anex-package-calculate" '+(pending?'disabled':'')+
         '>Уточнить цену с этими рейсами</button>';
     };
-    footer.addEventListener('click',()=>{
+    footer.addEventListener('click',e=>{
+      if (e.target.dataset.action==='return-to-results') {
+        dialog.close();
+        return;
+      }
       if (window.ignore) return;
       if (window.other) window.fixture.key='other';
       window.renderQuote(true);
@@ -189,6 +193,57 @@ async function check(browser, width, height) {
       }
     }
   }
+  // The host closes immediately and reopens the rejected quote without
+  // another calculation. A different context must not inherit the filter.
+  for (const mode of ['same','partial','offer','choice','set','search','fresh']) {
+    await page.evaluate(()=>{
+      Object.assign(window.fixture,{key:'same',choice:40,changed:false});
+      history.replaceState(history.state,'','?adults=2');
+      window.renderQuote();
+      window.rejectQuote('reading');
+    });
+    await filter.selectOption('sky-10:00');
+    const y=await radio(8).evaluate((el,partial)=>{
+      const body=document.querySelector('main');
+      if (partial) body.style.height='84px';
+      el.scrollIntoView({block:'center'});
+      if (partial) body.scrollTop+=65;
+      return el.getBoundingClientRect().top;
+    },mode==='partial');
+    await page.evaluate(()=>{
+      const dialog=document.querySelector('dialog');
+      return new Promise(resolve=>{
+        dialog.addEventListener('close',()=>resolve(true),{once:true});
+        document.querySelector('[data-action="return-to-results"]').click();
+      });
+    });
+    await page.evaluate(mode=>{
+      if (mode==='offer') window.fixture.key='different';
+      if (mode==='choice') window.fixture.choice=38;
+      if (mode==='set') window.fixture.changed=true;
+      if (mode==='search') history.replaceState(history.state,'','?adults=3');
+      if (mode==='fresh') window.renderQuote();
+      else window.rejectQuote('reading');
+    },mode);
+    const match=mode==='same'||mode==='partial';
+    assert.equal(await filter.inputValue(),match?'sky-10:00':'',mode);
+    assert.ok(await radio(mode==='choice'?38:40).isChecked());
+    if (match) assert.ok(Math.abs(await position(8)-y)<=1,'reopen '+mode);
+    else assert.equal(await page.locator('main').evaluate(el=>el.scrollTop),0,mode);
+    await page.locator('main').evaluate(el=>el.style.removeProperty('height'));
+  }
+  // The same controls can be reached via browser traversal while still
+  // open. Do not apply a rejection snapshot to different search conditions.
+  await page.evaluate(()=>{
+    history.replaceState(history.state,'','?adults=3');
+    history.pushState(history.state,'','?adults=2');
+    window.rejectQuote('reading');
+    window.addEventListener('popstate',()=>window.rejectQuote('reading'),{once:true});
+  });
+  await filter.selectOption('sky-10:00');
+  await page.goBack();
+  assert.equal(new URL(page.url()).search,'?adults=3');
+  assert.equal(await filter.inputValue(),'');
   await page.evaluate(()=>{window.fixture.key='same';});
   // Ignore a late redraw after an unhandled click and a new offer with
   // identical choices. Neither should be pulled down to the last radio.
@@ -242,8 +297,12 @@ async function check(browser, width, height) {
   await filter.selectOption('sky-10:00');
   assert.equal(await page.locator('.anex-pair-option:visible').count(),21);
   await radio(40).evaluate(el=>el.scrollIntoView({block:'center'}));
+  const badge=page.locator('.anex-pair-option:has(input:checked) .flight-option-selected');
+  assert.equal(await badge.innerText(),'Выбрано · вне фильтра');
   const beforePick=await position(40);
   await radio(40).check();
+  assert.equal(await badge.innerText(),'Выбрано');
+  assert.equal(await page.locator('.flight-option-selected span').count(),0);
   assert.equal(await page.locator('.anex-pair-option:visible').count(),20);
   assert.ok(Math.abs(await position(40)-beforePick)<=1,'choice jumped after unpinning');
   assert.deepEqual(errors,[]);

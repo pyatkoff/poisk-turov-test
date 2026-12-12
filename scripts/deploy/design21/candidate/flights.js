@@ -103,9 +103,28 @@
       anchor:anchor?.value,top:anchor && anchor.getBoundingClientRect().top - box.top,
       focused:!calculating && anchor === document.activeElement,calculating};
   }
+  const declinedTotal = ':is(#modal-footer,#modal-body) > .footer-total.at21-declined';
   function rememberList(body, calculating = false) {
     const point = listPoint(body,calculating);
     if (!point) return;
+    if (!calculating && body.closest('dialog')?.querySelector(declinedTotal)) {
+      if (!point.choice) return;
+      point.reopenQuery = location.search;
+      // A short screen can show only the lower half of a pair, without
+      // any visible radio. Anchor that row by identity, not list index.
+      if (!point.anchor && point.scroll) {
+        const bounds = body.getBoundingClientRect();
+        const row = [...body.querySelectorAll('.anex-pair-option')].find(el=>{
+          const rect = el.getBoundingClientRect();
+          return rect.height && rect.bottom > bounds.top && rect.top < bounds.bottom;
+        });
+        if (row) {
+          point.anchor = row.querySelector('input[name="anex-package-choice"]')?.value;
+          point.byRow = true;
+          point.top = row.getBoundingClientRect().top - bounds.top;
+        }
+      }
+    }
     returnPoint = point;
     if (!calculating) savedFilter = null;
     else {
@@ -207,6 +226,9 @@
     for(const [key,value] of groups)select.add(new Option(value.name+' ('+value.count+')',key));
     const details=list.querySelector('details.anex-more-options');
     const wasOpen=details?.open;
+    // The active filter can be several screens above the pinned choice.
+    const exception = document.createElement('span');
+    exception.textContent = ' · вне фильтра';
     const apply=()=>{
       let kept=-1,matched=0;
       routes.forEach((row,i)=>{
@@ -220,6 +242,8 @@
         details.open=select.value?true:wasOpen||!!details.querySelector('input:checked');
         details.classList.toggle('at21-opened',!!select.value);
       }
+      exception.remove();
+      if (kept >= 0) routes[kept].querySelector('.flight-option-selected')?.append(exception);
       help.textContent=kept<0?'':'Найдено '+matched+'. Выбранный вариант №'+(kept+1)+' также оставлен в списке.';
       help.hidden=!help.textContent;
     };
@@ -263,9 +287,11 @@
       if (saved?.key !== route.key || saved.signature !== signature ||
           saved.choice !== list.querySelector('input:checked')?.value) return;
       if (saved.filter && !groups.has(saved.filter)) return;
+      const reopening = saved.reopenQuery !== undefined;
+      if (reopening && saved.reopenQuery !== location.search) return;
+      if ((reopening || saved.failed) && !list.closest('dialog[open]')?.querySelector(declinedTotal)) return;
       if (saved.failed) {
-        if (select.value !== saved.filter || !list.closest('dialog[open]')?.querySelector(
-          ':is(#modal-footer,#modal-body) > .footer-total.at21-declined')) return;
+        if (select.value !== saved.filter) return;
       } else if (saved.calculating) {
         // The host can clamp scrollTop against the temporary unfiltered
         // list. Use the position before click only for this pending render.
@@ -286,7 +312,9 @@
       // The pending live region used to sit below the last pair. Its removal
       // can leave too little scroll range for the final visible row.
       const missing = target - (body.scrollHeight - body.clientHeight);
-      if (saved.failed && missing > 0.5) {
+      // Reopening rebuilds the list without its earlier bottom allowance.
+      // Never add a whole blank viewport after a resize or a reorder.
+      if (missing > 0.5 && (saved.failed || (reopening && missing < body.clientHeight))) {
         list.style.marginBottom = (parseFloat(getComputedStyle(list).marginBottom) + Math.ceil(missing)) + 'px';
       }
       body.scrollTop = target;
@@ -362,7 +390,10 @@
     });
     dialog?.addEventListener('click',event=>{
       if (event.target.closest('[data-action="anex-package-calculate"]:enabled')) rememberList(body,true);
-      if (event.target.closest('#modal-back,[data-action="close-modal"]')) rememberList(body);
+      // Return to results can close the dialog before the history traversal.
+      if (event.target.closest('#modal-back,[data-action="close-modal"],[data-action="return-to-results"]')) {
+        rememberList(body);
+      }
     },true);
     dialog?.addEventListener('keydown',event=>{
       if (event.key==='Escape') rememberList(body);
