@@ -124,8 +124,11 @@
       if (allowPartial && input === checked) return rect.height && rect.bottom > box.top && rect.top < bottom;
       return rect.height && rect.top >= box.top && rect.bottom <= bottom;
     };
-    if (calculating && (!checked || !visible(checked))) return;
+    // A manual calculation may start while comparing other pairs. Keep
+    // the reading position without bringing the chosen row back on screen.
+    if (calculating && (!checked || (!visible(checked) && (allowPartial || !body.scrollTop)))) return;
     const anchor = checked && visible(checked) ? checked : inputs.find(visible);
+    if (calculating && !anchor) return;
     // A sticky control is stationary while its flight scrolls underneath.
     // Use the ordinary row coordinate for that choice across quote redraws.
     const pinned = anchor?.closest('.at21-reading');
@@ -284,6 +287,13 @@
     footer.prepend(title);
     total.remove();
   }
+  function choiceNote(body, note) {
+    const checked = body.querySelector('.anex-package-options input[name="anex-package-choice"]:checked');
+    const caption = checked?.closest('label.anex-pair-option')?.querySelector('.flight-option-caption > strong');
+    const number = caption?.textContent.match(/^Вариант ([1-9]\d*)$/)?.[1];
+    const text = number ? 'Выбран вариант ' + number : 'С выбранными рейсами';
+    if (note.textContent !== text) note.textContent = text;
+  }
   function quoteFooter(body) {
     const footer = body.closest('dialog[open]')?.querySelector('#modal-footer');
     const button = footer?.querySelector('[data-action="anex-package-calculate"]');
@@ -296,19 +306,19 @@
     if (!button || !status || title?.textContent !== 'Цена уточняется') return;
     if (!button.disabled && !status.textContent && note?.textContent === 'Цена требует подтверждения') {
       title.textContent = 'Нужен расчёт';
-      note.textContent = 'С выбранными рейсами';
     } else if (button.disabled && note?.textContent === 'Уточняем полную цену тура…' &&
                status.textContent === 'Уточняем полную цену тура с выбранным перелётом…' &&
                button.textContent === 'Уточнить цену с этими рейсами') {
       title.textContent = 'Уточняем цену';
-      note.textContent = 'С выбранными рейсами';
       button.dataset.at21Label = button.textContent;
       const progress = document.createElement('span');
       progress.textContent = 'Идёт расчёт…';
       button.replaceChildren(progress);
       button.classList.add('at21-calculating');
       status.classList.add('at21-quote-live');
-    }
+    } else return;
+    note.classList.add('at21-choice-note');
+    choiceNote(body, note);
   }
   function addRouteFilter(list, {routes, groups, meta, details, signature}) {
     const box=document.createElement('div'),select=document.createElement('select'),help=document.createElement('small');
@@ -1241,6 +1251,12 @@
       // Selecting a radio can itself start a synchronous quote. The list
       // filter has already run, but the host has not replaced the rows yet.
       if (event.target.matches('input[type="radio"][name="anex-package-choice"]:checked:enabled')) {
+        // Manual selection changes the radio without rebuilding the footer.
+        const note = dialog?.querySelector('.footer-total .at21-choice-note');
+        if (note && dialog.open && dialog.dataset.quoteExpired !== '1' &&
+            dialog.querySelector('#modal-footer [data-action="anex-package-calculate"]:enabled')) {
+          choiceNote(body, note);
+        }
         for (const row of body.querySelectorAll('.at21-reading')) {
           if (row.contains(event.target)) continue;
           row.classList.remove('at21-reading');

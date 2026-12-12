@@ -143,7 +143,7 @@ async function check(browser, width, height) {
     await style.evaluate(el=>el.remove());
   }
   // A host redraw can clamp the temporary unformatted list to a different
-  // position. Keep only the visible selection from this calculation.
+  // position. Keep a visible selection in place through the calculation.
   await page.evaluate(()=>{
     const dialog=document.querySelector('dialog');
     const body=document.querySelector('main');
@@ -416,7 +416,8 @@ async function check(browser, width, height) {
   assert.equal(await page.locator('footer strong').innerText(),'123 456 ₽');
   assert.equal(await page.getByRole('alert').innerText(),'Попробуйте позже');
   await page.evaluate(()=>{
-    document.querySelector('footer').remove();
+    window.quoteFooter=document.querySelector('footer');
+    window.quoteFooter.remove();
     window.fixture.key='same';
     window.showList();
   });
@@ -449,6 +450,30 @@ async function check(browser, width, height) {
   assert.equal(await page.locator('.flight-option-selected span').count(),0);
   assert.equal(await page.locator('.anex-pair-option:visible').count(),20);
   assert.ok(Math.abs(await position(40)-beforePick)<=1,'choice jumped after unpinning');
+  // Comparing other pairs does not change which pair the footer will price.
+  await page.evaluate(()=>{
+    window.ignore=window.other=false;
+    document.querySelector('dialog').append(window.quoteFooter);
+    Object.assign(window.fixture,{choice:1,key:'comparison'});
+    window.renderQuote();
+  });
+  const note=page.locator('.footer-price-status');
+  assert.equal(await note.innerText(),'Выбран вариант 1');
+  await filter.selectOption('sky-10:00');
+  await radio(18).check();
+  assert.equal(await note.innerText(),'Выбран вариант 18');
+  await page.evaluate(()=>{window.fixture.choice=18;});
+  await radio(30).evaluate(el=>el.scrollIntoView({block:'center'}));
+  const reading=await position(30);
+  assert.ok(await position(18)<0);
+  await calculate.click();
+  assert.equal(await note.innerText(),'Выбран вариант 18');
+  assert.ok(await calculate.isDisabled());
+  assert.equal(await filter.inputValue(),'sky-10:00');
+  assert.ok(await radio(18).isChecked());
+  assert.ok(Math.abs(await position(30)-reading)<=1,'browsed pair jumped on calculation');
+  await page.evaluate(()=>{window.fixture.choice=null;window.renderQuote();});
+  assert.equal(await note.innerText(),'С выбранными рейсами');
   assert.deepEqual(errors,[]);
   console.log('PASS history, quote, rejection, reading, isolation, unknown outbound',width,height);
   await page.close();
