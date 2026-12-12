@@ -269,6 +269,7 @@ async function checkPromotion(page,mode) {
       window.promote = mode=>{
         const scroll = body.scrollTop;
         shell.innerHTML = render(row('A',100,mode.startsWith('meal')?'BB':'AI'),row('B',110));
+        if (mode.startsWith('meal-repeat')) shell.classList.add('test-repeat');
         queueMicrotask(()=>{body.scrollTop=scroll;});
       };
     },{once:true});
@@ -304,8 +305,36 @@ async function checkPromotion(page,mode) {
       } else {
         assert.deepEqual(await page.evaluate(()=>actions),[]);
         assert.match(await body.locator('.room-update-notice').innerText(),/питание и цена/);
-        await (mode==='meal-cost' ? price : button).tap();
-        assert.deepEqual(await page.evaluate(()=>actions),[[mode==='meal-cost'?'select-hotel-offer':'offer','A',true]]);
+        if (mode.startsWith('meal-button')) {
+          if (mode==='meal-button') {
+            await tap();
+            assert.deepEqual(await page.evaluate(()=>actions),[]);
+            assert.match(await body.locator('.room-update-notice').innerText(),/питание и цена/);
+            await tap();
+          } else {
+            await page.touchscreen.tap(target.x+18,target.y+target.height/2);
+          }
+          assert.deepEqual(await page.evaluate(()=>actions),[['offer','B',true]]);
+        } else if (mode.startsWith('meal-repeat')) {
+          const group = body.locator('details.hotel-room-more');
+          const summary = await group.locator('summary').boundingBox();
+          const x = target.x+target.width/2;
+          const y = target.y+target.height/2;
+          assert.ok(y>summary.y && y<summary.y+summary.height);
+          if (mode.endsWith('pause')) await page.waitForTimeout(650);
+          if (mode.endsWith('scroll')) await body.evaluate(b=>b.scrollTop-=4);
+          await page.touchscreen.tap(mode.endsWith('intent') ? summary.x+20 : x+6,y);
+          if (mode==='meal-repeat') {
+            assert.equal(await group.evaluate(g=>g.open),true);
+            assert.match(await body.locator('.room-update-notice').innerText(),/питание и цена/);
+            await tap(); // Only one accidental repeat is suppressed.
+          }
+          assert.equal(await group.evaluate(g=>g.open),false);
+          assert.deepEqual(await page.evaluate(()=>actions),[]);
+        } else {
+          await (mode==='meal-cost' ? price : button).tap();
+          assert.deepEqual(await page.evaluate(()=>actions),[[mode==='meal-cost'?'select-hotel-offer':'offer','A',true]]);
+        }
       }
     }
   } else {
@@ -351,10 +380,13 @@ async function checkPromotion(page,mode) {
     await page.addStyleTag({content:`
       #modal-body{height:378px}article{height:auto}
       .hotel-room-cards{display:grid;gap:12px}summary{line-height:18px}
+      /* The updated tariff places the disclosure under the old target. */
+      .test-repeat .room-offer-choice:first-child{height:126px}
     `});
     await checkGroup(page,send,'late-limit');
     await checkGroup(page,send,'late-reprice');
-    for (const mode of ['same','other','meal','meal-cost','meal-later','meal-scroll','scroll']) await checkPromotion(page,mode);
+    for (const mode of ['same','other','meal','meal-cost','meal-later','meal-scroll','scroll',
+      'meal-repeat','meal-repeat-intent','meal-repeat-pause','meal-repeat-scroll','meal-button','meal-button-intent']) await checkPromotion(page,mode);
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -702,7 +702,7 @@
   // A touch click can land on a newly rendered row at the original coordinates.
   // Compare the actual offer, not DOM identity. Never synthesize or replay input.
   function guardRoomTouches(body, dialog) {
-    let press, notice, highlighted, shown, timer, anchor, late;
+    let press, notice, highlighted, shown, timer, anchor, late, mealRepeat;
     const repeatWindow = 1500;
     const mealWindow = 500;
     const disclosureTails = new WeakMap();
@@ -983,7 +983,7 @@
       timer = setTimeout(forget,repeatWindow);
     });
     function forget() {
-      reading = anchor = late = null;
+      reading = anchor = late = mealRepeat = null;
       replacement.disconnect();
     }
     function expireReveal() {
@@ -1071,11 +1071,26 @@
     body.addEventListener('wheel',forget,{passive:true});
     body.addEventListener('change',forget);
     body.addEventListener('scroll',()=>{
+      if (mealRepeat && Math.abs(body.scrollTop - mealRepeat.scroll) > 1) mealRepeat = null;
       if (reading && Math.abs(body.scrollTop - reading.saved.scroll) > 1) reading = null;
       if (late && (!late.until || late.updated) && Math.abs(body.scrollTop - late.scroll) > 1) forget();
     },{passive:true});
     window.addEventListener('pointerdown',event=>{
       if (!event.isPrimary) return;
+      // Revealing the new meal may leave the other offer, disclosure or space under
+      // the finger. Use the actual touch target, including browser hit slop.
+      const repeat = mealRepeat;
+      mealRepeat = null;
+      if (repeat && event.pointerType === 'touch' && event.timeStamp < repeat.until &&
+          Math.hypot(event.clientX - repeat.x,event.clientY - repeat.y) <= 12 &&
+          Math.abs(body.scrollTop - repeat.scroll) <= 1 && repeat.row === shown?.row &&
+          repeat.row.isConnected && repeat.card.contains(event.target)) {
+        const target = event.target.closest('button,a,input,label,summary,[data-action]');
+        if (!target || target === repeat.displaced || (target === repeat.summary && target.parentElement.open)) {
+          press = {repeat:true,id:event.pointerId,x:event.clientX,y:event.clientY,time:event.timeStamp};
+          return;
+        }
+      }
       // Ignore one repeat on the former button if the meal has changed.
       const inside = (point,rect=point?.rect) => rect && event.pointerType === 'touch' && performance.now() < point.until &&
         event.clientX >= rect.left && event.clientX <= rect.right &&
@@ -1111,12 +1126,13 @@
         if (event.pointerType !== 'touch' || event.pointerId !== press.id) return;
       } else if (event.timeStamp - press.time > 1500 ||
           Math.hypot(event.clientX - press.x,event.clientY - press.y) > 24) return;
-      const {offer:old, stale, moved, changedMeal} = press;
+      const {offer:old, stale, moved, changedMeal, repeat, x, y} = press;
       press = null;
       const next = read(event.target);
-      if (!stale && !moved && ((!old && !next) || sameOffer(old,next))) return;
+      if (!repeat && !stale && !moved && ((!old && !next) || sameOffer(old,next))) return;
       event.preventDefault();
       event.stopImmediatePropagation();
+      if (repeat) return;
       if (stale) {
         // The repeat can hit an unrelated row or its disclosure. Keep the
         // explanation on the row whose meal changed, never on the neighbour.
@@ -1133,6 +1149,12 @@
             body.querySelector('.hotel-section-nav')?.getBoundingClientRect().bottom || 0);
           const delta = current.row.getBoundingClientRect().top - top - 8;
           if (delta < 0) body.scrollTop += Math.floor(delta);
+          // Start at the reveal, even if the original click was queued.
+          const card = current.row.closest('.hotel-room-card');
+          if (card && shown === current) {
+            mealRepeat = {card,row:current.row,scroll:body.scrollTop,x,y,until:performance.now()+400,
+              displaced:old?.button,summary:card.querySelector('.hotel-room-more[open] > summary')};
+          }
         } else explain(null,current?.button.getClientRects().length ? current : next);
         return;
       }
