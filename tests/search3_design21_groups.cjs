@@ -216,7 +216,7 @@ async function checkRoomContext(page,list,width,longTerms,spaced) {
         ring:visible(button.getBoundingClientRect(),ring),
         price:visible(row.querySelector('.offer-price strong').getBoundingClientRect()),
         operator:visible(row.querySelector('.at21-operator').getBoundingClientRect()),
-        date:visible(row.querySelector('.offer-departure strong').getBoundingClientRect()),
+        date:visible(row.querySelector('.offer-departure').getBoundingClientRect()),
         action:visible(button.getBoundingClientRect())
       };
     });
@@ -231,11 +231,11 @@ async function checkRoomContext(page,list,width,longTerms,spaced) {
 }
 
 async function check(browser,width,height,scale,countA,countB,touch=false,distant=false,names,roomContext) {
-  const spaced = roomContext==='spaced';
+  const spaced = roomContext==='spaced' || roomContext==='selected';
   const longTerms = spaced || roomContext==='long' || roomContext==='operator';
   const recorded = inventory(countA,countB,names);
   const page = await browser.newPage({viewport:{width,height},locale:'ru-RU',
-    isMobile:width<760,hasTouch:width<760,reducedMotion:'reduce',serviceWorkers:'block'});
+    isMobile:width<760,hasTouch:touch || width<760,reducedMotion:'reduce',serviceWorkers:'block'});
   const errors = [];
   page.on('pageerror',e=>errors.push(e.message));
   page.setDefaultTimeout(4500);
@@ -274,6 +274,17 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
         }`});
       await list.locator('.at21-operator b').evaluateAll(labels=>{
         for (const label of labels) label.textContent = 'Библио-Глобус';
+      });
+    }
+    if (roomContext==='selected') {
+      await list.locator('.grouped-offer').nth(1).evaluate(row=>{
+        row.classList.add('is-selected');
+        const badge = document.createElement('span');
+        badge.className = 'offer-selected';
+        badge.setAttribute('role','status');
+        badge.textContent = '✓ Выбран';
+        row.querySelector('.offer-departure').append(badge);
+        row.querySelector('.offer-price button').firstChild.textContent = 'Смотреть тур ';
       });
     }
     if (roomContext==='operator') {
@@ -352,6 +363,10 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined});
   try {
+    await check(browser,761,568,32,3,3,false,false,null,'selected');
+    for (const [w,h,size] of [[761,568,32],[800,680,24],[1024,768,32],[1100,640,16]]) {
+      await check(browser,w,h,size,3,3,false,false,null,'spaced');
+    }
     for (const [w,h,size] of [[320,641,32],[384,568,32],[390,844,32],[1280,720,16],[1440,900,32]]) {
       await check(browser,w,h,size,3,3,false,false,null,'spaced');
     }
@@ -368,6 +383,7 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
     }
     for (const args of [[320,568,32,17,5,true,true],
       [320,568,32,17,5,false,true],[1280,720,16,17,5,false,true],
+      [761,568,32,17,5,false,true],[800,680,24,17,5,true],[1100,640,16,13,5],
       [320,568,20,9,0],[390,844,16,17,5],[430,932,16,9,9],
       [320,568,32,13,4],[760,800,20,12,0],[1280,720,16,8,6],[1440,900,16,4,4],
       [320,568,32,17,5,true],[390,844,32,17,5,true],[430,932,16,9,9,true]]) {

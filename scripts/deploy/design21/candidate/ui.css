@@ -574,9 +574,8 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
     }
   }
 }
-/* Keep the tablet split unchanged. On wide screens budget enough
-   width for seven digits, spaced thousands and the currency symbol. */
-@media (min-width:1101px) {
+/* Budget for seven digits, spaced thousands and the currency symbol. */
+@media (min-width:761px) {
   html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #all-offers-list > .grouped-offer .offer-price {
     container:at21-amount / inline-size;
   }
@@ -676,9 +675,62 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
   }
 }
 
+/* On a narrow tablet keep the date above the total. Anchor both
+   columns just above the operator and price qualification so a long
+   room description cannot push those details away from the action. */
+@media (min-width:761px) and (max-width:1100px) {
+  @container at21-rooms (width >= 40rem) {
+    #all-offers-list > .grouped-offer .offer-price button[data-action="offer"]:focus-visible {
+      scroll-margin-block-end:min(9rem,38vh);
+    }
+  }
+  @container at21-rooms (width < 40rem) {
+    #all-offers-list > .grouped-offer {
+      grid-template-rows:1fr auto auto;
+      margin-inline:-12px;
+      padding-inline:10px;
+      column-gap:10px;
+    }
+    #all-offers-list > .grouped-offer .offer-flight-details {
+      column-gap:8px;
+    }
+    #all-offers-list > .grouped-offer .offer-conditions {
+      grid-row:1/3;
+      align-self:end;
+    }
+    #all-offers-list > .grouped-offer .offer-departure {
+      grid-column:2;
+      align-self:end;
+      text-align:right;
+    }
+    #all-offers-list > .grouped-offer .offer-price {
+      grid-row:2;
+    }
+    #all-offers-list > .grouped-offer .offer-price button[data-action="offer"]:focus-visible {
+      scroll-margin-block:6rem min(6rem,38vh);
+    }
+    /* The selected badge adds a line between dates and amount. */
+    #all-offers-list > .grouped-offer.is-selected .offer-departure {
+      gap:2px;
+    }
+    #all-offers-list > .grouped-offer.is-selected .offer-selected {
+      justify-self:end;
+    }
+    #all-offers-list > .grouped-offer.is-selected .offer-price button[data-action="offer"]:focus-visible {
+      scroll-margin-block-start:8rem;
+    }
+    @media (min-height:700px) {
+      #all-offers-list > .grouped-offer .offer-price button[data-action="offer"]:focus-visible {
+        scroll-margin-block-start:9rem;
+      }
+    }
+  }
+}
+
 /* The complete hotel name is repeated above the filters. Limit only the
    pinned heading, keeping its accessible name and the history title. */
-@media (max-width:390px) and (max-height:700px) {
+@media (max-width:390px) and (max-height:700px),
+       (min-width:761px) and (max-width:1100px) and (max-height:640px) {
   html:not(.quality-text-200) #modal.offers-dialog:not(.tour-comparison-dialog):has(#modal-body > .offer-list-context > p) {
     /* The larger scroll margin assumes this one-line header. */
     @container at21-phone-rooms (width < 13rem) {
