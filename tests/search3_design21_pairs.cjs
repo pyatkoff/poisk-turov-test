@@ -69,6 +69,15 @@ async function check(browser, width, height, size, columns) {
   assert.equal(ids[2],'none','unparsed return');
   if (columns) assert.deepEqual(ids,['none','none','none']);
   else assert.ok(ids[0].includes('Вариант 1') && ids[1].includes('Вариант 2'));
+  const prompt = 'Цена тура с этими рейсами требует расчёта';
+  const prices = rows.locator('.flight-option-price');
+  const tags = () => prices.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el,'::before').content));
+  const initial = await tags();
+  assert.deepEqual(initial.slice(1),['none','none'],'amount and failure stay intact');
+  assert.equal(await prices.first().textContent(),prompt);
+  assert.equal(await prices.first().innerText(),columns ? prompt : 'Цена тура требует расчёта');
+  if (columns) assert.equal(initial[0],'none');
+  else assert.ok(initial[0].includes('Вариант 1'));
   const note=rows.first().locator('.at21-segment + .at21-segment .at21-from-time');
   assert.ok(await note.evaluate(e=>e.scrollWidth<=e.clientWidth+1),'connection date overflow');
   if(width===320) {
@@ -114,6 +123,26 @@ async function check(browser, width, height, size, columns) {
     window.AnyTourFlights21.enhance();
   });
   assert.equal(await returns.nth(1).getAttribute('data-at21-pair'),null);
+  await rows.nth(1).evaluate((el,text)=>{
+    el.querySelector('.flight-option-caption strong').textContent='Вариант 40';
+    el.querySelector('.flight-option-price').textContent=text;
+    window.AnyTourFlights21.enhance();
+    window.AnyTourFlights21.enhance();
+  },prompt);
+  const price = prices.nth(1);
+  assert.equal(await price.textContent(),prompt);
+  assert.equal(await price.locator('.at21-prompt-detail').count(),1);
+  if (!columns) {
+    assert.ok((await tags())[1].includes('Вариант 40'));
+    await rows.last().locator('input').check();
+    await price.click({position:{x:12,y:15}});
+    assert.equal(await checked.inputValue(),'2');
+  }
+  await rows.first().evaluate(el=>el.remove());
+  await rows.last().evaluate(el=>el.remove());
+  await page.evaluate(()=>window.AnyTourFlights21.enhance());
+  assert.deepEqual(await tags(),['none']);
+  assert.equal(await prices.first().innerText(),prompt);
   assert.deepEqual(errors,[]);
   console.log('PASS pairs',width,height,size);
   await page.close();
