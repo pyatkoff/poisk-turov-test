@@ -103,6 +103,7 @@ class Publication(unittest.TestCase):
         site, q = self.site, self.q
         site.activate(q)
         self.assertEqual(site.finish(q, False)['status'], 'published')
+        self.assertEqual(site.owner.stat().st_mode & 0o777, 0o600)
         self.assertEqual(site.protected(), q['before']['protected'])
         with self.assertRaises(ValueError):
             site.finish(q, True)
@@ -115,17 +116,21 @@ class Publication(unittest.TestCase):
     def test_failed_https(self):
         self.site.activate(self.q)
         self.assertEqual(self.site.finish(self.q, True)['status'], 'rolled_back')
+        self.assertEqual(self.site.owner.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.site.snapshot(), self.q['before'])
         self.site.check_previous(self.q)
 
     def test_crash_before_owner(self):
-        save = remote.save
-        def fail(path, data):
-            if path == self.site.owner:
+        replace = os.replace
+
+        def fail(source, target):
+            if target == self.site.owner:
                 raise OSError()
-            save(path, data)
-        with patch.object(remote, 'save', fail), self.assertRaises(OSError):
+            replace(source, target)
+
+        with patch.object(remote.os, 'replace', fail), self.assertRaises(OSError):
             self.site.activate(self.q)
+        self.assertFalse(list(self.site.parent.glob('.' + self.site.owner.name + '-*')))
         self.site.finish(self.q, True)
         self.assertEqual(self.site.snapshot(), self.q['before'])
 
@@ -155,9 +160,10 @@ class Publication(unittest.TestCase):
         lock.rmdir()
         site.activate(q)
         (site.root / REQUIRED[0]).write_text('external change')
-        with self.assertRaises(ValueError):
-            site.finish(q, False)
-        self.assertFalse(site.finish(q, True)['protected_unchanged'])
+        result = site.finish(q, False)
+        self.assertEqual(result['status'], 'rolled_back')
+        self.assertFalse(result['protected_unchanged'])
+        self.assertEqual(site.snapshot()['target'], q['before']['target'])
         self.assertEqual((site.root / REQUIRED[0]).read_text(), 'external change')
 
     def test_api_and_php_protected(self):

@@ -64,12 +64,22 @@ def read(path):
 
 
 def save(path, data):
-    temporary = path.with_name(path.name + '.new')
-    with temporary.open('xb') as f:
-        f.write(json_bytes(data))
-        f.flush()
-        os.fsync(f.fileno())
-    temporary.replace(path)
+    fd, temporary = tempfile.mkstemp(prefix='.' + path.name + '-', dir=str(path.parent))
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            f.write(json_bytes(data))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temporary, path)
+        directory = os.open(str(path.parent), os.O_DIRECTORY | os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        if os.path.lexists(temporary):
+            os.unlink(temporary)
+
 
 
 class Update(Site):
@@ -145,19 +155,23 @@ class Update(Site):
             owner = read(self.owner)
             active = self.owner_record(q, 'activated')
             pair = identity(self.target), identity(slot)
+            if not rollback:
+                need(owner == active and pair == (new, old), 'foreign_target_or_owner')
+                # A known protection failure is recoverable under this lock.
+                # A lost response after publishing must never trigger a second command.
+                rollback = self.protected() != q['before']['protected']
             if rollback:
                 need(owner in (active, q['before']['owner']), 'foreign_owner')
                 if pair == (new, old):
                     exchange(self.target, slot)
                 else:
                     need(pair == (old, new), 'foreign_target')
-                save(self.owner, q['before']['owner'])
+                if owner != q['before']['owner']:
+                    save(self.owner, q['before']['owner'])
                 need(identity(self.target) == old and read(self.owner) == q['before']['owner'], 'restore_failed')
                 result = dict(status='rolled_back', digest=old['digest'],
                               protected_unchanged=self.protected() == q['before']['protected'])
             else:
-                need(owner == active and pair == (new, old), 'foreign_target_or_owner')
-                need(self.protected() == q['before']['protected'], 'protected_changed')
                 save(self.owner, self.owner_record(q, 'published'))
                 result = dict(status='published', route=PROFILE.route, source_sha=q['control'],
                               digest=new['digest'], run=q['deploy_run'], predecessor=q['previous_run'])

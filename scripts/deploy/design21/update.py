@@ -10,6 +10,7 @@ import secrets
 import shlex
 import sys
 import tarfile
+import time
 import zipfile
 
 from search3_preview_publish import Github, prepare_zip, verify_provenance, command, http
@@ -117,7 +118,13 @@ def transaction(remote, upload, recheck, q, files, evidence):
     activation = dict(q, archive=path, before=before)
     try:
         evidence['activation'] = remote('activate', activation)
-        evidence['https'] = checks.online(http, files, PROFILE.route)
+        deadline = time.monotonic() + 240
+
+        def bounded_get(path, binary=False):
+            need(time.monotonic() < deadline, 'readback_timeout')
+            return http(path, binary=binary)
+
+        evidence['https'] = checks.online(bounded_get, files, PROFILE.route)
     except Exception:
         evidence['status'] = 'unknown_stop_no_replay'
         evidence['rollback'] = remote('rollback', activation)
@@ -126,6 +133,9 @@ def transaction(remote, upload, recheck, q, files, evidence):
     # A lost completion response may already be committed. Never undo or replay it.
     evidence['status'] = 'unknown_stop_no_replay'
     result = remote('complete', activation)
+    if result.get('status') == 'rolled_back':
+        evidence.update(status='rolled_back', rollback=result)
+        raise ValueError('protected_changed_before_completion')
     need(result.get('status') == 'published' and result['digest'] == q['target_digest']
          and result['source_sha'] == q['control'] and result['route'] == PROFILE.route
          and result['run'] == q['deploy_run'], 'bad_receipt')
