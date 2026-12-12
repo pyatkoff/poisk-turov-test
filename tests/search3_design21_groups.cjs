@@ -164,7 +164,36 @@ async function checkOperators(page,list,names,touch) {
   assert.equal(await page.evaluate(()=>document.activeElement.dataset.action),'all-offers');
 }
 
-async function check(browser,width,height,scale,countA,countB,touch=false,distant=false,names) {
+// Exercise native Tab scrolling with a large root font, independently of
+// the quality-text-200 layout. Only the suffix distinguishes these rooms.
+async function checkRoomContext(page,list,width) {
+  const actions = list.locator('.grouped-offer button[data-action="offer"]');
+  await actions.first().focus();
+  for (const [i,key] of [[1,'Tab'],[2,'Tab'],[1,'Shift+Tab']]) {
+    await page.keyboard.press(key);
+    const state = await actions.nth(i).evaluate(button=>{
+      const row = button.closest('.grouped-offer');
+      const box = row.closest('#modal-body').getBoundingClientRect();
+      const visible = r=>r.top>=box.top-1 && r.bottom<=box.bottom+1 &&
+        r.left>=box.left-1 && r.right<=box.right+1;
+      const range = document.createRange();
+      range.selectNodeContents(row.querySelector('.card-room-label').parentNode.lastChild);
+      const lines = [...range.getClientRects()].filter(r=>r.width>0);
+      return {
+        focused:button===document.activeElement && row.dataset.offerKey===button.dataset.key,
+        title:lines.every(visible), suffix:visible(lines.at(-1)),
+        price:visible(row.querySelector('.offer-price strong').getBoundingClientRect()),
+        date:visible(row.querySelector('.offer-departure strong').getBoundingClientRect()),
+        action:visible(button.getBoundingClientRect())
+      };
+    });
+    // On the shortest phone the name and the action cannot fit together.
+    const required = width===320 ? ['focused','suffix','price','action'] : Object.keys(state);
+    for (const field of required) assert.ok(state[field],width+' '+key+' '+i+' '+field);
+  }
+}
+
+async function check(browser,width,height,scale,countA,countB,touch=false,distant=false,names,roomContext=false) {
   const recorded = inventory(countA,countB,names);
   const page = await browser.newPage({viewport:{width,height},locale:'ru-RU',
     isMobile:width<760,hasTouch:width<760,reducedMotion:'reduce',serviceWorkers:'block'});
@@ -190,11 +219,18 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
   const first = s=>page.locator(s).first();
   await page.goto(origin+prefix+'poisk-turov/');
   await first('[data-action="all-offers"]').click();
-  if (scale===32) await page.evaluate(()=>document.documentElement.classList.add('quality-text-200'));
+  if (scale===32 && !roomContext) await page.evaluate(()=>document.documentElement.classList.add('quality-text-200'));
   const list = page.locator('#all-offers-list');
   await list.waitFor();
   await page.addStyleTag({content:'html{font-size:'+scale+'px!important}'});
   await page.evaluate(()=>document.fonts.ready.then(()=>true));
+  if (roomContext) {
+    await checkRoomContext(page,list,width);
+    assert.deepEqual(errors,[]);
+    await page.close();
+    console.log('PASS room context',width,height);
+    return;
+  }
   if (names) {
     await checkOperators(page,list,names,touch);
     assert.deepEqual(errors,[]);
@@ -253,6 +289,9 @@ async function check(browser,width,height,scale,countA,countB,touch=false,distan
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined});
   try {
+    for (const [w,h] of [[390,844],[430,932],[320,568],[761,568]]) {
+      await check(browser,w,h,32,3,3,false,false,null,true);
+    }
     const names = ['ANEX','Coral Travel','FUN&SUN','Библио-Глобус','LOTI','Тест <А> & Б','Оператор'.repeat(6)];
     for (const [w,h,size] of [[320,568,32],[390,844,16],[430,932,32],[1280,720,16],[1440,900,32]]) {
       await check(browser,w,h,size,names.length,0,w<760,false,names);

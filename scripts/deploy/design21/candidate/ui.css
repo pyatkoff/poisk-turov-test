@@ -407,6 +407,15 @@
 /* Keep the amount and currency together. Wrap the action as a unit when
    the actual text size leaves too little room for a side-by-side pair. */
 @media (max-width:760px) {
+  /* Let wrapped room names use the space below their label. */
+  html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #all-offers-list > .grouped-offer .offer-conditions p:has(.card-room-label) {
+    display:block;
+  }
+  /* Keep room and dates in view on Tab. Reserve space for the header
+     and a two-line action on short screens. */
+  html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #all-offers-list > .grouped-offer .offer-price button[data-action="offer"]:focus-visible {
+    scroll-margin-block-start:clamp(8px,100dvh - 8rem,20rem);
+  }
   .offers-dialog .grouped-offer .offer-price {
     display:flex;
     flex-wrap:wrap;
@@ -586,6 +595,12 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
   /* Leave room for the price confirmation note below a focused action. */
   #all-offers-list > .grouped-offer .offer-price button[data-action="offer"]:focus-visible {
     scroll-margin-block-end:min(7rem,33vh);
+  }
+  /* A wrapped action on a short tablet can push the amount above the fold. */
+  @media (max-height:640px) {
+    #all-offers-list > .grouped-offer .offer-price button[data-action="offer"]:focus-visible {
+      scroll-margin-block-start:1rem;
+    }
   }
   #all-offers-list > .grouped-offer .offer-flight-details {
     grid-column:1/-1;
