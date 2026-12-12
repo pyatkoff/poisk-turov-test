@@ -614,7 +614,13 @@
         requestAnimationFrame(capture);
       }, {passive:true,capture:true});
     }
-    dialog.addEventListener('close',cancel);
+    dialog.addEventListener('close',()=>{
+      // A queued close may arrive after Forward reopened the same dialog.
+      // Keep the new list's reading point, never a detached predecessor.
+      if (dialog.open && point?.list.isConnected) return;
+      cancel();
+      if (dialog.open) capture();
+    });
     return capture;
   }
   // A supplier may insert cheaper rooms in several batches. The host
