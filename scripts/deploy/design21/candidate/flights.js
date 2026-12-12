@@ -176,6 +176,8 @@
           point.top = row.getBoundingClientRect().top - bounds.top;
         }
       }
+    } else if (!calculating) {
+      rememberReadingRow(body,point);
     }
     if (reason === 'radio') point.automatic = true;
     returnPoint = point;
@@ -430,6 +432,8 @@
       if (saved.filter && (!select || !groups.has(saved.filter))) return;
       const reopening = saved.reopenQuery !== undefined;
       if (reopening && saved.reopenQuery !== location.search) return;
+      const readingRow = saved.byRow && !reopening && !saved.failed && !saved.calculating;
+      if (readingRow && saved.query !== location.search) return;
       if ((reopening || saved.failed) && !list.closest('dialog[open]')?.querySelector(declinedTotal)) return;
       const currentFilter = select?.value ?? '';
       if (saved.automatic) {
@@ -465,6 +469,12 @@
       // coordinate unless the new header or footer would hide the radio.
       const bounds = body.getBoundingClientRect();
       let desired = saved.failed ? saved.top : bounds.top + saved.top;
+      if (readingRow) {
+        // Keep the filter across resizes, but only reuse a row offset at
+        // the same width. A shorter title can still move the list itself.
+        if (saved.width !== bounds.width) return;
+        desired = saved.bodyTop + saved.top;
+      }
       if (saved.automatic) {
         const bottom = Math.min(bounds.bottom, body.closest('dialog').querySelector('#modal-footer').getBoundingClientRect().top);
         desired = saved.pinned ? saved.bodyTop + saved.top :

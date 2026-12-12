@@ -56,9 +56,10 @@ async function check(browser, width, height) {
   const filter = page.locator('.at21-find select');
   const radio = n => page.locator('input[value="'+n+'"]');
   const position = n => radio(n).evaluate(el=>el.getBoundingClientRect().top);
-  const traverse = async (updates={}) => {
+  const traverse = async (updates={},whileClosed) => {
     await page.goBack();
     await page.locator('dialog').waitFor({state:'hidden'});
+    if (whileClosed) await whileClosed();
     await page.evaluate(props=>Object.assign(window.fixture,props),updates);
     await page.goForward();
     await page.locator('dialog[open]').waitFor();
@@ -290,6 +291,33 @@ async function check(browser, width, height) {
       }));
       return position(n);
     };
+    // Back and Forward can reopen a tall unselected pair without a visible
+    // radio. The filter and checked flight must survive both traversals.
+    const original=await readMiddle(8);
+    for (let turn=0;turn<2;turn++) {
+      // The header can wrap differently when opened from the results.
+      await traverse({},()=>page.locator('main').evaluate((el,pass)=>{
+        el.style.marginTop=pass?'':'28px';
+      },turn));
+      assert.equal(await filter.inputValue(),'sky-10:00');
+      assert.ok(await radio(40).isChecked());
+      assert.ok(Math.abs(await position(8)-original)<=1,'tall pair on Forward');
+    }
+    // A new layout invalidates the pixel offset, not the route filter.
+    const bodyWidth=await page.locator('main').evaluate(el=>el.clientWidth);
+    await traverse({},()=>page.locator('main').evaluate((el,w)=>el.style.width=w+'px',bodyWidth-44));
+    assert.equal(await filter.inputValue(),'sky-10:00');
+    assert.ok(await radio(40).isChecked());
+    assert.equal(await page.locator('main').evaluate(el=>el.scrollTop),0);
+    await page.locator('main').evaluate(el=>el.style.removeProperty('width'));
+    await readMiddle(8);
+    await traverse({key:'changed'});
+    assert.equal(await page.locator('main').evaluate(el=>el.scrollTop),0);
+    await page.evaluate(()=>{
+      window.fixture.key='same';
+      window.renderQuote();
+    });
+    await filter.selectOption('sky-10:00');
     const reading=await readMiddle(8);
     await calculate.click();
     assert.ok(await calculate.isDisabled());
