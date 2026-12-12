@@ -23,6 +23,10 @@ async function check(browser, width, height) {
   await page.evaluate(() => {
     const dialog = document.querySelector('dialog');
     const body = document.querySelector('main');
+    window.motion = [];
+    for (const [source,type] of [[window,'resize'],[body,'scroll'],[dialog,'close'],[dialog,'toggle']]) {
+      source.addEventListener(type,()=>window.motion.push([type,innerWidth,innerHeight,body.scrollTop,dialog.open]));
+    }
     const route = 'anytour.prototype.v18.ui.v1';
     window.changes = 0;
     window.fixture = {key:'same',choice:40,changed:false,broken:false};
@@ -112,7 +116,7 @@ async function check(browser, width, height) {
         const m=node.closest('main'), box=m.getBoundingClientRect(), r=node.getBoundingClientRect();
         const at = delta => document.elementFromPoint(box.left+box.width/2,box.top+box.height/2+delta)
           ?.closest('label')?.querySelector('input')?.value;
-        return {viewport:[innerWidth,innerHeight],scale:visualViewport.scale,body:[box.width,box.height],
+        return {events:window.motion.splice(0),viewport:[innerWidth,innerHeight],scale:visualViewport.scale,body:[box.width,box.height],
           scroll:m.scrollTop,top:r.top-box.top,height:r.height,at:[at(0),at(80)],tag:node.tagName};
       });
       const before = await geometry();
