@@ -68,6 +68,20 @@
   color:#374968;
   overflow-wrap:anywhere;
 }
+/* The original heading stays first. Use part of the divider for the
+   pair caption, without adding it to the radio's accessible name. */
+@container at21-flights (calc(9rem + 72px) <= width < max(832px, 52rem)) {
+  #modal-body strong[data-at21-pair]::before {
+    content:"· " attr(data-at21-pair) / "";
+    font-size:.94em;
+    order:1;
+    color:#526380;
+    font-weight:500;
+    white-space:nowrap;
+  }
+  #modal-body strong[data-at21-pair]::after { order:2 }
+}
+
 /* Compare the two directions of one fare on wide screens. Keep the
    original single column for unparsed routes and for larger text. */
 @container at21-flights (min-width: max(832px, 52rem)) {

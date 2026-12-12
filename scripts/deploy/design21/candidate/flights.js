@@ -535,12 +535,32 @@
     }
   }
 
+  // In stacked itineraries the option heading may be a screen above
+  // the return leg. Repeat its own caption, never the filtered row index.
+  function markReturnLegs(list) {
+    const pairs = list.querySelectorAll('label.anex-pair-option');
+    for (const pair of pairs) {
+      const heading = pair.querySelector('.anex-package-leg + .anex-package-leg > strong');
+      if (!heading) continue;
+      const caption = pair.querySelector('.flight-option-caption > strong')?.textContent;
+      if (pairs.length > 1 && heading.textContent === 'Обратно' &&
+          /^Вариант [1-9]\d?$/.test(caption) &&
+          pair.querySelectorAll('.flight-option-leg.at21-leg').length === 2 &&
+          pair.querySelector('.at21-segment + .at21-segment')) {
+        heading.dataset.at21Pair = caption;
+      } else delete heading.dataset.at21Pair;
+    }
+  }
+
   const selector = option + ', ' + summary;
   function draw(root = document.getElementById('modal-body')) {
     if (!root) return;
     if (root.matches?.(selector)) enhance(root);
     else root.querySelectorAll(selector).forEach(enhance);
-    root.querySelectorAll('.anex-package-options').forEach(routeFilter);
+    root.querySelectorAll('.anex-package-options').forEach(list => {
+      markReturnLegs(list);
+      routeFilter(list);
+    });
     duplicatePrices(root);
   }
   // The dialog has already restored its scroll position when the observer runs.
