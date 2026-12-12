@@ -1131,5 +1131,15 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
 
 /* Keep the full route and dates in flow. Preserve the host’s scroll targets. */
 @media (max-width:760px) {
-  body.mobile-results > #compact-search.at21-tall { top:auto; }
+  body.mobile-results > #compact-search:is(.at21-tall,.at21-brief) { top:auto; }
+}
+
+/* Keep the route, dates and edit control visible in a single row if they fit. */
+@media (width > 760px) {
+  #compact-search.at21-brief {
+    & > .wrap { min-height:44px; padding-block:0; }
+    & .secondary { padding-block:2px; }
+    & .compact-route-block { display:flex; gap:18px; align-items:center; }
+    & .compact-route-block > span { margin-top:0; }
+  }
 }
