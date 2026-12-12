@@ -108,7 +108,17 @@ async function check(browser, width, height) {
     for (const el of [radio(8),leg]) {
       await centre(el);
       const start=await body.evaluate(node=>node.scrollTop);
+      const geometry = () => el.evaluate(node=>{
+        const m=node.closest('main'), box=m.getBoundingClientRect(), r=node.getBoundingClientRect();
+        const at = delta => document.elementFromPoint(box.left+box.width/2,box.top+box.height/2+delta)
+          ?.closest('label')?.querySelector('input')?.value;
+        return {viewport:[innerWidth,innerHeight],scale:visualViewport.scale,body:[box.width,box.height],
+          scroll:m.scrollTop,top:r.top-box.top,height:r.height,at:[at(0),at(80)],tag:node.tagName};
+      });
+      const before = await geometry();
       await turn(true);
+      const after = await geometry();
+      console.log('rotation',JSON.stringify({before,after}));
       assert.ok(await visible(el),'reading #8 after rotation');
       await turn(false);
       assert.ok(Math.abs(await body.evaluate(node=>node.scrollTop)-start)<=1,'round trip');

@@ -57,7 +57,8 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/pw" --ignore-scripts --no-audit --no-fund playwright@1.56.1
           export NODE_PATH="$RUNNER_TEMP/pw/node_modules"
           export CHROMIUM="$(command -v google-chrome)"
-          for suite in candidate room_touch history return; do
+          "$CHROMIUM" --version
+          for suite in history candidate room_touch return; do
             node "tests/search3_design21_${suite}.cjs" "$RUNNER_TEMP/design21-$MODE/candidate"
           done
       - name: Retain the verified UI and exact request
