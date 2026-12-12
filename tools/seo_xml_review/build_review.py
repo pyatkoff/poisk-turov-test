@@ -117,6 +117,7 @@ setup()
 generate()
 
 import csv,html,zipfile,shutil,base64
+from discovery import alternatives, metadata, price_question
 E=lambda x:html.escape(str(x),quote=True)
 def rub(n):
  return f'{n:,.0f} руб.'.replace(',',' ')
@@ -129,8 +130,11 @@ shutil.copy('logo.svg',root/'logo.svg')
 css=Path(__file__).with_name('style.css').read_text()+'''
 .options{margin:14px 0;width:100%}aside:has(.options[open]){position:static}.options label{display:block;font-size:14px;font-weight:600;min-width:0;margin:10px 0}.options input,.options select{border:1px solid var(--l);border-radius:11px;width:100%;padding:11px;margin:6px 0 0;background:white;min-width:0}.options button{margin-top:14px}.options .row label{flex:1}.options summary{color:var(--b)}.note{margin:18px 0}'''
 (root/'style.css').write_text(css)
-def doc(title,content,up='../'):
- return f'<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>{E(title)} · AnyTour</title><link rel="stylesheet" href="{up}style.css"><body><header><a href="{up}index.html"><img width="125" src="{up}logo.svg" alt="AnyTour"></a><a href="{up}index.html">Каталог отелей</a></header><main><div class="crumb">AnyTour · Проверка карточек · {stamp}</div>'+content+'</main></body></html>'
+def doc(title,content,up='../',profile=None,images=()):
+ extra=metadata(title,profile,images) if up else ''
+ crumb=(f'<div class="crumb"><a class="blue" href="../index.html">Каталог</a> / {E(title)} · {stamp}</div>'
+        if up else f'<div class="crumb">AnyTour · Проверка карточек · {stamp}</div>')
+ return f'<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>{E(title)} · AnyTour</title>{extra}<link rel="stylesheet" href="{up}style.css"><body><header><a href="{up}index.html"><img width="125" src="{up}logo.svg" alt="AnyTour"></a><a href="{up}index.html">Каталог отелей</a></header><main>{crumb}'+content+'</main></body></html>'
 def chart(o):
  if not o or not o['series']:return ''
  a=o['series'];hi=max(x['maxPrice'] for x in a);t='';bars=''
@@ -219,7 +223,7 @@ def card(k,h,title,o,url):
  country=clean(h['country']['name']);reg=clean((h.get('region') or {}).get('name'))
  imgs=[i for i in h.get('images',[]) if i.startswith('https://') and '/main400/' not in i] or [h.get('primaryImage') or tv[k].findtext('picture') or '']
  imgs=[x for x in dict.fromkeys(imgs) if x.startswith('https://')][:12]
- gallery=''.join(f'<a href="{E(i)}"><img alt="{E(title)} · {j+1}" src="{E(i)}"></a>' for j,i in enumerate(imgs[:5]))
+ gallery=''.join(f'<a href="{E(i)}"><img alt="{E(title)} · {j+1}" src="{E(i)}" {"loading=lazy" if j else "fetchpriority=high"} decoding="async"></a>' for j,i in enumerate(imgs[:5]))
  stars='★'*min(5,int(h.get('category') or 0))
  rating=f" · Рейтинг {float(h['rating']):.1f} / 5".replace('.',',') if h.get('rating') else ''
  info=clean(h.get('description')) or clean((tv[k].findtext('description') or '').partition('\n\n')[2].split('💰')[0].split('✈️')[0])
@@ -229,7 +233,8 @@ def card(k,h,title,o,url):
  sections+=info_sections(h.get('hotelInformation') or {})
  loc=h.get('coordinates') or {}
  if loc.get('latitude') and loc.get('longitude'):
-  sections+=f'<a class="blue" href="https://yandex.ru/maps/?pt={float(loc["longitude"])},{float(loc["latitude"])},pm2blm&amp;z=16">На карте ↗</a>'
+  sections+=f'<a class="blue" href="https://yandex.ru/maps/?pt={float(loc["longitude"])},{float(loc["latitude"])},pm2blm&amp;z=16">Показать отель на карте</a>'
+ sections+=price_question(title,o)+related.get(k,'')
  cost='<h2>Туры из Москвы</h2><p>Выберите даты и состав туристов ниже. Свежей цены для карточки пока нет.</p>'
  if o:
   meal=E(o['meal'] or 'Без фильтра питания в поиске')
@@ -243,7 +248,7 @@ def card(k,h,title,o,url):
  <script>const photos={json.dumps(imgs).replace('<', chr(92)+'u003c')},d=document.querySelector('dialog');let n=0;
  function openPic(i){{n=(i+photos.length)%photos.length;d.querySelector('img').src=photos[n];if(!d.open)d.showModal()}}
  document.querySelectorAll('.gallery a').forEach((a,i)=>a.onclick=e=>{{e.preventDefault();openPic(i)}});document.getElementById('end').onclick=()=>d.close();
- document.getElementById('prev').onclick=()=>openPic(n-1);document.getElementById('next').onclick=()=>openPic(n+1);</script>''')
+ document.getElementById('prev').onclick=()=>openPic(n-1);document.getElementById('next').onclick=()=>openPic(n+1);</script>''',profile=h,images=imgs)
 d=price_window();stamp=E(d['asOf']);offers=load('selected.json');urls=load('routes.json');checks=load('checks.json')
 assert set(d['ids'])==set(tv)
 prices={o['hotelId']:o for o in d['items']}
@@ -252,6 +257,8 @@ for r in prices.values():
  assert r['hotelId'] in tv and str(today-dt.timedelta(days=89))<=r['priceDate']<=str(today)
  assert all(str(today-dt.timedelta(days=89))<=p['date']<=r['priceDate'] and 0<p['minPrice']<=p['medianPrice']<=p['maxPrice'] for p in r['series'])
 pending={r['tv']:r for r in load(Path(__file__).with_name('pending.json'))}
+related=alternatives({k:items[v] for k,v in m.items() if checks.get(str(k))=='OK'},
+                     {k:name(x) for k,x in tv.items()})
 index=[];stats=collections.Counter()
 with open(root/'search3.csv','w',encoding='utf-8-sig',newline='') as f:
  w=csv.writer(f,delimiter=';');w.writerow(['TVID','TG','MAX','Название XML','ID Search3','Отель Search3','Страна','Проверка Search3','Статус PRICE','Цена PRICE','Вылет','Дата цены','Дней истории','URL','Живая проверка выдачи'])
