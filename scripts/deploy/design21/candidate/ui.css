@@ -52,24 +52,35 @@
 }
 
 /* Failure belongs to the selected pair. The search amount is a reference. */
-#modal #modal-footer:has(>[data-action="return-to-results"]) .footer-total.at21-declined {
+#modal :is(#modal-footer,#modal-body) > .footer-total.at21-declined {
   display:flex;
   flex-flow:row wrap;
   align-items:baseline;
   gap:3px 8px;
 }
-#modal #modal-footer .footer-total.at21-declined > small {
+#modal #modal-footer .footer-total.at21-declined > small,
+#modal #modal-footer > .at21-decline-status {
   flex-basis:100%;
   color:#932713;
   font-size:1rem;
   line-height:1.3;
   font-weight:700;
 }
-#modal #modal-footer .footer-total.at21-declined > :is(span,strong) {
+#modal :is(#modal-footer,#modal-body) > .footer-total.at21-declined > :is(span,strong) {
   font-size:0.875rem;
   line-height:1.45;
   letter-spacing:normal;
   color:#465675;
+}
+
+/* Keep the outcome next to the action when only the reference price scrolls. */
+#modal-body > .footer-total.at21-declined > small,
+#modal-footer > .at21-decline-status {
+  display:none;
+}
+#modal:has(#modal-body > .footer-total.at21-declined) #modal-footer > .at21-decline-status {
+  display:block;
+  text-wrap:balance;
 }
 
 /* During the host's synchronous replacement, leave one viewport after the

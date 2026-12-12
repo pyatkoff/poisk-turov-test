@@ -134,8 +134,7 @@
     failurePoints.set(list,{...point,top,anchor:anchored ? point.choice : point.anchor,
       byRow:anchored,failed:true,focused:false});
   }
-  function failedQuote(body,footer) {
-    const total = footer?.querySelector('.footer-total');
+  function failedQuote(body,footer,total) {
     const note = total?.querySelector('small');
     const selected = body.querySelector('.anex-pair-option input[name="anex-package-choice"]:checked');
     const row = selected?.closest('.anex-pair-option');
@@ -149,6 +148,12 @@
     note.textContent = caption + ' · Цена не подтверждена';
     total.prepend(note);
     total.classList.add('at21-declined');
+    // The host can move the total during render or on later resizes. Only
+    // one copy is displayed at a time. The host owns the sole live alert.
+    const status = document.createElement('div');
+    status.className = 'at21-decline-status';
+    status.textContent = note.textContent;
+    footer.prepend(status);
     const price = row.querySelector('.flight-option-price');
     if (price?.textContent === 'Цена тура с этими рейсами требует расчёта') {
       price.textContent = 'Цена не подтверждена';
@@ -156,9 +161,9 @@
   }
   function quoteFooter(body) {
     const footer = body.closest('dialog[open]')?.querySelector('#modal-footer');
-    failedQuote(body,footer);
     const button = footer?.querySelector('[data-action="anex-package-calculate"]');
     const total = footer?.querySelector('.footer-total') || body.querySelector(':scope > .footer-total');
+    failedQuote(body,footer,total);
     const title = total?.querySelector(':scope > strong');
     const note = total?.querySelector('.footer-price-status');
     const status = body.querySelector('#anex-package-status[role="status"]');
@@ -260,7 +265,7 @@
       if (saved.filter && !groups.has(saved.filter)) return;
       if (saved.failed) {
         if (select.value !== saved.filter || !list.closest('dialog[open]')?.querySelector(
-          '#modal-footer .at21-declined')) return;
+          ':is(#modal-footer,#modal-body) > .footer-total.at21-declined')) return;
       } else if (saved.calculating) {
         // The host can clamp scrollTop against the temporary unfiltered
         // list. Use the position before click only for this pending render.

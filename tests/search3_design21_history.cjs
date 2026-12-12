@@ -15,7 +15,7 @@ async function check(browser, width, height) {
     ? r.fulfill({contentType:'text/html',body:`<!doctype html><meta charset="utf-8">
       <style>#modal-body{height:380px;overflow:auto;overflow-anchor:none}
       .anex-pair-option{display:block;min-height:140px}</style>
-      <dialog><button data-action="close-modal">Закрыть</button><main id="modal-body"></main></dialog>`})
+      <dialog id="modal"><button data-action="close-modal">Закрыть</button><main id="modal-body"></main></dialog>`})
     : r.abort());
   await page.goto('https://history.invalid/');
   await page.addStyleTag({path:path.join(root,'flights.css')});
@@ -131,20 +131,21 @@ async function check(browser, width, height) {
         '<span>Цена из поиска за всех</span><strong>123 456 ₽</strong>'+
         '<small>Не удалось подтвердить полную цену тура.</small></div>'+
         '<button data-action="return-to-results">К результатам поиска</button>';
+      if (mode==='moved') body.append(document.querySelector('footer .footer-total'));
       body.scrollTop=scroll;
       if (mode==='selected') {
         body.scrollTop+=body.querySelector('input:checked').closest('label').getBoundingClientRect().top-rowTop;
       }
     };
   });
-  for (const mode of ['selected','reading','immediate','top','different']) {
+  for (const mode of ['selected','reading','moved','immediate','top','different']) {
     if (mode!=='selected') {
       await page.evaluate(()=>window.renderQuote());
       await prepare();
       await calculate.click();
     }
     const n=mode==='selected'?40:8;
-    if (mode==='reading') {
+    if (mode==='reading'||mode==='moved') {
       await radio(n).evaluate(el=>el.scrollIntoView({block:'center'}));
       await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>done(true))));
     }
@@ -156,8 +157,15 @@ async function check(browser, width, height) {
       return top;
     },mode);
     assert.equal(await page.getByRole('alert').innerText(),'Ответ поставщика');
-    assert.equal(await page.locator('footer small').innerText(),'Вариант 40 · Цена не подтверждена');
-    assert.equal(await page.locator('footer strong').innerText(),'123 456 ₽');
+    const assertOutcome=async parent=>{
+      const status=page.locator('footer :is(small,.at21-decline-status):visible');
+      assert.equal(await status.count(),1);
+      assert.equal(await status.innerText(),'Вариант 40 · Цена не подтверждена');
+      assert.equal(await page.locator(parent+' > .footer-total strong').innerText(),'123 456 ₽');
+      assert.equal(await page.locator(parent+' > .footer-total span').innerText(),'Цена из поиска за всех');
+      assert.equal(await page.getByRole('alert').count(),1);
+    };
+    await assertOutcome(mode==='moved'?'main':'footer');
     assert.equal(await page.locator('footer button').innerText(),'К результатам поиска');
     assert.ok(await radio(40).isChecked());
     assert.equal(await page.locator('main.at21-pricing').count(),0);
@@ -167,6 +175,18 @@ async function check(browser, width, height) {
       assert.equal(await filter.inputValue(),'sky-10:00');
       const after=await position(n);
       assert.ok(Math.abs(after-before)<=1,'rejected quote '+mode+' '+before+' to '+after);
+    }
+    if (mode==='moved') {
+      // Resizing the host relocates the same price without redrawing its buttons.
+      for (const parent of ['footer','main','footer']) {
+        await page.evaluate(where=>{
+          const total=document.querySelector('.footer-total');
+          const target=document.querySelector(where);
+          if (where==='main') target.append(total);
+          else target.prepend(total);
+        },parent);
+        await assertOutcome(parent);
+      }
     }
   }
   await page.evaluate(()=>{window.fixture.key='same';});
