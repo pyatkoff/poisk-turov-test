@@ -81,8 +81,9 @@
   // checked radio. A popstate handler sees the destination, so associate the
   // offer with its list while it is still open.
   const pickers = new WeakMap();
+  const failurePoints = new WeakMap();
   let returnPoint = null;
-  function rememberList(body, calculating = false) {
+  function listPoint(body, calculating = false) {
     const list = body.querySelector('.anex-package-options');
     const picker = pickers.get(list);
     if (!picker || !body.closest('dialog[open]')) return;
@@ -98,9 +99,14 @@
     };
     if (calculating && (!checked || !visible(checked))) return;
     const anchor = checked && visible(checked) ? checked : inputs.find(visible);
-    returnPoint = {key,signature,filter:select.value,open:details?.open,choice:checked?.value,
+    return {key,signature,scroll:body.scrollTop,bodyTop:box.top,filter:select.value,open:details?.open,choice:checked?.value,
       anchor:anchor?.value,top:anchor && anchor.getBoundingClientRect().top - box.top,
       focused:!calculating && anchor === document.activeElement,calculating};
+  }
+  function rememberList(body, calculating = false) {
+    const point = listPoint(body,calculating);
+    if (!point) return;
+    returnPoint = point;
     if (!calculating) savedFilter = null;
     else {
       // A calculation redraws synchronously. Never replay an ignored click
@@ -109,8 +115,48 @@
       setTimeout(()=>{if (returnPoint === snapshot) returnPoint = null;},0);
     }
   }
+  function captureFailure(body,point) {
+    if (!point || !body.scrollTop) return;
+    const list = body.querySelector('.anex-package-options');
+    const checked = list?.querySelector('input[name="anex-package-choice"]:checked');
+    if (!checked || !body.querySelector('#anex-package-status[role="alert"]')) return;
+    // The response can beat the scroll event. When the selected radio is
+    // offscreen, the host copies the latest scrollTop into its raw list.
+    // Otherwise it restores the selected label, even if the last scroll
+    // we observed was still showing a different pair.
+    const rect = checked.getBoundingClientRect();
+    const box = body.getBoundingClientRect();
+    const anchored = rect.height && rect.top >= box.top && rect.bottom <= box.bottom;
+    if (!anchored && !point.anchor) return;
+    // A compact error footer can also move a vertically centred dialog.
+    const top = anchored ? checked.closest('.anex-pair-option').getBoundingClientRect().top
+                         : point.bodyTop + point.top + point.scroll - body.scrollTop;
+    failurePoints.set(list,{...point,top,anchor:anchored ? point.choice : point.anchor,
+      byRow:anchored,failed:true,focused:false});
+  }
+  function failedQuote(body,footer) {
+    const total = footer?.querySelector('.footer-total');
+    const note = total?.querySelector('small');
+    const selected = body.querySelector('.anex-pair-option input[name="anex-package-choice"]:checked');
+    const row = selected?.closest('.anex-pair-option');
+    const caption = row?.querySelector('.flight-option-caption strong')?.textContent;
+    if (!body.querySelector('#anex-package-status[role="alert"]') ||
+        !footer?.querySelector('[data-action="return-to-results"]') ||
+        note?.textContent !== 'Не удалось подтвердить полную цену тура.' ||
+        total.querySelector('span')?.textContent !== 'Цена из поиска за всех' ||
+        !/^Вариант [0-9]+$/.test(caption)) return;
+    // Keep the original amount, provider alert and return action intact.
+    note.textContent = caption + ' · Цена не подтверждена';
+    total.prepend(note);
+    total.classList.add('at21-declined');
+    const price = row.querySelector('.flight-option-price');
+    if (price?.textContent === 'Цена тура с этими рейсами требует расчёта') {
+      price.textContent = 'Цена не подтверждена';
+    }
+  }
   function quoteFooter(body) {
     const footer = body.closest('dialog[open]')?.querySelector('#modal-footer');
+    failedQuote(body,footer);
     const button = footer?.querySelector('[data-action="anex-package-calculate"]');
     const title = footer?.querySelector('.footer-total > strong');
     const note = footer?.querySelector('.footer-price-status');
@@ -187,7 +233,8 @@
     // after its synchronous scroll correction and our own row formatting.
     queueMicrotask(()=>{
       if (!list.isConnected) return;
-      const saved = returnPoint;
+      const saved = failurePoints.get(list) || returnPoint;
+      failurePoints.delete(list);
       returnPoint = null;
       const route = history.state?.['anytour.prototype.v18.ui.v1'];
       if (!signature || route?.type !== 'anex-quote' || !route.key) return;
@@ -195,7 +242,10 @@
       if (saved?.key !== route.key || saved.signature !== signature ||
           saved.choice !== list.querySelector('input:checked')?.value) return;
       if (saved.filter && !groups.has(saved.filter)) return;
-      if (saved.calculating) {
+      if (saved.failed) {
+        if (select.value !== saved.filter || !list.closest('dialog[open]')?.querySelector(
+          '#modal-footer .at21-declined')) return;
+      } else if (saved.calculating) {
         // The host can clamp scrollTop against the temporary unfiltered
         // list. Use the position before click only for this pending render.
         if (select.value !== saved.filter ||
@@ -209,7 +259,16 @@
       const anchor = routes[ids.indexOf(saved.anchor)]?.querySelector('input[name="anex-package-choice"]');
       const body = list.closest('#modal-body');
       if (!body || !anchor?.getClientRects().length) return;
-      body.scrollTop += anchor.getBoundingClientRect().top - body.getBoundingClientRect().top - saved.top;
+      const reference = saved.byRow ? anchor.closest('.anex-pair-option') : anchor;
+      const desired = saved.failed ? saved.top : body.getBoundingClientRect().top + saved.top;
+      const target = body.scrollTop + reference.getBoundingClientRect().top - desired;
+      // The pending live region used to sit below the last pair. Its removal
+      // can leave too little scroll range for the final visible row.
+      const missing = target - (body.scrollHeight - body.clientHeight);
+      if (saved.failed && missing > 0.5) {
+        list.style.marginBottom = (parseFloat(getComputedStyle(list).marginBottom) + Math.ceil(missing)) + 'px';
+      }
+      body.scrollTop = target;
       if (saved.focused) anchor.focus({preventScroll:true});
     });
   }
@@ -266,7 +325,20 @@
     const body = document.getElementById('modal-body');
     if (!body) return;
     const dialog = body.closest('dialog');
-    dialog?.addEventListener('close',()=>{savedFilter=null});
+    // A user can read other pairs during the request. Sample only while the
+    // pending list is mounted and consume the point on its immediate replacement.
+    let pending = null;
+    function trackReading() {
+      if (!pending?.list.isConnected) return;
+      pending.point = listPoint(body);
+    }
+    body.addEventListener('scroll',trackReading,{passive:true});
+    body.addEventListener('change',trackReading);
+    dialog?.addEventListener('close',()=>{
+      savedFilter=null;
+      pending=null;
+      body.classList.remove('at21-pricing');
+    });
     dialog?.addEventListener('click',event=>{
       if (event.target.closest('[data-action="anex-package-calculate"]:enabled')) rememberList(body,true);
       if (event.target.closest('#modal-back,[data-action="close-modal"]')) rememberList(body);
@@ -282,8 +354,18 @@
     // Search3 replaces the contents of #modal-body on every quote or dialog change.
     // Observe just this boundary, never the whole search results tree.
     new MutationObserver(records=>{
-      if(records.some(r=>r.target===body || [...r.addedNodes].some(n=>n.nodeType===1&&
-        (n.matches('.room-offer-list,.anex-pair-option,.room-offer-choice')||n.querySelector('.room-offer-list,.anex-pair-option')))))drawInPlace(body);
+      if (!records.some(r=>r.target===body || [...r.addedNodes].some(n=>n.nodeType===1&&
+        (n.matches('.room-offer-list,.anex-pair-option,.room-offer-choice')||n.querySelector('.room-offer-list,.anex-pair-option'))))) return;
+      if (pending && !pending.list.isConnected) captureFailure(body,pending.point);
+      pending = null;
+      body.classList.remove('at21-pricing');
+      drawInPlace(body);
+      const list = body.querySelector('.anex-package-options');
+      if (list && dialog?.querySelector('#modal-footer .at21-calculating:disabled')) {
+        body.classList.add('at21-pricing');
+        pending = {list};
+        queueMicrotask(trackReading);
+      }
     }).observe(body, {childList:true,subtree:true});
     draw(body);
   }

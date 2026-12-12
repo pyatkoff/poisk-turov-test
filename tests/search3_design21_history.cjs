@@ -19,6 +19,7 @@ async function check(browser, width, height) {
     : r.abort());
   await page.goto('https://history.invalid/');
   await page.addStyleTag({path:path.join(root,'flights.css')});
+  await page.addStyleTag({path:path.join(root,'candidate/ui.css')});
   await page.evaluate(() => {
     const dialog = document.querySelector('dialog');
     const body = document.querySelector('main');
@@ -36,6 +37,8 @@ async function check(browser, width, height) {
           `${n%2?'Jet':'Sky'} · SU ${100+n} · 10:00 · 14:00 · SVO · IST / Sky · SU 500 · 16:00 · 17:30 · IST · AYT`;
         return `<label class="anex-pair-option"><input type="radio" name="anex-package-choice"
           value="${changed && n===1?'other':n}" ${choice===n?'checked':''}>
+          <span class="flight-option-caption"><strong>Вариант ${n}</strong></span>
+          <small class="flight-option-price">Цена тура с этими рейсами требует расчёта</small>
           ${leg(out)}${leg('Air · SU 700 · 10:00 · 15:00 · AYT · SVO')}</label>`;
       });
       body.innerHTML='<div class="anex-package-options">'+rows.join('')+'</div><div style="height:500px"></div>';
@@ -113,6 +116,60 @@ async function check(browser, width, height) {
   assert.equal(await filter.inputValue(),'sky-10:00');
   assert.ok(Math.abs(await position(40)-initial)<=1);
   assert.ok(await radio(40).isChecked());
+  // The error replaces the list and inserts an alert above it. Model the
+  // host's synchronous position restore before the filter is re-applied.
+  await page.evaluate(()=>{
+    window.rejectQuote=(mode)=>{
+      const body=document.querySelector('main');
+      const scroll=body.scrollTop;
+      const checked=body.querySelector('input:checked');
+      const rowTop=checked.closest('label').getBoundingClientRect().top;
+      if (mode==='different') window.fixture.key='another';
+      window.showList();
+      body.insertAdjacentHTML('afterbegin','<p id="anex-package-status" role="alert">Ответ поставщика</p>');
+      document.querySelector('footer').innerHTML='<div class="footer-total">'+
+        '<span>Цена из поиска за всех</span><strong>123 456 ₽</strong>'+
+        '<small>Не удалось подтвердить полную цену тура.</small></div>'+
+        '<button data-action="return-to-results">К результатам поиска</button>';
+      body.scrollTop=scroll;
+      if (mode==='selected') {
+        body.scrollTop+=body.querySelector('input:checked').closest('label').getBoundingClientRect().top-rowTop;
+      }
+    };
+  });
+  for (const mode of ['selected','reading','immediate','top','different']) {
+    if (mode!=='selected') {
+      await page.evaluate(()=>window.renderQuote());
+      await prepare();
+      await calculate.click();
+    }
+    const n=mode==='selected'?40:8;
+    if (mode==='reading') {
+      await radio(n).evaluate(el=>el.scrollIntoView({block:'center'}));
+      await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>done(true))));
+    }
+    const before=await radio(n).evaluate((el,mode)=>{
+      if (mode==='immediate') el.scrollIntoView({block:'center'});
+      if (mode==='top'||mode==='different') document.querySelector('main').scrollTop=0;
+      const top=el.getBoundingClientRect().top;
+      window.rejectQuote(mode);
+      return top;
+    },mode);
+    assert.equal(await page.getByRole('alert').innerText(),'Ответ поставщика');
+    assert.equal(await page.locator('footer small').innerText(),'Вариант 40 · Цена не подтверждена');
+    assert.equal(await page.locator('footer strong').innerText(),'123 456 ₽');
+    assert.equal(await page.locator('footer button').innerText(),'К результатам поиска');
+    assert.ok(await radio(40).isChecked());
+    assert.equal(await page.locator('main.at21-pricing').count(),0);
+    if (mode==='top'||mode==='different') {
+      assert.equal(await page.locator('main').evaluate(el=>el.scrollTop),0);
+    } else {
+      assert.equal(await filter.inputValue(),'sky-10:00');
+      const after=await position(n);
+      assert.ok(Math.abs(after-before)<=1,'rejected quote '+mode+' '+before+' to '+after);
+    }
+  }
+  await page.evaluate(()=>{window.fixture.key='same';});
   // Ignore a late redraw after an unhandled click and a new offer with
   // identical choices. Neither should be pulled down to the last radio.
   for (const mode of ['ignore','other','offscreen']) {
@@ -158,7 +215,7 @@ async function check(browser, width, height) {
   assert.equal(await page.locator('.anex-pair-option:visible').count(),40);
   assert.equal(await page.evaluate(()=>window.changes),0);
   assert.deepEqual(errors,[]);
-  console.log('PASS history, quote, reading, isolation, unknown outbound',width,height);
+  console.log('PASS history, quote, rejection, reading, isolation, unknown outbound',width,height);
   await page.close();
 }
 

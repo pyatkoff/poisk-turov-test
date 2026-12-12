@@ -50,3 +50,34 @@
     min-inline-size:min(19.5rem,50%);
   }
 }
+
+/* Failure belongs to the selected pair. The search amount is a reference. */
+#modal #modal-footer:has(>[data-action="return-to-results"]) .footer-total.at21-declined {
+  display:flex;
+  flex-flow:row wrap;
+  align-items:baseline;
+  gap:3px 8px;
+}
+#modal #modal-footer .footer-total.at21-declined > small {
+  flex-basis:100%;
+  color:#932713;
+  font-size:1rem;
+  line-height:1.3;
+  font-weight:700;
+}
+#modal #modal-footer .footer-total.at21-declined > :is(span,strong) {
+  font-size:0.875rem;
+  line-height:1.45;
+  letter-spacing:normal;
+  color:#465675;
+}
+
+/* During the host's synchronous replacement, leave one viewport after the
+   raw list so it can restore even the last row without clipping scrollTop.
+   The observer removes the class before the error screen is painted. */
+#modal-body.at21-pricing:has(#anex-package-status[role="alert"]):has(.anex-package-options)::after {
+  content:"";
+  display:block;
+  block-size:100vh;
+  flex-shrink:0;
+}
