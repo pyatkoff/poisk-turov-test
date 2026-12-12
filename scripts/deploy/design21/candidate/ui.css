@@ -851,7 +851,7 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
   content:"Условия тура\00a0";
 }
 
-#modal .room-update-notice {
+#modal .room-update-notice:not(.at21-inline) {
   position:absolute;
   z-index:12;
   inset-inline:12px;
@@ -872,4 +872,26 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
 #modal .room-offer-choice.at21-updated {
   outline:2px solid #325ae5;
   outline-offset:-2px;
+}
+
+#modal .room-update-notice.at21-inline {
+  font-size:13px;
+  line-height:1.35;
+  font-weight:600;
+  color:#173fa4;
+  overflow-wrap:anywhere;
+  text-wrap:balance;
+}
+
+/* Use spare width beside a tall meal label before adding a line. Leave
+   selected tariffs, layout warnings and extra flight facts in their grid. */
+#modal .room-offer-conditions:has(> .room-tariff-details:first-child + .room-choice-selected[hidden] + .at21-inline) {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  column-gap:8px;
+}
+#modal .room-offer-conditions > .room-update-notice.at21-inline {
+  flex:1 1 126px;
+  min-width:0;
 }

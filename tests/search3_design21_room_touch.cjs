@@ -48,6 +48,54 @@ async function check(page, send, action, change) {
   }
   console.log('PASS',action,change);
 }
+// One room with several tariffs. The second refresh can replace the pressed
+// row without changing its terms, or make the previous price obsolete.
+async function checkGroup(page, send, mode) {
+  await page.evaluate(()=>{
+    window.actions = [];
+    const body = document.querySelector('#modal-body');
+    body.innerHTML = '<div class="hotel-room-cards"></div>';
+    const cards = body.firstElementChild;
+    window.updateOffers = step=>{
+      const row = (key,price) => `<div class="room-offer-choice" data-offer-key="${key}">
+        <div class="room-offer-conditions"><button data-key="${key}" data-action="offer">
+          <span class="room-offer-meal">Завтраки</span></button></div>
+        <div class="hotel-room-price"><strong>${price} ₽</strong></div></div>`;
+      cards.innerHTML = '<article class="hotel-room-card" data-room="Garden">' +
+        row('B',step==='neighbour'?95:90) +
+        (step==='remove'?'':row('A',step==='start'?100:step==='price'?110:105)) +
+        (step==='duplicate'?row('A',105):'') + '</article>';
+    };
+    window.updateOffers('start');
+    body.scrollTop = 0;
+  });
+  const button = page.locator('button[data-key="A"]').first();
+  const pos = await button.boundingBox();
+  await send('touchStart',[{x:pos.x+30,y:pos.y+20,id:1}]);
+  await page.evaluate(()=>window.updateOffers('changed'));
+  await send('touchEnd',[]);
+  const notice = page.locator('.room-offer-choice[data-offer-key="A"] .room-update-notice');
+  await notice.waitFor({state:'visible',timeout:1500});
+  const first = await page.evaluate(()=>{
+    const n = document.querySelector('.room-update-notice').getBoundingClientRect();
+    const b = document.getElementById('modal-body');
+    const other = b.querySelector('button[data-key="B"]').getBoundingClientRect();
+    return {visible:n.bottom <= b.getBoundingClientRect().bottom && n.top >= other.bottom, y:b.scrollTop};
+  });
+  assert.ok(first.visible);
+  await page.evaluate(mode=>window.updateOffers(mode),mode);
+  const active = mode==='neighbour';
+  assert.equal(await page.locator('.room-update-notice').count(),active?1:0,mode);
+  assert.deepEqual(await page.evaluate(()=>actions),[]);
+  if (active) {
+    assert.equal(await notice.count(),1);
+    assert.equal(await page.locator('#modal-body').evaluate(b=>b.scrollTop),first.y);
+    await button.tap();
+    assert.deepEqual(await page.evaluate(()=>actions),[['offer','A',true]]);
+  }
+  console.log('PASS grouped',mode);
+}
+
 (async()=>{
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
@@ -69,6 +117,12 @@ async function check(page, send, action, change) {
     for (const action of ['offer','select-hotel-offer'])
       for (const change of ['same','neighbour','price','meal','action','key','blank','scroll'])
         await check(page,send,action,change);
+    await page.addStyleTag({content:`
+      #modal-body{height:345px;width:340px}
+      .room-offer-choice{display:grid;grid-template-columns:175px auto;height:90px}
+      .room-update-notice.at21-inline{position:static;font-size:13px;line-height:18px}
+    `});
+    for (const mode of ['neighbour','price','remove','duplicate']) await checkGroup(page,send,mode);
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});

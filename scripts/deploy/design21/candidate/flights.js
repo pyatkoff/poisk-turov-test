@@ -702,17 +702,28 @@
   // A touch click can land on a newly rendered row at the original coordinates.
   // Compare the actual offer, not DOM identity. Never synthesize or replay input.
   function guardRoomTouches(body, dialog) {
-    let press, notice, highlighted, shownPrice, timer;
+    let press, notice, highlighted, shown, timer;
+    const sameOffer = (a,b) => a && b &&
+      ['key','action','label','price','meal','room'].every(k=>a[k] === b[k]);
     const refresh = new MutationObserver(()=>{
-      if (!highlighted?.isConnected ||
-          highlighted.querySelector('.hotel-room-price strong')?.textContent !== shownPrice) dismiss();
+      if (highlighted?.isConnected) {
+        if (!sameOffer(shown,read(shown.button))) dismiss();
+        return;
+      }
+      // A new batch replaces the whole group, even when only a sibling changed.
+      // Reattach once to an unambiguous, unchanged offer within the same list.
+      if (!notice?.classList.contains('at21-inline') || !shown.cards.isConnected) return dismiss();
+      const matches = [...shown.cards.querySelectorAll('button[data-key]')].filter(b=>
+        b.dataset.key === shown.key && b.dataset.action === shown.action);
+      const next = matches.length === 1 && read(matches[0]);
+      if (!sameOffer(shown,next) || !next.button.getClientRects().length || !attach(next)) dismiss();
     });
     function read(target) {
       const button = target.closest?.('button[data-action="offer"],button[data-action="select-hotel-offer"]');
       const row = button?.closest('.hotel-room-cards .room-offer-choice');
       if (!row || !body.contains(row) || !button.dataset.key) return null;
       return {
-        row, key:button.dataset.key, action:button.dataset.action,
+        row, button, cards:row.closest('.hotel-room-cards'), key:button.dataset.key, action:button.dataset.action,
         label:button.getAttribute('aria-label'),
         price:row.querySelector('.hotel-room-price strong')?.textContent,
         meal:row.querySelector('.room-offer-meal')?.textContent,
@@ -724,7 +735,16 @@
       notice?.remove();
       highlighted?.classList.remove('at21-updated');
       clearTimeout(timer);
-      notice = highlighted = null;
+      notice = highlighted = shown = null;
+    }
+    function attach(next) {
+      const conditions = next.row.querySelector('.room-offer-conditions');
+      if (!conditions) return false;
+      shown = next;
+      highlighted = next.row;
+      highlighted.classList.add('at21-updated');
+      conditions.append(notice);
+      return true;
     }
     function explain(old, next) {
       if (!dialog.open || !body.querySelector('.hotel-room-cards')) return;
@@ -732,25 +752,41 @@
       notice = document.createElement('div');
       notice.className = 'room-update-notice';
       notice.setAttribute('role','status');
-      notice.textContent = !same ? 'Список изменился. Выберите тур ещё раз.' :
-        next.price && old.price !== next.price ? 'Новая цена тура — ' + next.price.replace(/\s+/gu,'\u00a0') + '. Нажмите ещё раз.' :
-        'Условия тура изменились. Проверьте их и нажмите ещё раз.';
-      dialog.append(notice);
-      const area = body.getBoundingClientRect();
       const card = next?.row.closest('.hotel-room-card');
-      const anchor = card?.querySelectorAll('.room-offer-choice').length === 1 ? card : next?.row;
-      const box = anchor?.getBoundingClientRect();
-      const height = notice.offsetHeight;
-      const above = box && box.top - height - 8;
-      const top = !box ? area.top + 8 : above >= area.top ? above :
-        Math.min(box.bottom + 8, area.bottom - height - 8);
-      notice.style.top = (top - dialog.getBoundingClientRect().top - dialog.clientTop) + 'px';
-      if (same) {
-        shownPrice = next.price;
-        highlighted = next.row;
-        highlighted.classList.add('at21-updated');
-        refresh.observe(body,{childList:true,subtree:true,characterData:true});
+      const grouped = card?.querySelectorAll('.room-offer-choice').length > 1;
+      const changedPrice = same && next.price && old.price !== next.price;
+      if (grouped && attach(next)) {
+        notice.classList.add('at21-inline');
+        notice.textContent = !same ? 'Список изменился. Выберите тур ещё раз.' :
+          changedPrice ? 'Цена изменилась. Нажмите ещё раз.' :
+          'Условия изменились. Нажмите ещё раз.';
+        // Reveal only the clipped part, once. A later batch must not scroll
+        // the hotel back to a message the traveller has already read.
+        const area = body.getBoundingClientRect();
+        const hint = notice.getBoundingClientRect();
+        const nav = body.querySelector('nav [data-action="hotel-section"]')?.closest('nav');
+        const top = Math.max(area.top,nav?.getBoundingClientRect().bottom ?? area.top);
+        if (hint.bottom > area.bottom) body.scrollTop += Math.ceil(hint.bottom - area.bottom + 4);
+        else if (hint.top < top) body.scrollTop -= Math.ceil(top - hint.top + 4);
+      } else {
+        notice.textContent = !same ? 'Список изменился. Выберите тур ещё раз.' :
+          changedPrice ? 'Новая цена тура — ' + next.price.replace(/\s+/gu,'\u00a0') + '. Нажмите ещё раз.' :
+          'Условия тура изменились. Проверьте их и нажмите ещё раз.';
+        dialog.append(notice);
+        const area = body.getBoundingClientRect();
+        const box = (grouped ? next.row : card || next?.row)?.getBoundingClientRect();
+        const height = notice.offsetHeight;
+        const above = box && box.top - height - 8;
+        const top = !box ? area.top + 8 : above >= area.top ? above :
+          Math.min(box.bottom + 8, area.bottom - height - 8);
+        notice.style.top = (top - dialog.getBoundingClientRect().top - dialog.clientTop) + 'px';
+        if (same) {
+          shown = next;
+          highlighted = next.row;
+          highlighted.classList.add('at21-updated');
+        }
       }
+      if (shown) refresh.observe(body,{childList:true,subtree:true,characterData:true});
       timer = setTimeout(dismiss, 5000);
     }
     function reset() {
@@ -785,7 +821,7 @@
       press = null;
       const next = read(event.target);
       if (!old && !next) return;
-      if (old && next && ['key','action','label','price','meal','room'].every(k=>old[k] === next[k])) return;
+      if (sameOffer(old,next)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       explain(old,next);
