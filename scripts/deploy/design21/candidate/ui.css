@@ -1,11 +1,11 @@
 /* The host reserves 100px for each stay label even when text doubles.
    Stack within the recap column only when the value needs its own row. */
-.application-dialog .chosen-stay .saved-stay-summary {
+:is(.application-dialog, .tour-dialog) .chosen-stay .saved-stay-summary {
   container:at21-stay / inline-size;
   & > div { grid-template-columns:max(100px,6rem) minmax(0,1fr); }
 }
 @container at21-stay (width < 15rem) {
-  .application-dialog .chosen-stay .saved-stay-summary > div {
+  :is(.application-dialog, .tour-dialog) .chosen-stay .saved-stay-summary > div {
     grid-template-columns:minmax(0,1fr);
     gap:0;
   }
@@ -251,6 +251,36 @@
   }
 }
 
+/* Two 1rem clocks with day markers and the fixed 12px column gap.
+   Leave space between a wrapped day and the city below it. */
+@container flight21 (width < calc(7.625rem + 12px)) {
+  .application-dialog:has(.anex-application-price) #modal-body .summary-flight-details[open] > p.at21-leg .at21-segment:has(.at21-day) {
+    & > :is(.at21-from-time,.at21-to-time) { align-self:start; }
+    & .at21-day {
+      display:block;
+      margin-inline-start:0;
+      margin-block-end:.25em;
+      line-height:1;
+    }
+  }
+}
+
+/* In the open itinerary let the city names share a line only if their
+   longest words fit together. Keep both clocks above and the flight below. */
+@container flight21 (max-width:16rem) {
+  .application-dialog:has(.anex-application-price) #modal-body .summary-flight-details[open] > p.at21-leg .at21-segment {
+    display:flex;
+    flex-wrap:wrap;
+    & > :is(.at21-from-time,.at21-to-time) { flex:0 0 calc(50% - 6px); }
+    & > :is(.at21-origin,.at21-destination) {
+      flex:1 1 min-content;
+      min-width:0;
+      overflow-wrap:break-word;
+    }
+    & > .at21-carrier { order:1; flex-basis:100%; }
+  }
+}
+
 /* In stacked legs, use only the space opposite the departure date.
    Keep the clocks, cities and carrier clear at either line count. */
 @container flight21 (9rem <= width <= 16rem) {
@@ -325,6 +355,28 @@
 /* Compare the two directions of one fare on wide screens. Keep the
    original single column for unparsed routes and for larger text. */
 @container at21-flights (min-width: max(832px, 52rem)) {
+  /* Keep arrival digits aligned only in lists with a next-day arrival.
+     Set the slot on the list so crossing the breakpoint also updates
+     clocks inside nested flight containers. */
+  #modal-body .anex-package-options:has(.at21-to-time .at21-day) {
+    --at21-arrival-space:1.375em;
+  }
+  #modal-body .anex-package-options .anex-pair-option .at21-to-time {
+    position:relative;
+    padding-inline-end:var(--at21-arrival-space,0px);
+
+    & > .at21-day {
+      position:absolute;
+      inset-inline-end:0;
+      top:0;
+      width:1.625em;
+      text-align:center;
+      line-height:1.25;
+      background:#e1e8ff;
+      border-radius:.25em;
+    }
+  }
+
   #modal-body .anex-pair-option:has(
     .flight-option-caption + .anex-package-leg + .anex-package-leg + .flight-option-price
   ):not(:has(.flight-option-leg:not(.at21-leg))) {
@@ -479,7 +531,11 @@
 /* The host moves the total between the footer and the scrolling body.
    Keep the summary equally compact on either side of that boundary. */
 @media (max-width:760px) {
-  .tour-dialog:has(#modal-footer > :is([data-action="anex-package-calculate"],[data-action="anex-application-preview"])) :is(#modal-body,#modal-footer) {
+  .tour-dialog:has(#modal-footer > :is(
+    [data-action="select-anex-tour"],
+    [data-action="anex-package-calculate"],
+    [data-action="anex-application-preview"]
+  )) :is(#modal-body,#modal-footer) {
     container:at21-quote / inline-size;
   }
   @container at21-quote (max-width:22rem) {
@@ -520,6 +576,227 @@
   grid-area:1/1;
 }
 
+/* Keep both amounts visible while editing. Reserve space for grouped
+   digits, the empty prompts, padding and the caret before sharing a row. */
+#search-form.search-form-next #inline-search-budget .form-row {
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,calc(8rem + 24px)),1fr));
+}
+#search-form.search-form-next #inline-search-budget input::placeholder {
+  font-size:.9375rem;
+}
+#search-form.search-form-next #inline-search-budget :is(.inline-search-actions button,#budget-error,#budget-recovery) {
+  font-size:.875rem;
+}
+#search-form.search-form-next #inline-search-budget .budget-presets .chip {
+  font-size:.75rem;
+}
+#search-form.search-form-next #inline-search-budget .budget-price-note {
+  font-size:.8125rem;
+}
+#search-form.search-form-next #inline-search-budget button {
+  max-width:100%;
+  height:auto;
+  white-space:normal;
+}
+#search-form.search-form-next #inline-search-budget .budget-feedback {
+  font-size:max(16px,.8125rem);
+}
+/* Let the two price caps share a row when their labels fit.
+   Keep the no-limit option and both actions free to wrap. */
+@media (max-width:760px) {
+  #search-form.search-form-next #inline-search-budget {
+    container:at21-budget / inline-size;
+    padding:8px;
+  }
+  @container at21-budget (width < 18rem) {
+    #search-form.search-form-next #inline-search-budget .form-row {
+      margin-block:10px;
+    }
+    #search-form.search-form-next #inline-search-budget .form-row .input {
+      margin-top:0;
+    }
+    #search-form.search-form-next #inline-search-budget .budget-presets .chip {
+      padding-inline:4px;
+    }
+    #search-form.search-form-next #inline-search-budget .budget-feedback {
+      padding:8px;
+      margin-top:10px;
+    }
+    #search-form.search-form-next #inline-search-budget :is(#budget-preview,.budget-price-note) {
+      line-height:1.35;
+    }
+  }
+  /* Reserve a shared row for both caps when each amount fits.
+     A wider fallback glyph can move "До" to its own line. */
+  @container at21-budget (10.5rem <= width < 15rem) {
+    #search-form.search-form-next #inline-search-budget .budget-presets {
+      display:grid;
+      grid-template-columns:repeat(2,minmax(0,1fr));
+      gap:8px;
+    }
+    #search-form.search-form-next #inline-search-budget .budget-presets .chip {
+      justify-content:center;
+      text-wrap:balance;
+      letter-spacing:-.015em;
+    }
+    #search-form.search-form-next #inline-search-budget .budget-presets [data-value=""] {
+      grid-column:1/-1;
+    }
+  }
+}
+/* Let meal names scale without pushing Apply or the list out of the dialog.
+   The selection can include every provider label in the current results. */
+#modal.meals-dialog {
+  & #modal-title { font-size:1.5rem; line-height:1.2; }
+  & #modal-kicker { font-size:.75rem; }
+  & :is(.modal-intro,.meal-no-match,#meal-clear-query) {
+    font-size:.875rem;
+    line-height:1.35;
+  }
+  & .meal-search label { min-width:0; }
+  & #meal-query {
+    height:auto;
+    min-height:48px;
+    font-size:1rem;
+    line-height:1.25;
+  }
+  & .meal-option:has(input:checked) { background:var(--soft-blue); }
+  & .meal-option strong { font-size:.9375rem; line-height:1.3; }
+  & .meal-option small { font-size:.8125rem; }
+  & .meal-hotel-count { font-size:.875rem; }
+  & #modal-footer {
+    flex-wrap:wrap;
+    gap:8px;
+  }
+  & .meal-result-summary {
+    flex-basis:16rem;
+    font-size:.875rem;
+    line-height:1.25;
+    overflow-wrap:anywhere;
+  }
+  /* A local cover hides the scroll hint once the final line is visible. */
+  --at21-meal-scroll:
+    linear-gradient(white,white) bottom / 100% 8px no-repeat local,
+    linear-gradient(transparent,#18367230) bottom / 100% 8px no-repeat scroll;
+  & #meal-selection-status {
+    background:var(--at21-meal-scroll);
+    font-size:.8125rem;
+    max-height:2.5em;
+    overflow:auto;
+    scrollbar-width:thin;
+    scrollbar-color:var(--muted) transparent;
+  }
+  & #modal-footer .picker-apply {
+    flex-grow:1;
+    font-size:.9375rem;
+    line-height:1.25;
+    min-height:48px;
+    height:auto;
+  }
+}
+@media (max-width:760px) {
+  #modal.meals-dialog {
+    & .modal-header { gap:8px; padding-inline:12px; }
+    & .modal-header [data-action="close-modal"] { padding-inline:0; }
+    & #modal-title { font-size:1.25rem; }
+    & .modal-header [data-action="close-modal"]::after { font-size:.8125rem; }
+    & .meal-option strong { font-size:.875rem; }
+    & .meal-option small { font-size:.75rem; }
+    & .meal-result-summary { font-size:.75rem; }
+    & .meal-search > svg { top:calc(3px + .625rem); }
+    & #meal-query { min-height:52px; padding-right:8px; }
+    & #meal-query::placeholder { font-size:min(1rem,6.75vw); }
+  }
+}
+@media (max-height:480px) and (min-width:500px) {
+  #modal.meals-dialog {
+    & .modal-header { min-height:0; padding-block:4px; }
+    & #modal-footer { display:flex; flex-wrap:nowrap; padding-block:6px max(6px,env(safe-area-inset-bottom)); }
+    & #modal-footer .picker-apply { width:auto; flex-grow:0; padding-inline:10px; }
+    & .meal-result-summary { max-height:min(35dvh,4em); overflow:auto; background:var(--at21-meal-scroll); }
+    & #meal-selection-status { max-height:none; overflow:visible; background:none; }
+  }
+}
+
+/* Keep the magnifier inside the field and leave room for the first option. */
+@media (min-width:761px) {
+  #modal.meals-dialog {
+    & .meal-search { position:relative; }
+    & .meal-search > svg { position:absolute; left:12px; top:calc(1px + .625rem); }
+    & #meal-query { padding-left:40px; }
+  }
+}
+@media (max-height:600px) {
+  #modal.meals-dialog {
+    & #modal-body { padding-top:4px; }
+    & .modal-intro { margin-bottom:4px; }
+    & #meal-query { padding-block:4px; }
+    & .meal-search > svg { top:max(14px,calc(.625rem - 5px)); }
+    & .meal-options { margin-top:4px; }
+    & .meal-option { min-height:48px; padding-block:5px; }
+  }
+}
+/* Keep search reachable when the visible viewport shrinks during input. */
+#modal.meals-dialog.viewport-keyboard {
+  overflow-y:auto;
+  & #modal-body { min-height:96px; scroll-padding-block:4px; }
+  & #modal-footer { gap:4px; padding-block:4px; }
+  & #modal-footer .picker-apply { padding-block:4px; }
+  & .meal-result-summary {
+    max-height:2.5em;
+    overflow:auto;
+    background:var(--at21-meal-scroll);
+  }
+  & #meal-selection-status { max-height:none; overflow:visible; background:none; }
+}
+/* Reserve space for the bold reset label even while a star is selected. */
+#search-form.search-form-next .quick-category legend {
+  font-size:.875rem;
+  line-height:1.4;
+}
+#search-form.search-form-next .quick-category {
+  container:at21-stars / inline-size;
+}
+#search-form.search-form-next #quick-stars {
+  grid-template-columns:minmax(3.25rem,1fr) repeat(3,minmax(0,1fr));
+}
+#search-form.search-form-next #quick-stars button {
+  font-size:.75rem;
+  line-height:1.25;
+}
+@container at21-stars (width < 8.75rem) {
+  #search-form.search-form-next #quick-stars {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+}
+@media (max-width:760px) {
+  #search-form.search-form-next .search-secondary {
+    container:at21-options / inline-size;
+  }
+  @container at21-options (width < 20rem) {
+    #search-form.search-form-next .search-secondary :is(#quick-meal,#quick-budget) {
+      grid-column:1/-1;
+    }
+  }
+}
+#search-form.search-form-next #budget-label {
+  text-wrap:balance;
+}
+@media (min-width:761px) {
+  #search-form.search-form-next #quick-budget {
+    container:at21-range / inline-size;
+  }
+  @container at21-range (width < 8rem) {
+    #search-form.search-form-next #quick-budget .chevron {
+      grid-row:1;
+    }
+    #search-form.search-form-next #budget-label {
+      grid-area:2/1/3/-1;
+      font-size:min(.875rem,13.25cqi);
+    }
+  }
+}
+
 /* Age prompts need room for the native select arrow as well as its text.
    Keep the number of travellers in its own two-column row. */
 #search-form.search-form-next #inline-guest-ages {
@@ -531,6 +808,33 @@
     grid-template-columns:minmax(0,1fr) 11.5rem;
     align-items:center;
     gap:8px;
+  }
+}
+/* Allow the longer adult label to borrow space from the children column. */
+#search-form.search-form-next #inline-search-guests .inline-search-fields:not(#inline-guest-ages) {
+  grid-template-columns:minmax(min-content,1fr) minmax(0,1fr);
+}
+#search-form.search-form-next #inline-search-guests .inline-search-actions {
+  container:at21-guest-actions / inline-size;
+}
+#search-form.search-form-next #inline-search-guests .inline-search-actions > button,
+#search-form.search-form-next #inline-search-guests #guest-error {
+  font-size:.875rem;
+}
+@container at21-guest-actions (width < 9.5rem) {
+  #search-form.search-form-next #inline-search-guests .inline-search-actions > button {
+    padding-inline:8px;
+    flex:1 1 auto;
+  }
+}
+/* Reserve 44px for borders, padding and arrow. Only the empty prompt
+   needs 8.5em. Keep the selected age at full size without moving the row. */
+@container at21-ages (width < 10rem) {
+  #search-form.search-form-next #inline-guest-ages select {
+    min-height:max(44px,calc(1.3rem + 16px));
+  }
+  #search-form.search-form-next #inline-guest-ages select:has(option[value=""]:checked) {
+    font-size:min(1rem,calc((100cqi - 44px) / 8.5));
   }
 }
 #search-form.search-form-next #inline-search-guests .picker-caption {
@@ -1463,5 +1767,110 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
       & > .at21-context { display:none; }
       & > .at21-flight-id { max-width:100%; font-variant-numeric:tabular-nums; }
     }
+  }
+}
+
+/* Let search actions follow the text scale without covering the fields
+   on short screens. The desktop submit button already uses rem. */
+#search-form.search-form-next #search-return {
+  font-size:.8125rem;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  max-width:100%;
+}
+#search-form.search-form-next #search-edit-note {
+  font-size:.75rem;
+}
+@media (max-width:760px) {
+  #search-form.search-form-next .search-actions > .search-submit {
+    font-size:.9375rem;
+    white-space:normal;
+  }
+}
+
+/* Base the primary layout on the space available at the chosen text size. */
+#search-form.search-form-next {
+  container:at21-search / inline-size;
+}
+#search-form.search-form-next .search-primary #destination-label {
+  display:block;
+  overflow:visible;
+  -webkit-line-clamp:unset;
+}
+#search-form.search-form-next .search-primary .field-value small {
+  font-size:.75rem;
+}
+@media (max-width:760px) {
+  #search-form.search-form-next .search-primary .field-control {
+    font-size:1rem;
+    line-height:1.3125;
+  }
+  #search-form.search-form-next .search-primary .field-value small {
+    font-size:.8125rem;
+    line-height:1.4;
+  }
+}
+#search-form.search-form-next .search-primary #dates-label {
+  text-wrap:balance;
+}
+@media (min-width:1101px) {
+  /* Give departure cities more room without narrowing dates or nights. */
+  @container at21-search (width >= 59rem) {
+    #search-form.search-form-next .search-primary {
+      grid-template-columns:minmax(0,1.26fr) minmax(0,1.2fr) minmax(0,1.18fr) minmax(0,.76fr) minmax(0,1.11fr);
+    }
+  }
+  @container at21-search (width < 59rem) {
+    #search-form.search-form-next .search-primary {
+      grid-template-columns:repeat(2,minmax(0,1fr));
+    }
+    #search-form.search-form-next .search-primary > .search-field {
+      grid-template-columns:minmax(0,1fr);
+      text-align:left;
+    }
+    #search-form.search-form-next .search-primary > [data-action="dates"] {
+      grid-column:1 / -1;
+    }
+  }
+}
+/* At narrow widths keep two short fields together. Allow a longer
+   value to claim its own row. Allow 8rem per name, plus controls and gap.
+   Split the 10px gap evenly between the route fields. */
+@container at21-search (width < max(19rem, 16rem + 90px)) {
+  #search-form.search-form-next .search-primary {
+    display:flex;
+    flex-wrap:wrap;
+  }
+  #search-form.search-form-next .search-primary > .search-field {
+    flex:1 1 max-content;
+    min-width:calc(50% - 5px);
+    max-width:100%;
+  }
+  /* Give dates one extra pixel from nights so they fit together
+     but dates can never join a lone destination on its row. */
+  #search-form.search-form-next .search-primary > [data-action="dates"] {
+    min-width:calc(50% - 4px);
+  }
+  #search-form.search-form-next .search-primary > [data-action="nights"] {
+    min-width:calc(50% - 6px);
+  }
+  #search-form.search-form-next .search-primary > [data-action="guests"] {
+    flex-basis:100%;
+  }
+}
+
+/* At large text sizes a second title line can leave less than one input
+   between the toolbar and the review button. Fit the title between the
+   two controls while the keyboard is open and the price is inline. */
+@media (max-width:760px) {
+  #modal.application-dialog.application-keyboard:has(#modal-body > .anex-application-price) {
+    & .modal-header { padding:4px 12px; gap:8px; }
+    & .modal-header > div { container-type:inline-size; }
+    & #modal-title { font-size:min(1.375rem,14cqi); line-height:1.15; }
+    & #modal-footer {
+      --at21-review-space:clamp(3px, (var(--modal-viewport-height,100dvh) - 260px) / 6, 12px);
+      padding-block:var(--at21-review-space) max(var(--at21-review-space),env(safe-area-inset-bottom));
+    }
+    & #modal-footer > .primary { padding-block:var(--at21-review-space); }
   }
 }

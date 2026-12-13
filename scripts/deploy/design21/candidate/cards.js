@@ -118,14 +118,16 @@
     const button = event.target.closest('[data-action="hotel-details"], [data-action="all-offers"]');
     const card = button?.closest('article.hotel-card');
     const wide = landscape.matches;
+    const list = button?.dataset.action === 'all-offers'
+      ? {width:innerWidth, size:parseFloat(getComputedStyle(document.documentElement).fontSize)} : null;
     if (card && !mobile.matches && matchMedia('(pointer: fine)').matches) {
-      opened = {id:card.id, url:location.search, desktop:true};
+      opened = {id:card.id, url:location.search, desktop:true, list};
       return;
     }
     // Landscape phones can use the desktop layout. Require touch input
     // there and a mobile portrait viewport on return.
     opened = card && (wide ? matchMedia('(pointer: coarse)').matches : mobile.matches)
-      ? {id:card.id, url:location.search, width:innerWidth, wide} : null;
+      ? {id:card.id, url:location.search, width:innerWidth, wide, list} : null;
   }, true);
 
   // The standard header can return as soon as it no longer covers the action.
@@ -299,6 +301,31 @@
     }
   }
 
+  // A taller card can put its list button behind the navigation even
+  // though the host restored the exact card position. Leave any selection
+  // to the normal return path and move only enough to uncover the button.
+  function revealListButton(anchor) {
+    if (returned !== anchor) return;
+    returned = null;
+    const button = document.activeElement;
+    const card = button?.closest('#cards article.hotel-card');
+    if (!card || card.id !== anchor.id || anchor.url !== location.search ||
+        anchor.list.width !== innerWidth || !button.matches('[data-action="all-offers"]') ||
+        card.querySelector('.current-card-selection') ||
+        document.querySelector('dialog[open], #filter-panel.open')) return;
+    const footer = document.querySelector('.mobile-bottom')?.getBoundingClientRect();
+    const bottom = footer?.height ? Math.min(innerHeight,footer.top) : innerHeight;
+    const rect = button.getBoundingClientRect();
+    if (!rect.height || rect.bottom <= bottom) return;
+    const header = summary?.getBoundingClientRect();
+    const top = header?.top <= 0 ? Math.max(0,header.bottom) : 0;
+    const room = bottom - top - rect.height;
+    if (room < 0) return;
+    const pad = Math.min(12, room / 2);
+    window.scrollBy({top:Math.ceil(rect.bottom - bottom + pad),behavior:'instant'});
+    lastY = scrollY;
+  }
+
   function selectedBox(anchor) {
     if (returned !== anchor || anchor.url !== location.search ||
         document.querySelector('dialog[open], #filter-panel.open')) return;
@@ -339,6 +366,13 @@
         placeResume(anchor);
         returned = null;
       });
+      return;
+    }
+    if (anchor.list?.width === innerWidth &&
+        parseFloat(getComputedStyle(document.documentElement).fontSize) > anchor.list.size &&
+        !document.getElementById(anchor.id)?.querySelector('.current-card-selection')) {
+      returned = anchor;
+      requestAnimationFrame(()=>revealListButton(anchor));
       return;
     }
     // Let the host finish its own return first. Only a fully visible

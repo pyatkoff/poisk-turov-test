@@ -258,6 +258,57 @@ async function checkBudgetCurrency(browser) {
   console.log('PASS currency, budget, repeated render and other provider isolation');
 }
 
+// The host measures the price in both positions before deciding where
+// it fits. A much taller docked price can repeatedly reverse that decision.
+async function checkTourPrice(browser) {
+  const page = await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'});
+  await page.route('**/*', route => route.abort());
+  await page.setContent(`<!doctype html><html lang="ru"><meta charset="utf-8">
+    <style>
+      html {font:32px Arial,sans-serif}
+      body {margin:0 16px}
+      .footer-total {overflow-wrap:anywhere}
+      #modal-footer .footer-total {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px}
+      #modal-footer strong {grid-area:1/2/3/3}
+      span,small {display:block;font-size:.875rem}
+      strong {font-size:1.625rem;letter-spacing:-.04em}
+    </style>
+    <div class="tour-dialog">
+      <div id="modal-body"></div>
+      <div id="modal-footer">
+        <div class="footer-total selected-tour-total">
+          <span>За всех туристов</span><strong>121 000 ₽</strong>
+          <small>Цена из выдачи · требует проверки</small>
+        </div>
+        <button data-action="select-anex-tour">Выбрать перелёт и уточнить цену</button>
+      </div>
+    </div></html>`);
+  await page.addStyleTag({path:path.join(root,'candidate/ui.css')});
+  for (const width of [390,430,320]) {
+    await page.setViewportSize({width,height:844});
+    const sizes = await page.evaluate(() => {
+      const total = document.querySelector('.footer-total');
+      const stats = () => {
+        const lines = tag => {
+          const range = document.createRange();
+          range.selectNodeContents(total.querySelector(tag));
+          return range.getClientRects().length;
+        };
+        return [total.offsetHeight,lines('span'),lines('strong'),total.scrollWidth-total.clientWidth];
+      };
+      const docked = stats();
+      document.querySelector('#modal-body').append(total);
+      const scrolling = stats();
+      document.querySelector('#modal-footer').prepend(total);
+      return [docked,scrolling];
+    });
+    assert.deepEqual(sizes[0].slice(1),[1,1,0]);
+    assert.deepEqual(sizes[0],sizes[1]);
+  }
+  await page.close();
+  console.log('PASS stable search price before reopening ANEX flights');
+}
+
 async function checkConfirmationTitle(browser) {
   const page = await browser.newPage({serviceWorkers:'block'});
   await page.route('**/*', route => route.abort());
@@ -574,13 +625,13 @@ async function checkBudgetBreakdown(browser) {
   console.log('PASS mobile budget and comparison in both price locations');
 }
 
-async function checkStaySummary(browser) {
+async function checkStaySummary(browser, dialog) {
   const page = await browser.newPage({serviceWorkers:'block',locale:'ru-RU'});
   await page.route('**/*', route => route.abort());
   const fields = [['Номер','Семейный номер с видом на море'],['Питание','Всё включено'],
     ['Размещение','Двое взрослых'],['Оператор','ANEX']];
   await page.setContent(`<!doctype html><html lang="ru"><meta charset="utf-8">
-    <div class="application-dialog"><section class="chosen-stay">
+    <div class="${dialog}"><section class="chosen-stay">
       <dl class="saved-stay-summary">${fields.map(([key,value]) =>
         `<div><dt>${key}</dt><dd>${value}</dd></div>`).join('')}</dl>
     </section></div></html>`);
@@ -599,7 +650,7 @@ async function checkStaySummary(browser) {
   }
   for (const [width,size,stack] of [
     [258,16,false],[326,16,false],[326,20,false],[366,24,false],
-    [326,32,true],[366,32,true],[600,32,false]
+    [326,32,true],[358,32,true],[366,32,true],[398,32,true],[600,32,false]
   ]) {
     const rows = await page.evaluate(({width,size}) => {
       document.documentElement.style.fontSize = size+'px';
@@ -622,7 +673,7 @@ async function checkStaySummary(browser) {
     }
   }
   await page.close();
-  console.log('PASS application stay labels and values at normal and enlarged text sizes');
+  console.log('PASS stay labels and values at normal and enlarged text sizes', dialog);
 }
 
 (async () => {
@@ -632,10 +683,12 @@ async function checkStaySummary(browser) {
     await checkReturningBudget(browser);
     await checkPinnedApplication(browser);
     await checkBudgetCurrency(browser);
+    await checkTourPrice(browser);
     await checkConfirmationTitle(browser);
     await checkApplicationPrice(browser);
     await checkBudgetBreakdown(browser);
-    await checkStaySummary(browser);
+    await checkStaySummary(browser,'application-dialog');
+    await checkStaySummary(browser,'tour-dialog');
     await checkSelectionSummary(browser);
     await checkQuoteMessages(browser);
     for (const size of [[390,844],[430,932],[1280,720],[1440,900]]) await check(browser,...size);

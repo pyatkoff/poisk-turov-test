@@ -27,6 +27,231 @@ function row(id, flight, price, outbound = out) {
   </label>`;
 }
 
+async function shortApplication(browser) {
+  const page = await browser.newPage({viewport:{width:390,height:844}});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><html style="font-size:32px">
+    <dialog id="modal" class="wide-dialog application-dialog viewport-keyboard application-keyboard application-scrolling-price"
+        style="--modal-viewport-height:254px;--modal-viewport-top:8px" open>
+      <div class="modal-header">
+        <button class="icon-button" id="modal-back" data-action="modal-back"></button>
+        <div><h2 id="modal-title">Заявка на тур</h2></div>
+        <button class="icon-button" data-action="close-modal"></button>
+      </div>
+      <div id="modal-body"><div style="height:600px"></div><div class="anex-application-price">Цена</div></div>
+      <div id="modal-footer"><button class="primary">Проверить заявку</button></div>
+    </dialog>`);
+  for (const file of ['styles.css','mobile-controls-v1.css','ui.css','flights.css']) {
+    await page.addStyleTag({path:path.join(assets,file)});
+  }
+  for (const width of [390,430,320]) {
+    await page.setViewportSize({width,height:844});
+    const size = await page.evaluate(()=>{
+      const title = document.querySelector('#modal-title');
+      const buttons = [...document.querySelectorAll('.modal-header button')];
+      return {
+        lines: Math.round(title.offsetHeight / parseFloat(getComputedStyle(title).lineHeight)),
+        width: title.scrollWidth-title.clientWidth,
+        targets: buttons.every(b=>b.offsetHeight>=44 && b.offsetWidth>=44),
+        body: document.querySelector('#modal-body').clientHeight
+      };
+    });
+    let last=0;
+    for (const height of [254,280,300,304,308,312,316,320,340]) {
+      const available = await page.locator('#modal').evaluate((el,h)=>{
+        el.style.setProperty('--modal-viewport-height',h+'px');
+        return el.querySelector('#modal-body').clientHeight;
+      },height);
+      assert.ok(available>=last,'body shrank during expansion at '+height+': '+last+' to '+available);
+      last=available;
+    }
+    await page.locator('#modal').evaluate(el=>el.style.setProperty('--modal-viewport-height','254px'));
+    assert.equal(size.lines,1,'one line between back and close at '+width);
+    assert.ok(size.targets && size.width<=1,'complete title and both controls at '+width);
+    assert.ok(size.body>=(width>=390?134:86),'room for a 70px field and focus ring at '+width);
+  }
+  await page.close();
+  console.log('PASS short mobile application at 200%');
+}
+
+async function phoneHint(browser) {
+  const page = await browser.newPage({viewport:{width:1280,height:720}});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><style>
+    dialog { margin:0; width:min(500px,100vw); border:0; padding:0; }
+    #modal-body { height:calc(100vh - 300px); overflow:auto; overflow-anchor:none; }
+    label, input { display:block; line-height:30px; }
+    input { height:50px; padding:0; border:0; }
+    p { margin:20px 0 0; height:40px; }
+  </style><dialog class="application-dialog" open>
+    <div id="modal-body">
+      <div style="height:180px"></div>
+      <label>Телефон<input name="phone" aria-describedby="prototype-phone-hint"></label>
+      <p id="prototype-phone-hint">Введите номер с кодом страны или города.</p>
+      <div style="height:500px"></div>
+    </div><div id="modal-footer"><div class="anex-application-price">Цена</div></div>
+  </dialog>`);
+  await page.addScriptTag({path:path.join(assets,'flights.js')});
+  const body = page.locator('#modal-body');
+  const resize = async (height,width=1280)=>{
+    await page.setViewportSize({width,height});
+    await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+    return body.evaluate(el=>el.scrollTop);
+  };
+  await page.locator('input').click();
+  assert.equal(await resize(660),0,'the whole hint fits');
+  assert.equal(await resize(570),58,'keep the phone hint above the pinned price');
+  assert.equal(await page.evaluate(()=>document.activeElement.name),'phone');
+  assert.equal(await resize(720),58,'no recenter on grow');
+  await body.evaluate(el=>el.scrollTop=330);
+  assert.equal(await resize(570),330,'do not pull the user back from the route');
+  await body.evaluate(el=>el.scrollTop=0);
+  assert.equal(await resize(430),0,'prioritize the input when the entire block does not fit');
+  await resize(720);
+  await page.locator('input').blur();
+  assert.equal(await resize(570),0,'no adjustment without focus');
+  await resize(720);
+  await page.locator('input').click();
+  await page.locator('.anex-application-price').evaluate(el=>el.classList.remove('anex-application-price'));
+  assert.equal(await resize(570),0,'leave other applications alone');
+  await resize(720);
+  await page.locator('#modal-footer > div').evaluate(el=>el.classList.add('anex-application-price'));
+
+  // A mobile overlay can reduce the body without changing innerHeight.
+  await resize(720,390);
+  const panel = async height=>{
+    await body.evaluate((el,h)=>el.style.height=h+'px',height);
+    await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+    return body.evaluate(el=>el.scrollTop);
+  };
+  assert.equal(await panel(210),118,'mobile label, field and hint stay together');
+  assert.equal(await panel(420),118,'expansion does not recenter');
+  await body.evaluate(el=>{
+    el.append(document.querySelector('.anex-application-price'));
+    el.scrollTop=0;
+  });
+  assert.equal(await panel(230),98,'also reveal the hint with an inline price');
+  await body.evaluate(el=>el.scrollTop=340);
+  assert.equal(await panel(205),340,'no extra scroll after leaving the phone');
+  await panel(420);
+  await body.evaluate(el=>el.scrollTop=0);
+  assert.equal(await panel(145),0,'do not sacrifice the input for the hint');
+  await panel(90);
+  await body.evaluate(el=>el.scrollTop=202); // input 8px below the top, label clipped
+  assert.equal(await panel(200),172,'restore the label when there is room again');
+  await panel(90);
+  await body.evaluate(el=>el.scrollTop=300);
+  assert.equal(await panel(420),300,'do not follow a scrolled-away input on expansion');
+  await body.evaluate(el=>el.scrollTop=0);
+  await page.locator('input').blur();
+  assert.equal(await panel(240),0,'no correction after focus leaves');
+  await panel(420);
+  await page.locator('input').click();
+  await page.locator('.anex-application-price').evaluate(el=>el.remove());
+  assert.equal(await panel(230),0,'leave other mobile forms alone');
+
+  await page.close();
+  console.log('PASS desktop and mobile phone hint on shorter windows');
+}
+
+async function readSummary(browser) {
+  const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><style>
+    dialog { margin:0; width:350px; border:0; padding:0; }
+    #modal-body { height:270px; overflow:auto; overflow-anchor:none; }
+    summary { height:56px; }
+    p { margin:0; }
+    .at21-segment { display:block; height:150px; }
+  </style><dialog class="application-dialog" open>
+    <div id="modal-body">
+      <div style="height:214px"><input name="name"></div>
+      <details class="summary-flight-details">
+        <summary><span class="selected-flight-summary">Выбранные рейсы</span></summary>
+        <p class="at21-leg"><span class="at21-segment">SU 101</span><span class="at21-segment">SU 202</span></p>
+      </details>
+      <div style="height:500px"></div>
+      <div class="anex-application-price">Цена</div>
+    </div><div id="modal-footer"></div>
+  </dialog>`);
+  await page.addScriptTag({path:path.join(assets,'flights.js')});
+  const frame = ()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+  const body = page.locator('#modal-body');
+  const position = ()=>body.evaluate(el=>el.scrollTop);
+  await page.touchscreen.tap(100,240);
+  await frame();
+  assert.equal(await position(),150,'only reveal the missing part of the first flight');
+  const dock = async (center,field=false)=>{
+    await page.evaluate(({center,field})=>{
+      const body = document.querySelector('#modal-body');
+      body.append(document.querySelector('.anex-application-price'));
+      body.style.height = '480px';
+      document.querySelector(field ? 'input' : 'summary').focus({preventScroll:true});
+      body.scrollTop = 495-center; // second flight centre in the document
+    },{center,field});
+    await frame();
+    await page.evaluate(()=>{
+      document.querySelector('#modal-body').style.height = '270px';
+      document.querySelector('#modal-footer').append(document.querySelector('.anex-application-price'));
+    });
+    await frame();
+    return position();
+  };
+  assert.equal(await dock(310),300,'the pinned total must not cover the flight being read');
+  assert.equal(await dock(180),315,'leave an already visible flight alone');
+  assert.equal(await dock(305,true),190,'do not move away from a focused input');
+  await body.evaluate(el=>el.scrollTop=210);
+  await frame();
+  await page.touchscreen.tap(100,22);
+  await frame();
+  assert.equal(await position(),210,'no movement on close');
+  await page.touchscreen.tap(100,22);
+  await frame();
+  assert.equal(await position(),210,'no movement when there is enough space');
+
+  await page.setViewportSize({width:1280,height:720});
+  const details = page.locator('details');
+  const summary = page.locator('summary');
+  const reset = async ()=>{
+    await details.evaluate(el=>{ el.open = false; });
+    await body.evaluate(el=>el.scrollTop=0);
+    await frame();
+  };
+  await reset();
+  await details.evaluate(el=>{ el.open = true; });
+  await frame();
+  assert.equal(await position(),0,'leave automatic desktop expansion alone');
+  await reset();
+  await summary.evaluate(el=>el.click());
+  await frame();
+  assert.equal(await position(),0,'no movement for a scripted click');
+  await reset();
+  await summary.evaluate(el=>el.addEventListener('click',e=>e.preventDefault(),{once:true}));
+  await page.mouse.click(100,240);
+  await frame();
+  assert.equal(await details.evaluate(el=>el.open),false);
+  assert.equal(await position(),0,'no movement on cancelled click');
+  await page.mouse.click(100,240);
+  await frame();
+  assert.equal(await details.evaluate(el=>el.open),true);
+  assert.equal(await position(),150,'desktop click reveals just the first flight');
+  for (const open of [false,true]) {
+    await page.mouse.click(100,90);
+    await frame();
+    assert.equal(await details.evaluate(el=>el.open),open);
+    assert.equal(await position(),150,'closing or reopening with enough space');
+  }
+  await reset();
+  await summary.evaluate(el=>el.addEventListener('click',()=>{
+    document.querySelector('#modal-body').scrollTop = 50;
+  },{once:true}));
+  await page.mouse.click(100,240);
+  await frame();
+  assert.equal(await position(),50,'respect intervening scroll');
+  await page.close();
+  console.log('PASS lower-edge disclosure, reading a connection, focus and close');
+}
+
 async function mobileSummary(browser) {
   const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});
   await page.route('**/*',route=>route.abort());
@@ -37,12 +262,12 @@ async function mobileSummary(browser) {
     </span></summary>
     <p><strong>Туда</strong><br>${out}</p><p><strong>Обратно</strong><br>${full}</p>
   </details>`;
-  await page.setContent(`<!doctype html><html lang="ru"><main id="modal-body">
-    <div class="application-dialog"><div class="anex-application-price"></div>
+  await page.setContent(`<!doctype html><html lang="ru"><main>
+    <div class="application-dialog"><div class="anex-application-price"></div><div id="modal-body">
       ${make(back,back)}${make(back,out)}${make(unknown,unknown)}
       <details class="summary-flight-details"><summary><span class="summary-flight-times">
         <span class="selected-flight-line">Ручная кладь</span></span></summary></details>
-    </div><div class="application-dialog">${make(back,back)}</div></main></html>`);
+    </div></div><div class="application-dialog">${make(back,back)}</div></main></html>`);
   for (const file of ['styles.css','ui.css','flights.css'])
     await page.addStyleTag({path:path.join(assets,file)});
   await page.addStyleTag({content:'html{font-size:32px} main{width:350px}'});
@@ -64,6 +289,81 @@ async function mobileSummary(browser) {
   await page.setViewportSize({width:761,height:900});
   assert.ok((await first.innerText()).includes('Анталья'));
   assert.deepEqual(await lines.allTextContents(),original);
+
+  // Open the chosen connection at 200% text, with and without a scrollbar.
+  await page.setViewportSize({width:320,height:568});
+  const latin = require('node:fs').readFileSync(path.join(assets,'assets/inter-latin.woff2'));
+  await page.addStyleTag({content:`
+    @font-face { font-family: TestInter; font-weight:100 900; src:url(data:font/woff2;base64,${latin.toString('base64')}); }
+    .at21-segment { font-family: TestInter, sans-serif; }`});
+  await page.evaluate(()=>document.fonts.load('700 32px TestInter'));
+  const overnight = out.replace('14:25','00:55+1').replace('16:00 · 17:20','02:10+1 · 04:40+1');
+  await first.evaluate((details,text)=>{
+    const leg = document.createElement('p');
+    leg.innerHTML = '<strong>Туда</strong><br>'+text;
+    details.querySelector('p').replaceWith(leg);
+    details.open = true;
+    window.AnyTourFlights21.enhance(document);
+  },overnight);
+  const leg = first.locator('p').first();
+  for (const width of [243,255,256,258]) {
+    await leg.evaluate((el,w)=>el.style.width=w+'px',width);
+    const segment = leg.locator('.at21-segment').nth(1);
+    const clocks = await segment.evaluate(el=>{
+      const bounds = node=>{
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getBoundingClientRect();
+      };
+      return [...el.querySelectorAll('.at21-from-time,.at21-to-time')].map((time,i)=>{
+        const box = time.getBoundingClientRect();
+        const digits = bounds(time.firstChild);
+        const day = bounds(time.querySelector('.at21-day'));
+        const city = bounds(el.querySelector(i ? '.at21-destination' : '.at21-origin'));
+        return {text:time.textContent, top:digits.top, stacked:day.top>digits.bottom-1,
+          fits:Math.min(digits.left,day.left)>=box.left-1 && Math.max(digits.right,day.right)<=box.right+1,
+          clear:day.bottom<city.top};
+      });
+    });
+    assert.deepEqual(clocks.map(c=>c.text),['02:10+1','04:40+1']);
+    assert.equal(clocks[0].top,clocks[1].top);
+    assert.ok(clocks.every(c=>c.fits && c.clear),JSON.stringify({width,clocks}));
+    assert.ok(clocks.every(c=>c.stacked===(width<256)),JSON.stringify({width,clocks}));
+  }
+
+  // The longest word can fit the route even when it cannot fit half of it.
+  const cyrillic = require('node:fs').readFileSync(path.join(assets,'assets/inter-cyrillic.woff2'));
+  await page.addStyleTag({content:`@font-face {
+    font-family:TestInter; font-weight:100 900; unicode-range:U+0400-04FF;
+    src:url(data:font/woff2;base64,${cyrillic.toString('base64')});
+  }`});
+  await page.evaluate(()=>document.fonts.load('450 26px TestInter','Екатеринбург'));
+  for (const space of [' ','\u00a0','\u202f']) {
+    const route = overnight.replace('Москва SVO','Екатеринбург'+space+'SVX')
+      .replace('Стамбул IST · Анталья AYT','Стамбул'+space+'SAW · Новосибирск'+space+'OVB');
+    await leg.evaluate((el,text)=>{
+      el.innerHTML = '<strong>Туда</strong><br>'+text;
+      window.AnyTourFlights21.enhance(document);
+    },route);
+    assert.equal(await leg.textContent(),'Туда'+route);
+    assert.deepEqual(await leg.locator('.at21-code').allTextContents(),['IST','SAW']);
+    for (const width of [243,258,328,368]) {
+      const fit = await leg.evaluate((el,w)=>{
+        el.style.width = w+'px';
+        return [...el.querySelectorAll('.at21-segment')].every(row=>{
+          const flight = row.querySelector('.at21-carrier').getBoundingClientRect();
+          return [...row.querySelectorAll('.at21-origin,.at21-destination')].every(city=>{
+            const word = document.createRange();
+            word.setStart(city.firstChild,0);
+            word.setEnd(city.firstChild,city.textContent.split(/\s/)[0].length);
+            return word.getClientRects().length===1 && city.scrollWidth<=city.clientWidth+1 &&
+              city.getBoundingClientRect().bottom<=flight.top;
+          });
+        });
+      },width);
+      assert.ok(fit,JSON.stringify({route,width}));
+    }
+  }
   await page.close();
   console.log('PASS mobile application summary, text size, full route and provider isolation');
 }
@@ -167,6 +467,23 @@ async function compareStops(browser) {
   const summary = page.locator('.flight-summary');
   for (const width of [831,832,960]) {
     await summary.evaluate((el,w)=>{el.style.width=w+'px';},width);
+    // Compare like-for-like arrivals with and without an explicit next day.
+    const arrivals = await options.evaluateAll(rows=>[rows[4],rows[5]].map(row=>{
+      const times = row.querySelector('.anex-package-leg').querySelectorAll('.at21-to-time');
+      const clock = times[times.length-1];
+      const range = document.createRange();
+      range.setStart(clock.firstChild,0);
+      range.setEnd(clock.firstChild,5);
+      const digits = range.getBoundingClientRect();
+      const day = clock.querySelector('.at21-day')?.getBoundingClientRect();
+      return {x:digits.left, text:clock.textContent,
+        fits:day && day.left>=digits.right && day.right<=clock.getBoundingClientRect().right+1};
+    }));
+    assert.deepEqual(arrivals.map(a=>a.text),['20:30','01:25+1']);
+    if (width>=832) {
+      assert.ok(Math.abs(arrivals[0].x-arrivals[1].x)<1,'Align arrival times across days');
+      assert.ok(arrivals[1].fits);
+    }
     const states = await via.evaluateAll(nodes=>nodes.map(e=>({
       weight:getComputedStyle(e).fontWeight, original:getComputedStyle(e.parentElement).fontWeight,
       background:getComputedStyle(e).backgroundColor, lines:e.getClientRects().length
@@ -768,6 +1085,9 @@ async function choiceSize(browser) {
 (async()=>{
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await shortApplication(browser);
+    await phoneHint(browser);
+    await readSummary(browser);
     await mobileSummary(browser);
     await joinedCodes(browser);
     await compareStops(browser);

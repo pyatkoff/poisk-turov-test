@@ -1437,19 +1437,94 @@
   function followApplication(body, dialog) {
     // Opening a long, unparsed summary can remove several screens above
     // the tap. Keep the disclosure and the start of the route in view.
-    body.addEventListener('toggle',event=>{
-      const details = event.target;
-      if (innerWidth > 760 || !details.matches('.summary-flight-details[open]') ||
+    const revealFirst = (details, desktop)=>{
+      if (!details.matches('.summary-flight-details[open]') ||
           !dialog.matches('.application-dialog[open]') || !dialog.querySelector('.anex-application-price')) return;
       const title = details.querySelector(':scope > summary:has(> .selected-flight-summary)');
       if (!title) return;
-      const delta = title.getBoundingClientRect().top - body.getBoundingClientRect().top;
-      if (delta < 0) body.scrollTop += delta;
+      const view = body.getBoundingClientRect();
+      const delta = title.getBoundingClientRect().top - view.top;
+      if (delta < 0) {
+        if (!desktop) body.scrollTop += delta;
+        return;
+      }
+      // Reveal only the missing part of the first flight, keeping the title.
+      const first = details.querySelector(':scope > p.at21-leg > .at21-segment');
+      if (!first || (window.visualViewport?.scale || 1) > 1.01) return;
+      const hidden = first.getBoundingClientRect().bottom - view.bottom;
+      if (hidden > 0) body.scrollTop += Math.min(Math.floor(delta), Math.ceil(hidden));
+    };
+    body.addEventListener('toggle',event=>{
+      if (innerWidth <= 760) revealFirst(event.target,false);
+    },true);
+    // Desktop starts expanded and shares scroll with the contact form.
+    // Wait for native disclosure only on a user's explicit reopen.
+    body.addEventListener('click',event=>{
+      if (innerWidth <= 760 || !event.isTrusted || event.button !== 0 || event.detail < 1) return;
+      const title = event.target.closest('.summary-flight-details:not([open]) > summary');
+      if (!title) return;
+      const details = title.parentElement, top = body.scrollTop, width = innerWidth;
+      requestAnimationFrame(()=>{
+        if (event.defaultPrevented || width !== innerWidth || top !== body.scrollTop ||
+            !body.contains(details) || title.parentElement !== details ||
+            (body.contains(document.activeElement) && !title.contains(document.activeElement))) return;
+        revealFirst(details,true);
+      });
     },true);
     let reading, docked;
-    const current = width => dialog.matches('.application-dialog[open]') &&
-      innerWidth === width && (window.visualViewport?.scale || 1) <= 1.01 &&
-      !body.contains(document.activeElement);
+    const sameView = width => dialog.matches('.application-dialog[open]') &&
+      innerWidth === width && (window.visualViewport?.scale || 1) <= 1.01;
+    // The built-in guard keeps the input in view. Include the format hint
+    // only if the entire group fits, without moving a scrolled-away field.
+    function revealPhoneHint(width, previousHeight, restoreLabel = false) {
+      const phone = document.activeElement;
+      if (!sameView(width) || !body.contains(phone) ||
+          !phone.matches('input[name="phone"][aria-describedby~="prototype-phone-hint"]') ||
+          !dialog.querySelector('.anex-application-price')) return;
+      const label = phone.closest('label');
+      const hint = body.querySelector('#prototype-phone-hint');
+      if (!label || !hint || !hint.getClientRects().length) return;
+      const view = body.getBoundingClientRect();
+      const top = label.getBoundingClientRect().top;
+      const bottom = hint.getBoundingClientRect().bottom;
+      // A shallow form can fit only the input. On expansion or rotation,
+      // restore its label only at the host field guard's 8px inset.
+      if (restoreLabel) {
+        const input = phone.getBoundingClientRect();
+        const inset = input.top - view.top;
+        if (top < view.top && Math.abs(inset - 8) <= 1 &&
+            input.bottom - top <= view.height - 16) {
+          body.scrollTop -= Math.ceil(view.top - top + 8);
+        }
+        return;
+      }
+      if (top < view.top || bottom <= view.bottom || bottom - top > view.height - 16) return;
+      if (previousHeight != null) {
+        if (phone.getBoundingClientRect().bottom > view.top + previousHeight + 1) return;
+      } else if (top >= view.bottom || !dialog.querySelector('#modal-footer .anex-application-price')) return;
+      body.scrollTop += Math.ceil(bottom - view.bottom + 8);
+    }
+    let lastWidth = innerWidth, lastHeight = innerHeight;
+    window.addEventListener('resize',()=>{
+      if (innerWidth > 760 && innerHeight < lastHeight) revealPhoneHint(lastWidth);
+      lastWidth = innerWidth;
+      lastHeight = innerHeight;
+    });
+    // On phones the visible viewport may shrink without a window resize.
+    // Measure the actual scroll area after the price moves into or out of it.
+    if (window.ResizeObserver) {
+      let width = innerWidth, height = 0;
+      new ResizeObserver(()=>{
+        const next = body.clientHeight;
+        if (height > 0 && next > 0 && (next > height || width !== innerWidth)) {
+          revealPhoneHint(innerWidth,height,true);
+        }
+        else if (innerWidth <= 760 && next > 0 && next < height) revealPhoneHint(width,height);
+        width = innerWidth;
+        height = next;
+      }).observe(body);
+    }
+    const current = width => sameView(width) && !body.contains(document.activeElement);
     body.addEventListener('scroll',()=>{
       reading = null;
       if (docked && body.scrollTop !== docked.top) docked = null;
@@ -1476,7 +1551,27 @@
       if (!reading || !records.some(r=>r.target===body && [...r.removedNodes].includes(reading.price))) return;
       const {price,top,height,width,end} = reading;
       reading = null;
-      if (!current(width) || price.parentElement?.id !== 'modal-footer' || !dialog.contains(price)) return;
+      if (!sameView(width) || price.parentElement?.id !== 'modal-footer' || !dialog.contains(price)) return;
+      // A tap leaves focus on the disclosure while the user scrolls through
+      // the itinerary. Protect only a previously visible flight near the
+      // middle of the reading area that the newly pinned quote would cover.
+      const focus = document.activeElement;
+      const summary = '.summary-flight-details[open]';
+      if (!end && body.scrollTop === top && (!body.contains(focus) || focus.matches(summary+' > summary'))) {
+        const view = body.getBoundingClientRect();
+        if (view.height < height) {
+          for (const leg of body.querySelectorAll(summary+' > p.at21-leg > .at21-segment')) {
+            const rect = leg.getBoundingClientRect();
+            const center = rect.top + rect.height / 2 - view.top;
+            if (rect.height <= view.height && rect.top >= view.top && rect.bottom <= view.top + height &&
+                Math.abs(center - height / 2) <= height / 5 && center > view.height) {
+              body.scrollTop += Math.ceil(rect.bottom - view.bottom);
+              return;
+            }
+          }
+        }
+      }
+      if (!current(width)) return;
       // Moving the total can clamp scrollTop. Remember the new position
       // before the field guard rejects that clamp as a changed scroll.
       if (end && price.querySelector('.anex-budget-warning')) {

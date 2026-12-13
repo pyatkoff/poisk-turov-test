@@ -300,6 +300,84 @@ async function checkCompact(browser,width,height,scale,single) {
   await page.close();
 }
 
+// The application restores the card's top, even if larger text moved
+// the original action below the persistent navigation.
+async function checkListReturn(browser,width,height,back) {
+  const {page,errors} = await offlinePage(browser,width,height,16,adapter);
+  await page.goto(origin+prefix+'poisk-turov/');
+  const button = page.locator('#hotel-3678 [data-action="all-offers"]').first();
+  await button.waitFor();
+  const url = page.url();
+  const frames = ()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)))));
+  const visible = ()=>button.evaluate(el=>{
+    const r=el.getBoundingClientRect();
+    return [r.top+2,r.top+r.height/2,r.bottom-2].every(y=>
+      el.contains(document.elementFromPoint(r.left+r.width/2,y)));
+  });
+  await page.evaluate(()=>document.fonts.ready.then(()=>true));
+  await button.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+  await frames();
+  assert.ok(await visible());
+  assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).fontSize),'16px');
+  await button.tap();
+  await page.locator('#modal[open]').waitFor();
+  await page.addStyleTag({content:'html{font-size:32px!important}'});
+  await frames();
+  if (back) await page.goBack();
+  else await page.locator('#modal [data-action="close-modal"]:visible').first().tap();
+  await page.locator('#modal[open]').waitFor({state:'hidden'});
+  await frames();
+  assert.equal(page.url(),url);
+  assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).fontSize),'32px');
+  assert.equal(await page.locator('#hotel-3678 .current-card-selection').count(),0);
+  assert.ok(await button.evaluate(el=>el===document.activeElement));
+  assert.ok(await visible(),'the list action should clear the bottom navigation');
+  const y = await page.evaluate(()=>scrollY);
+  await page.evaluate(()=>scrollBy({top:-60,behavior:'instant'}));
+  await frames();
+  assert.equal(await page.evaluate(()=>scrollY),y-60);
+  assert.deepEqual(errors,[]);
+  await page.close();
+  console.log('PASS list return with enlarged text',width,back);
+}
+
+async function checkListGuards(browser) {
+  const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
+  await page.route('**/*',r=>r.abort());
+  await page.setContent(`<!doctype html><style>
+    body{margin:0;height:3000px;overflow-anchor:none}
+    #cards{padding-top:1200px}
+    .mobile-bottom{position:fixed;inset:auto 0 0;height:68px}
+    button{display:block;height:48px}
+    </style><div id="cards"><article class="hotel-card" id="hotel-1">
+      <button data-action="all-offers">Туры списком</button>
+    </article></div><footer class="mobile-bottom"></footer>`);
+  await page.addScriptTag({path:path.join(bundle,'visual-search/ui.js')});
+  for (const mode of ['selection','gesture','focus','same','visible','hidden']) {
+    const shift = await page.evaluate(async mode=>{
+      const button=document.querySelector('button');
+      const card=button.closest('article');
+      card.querySelector('section')?.remove();
+      document.documentElement.style.fontSize='16px';
+      scrollTo(0,800);
+      button.focus({preventScroll:true});
+      button.click();
+      if (mode!=='same') document.documentElement.style.fontSize='32px';
+      if (mode!=='visible') scrollTo(0,400);
+      if (mode==='focus') button.blur();
+      const start=scrollY;
+      dispatchEvent(new PopStateEvent('popstate'));
+      if (mode==='selection') card.insertAdjacentHTML('beforeend','<section class="current-card-selection"></section>');
+      if (mode==='gesture') dispatchEvent(new WheelEvent('wheel'));
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
+      return scrollY-start;
+    },mode);
+    assert.equal(shift,mode==='hidden'?84:0,mode);
+  }
+  await page.close();
+  console.log('PASS list return respects selection, gestures, focus and visible actions');
+}
+
 // The host restores the tapped hotel's original Y on history traversal.
 // A cheaper result arrives while the phone is turned. Check both directions
 // and leave the host in charge for mouse windows and wide tablets.
@@ -1349,6 +1427,9 @@ async function checkSelectionPrice(browser) {
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await checkListGuards(browser);
+    await checkListReturn(browser,390,844,true);
+    await checkListReturn(browser,430,932,false);
     await checkFilterClearance(browser);
     await checkBrief(browser,false,'Санкт-Петербург');
     await checkReturnCaption(browser);
