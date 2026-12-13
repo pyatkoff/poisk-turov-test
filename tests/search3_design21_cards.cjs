@@ -1182,29 +1182,37 @@ async function checkSelectionPrice(browser) {
   await page.route('**/*',route=>route.abort());
   await page.setContent(`<!doctype html><main id="cards" style="display:block">
     <section class="current-card-selection" data-selected-key="anex%3Aoffer">
-      <div class="card-selection-copy">Ваш выбор</div>
+      <div class="card-selection-copy"><strong>Ваш выбор
+        <span class="card-selection-hotel">· Отель на побережье</span></strong></div>
       <div class="card-selection-price"><span>Цена из поиска</span><strong></strong>
         <small>Проверка цены и условий — в деталях</small></div>
-      <button class="secondary">Продолжить выбор</button>
+      <button class="secondary" data-card-selection="true" data-action="offer"
+        data-key="anex%3Aoffer">Продолжить выбор <svg width="16" height="16"></svg></button>
       <div class="card-selection-trip">Перелёт — в деталях тура</div>
     </section></main>`);
   for (const css of ['styles.css','ui.css']) {
     await page.addStyleTag({path:path.join(bundle,'visual-search',css)});
   }
-  for (const [width,scale] of [[320,24],[320,32],[390,16],[430,24],[761,32],[1280,32]]) {
+  await page.addScriptTag({path:path.join(bundle,'visual-search/ui.js')});
+  for (const [width,scale] of [[320,24],[320,32],[390,16],[390,32],[430,24],[430,32],[760,32],[761,32],[1280,32]]) {
     await page.setViewportSize({width,height:850});
     for (const amount of ['123\u00a0000 ₽','12\u00a0345\u00a0678,99 ₽','Уточняется']) {
       const result = await page.evaluate(({width,scale,amount})=>{
         document.documentElement.style.fontSize = scale+'px';
         const panel = document.querySelector('.current-card-selection');
-        panel.style.width = Math.min(width-20,900)+'px';
-        const price = panel.querySelector('strong');
+        panel.style.width = Math.min(width-34,900)+'px';
+        const price = panel.querySelector('.card-selection-price strong');
         price.textContent = amount;
         const range = new Range();
         range.selectNodeContents(price);
-        const button = panel.querySelector('button').getBoundingClientRect();
+        const action = panel.querySelector('button');
+        const button = action.getBoundingClientRect();
         const rects = Array.from(range.getClientRects());
         return {
+          font:parseFloat(getComputedStyle(action).fontSize), height:button.height,
+          name:panel.querySelector('.card-selection-hotel').textContent,
+          full:button.width >= panel.clientWidth - 2 * parseFloat(getComputedStyle(panel).paddingLeft) - 1,
+          clipped:action.scrollWidth > action.clientWidth || action.scrollHeight > action.clientHeight,
           lines:new Set(rects.map(rect=>rect.top)).size,
           fits:price.scrollWidth<=price.clientWidth && panel.scrollWidth<=panel.clientWidth,
           clear:rects.every(rect=>rect.right<=button.left || rect.bottom<=button.top),
@@ -1213,6 +1221,11 @@ async function checkSelectionPrice(browser) {
       },{width,scale,amount});
       const label = [width,scale,amount,JSON.stringify(result)].join(' ');
       assert.ok(result.lines===1 && result.fits && result.clear,label);
+      if (width<=760) assert.ok(result.font>=scale*.875 && !result.clipped,label);
+      if (width<=430 && scale===32) assert.ok(result.stacked && result.full,label);
+      // The compact photo can make room for one 48px row on return.
+      if (width===390 && scale===32) assert.equal(result.height,48,label);
+      assert.equal(result.name,'Отель на побережье',label);
       if (width===390 && scale===16 && amount.startsWith('123')) assert.ok(!result.stacked,label);
       if (width===320 && amount.startsWith('123')) assert.ok(result.stacked,label);
     }

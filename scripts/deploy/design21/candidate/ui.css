@@ -1060,6 +1060,14 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
     }
     & > .secondary {
       min-width:0;
+      font-size:.875rem;
+      flex-basis:8rem;
+      overflow-wrap:anywhere;
+      padding:3px 8px;
+    }
+    /* Keep the action below the amount when the label needs the row. */
+    @container at21-selection (width < 16rem) {
+      & > .secondary { flex-basis:100%; }
     }
   }
   /* Leave space for the room description beside a long amount and button. */
