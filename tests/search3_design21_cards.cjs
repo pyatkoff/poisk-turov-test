@@ -1107,6 +1107,41 @@ async function checkResume(browser) {
   console.log('PASS resume action on return without moving the hotel');
 }
 
+async function checkHotelFacts(browser) {
+  const page=await browser.newPage({serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><main id="cards" style="display:block">
+    <article class="hotel-card">
+      <div class="hotel-info-top"><span class="hotel-popularity-badge">Популярный отель</span></div>
+      <div class="hotel-price"><button class="primary">Номера и цены</button></div>
+      <div class="hotel-more has-variants"><button class="card-all-offers">Туры списком</button></div>
+      <div class="hotel-facts">Wi-Fi</div>
+      <div class="card-minimum-offer"><strong>7 ночей</strong></div>
+    </article></main>`);
+  for (const css of ['styles.css','facts.css','ui.css']) {
+    await page.addStyleTag({path:path.join(bundle,'visual-search',css)});
+  }
+  for (const [width,scale] of [[320,32],[390,32],[320,16]]) {
+    await page.setViewportSize({width,height:width===320?568:844});
+    for (const matched of [false,true]) {
+      const boxes=await page.evaluate(({width,scale,matched})=>{
+        document.documentElement.style.fontSize=scale+'px';
+        document.querySelector('#cards').style.width=(width-20)+'px';
+        document.querySelector('.hotel-facts').classList.toggle('hotel-match-facts',matched);
+        return ['.hotel-card','.hotel-facts','.card-minimum-offer','.hotel-price','.hotel-more']
+          .map(s=>document.querySelector(s).getBoundingClientRect().toJSON());
+      },{width,scale,matched});
+      const [card,facts,offer,price,more]=boxes;
+      const note=JSON.stringify({width,scale,matched,boxes});
+      assert.ok(facts.height>0 && facts.top>=card.top && facts.bottom<=card.bottom,note);
+      assert.ok(offer.bottom<=price.top && more.height>0 && price.bottom<=more.top,note);
+      if (width===320 && scale===32 && !matched) assert.ok(more.bottom<=facts.top,note);
+      else assert.ok(facts.bottom<=offer.top,note);
+    }
+  }
+  await page.close();
+}
+
 async function checkHotelHeading(browser) {
   const page = await browser.newPage({serviceWorkers:'block'});
   await page.route('**/*',route=>route.abort());
@@ -1306,6 +1341,7 @@ async function checkSelectionPrice(browser) {
     await checkReturnCaption(browser);
     for (const mobile of [true,false]) await checkBrief(browser,mobile);
     await checkResume(browser);
+    await checkHotelFacts(browser);
     await checkHotelHeading(browser);
     await checkStartingPrice(browser);
     await checkSelectionPrice(browser);
