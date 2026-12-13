@@ -382,10 +382,11 @@
     fit.header = top;
     fit.scroll = scrollY;
     fit.edge = edge;
-    // Pause in the drawer layout. A wider window may fit the same selection again.
-    if (innerWidth <= 1100) return;
+    // With filters closed, use the available photo space on either side of the breakpoint.
     if (action.getBoundingClientRect().top < top) {
-      placed.above = abovePhoto(panel, action, top, innerHeight, fit.y);
+      const footer = document.querySelector('.mobile-bottom')?.getBoundingClientRect();
+      const bottom = footer?.height ? Math.min(innerHeight, footer.top) : innerHeight;
+      placed.above = abovePhoto(panel, action, top, bottom, fit.y);
     }
   }
 
