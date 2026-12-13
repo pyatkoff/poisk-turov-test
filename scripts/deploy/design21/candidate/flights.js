@@ -606,6 +606,23 @@
   }
 
   const selector = option + ', ' + summary;
+  // The host already groups thousands. Keep the currency and budget
+  // qualifier attached without replacing the status or its emphasis.
+  function groupQuoteAmounts(root) {
+    const dialog = root.closest?.('dialog[open]');
+    if (!dialog) return;
+    const scope = dialog.matches('.tour-dialog') && root.querySelector('#anex-package-status')
+      ? root.querySelector('p.quote-price-change[role="status"]')
+      : dialog.querySelector(':scope.application-dialog .anex-application-price');
+    if (!scope) return;
+    for (const el of scope.querySelectorAll(':scope > span, .anex-budget-warning, .anex-budget-warning > strong')) {
+      for (const node of el.childNodes) {
+        if (node.nodeType !== Node.TEXT_NODE) continue;
+        const text = node.data.replace(/(\d) (?=₽)/gu,'$1\u00a0').replace(/\(до (?=\d)/gu,'(до\u00a0');
+        if (text !== node.data) node.data = text;
+      }
+    }
+  }
   function draw(root = document.getElementById('modal-body')) {
     if (!root) return;
     if (root.matches?.(selector)) enhance(root);
@@ -614,6 +631,7 @@
       markReturnLegs(list);
       routeFilter(list);
     });
+    groupQuoteAmounts(root);
     duplicatePrices(root);
   }
   // The dialog has already restored its scroll position when the observer runs.

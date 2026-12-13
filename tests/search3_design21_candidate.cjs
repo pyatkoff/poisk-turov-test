@@ -212,6 +212,52 @@ async function checkSelectionSummary(browser) {
   console.log('PASS ANEX selection summary, refresh and provider isolation');
 }
 
+async function checkBudgetCurrency(browser) {
+  const page = await browser.newPage({viewport:{width:430,height:932},serviceWorkers:'block'});
+  await page.route('**/*', route => route.abort());
+  await page.setContent(`<!doctype html><html lang="ru"><meta charset="utf-8">
+    <style>body {font:16px Arial} dialog {width:360px} small {font-size:1em}</style>
+    <dialog open class="tour-dialog"><div id="modal-body">
+      <div id="anex-package-status"></div>
+      <p class="quote-price-change" role="status">
+        <span>В поиске 123 000 ₽ → после проверки 1 234 567,89 ₽</span>
+        <small class="anex-budget-warning"><strong>На 954 567,89 ₽ выше вашего бюджета</strong> (до 280 000 ₽).</small>
+      </p>
+    </div><div id="modal-footer"></div></dialog></html>`);
+  await page.addScriptTag({path:path.join(root,'candidate/flights.js')});
+  const result = await page.evaluate(() => {
+    const dialog = document.querySelector('dialog'), body = document.querySelector('#modal-body');
+    const warning = dialog.querySelector('small'), strong = warning.querySelector('strong');
+    const quote = dialog.querySelector('p');
+    const initial = quote.textContent;
+    const render = () => window.AnyTourFlights21.enhance(body);
+    render();
+    const stable = initial === quote.textContent && strong === warning.querySelector('strong');
+    const compare = quote.querySelector('span').textContent;
+    dialog.className = 'application-dialog';
+    const price = document.createElement('div');
+    price.className = 'anex-application-price';
+    document.querySelector('#modal-footer').append(price);
+    const locations = [price.parentNode,body].map(parent => {
+      parent.append(price);
+      price.innerHTML = '<small class="anex-budget-warning"><strong>На 1 000 ₽ выше бюджета</strong> (до 280 000 ₽).</small>';
+      render();
+      return price.textContent;
+    });
+    body.innerHTML = '<p class="quote-price-change" role="status"><span>Другая цена 100 ₽</span></p>';
+    dialog.className = 'tour-dialog';
+    render();
+    return {stable,compare,budget:warning.textContent,locations,other:body.textContent};
+  });
+  assert.ok(result.stable);
+  assert.equal(result.compare,'В поиске 123 000 ₽ → после проверки 1 234 567,89 ₽');
+  assert.equal(result.budget,'На 954 567,89 ₽ выше вашего бюджета (до 280 000 ₽).');
+  for (const text of result.locations) assert.equal(text,'На 1 000 ₽ выше бюджета (до 280 000 ₽).');
+  assert.equal(result.other,'Другая цена 100 ₽');
+  await page.close();
+  console.log('PASS currency, budget, repeated render and other provider isolation');
+}
+
 async function checkConfirmationTitle(browser) {
   const page = await browser.newPage({serviceWorkers:'block'});
   await page.route('**/*', route => route.abort());
@@ -396,6 +442,7 @@ async function checkStaySummary(browser) {
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await checkBudgetCurrency(browser);
     await checkConfirmationTitle(browser);
     await checkApplicationPrice(browser);
     await checkBudgetBreakdown(browser);
