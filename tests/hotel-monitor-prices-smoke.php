@@ -35,7 +35,7 @@ function hmp_sqlite_time(string $sql,string $now): string {
     return str_replace('NOW()',"'".$now."'",$sql);
 }
 $db=new PDO('sqlite::memory:');$db->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);
-$db->exec('CREATE TABLE tour_price_observations(id INTEGER,hotel_id INTEGER,departure_id INTEGER,country_id INTEGER,
+$db->exec('CREATE TABLE tour_price_observations(id INTEGER PRIMARY KEY,hotel_id INTEGER,departure_id INTEGER,country_id INTEGER,
  departure_date TEXT,nights INTEGER,adults INTEGER,children_count INTEGER,child_ages_signature TEXT,
  meal_id INTEGER,room_id INTEGER,room_type TEXT,operator_id INTEGER,currency TEXT,tour_id TEXT,
  observed_at TEXT,price REAL,fuel_charge REAL,search_id INTEGER,source TEXT)');
@@ -140,6 +140,27 @@ $add([0=>600107,1=>600010,14=>'current',15=>'2026-11-11 10:00:00',16=>110000]);
 $boundaryQuery->execute([600010,1,'2026-11-12','2027-10-31']);
 hmp_check(array_column($boundaryQuery->fetchAll(PDO::FETCH_ASSOC),'id')===[600102,600103,600107],
     '36h filtering preserves latest-exact then cheapest-three ranking');
+
+// Two observations of one product share a timestamp. Keep the larger ID
+// even when its price rose, then break equal hotel prices by time and ID.
+$add([0=>700001,1=>701,14=>'first',16=>1,18=>71]);
+$add([0=>700002,1=>701,14=>'first',16=>55000,18=>72]);
+$add([0=>700003,1=>701,14=>'second',16=>55000,18=>73]);
+$add([0=>700004,1=>701,14=>'third',16=>55000,18=>74]);
+$add([0=>700005,1=>701,14=>'fourth',15=>'2026-11-11 07:59:59',16=>55000,18=>75]);
+$add([0=>700006,1=>702,14=>'first',10=>null,11=>null,16=>2,17=>null,18=>76]);
+$multi=$db->prepare(hmp_sqlite_time(v2_hmp_offer_sql(3),'2026-11-11 10:00:00'));
+$multi->execute([702,703,701,1,'2026-11-12','2027-10-31']);
+$ranked=$multi->fetchAll(PDO::FETCH_ASSOC);
+hmp_check(array_column($ranked,'id')===[700004,700003,700002,700006]
+    && array_column($ranked,'hotel_rank')===[1,2,3,1]
+    && array_column($ranked,'exact_rank')===[1,1,1,1],
+    'stable ties and three offers per hotel, independent of input order');
+hmp_check(array_column($ranked,'search_id')===[74,73,72,76]
+    && array_column($ranked,'room_type')===['Standard','Standard','Standard',null]
+    && array_column($ranked,'fuel_charge')===[3000.0,3000.0,3000.0,null]
+    && array_column($ranked,'observation_age_seconds')===[7200,7200,7200,7200],
+    'each ranked observation retains its own fields, nulls and age');
 
 // TV43060 from the original 14 Nov saved response: two valid breakfasts followed
 // by a higher price with meal=NULL. A bad third offer must not poison the minimum.
