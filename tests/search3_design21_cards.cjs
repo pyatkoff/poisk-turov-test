@@ -859,6 +859,38 @@ async function checkBrief(browser, mobile, origin='Москва') {
     await page.setViewportSize({width:1280,height:720});
     await jump.evaluate(style=>style.remove());
     await resume();
+    // On a single column the previous hotels can push the selection a
+    // screen down. Keep the same action available in both layouts.
+    const column = await page.addStyleTag({content:`
+      html { overflow-anchor:none; }
+      @media(max-width:760px) {
+        #cards { width:calc(100% - 24px) !important; padding-top:2300px !important; }
+        .mobile-bottom { display:block; position:fixed; inset:auto 0 0; height:80px; }
+      }
+    `});
+    const checkAction = async width=>{
+      await page.setViewportSize({width,height:720});
+      await measure();
+      const state = await page.evaluate(()=>{
+        const action = document.querySelector('[data-card-selection]');
+        const r = action.getBoundingClientRect();
+        const header = document.querySelector('#compact-search').getBoundingClientRect();
+        const footer = document.querySelector('.mobile-bottom').getBoundingClientRect();
+        return {top:r.top,bottom:r.bottom,header:header.bottom,limit:footer.height ? footer.top : innerHeight,
+          hit:[2,r.height/2,r.height-2].every(y=>action.contains(document.elementFromPoint(r.x+r.width/2,r.top+y)))};
+      });
+      assert.ok(state.hit && state.top>=state.header && state.bottom<=state.limit,JSON.stringify({width,state}));
+    };
+    await checkAction(760);
+    await checkAction(1100);
+    await checkAction(760);
+    const held = await page.evaluate(()=>scrollY);
+    await page.mouse.click(6,500);
+    await page.setViewportSize({width:1280,height:720});
+    assert.equal((await measure()).stable[0],held);
+    await column.evaluate(style=>style.remove());
+    await page.evaluate(y=>scrollTo({top:y,behavior:'instant'}),resumed.stable[0]);
+    await resume();
     // A gesture in the drawer layout cancels the pending restoration.
     await page.setViewportSize({width:1100,height:720});
     assert.ok((await measure()).visible);
