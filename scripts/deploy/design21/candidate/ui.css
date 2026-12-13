@@ -420,6 +420,8 @@
   /* Keep a wrapped location compact enough to resume above the photo
      on short phones, without reducing the type or the tap target. */
   @container at21-hotels (width < 10rem) {
+    /* Keep filter matches above the offer. General amenities follow both actions. */
+    #cards .hotel-card > .hotel-facts:not(.hotel-match-facts) { order:6; }
     #cards .hotel-info-top:has(> .rating-block) {
       padding-top:7px;
       & .hotel-location { line-height:1.25; }
