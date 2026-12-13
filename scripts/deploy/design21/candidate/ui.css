@@ -1069,6 +1069,11 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
     @container at21-selection (width < 16rem) {
       & > .secondary { flex-basis:100%; }
     }
+    /* A two-line label would disappear under the header on return. */
+    @container at21-selection (width < 10rem) {
+      & > .secondary { font-size:max(14px,9cqi); }
+      & > .secondary > svg { display:none; }
+    }
   }
   /* Leave space for the room description beside a long amount and button. */
   @media (width > 760px) {

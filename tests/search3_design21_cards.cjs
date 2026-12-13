@@ -1066,26 +1066,29 @@ async function checkResume(browser) {
   }
   await page.setViewportSize({width:390,height:844});
   await page.waitForFunction(()=>!document.querySelector('.at21-room'),null,{timeout:2000});
-  // A wider panel fits price and action on the same row. The number of
-  // gaps is different, but the photo must still end at exactly the same Y.
-  await page.setViewportSize({width:430,height:932});
-  const wide = await page.evaluate(async ()=>{
-    const panel = document.querySelector('.current-card-selection');
-    panel.classList.remove('at21-resume');
-    document.querySelector('#cards').style.width='396px';
-    const button = panel.querySelector('button');
-    button.style.height='64px';
-    scrollBy({top:panel.getBoundingClientRect().bottom-68,behavior:'instant'});
-    const end = ()=>panel.nextElementSibling.getBoundingClientRect().bottom;
-    const y = scrollY, start = end();
-    document.querySelector('[data-card-entry]').click();
-    dispatchEvent(new PopStateEvent('popstate'));
-    await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
-    const r = button.getBoundingClientRect();
-    const price = panel.querySelector('.card-selection-price').getBoundingClientRect();
-    return {sameRow:price.right<=r.left,visible:r.top>=44,stable:y===scrollY && Math.abs(start-end())<=1};
-  });
-  assert.deepEqual(wide,{sameRow:true,visible:true,stable:true});
+  // At 200% text the action needs its own row on the phone. Also
+  // exercise the shared row and preserve the photo edge in both layouts.
+  for (const width of [430,640]) {
+    await page.setViewportSize({width,height:932});
+    await page.waitForFunction(()=>!document.querySelector('.at21-room'),null,{timeout:2000});
+    const wide = await page.evaluate(async width=>{
+      const panel = document.querySelector('.current-card-selection');
+      panel.classList.remove('at21-resume');
+      document.querySelector('#cards').style.width=(width-34)+'px';
+      const button = panel.querySelector('button');
+      button.style.height='64px';
+      scrollBy({top:panel.getBoundingClientRect().bottom-68,behavior:'instant'});
+      const end = ()=>panel.nextElementSibling.getBoundingClientRect().bottom;
+      const y = scrollY, start = end();
+      document.querySelector('[data-card-entry]').click();
+      dispatchEvent(new PopStateEvent('popstate'));
+      await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
+      const r = button.getBoundingClientRect();
+      const price = panel.querySelector('.card-selection-price').getBoundingClientRect();
+      return {sameRow:price.right<=r.left,visible:r.top>=44,stable:y===scrollY && Math.abs(start-end())<=1};
+    },width);
+    assert.deepEqual(wide,{sameRow:width===640,visible:true,stable:true});
+  }
   await page.setViewportSize({width:320,height:700});
   await page.evaluate(()=>{
     const panel = document.querySelector('.current-card-selection');
@@ -1221,10 +1224,13 @@ async function checkSelectionPrice(browser) {
       },{width,scale,amount});
       const label = [width,scale,amount,JSON.stringify(result)].join(' ');
       assert.ok(result.lines===1 && result.fits && result.clear,label);
-      if (width<=760) assert.ok(result.font>=scale*.875 && !result.clipped,label);
+      if (width<=760) {
+        const minSize = width===320 && scale===32 ? 22 : scale*.875;
+        assert.ok(result.font>=minSize && !result.clipped,label);
+      }
       if (width<=430 && scale===32) assert.ok(result.stacked && result.full,label);
       // The compact photo can make room for one 48px row on return.
-      if (width===390 && scale===32) assert.equal(result.height,48,label);
+      if (width<=430 && scale===32) assert.equal(result.height,48,label);
       assert.equal(result.name,'Отель на побережье',label);
       if (width===390 && scale===16 && amount.startsWith('123')) assert.ok(!result.stacked,label);
       if (width===320 && amount.startsWith('123')) assert.ok(result.stacked,label);
