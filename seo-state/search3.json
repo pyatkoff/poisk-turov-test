@@ -1,18 +1,14 @@
 {
   "lane": "search3",
   "last": {
-    "deadline_utc": "2026-12-13T00:51:53+00:00",
-    "elapsed_s": 146,
-    "finish_utc": "2026-12-13T00:48:19+00:00",
-    "lag_s": 113,
-    "over_budget": false,
-    "result": "search3:9a6a925df5c14bcdc12b8b027a5a01f955d53a4f412fcfdf5c71110a391fbbef:16646382076. 49043774432: 1589 TVID, 1521 URL, 68 HOLD. TV108→3, TV502→230. 6084 офлайн OK. 44 сброса дат (было 33, +27 −16) #5486. Без живой выдачи.",
-    "run": "worker-121bf5e77d0489135f4a5302e2ac435f",
-    "slot": 1797122640,
-    "start_utc": "2026-12-13T00:45:53+00:00",
-    "started": 1797122753,
-    "status": "done",
-    "task": "search3:9a6a925df5c14bcdc12b8b027a5a01f955d53a4f412fcfdf5c71110a391fbbef:16646382076"
+    "deadline_utc": "2026-12-13T03:54:27+00:00",
+    "lag_s": 267,
+    "run": "worker-7eee5e9cc67e0277537baf55186bc1f8",
+    "slot": 1797133440,
+    "start_utc": "2026-12-13T03:48:27+00:00",
+    "started": 1797133707,
+    "status": "running",
+    "task": "search3:9a6a925df5c14bcdc12b8b027a5a01f955d53a4f412fcfdf5c71110a391fbbef:16652958196"
   },
   "seen": [
     "bc0186d46927deaac8628729fdefe9f61d92e0a23442b93cc398599830782473",
