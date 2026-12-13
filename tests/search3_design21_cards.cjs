@@ -1110,7 +1110,10 @@ async function checkResume(browser) {
 async function checkHotelHeading(browser) {
   const page = await browser.newPage({serviceWorkers:'block'});
   await page.route('**/*',route=>route.abort());
-  await page.setContent(`<!doctype html><main id="cards" style="display:block">
+  await page.route(/^https:\/\/fixture\.invalid\/assets\/inter-(?:latin|cyrillic(?:-ext)?)\.woff2$/,route=>
+    route.fulfill({path:path.join(bundle,'visual-search','assets',path.basename(route.request().url())),
+      headers:{'Access-Control-Allow-Origin':'*'}}));
+  await page.setContent(`<!doctype html><base href="https://fixture.invalid/"><main id="cards" style="display:block">
     <div class="hotel-info-top"><div>
       <span class="hotel-popularity-badge">Топ 500</span>
       <h3><button data-action="hotel-details"><span class="hotel-card-name">Отель на побережье 4</span><svg class="icon"></svg></button></h3>
@@ -1122,8 +1125,9 @@ async function checkHotelHeading(browser) {
   for (const css of ['styles.css','ui.css']) {
     await page.addStyleTag({path:path.join(bundle,'visual-search',css)});
   }
+  await page.evaluate(()=>document.fonts.ready.then(()=>true));
   for (const width of [320,390,430]) {
-    await page.setViewportSize({width,height:850});
+    await page.setViewportSize({width,height:width===320?568:850});
     for (const [scale,stars,badge] of [[32,true,false],[32,false,true],[32,true,true],[16,true,false]]) {
       const boxes = await page.evaluate(({width,scale,stars,badge})=>{
         document.documentElement.style.fontSize=scale+'px';
@@ -1144,6 +1148,12 @@ async function checkHotelHeading(browser) {
       if (stars) assert.ok(category.right<=rating.left && category.top<rating.bottom,note);
       assert.ok(location.top>=rating.bottom && title.top>=location.bottom,note);
       assert.ok(title.width>=heading.width-36 && location.width>=heading.width-36,note);
+      if (width===320 && stars && !badge) {
+        // With the room action centred at 568px, a taller heading pushes
+        // the resume button past the 54px available above the gallery.
+        assert.ok(heading.height<=260,note);
+        assert.ok(location.height>=3*26 && title.height>=2*38,note);
+      }
       if (badge) assert.ok(popular.top>=title.bottom && popular.bottom<=heading.bottom+1,note);
     }
   }
