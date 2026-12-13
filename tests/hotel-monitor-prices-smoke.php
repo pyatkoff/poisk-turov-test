@@ -55,6 +55,21 @@ $add([0=>10,16=>6,1=>33536]); // same integer in another namespace is not inferr
 $sql=hmp_sqlite_time(v2_hmp_offer_sql(1),'2026-11-11 10:00:00');
 $q=$db->prepare($sql);$q->execute([212,1,'2026-11-12','2027-10-31']);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
 hmp_check(array_column($rows,'price')===[110000.0,120000.0,200000.0],'cheapest exact products; no stale/future/other-source/party/city leakage');
+// The final lookup must preserve both ranks, the winning row's metadata and its age.
+// Use two hotels, the same product key apart from hotel, and a tie on observation time.
+$db->exec('SAVEPOINT ranked_lookup');
+$add([0=>11001,1=>99991,16=>50000,17=>100,18=>111]);
+$add([0=>11002,1=>99991,16=>60000,17=>null,18=>222]);
+$add([0=>11003,1=>99992,16=>60000,17=>200,18=>333]);
+$multi=$db->prepare(hmp_sqlite_time(v2_hmp_offer_sql(2),'2026-11-11 10:00:00'));
+$multi->execute([99992,99991,1,'2026-11-12','2027-10-31']);
+$winners=$multi->fetchAll(PDO::FETCH_ASSOC);
+hmp_check(array_column($winners,'id')===[11002,11003] && array_column($winners,'search_id')===[222,333]
+    && array_column($winners,'fuel_charge')===[null,200.0] && array_column($winners,'hotel_rank')===[1,1]
+    && array_column($winners,'exact_rank')===[1,1] && array_column($winners,'observation_age_seconds')===[7200,7200],
+    'full rows, ranks and ages from the winning primary keys only');
+$db->exec('ROLLBACK TO ranked_lookup');
+$db->exec('RELEASE ranked_lookup');
 $offer=v2_hmp_offer($rows[0],'2026-11-11T10:00:00Z');
 hmp_check($offer['price']===110000.0 && $offer['fuelCharge']===3000.0,'fuel not added twice');
 hmp_check(!$offer['currentPriceVerified']&&!$offer['fullPackagePriceVerified']&&$offer['fuelIncluded']===null,'listing never promoted to final total');
