@@ -545,6 +545,32 @@
 #search-form.search-form-next #inline-search-budget .budget-feedback {
   font-size:max(16px,.8125rem);
 }
+/* Let the two price caps share a row when their labels fit.
+   Keep the no-limit option and both actions free to wrap. */
+@media (max-width:760px) {
+  #search-form.search-form-next #inline-search-budget {
+    container:at21-budget / inline-size;
+    padding:8px;
+  }
+  @container at21-budget (width < 18rem) {
+    #search-form.search-form-next #inline-search-budget .form-row {
+      margin-block:10px;
+    }
+    #search-form.search-form-next #inline-search-budget .form-row .input {
+      margin-top:0;
+    }
+    #search-form.search-form-next #inline-search-budget .budget-presets .chip {
+      padding-inline:4px;
+    }
+    #search-form.search-form-next #inline-search-budget .budget-feedback {
+      padding:8px;
+      margin-top:10px;
+    }
+    #search-form.search-form-next #inline-search-budget :is(#budget-preview,.budget-price-note) {
+      line-height:1.35;
+    }
+  }
+}
 @media (max-width:760px) {
   #search-form.search-form-next .search-secondary {
     container:at21-options / inline-size;

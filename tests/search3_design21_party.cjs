@@ -78,6 +78,27 @@ async function check(browser,width,height,scale) {
   await page.addStyleTag({content:'html{font-size:'+scale+'px!important}'});
   const initial = await card.getAttribute('id'), initialUrl = page.url();
   await first('[data-action="edit-search"]:visible,[data-action="top"]:visible').tap();
+  if (width===390 && scale===32) {
+    await first('#quick-budget').tap();
+    const budget = first('#inline-search-budget');
+    await budget.locator('#budget-min').fill('');
+    await budget.locator('#budget-max').fill('1');
+    const recovery = budget.locator('#budget-recovery');
+    assert.ok(await recovery.isVisible());
+    await page.evaluate(()=>document.fonts.ready.then(()=>true));
+    const caps = await budget.locator('[data-action="budget-preset"]').evaluateAll(elements=>
+      elements.slice(0,2).map(el=>{
+        const {left,right,top,height} = el.getBoundingClientRect();
+        return {left,right,top,height,overflow:el.scrollWidth-el.clientWidth};
+      }));
+    assert.equal(caps[0].top,caps[1].top,'both price caps should fit on the first row');
+    assert.ok(caps[1].left-caps[0].right>=8);
+    assert.ok(caps.every(c=>c.height>=44 && c.overflow<=1));
+    await budget.locator('[data-action="budget-preset"][data-value="200000"]').tap();
+    assert.ok(await recovery.isHidden());
+    assert.match(await budget.locator('[data-action="apply-budget"]').innerText(),/отел/);
+    await tap('cancel-inline-search-picker');
+  }
   await tap('guests');
   const count = first('#inline-children');
   const age = i=>first('[data-inline-child-age="'+i+'"]');
@@ -165,6 +186,6 @@ async function check(browser,width,height,scale) {
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
-    for (const size of [[320,568,32],[390,844,16],[568,320,16],[320,568,20],[430,932,20]]) await check(browser,...size);
+    for (const size of [[390,844,32],[320,568,32],[390,844,16],[568,320,16],[320,568,20],[430,932,20]]) await check(browser,...size);
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
