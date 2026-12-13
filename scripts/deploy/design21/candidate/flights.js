@@ -23,17 +23,17 @@
     return rows;
   }
 
-  // The labels are free text. Emphasize literal differences within one leg
+  // The labels are free text. Compare only literal suffixes within one leg
   // without asserting a transfer, airport identity or a change of terminal.
   function compareCodes(arrival, departure) {
     const code = /(?:^|\s)([A-Z]{3})$/u;
     const left = arrival.textContent.match(code)?.[1];
     const right = departure.textContent.match(code)?.[1];
-    if (!left || !right || left === right) return;
+    if (!left || !right) return;
     for (const field of [arrival, departure]) {
       const text = field.firstChild;
       const mark = document.createElement('span');
-      mark.className = 'at21-code';
+      mark.className = left === right ? 'at21-via' : 'at21-code';
       mark.append(text.length === 3 ? text : text.splitText(text.length - 3));
       field.append(mark);
     }
@@ -62,6 +62,7 @@
     // Split the actual source into inline runs, so textContent and the accessible
     // name remain complete. No duplicate/hidden copy of the itinerary.
     const group = document.createDocumentFragment();
+    const joinedCode = /[\u00a0\u202f][A-Z]{3}(?:\s|$)/u.test(source.data);
     let remaining = source;
     let arrival;
     for (const fields of rows) {
@@ -89,6 +90,15 @@
         row.append(field);
       });
       group.append(row);
+    }
+    // A non-breaking space can force an emergency wrap inside the code.
+    // Keep the original separator and any comparison mark intact.
+    if (joinedCode) {
+      for (const field of group.querySelectorAll('.at21-origin,.at21-destination')) {
+        if (!/[\u00a0\u202f][A-Z]{3}$/u.test(field.textContent)) continue;
+        const code = field.lastElementChild || field.firstChild.splitText(field.firstChild.length - 3);
+        field.insertBefore(document.createElement('wbr'), code);
+      }
     }
     host.append(group);
     host.classList.add('at21-leg');
@@ -581,10 +591,16 @@
         }
         stale.delete(note);
         const label = direction + ' · ' + caption;
-        if (note.dataset.at21Middle !== label) note.dataset.at21Middle = label;
+        if (note.dataset.at21Middle !== label) {
+          note.dataset.at21Middle = label;
+          note.dataset.at21Short = direction + ' · ' + caption.replace('Вариант ', '№');
+        }
       }
     }
-    for (const note of stale) delete note.dataset.at21Middle;
+    for (const note of stale) {
+      delete note.dataset.at21Middle;
+      delete note.dataset.at21Short;
+    }
   }
 
   // In stacked itineraries the option heading may be a screen above
@@ -606,6 +622,23 @@
   }
 
   const selector = option + ', ' + summary;
+  // The host already groups thousands. Keep the currency and budget
+  // qualifier attached without replacing the status or its emphasis.
+  function groupQuoteAmounts(root) {
+    const dialog = root.closest?.('dialog[open]');
+    if (!dialog) return;
+    const scope = dialog.matches('.tour-dialog') && root.querySelector('#anex-package-status')
+      ? root.querySelector('p.quote-price-change[role="status"]')
+      : dialog.querySelector(':scope.application-dialog .anex-application-price');
+    if (!scope) return;
+    for (const el of scope.querySelectorAll(':scope > span, .anex-budget-warning, .anex-budget-warning > strong')) {
+      for (const node of el.childNodes) {
+        if (node.nodeType !== Node.TEXT_NODE) continue;
+        const text = node.data.replace(/(\d) (?=₽)/gu,'$1\u00a0').replace(/\(до (?=\d)/gu,'(до\u00a0');
+        if (text !== node.data) node.data = text;
+      }
+    }
+  }
   function draw(root = document.getElementById('modal-body')) {
     if (!root) return;
     if (root.matches?.(selector)) enhance(root);
@@ -614,6 +647,7 @@
       markReturnLegs(list);
       routeFilter(list);
     });
+    groupQuoteAmounts(root);
     duplicatePrices(root);
   }
   // The dialog has already restored its scroll position when the observer runs.
@@ -1359,10 +1393,81 @@
     },true);
     return restoreRoomReturn;
   }
+  // Docking the quote can cover the field being read even as the viewport
+  // grows. Record only the scroll geometry, and inspect controls once per move.
+  function followApplication(body, dialog) {
+    let reading, docked;
+    const current = width => dialog.matches('.application-dialog[open]') &&
+      innerWidth === width && (window.visualViewport?.scale || 1) <= 1.01 &&
+      !body.contains(document.activeElement);
+    body.addEventListener('scroll',()=>{
+      reading = null;
+      if (docked && body.scrollTop !== docked.top) docked = null;
+      if (innerWidth > 760 || !dialog.matches('.application-dialog[open]')) return;
+      const price = body.lastElementChild;
+      if (price?.matches('.anex-application-price') && body.scrollTop > 0) {
+        const top = body.scrollTop, height = body.clientHeight;
+        reading = {price,top,height,width:innerWidth,end:Math.abs(body.scrollHeight-height-top)<=1};
+      }
+    },{passive:true});
+    return records=>{
+      // Only resume an already read total. Reaching the last form field
+      // while the price is pinned does not mean the user read the warning.
+      if (docked && records.some(r=>r.target===body)) {
+        const {price,top,width} = docked;
+        docked = null;
+        if (current(width) && body.scrollTop === top && body.lastElementChild === price) {
+          const warning = price.querySelector('.anex-budget-warning');
+          const bounds = body.getBoundingClientRect();
+          if (warning && price.getBoundingClientRect().height <= bounds.height &&
+              warning.getBoundingClientRect().bottom > bounds.bottom) body.scrollTop = body.scrollHeight;
+        }
+      }
+      if (!reading || !records.some(r=>r.target===body && [...r.removedNodes].includes(reading.price))) return;
+      const {price,top,height,width,end} = reading;
+      reading = null;
+      if (!current(width) || price.parentElement?.id !== 'modal-footer' || !dialog.contains(price)) return;
+      // Moving the total can clamp scrollTop. Remember the new position
+      // before the field guard rejects that clamp as a changed scroll.
+      if (end && price.querySelector('.anex-budget-warning')) {
+        const limit = Math.max(0,body.scrollHeight-body.clientHeight);
+        if (Math.abs(body.scrollTop-Math.min(top,limit))<=1) docked = {price,top:body.scrollTop,width};
+        return;
+      }
+      if (body.scrollTop !== top) return;
+      const view = body.getBoundingClientRect();
+      if (view.height >= height) return;
+      let best, distance = height / 6;
+      for (const field of body.querySelectorAll('input[name="name"],input[name="phone"],textarea[name="comment"],input[name="consent"]')) {
+        const rect = field.getBoundingClientRect();
+        if (!rect.height || rect.top < view.top || rect.bottom > view.top + height) continue;
+        const center = rect.top + rect.height / 2 - view.top;
+        const delta = Math.abs(center - height / 2);
+        if (delta < distance) {
+          best = {field,center,rect};
+          distance = delta;
+        }
+      }
+      if (best && best.rect.bottom > view.bottom && best.rect.height <= view.height) {
+        // Keep the optional comment's label with the field when possible.
+        // For a manually enlarged field, preserve its lower edge first.
+        const label = best.field.matches('textarea[name="comment"]') && best.field.closest('label');
+        const top = label && label.getBoundingClientRect().top;
+        if (label && top >= view.top && top < best.rect.top) {
+          const center = (top + best.rect.bottom - view.top - view.bottom) / 2;
+          body.scrollTop += Math.max(center, Math.ceil(best.rect.bottom - view.bottom));
+        } else {
+          body.scrollTop += best.center - view.height / 2;
+        }
+      }
+    };
+  }
+
   function mount() {
     const body = document.getElementById('modal-body');
     if (!body) return;
     const dialog = body.closest('dialog');
+    const restoreField = dialog && followApplication(body,dialog);
     const restoreRoom = dialog && guardRoomTouches(body,dialog);
     // Measurements are local to one layout and route filter.
     const resetTail = ()=>dialog?.querySelector('.footer-total.at21-tail')?.classList.remove('at21-tail');
@@ -1451,6 +1556,7 @@
     // Search3 replaces the contents of #modal-body on every quote or dialog change.
     // Observe just this boundary, never the whole search results tree.
     new MutationObserver(records=>{
+      restoreField?.(records);
       // A pressed room can stay connected while a sibling disappears.
       const roomsChanged = records.some(r=>r.target.matches?.('.hotel-room-cards'));
       if (!roomsChanged && !records.some(r=>r.target===body || [...r.addedNodes].some(n=>n.nodeType===1&&

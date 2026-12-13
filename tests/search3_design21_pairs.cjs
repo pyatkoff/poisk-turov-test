@@ -27,6 +27,97 @@ function row(id, flight, price, outbound = out) {
   </label>`;
 }
 
+async function joinedCodes(browser) {
+  const page = await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  const direct = back.replace('Москва SVO','Стамбул\u00a0SAW');
+  const transfer = different.replaceAll('Стамбул ','Стамбул\u202f');
+  await page.setContent(`<!doctype html><html lang="ru"><main id="modal-body">
+    <div class="anex-package-options">${row(1,back,'')}${row(2,direct,'',transfer)}</div>
+    <div class="flight-summary"><div id="anex-package-status"></div>
+      <p><strong>Туда</strong><br>${transfer}</p></div>
+    <div class="application-dialog"><details class="summary-flight-details" open>
+      <summary>Перелёт</summary><p><strong>Обратно</strong><br>${direct}</p>
+    </details></div></main></html>`);
+  await page.addStyleTag({content:`.at21-origin,.at21-destination {
+    display:block; font:22px Arial; overflow-wrap:anywhere; width:var(--column);
+  }`});
+  await page.addScriptTag({path:path.join(assets,'flights.js')});
+  const option = page.locator('.anex-pair-option').last();
+  await page.evaluate(()=>window.AnyTourFlights21.enhance(document));
+  assert.deepEqual(await option.locator('.flight-option-leg').allTextContents(),[transfer,direct]);
+  assert.deepEqual(await option.locator('.at21-code').allTextContents(),['SAW','IST']);
+  const summaries = page.locator('p.at21-leg');
+  assert.deepEqual(await summaries.allTextContents(),['Туда'+transfer,'Обратно'+direct]);
+  assert.equal(await summaries.locator('.at21-code,.at21-via').count(),0);
+  const splits = await page.locator('.at21-origin,.at21-destination').evaluateAll(fields=>{
+    const errors = [];
+    for (const width of [110,120,130,140,150,160]) {
+      document.body.style.setProperty('--column',width+'px');
+      for (const field of fields) {
+        if (!field.textContent.startsWith('Стамбул')) continue;
+        const text = field.lastChild.nodeType === Node.TEXT_NODE ? field.lastChild : field.lastChild.lastChild;
+        const code = document.createRange();
+        code.setStart(text,text.length-3);
+        code.setEnd(text,text.length);
+        if (code.getClientRects().length !== 1 || field.scrollWidth > width+1)
+          errors.push([field.textContent,width]);
+      }
+    }
+    return errors;
+  });
+  assert.deepEqual(splits,[]);
+  await option.locator('.at21-destination').last().click();
+  assert.ok(await option.locator('input').isChecked());
+  await page.close();
+  console.log('PASS joined airport codes stay intact on direct and connecting flights');
+}
+
+async function compareStops(browser) {
+  const page = await browser.newPage({viewport:{width:1280,height:720},serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  const other = out.replaceAll('Стамбул IST','Стамбул\u00a0SAW');
+  const onward = out + ' / Jet · SU 902 · 23:55 · 01:25+1 · Анталья AYT · Сочи AER';
+  const legs = [out,other,different,incomplete,back,onward,out.replaceAll('IST','(IST)')];
+  await page.setContent(`<!doctype html><html lang="ru"><div class="tour-dialog">
+    <main id="modal-body"><div class="flight-summary">
+      <fieldset class="flight-options anex-package-options">
+        ${legs.map((leg,i)=>row(i+1,back,'',leg)).join('')}
+      </fieldset>
+    </div></main></div></html>`);
+  for (const file of ['styles.css','mobile-controls-v1.css','ui.css','flights.css']) {
+    await page.addStyleTag({path:path.join(assets,file)});
+  }
+  const options = page.locator('.anex-pair-option');
+  await page.addScriptTag({path:path.join(assets,'flights.js')});
+  await options.first().locator('.at21-leg').first().waitFor();
+  const via = options.locator('.at21-via');
+  const codes = ['IST','IST','SAW','SAW','IST','IST','AYT','AYT'];
+  assert.deepEqual(await via.allTextContents(),codes);
+  assert.deepEqual(await options.locator('.at21-code').allTextContents(),['SAW','IST']);
+  const outbound = options.locator('.flight-option-caption + .anex-package-leg .flight-option-leg');
+  assert.deepEqual(await outbound.allTextContents(),legs);
+  const summary = page.locator('.flight-summary');
+  for (const width of [831,832,960]) {
+    await summary.evaluate((el,w)=>{el.style.width=w+'px';},width);
+    const states = await via.evaluateAll(nodes=>nodes.map(e=>({
+      weight:getComputedStyle(e).fontWeight, original:getComputedStyle(e.parentElement).fontWeight,
+      background:getComputedStyle(e).backgroundColor, lines:e.getClientRects().length
+    })));
+    for (const state of states) {
+      assert.equal(state.weight,width>=832?'650':state.original);
+      assert.equal(state.background,'rgba(0, 0, 0, 0)');
+      assert.equal(state.lines,1);
+    }
+  }
+  await via.nth(2).click();
+  assert.equal(await page.locator('input:checked').inputValue(),'2');
+  await page.evaluate(()=>window.AnyTourFlights21.enhance(document.querySelector('#modal-body')));
+  assert.deepEqual(await via.allTextContents(),codes);
+  await page.close();
+  console.log('PASS adjacent connection codes and column threshold');
+}
+
 async function check(browser, width, height, size, columns) {
   const page = await browser.newPage({viewport:{width,height}, serviceWorkers:'block'});
   const errors = [];
@@ -148,12 +239,12 @@ async function check(browser, width, height, size, columns) {
   await page.close();
 }
 
-async function middle(browser) {
-  const page = await browser.newPage({viewport:{width:932,height:430},serviceWorkers:'block'});
+async function middleFixture(browser,viewport,size) {
+  const page = await browser.newPage({viewport,serviceWorkers:'block'});
   await page.route('**/*',route=>route.abort());
   const triple = different.replace('16:00 · 17:20','23:15 · 00:35+1')+' / '+back;
   const long = triple.replace('Sky','Длинное название перевозчика');
-  await page.setContent(`<!doctype html><html lang="ru"><style>html{font-size:24px!important}</style>
+  await page.setContent(`<!doctype html><html lang="ru"><style>html{font-size:${size}px!important}</style>
     <div class="tour-dialog"><main id="modal-body"><div class="flight-summary">
     <fieldset class="flight-options anex-package-options">
       ${row(1,back,'',out)}
@@ -168,6 +259,188 @@ async function middle(browser) {
   const pair = rows.nth(1);
   await pair.locator('.at21-segment').first().waitFor();
   await rows.first().evaluate(el=>{el.hidden=true;});
+  return {page,rows,pair,triple};
+}
+
+async function phoneMiddle(browser) {
+  const {page,rows,pair,triple} = await middleFixture(browser,{width:430,height:932},32);
+  const notes = pair.locator('.at21-middle-note');
+  assert.equal(await notes.count(),2);
+  for (const width of [280,288,298,338,368,380,392,450,512,513]) {
+    await pair.locator('.at21-leg').evaluateAll((legs,w)=>{
+      for (const leg of legs) leg.style.width=w+'px';
+    },width);
+    const layout = await notes.evaluateAll(nodes=>nodes.map(note=>{
+      const segment = note.closest('.at21-segment');
+      const rect = selector=>segment.querySelector(selector).getBoundingClientRect();
+      const box = note.getBoundingClientRect();
+      const text = getComputedStyle(note,'::after').content;
+      const clear = box.top>=rect('.at21-to-time').bottom &&
+        box.bottom<=rect('.at21-destination').top && note.scrollWidth<=note.clientWidth+1 &&
+        note.scrollHeight<=note.clientHeight+1;
+      const height = segment.getBoundingClientRect().height;
+      const label = note.dataset.at21Middle;
+      delete note.dataset.at21Middle;
+      const same = segment.getBoundingClientRect().height===height;
+      note.dataset.at21Middle=label;
+      return {text,clear,same};
+    }));
+    assert.ok(layout.every(r=>r.same && (r.text==='none' || r.clear)),JSON.stringify({width,layout}));
+    if (width===298 || width===338) {
+      assert.ok(layout[0].text.includes('Туда · Вариант 40') &&
+        layout[1].text.includes('Обратно · Вариант 40'),JSON.stringify({width,layout}));
+      await notes.first().click();
+      assert.equal(await page.locator('input:checked').inputValue(),'40');
+    }
+    if (width===392 || width===450 || width===512) {
+      assert.ok(layout[0].text.includes('Туда · №40') &&
+        layout[1].text.includes('Обратно · №40'),JSON.stringify({width,layout}));
+    }
+    if (width<288 || width>512) assert.ok(layout.every(r=>r.text==='none'));
+  }
+  // At 175% the date fits one line on a 430px phone. A different
+  // selected pair must not supply the caption after a list refresh.
+  await page.evaluate(()=>document.documentElement.style.setProperty('font-size','28px','important'));
+  await pair.locator('.at21-leg').evaluateAll(legs=>legs.forEach(el=>el.style.width='342px'));
+  const labels = () => notes.evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n,'::after').content));
+  await rows.last().locator('input').check();
+  for (const caption of ['Вариант 24','Вариант 88','Другой маршрут']) {
+    await pair.evaluate((el,value)=>{
+      el.querySelector('.flight-option-caption strong').textContent=value;
+      window.AnyTourFlights21.enhance();
+    },caption);
+    if (caption==='Другой маршрут') {
+      assert.deepEqual(await labels(),['none','none']);
+      assert.equal(await pair.locator('[data-at21-short]').count(),0);
+    } else {
+      const ids=await labels();
+      assert.ok(ids[0].includes('Туда · №'+caption.slice(-2)) &&
+        ids[1].includes('Обратно · №'+caption.slice(-2)));
+      if (caption==='Вариант 24') {
+        assert.equal(await page.locator('input:checked').inputValue(),'3');
+        await notes.last().click();
+        assert.equal(await page.locator('input:checked').inputValue(),'40');
+      }
+    }
+  }
+  await page.evaluate(()=>document.documentElement.style.setProperty('font-size','32px','important'));
+  // A next-day marker at both ends leaves no date row under the clocks.
+  const overnight = triple.replace('23:15 · 00:35+1','01:15+1 · 02:35+1')
+    .replace('Стамбул IST · Анталья AYT','Стамбул аэропорт имени Сабихи Гёкчен SAW · Анкара международный аэропорт Эсенбога ESB');
+  await page.locator('.anex-package-options').evaluate((list,html)=>{
+    list.innerHTML=html;
+    window.AnyTourFlights21.enhance();
+  },row(1,out,'',out)+row(40,overnight,'',overnight)+row(3,back,'',overnight.replace('02:35+1','02:35')));
+  assert.equal(await rows.first().locator('.at21-middle-note').count(),0);
+  const caption = el=>getComputedStyle(el,'::after').content;
+  assert.equal(await rows.last().locator('.at21-middle-note').evaluate(caption),'none');
+  // The stacked carrier layout ends at 16rem. Exercise both sides,
+  // including a 430px phone at 150% and 175% text size.
+  for (const [size,width] of [[32,302],[32,342],[24,342],[28,448],[28,449],[28,342]]) {
+    await page.evaluate(px=>document.documentElement.style.setProperty('font-size',px+'px','important'),size);
+    await pair.locator('.at21-leg').evaluateAll((legs,w)=>{
+      for (const leg of legs) leg.style.width=w+'px';
+    },width);
+    if (width>16*size) {
+      assert.deepEqual(await labels(),['none','none']);
+      continue;
+    }
+    for (const [i,direction] of ['Туда','Обратно'].entries()) {
+      const note = notes.nth(i);
+      assert.ok((await note.evaluate(caption)).includes(direction+' · Вариант 40'));
+      assert.ok(await note.evaluate(el=>{
+        const seg = el.closest('.at21-segment');
+        const box = s=>seg.querySelector(s).getBoundingClientRect();
+        const rect = el.getBoundingClientRect();
+        return rect.height>0 && rect.height<=28 && el.scrollWidth<=el.clientWidth+1 &&
+          seg.querySelectorAll('.at21-day').length===2 &&
+          rect.bottom<=Math.min(box('.at21-from-time').top,box('.at21-to-time').top) &&
+          box('.at21-from-time').right<box('.at21-to-time').left &&
+          Math.max(box('.at21-origin').bottom,box('.at21-destination').bottom)<=box('.at21-carrier-line').top &&
+          seg.scrollWidth<=seg.clientWidth+1;
+      }));
+    }
+  }
+  assert.equal(await page.locator('input:checked').inputValue(),'1');
+  await notes.last().click();
+  await page.evaluate(()=>window.AnyTourFlights21.enhance());
+  assert.equal(await page.locator('input:checked').inputValue(),'40');
+  assert.deepEqual(await pair.locator('.flight-option-leg').allTextContents(),[overnight,overnight]);
+  // Two +1 markers cannot share the clock row at 200% on a 320px phone.
+  await page.evaluate(()=>document.documentElement.style.setProperty('font-size','32px','important'));
+  await pair.locator('.at21-leg').evaluateAll(legs=>legs.forEach(el=>el.style.width='232px'));
+  const clocks = pair.locator('.at21-segment:has(.at21-from-time .at21-day)');
+  assert.equal(await clocks.count(),2);
+  assert.ok(await clocks.evaluateAll(nodes=>nodes.every(segment=>{
+    const box = selector=>segment.querySelector(selector).getBoundingClientRect();
+    return segment.scrollWidth<=segment.clientWidth+1 &&
+      box('.at21-from-time').right<box('.at21-to-time').left &&
+      ['.at21-from-time','.at21-to-time'].every(selector=>{
+        const marker=box(selector+' .at21-day');
+        return marker.top>box(selector).top && marker.bottom<=box('.at21-origin').top;
+      });
+  })));
+  await pair.locator('.at21-leg').evaluateAll(legs=>legs.forEach(el=>el.style.width='342px'));
+  await page.evaluate(()=>document.documentElement.style.setProperty('font-size','16px','important'));
+  assert.deepEqual(await notes.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el,'::after').content)),['none','none']);
+  await page.close();
+  console.log('PASS phone middle segments');
+}
+
+async function desktopOvernight(browser) {
+  const {page,rows,pair,triple} = await middleFixture(browser,{width:1280,height:720},32);
+  const overnight = triple.replace('23:15 · 00:35+1','01:15+1 · 02:35+1');
+  const long = overnight.replace('Sky','Длинное наименование авиакомпании');
+  await page.locator('.anex-package-options').evaluate((list,html)=>{
+    list.innerHTML=html;
+    window.AnyTourFlights21.enhance();
+  },row(1,out,'',out)+row(40,overnight,'',long)+row(3,back,'',overnight.replace('02:35+1','02:35')));
+  const notes = pair.locator('.at21-middle-note');
+  const captions = () => notes.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el,'::after').content));
+  assert.equal(await rows.last().locator('.at21-middle-note').evaluate(el=>getComputedStyle(el,'::after').content),'none');
+  for (const [width,height,expect] of [[1280,801,false],[1099,720,false],[1100,800,true],[1280,720,true]]) {
+    await page.setViewportSize({width,height});
+    const text = await captions();
+    if (!expect) {
+      assert.deepEqual(text,['none','none']);
+      continue;
+    }
+    assert.ok(text[0].includes('Туда · Вариант 40') && text[1].includes('Обратно · Вариант 40'));
+    assert.ok(await notes.evaluateAll(nodes=>nodes.every(note=>{
+      const seg = note.closest('.at21-segment');
+      const time = s=>{
+        const range = document.createRange();
+        range.selectNodeContents(seg.querySelector(s));
+        return range.getBoundingClientRect();
+      };
+      const line = note.previousElementSibling.getBoundingClientRect();
+      const box = note.getBoundingClientRect();
+      return Math.min(line.left,box.left)>time('.at21-from-time').right &&
+        Math.max(line.right,box.right)<time('.at21-to-time').left &&
+        (line.right<box.left || line.bottom<=box.top) && box.height>0 &&
+        box.bottom<=seg.querySelector('.at21-destination').getBoundingClientRect().top &&
+        note.scrollWidth<=note.clientWidth+1;
+    })));
+  }
+  // The transparent part of the arrival grid cell can be on top.
+  // Click the visible coordinates and verify the native label target.
+  await notes.first().evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+  const point = await notes.first().evaluate(el=>{
+    const box = el.getBoundingClientRect();
+    const x = box.left+box.width/2, y = box.top+box.height/2;
+    const label = el.closest('label');
+    return {x,y,inside:label.contains(document.elementFromPoint(x,y))};
+  });
+  assert.ok(point.inside);
+  await page.mouse.click(point.x,point.y);
+  assert.equal(await page.locator('input:checked').inputValue(),'40');
+  assert.deepEqual(await pair.locator('.flight-option-leg').allTextContents(),[long,overnight]);
+  await page.close();
+  console.log('PASS desktop overnight middle flight');
+}
+
+async function middle(browser) {
+  const {page,rows,pair,triple} = await middleFixture(browser,{width:932,height:430},24);
   const labels = () => pair.locator('.at21-middle-note').evaluateAll(nodes=>nodes.map(el=>
     getComputedStyle(el,'::after').content).filter(label=>label!=='none'));
   const segments = pair.locator('.at21-segment:nth-child(2)');
@@ -313,6 +586,9 @@ async function enlargedDialog(browser) {
     });
     assert.equal(result.width,Math.min(result.room,expected));
     assert.deepEqual(result.side,[side,side]);
+    const emphasis = await dialog.locator('.at21-via').first().evaluate(code=>
+      getComputedStyle(code).fontWeight !== getComputedStyle(code.parentElement).fontWeight);
+    assert.equal(emphasis,side);
     assert.equal(result.overflow,false);
     if (size===20) assert.ok(result.span<=432,JSON.stringify(result));
   }
@@ -351,13 +627,85 @@ async function enlargedDialog(browser) {
     assert.equal(await list.locator('input:checked').inputValue(),'1');
     if (width===1280) assert.ok(Math.abs(result.top-start.top)<=1);
   }
+  // At large text the selected pair can be several screens away.
+  // Identify the visible connection without adding height or changing selection.
+  const note = segment.locator('.at21-middle-note');
+  const label = ()=>note.evaluate(el=>getComputedStyle(el,'::after').content);
+  assert.equal(await label(),'none');
+  await page.evaluate(()=>document.documentElement.style.setProperty('font-size','32px','important'));
+  await page.setViewportSize({width:1280,height:801});
+  await painted();
+  assert.equal(await label(),'none');
+  const carrierLimit = ()=>note.evaluate(el=>getComputedStyle(el.parentElement).maxWidth);
+  const limit = await carrierLimit();
+  const before = await segment.boundingBox();
+  for (const height of [800,720]) {
+    await page.setViewportSize({width:1280,height});
+    await painted();
+    assert.ok((await label()).includes('Обратно · Вариант 5'));
+    assert.equal(await carrierLimit(),limit);
+    assert.equal((await segment.boundingBox()).height,before.height);
+    assert.ok(await note.evaluate(el=>el.clientWidth>=el.scrollWidth && el.clientHeight>=el.scrollHeight));
+    assert.equal(await list.locator('input:checked').inputValue(),'1');
+  }
+  await segment.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+  const box = await note.boundingBox();
+  await page.mouse.click(box.x+box.width/2,box.y+box.height/2);
+  assert.equal(await list.locator('input:checked').inputValue(),'5');
+  await page.setViewportSize({width:1440,height:900});
+  assert.equal(await label(),'none');
   await page.close();
   console.log('PASS enlarged ANEX dialog and adjacent return segments');
+}
+
+async function choiceSize(browser) {
+  const page = await browser.newPage({serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><html lang="ru">
+    <dialog id="modal" class="tour-dialog" open>
+      <main id="modal-body"></main>
+      <footer id="modal-footer"><div class="footer-total">
+        <span>За всех туристов</span><strong>Нужен расчёт</strong>
+        <small class="footer-price-status at21-choice-note">Выбран вариант 1</small>
+      </div><button class="primary" data-action="anex-package-calculate">Уточнить цену варианта 1</button></footer>
+    </dialog></html>`);
+  for (const file of ['styles.css','mobile-controls-v1.css','ui.css','flights.css']) {
+    await page.addStyleTag({path:path.join(assets,file)});
+  }
+  for (const [width,height,parent] of [[1280,720,'modal-footer'],[761,430,'modal-body']]) {
+    await page.setViewportSize({width,height});
+    for (const size of [16,32]) {
+      const results = await page.evaluate(({size,parent})=>{
+        document.documentElement.style.setProperty('font-size',size+'px','important');
+        const total = document.querySelector('.footer-total');
+        document.getElementById(parent).prepend(total);
+        const note = total.querySelector('small');
+        return [false,true].map(pending=>{
+          total.querySelector('strong').textContent=pending?'Уточняем цену':'Нужен расчёт';
+          note.textContent='Выбран вариант '+(pending?40:1);
+          const rect=note.getBoundingClientRect();
+          return {font:parseFloat(getComputedStyle(note).fontSize),height:total.offsetHeight,
+            clear:rect.top>=total.querySelector('strong').getBoundingClientRect().bottom &&
+              rect.bottom<=total.getBoundingClientRect().bottom+1 && note.scrollWidth<=note.clientWidth+1};
+        });
+      },{size,parent});
+      assert.deepEqual(results.map(r=>r.font),[size*.75,size*.75]);
+      assert.ok(results.every(r=>r.clear),JSON.stringify(results));
+      assert.equal(results[0].height,results[1].height);
+    }
+  }
+  await page.close();
+  console.log('PASS selected pair text scaling in footer and body');
 }
 
 (async()=>{
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await joinedCodes(browser);
+    await compareStops(browser);
+    await desktopOvernight(browser);
+    await phoneMiddle(browser);
+    await choiceSize(browser);
     await enlargedDialog(browser);
     await middle(browser);
     for (const args of [[1280,720,16,true],[1440,900,16,true],[1280,720,20,false],

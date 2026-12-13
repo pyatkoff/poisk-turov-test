@@ -212,9 +212,430 @@ async function checkSelectionSummary(browser) {
   console.log('PASS ANEX selection summary, refresh and provider isolation');
 }
 
+async function checkBudgetCurrency(browser) {
+  const page = await browser.newPage({viewport:{width:430,height:932},serviceWorkers:'block'});
+  await page.route('**/*', route => route.abort());
+  await page.setContent(`<!doctype html><html lang="ru"><meta charset="utf-8">
+    <style>body {font:16px Arial} dialog {width:360px} small {font-size:1em}</style>
+    <dialog open class="tour-dialog"><div id="modal-body">
+      <div id="anex-package-status"></div>
+      <p class="quote-price-change" role="status">
+        <span>В поиске 123 000 ₽ → после проверки 1 234 567,89 ₽</span>
+        <small class="anex-budget-warning"><strong>На 954 567,89 ₽ выше вашего бюджета</strong> (до 280 000 ₽).</small>
+      </p>
+    </div><div id="modal-footer"></div></dialog></html>`);
+  await page.addScriptTag({path:path.join(root,'candidate/flights.js')});
+  const result = await page.evaluate(() => {
+    const dialog = document.querySelector('dialog'), body = document.querySelector('#modal-body');
+    const warning = dialog.querySelector('small'), strong = warning.querySelector('strong');
+    const quote = dialog.querySelector('p');
+    const initial = quote.textContent;
+    const render = () => window.AnyTourFlights21.enhance(body);
+    render();
+    const stable = initial === quote.textContent && strong === warning.querySelector('strong');
+    const compare = quote.querySelector('span').textContent;
+    dialog.className = 'application-dialog';
+    const price = document.createElement('div');
+    price.className = 'anex-application-price';
+    document.querySelector('#modal-footer').append(price);
+    const locations = [price.parentNode,body].map(parent => {
+      parent.append(price);
+      price.innerHTML = '<small class="anex-budget-warning"><strong>На 1 000 ₽ выше бюджета</strong> (до 280 000 ₽).</small>';
+      render();
+      return price.textContent;
+    });
+    body.innerHTML = '<p class="quote-price-change" role="status"><span>Другая цена 100 ₽</span></p>';
+    dialog.className = 'tour-dialog';
+    render();
+    return {stable,compare,budget:warning.textContent,locations,other:body.textContent};
+  });
+  assert.ok(result.stable);
+  assert.equal(result.compare,'В поиске 123 000 ₽ → после проверки 1 234 567,89 ₽');
+  assert.equal(result.budget,'На 954 567,89 ₽ выше вашего бюджета (до 280 000 ₽).');
+  for (const text of result.locations) assert.equal(text,'На 1 000 ₽ выше бюджета (до 280 000 ₽).');
+  assert.equal(result.other,'Другая цена 100 ₽');
+  await page.close();
+  console.log('PASS currency, budget, repeated render and other provider isolation');
+}
+
+async function checkConfirmationTitle(browser) {
+  const page = await browser.newPage({serviceWorkers:'block'});
+  await page.route('**/*', route => route.abort());
+  await page.setContent(`<!doctype html><html lang="ru"><meta charset="utf-8">
+    <style>
+      body {margin:0;font-family:Arial,sans-serif}
+      .modal-header {display:grid;grid-template-columns:44px minmax(0,1fr) 44px;
+        gap:12px;align-items:center;padding:10px 16px}
+      .modal-header > div {min-width:0}
+      .modal-header button {width:44px;height:44px}
+      h2 {font-size:1.375rem;line-height:1.3;overflow-wrap:anywhere;margin:0}
+    </style>
+    <div id="modal" class="tour-dialog">
+      <div class="modal-header">
+        <button id="modal-back">←</button>
+        <div><h2 id="modal-title">Цена тура подтверждена</h2></div>
+        <button data-action="close-modal">×</button>
+      </div>
+      <p id="anex-package-status"></p>
+      <div id="modal-footer"><button data-action="anex-application-preview">К заявке</button></div>
+    </div></html>`);
+  await page.addStyleTag({path:path.join(root,'candidate/ui.css')});
+  for (const [width,size,confirmed,below] of [
+    [390,32,true,true],[430,32,true,true],[390,16,true,false],
+    [430,32,false,false],[760,32,true,false],[1280,32,true,false]
+  ]) {
+    await page.setViewportSize({width,height:844});
+    const result = await page.evaluate(({size,confirmed}) => {
+      document.documentElement.style.fontSize = size+'px';
+      document.querySelector('#modal-footer button').dataset.action =
+        confirmed ? 'anex-application-preview' : 'anex-package-calculate';
+      const title = document.querySelector('#modal-title');
+      const range = document.createRange();
+      range.setStart(title.firstChild,title.textContent.lastIndexOf(' ')+1);
+      range.setEnd(title.firstChild,title.textContent.length);
+      const controls = [...document.querySelectorAll('.modal-header button')];
+      const visible = controls.every(button => {
+        const r = button.getBoundingClientRect();
+        return r.width >= 44 && r.height >= 44 && button.contains(document.elementFromPoint(r.x+22,r.y+22));
+      });
+      return {visible,lines:range.getClientRects().length,size:parseFloat(getComputedStyle(title).fontSize),
+        below:controls.every(b => title.getBoundingClientRect().top >= b.getBoundingClientRect().bottom)};
+    },{size,confirmed});
+    assert.equal(result.below,below);
+    assert.ok(result.visible);
+    assert.equal(result.size,1.375*size);
+    if (confirmed) assert.equal(result.lines,1);
+  }
+  await page.close();
+  console.log('PASS confirmed quote title, controls and calculation isolation');
+}
+
+async function checkReturningBudget(browser) {
+  const page = await browser.newPage({viewport:{width:430,height:980},serviceWorkers:'block'});
+  await page.route('**/*', route => route.abort());
+  await page.setContent(`<!doctype html><style>
+    #modal-body {height:640px;overflow:auto;overflow-anchor:none}
+    .anex-application-price {height:480px}
+    .anex-budget-warning {display:block;height:120px}
+  </style><dialog open class="application-dialog">
+    <div id="modal-body">
+      <div style="height:1400px"><input name="phone"></div>
+      <div class="anex-application-price"><div style="height:360px">Цена</div>
+        <small class="anex-budget-warning">Превышение бюджета</small></div>
+    </div><div id="modal-footer"></div>
+  </dialog>`);
+  await page.addScriptTag({path:path.join(root,'candidate/flights.js')});
+  for (const mode of ['end','near','same-frame','up','focus','replaced','oversize','no-warning']) {
+    const result = await page.evaluate(async mode => {
+      const body = document.querySelector('#modal-body');
+      const footer = document.querySelector('#modal-footer');
+      const price = body.querySelector('.anex-application-price');
+      const warning = price.querySelector('small');
+      const settle = () => new Promise(resolve => requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      document.activeElement.blur();
+      warning.classList.toggle('anex-budget-warning',mode!=='no-warning');
+      body.style.height = '640px';
+      body.scrollTop = 0;
+      await settle();
+      body.scrollTop = body.scrollHeight - body.clientHeight - (mode==='near'?20:0);
+      await settle();
+      // Docking clamps scrollTop. A later resize leaves a gap without user input.
+      if (mode==='same-frame') body.scrollTop -= 250;
+      footer.append(price);
+      body.style.height = '260px';
+      await settle();
+      body.style.height = '225px';
+      if (mode==='up') body.scrollTop -= 90;
+      if (mode==='focus') body.querySelector('input').focus({preventScroll:true});
+      await settle();
+      const before = body.scrollTop;
+      if (mode==='replaced') price.replaceWith(price.cloneNode(true));
+      body.append(footer.firstElementChild);
+      body.style.height = mode==='oversize'?'420px':'640px';
+      await settle();
+      return {before,after:body.scrollTop,remaining:body.scrollHeight-body.clientHeight-body.scrollTop};
+    },mode);
+    if (mode==='end') assert.equal(result.remaining,0);
+    else assert.equal(result.after,result.before,mode);
+  }
+  await page.close();
+  console.log('PASS budget follows only a previously read end of the application');
+}
+
+async function checkCommentLabel(browser) {
+  const page = await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><style>
+    html {font-size:32px}
+    #modal-body {width:350px;height:650px;overflow:auto;overflow-anchor:none}
+    label {display:block;font-size:28px;line-height:42px}
+    textarea {display:block;box-sizing:border-box;font:32px/1.5 Arial}
+    .application-dialog #prototype-lead-form textarea.input {height:auto;min-height:96px;resize:vertical}
+    .application-dialog #modal-body #prototype-lead-form .input {padding:10px 12px}
+  </style><dialog open class="application-dialog">
+    <div id="modal-body"><div style="height:900px"></div>
+      <form id="prototype-lead-form"><div class="form-row"><label>Комментарий<br>(необязательно)
+        <textarea class="input" name="comment" rows="3"></textarea></label></div></form>
+      <div style="height:700px"></div>
+      <div class="anex-application-price"><small class="anex-budget-warning">Выше бюджета</small></div>
+    </div><div id="modal-footer"></div>
+  </dialog>`);
+  await page.addStyleTag({path:path.join(root,'candidate/ui.css')});
+  await page.addScriptTag({path:path.join(root,'candidate/flights.js')});
+  const inspect = (height,manual=0) => page.evaluate(async ({height,manual}) => {
+    const body = document.querySelector('#modal-body'), price = document.querySelector('.anex-application-price');
+    const field = body.querySelector('textarea'), rect = el => el.getBoundingClientRect();
+    const settle = () => new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    body.append(price);
+    body.style.height = '650px';
+    field.style.height = manual ? manual+'px' : '';
+    body.scrollTop = 0;
+    await settle();
+    field.scrollIntoView({block:'center'});
+    await settle();
+    const initial = rect(field).height;
+    document.querySelector('#modal-footer').append(price);
+    body.style.height = height+'px';
+    await settle();
+    return {initial,height:rect(field).height,top:rect(field.closest('label')).top-rect(body).top,
+      bottom:rect(body).bottom-rect(field).bottom,lines:(field.clientHeight-
+        2*parseFloat(getComputedStyle(field).paddingBlockStart))/parseFloat(getComputedStyle(field).lineHeight)};
+  },{height,manual});
+  for (const height of [208,227,261]) {
+    const result = await inspect(height);
+    assert.ok(result.top>=0 && result.bottom>=0,JSON.stringify(result));
+    assert.equal(result.initial,result.height);
+    assert.ok(result.lines>=2);
+  }
+  const resized = await inspect(227,190);
+  assert.equal(resized.height,190);
+  assert.ok(resized.bottom>=0 && resized.bottom<5);
+  await page.evaluate(()=>document.querySelector('small').remove());
+  assert.equal((await inspect(300)).lines,3);
+  await page.close();
+  console.log('PASS mobile comment label, two readable lines and manual resize');
+}
+
+async function checkPinnedApplication(browser) {
+  const page = await browser.newPage({viewport:{width:430,height:970},serviceWorkers:'block'});
+  await page.route('**/*', route => route.abort());
+  await page.setContent(`<!doctype html><style>
+    #modal-body {height:700px;overflow:auto;overflow-anchor:none}
+    textarea {display:block;height:150px}
+  </style><dialog open class="application-dialog">
+    <div id="modal-body"><div style="height:900px"></div>
+      <textarea name="comment"></textarea><div style="height:700px"></div>
+      <div class="footer-total anex-application-price">Цена</div>
+    </div><div id="modal-footer"></div>
+  </dialog>`);
+  await page.addScriptTag({path:path.join(root,'candidate/flights.js')});
+  const run = (scroll,active=false,anex=true) => page.evaluate(async args => {
+    const body = document.querySelector('#modal-body');
+    const price = document.querySelector('.footer-total');
+    const field = body.querySelector('textarea');
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    field.blur();
+    price.classList.toggle('anex-application-price',args.anex);
+    body.append(price);
+    body.style.height = '700px';
+    body.scrollTop = 0;
+    await frame();
+    if (args.active) field.focus({preventScroll:true});
+    body.scrollTop = args.scroll;
+    await frame();
+    await frame();
+    document.querySelector('#modal-footer').append(price);
+    body.style.height = '240px';
+    await frame();
+    const rect = field.getBoundingClientRect(), view = body.getBoundingClientRect();
+    return {scroll:body.scrollTop, visible:rect.top>=view.top && rect.bottom<=view.bottom,
+      active:document.activeElement===field};
+  },{scroll,active,anex});
+  const centered = await run(630);
+  assert.ok(centered.visible && !centered.active);
+  assert.equal((await run(860)).scroll,860); // already visible
+  assert.equal((await run(470)).scroll,470); // visible near the bottom, outside the middle third
+  assert.equal((await run(0)).scroll,0); // no reading position
+  assert.equal((await run(1070)).scroll,1070); // reading past the field
+  assert.equal((await run(630,true)).scroll,630); // host owns focus
+  assert.equal((await run(630,false,false)).scroll,630);
+  await page.close();
+  console.log('PASS manual reading position when application price docks');
+}
+
+async function checkApplicationPrice(browser) {
+  const page = await browser.newPage({viewport:{width:1440,height:900},serviceWorkers:'block'});
+  await page.route('**/*', route => route.abort());
+  await page.setContent(`<!doctype html><html lang="ru"><meta charset="utf-8">
+    <style>
+      body {font-family:Arial,sans-serif}
+      .footer-total {display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
+      .footer-total > strong {font-size:1.75rem;overflow-wrap:anywhere}
+      .anex-application-listing {grid-column:2;grid-row:1 / span 2}
+    </style>
+    <div class="application-dialog"><footer id="modal-footer">
+      <div class="footer-total anex-application-price" style="width:587px;flex:none">
+        <span>Подтверждённая цена за всех</span><strong>1 234 567,89 ₽</strong>
+        <div class="anex-application-listing"><span>Предварительная цена в выдаче</span>
+          <strong>123 000 ₽</strong></div>
+      </div>
+    </footer></div></html>`);
+  await page.addStyleTag({path:path.join(root,'candidate/ui.css')});
+  for (const size of [16,32]) {
+    const amounts = await page.evaluate(size => {
+      document.documentElement.style.fontSize = size+'px';
+      return [...document.querySelectorAll('strong')].map(e => {
+        const range = document.createRange();
+        range.selectNodeContents(e);
+        const [first] = range.getClientRects();
+        return {lines:range.getClientRects().length,bottom:first.bottom,top:first.top};
+      });
+    },size);
+    assert.deepEqual(amounts.map(a => a.lines),[1,1]);
+    assert.equal(amounts[0].bottom <= amounts[1].top,size===32);
+  }
+  // Real desktop footer: the review action competes with the price for width.
+  await page.addStyleTag({content:`
+    body {margin:0}
+    #modal-footer {display:flex;flex-wrap:wrap;gap:20px;align-items:center}
+    #modal-footer .footer-total {flex:1 1 270px;min-width:0}
+    #modal-footer .footer-total > strong {letter-spacing:-.03em}
+    #modal-footer .primary {box-sizing:border-box;padding:12px 24px;font:bold 1rem Arial}
+  `});
+  await page.evaluate(() => {
+    document.querySelector('.footer-total').removeAttribute('style');
+    const button = document.createElement('button');
+    button.className = 'primary';
+    button.textContent = 'Проверить заявку';
+    document.querySelector('#modal-footer').append(button);
+  });
+  for (const [width,size] of [[761,32],[820,32],[761,28],[761,16],[1280,32]]) {
+    await page.setViewportSize({width,height:900});
+    const layout = await page.evaluate(size => {
+      document.documentElement.style.fontSize = size+'px';
+      const footer = document.querySelector('#modal-footer');
+      footer.style.width = (innerWidth-90)+'px';
+      const button = footer.querySelector('button');
+      const price = footer.querySelector('strong');
+      const lines = el => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getClientRects().length;
+      };
+      return [lines(price), lines(button), footer.scrollWidth <= footer.clientWidth,
+        button.scrollWidth <= button.clientWidth, price.getBoundingClientRect().right <= button.getBoundingClientRect().left];
+    },size);
+    assert.deepEqual(layout,[1, width <= 820 && size >= 28 ? 2 : 1, true, true, true], width+' / '+size);
+  }
+  await page.close();
+  console.log('PASS desktop application price and cents at 200%');
+}
+
+async function checkBudgetBreakdown(browser) {
+  const page = await browser.newPage({viewport:{width:430,height:932},serviceWorkers:'block'});
+  await page.route('**/*', route => route.abort());
+  await page.setContent(`<!doctype html><html lang="ru"><meta charset="utf-8">
+    <style>
+      body {font-family:Arial,sans-serif;margin:16px}
+      .footer-total {display:grid;gap:2px;font-size:.875rem}
+      .anex-application-listing {display:grid}
+    </style>
+    <div class="application-dialog"><div id="modal-body"></div><div id="modal-footer">
+      <div class="footer-total anex-application-price">
+        <span>Подтверждённая цена за всех</span><strong>1 234 567,89 ₽</strong>
+        <div class="anex-application-listing"><span>Предварительная цена в выдаче</span>
+          <strong>123 000 ₽</strong></div>
+        <small>Цена тура с перелётом</small>
+        <small class="anex-budget-warning">Выше вашего бюджета</small>
+      </div>
+    </div></div></html>`);
+  await page.addStyleTag({path:path.join(root,'candidate/ui.css')});
+  for (const parent of ['modal-footer','modal-body']) {
+    for (const size of [16,32]) {
+      const result = await page.evaluate(({parent,size}) => {
+        document.documentElement.style.fontSize = size+'px';
+        const price = document.querySelector('.footer-total');
+        document.getElementById(parent).append(price);
+        const gaps = [...price.querySelectorAll('.anex-application-listing,.anex-budget-warning')]
+          .map(e => e.getBoundingClientRect().top - e.previousElementSibling.getBoundingClientRect().bottom);
+        const lines = [...price.querySelectorAll('strong')].map(e => {
+          const range = document.createRange();
+          range.selectNodeContents(e);
+          return range.getClientRects().length;
+        });
+        return {gaps,lines,overflow:price.scrollWidth-price.clientWidth};
+      },{parent,size});
+      assert.deepEqual(result.lines,[1,1]);
+      assert.equal(result.overflow,0);
+      for (const gap of result.gaps) assert.equal(gap >= 12,size===32,parent+' at '+size+'px');
+    }
+  }
+  await page.close();
+  console.log('PASS mobile budget and comparison in both price locations');
+}
+
+async function checkStaySummary(browser) {
+  const page = await browser.newPage({serviceWorkers:'block',locale:'ru-RU'});
+  await page.route('**/*', route => route.abort());
+  const fields = [['Номер','Семейный номер с видом на море'],['Питание','Всё включено'],
+    ['Размещение','Двое взрослых'],['Оператор','ANEX']];
+  await page.setContent(`<!doctype html><html lang="ru"><meta charset="utf-8">
+    <div class="application-dialog"><section class="chosen-stay">
+      <dl class="saved-stay-summary">${fields.map(([key,value]) =>
+        `<div><dt>${key}</dt><dd>${value}</dd></div>`).join('')}</dl>
+    </section></div></html>`);
+  // Standalone runs use the host's fixed label column without a donor bundle.
+  if (process.argv[2]) {
+    for (const file of ['styles.css','mobile-controls-v1.css','ui.css']) {
+      await page.addStyleTag({path:path.join(process.argv[2],'visual-search',file)});
+    }
+  } else {
+    await page.addStyleTag({content:`
+      body {font-family:Arial,sans-serif}
+      .saved-stay-summary > div {display:grid;grid-template-columns:100px minmax(0,1fr);gap:12px}
+      dt,dd {font-size:.875rem;line-height:1.5;margin:0;min-width:0;overflow-wrap:anywhere}
+    `});
+    await page.addStyleTag({path:path.join(root,'candidate/ui.css')});
+  }
+  for (const [width,size,stack] of [
+    [258,16,false],[326,16,false],[326,20,false],[366,24,false],
+    [326,32,true],[366,32,true],[600,32,false]
+  ]) {
+    const rows = await page.evaluate(({width,size}) => {
+      document.documentElement.style.fontSize = size+'px';
+      document.querySelector('.chosen-stay').style.width = width+'px';
+      return [...document.querySelectorAll('dt')].map(dt => {
+        const dd = dt.nextElementSibling;
+        const a = dt.getBoundingClientRect(), b = dd.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(dt);
+        return {label:dt.textContent, lines:range.getClientRects().length,
+          stacked:b.top >= a.bottom, side:b.left >= a.right,
+          overflow:Math.max(dt.scrollWidth-dt.clientWidth,dd.scrollWidth-dd.clientWidth)};
+      });
+    },{width,size});
+    for (const row of rows) {
+      assert.equal(row.lines,1,`${row.label} at ${width}px / ${size}px`);
+      assert.equal(row.stacked,stack);
+      assert.equal(row.side,!stack);
+      assert.ok(row.overflow <= 1);
+    }
+  }
+  await page.close();
+  console.log('PASS application stay labels and values at normal and enlarged text sizes');
+}
+
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await checkCommentLabel(browser);
+    await checkReturningBudget(browser);
+    await checkPinnedApplication(browser);
+    await checkBudgetCurrency(browser);
+    await checkConfirmationTitle(browser);
+    await checkApplicationPrice(browser);
+    await checkBudgetBreakdown(browser);
+    await checkStaySummary(browser);
     await checkSelectionSummary(browser);
     await checkQuoteMessages(browser);
     for (const size of [[390,844],[430,932],[1280,720],[1440,900]]) await check(browser,...size);
