@@ -2,16 +2,21 @@
   "lane": "development",
   "last": {
     "deadline_utc": "2026-12-13T12:06:53+00:00",
+    "elapsed_s": 137,
+    "finish_utc": "2026-12-13T12:03:10+00:00",
     "lag_s": 113,
+    "over_budget": false,
+    "result": "development-820b77b1eabf73add9fbd775f7eb5fc5f84df00b-16669435818-tv1149-hold PR #5540 f78fab07, 2 теста и guard 49107099944 OK. TV1149→4430 HOLD до сверки имён. Офлайн Δ1/1589, 1520 URL, 69 HOLD. #1720/7671832707. Без слияния.",
     "run": "worker-10efea2cb3d1b6fc014f4dec4383b31a",
     "slot": 1797163140,
     "start_utc": "2026-12-13T12:00:53+00:00",
     "started": 1797163253,
-    "status": "running",
+    "status": "done",
     "task": "development-820b77b1eabf73add9fbd775f7eb5fc5f84df00b-16669435818-tv1149-hold"
   },
   "seen": [
-    "3c8994078974abc52fa75df5b78a05e9442c05c93688339bbcf7c8ddabd6cba1"
+    "3c8994078974abc52fa75df5b78a05e9442c05c93688339bbcf7c8ddabd6cba1",
+    "e2992778e297b1fa86e8b132ce91b1c9cf70f9474ff4f3ba2fd4ff27f55bbee3"
   ],
   "version": 1
 }
