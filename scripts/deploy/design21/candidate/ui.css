@@ -1655,6 +1655,21 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
   }
 }
 
+/* A list return can leave only the top half of its trigger on screen. */
+@media (max-width:760px) {
+  #cards .hotel-card:not(.compact-gallery,.no-hotel-photo) > .current-card-selection.at21-tight
+    + .hotel-photos:not(.photo-unavailable) {
+    container-type:inline-size;
+    & > .hotel-image-wrap { height:max(150px, calc(100cqi / 1.8 - 32px)); }
+  }
+}
+@media (min-width:1101px) {
+  #cards .current-card-selection.at21-tight {
+    padding-block:10px;
+    & > .card-selection-trip { display:flex; flex-wrap:wrap; column-gap:16px; }
+  }
+}
+
 /* Keep the same rows and overall padding, with the action at the bottom. */
 #cards .current-card-selection.at21-resume {
   padding-block:24px 8px;

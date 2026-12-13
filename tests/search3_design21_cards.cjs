@@ -506,7 +506,63 @@ async function checkRotatedReturn(browser, startWide, hasTouch=true, shortSide=3
   console.log('PASS selected hotel after rotation', {startWide,hasTouch,shortSide});
 }
 
-async function checkReturnCaption(browser) {
+async function checkListFit(browser,width,height) {
+  const page = await browser.newPage({viewport:{width,height},serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><body style="height:4000px;overflow-anchor:none">
+    <main id="cards" style="display:block;padding-top:1300px;width:${width<760?356:930}px">
+      <article id="hotel-5" class="hotel-card" style="display:block">
+        <section class="current-card-selection" data-selected-key="anex%3Aoffer">
+          <div class="card-selection-copy">Ваш выбор</div>
+          <div class="card-selection-price"><span>Цена и условия требуют проверки</span>
+            <strong>121 000 ₽</strong><small>Цена из выдачи · требует проверки</small></div>
+          <button class="secondary" data-card-selection="true" data-action="offer"
+                  data-key="anex%3Aoffer">Продолжить выбор</button>
+          <div class="card-selection-trip">27 дек · 7 ночей<p>Перелёт — в деталях тура</p></div>
+        </section>
+        <div class="hotel-photos"><div class="hotel-image-wrap"></div></div>
+        <button data-action="all-offers" style="display:block;height:42px">Туры списком</button>
+      </article>
+    </main></body>`);
+  for (const css of ['styles.css','ui.css']) {
+    await page.addStyleTag({path:path.join(bundle,'visual-search',css)});
+  }
+  await page.addScriptTag({path:path.join(bundle,'visual-search/ui.js')});
+  for (const mode of ['visible','outside','wheel','changed','fit']) {
+    const result = await page.evaluate(async mode=>{
+      const frame = ()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
+      const panel = document.querySelector('section');
+      const button = document.querySelector('[data-action="all-offers"]');
+      const rect = el=>el.getBoundingClientRect();
+      const target = innerHeight + (mode==='visible' ? -10 : mode==='outside' ? 50 : 21);
+      scrollBy({top:rect(button).bottom-target,behavior:'instant'});
+      await frame();
+      const y = scrollY, top = rect(panel).top, bottom = rect(button).bottom;
+      button.focus({preventScroll:true});
+      button.click();
+      dispatchEvent(new PopStateEvent('popstate'));
+      if (mode==='wheel') dispatchEvent(new WheelEvent('wheel'));
+      if (mode==='changed') panel.dataset.selectedKey = 'anex%3Aother';
+      await frame();
+      const after = rect(button).bottom;
+      const stable = y===scrollY && top===rect(panel).top;
+      panel.dataset.selectedKey = 'anex%3Aoffer';
+      const copy = panel.cloneNode(true);
+      copy.classList.remove('at21-tight');
+      panel.replaceWith(copy);
+      await frame();
+      return {stable,top,bottom,after,replaced:rect(button).bottom};
+    },mode);
+    assert.ok(result.stable && result.top>0,JSON.stringify(result));
+    assert.equal(result.replaced,result.after,mode);
+    if (mode==='fit') assert.ok(result.after<=height-4,JSON.stringify(result));
+    else assert.equal(result.after,result.bottom,mode);
+  }
+  await page.close();
+  console.log('PASS both list actions fit without scrolling',width);
+}
+
+async function checkReturnCaption(browser, fromList=false) {
   const page = await browser.newPage({viewport:{width:430,height:932},serviceWorkers:'block'});
   await page.route('**/*',route=>route.abort());
   await page.setContent(`<!doctype html><html style="font-size:32px"><body style="height:4000px">
@@ -520,7 +576,7 @@ async function checkReturnCaption(browser) {
                   data-key="anex%3Aoffer">Продолжить выбор</button>
           <div class="card-selection-trip">26 дек · 7 ночей · 2 взрослых</div>
         </section>
-        <button data-card-entry="true">Номера и цены</button>
+        <button ${fromList ? 'data-action="all-offers"' : 'data-card-entry="true"'}>Туры списком</button>
       </article>
     </main></body></html>`);
   for (const css of ['styles.css','ui.css']) {
@@ -543,7 +599,9 @@ async function checkReturnCaption(browser) {
       scrollBy({top:rect('span').top+offset,behavior:'instant'});
       await frame();
       const start = geometry();
-      document.querySelector('[data-card-entry]').click();
+      const trigger = document.querySelector('article > button');
+      trigger.focus({preventScroll:true});
+      trigger.click();
       dispatchEvent(new PopStateEvent('popstate'));
       await frame();
       return start;
@@ -1439,7 +1497,10 @@ async function checkSelectionPrice(browser) {
     await checkListReturn(browser,430,932,false);
     await checkFilterClearance(browser);
     await checkBrief(browser,false,'Санкт-Петербург');
+    await checkListFit(browser,390,844);
+    await checkListFit(browser,1280,720);
     await checkReturnCaption(browser);
+    await checkReturnCaption(browser,true);
     for (const mobile of [true,false]) await checkBrief(browser,mobile);
     await checkResume(browser);
     await checkHotelFacts(browser);

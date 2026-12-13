@@ -227,6 +227,16 @@
         panel.dataset.selectedKey !== anchor.key || panel.classList.contains('at21-room')) return;
     // The host can reuse this panel after reopening the same offer.
     panel.classList.remove('at21-above-photo');
+    // Keep the compact list layout through an equivalent gallery repaint.
+    if (previous?.tight) {
+      panel.classList.add('at21-tight');
+      if (Math.abs(panel.getBoundingClientRect().height - previous.height) <= 1) {
+        if (previous.captionLast) showPriceCaption(panel, 0, innerHeight, true);
+        placed = {...previous, panel};
+        return;
+      }
+      panel.classList.remove('at21-tight');
+    }
     const before = panel.getBoundingClientRect();
     // During a full repaint the hotel can briefly sit above the viewport.
     // Keep the existing order for an equivalent panel until layout settles.
@@ -299,6 +309,24 @@
         placeResume(anchor);
       }));
     }
+  }
+
+  // A newly selected tour grows the card below the restored anchor. Only
+  // reclaim space for a partially covered list button, without scrolling.
+  function fitList(anchor, panel, resume, box) {
+    const button = document.activeElement;
+    const rect = button.getBoundingClientRect();
+    if (rect.top >= box.bottom || rect.bottom <= box.bottom ||
+        panel.classList.contains('at21-resume')) return;
+    if (resume.getBoundingClientRect().top < box.top || (!mobile.matches && !box.visible)) return;
+    panel.classList.add('at21-tight');
+    if (button.getBoundingClientRect().bottom > box.bottom - 4 ||
+        resume.getBoundingClientRect().top < box.top) {
+      panel.classList.remove('at21-tight');
+      return;
+    }
+    placed = {panel, anchor, tight:true, captionOnly:true,
+      captionLast:!!panel.querySelector('.at21-caption-last'), height:panel.getBoundingClientRect().height};
   }
 
   // A taller card can put its list button behind the navigation even
@@ -375,8 +403,8 @@
       requestAnimationFrame(()=>revealListButton(anchor));
       return;
     }
-    // The list can create the same ANEX selection as direct entry. Keep
-    // the restored hotel and the focused list button at their original Y.
+    // The price caption can be hidden even when the action is visible.
+    // Fit both controls before paint, keeping the restored hotel anchored.
     const fromList = anchor.list?.width === innerWidth;
     if (anchor.desktop || fromList) {
       const panel = document.getElementById(anchor.id)?.querySelector(selection);
@@ -385,12 +413,13 @@
       returned = anchor;
       requestAnimationFrame(()=>{
         if (returned !== anchor) return;
-        if (fromList && document.activeElement?.matches('[data-action="all-offers"]')) {
+        if (fromList && anchor.list.width === innerWidth && document.activeElement?.matches('[data-action="all-offers"]')) {
           const box = selectedBox(anchor);
-          const action = panel.querySelector('[data-card-selection="true"]');
-          if (box && panel.isConnected && action && action.getBoundingClientRect().top < box.top) {
+          const action = panel.querySelector('[data-card-selection="true"][data-action="offer"]');
+          if (box && panel.isConnected && action && action.dataset.key === anchor.key) {
             anchor.width = anchor.list.width;
             placeResume(anchor);
+            fitList(anchor, panel, action, box);
           }
         }
         if (!anchor.desktop) { returned = null; return; }
@@ -491,6 +520,10 @@
   window.addEventListener('resize', () => {
     refitAbovePhoto();
     if (placed?.bar && placed.anchor.width !== innerWidth) restoreBar();
+    if (placed?.tight && placed.anchor.width !== innerWidth) {
+      placed.panel.classList.remove('at21-tight');
+      placed.tight = false;
+    }
     // A different width can put the price and action on the same row.
     if (placed?.compact && placed.anchor.width !== innerWidth) {
       placed.panel.classList.remove('at21-room');
