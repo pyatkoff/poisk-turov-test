@@ -1167,6 +1167,24 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
   }
 }
 
+/* At large text sizes the edit action can force a third line and cover
+   the resort on return. Give the route a full row above dates and action. */
+@media (width > 760px) {
+  #compact-search { container:at21-summary / inline-size; }
+  @container at21-summary (29.5rem <= width < 37.5rem) {
+    #compact-search:not(.at21-brief) > .wrap:not(:has(> .selected-tour-shortcut:not([hidden]))) {
+      display:grid;
+      grid-template-columns:minmax(0,1fr) auto;
+      gap:2px 12px;
+      padding:3px 12px;
+      & .compact-route-block { display:contents; }
+      & .compact-route-block strong { grid-column:1 / -1; line-height:1.25; }
+      & .compact-route-block > span { margin-top:0; }
+      & .secondary { padding-block:2px; }
+    }
+  }
+}
+
 @media (min-width:1101px) {
   /* Move space below the rooms action without changing the price row height. */
   #cards .current-card-selection.at21-above-photo ~ .hotel-price {
