@@ -55,10 +55,12 @@ function v2_hmp_offer_sql(int $count): string
     $where = v2_hmp_eligible_where($count);
     // Carry only ranking fields through both windows. The primary key restores
     // each winning observation in the same statement, including nullable details.
+    // v2_hmp_eligible_where fixes departure ID, adults, children and currency.
+    // Only NULL vs empty can still distinguish eligible age signatures.
     return "WITH exact_rows AS (
         SELECT o.id,o.hotel_id,o.price,o.observed_at, ROW_NUMBER() OVER (
-            PARTITION BY o.departure_id,o.hotel_id,o.departure_date,o.nights,o.adults,o.children_count,
-                o.child_ages_signature,o.meal_id,o.room_id,o.room_type,o.operator_id,o.currency,o.tour_id
+            PARTITION BY o.hotel_id,o.departure_date,o.nights,(o.child_ages_signature IS NULL),
+                o.meal_id,o.room_id,o.operator_id,o.room_type,o.tour_id
             ORDER BY o.observed_at DESC,o.id DESC
         ) exact_rank
         FROM tour_price_observations o WHERE $where

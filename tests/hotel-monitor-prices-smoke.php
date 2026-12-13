@@ -162,6 +162,17 @@ hmp_check(array_column($ranked,'search_id')===[74,73,72,76]
     && array_column($ranked,'observation_age_seconds')===[7200,7200,7200,7200],
     'each ranked observation retains its own fields, nulls and age');
 
+// The eligibility filter admits NULL and empty signatures on nullable schemas.
+// Keep them separate while collapsing repeat observations of the same product.
+$add([0=>700101,1=>704,16=>1]);
+$add([0=>700102,1=>704,16=>80000]);
+$add([0=>700103,1=>704,8=>' ',16=>10]);
+$add([0=>700104,1=>704,8=>null,16=>20000]);
+$add([0=>700105,1=>704,13=>'USD',16=>5]);
+$boundaryQuery->execute([704,1,'2026-11-12','2027-10-31']);
+hmp_check(array_column($boundaryQuery->fetchAll(PDO::FETCH_ASSOC),'id')===[700104,700102],
+    'SQLite binary comparison, nullable signature and latest eligible observation');
+
 // TV43060 from the original 14 Nov saved response: two valid breakfasts followed
 // by a higher price with meal=NULL. A bad third offer must not poison the minimum.
 $incidentBase=[4113155,43060,1,9,'2026-12-14',5,2,0,'',3,692456,'standard room king bed',11,'RUB',
