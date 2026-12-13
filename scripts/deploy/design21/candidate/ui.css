@@ -588,6 +588,111 @@
     }
   }
 }
+/* Let meal names scale without pushing Apply or the list out of the dialog.
+   The selection can include every provider label in the current results. */
+#modal.meals-dialog {
+  & #modal-title { font-size:1.5rem; line-height:1.2; }
+  & #modal-kicker { font-size:.75rem; }
+  & :is(.modal-intro,.meal-no-match,#meal-clear-query) {
+    font-size:.875rem;
+    line-height:1.35;
+  }
+  & .meal-search label { min-width:0; }
+  & #meal-query {
+    height:auto;
+    min-height:48px;
+    font-size:1rem;
+    line-height:1.25;
+  }
+  & .meal-option:has(input:checked) { background:var(--soft-blue); }
+  & .meal-option strong { font-size:.9375rem; line-height:1.3; }
+  & .meal-option small { font-size:.8125rem; }
+  & .meal-hotel-count { font-size:.875rem; }
+  & #modal-footer {
+    flex-wrap:wrap;
+    gap:8px;
+  }
+  & .meal-result-summary {
+    flex-basis:16rem;
+    font-size:.875rem;
+    line-height:1.25;
+    overflow-wrap:anywhere;
+  }
+  /* A local cover hides the scroll hint once the final line is visible. */
+  --at21-meal-scroll:
+    linear-gradient(white,white) bottom / 100% 8px no-repeat local,
+    linear-gradient(transparent,#18367230) bottom / 100% 8px no-repeat scroll;
+  & #meal-selection-status {
+    background:var(--at21-meal-scroll);
+    font-size:.8125rem;
+    max-height:2.5em;
+    overflow:auto;
+    scrollbar-width:thin;
+    scrollbar-color:var(--muted) transparent;
+  }
+  & #modal-footer .picker-apply {
+    flex-grow:1;
+    font-size:.9375rem;
+    line-height:1.25;
+    min-height:48px;
+    height:auto;
+  }
+}
+@media (max-width:760px) {
+  #modal.meals-dialog {
+    & .modal-header { gap:8px; padding-inline:12px; }
+    & .modal-header [data-action="close-modal"] { padding-inline:0; }
+    & #modal-title { font-size:1.25rem; }
+    & .modal-header [data-action="close-modal"]::after { font-size:.8125rem; }
+    & .meal-option strong { font-size:.875rem; }
+    & .meal-option small { font-size:.75rem; }
+    & .meal-result-summary { font-size:.75rem; }
+    & .meal-search > svg { top:calc(3px + .625rem); }
+    & #meal-query { min-height:52px; padding-right:8px; }
+    & #meal-query::placeholder { font-size:min(1rem,6.75vw); }
+  }
+}
+@media (max-height:480px) and (min-width:500px) {
+  #modal.meals-dialog {
+    & .modal-header { min-height:0; padding-block:4px; }
+    & #modal-footer { display:flex; flex-wrap:nowrap; padding-block:6px max(6px,env(safe-area-inset-bottom)); }
+    & #modal-footer .picker-apply { width:auto; flex-grow:0; padding-inline:10px; }
+    & .meal-result-summary { max-height:min(35dvh,4em); overflow:auto; background:var(--at21-meal-scroll); }
+    & #meal-selection-status { max-height:none; overflow:visible; background:none; }
+  }
+}
+
+/* Keep the magnifier inside the field and leave room for the first option. */
+@media (min-width:761px) {
+  #modal.meals-dialog {
+    & .meal-search { position:relative; }
+    & .meal-search > svg { position:absolute; left:12px; top:calc(1px + .625rem); }
+    & #meal-query { padding-left:40px; }
+  }
+}
+@media (max-height:600px) {
+  #modal.meals-dialog {
+    & #modal-body { padding-top:4px; }
+    & .modal-intro { margin-bottom:4px; }
+    & #meal-query { padding-block:4px; }
+    & .meal-search > svg { top:max(14px,calc(.625rem - 5px)); }
+    & .meal-options { margin-top:4px; }
+    & .meal-option { min-height:48px; padding-block:5px; }
+  }
+}
+/* Keep search reachable when the visible viewport shrinks during input. */
+#modal.meals-dialog.viewport-keyboard {
+  overflow-y:auto;
+  & #modal-body { min-height:96px; scroll-padding-block:4px; }
+  & #modal-footer { gap:4px; padding-block:4px; }
+  & #modal-footer .picker-apply { padding-block:4px; }
+  & .meal-result-summary {
+    max-height:2.5em;
+    overflow:auto;
+    background:var(--at21-meal-scroll);
+  }
+  & #meal-selection-status { max-height:none; overflow:visible; background:none; }
+}
 /* Reserve space for the bold reset label even while a star is selected. */
 #search-form.search-form-next .quick-category legend {
   font-size:.875rem;

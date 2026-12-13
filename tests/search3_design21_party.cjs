@@ -16,6 +16,51 @@ const adapter = fs.readFileSync(path.join(fixtures,'fixture-data.js'),'utf8');
 const snapshot = 'fixtures/live-search-2026-09-23.json';
 const recorded = fs.readFileSync(path.join(fixtures,snapshot));
 
+async function checkMeals(page,scale) {
+  const open = page.locator('#quick-meal');
+  const dialog = page.locator('#modal.meals-dialog');
+  const options = dialog.locator('.meal-option');
+  const query = dialog.locator('#meal-query');
+  const selected = ()=>dialog.locator('[data-meal-choice]:checked').evaluateAll(nodes=>nodes.map(el=>el.value));
+  await open.tap();
+  await options.first().waitFor();
+  const size = selector=>dialog.locator(selector).first().evaluate(el=>parseFloat(getComputedStyle(el).fontSize));
+  assert.equal(await size('.meal-option strong'),scale*.875);
+  assert.equal(await size('#meal-result-preview'),scale*.75);
+  await query.fill('UAI');
+  await dialog.locator('.meal-option:visible').last().tap();
+  await dialog.locator('#meal-clear-query').tap();
+  await options.nth(1).tap();
+  const both = ['Всё включено','Ультра всё включено'];
+  assert.deepEqual(await selected(),both);
+  await dialog.locator('[data-action="apply-meals"]').tap();
+  await dialog.waitFor({state:'hidden'});
+  await open.tap();
+  await options.first().waitFor();
+  assert.deepEqual(await selected(),both);
+  await options.evaluateAll(rows=>rows.slice(3).forEach(row=>row.click()));
+  assert.equal((await selected()).length,await options.count()-1);
+  const fits = await dialog.evaluate(root=>{
+    const body = root.querySelector('#modal-body');
+    const action = root.querySelector('.picker-apply').getBoundingClientRect();
+    const bounds = root.getBoundingClientRect();
+    const normal = getComputedStyle(root.querySelector('.meal-option')).backgroundColor;
+    const chosen = getComputedStyle(root.querySelector('.meal-option:has(input:checked)')).backgroundColor;
+    return normal!==chosen && body.clientHeight>=100 && action.height>=44 &&
+      action.bottom<=bounds.bottom && action.left>=bounds.left && action.right<=bounds.right &&
+      [root,body,root.querySelector('#modal-footer')].every(el=>el.scrollWidth<=el.clientWidth+1);
+  });
+  assert.ok(fits,'meal options and Apply must remain reachable');
+  await dialog.locator('[data-action="close-modal"]').tap();
+  await dialog.waitFor({state:'hidden'});
+  await open.tap();
+  await options.first().waitFor();
+  assert.deepEqual(await selected(),both);
+  await options.first().tap();
+  await dialog.locator('[data-action="apply-meals"]').tap();
+  await dialog.waitFor({state:'hidden'});
+}
+
 async function checkBudget(page,scale) {
   const open = page.locator('#quick-budget');
   const panel = page.locator('#inline-search-budget');
@@ -78,6 +123,7 @@ async function check(browser,width,height,scale) {
   await page.addStyleTag({content:'html{font-size:'+scale+'px!important}'});
   const initial = await card.getAttribute('id'), initialUrl = page.url();
   await first('[data-action="edit-search"]:visible,[data-action="top"]:visible').tap();
+  await checkMeals(page,scale);
   const stars = first('#quick-stars');
   const pressed = () => stars.locator('[aria-pressed=true]').allTextContents();
   await page.evaluate(()=>document.fonts.ready.then(()=>true));
