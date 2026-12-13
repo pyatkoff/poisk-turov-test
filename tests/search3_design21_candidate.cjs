@@ -212,9 +212,61 @@ async function checkSelectionSummary(browser) {
   console.log('PASS ANEX selection summary, refresh and provider isolation');
 }
 
+async function checkStaySummary(browser) {
+  const page = await browser.newPage({serviceWorkers:'block',locale:'ru-RU'});
+  await page.route('**/*', route => route.abort());
+  const fields = [['Номер','Семейный номер с видом на море'],['Питание','Всё включено'],
+    ['Размещение','Двое взрослых'],['Оператор','ANEX']];
+  await page.setContent(`<!doctype html><html lang="ru"><meta charset="utf-8">
+    <div class="application-dialog"><section class="chosen-stay">
+      <dl class="saved-stay-summary">${fields.map(([key,value]) =>
+        `<div><dt>${key}</dt><dd>${value}</dd></div>`).join('')}</dl>
+    </section></div></html>`);
+  // Standalone runs use the host's fixed label column without a donor bundle.
+  if (process.argv[2]) {
+    for (const file of ['styles.css','mobile-controls-v1.css','ui.css']) {
+      await page.addStyleTag({path:path.join(process.argv[2],'visual-search',file)});
+    }
+  } else {
+    await page.addStyleTag({content:`
+      body {font-family:Arial,sans-serif}
+      .saved-stay-summary > div {display:grid;grid-template-columns:100px minmax(0,1fr);gap:12px}
+      dt,dd {font-size:.875rem;line-height:1.5;margin:0;min-width:0;overflow-wrap:anywhere}
+    `});
+    await page.addStyleTag({path:path.join(root,'candidate/ui.css')});
+  }
+  for (const [width,size,stack] of [
+    [258,16,false],[326,16,false],[326,20,false],[366,24,false],
+    [326,32,true],[366,32,true],[600,32,false]
+  ]) {
+    const rows = await page.evaluate(({width,size}) => {
+      document.documentElement.style.fontSize = size+'px';
+      document.querySelector('.chosen-stay').style.width = width+'px';
+      return [...document.querySelectorAll('dt')].map(dt => {
+        const dd = dt.nextElementSibling;
+        const a = dt.getBoundingClientRect(), b = dd.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(dt);
+        return {label:dt.textContent, lines:range.getClientRects().length,
+          stacked:b.top >= a.bottom, side:b.left >= a.right,
+          overflow:Math.max(dt.scrollWidth-dt.clientWidth,dd.scrollWidth-dd.clientWidth)};
+      });
+    },{width,size});
+    for (const row of rows) {
+      assert.equal(row.lines,1,`${row.label} at ${width}px / ${size}px`);
+      assert.equal(row.stacked,stack);
+      assert.equal(row.side,!stack);
+      assert.ok(row.overflow <= 1);
+    }
+  }
+  await page.close();
+  console.log('PASS application stay labels and values at normal and enlarged text sizes');
+}
+
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await checkStaySummary(browser);
     await checkSelectionSummary(browser);
     await checkQuoteMessages(browser);
     for (const size of [[390,844],[430,932],[1280,720],[1440,900]]) await check(browser,...size);

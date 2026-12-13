@@ -1,3 +1,16 @@
+/* The host reserves 100px for each stay label even when text doubles.
+   Stack within the recap column only when the value needs its own row. */
+.application-dialog .chosen-stay .saved-stay-summary {
+  container:at21-stay / inline-size;
+  & > div { grid-template-columns:max(100px,6rem) minmax(0,1fr); }
+}
+@container at21-stay (width < 15rem) {
+  .application-dialog .chosen-stay .saved-stay-summary > div {
+    grid-template-columns:minmax(0,1fr);
+    gap:0;
+  }
+}
+
 /* Give both prices the full row. The dialog can still move prices into
    the scrollable body when the keyboard reduces the available height. */
 @media (max-width:760px) {
