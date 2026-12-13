@@ -146,6 +146,7 @@ def build(source: Path, target: Path, *, local_candidate=False):
         files['visual-search/ui.js'] += b'\n' + (HERE / 'candidate/cards.js').read_bytes()
         files['visual-search/ui.js'] += b'\n' + (HERE / 'candidate/groups.js').read_bytes()
         files['visual-search/ui.js'] += b'\n' + (HERE / 'candidate/budget.js').read_bytes()
+        files['visual-search/ui.js'] += b'\n' + (HERE / 'candidate/meals.js').read_bytes()
         files['visual-search/flights.js'] = (HERE / 'candidate/flights.js').read_bytes()
         files['visual-search/ui.css'] += b'\n' + (HERE / 'candidate/ui.css').read_bytes()
 
