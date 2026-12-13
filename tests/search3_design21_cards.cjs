@@ -730,7 +730,7 @@ async function checkBrief(browser, mobile, origin='Москва') {
       const header = rect('#compact-search').bottom;
       return {
         stable:[scrollY, rect('article').top, image.bottom],
-        visible:b.top >= header && b.bottom <= image.top && b.left >= image.left && b.right <= image.right &&
+        visible:image.height >= 200 && b.top >= header && b.bottom <= image.top && b.left >= image.left && b.right <= image.right &&
           [2,b.height/2,b.height-2].every(y=>button.contains(document.elementFromPoint(b.x+b.width/2,b.y+y))),
         header, y:b.top, above:!!document.querySelector('.at21-above-photo')
       };
@@ -803,17 +803,35 @@ async function checkBrief(browser, mobile, origin='Москва') {
     await page.setViewportSize({width:1280,height:720});
     assert.ok((await measure()).visible);
     const beforeDrawer = await measure();
-    await page.setViewportSize({width:1100,height:720});
-    assert.equal((await measure()).above,false);
+    // Closed filters leave the gallery available even in the drawer layout.
+    for (const width of [1100,1024,1100]) {
+      await page.setViewportSize({width,height:720});
+      const current = await measure();
+      assert.deepEqual(current.stable,beforeDrawer.stable);
+      assert.ok(current.visible && current.above,JSON.stringify(current));
+    }
     await page.setViewportSize({width:1280,height:720});
     const resumed = await measure();
     assert.deepEqual(resumed.stable,beforeDrawer.stable);
     assert.ok(resumed.visible && resumed.above && Math.abs(resumed.y-beforeDrawer.y)<=1,JSON.stringify(resumed));
     // A gesture in the drawer layout cancels the pending restoration.
     await page.setViewportSize({width:1100,height:720});
-    assert.equal((await measure()).above,false);
-    await page.evaluate(()=>dispatchEvent(new PointerEvent('pointerdown')));
+    assert.ok((await measure()).visible);
+    await page.mouse.click(10,500);
     await page.setViewportSize({width:1280,height:720});
+    assert.equal((await measure()).above,false);
+    await page.evaluate(()=>{
+      document.querySelector('[data-card-entry]').click();
+      dispatchEvent(new PopStateEvent('popstate'));
+    });
+    assert.ok((await measure()).above);
+    await page.evaluate(()=>{
+      const drawer = document.createElement('aside');
+      drawer.id = 'filter-panel';
+      drawer.className = 'open';
+      document.body.append(drawer);
+    });
+    await page.setViewportSize({width:1100,height:720});
     assert.equal((await measure()).above,false);
   }
   await page.close();
