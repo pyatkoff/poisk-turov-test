@@ -64,6 +64,7 @@ hmp_check($offer['recordId']===$again['recordId'] && $again['ageSecondsAtExport'
     'observation identity is independent of export time and increasing source age');
 
 
+$db->beginTransaction();
 // The collector needs only existence. A stale or unrelated observation must
 // leave the hotel in the missing-price queue even when siblings have prices.
 $add([0=>20,1=>600,15=>'2026-11-09 22:00:00']);
@@ -82,18 +83,33 @@ foreach ([[212],[600],[610,212,601,...range(602,609),600,999],range(600,699)] as
     $expected=array_values(array_intersect($ids,[212,601,610]));
     sort($expected);
     $where=v2_hmp_eligible_where($count);
-    foreach (["SELECT DISTINCT o.hotel_id FROM tour_price_observations o WHERE $where",v2_hmp_eligible_hotels_sql($count)] as $probeSql) {
+    $reference=["SELECT DISTINCT o.hotel_id FROM tour_price_observations o WHERE $where",
+        [...$ids,1,'2026-11-12','2027-10-31']];
+    foreach ([$reference,v2_hmp_eligible_hotel_query($ids,1,'2026-11-12','2027-10-31')] as [$probeSql,$args]) {
         $query=$db->prepare(hmp_sqlite_time($probeSql,'2026-11-11 10:00:00'));
-        $query->execute([...$ids,1,'2026-11-12','2027-10-31']);
+        $query->execute($args);
         $found=$query->fetchAll(PDO::FETCH_COLUMN);
         sort($found);
         hmp_check($found===$expected,'eligible hotel set, boundaries and duplicate observations');
     }
 }
-foreach ([0,101] as $invalid) {
-    try {v2_hmp_eligible_hotels_sql($invalid);throw new LogicException('unbounded hotel probe');}
+foreach ([[],range(1,101)] as $invalid) {
+    try {v2_hmp_eligible_hotel_query($invalid,1,'2026-11-12','2027-10-31');throw new LogicException('unbounded hotel probe');}
     catch (InvalidArgumentException) {}
 }
+// The whole-batch check may succeed for one hotel only. Verify each
+// sibling separately and reuse the statement across dates and departures.
+[$probeSql]=v2_hmp_eligible_hotel_query([212,602,607],1,'2026-11-12','2027-10-31');
+$query=$db->prepare(hmp_sqlite_time($probeSql,'2026-11-11 10:00:00'));
+foreach ([
+    [1,'2026-11-28',[]], [1,'2026-11-27',[212]], [2,'2026-11-27',[602]],
+    [1,'2027-11-01',[607]], [1,'2027-11-02',[]],
+] as [$departure,$date,$expected]) {
+    [, $args]=v2_hmp_eligible_hotel_query([212,602,607],$departure,$date,$date);
+    $query->execute($args);
+    hmp_check($query->fetchAll(PDO::FETCH_COLUMN)===$expected,'eligible hotel by date and city');
+}
+$db->rollBack();
 
 // Diagnostic is a read-only count of existing rows, not an alternative price.
 $diagSql=hmp_sqlite_time(v2_hmp_diagnostic_sql(1),'2026-11-11 10:00:00');

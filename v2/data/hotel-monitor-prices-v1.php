@@ -54,18 +54,28 @@ function v2_hmp_eligible_filters(): string
             AND o.observed_at>DATE_SUB(NOW(),INTERVAL 36 HOUR) AND o.observed_at<=NOW()";
 }
 
-/** TOP500 passes unique hotel IDs, then departure and both dates. Probe once
- * per hotel in one statement so all matches share the same NOW() and snapshot.
- * No offer is selected here. The price ranking query still sees every product.
+/** A hotel needs a row in the date window before we probe its full eligibility.
+ * The uncorrelated check lets an empty city or stale batch skip the hotel scan.
+ * All checks share one database snapshot and one value of NOW().
  */
-function v2_hmp_eligible_hotels_sql(int $count): string
+function v2_hmp_eligible_hotel_query(array $ids, int $departureId, string $from, string $to): array
 {
-    if ($count < 1 || $count > 100) throw new InvalidArgumentException('Invalid hotel bound');
-    $requested = implode(' UNION ALL ', array_fill(0, $count, 'SELECT CAST(? AS UNSIGNED) AS hotel_id'));
+    $count = count($ids);
+    $where = v2_hmp_eligible_where($count);
     $filters = v2_hmp_eligible_filters();
-    return "SELECT r.hotel_id FROM ($requested) r
-        WHERE (SELECT 1 FROM tour_price_observations o
-            WHERE o.hotel_id=r.hotel_id AND $filters LIMIT 1)=1";
+    $marks = implode(',', array_fill(0, $count, '?'));
+    $sql = "SELECT r.hotel_id FROM (
+            SELECT DISTINCT hotel_id FROM tour_price_observations
+            WHERE hotel_id IN ($marks) AND departure_date BETWEEN ? AND ?
+        ) r
+        WHERE (SELECT 1 FROM tour_price_observations o WHERE $where LIMIT 1)=1
+          AND (SELECT 1 FROM tour_price_observations o
+               WHERE o.hotel_id=r.hotel_id AND $filters LIMIT 1)=1";
+    return [$sql, [
+        ...$ids, $from, $to,
+        ...$ids, $departureId, $from, $to,
+        $departureId, $from, $to,
+    ]];
 }
 
 /** Keep every actual room/operator/tour product with known meal terms before taking each hotel's cheapest observations. */
