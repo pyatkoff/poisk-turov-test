@@ -1,0 +1,206 @@
+name: Read the original failure for PRICE TV73257
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-cycle-20261213-0830z-address-73257-readback.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: price-cycle-20261213-0830z-address-73257-readback
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '272ce65cfd001bdbcf709618d8acbac728021723'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify the published cycle has reached a terminal GitHub status
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for run in 49088874985; do
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .status)" = completed
+          done
+      - name: Prepare unchanged server connection and host pin
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER'];assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35);matches=[]
+          for line in scan.stdout.splitlines():
+            f=line.split()
+            if len(f)<3 or f[0].startswith('#'):continue
+            try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+            except Exception:continue
+            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY
+
+      - name: Read the exact stopped operation under its original journal locks
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          source_file="$RUNNER_TEMP/price-dec11-original.php"
+          cat > "$source_file" <<'EXACT_PHP'
+          <?php
+          declare(strict_types=1);
+          
+          const OPS = '/var/www/anytoour/data/channel-post-operations';
+          const APP = '/var/www/anytoour/data/www/app.anytoour.ru';
+          const BUNDLE = '/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php';
+          const BUNDLE_SHA = '162dfe820e30293378f73bdefe85cdaf54db9587a7179a57cdf4a66ef8f389f2';
+          
+          function requireRead(bool $condition, string $reason): void
+          {
+              if (!$condition) {
+                  throw new RuntimeException($reason);
+              }
+          }
+          
+          function readJournalEnd(string $path, int $bound, array &$locks, ?int $expectedBytes = null, bool $tailOnly = false): array
+          {
+              requireRead(realpath($path) === $path && !is_link($path) && is_file($path), 'journal_path_changed');
+              $file = fopen($path, 'rb');
+              requireRead(is_resource($file), 'journal_open_refused');
+              $locks[] = $file;
+              requireRead(flock($file, LOCK_SH | LOCK_NB), 'journal_busy');
+              $before = fstat($file);
+              $named = lstat($path);
+              requireRead(is_array($before) && is_array($named) && $before['size'] > 0, 'journal_stat_invalid');
+              requireRead($tailOnly || ($expectedBytes === null ? $before['size'] <= $bound : $before['size'] === $expectedBytes), 'journal_size_changed');
+              $offset = max(0, $before['size'] - $bound);
+              requireRead(fseek($file, $offset) === 0, 'journal_seek_failed');
+              $raw = stream_get_contents($file, $bound + 1);
+              requireRead(is_string($raw) && strlen($raw) === $before['size'] - $offset && str_ends_with($raw, "\n"), 'journal_read_incomplete');
+              clearstatcache(true, $path);
+              $after = fstat($file);
+              $namedAfter = lstat($path);
+              foreach (['dev', 'ino', 'size', 'mtime', 'ctime'] as $field) {
+                  requireRead(($after[$field] ?? null) === $before[$field] && ($named[$field] ?? null) === $before[$field]
+                      && ($namedAfter[$field] ?? null) === $before[$field], 'journal_identity_changed');
+              }
+              $withoutNewline = substr($raw, 0, -1);
+              $lastSeparator = strrpos($withoutNewline, "\n");
+              requireRead($offset === 0 || $lastSeparator !== false, 'journal_line_exceeds_bound');
+              $lastLine = substr($withoutNewline, $lastSeparator === false ? 0 : $lastSeparator + 1);
+              $state = json_decode($lastLine, true, 64, JSON_THROW_ON_ERROR);
+              requireRead(is_array($state), 'journal_record_invalid');
+              return ['record' => $state, 'tail_sha256' => hash('sha256', $lastLine . "\n"), 'read_sha256' => hash('sha256', $raw)];
+          }
+          
+          
+          function originalFailure($file, string $operation): array
+          {
+              $before = fstat($file);
+              requireRead(is_array($before), 'parent_stat_unavailable');
+              $start = max(0, $before['size'] - 32 * 1024 * 1024);
+              if ($start > 0) {
+                  requireRead(fseek($file,$start - 1) === 0,'parent_seek_failed');
+                  if (fread($file,1) !== "\n") {
+                      $leading = fgets($file,4194305);
+                      requireRead(is_string($leading) && str_ends_with($leading,"\n"),'parent_line_bound');
+                  }
+              } else {
+                  requireRead(fseek($file,0) === 0,'parent_seek_failed');
+              }
+              $failures = [];
+              while (($line = fgets($file,4194305)) !== false) {
+                  requireRead(str_ends_with($line,"\n"),'parent_line_bound');
+                  if (!str_contains($line,'"pending":{"tourvisor_hotel_id":73257,') || !str_contains($line,'"child_failure":')) continue;
+                  $row = json_decode($line,true,64,JSON_THROW_ON_ERROR);
+                  $pending = $row['pending'] ?? [];
+                  $failure = $pending['child_failure'] ?? null;
+                  if (($pending['operation'] ?? null) !== $operation || !is_array($failure)) continue;
+                  requireRead(($row['nightly_cycle']['native_receipt_sha256'] ?? null) === '5b1c9818078dc14dbac5846eda4f970caa08f4619a881918b714bcfdb632216c'
+                      && ($pending['phase'] ?? null) === 'post_started' && ($failure['exit_code'] ?? null) === 2
+                      && is_string($failure['error'] ?? null) && preg_match('/\A[a-z0-9_]{1,64}\z/D',$failure['error']) === 1,
+                      'original_failure_binding_changed');
+                  $failures[$failure['error']] = ['exit_code'=>$failure['exit_code'],'error'=>$failure['error'],'pending_phase'=>$pending['phase']];
+              }
+              $after = fstat($file);
+              foreach (['dev','ino','size','mtime','ctime'] as $field) {
+                  requireRead(($after[$field] ?? null) === $before[$field],'parent_identity_changed');
+              }
+              requireRead(count($failures) <= 1,'ambiguous_original_failure');
+              return ['exact_failure'=>array_values($failures)[0] ?? null,'bounded_bytes'=>$before['size'] - $start];
+          }
+          
+          function readExactAddress(): array
+          {
+              $locks = [];
+              try {
+                  $parent = readJournalEnd(OPS . '/monitor-price-after-collection-v1.jsonl',4194304,$locks,null,true);
+                  requireRead(hash_equals('d754379b3edbb97d6be8730600894287d76fa4635c95bd014676ba647eeda93b',$parent['tail_sha256']) && realpath(BUNDLE) === BUNDLE
+                      && hash_file('sha256',BUNDLE) === BUNDLE_SHA,'original_parent_or_bundle_changed');
+                  $hold = $parent['record']['holds'][73257] ?? [];
+                  $op = $hold['operation'] ?? '';
+                  requireRead(is_string($op) && preg_match('/\Acommercial-monitor-price-h73257-[a-f0-9]{64}\z/D',$op) === 1
+                      && hash_equals('89007284c329deb0a45a5622ebeb4723446bce34127c12a19ca5b98c085c7d92',hash('sha256',$op))
+                      && ($hold['reason'] ?? null) === 'partial_write_or_readback_unavailable'
+                      && ($hold['created_at'] ?? null) === '2026-12-13T09:01:58+00:00','held_address_changed');
+                  $child = readJournalEnd(OPS . '/' . $op . '/receipt.jsonl',10000000,$locks);
+                  $journal = $child['record'];
+                  $evidence = hash('sha256',json_encode($journal,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE));
+                  requireRead(hash_equals($hold['evidence_sha256'] ?? '',$evidence) && ($journal['operation'] ?? null) === $op
+                      && ($journal['feed_binding']['tourvisor_hotel_id'] ?? null) === 73257 && ($journal['complete'] ?? false) === false
+                      && count($journal['posts'] ?? []) === 1,'original_child_changed');
+                  $post = array_values($journal['posts'])[0];
+                  $plan = $post['plan'] ?? [];
+                  $price = $plan['monitor_price'] ?? [];
+                  requireRead(($post['state'] ?? null) === 'text_edit_returned' && ($post['provider_write_attempts'] ?? null) === 1
+                      && is_bool($post['provider_edit_returned'] ?? null) && ($plan['platform'] ?? null) === 'max'
+                      && ($plan['post_url'] ?? null) === 'https://max.ru/channel_anytour/AaHqSnDwB0M'
+                      && ($price['tourvisor_hotel_id'] ?? null) === 73257 && ($price['record_id'] ?? null) === substr($op,-64),
+                      'held_max_plan_changed');
+                  $button = $post['button_result'] ?? null;
+                  $buttonInfo = is_array($button) ? [
+                      'result_present'=>true,'sent'=>($button['state'] ?? null) === 'sent',
+                      'write_attempts'=>is_int($button['write_attempts'] ?? null) ? $button['write_attempts'] : null,
+                  ] : ['result_present'=>false];
+                  $time = strtotime($price['observed_at'] ?? '');
+                  requireRead($time !== false && $time <= time(),'original_observation_unknown');
+                  return ['ok'=>true,'tourvisor_hotel_id'=>73257,'checked_at'=>gmdate('c'),
+                      'original_operation_sha256'=>hash('sha256',$op),'child_evidence_matches_hold'=>true,
+                      'max_provider_response_returned'=>$post['provider_edit_returned'],
+                      'max_text_write_attempts'=>1,'max_button'=>$buttonInfo,'max_final_receipt_present'=>isset($post['receipt']),
+                      'telegram_stage_present'=>false,'original_observation_within_36h'=>time()-$time<129600,
+                      'history'=>originalFailure($locks[0],$op),'server_writes'=>0,'provider_calls'=>0];
+              } finally {
+                  foreach (array_reverse($locks) as $lock) fclose($lock);
+              }
+          }
+          
+          try {
+              echo 'PRICE_EXACT_HELD_ADDRESS ',json_encode(readExactAddress(),JSON_THROW_ON_ERROR),PHP_EOL;
+          } catch (Throwable $error) {
+              $reason = $error->getMessage();
+              echo 'PRICE_EXACT_HELD_ADDRESS_STOP ',preg_match('/\A[a-z_]+\z/D',$reason) ? $reason : 'read_failed',PHP_EOL;
+              exit(2);
+          }
+          EXACT_PHP
+          printf '%s  %s\n' '57a86fbc6cfe82654a4bfb5300247f39faee1c6f0954030c6defb4a4932de95a' "$source_file" | sha256sum --check --status
+          php -l "$source_file" >/dev/null
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=2)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'exec timeout 50 /usr/bin/php -d display_errors=0 -d log_errors=0' < "$source_file"
+      - name: Remove runner-local connection material and source copy
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/price-dec11-original.php"
