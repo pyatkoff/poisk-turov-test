@@ -1,0 +1,427 @@
+"""Read-only, offline views of PRICE evidence. No network or write/retry API."""
+import argparse
+from collections import Counter, defaultdict
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import sys
+from xml.etree import ElementTree as ET
+
+MARKERS = {
+    "native": b"NATIVE_SLOT_TERMINAL ",
+    "publisher": b"MONITOR_POST_FEED_RESULT=",
+    "server": b"PRICE_CYCLE_ORIGINAL_STATE ",
+    "promoted": b"PRICE_CYCLE_PROMOTED_STATE ",
+}
+XML = ("telegram", "max", "all")
+CODE = re.compile(r"[A-Za-z0-9_.:-]{1,100}")
+STAMP = re.compile(rb"^\d{4}-\d\d-\d\dT[\d:.]+Z ")
+VERSION = sha256(Path(__file__).read_bytes()).hexdigest()
+
+
+def dump(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def code(value):
+    return value if isinstance(value, str) and CODE.fullmatch(value) else "UNKNOWN"
+
+
+def tv(value):
+    if type(value) is not int or value <= 0:
+        raise ValueError("invalid TVID")
+    return value
+
+
+def receipt(path, marker):
+    # Stream unrelated lines. Retain at most one matching terminal record.
+    digest = sha256()
+    matches = 0
+    body = None
+    with path.open("rb") as source:
+        for line in source:
+            digest.update(line)
+            if line.strip():
+                break
+        else:
+            raise ValueError("empty log")
+        if line.lstrip().startswith(b"{"):
+            rest = source.read()
+            digest.update(rest)
+            body = line + rest
+            matches = 1
+        else:
+            while line:
+                record = STAMP.sub(b"", line)
+                if record.startswith(marker):
+                    matches += 1
+                    body = record[len(marker):]
+                line = source.readline()
+                digest.update(line)
+    if matches != 1:
+        raise ValueError("ambiguous or absent record")
+    value = json.loads(body)
+    if not isinstance(value, dict):
+        raise ValueError("not a receipt")
+    return value, digest.hexdigest()
+
+
+def jobs(data):
+    """Validate the complete output of gh api --paginate --slurp .../jobs."""
+    pages = json.loads(data)
+    if not isinstance(pages, list) or not pages:
+        raise ValueError("missing pages")
+    total = pages[0]["total_count"]
+    ids = [job["id"] for page in pages for job in page["jobs"]]
+    if len({j.get("run_id") for page in pages for j in page["jobs"]}) > 1:
+        raise ValueError("mixed runs")
+    if any(p["total_count"] != total for p in pages) or len(set(ids)) != len(ids) or len(ids) != total:
+        raise ValueError("incomplete or overlapping job pages")
+    return len(ids)
+
+
+def xml_rows(data, profile):
+    if re.search(rb"<!\s*(DOCTYPE|ENTITY)", data, re.I):
+        raise ValueError("unexpected declaration")
+    root = ET.fromstring(data.decode("utf-8-sig"))
+    entries = {}
+    for node in root.findall("shop/offers/offer"):
+        key = node.get("id", "")
+        match = re.fullmatch(r"(tg|max)_([1-9]\d*)", key)
+        if not match or key in entries or profile not in ("all", {"tg": "telegram", "max": "max"}[match[1]]):
+            raise ValueError("unexpected or duplicate offer")
+        fields = [node.findtext(k) for k in ("price", "currencyId", "url", "description")]
+        # Digest includes the destination and terms, never export captions or query strings.
+        observed = re.search(r"Цена найдена мониторингом (\d\d\.\d\d\.\d{4}, \d\d:\d\d) МСК", fields[3] or "")
+        departure = re.search(r"Вылет из Москвы (\d\d\.\d\d\.\d{4})", fields[3] or "")
+        entries[key] = {"observed_msk": observed[1] if observed else None,
+                        "departure": departure[1] if departure else None,
+                        "price": int(fields[0]) if fields[0] else None,
+                        "currency": code(fields[1]) if fields[1] else None,
+                        "fields_sha256": sha256(dump(fields).encode()).hexdigest()}
+    if len(root.findall("shop/offers")) != 1 or root.tag != "yml_catalog":
+        raise ValueError("invalid feed structure")
+    if not entries:
+        raise ValueError("empty feed")
+    return entries
+
+
+def project(files):
+    rows = defaultdict(dict)
+    issues = set()
+    counts = {}
+    refs = {}
+    parsed = {}
+    feeds = {}
+    for key, path in files.items():
+        try:
+            if key in MARKERS:
+                parsed[key], refs[key] = receipt(path, MARKERS[key])
+                continue
+            data = path.read_bytes()
+            refs[key] = sha256(data).hexdigest()
+            if key in XML:
+                feeds[key] = xml_rows(data, key)
+                counts[key + "_rows"] = len(feeds[key])
+            elif key == "jobs":
+                counts["jobs"] = jobs(data)
+            else:
+                raise ValueError("unknown role")
+        except (OSError, ValueError, KeyError, TypeError, ET.ParseError):
+            issues.add(key + "_unreadable_or_incomplete")
+
+    for key in ("native", "publisher", "server", *XML):
+        if key not in files:
+            issues.add("missing_" + key)
+    n, p, s, a = (parsed.get(k, {}) for k in MARKERS)
+    exact = a.get("exact", {})
+    a = a.get("journal", a)
+    status = {k: code(v) for k, v in (
+        ("collection", n.get("state")), ("publication", p.get("result_status")),
+        ("cycle", s.get("cycle", {}).get("state")))}
+    if n.get("state") != "collected" or n.get("counts", {}).get("failed") != 0:
+        issues.add("collection_incomplete")
+    if "UNKNOWN" in status.values():
+        issues.add("missing_status")
+    digest = n.get("original_sha256")
+    if not digest or digest != p.get("native_receipt", {}).get("receipt_sha256"):
+        issues.add("receipt_mismatch")
+    if not n.get("started_at") or any(n.get(k) != s.get("collection", {}).get(k)
+                                      for k in ("started_at", "finished_at")):
+        issues.add("collection_mismatch")
+    if s.get("ok") is not True or s.get("server_writes") != 0 or s.get("provider_calls") != 0:
+        issues.add("unconfirmed_server_read")
+    for key in ("pending", "batch"):
+        if s.get(key, "UNKNOWN") is not None:
+            issues.add(key + "_unresolved")
+            value = s.get(key)
+            if isinstance(value, dict) and value.get("tourvisor_hotel_id"):
+                rows[tv(value["tourvisor_hotel_id"])]["unknown"] = True
+    if (not s.get("cycle", {}).get("started_at")
+            or s["cycle"]["started_at"] != p.get("nightly_cycle", {}).get("started_at")):
+        issues.add("cycle_mismatch")
+    if p.get("ok") is not True:
+        issues.add("publisher_not_ok")
+    if p.get("error"):
+        issues.add(code(p["error"]))
+    for key in ("processed", "logical_processed", "observations_written", "failed", "partial"):
+        counts[key] = n.get("counts", {}).get(key)
+    for key in ("scanned_pairs", "remaining_unscanned_pairs", "held_pairs", "updated_pairs",
+                "unchanged_pairs", "verified_feed_batches", "no_fresh_observation_pairs"):
+        counts[key] = p.get(key)
+    reasons = Counter()
+    for item in p.get("deferred", []):
+        reason = code(item["reason"])
+        reasons[reason] += 1
+        row = rows[tv(item["tourvisor_hotel_id"])]
+        row.setdefault("skipped", []).append(reason)
+        if any(word in reason.lower() for word in ("unknown", "unconfirmed", "unresolved", "readback_unavailable")):
+            row["unknown"] = True
+    if dict(reasons) != p.get("deferred_counts", {}):
+        issues.add("reason_count_mismatch")
+    for tag in ("held", "unchanged"):
+        if len(set(p.get(tag + "_ids", []))) != counts[tag + "_pairs"]:
+            issues.add(tag + "_count_mismatch")
+        for number in p.get(tag + "_ids", []):
+            rows[tv(number)][tag] = True
+    confirmed = s.get("feed_confirmed_since_writer_start", [])
+    seen = set()
+    for item in p.get("updates", []):
+        i = tv(item["tourvisor_hotel_id"])
+        if i in seen:
+            issues.add("duplicate_update")
+        seen.add(i)
+        row = rows[i]
+        row["updated"] = True
+        row["amount"] = item["price"]
+        row["posts"] = {}
+        for post in item.get("posts", []):
+            platform = code(post.get("platform"))
+            price = post.get("monitor_price", {})
+            offer = price.get("offer", {})
+            verified = (post.get("state") == "sent" and post.get("existing_message_reused") is True
+                        and post.get("body_photo_button_verified") is True and post.get("price_link_verified") is True
+                        and price.get("tourvisor_hotel_id") == i == offer.get("tourvisorHotelId")
+                        and price.get("price") == item["price"] == offer.get("price"))
+            if not verified or platform in row["posts"]:
+                row["unknown"] = True
+            row["posts"][platform] = dict(verified=verified, observed=code(price.get("observed_at")),
+                                          departure=code(offer.get("departureDate")), nights=offer.get("nights"),
+                                          currency=code(price.get("currency")))
+        if set(row["posts"]) != {"telegram", "max"} or i not in confirmed:
+            row["unknown"] = True
+    if len(seen) != counts["updated_pairs"] or sorted(seen) != sorted(confirmed):
+        issues.add("pair_set_mismatch")
+        for i in set(confirmed) ^ seen:
+            rows[tv(i)]["unknown"] = True
+
+    for key in XML:
+        if key not in feeds or refs[key] != s.get("feed_sha256", {}).get(key):
+            issues.add(key + "_digest_mismatch")
+    combined = {**feeds.get("telegram", {}), **feeds.get("max", {})}
+    for key in sorted(combined.keys() | feeds.get("all", {}).keys()):
+        platform, number = key.split("_")
+        row = rows[tv(int(number))]
+        entry = combined.get(key)
+        if not entry or entry != feeds.get("all", {}).get(key) or (
+                row.get("updated") and entry["price"] != row["amount"]):
+            row["unknown"] = True
+        row[platform] = entry
+    for i in seen:
+        if not all(rows[i].get(k) for k in ("tg", "max")):
+            rows[i]["unknown"] = True
+
+    tail = p.get("promoted_posts", {})
+    if tail.get("rows") and tail.get("feed_sha256") != refs.get("all"):
+        issues.add("promoted_feed_mismatch")
+    for item in tail.get("source_held", []) + tail.get("held_targets", []):
+        reason = code(item.get("reason", item.get("hold")))
+        reasons["promoted." + reason] += 1
+        rows[tv(item["hotel_id"])].setdefault("promoted_skip", []).append(reason)
+    pending = set()
+    for item in tail.get("rows", []):
+        result = code(item["result"])
+        if result in {"UNKNOWN", "unknown_after_write", "provider_verified_public_pending"}:
+            rows[tv(item["hotel"])]["unknown"] = True
+            pending.add((item["hotel"], item["publication"]))
+        rows[tv(item["hotel"])].setdefault("promoted", []).append(
+            [code(item["platform"]), item["publication"], code(item["result"]), code(item.get("reason", "none"))])
+    if tail.get("rows") and (a.get("ok") is not True or a.get("server_writes") != 0
+                             or a.get("provider_calls") != 0 or "unresolved_in_scope" not in a):
+        issues.add("promoted_unconfirmed")
+    counts["promoted_rows"] = len(tail.get("rows", []))
+    if counts["promoted_rows"] != tail.get("reported_posts", 0):
+        issues.add("promoted_count_mismatch")
+    unresolved = {(x["hotel_id"], x["publication_id"]) for x in a.get("unresolved_in_scope", [])}
+    if not pending <= unresolved:
+        issues.add("promoted_pending_mismatch")
+    if exact:
+        if exact.get("ok") is not True or exact.get("server_writes") != 0:
+            issues.add("invalid_promoted_proof")
+        for item in exact.get("rows", []):
+            i = tv(item["hotel_id"])
+            if (i, item["publication_id"]) not in unresolved:
+                issues.add("unexpected_promoted_proof")
+                continue
+            rows[i].setdefault("proof", []).append({
+                "publication": item["publication_id"],
+                "registry": item.get("registry_receipt_matches") is True,
+                "caption": item.get("public_caption_matches_receipt") is True,
+                "button": item.get("public_button_matches_registry") is True,
+            })
+    for item in a.get("unresolved_in_scope", []):
+        row = rows[tv(item["hotel_id"])]
+        row["unknown"] = True
+        row.setdefault("unresolved", []).append([item["publication_id"], code(item["state"])])
+    for row in rows.values():
+        if row.get("tg") and row.get("max") and any(
+                row["tg"][k] != row["max"][k] for k in ("price", "currency", "observed_msk", "departure")):
+            row["unknown"] = True
+        if row.get("posts") and len({dump(v) for v in row["posts"].values()}) != 1:
+            row["unknown"] = True
+    counts["unknown_hotels"] = sum(bool(row.get("unknown")) for row in rows.values())
+    if len(s.get("feed_confirmed_since_writer_start", [])) != s.get("cycle", {}).get("updated_pairs", len(seen)):
+        issues.add("server_count_mismatch")
+    return {"status": status, "counts": counts, "skips": dict(reasons), "issues": sorted(issues),
+            "evidence": refs, "started_at": n.get("started_at")}, rows
+
+
+def fingerprint(files):
+    def stat(path):
+        try:
+            s = path.stat()
+            return [str(path), s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns]
+        except OSError:
+            return [str(path), None]
+    return sha256(dump([VERSION, {k: stat(p) for k, p in files.items()}]).encode()).hexdigest()
+
+
+def index(db, manifest, refresh=False):
+    spec = json.loads(manifest.read_bytes())
+    if not spec or set(spec) - {*MARKERS, *XML, "jobs"}:
+        raise ValueError("unknown input")
+    files = {k: (manifest.parent / v).resolve() for k, v in spec.items()}
+    key = fingerprint(files)
+    hit = db.execute("SELECT info FROM cycle WHERE id=?", (key,)).fetchone()
+    if hit and not refresh and fingerprint(files) == key:
+        return key, json.loads(hit[0]), True
+    info, rows = project(files)
+    if fingerprint(files) != key:
+        raise ValueError("evidence changed during read")
+    with db:
+        db.execute("DELETE FROM hotel WHERE cycle=?", (key,))
+        db.executemany("INSERT INTO hotel VALUES(?,?,?)",
+                       ((key, i, dump(v)) for i, v in rows.items()))
+        db.execute("INSERT OR REPLACE INTO cycle VALUES(?,?)", (key, dump(info)))
+    return key, info, False
+
+
+def lookup(db, key, number):
+    r = db.execute("SELECT detail FROM hotel WHERE cycle=? AND tv=?", (key, number)).fetchone()
+    return json.loads(r[0]) if r else {"state": "UNKNOWN", "reason": "not_in_evidence"}
+
+
+def compact(db, args):
+    db.execute("CREATE TABLE IF NOT EXISTS cycle(id TEXT PRIMARY KEY,info TEXT NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS hotel(cycle TEXT,tv INTEGER,detail TEXT,PRIMARY KEY(cycle,tv))")
+    key, info, cache = index(db, args.manifest, args.refresh)
+    prev = None
+    if args.previous:
+        prev, old, _ = index(db, args.previous, args.refresh)
+    out = {"cycle": key[:16], "cached": cache, "issues": info["issues"]}
+    if info["issues"] or info["counts"]["unknown_hotels"]:
+        out["evidence_status"] = "UNKNOWN"
+    if prev and (old["issues"] or old["counts"]["unknown_hotels"]):
+        out["previous_evidence_status"] = "UNKNOWN"
+    if args.hotel:
+        out.update(tv=args.hotel, current=lookup(db, key, args.hotel))
+        if out["current"].get("state") == "UNKNOWN":
+            out["evidence_status"] = "UNKNOWN"
+        if prev:
+            out.update(previous=lookup(db, prev, args.hotel), previous_issues=old["issues"])
+        return out
+    out.update({k: v for k, v in info.items() if k != "evidence"})
+    if not prev and cache and not args.proof and not args.full_page and args.page == 1:
+        return {"cycle": key[:16], "cached": True, "unchanged": True, "issues": info["issues"],
+                "status": info["status"], "unknown_hotels": info["counts"]["unknown_hotels"],
+                "evidence_status": out.get("evidence_status", "indexed")}
+    if args.proof:
+        out["evidence"] = info["evidence"]
+    if prev:
+        out.update(previous=prev[:16], previous_issues=old["issues"], previous_status=old["status"],
+                   differences={k: v - old["counts"][k] for k, v in info["counts"].items()
+                                if type(v) is int and type(old["counts"].get(k)) is int
+                                and v != old["counts"][k]})
+    changes = []
+    # Ignore the routine transition from "updated" to "unchanged" with the same content.
+    for number, now, before in db.execute("""
+        SELECT ids.tv,n.detail,b.detail FROM
+          (SELECT tv FROM hotel WHERE cycle=? UNION SELECT tv FROM hotel WHERE cycle=?) ids
+        LEFT JOIN hotel n ON n.cycle=? AND n.tv=ids.tv
+        LEFT JOIN hotel b ON b.cycle=? AND b.tv=ids.tv ORDER BY ids.tv
+    """, (key, prev, key, prev)):
+        row, prior = json.loads(now or "{}"), json.loads(before or "{}")
+        if prev:
+            flags = [k for k in ("tg", "max", "skipped", "held", "unknown", "unresolved", "promoted", "promoted_skip", "proof")
+                     if row.get(k) != prior.get(k)]
+            if not now or not before:
+                flags.append("absent_now" if not now else "new")
+        else:
+            flags = ["updated"] if row.get("updated") else []
+        if row.get("held"):
+            flags.append("held")
+        if row.get("unknown"):
+            flags.append("UNKNOWN")
+        flags.extend(r for r in row.get("skipped", []) if r != "no_fresh_observation")
+        for _, _, result, reason in row.get("promoted", []):
+            if result not in ("already_current", "updated", "previous_edit_reconciled"):
+                flags.append(result if reason == "none" else reason)
+            elif not prev and result != "already_current":
+                flags.append("promoted_" + result)
+        if flags:
+            changes.append([number, sorted(set(flags))])
+    start = (args.page - 1) * args.limit
+    out.update(total=len(changes), page=args.page, next_page=args.page+1 if start+args.limit < len(changes) else None,
+               hotels=changes[start:start+args.limit])
+    return out
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument("--previous", type=Path)
+    parser.add_argument("--hotel", type=int)
+    parser.add_argument("--page", type=int, default=1)
+    parser.add_argument("--limit", type=int, default=20)
+    parser.add_argument("--cache", type=Path)
+    parser.add_argument("--refresh", action="store_true")
+    parser.add_argument("--full-page", action="store_true", help="show page even on cache hits")
+    parser.add_argument("--proof", action="store_true")
+    args = parser.parse_args()
+    if args.page < 1 or args.limit < 1 or (args.hotel is not None and args.hotel < 1):
+        parser.error("positive page, limit and TVID required")
+    os.umask(0o077)
+    try:
+        if args.cache:
+            # Never open an evidence path for SQLite, even via a hard link.
+            for file in [args.manifest, args.previous]:
+                if file is None:
+                    continue
+                for source in [file, *(file.parent / p for p in json.loads(file.read_bytes()).values())]:
+                    if args.cache.resolve() == source.resolve() or (
+                            args.cache.exists() and source.exists() and args.cache.samefile(source)):
+                        raise ValueError("cache aliases input")
+        with sqlite3.connect(args.cache or ":memory:") as db:
+            result = compact(db, args)
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError, IndexError):
+        print(dump({"evidence_status": "UNKNOWN", "issues": ["invalid_input_or_index"]}))
+        return 2
+    print(dump(result))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
