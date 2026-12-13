@@ -1156,6 +1156,25 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
   }
 }
 
+/* At large text sizes give the route more room before wrapping. Keep
+   the full destination, and let longer routes grow the fixed header. */
+@media (min-width:1101px) and (max-width:1300px) {
+  #compact-search > .wrap {
+    --at21-inset-saving:clamp(0px, 1rem - 16px, 13px);
+    padding-inline:calc(25px - var(--at21-inset-saving));
+    padding-block:calc(8px - var(--at21-inset-saving) / 4);
+    gap:calc(20px - var(--at21-inset-saving) / 2);
+  }
+}
+
+@media (min-width:1101px) {
+  /* Move space below the rooms action without changing the price row height. */
+  #cards .current-card-selection.at21-above-photo ~ .hotel-price {
+    padding-block:6px 22px;
+    & > .primary { margin-block:0 4px; }
+  }
+}
+
 /* The desktop column scrolls independently. Keep both ends in view. */
 @media (min-width:1101px) {
   #filter-panel:not(.open) {

@@ -656,7 +656,12 @@ async function checkBrief(browser, mobile, origin='Москва') {
         return [2,r.height/2,r.height-2].every(d=>el.contains(document.elementFromPoint(r.x+r.width/2,r.y+d)));
       };
       const result = [];
-      for (const repaint of [false,true]) {
+      for (const mode of ['photo','repaint','missing']) {
+        const repaint = mode === 'repaint';
+        const missing = mode === 'missing';
+        card.classList.toggle('no-hotel-photo', missing);
+        photo.parentElement.classList.toggle('photo-unavailable', missing);
+        photo.innerHTML = missing ? '<span class="photo-missing-label">Нет фотографий</span>' : '<button>Фото</button>';
         card.querySelector('.hotel-info-top > div').style.height = repaint ? '210px' : '90px';
         route.textContent = repaint ? 'Санкт-Петербург → Турция' : 'Санкт-Петербург → Объединённые Арабские Эмираты';
         panel.replaceWith(clean.cloneNode(true));
@@ -679,6 +684,19 @@ async function checkBrief(browser, mobile, origin='Москва') {
         }
         const button = panel.querySelector('button');
         const first = exposed(button);
+        const anchored = () => scrollY === y && Math.abs(box(card).top - top) <= 1 &&
+          Math.abs(box(photo).bottom - end) <= 1;
+        const initialPosition = anchored();
+        if (missing) {
+          // A small scroll should not immediately hide the action under the header.
+          scrollBy({top:32,behavior:'instant'});
+          await frame();
+          const label = photo.querySelector('.photo-missing-label');
+          if (scrollY !== y + 32 || !exposed(button) || box(button).bottom > box(label).top ||
+              label.scrollWidth > label.clientWidth + 1) throw Error('Clipped placeholder or resume action');
+          scrollTo({top:y,behavior:'instant'});
+          await frame();
+        }
         // The gallery can also move the hotel down before restoring scroll.
         panel.replaceWith(clean.cloneNode(true));
         panel = card.querySelector('section');
@@ -696,13 +714,83 @@ async function checkBrief(browser, mobile, origin='Москва') {
           visible:exposed(card.querySelector('.rating-block strong')) &&
             box(card.querySelector('.rating-block')).top >= box(header).bottom &&
             first && second && exposed(restored) && exposed(edit) && exposed(route) && exposed(route.nextElementSibling),
-          stable:y===scrollY && box(card).top===top && Math.abs(box(photo).bottom-end)<=1,
+          stable:initialPosition && anchored(),
           space:box(restored).bottom<=box(photo).top && box(photo).height>=200 && box(restored).top>=box(header).bottom
         });
       }
       return result;
     });
     for (const sample of wrapped) assert.deepEqual(sample,{visible:true,stable:true,space:true},JSON.stringify(wrapped));
+    const measure = () => page.evaluate(async () => {
+      await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
+      const rect = selector => document.querySelector(selector).getBoundingClientRect();
+      const button = document.querySelector('[data-card-selection]');
+      const b = button.getBoundingClientRect();
+      const image = rect('.hotel-image-wrap');
+      const header = rect('#compact-search').bottom;
+      return {
+        stable:[scrollY, rect('article').top, image.bottom],
+        visible:b.top >= header && b.bottom <= image.top && b.left >= image.left && b.right <= image.right &&
+          [2,b.height/2,b.height-2].every(y=>button.contains(document.elementFromPoint(b.x+b.width/2,b.y+y))),
+        header, y:b.top, above:!!document.querySelector('.at21-above-photo')
+      };
+    });
+    const start = await measure();
+    for (const width of [1220,1280]) {
+      await page.setViewportSize({width,height:720});
+      const resized = await measure();
+      assert.deepEqual(resized.stable,start.stable);
+      assert.ok(resized.visible && resized.above,JSON.stringify(resized));
+      // The resort begins 103px below the viewport top on this return.
+      // Keep all of the destination visible without covering the resort.
+      assert.ok(resized.header <= 103 && await page.evaluate(()=>{
+        const route = document.querySelector('.compact-route-block strong');
+        const edit = document.querySelector('#compact-search .secondary').getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(route);
+        const lines = [...range.getClientRects()];
+        return lines.length === 1 && lines[0].right <= edit.left && edit.right <= document.documentElement.clientWidth;
+      }),JSON.stringify(resized));
+    }
+    // A late line wrap can also change the header without a window resize.
+    await page.evaluate(()=>document.querySelector('#compact-search').style.minHeight='190px');
+    const taller = await measure();
+    assert.ok(taller.header >= 190 && taller.visible);
+    assert.deepEqual(taller.stable,start.stable);
+    // Even a temporary lack of room must not discard the return position.
+    await page.evaluate(()=>document.querySelector('#compact-search').style.minHeight='450px');
+    assert.equal((await measure()).above,false);
+    await page.evaluate(()=>document.querySelector('#compact-search').style.removeProperty('min-height'));
+    const back = await measure();
+    assert.ok(back.visible && Math.abs(back.y-start.y)<=1);
+    assert.deepEqual(back.stable,start.stable);
+    await page.evaluate(()=>scrollBy({top:35,behavior:'instant'}));
+    const moved = await measure();
+    await page.setViewportSize({width:1220,height:720});
+    const released = await measure();
+    assert.equal(released.above,false);
+    assert.deepEqual(released.stable,moved.stable);
+    await page.setViewportSize({width:1280,height:720});
+    await page.evaluate(()=>{
+      scrollBy({top:-35,behavior:'instant'});
+      document.querySelector('[data-card-entry]').click();
+      dispatchEvent(new PopStateEvent('popstate'));
+    });
+    assert.ok((await measure()).above);
+    await page.evaluate(()=>document.querySelector('section').dataset.selectedKey='anex%3Aother');
+    await page.setViewportSize({width:1220,height:720});
+    assert.equal((await measure()).above,false);
+    await page.evaluate(()=>{
+      document.querySelector('section').dataset.selectedKey='anex%3Aoffer';
+      document.querySelector('article').classList.remove('no-hotel-photo');
+      document.querySelector('.hotel-photos').classList.remove('photo-unavailable');
+      document.querySelector('.hotel-image-wrap').innerHTML='<button>Фото</button>';
+      document.querySelector('[data-card-entry]').click();
+      dispatchEvent(new PopStateEvent('popstate'));
+    });
+    assert.ok((await measure()).visible);
+    await page.setViewportSize({width:1280,height:720});
+    assert.ok((await measure()).visible);
     await page.setViewportSize({width:1100,height:720});
     await page.waitForFunction(()=>!document.querySelector('.at21-above-photo'));
   }
@@ -912,7 +1000,7 @@ async function checkStartingPrice(browser) {
     await page.addStyleTag({path:path.join(bundle,'visual-search',css)});
   }
   for (const [width,cardWidth,scale] of [[390,356,24],[390,356,16],[320,300,32],
-                                       [430,396,28],[761,429,32],[1280,557,32]]) {
+                                       [430,396,28],[761,429,32],[1280,557,32],[1220,400,32]]) {
     await page.setViewportSize({width,height:850});
     for (const value of [122000,999999.99,12345678.99]) {
       for (const from of [false,true]) {
@@ -945,6 +1033,25 @@ async function checkStartingPrice(browser) {
         const label = [width,scale,value,from,JSON.stringify(result)].join(' ');
         assert.ok(result.lines===1 && result.clear && result.fits && result.prefix,label);
         if (width===390 && value===122000 && !from) assert.ok(!result.stacked,label);
+        if (width===1220 && value===122000 && !from) {
+          const room = await page.evaluate(()=>{
+            const panel = document.querySelector('.hotel-price');
+            const get = el=>el.getBoundingClientRect();
+            const action = panel.querySelector('button');
+            const before = get(action), price = get(panel);
+            const selection = document.createElement('section');
+            selection.className = 'current-card-selection at21-above-photo';
+            selection.style.display = 'none';
+            panel.before(selection);
+            const after = get(action);
+            const clear = get(panel.querySelector('.starting-price')).bottom <= after.top &&
+              after.bottom <= get(panel.querySelector('.fuel-note')).top;
+            const stable = price.height === get(panel).height && before.height === after.height;
+            selection.remove();
+            return clear && stable && before.bottom - after.bottom >= 11;
+          });
+          assert.ok(room,label);
+        }
         if (width===320 || (width===390 && scale===24 && value>=1000000)) assert.ok(result.stacked,label);
       }
     }

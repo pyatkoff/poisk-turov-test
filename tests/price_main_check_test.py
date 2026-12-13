@@ -304,5 +304,101 @@ class FollowCheck(unittest.TestCase):
                 check.observe(CURRENT, lambda _:self.fail('unexpected read'), follow=(PRIOR,bad))
 
 
+PARENT = (49034044481, 1, 'a'*40)
+
+
+def observer(**fields):
+    return run(**dict(dict(id=PARENT[0], event='push', head_sha=PARENT[2],
+                           workflow_id=441222060, path='.github/workflows/price-native-observer-2115.yml',
+                           name='Read TOP500 native receipt for PRICE',
+                           head_branch='ops/price-hook-reviewed-pass-20261117',
+                           head_repository={'full_name':check.REPO}, actor={'login':'pyatkoff'},
+                           triggering_actor={'login':'pyatkoff'}), **fields))
+
+
+class ObserverCheck(unittest.TestCase):
+    def replay(self, details, *, follow=(), observers=(PARENT,), pages=None, after=CURRENT):
+        calls = []
+        heads = iter((CURRENT, after))
+
+        def get(path):
+            calls.append(path)
+            if path == check.MAIN:
+                return {'ref':'refs/heads/main', 'object':{'type':'commit','sha':next(heads)}}
+            if path.startswith('actions/runs/'):
+                item = details[int(path.rsplit('/', 1)[1])]
+                if isinstance(item, Exception):
+                    raise item
+                return item
+            return (pages or {}).get(path.partition('&status=')[2] or 'latest', page())
+
+        report, code = check.observe(CURRENT, get, follow=follow, observers=observers)
+        self.assertEqual(calls[-1], check.MAIN)
+        self.assertNotIn('private', str(report))
+        return report, code, calls
+
+    def test_observer_is_not_a_writer_and_does_not_hide_one(self):
+        rid = PARENT[0]
+        for pages in ({}, {'queued':page(run(status='queued'))}):
+            report, code, calls = self.replay({rid:observer()}, observers=(PARENT,PARENT), pages=pages)
+            self.assertEqual(code, 1 if pages else 0)
+            self.assertEqual(len(report['writers_seen']), int(bool(pages)))
+            self.assertEqual(report['observers'][0]['state'], 'active_at_read')
+            self.assertEqual(len(calls), 9)
+            self.assertEqual(calls[-2], f'actions/runs/{rid}')
+
+    def test_success_still_needs_handoff_even_with_other_collect_runs(self):
+        done = observer(status='completed',conclusion='success')
+        for latest in (page(), page(terminal()), crowded()):
+            report, code, calls = self.replay({PARENT[0]:done, ID:terminal()}, follow=(PRIOR,),
+                                              pages={'latest':latest})
+            self.assertEqual(code, 2)
+            self.assertEqual(report['observers'][0]['state'], 'handoff_unverified')
+            self.assertEqual(report['followed'][0]['conclusion'], 'success')
+            self.assertEqual(calls[-3:-1], [f'actions/runs/{ID}',f'actions/runs/{PARENT[0]}'])
+        report, code, _ = self.replay({PARENT[0]:done}, pages={'queued':page(run(status='queued'))})
+        self.assertEqual(code, 2)
+        self.assertEqual(report['writers_seen'][0]['status'], 'queued')
+
+    def test_missing_changed_and_unsuccessful_observer_keep_requested_identity(self):
+        rid, attempt, sha = PARENT
+        for item in (None,{},subprocess.TimeoutExpired('private',12),observer(id=rid+1),
+                     observer(head_sha=OLD),observer(run_attempt=2),observer(run_attempt=True),
+                     observer(workflow_id=346454799),observer(path='private'),observer(name='private'),
+                     observer(head_branch='private'),observer(event='pull_request'),observer(actor=None),
+                     observer(triggering_actor={'login':'private'}),observer(head_repository=None),
+                     observer(repository={'full_name':'private'}),observer(status='completed'),
+                     observer(conclusion='success'),observer(status='completed',conclusion='failure')):
+            with self.subTest(item=item):
+                report, code, _ = self.replay({rid:item})
+                self.assertEqual(code, 2)
+                result, = report['observers']
+                self.assertEqual((result['id'],result['run_attempt'],result['head_sha']), PARENT)
+                self.assertTrue(report['problems'])
+
+    def test_missing_parent_keeps_other_parent_writer_and_final_base_check(self):
+        rid = PARENT[0]
+        report, code, calls = self.replay({rid:None, rid+1:observer(id=rid+1,head_sha=OLD), ID:terminal()},
+            observers=(PARENT, (rid+1,1,OLD)), follow=(PRIOR,), after=MERGE)
+        self.assertEqual(code, 2)
+        self.assertEqual([p['state'] for p in report['observers']], ['unknown','active_at_read'])
+        self.assertEqual(report['followed'][0]['id'],ID)
+        self.assertEqual(report['problems'], [f'observer_{rid}_unknown','after_main_differs'])
+        self.assertEqual(len(calls), 11)
+
+    def test_same_run_id_on_collect_page_is_contradictory(self):
+        rid = PARENT[0]
+        report, code, _ = self.replay({rid:observer()}, pages={'latest':page(run(id=rid,event='push'))})
+        self.assertEqual(code, 2)
+        self.assertEqual(report['observers'][0]['state'], 'changed')
+
+    def test_conflicting_or_invalid_observer_rejected_before_reads(self):
+        for bad in ((True,1,OLD),(ID,1,OLD),(ID+1,True,OLD),(ID+1,2,OLD),(ID+2,1,'private'),
+                    (PARENT[0],1,OLD)):
+            with self.assertRaises(ValueError):
+                check.observe(CURRENT, lambda _:self.fail('unexpected read'), follow=(PRIOR,),
+                              observers=(PARENT,bad))
+
+
 if __name__=='__main__':
     unittest.main()

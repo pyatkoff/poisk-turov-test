@@ -1,13 +1,20 @@
 """Observe PRICE before advancing POISK main. Run with the full reviewed base SHA.
 
-    python3 scripts/diagnostics/price_main_check.py <base-sha> [--follow ID ATTEMPT SHA EVENT]
+    python3 scripts/diagnostics/price_main_check.py <base-sha> [--follow ID ATTEMPT SHA EVENT] [--observer ID ATTEMPT SHA]
 
 Repeat --follow for writers_seen from a prior report. Each unique ID gets
 one current run lookup, even if it disappeared from the latest page. A changed
 attempt, contradictory observations or a non-success outcome returns 2.
 A successful workflow does not prove delivery to either channel or XML.
 
-Eight GETs plus one per followed ID. A truncated latest page costs four
+Pass --observer for each known native receipt observer (first push attempt).
+Keep passing its original ID, attempt and SHA until the PRICE owner reconciles
+the handoff. This stateless tool does not discover observers. Active at read
+does not mean still active. A completed observer returns 2 even on success:
+a check-only result or a gap before collect can look like an idle window.
+Never infer a link from timing, SHA or another successful collect.
+
+Eight GETs plus one per distinct writer or observer ID. A truncated latest page costs four
 more status GETs. At most two requests run concurrently. With consistent
 status lists this covers a continuously active writer changing state once.
 Repeated moves and delayed API updates can escape.
@@ -26,6 +33,8 @@ import subprocess
 REPO = "pyatkoff/poisk-turov-test"
 WORKFLOW = 346454799
 PATH = ".github/workflows/collect-anytour-tours.yml"
+OBSERVER = 441222060
+OBSERVER_PATH = ".github/workflows/price-native-observer-2115.yml"
 RUNS = f"actions/workflows/{WORKFLOW}/runs?per_page=100"
 MAIN = "git/ref/heads/main"
 ACTIVE = ("requested", "waiting", "pending", "queued", "in_progress")
@@ -55,17 +64,25 @@ def main_sha(data):
     return obj["sha"]
 
 
-def summary(run):
+def summary(run, *, observer=False):
+    workflow, path = (OBSERVER, OBSERVER_PATH) if observer else (WORKFLOW, PATH)
+    events = {"push"} if observer else WRITERS | VALIDATION_ONLY
     rid, attempt = run["id"], run["run_attempt"]
     event, state = run["event"], run["status"]
     if (type(rid) is not int or rid < 1 or type(attempt) is not int or attempt < 1
-            or type(run["workflow_id"]) is not int or run["workflow_id"] != WORKFLOW or run["path"] != PATH
+            or type(run["workflow_id"]) is not int or run["workflow_id"] != workflow or run["path"] != path
             or run["repository"]["full_name"] != REPO
             or not re.fullmatch("[0-9a-f]{40}", run["head_sha"])
-            or event not in WRITERS | VALIDATION_ONLY
+            or event not in events
             or state not in (*ACTIVE, "completed")
             or (run["conclusion"] not in TERMINAL if state == "completed"
                 else run["conclusion"] is not None)):
+        raise ValueError
+    if observer and (run["name"] != "Read TOP500 native receipt for PRICE"
+                     or run["head_branch"] != "ops/price-hook-reviewed-pass-20261117"
+                     or run["head_repository"]["full_name"] != REPO
+                     or run["actor"]["login"] != "pyatkoff"
+                     or run["triggering_actor"]["login"] != "pyatkoff"):
         raise ValueError
     return {key: run[key] for key in ("id", "run_attempt", "event", "head_sha", "status", "conclusion")}
 
@@ -144,7 +161,31 @@ def observe_pages(get, writers, recent, history, errors):
         scan("repeat_")
 
 
-def observe(expected, get=read, *, follow=()):
+def inspect_observer(get, ref, errors, seen_as_collect):
+    rid, attempt, sha = ref
+    # Keep the requested identity even when GitHub no longer returns the run.
+    entry = dict(id=rid, run_attempt=attempt, head_sha=sha, state="unknown")
+    try:
+        item = summary(get(f"actions/runs/{rid}"), observer=True)
+        if seen_as_collect or identity(item) != (*ref, "push"):
+            entry["state"] = "changed"
+        else:
+            entry.update(status=item["status"], conclusion=item["conclusion"])
+            if item["status"] != "completed":
+                entry["state"] = "active_at_read"
+            elif item["conclusion"] == "success":
+                entry["state"] = "handoff_unverified"
+            else:
+                entry["state"] = "not_successful"
+    except READ_ERRORS:
+        pass
+    entry["observed_at"] = timestamp()
+    if entry["state"] != "active_at_read":
+        errors.append(f"observer_{rid}_{entry['state']}")
+    return entry
+
+
+def observe(expected, get=read, *, follow=(), observers=()):
     tracked = {}
     for rid, attempt, sha, event in follow:
         if (type(rid) is not int or rid < 1 or type(attempt) is not int or attempt < 1
@@ -154,14 +195,23 @@ def observe(expected, get=read, *, follow=()):
         ref = (rid, attempt, sha, event)
         if tracked.setdefault(rid, ref) != ref:
             raise ValueError
-    history = {rid: [] for rid in tracked}
+    parents = {}
+    for rid, attempt, sha in observers:
+        if (type(rid) is not int or rid < 1 or rid in tracked
+                or type(attempt) is not int or attempt != 1
+                or not isinstance(sha, str) or not re.fullmatch("[0-9a-f]{40}", sha)):
+            raise ValueError
+        ref = (rid, attempt, sha)
+        if parents.setdefault(rid, ref) != ref:
+            raise ValueError
+    history = {rid: [] for rid in (*tracked, *parents)}
     writers, recent, errors = {}, {}, []
     report = {"started_at": timestamp(), "expected_main": expected}
     # Look for queueing first. Keep even transient sightings, including on
     # older SHAs. A newer main does not prove the previous writer stopped.
     if tracked:
         report["followed"] = []
-    for step in ("before", "pages", *tracked, "after"):
+    for step in ("before", "pages", *tracked, "observers", "after"):
         try:
             if step in tracked:
                 # Query the current run, not /attempts/N which hides later reruns.
@@ -176,6 +226,12 @@ def observe(expected, get=read, *, follow=()):
                     errors.append(f"run_{step}_changed")
                 elif item["status"] == "completed" and item["conclusion"] != "success":
                     errors.append(f"run_{step}_not_successful")
+            elif step == "observers":
+                if parents:
+                    report["observers"] = [
+                        inspect_observer(get, ref, errors, bool(history[rid]))
+                        for rid, ref in parents.items()
+                    ]
             elif step in ("before", "after"):
                 report[step] = main_sha(get(MAIN))
                 if report[step] != expected:
@@ -199,13 +255,16 @@ if __name__ == "__main__":
     parser.add_argument("base")
     parser.add_argument("--follow", nargs=4, action="append", default=[],
                         metavar=("ID", "ATTEMPT", "SHA", "EVENT"))
+    parser.add_argument("--observer", nargs=3, action="append", default=[],
+                        metavar=("ID", "ATTEMPT", "SHA"))
     args = parser.parse_args()
     if not re.fullmatch("[0-9a-f]{40}", args.base):
         parser.error("expected full reviewed POISK main SHA")
     try:
         refs = [(int(rid), int(attempt), sha, event) for rid, attempt, sha, event in args.follow]
-        result, code = observe(args.base, follow=refs)
+        parents = [(int(rid), int(attempt), sha) for rid, attempt, sha in args.observer]
+        result, code = observe(args.base, follow=refs, observers=parents)
     except ValueError:
-        parser.error("expected consistent writer IDs, attempts, full SHAs and events")
+        parser.error("check writer/observer IDs, attempts, full SHAs and events")
     print(json.dumps(result, ensure_ascii=False))
     raise SystemExit(code)
