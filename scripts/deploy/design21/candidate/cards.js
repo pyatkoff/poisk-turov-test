@@ -80,7 +80,11 @@
     lastMove = performance.now();
     // On a width change the browser may anchor the hotel before resize fires.
     // Let refitAbovePhoto check the edge of the selection in that case.
-    if (placed?.fit && placed.anchor.width === innerWidth && scrollY !== placed.fit.scroll) placed.fit = null;
+    if (placed?.fit && placed.anchor.width === innerWidth && scrollY !== placed.fit.scroll) {
+      const {panel, fit} = placed;
+      if (fit.single && Math.abs(panel.getBoundingClientRect().bottom - fit.edge) <= 1) fit.scroll = scrollY;
+      else placed.fit = null;
+    }
     if (placed?.bar) {
       const rect = placed.action.getBoundingClientRect();
       if (rect.bottom <= 0 || rect.top >= placed.bar || placed.anchor.url !== location.search) restoreBar();
@@ -369,19 +373,45 @@
     const anchored = resized && fit && Math.abs(edge - fit.edge) <= 1;
     panel.classList.remove('at21-above-photo');
     placed.above = false;
-    if (!fit || (!anchored && scrollY !== fit.scroll) || mobile.matches || anchor.url !== location.search ||
+    // Stacking the columns changes both the scroll offset and the panel
+    // edge. Follow only the same visible choice until the first gesture.
+    const single = mobile.matches;
+    const follow = resized && fit && !fit.interacted && (single || fit.single);
+    if (!fit || (!follow && !anchored && scrollY !== fit.scroll) ||
+        (single && fit.interacted) || anchor.url !== location.search ||
         !cards.contains(panel) || panel.parentElement.id !== anchor.id || !panel.contains(action) ||
         panel.dataset.selectedKey !== anchor.key || action.dataset.key !== anchor.key ||
-        document.querySelector('dialog[open], #filter-panel.open')) {
+        document.querySelector('dialog[open], #filter-panel.open, #search-form:not([hidden])')) {
       placed.fit = null;
       return;
+    }
+    if (follow) {
+      const footer = document.querySelector('.mobile-bottom')?.getBoundingClientRect();
+      const bottom = footer?.height ? Math.min(innerHeight, footer.top) : innerHeight;
+      const boundary = Math.max(0, top);
+      const button = action.getBoundingClientRect();
+      const room = bottom - boundary - button.height;
+      if (!button.height || !button.width || room < 0) {
+        placed.fit = null;
+        return;
+      }
+      if (button.top < boundary || button.bottom > bottom) {
+        // Show the offer with its action when it fits, otherwise keep
+        // the last rows and the whole button clear of the bottom bar.
+        const pad = Math.min(8, room / 2);
+        const offset = button.top - panel.getBoundingClientRect().top;
+        const y = Math.min(boundary + pad + offset, bottom - pad - button.height);
+        window.scrollBy({top:button.top - y, behavior:'instant'});
+        lastY = scrollY;
+        edge = panel.getBoundingClientRect().bottom;
+      }
+      fit.single = single;
     }
     // A direct width jump can rewrap earlier hotels without native anchoring.
     // Recover the visible photo boundary only if the whole selection slipped
     // above the viewport and the reader hasn't interacted since the return.
-    if (resized && above && !fit.interacted && edge < 0 && fit.edge >= 0 &&
-        scrollY === fit.scroll && top > 0 && action.getBoundingClientRect().height &&
-        !document.querySelector('#search-form:not([hidden])')) {
+    if (!follow && resized && above && !fit.interacted && edge < 0 && fit.edge >= 0 &&
+        scrollY === fit.scroll && top > 0 && action.getBoundingClientRect().height) {
       window.scrollBy({top:edge - fit.edge, behavior:'instant'});
       lastY = scrollY;
       edge = panel.getBoundingClientRect().bottom;
