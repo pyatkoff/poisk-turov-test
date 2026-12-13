@@ -1,18 +1,14 @@
 {
   "lane": "price",
   "last": {
-    "deadline_utc": "2026-12-12T23:10:12+00:00",
-    "elapsed_s": 119,
-    "finish_utc": "2026-12-12T23:06:11+00:00",
-    "lag_s": 72,
-    "over_budget": false,
-    "result": "price:3bd92ab68d3eb7c39cd742ee384d55926bf2a8b0:16641526125-16640553635 49031494375 schedule 22:03Z. 22:11 нет. БД 13.12 01:02, daily=max 12.12, obsHotels=0. 887/239/463. +23787 после среза. Сбои 49033864089, 48992551399 #5492",
-    "run": "worker-87c9f7bf60d49f005abc2c5fc9d08793",
-    "slot": 1797116580,
-    "start_utc": "2026-12-12T23:04:12+00:00",
-    "started": 1797116652,
-    "status": "done",
-    "task": "price:3bd92ab68d3eb7c39cd742ee384d55926bf2a8b0:16641526125-16640553635"
+    "deadline_utc": "2026-12-13T00:13:22+00:00",
+    "lag_s": 262,
+    "run": "worker-4644153eab5568fe10b30f5cf1f38fe0",
+    "slot": 1797120180,
+    "start_utc": "2026-12-13T00:07:22+00:00",
+    "started": 1797120442,
+    "status": "running",
+    "task": "price:9394330447954dc7592095b1628875a47cb4c5f1:16645673501-16646382076"
   },
   "seen": [
     "8f1482567d26f86c097635e40bb81fbdc1c18dd2af9b66f425c793febebb96cb",
