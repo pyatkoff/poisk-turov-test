@@ -369,7 +369,7 @@
     const anchored = resized && fit && Math.abs(edge - fit.edge) <= 1;
     panel.classList.remove('at21-above-photo');
     placed.above = false;
-    if (!fit || (!anchored && scrollY !== fit.scroll) || innerWidth <= 1100 || anchor.url !== location.search ||
+    if (!fit || (!anchored && scrollY !== fit.scroll) || mobile.matches || anchor.url !== location.search ||
         !cards.contains(panel) || panel.parentElement.id !== anchor.id || !panel.contains(action) ||
         panel.dataset.selectedKey !== anchor.key || action.dataset.key !== anchor.key ||
         document.querySelector('dialog[open], #filter-panel.open')) {
@@ -382,6 +382,8 @@
     fit.header = top;
     fit.scroll = scrollY;
     fit.edge = edge;
+    // Pause in the drawer layout. A wider window may fit the same selection again.
+    if (innerWidth <= 1100) return;
     if (action.getBoundingClientRect().top < top) {
       placed.above = abovePhoto(panel, action, top, innerHeight, fit.y);
     }
@@ -420,7 +422,10 @@
     });
   });
   for (const type of ['pointerdown','wheel','touchstart']) {
-    window.addEventListener(type, () => { returned = null; }, {capture:true, passive:true});
+    window.addEventListener(type, () => {
+      returned = null;
+      if (placed?.fit && innerWidth <= 1100) placed.fit = null;
+    }, {capture:true, passive:true});
   }
 
   const byPrice = () => document.getElementById('sort')?.value === 'price' &&
