@@ -832,6 +832,33 @@ async function checkBrief(browser, mobile, origin='Москва') {
     const resumed = await measure();
     assert.deepEqual(resumed.stable,beforeDrawer.stable);
     assert.ok(resumed.visible && resumed.above && Math.abs(resumed.y-beforeDrawer.y)<=1,JSON.stringify(resumed));
+    // A direct jump to the drawer layout can rewrap the preceding hotels
+    // without a native scroll anchor. The selection must stay reachable.
+    const jump = await page.addStyleTag({content:`
+      html { overflow-anchor:none; }
+      @media (max-width:1100px) { #cards { padding-top:1082px !important; } }
+    `});
+    await page.setViewportSize({width:1100,height:720});
+    const direct = await measure();
+    assert.ok(direct.visible && direct.above && Math.abs(direct.y-resumed.y)<=1,JSON.stringify(direct));
+    assert.deepEqual(direct.stable,[resumed.stable[0]-218,...resumed.stable.slice(1)]);
+    await page.setViewportSize({width:1280,height:720});
+    const resume = async()=> {
+      await page.evaluate(()=>{
+        document.querySelector('[data-card-entry]').click();
+        dispatchEvent(new PopStateEvent('popstate'));
+      });
+      assert.ok((await measure()).visible);
+    };
+    await page.evaluate(y=>scrollTo({top:y,behavior:'instant'}),resumed.stable[0]);
+    await resume();
+    // Even a gesture without a scroll event releases the desktop position.
+    await page.mouse.click(10,500);
+    await page.setViewportSize({width:1100,height:720});
+    assert.equal((await measure()).stable[0],resumed.stable[0]);
+    await page.setViewportSize({width:1280,height:720});
+    await jump.evaluate(style=>style.remove());
+    await resume();
     // A gesture in the drawer layout cancels the pending restoration.
     await page.setViewportSize({width:1100,height:720});
     assert.ok((await measure()).visible);
