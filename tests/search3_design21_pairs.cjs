@@ -148,12 +148,12 @@ async function check(browser, width, height, size, columns) {
   await page.close();
 }
 
-async function middle(browser) {
-  const page = await browser.newPage({viewport:{width:932,height:430},serviceWorkers:'block'});
+async function middleFixture(browser,viewport,size) {
+  const page = await browser.newPage({viewport,serviceWorkers:'block'});
   await page.route('**/*',route=>route.abort());
   const triple = different.replace('16:00 · 17:20','23:15 · 00:35+1')+' / '+back;
   const long = triple.replace('Sky','Длинное название перевозчика');
-  await page.setContent(`<!doctype html><html lang="ru"><style>html{font-size:24px!important}</style>
+  await page.setContent(`<!doctype html><html lang="ru"><style>html{font-size:${size}px!important}</style>
     <div class="tour-dialog"><main id="modal-body"><div class="flight-summary">
     <fieldset class="flight-options anex-package-options">
       ${row(1,back,'',out)}
@@ -168,6 +168,49 @@ async function middle(browser) {
   const pair = rows.nth(1);
   await pair.locator('.at21-segment').first().waitFor();
   await rows.first().evaluate(el=>{el.hidden=true;});
+  return {page,rows,pair,triple};
+}
+
+async function phoneMiddle(browser) {
+  const {page,rows,pair} = await middleFixture(browser,{width:430,height:932},32);
+  const notes = pair.locator('.at21-middle-note');
+  assert.equal(await notes.count(),2);
+  for (const width of [280,288,298,338,368,380]) {
+    await pair.locator('.at21-leg').evaluateAll((legs,w)=>{
+      for (const leg of legs) leg.style.width=w+'px';
+    },width);
+    const layout = await notes.evaluateAll(nodes=>nodes.map(note=>{
+      const segment = note.closest('.at21-segment');
+      const rect = selector=>segment.querySelector(selector).getBoundingClientRect();
+      const box = note.getBoundingClientRect();
+      const text = getComputedStyle(note,'::after').content;
+      const clear = box.top>=rect('.at21-to-time').bottom &&
+        box.bottom<=rect('.at21-destination').top && note.scrollWidth<=note.clientWidth+1 &&
+        note.scrollHeight<=note.clientHeight+1;
+      const height = segment.getBoundingClientRect().height;
+      const label = note.dataset.at21Middle;
+      delete note.dataset.at21Middle;
+      const same = segment.getBoundingClientRect().height===height;
+      note.dataset.at21Middle=label;
+      return {text,clear,same};
+    }));
+    assert.ok(layout.every(r=>r.same && (r.text==='none' || r.clear)),JSON.stringify({width,layout}));
+    if (width===298 || width===338) {
+      assert.ok(layout[0].text.includes('Туда · Вариант 40') &&
+        layout[1].text.includes('Обратно · Вариант 40'),JSON.stringify({width,layout}));
+      await notes.first().click();
+      assert.equal(await page.locator('input:checked').inputValue(),'40');
+    }
+    if (width<288 || width>368) assert.ok(layout.every(r=>r.text==='none'));
+  }
+  const plus = rows.last().locator('.at21-middle-note').first();
+  assert.equal(await plus.evaluate(el=>getComputedStyle(el,'::after').content),'none');
+  await page.close();
+  console.log('PASS phone middle segments');
+}
+
+async function middle(browser) {
+  const {page,rows,pair,triple} = await middleFixture(browser,{width:932,height:430},24);
   const labels = () => pair.locator('.at21-middle-note').evaluateAll(nodes=>nodes.map(el=>
     getComputedStyle(el,'::after').content).filter(label=>label!=='none'));
   const segments = pair.locator('.at21-segment:nth-child(2)');
@@ -425,6 +468,7 @@ async function choiceSize(browser) {
 (async()=>{
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await phoneMiddle(browser);
     await choiceSize(browser);
     await enlargedDialog(browser);
     await middle(browser);
