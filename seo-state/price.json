@@ -1,18 +1,14 @@
 {
   "lane": "price",
   "last": {
-    "deadline_utc": "2026-12-13T07:09:50+00:00",
-    "elapsed_s": 166,
-    "finish_utc": "2026-12-13T07:06:36+00:00",
-    "lag_s": 50,
-    "over_budget": false,
-    "result": "price:820b77b1eabf73add9fbd775f7eb5fc5f84df00b:16660646397-16660282893 49076505095 schedule 06:24:54Z, TOP500 skipped, 06:11 не доказан. БД 09:25 daily 12.12 max 13.12, 714/821. 887/239/463. Collect 49073524599 и rollup 48992551399 сбой.",
-    "run": "worker-f55ed5f06b161d5102e5eb7f8a339ea8",
-    "slot": 1797145380,
-    "start_utc": "2026-12-13T07:03:50+00:00",
-    "started": 1797145430,
-    "status": "done",
-    "task": "price:820b77b1eabf73add9fbd775f7eb5fc5f84df00b:16660646397-16660282893"
+    "deadline_utc": "2026-12-13T08:10:26+00:00",
+    "lag_s": 86,
+    "run": "worker-ebae8a28effb4f9df988f721ad5047fe",
+    "slot": 1797148980,
+    "start_utc": "2026-12-13T08:04:26+00:00",
+    "started": 1797149066,
+    "status": "running",
+    "task": "price:820b77b1eabf73add9fbd775f7eb5fc5f84df00b:16662744185-16662684397"
   },
   "seen": [
     "8f1482567d26f86c097635e40bb81fbdc1c18dd2af9b66f425c793febebb96cb",
