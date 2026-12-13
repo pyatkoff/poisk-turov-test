@@ -730,7 +730,7 @@ async function checkBrief(browser, mobile, origin='Москва') {
       const header = rect('#compact-search').bottom;
       return {
         stable:[scrollY, rect('article').top, image.bottom],
-        visible:b.top >= header && b.bottom <= image.top && b.left >= image.left && b.right <= image.right &&
+        visible:image.height >= 200 && b.top >= header && b.bottom <= image.top && b.left >= image.left && b.right <= image.right &&
           [2,b.height/2,b.height-2].every(y=>button.contains(document.elementFromPoint(b.x+b.width/2,b.y+y))),
         header, y:b.top, above:!!document.querySelector('.at21-above-photo')
       };
@@ -803,17 +803,112 @@ async function checkBrief(browser, mobile, origin='Москва') {
     await page.setViewportSize({width:1280,height:720});
     assert.ok((await measure()).visible);
     const beforeDrawer = await measure();
-    await page.setViewportSize({width:1100,height:720});
-    assert.equal((await measure()).above,false);
+    // Closed filters leave the gallery available even in the drawer layout.
+    for (const width of [1180,1100,1024,960,1100]) {
+      await page.setViewportSize({width,height:720});
+      const current = await measure();
+      // The first line of the resort starts at y=97 in the full card.
+      assert.ok(current.header <= 97,JSON.stringify({width,current}));
+      assert.ok(await page.evaluate(()=>{
+        const route = document.querySelector('.compact-route-block strong');
+        const details = route.nextElementSibling;
+        const button = document.querySelector('#compact-search .secondary');
+        const edit = button.getBoundingClientRect();
+        const line = el=>{
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const lines = range.getClientRects();
+          return lines.length === 1 && lines[0];
+        };
+        const title = line(route), dates = line(details);
+        return title && dates && title.bottom <= Math.min(dates.top,edit.top) &&
+          dates.right <= edit.left && edit.height >= 44 && edit.right <= document.documentElement.clientWidth &&
+          button.contains(document.elementFromPoint(edit.x+edit.width/2,edit.y+edit.height/2));
+      }),JSON.stringify({width,current}));
+      assert.deepEqual(current.stable,beforeDrawer.stable);
+      assert.ok(current.visible && current.above,JSON.stringify(current));
+    }
     await page.setViewportSize({width:1280,height:720});
     const resumed = await measure();
     assert.deepEqual(resumed.stable,beforeDrawer.stable);
     assert.ok(resumed.visible && resumed.above && Math.abs(resumed.y-beforeDrawer.y)<=1,JSON.stringify(resumed));
+    // A direct jump to the drawer layout can rewrap the preceding hotels
+    // without a native scroll anchor. The selection must stay reachable.
+    const jump = await page.addStyleTag({content:`
+      html { overflow-anchor:none; }
+      @media (max-width:1100px) { #cards { padding-top:1082px !important; } }
+    `});
+    await page.setViewportSize({width:1100,height:720});
+    const direct = await measure();
+    assert.ok(direct.visible && direct.above && Math.abs(direct.y-resumed.y)<=1,JSON.stringify(direct));
+    assert.deepEqual(direct.stable,[resumed.stable[0]-218,...resumed.stable.slice(1)]);
+    await page.setViewportSize({width:1280,height:720});
+    const resume = async()=> {
+      await page.evaluate(()=>{
+        document.querySelector('[data-card-entry]').click();
+        dispatchEvent(new PopStateEvent('popstate'));
+      });
+      assert.ok((await measure()).visible);
+    };
+    await page.evaluate(y=>scrollTo({top:y,behavior:'instant'}),resumed.stable[0]);
+    await resume();
+    // Even a gesture without a scroll event releases the desktop position.
+    await page.mouse.click(10,500);
+    await page.setViewportSize({width:1100,height:720});
+    assert.equal((await measure()).stable[0],resumed.stable[0]);
+    await page.setViewportSize({width:1280,height:720});
+    await jump.evaluate(style=>style.remove());
+    await resume();
+    // On a single column the previous hotels can push the selection a
+    // screen down. Keep the same action available in both layouts.
+    const column = await page.addStyleTag({content:`
+      html { overflow-anchor:none; }
+      @media(max-width:760px) {
+        #cards { width:calc(100% - 24px) !important; padding-top:2300px !important; }
+        .mobile-bottom { display:block; position:fixed; inset:auto 0 0; height:80px; }
+      }
+    `});
+    const checkAction = async width=>{
+      await page.setViewportSize({width,height:720});
+      await measure();
+      const state = await page.evaluate(()=>{
+        const action = document.querySelector('[data-card-selection]');
+        const r = action.getBoundingClientRect();
+        const header = document.querySelector('#compact-search').getBoundingClientRect();
+        const footer = document.querySelector('.mobile-bottom').getBoundingClientRect();
+        return {top:r.top,bottom:r.bottom,header:header.bottom,limit:footer.height ? footer.top : innerHeight,
+          hit:[2,r.height/2,r.height-2].every(y=>action.contains(document.elementFromPoint(r.x+r.width/2,r.top+y)))};
+      });
+      assert.ok(state.hit && state.top>=state.header && state.bottom<=state.limit,JSON.stringify({width,state}));
+    };
+    await checkAction(760);
+    await checkAction(1100);
+    await checkAction(760);
+    const held = await page.evaluate(()=>scrollY);
+    await page.mouse.click(6,500);
+    await page.setViewportSize({width:1280,height:720});
+    assert.equal((await measure()).stable[0],held);
+    await column.evaluate(style=>style.remove());
+    await page.evaluate(y=>scrollTo({top:y,behavior:'instant'}),resumed.stable[0]);
+    await resume();
     // A gesture in the drawer layout cancels the pending restoration.
     await page.setViewportSize({width:1100,height:720});
-    assert.equal((await measure()).above,false);
-    await page.evaluate(()=>dispatchEvent(new PointerEvent('pointerdown')));
+    assert.ok((await measure()).visible);
+    await page.mouse.click(10,500);
     await page.setViewportSize({width:1280,height:720});
+    assert.equal((await measure()).above,false);
+    await page.evaluate(()=>{
+      document.querySelector('[data-card-entry]').click();
+      dispatchEvent(new PopStateEvent('popstate'));
+    });
+    assert.ok((await measure()).above);
+    await page.evaluate(()=>{
+      const drawer = document.createElement('aside');
+      drawer.id = 'filter-panel';
+      drawer.className = 'open';
+      document.body.append(drawer);
+    });
+    await page.setViewportSize({width:1100,height:720});
     assert.equal((await measure()).above,false);
   }
   await page.close();
@@ -841,6 +936,12 @@ async function checkResume(browser) {
   for (const css of ['styles.css','ui.css']) {
     await page.addStyleTag({path:path.join(bundle,'visual-search',css)});
   }
+  // The host queues its scroll restoration before the UI handler runs.
+  await page.evaluate(()=>addEventListener('popstate',event=>{
+    if (event.state?.restoreY !== undefined) {
+      requestAnimationFrame(()=>scrollTo({top:event.state.restoreY,behavior:'instant'}));
+    }
+  }));
   await page.addScriptTag({path:path.join(bundle,'visual-search/ui.js')});
   for (const mode of ['entry','repeat','visible','wheel','changed','hidden']) {
     const result = await page.evaluate(async mode=>{
@@ -853,21 +954,28 @@ async function checkResume(browser) {
       const before = panel.getBoundingClientRect();
       const y = scrollY;
       (mode==='repeat' ? button : document.querySelector('[data-card-entry]')).click();
-      dispatchEvent(new PopStateEvent('popstate'));
+      // Simulate the panel starting above the viewport until the host restores it.
+      if (mode==='entry') scrollBy({top:before.bottom+10,behavior:'instant'});
+      dispatchEvent(new PopStateEvent('popstate',{state:{restoreY:y}}));
       if (mode==='wheel') dispatchEvent(new WheelEvent('wheel'));
       if (mode==='changed') panel.dataset.selectedKey = button.dataset.key = 'anex%3Aother';
-      await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
-      const rect = button.getBoundingClientRect();
-      return {
-        moved:panel.classList.contains('at21-resume'),
-        hit:rect.top>=document.querySelector('#compact-search').getBoundingClientRect().bottom &&
-          document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2)===button,
-        stable:scrollY===y && panel.getBoundingClientRect().bottom===before.bottom
-      };
+      const measure = () => new Promise(done=>requestAnimationFrame(()=>{
+        const rect = button.getBoundingClientRect();
+        done({
+          top:rect.top,
+          moved:panel.classList.contains('at21-resume'),
+          hit:rect.top>=document.querySelector('#compact-search').getBoundingClientRect().bottom &&
+            document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2)===button,
+          stable:scrollY===y && panel.getBoundingClientRect().bottom===before.bottom
+        });
+      }));
+      return [await measure(),await measure()];
     },mode);
-    assert.equal(result.moved,['entry','repeat'].includes(mode),mode);
-    assert.equal(result.hit,['entry','repeat','visible'].includes(mode),mode);
-    assert.ok(result.stable,mode);
+    const [first,second] = result;
+    assert.deepEqual(first,second,mode+' changed after the first frame');
+    assert.equal(first.moved,['entry','repeat'].includes(mode),mode);
+    assert.equal(first.hit,['entry','repeat','visible'].includes(mode),mode);
+    assert.ok(first.stable,mode);
   }
   // At 200% the mobile route alone can wrap to three lines. Keep it in
   // flow when the duplicate edit control is available below the list.
@@ -971,26 +1079,29 @@ async function checkResume(browser) {
   }
   await page.setViewportSize({width:390,height:844});
   await page.waitForFunction(()=>!document.querySelector('.at21-room'),null,{timeout:2000});
-  // A wider panel fits price and action on the same row. The number of
-  // gaps is different, but the photo must still end at exactly the same Y.
-  await page.setViewportSize({width:430,height:932});
-  const wide = await page.evaluate(async ()=>{
-    const panel = document.querySelector('.current-card-selection');
-    panel.classList.remove('at21-resume');
-    document.querySelector('#cards').style.width='396px';
-    const button = panel.querySelector('button');
-    button.style.height='64px';
-    scrollBy({top:panel.getBoundingClientRect().bottom-68,behavior:'instant'});
-    const end = ()=>panel.nextElementSibling.getBoundingClientRect().bottom;
-    const y = scrollY, start = end();
-    document.querySelector('[data-card-entry]').click();
-    dispatchEvent(new PopStateEvent('popstate'));
-    await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
-    const r = button.getBoundingClientRect();
-    const price = panel.querySelector('.card-selection-price').getBoundingClientRect();
-    return {sameRow:price.right<=r.left,visible:r.top>=44,stable:y===scrollY && Math.abs(start-end())<=1};
-  });
-  assert.deepEqual(wide,{sameRow:true,visible:true,stable:true});
+  // At 200% text the action needs its own row on the phone. Also
+  // exercise the shared row and preserve the photo edge in both layouts.
+  for (const width of [430,640]) {
+    await page.setViewportSize({width,height:932});
+    await page.waitForFunction(()=>!document.querySelector('.at21-room'),null,{timeout:2000});
+    const wide = await page.evaluate(async width=>{
+      const panel = document.querySelector('.current-card-selection');
+      panel.classList.remove('at21-resume');
+      document.querySelector('#cards').style.width=(width-34)+'px';
+      const button = panel.querySelector('button');
+      button.style.height='64px';
+      scrollBy({top:panel.getBoundingClientRect().bottom-68,behavior:'instant'});
+      const end = ()=>panel.nextElementSibling.getBoundingClientRect().bottom;
+      const y = scrollY, start = end();
+      document.querySelector('[data-card-entry]').click();
+      dispatchEvent(new PopStateEvent('popstate'));
+      await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
+      const r = button.getBoundingClientRect();
+      const price = panel.querySelector('.card-selection-price').getBoundingClientRect();
+      return {sameRow:price.right<=r.left,visible:r.top>=44,stable:y===scrollY && Math.abs(start-end())<=1};
+    },width);
+    assert.deepEqual(wide,{sameRow:width===640,visible:true,stable:true});
+  }
   await page.setViewportSize({width:320,height:700});
   await page.evaluate(()=>{
     const panel = document.querySelector('.current-card-selection');
@@ -1007,6 +1118,99 @@ async function checkResume(browser) {
   assert.equal((await page.locator('.hotel-image-wrap').boundingBox()).height,64);
   await page.close();
   console.log('PASS resume action on return without moving the hotel');
+}
+
+async function checkHotelFacts(browser) {
+  const page=await browser.newPage({serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><main id="cards" style="display:block">
+    <article class="hotel-card">
+      <div class="hotel-info-top"><span class="hotel-popularity-badge">Популярный отель</span></div>
+      <div class="hotel-price"><button class="primary">Номера и цены</button></div>
+      <div class="hotel-more has-variants"><button class="card-all-offers">Туры списком</button></div>
+      <div class="hotel-facts">Wi-Fi</div>
+      <div class="card-minimum-offer"><strong>7 ночей</strong></div>
+    </article></main>`);
+  for (const css of ['styles.css','facts.css','ui.css']) {
+    await page.addStyleTag({path:path.join(bundle,'visual-search',css)});
+  }
+  for (const [width,scale] of [[320,32],[390,32],[320,16]]) {
+    await page.setViewportSize({width,height:width===320?568:844});
+    for (const matched of [false,true]) {
+      const boxes=await page.evaluate(({width,scale,matched})=>{
+        document.documentElement.style.fontSize=scale+'px';
+        document.querySelector('#cards').style.width=(width-20)+'px';
+        document.querySelector('.hotel-facts').classList.toggle('hotel-match-facts',matched);
+        return ['.hotel-card','.hotel-facts','.card-minimum-offer','.hotel-price','.hotel-more']
+          .map(s=>document.querySelector(s).getBoundingClientRect().toJSON());
+      },{width,scale,matched});
+      const [card,facts,offer,price,more]=boxes;
+      const note=JSON.stringify({width,scale,matched,boxes});
+      assert.ok(facts.height>0 && facts.top>=card.top && facts.bottom<=card.bottom,note);
+      assert.ok(offer.bottom<=price.top && more.height>0 && price.bottom<=more.top,note);
+      if (width===320 && scale===32 && !matched) assert.ok(more.bottom<=facts.top,note);
+      else assert.ok(facts.bottom<=offer.top,note);
+    }
+  }
+  await page.close();
+}
+
+async function checkHotelHeading(browser) {
+  const page = await browser.newPage({serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  await page.route(/^https:\/\/fixture\.invalid\/assets\/inter-(?:latin|cyrillic(?:-ext)?)\.woff2$/,route=>
+    route.fulfill({path:path.join(bundle,'visual-search','assets',path.basename(route.request().url())),
+      headers:{'Access-Control-Allow-Origin':'*'}}));
+  await page.setContent(`<!doctype html><base href="https://fixture.invalid/"><main id="cards" style="display:block">
+    <div class="hotel-info-top"><div>
+      <span class="hotel-popularity-badge">Топ 500</span>
+      <h3><button data-action="hotel-details"><span class="hotel-card-name">Отель на побережье 4</span><svg class="icon"></svg></button></h3>
+      <div class="hotel-card-meta"><span class="hotel-stars">★★★★★</span>
+        <div class="hotel-location"><svg class="icon"></svg><span>Белек, Объединённые Арабские Эмираты</span></div>
+      </div></div>
+      <div class="rating-block"><strong>4,7<small>/ 5</small></strong><span>Отлично</span></div>
+    </div></main>`);
+  for (const css of ['styles.css','ui.css']) {
+    await page.addStyleTag({path:path.join(bundle,'visual-search',css)});
+  }
+  await page.evaluate(()=>document.fonts.ready.then(()=>true));
+  for (const width of [320,390,430]) {
+    await page.setViewportSize({width,height:width===320?568:850});
+    for (const [scale,stars,badge] of [[32,true,false],[32,false,true],[32,true,true],[16,true,false]]) {
+      const boxes = await page.evaluate(({width,scale,stars,badge})=>{
+        document.documentElement.style.fontSize=scale+'px';
+        document.querySelector('#cards').style.width=(width-(width===320?20:34))+'px';
+        const heading=document.querySelector('.hotel-info-top');
+        heading.querySelector('.hotel-stars').style.display=stars?'':'none';
+        heading.querySelector('.hotel-popularity-badge').style.display=badge?'':'none';
+        return ['.hotel-info-top','.hotel-stars','.rating-block','.hotel-location','button','.hotel-popularity-badge']
+          .map(s=>document.querySelector(s).getBoundingClientRect().toJSON());
+      },{width,scale,stars,badge});
+      const [heading,category,rating,location,title,popular]=boxes;
+      const note=JSON.stringify({width,scale,stars,badge,boxes});
+      assert.ok(title.height>=44 && rating.right<=heading.right+1,note);
+      if (scale===16) {
+        assert.ok(title.right<=rating.left,note);
+        continue;
+      }
+      if (stars) assert.ok(category.right<=rating.left && category.top<rating.bottom,note);
+      assert.ok(location.top>=rating.bottom && title.top>=location.bottom,note);
+      assert.ok(title.width>=heading.width-36 && location.width>=heading.width-36,note);
+      if (width===320 && stars && !badge) {
+        // With the room action centred at 568px, a taller heading pushes
+        // the resume button past the 54px available above the gallery.
+        assert.ok(heading.height<=260,note);
+        assert.ok(location.height>=3*26 && title.height>=2*38,note);
+      }
+      if (badge) assert.ok(popular.top>=title.bottom && popular.bottom<=heading.bottom+1,note);
+    }
+  }
+  await page.evaluate(()=>{
+    document.documentElement.style.fontSize='32px';
+    document.querySelector('.rating-block').remove();
+  });
+  assert.equal(await page.locator('.hotel-info-top').evaluate(h=>getComputedStyle(h).display),'flex');
+  await page.close();
 }
 
 async function checkStartingPrice(browser) {
@@ -1087,29 +1291,37 @@ async function checkSelectionPrice(browser) {
   await page.route('**/*',route=>route.abort());
   await page.setContent(`<!doctype html><main id="cards" style="display:block">
     <section class="current-card-selection" data-selected-key="anex%3Aoffer">
-      <div class="card-selection-copy">Ваш выбор</div>
+      <div class="card-selection-copy"><strong>Ваш выбор
+        <span class="card-selection-hotel">· Отель на побережье</span></strong></div>
       <div class="card-selection-price"><span>Цена из поиска</span><strong></strong>
         <small>Проверка цены и условий — в деталях</small></div>
-      <button class="secondary">Продолжить выбор</button>
+      <button class="secondary" data-card-selection="true" data-action="offer"
+        data-key="anex%3Aoffer">Продолжить выбор <svg width="16" height="16"></svg></button>
       <div class="card-selection-trip">Перелёт — в деталях тура</div>
     </section></main>`);
   for (const css of ['styles.css','ui.css']) {
     await page.addStyleTag({path:path.join(bundle,'visual-search',css)});
   }
-  for (const [width,scale] of [[320,24],[320,32],[390,16],[430,24],[761,32],[1280,32]]) {
+  await page.addScriptTag({path:path.join(bundle,'visual-search/ui.js')});
+  for (const [width,scale] of [[320,24],[320,32],[390,16],[390,32],[430,24],[430,32],[760,32],[761,32],[1280,32]]) {
     await page.setViewportSize({width,height:850});
     for (const amount of ['123\u00a0000 ₽','12\u00a0345\u00a0678,99 ₽','Уточняется']) {
       const result = await page.evaluate(({width,scale,amount})=>{
         document.documentElement.style.fontSize = scale+'px';
         const panel = document.querySelector('.current-card-selection');
-        panel.style.width = Math.min(width-20,900)+'px';
-        const price = panel.querySelector('strong');
+        panel.style.width = Math.min(width-34,900)+'px';
+        const price = panel.querySelector('.card-selection-price strong');
         price.textContent = amount;
         const range = new Range();
         range.selectNodeContents(price);
-        const button = panel.querySelector('button').getBoundingClientRect();
+        const action = panel.querySelector('button');
+        const button = action.getBoundingClientRect();
         const rects = Array.from(range.getClientRects());
         return {
+          font:parseFloat(getComputedStyle(action).fontSize), height:button.height,
+          name:panel.querySelector('.card-selection-hotel').textContent,
+          full:button.width >= panel.clientWidth - 2 * parseFloat(getComputedStyle(panel).paddingLeft) - 1,
+          clipped:action.scrollWidth > action.clientWidth || action.scrollHeight > action.clientHeight,
           lines:new Set(rects.map(rect=>rect.top)).size,
           fits:price.scrollWidth<=price.clientWidth && panel.scrollWidth<=panel.clientWidth,
           clear:rects.every(rect=>rect.right<=button.left || rect.bottom<=button.top),
@@ -1118,6 +1330,14 @@ async function checkSelectionPrice(browser) {
       },{width,scale,amount});
       const label = [width,scale,amount,JSON.stringify(result)].join(' ');
       assert.ok(result.lines===1 && result.fits && result.clear,label);
+      if (width<=760) {
+        const minSize = width===320 && scale===32 ? 22 : scale*.875;
+        assert.ok(result.font>=minSize && !result.clipped,label);
+      }
+      if (width<=430 && scale===32) assert.ok(result.stacked && result.full,label);
+      // The compact photo can make room for one 48px row on return.
+      if (width<=430 && scale===32) assert.equal(result.height,48,label);
+      assert.equal(result.name,'Отель на побережье',label);
       if (width===390 && scale===16 && amount.startsWith('123')) assert.ok(!result.stacked,label);
       if (width===320 && amount.startsWith('123')) assert.ok(result.stacked,label);
     }
@@ -1134,6 +1354,8 @@ async function checkSelectionPrice(browser) {
     await checkReturnCaption(browser);
     for (const mobile of [true,false]) await checkBrief(browser,mobile);
     await checkResume(browser);
+    await checkHotelFacts(browser);
+    await checkHotelHeading(browser);
     await checkStartingPrice(browser);
     await checkSelectionPrice(browser);
     await checkRotatedReturn(browser,false);
