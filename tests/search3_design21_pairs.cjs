@@ -33,7 +33,12 @@ async function joinedCodes(browser) {
   const direct = back.replace('Москва SVO','Стамбул\u00a0SAW');
   const transfer = different.replaceAll('Стамбул ','Стамбул\u202f');
   await page.setContent(`<!doctype html><html lang="ru"><main id="modal-body">
-    <div class="anex-package-options">${row(1,back,'')}${row(2,direct,'',transfer)}</div></main></html>`);
+    <div class="anex-package-options">${row(1,back,'')}${row(2,direct,'',transfer)}</div>
+    <div class="flight-summary"><div id="anex-package-status"></div>
+      <p><strong>Туда</strong><br>${transfer}</p></div>
+    <div class="application-dialog"><details class="summary-flight-details" open>
+      <summary>Перелёт</summary><p><strong>Обратно</strong><br>${direct}</p>
+    </details></div></main></html>`);
   await page.addStyleTag({content:`.at21-origin,.at21-destination {
     display:block; font:22px Arial; overflow-wrap:anywhere; width:var(--column);
   }`});
@@ -42,7 +47,10 @@ async function joinedCodes(browser) {
   await page.evaluate(()=>window.AnyTourFlights21.enhance(document));
   assert.deepEqual(await option.locator('.flight-option-leg').allTextContents(),[transfer,direct]);
   assert.deepEqual(await option.locator('.at21-code').allTextContents(),['SAW','IST']);
-  const splits = await option.locator('.at21-origin,.at21-destination').evaluateAll(fields=>{
+  const summaries = page.locator('p.at21-leg');
+  assert.deepEqual(await summaries.allTextContents(),['Туда'+transfer,'Обратно'+direct]);
+  assert.equal(await summaries.locator('.at21-code,.at21-via').count(),0);
+  const splits = await page.locator('.at21-origin,.at21-destination').evaluateAll(fields=>{
     const errors = [];
     for (const width of [110,120,130,140,150,160]) {
       document.body.style.setProperty('--column',width+'px');

@@ -62,7 +62,7 @@
     // Split the actual source into inline runs, so textContent and the accessible
     // name remain complete. No duplicate/hidden copy of the itinerary.
     const group = document.createDocumentFragment();
-    const joinedCode = isOption && /[\u00a0\u202f][A-Z]{3}(?:\s|$)/u.test(source.data);
+    const joinedCode = /[\u00a0\u202f][A-Z]{3}(?:\s|$)/u.test(source.data);
     let remaining = source;
     let arrival;
     for (const fields of rows) {
