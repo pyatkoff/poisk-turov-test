@@ -804,9 +804,27 @@ async function checkBrief(browser, mobile, origin='Москва') {
     assert.ok((await measure()).visible);
     const beforeDrawer = await measure();
     // Closed filters leave the gallery available even in the drawer layout.
-    for (const width of [1100,1024,1100]) {
+    for (const width of [1180,1100,1024,960,1100]) {
       await page.setViewportSize({width,height:720});
       const current = await measure();
+      // The first line of the resort starts at y=97 in the full card.
+      assert.ok(current.header <= 97,JSON.stringify({width,current}));
+      assert.ok(await page.evaluate(()=>{
+        const route = document.querySelector('.compact-route-block strong');
+        const details = route.nextElementSibling;
+        const button = document.querySelector('#compact-search .secondary');
+        const edit = button.getBoundingClientRect();
+        const line = el=>{
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const lines = range.getClientRects();
+          return lines.length === 1 && lines[0];
+        };
+        const title = line(route), dates = line(details);
+        return title && dates && title.bottom <= Math.min(dates.top,edit.top) &&
+          dates.right <= edit.left && edit.height >= 44 && edit.right <= document.documentElement.clientWidth &&
+          button.contains(document.elementFromPoint(edit.x+edit.width/2,edit.y+edit.height/2));
+      }),JSON.stringify({width,current}));
       assert.deepEqual(current.stable,beforeDrawer.stable);
       assert.ok(current.visible && current.above,JSON.stringify(current));
     }
