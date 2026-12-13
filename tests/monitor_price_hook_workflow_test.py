@@ -247,9 +247,37 @@ class ExistingCollectorHook(unittest.TestCase):
         self.assertEqual(production.count(no_second_collection), 4)
         self.assertNotIn("if: github.event_name != 'workflow_dispatch' || inputs.native_receipt_sha256 == ''", production)
 
+    @staticmethod
+    def php_plan(installed, event, inputs, exact_rollup):
+        # Independent of the shell under test. Repeated coverage calls and order matter.
+        def command(name, *args):
+            return [str(installed / 'data' / (name + '-v1.php')), *args]
+
+        lint = ['sync-priority-hotels', 'top500-daily-plan', 'top500-monthly-plan',
+                'seasonal-page-gap-plan', 'top500-daily-collector']
+        calls = [['-l', *command(name)] for name in lint]
+        calls.extend(command('migrate-' + name) for name in
+                     ['collection-attempts', 'matrix-collection', 'price-daily-exact', 'hotel-media'])
+        calls.extend([command('sync-priority-hotels', '--limit=500'), command('top500-coverage')])
+        if event == 'workflow_dispatch':
+            months = '--months=' + inputs['MATRIX_MONTHS_VALUE']
+            calls.extend([
+                command('top500-daily-collector', '--preferred-departure-id=1', months,
+                        '--budget=' + inputs['MONTHLY_BUDGET_VALUE'], '--max-seconds=1500',
+                        '--only-month=' + inputs['TARGET_MONTH_VALUE'],
+                        '--only-country=' + inputs['TARGET_COUNTRY_VALUE']),
+                command('scheduled-collector', '--scheduled-search-budget=' + inputs['BUDGET_VALUE']),
+                command('matrix-collector', '--budget=' + inputs['MATRIX_BUDGET_VALUE'], months),
+                command('top500-coverage'),
+            ])
+        calls.extend([command('rollup-price-daily', '--days=31'), command('rollup-price-daily-exact', '--days=31')])
+        if not exact_rollup:
+            calls.append(command('build-seo-offer-snapshots', '--fresh-hours=72', '--expires-hours=72', '--offers-per-page=10'))
+        return calls
+
     def run_pass(self, event='schedule', attempt=1, collector=0, exact_rollup=0,
                  collector_stdout='', scp=0, scp_fail_at=1,
-                 tamper='', helper_failure=0):
+                 tamper='', helper_failure=0, *, inputs=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); binary = root / 'bin'; binary.mkdir(); log = root / 'calls.jsonl'
             fixture_home = root / 'home'
@@ -292,16 +320,20 @@ if command=='python3 -' and result.returncode==0 and os.environ['COPY_TAMPER']==
     (Path(os.environ['COLLECTOR_FIXTURE_ROOT'])/'data/db-v1.php').write_text('synthetic corrupted copy')
 raise SystemExit(result.returncode)
 ''',
-                'php': '''#!/usr/bin/env python3
-import json,os,sys
-from pathlib import Path
-a=sys.argv[1:]
-with open(os.environ['HOOK_TEST_LOG'],'a') as f:f.write(json.dumps(a)+'\\n')
-name=Path(a[0]).name
-if name=='top500-daily-collector-v1.php':
-    sys.stdout.write(os.environ['COLLECTOR_STDOUT'])
-    raise SystemExit(int(os.environ['COLLECTOR_STATUS']))
-if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXACT_ROLLUP_STATUS']))
+                'php': '''#!/bin/bash
+set -eu
+# Log even rejected calls. A fixture failure must never look like a partial collection (2).
+jq -acn --argjson calls "$PHP_TEST_CALLS" --args '
+  $ARGS.positional as $a
+  | $a, (if any($calls[]; . == $a) then empty else "unexpected invocation" | halt_error(125) end)
+' -- "$@" >> "${HOOK_TEST_LOG:-}" || exit 125
+case "$1" in
+    "$COLLECTOR_FIXTURE_ROOT/data/top500-daily-collector-v1.php")
+        printf '%s' "$COLLECTOR_STDOUT" || exit 125
+        exit "$COLLECTOR_STATUS" ;;
+    "$COLLECTOR_FIXTURE_ROOT/data/rollup-price-daily-exact-v1.php")
+        exit "$EXACT_ROLLUP_STATUS" ;;
+esac
 '''}
             for name, script in scripts.items():
                 f=binary/name; f.write_text(script); f.chmod(0o755)
@@ -313,9 +345,18 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
                      SCP_TEST_LOG=str(root/'scp-calls.jsonl'), SCP_STATUS=str(scp), SCP_FAIL_AT=str(scp_fail_at),
                      COLLECTOR_FIXTURE_ROOT=str(installed), COPY_TAMPER=tamper,
                      HELPER_STATUS=str(helper_failure))
+            if inputs is not None:
+                self.assertEqual(set(inputs), {'BUDGET_VALUE', 'MATRIX_BUDGET_VALUE', 'MATRIX_MONTHS_VALUE',
+                                               'MONTHLY_BUDGET_VALUE', 'TARGET_MONTH_VALUE', 'TARGET_COUNTRY_VALUE'})
+                env.update(inputs)
+            plan = [] if scp or tamper or helper_failure else self.php_plan(installed, event, env, exact_rollup)
+            env['PHP_TEST_CALLS'] = json.dumps(plan)
             script = actual_shell(event, attempt)
             result=subprocess.run(['bash','-c',script],env=env,cwd=root,capture_output=True,text=True,timeout=10)
-            calls=[json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+            raw = log.read_bytes() if log.exists() else b''
+            self.assertTrue(not raw or raw.endswith(b'\n'), 'Incomplete PHP invocation log')
+            calls = [json.loads(line) for line in raw.splitlines()]
+            self.assertEqual(calls, plan)
             scp_log=root/'scp-calls.jsonl'
             self.scp_calls=[json.loads(line) for line in scp_log.read_text().splitlines()] if scp_log.exists() else []
             names=[Path(a[0]).name for a in calls]
@@ -380,6 +421,12 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
         self.assertEqual(names.count('matrix-collector-v1.php'), 1)
         self.assertNotIn('monitor-price-hook.php', names)
         self.assertNotIn('apply_promoted_hotel_prices.php', names)
+
+    def test_manual_backfill_passes_nondefault_inputs_to_all_collectors(self):
+        inputs = dict(BUDGET_VALUE='17', MATRIX_BUDGET_VALUE='29', MATRIX_MONTHS_VALUE='16',
+                      MONTHLY_BUDGET_VALUE='97', TARGET_MONTH_VALUE='2027-04', TARGET_COUNTRY_VALUE='731')
+        result, _, _ = self.run_pass(event='workflow_dispatch', inputs=inputs)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_aggregates_propagate_failures(self):
         result, names, _ = self.run_pass(exact_rollup=7)
