@@ -7,6 +7,8 @@ Alternatively, use --job-logs and pipe the two timestamped GitHub job logs
 into stdin. Only selected root stage counters are reported. They may overlap.
 For --startup, merge the first attempt REST jobs page with its run object
 under "run". Measures job creation to start as queue time, regardless of cause.
+--startup-steps also partitions validation and preparation by known workflow
+steps. Skipped steps are null. Other steps and gaps stay in the job remainder.
 The Publish step starts before writer entry. These nested timings must not
 be added to the handoff. No observer or publisher is inferred from this page.
 Matching the receipt checks consistency, not authenticity or public delivery.
@@ -188,7 +190,39 @@ def longest_step(steps, start, end):
     return longest
 
 
-def startup(data):
+# Report only known roles, never arbitrary step names from a job log.
+VALIDATE = {
+    "setup": "Set up job",
+    "reuse_lookup": "Read the original validation of this exact main revision",
+    "main_checkout": "Run actions/checkout@v4",
+    "local_checkout": "Exact reviewed LOCAL observation hook",
+    "local_contract": "Validate the installed LOCAL and PRICE observation contract",
+    "callback_checkout": "Exact existing post and feed publisher callback",
+    "top500_validation": "Validate daily freshness and full-month TOP500 coverage",
+}
+PREPARE = {
+    "setup": "Set up job",
+    "receipt_selection": "Select a current PRICE receipt",
+    "callback_checkout": "Exact existing post and feed publisher callback",
+    "bundle": "Bundle the reviewed existing publisher callback",
+    "connection_setup": "Prepare unchanged server connection and host pin",
+}
+
+
+def breakdown(steps, roles, elapsed):
+    # startup() has already checked step numbers, status, order and time bounds.
+    names = [step["name"] for step in steps]
+    if names[:len(roles)] != list(roles.values()) or any(name in roles.values() for name in names[len(roles):]):
+        raise ValueError
+    seconds = {}
+    for role, step in zip(roles, steps):
+        seconds[role] = (None if step["conclusion"] == "skipped" else
+                         github_time(step["completed_at"]) - github_time(step["started_at"]))
+    seconds["other_and_gaps"] = elapsed - sum(value for value in seconds.values() if value is not None)
+    return seconds
+
+
+def startup(data, *, detailed=False):
     run, jobs = data["run"], data["jobs"]
     if (run["event"] != "workflow_run" or run["head_branch"] != "main"
             or nonnegative_int(run["workflow_id"]) != 346454799
@@ -236,7 +270,7 @@ def startup(data):
     job_end = check_running_or_finished(production, next_start)
     if job_end is not None and (publish_end is None or publish_end > job_end):
         raise ValueError
-    return {
+    report = {
         "run_id": run["id"], "run_attempt": run["run_attempt"],
         "validate_job_id": check["id"], "production_job_id": production["id"],
         "before_validate_job_seconds": queued - created,
@@ -250,14 +284,19 @@ def startup(data):
         "longest_preparation_step_seconds": longest_step(steps[:index], next_start, boundary),
         "public_availability_at": None,
     }
+    if detailed:
+        report["validate_step_seconds"] = breakdown(check["steps"], VALIDATE, end - start)
+        report["preparation_step_seconds"] = breakdown(steps[:index], PREPARE, boundary - next_start)
+    return report
 
 
 if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["--job-logs"]:
             result = job_logs(sys.stdin.buffer)
-        elif sys.argv[1:] == ["--startup"]:
-            result = startup(json.load(sys.stdin, object_pairs_hook=unique, parse_constant=invalid_constant))
+        elif sys.argv[1:] in (["--startup"], ["--startup-steps"]):
+            data = json.load(sys.stdin, object_pairs_hook=unique, parse_constant=invalid_constant)
+            result = startup(data, detailed=sys.argv[1] == "--startup-steps")
         elif len(sys.argv) == 1:
             pair = json.load(sys.stdin, object_pairs_hook=unique, parse_constant=invalid_constant)
             result = measure(pair["observer"], pair["publisher"])

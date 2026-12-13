@@ -210,12 +210,25 @@ def startup_sample():
     common = dict(run_id=42, run_attempt=1, head_sha=run["head_sha"])
     validate = dict(common, id=13, name="validate", created_at=stamp(1), started_at=stamp(3),
                     completed_at=stamp(48), status="completed", conclusion="success",
-                    steps=[step("PRIVATE", 4, 8), step("verify", 8, 46)]
-                    + [step("conditional", 46, 46) for _ in range(5)])
+                    steps=[
+                        step("Set up job", 4, 8),
+                        step("Read the original validation of this exact main revision", 8, 46),
+                        step("Run actions/checkout@v4", 46, 46),
+                        step("Exact reviewed LOCAL observation hook", 46, 46),
+                        step("Validate the installed LOCAL and PRICE observation contract", 46, 46),
+                        step("Exact existing post and feed publisher callback", 46, 46),
+                        step("Validate daily freshness and full-month TOP500 coverage", 46, 46),
+                    ])
     production = dict(common, id=14, name="collect-production", created_at=stamp(50),
                       started_at=stamp(53), status="in_progress", conclusion=None, completed_at=None,
-                      steps=[step("prepare", 54, 58)] + [step("setup", 58, 58) for _ in range(4)]
-                    + [step("Publish only from the verified native TOP500 receipt", 59, None)])
+                      steps=[
+                          step("Set up job", 54, 58),
+                          step("Select a current PRICE receipt", 58, 58),
+                          step("Exact existing post and feed publisher callback", 58, 58),
+                          step("Bundle the reviewed existing publisher callback", 58, 58),
+                          step("Prepare unchanged server connection and host pin", 58, 58),
+                          step("Publish only from the verified native TOP500 receipt", 59, None),
+                      ])
     for job in (production, validate):
         for number, item in enumerate(job["steps"], 1):
             item["number"] = number
@@ -223,8 +236,9 @@ def startup_sample():
 
 
 class StartupTest(unittest.TestCase):
-    def report(self, data, expected=0):
-        result = subprocess.run([sys.executable, str(CLI), "--startup"], input=json.dumps(data),
+    def report(self, data, expected=0, *, detailed=False):
+        mode = "--startup-steps" if detailed else "--startup"
+        result = subprocess.run([sys.executable, str(CLI), mode], input=json.dumps(data),
                                 capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, expected, result.stderr)
         self.assertNotIn("PRIVATE", result.stdout + result.stderr)
@@ -247,6 +261,59 @@ class StartupTest(unittest.TestCase):
         production["steps"][-1].update(status="completed", conclusion="failure",
                                       completed_at=production["completed_at"])
         self.assertEqual(self.report(data), expected)
+
+    def test_detailed_startup_separates_two_checkouts_and_unattributed_time(self):
+        data = startup_sample()
+        validation = data["jobs"][1]
+        # Seconds 4–8, 8–46, 46–47. A gap at each end of the job stays unassigned.
+        validation["steps"][2]["completed_at"] = utc(START + 1190 + 47).replace("+00:00", "Z")
+        for step in validation["steps"][3:]:
+            step["started_at"] = step["completed_at"] = validation["steps"][2]["completed_at"]
+        detail = self.report(data, detailed=True)
+        validate = detail.pop("validate_step_seconds")
+        prepare = detail.pop("preparation_step_seconds")
+        self.assertEqual(detail, self.report(data))
+        self.assertEqual(validate, dict(setup=4, reuse_lookup=38, main_checkout=1, local_checkout=0,
+                                       local_contract=0, callback_checkout=0, top500_validation=0, other_and_gaps=2))
+        self.assertEqual(prepare, dict(setup=4, receipt_selection=0, callback_checkout=0, bundle=0,
+                                      connection_setup=0, other_and_gaps=2))
+        self.assertEqual(sum(validate.values()), detail["validate_seconds"])
+        self.assertEqual(sum(prepare.values()), detail["preparation_seconds"])
+        self.assertEqual(detail["run_to_publish_step_seconds"], 59)
+
+    def test_post_checkout_stays_in_remainder_and_duplicate_checkout_is_rejected(self):
+        data = startup_sample()
+        validation = data["jobs"][1]
+        checkout = validation["steps"][5]
+        cleanup = dict(checkout, name="Post " + checkout["name"], number=12, completed_at=validation["completed_at"])
+        validation["steps"].append(cleanup)
+        detail = self.report(data, detailed=True)
+        self.assertEqual(detail["validate_step_seconds"]["callback_checkout"], 0)
+        self.assertEqual(detail["validate_step_seconds"]["other_and_gaps"], 3)
+        cleanup["name"] = checkout["name"]
+        self.report(data, 2, detailed=True)
+
+    def test_skipped_validation_is_not_zero_second_execution(self):
+        data = startup_sample()
+        for step in data["jobs"][1]["steps"][2:]:
+            step.update(conclusion="skipped", started_at=None, completed_at=None)
+        detail = self.report(data, detailed=True)
+        steps = detail["validate_step_seconds"]
+        self.assertEqual([name for name, seconds in steps.items() if seconds is None],
+                         ["main_checkout", "local_checkout", "local_contract", "callback_checkout", "top500_validation"])
+        self.assertEqual(detail["preparation_step_seconds"]["callback_checkout"], 0)
+
+    def test_detailed_startup_does_not_attribute_changed_or_reordered_steps(self):
+        for job, index in ((0, 1), (1, 4)):
+            data = startup_sample()
+            steps = data["jobs"][job]["steps"]
+            steps[index]["name"] = "PRIVATE"
+            self.report(data, 2, detailed=True)
+            self.assertEqual(self.report(data)["validate_seconds"], 45)
+        data = startup_sample()
+        steps = data["jobs"][1]["steps"]
+        steps[3]["name"], steps[5]["name"] = steps[5]["name"], steps[3]["name"]
+        self.report(data, 2, detailed=True)
 
     def test_missing_and_skipped_steps(self):
         data = startup_sample()
