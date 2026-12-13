@@ -341,6 +341,23 @@ async function check(browser,width,height,scale) {
     await edit.tap();
     await checkLinkedMeals();
     assert.deepEqual(await pressed(),['4★','5★']);
+    // Stress only the displayed label. The fixture catalog contains Moscow.
+    const originLabel = first('#origin-label');
+    const savedOrigin = await originLabel.textContent();
+    for (const [w,px,city] of [[1101,16,'Екатеринбург'],[1366,20,'Минеральные Воды'],[336,16,'Минеральные Воды']]) {
+      await page.setViewportSize({width:w,height:720});
+      await page.evaluate(px=>document.documentElement.style.setProperty('font-size',px+'px','important'),px);
+      const intact = await originLabel.evaluate((el,name)=>{
+        el.textContent = name;
+        const range = document.createRange();
+        range.setStart(el.firstChild,0);
+        range.setEnd(el.firstChild,name.split(' ')[0].length);
+        return range.getClientRects().length===1 && el.scrollWidth<=el.clientWidth+1;
+      },city);
+      assert.ok(intact,city+' must not split inside a word at '+w);
+    }
+    await originLabel.evaluate((el,name)=>el.textContent=name,savedOrigin);
+    await page.evaluate(()=>document.documentElement.style.removeProperty('font-size'));
     // At the first wide breakpoint enlarged text used to split even short words.
     await page.setViewportSize({width:1101,height:720});
     for (const selector of ['#origin-label','#nights-label']) {

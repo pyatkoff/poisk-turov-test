@@ -1754,7 +1754,16 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
     line-height:1.4;
   }
 }
+#search-form.search-form-next .search-primary #dates-label {
+  text-wrap:balance;
+}
 @media (min-width:1101px) {
+  /* Give departure cities more room without narrowing dates or nights. */
+  @container at21-search (width >= 59rem) {
+    #search-form.search-form-next .search-primary {
+      grid-template-columns:minmax(0,1.26fr) minmax(0,1.2fr) minmax(0,1.18fr) minmax(0,.76fr) minmax(0,1.11fr);
+    }
+  }
   @container at21-search (width < 59rem) {
     #search-form.search-form-next .search-primary {
       grid-template-columns:repeat(2,minmax(0,1fr));
@@ -1769,8 +1778,9 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
   }
 }
 /* At narrow widths keep two short fields together. Allow a longer
-   value to claim its own row. Half the 10px gap comes off each field. */
-@container at21-search (width < 19rem) {
+   value to claim its own row. Allow 8rem per name, plus controls and gap.
+   Half the 10px gap comes off each field. */
+@container at21-search (width < max(19rem, 16rem + 100px)) {
   #search-form.search-form-next .search-primary {
     display:flex;
     flex-wrap:wrap;
