@@ -10,6 +10,13 @@
   function describeSelection(panel) {
     const button = panel.querySelector('[data-card-selection="true"][data-action="offer"]');
     if (button?.dataset.key !== panel.dataset.selectedKey) return;
+    // The heading already has a flex gap. A literal separator would
+    // start a new line when the hotel wraps below the selection label.
+    const hotel = panel.querySelector('.card-selection-copy > strong > .card-selection-hotel');
+    if (hotel?.childNodes.length === 1 && hotel.firstChild.nodeType === Node.TEXT_NODE &&
+        hotel.firstChild.data.startsWith('· ')) {
+      hotel.firstChild.deleteData(0, 2);
+    }
     // The search amount can coexist with a different quote in the dialog.
     // Only clarify the two generic labels. Keep specific statuses intact.
     const price = panel.querySelector('.card-selection-price');
@@ -80,7 +87,11 @@
     lastMove = performance.now();
     // On a width change the browser may anchor the hotel before resize fires.
     // Let refitAbovePhoto check the edge of the selection in that case.
-    if (placed?.fit && placed.anchor.width === innerWidth && scrollY !== placed.fit.scroll) placed.fit = null;
+    if (placed?.fit && placed.anchor.width === innerWidth && scrollY !== placed.fit.scroll) {
+      const {panel, fit} = placed;
+      if (fit.single && Math.abs(panel.getBoundingClientRect().bottom - fit.edge) <= 1) fit.scroll = scrollY;
+      else placed.fit = null;
+    }
     if (placed?.bar) {
       const rect = placed.action.getBoundingClientRect();
       if (rect.bottom <= 0 || rect.top >= placed.bar || placed.anchor.url !== location.search) restoreBar();
@@ -320,13 +331,14 @@
     if (anchor.entry) {
       anchor.key = document.getElementById(anchor.id)?.querySelector(selection)?.dataset.selectedKey;
       if (!anchor.key) return;
-      // The host restores scroll on the first frame after closing the dialog.
+      // app.js registers first and restores scroll in its frame callback.
+      // Measure after that callback, before painting the old button position.
       returned = anchor;
-      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      requestAnimationFrame(()=>{
         if (returned !== anchor) return;
         placeResume(anchor);
         returned = null;
-      }));
+      });
       return;
     }
     // Let the host finish its own return first. Only a fully visible
@@ -358,23 +370,59 @@
   // Measure the unmodified photo and reuse the original Y whenever it fits.
   function refitAbovePhoto() {
     if (!placed?.above && !placed?.fit) return;
-    const {anchor, panel, action, fit} = placed;
+    const {anchor, panel, action, fit, above} = placed;
     const resized = anchor.width !== innerWidth;
     if (!resized && !fit) return;
     const top = summary.getBoundingClientRect().bottom;
     if (!resized && fit.header === top) return;
     // Earlier hotels and the selection itself can rewrap. The boundary
     // between the selection and the photo stays put under native anchoring.
-    const edge = panel.getBoundingClientRect().bottom;
+    let edge = panel.getBoundingClientRect().bottom;
     const anchored = resized && fit && Math.abs(edge - fit.edge) <= 1;
     panel.classList.remove('at21-above-photo');
     placed.above = false;
-    if (!fit || (!anchored && scrollY !== fit.scroll) || innerWidth <= 1100 || anchor.url !== location.search ||
+    // Stacking the columns changes both the scroll offset and the panel
+    // edge. Follow only the same visible choice until the first gesture.
+    const single = mobile.matches;
+    const follow = resized && fit && !fit.interacted && (single || fit.single);
+    if (!fit || (!follow && !anchored && scrollY !== fit.scroll) ||
+        (single && fit.interacted) || anchor.url !== location.search ||
         !cards.contains(panel) || panel.parentElement.id !== anchor.id || !panel.contains(action) ||
         panel.dataset.selectedKey !== anchor.key || action.dataset.key !== anchor.key ||
-        document.querySelector('dialog[open], #filter-panel.open')) {
+        document.querySelector('dialog[open], #filter-panel.open, #search-form:not([hidden])')) {
       placed.fit = null;
       return;
+    }
+    if (follow) {
+      const footer = document.querySelector('.mobile-bottom')?.getBoundingClientRect();
+      const bottom = footer?.height ? Math.min(innerHeight, footer.top) : innerHeight;
+      const boundary = Math.max(0, top);
+      const button = action.getBoundingClientRect();
+      const room = bottom - boundary - button.height;
+      if (!button.height || !button.width || room < 0) {
+        placed.fit = null;
+        return;
+      }
+      if (button.top < boundary || button.bottom > bottom) {
+        // Show the offer with its action when it fits, otherwise keep
+        // the last rows and the whole button clear of the bottom bar.
+        const pad = Math.min(8, room / 2);
+        const offset = button.top - panel.getBoundingClientRect().top;
+        const y = Math.min(boundary + pad + offset, bottom - pad - button.height);
+        window.scrollBy({top:button.top - y, behavior:'instant'});
+        lastY = scrollY;
+        edge = panel.getBoundingClientRect().bottom;
+      }
+      fit.single = single;
+    }
+    // A direct width jump can rewrap earlier hotels without native anchoring.
+    // Recover the visible photo boundary only if the whole selection slipped
+    // above the viewport and the reader hasn't interacted since the return.
+    if (!follow && resized && above && !fit.interacted && edge < 0 && fit.edge >= 0 &&
+        scrollY === fit.scroll && top > 0 && action.getBoundingClientRect().height) {
+      window.scrollBy({top:edge - fit.edge, behavior:'instant'});
+      lastY = scrollY;
+      edge = panel.getBoundingClientRect().bottom;
     }
     // The column may be too short for just one layout. Retain the preferred
     // position while the same selection and scroll position are current.
@@ -382,8 +430,11 @@
     fit.header = top;
     fit.scroll = scrollY;
     fit.edge = edge;
+    // With filters closed, use the available photo space on either side of the breakpoint.
     if (action.getBoundingClientRect().top < top) {
-      placed.above = abovePhoto(panel, action, top, innerHeight, fit.y);
+      const footer = document.querySelector('.mobile-bottom')?.getBoundingClientRect();
+      const bottom = footer?.height ? Math.min(innerHeight, footer.top) : innerHeight;
+      placed.above = abovePhoto(panel, action, top, bottom, fit.y);
     }
   }
 
@@ -420,7 +471,13 @@
     });
   });
   for (const type of ['pointerdown','wheel','touchstart']) {
-    window.addEventListener(type, () => { returned = null; }, {capture:true, passive:true});
+    window.addEventListener(type, () => {
+      returned = null;
+      if (placed?.fit) {
+        if (innerWidth <= 1100) placed.fit = null;
+        else placed.fit.interacted = true;
+      }
+    }, {capture:true, passive:true});
   }
 
   const byPrice = () => document.getElementById('sort')?.value === 'price' &&

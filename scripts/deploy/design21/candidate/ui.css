@@ -399,6 +399,36 @@
 #cards .hotel-info-top h3 button:focus-visible{outline:2px solid var(--at-blue);outline-offset:2px}
 #cards .hotel-info-top{padding-bottom:7px}
 
+/* With enlarged text a side rating can leave only a few letters per line.
+   Share the stars row so the location and hotel name get the full width. */
+@media (max-width:760px) {
+  #cards { container:at21-hotels / inline-size; }
+  @container at21-hotels (width < 13rem) {
+    #cards .hotel-info-top:has(> .rating-block) {
+      display:grid;
+      grid-template-columns:minmax(0,1fr) auto;
+      row-gap:3px;
+      & > div:first-child, & .hotel-card-meta { display:contents; }
+      & .hotel-stars { grid-area:1/1; align-self:center; margin:0; }
+      & .rating-block { grid-area:1/2; }
+      & .hotel-location { grid-column:1/-1; grid-row:2; margin:0; line-height:1.35; }
+      & h3 { grid-column:1/-1; grid-row:3; }
+      & h3, & h3 button { font-size:1.19rem; letter-spacing:-.033em; }
+      & .hotel-popularity-badge { grid-column:1/-1; grid-row:4; }
+    }
+  }
+  /* Keep a wrapped location compact enough to resume above the photo
+     on short phones, without reducing the type or the tap target. */
+  @container at21-hotels (width < 10rem) {
+    /* Keep filter matches above the offer. General amenities follow both actions. */
+    #cards .hotel-card > .hotel-facts:not(.hotel-match-facts) { order:6; }
+    #cards .hotel-info-top:has(> .rating-block) {
+      padding-top:7px;
+      & .hotel-location { line-height:1.25; }
+    }
+  }
+}
+
 /* A visible 64px placeholder can acquire a gallery in a later batch.
    The existing gallery button still opens the full-size viewer. */
 @media (max-width:760px) {
@@ -1060,6 +1090,19 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
     }
     & > .secondary {
       min-width:0;
+      font-size:.875rem;
+      flex-basis:8rem;
+      overflow-wrap:anywhere;
+      padding:3px 8px;
+    }
+    /* Keep the action below the amount when the label needs the row. */
+    @container at21-selection (width < 16rem) {
+      & > .secondary { flex-basis:100%; }
+    }
+    /* A two-line label would disappear under the header on return. */
+    @container at21-selection (width < 10rem) {
+      & > .secondary { font-size:max(14px,9cqi); }
+      & > .secondary > svg { display:none; }
     }
   }
   /* Leave space for the room description beside a long amount and button. */
@@ -1164,6 +1207,24 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
     padding-inline:calc(25px - var(--at21-inset-saving));
     padding-block:calc(8px - var(--at21-inset-saving) / 4);
     gap:calc(20px - var(--at21-inset-saving) / 2);
+  }
+}
+
+/* At large text sizes the edit action can force a third line and cover
+   the resort on return. Give the route a full row above dates and action. */
+@media (width > 760px) {
+  #compact-search { container:at21-summary / inline-size; }
+  @container at21-summary (29.5rem <= width < 37.5rem) {
+    #compact-search:not(.at21-brief) > .wrap:not(:has(> .selected-tour-shortcut:not([hidden]))) {
+      display:grid;
+      grid-template-columns:minmax(0,1fr) auto;
+      gap:2px 12px;
+      padding:3px 12px;
+      & .compact-route-block { display:contents; }
+      & .compact-route-block strong { grid-column:1 / -1; line-height:1.25; }
+      & .compact-route-block > span { margin-top:0; }
+      & .secondary { padding-block:2px; }
+    }
   }
 }
 
