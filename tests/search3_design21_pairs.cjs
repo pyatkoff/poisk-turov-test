@@ -27,6 +27,47 @@ function row(id, flight, price, outbound = out) {
   </label>`;
 }
 
+async function mobileSummary(browser) {
+  const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  const make = (label,full) => `<details class="summary-flight-details">
+    <summary><span class="selected-flight-summary"><strong>Выбранные рейсы</strong>
+      <span class="selected-flight-line"><strong>Туда</strong> · ${out}</span>
+      <span class="selected-flight-line"><strong>Обратно</strong> · ${label}</span>
+    </span></summary>
+    <p><strong>Туда</strong><br>${out}</p><p><strong>Обратно</strong><br>${full}</p>
+  </details>`;
+  await page.setContent(`<!doctype html><html lang="ru"><main id="modal-body">
+    <div class="application-dialog"><div class="anex-application-price"></div>
+      ${make(back,back)}${make(back,out)}${make(unknown,unknown)}
+      <details class="summary-flight-details"><summary><span class="summary-flight-times">
+        <span class="selected-flight-line">Ручная кладь</span></span></summary></details>
+    </div><div class="application-dialog">${make(back,back)}</div></main></html>`);
+  for (const file of ['styles.css','ui.css','flights.css'])
+    await page.addStyleTag({path:path.join(assets,file)});
+  await page.addStyleTag({content:'html{font-size:32px} main{width:350px}'});
+  const lines = page.locator('.selected-flight-line');
+  const original = await lines.allTextContents();
+  await page.addScriptTag({path:path.join(assets,'flights.js')});
+  await page.evaluate(()=>window.AnyTourFlights21.enhance(document));
+  assert.deepEqual(await lines.allTextContents(),original);
+  assert.deepEqual(await lines.locator('.at21-flight-id').allTextContents(),['SU 108','SU 256','SU 208']);
+  assert.deepEqual(await lines.evaluateAll(els=>els.map(e=>getComputedStyle(e).fontSize)),
+    ['28px','28px','28px','28px','28px','28px','14px','14px','14px']);
+  const first = page.locator('details').first();
+  assert.ok((await first.innerText()).includes('SU 208'));
+  assert.ok(!(await first.innerText()).includes('Анталья'));
+  await first.locator('.at21-flight-id').last().tap();
+  assert.deepEqual(await first.locator('p:visible').allTextContents(),['Туда'+out,'Обратно'+back]);
+  assert.equal(await first.locator('.selected-flight-line:visible').count(),0);
+  await first.locator('summary').tap();
+  await page.setViewportSize({width:761,height:900});
+  assert.ok((await first.innerText()).includes('Анталья'));
+  assert.deepEqual(await lines.allTextContents(),original);
+  await page.close();
+  console.log('PASS mobile application summary, text size, full route and provider isolation');
+}
+
 async function joinedCodes(browser) {
   const page = await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'});
   await page.route('**/*',route=>route.abort());
@@ -727,6 +768,7 @@ async function choiceSize(browser) {
 (async()=>{
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await mobileSummary(browser);
     await joinedCodes(browser);
     await compareStops(browser);
     await desktopOvernight(browser);

@@ -621,6 +621,44 @@
     }
   }
 
+  // Only shorten a duplicate if the full, parsed itinerary is in the same
+  // disclosure. Keep the original text in order for wider layouts.
+  function markFlightNumbers(details) {
+    if (!details.closest('.application-dialog')?.querySelector('.anex-application-price')) return;
+    const lines = details.querySelectorAll(':scope > summary > .selected-flight-summary > .selected-flight-line');
+    const legs = details.querySelectorAll(':scope > p.at21-leg');
+    if (!lines.length || lines.length !== legs.length) return;
+    const groups = [];
+    for (const [i,line] of lines.entries()) {
+      const source = line.lastChild;
+      if (line.childNodes.length !== 2 || line.firstChild.nodeName !== 'STRONG' ||
+          source.nodeType !== Node.TEXT_NODE || !source.data.startsWith(' · ')) return;
+      const text = source.data.slice(3);
+      const leg = legs[i];
+      if (leg.firstChild.textContent !== line.firstChild.textContent ||
+          leg.textContent !== line.firstChild.textContent + text) return;
+      const group = document.createDocumentFragment();
+      const append = (name,value) => {
+        const part = document.createElement('span');
+        part.className = name;
+        part.textContent = value;
+        group.append(part);
+      };
+      append('at21-context',' · ');
+      for (const segment of leg.querySelectorAll(':scope > .at21-segment')) {
+        const carrier = segment.querySelector(':scope > .at21-carrier');
+        const number = carrier?.querySelector(':scope > .at21-number');
+        if (!number) return;
+        append('at21-context',carrier.firstChild.textContent);
+        append('at21-flight-id',number.textContent);
+        append('at21-context',segment.textContent.slice(carrier.textContent.length));
+      }
+      if (group.textContent !== source.data) return;
+      groups.push(group);
+    }
+    lines.forEach((line,i)=>line.lastChild.replaceWith(groups[i]));
+  }
+
   const selector = option + ', ' + summary;
   // The host already groups thousands. Keep the currency and budget
   // qualifier attached without replacing the status or its emphasis.
@@ -647,6 +685,7 @@
       markReturnLegs(list);
       routeFilter(list);
     });
+    root.querySelectorAll('.summary-flight-details').forEach(markFlightNumbers);
     groupQuoteAmounts(root);
     duplicatePrices(root);
   }
@@ -1396,6 +1435,17 @@
   // Docking the quote can cover the field being read even as the viewport
   // grows. Record only the scroll geometry, and inspect controls once per move.
   function followApplication(body, dialog) {
+    // Opening a long, unparsed summary can remove several screens above
+    // the tap. Keep the disclosure and the start of the route in view.
+    body.addEventListener('toggle',event=>{
+      const details = event.target;
+      if (innerWidth > 760 || !details.matches('.summary-flight-details[open]') ||
+          !dialog.matches('.application-dialog[open]') || !dialog.querySelector('.anex-application-price')) return;
+      const title = details.querySelector(':scope > summary:has(> .selected-flight-summary)');
+      if (!title) return;
+      const delta = title.getBoundingClientRect().top - body.getBoundingClientRect().top;
+      if (delta < 0) body.scrollTop += delta;
+    },true);
     let reading, docked;
     const current = width => dialog.matches('.application-dialog[open]') &&
       innerWidth === width && (window.visualViewport?.scale || 1) <= 1.01 &&
