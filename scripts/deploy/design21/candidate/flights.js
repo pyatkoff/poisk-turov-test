@@ -336,10 +336,28 @@
     if (!previous) button.replaceChildren(label);
     if (button.disabled) button.classList.add('at21-calculating');
   }
+  // Back can show the original offer while a different flight quote still
+  // exists. Name the source of this amount without inferring quote state.
+  function searchAmount(body,footer,total) {
+    if (!total?.matches('.selected-tour-total') ||
+        (total.parentElement !== footer && total.parentElement !== body) ||
+        !body.closest('dialog.tour-dialog[open]') ||
+        !footer?.querySelector(':scope > button[data-action="select-anex-tour"]:enabled') ||
+        total.querySelector('.quote-price-change')) return;
+    const caption = total.querySelector(':scope > span');
+    const note = total.querySelector(':scope > small.footer-price-status');
+    if (caption?.textContent !== 'За всех туристов' || caption.childElementCount ||
+        note?.textContent !== 'Цена из выдачи · требует проверки' || note.childElementCount ||
+        !total.querySelector(':scope > strong#detail-total')?.textContent.includes('₽')) return;
+    caption.textContent = 'Цена из поиска';
+    caption.classList.add('at21-price-source');
+    note.textContent = 'За всех · требует проверки';
+  }
   function quoteFooter(body) {
     const footer = body.closest('dialog[open]')?.querySelector('#modal-footer');
     const button = footer?.querySelector('[data-action="anex-package-calculate"]');
     const total = footer?.querySelector('.footer-total') || body.querySelector(':scope > .footer-total');
+    searchAmount(body,footer,total);
     failedQuote(body,footer,total);
     unconfirmedTotal(body,footer,total);
     const title = total?.querySelector(':scope > strong');
