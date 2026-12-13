@@ -27,6 +27,53 @@ function row(id, flight, price, outbound = out) {
   </label>`;
 }
 
+async function shortApplication(browser) {
+  const page = await browser.newPage({viewport:{width:390,height:844}});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><html style="font-size:32px">
+    <dialog id="modal" class="wide-dialog application-dialog viewport-keyboard application-keyboard application-scrolling-price"
+        style="--modal-viewport-height:254px;--modal-viewport-top:8px" open>
+      <div class="modal-header">
+        <button class="icon-button" id="modal-back" data-action="modal-back"></button>
+        <div><h2 id="modal-title">Заявка на тур</h2></div>
+        <button class="icon-button" data-action="close-modal"></button>
+      </div>
+      <div id="modal-body"><div style="height:600px"></div><div class="anex-application-price">Цена</div></div>
+      <div id="modal-footer"><button class="primary">Проверить заявку</button></div>
+    </dialog>`);
+  for (const file of ['styles.css','mobile-controls-v1.css','ui.css','flights.css']) {
+    await page.addStyleTag({path:path.join(assets,file)});
+  }
+  for (const width of [390,430,320]) {
+    await page.setViewportSize({width,height:844});
+    const size = await page.evaluate(()=>{
+      const title = document.querySelector('#modal-title');
+      const buttons = [...document.querySelectorAll('.modal-header button')];
+      return {
+        lines: Math.round(title.offsetHeight / parseFloat(getComputedStyle(title).lineHeight)),
+        width: title.scrollWidth-title.clientWidth,
+        targets: buttons.every(b=>b.offsetHeight>=44 && b.offsetWidth>=44),
+        body: document.querySelector('#modal-body').clientHeight
+      };
+    });
+    let last=0;
+    for (const height of [254,280,300,304,308,312,316,320,340]) {
+      const available = await page.locator('#modal').evaluate((el,h)=>{
+        el.style.setProperty('--modal-viewport-height',h+'px');
+        return el.querySelector('#modal-body').clientHeight;
+      },height);
+      assert.ok(available>=last,'body shrank during expansion at '+height+': '+last+' to '+available);
+      last=available;
+    }
+    await page.locator('#modal').evaluate(el=>el.style.setProperty('--modal-viewport-height','254px'));
+    assert.equal(size.lines,1,'one line between back and close at '+width);
+    assert.ok(size.targets && size.width<=1,'complete title and both controls at '+width);
+    assert.ok(size.body>=(width>=390?134:86),'room for a 70px field and focus ring at '+width);
+  }
+  await page.close();
+  console.log('PASS short mobile application at 200%');
+}
+
 async function phoneHint(browser) {
   const page = await browser.newPage({viewport:{width:1280,height:720}});
   await page.route('**/*',route=>route.abort());
@@ -89,7 +136,13 @@ async function phoneHint(browser) {
   await panel(420);
   await body.evaluate(el=>el.scrollTop=0);
   assert.equal(await panel(145),0,'do not sacrifice the input for the hint');
-  await panel(420);
+  await panel(90);
+  await body.evaluate(el=>el.scrollTop=202); // input 8px below the top, label clipped
+  assert.equal(await panel(200),172,'restore the label when there is room again');
+  await panel(90);
+  await body.evaluate(el=>el.scrollTop=300);
+  assert.equal(await panel(420),300,'do not follow a scrolled-away input on expansion');
+  await body.evaluate(el=>el.scrollTop=0);
   await page.locator('input').blur();
   assert.equal(await panel(240),0,'no correction after focus leaves');
   await panel(420);
@@ -1032,6 +1085,7 @@ async function choiceSize(browser) {
 (async()=>{
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await shortApplication(browser);
     await phoneHint(browser);
     await readSummary(browser);
     await mobileSummary(browser);

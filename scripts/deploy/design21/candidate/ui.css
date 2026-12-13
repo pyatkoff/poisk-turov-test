@@ -1854,3 +1854,19 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
     flex-basis:100%;
   }
 }
+
+/* At large text sizes a second title line can leave less than one input
+   between the toolbar and the review button. Fit the title between the
+   two controls while the keyboard is open and the price is inline. */
+@media (max-width:760px) {
+  #modal.application-dialog.application-keyboard:has(#modal-body > .anex-application-price) {
+    & .modal-header { padding:4px 12px; gap:8px; }
+    & .modal-header > div { container-type:inline-size; }
+    & #modal-title { font-size:min(1.375rem,14cqi); line-height:1.15; }
+    & #modal-footer {
+      --at21-review-space:clamp(3px, (var(--modal-viewport-height,100dvh) - 260px) / 6, 12px);
+      padding-block:var(--at21-review-space) max(var(--at21-review-space),env(safe-area-inset-bottom));
+    }
+    & #modal-footer > .primary { padding-block:var(--at21-review-space); }
+  }
+}

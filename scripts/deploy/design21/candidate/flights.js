@@ -1476,7 +1476,7 @@
       innerWidth === width && (window.visualViewport?.scale || 1) <= 1.01;
     // The built-in guard keeps the input in view. Include the format hint
     // only if the entire group fits, without moving a scrolled-away field.
-    function revealPhoneHint(width, previousHeight) {
+    function revealPhoneHint(width, previousHeight, restoreLabel = false) {
       const phone = document.activeElement;
       if (!sameView(width) || !body.contains(phone) ||
           !phone.matches('input[name="phone"][aria-describedby~="prototype-phone-hint"]') ||
@@ -1487,6 +1487,17 @@
       const view = body.getBoundingClientRect();
       const top = label.getBoundingClientRect().top;
       const bottom = hint.getBoundingClientRect().bottom;
+      // A shallow form can fit only the input. On expansion or rotation,
+      // restore its label only at the host field guard's 8px inset.
+      if (restoreLabel) {
+        const input = phone.getBoundingClientRect();
+        const inset = input.top - view.top;
+        if (top < view.top && Math.abs(inset - 8) <= 1 &&
+            input.bottom - top <= view.height - 16) {
+          body.scrollTop -= Math.ceil(view.top - top + 8);
+        }
+        return;
+      }
       if (top < view.top || bottom <= view.bottom || bottom - top > view.height - 16) return;
       if (previousHeight != null) {
         if (phone.getBoundingClientRect().bottom > view.top + previousHeight + 1) return;
@@ -1505,7 +1516,10 @@
       let width = innerWidth, height = 0;
       new ResizeObserver(()=>{
         const next = body.clientHeight;
-        if (innerWidth <= 760 && next > 0 && next < height) revealPhoneHint(width,height);
+        if (height > 0 && next > 0 && (next > height || width !== innerWidth)) {
+          revealPhoneHint(innerWidth,height,true);
+        }
+        else if (innerWidth <= 760 && next > 0 && next < height) revealPhoneHint(width,height);
         width = innerWidth;
         height = next;
       }).observe(body);
