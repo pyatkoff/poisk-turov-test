@@ -506,7 +506,63 @@ async function checkRotatedReturn(browser, startWide, hasTouch=true, shortSide=3
   console.log('PASS selected hotel after rotation', {startWide,hasTouch,shortSide});
 }
 
-async function checkReturnCaption(browser) {
+async function checkListFit(browser,width,height) {
+  const page = await browser.newPage({viewport:{width,height},serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><body style="height:4000px;overflow-anchor:none">
+    <main id="cards" style="display:block;padding-top:1300px;width:${width<760?356:930}px">
+      <article id="hotel-5" class="hotel-card" style="display:block">
+        <section class="current-card-selection" data-selected-key="anex%3Aoffer">
+          <div class="card-selection-copy">Ваш выбор</div>
+          <div class="card-selection-price"><span>Цена и условия требуют проверки</span>
+            <strong>121 000 ₽</strong><small>Цена из выдачи · требует проверки</small></div>
+          <button class="secondary" data-card-selection="true" data-action="offer"
+                  data-key="anex%3Aoffer">Продолжить выбор</button>
+          <div class="card-selection-trip">27 дек · 7 ночей<p>Перелёт — в деталях тура</p></div>
+        </section>
+        <div class="hotel-photos"><div class="hotel-image-wrap"></div></div>
+        <button data-action="all-offers" style="display:block;height:42px">Туры списком</button>
+      </article>
+    </main></body>`);
+  for (const css of ['styles.css','ui.css']) {
+    await page.addStyleTag({path:path.join(bundle,'visual-search',css)});
+  }
+  await page.addScriptTag({path:path.join(bundle,'visual-search/ui.js')});
+  for (const mode of ['visible','outside','wheel','changed','fit']) {
+    const result = await page.evaluate(async mode=>{
+      const frame = ()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
+      const panel = document.querySelector('section');
+      const button = document.querySelector('[data-action="all-offers"]');
+      const rect = el=>el.getBoundingClientRect();
+      const target = innerHeight + (mode==='visible' ? -10 : mode==='outside' ? 50 : 21);
+      scrollBy({top:rect(button).bottom-target,behavior:'instant'});
+      await frame();
+      const y = scrollY, top = rect(panel).top, bottom = rect(button).bottom;
+      button.focus({preventScroll:true});
+      button.click();
+      dispatchEvent(new PopStateEvent('popstate'));
+      if (mode==='wheel') dispatchEvent(new WheelEvent('wheel'));
+      if (mode==='changed') panel.dataset.selectedKey = 'anex%3Aother';
+      await frame();
+      const after = rect(button).bottom;
+      const stable = y===scrollY && top===rect(panel).top;
+      panel.dataset.selectedKey = 'anex%3Aoffer';
+      const copy = panel.cloneNode(true);
+      copy.classList.remove('at21-tight');
+      panel.replaceWith(copy);
+      await frame();
+      return {stable,top,bottom,after,replaced:rect(button).bottom};
+    },mode);
+    assert.ok(result.stable && result.top>0,JSON.stringify(result));
+    assert.equal(result.replaced,result.after,mode);
+    if (mode==='fit') assert.ok(result.after<=height-4,JSON.stringify(result));
+    else assert.equal(result.after,result.bottom,mode);
+  }
+  await page.close();
+  console.log('PASS both list actions fit without scrolling',width);
+}
+
+async function checkReturnCaption(browser, fromList=false) {
   const page = await browser.newPage({viewport:{width:430,height:932},serviceWorkers:'block'});
   await page.route('**/*',route=>route.abort());
   await page.setContent(`<!doctype html><html style="font-size:32px"><body style="height:4000px">
@@ -520,7 +576,7 @@ async function checkReturnCaption(browser) {
                   data-key="anex%3Aoffer">Продолжить выбор</button>
           <div class="card-selection-trip">26 дек · 7 ночей · 2 взрослых</div>
         </section>
-        <button data-card-entry="true">Номера и цены</button>
+        <button ${fromList ? 'data-action="all-offers"' : 'data-card-entry="true"'}>Туры списком</button>
       </article>
     </main></body></html>`);
   for (const css of ['styles.css','ui.css']) {
@@ -543,7 +599,9 @@ async function checkReturnCaption(browser) {
       scrollBy({top:rect('span').top+offset,behavior:'instant'});
       await frame();
       const start = geometry();
-      document.querySelector('[data-card-entry]').click();
+      const trigger = document.querySelector('article > button');
+      trigger.focus({preventScroll:true});
+      trigger.click();
       dispatchEvent(new PopStateEvent('popstate'));
       await frame();
       return start;
@@ -1371,6 +1429,113 @@ async function checkStartingPrice(browser) {
   console.log('PASS starting amount and rooms button fit without overlap');
 }
 
+async function checkShortTour(browser) {
+  const page = await browser.newPage({serviceWorkers:'block',hasTouch:true});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><html style="font-size:32px"><body>
+    <dialog open class="wide-dialog tour-dialog" id="modal">
+      <header class="modal-header"><button>←</button><div>
+        <p class="eyebrow">Проверьте условия</p><h2 id="modal-title">Ваш тур в деталях</h2>
+      </div><button>×</button></header>
+      <div id="modal-body"><section style="height:700px">Номер и питание</section></div>
+      <footer id="modal-footer">
+        <div class="footer-total selected-tour-total">
+          <span class="at21-price-source">Цена из поиска</span><strong>1&nbsp;234&nbsp;567,89 ₽</strong>
+          <small class="footer-price-status">За всех · требует проверки</small>
+          <details class="tour-fuel-disclosure"><summary>Детали цены</summary>
+            <p style="height:230px">Сборы</p><span id="end">Итого</span></details>
+        </div>
+        <button data-action="select-anex-tour" class="primary">Выбрать перелёт и уточнить цену</button>
+      </footer>
+    </dialog>`);
+  for (const css of ['styles.css','ui.css']) {
+    await page.addStyleTag({path:path.join(bundle,'visual-search',css)});
+  }
+  for (const [width,height] of [[844,390],[932,430],[761,360]]) {
+    await page.setViewportSize({width,height});
+    for (const expanded of [false,true]) {
+      const result = await page.evaluate(open=>{
+        const total = document.querySelector('.selected-tour-total');
+        total.querySelector('details').open=open;
+        total.scrollTop=open ? total.scrollHeight : 0;
+        const visible = el=>{
+          const r=el.getBoundingClientRect();
+          return [r.top+2,r.bottom-2].every(y=>el.contains(document.elementFromPoint(r.left+r.width/2,y)));
+        };
+        const button = document.querySelector('[data-action="select-anex-tour"]');
+        return {button:visible(button),price:visible(total.querySelector(open?'#end':'strong')),
+          fits:[total,button].every(el=>el.scrollWidth<=el.clientWidth+1),
+          body:document.querySelector('#modal-body').clientHeight};
+      },expanded);
+      assert.ok(result.button && result.price && result.fits && result.body>=50,
+        JSON.stringify({width,height,expanded,result}));
+    }
+    await page.locator('[data-action="select-anex-tour"]').tap({timeout:2000});
+  }
+  await page.close();
+  console.log('PASS short tour keeps the flight action reachable with enlarged text and expanded fees');
+}
+
+async function checkHotelPriceLabel(browser) {
+  const page=await browser.newPage({serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><main id="cards">
+    <article class="hotel-card">
+      <div class="hotel-price"><div class="starting-price">
+        <span>За 2 взр. · весь тур</span><small class="starting-from">от</small>
+        <strong>128 500 ₽</strong>
+      </div></div>
+      <div class="hotel-more has-variants"></div>
+    </article>
+  </main>`);
+  await page.addScriptTag({path:path.join(bundle,'visual-search/ui.js')});
+  const label=page.locator('.starting-price > span');
+  const select=()=>page.locator('article').evaluate(card=>{
+    card.insertAdjacentHTML('afterbegin',`<section class="current-card-selection" data-selected-key="anex%3Aoffer">
+      <button data-card-selection="true" data-action="offer" data-key="anex%3Aoffer">Продолжить выбор</button>
+    </section>`);
+  });
+  const clear=()=>page.locator('section').evaluate(el=>el.remove());
+  await select();
+  assert.equal(await label.innerText(),'Туры в отель · 2 взр.');
+  const switchTo=key=>page.locator('section').evaluate((el,key)=>{
+    const next=el.cloneNode(true);
+    next.dataset.selectedKey=key;
+    next.querySelector('button').dataset.key=key;
+    el.replaceWith(next);
+  },key);
+  await switchTo('anex%3Asecond');
+  assert.equal(await label.innerText(),'Туры в отель · 2 взр.');
+  await switchTo('tourvisor%3Athird');
+  assert.equal(await label.innerText(),'За 2 взр. · весь тур');
+  await switchTo('anex%3Afourth');
+  await clear();
+  assert.equal(await label.innerText(),'За 2 взр. · весь тур');
+  await select();
+  await page.locator('article').evaluate(card=>{
+    card.outerHTML=card.outerHTML.replace('Туры в отель · 2 взр.','За 1 взр. · весь тур');
+  });
+  assert.equal(await label.innerText(),'Туры в отель · 1 взр.');
+  await clear();
+  assert.equal(await label.innerText(),'За 1 взр. · весь тур');
+  await page.locator('.starting-from').evaluate(el=>el.remove());
+  await label.evaluate(el=>el.textContent='За 2 взр. + 1 реб. · весь тур');
+  await select();
+  assert.equal(await label.innerText(),'Туры в отель · 2 взр., 1 реб.');
+  assert.equal(await page.locator('.starting-price strong').innerText(),'128 500 ₽');
+  await label.evaluate(el=>el.firstChild.data='Цена из поиска за 2 взр. + 1 реб.');
+  await clear();
+  await select();
+  assert.equal(await label.innerText(),'Цена из поиска за 2 взр. + 1 реб.');
+  await clear();
+  await page.locator('.hotel-more').evaluate(el=>el.remove());
+  await label.evaluate(el=>el.textContent='За 1 взр. · весь тур');
+  await select();
+  assert.equal(await label.innerText(),'За 1 взр. · весь тур');
+  await page.close();
+  console.log('PASS hotel prices retain guests, equal amounts, special labels and selection cleanup');
+}
+
 async function checkSelectionPrice(browser) {
   const page = await browser.newPage({serviceWorkers:'block'});
   await page.route('**/*',route=>route.abort());
@@ -1439,13 +1604,18 @@ async function checkSelectionPrice(browser) {
     await checkListReturn(browser,430,932,false);
     await checkFilterClearance(browser);
     await checkBrief(browser,false,'Санкт-Петербург');
+    await checkListFit(browser,390,844);
+    await checkListFit(browser,1280,720);
     await checkReturnCaption(browser);
+    await checkReturnCaption(browser,true);
     for (const mobile of [true,false]) await checkBrief(browser,mobile);
     await checkResume(browser);
     await checkHotelFacts(browser);
     await checkHotelHeading(browser);
     await checkStartingPrice(browser);
     await checkSelectionPrice(browser);
+    await checkHotelPriceLabel(browser);
+    await checkShortTour(browser);
     await checkRotatedReturn(browser,false);
     await checkRotatedReturn(browser,true);
     await checkRotatedReturn(browser,true,false);
