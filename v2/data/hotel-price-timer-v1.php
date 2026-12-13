@@ -34,7 +34,7 @@ function hotel_price_timer_proposed_cron(string $existing, string $entry): strin
     return $existing.($existing !== '' && !str_ends_with($existing,"\n") ? "\n" : '').$entry."\n";
 }
 
-function hotel_price_timer_save(string $path, array $row): void
+function hotel_price_timer_save(string $path, array $row): string
 {
     $temp = tempnam(dirname($path), '.receipt-');
     if (!$temp) throw new RuntimeException('cannot_create_receipt');
@@ -42,7 +42,51 @@ function hotel_price_timer_save(string $path, array $row): void
         $json = json_encode($row, JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";
         if (file_put_contents($temp, $json) !== strlen($json) || !rename($temp,$path))
             throw new RuntimeException('cannot_save_receipt');
+        return hash('sha256',$json);
     } finally { if (file_exists($temp)) unlink($temp); }
+}
+
+function hotel_price_timer_preparation_outcome(int $code, string|false $log): string
+{
+    // The child shares stdout with stderr. Accept only one exact hook record,
+    // including its LF. Round-tripping also rejects duplicate JSON keys.
+    $fallback=$code===0?'unknown':'failed';
+    $prefix='MONITOR_POST_FEED_RESULT=';
+    if ($log===false || !str_starts_with($log,$prefix) || strlen($log)>65536) return $fallback;
+    $row=json_decode(substr($log,strlen($prefix)),false,32);
+    if (!is_object($row) || $prefix.json_encode($row,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)."\n"!==$log)
+        return $fallback;
+    if ($code===2 && ($row->ok??null)===false && !isset($row->journal_preparation)
+        && ($row->error??null)==='hook_already_running') return 'busy';
+    if ($code!==0 || ($row->ok??null)!==true || isset($row->error)) return $fallback;
+    $state=$row->journal_preparation??null;
+    return in_array($state,['current','prepared','changed','unavailable'],true)?$state:$fallback;
+}
+
+function hotel_price_timer_prepare_journal(string $data, string $dir, string $checkSha): void
+{
+    $publisher = $data.'/monitor-price-hook.php';
+    if (realpath($publisher) === $publisher && is_file($publisher)) {
+        $start=hrtime(true);
+        $exit=null;
+        try {
+            [$exit,$output]=hotel_price_timer_command(['/usr/bin/timeout','100',PHP_BINARY,$publisher,'--prepare-journal']);
+            $outcome=hotel_price_timer_preparation_outcome($exit,$output);
+        } catch (RuntimeException) {
+            $outcome='process_unavailable';
+        }
+        // A receipt describes only this attempt, never eligibility to publish.
+        // Leave the original collector receipts and exit code untouched.
+        try {
+            @hotel_price_timer_save($dir.'/last-journal-preparation.json',[
+                'check_sha256'=>$checkSha,'finished_at'=>gmdate('c'),
+                'duration_ms'=>(int)round((hrtime(true)-$start)/1000000),
+                'exit'=>$exit,'outcome'=>$outcome,
+            ]);
+        } catch (RuntimeException) {
+            // A missing or older receipt is not evidence for this check.
+        }
+    }
 }
 
 function hotel_price_timer_result(int $code, string $log): array
@@ -122,20 +166,13 @@ function hotel_price_timer_main(array $args): int
     $started=gmdate('c');
     [$code,$log]=hotel_price_timer_command(hotel_price_timer_collector_command($data));
     $receipt=['started_at'=>$started,'finished_at'=>gmdate('c')]+hotel_price_timer_result($code,$log);
-    hotel_price_timer_save($dir.'/last-check.json',$receipt);
+    $checkSha=hotel_price_timer_save($dir.'/last-check.json',$receipt);
     if (isset($receipt['result'])) hotel_price_timer_save($dir.'/last-collection.json',$receipt);
     if (in_array($receipt['state'],['failed','partial'],true)) hotel_price_timer_save($dir.'/last-error.json',$receipt);
     if ($receipt['state'] === 'recent') {
         // Prepare the existing writer before the next collection. Failure to
         // prepare leaves the original publisher's full journal read available.
-        $publisher = $data.'/monitor-price-hook.php';
-        if (realpath($publisher) === $publisher && is_file($publisher)) {
-            try {
-                hotel_price_timer_command(['/usr/bin/timeout','100',PHP_BINARY,$publisher,'--prepare-journal']);
-            } catch (RuntimeException) {
-                // Timer results and retries belong to the collector.
-            }
-        }
+        hotel_price_timer_prepare_journal($data,$dir,$checkSha);
     }
     return in_array($receipt['state'],['failed','partial'],true)?1:0;
 }
