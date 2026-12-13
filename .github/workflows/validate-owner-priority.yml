@@ -9,6 +9,8 @@ on:
       - 'AUTOPILOT_STATE.json'
       - 'scripts/ci/validate_owner_priority.py'
       - 'scripts/ci/validate_technical_refactor_lock.py'
+      - 'scripts/diagnostics/coordination_journal_capacity.py'
+      - 'tests/coordination_journal_capacity_test.py'
       - '.github/workflows/validate-owner-priority.yml'
   workflow_dispatch:
 
@@ -23,3 +25,5 @@ jobs:
         run: python3 scripts/ci/validate_owner_priority.py
       - name: Validate technical refactor phase lock
         run: python3 scripts/ci/validate_technical_refactor_lock.py
+      - name: Validate journal capacity alerts offline
+        run: python3 tests/coordination_journal_capacity_test.py
