@@ -62,6 +62,7 @@
     // Split the actual source into inline runs, so textContent and the accessible
     // name remain complete. No duplicate/hidden copy of the itinerary.
     const group = document.createDocumentFragment();
+    const joinedCode = isOption && /[\u00a0\u202f][A-Z]{3}(?:\s|$)/u.test(source.data);
     let remaining = source;
     let arrival;
     for (const fields of rows) {
@@ -89,6 +90,15 @@
         row.append(field);
       });
       group.append(row);
+    }
+    // A non-breaking space can force an emergency wrap inside the code.
+    // Keep the original separator and any comparison mark intact.
+    if (joinedCode) {
+      for (const field of group.querySelectorAll('.at21-origin,.at21-destination')) {
+        if (!/[\u00a0\u202f][A-Z]{3}$/u.test(field.textContent)) continue;
+        const code = field.lastElementChild || field.firstChild.splitText(field.firstChild.length - 3);
+        field.insertBefore(document.createElement('wbr'), code);
+      }
     }
     host.append(group);
     host.classList.add('at21-leg');

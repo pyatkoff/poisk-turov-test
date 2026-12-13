@@ -27,6 +27,44 @@ function row(id, flight, price, outbound = out) {
   </label>`;
 }
 
+async function joinedCodes(browser) {
+  const page = await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  const direct = back.replace('Москва SVO','Стамбул\u00a0SAW');
+  const transfer = different.replaceAll('Стамбул ','Стамбул\u202f');
+  await page.setContent(`<!doctype html><html lang="ru"><main id="modal-body">
+    <div class="anex-package-options">${row(1,back,'')}${row(2,direct,'',transfer)}</div></main></html>`);
+  await page.addStyleTag({content:`.at21-origin,.at21-destination {
+    display:block; font:22px Arial; overflow-wrap:anywhere; width:var(--column);
+  }`});
+  await page.addScriptTag({path:path.join(assets,'flights.js')});
+  const option = page.locator('.anex-pair-option').last();
+  await page.evaluate(()=>window.AnyTourFlights21.enhance(document));
+  assert.deepEqual(await option.locator('.flight-option-leg').allTextContents(),[transfer,direct]);
+  assert.deepEqual(await option.locator('.at21-code').allTextContents(),['SAW','IST']);
+  const splits = await option.locator('.at21-origin,.at21-destination').evaluateAll(fields=>{
+    const errors = [];
+    for (const width of [110,120,130,140,150,160]) {
+      document.body.style.setProperty('--column',width+'px');
+      for (const field of fields) {
+        if (!field.textContent.startsWith('Стамбул')) continue;
+        const text = field.lastChild.nodeType === Node.TEXT_NODE ? field.lastChild : field.lastChild.lastChild;
+        const code = document.createRange();
+        code.setStart(text,text.length-3);
+        code.setEnd(text,text.length);
+        if (code.getClientRects().length !== 1 || field.scrollWidth > width+1)
+          errors.push([field.textContent,width]);
+      }
+    }
+    return errors;
+  });
+  assert.deepEqual(splits,[]);
+  await option.locator('.at21-destination').last().click();
+  assert.ok(await option.locator('input').isChecked());
+  await page.close();
+  console.log('PASS joined airport codes stay intact on direct and connecting flights');
+}
+
 async function compareStops(browser) {
   const page = await browser.newPage({viewport:{width:1280,height:720},serviceWorkers:'block'});
   await page.route('**/*',route=>route.abort());
@@ -655,6 +693,7 @@ async function choiceSize(browser) {
 (async()=>{
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await joinedCodes(browser);
     await compareStops(browser);
     await desktopOvernight(browser);
     await phoneMiddle(browser);
