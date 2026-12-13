@@ -251,6 +251,20 @@
   }
 }
 
+/* Two 1rem clocks with day markers and the fixed 12px column gap.
+   Leave space between a wrapped day and the city below it. */
+@container flight21 (width < calc(7.625rem + 12px)) {
+  .application-dialog:has(.anex-application-price) #modal-body .summary-flight-details[open] > p.at21-leg .at21-segment:has(.at21-day) {
+    & > :is(.at21-from-time,.at21-to-time) { align-self:start; }
+    & .at21-day {
+      display:block;
+      margin-inline-start:0;
+      margin-block-end:.25em;
+      line-height:1;
+    }
+  }
+}
+
 /* In stacked legs, use only the space opposite the departure date.
    Keep the clocks, cities and carrier clear at either line count. */
 @container flight21 (9rem <= width <= 16rem) {

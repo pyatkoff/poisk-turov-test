@@ -37,12 +37,12 @@ async function mobileSummary(browser) {
     </span></summary>
     <p><strong>Туда</strong><br>${out}</p><p><strong>Обратно</strong><br>${full}</p>
   </details>`;
-  await page.setContent(`<!doctype html><html lang="ru"><main id="modal-body">
-    <div class="application-dialog"><div class="anex-application-price"></div>
+  await page.setContent(`<!doctype html><html lang="ru"><main>
+    <div class="application-dialog"><div class="anex-application-price"></div><div id="modal-body">
       ${make(back,back)}${make(back,out)}${make(unknown,unknown)}
       <details class="summary-flight-details"><summary><span class="summary-flight-times">
         <span class="selected-flight-line">Ручная кладь</span></span></summary></details>
-    </div><div class="application-dialog">${make(back,back)}</div></main></html>`);
+    </div></div><div class="application-dialog">${make(back,back)}</div></main></html>`);
   for (const file of ['styles.css','ui.css','flights.css'])
     await page.addStyleTag({path:path.join(assets,file)});
   await page.addStyleTag({content:'html{font-size:32px} main{width:350px}'});
@@ -64,6 +64,47 @@ async function mobileSummary(browser) {
   await page.setViewportSize({width:761,height:900});
   assert.ok((await first.innerText()).includes('Анталья'));
   assert.deepEqual(await lines.allTextContents(),original);
+
+  // Open the chosen connection at 200% text, with and without a scrollbar.
+  await page.setViewportSize({width:320,height:568});
+  const latin = require('node:fs').readFileSync(path.join(assets,'assets/inter-latin.woff2'));
+  await page.addStyleTag({content:`
+    @font-face { font-family: TestInter; font-weight:100 900; src:url(data:font/woff2;base64,${latin.toString('base64')}); }
+    .at21-segment { font-family: TestInter, sans-serif; }`});
+  await page.evaluate(()=>document.fonts.load('700 32px TestInter'));
+  const overnight = out.replace('14:25','00:55+1').replace('16:00 · 17:20','02:10+1 · 04:40+1');
+  await first.evaluate((details,text)=>{
+    const leg = document.createElement('p');
+    leg.innerHTML = '<strong>Туда</strong><br>'+text;
+    details.querySelector('p').replaceWith(leg);
+    details.open = true;
+    window.AnyTourFlights21.enhance(document);
+  },overnight);
+  const leg = first.locator('p').first();
+  for (const width of [243,255,256,258]) {
+    await leg.evaluate((el,w)=>el.style.width=w+'px',width);
+    const segment = leg.locator('.at21-segment').nth(1);
+    const clocks = await segment.evaluate(el=>{
+      const bounds = node=>{
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getBoundingClientRect();
+      };
+      return [...el.querySelectorAll('.at21-from-time,.at21-to-time')].map((time,i)=>{
+        const box = time.getBoundingClientRect();
+        const digits = bounds(time.firstChild);
+        const day = bounds(time.querySelector('.at21-day'));
+        const city = bounds(el.querySelector(i ? '.at21-destination' : '.at21-origin'));
+        return {text:time.textContent, top:digits.top, stacked:day.top>digits.bottom-1,
+          fits:Math.min(digits.left,day.left)>=box.left-1 && Math.max(digits.right,day.right)<=box.right+1,
+          clear:day.bottom<city.top};
+      });
+    });
+    assert.deepEqual(clocks.map(c=>c.text),['02:10+1','04:40+1']);
+    assert.equal(clocks[0].top,clocks[1].top);
+    assert.ok(clocks.every(c=>c.fits && c.clear),JSON.stringify({width,clocks}));
+    assert.ok(clocks.every(c=>c.stacked===(width<256)),JSON.stringify({width,clocks}));
+  }
   await page.close();
   console.log('PASS mobile application summary, text size, full route and provider isolation');
 }
