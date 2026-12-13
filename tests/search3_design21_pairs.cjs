@@ -37,7 +37,8 @@ async function joinedCodes(browser) {
     <div class="flight-summary"><div id="anex-package-status"></div>
       <p><strong>Туда</strong><br>${transfer}</p></div>
     <div class="application-dialog"><details class="summary-flight-details" open>
-      <summary>Перелёт</summary><p><strong>Обратно</strong><br>${direct}</p>
+      <summary>Перелёт</summary><p><strong>Туда</strong><br>${different}</p>
+      <p><strong>Обратно</strong><br>${direct}</p>
     </details></div></main></html>`);
   await page.addStyleTag({content:`.at21-origin,.at21-destination {
     display:block; font:22px Arial; overflow-wrap:anywhere; width:var(--column);
@@ -48,8 +49,9 @@ async function joinedCodes(browser) {
   assert.deepEqual(await option.locator('.flight-option-leg').allTextContents(),[transfer,direct]);
   assert.deepEqual(await option.locator('.at21-code').allTextContents(),['SAW','IST']);
   const summaries = page.locator('p.at21-leg');
-  assert.deepEqual(await summaries.allTextContents(),['Туда'+transfer,'Обратно'+direct]);
-  assert.equal(await summaries.locator('.at21-code,.at21-via').count(),0);
+  assert.deepEqual(await summaries.allTextContents(),['Туда'+transfer,'Туда'+different,'Обратно'+direct]);
+  assert.deepEqual(await summaries.locator('.at21-code').allTextContents(),['SAW','IST','SAW','IST']);
+  assert.equal(await summaries.locator('.at21-via').count(),0);
   const splits = await page.locator('.at21-origin,.at21-destination').evaluateAll(fields=>{
     const errors = [];
     for (const width of [110,120,130,140,150,160]) {
@@ -69,6 +71,30 @@ async function joinedCodes(browser) {
   assert.deepEqual(splits,[]);
   await option.locator('.at21-destination').last().click();
   assert.ok(await option.locator('input').isChecked());
+  await page.addStyleTag({path:path.join(assets,'ui.css')});
+  for (const summary of [summaries.first(),summaries.nth(1)]) {
+    const style = await summary.locator('.at21-code').first().evaluate(e=>{
+      const css = getComputedStyle(e);
+      return [css.fontWeight,css.backgroundColor,css.whiteSpace];
+    });
+    assert.deepEqual(style,['700','rgb(255, 237, 199)','nowrap']);
+  }
+  const variants = [out,incomplete,different.replace('SAW','(SAW)'),different.replace('SAW','saw'),unknown];
+  const details = page.locator('.summary-flight-details');
+  await details.evaluate((el,labels)=>{
+    for (const label of labels) {
+      const p = document.createElement('p');
+      const title = document.createElement('strong');
+      title.textContent = 'Обратно';
+      p.append(title,document.createElement('br'),label);
+      el.append(p);
+    }
+    window.AnyTourFlights21.enhance(document);
+    window.AnyTourFlights21.enhance(document);
+  },variants);
+  assert.deepEqual(await details.locator('p').allTextContents(),
+    ['Туда'+different,'Обратно'+direct,...variants.map(text=>'Обратно'+text)]);
+  assert.deepEqual(await details.locator('.at21-code,.at21-via').allTextContents(),['SAW','IST']);
   await page.close();
   console.log('PASS joined airport codes stay intact on direct and connecting flights');
 }
