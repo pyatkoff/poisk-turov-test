@@ -52,9 +52,10 @@ function v2_hmp_eligible_where(int $count): string
 /** Keep every actual room/operator/tour product with known meal terms before taking each hotel's cheapest observations. */
 function v2_hmp_offer_sql(int $count): string
 {
+    // Rank only the keys and ordering fields. Fetch the full winners in this same statement.
     $where = v2_hmp_eligible_where($count);
     return "WITH exact_rows AS (
-        SELECT o.*, ROW_NUMBER() OVER (
+        SELECT o.id,o.hotel_id,o.price,o.observed_at, ROW_NUMBER() OVER (
             PARTITION BY o.departure_id,o.hotel_id,o.departure_date,o.nights,o.adults,o.children_count,
                 o.child_ages_signature,o.meal_id,o.room_id,o.room_type,o.operator_id,o.currency,o.tour_id
             ORDER BY o.observed_at DESC,o.id DESC
@@ -63,8 +64,9 @@ function v2_hmp_offer_sql(int $count): string
     ), hotel_rows AS (
         SELECT e.*,ROW_NUMBER() OVER (PARTITION BY e.hotel_id ORDER BY e.price ASC,e.observed_at DESC,e.id DESC) hotel_rank
         FROM exact_rows e WHERE e.exact_rank=1
-    ) SELECT h.*,TIMESTAMPDIFF(SECOND,h.observed_at,NOW()) observation_age_seconds
-        FROM hotel_rows h WHERE h.hotel_rank<=3 ORDER BY h.hotel_id,h.hotel_rank";
+    ) SELECT o.*,h.exact_rank,h.hotel_rank,TIMESTAMPDIFF(SECOND,h.observed_at,NOW()) observation_age_seconds
+        FROM hotel_rows h JOIN tour_price_observations o ON o.id=h.id
+        WHERE h.hotel_rank<=3 ORDER BY h.hotel_id,h.hotel_rank";
 }
 
 /** Diagnostic counts only: same stored rows, no supplier request and no price fallback.
