@@ -207,6 +207,39 @@ hmp_check(v2_hmp_coverage([$attempt],$small,212,'2026-11-12 09:00:00',false)['se
     'coverage retains its existing 24h boundary independently of the 36h observation window');
 hmp_check(!v2_hmp_coverage([$attempt],$small,212,'2026-11-11 10:00:00',true)['searchWindowsComplete'],'truncated read cannot claim completion');
 $attempt['status']='empty';hmp_check(v2_hmp_coverage([$attempt],$small,212,'2026-11-11 10:00:00',false)['searchWindowsComplete'],'empty completed search not missing data');
+
+// Pick the latest attempt for a target before considering hotel membership.
+// Repeated integer IDs count once, strings and floats never stand in for IDs.
+$batchScope = array_replace($small, ['tourvisorHotelIds'=>[212,325,901]]);
+$batchAttempts = [
+    ['id'=>4,'status'=>'failure','hotel_ids_json'=>'[325]'] + $attempt,
+    ['id'=>3,'status'=>'success'] + $attempt,
+    ['target_key'=>'monthly:typed','hotel_ids_json'=>'[212,212,"325",325.0,901.0]','status'=>'success',
+        'date_from'=>'2026-11-10','date_to'=>'2026-11-13'] + $attempt,
+    ['target_key'=>'monthly:overlap','date_from'=>'2026-11-13','date_to'=>'2026-11-18','status'=>'empty'] + $attempt,
+    ['target_key'=>'monthly:stale','status'=>'success','finished_at'=>'2026-11-10 09:59:59'] + $attempt,
+    ['target_key'=>'monthly:future','status'=>'success','finished_at'=>'2026-11-11 10:00:01'] + $attempt,
+    ['target_key'=>'monthly:timeout','status'=>'timeout','hotel_ids_json'=>'[212]'] + $attempt,
+    ['target_key'=>'monthly:open','status'=>'started','hotel_ids_json'=>'[325]'] + $attempt,
+    ['target_key'=>'monthly:unrelated','hotel_ids_json'=>'[999]','date_from'=>'not-a-date'] + $attempt,
+    ['target_key'=>'monthly:malformed','hotel_ids_json'=>'['] + $attempt,
+];
+foreach ([false,true] as $truncated) {
+    $batch = v2_hmp_payload($batchScope,[],$batchAttempts,'2026-11-11 10:00:00','2026-11-11T10:00:00Z',$truncated);
+    $coverage = array_column($batch['items'],'coverage','tourvisorHotelId');
+    hmp_check(array_keys($coverage)===[212,325,901] && array_column($coverage,'completedWindowDays')===[3,2,0],
+        'coverage clips overlapping date ranges per hotel and ignores typed lookalikes');
+    hmp_check(array_column($coverage,'searchWindowsComplete')===[!$truncated,false,false]
+        && array_column($coverage,'unknownDays')===[0,1,3], 'truncated batch cannot claim completion');
+    hmp_check($coverage[212]['attemptStates']===['success'=>3,'empty'=>1,'timeout'=>1,'failure'=>0,'started'=>0]
+        && $coverage[325]['attemptStates']===['success'=>2,'empty'=>1,'timeout'=>0,'failure'=>1,'started'=>1]
+        && array_sum($coverage[901]['attemptStates'])===0, 'latest membership, duplicate IDs and expired completions');
+    foreach ($coverage as $id=>$summary) {
+        hmp_check($summary===v2_hmp_coverage($batchAttempts,$batchScope,$id,'2026-11-11 10:00:00',$truncated),
+            'single hotel and batch coverage agree');
+    }
+}
+
 if(in_array('--contract-json',$argv,true)){
     echo json_encode(v2_hmp_payload($scope,$rows,[$attempt],'2026-11-11 10:00:00','2026-11-11T10:00:00Z',false),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
 }else echo "HOTEL_MONITOR_PRICES_OK exact_products=1 retained_only=1 typed_ids=1 honest_coverage=1 fuel_not_added=1 canonical_meals=1 observation_36h=1 strict_boundary=1 snapshot_ttl_15m=1 coverage_24h=1\n";
