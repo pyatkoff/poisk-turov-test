@@ -1009,6 +1009,7 @@ async function checkResume(browser) {
             <div class="card-selection-trip">26 дек · 7 ночей · 2 взрослых<p>Перелёт — в деталях тура</p></div>
           </section>
           <button data-card-entry="true" data-action="offer">Номера и цены</button>
+          <button data-action="all-offers">Туры списком</button>
         </article>
       </main></body></html>`);
   for (const css of ['styles.css','ui.css']) {
@@ -1021,22 +1022,28 @@ async function checkResume(browser) {
     }
   }));
   await page.addScriptTag({path:path.join(bundle,'visual-search/ui.js')});
-  for (const mode of ['entry','repeat','visible','wheel','changed','hidden']) {
+  for (const mode of ['entry','repeat','visible','wheel','changed','hidden',
+                      'list','list-wheel','list-changed','list-key','list-blur']) {
     const result = await page.evaluate(async mode=>{
       const panel = document.querySelector('.current-card-selection');
       const button = panel.querySelector('button');
       panel.classList.remove('at21-resume');
-      panel.dataset.selectedKey = button.dataset.key;
+      panel.dataset.selectedKey = button.dataset.key = 'anex%3Aoffer';
       const bottom = mode==='visible' ? 680 : mode==='hidden' ? 120 : 265;
       scrollBy({top:panel.getBoundingClientRect().bottom-bottom,behavior:'instant'});
       const before = panel.getBoundingClientRect();
       const y = scrollY;
-      (mode==='repeat' ? button : document.querySelector('[data-card-entry]')).click();
+      const trigger = mode.startsWith('list') ? document.querySelector('[data-action="all-offers"]')
+        : mode==='repeat' ? button : document.querySelector('[data-card-entry]');
+      trigger.focus({preventScroll:true});
+      trigger.click();
+      if (mode==='list-blur') trigger.blur();
+      if (mode==='list-key') panel.dataset.selectedKey = 'anex%3Adifferent';
       // Simulate the panel starting above the viewport until the host restores it.
-      if (mode==='entry') scrollBy({top:before.bottom+10,behavior:'instant'});
+      if (mode==='entry' || mode==='list') scrollBy({top:before.bottom+10,behavior:'instant'});
       dispatchEvent(new PopStateEvent('popstate',{state:{restoreY:y}}));
-      if (mode==='wheel') dispatchEvent(new WheelEvent('wheel'));
-      if (mode==='changed') panel.dataset.selectedKey = button.dataset.key = 'anex%3Aother';
+      if (mode==='wheel' || mode==='list-wheel') dispatchEvent(new WheelEvent('wheel'));
+      if (mode==='changed' || mode==='list-changed') panel.dataset.selectedKey = button.dataset.key = 'anex%3Aother';
       const measure = () => new Promise(done=>requestAnimationFrame(()=>{
         const rect = button.getBoundingClientRect();
         done({
@@ -1051,8 +1058,8 @@ async function checkResume(browser) {
     },mode);
     const [first,second] = result;
     assert.deepEqual(first,second,mode+' changed after the first frame');
-    assert.equal(first.moved,['entry','repeat'].includes(mode),mode);
-    assert.equal(first.hit,['entry','repeat','visible'].includes(mode),mode);
+    assert.equal(first.moved,['entry','repeat','list'].includes(mode),mode);
+    assert.equal(first.hit,['entry','repeat','visible','list'].includes(mode),mode);
     assert.ok(first.stable,mode);
   }
   // At 200% the mobile route alone can wrap to three lines. Keep it in

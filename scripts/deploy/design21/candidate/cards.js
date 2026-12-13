@@ -375,19 +375,33 @@
       requestAnimationFrame(()=>revealListButton(anchor));
       return;
     }
-    // Let the host finish its own return first. Only a fully visible
-    // desktop selection is a reading position worth retaining on resize.
-    if (anchor.desktop) {
+    // The list can create the same ANEX selection as direct entry. Keep
+    // the restored hotel and the focused list button at their original Y.
+    const fromList = anchor.list?.width === innerWidth;
+    if (anchor.desktop || fromList) {
       const panel = document.getElementById(anchor.id)?.querySelector(selection);
       if (!panel) return;
       anchor.key = panel.dataset.selectedKey;
       returned = anchor;
-      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      requestAnimationFrame(()=>{
         if (returned !== anchor) return;
-        const box = selectedBox(anchor);
-        if (!box?.visible) { returned = null; return; }
-        Object.assign(anchor,{width:innerWidth, originalTop:box.rect.top, currentTop:box.rect.top});
-      }));
+        if (fromList && document.activeElement?.matches('[data-action="all-offers"]')) {
+          const box = selectedBox(anchor);
+          const action = panel.querySelector('[data-card-selection="true"]');
+          if (box && panel.isConnected && action && action.getBoundingClientRect().top < box.top) {
+            anchor.width = anchor.list.width;
+            placeResume(anchor);
+          }
+        }
+        if (!anchor.desktop) { returned = null; return; }
+        // Retain only a fully visible desktop selection on resize.
+        requestAnimationFrame(()=>{
+          if (returned !== anchor) return;
+          const box = selectedBox(anchor);
+          if (!box?.visible) { returned = null; return; }
+          Object.assign(anchor,{width:innerWidth, originalTop:box.rect.top, currentTop:box.rect.top});
+        });
+      });
       return;
     }
     if (landscape.matches === anchor.wide || innerWidth === anchor.width) return;
