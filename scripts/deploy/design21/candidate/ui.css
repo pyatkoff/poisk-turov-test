@@ -1713,3 +1713,21 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
     }
   }
 }
+
+/* Let search actions follow the text scale without covering the fields
+   on short screens. The desktop submit button already uses rem. */
+#search-form.search-form-next #search-return {
+  font-size:.8125rem;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  max-width:100%;
+}
+#search-form.search-form-next #search-edit-note {
+  font-size:.75rem;
+}
+@media (max-width:760px) {
+  #search-form.search-form-next .search-actions > .search-submit {
+    font-size:.9375rem;
+    white-space:normal;
+  }
+}

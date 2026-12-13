@@ -136,10 +136,23 @@ async function check(browser,width,height,scale) {
   await page.addStyleTag({content:'html{font-size:'+scale+'px!important}'});
   const initial = await card.getAttribute('id'), initialUrl = page.url();
   await first('[data-action="edit-search"]:visible,[data-action="top"]:visible').tap();
+  await page.evaluate(()=>document.fonts.ready.then(()=>true));
+  const actions = await page.locator('#search-form').evaluate(form=>
+    ['.search-submit','#search-return','#search-edit-note'].map(selector=>{
+      const el = form.querySelector(selector);
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const text = range.getBoundingClientRect(), box = el.getBoundingClientRect();
+      if (!(box.width && text.left>=box.left-1 && text.right<=box.right+1 &&
+            text.top>=box.top-1 && text.bottom<=box.bottom+1)) {
+        throw new Error('clipped search action '+selector);
+      }
+      return parseFloat(getComputedStyle(el).fontSize);
+    }));
+  assert.deepEqual(actions,[15,13,12].map(px=>px*scale/16));
   await checkMeals(page,scale);
   const stars = first('#quick-stars');
   const pressed = () => stars.locator('[aria-pressed=true]').allTextContents();
-  await page.evaluate(()=>document.fonts.ready.then(()=>true));
   const buttons = await stars.locator('button').evaluateAll(nodes=>nodes.map(el=>{
     const range = document.createRange();
     range.selectNodeContents(el);
