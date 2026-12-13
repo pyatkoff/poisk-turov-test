@@ -355,9 +355,50 @@ async function enlargedDialog(browser) {
   console.log('PASS enlarged ANEX dialog and adjacent return segments');
 }
 
+async function choiceSize(browser) {
+  const page = await browser.newPage({serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><html lang="ru">
+    <dialog id="modal" class="tour-dialog" open>
+      <main id="modal-body"></main>
+      <footer id="modal-footer"><div class="footer-total">
+        <span>За всех туристов</span><strong>Нужен расчёт</strong>
+        <small class="footer-price-status at21-choice-note">Выбран вариант 1</small>
+      </div><button class="primary" data-action="anex-package-calculate">Уточнить цену варианта 1</button></footer>
+    </dialog></html>`);
+  for (const file of ['styles.css','mobile-controls-v1.css','ui.css','flights.css']) {
+    await page.addStyleTag({path:path.join(assets,file)});
+  }
+  for (const [width,height,parent] of [[1280,720,'modal-footer'],[761,430,'modal-body']]) {
+    await page.setViewportSize({width,height});
+    for (const size of [16,32]) {
+      const results = await page.evaluate(({size,parent})=>{
+        document.documentElement.style.setProperty('font-size',size+'px','important');
+        const total = document.querySelector('.footer-total');
+        document.getElementById(parent).prepend(total);
+        const note = total.querySelector('small');
+        return [false,true].map(pending=>{
+          total.querySelector('strong').textContent=pending?'Уточняем цену':'Нужен расчёт';
+          note.textContent='Выбран вариант '+(pending?40:1);
+          const rect=note.getBoundingClientRect();
+          return {font:parseFloat(getComputedStyle(note).fontSize),height:total.offsetHeight,
+            clear:rect.top>=total.querySelector('strong').getBoundingClientRect().bottom &&
+              rect.bottom<=total.getBoundingClientRect().bottom+1 && note.scrollWidth<=note.clientWidth+1};
+        });
+      },{size,parent});
+      assert.deepEqual(results.map(r=>r.font),[size*.75,size*.75]);
+      assert.ok(results.every(r=>r.clear),JSON.stringify(results));
+      assert.equal(results[0].height,results[1].height);
+    }
+  }
+  await page.close();
+  console.log('PASS selected pair text scaling in footer and body');
+}
+
 (async()=>{
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await choiceSize(browser);
     await enlargedDialog(browser);
     await middle(browser);
     for (const args of [[1280,720,16,true],[1440,900,16,true],[1280,720,20,false],

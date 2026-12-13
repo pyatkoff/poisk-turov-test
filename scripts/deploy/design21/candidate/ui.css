@@ -224,6 +224,12 @@
   }
 }
 @media (min-width:761px) {
+  /* The host can move the summary into the body of a short dialog. */
+  .tour-dialog .footer-total > .at21-choice-note {
+    font-size:.75rem;
+    line-height:max(18px,1.25em);
+    overflow-wrap:anywhere;
+  }
   .tour-dialog #modal-footer [data-action="anex-package-calculate"] {
     min-inline-size:min(19.5rem,50%);
   }
