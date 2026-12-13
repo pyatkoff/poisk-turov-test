@@ -351,6 +351,33 @@ async function enlargedDialog(browser) {
     assert.equal(await list.locator('input:checked').inputValue(),'1');
     if (width===1280) assert.ok(Math.abs(result.top-start.top)<=1);
   }
+  // At large text the selected pair can be several screens away.
+  // Identify the visible connection without adding height or changing selection.
+  const note = segment.locator('.at21-middle-note');
+  const label = ()=>note.evaluate(el=>getComputedStyle(el,'::after').content);
+  assert.equal(await label(),'none');
+  await page.evaluate(()=>document.documentElement.style.setProperty('font-size','32px','important'));
+  await page.setViewportSize({width:1280,height:801});
+  await painted();
+  assert.equal(await label(),'none');
+  const carrierLimit = ()=>note.evaluate(el=>getComputedStyle(el.parentElement).maxWidth);
+  const limit = await carrierLimit();
+  const before = await segment.boundingBox();
+  for (const height of [800,720]) {
+    await page.setViewportSize({width:1280,height});
+    await painted();
+    assert.ok((await label()).includes('Обратно · Вариант 5'));
+    assert.equal(await carrierLimit(),limit);
+    assert.equal((await segment.boundingBox()).height,before.height);
+    assert.ok(await note.evaluate(el=>el.clientWidth>=el.scrollWidth && el.clientHeight>=el.scrollHeight));
+    assert.equal(await list.locator('input:checked').inputValue(),'1');
+  }
+  await segment.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+  const box = await note.boundingBox();
+  await page.mouse.click(box.x+box.width/2,box.y+box.height/2);
+  assert.equal(await list.locator('input:checked').inputValue(),'5');
+  await page.setViewportSize({width:1440,height:900});
+  assert.equal(await label(),'none');
   await page.close();
   console.log('PASS enlarged ANEX dialog and adjacent return segments');
 }

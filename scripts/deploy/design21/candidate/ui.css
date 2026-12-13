@@ -101,7 +101,8 @@
 
 /* Use the second line already reserved for the departure date.
    Keep both time columns clear, including the next-day marker. */
-@media (orientation: landscape) and (max-height: 500px) {
+@media (orientation: landscape) and (max-height: 500px),
+       (min-width: 1100px) and (max-height: 800px) {
   @container at21-flights (width < max(832px, 52rem)) {
     @container flight21 (min-width: 26rem) {
       /* A size-contained note can never increase the height of the
@@ -110,10 +111,13 @@
         align-self:stretch;
         display:flex;
         flex-direction:column;
-        /* Reserve 6rem for the date at left and 4.5rem for arrival. */
         min-width:10rem;
-        max-width:calc(100% - 10.5rem);
-        margin-inline-start:1.5rem;
+        /* Preserve the desktop carrier width and wrap point. Only short
+           landscape views reserve an extra 1.5rem for the date. */
+        @media (max-height: 500px) {
+          max-width:calc(100% - 10.5rem);
+          margin-inline-start:1.5rem;
+        }
         & > .at21-middle-note {
           display:block;
           flex:1;
