@@ -172,7 +172,7 @@ async function middleFixture(browser,viewport,size) {
 }
 
 async function phoneMiddle(browser) {
-  const {page,rows,pair} = await middleFixture(browser,{width:430,height:932},32);
+  const {page,rows,pair,triple} = await middleFixture(browser,{width:430,height:932},32);
   const notes = pair.locator('.at21-middle-note');
   assert.equal(await notes.count(),2);
   for (const width of [280,288,298,338,368,380]) {
@@ -203,8 +203,41 @@ async function phoneMiddle(browser) {
     }
     if (width<288 || width>368) assert.ok(layout.every(r=>r.text==='none'));
   }
-  const plus = rows.last().locator('.at21-middle-note').first();
-  assert.equal(await plus.evaluate(el=>getComputedStyle(el,'::after').content),'none');
+  // A next-day marker at both ends leaves no date row under the clocks.
+  const overnight = triple.replace('23:15 · 00:35+1','01:15+1 · 02:35+1')
+    .replace('Стамбул IST · Анталья AYT','Стамбул аэропорт имени Сабихи Гёкчен SAW · Анкара международный аэропорт Эсенбога ESB');
+  await page.locator('.anex-package-options').evaluate((list,html)=>{
+    list.innerHTML=html;
+    window.AnyTourFlights21.enhance();
+  },row(1,out,'',out)+row(40,overnight,'',overnight)+row(3,back,'',overnight.replace('02:35+1','02:35')));
+  assert.equal(await rows.first().locator('.at21-middle-note').count(),0);
+  const caption = el=>getComputedStyle(el,'::after').content;
+  assert.equal(await rows.last().locator('.at21-middle-note').evaluate(caption),'none');
+  for (const width of [302,342]) {
+    await pair.locator('.at21-leg').evaluateAll((legs,w)=>{
+      for (const leg of legs) leg.style.width=w+'px';
+    },width);
+    for (const [i,direction] of ['Туда','Обратно'].entries()) {
+      const note = notes.nth(i);
+      assert.ok((await note.evaluate(caption)).includes(direction+' · Вариант 40'));
+      assert.ok(await note.evaluate(el=>{
+        const seg = el.closest('.at21-segment');
+        const box = s=>seg.querySelector(s).getBoundingClientRect();
+        const rect = el.getBoundingClientRect();
+        return rect.height>0 && rect.height<=28 && el.scrollWidth<=el.clientWidth+1 &&
+          seg.querySelectorAll('.at21-day').length===2 &&
+          rect.bottom<=Math.min(box('.at21-from-time').top,box('.at21-to-time').top) &&
+          box('.at21-from-time').right<box('.at21-to-time').left &&
+          Math.max(box('.at21-origin').bottom,box('.at21-destination').bottom)<=box('.at21-carrier-line').top &&
+          seg.scrollWidth<=seg.clientWidth+1;
+      }));
+    }
+  }
+  await notes.last().click();
+  assert.equal(await page.locator('input:checked').inputValue(),'40');
+  assert.deepEqual(await pair.locator('.flight-option-leg').allTextContents(),[overnight,overnight]);
+  await page.evaluate(()=>document.documentElement.style.setProperty('font-size','16px','important'));
+  assert.deepEqual(await notes.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el,'::after').content)),['none','none']);
   await page.close();
   console.log('PASS phone middle segments');
 }

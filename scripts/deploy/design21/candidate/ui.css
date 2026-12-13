@@ -166,6 +166,28 @@
       content:attr(data-at21-middle) / "";
     }
   }
+  /* Explicit day markers leave no date row. Keep the pair caption
+     above both clocks, separate from the flight number. */
+  #modal-body .at21-segment:has(.at21-from-time .at21-day):has(.at21-to-time .at21-day):has(.at21-middle-note[data-at21-middle]) {
+    & > .at21-carrier { display:contents; }
+    & .at21-middle-note {
+      display:block;
+      grid-area:1/1/2/-1;
+      text-align:start;
+      font-size:.68rem;
+      line-height:1.25;
+      font-weight:500;
+      color:#526380;
+      &::after { content:attr(data-at21-middle) / ""; }
+    }
+    & > :is(.at21-from-time,.at21-to-time) { grid-row:2; }
+    & > :is(.at21-origin,.at21-destination) { grid-row:3; }
+    & .at21-carrier-line {
+      grid-area:4/1/5/-1;
+      justify-self:start;
+      max-width:100%;
+    }
+  }
 }
 
 /* Allow the 52rem grid to fit at larger text sizes when the viewport
