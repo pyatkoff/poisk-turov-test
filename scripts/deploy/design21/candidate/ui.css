@@ -1437,3 +1437,31 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
     max-height:calc(100dvh - var(--at21-filter-top) - 16px);
   }
 }
+
+/* In the mobile application, keep the disclosure arrow next to its title.
+   Narrow summaries use the flight numbers already present in the full route. */
+@media (max-width:760px) {
+  .application-dialog:has(.anex-application-price) .summary-flight-details > summary:has(> .selected-flight-summary) {
+    &::after {
+      align-self:start;
+      font-size:1.125rem;
+      line-height:1.2;
+    }
+    & > .selected-flight-summary {
+      container:at21-summary / inline-size;
+      min-width:0;
+    }
+    & .selected-flight-line { font-size:inherit; }
+  }
+  @container at21-summary (width < 18rem) {
+    .summary-flight-details:not([open]) .selected-flight-line:has(> .at21-flight-id) {
+      display:flex;
+      flex-wrap:wrap;
+      gap:0 .45em;
+      line-height:1.35;
+      & > strong { color:var(--brand); }
+      & > .at21-context { display:none; }
+      & > .at21-flight-id { max-width:100%; font-variant-numeric:tabular-nums; }
+    }
+  }
+}
