@@ -802,8 +802,19 @@ async function checkBrief(browser, mobile, origin='Москва') {
     assert.ok((await measure()).visible);
     await page.setViewportSize({width:1280,height:720});
     assert.ok((await measure()).visible);
+    const beforeDrawer = await measure();
     await page.setViewportSize({width:1100,height:720});
-    await page.waitForFunction(()=>!document.querySelector('.at21-above-photo'));
+    assert.equal((await measure()).above,false);
+    await page.setViewportSize({width:1280,height:720});
+    const resumed = await measure();
+    assert.deepEqual(resumed.stable,beforeDrawer.stable);
+    assert.ok(resumed.visible && resumed.above && Math.abs(resumed.y-beforeDrawer.y)<=1,JSON.stringify(resumed));
+    // A gesture in the drawer layout cancels the pending restoration.
+    await page.setViewportSize({width:1100,height:720});
+    assert.equal((await measure()).above,false);
+    await page.evaluate(()=>dispatchEvent(new PointerEvent('pointerdown')));
+    await page.setViewportSize({width:1280,height:720});
+    assert.equal((await measure()).above,false);
   }
   await page.close();
   console.log('PASS resume under search header',viewport);
