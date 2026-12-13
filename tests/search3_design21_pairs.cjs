@@ -27,6 +27,64 @@ function row(id, flight, price, outbound = out) {
   </label>`;
 }
 
+async function readSummary(browser) {
+  const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><style>
+    dialog { margin:0; width:350px; border:0; padding:0; }
+    #modal-body { height:270px; overflow:auto; overflow-anchor:none; }
+    summary { height:56px; }
+    p { margin:0; }
+    .at21-segment { display:block; height:150px; }
+  </style><dialog class="application-dialog" open>
+    <div id="modal-body">
+      <div style="height:214px"><input name="name"></div>
+      <details class="summary-flight-details">
+        <summary><span class="selected-flight-summary">Выбранные рейсы</span></summary>
+        <p class="at21-leg"><span class="at21-segment">SU 101</span><span class="at21-segment">SU 202</span></p>
+      </details>
+      <div style="height:500px"></div>
+      <div class="anex-application-price">Цена</div>
+    </div><div id="modal-footer"></div>
+  </dialog>`);
+  await page.addScriptTag({path:path.join(assets,'flights.js')});
+  const frame = ()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+  const body = page.locator('#modal-body');
+  const position = ()=>body.evaluate(el=>el.scrollTop);
+  await page.touchscreen.tap(100,240);
+  await frame();
+  assert.equal(await position(),150,'only reveal the missing part of the first flight');
+  const dock = async (center,field=false)=>{
+    await page.evaluate(({center,field})=>{
+      const body = document.querySelector('#modal-body');
+      body.append(document.querySelector('.anex-application-price'));
+      body.style.height = '480px';
+      document.querySelector(field ? 'input' : 'summary').focus({preventScroll:true});
+      body.scrollTop = 495-center; // second flight centre in the document
+    },{center,field});
+    await frame();
+    await page.evaluate(()=>{
+      document.querySelector('#modal-body').style.height = '270px';
+      document.querySelector('#modal-footer').append(document.querySelector('.anex-application-price'));
+    });
+    await frame();
+    return position();
+  };
+  assert.equal(await dock(310),300,'the pinned total must not cover the flight being read');
+  assert.equal(await dock(180),315,'leave an already visible flight alone');
+  assert.equal(await dock(305,true),190,'do not move away from a focused input');
+  await body.evaluate(el=>el.scrollTop=210);
+  await frame();
+  await page.touchscreen.tap(100,22);
+  await frame();
+  assert.equal(await position(),210,'no movement on close');
+  await page.touchscreen.tap(100,22);
+  await frame();
+  assert.equal(await position(),210,'no movement when there is enough space');
+  await page.close();
+  console.log('PASS lower-edge disclosure, reading a connection, focus and close');
+}
+
 async function mobileSummary(browser) {
   const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});
   await page.route('**/*',route=>route.abort());
@@ -860,6 +918,7 @@ async function choiceSize(browser) {
 (async()=>{
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await readSummary(browser);
     await mobileSummary(browser);
     await joinedCodes(browser);
     await compareStops(browser);

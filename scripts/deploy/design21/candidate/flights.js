@@ -1443,13 +1443,22 @@
           !dialog.matches('.application-dialog[open]') || !dialog.querySelector('.anex-application-price')) return;
       const title = details.querySelector(':scope > summary:has(> .selected-flight-summary)');
       if (!title) return;
-      const delta = title.getBoundingClientRect().top - body.getBoundingClientRect().top;
+      const view = body.getBoundingClientRect();
+      const delta = title.getBoundingClientRect().top - view.top;
       if (delta < 0) body.scrollTop += delta;
+      else {
+        // A tap at the lower edge may reveal only the disclosure arrow.
+        // Show the first flight without scrolling past the title.
+        const first = details.querySelector(':scope > p.at21-leg > .at21-segment');
+        if (!first || (window.visualViewport?.scale || 1) > 1.01) return;
+        const hidden = first.getBoundingClientRect().bottom - view.bottom;
+        if (hidden > 0) body.scrollTop += Math.min(Math.floor(delta), Math.ceil(hidden));
+      }
     },true);
     let reading, docked;
-    const current = width => dialog.matches('.application-dialog[open]') &&
-      innerWidth === width && (window.visualViewport?.scale || 1) <= 1.01 &&
-      !body.contains(document.activeElement);
+    const sameView = width => dialog.matches('.application-dialog[open]') &&
+      innerWidth === width && (window.visualViewport?.scale || 1) <= 1.01;
+    const current = width => sameView(width) && !body.contains(document.activeElement);
     body.addEventListener('scroll',()=>{
       reading = null;
       if (docked && body.scrollTop !== docked.top) docked = null;
@@ -1476,7 +1485,27 @@
       if (!reading || !records.some(r=>r.target===body && [...r.removedNodes].includes(reading.price))) return;
       const {price,top,height,width,end} = reading;
       reading = null;
-      if (!current(width) || price.parentElement?.id !== 'modal-footer' || !dialog.contains(price)) return;
+      if (!sameView(width) || price.parentElement?.id !== 'modal-footer' || !dialog.contains(price)) return;
+      // A tap leaves focus on the disclosure while the user scrolls through
+      // the itinerary. Protect only a previously visible flight near the
+      // middle of the reading area that the newly pinned quote would cover.
+      const focus = document.activeElement;
+      const summary = '.summary-flight-details[open]';
+      if (!end && body.scrollTop === top && (!body.contains(focus) || focus.matches(summary+' > summary'))) {
+        const view = body.getBoundingClientRect();
+        if (view.height < height) {
+          for (const leg of body.querySelectorAll(summary+' > p.at21-leg > .at21-segment')) {
+            const rect = leg.getBoundingClientRect();
+            const center = rect.top + rect.height / 2 - view.top;
+            if (rect.height <= view.height && rect.top >= view.top && rect.bottom <= view.top + height &&
+                Math.abs(center - height / 2) <= height / 5 && center > view.height) {
+              body.scrollTop += Math.ceil(rect.bottom - view.bottom);
+              return;
+            }
+          }
+        }
+      }
+      if (!current(width)) return;
       // Moving the total can clamp scrollTop. Remember the new position
       // before the field guard rejects that clamp as a changed scroll.
       if (end && price.querySelector('.anex-budget-warning')) {
