@@ -344,6 +344,20 @@ async function check(browser,width,height,scale) {
     // Stress only the displayed label. The fixture catalog contains Moscow.
     const originLabel = first('#origin-label');
     const savedOrigin = await originLabel.textContent();
+    // A long departure must not move the dates into the destination row.
+    for (const w of [568,640]) {
+      await page.setViewportSize({width:w,height:360});
+      for (const city of [savedOrigin,'Минеральные Воды','Петропавловск-Камчатский']) {
+        await originLabel.evaluate((el,name)=>el.textContent=name,city);
+        const [from,to,dates,nights,guests] = await page.locator('.search-primary > .search-field')
+          .evaluateAll(els=>els.map(el=>el.getBoundingClientRect().toJSON()));
+        assert.ok(dates.top>=to.bottom && guests.top>=nights.bottom,'Keep route and dates separate at '+w);
+        if (w===640) {
+          assert.equal(from.top,to.top);
+          assert.equal(dates.top,nights.top);
+        }
+      }
+    }
     for (const [w,px,city] of [[1101,16,'Екатеринбург'],[1366,20,'Минеральные Воды'],[336,16,'Минеральные Воды']]) {
       await page.setViewportSize({width:w,height:720});
       await page.evaluate(px=>document.documentElement.style.setProperty('font-size',px+'px','important'),px);

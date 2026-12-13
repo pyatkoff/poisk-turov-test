@@ -1779,8 +1779,8 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
 }
 /* At narrow widths keep two short fields together. Allow a longer
    value to claim its own row. Allow 8rem per name, plus controls and gap.
-   Half the 10px gap comes off each field. */
-@container at21-search (width < max(19rem, 16rem + 100px)) {
+   Split the 10px gap evenly between the route fields. */
+@container at21-search (width < max(19rem, 16rem + 90px)) {
   #search-form.search-form-next .search-primary {
     display:flex;
     flex-wrap:wrap;
@@ -1789,6 +1789,14 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
     flex:1 1 max-content;
     min-width:calc(50% - 5px);
     max-width:100%;
+  }
+  /* Give dates one extra pixel from nights so they fit together
+     but dates can never join a lone destination on its row. */
+  #search-form.search-form-next .search-primary > [data-action="dates"] {
+    min-width:calc(50% - 4px);
+  }
+  #search-form.search-form-next .search-primary > [data-action="nights"] {
+    min-width:calc(50% - 6px);
   }
   #search-form.search-form-next .search-primary > [data-action="guests"] {
     flex-basis:100%;
