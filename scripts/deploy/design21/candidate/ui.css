@@ -325,6 +325,28 @@
 /* Compare the two directions of one fare on wide screens. Keep the
    original single column for unparsed routes and for larger text. */
 @container at21-flights (min-width: max(832px, 52rem)) {
+  /* Keep arrival digits aligned only in lists with a next-day arrival.
+     Set the slot on the list so crossing the breakpoint also updates
+     clocks inside nested flight containers. */
+  #modal-body .anex-package-options:has(.at21-to-time .at21-day) {
+    --at21-arrival-space:1.375em;
+  }
+  #modal-body .anex-package-options .anex-pair-option .at21-to-time {
+    position:relative;
+    padding-inline-end:var(--at21-arrival-space,0px);
+
+    & > .at21-day {
+      position:absolute;
+      inset-inline-end:0;
+      top:0;
+      width:1.625em;
+      text-align:center;
+      line-height:1.25;
+      background:#e1e8ff;
+      border-radius:.25em;
+    }
+  }
+
   #modal-body .anex-pair-option:has(
     .flight-option-caption + .anex-package-leg + .anex-package-leg + .flight-option-price
   ):not(:has(.flight-option-leg:not(.at21-leg))) {

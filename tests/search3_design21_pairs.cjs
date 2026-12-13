@@ -167,6 +167,23 @@ async function compareStops(browser) {
   const summary = page.locator('.flight-summary');
   for (const width of [831,832,960]) {
     await summary.evaluate((el,w)=>{el.style.width=w+'px';},width);
+    // Compare like-for-like arrivals with and without an explicit next day.
+    const arrivals = await options.evaluateAll(rows=>[rows[4],rows[5]].map(row=>{
+      const times = row.querySelector('.anex-package-leg').querySelectorAll('.at21-to-time');
+      const clock = times[times.length-1];
+      const range = document.createRange();
+      range.setStart(clock.firstChild,0);
+      range.setEnd(clock.firstChild,5);
+      const digits = range.getBoundingClientRect();
+      const day = clock.querySelector('.at21-day')?.getBoundingClientRect();
+      return {x:digits.left, text:clock.textContent,
+        fits:day && day.left>=digits.right && day.right<=clock.getBoundingClientRect().right+1};
+    }));
+    assert.deepEqual(arrivals.map(a=>a.text),['20:30','01:25+1']);
+    if (width>=832) {
+      assert.ok(Math.abs(arrivals[0].x-arrivals[1].x)<1,'Align arrival times across days');
+      assert.ok(arrivals[1].fits);
+    }
     const states = await via.evaluateAll(nodes=>nodes.map(e=>({
       weight:getComputedStyle(e).fontWeight, original:getComputedStyle(e.parentElement).fontWeight,
       background:getComputedStyle(e).backgroundColor, lines:e.getClientRects().length
