@@ -258,6 +258,48 @@ async function checkBudgetCurrency(browser) {
   console.log('PASS currency, budget, repeated render and other provider isolation');
 }
 
+async function checkSearchAmount(browser) {
+  const page = await browser.newPage({serviceWorkers:'block'});
+  await page.route('**/*', route => route.abort());
+  await page.setContent('<dialog open class="tour-dialog"><div id="modal-body"></div><footer id="modal-footer"></footer></dialog>');
+  await page.addScriptTag({path:path.join(root,'candidate/flights.js')});
+  const source = 'Цена из выдачи · требует проверки';
+  const revised = ['Цена из поиска','За всех · требует проверки'];
+  const render = async (action, status = source, amount = '121 000 ₽', caption = 'За всех туристов') => {
+    const total = '<div class="footer-total selected-tour-total"><span>'+caption+'</span>'+
+      '<strong id="detail-total">'+amount+'</strong><small class="footer-price-status">'+status+'</small>'+
+      '<details open><summary>Детали цены</summary>Сборы</details></div>';
+    return page.evaluate(async ({total,action}) => {
+      const body = document.querySelector('#modal-body'), footer = document.querySelector('#modal-footer');
+      body.replaceChildren(document.createElement('section'));
+      footer.innerHTML = total+'<button data-action='+action+'>Далее</button>';
+      const price = footer.firstChild, value = price.querySelector('strong'), details = price.lastChild;
+      await Promise.resolve();
+      const labels = () => [price.firstChild.innerHTML,price.querySelector('small').innerHTML];
+      const first = labels();
+      body.append(price);
+      await Promise.resolve();
+      return [first,labels(),value===price.querySelector('strong') && details===price.lastChild && details.open];
+    },{total,action});
+  };
+  const select = 'select-anex-tour', caption = 'За всех туристов';
+  assert.deepEqual(await render(select),[revised,revised,true]);
+  for (const [action, status, amount, title = caption] of [
+    [select,source,'Цена уточняется'],
+    [select,source,undefined,'<em>'+caption+'</em>'],
+    [select,'<em>'+source+'</em>'],
+    [select,'Доплата за младенца уточняется'],
+    [select,'Цена после актуализации'],
+    [select+' disabled',source],
+    ['anex-application-preview',source]
+  ]) {
+    assert.deepEqual(await render(action,status,amount,title),[[title,status],[title,status],true]);
+  }
+  assert.deepEqual(await render(select),[revised,revised,true]);
+  await page.close();
+  console.log('PASS search amount, status guards and disclosure after return');
+}
+
 // The host measures the price in both positions before deciding where
 // it fits. A much taller docked price can repeatedly reverse that decision.
 async function checkTourPrice(browser) {
@@ -683,6 +725,7 @@ async function checkStaySummary(browser, dialog) {
     await checkReturningBudget(browser);
     await checkPinnedApplication(browser);
     await checkBudgetCurrency(browser);
+    await checkSearchAmount(browser);
     await checkTourPrice(browser);
     await checkConfirmationTitle(browser);
     await checkApplicationPrice(browser);

@@ -528,6 +528,12 @@
   flex-shrink:0;
 }
 
+.tour-dialog :is(#modal-body,#modal-footer) > .selected-tour-total > span.at21-price-source {
+  color:#374968;
+  font-weight:600;
+  order:-2;
+}
+
 /* The host moves the total between the footer and the scrolling body.
    Keep the summary equally compact on either side of that boundary. */
 @media (max-width:760px) {
