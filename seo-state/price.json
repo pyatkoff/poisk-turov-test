@@ -1,18 +1,14 @@
 {
   "lane": "price",
   "last": {
-    "deadline_utc": "2026-12-13T13:15:25+00:00",
-    "elapsed_s": 107,
-    "finish_utc": "2026-12-13T13:11:12+00:00",
-    "lag_s": 385,
-    "over_budget": false,
-    "result": "price:820b77b1eabf73add9fbd775f7eb5fc5f84df00b:16673896644-16673886765 49108334560 workflow_run 12:17Z. Нет schedule 12:11. БД 15:15:57 daily 12.12 max 13.12, 771/924 (+2). 887/239/463. Сбои collect 49105813767 и rollup 48992551399.",
-    "run": "worker-ac2a518f4a0bd258fe64591e1c57922c",
-    "slot": 1797166980,
-    "start_utc": "2026-12-13T13:09:25+00:00",
-    "started": 1797167365,
-    "status": "done",
-    "task": "price:820b77b1eabf73add9fbd775f7eb5fc5f84df00b:16673896644-16673886765"
+    "deadline_utc": "2026-12-13T14:12:53+00:00",
+    "lag_s": 233,
+    "run": "worker-e3da7452a1b34fe6a3292888284373e4",
+    "slot": 1797170580,
+    "start_utc": "2026-12-13T14:06:53+00:00",
+    "started": 1797170813,
+    "status": "running",
+    "task": "price:f6417784f0ba856be327082a11fa3c64feadad04:16676366172-16676191774"
   },
   "seen": [
     "8f1482567d26f86c097635e40bb81fbdc1c18dd2af9b66f425c793febebb96cb",
