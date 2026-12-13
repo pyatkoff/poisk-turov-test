@@ -2,12 +2,16 @@
   "lane": "search3",
   "last": {
     "deadline_utc": "2026-12-13T16:52:44+00:00",
+    "elapsed_s": 135,
+    "finish_utc": "2026-12-13T16:48:59+00:00",
     "lag_s": 164,
+    "over_budget": false,
+    "result": "search3:9a6a925df5c14bcdc12b8b027a5a01f955d53a4f412fcfdf5c71110a391fbbef:16685825074 49135955407: 1589 TVID, 1521 URL, 68 HOLD. 6084 офлайн OK. Сброс дат 32/868 (41, +2 −11) #5486. TV1149→4430 разные названия #5540. Без live.",
     "run": "worker-501707036295b16f254724e83a6cdc5b",
     "slot": 1797180240,
     "start_utc": "2026-12-13T16:46:44+00:00",
     "started": 1797180404,
-    "status": "running",
+    "status": "done",
     "task": "search3:9a6a925df5c14bcdc12b8b027a5a01f955d53a4f412fcfdf5c71110a391fbbef:16685825074"
   },
   "seen": [
@@ -23,7 +27,8 @@
     "4883cb4a982acfcbfbae814c5d440044787304c7a97178c8a6c228a272db5b48",
     "e6d9ebd3c98f6ccc7f1ad0b57dc67138539e6b2bbab643d36120259b6403a842",
     "8fe01388aff36f16bfab66849552d4692edaac08c8b2b87c0e8abbebb6cd979f",
-    "fcd7afdff1edfa9362d65a68fee989045042879c2ddadd07d7f5afe0ba58aefa"
+    "fcd7afdff1edfa9362d65a68fee989045042879c2ddadd07d7f5afe0ba58aefa",
+    "f7719f29b63b798cc5bff20455849c881d0af14a6951dd80e1fbb931c23db6de"
   ],
   "version": 1
 }
