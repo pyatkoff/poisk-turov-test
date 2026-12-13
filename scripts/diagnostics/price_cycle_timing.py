@@ -14,6 +14,11 @@ When the hook reports a journal lookup, --job-profile includes its outcome.
 For a completed fallback read the estimate subtracts only that read from
 processing time, holding all other work fixed. It cannot identify the cause
 of a miss or predict delivery. Root times have one-second granularity.
+Use --job-budget for the same profile plus two optimistic, signed margins.
+One omits handoff only. The other retains only collection and the primary
+post_edit timer (including failed attempts), omitting all remaining work.
+A missing or zero edit timer gives null. Margins use reported, rounded
+durations. Positive headroom cannot establish feasibility or availability.
 Use --job-readback only for a blocked promoted original readback. It lists
 the publication and hotel IDs, platform and unresolved outcomes from that
 attempt. It cannot verify delivery, identify a sent version or authorize edits.
@@ -228,7 +233,28 @@ def promoted_readback(publisher):
     return required
 
 
-def job_logs(stream, *, profile=False, readback=False):
+def cycle_budget(result, publisher, timings):
+    # The collector completes before entry to this standalone writer. Compare
+    # it with ONE root stage only. The primary phase repeats the same timer.
+    available = LIMIT - result["collection_seconds"]
+    primary = publisher.get("phase_timings_ms", {}).get("primary", {})
+    if not isinstance(primary, dict):
+        raise ValueError
+    edit = nonnegative_int(timings.get("post_edit", 0))
+    if "provider_edit_ms" in primary and nonnegative_int(primary["provider_edit_ms"]) != edit:
+        raise ValueError
+    # Root duration is recorded in whole seconds, stage samples in rounded ms.
+    if edit > (result["publisher_seconds"] + 1) * 1000:
+        raise ValueError
+    return {
+        "limit_seconds": LIMIT,
+        "margin_without_handoff_seconds": available - result["publisher_seconds"],
+        "available_after_collection_ms": available * 1000,
+        "margin_after_collection_and_post_edit_ms": available * 1000 - edit if edit else None,
+    }
+
+
+def job_logs(stream, *, profile=False, readback=False, budget=False):
     records = {}
     logged = {}
     while raw := stream.readline(LOG_LINE_LIMIT + 1):
@@ -267,10 +293,12 @@ def job_logs(stream, *, profile=False, readback=False):
     } or None
     if readback:
         result["promoted_readback_required"] = promoted_readback(publisher)
-    if profile:
+    if profile or budget:
         result.update(publisher_profile(publisher, timings))
         if "journal_preparation" in publisher:
             result["journal"] = journal_profile(publisher, timings, result["processing_seconds"])
+    if budget:
+        result["budget"] = cycle_budget(result, publisher, timings)
     return result
 
 
@@ -419,9 +447,9 @@ def startup(data, *, detailed=False):
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:] in (["--job-logs"], ["--job-profile"], ["--job-readback"]):
+        if sys.argv[1:] in (["--job-logs"], ["--job-profile"], ["--job-budget"], ["--job-readback"]):
             result = job_logs(sys.stdin.buffer, profile=sys.argv[1] == "--job-profile",
-                              readback=sys.argv[1] == "--job-readback")
+                              readback=sys.argv[1] == "--job-readback", budget=sys.argv[1] == "--job-budget")
         elif sys.argv[1:] in (["--startup"], ["--startup-steps"]):
             data = json.load(sys.stdin, object_pairs_hook=unique, parse_constant=invalid_constant)
             result = startup(data, detailed=sys.argv[1] == "--startup-steps")

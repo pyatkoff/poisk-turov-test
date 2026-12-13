@@ -130,9 +130,11 @@ class TimingTest(unittest.TestCase):
                 '"ok": true', '"ok": "PRIVATE", "ok": true')):
             self.check_cli(raw, 2)
 
-    def log_cli(self, raw, expected=0, *, profile=False, readback=False):
+    def log_cli(self, raw, expected=0, *, profile=False, readback=False, budget=False):
         data = raw.encode() if isinstance(raw, str) else raw
         mode = "--job-profile" if profile else "--job-logs"
+        if budget:
+            mode = "--job-budget"
         if readback:
             mode = "--job-readback"
         proc = subprocess.run([sys.executable, str(CLI), mode], input=data,
@@ -155,6 +157,50 @@ class TimingTest(unittest.TestCase):
                 + json.dumps(pair["observer"]) + "\r\n"
                 + utc(publisher_end + 2)[:19] + "Z MONITOR_POST_FEED_RESULT="
                 + json.dumps(pair["publisher"]) + "\n")
+
+    def test_budget_isolates_one_stage_and_keeps_failed_work_visible(self):
+        pair = sample(collection=1200, handoff=75, duration=800, status="blocked")
+        pair["observer"]["state"] = "partial"
+        pair["publisher"].update(timings_ms={"post_edit": 630001, "monitor_read": 300000,
+                                              "promoted_posts": 95000, "PRIVATE": 400000},
+                                 phase_timings_ms={"primary": {"provider_edit_ms": 630001},
+                                                   "promoted": {"total_ms": 95000, "admission_check_ms": 40000}})
+        raw = self.logs(pair)
+        report = self.log_cli(raw, budget=True)
+        self.assertEqual(report.pop("budget"), {
+            "limit_seconds": 1800,
+            "margin_without_handoff_seconds": -200,
+            "available_after_collection_ms": 600000,
+            "margin_after_collection_and_post_edit_ms": -30001,
+        })
+        self.assertEqual(report, self.log_cli(raw, profile=True))
+        self.assertIsNone(report["public_availability_at"])
+
+    def test_budget_exact_limit_and_unknown_edit_time(self):
+        pair = sample(duration=600)
+        for timing, margin in (({}, None), ({"post_edit": 0}, None),
+                               ({"post_edit": 599999}, 1), ({"post_edit": 600000}, 0)):
+            pair["publisher"]["timings_ms"] = timing
+            result = self.log_cli(self.logs(pair), budget=True)
+            self.assertEqual(result["budget"]["margin_without_handoff_seconds"], 0)
+            self.assertEqual(result["budget"]["margin_after_collection_and_post_edit_ms"], margin)
+            self.assertEqual(result["processing_overrun_seconds"], 90)
+
+    def test_budget_accepts_rounded_last_millisecond(self):
+        pair = sample(duration=0)
+        pair["publisher"].update(timings_ms={"post_edit": 1000})
+        result = self.log_cli(self.logs(pair), budget=True)
+        self.assertEqual(result["budget"]["margin_after_collection_and_post_edit_ms"], 599000)
+
+    def test_budget_rejects_mismatch_and_out_of_range_edit_time(self):
+        for amount, primary in ((511001, 511001), (True, 1), (500, 501), (1, True), (None, 40)):
+            pair = sample()
+            pair["publisher"].update(timings_ms={} if amount is None else {"post_edit": amount},
+                                     phase_timings_ms={"primary": {"provider_edit_ms": primary}})
+            self.log_cli(self.logs(pair), 2, budget=True)
+        pair = sample()
+        pair["observer"]["original_sha256"] = "b" * 64
+        self.log_cli(self.logs(pair), 2, budget=True)
 
     def test_job_logs_distinguish_writer_and_collection_clocks(self):
         pair = sample(duration=680, status="blocked")
