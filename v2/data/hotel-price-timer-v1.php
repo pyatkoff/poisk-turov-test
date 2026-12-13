@@ -81,6 +81,32 @@ function hotel_price_timer_collector_command(string $data): array
     ];
 }
 
+// Only the optional cache reader consults this hint. The publisher still
+// validates its own receipt, permits and locks. A recent check has already
+// replaced last-check.json, so use the last actual collection under timer.lock.
+function hotel_price_timer_can_prepare(string $dir, int $checkStart): bool
+{
+    $path=$dir.'/last-collection.json';
+    if (realpath($path)!==$path || !is_file($path)) return false;
+    $raw=@file_get_contents($path,false,null,0,262145);
+    if ($raw===false || strlen($raw)>262144 || !str_ends_with($raw,"\n")) return false;
+    $row=json_decode($raw,true,32);
+    if (!is_array($row) || array_keys($row)!==['started_at','finished_at','state','result','price_gaps','exit']
+        || !is_array($row['result']) || !in_array($row['state'],['collected','partial'],true)
+        || json_encode($row,JSON_UNESCAPED_SLASHES)."\n"!==$raw) return false;
+    $start=$row['started_at'];
+    $finish=$row['finished_at'];
+    if (!is_string($start) || !is_string($finish) || strlen($start)!==25 || strlen($finish)!==25) return false;
+    $from=strtotime($start);
+    $to=strtotime($finish);
+    if ($from===false || $to===false || gmdate('c',$from)!==$start || gmdate('c',$to)!==$finish
+        || $from>$to || $to>$checkStart) return false;
+
+    // collect-anytour-tours.yml accepts either the original collection
+    // cutoff or a standalone start within ten minutes of completion.
+    return $checkStart>=max($from+1500,$to+600);
+}
+
 function hotel_price_timer_main(array $args): int
 {
     if (count($args)!==2 || !in_array($args[1],['--install','--status','--tick'],true)) return 2;
@@ -119,13 +145,14 @@ function hotel_price_timer_main(array $args): int
         }
         echo "HOTEL_PRICE_TIMER_REGISTERED\n"; return 0;
     }
-    $started=gmdate('c');
+    $checkStart=time();
+    $started=gmdate('c',$checkStart);
     [$code,$log]=hotel_price_timer_command(hotel_price_timer_collector_command($data));
     $receipt=['started_at'=>$started,'finished_at'=>gmdate('c')]+hotel_price_timer_result($code,$log);
     hotel_price_timer_save($dir.'/last-check.json',$receipt);
     if (isset($receipt['result'])) hotel_price_timer_save($dir.'/last-collection.json',$receipt);
     if (in_array($receipt['state'],['failed','partial'],true)) hotel_price_timer_save($dir.'/last-error.json',$receipt);
-    if ($receipt['state'] === 'recent') {
+    if ($receipt['state'] === 'recent' && hotel_price_timer_can_prepare($dir,$checkStart)) {
         // Prepare the existing writer before the next collection. Failure to
         // prepare leaves the original publisher's full journal read available.
         $publisher = $data.'/monitor-price-hook.php';
