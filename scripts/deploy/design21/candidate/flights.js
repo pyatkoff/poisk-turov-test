@@ -1377,10 +1377,51 @@
     },true);
     return restoreRoomReturn;
   }
+  // Docking the quote can cover the field being read even as the viewport
+  // grows. Record only the scroll geometry, and inspect controls once per move.
+  function followApplication(body, dialog) {
+    let reading;
+    body.addEventListener('scroll',()=>{
+      reading = null;
+      if (innerWidth > 760 || !dialog.matches('.application-dialog[open]')) return;
+      const price = body.lastElementChild;
+      if (price?.matches('.anex-application-price') && body.scrollTop > 0) {
+        reading = {price, top:body.scrollTop, height:body.clientHeight, width:innerWidth};
+      }
+    },{passive:true});
+    return records=>{
+      if (!reading || !records.some(r=>r.target===body && [...r.removedNodes].includes(reading.price))) return;
+      const {price,top,height,width} = reading;
+      reading = null;
+      // Leave focused controls to the host. Never follow a new quote, a
+      // rotation, a pinch zoom or a scroll that has already moved on.
+      if (!dialog.matches('.application-dialog[open]') || price.parentElement?.id !== 'modal-footer' ||
+          !dialog.contains(price) || width !== innerWidth || body.scrollTop !== top ||
+          (window.visualViewport?.scale || 1) > 1.01 || body.contains(document.activeElement)) return;
+      const view = body.getBoundingClientRect();
+      if (view.height >= height) return;
+      let best, distance = height / 6;
+      for (const field of body.querySelectorAll('input[name="name"],input[name="phone"],textarea[name="comment"],input[name="consent"]')) {
+        const rect = field.getBoundingClientRect();
+        if (!rect.height || rect.top < view.top || rect.bottom > view.top + height) continue;
+        const center = rect.top + rect.height / 2 - view.top;
+        const delta = Math.abs(center - height / 2);
+        if (delta < distance) {
+          best = {center,rect};
+          distance = delta;
+        }
+      }
+      if (best && best.rect.bottom > view.bottom && best.rect.height <= view.height) {
+        body.scrollTop += best.center - view.height / 2;
+      }
+    };
+  }
+
   function mount() {
     const body = document.getElementById('modal-body');
     if (!body) return;
     const dialog = body.closest('dialog');
+    const restoreField = dialog && followApplication(body,dialog);
     const restoreRoom = dialog && guardRoomTouches(body,dialog);
     // Measurements are local to one layout and route filter.
     const resetTail = ()=>dialog?.querySelector('.footer-total.at21-tail')?.classList.remove('at21-tail');
@@ -1469,6 +1510,7 @@
     // Search3 replaces the contents of #modal-body on every quote or dialog change.
     // Observe just this boundary, never the whole search results tree.
     new MutationObserver(records=>{
+      restoreField?.(records);
       // A pressed room can stay connected while a sibling disappears.
       const roomsChanged = records.some(r=>r.target.matches?.('.hotel-room-cards'));
       if (!roomsChanged && !records.some(r=>r.target===body || [...r.addedNodes].some(n=>n.nodeType===1&&

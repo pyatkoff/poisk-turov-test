@@ -310,6 +310,53 @@ async function checkConfirmationTitle(browser) {
   console.log('PASS confirmed quote title, controls and calculation isolation');
 }
 
+async function checkPinnedApplication(browser) {
+  const page = await browser.newPage({viewport:{width:430,height:970},serviceWorkers:'block'});
+  await page.route('**/*', route => route.abort());
+  await page.setContent(`<!doctype html><style>
+    #modal-body {height:700px;overflow:auto;overflow-anchor:none}
+    textarea {display:block;height:150px}
+  </style><dialog open class="application-dialog">
+    <div id="modal-body"><div style="height:900px"></div>
+      <textarea name="comment"></textarea><div style="height:700px"></div>
+      <div class="footer-total anex-application-price">Цена</div>
+    </div><div id="modal-footer"></div>
+  </dialog>`);
+  await page.addScriptTag({path:path.join(root,'candidate/flights.js')});
+  const run = (scroll,active=false,anex=true) => page.evaluate(async args => {
+    const body = document.querySelector('#modal-body');
+    const price = document.querySelector('.footer-total');
+    const field = body.querySelector('textarea');
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    field.blur();
+    price.classList.toggle('anex-application-price',args.anex);
+    body.append(price);
+    body.style.height = '700px';
+    body.scrollTop = 0;
+    await frame();
+    if (args.active) field.focus({preventScroll:true});
+    body.scrollTop = args.scroll;
+    await frame();
+    await frame();
+    document.querySelector('#modal-footer').append(price);
+    body.style.height = '240px';
+    await frame();
+    const rect = field.getBoundingClientRect(), view = body.getBoundingClientRect();
+    return {scroll:body.scrollTop, visible:rect.top>=view.top && rect.bottom<=view.bottom,
+      active:document.activeElement===field};
+  },{scroll,active,anex});
+  const centered = await run(630);
+  assert.ok(centered.visible && !centered.active);
+  assert.equal((await run(860)).scroll,860); // already visible
+  assert.equal((await run(470)).scroll,470); // visible near the bottom, outside the middle third
+  assert.equal((await run(0)).scroll,0); // no reading position
+  assert.equal((await run(1070)).scroll,1070); // reading past the field
+  assert.equal((await run(630,true)).scroll,630); // host owns focus
+  assert.equal((await run(630,false,false)).scroll,630);
+  await page.close();
+  console.log('PASS manual reading position when application price docks');
+}
+
 async function checkApplicationPrice(browser) {
   const page = await browser.newPage({viewport:{width:1440,height:900},serviceWorkers:'block'});
   await page.route('**/*', route => route.abort());
@@ -475,6 +522,7 @@ async function checkStaySummary(browser) {
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await checkPinnedApplication(browser);
     await checkBudgetCurrency(browser);
     await checkConfirmationTitle(browser);
     await checkApplicationPrice(browser);
