@@ -202,6 +202,23 @@ if args and args[0] == '-r':
 
 
 class CopyOwnerPins(unittest.TestCase):
+    def test_both_daily_jobs_copy_only_the_reviewed_tourvisor_client(self):
+        for name in ("collect-hotel-details.yml", "collect-anytour-tours.yml"):
+            with self.subTest(workflow=name):
+                text = (ROOT / ".github/workflows" / name).read_text()
+                production = text.split("  collect-production:\n", 1)[1]
+                copies = []
+                for line in production.replace("\\\n", " ").splitlines():
+                    if not re.match(r"^\s*scp\s", line):
+                        continue
+                    args = shlex.split(line, comments=True)
+                    for source in args[1:-1]:
+                        if Path(source).name == "tourvisor-client-v1.php":
+                            copies.append((source, args[-1]))
+                self.assertEqual(copies, [
+                    ("local-tv-source/v2/data/tourvisor-client-v1.php", "$remote:$remote_dir/")
+                ])
+
     def test_both_daily_copy_owners_pin_one_exact_reviewed_source_and_never_run_on_push(self):
         for name in ("collect-hotel-details.yml", "collect-anytour-tours.yml"):
             text=(ROOT / ".github/workflows" / name).read_text()
