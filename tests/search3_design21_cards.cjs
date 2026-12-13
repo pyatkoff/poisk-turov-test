@@ -936,6 +936,12 @@ async function checkResume(browser) {
   for (const css of ['styles.css','ui.css']) {
     await page.addStyleTag({path:path.join(bundle,'visual-search',css)});
   }
+  // The host queues its scroll restoration before the UI handler runs.
+  await page.evaluate(()=>addEventListener('popstate',event=>{
+    if (event.state?.restoreY !== undefined) {
+      requestAnimationFrame(()=>scrollTo({top:event.state.restoreY,behavior:'instant'}));
+    }
+  }));
   await page.addScriptTag({path:path.join(bundle,'visual-search/ui.js')});
   for (const mode of ['entry','repeat','visible','wheel','changed','hidden']) {
     const result = await page.evaluate(async mode=>{
@@ -948,21 +954,28 @@ async function checkResume(browser) {
       const before = panel.getBoundingClientRect();
       const y = scrollY;
       (mode==='repeat' ? button : document.querySelector('[data-card-entry]')).click();
-      dispatchEvent(new PopStateEvent('popstate'));
+      // Simulate the panel starting above the viewport until the host restores it.
+      if (mode==='entry') scrollBy({top:before.bottom+10,behavior:'instant'});
+      dispatchEvent(new PopStateEvent('popstate',{state:{restoreY:y}}));
       if (mode==='wheel') dispatchEvent(new WheelEvent('wheel'));
       if (mode==='changed') panel.dataset.selectedKey = button.dataset.key = 'anex%3Aother';
-      await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
-      const rect = button.getBoundingClientRect();
-      return {
-        moved:panel.classList.contains('at21-resume'),
-        hit:rect.top>=document.querySelector('#compact-search').getBoundingClientRect().bottom &&
-          document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2)===button,
-        stable:scrollY===y && panel.getBoundingClientRect().bottom===before.bottom
-      };
+      const measure = () => new Promise(done=>requestAnimationFrame(()=>{
+        const rect = button.getBoundingClientRect();
+        done({
+          top:rect.top,
+          moved:panel.classList.contains('at21-resume'),
+          hit:rect.top>=document.querySelector('#compact-search').getBoundingClientRect().bottom &&
+            document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2)===button,
+          stable:scrollY===y && panel.getBoundingClientRect().bottom===before.bottom
+        });
+      }));
+      return [await measure(),await measure()];
     },mode);
-    assert.equal(result.moved,['entry','repeat'].includes(mode),mode);
-    assert.equal(result.hit,['entry','repeat','visible'].includes(mode),mode);
-    assert.ok(result.stable,mode);
+    const [first,second] = result;
+    assert.deepEqual(first,second,mode+' changed after the first frame');
+    assert.equal(first.moved,['entry','repeat'].includes(mode),mode);
+    assert.equal(first.hit,['entry','repeat','visible'].includes(mode),mode);
+    assert.ok(first.stable,mode);
   }
   // At 200% the mobile route alone can wrap to three lines. Keep it in
   // flow when the duplicate edit control is available below the list.

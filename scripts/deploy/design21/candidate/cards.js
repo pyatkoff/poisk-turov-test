@@ -331,13 +331,14 @@
     if (anchor.entry) {
       anchor.key = document.getElementById(anchor.id)?.querySelector(selection)?.dataset.selectedKey;
       if (!anchor.key) return;
-      // The host restores scroll on the first frame after closing the dialog.
+      // app.js registers first and restores scroll in its frame callback.
+      // Measure after that callback, before painting the old button position.
       returned = anchor;
-      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      requestAnimationFrame(()=>{
         if (returned !== anchor) return;
         placeResume(anchor);
         returned = null;
-      }));
+      });
       return;
     }
     // Let the host finish its own return first. Only a fully visible
