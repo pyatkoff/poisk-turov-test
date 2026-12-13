@@ -212,6 +212,41 @@ async function checkSelectionSummary(browser) {
   console.log('PASS ANEX selection summary, refresh and provider isolation');
 }
 
+async function checkApplicationPrice(browser) {
+  const page = await browser.newPage({viewport:{width:1440,height:900},serviceWorkers:'block'});
+  await page.route('**/*', route => route.abort());
+  await page.setContent(`<!doctype html><html lang="ru"><meta charset="utf-8">
+    <style>
+      body {font-family:Arial,sans-serif}
+      .footer-total {display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
+      .footer-total > strong {font-size:1.75rem;overflow-wrap:anywhere}
+      .anex-application-listing {grid-column:2;grid-row:1 / span 2}
+    </style>
+    <div class="application-dialog"><footer id="modal-footer">
+      <div class="footer-total anex-application-price" style="width:587px;flex:none">
+        <span>Подтверждённая цена за всех</span><strong>1 234 567,89 ₽</strong>
+        <div class="anex-application-listing"><span>Предварительная цена в выдаче</span>
+          <strong>123 000 ₽</strong></div>
+      </div>
+    </footer></div></html>`);
+  await page.addStyleTag({path:path.join(root,'candidate/ui.css')});
+  for (const size of [16,32]) {
+    const amounts = await page.evaluate(size => {
+      document.documentElement.style.fontSize = size+'px';
+      return [...document.querySelectorAll('strong')].map(e => {
+        const range = document.createRange();
+        range.selectNodeContents(e);
+        const [first] = range.getClientRects();
+        return {lines:range.getClientRects().length,bottom:first.bottom,top:first.top};
+      });
+    },size);
+    assert.deepEqual(amounts.map(a => a.lines),[1,1]);
+    assert.equal(amounts[0].bottom <= amounts[1].top,size===32);
+  }
+  await page.close();
+  console.log('PASS desktop application price and cents at 200%');
+}
+
 async function checkStaySummary(browser) {
   const page = await browser.newPage({serviceWorkers:'block',locale:'ru-RU'});
   await page.route('**/*', route => route.abort());
@@ -266,6 +301,7 @@ async function checkStaySummary(browser) {
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await checkApplicationPrice(browser);
     await checkStaySummary(browser);
     await checkSelectionSummary(browser);
     await checkQuoteMessages(browser);

@@ -11,6 +11,22 @@
   }
 }
 
+/* The quote shares a desktop footer with the review button. Size the
+   comparison by the space left for prices, not by the screen width. */
+@media (min-width:761px) {
+  .application-dialog .footer-total.anex-application-price:has(> .anex-application-listing) {
+    container:at21-prices / inline-size;
+    flex-grow:1;
+  }
+  @container at21-prices (width < 24rem) {
+    .application-dialog .anex-application-price > :is(span,strong,.anex-application-listing) {
+      grid-column:1 / -1;
+      grid-row:auto;
+      text-align:left;
+    }
+  }
+}
+
 /* Give both prices the full row. The dialog can still move prices into
    the scrollable body when the keyboard reduces the available height. */
 @media (max-width:760px) {
