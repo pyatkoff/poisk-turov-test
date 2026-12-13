@@ -1474,27 +1474,42 @@
     let reading, docked;
     const sameView = width => dialog.matches('.application-dialog[open]') &&
       innerWidth === width && (window.visualViewport?.scale || 1) <= 1.01;
-    // The built-in field guard leaves 8px after the input. On a shorter
-    // desktop keep its format hint with it when the whole group still fits.
-    let lastWidth = innerWidth, lastHeight = innerHeight;
-    window.addEventListener('resize',()=>{
-      const shorter = innerHeight < lastHeight && innerWidth === lastWidth;
-      lastWidth = innerWidth;
-      lastHeight = innerHeight;
+    // The built-in guard keeps the input in view. Include the format hint
+    // only if the entire group fits, without moving a scrolled-away field.
+    function revealPhoneHint(width, previousHeight) {
       const phone = document.activeElement;
-      if (!shorter || innerWidth <= 760 || !sameView(lastWidth) ||
-          !body.contains(phone) || !phone.matches('input[name="phone"][aria-describedby~="prototype-phone-hint"]') ||
-          !dialog.querySelector('#modal-footer .anex-application-price')) return;
+      if (!sameView(width) || !body.contains(phone) ||
+          !phone.matches('input[name="phone"][aria-describedby~="prototype-phone-hint"]') ||
+          !dialog.querySelector('.anex-application-price')) return;
       const label = phone.closest('label');
       const hint = body.querySelector('#prototype-phone-hint');
       if (!label || !hint || !hint.getClientRects().length) return;
       const view = body.getBoundingClientRect();
       const top = label.getBoundingClientRect().top;
       const bottom = hint.getBoundingClientRect().bottom;
-      if (top >= view.top && top < view.bottom && bottom > view.bottom && bottom - top <= view.height - 16) {
-        body.scrollTop += Math.ceil(bottom - view.bottom + 8);
-      }
+      if (top < view.top || bottom <= view.bottom || bottom - top > view.height - 16) return;
+      if (previousHeight != null) {
+        if (phone.getBoundingClientRect().bottom > view.top + previousHeight + 1) return;
+      } else if (top >= view.bottom || !dialog.querySelector('#modal-footer .anex-application-price')) return;
+      body.scrollTop += Math.ceil(bottom - view.bottom + 8);
+    }
+    let lastWidth = innerWidth, lastHeight = innerHeight;
+    window.addEventListener('resize',()=>{
+      if (innerWidth > 760 && innerHeight < lastHeight) revealPhoneHint(lastWidth);
+      lastWidth = innerWidth;
+      lastHeight = innerHeight;
     });
+    // On phones the visible viewport may shrink without a window resize.
+    // Measure the actual scroll area after the price moves into or out of it.
+    if (window.ResizeObserver) {
+      let width = innerWidth, height = 0;
+      new ResizeObserver(()=>{
+        const next = body.clientHeight;
+        if (innerWidth <= 760 && next > 0 && next < height) revealPhoneHint(width,height);
+        width = innerWidth;
+        height = next;
+      }).observe(body);
+    }
     const current = width => sameView(width) && !body.contains(document.activeElement);
     body.addEventListener('scroll',()=>{
       reading = null;

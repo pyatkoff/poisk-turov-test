@@ -31,7 +31,7 @@ async function phoneHint(browser) {
   const page = await browser.newPage({viewport:{width:1280,height:720}});
   await page.route('**/*',route=>route.abort());
   await page.setContent(`<!doctype html><style>
-    dialog { margin:0; width:500px; border:0; padding:0; }
+    dialog { margin:0; width:min(500px,100vw); border:0; padding:0; }
     #modal-body { height:calc(100vh - 300px); overflow:auto; overflow-anchor:none; }
     label, input { display:block; line-height:30px; }
     input { height:50px; padding:0; border:0; }
@@ -65,10 +65,40 @@ async function phoneHint(browser) {
   assert.equal(await resize(570),0,'no adjustment without focus');
   await resize(720);
   await page.locator('input').click();
-  await page.locator('.anex-application-price').evaluate(el=>el.remove());
+  await page.locator('.anex-application-price').evaluate(el=>el.classList.remove('anex-application-price'));
   assert.equal(await resize(570),0,'leave other applications alone');
+  await resize(720);
+  await page.locator('#modal-footer > div').evaluate(el=>el.classList.add('anex-application-price'));
+
+  // A mobile overlay can reduce the body without changing innerHeight.
+  await resize(720,390);
+  const panel = async height=>{
+    await body.evaluate((el,h)=>el.style.height=h+'px',height);
+    await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+    return body.evaluate(el=>el.scrollTop);
+  };
+  assert.equal(await panel(210),118,'mobile label, field and hint stay together');
+  assert.equal(await panel(420),118,'expansion does not recenter');
+  await body.evaluate(el=>{
+    el.append(document.querySelector('.anex-application-price'));
+    el.scrollTop=0;
+  });
+  assert.equal(await panel(230),98,'also reveal the hint with an inline price');
+  await body.evaluate(el=>el.scrollTop=340);
+  assert.equal(await panel(205),340,'no extra scroll after leaving the phone');
+  await panel(420);
+  await body.evaluate(el=>el.scrollTop=0);
+  assert.equal(await panel(145),0,'do not sacrifice the input for the hint');
+  await panel(420);
+  await page.locator('input').blur();
+  assert.equal(await panel(240),0,'no correction after focus leaves');
+  await panel(420);
+  await page.locator('input').click();
+  await page.locator('.anex-application-price').evaluate(el=>el.remove());
+  assert.equal(await panel(230),0,'leave other mobile forms alone');
+
   await page.close();
-  console.log('PASS desktop phone hint on shorter windows');
+  console.log('PASS desktop and mobile phone hint on shorter windows');
 }
 
 async function readSummary(browser) {
