@@ -570,6 +570,23 @@
       line-height:1.35;
     }
   }
+  /* Reserve a shared row for both caps when each amount fits.
+     A wider fallback glyph can move "До" to its own line. */
+  @container at21-budget (10.5rem <= width < 15rem) {
+    #search-form.search-form-next #inline-search-budget .budget-presets {
+      display:grid;
+      grid-template-columns:repeat(2,minmax(0,1fr));
+      gap:8px;
+    }
+    #search-form.search-form-next #inline-search-budget .budget-presets .chip {
+      justify-content:center;
+      text-wrap:balance;
+      letter-spacing:-.015em;
+    }
+    #search-form.search-form-next #inline-search-budget .budget-presets [data-value=""] {
+      grid-column:1/-1;
+    }
+  }
 }
 @media (max-width:760px) {
   #search-form.search-form-next .search-secondary {
