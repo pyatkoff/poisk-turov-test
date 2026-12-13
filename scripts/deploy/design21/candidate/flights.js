@@ -1474,6 +1474,27 @@
     let reading, docked;
     const sameView = width => dialog.matches('.application-dialog[open]') &&
       innerWidth === width && (window.visualViewport?.scale || 1) <= 1.01;
+    // The built-in field guard leaves 8px after the input. On a shorter
+    // desktop keep its format hint with it when the whole group still fits.
+    let lastWidth = innerWidth, lastHeight = innerHeight;
+    window.addEventListener('resize',()=>{
+      const shorter = innerHeight < lastHeight && innerWidth === lastWidth;
+      lastWidth = innerWidth;
+      lastHeight = innerHeight;
+      const phone = document.activeElement;
+      if (!shorter || innerWidth <= 760 || !sameView(lastWidth) ||
+          !body.contains(phone) || !phone.matches('input[name="phone"][aria-describedby~="prototype-phone-hint"]') ||
+          !dialog.querySelector('#modal-footer .anex-application-price')) return;
+      const label = phone.closest('label');
+      const hint = body.querySelector('#prototype-phone-hint');
+      if (!label || !hint || !hint.getClientRects().length) return;
+      const view = body.getBoundingClientRect();
+      const top = label.getBoundingClientRect().top;
+      const bottom = hint.getBoundingClientRect().bottom;
+      if (top >= view.top && top < view.bottom && bottom > view.bottom && bottom - top <= view.height - 16) {
+        body.scrollTop += Math.ceil(bottom - view.bottom + 8);
+      }
+    });
     const current = width => sameView(width) && !body.contains(document.activeElement);
     body.addEventListener('scroll',()=>{
       reading = null;

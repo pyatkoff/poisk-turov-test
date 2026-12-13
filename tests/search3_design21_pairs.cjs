@@ -27,6 +27,50 @@ function row(id, flight, price, outbound = out) {
   </label>`;
 }
 
+async function phoneHint(browser) {
+  const page = await browser.newPage({viewport:{width:1280,height:720}});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><style>
+    dialog { margin:0; width:500px; border:0; padding:0; }
+    #modal-body { height:calc(100vh - 300px); overflow:auto; overflow-anchor:none; }
+    label, input { display:block; line-height:30px; }
+    input { height:50px; padding:0; border:0; }
+    p { margin:20px 0 0; height:40px; }
+  </style><dialog class="application-dialog" open>
+    <div id="modal-body">
+      <div style="height:180px"></div>
+      <label>Телефон<input name="phone" aria-describedby="prototype-phone-hint"></label>
+      <p id="prototype-phone-hint">Введите номер с кодом страны или города.</p>
+      <div style="height:500px"></div>
+    </div><div id="modal-footer"><div class="anex-application-price">Цена</div></div>
+  </dialog>`);
+  await page.addScriptTag({path:path.join(assets,'flights.js')});
+  const body = page.locator('#modal-body');
+  const resize = async (height,width=1280)=>{
+    await page.setViewportSize({width,height});
+    await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+    return body.evaluate(el=>el.scrollTop);
+  };
+  await page.locator('input').click();
+  assert.equal(await resize(660),0,'the whole hint fits');
+  assert.equal(await resize(570),58,'keep the phone hint above the pinned price');
+  assert.equal(await page.evaluate(()=>document.activeElement.name),'phone');
+  assert.equal(await resize(720),58,'no recenter on grow');
+  await body.evaluate(el=>el.scrollTop=330);
+  assert.equal(await resize(570),330,'do not pull the user back from the route');
+  await body.evaluate(el=>el.scrollTop=0);
+  assert.equal(await resize(430),0,'prioritize the input when the entire block does not fit');
+  await resize(720);
+  await page.locator('input').blur();
+  assert.equal(await resize(570),0,'no adjustment without focus');
+  await resize(720);
+  await page.locator('input').click();
+  await page.locator('.anex-application-price').evaluate(el=>el.remove());
+  assert.equal(await resize(570),0,'leave other applications alone');
+  await page.close();
+  console.log('PASS desktop phone hint on shorter windows');
+}
+
 async function readSummary(browser) {
   const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});
   await page.route('**/*',route=>route.abort());
@@ -958,6 +1002,7 @@ async function choiceSize(browser) {
 (async()=>{
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await phoneHint(browser);
     await readSummary(browser);
     await mobileSummary(browser);
     await joinedCodes(browser);
