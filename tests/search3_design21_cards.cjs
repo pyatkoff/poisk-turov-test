@@ -1429,6 +1429,53 @@ async function checkStartingPrice(browser) {
   console.log('PASS starting amount and rooms button fit without overlap');
 }
 
+async function checkShortTour(browser) {
+  const page = await browser.newPage({serviceWorkers:'block',hasTouch:true});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><html style="font-size:32px"><body>
+    <dialog open class="wide-dialog tour-dialog" id="modal">
+      <header class="modal-header"><button>←</button><div>
+        <p class="eyebrow">Проверьте условия</p><h2 id="modal-title">Ваш тур в деталях</h2>
+      </div><button>×</button></header>
+      <div id="modal-body"><section style="height:700px">Номер и питание</section></div>
+      <footer id="modal-footer">
+        <div class="footer-total selected-tour-total">
+          <span class="at21-price-source">Цена из поиска</span><strong>1&nbsp;234&nbsp;567,89 ₽</strong>
+          <small class="footer-price-status">За всех · требует проверки</small>
+          <details class="tour-fuel-disclosure"><summary>Детали цены</summary>
+            <p style="height:230px">Сборы</p><span id="end">Итого</span></details>
+        </div>
+        <button data-action="select-anex-tour" class="primary">Выбрать перелёт и уточнить цену</button>
+      </footer>
+    </dialog>`);
+  for (const css of ['styles.css','ui.css']) {
+    await page.addStyleTag({path:path.join(bundle,'visual-search',css)});
+  }
+  for (const [width,height] of [[844,390],[932,430],[761,360]]) {
+    await page.setViewportSize({width,height});
+    for (const expanded of [false,true]) {
+      const result = await page.evaluate(open=>{
+        const total = document.querySelector('.selected-tour-total');
+        total.querySelector('details').open=open;
+        total.scrollTop=open ? total.scrollHeight : 0;
+        const visible = el=>{
+          const r=el.getBoundingClientRect();
+          return [r.top+2,r.bottom-2].every(y=>el.contains(document.elementFromPoint(r.left+r.width/2,y)));
+        };
+        const button = document.querySelector('[data-action="select-anex-tour"]');
+        return {button:visible(button),price:visible(total.querySelector(open?'#end':'strong')),
+          fits:[total,button].every(el=>el.scrollWidth<=el.clientWidth+1),
+          body:document.querySelector('#modal-body').clientHeight};
+      },expanded);
+      assert.ok(result.button && result.price && result.fits && result.body>=50,
+        JSON.stringify({width,height,expanded,result}));
+    }
+    await page.locator('[data-action="select-anex-tour"]').tap({timeout:2000});
+  }
+  await page.close();
+  console.log('PASS short tour keeps the flight action reachable with enlarged text and expanded fees');
+}
+
 async function checkSelectionPrice(browser) {
   const page = await browser.newPage({serviceWorkers:'block'});
   await page.route('**/*',route=>route.abort());
@@ -1507,6 +1554,7 @@ async function checkSelectionPrice(browser) {
     await checkHotelHeading(browser);
     await checkStartingPrice(browser);
     await checkSelectionPrice(browser);
+    await checkShortTour(browser);
     await checkRotatedReturn(browser,false);
     await checkRotatedReturn(browser,true);
     await checkRotatedReturn(browser,true,false);
