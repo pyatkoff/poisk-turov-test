@@ -1731,3 +1731,56 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
     white-space:normal;
   }
 }
+
+/* Base the primary layout on the space available at the chosen text size. */
+#search-form.search-form-next {
+  container:at21-search / inline-size;
+}
+#search-form.search-form-next .search-primary #destination-label {
+  display:block;
+  overflow:visible;
+  -webkit-line-clamp:unset;
+}
+#search-form.search-form-next .search-primary .field-value small {
+  font-size:.75rem;
+}
+@media (max-width:760px) {
+  #search-form.search-form-next .search-primary .field-control {
+    font-size:1rem;
+    line-height:1.3125;
+  }
+  #search-form.search-form-next .search-primary .field-value small {
+    font-size:.8125rem;
+    line-height:1.4;
+  }
+}
+@media (min-width:1101px) {
+  @container at21-search (width < 59rem) {
+    #search-form.search-form-next .search-primary {
+      grid-template-columns:repeat(2,minmax(0,1fr));
+    }
+    #search-form.search-form-next .search-primary > .search-field {
+      grid-template-columns:minmax(0,1fr);
+      text-align:left;
+    }
+    #search-form.search-form-next .search-primary > [data-action="dates"] {
+      grid-column:1 / -1;
+    }
+  }
+}
+/* At narrow widths keep two short fields together. Allow a longer
+   value to claim its own row. Half the 10px gap comes off each field. */
+@container at21-search (width < 19rem) {
+  #search-form.search-form-next .search-primary {
+    display:flex;
+    flex-wrap:wrap;
+  }
+  #search-form.search-form-next .search-primary > .search-field {
+    flex:1 1 max-content;
+    min-width:calc(50% - 5px);
+    max-width:100%;
+  }
+  #search-form.search-form-next .search-primary > [data-action="guests"] {
+    flex-basis:100%;
+  }
+}

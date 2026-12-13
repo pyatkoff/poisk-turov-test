@@ -252,6 +252,17 @@ async function check(browser,width,height,scale) {
   assert.ok(await done.isDisabled());
   await age(2).selectOption('8');
   await tap('apply-guests');
+  const party = await page.locator('#guests-label,#guests-detail').evaluateAll(nodes=>
+    nodes.map(el=>{
+      const box = el.closest('button').getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const text = range.getBoundingClientRect();
+      return {size:parseFloat(getComputedStyle(el).fontSize),
+        fits:text.width>0 && text.left>=box.left && text.right<=box.right &&
+          text.top>=box.top && text.bottom<=box.bottom};
+    }));
+  assert.deepEqual(party,[{size:scale,fits:true},{size:scale*.8125,fits:true}]);
   await tap('guests');
   await adults.selectOption('1');
   await count.selectOption('0');
@@ -312,6 +323,16 @@ async function check(browser,width,height,scale) {
     assert.deepEqual([page.url(),await card.getAttribute('id')],saved);
     await edit.tap();
     assert.deepEqual(await pressed(),['4★','5★']);
+    // At the first wide breakpoint enlarged text used to split even short words.
+    await page.setViewportSize({width:1101,height:720});
+    for (const selector of ['#origin-label','#nights-label']) {
+      assert.ok(await first(selector).evaluate(el=>{
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getClientRects().length===1;
+      }),selector+' should fit on one line');
+    }
+    assert.equal(await first('#guests-label').evaluate(el=>parseFloat(getComputedStyle(el).fontSize)),scale);
   }
   assert.deepEqual(errors,[]);
   console.log('PASS family, invalid range, correction, cancel',width,height,scale);
