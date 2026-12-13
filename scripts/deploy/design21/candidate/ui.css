@@ -1,11 +1,11 @@
 /* The host reserves 100px for each stay label even when text doubles.
    Stack within the recap column only when the value needs its own row. */
-.application-dialog .chosen-stay .saved-stay-summary {
+:is(.application-dialog, .tour-dialog) .chosen-stay .saved-stay-summary {
   container:at21-stay / inline-size;
   & > div { grid-template-columns:max(100px,6rem) minmax(0,1fr); }
 }
 @container at21-stay (width < 15rem) {
-  .application-dialog .chosen-stay .saved-stay-summary > div {
+  :is(.application-dialog, .tour-dialog) .chosen-stay .saved-stay-summary > div {
     grid-template-columns:minmax(0,1fr);
     gap:0;
   }
@@ -531,7 +531,11 @@
 /* The host moves the total between the footer and the scrolling body.
    Keep the summary equally compact on either side of that boundary. */
 @media (max-width:760px) {
-  .tour-dialog:has(#modal-footer > :is([data-action="anex-package-calculate"],[data-action="anex-application-preview"])) :is(#modal-body,#modal-footer) {
+  .tour-dialog:has(#modal-footer > :is(
+    [data-action="select-anex-tour"],
+    [data-action="anex-package-calculate"],
+    [data-action="anex-application-preview"]
+  )) :is(#modal-body,#modal-footer) {
     container:at21-quote / inline-size;
   }
   @container at21-quote (max-width:22rem) {
