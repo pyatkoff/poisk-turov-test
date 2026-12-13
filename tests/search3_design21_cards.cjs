@@ -741,6 +741,16 @@ async function checkBrief(browser, mobile, origin='Москва') {
       const resized = await measure();
       assert.deepEqual(resized.stable,start.stable);
       assert.ok(resized.visible && resized.above,JSON.stringify(resized));
+      // The resort begins 103px below the viewport top on this return.
+      // Keep all of the destination visible without covering the resort.
+      assert.ok(resized.header <= 103 && await page.evaluate(()=>{
+        const route = document.querySelector('.compact-route-block strong');
+        const edit = document.querySelector('#compact-search .secondary').getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(route);
+        const lines = [...range.getClientRects()];
+        return lines.length === 1 && lines[0].right <= edit.left && edit.right <= document.documentElement.clientWidth;
+      }),JSON.stringify(resized));
     }
     // A late line wrap can also change the header without a window resize.
     await page.evaluate(()=>document.querySelector('#compact-search').style.minHeight='190px');
@@ -990,7 +1000,7 @@ async function checkStartingPrice(browser) {
     await page.addStyleTag({path:path.join(bundle,'visual-search',css)});
   }
   for (const [width,cardWidth,scale] of [[390,356,24],[390,356,16],[320,300,32],
-                                       [430,396,28],[761,429,32],[1280,557,32]]) {
+                                       [430,396,28],[761,429,32],[1280,557,32],[1220,400,32]]) {
     await page.setViewportSize({width,height:850});
     for (const value of [122000,999999.99,12345678.99]) {
       for (const from of [false,true]) {
@@ -1023,6 +1033,25 @@ async function checkStartingPrice(browser) {
         const label = [width,scale,value,from,JSON.stringify(result)].join(' ');
         assert.ok(result.lines===1 && result.clear && result.fits && result.prefix,label);
         if (width===390 && value===122000 && !from) assert.ok(!result.stacked,label);
+        if (width===1220 && value===122000 && !from) {
+          const room = await page.evaluate(()=>{
+            const panel = document.querySelector('.hotel-price');
+            const get = el=>el.getBoundingClientRect();
+            const action = panel.querySelector('button');
+            const before = get(action), price = get(panel);
+            const selection = document.createElement('section');
+            selection.className = 'current-card-selection at21-above-photo';
+            selection.style.display = 'none';
+            panel.before(selection);
+            const after = get(action);
+            const clear = get(panel.querySelector('.starting-price')).bottom <= after.top &&
+              after.bottom <= get(panel.querySelector('.fuel-note')).top;
+            const stable = price.height === get(panel).height && before.height === after.height;
+            selection.remove();
+            return clear && stable && before.bottom - after.bottom >= 11;
+          });
+          assert.ok(room,label);
+        }
         if (width===320 || (width===390 && scale===24 && value>=1000000)) assert.ok(result.stacked,label);
       }
     }
