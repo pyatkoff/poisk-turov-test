@@ -358,14 +358,14 @@
   // Measure the unmodified photo and reuse the original Y whenever it fits.
   function refitAbovePhoto() {
     if (!placed?.above && !placed?.fit) return;
-    const {anchor, panel, action, fit} = placed;
+    const {anchor, panel, action, fit, above} = placed;
     const resized = anchor.width !== innerWidth;
     if (!resized && !fit) return;
     const top = summary.getBoundingClientRect().bottom;
     if (!resized && fit.header === top) return;
     // Earlier hotels and the selection itself can rewrap. The boundary
     // between the selection and the photo stays put under native anchoring.
-    const edge = panel.getBoundingClientRect().bottom;
+    let edge = panel.getBoundingClientRect().bottom;
     const anchored = resized && fit && Math.abs(edge - fit.edge) <= 1;
     panel.classList.remove('at21-above-photo');
     placed.above = false;
@@ -375,6 +375,16 @@
         document.querySelector('dialog[open], #filter-panel.open')) {
       placed.fit = null;
       return;
+    }
+    // A direct width jump can rewrap earlier hotels without native anchoring.
+    // Recover the visible photo boundary only if the whole selection slipped
+    // above the viewport and the reader hasn't interacted since the return.
+    if (resized && above && !fit.interacted && edge < 0 && fit.edge >= 0 &&
+        scrollY === fit.scroll && top > 0 && action.getBoundingClientRect().height &&
+        !document.querySelector('#search-form:not([hidden])')) {
+      window.scrollBy({top:edge - fit.edge, behavior:'instant'});
+      lastY = scrollY;
+      edge = panel.getBoundingClientRect().bottom;
     }
     // The column may be too short for just one layout. Retain the preferred
     // position while the same selection and scroll position are current.
@@ -425,7 +435,10 @@
   for (const type of ['pointerdown','wheel','touchstart']) {
     window.addEventListener(type, () => {
       returned = null;
-      if (placed?.fit && innerWidth <= 1100) placed.fit = null;
+      if (placed?.fit) {
+        if (innerWidth <= 1100) placed.fit = null;
+        else placed.fit.interacted = true;
+      }
     }, {capture:true, passive:true});
   }
 
