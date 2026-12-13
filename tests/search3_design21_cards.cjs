@@ -1107,6 +1107,54 @@ async function checkResume(browser) {
   console.log('PASS resume action on return without moving the hotel');
 }
 
+async function checkHotelHeading(browser) {
+  const page = await browser.newPage({serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><main id="cards" style="display:block">
+    <div class="hotel-info-top"><div>
+      <span class="hotel-popularity-badge">Топ 500</span>
+      <h3><button data-action="hotel-details"><span class="hotel-card-name">Отель на побережье 4</span><svg class="icon"></svg></button></h3>
+      <div class="hotel-card-meta"><span class="hotel-stars">★★★★★</span>
+        <div class="hotel-location"><svg class="icon"></svg><span>Белек, Объединённые Арабские Эмираты</span></div>
+      </div></div>
+      <div class="rating-block"><strong>4,7<small>/ 5</small></strong><span>Отлично</span></div>
+    </div></main>`);
+  for (const css of ['styles.css','ui.css']) {
+    await page.addStyleTag({path:path.join(bundle,'visual-search',css)});
+  }
+  for (const width of [320,390,430]) {
+    await page.setViewportSize({width,height:850});
+    for (const [scale,stars,badge] of [[32,true,false],[32,false,true],[32,true,true],[16,true,false]]) {
+      const boxes = await page.evaluate(({width,scale,stars,badge})=>{
+        document.documentElement.style.fontSize=scale+'px';
+        document.querySelector('#cards').style.width=(width-(width===320?20:34))+'px';
+        const heading=document.querySelector('.hotel-info-top');
+        heading.querySelector('.hotel-stars').style.display=stars?'':'none';
+        heading.querySelector('.hotel-popularity-badge').style.display=badge?'':'none';
+        return ['.hotel-info-top','.hotel-stars','.rating-block','.hotel-location','button','.hotel-popularity-badge']
+          .map(s=>document.querySelector(s).getBoundingClientRect().toJSON());
+      },{width,scale,stars,badge});
+      const [heading,category,rating,location,title,popular]=boxes;
+      const note=JSON.stringify({width,scale,stars,badge,boxes});
+      assert.ok(title.height>=44 && rating.right<=heading.right+1,note);
+      if (scale===16) {
+        assert.ok(title.right<=rating.left,note);
+        continue;
+      }
+      if (stars) assert.ok(category.right<=rating.left && category.top<rating.bottom,note);
+      assert.ok(location.top>=rating.bottom && title.top>=location.bottom,note);
+      assert.ok(title.width>=heading.width-36 && location.width>=heading.width-36,note);
+      if (badge) assert.ok(popular.top>=title.bottom && popular.bottom<=heading.bottom+1,note);
+    }
+  }
+  await page.evaluate(()=>{
+    document.documentElement.style.fontSize='32px';
+    document.querySelector('.rating-block').remove();
+  });
+  assert.equal(await page.locator('.hotel-info-top').evaluate(h=>getComputedStyle(h).display),'flex');
+  await page.close();
+}
+
 async function checkStartingPrice(browser) {
   const page = await browser.newPage({serviceWorkers:'block'});
   await page.route('**/*',route=>route.abort());
@@ -1248,6 +1296,7 @@ async function checkSelectionPrice(browser) {
     await checkReturnCaption(browser);
     for (const mobile of [true,false]) await checkBrief(browser,mobile);
     await checkResume(browser);
+    await checkHotelHeading(browser);
     await checkStartingPrice(browser);
     await checkSelectionPrice(browser);
     await checkRotatedReturn(browser,false);

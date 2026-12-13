@@ -399,6 +399,26 @@
 #cards .hotel-info-top h3 button:focus-visible{outline:2px solid var(--at-blue);outline-offset:2px}
 #cards .hotel-info-top{padding-bottom:7px}
 
+/* With enlarged text a side rating can leave only a few letters per line.
+   Share the stars row so the location and hotel name get the full width. */
+@media (max-width:760px) {
+  #cards { container:at21-hotels / inline-size; }
+  @container at21-hotels (width < 13rem) {
+    #cards .hotel-info-top:has(> .rating-block) {
+      display:grid;
+      grid-template-columns:minmax(0,1fr) auto;
+      row-gap:3px;
+      & > div:first-child, & .hotel-card-meta { display:contents; }
+      & .hotel-stars { grid-area:1/1; align-self:center; margin:0; }
+      & .rating-block { grid-area:1/2; }
+      & .hotel-location { grid-column:1/-1; grid-row:2; margin:0; line-height:1.35; }
+      & h3 { grid-column:1/-1; grid-row:3; }
+      & h3, & h3 button { font-size:1.19rem; letter-spacing:-.033em; }
+      & .hotel-popularity-badge { grid-column:1/-1; grid-row:4; }
+    }
+  }
+}
+
 /* A visible 64px placeholder can acquire a gallery in a later batch.
    The existing gallery button still opens the full-size viewer. */
 @media (max-width:760px) {
