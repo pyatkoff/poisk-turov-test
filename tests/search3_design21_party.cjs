@@ -78,6 +78,27 @@ async function check(browser,width,height,scale) {
   await page.addStyleTag({content:'html{font-size:'+scale+'px!important}'});
   const initial = await card.getAttribute('id'), initialUrl = page.url();
   await first('[data-action="edit-search"]:visible,[data-action="top"]:visible').tap();
+  const stars = first('#quick-stars');
+  const pressed = () => stars.locator('[aria-pressed=true]').allTextContents();
+  await page.evaluate(()=>document.fonts.ready.then(()=>true));
+  const buttons = await stars.locator('button').evaluateAll(nodes=>nodes.map(el=>{
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const text = range.getBoundingClientRect(), box = el.getBoundingClientRect();
+    return {
+      size:parseFloat(getComputedStyle(el).fontSize),
+      fits:box.width>=44 && box.height>=44 && text.left>=box.left && text.right<=box.right
+        && text.top>=box.top && text.bottom<=box.bottom
+    };
+  }));
+  assert.deepEqual(buttons,Array(4).fill({size:scale*.75,fits:true}));
+  assert.equal(await first('.quick-category legend').evaluate(el=>parseFloat(getComputedStyle(el).fontSize)),scale*.875);
+  assert.deepEqual(await pressed(),['Любая']);
+  await stars.locator('[data-value="5"]').tap();
+  await stars.locator('[data-value="3"]').tap();
+  assert.deepEqual(await pressed(),['3★','5★']);
+  await stars.locator('[data-action="any-stars"]').tap();
+  assert.deepEqual(await pressed(),['Любая']);
   if (width===390 && scale===32) {
     await first('#quick-budget').tap();
     const budget = first('#inline-search-budget');
@@ -197,6 +218,29 @@ async function check(browser,width,height,scale) {
   await first('#search-form').waitFor({state:'hidden'});
   assert.equal(page.url(), initialUrl);
   assert.equal(await card.getAttribute('id'),initial);
+  if (width===390 && scale===32) {
+    // At the desktop breakpoint the category column is narrower than on mobile.
+    await page.setViewportSize({width:761,height:720});
+    await page.goto(origin+prefix+'poisk-turov/?stars=4%7C5',{timeout:25000});
+    await card.waitFor({timeout:25000});
+    await page.addStyleTag({content:'html{font-size:32px!important}'});
+    const edit = first('[data-action="edit-search"]:visible,[data-action="top"]:visible');
+    const saved = [page.url(),await card.getAttribute('id')];
+    await edit.tap();
+    assert.deepEqual(await pressed(),['4★','5★']);
+    const [any,three,four,five] = await stars.locator('button').evaluateAll(nodes=>
+      nodes.map(el=>el.getBoundingClientRect().toJSON()));
+    assert.ok(any.y===three.y && four.y===five.y && four.y>=any.bottom);
+    assert.ok(Math.abs(any.width-three.width)<1 && any.x===four.x && three.x===five.x);
+    await stars.locator('[data-action="any-stars"]').tap();
+    await stars.locator('[data-value="3"]').tap();
+    assert.deepEqual(await pressed(),['3★']);
+    await first('#search-return').tap();
+    await first('#search-form').waitFor({state:'hidden'});
+    assert.deepEqual([page.url(),await card.getAttribute('id')],saved);
+    await edit.tap();
+    assert.deepEqual(await pressed(),['4★','5★']);
+  }
   assert.deepEqual(errors,[]);
   console.log('PASS family, invalid range, correction, cancel',width,height,scale);
   await page.close();

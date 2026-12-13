@@ -588,6 +588,26 @@
     }
   }
 }
+/* Reserve space for the bold reset label even while a star is selected. */
+#search-form.search-form-next .quick-category legend {
+  font-size:.875rem;
+  line-height:1.4;
+}
+#search-form.search-form-next .quick-category {
+  container:at21-stars / inline-size;
+}
+#search-form.search-form-next #quick-stars {
+  grid-template-columns:minmax(3.25rem,1fr) repeat(3,minmax(0,1fr));
+}
+#search-form.search-form-next #quick-stars button {
+  font-size:.75rem;
+  line-height:1.25;
+}
+@container at21-stars (width < 8.75rem) {
+  #search-form.search-form-next #quick-stars {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+}
 @media (max-width:760px) {
   #search-form.search-form-next .search-secondary {
     container:at21-options / inline-size;
