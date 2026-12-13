@@ -752,6 +752,17 @@ async function checkBrief(browser, mobile, origin='Москва') {
         return lines.length === 1 && lines[0].right <= edit.left && edit.right <= document.documentElement.clientWidth;
       }),JSON.stringify(resized));
     }
+    // Rewrap a previous result while the browser anchors the visible hotel.
+    const spacer = await page.addStyleTag({content:'@media (max-width:1200px){body::before{content:"";display:block;height:211px}}'});
+    await page.setViewportSize({width:1180,height:720});
+    const narrow = await measure();
+    await page.setViewportSize({width:1280,height:720});
+    const wide = await measure();
+    assert.deepEqual(narrow.stable,[start.stable[0]+211,...start.stable.slice(1)]);
+    assert.ok(narrow.visible && narrow.above,JSON.stringify(narrow));
+    assert.deepEqual(wide.stable,start.stable);
+    assert.ok(wide.visible && wide.above && Math.abs(wide.y-start.y)<=1);
+    await spacer.evaluate(style=>style.remove());
     // A late line wrap can also change the header without a window resize.
     await page.evaluate(()=>document.querySelector('#compact-search').style.minHeight='190px');
     const taller = await measure();
