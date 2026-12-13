@@ -1476,6 +1476,66 @@ async function checkShortTour(browser) {
   console.log('PASS short tour keeps the flight action reachable with enlarged text and expanded fees');
 }
 
+async function checkHotelPriceLabel(browser) {
+  const page=await browser.newPage({serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><main id="cards">
+    <article class="hotel-card">
+      <div class="hotel-price"><div class="starting-price">
+        <span>За 2 взр. · весь тур</span><small class="starting-from">от</small>
+        <strong>128 500 ₽</strong>
+      </div></div>
+      <div class="hotel-more has-variants"></div>
+    </article>
+  </main>`);
+  await page.addScriptTag({path:path.join(bundle,'visual-search/ui.js')});
+  const label=page.locator('.starting-price > span');
+  const select=()=>page.locator('article').evaluate(card=>{
+    card.insertAdjacentHTML('afterbegin',`<section class="current-card-selection" data-selected-key="anex%3Aoffer">
+      <button data-card-selection="true" data-action="offer" data-key="anex%3Aoffer">Продолжить выбор</button>
+    </section>`);
+  });
+  const clear=()=>page.locator('section').evaluate(el=>el.remove());
+  await select();
+  assert.equal(await label.innerText(),'Туры в отель · 2 взр.');
+  const switchTo=key=>page.locator('section').evaluate((el,key)=>{
+    const next=el.cloneNode(true);
+    next.dataset.selectedKey=key;
+    next.querySelector('button').dataset.key=key;
+    el.replaceWith(next);
+  },key);
+  await switchTo('anex%3Asecond');
+  assert.equal(await label.innerText(),'Туры в отель · 2 взр.');
+  await switchTo('tourvisor%3Athird');
+  assert.equal(await label.innerText(),'За 2 взр. · весь тур');
+  await switchTo('anex%3Afourth');
+  await clear();
+  assert.equal(await label.innerText(),'За 2 взр. · весь тур');
+  await select();
+  await page.locator('article').evaluate(card=>{
+    card.outerHTML=card.outerHTML.replace('Туры в отель · 2 взр.','За 1 взр. · весь тур');
+  });
+  assert.equal(await label.innerText(),'Туры в отель · 1 взр.');
+  await clear();
+  assert.equal(await label.innerText(),'За 1 взр. · весь тур');
+  await page.locator('.starting-from').evaluate(el=>el.remove());
+  await label.evaluate(el=>el.textContent='За 2 взр. + 1 реб. · весь тур');
+  await select();
+  assert.equal(await label.innerText(),'Туры в отель · 2 взр., 1 реб.');
+  assert.equal(await page.locator('.starting-price strong').innerText(),'128 500 ₽');
+  await label.evaluate(el=>el.firstChild.data='Цена из поиска за 2 взр. + 1 реб.');
+  await clear();
+  await select();
+  assert.equal(await label.innerText(),'Цена из поиска за 2 взр. + 1 реб.');
+  await clear();
+  await page.locator('.hotel-more').evaluate(el=>el.remove());
+  await label.evaluate(el=>el.textContent='За 1 взр. · весь тур');
+  await select();
+  assert.equal(await label.innerText(),'За 1 взр. · весь тур');
+  await page.close();
+  console.log('PASS hotel prices retain guests, equal amounts, special labels and selection cleanup');
+}
+
 async function checkSelectionPrice(browser) {
   const page = await browser.newPage({serviceWorkers:'block'});
   await page.route('**/*',route=>route.abort());
@@ -1554,6 +1614,7 @@ async function checkSelectionPrice(browser) {
     await checkHotelHeading(browser);
     await checkStartingPrice(browser);
     await checkSelectionPrice(browser);
+    await checkHotelPriceLabel(browser);
     await checkShortTour(browser);
     await checkRotatedReturn(browser,false);
     await checkRotatedReturn(browser,true);

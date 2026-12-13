@@ -7,9 +7,30 @@
   // ANEX keeps its calculation separately. The generic fallback cannot
   // distinguish an unselected flight from a quote the user can reopen.
   const selection = '.current-card-selection[data-selected-key^="anex%3A"]';
+  // The entry price covers the hotel's matching tours. It can equal the
+  // selection, even with different meals. Leave special warnings intact.
+  const restoreCaption = new WeakMap();
+  function describeHotelPrice(panel) {
+    const card = panel.parentElement;
+    if (!card?.querySelector(':scope > .hotel-more.has-variants')) return;
+    const label = card.querySelector(':scope > .hotel-price > .starting-price > span');
+    if (label?.childNodes.length !== 1 || label.firstChild.nodeType !== Node.TEXT_NODE) return;
+    const text = label.firstChild;
+    const original = text.data;
+    const guests = /^За (\d+ взр\.(?: \+ \d+ реб\.)?) · весь тур$/.exec(original);
+    if (!guests) return;
+    const caption = 'Туры в отель · ' + guests[1].replace(' + ', ', ');
+    text.data = caption;
+    // The host can remove just the selection, keeping the rest of the card.
+    restoreCaption.set(panel, () => {
+      if (text.data === caption) text.data = original;
+    });
+  }
+
   function describeSelection(panel) {
     const button = panel.querySelector('[data-card-selection="true"][data-action="offer"]');
     if (button?.dataset.key !== panel.dataset.selectedKey) return;
+    describeHotelPrice(panel);
     // The heading already has a flex gap. A literal separator would
     // start a new line when the hotel wraps below the selection label.
     const hotel = panel.querySelector('.card-selection-copy > strong > .card-selection-hotel');
@@ -41,6 +62,10 @@
   cards.querySelectorAll(selection).forEach(describeSelection);
   new MutationObserver(records => {
     for (const record of records) {
+      for (const node of record.removedNodes) {
+        restoreCaption.get(node)?.();
+        restoreCaption.delete(node);
+      }
       for (const node of record.addedNodes) {
         if (node.nodeType !== 1) continue;
         if (node.matches(selection)) describeSelection(node);
