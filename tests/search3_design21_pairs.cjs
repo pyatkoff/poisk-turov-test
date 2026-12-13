@@ -81,6 +81,46 @@ async function readSummary(browser) {
   await page.touchscreen.tap(100,22);
   await frame();
   assert.equal(await position(),210,'no movement when there is enough space');
+
+  await page.setViewportSize({width:1280,height:720});
+  const details = page.locator('details');
+  const summary = page.locator('summary');
+  const reset = async ()=>{
+    await details.evaluate(el=>{ el.open = false; });
+    await body.evaluate(el=>el.scrollTop=0);
+    await frame();
+  };
+  await reset();
+  await details.evaluate(el=>{ el.open = true; });
+  await frame();
+  assert.equal(await position(),0,'leave automatic desktop expansion alone');
+  await reset();
+  await summary.evaluate(el=>el.click());
+  await frame();
+  assert.equal(await position(),0,'no movement for a scripted click');
+  await reset();
+  await summary.evaluate(el=>el.addEventListener('click',e=>e.preventDefault(),{once:true}));
+  await page.mouse.click(100,240);
+  await frame();
+  assert.equal(await details.evaluate(el=>el.open),false);
+  assert.equal(await position(),0,'no movement on cancelled click');
+  await page.mouse.click(100,240);
+  await frame();
+  assert.equal(await details.evaluate(el=>el.open),true);
+  assert.equal(await position(),150,'desktop click reveals just the first flight');
+  for (const open of [false,true]) {
+    await page.mouse.click(100,90);
+    await frame();
+    assert.equal(await details.evaluate(el=>el.open),open);
+    assert.equal(await position(),150,'closing or reopening with enough space');
+  }
+  await reset();
+  await summary.evaluate(el=>el.addEventListener('click',()=>{
+    document.querySelector('#modal-body').scrollTop = 50;
+  },{once:true}));
+  await page.mouse.click(100,240);
+  await frame();
+  assert.equal(await position(),50,'respect intervening scroll');
   await page.close();
   console.log('PASS lower-edge disclosure, reading a connection, focus and close');
 }

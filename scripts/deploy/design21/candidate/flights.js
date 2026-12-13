@@ -1437,23 +1437,39 @@
   function followApplication(body, dialog) {
     // Opening a long, unparsed summary can remove several screens above
     // the tap. Keep the disclosure and the start of the route in view.
-    body.addEventListener('toggle',event=>{
-      const details = event.target;
-      if (innerWidth > 760 || !details.matches('.summary-flight-details[open]') ||
+    const revealFirst = (details, desktop)=>{
+      if (!details.matches('.summary-flight-details[open]') ||
           !dialog.matches('.application-dialog[open]') || !dialog.querySelector('.anex-application-price')) return;
       const title = details.querySelector(':scope > summary:has(> .selected-flight-summary)');
       if (!title) return;
       const view = body.getBoundingClientRect();
       const delta = title.getBoundingClientRect().top - view.top;
-      if (delta < 0) body.scrollTop += delta;
-      else {
-        // A tap at the lower edge may reveal only the disclosure arrow.
-        // Show the first flight without scrolling past the title.
-        const first = details.querySelector(':scope > p.at21-leg > .at21-segment');
-        if (!first || (window.visualViewport?.scale || 1) > 1.01) return;
-        const hidden = first.getBoundingClientRect().bottom - view.bottom;
-        if (hidden > 0) body.scrollTop += Math.min(Math.floor(delta), Math.ceil(hidden));
+      if (delta < 0) {
+        if (!desktop) body.scrollTop += delta;
+        return;
       }
+      // Reveal only the missing part of the first flight, keeping the title.
+      const first = details.querySelector(':scope > p.at21-leg > .at21-segment');
+      if (!first || (window.visualViewport?.scale || 1) > 1.01) return;
+      const hidden = first.getBoundingClientRect().bottom - view.bottom;
+      if (hidden > 0) body.scrollTop += Math.min(Math.floor(delta), Math.ceil(hidden));
+    };
+    body.addEventListener('toggle',event=>{
+      if (innerWidth <= 760) revealFirst(event.target,false);
+    },true);
+    // Desktop starts expanded and shares scroll with the contact form.
+    // Wait for native disclosure only on a user's explicit reopen.
+    body.addEventListener('click',event=>{
+      if (innerWidth <= 760 || !event.isTrusted || event.button !== 0 || event.detail < 1) return;
+      const title = event.target.closest('.summary-flight-details:not([open]) > summary');
+      if (!title) return;
+      const details = title.parentElement, top = body.scrollTop, width = innerWidth;
+      requestAnimationFrame(()=>{
+        if (event.defaultPrevented || width !== innerWidth || top !== body.scrollTop ||
+            !body.contains(details) || title.parentElement !== details ||
+            (body.contains(document.activeElement) && !title.contains(document.activeElement))) return;
+        revealFirst(details,true);
+      });
     },true);
     let reading, docked;
     const sameView = width => dialog.matches('.application-dialog[open]') &&
