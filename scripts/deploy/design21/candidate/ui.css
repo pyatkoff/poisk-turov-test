@@ -1242,8 +1242,9 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
   }
 }
 
-/* Keep differing codes in place without adding a line to the option. */
-#modal-body .anex-pair-option .at21-code {
+/* Keep differing codes in place through selection and confirmation. */
+#modal-body .anex-pair-option .at21-code,
+#modal-body :is(.flight-summary, .summary-flight-details) > p.at21-leg .at21-code {
   white-space:nowrap;
   font-weight:700;
   color:#743506;

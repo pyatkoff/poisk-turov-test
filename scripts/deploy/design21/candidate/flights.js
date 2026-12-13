@@ -25,11 +25,11 @@
 
   // The labels are free text. Compare only literal suffixes within one leg
   // without asserting a transfer, airport identity or a change of terminal.
-  function compareCodes(arrival, departure) {
+  function compareCodes(arrival, departure, markEqual) {
     const code = /(?:^|\s)([A-Z]{3})$/u;
     const left = arrival.textContent.match(code)?.[1];
     const right = departure.textContent.match(code)?.[1];
-    if (!left || !right) return;
+    if (!left || !right || (!markEqual && left === right)) return;
     for (const field of [arrival, departure]) {
       const text = field.firstChild;
       const mark = document.createElement('span');
@@ -84,7 +84,7 @@
           suffix.append(remaining.splitText(cut));
           field.append(remaining, suffix);
         } else field.append(remaining);
-        if (isOption && slot[i] === 'origin' && arrival) compareCodes(arrival, field);
+        if (slot[i] === 'origin' && arrival) compareCodes(arrival, field, isOption);
         if (slot[i] === 'destination') arrival = field;
         remaining = tail;
         row.append(field);
