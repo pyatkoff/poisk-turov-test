@@ -265,6 +265,22 @@
   }
 }
 
+/* In the open itinerary let the city names share a line only if their
+   longest words fit together. Keep both clocks above and the flight below. */
+@container flight21 (max-width:16rem) {
+  .application-dialog:has(.anex-application-price) #modal-body .summary-flight-details[open] > p.at21-leg .at21-segment {
+    display:flex;
+    flex-wrap:wrap;
+    & > :is(.at21-from-time,.at21-to-time) { flex:0 0 calc(50% - 6px); }
+    & > :is(.at21-origin,.at21-destination) {
+      flex:1 1 min-content;
+      min-width:0;
+      overflow-wrap:break-word;
+    }
+    & > .at21-carrier { order:1; flex-basis:100%; }
+  }
+}
+
 /* In stacked legs, use only the space opposite the departure date.
    Keep the clocks, cities and carrier clear at either line count. */
 @container flight21 (9rem <= width <= 16rem) {

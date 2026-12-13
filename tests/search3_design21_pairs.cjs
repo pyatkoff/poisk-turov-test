@@ -105,6 +105,40 @@ async function mobileSummary(browser) {
     assert.ok(clocks.every(c=>c.fits && c.clear),JSON.stringify({width,clocks}));
     assert.ok(clocks.every(c=>c.stacked===(width<256)),JSON.stringify({width,clocks}));
   }
+
+  // The longest word can fit the route even when it cannot fit half of it.
+  const cyrillic = require('node:fs').readFileSync(path.join(assets,'assets/inter-cyrillic.woff2'));
+  await page.addStyleTag({content:`@font-face {
+    font-family:TestInter; font-weight:100 900; unicode-range:U+0400-04FF;
+    src:url(data:font/woff2;base64,${cyrillic.toString('base64')});
+  }`});
+  await page.evaluate(()=>document.fonts.load('450 26px TestInter','Екатеринбург'));
+  for (const space of [' ','\u00a0','\u202f']) {
+    const route = overnight.replace('Москва SVO','Екатеринбург'+space+'SVX')
+      .replace('Стамбул IST · Анталья AYT','Стамбул'+space+'SAW · Новосибирск'+space+'OVB');
+    await leg.evaluate((el,text)=>{
+      el.innerHTML = '<strong>Туда</strong><br>'+text;
+      window.AnyTourFlights21.enhance(document);
+    },route);
+    assert.equal(await leg.textContent(),'Туда'+route);
+    assert.deepEqual(await leg.locator('.at21-code').allTextContents(),['IST','SAW']);
+    for (const width of [243,258,328,368]) {
+      const fit = await leg.evaluate((el,w)=>{
+        el.style.width = w+'px';
+        return [...el.querySelectorAll('.at21-segment')].every(row=>{
+          const flight = row.querySelector('.at21-carrier').getBoundingClientRect();
+          return [...row.querySelectorAll('.at21-origin,.at21-destination')].every(city=>{
+            const word = document.createRange();
+            word.setStart(city.firstChild,0);
+            word.setEnd(city.firstChild,city.textContent.split(/\s/)[0].length);
+            return word.getClientRects().length===1 && city.scrollWidth<=city.clientWidth+1 &&
+              city.getBoundingClientRect().bottom<=flight.top;
+          });
+        });
+      },width);
+      assert.ok(fit,JSON.stringify({route,width}));
+    }
+  }
   await page.close();
   console.log('PASS mobile application summary, text size, full route and provider isolation');
 }
