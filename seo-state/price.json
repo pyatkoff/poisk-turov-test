@@ -1,18 +1,14 @@
 {
   "lane": "price",
   "last": {
-    "deadline_utc": "2026-12-13T14:12:53+00:00",
-    "elapsed_s": 86,
-    "finish_utc": "2026-12-13T14:08:19+00:00",
-    "lag_s": 233,
-    "over_budget": false,
-    "result": "price:f6417784f0ba856be327082a11fa3c64feadad04:16676366172-16676191774 49114018052 schedule TOP500 13:14Z, нет 13:11. БД 16:17:27 daily 12.12 max 13.12 797/950 (+26). 888/238/463. Сбои collect 49114827741 rollup 48992551399.",
-    "run": "worker-e3da7452a1b34fe6a3292888284373e4",
-    "slot": 1797170580,
-    "start_utc": "2026-12-13T14:06:53+00:00",
-    "started": 1797170813,
-    "status": "done",
-    "task": "price:f6417784f0ba856be327082a11fa3c64feadad04:16676366172-16676191774"
+    "deadline_utc": "2026-12-13T16:14:34+00:00",
+    "lag_s": 334,
+    "run": "worker-dacf75422060dcb170d8f6b7f15b3466",
+    "slot": 1797177780,
+    "start_utc": "2026-12-13T16:08:34+00:00",
+    "started": 1797178114,
+    "status": "running",
+    "task": "price:f6417784f0ba856be327082a11fa3c64feadad04:16681396710-16681308707"
   },
   "seen": [
     "8f1482567d26f86c097635e40bb81fbdc1c18dd2af9b66f425c793febebb96cb",
