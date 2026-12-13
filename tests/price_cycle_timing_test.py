@@ -215,6 +215,68 @@ class TimingTest(unittest.TestCase):
                                            "preflight_batch_ms": 0, "feed_write_and_verify_ms": 0}})
         self.assertIsNone(self.log_cli(self.logs(pair), profile=True)["promoted_stages_ms"])
 
+    def test_profile_distinguishes_cache_lookup_from_full_journal_read(self):
+        pair = sample(duration=540, status="blocked")
+        publisher = pair["publisher"]
+        publisher.update(journal_preparation="miss", timings_ms={"journal_prepared_read": 9, "journal_read": 12150},
+                         journal_read={"sha256": "e" * 64, "bytes": 6000000000, "lines": 30000, "state": "PRIVATE"})
+        raw = self.logs(pair)
+        report = self.log_cli(raw, profile=True)
+        self.assertEqual(report["journal"], {
+            "lookup": "miss", "bytes": 6000000000, "lines": 30000,
+            "estimated_overrun_without_full_read_ms": 17850,
+        })
+        self.assertEqual(report["processing_overrun_seconds"], 30)
+        self.assertIsNone(report["public_availability_at"])
+        self.assertNotIn("journal", self.log_cli(raw))
+        publisher["journal_preparation"] = "hit"
+        del publisher["timings_ms"]["journal_read"]
+        self.assertEqual(self.log_cli(self.logs(pair), profile=True)["journal"], {
+            "lookup": "hit", "bytes": 6000000000, "lines": 30000,
+            "estimated_overrun_without_full_read_ms": None,
+        })
+
+    def test_profile_does_not_guess_lookup_or_complete_a_failed_read(self):
+        pair = sample(status="blocked")
+        publisher = pair["publisher"]
+        publisher.update(timings_ms={"journal_prepared_read": 1, "journal_read": 18})
+        self.assertNotIn("journal", self.log_cli(self.logs(pair), profile=True))
+        publisher["journal_preparation"] = "miss"
+        self.assertEqual(self.log_cli(self.logs(pair), profile=True)["journal"], {
+            "lookup": "miss", "bytes": None, "lines": None, "estimated_overrun_without_full_read_ms": None,
+        })
+        publisher["journal_read"] = {"sha256": "c" * 64, "bytes": 10, "lines": 1}
+        journal = self.log_cli(self.logs(pair), profile=True)["journal"]
+        self.assertEqual(journal["estimated_overrun_without_full_read_ms"], 0)
+
+    def test_profile_rejects_conflicting_lookup_and_timing_evidence(self):
+        for lookup, timings in (("PRIVATE", {}), ("miss", {"journal_read": 2}),
+                                ("miss", {"journal_prepared_read": 1}),
+                                ("hit", {"journal_prepared_read": 0, "journal_read": 0}),
+                                ("miss", {"journal_prepared_read": 1, "journal_read": 512000})):
+            pair = sample()
+            pair["publisher"].update(journal_preparation=lookup, timings_ms=timings,
+                                     journal_read={"sha256": "f" * 64, "bytes": 10, "lines": 1})
+            self.log_cli(self.logs(pair), 2, profile=True)
+
+    def test_profile_rejects_inconsistent_journal_pin(self):
+        for change in ({"bytes": True}, {"lines": 11}, {"lines": 0}, {"bytes": -1}, {"sha256": "PRIVATE"}):
+            pair = sample()
+            pair["publisher"].update(journal_preparation="hit", timings_ms={"journal_prepared_read": 0},
+                                     journal_read={"sha256": "a" * 64, "bytes": 10, "lines": 1} | change)
+            self.log_cli(self.logs(pair), 2, profile=True)
+
+    def test_profile_distinguishes_empty_history_from_missing_pin(self):
+        pair = sample()
+        publisher = pair["publisher"]
+        publisher.update(journal_preparation="miss", timings_ms={"journal_prepared_read": 0, "journal_read": 0})
+        self.log_cli(self.logs(pair), 2, profile=True)
+        publisher["journal_read"] = {"bytes": 0, "lines": 0, "sha256": "b" * 64}
+        self.log_cli(self.logs(pair), 2, profile=True)
+        publisher["journal_read"]["sha256"] = hashlib.sha256(b"").hexdigest()
+        journal = self.log_cli(self.logs(pair), profile=True)["journal"]
+        self.assertEqual((journal["bytes"], journal["lines"]), (0, 0))
+
     def test_profile_checks_nested_parent_and_counts(self):
         for bad in ({"total_ms": 401}, {"total_ms": 400, "admission_check_ms": False},
                     {"admission_check_ms": 2}, {"total_ms": 400, "preflight_batch_ms": -1},

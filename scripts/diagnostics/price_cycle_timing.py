@@ -10,6 +10,10 @@ inside promoted_posts. Missing counters are unknown, not zero. The promoted
 breakdown is already included in the parent, never add it to root stages.
 The hook defaults missing nested timers to zero, so only positive nested
 durations are shown. Counts describe work, not unique edits, retries or proof of delivery.
+When the hook reports a journal lookup, --job-profile includes its outcome.
+For a completed fallback read the estimate subtracts only that read from
+processing time, holding all other work fixed. It cannot identify the cause
+of a miss or predict delivery. Root times have one-second granularity.
 Use --job-readback only for a blocked promoted original readback. It lists
 the publication and hotel IDs, platform and unresolved outcomes from that
 attempt. It cannot verify delivery, identify a sent version or authorize edits.
@@ -114,6 +118,34 @@ STAGES = (
 
 def invalid_constant(_):
     raise ValueError
+
+
+def journal_profile(publisher, timings, processing_seconds):
+    # Native lookup and fallback are sequential. The lookup describes the
+    # writer's current cache, never the earlier preparation process or its exit.
+    lookup = publisher["journal_preparation"]
+    if lookup not in ("hit", "miss") or (lookup == "miss") != ("journal_read" in timings):
+        raise ValueError
+    lookup_ms = nonnegative_int(timings["journal_prepared_read"])
+    full_ms = nonnegative_int(timings.get("journal_read", 0))
+    # The root clock uses whole seconds. Individual timers round milliseconds.
+    if lookup_ms + full_ms > (publisher["duration_seconds"] + 1) * 1000:
+        raise ValueError
+    report = {"lookup": lookup, "bytes": None, "lines": None, "estimated_overrun_without_full_read_ms": None}
+    # A failing read also records its timer in finally, before a pin exists.
+    if "journal_read" not in publisher:
+        if publisher["result_status"] != "blocked":
+            raise ValueError
+        return report
+    pin = publisher["journal_read"]
+    size, lines = nonnegative_int(pin["bytes"]), nonnegative_int(pin["lines"])
+    if (not re.fullmatch("[a-f0-9]{64}", pin["sha256"]) or lines > size or bool(size) != bool(lines)
+            or (not size and pin["sha256"] != hashlib.sha256(b"").hexdigest())):
+        raise ValueError
+    report.update(bytes=size, lines=lines)
+    if lookup == "miss":
+        report["estimated_overrun_without_full_read_ms"] = max(0, (processing_seconds - LIMIT) * 1000 - full_ms)
+    return report
 
 
 def publisher_profile(publisher, timings):
@@ -237,6 +269,8 @@ def job_logs(stream, *, profile=False, readback=False):
         result["promoted_readback_required"] = promoted_readback(publisher)
     if profile:
         result.update(publisher_profile(publisher, timings))
+        if "journal_preparation" in publisher:
+            result["journal"] = journal_profile(publisher, timings, result["processing_seconds"])
     return result
 
 
