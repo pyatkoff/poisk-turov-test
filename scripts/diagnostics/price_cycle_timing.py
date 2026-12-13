@@ -5,6 +5,10 @@ Use the NATIVE_SLOT_TERMINAL payload as "observer" and MONITOR_POST_FEED_RESULT
 as "publisher". Supply both original payloads from trusted, reviewed attempts.
 Alternatively, use --job-logs and pipe the two timestamped GitHub job logs
 into stdin. Only selected root stage counters are reported. They may overlap.
+For --startup, merge the first attempt REST jobs page with its run object
+under "run". Measures job creation to start as queue time, regardless of cause.
+The Publish step starts before writer entry. These nested timings must not
+be added to the handoff. No observer or publisher is inferred from this page.
 Matching the receipt checks consistency, not authenticity or public delivery.
 Exit 0 means measured (including failed and late passes), 2 means unknown.
 """
@@ -141,10 +145,119 @@ def job_logs(stream):
     return result
 
 
+def github_time(value):
+    if not isinstance(value, str) or not value.endswith("Z"):
+        raise ValueError
+    return timestamp(value[:-1] + "+00:00")
+
+
+def checked_prefix(steps, size):
+    # Post-action numbers can jump. Only the workflow prefix is contiguous.
+    numbers = [nonnegative_int(step["number"]) for step in steps]
+    if numbers[:size] != list(range(1, size + 1)) or numbers != sorted(set(numbers)):
+        raise ValueError
+
+
+def check_running_or_finished(item, start):
+    if item["status"] == "in_progress" and item["conclusion"] is None and item["completed_at"] is None:
+        return None
+    if item["status"] == "completed" and item["conclusion"] in ("success", "failure", "timed_out"):
+        end = github_time(item["completed_at"])
+        if end >= start:
+            return end
+    raise ValueError
+
+
+def longest_step(steps, start, end):
+    # GitHub lists steps in execution order. Exclude setup gaps from each
+    # duration but leave them in the enclosing job's elapsed time.
+    longest = None
+    for step in steps:
+        if step["status"] != "completed":
+            raise ValueError
+        if step["conclusion"] == "skipped":
+            continue
+        begin = github_time(step["started_at"])
+        finish = github_time(step["completed_at"])
+        if step["conclusion"] != "success" or not start <= begin <= finish <= end:
+            raise ValueError
+        start = finish
+        longest = max(longest or 0, finish - begin)
+    if longest is None:
+        raise ValueError
+    return longest
+
+
+def startup(data):
+    run, jobs = data["run"], data["jobs"]
+    if (run["event"] != "workflow_run" or run["head_branch"] != "main"
+            or nonnegative_int(run["workflow_id"]) != 346454799
+            or run["path"] != ".github/workflows/collect-anytour-tours.yml"
+            or not re.fullmatch("[0-9a-f]{40}", run["head_sha"])
+            or not nonnegative_int(run["id"]) or nonnegative_int(run["run_attempt"]) != 1
+            or nonnegative_int(data["total_count"]) != 2 or len(jobs) != 2):
+        raise ValueError
+    by_name = {}
+    for job in jobs:
+        if (nonnegative_int(job["run_id"]) != run["id"] or not nonnegative_int(job["id"])
+                or nonnegative_int(job["run_attempt"]) != run["run_attempt"]
+                or job["head_sha"] != run["head_sha"] or not isinstance(job["steps"], list)):
+            raise ValueError
+        by_name[job["name"]] = job
+    check, production = by_name["validate"], by_name["collect-production"]
+    if (check["id"] == production["id"] or check["status"] != "completed"
+            or check["conclusion"] != "success"):
+        raise ValueError
+    checked_prefix(check["steps"], 7)
+    # Validation steps 3–7 share the same reuse condition. A partial
+    # group cannot establish the longest step for this workflow.
+    if len({s["conclusion"] for s in check["steps"][2:7]}) != 1:
+        raise ValueError
+    if any(s["conclusion"] != "success" for s in check["steps"][:2]):
+        raise ValueError
+    steps = production["steps"]
+    checked_prefix(steps, 6)
+    index, = (i for i, step in enumerate(steps)
+              if step["name"] == "Publish only from the verified native TOP500 receipt")
+    publish = steps[index]
+    if index != 5 or any(s["conclusion"] != "success" for s in steps[:index]):
+        raise ValueError
+
+    created = github_time(run["created_at"])
+    queued = github_time(check["created_at"])
+    start = github_time(check["started_at"])
+    end = github_time(check["completed_at"])
+    next_queued = github_time(production["created_at"])
+    next_start = github_time(production["started_at"])
+    boundary = github_time(publish["started_at"])
+    if not created <= queued <= start <= end <= next_queued <= next_start <= boundary:
+        raise ValueError
+    publish_end = check_running_or_finished(publish, boundary)
+    job_end = check_running_or_finished(production, next_start)
+    if job_end is not None and (publish_end is None or publish_end > job_end):
+        raise ValueError
+    return {
+        "run_id": run["id"], "run_attempt": run["run_attempt"],
+        "validate_job_id": check["id"], "production_job_id": production["id"],
+        "before_validate_job_seconds": queued - created,
+        "validate_queue_seconds": start - queued,
+        "validate_seconds": end - start,
+        "between_jobs_seconds": next_queued - end,
+        "production_queue_seconds": next_start - next_queued,
+        "preparation_seconds": boundary - next_start,
+        "run_to_publish_step_seconds": boundary - created,
+        "longest_validate_step_seconds": longest_step(check["steps"], start, end),
+        "longest_preparation_step_seconds": longest_step(steps[:index], next_start, boundary),
+        "public_availability_at": None,
+    }
+
+
 if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["--job-logs"]:
             result = job_logs(sys.stdin.buffer)
+        elif sys.argv[1:] == ["--startup"]:
+            result = startup(json.load(sys.stdin, object_pairs_hook=unique, parse_constant=invalid_constant))
         elif len(sys.argv) == 1:
             pair = json.load(sys.stdin, object_pairs_hook=unique, parse_constant=invalid_constant)
             result = measure(pair["observer"], pair["publisher"])

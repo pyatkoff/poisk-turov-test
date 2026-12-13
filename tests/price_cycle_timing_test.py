@@ -195,5 +195,123 @@ class TimingTest(unittest.TestCase):
             self.log_cli(self.logs(pair), 2)
 
 
+def startup_sample():
+    def stamp(delta):
+        return utc(START + 1190 + delta).replace("+00:00", "Z")
+
+    run = dict(id=42, workflow_id=346454799, event="workflow_run", run_attempt=1,
+               head_sha="b" * 40, head_branch="main", created_at=stamp(0),
+               path=".github/workflows/collect-anytour-tours.yml")
+
+    def step(name, start, end):
+        return dict(name=name, started_at=stamp(start), completed_at=stamp(end) if end else None,
+                    status="completed" if end else "in_progress", conclusion="success" if end else None)
+
+    common = dict(run_id=42, run_attempt=1, head_sha=run["head_sha"])
+    validate = dict(common, id=13, name="validate", created_at=stamp(1), started_at=stamp(3),
+                    completed_at=stamp(48), status="completed", conclusion="success",
+                    steps=[step("PRIVATE", 4, 8), step("verify", 8, 46)]
+                    + [step("conditional", 46, 46) for _ in range(5)])
+    production = dict(common, id=14, name="collect-production", created_at=stamp(50),
+                      started_at=stamp(53), status="in_progress", conclusion=None, completed_at=None,
+                      steps=[step("prepare", 54, 58)] + [step("setup", 58, 58) for _ in range(4)]
+                    + [step("Publish only from the verified native TOP500 receipt", 59, None)])
+    for job in (production, validate):
+        for number, item in enumerate(job["steps"], 1):
+            item["number"] = number
+    return dict(run=run, total_count=2, jobs=[production, validate])
+
+
+class StartupTest(unittest.TestCase):
+    def report(self, data, expected=0):
+        result = subprocess.run([sys.executable, str(CLI), "--startup"], input=json.dumps(data),
+                                capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, expected, result.stderr)
+        self.assertNotIn("PRIVATE", result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        if expected:
+            self.assertEqual(result.stdout, "")
+        else:
+            return json.loads(result.stdout)
+
+    def test_queue_and_dispatch_are_distinct_and_steps_are_nested(self):
+        data = startup_sample()
+        expected = dict(run_id=42, run_attempt=1, validate_job_id=13, production_job_id=14,
+                        before_validate_job_seconds=1, validate_queue_seconds=2, validate_seconds=45,
+                        between_jobs_seconds=2, production_queue_seconds=3, preparation_seconds=6,
+                        run_to_publish_step_seconds=59, longest_validate_step_seconds=38,
+                        longest_preparation_step_seconds=4, public_availability_at=None)
+        self.assertEqual(self.report(data), expected)
+        production = data["jobs"][0]
+        production.update(status="completed", conclusion="failure", completed_at=utc(START + 1500).replace("+00:00", "Z"))
+        production["steps"][-1].update(status="completed", conclusion="failure",
+                                      completed_at=production["completed_at"])
+        self.assertEqual(self.report(data), expected)
+
+    def test_missing_and_skipped_steps(self):
+        data = startup_sample()
+        steps = data["jobs"][1]["steps"]
+        for step in steps[2:]:
+            step.update(conclusion="skipped", started_at=None, completed_at=None)
+        self.assertEqual(self.report(data)["validate_seconds"], 45)
+        steps.pop()
+        self.report(data, 2)
+        data = startup_sample()
+        data["jobs"][1]["steps"][2].update(conclusion="skipped")
+        self.report(data, 2)
+        data = startup_sample()
+        data["jobs"][0]["steps"][4].update(conclusion="skipped", started_at=None, completed_at=None)
+        self.report(data, 2)
+        data = startup_sample()
+        job = data["jobs"][0]
+        job.update(status="completed", conclusion="skipped", completed_at=job["started_at"])
+        self.report(data, 2)
+
+    def test_reject_inconsistent_publish_status_or_time(self):
+        for updates in (dict(status="completed", conclusion=None),
+                        dict(status="in_progress", conclusion="failure"),
+                        dict(status="completed", conclusion="success", completed_at=utc(START).replace("+00:00", "Z")),
+                        dict(status="completed", conclusion="cancelled")):
+            data = startup_sample()
+            data["jobs"][0]["steps"][-1].update(updates)
+            self.report(data, 2)
+        for updates in (dict(status="queued"), dict(completed_at=utc(START).replace("+00:00", "Z")),
+                        dict(status="completed", conclusion="success")):
+            data = startup_sample()
+            data["jobs"][0].update(updates)
+            self.report(data, 2)
+
+    def test_reject_mixed_attempts_heads_missing_steps_and_overlap(self):
+        for changes in ({"run_id": 43}, {"run_attempt": 2}, {"head_sha": "c" * 40},
+                        {"id": 13}, {"started_at": None}, {"steps": []}, {"name": "validate"}):
+            data = startup_sample()
+            data["jobs"][0].update(changes)
+            self.report(data, 2)
+        for field, value in (("event", "push"), ("workflow_id", 1), ("head_branch", "other"),
+                             ("run_attempt", 2), ("created_at", "PRIVATE")):
+            data = startup_sample()
+            data["run"][field] = value
+            self.report(data, 2)
+        for case in ("page", "duplicate", "skipped", "overlap", "late", "failed", "unknown"):
+            data = startup_sample()
+            production, validation = data["jobs"]
+            prep, publish = production["steps"][0], production["steps"][-1]
+            if case == "page":
+                data["total_count"] = 3
+            elif case == "duplicate":
+                production["steps"].append(publish)
+            elif case == "skipped":
+                publish.update(status="completed", conclusion="skipped")
+            elif case == "overlap":
+                validation["completed_at"] = production["started_at"]
+            elif case == "late":
+                prep["completed_at"] = utc(START + 1400).replace("+00:00", "Z")
+            elif case == "failed":
+                validation["conclusion"] = "failure"
+            else:
+                publish["started_at"] = None
+            self.report(data, 2)
+
+
 if __name__ == "__main__":
     unittest.main()
