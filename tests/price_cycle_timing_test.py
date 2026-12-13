@@ -130,9 +130,11 @@ class TimingTest(unittest.TestCase):
                 '"ok": true', '"ok": "PRIVATE", "ok": true')):
             self.check_cli(raw, 2)
 
-    def log_cli(self, raw, expected=0, *, profile=False):
+    def log_cli(self, raw, expected=0, *, profile=False, readback=False):
         data = raw.encode() if isinstance(raw, str) else raw
         mode = "--job-profile" if profile else "--job-logs"
+        if readback:
+            mode = "--job-readback"
         proc = subprocess.run([sys.executable, str(CLI), mode], input=data,
                               capture_output=True, timeout=5)
         self.assertEqual(proc.returncode, expected, proc.stderr)
@@ -228,6 +230,106 @@ class TimingTest(unittest.TestCase):
             pair = sample()
             pair["publisher"]["snapshot_reads"] = count
             self.log_cli(self.logs(pair), 2, profile=True)
+
+    @staticmethod
+    def blocked_pair():
+        pair = sample(status="blocked")
+        pair["publisher"].update(
+            error="hook_promoted_original_readback_required",
+            promoted_posts={
+                "status": "requires_original_receipt", "reported_posts": 3, "window_stop": "PRIVATE",
+                "outcomes": {"already_current": 1, "unknown_after_write": 1, "window_closed_before_write": 1},
+                "rows": [
+                    {"hotel": 1, "publication": 10, "platform": "max",
+                     "result": "already_current", "public_verified": True},
+                    {"hotel": 1, "publication": 11, "platform": "telegram",
+                     "result": "unknown_after_write", "url": "PRIVATE"},
+                    {"hotel": 2, "publication": 12, "platform": "max", "reason": "PRIVATE",
+                     "result": "window_closed_before_write", "pending_result": "provider_verified_public_pending"},
+                ],
+            })
+        return pair
+
+    def test_readback_keeps_prior_pending_at_window_stop(self):
+        logs = self.logs(self.blocked_pair())
+        report = self.log_cli(logs, readback=True)
+        self.assertEqual(report.pop("promoted_readback_required"), [
+            {"hotel": 1, "publication": 11, "platform": "telegram", "result": "unknown_after_write"},
+            {"hotel": 2, "publication": 12, "platform": "max", "result": "window_closed_before_write",
+             "pending_result": "provider_verified_public_pending"},
+        ])
+        self.assertIsNone(report["public_availability_at"])
+        self.assertEqual(report, self.log_cli(logs))
+
+    def test_readback_rejects_invalid_pending_even_with_another_hold(self):
+        pair = self.blocked_pair()
+        last = pair["publisher"]["promoted_posts"]["rows"][-1]
+        for invalid in (None, "PRIVATE", "updated", "unknown_after_write", [], True):
+            last["pending_result"] = invalid
+            self.log_cli(self.logs(pair), 2, readback=True)
+
+    def test_readback_direct_and_reconciled_results(self):
+        pair = self.blocked_pair()
+        posts = pair["publisher"]["promoted_posts"]
+        posts.update(window_stop=None, reported_posts=4, outcomes={
+            "previous_edit_reconciled": 1, "provider_verified_public_pending": 2, "held_before_write": 1,
+        })
+        posts["rows"][0]["result"] = "previous_edit_reconciled"
+        posts["rows"][1].update(result="provider_verified_public_pending", public_verified=False)
+        # An exception during original verification can omit public_verified.
+        posts["rows"][2] = {"hotel": 2, "publication": 12, "platform": "max",
+                            "result": "provider_verified_public_pending", "reason": "PRIVATE"}
+        posts["rows"].append({"hotel": 2, "publication": 13, "platform": "telegram",
+                              "result": "held_before_write"})
+        report = self.log_cli(self.logs(pair), readback=True)
+        self.assertEqual([row["publication"] for row in report["promoted_readback_required"]], [11, 12])
+        posts["rows"][1]["public_verified"] = True
+        self.log_cli(self.logs(pair), 2, readback=True)
+
+    def test_readback_checks_all_rows_and_stop_boundary(self):
+        for index, change in (
+            (0, {"public_verified": 1}), (0, {"pending_result": "unknown_after_write"}),
+            (1, {"publication": 10}), (1, {"platform": "max"}), (1, {"hotel": True}),
+            (1, {"publication": 0}), (1, {"platform": "PRIVATE"}), (1, {"public_verified": False}),
+            (2, {"reason": "different"}), (2, {"result": "held_before_write"}),
+        ):
+            with self.subTest(index=index, change=change):
+                pair = self.blocked_pair()
+                pair["publisher"]["promoted_posts"]["rows"][index].update(change)
+                self.log_cli(self.logs(pair), 2, readback=True)
+        pair = self.blocked_pair()
+        pair["publisher"]["promoted_posts"]["rows"].reverse()
+        self.log_cli(self.logs(pair), 2, readback=True)
+
+    def test_readback_requires_matching_totals_and_unresolved_rows(self):
+        pair = self.blocked_pair()
+        posts = pair["publisher"]["promoted_posts"]
+        for change in ({"reported_posts": 4}, {"status": "partial"}, {"window_stop": None},
+                       {"outcomes": {}}, {"outcomes": posts["outcomes"] | {"already_current": True}},
+                       {"outcomes": posts["outcomes"] | {"unknown_after_write": 2}},
+                       {"outcomes": posts["outcomes"] | {"PRIVATE": 0}}):
+            check = self.blocked_pair()
+            check["publisher"]["promoted_posts"].update(change)
+            self.log_cli(self.logs(check), 2, readback=True)
+        posts["rows"][1]["result"] = "held_before_write"
+        del posts["outcomes"]["unknown_after_write"]
+        posts["outcomes"]["held_before_write"] = 1
+        self.assertEqual(len(self.log_cli(self.logs(pair), readback=True)["promoted_readback_required"]), 1)
+        del posts["rows"][2]["pending_result"]
+        self.log_cli(self.logs(pair), 2, readback=True)
+
+    def test_readback_requires_paired_receipt_and_matching_hook_error(self):
+        for change in ({"error": "PRIVATE"}, {"result_status": "completed", "ok": True},
+                       {"promoted_posts": None}):
+            pair = self.blocked_pair()
+            pair["publisher"].update(change)
+            self.log_cli(self.logs(pair), 2, readback=True)
+        pair = self.blocked_pair()
+        pair["publisher"]["native_receipt"]["receipt_sha256"] = "b" * 64
+        self.log_cli(self.logs(pair), 2, readback=True)
+        logs = self.logs(self.blocked_pair())
+        self.log_cli(logs + logs, 2, readback=True)
+        self.log_cli(logs.replace('"hotel": 2', '"hotel": 2, "hotel": 3'), 2, readback=True)
 
     def test_job_logs_reject_ambiguous_or_inconsistent_input(self):
         raw = self.logs(sample())

@@ -10,6 +10,9 @@ inside promoted_posts. Missing counters are unknown, not zero. The promoted
 breakdown is already included in the parent, never add it to root stages.
 The hook defaults missing nested timers to zero, so only positive nested
 durations are shown. Counts describe work, not unique edits, retries or proof of delivery.
+Use --job-readback only for a blocked promoted original readback. It lists
+the publication and hotel IDs, platform and unresolved outcomes from that
+attempt. It cannot verify delivery, identify a sent version or authorize edits.
 For --startup, merge the first attempt REST jobs page with its run object
 under "run". Measures job creation to start as queue time, regardless of cause.
 --startup-steps also partitions validation and preparation by known workflow
@@ -19,6 +22,7 @@ be added to the handoff. No observer or publisher is inferred from this page.
 Matching the receipt checks consistency, not authenticity or public delivery.
 Exit 0 means measured (including failed and late passes), 2 means unknown.
 """
+from collections import Counter
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -135,7 +139,64 @@ def publisher_profile(publisher, timings):
     return {"publisher_counts": counts or None, "promoted_stages_ms": nested or None}
 
 
-def job_logs(stream, *, profile=False):
+def promoted_readback(publisher):
+    """Select unresolved originals from one blocked hook. Never infer a retry."""
+    posts = publisher["promoted_posts"]
+    rows = posts["rows"]
+    if (publisher["result_status"] != "blocked"
+            or publisher["error"] != "hook_promoted_original_readback_required"
+            or posts["status"] != "requires_original_receipt"
+            or not isinstance(rows, list) or nonnegative_int(posts["reported_posts"]) != len(rows)):
+        raise ValueError
+
+    # The hook counts the outer result only. A window stop can mask a prior
+    # unresolved edit, which the writer records separately on the last row.
+    pending = "provider_verified_public_pending"
+    unresolved = ("unknown_after_write", pending)
+    verified = ("updated", "already_current", "previous_edit_reconciled")
+    closed = "window_closed_before_write"
+    publications, targets = set(), set()
+    fields = ("hotel", "publication", "platform", "result", "pending_result")
+    required = []
+    counts = Counter()
+    for index, row in enumerate(rows):
+        publication = nonnegative_int(row["publication"])
+        hotel, platform = nonnegative_int(row["hotel"]), row["platform"]
+        target = (hotel, platform)
+        if (not publication or not hotel or platform not in ("max", "telegram")
+                or publication in publications or target in targets):
+            raise ValueError
+        publications.add(publication)
+        targets.add(target)
+        result = row["result"]
+        if result not in verified + unresolved + ("held_before_write", closed):
+            raise ValueError
+        counts[result] += 1
+        if result in verified:
+            if row["public_verified"] is not True:
+                raise ValueError
+        elif "public_verified" in row and (
+                result != pending or row["public_verified"] is not False):
+            raise ValueError
+        if result == closed and index != len(rows) - 1:
+            raise ValueError
+        # A prior unknown write stops immediately, before any window check.
+        if "pending_result" in row and (result != closed or row["pending_result"] != pending):
+            raise ValueError
+        if result in unresolved or "pending_result" in row:
+            required.append({key: row[key] for key in fields if key in row})
+
+    outcomes = posts["outcomes"]
+    stop = posts["window_stop"]
+    if (not required or not isinstance(outcomes, dict)
+            or any(not nonnegative_int(value) for value in outcomes.values()) or outcomes != counts
+            or (closed in counts and (not isinstance(stop, str) or not stop or rows[-1]["reason"] != stop))
+            or (closed not in counts and stop is not None)):
+        raise ValueError
+    return required
+
+
+def job_logs(stream, *, profile=False, readback=False):
     records = {}
     logged = {}
     while raw := stream.readline(LOG_LINE_LIMIT + 1):
@@ -172,6 +233,8 @@ def job_logs(stream, *, profile=False):
     result["publisher_stages_ms"] = {
         name: nonnegative_int(timings[name]) for name in STAGES if name in timings
     } or None
+    if readback:
+        result["promoted_readback_required"] = promoted_readback(publisher)
     if profile:
         result.update(publisher_profile(publisher, timings))
     return result
@@ -322,8 +385,9 @@ def startup(data, *, detailed=False):
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:] in (["--job-logs"], ["--job-profile"]):
-            result = job_logs(sys.stdin.buffer, profile=sys.argv[1] == "--job-profile")
+        if sys.argv[1:] in (["--job-logs"], ["--job-profile"], ["--job-readback"]):
+            result = job_logs(sys.stdin.buffer, profile=sys.argv[1] == "--job-profile",
+                              readback=sys.argv[1] == "--job-readback")
         elif sys.argv[1:] in (["--startup"], ["--startup-steps"]):
             data = json.load(sys.stdin, object_pairs_hook=unique, parse_constant=invalid_constant)
             result = startup(data, detailed=sys.argv[1] == "--startup-steps")
