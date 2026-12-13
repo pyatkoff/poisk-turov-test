@@ -212,6 +212,58 @@ async function checkSelectionSummary(browser) {
   console.log('PASS ANEX selection summary, refresh and provider isolation');
 }
 
+async function checkConfirmationTitle(browser) {
+  const page = await browser.newPage({serviceWorkers:'block'});
+  await page.route('**/*', route => route.abort());
+  await page.setContent(`<!doctype html><html lang="ru"><meta charset="utf-8">
+    <style>
+      body {margin:0;font-family:Arial,sans-serif}
+      .modal-header {display:grid;grid-template-columns:44px minmax(0,1fr) 44px;
+        gap:12px;align-items:center;padding:10px 16px}
+      .modal-header > div {min-width:0}
+      .modal-header button {width:44px;height:44px}
+      h2 {font-size:1.375rem;line-height:1.3;overflow-wrap:anywhere;margin:0}
+    </style>
+    <div id="modal" class="tour-dialog">
+      <div class="modal-header">
+        <button id="modal-back">←</button>
+        <div><h2 id="modal-title">Цена тура подтверждена</h2></div>
+        <button data-action="close-modal">×</button>
+      </div>
+      <p id="anex-package-status"></p>
+      <div id="modal-footer"><button data-action="anex-application-preview">К заявке</button></div>
+    </div></html>`);
+  await page.addStyleTag({path:path.join(root,'candidate/ui.css')});
+  for (const [width,size,confirmed,below] of [
+    [390,32,true,true],[430,32,true,true],[390,16,true,false],
+    [430,32,false,false],[760,32,true,false],[1280,32,true,false]
+  ]) {
+    await page.setViewportSize({width,height:844});
+    const result = await page.evaluate(({size,confirmed}) => {
+      document.documentElement.style.fontSize = size+'px';
+      document.querySelector('#modal-footer button').dataset.action =
+        confirmed ? 'anex-application-preview' : 'anex-package-calculate';
+      const title = document.querySelector('#modal-title');
+      const range = document.createRange();
+      range.setStart(title.firstChild,title.textContent.lastIndexOf(' ')+1);
+      range.setEnd(title.firstChild,title.textContent.length);
+      const controls = [...document.querySelectorAll('.modal-header button')];
+      const visible = controls.every(button => {
+        const r = button.getBoundingClientRect();
+        return r.width >= 44 && r.height >= 44 && button.contains(document.elementFromPoint(r.x+22,r.y+22));
+      });
+      return {visible,lines:range.getClientRects().length,size:parseFloat(getComputedStyle(title).fontSize),
+        below:controls.every(b => title.getBoundingClientRect().top >= b.getBoundingClientRect().bottom)};
+    },{size,confirmed});
+    assert.equal(result.below,below);
+    assert.ok(result.visible);
+    assert.equal(result.size,1.375*size);
+    if (confirmed) assert.equal(result.lines,1);
+  }
+  await page.close();
+  console.log('PASS confirmed quote title, controls and calculation isolation');
+}
+
 async function checkApplicationPrice(browser) {
   const page = await browser.newPage({viewport:{width:1440,height:900},serviceWorkers:'block'});
   await page.route('**/*', route => route.abort());
@@ -344,6 +396,7 @@ async function checkStaySummary(browser) {
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await checkConfirmationTitle(browser);
     await checkApplicationPrice(browser);
     await checkBudgetBreakdown(browser);
     await checkStaySummary(browser);
