@@ -411,39 +411,44 @@ class NativeWindowRouting(unittest.TestCase):
                         GH_TOKEN='inert-test-value', RECORDS_PATH=str(self.records), SSH_LOG=str(self.ssh_log),
                         DIAGNOSTIC_LOG=str(self.diagnostic_log), HOME=str(self.root))
         gh = self.root / 'gh'
-        # The real shell starts a fresh gh for each read. Keep its common
-        # JSON path lightweight without caching responses between reads.
-        gh.write_text("""#!/usr/bin/env python3
-import json, os, sys
-args = sys.argv[1:]
-assert args[0] == 'api'
-path = args[1]
-records = os.environ['RECORDS_PATH']
-with open(records, encoding='utf-8') as stream:
-    data = json.load(stream)
-if path in data:
-    value = data[path]
-elif '/actions/' in path and 'runs?' in path:
-    value = data['scheduled_runs'] if '/346454799/' in path else data['other_runs']
-    if data.get('app_active_once') and path.startswith('repos/pyatkoff/max-search-bot/actions/runs?status=in_progress'):
-        marker = os.path.splitext(records)[0] + '.app-observed'
-        try:
-            open(marker, 'x').close()
-        except FileExistsError:
-            pass
-        else:
-            value = {'total_count': 1, 'workflow_runs': [{'id': 1001, 'status': 'in_progress'}]}
-else:
-    raise SystemExit('unexpected fixture endpoint: ' + path)
-if '--jq' in args:
-    import subprocess
-    subprocess.run(['jq', '-r', args[args.index('--jq') + 1]], input=json.dumps(value), text=True, check=True)
-elif path.endswith('/logs'):
-    if '\x1b' in value and '--allow-escape-sequences' not in args:
-        raise SystemExit('the response contains terminal escape sequences')
-    sys.stdout.write(value)
-else:
-    print(json.dumps(value))
+        # Every call reads the current fixture. Use the workflow's jq for
+        # endpoint selection so each read need not start another interpreter.
+        gh.write_text(r"""#!/bin/bash
+set -euo pipefail
+[[ $# -ge 2 && $1 == api ]]
+path=$2
+# Reject unsupported calls before consuming the one-shot activity marker.
+[[ $# == 2 || ( $# == 4 && $3 == --jq ) ||
+   ( $# == 3 && $path == */logs && $3 == --allow-escape-sequences ) ]] || exit 2
+value=$(jq -sj --arg path "$path" '
+  if length != 1 or (.[0] | type) != "object" then error("invalid fixture") else .[0] end
+  | if has($path) then .[$path] | tojson
+    elif ($path | contains("/actions/") and contains("runs?")) then
+      (if ($path | contains("/346454799/")) then "scheduled_runs" else "other_runs" end) as $key
+      | if (has($key) | not) then error("missing runs")
+        elif .app_active_once and ($path | startswith("repos/pyatkoff/max-search-bot/actions/runs?status=in_progress"))
+        then "busy " + (.[$key] | tojson)
+        else .[$key] | tojson end
+    else error("unexpected fixture endpoint: " + $path) end
+' "$RECORDS_PATH")
+if [[ $value == 'busy '* ]]; then
+    marker=${RECORDS_PATH%.*}.app-observed
+    if (set -C; : > "$marker") 2>/dev/null; then
+        value='{"total_count":1,"workflow_runs":[{"id":1001,"status":"in_progress"}]}'
+    else
+        [[ -f $marker ]]
+        value=${value#busy }
+    fi
+fi
+if [[ ${3:-} == --jq ]]; then
+    jq -r "$4" <<< "$value"
+elif [[ $path == */logs ]]; then
+    jq -j --arg option "${3:-}" '
+      if contains("\u001b") and $option != "--allow-escape-sequences"
+      then error("the response contains terminal escape sequences") else . end' <<< "$value"
+else
+    printf '%s\n' "$value"
+fi
 """)
         gh.chmod(0o755)
         ssh = self.root / 'ssh'
@@ -470,6 +475,17 @@ sys.stdout.write(os.environ['DIAGNOSTIC_OUTPUT'])
 raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
 """)
         php.chmod(0o755)
+
+    def test_fixture_rejects_unknown_options_before_consuming_one_time_activity(self):
+        path = 'repos/pyatkoff/max-search-bot/actions/runs?status=in_progress&per_page=100'
+        self.records.write_text(json.dumps({'other_runs': {'total_count': 0, 'workflow_runs': []},
+                                            'app_active_once': True}))
+        for args in [('--jq',), ('--allow-escape-sequences',), ('--silent', '--jq', '.total_count')]:
+            result = subprocess.run([self.root / 'gh', 'api', path, *args], env=self.env,
+                                    capture_output=True, text=True, timeout=5)
+            self.assertNotEqual(result.returncode, 0, args)
+            self.assertEqual(result.stdout, '')
+            self.assertFalse(self.records.with_suffix('.app-observed').exists())
 
     def test_native_dispatch_reuses_only_an_original_successful_main_job(self):
         self.env.update(GITHUB_EVENT_NAME='workflow_dispatch', RECEIPT_SHA256=self.receipt)
