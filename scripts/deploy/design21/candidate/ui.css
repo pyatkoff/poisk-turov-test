@@ -57,6 +57,15 @@
       text-align:left;
     }
   }
+  /* At large text sizes separate the two amounts and the budget warning.
+     Keep the groups together when the host moves them into the form. */
+  @container (max-width:14rem) {
+    .application-dialog .footer-total.anex-application-price:has(> .anex-application-listing):has(> .anex-budget-warning) > :is(.anex-application-listing,.anex-budget-warning) {
+      margin-block-start:.5rem;
+      padding-block-start:.375rem;
+      border-block-start:1px solid var(--line,#d5deec);
+    }
+  }
 }
 
 /* Keep progress readable on the disabled control without changing its size. */

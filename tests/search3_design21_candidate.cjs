@@ -247,6 +247,49 @@ async function checkApplicationPrice(browser) {
   console.log('PASS desktop application price and cents at 200%');
 }
 
+async function checkBudgetBreakdown(browser) {
+  const page = await browser.newPage({viewport:{width:430,height:932},serviceWorkers:'block'});
+  await page.route('**/*', route => route.abort());
+  await page.setContent(`<!doctype html><html lang="ru"><meta charset="utf-8">
+    <style>
+      body {font-family:Arial,sans-serif;margin:16px}
+      .footer-total {display:grid;gap:2px;font-size:.875rem}
+      .anex-application-listing {display:grid}
+    </style>
+    <div class="application-dialog"><div id="modal-body"></div><div id="modal-footer">
+      <div class="footer-total anex-application-price">
+        <span>Подтверждённая цена за всех</span><strong>1 234 567,89 ₽</strong>
+        <div class="anex-application-listing"><span>Предварительная цена в выдаче</span>
+          <strong>123 000 ₽</strong></div>
+        <small>Цена тура с перелётом</small>
+        <small class="anex-budget-warning">Выше вашего бюджета</small>
+      </div>
+    </div></div></html>`);
+  await page.addStyleTag({path:path.join(root,'candidate/ui.css')});
+  for (const parent of ['modal-footer','modal-body']) {
+    for (const size of [16,32]) {
+      const result = await page.evaluate(({parent,size}) => {
+        document.documentElement.style.fontSize = size+'px';
+        const price = document.querySelector('.footer-total');
+        document.getElementById(parent).append(price);
+        const gaps = [...price.querySelectorAll('.anex-application-listing,.anex-budget-warning')]
+          .map(e => e.getBoundingClientRect().top - e.previousElementSibling.getBoundingClientRect().bottom);
+        const lines = [...price.querySelectorAll('strong')].map(e => {
+          const range = document.createRange();
+          range.selectNodeContents(e);
+          return range.getClientRects().length;
+        });
+        return {gaps,lines,overflow:price.scrollWidth-price.clientWidth};
+      },{parent,size});
+      assert.deepEqual(result.lines,[1,1]);
+      assert.equal(result.overflow,0);
+      for (const gap of result.gaps) assert.equal(gap >= 12,size===32,parent+' at '+size+'px');
+    }
+  }
+  await page.close();
+  console.log('PASS mobile budget and comparison in both price locations');
+}
+
 async function checkStaySummary(browser) {
   const page = await browser.newPage({serviceWorkers:'block',locale:'ru-RU'});
   await page.route('**/*', route => route.abort());
@@ -302,6 +345,7 @@ async function checkStaySummary(browser) {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
     await checkApplicationPrice(browser);
+    await checkBudgetBreakdown(browser);
     await checkStaySummary(browser);
     await checkSelectionSummary(browser);
     await checkQuoteMessages(browser);
