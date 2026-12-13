@@ -130,9 +130,10 @@ class TimingTest(unittest.TestCase):
                 '"ok": true', '"ok": "PRIVATE", "ok": true')):
             self.check_cli(raw, 2)
 
-    def log_cli(self, raw, expected=0):
+    def log_cli(self, raw, expected=0, *, profile=False):
         data = raw.encode() if isinstance(raw, str) else raw
-        proc = subprocess.run([sys.executable, str(CLI), "--job-logs"], input=data,
+        mode = "--job-profile" if profile else "--job-logs"
+        proc = subprocess.run([sys.executable, str(CLI), mode], input=data,
                               capture_output=True, timeout=5)
         self.assertEqual(proc.returncode, expected, proc.stderr)
         self.assertNotIn(b"PRIVATE", proc.stdout + proc.stderr)
@@ -174,6 +175,59 @@ class TimingTest(unittest.TestCase):
         self.assertEqual(result["cycle_margin_at_writer_start_seconds"], -9)
         self.assertIsNone(result["publisher_stages_ms"])
         self.assertIsNone(result["public_availability_at"])
+
+    def test_profile_distinguishes_promoted_admission_from_root_permit(self):
+        pair = sample(status="blocked")
+        pair["publisher"].update(
+            timings_ms={"writer_permit": 400, "promoted_posts": 1000, "post_edit": 2000},
+            phase_timings_ms={"primary": {"admission_check_ms": 400},
+                              "promoted": {"total_ms": 1000, "admission_check_ms": 780,
+                                           "provider_edit_ms": None, "preflight_batch_ms": 0,
+                                           "feed_write_and_verify_ms": 0, "PRIVATE": "PRIVATE"}},
+            snapshot_reads=4, provider_confirmed_pairs=3, feed_write_batches=1, verified_feed_batches=0,
+            updates=["PRIVATE"])
+        raw = self.logs(pair)
+        original = self.log_cli(raw)
+        report = self.log_cli(raw, profile=True)
+        self.assertEqual(report.pop("promoted_stages_ms"), {"admission_check_ms": 780})
+        self.assertEqual(report.pop("publisher_counts"), {
+            "snapshot_reads": 4, "provider_confirmed_pairs": 3,
+            "feed_write_batches": 1, "verified_feed_batches": 0})
+        self.assertEqual(report, original)
+
+    def test_profile_absent_data_is_unknown(self):
+        pair = sample()
+        for promoted in (None, 0):
+            if promoted is not None:
+                pair["publisher"]["timings_ms"] = {"promoted_posts": promoted}
+            report = self.log_cli(self.logs(pair), profile=True)
+            self.assertIsNone(report["publisher_counts"])
+            self.assertIsNone(report["promoted_stages_ms"])
+            self.assertIsNone(report["public_availability_at"])
+
+    def test_profile_does_not_infer_duration_from_default_zeros(self):
+        pair = sample()
+        pair["publisher"].update(
+            timings_ms={"promoted_posts": 500},
+            phase_timings_ms={"promoted": {"total_ms": 500, "admission_check_ms": 0,
+                                           "preflight_batch_ms": 0, "feed_write_and_verify_ms": 0}})
+        self.assertIsNone(self.log_cli(self.logs(pair), profile=True)["promoted_stages_ms"])
+
+    def test_profile_checks_nested_parent_and_counts(self):
+        for bad in ({"total_ms": 401}, {"total_ms": 400, "admission_check_ms": False},
+                    {"admission_check_ms": 2}, {"total_ms": 400, "preflight_batch_ms": -1},
+                    "PRIVATE", None):
+            pair = sample()
+            pair["publisher"].update(timings_ms={"promoted_posts": 400},
+                                     phase_timings_ms={"promoted": bad})
+            self.log_cli(self.logs(pair), 2, profile=True)
+        pair = sample()
+        pair["publisher"]["phase_timings_ms"] = {"promoted": {"total_ms": 0}}
+        self.log_cli(self.logs(pair), 2, profile=True)
+        for count in (True, -1, 2.5, "PRIVATE"):
+            pair = sample()
+            pair["publisher"]["snapshot_reads"] = count
+            self.log_cli(self.logs(pair), 2, profile=True)
 
     def test_job_logs_reject_ambiguous_or_inconsistent_input(self):
         raw = self.logs(sample())

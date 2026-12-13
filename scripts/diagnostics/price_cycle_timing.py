@@ -5,6 +5,11 @@ Use the NATIVE_SLOT_TERMINAL payload as "observer" and MONITOR_POST_FEED_RESULT
 as "publisher". Supply both original payloads from trusted, reviewed attempts.
 Alternatively, use --job-logs and pipe the two timestamped GitHub job logs
 into stdin. Only selected root stage counters are reported. They may overlap.
+Use --job-profile on the same logs for workload counts and the breakdown
+inside promoted_posts. Missing counters are unknown, not zero. The promoted
+breakdown is already included in the parent, never add it to root stages.
+The hook defaults missing nested timers to zero, so only positive nested
+durations are shown. Counts describe work, not unique edits, retries or proof of delivery.
 For --startup, merge the first attempt REST jobs page with its run object
 under "run". Measures job creation to start as queue time, regardless of cause.
 --startup-steps also partitions validation and preparation by known workflow
@@ -107,7 +112,30 @@ def invalid_constant(_):
     raise ValueError
 
 
-def job_logs(stream):
+def publisher_profile(publisher, timings):
+    counts = {key: nonnegative_int(publisher[key])
+              for key in ("snapshot_reads", "provider_confirmed_pairs",
+                          "feed_write_batches", "verified_feed_batches")
+              if key in publisher}
+    phases = publisher.get("phase_timings_ms", {})
+    if not isinstance(phases, dict):
+        raise ValueError
+    nested = {}
+    if "promoted" in phases:
+        promoted = phases["promoted"]
+        if (not isinstance(promoted, dict)
+                or nonnegative_int(promoted["total_ms"]) != timings["promoted_posts"]):
+            raise ValueError
+        # This hook combines provider write and readback. Do not infer an edit
+        # duration from the remainder or copy the primary provider timer.
+        # hook_phase_metrics also emits zero for uninstrumented stages.
+        for key in ("preflight_batch_ms", "admission_check_ms", "feed_write_and_verify_ms"):
+            if key in promoted and nonnegative_int(promoted[key]) > 0:
+                nested[key] = promoted[key]
+    return {"publisher_counts": counts or None, "promoted_stages_ms": nested or None}
+
+
+def job_logs(stream, *, profile=False):
     records = {}
     logged = {}
     while raw := stream.readline(LOG_LINE_LIMIT + 1):
@@ -144,6 +172,8 @@ def job_logs(stream):
     result["publisher_stages_ms"] = {
         name: nonnegative_int(timings[name]) for name in STAGES if name in timings
     } or None
+    if profile:
+        result.update(publisher_profile(publisher, timings))
     return result
 
 
@@ -292,8 +322,8 @@ def startup(data, *, detailed=False):
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:] == ["--job-logs"]:
-            result = job_logs(sys.stdin.buffer)
+        if sys.argv[1:] in (["--job-logs"], ["--job-profile"]):
+            result = job_logs(sys.stdin.buffer, profile=sys.argv[1] == "--job-profile")
         elif sys.argv[1:] in (["--startup"], ["--startup-steps"]):
             data = json.load(sys.stdin, object_pairs_hook=unique, parse_constant=invalid_constant)
             result = startup(data, detailed=sys.argv[1] == "--startup-steps")
