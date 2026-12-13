@@ -40,13 +40,32 @@ function v2_hmp_eligible_where(int $count): string
 {
     if ($count < 1 || $count > 100) throw new InvalidArgumentException('Invalid hotel bound');
     $marks = implode(',', array_fill(0, $count, '?'));
-    return "o.hotel_id IN ($marks) AND o.departure_id=?
+    return "o.hotel_id IN ($marks) AND ".v2_hmp_eligible_filters();
+}
+
+function v2_hmp_eligible_filters(): string
+{
+    return "o.departure_id=?
             AND o.departure_date BETWEEN ? AND ? AND o.nights BETWEEN 5 AND 14
             AND o.adults=2 AND o.children_count=0 AND COALESCE(o.child_ages_signature,'')=''
             AND o.source='scheduled_monitor' AND o.currency='RUB' AND o.price>0
             AND o.meal_id IN (2,3,4,5,7,9)
             AND o.tour_id IS NOT NULL AND o.tour_id<>''
             AND o.observed_at>DATE_SUB(NOW(),INTERVAL 36 HOUR) AND o.observed_at<=NOW()";
+}
+
+/** TOP500 passes unique hotel IDs, then departure and both dates. Probe once
+ * per hotel in one statement so all matches share the same NOW() and snapshot.
+ * No offer is selected here. The price ranking query still sees every product.
+ */
+function v2_hmp_eligible_hotels_sql(int $count): string
+{
+    if ($count < 1 || $count > 100) throw new InvalidArgumentException('Invalid hotel bound');
+    $requested = implode(' UNION ALL ', array_fill(0, $count, 'SELECT CAST(? AS UNSIGNED) AS hotel_id'));
+    $filters = v2_hmp_eligible_filters();
+    return "SELECT r.hotel_id FROM ($requested) r
+        WHERE (SELECT 1 FROM tour_price_observations o
+            WHERE o.hotel_id=r.hotel_id AND $filters LIMIT 1)=1";
 }
 
 /** Keep every actual room/operator/tour product with known meal terms before taking each hotel's cheapest observations. */

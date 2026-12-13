@@ -64,6 +64,37 @@ hmp_check($offer['recordId']===$again['recordId'] && $again['ageSecondsAtExport'
     'observation identity is independent of export time and increasing source age');
 
 
+// The collector needs only existence. A stale or unrelated observation must
+// leave the hotel in the missing-price queue even when siblings have prices.
+$add([0=>20,1=>600,15=>'2026-11-09 22:00:00']);
+$add([0=>21,1=>601,15=>'2026-11-09 22:00:01']);
+$add([0=>22,1=>602,2=>2]);
+$add([0=>23,1=>603,19=>'user_search']);
+$add([0=>24,1=>604,9=>null]);
+$add([0=>25,1=>605,15=>'2026-11-11 10:00:01']);
+$add([0=>26,1=>606,14=>'']);
+$add([0=>27,1=>607,4=>'2027-11-01']);
+$add([0=>28,1=>608,7=>1]);
+$add([0=>29,1=>609,16=>0]);
+$add([0=>30,1=>610,8=>null,4=>'2027-10-31']);
+foreach ([[212],[600],[610,212,601,...range(602,609),600,999],range(600,699)] as $ids) {
+    $count=count($ids);
+    $expected=array_values(array_intersect($ids,[212,601,610]));
+    sort($expected);
+    $where=v2_hmp_eligible_where($count);
+    foreach (["SELECT DISTINCT o.hotel_id FROM tour_price_observations o WHERE $where",v2_hmp_eligible_hotels_sql($count)] as $probeSql) {
+        $query=$db->prepare(hmp_sqlite_time($probeSql,'2026-11-11 10:00:00'));
+        $query->execute([...$ids,1,'2026-11-12','2027-10-31']);
+        $found=$query->fetchAll(PDO::FETCH_COLUMN);
+        sort($found);
+        hmp_check($found===$expected,'eligible hotel set, boundaries and duplicate observations');
+    }
+}
+foreach ([0,101] as $invalid) {
+    try {v2_hmp_eligible_hotels_sql($invalid);throw new LogicException('unbounded hotel probe');}
+    catch (InvalidArgumentException) {}
+}
+
 // Diagnostic is a read-only count of existing rows, not an alternative price.
 $diagSql=hmp_sqlite_time(v2_hmp_diagnostic_sql(1),'2026-11-11 10:00:00');
 $diagQuery=$db->prepare($diagSql);

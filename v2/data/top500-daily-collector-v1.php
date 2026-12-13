@@ -150,8 +150,14 @@ try {
     $missingPrices = [];
     foreach ($idsByDeparture as $city => $ids) {
         foreach (array_chunk(array_keys($ids), 100) as $chunk) {
-            $where = v2_hmp_eligible_where(count($chunk));
-            $query = $pdo->prepare("SELECT DISTINCT o.hotel_id FROM tour_price_observations o WHERE $where");
+            // The timer can run while the helper and collector are being installed separately.
+            if (function_exists('v2_hmp_eligible_hotels_sql')) {
+                $sql = v2_hmp_eligible_hotels_sql(count($chunk));
+            } else {
+                $where = v2_hmp_eligible_where(count($chunk));
+                $sql = "SELECT DISTINCT o.hotel_id FROM tour_price_observations o WHERE $where";
+            }
+            $query = $pdo->prepare($sql);
             $query->execute([...$chunk, $city, $plan['date_from'], $plan['date_to']]);
             foreach (array_diff($chunk, $query->fetchAll(PDO::FETCH_COLUMN)) as $id) $missingPrices[$city][$id] = true;
         }
