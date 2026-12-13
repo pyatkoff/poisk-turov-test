@@ -50,9 +50,26 @@ async function check(browser,width,height,scale) {
   const count = first('#inline-children');
   const age = i=>first('[data-inline-child-age="'+i+'"]');
   const done = first('[data-action="apply-guests"]');
+  const panel = first('#inline-search-guests');
+  const adults = first('#inline-adults');
+  await adults.selectOption('4');
   await count.selectOption('3');
   assert.ok(await done.isDisabled());
   await page.evaluate(()=>document.fonts.ready.then(()=>true));
+  const layout = await panel.evaluate(root=>{
+    const buttons = [...root.querySelectorAll('button')];
+    const [apply,cancel] = buttons.map(b=>b.getBoundingClientRect());
+    const [adults,children] = [...root.querySelectorAll('.inline-search-fields select')];
+    return {
+      sizes: [...buttons,root.querySelector('#guest-error')].map(e=>parseFloat(getComputedStyle(e).fontSize)),
+      fit: buttons.every(b=>b.offsetHeight>=44 && b.scrollWidth<=b.clientWidth+1)
+        && root.scrollWidth<=root.clientWidth+1,
+      gap: children.getBoundingClientRect().left-adults.getBoundingClientRect().right,
+      sameRow: apply.top===cancel.top && apply.right<=cancel.left
+    };
+  });
+  assert.deepEqual(layout.sizes,Array(3).fill(.875*scale));
+  assert.ok(layout.fit && layout.gap>=7 && layout.sameRow,JSON.stringify(layout));
   for (const [index,value] of ['0','17','8'].entries()) {
     const room = await age(index).evaluate(select=>{
       const css = getComputedStyle(select), ctx = document.createElement('canvas').getContext('2d');
@@ -71,6 +88,15 @@ async function check(browser,width,height,scale) {
   assert.ok(await done.isDisabled());
   await age(2).selectOption('8');
   await tap('apply-guests');
+  await tap('guests');
+  await adults.selectOption('1');
+  await count.selectOption('0');
+  await tap('cancel-inline-search-picker');
+  await tap('guests');
+  assert.equal(await adults.inputValue(),'4');
+  assert.equal(await count.inputValue(),'3');
+  for (const [i,value] of ['0','17','8'].entries()) assert.equal(await age(i).inputValue(),value);
+  await tap('cancel-inline-search-picker');
   await tap('dates');
   const day = id=>first('[data-action="day-pick"][data-date="2026-10-'+id+'"]');
   if (width===568) {
@@ -106,6 +132,6 @@ async function check(browser,width,height,scale) {
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
-    for (const size of [[390,844,16],[568,320,16],[320,568,20],[430,932,20]]) await check(browser,...size);
+    for (const size of [[320,568,32],[390,844,16],[568,320,16],[320,568,20],[430,932,20]]) await check(browser,...size);
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -533,6 +533,33 @@
     gap:8px;
   }
 }
+/* Allow the longer adult label to borrow space from the children column. */
+#search-form.search-form-next #inline-search-guests .inline-search-fields:not(#inline-guest-ages) {
+  grid-template-columns:minmax(min-content,1fr) minmax(0,1fr);
+}
+#search-form.search-form-next #inline-search-guests .inline-search-actions {
+  container:at21-guest-actions / inline-size;
+}
+#search-form.search-form-next #inline-search-guests .inline-search-actions > button,
+#search-form.search-form-next #inline-search-guests #guest-error {
+  font-size:.875rem;
+}
+@container at21-guest-actions (width < 9.5rem) {
+  #search-form.search-form-next #inline-search-guests .inline-search-actions > button {
+    padding-inline:8px;
+    flex:1 1 auto;
+  }
+}
+/* Reserve 44px for borders, padding and arrow. Only the empty prompt
+   needs 8.5em. Keep the selected age at full size without moving the row. */
+@container at21-ages (width < 10rem) {
+  #search-form.search-form-next #inline-guest-ages select {
+    min-height:max(44px,calc(1.3rem + 16px));
+  }
+  #search-form.search-form-next #inline-guest-ages select:has(option[value=""]:checked) {
+    font-size:min(1rem,calc((100cqi - 44px) / 8.5));
+  }
+}
 #search-form.search-form-next #inline-search-guests .picker-caption {
   margin-top:8px;
   color:var(--muted);
