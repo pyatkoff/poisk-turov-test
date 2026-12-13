@@ -66,6 +66,7 @@
       // A route or font can wrap without a scroll or window resize.
       const filters = document.getElementById('filter-panel');
       if (filters) filters.style.setProperty('--at21-summary-height', height + 'px');
+      refitAbovePhoto();
     }).observe(summary);
   }
 
@@ -77,6 +78,7 @@
     if (lastY === scrollY) return;
     lastY = scrollY;
     lastMove = performance.now();
+    if (placed?.fit && scrollY !== placed.fit.scroll) placed.fit = null;
     if (placed?.bar) {
       const rect = placed.action.getBoundingClientRect();
       if (rect.bottom <= 0 || rect.top >= placed.bar || placed.anchor.url !== location.search) restoreBar();
@@ -137,7 +139,7 @@
 
   // If even the compact header covers the last row, use the space above
   // a tall desktop photo. Never cover the image controls or grow the card.
-  function abovePhoto(panel, action, top, bottom) {
+  function abovePhoto(panel, action, top, bottom, preferredTop) {
     if (mobile.matches || !top || !summary?.matches('.compact-search') ||
         getComputedStyle(summary).position !== 'fixed' ||
         panel.parentElement.matches('.compact-gallery')) return false;
@@ -151,10 +153,11 @@
     const button = action.getBoundingClientRect();
     const covered = Math.max(0, top - frame.top);
     const spare = Math.min(frame.height - 200, bottom - frame.top) - covered - button.height - 16;
-    if (covered > button.height || frame.width < button.width + 16 || spare < 0) return false;
+    if (frame.top < 0 || frame.width < button.width + 16 || spare < 0) return false;
     // On a blank placeholder, allow a small scroll before the header reaches
     // the action. Keep the full image area available on real galleries.
-    const gap = covered + (missing ? Math.min(spare, button.height) : 0);
+    const extra = preferredTop == null ? (missing ? button.height : 0) : preferredTop - frame.top - covered - 8;
+    const gap = covered + Math.min(spare, Math.max(0, extra));
     const space = gap + button.height + 16;
     // The score shares the heading row with the hotel name. Only borrow
     // empty space in this column, without making the row taller.
@@ -263,6 +266,7 @@
     const edge = bar ? Math.max(0, summary.getBoundingClientRect().bottom) : top;
     const captionLast = showPriceCaption(panel, edge, bottom, preserve && previous.captionLast);
     placed = {panel, anchor, height:before.height, compact:!!frame, bar, above, action, captionLast};
+    if (above) placed.fit = {scroll:scrollY, header:top, y:action.getBoundingClientRect().top};
     // Closing the gallery can move the card in either direction for one
     // frame. Recheck desktop clearance at the restored scroll position.
     if (preserve && !mobile.matches && (previous.bar || previous.above || after.top < top)) {
@@ -345,13 +349,37 @@
       if (landscape.matches !== anchor.wide) revealSelection(anchor);
     });
   });
+  // Keep the same target under a wrapping header until the reader scrolls.
+  // Measure the unmodified photo and reuse the original Y whenever it fits.
+  function refitAbovePhoto() {
+    if (!placed?.above && !placed?.fit) return;
+    const {anchor, panel, action, fit} = placed;
+    const resized = anchor.width !== innerWidth;
+    if (!resized && !fit) return;
+    const top = summary.getBoundingClientRect().bottom;
+    if (!resized && fit.header === top) return;
+    panel.classList.remove('at21-above-photo');
+    placed.above = false;
+    if (!fit || scrollY !== fit.scroll || innerWidth <= 1100 || anchor.url !== location.search ||
+        !cards.contains(panel) || panel.parentElement.id !== anchor.id || !panel.contains(action) ||
+        panel.dataset.selectedKey !== anchor.key || action.dataset.key !== anchor.key ||
+        document.querySelector('dialog[open], #filter-panel.open')) {
+      placed.fit = null;
+      return;
+    }
+    // The column may be too short for just one layout. Retain the preferred
+    // position while the same selection and scroll position are current.
+    anchor.width = innerWidth;
+    fit.header = top;
+    if (action.getBoundingClientRect().top < top) {
+      placed.above = abovePhoto(panel, action, top, innerHeight, fit.y);
+    }
+  }
+
   // A split desktop window can change the height of every earlier card
   // without changing orientation. Track only width, until the reader moves.
   window.addEventListener('resize', () => {
-    if (placed?.above && placed.anchor.width !== innerWidth) {
-      placed.panel.classList.remove('at21-above-photo');
-      placed.above = false;
-    }
+    refitAbovePhoto();
     if (placed?.bar && placed.anchor.width !== innerWidth) restoreBar();
     // A different width can put the price and action on the same row.
     if (placed?.compact && placed.anchor.width !== innerWidth) {

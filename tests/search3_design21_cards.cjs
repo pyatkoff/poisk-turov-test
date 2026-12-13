@@ -721,6 +721,66 @@ async function checkBrief(browser, mobile, origin='Москва') {
       return result;
     });
     for (const sample of wrapped) assert.deepEqual(sample,{visible:true,stable:true,space:true},JSON.stringify(wrapped));
+    const measure = () => page.evaluate(async () => {
+      await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
+      const rect = selector => document.querySelector(selector).getBoundingClientRect();
+      const button = document.querySelector('[data-card-selection]');
+      const b = button.getBoundingClientRect();
+      const image = rect('.hotel-image-wrap');
+      const header = rect('#compact-search').bottom;
+      return {
+        stable:[scrollY, rect('article').top, image.bottom],
+        visible:b.top >= header && b.bottom <= image.top && b.left >= image.left && b.right <= image.right &&
+          [2,b.height/2,b.height-2].every(y=>button.contains(document.elementFromPoint(b.x+b.width/2,b.y+y))),
+        header, y:b.top, above:!!document.querySelector('.at21-above-photo')
+      };
+    });
+    const start = await measure();
+    for (const width of [1220,1280]) {
+      await page.setViewportSize({width,height:720});
+      const resized = await measure();
+      assert.deepEqual(resized.stable,start.stable);
+      assert.ok(resized.visible && resized.above,JSON.stringify(resized));
+    }
+    // A late line wrap can also change the header without a window resize.
+    await page.evaluate(()=>document.querySelector('#compact-search').style.minHeight='190px');
+    const taller = await measure();
+    assert.ok(taller.header >= 190 && taller.visible);
+    assert.deepEqual(taller.stable,start.stable);
+    // Even a temporary lack of room must not discard the return position.
+    await page.evaluate(()=>document.querySelector('#compact-search').style.minHeight='450px');
+    assert.equal((await measure()).above,false);
+    await page.evaluate(()=>document.querySelector('#compact-search').style.removeProperty('min-height'));
+    const back = await measure();
+    assert.ok(back.visible && Math.abs(back.y-start.y)<=1);
+    assert.deepEqual(back.stable,start.stable);
+    await page.evaluate(()=>scrollBy({top:35,behavior:'instant'}));
+    const moved = await measure();
+    await page.setViewportSize({width:1220,height:720});
+    const released = await measure();
+    assert.equal(released.above,false);
+    assert.deepEqual(released.stable,moved.stable);
+    await page.setViewportSize({width:1280,height:720});
+    await page.evaluate(()=>{
+      scrollBy({top:-35,behavior:'instant'});
+      document.querySelector('[data-card-entry]').click();
+      dispatchEvent(new PopStateEvent('popstate'));
+    });
+    assert.ok((await measure()).above);
+    await page.evaluate(()=>document.querySelector('section').dataset.selectedKey='anex%3Aother');
+    await page.setViewportSize({width:1220,height:720});
+    assert.equal((await measure()).above,false);
+    await page.evaluate(()=>{
+      document.querySelector('section').dataset.selectedKey='anex%3Aoffer';
+      document.querySelector('article').classList.remove('no-hotel-photo');
+      document.querySelector('.hotel-photos').classList.remove('photo-unavailable');
+      document.querySelector('.hotel-image-wrap').innerHTML='<button>Фото</button>';
+      document.querySelector('[data-card-entry]').click();
+      dispatchEvent(new PopStateEvent('popstate'));
+    });
+    assert.ok((await measure()).visible);
+    await page.setViewportSize({width:1280,height:720});
+    assert.ok((await measure()).visible);
     await page.setViewportSize({width:1100,height:720});
     await page.waitForFunction(()=>!document.querySelector('.at21-above-photo'));
   }
