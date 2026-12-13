@@ -23,17 +23,17 @@
     return rows;
   }
 
-  // The labels are free text. Emphasize literal differences within one leg
+  // The labels are free text. Compare only literal suffixes within one leg
   // without asserting a transfer, airport identity or a change of terminal.
   function compareCodes(arrival, departure) {
     const code = /(?:^|\s)([A-Z]{3})$/u;
     const left = arrival.textContent.match(code)?.[1];
     const right = departure.textContent.match(code)?.[1];
-    if (!left || !right || left === right) return;
+    if (!left || !right) return;
     for (const field of [arrival, departure]) {
       const text = field.firstChild;
       const mark = document.createElement('span');
-      mark.className = 'at21-code';
+      mark.className = left === right ? 'at21-via' : 'at21-code';
       mark.append(text.length === 3 ? text : text.splitText(text.length - 3));
       field.append(mark);
     }

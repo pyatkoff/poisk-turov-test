@@ -27,6 +27,51 @@ function row(id, flight, price, outbound = out) {
   </label>`;
 }
 
+async function compareStops(browser) {
+  const page = await browser.newPage({viewport:{width:1280,height:720},serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  const other = out.replaceAll('Стамбул IST','Стамбул\u00a0SAW');
+  const onward = out + ' / Jet · SU 902 · 23:55 · 01:25+1 · Анталья AYT · Сочи AER';
+  const legs = [out,other,different,incomplete,back,onward,out.replaceAll('IST','(IST)')];
+  await page.setContent(`<!doctype html><html lang="ru"><div class="tour-dialog">
+    <main id="modal-body"><div class="flight-summary">
+      <fieldset class="flight-options anex-package-options">
+        ${legs.map((leg,i)=>row(i+1,back,'',leg)).join('')}
+      </fieldset>
+    </div></main></div></html>`);
+  for (const file of ['styles.css','mobile-controls-v1.css','ui.css','flights.css']) {
+    await page.addStyleTag({path:path.join(assets,file)});
+  }
+  const options = page.locator('.anex-pair-option');
+  await page.addScriptTag({path:path.join(assets,'flights.js')});
+  await options.first().locator('.at21-leg').first().waitFor();
+  const via = options.locator('.at21-via');
+  const codes = ['IST','IST','SAW','SAW','IST','IST','AYT','AYT'];
+  assert.deepEqual(await via.allTextContents(),codes);
+  assert.deepEqual(await options.locator('.at21-code').allTextContents(),['SAW','IST']);
+  const outbound = options.locator('.flight-option-caption + .anex-package-leg .flight-option-leg');
+  assert.deepEqual(await outbound.allTextContents(),legs);
+  const summary = page.locator('.flight-summary');
+  for (const width of [831,832,960]) {
+    await summary.evaluate((el,w)=>{el.style.width=w+'px';},width);
+    const states = await via.evaluateAll(nodes=>nodes.map(e=>({
+      weight:getComputedStyle(e).fontWeight, original:getComputedStyle(e.parentElement).fontWeight,
+      background:getComputedStyle(e).backgroundColor, lines:e.getClientRects().length
+    })));
+    for (const state of states) {
+      assert.equal(state.weight,width>=832?'650':state.original);
+      assert.equal(state.background,'rgba(0, 0, 0, 0)');
+      assert.equal(state.lines,1);
+    }
+  }
+  await via.nth(2).click();
+  assert.equal(await page.locator('input:checked').inputValue(),'2');
+  await page.evaluate(()=>window.AnyTourFlights21.enhance(document.querySelector('#modal-body')));
+  assert.deepEqual(await via.allTextContents(),codes);
+  await page.close();
+  console.log('PASS adjacent connection codes and column threshold');
+}
+
 async function check(browser, width, height, size, columns) {
   const page = await browser.newPage({viewport:{width,height}, serviceWorkers:'block'});
   const errors = [];
@@ -441,6 +486,9 @@ async function enlargedDialog(browser) {
     });
     assert.equal(result.width,Math.min(result.room,expected));
     assert.deepEqual(result.side,[side,side]);
+    const emphasis = await dialog.locator('.at21-via').first().evaluate(code=>
+      getComputedStyle(code).fontWeight !== getComputedStyle(code.parentElement).fontWeight);
+    assert.equal(emphasis,side);
     assert.equal(result.overflow,false);
     if (size===20) assert.ok(result.span<=432,JSON.stringify(result));
   }
@@ -553,6 +601,7 @@ async function choiceSize(browser) {
 (async()=>{
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await compareStops(browser);
     await desktopOvernight(browser);
     await phoneMiddle(browser);
     await choiceSize(browser);

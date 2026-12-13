@@ -311,6 +311,12 @@
   ):not(:has(.flight-option-leg:not(.at21-leg))) {
     padding-block:8px;
 
+    /* Let readers compare stops across pairs. Reserve amber for mismatches. */
+    & .at21-via {
+      font-weight:650;
+      white-space:nowrap;
+    }
+
     /* In short landscape views the heading can scroll off while both
        columns of a long itinerary are still in view. Label the pair once. */
     @media (max-height: 500px) {
