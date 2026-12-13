@@ -411,25 +411,32 @@ class NativeWindowRouting(unittest.TestCase):
                         GH_TOKEN='inert-test-value', RECORDS_PATH=str(self.records), SSH_LOG=str(self.ssh_log),
                         DIAGNOSTIC_LOG=str(self.diagnostic_log), HOME=str(self.root))
         gh = self.root / 'gh'
+        # The real shell starts a fresh gh for each read. Keep its common
+        # JSON path lightweight without caching responses between reads.
         gh.write_text("""#!/usr/bin/env python3
-import json, os, subprocess, sys
-from pathlib import Path
+import json, os, sys
 args = sys.argv[1:]
 assert args[0] == 'api'
 path = args[1]
-data = json.loads(Path(os.environ['RECORDS_PATH']).read_text())
+records = os.environ['RECORDS_PATH']
+with open(records, encoding='utf-8') as stream:
+    data = json.load(stream)
 if path in data:
     value = data[path]
 elif '/actions/' in path and 'runs?' in path:
     value = data['scheduled_runs'] if '/346454799/' in path else data['other_runs']
     if data.get('app_active_once') and path.startswith('repos/pyatkoff/max-search-bot/actions/runs?status=in_progress'):
-        marker = Path(os.environ['RECORDS_PATH']).with_suffix('.app-observed')
-        if not marker.exists():
-            marker.touch()
+        marker = os.path.splitext(records)[0] + '.app-observed'
+        try:
+            open(marker, 'x').close()
+        except FileExistsError:
+            pass
+        else:
             value = {'total_count': 1, 'workflow_runs': [{'id': 1001, 'status': 'in_progress'}]}
 else:
     raise SystemExit('unexpected fixture endpoint: ' + path)
 if '--jq' in args:
+    import subprocess
     subprocess.run(['jq', '-r', args[args.index('--jq') + 1]], input=json.dumps(value), text=True, check=True)
 elif path.endswith('/logs'):
     if '\x1b' in value and '--allow-escape-sequences' not in args:
@@ -974,7 +981,8 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         step = 'Publish only from the verified native TOP500 receipt'
         cleared = self.run_step(step, RECEIPT_SHA256=self.receipt)
         self.assertEqual(cleared.returncode, 0, cleared.stderr)
-        self.assertIn('PRICE_APP_ACTIONS_WAIT status=in_progress', cleared.stdout)
+        self.assertEqual(cleared.stdout.count('PRICE_APP_ACTIONS_WAIT status=in_progress'), 1)
+        self.assertTrue(self.records.with_suffix('.app-observed').is_file())
         self.assertTrue(self.ssh_log.exists())
 
         self.ssh_log.unlink()
