@@ -75,10 +75,37 @@ foreach ([
     [0,"warning\n".$prepared,'unknown'],[0,$prefix."{\n",'unknown'],[0,'','unknown'],
     [0,str_replace('true','1',$prepared),'unknown'],[0,str_replace('prepared','hit',$prepared),'unknown'],
     [0,str_replace('true','false,"ok":true',$prepared),'unknown'],
-    [2,$prefix.'{"ok":false,"error":"hook_already_running"}'."\n",'busy'],
+    [2,$prefix.'{"ok":false,"error":"hook_already_running"}'."\n",'failed'],
     [2,$prefix.'{"ok":false,"error":"private"}'."\n",'failed'],
 ] as [$code,$log,$expected]) {
     timer_check(hotel_price_timer_preparation_outcome($code,$log)===$expected,'unconfirmed preparation '.$expected);
+}
+$lock=['mode'=>'shared','opened'=>true,'would_block'=>true];
+$busy=['ok'=>false,'mode'=>'existing_monitor_post_feed_hook','result_status'=>'blocked','error'=>'hook_already_running','journal_lock'=>$lock];
+$hookLog=static fn(array $row):string=>$prefix.json_encode($row,JSON_THROW_ON_ERROR)."\n";
+timer_check(hotel_price_timer_preparation_outcome(2,$hookLog($busy))==='busy','confirmed shared lock contention');
+foreach (['open_failed'=>['opened'=>false,'would_block'=>null],'lock_failed'=>['would_block'=>false]] as $expected=>$fields) {
+    $log=$hookLog(['journal_lock'=>$fields+$lock]+$busy);
+    timer_check(hotel_price_timer_preparation_outcome(2,$log)===$expected,'distinct preparation outcome '.$expected);
+}
+foreach ([
+    null, true, ['shared',true,true], ['mode'=>'shared','opened'=>true],
+    ['mode'=>'exclusive']+$lock, ['opened'=>false]+$lock, ['opened'=>1]+$lock,
+    ['would_block'=>null]+$lock, ['would_block'=>'true']+$lock,
+    $lock+['extra'=>true],
+] as $index=>$badLock) {
+    $log=$hookLog(['journal_lock'=>$badLock]+$busy);
+    timer_check(hotel_price_timer_preparation_outcome(2,$log)==='failed','unconfirmed lock contention '.$index);
+}
+foreach ([['ok'=>true],['error'=>'other'],['result_status'=>'completed'],['mode'=>'read_only_hook_inspection'],
+          ['journal_preparation'=>null],['journal_preparation'=>'prepared']] as $bad) {
+    timer_check(hotel_price_timer_preparation_outcome(2,$hookLog($bad+$busy))==='failed','contradictory lock result');
+}
+timer_check(hotel_price_timer_preparation_outcome(0,$hookLog($busy))==='unknown','lock contention with exit zero');
+timer_check(hotel_price_timer_preparation_outcome(124,$hookLog($busy))==='failed','timeout despite lock result');
+foreach ([$lock,null] as $unexpectedLock) {
+    $log=$hookLog(['ok'=>true,'journal_preparation'=>'prepared','journal_lock'=>$unexpectedLock]);
+    timer_check(hotel_price_timer_preparation_outcome(0,$log)==='unknown','lock error contradicts success');
 }
 // The child is a synthetic CLI in a fresh private directory. No collector or cron.
 $dir=sys_get_temp_dir().'/timer-test-'.bin2hex(random_bytes(12));

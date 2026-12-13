@@ -56,8 +56,17 @@ function hotel_price_timer_preparation_outcome(int $code, string|false $log): st
     $row=json_decode(substr($log,strlen($prefix)),false,32);
     if (!is_object($row) || $prefix.json_encode($row,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)."\n"!==$log)
         return $fallback;
-    if ($code===2 && ($row->ok??null)===false && !isset($row->journal_preparation)
-        && ($row->error??null)==='hook_already_running') return 'busy';
+    // The same error also covers opening the file and other flock failures.
+    if (property_exists($row,'journal_lock')) {
+        $lock=$row->journal_lock;
+        if ($code!==2 || ($row->ok??null)!==false || property_exists($row,'journal_preparation')
+            || ($row->mode??null)!=='existing_monitor_post_feed_hook' || ($row->result_status??null)!=='blocked'
+            || ($row->error??null)!=='hook_already_running' || !is_object($lock) || count((array)$lock)!==3
+            || ($lock->mode??null)!=='shared' || !property_exists($lock,'would_block')) return $fallback;
+        if (($lock->opened??null)===false && $lock->would_block===null) return 'open_failed';
+        if (($lock->opened??null)!==true || !is_bool($lock->would_block)) return $fallback;
+        return $lock->would_block?'busy':'lock_failed';
+    }
     if ($code!==0 || ($row->ok??null)!==true || isset($row->error)) return $fallback;
     $state=$row->journal_preparation??null;
     return in_array($state,['current','prepared','changed','unavailable'],true)?$state:$fallback;
