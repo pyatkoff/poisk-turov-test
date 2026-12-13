@@ -85,6 +85,24 @@ async function check(browser,width,height,scale) {
     await budget.locator('#budget-max').fill('1');
     const recovery = budget.locator('#budget-recovery');
     assert.ok(await recovery.isVisible());
+    const apply = budget.locator('[data-action="apply-budget"]');
+    const label = async ()=> (await apply.innerText()).replace(/\s+/g,' ');
+    assert.equal(await label(),'Оставить лимит 1 ₽');
+    await budget.locator('#budget-min').fill('50000');
+    assert.ok(await apply.isDisabled());
+    assert.equal(await label(),'Применить бюджет');
+    await budget.locator('#budget-max').fill('75 000');
+    assert.equal(await label(),'Оставить лимит 75 000 ₽');
+    const suggested = await recovery.getAttribute('data-value');
+    assert.ok(Number(suggested)>75000);
+    await apply.tap();
+    assert.ok(await first('#search-form').isVisible());
+    assert.equal(page.url(),initialUrl);
+    await first('#quick-budget').tap();
+    assert.equal(await budget.locator('#budget-min').inputValue(),'50000');
+    assert.equal(await budget.locator('#budget-max').inputValue(),'75000');
+    assert.equal(await label(),'Оставить лимит 75 000 ₽');
+    assert.equal(await recovery.getAttribute('data-value'),suggested);
     await page.evaluate(()=>document.fonts.ready.then(()=>true));
     const caps = await budget.locator('[data-action="budget-preset"]').evaluateAll(elements=>
       elements.slice(0,2).map(el=>{
