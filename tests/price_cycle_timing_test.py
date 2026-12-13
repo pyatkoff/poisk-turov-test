@@ -130,6 +130,70 @@ class TimingTest(unittest.TestCase):
                 '"ok": true', '"ok": "PRIVATE", "ok": true')):
             self.check_cli(raw, 2)
 
+    def log_cli(self, raw, expected=0):
+        data = raw.encode() if isinstance(raw, str) else raw
+        proc = subprocess.run([sys.executable, str(CLI), "--job-logs"], input=data,
+                              capture_output=True, timeout=5)
+        self.assertEqual(proc.returncode, expected, proc.stderr)
+        self.assertNotIn(b"PRIVATE", proc.stdout + proc.stderr)
+        if expected:
+            self.assertEqual(proc.stdout, b"")
+            self.assertNotIn(b"Traceback", proc.stderr)
+        else:
+            self.assertEqual(proc.stderr, b"")
+            return json.loads(proc.stdout)
+
+    @staticmethod
+    def logs(pair):
+        observer_end = START + pair["observer"]["duration_seconds"]
+        writer = pair["publisher"]["native_receipt"]["deadline"] - 1800
+        publisher_end = writer + pair["publisher"]["duration_seconds"]
+        return (utc(observer_end + 3)[:19] + ".0143021Z NATIVE_SLOT_TERMINAL "
+                + json.dumps(pair["observer"]) + "\r\n"
+                + utc(publisher_end + 2)[:19] + "Z MONITOR_POST_FEED_RESULT="
+                + json.dumps(pair["publisher"]) + "\n")
+
+    def test_job_logs_distinguish_writer_and_collection_clocks(self):
+        pair = sample(duration=680, status="blocked")
+        pair["publisher"].update(private="PRIVATE" * 50000,
+                                 timings_ms={"post_edit": 370100, "monitor_read": 114020,
+                                             "writer_permit": 115040, "PRIVATE": 5},
+                                 phase_timings_ms={"primary": {"provider_edit_ms": 370100}})
+        header = "2025-01-01T00:00:02Z \x1b[36;1m  prefix='MONITOR_POST_FEED_RESULT='\x1b[0m\n"
+        report = self.log_cli(header + self.logs(pair))
+        expected = self.check_cli(pair)
+        expected.update(cycle_margin_at_writer_start_seconds=510,
+                        publisher_stages_ms={"post_edit": 370100, "monitor_read": 114020,
+                                             "writer_permit": 115040})
+        self.assertEqual(report, expected)
+        self.assertEqual(report["processing_overrun_seconds"], 170)
+        self.assertEqual(report["publisher_overrun_seconds"], 0)
+
+    def test_job_logs_late_start_and_unknown_stages(self):
+        result = self.log_cli(self.logs(sample(collection=1499, handoff=310, duration=0)))
+        self.assertEqual(result["cycle_margin_at_writer_start_seconds"], -9)
+        self.assertIsNone(result["publisher_stages_ms"])
+        self.assertIsNone(result["public_availability_at"])
+
+    def test_job_logs_reject_ambiguous_or_inconsistent_input(self):
+        raw = self.logs(sample())
+        first, second = raw.splitlines(keepends=True)
+        for bad in (first, second, first + raw, raw + second, raw + second.replace('2025-01', '2025-99'),
+                    first.replace('2025-01-01T00:00:03', '2024-12-31T23:59:59', 1) + second,
+                    first.replace("00:00:03.", "00:09:59.", 1) + second,
+                    first + second.replace('00:10:02Z', '00:09:59Z', 1),
+                    raw.replace('2025-01', '2025-02', 1).replace('02-01T', '02-31T', 1),
+                    raw.replace('"ok": true', '"ok": true, "ok": false'),
+                    raw.replace('"ok": true', '"ok": true, "extra": NaN'),
+                    raw.replace('a' * 64, 'b' * 64, 1),
+                    raw.rstrip() + " PRIVATE", raw.encode().replace(b'"ok"', b'"\xffPRIVATE"'),
+                    raw + "PRIVATE" * 320000):
+            self.log_cli(bad, 2)
+        for value in (False, -1, 1.5, "PRIVATE"):
+            pair = sample()
+            pair["publisher"]["timings_ms"] = {"post_edit": value}
+            self.log_cli(self.logs(pair), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
