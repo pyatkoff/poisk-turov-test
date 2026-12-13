@@ -16,6 +16,38 @@ const adapter = fs.readFileSync(path.join(fixtures,'fixture-data.js'),'utf8');
 const snapshot = 'fixtures/live-search-2026-09-23.json';
 const recorded = fs.readFileSync(path.join(fixtures,snapshot));
 
+async function checkBudget(page,scale) {
+  const open = page.locator('#quick-budget');
+  const panel = page.locator('#inline-search-budget');
+  const min = panel.locator('#budget-min'), max = panel.locator('#budget-max');
+  const apply = panel.locator('[data-action="apply-budget"]');
+  const cancel = panel.locator('[data-action="cancel-inline-search-picker"]');
+  await open.tap();
+  await min.fill('8 888 888');
+  await max.fill('888888');
+  assert.ok(await apply.isDisabled());
+  assert.match(await panel.locator('#budget-error').innerText(),/не меньше/);
+  await max.fill('98 888 888');
+  assert.ok(await apply.isEnabled());
+  await page.evaluate(()=>document.fonts.ready.then(()=>true));
+  for (const field of [min,max]) {
+    const fits = await field.evaluate(input=>input.scrollWidth<=input.clientWidth+1 && input.scrollLeft<=1);
+    assert.ok(fits,'full amount must fit at '+scale+'px');
+  }
+  assert.equal(await apply.evaluate(el=>parseFloat(getComputedStyle(el).fontSize)),scale*.875);
+  assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await apply.tap();
+  await panel.waitFor({state:'hidden'});
+  assert.match((await open.innerText()).replace(/\s/g,''),/8888888₽—98888888₽/);
+  await open.tap();
+  await panel.locator('[data-action="budget-preset"][data-value="150000"]').tap();
+  assert.equal(await max.inputValue(),'150000');
+  await cancel.tap();
+  await open.tap();
+  assert.deepEqual([await min.inputValue(),await max.inputValue()],['8888888','98888888']);
+  await cancel.tap();
+}
+
 async function check(browser,width,height,scale) {
   const page = await browser.newPage({viewport:{width,height},locale:'ru-RU',
     isMobile:true,hasTouch:true,reducedMotion:'reduce',serviceWorkers:'block'});
@@ -40,9 +72,9 @@ async function check(browser,width,height,scale) {
   });
   const first = s=>page.locator(s).first();
   const tap = action=>first('[data-action="'+action+'"]:visible').tap();
-  await page.goto(origin+prefix+'poisk-turov/');
+  await page.goto(origin+prefix+'poisk-turov/',{timeout:25000});
   const card = first('#cards .hotel-card');
-  await card.waitFor();
+  await card.waitFor({timeout:25000});
   await page.addStyleTag({content:'html{font-size:'+scale+'px!important}'});
   const initial = await card.getAttribute('id'), initialUrl = page.url();
   await first('[data-action="edit-search"]:visible,[data-action="top"]:visible').tap();
@@ -121,6 +153,7 @@ async function check(browser,width,height,scale) {
   await tap('apply-guests');
   assert.ok(await notice.isHidden());
   assert.match(await first('#guests-detail').innerText(),/1 год · 17 лет · 8 лет/);
+  await checkBudget(page,scale);
   await first('#search-return').tap();
   await first('#search-form').waitFor({state:'hidden'});
   assert.equal(page.url(), initialUrl);

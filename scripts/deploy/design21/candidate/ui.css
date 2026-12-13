@@ -520,6 +520,59 @@
   grid-area:1/1;
 }
 
+/* Keep both amounts visible while editing. Reserve space for grouped
+   digits, the empty prompts, padding and the caret before sharing a row. */
+#search-form.search-form-next #inline-search-budget .form-row {
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,calc(8rem + 24px)),1fr));
+}
+#search-form.search-form-next #inline-search-budget input::placeholder {
+  font-size:.9375rem;
+}
+#search-form.search-form-next #inline-search-budget :is(.inline-search-actions button,#budget-error,#budget-recovery) {
+  font-size:.875rem;
+}
+#search-form.search-form-next #inline-search-budget .budget-presets .chip {
+  font-size:.75rem;
+}
+#search-form.search-form-next #inline-search-budget .budget-price-note {
+  font-size:.8125rem;
+}
+#search-form.search-form-next #inline-search-budget button {
+  max-width:100%;
+  height:auto;
+  white-space:normal;
+}
+#search-form.search-form-next #inline-search-budget .budget-feedback {
+  font-size:max(16px,.8125rem);
+}
+@media (max-width:760px) {
+  #search-form.search-form-next .search-secondary {
+    container:at21-options / inline-size;
+  }
+  @container at21-options (width < 20rem) {
+    #search-form.search-form-next .search-secondary :is(#quick-meal,#quick-budget) {
+      grid-column:1/-1;
+    }
+  }
+}
+#search-form.search-form-next #budget-label {
+  text-wrap:balance;
+}
+@media (min-width:761px) {
+  #search-form.search-form-next #quick-budget {
+    container:at21-range / inline-size;
+  }
+  @container at21-range (width < 8rem) {
+    #search-form.search-form-next #quick-budget .chevron {
+      grid-row:1;
+    }
+    #search-form.search-form-next #budget-label {
+      grid-area:2/1/3/-1;
+      font-size:min(.875rem,13.25cqi);
+    }
+  }
+}
+
 /* Age prompts need room for the native select arrow as well as its text.
    Keep the number of travellers in its own two-column row. */
 #search-form.search-form-next #inline-guest-ages {
