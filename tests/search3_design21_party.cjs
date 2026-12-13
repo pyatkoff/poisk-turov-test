@@ -304,24 +304,42 @@ async function check(browser,width,height,scale) {
   if (width===390 && scale===32) {
     // At the desktop breakpoint the category column is narrower than on mobile.
     await page.setViewportSize({width:761,height:720});
-    await page.goto(origin+prefix+'poisk-turov/?stars=4%7C5',{timeout:25000});
+    const linked = ['Ультра всё включено','Всё включено','Завтраки','Полупансион','Полный пансион'];
+    const checkLinkedMeals = async()=>{
+      assert.equal(await first('#meal-label').textContent(),linked[0]+' и ещё\u00a04');
+      assert.equal(await first('#quick-meal').getAttribute('title'),linked.join(' · '));
+      assert.equal(await first('#quick-meal').getAttribute('aria-label'),'Питание: '+linked.join(' · '));
+    };
+    await page.goto(origin+prefix+'poisk-turov/?stars=4%7C5&meals='+encodeURIComponent(linked.join('|')),{timeout:25000});
     await card.waitFor({timeout:25000});
     await page.addStyleTag({content:'html{font-size:32px!important}'});
     const edit = first('[data-action="edit-search"]:visible,[data-action="top"]:visible');
     const saved = [page.url(),await card.getAttribute('id')];
     await edit.tap();
+    await checkLinkedMeals();
     assert.deepEqual(await pressed(),['4★','5★']);
     const [any,three,four,five] = await stars.locator('button').evaluateAll(nodes=>
       nodes.map(el=>el.getBoundingClientRect().toJSON()));
     assert.ok(any.y===three.y && four.y===five.y && four.y>=any.bottom);
     assert.ok(Math.abs(any.width-three.width)<1 && any.x===four.x && three.x===five.x);
+    await first('#quick-meal').tap();
+    const meals = first('#modal.meals-dialog');
+    await meals.locator('.meal-option:has(input[value="Всё включено"]:checked)').tap();
+    await meals.locator('[data-action="apply-meals"]').tap();
+    await meals.waitFor({state:'hidden'});
+    assert.equal(await first('#meal-label').textContent(),linked[0]+' и ещё\u00a03');
     await stars.locator('[data-action="any-stars"]').tap();
     await stars.locator('[data-value="3"]').tap();
     assert.deepEqual(await pressed(),['3★']);
+    const draft = linked.filter(name=>name!=='Всё включено').join(' · ');
+    assert.equal(await first('#quick-meal').getAttribute('title'),draft);
+    assert.equal(await first('#quick-meal').getAttribute('aria-label'),'Питание: '+draft);
+    assert.equal(page.url(),saved[0]);
     await first('#search-return').tap();
     await first('#search-form').waitFor({state:'hidden'});
     assert.deepEqual([page.url(),await card.getAttribute('id')],saved);
     await edit.tap();
+    await checkLinkedMeals();
     assert.deepEqual(await pressed(),['4★','5★']);
     // At the first wide breakpoint enlarged text used to split even short words.
     await page.setViewportSize({width:1101,height:720});
