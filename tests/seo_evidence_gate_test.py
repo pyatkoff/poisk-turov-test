@@ -66,7 +66,7 @@ def workflow_jobs(filename):
     return jobs
 
 
-def admitted(node, result, event="workflow_run"):
+def admitted(node, result, event="workflow_run", schedule=None):
     # The exact supported expressions make a newly unrecognised condition fail the test.
     expressions = {
         "": True,
@@ -76,6 +76,8 @@ def admitted(node, result, event="workflow_run"):
         "steps.gate.outputs.run_contract == 'true'": result["run_contract"],
         "steps.gate.outputs.run_collection == 'true'": result["run_collection"],
         "steps.gate.outputs.run_guard_tests == 'true'": result["run_guard_tests"],
+        "steps.gate.outputs.run_collection == 'true' && steps.gate.outputs.xml_only != 'true' && (github.event_name != 'schedule' || github.event.schedule == '11 */6 * * *')":
+            result["run_collection"] and not result.get("xml_only") and (event != "schedule" or schedule == "11 */6 * * *"),
         "always()": True,
     }
     condition = node.get("if", "")
@@ -85,11 +87,101 @@ def admitted(node, result, event="workflow_run"):
 
 
 class SeoEvidenceGateTest(unittest.TestCase):
+    def test_native_receipt_refresh(self):
+        now = gate.datetime.fromisoformat('2026-12-12T08:00:00+00:00')
+        event, run, jobs = parent_fixture("dossier")
+        run.update(name=gate.PRICE_WORKFLOW, path=gate.PRICE_PATH, workflow_id=346454799,
+                   event="workflow_run", run_attempt=1, conclusion="failure", actor={"login":"pyatkoff"})
+        event["workflow_run"] = copy.deepcopy(run)
+        jobs[0].update(name="collect-production", run_attempt=1, conclusion="failure",
+                       steps=[dict(name=name, status="completed", conclusion="success") for name in
+                              ("Select a current PRICE receipt","Prepare unchanged server connection and host pin")])
+
+        def read(route):
+            if route.endswith("/attempts/1"):
+                return run
+            if "/jobs?" in route:
+                return dict(total_count=len(jobs),jobs=jobs)
+            if "/artifacts?" in route:
+                return dict(artifacts=[])
+            raise AssertionError(route)
+
+        def result():
+            return gate.price_callback(event, REPOSITORY, read, now)
+        self.assertEqual(result()["reason"], "native-price-xml-only")
+        jobs[0]["steps"][1]["conclusion"] = "skipped"
+        self.assertFalse(result()["run_collection"])
+        jobs[0]["steps"][1]["conclusion"] = "success"
+        event["workflow_run"]["head_branch"] = "untrusted"
+        with self.assertRaises(gate.GateError):
+            result()
+        event["workflow_run"]["head_branch"] = "main"
+        run["event"] = event["workflow_run"]["event"] = "pull_request"
+        self.assertFalse(result()["run_collection"])
+        heavy = next(s for s in workflow_jobs("collect-seo-core-hotel-review-dossier.yml")["collect"]["steps"]
+                     if s["name"] == "Collect fresh production review dossier")
+        self.assertFalse(admitted(heavy, {"run_contract":True,"run_collection":True,
+                                         "xml_only":True,"run_guard_tests":False}))
+
+    def test_only_a_recent_successful_pair_suppresses_callback(self):
+        now = gate.datetime.fromisoformat('2026-12-12T08:00:00+00:00')
+        def check(age=300, other=41, conclusion="success", expired=False):
+            def read(route):
+                if "/artifacts?" in route:
+                    name = route.split("name=")[1].split("&")[0]
+                    item = dict(name=name, created_at=gate.datetime.fromtimestamp(
+                        now.timestamp()-age, gate.timezone.utc).isoformat(), expired=expired,
+                        workflow_run=dict(head_branch="main",id=41 if name.endswith("pages") else other))
+                    return dict(artifacts=[item])
+                self.assertEqual(route, "/actions/runs/41")
+                return dict(id=41,conclusion=conclusion,head_branch="main",path=gate.PARENTS["pilot"][1])
+            return gate.needs_xml_refresh(read, now)
+        self.assertFalse(check())
+        self.assertTrue(check(age=3000))
+        self.assertTrue(check(other=42))
+        self.assertTrue(check(conclusion="failure"))
+        self.assertTrue(check(expired=True))
+
+    def test_intermediate_hours_skip_heavy_dossier(self):
+        steps = workflow_jobs("collect-seo-core-hotel-review-dossier.yml")["collect"]["steps"]
+        heavy = next(s for s in steps if s["name"] == "Collect fresh production review dossier")
+        key = next(s for s in steps if s["name"] == "Prepare SSH key")
+        for hour in range(24):
+            full = hour % 6 == 0
+            cron = "11 */6 * * *" if full else "11 1-5,7-11,13-17,19-23 * * *"
+            gate_result = {"run_collection": True, "run_contract": True, "run_guard_tests": False}
+            self.assertEqual(admitted(heavy, gate_result, "schedule", cron), full)
+            self.assertTrue(admitted(key, gate_result, "schedule", cron))
+            self.assertTrue(admitted(heavy, gate_result, "workflow_dispatch"))
+            gate_result["run_collection"] = False
+            self.assertFalse(admitted(heavy, gate_result, "schedule", cron))
+
     def test_files_only_parent_admits_no_old_work(self):
         """Also runnable against baseline YAML without executing any embedded command."""
         dossier = workflow_jobs("collect-seo-core-hotel-review-dossier.yml")
         pilot = workflow_jobs("collect-seo-hotel-pilot-live-evidence.yml")
-        self.assertEqual(set(dossier), {"collect"})
+        self.assertEqual(set(dossier), {"collect", "xml-review"})
+        self.assertEqual(dossier["xml-review"]["if"], "needs.collect.outputs.xml_ready == 'success'")
+        self.assertEqual([step["name"] for step in dossier["xml-review"]["steps"]], [
+            "actions/checkout@v4", "actions/download-artifact@v4",
+            "Build private noindex pages from fresh PRICE and current Search3 profiles",
+            "actions/upload-artifact@v4",
+        ])
+        price = next(s for s in dossier["collect"]["steps"] if s["name"].startswith("Refresh XML hotel PRICE"))
+        self.assertIn("steps.gate.outputs.run_collection == 'true'", price["if"])
+        self.assertIn("github.ref == 'refs/heads/main'", price["if"])
+        self.assertNotIn("github.event.schedule", price["if"])
+        self.assertIn("github.event_name == 'schedule'", price["if"])
+        source = Path(os.environ.get("SEO_EVIDENCE_WORKFLOW_ROOT", str(ROOT))) / ".github/workflows/collect-seo-core-hotel-review-dossier.yml"
+        yaml_text = source.read_text()
+        self.assertIn("cancel-in-progress: false", yaml_text)
+        self.assertEqual([line.strip() for line in yaml_text.splitlines() if line.strip().startswith("- cron:")],
+                         ["- cron: '11 */6 * * *'", "- cron: '11 1-5,7-11,13-17,19-23 * * *'"])
+        full_only = [step["name"] for step in dossier["collect"]["steps"]
+                     if "github.event.schedule == '11 */6 * * *'" in step.get("if", "")]
+        self.assertEqual(full_only, ["Collect fresh production review dossier",
+                                    "Fail closed unless all 500 records remain review-only",
+                                    "Upload review dossier artifact"])
         self.assertEqual(set(pilot), {"fast-contract", "live-evidence"})
         event, run, jobs = parent_fixture("dossier", "skipped")
         denied = gate.classify_parent("dossier", event, REPOSITORY, run, jobs)

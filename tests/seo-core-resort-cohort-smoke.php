@@ -34,4 +34,12 @@ foreach($badR['records'] as $record)if(($record['data']['search_state']['region'
 $badCountry=$rows;$badCountry[0]['country_slug']='unknown-country';
 $badCountryR=v2_seo_core_resort_cohort_records($badCountry,80);
 foreach($badCountryR['records'] as $record)if(($record['data']['search_state']['region']??0)===2001)exit(13);
+$hurghada=array_replace($rows[1],['region_name'=>'Хургада','region_slug'=>'hurgada']);
+$sample=v2_seo_core_resort_cohort_records([$hurghada]);
+$data=$sample['records'][0]['data'];
+if($data['h1']!=='Хургада — туры и отели'||$data['name']!=='Хургада')exit(14);
+if($data['search_state']!==['country'=>101,'region'=>2002])exit(15);
+foreach(['в Хургада','в Мальдивы','направлений Египет'] as $badText){
+    if(str_contains(json_encode([$data,$first],JSON_UNESCAPED_UNICODE),$badText))exit(16);
+}
 echo "SEO_CORE_RESORT_COHORT_OK records=80 country_scope=egypt,maldives catalog_country_ids=dynamic month_links=12 publication=0\n";

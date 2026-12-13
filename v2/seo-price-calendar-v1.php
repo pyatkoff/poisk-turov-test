@@ -197,7 +197,7 @@ function v2_seo_render_price_calendar(array $calendar, array $searchState, strin
     if ($departureId <= 0 || $nights <= 0) return '';
 
     $subtitleParts = [];
-    if ($departureName !== '') $subtitleParts[] = 'вылет из ' . $departureName;
+    if ($departureName !== '') $subtitleParts[] = 'город вылета — ' . $departureName;
     $subtitleParts[] = $nights . ' ночей';
     $subtitleParts[] = '2 взрослых';
     $subtitle = implode(' · ', $subtitleParts);

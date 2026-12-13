@@ -1,0 +1,366 @@
+'use strict';
+// Offline CSS regression using the local_candidate=True bundle, with the
+// same label structure as the ANEX quote and no supplier or API calls.
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const {chromium} = require('playwright');
+const assets = path.resolve(process.argv[2], 'visual-search');
+
+const out = 'Jet · SU 108 · 10:00 · 14:25 · Москва SVO · Стамбул IST / Sky · SU 256 · 16:00 · 17:20 · Стамбул IST · Анталья AYT';
+const back = 'Sky · SU 208 · 16:00 · 20:30 · Анталья AYT · Москва SVO';
+const unknown = 'Обратный перелёт уточняется';
+const different = out.replace('Стамбул IST /', 'Стамбул SAW /');
+const incomplete = out.replace('Стамбул IST /', 'Стамбул /');
+
+function row(id, flight, price, outbound = out) {
+  return `<label class="flight-option anex-pair-option">
+    <div class="flight-option-heading">
+      <input type="radio" name="anex-package-choice" value="${id}" ${id===1?'checked':''}>
+      <span>
+        <span class="flight-option-caption"><strong>Вариант ${id}</strong>
+          <em class="flight-option-selected">Выбрано</em></span>
+        <span class="anex-package-leg"><strong>Туда</strong><small class="flight-option-leg">${outbound}</small></span>
+        <span class="anex-package-leg"><strong>Обратно</strong><small class="flight-option-leg">${flight}</small></span>
+        <small class="flight-option-price">${price}</small>
+      </span>
+    </div>
+  </label>`;
+}
+
+async function check(browser, width, height, size, columns) {
+  const page = await browser.newPage({viewport:{width,height}, serviceWorkers:'block'});
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.route('**/*', route => route.abort());
+  await page.setContent(`<!doctype html><html lang="ru"><meta charset="utf-8">
+    <style>html{font-size:${size}px!important} #modal-body{max-width:1000px}</style>
+    <div class="tour-dialog" ${width===320?'id="modal"':''}>
+    ${width===320?'<div class="modal-header"><h2 id="modal-title" style="width:176px">Цена тура подтверждена</h2></div>':''}
+    <main id="modal-body" ${width===320?'style="padding-inline:16px"':''}>
+    <div class="flight-summary"><fieldset class="flight-options anex-package-options">
+      ${row(1,back,'Цена тура с этими рейсами требует расчёта')}
+      ${row(2,back.replace('208','209'),'<strong>102 000 ₽</strong> Весь тур за всех',different)}
+      ${row(3,unknown,'Цена не подтверждена',incomplete)}
+    </fieldset></div></main></div></html>`);
+  for (const file of ['styles.css','mobile-controls-v1.css','ui.css','flights.css']) {
+    await page.addStyleTag({path:path.join(assets,file)});
+  }
+  await page.addScriptTag({path:path.join(assets,'flights.js')});
+  const rows = page.locator('.anex-pair-option');
+  await rows.first().locator('.at21-segment').first().waitFor();
+  const measure = () => rows.evaluateAll((nodes,short) => nodes.map(node => {
+    const rect = e => e.getBoundingClientRect();
+    const [a,b] = [...node.querySelectorAll('.anex-package-leg')].map(rect);
+    const price = rect(node.querySelector('.flight-option-price'));
+    return {
+      // The short viewport can scroll the document during keyboard navigation.
+      top:rect(node).top+(short?scrollY:0), bottom:rect(node).bottom+(short?scrollY:0),
+      side:a.right <= b.left && a.top === b.top && price.bottom <= a.top,
+      stacked:a.bottom <= b.top && b.bottom <= price.top,
+      overflow:node.scrollWidth-node.clientWidth,
+      legs:[...node.querySelectorAll('.flight-option-leg')].map(el=>el.textContent)
+    };
+  }),width===320 || size===24);
+  const before = await measure();
+  const returns = rows.locator('.anex-package-leg + .anex-package-leg > strong');
+  const labels = () => returns.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el,'::before').content));
+  const ids = await labels();
+  assert.deepEqual(await returns.allTextContents(),['Обратно','Обратно','Обратно']);
+  assert.equal(ids[2],'none','unparsed return');
+  if (columns) assert.deepEqual(ids,['none','none','none']);
+  else assert.ok(ids[0].includes('Вариант 1') && ids[1].includes('Вариант 2'));
+  const prompt = 'Цена тура с этими рейсами требует расчёта';
+  const prices = rows.locator('.flight-option-price');
+  const tags = () => prices.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el,'::before').content));
+  const initial = await tags();
+  assert.deepEqual(initial.slice(1),['none','none'],'amount and failure stay intact');
+  assert.equal(await prices.first().textContent(),prompt);
+  assert.equal(await prices.first().innerText(),columns ? prompt : 'Цена тура требует расчёта');
+  if (columns) assert.equal(initial[0],'none');
+  else assert.ok(initial[0].includes('Вариант 1'));
+  const note=rows.first().locator('.at21-segment + .at21-segment .at21-from-time');
+  assert.ok(await note.evaluate(e=>e.scrollWidth<=e.clientWidth+1),'connection date overflow');
+  if(width===320) {
+    const lines=await page.locator('#modal-title').evaluate(el=>
+      el.getBoundingClientRect().height/parseFloat(getComputedStyle(el).lineHeight));
+    assert.ok(lines<=2.01,'split confirmation title');
+  }
+  assert.deepEqual(before[0].legs,[out,back]);
+  assert.deepEqual(before[1].legs,[different,back.replace('208','209')]);
+  assert.deepEqual(before[2].legs,[incomplete,unknown]);
+  const codes = rows.locator('.at21-code');
+  assert.deepEqual(await codes.allTextContents(),['SAW','IST']);
+  assert.ok(await codes.evaluateAll(nodes=>nodes.every(e=>
+    e.getClientRects().length===1 && getComputedStyle(e).fontWeight==='700')));
+  assert.ok(before[2].stacked,'unparsed return must keep its own line');
+  for (const item of before.slice(0,2)) {
+    assert.ok(columns ? item.side : item.stacked,'directions and price layout');
+    assert.ok(item.overflow<=1,'horizontal overflow');
+  }
+  if (columns) assert.ok(before[1].bottom-before[0].top <= 453,'two complete options');
+  await rows.nth(1).locator('.at21-code').first().click();
+  const checked = page.locator('input:checked');
+  assert.equal(await checked.inputValue(),'2');
+  await rows.first().locator('.anex-package-leg').last().click();
+  assert.equal(await checked.inputValue(),'1');
+  await rows.nth(1).locator('.anex-package-leg').last().click();
+  assert.equal(await checked.inputValue(),'2');
+  assert.equal(await rows.nth(1).locator('.flight-option-price strong').innerText(),'102 000 ₽');
+  await checked.press('ArrowUp');
+  assert.equal(await checked.inputValue(),'1');
+  assert.deepEqual(await measure(),before);
+  // Visible order and selected radio must not supply the return caption.
+  await rows.first().evaluate(el=>{el.hidden=true;});
+  await rows.nth(1).evaluate(el=>{
+    el.querySelector('.flight-option-caption strong').textContent='Вариант 21';
+    window.AnyTourFlights21.enhance();
+  });
+  if (!columns) assert.ok((await labels())[1].includes('Вариант 21'));
+  await returns.nth(1).click();
+  assert.equal(await checked.inputValue(),'2');
+  await rows.nth(1).evaluate(el=>{
+    el.querySelector('.flight-option-caption strong').textContent='Другой маршрут';
+    window.AnyTourFlights21.enhance();
+  });
+  assert.equal(await returns.nth(1).getAttribute('data-at21-pair'),null);
+  await rows.nth(1).evaluate((el,text)=>{
+    el.querySelector('.flight-option-caption strong').textContent='Вариант 40';
+    el.querySelector('.flight-option-price').textContent=text;
+    window.AnyTourFlights21.enhance();
+    window.AnyTourFlights21.enhance();
+  },prompt);
+  const price = prices.nth(1);
+  assert.equal(await price.textContent(),prompt);
+  assert.equal(await price.locator('.at21-prompt-detail').count(),1);
+  if (!columns) {
+    assert.ok((await tags())[1].includes('Вариант 40'));
+    await rows.last().locator('input').check();
+    await price.click({position:{x:12,y:15}});
+    assert.equal(await checked.inputValue(),'2');
+  }
+  await rows.first().evaluate(el=>el.remove());
+  await rows.last().evaluate(el=>el.remove());
+  await page.evaluate(()=>window.AnyTourFlights21.enhance());
+  assert.deepEqual(await tags(),['none']);
+  assert.equal(await prices.first().innerText(),prompt);
+  assert.deepEqual(errors,[]);
+  console.log('PASS pairs',width,height,size);
+  await page.close();
+}
+
+async function middle(browser) {
+  const page = await browser.newPage({viewport:{width:932,height:430},serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  const triple = different.replace('16:00 · 17:20','23:15 · 00:35+1')+' / '+back;
+  const long = triple.replace('Sky','Длинное название перевозчика');
+  await page.setContent(`<!doctype html><html lang="ru"><style>html{font-size:24px!important}</style>
+    <div class="tour-dialog"><main id="modal-body"><div class="flight-summary">
+    <fieldset class="flight-options anex-package-options">
+      ${row(1,back,'',out)}
+      ${row(40,triple,'',triple)}
+      ${row(3,long,'',triple.replace('23:15','23:15+1'))}
+    </fieldset></div></main></div></html>`);
+  for (const file of ['styles.css','mobile-controls-v1.css','ui.css','flights.css']) {
+    await page.addStyleTag({path:path.join(assets,file)});
+  }
+  await page.addScriptTag({path:path.join(assets,'flights.js')});
+  const rows = page.locator('.anex-pair-option');
+  const pair = rows.nth(1);
+  await pair.locator('.at21-segment').first().waitFor();
+  await rows.first().evaluate(el=>{el.hidden=true;});
+  const labels = () => pair.locator('.at21-middle-note').evaluateAll(nodes=>nodes.map(el=>
+    getComputedStyle(el,'::after').content).filter(label=>label!=='none'));
+  const segments = pair.locator('.at21-segment:nth-child(2)');
+  assert.equal(await segments.count(),2);
+  const height = () => segments.evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().height));
+  const withLabels = await height();
+  assert.equal(await pair.evaluate(el=>{
+    const changes = new MutationObserver(()=>{});
+    changes.observe(el,{subtree:true,attributeFilter:['data-at21-middle']});
+    window.AnyTourFlights21.enhance();
+    const count = changes.takeRecords().length;
+    changes.disconnect();
+    return count;
+  }),0,'unchanged labels should not trigger a new layout');
+  assert.deepEqual(await pair.locator('.flight-option-leg').allTextContents(),[triple,triple]);
+  assert.ok(await segments.evaluateAll(nodes=>nodes.every(el=>{
+    const rect = s=>el.querySelector(s).getBoundingClientRect();
+    const carrier = rect('.at21-carrier');
+    const range = document.createRange();
+    range.selectNodeContents(el.querySelector('.at21-to-time'));
+    return carrier.left-rect('.at21-from-time').left >= 7*24 &&
+      carrier.right < range.getBoundingClientRect().left && el.scrollWidth<=el.clientWidth+1;
+  })));
+  for (const caption of ['Вариант 40','Вариант 23','Другой маршрут']) {
+    await pair.evaluate((el,value)=>{
+      el.querySelector('.flight-option-caption strong').textContent=value;
+      window.AnyTourFlights21.enhance();
+      window.AnyTourFlights21.enhance();
+    },caption);
+    const ids = await labels();
+    if (caption.startsWith('Вариант')) {
+      assert.equal(ids.length,2);
+      assert.ok(ids[0].includes('Туда · '+caption) && ids[1].includes('Обратно · '+caption));
+      await page.setViewportSize({width:932,height:501});
+      assert.deepEqual(await labels(),[]);
+      assert.deepEqual(await height(),withLabels);
+      await page.setViewportSize({width:932,height:430});
+    } else assert.deepEqual(ids,[]);
+  }
+
+  // The second line belongs to the carrier first. Check actual wrapping
+  // with the same number of characters and different glyph widths.
+  const last = rows.last();
+  const extra = last.locator('.at21-middle-note');
+  const notes = () => extra.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el,'::after').content));
+  assert.equal(await extra.count(),2);
+  assert.equal((await notes())[0],'none','departure already includes +1');
+  assert.ok((await notes())[1].includes('Обратно · Вариант 3'));
+  const line = last.locator('.at21-carrier-line').last();
+  for (const glyph of ['Ш','i','Ш']) {
+    await line.evaluate((el,g)=>{el.firstChild.data=g.repeat(36)+' · ';},glyph);
+    const route = last.locator('.at21-segment:nth-child(2)').last();
+    const marked = await route.boundingBox();
+    const wraps = await line.evaluate(el=>el.offsetHeight>parseFloat(getComputedStyle(el).lineHeight)+1);
+    assert.equal(wraps,glyph==='Ш');
+    assert.equal((await notes())[1].includes('Вариант 3'),!wraps);
+    await page.setViewportSize({width:932,height:501});
+    assert.deepEqual(await notes(),['none','none']);
+    assert.equal((await route.boundingBox()).height,marked.height);
+    await page.setViewportSize({width:932,height:430});
+  }
+
+  // At the narrowest supported width keep the wrapped name clear of
+  // the departure date and the arrival time, even with wide glyphs.
+  await last.locator('.at21-leg').last().evaluate(el=>{el.style.width='26rem';});
+  assert.ok(await line.evaluate(el=>{
+    const segment=el.closest('.at21-segment').getBoundingClientRect();
+    const text=el.getBoundingClientRect();
+    const rem=parseFloat(getComputedStyle(document.documentElement).fontSize);
+    return text.left-segment.left>=6*rem-1 && segment.right-text.right>=4.5*rem-1 &&
+      el.scrollWidth<=el.clientWidth+1;
+  }));
+  assert.equal((await notes())[1],'none');
+
+  // With two columns only long routes need the extra caption on a short screen.
+  await page.locator('.anex-package-options').evaluate((list,html)=>{
+    document.documentElement.style.setProperty('font-size','16px','important');
+    list.innerHTML=html;
+    window.AnyTourFlights21.enhance();
+  },row(1,out,'',out)+row(40,back,'',triple)+row(24,triple,'',back)+row(5,unknown,'',triple));
+  const headings = rows.locator('.anex-package-leg + .anex-package-leg > strong');
+  const captions = () => headings.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el,'::before').content));
+  const geometry = () => rows.evaluateAll(nodes=>nodes.slice(0,3).map(el=>{
+    const [a,b]=[...el.querySelectorAll('.anex-package-leg')].map(e=>e.getBoundingClientRect());
+    const title=el.querySelector('.anex-package-leg + .anex-package-leg > strong');
+    return [a.right<=b.left && a.top===b.top,el.offsetHeight,title.offsetHeight,title.scrollWidth-title.clientWidth];
+  }));
+  await page.setViewportSize({width:932,height:501});
+  const tall=await geometry();
+  assert.ok(tall.every(([side,,,overflow])=>side && overflow<=1));
+  assert.deepEqual(await captions(),['none','none','none','none']);
+  await page.setViewportSize({width:932,height:500});
+  assert.deepEqual(await geometry(),tall);
+  assert.equal((await captions())[0],'none','two segments per direction');
+  await rows.first().evaluate(el=>{el.hidden=true;window.AnyTourFlights21.enhance();});
+  const short=await captions();
+  assert.equal(short[0],'none');
+  assert.ok(short[1].includes('Вариант 40') && short[2].includes('Вариант 24'));
+  assert.equal(short[3],'none');
+  await headings.nth(1).click({position:{x:90,y:8}});
+  assert.equal(await page.locator('input:checked').inputValue(),'40');
+  await page.close();
+  console.log('PASS middle segments');
+}
+
+// Exercise the host dialog itself. The fixed-width fixture above still
+// covers the stacked fallback when its container cannot grow.
+async function enlargedDialog(browser) {
+  const page = await browser.newPage({viewport:{width:1280,height:720},serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  const prompt = 'Цена тура с этими рейсами требует расчёта';
+  const inbound = 'Sky · SU 244 · 06:00 · 07:45 · Анталья AYT · Стамбул IST / '+
+    'Северные авиалинии · SU 422 · 23:05 · 00:25+1 · Стамбул SAW · Сочи AER / '+
+    'Jet · SU 327 · 07:30 · 11:55 · Сочи AER · Москва SVO';
+  const other = inbound.replace('SU 422 · 23:05 · 00:25+1 · Стамбул SAW','SU 424 · 21:40 · 23:00 · Стамбул IST');
+  await page.setContent(`<!doctype html><html lang="ru"><meta charset="utf-8">
+    <dialog id="modal" class="tour-dialog tour-flight-editing" open>
+      <main id="modal-body"><div class="flight-summary">
+        <fieldset class="flight-options anex-package-options">
+          ${row(1,inbound,prompt)}${row(2,other,prompt)}
+        </fieldset>
+      </div></main>
+    </dialog></html>`);
+  for (const file of ['styles.css','mobile-controls-v1.css','ui.css','flights.css']) {
+    await page.addStyleTag({path:path.join(assets,file)});
+  }
+  await page.evaluate(()=>history.replaceState({'anytour.prototype.v18.ui.v1':{type:'anex-quote',key:'pairs'}},''));
+  await page.addScriptTag({path:path.join(assets,'flights.js')});
+  await page.locator('.at21-segment').first().waitFor();
+  const dialog = page.locator('#modal');
+  for (const [width,size,expected,side] of [[1280,16,1000,true],[1280,20,1200,true],
+      [1440,24,1400,true],[1280,24,1240,false],[1280,20,1200,true]]) {
+    await page.setViewportSize({width,height:720});
+    await page.evaluate(px=>document.documentElement.style.setProperty('font-size',px+'px','important'),size);
+    const result = await dialog.evaluate(el=>{
+      const pairs = [...el.querySelectorAll('.anex-pair-option')];
+      const legs = pairs.map(pair=>pair.querySelectorAll('.anex-package-leg'));
+      const segments = legs.map(pair=>pair[1].querySelectorAll('.at21-segment')[1].getBoundingClientRect());
+      return {room:document.documentElement.clientWidth-40,width:el.getBoundingClientRect().width,
+        span:segments[1].bottom-segments[0].top,
+        side:legs.map(([a,b])=>a.getBoundingClientRect().right<=b.getBoundingClientRect().left),
+        overflow:pairs.some(pair=>pair.scrollWidth>pair.clientWidth+1)};
+    });
+    assert.equal(result.width,Math.min(result.room,expected));
+    assert.deepEqual(result.side,[side,side]);
+    assert.equal(result.overflow,false);
+    if (size===20) assert.ok(result.span<=432,JSON.stringify(result));
+  }
+  await dialog.evaluate(el=>el.classList.remove('tour-flight-editing'));
+  assert.equal((await dialog.boundingBox()).width,1000);
+  await dialog.evaluate(el=>{
+    el.querySelector('.anex-pair-option:last-child').remove();
+    el.classList.add('tour-flight-editing');
+  });
+  assert.equal((await dialog.boundingBox()).width,1000);
+  // Read a different return while the first pair remains selected.
+  const list = page.locator('.anex-package-options');
+  await list.evaluate((el,html)=>{
+    const next = el.cloneNode(false);
+    next.innerHTML=html;
+    el.replaceWith(next);
+  },
+    Array.from({length:8},(_,i)=>row(i+1,i===4?other:inbound,prompt)).join(''));
+  const segment = page.locator('.at21-segment').filter({hasText:'SU 424'});
+  await segment.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+  const position = ()=>segment.evaluate(el=>{
+    const r = el.getBoundingClientRect(), box = document.querySelector('#modal-body').getBoundingClientRect();
+    return {top:r.top-box.top,space:box.bottom-r.bottom};
+  });
+  const painted = ()=>page.evaluate(()=>new Promise(resolve=>{
+    requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)));
+  }));
+  await painted();
+  const start = await position();
+  assert.ok(start.top>0 && start.space>0,JSON.stringify(start));
+  for (const width of [1120,1280]) {
+    await page.setViewportSize({width,height:720});
+    await painted();
+    const result = await position();
+    assert.ok(result.top>=0 && result.space>=0,JSON.stringify(result));
+    assert.equal(await list.locator('input:checked').inputValue(),'1');
+    if (width===1280) assert.ok(Math.abs(result.top-start.top)<=1);
+  }
+  await page.close();
+  console.log('PASS enlarged ANEX dialog and adjacent return segments');
+}
+
+(async()=>{
+  const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
+  try {
+    await enlargedDialog(browser);
+    await middle(browser);
+    for (const args of [[1280,720,16,true],[1440,900,16,true],[1280,720,20,false],
+                        [320,568,20,false],[390,844,24,false],[390,844,16,false],[430,932,16,false]]) await check(browser,...args);
+  } finally { await browser.close(); }
+})().catch(error=>{console.error(error);process.exitCode=1;});

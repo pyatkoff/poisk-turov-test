@@ -10,23 +10,28 @@ on:
       - '.github/workflows/collect-seo-core-hotel-review-dossier.yml'
       - 'scripts/deploy/seo_evidence_gate.py'
       - 'tests/seo_evidence_gate_test.py'
+      - 'tools/seo_xml_review/review_prices.php'
   workflow_run:
-    workflows: ['Bootstrap AnyTour data database']
+    workflows: ['Bootstrap AnyTour data database', 'Collect AnyTour tour observations']
     types: [completed]
   workflow_dispatch:
   schedule:
     - cron: '11 */6 * * *'
+    # Other UTC hours refresh XML cards only, with no second TOP500 dossier.
+    - cron: '11 1-5,7-11,13-17,19-23 * * *'
 
 permissions:
   contents: read
 
 concurrency:
   group: collect-seo-top500-hotel-review-dossier
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   collect:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    outputs:
+      xml_ready: ${{ steps.xml_prices.outcome }}
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' || (github.event.workflow_run.workflow_id == 346454799 && github.event.workflow_run.event == 'workflow_run' && github.event.workflow_run.conclusion == 'failure')
     permissions:
       contents: read
       actions: read
@@ -52,6 +57,7 @@ jobs:
           php -l v2/data/seo-core-hotel-cohort-source-v1.php >/dev/null
           php -l v2/seo-core-hotel-cohort-v1.php >/dev/null
           php tests/seo-core-hotel-cohort-smoke.php
+          php tests/seo-review-prices.php
 
       - name: Prepare SSH key
         if: steps.gate.outputs.run_collection == 'true'
@@ -71,7 +77,7 @@ jobs:
           ssh-keygen -y -f "$key" >/dev/null
 
       - name: Collect fresh production review dossier
-        if: steps.gate.outputs.run_collection == 'true'
+        if: steps.gate.outputs.run_collection == 'true' && steps.gate.outputs.xml_only != 'true' && (github.event_name != 'schedule' || github.event.schedule == '11 */6 * * *')
         env:
           HOST_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -85,7 +91,7 @@ jobs:
           scp "${opts[@]}" "$remote:/tmp/seo-top500-hotel-review-dossier.json" "$RUNNER_TEMP/seo-top500-hotel-review-dossier.json"
 
       - name: Fail closed unless all 500 records remain review-only
-        if: steps.gate.outputs.run_collection == 'true'
+        if: steps.gate.outputs.run_collection == 'true' && steps.gate.outputs.xml_only != 'true' && (github.event_name != 'schedule' || github.event.schedule == '11 */6 * * *')
         shell: bash
         run: |
           set -euo pipefail
@@ -128,9 +134,161 @@ jobs:
           PY
 
       - name: Upload review dossier artifact
-        if: steps.gate.outputs.run_collection == 'true'
+        if: steps.gate.outputs.run_collection == 'true' && steps.gate.outputs.xml_only != 'true' && (github.event_name != 'schedule' || github.event.schedule == '11 */6 * * *')
         uses: actions/upload-artifact@v4
         with:
           name: seo-top500-hotel-review-dossier
           path: ${{ runner.temp }}/seo-top500-hotel-review-dossier.json
           retention-days: 7
+
+      - name: Read current hotel offers for manual review only
+        if: steps.gate.outputs.run_collection == 'true' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' && github.run_attempt == 1
+        env:
+          HOST_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          python3 - <<'PY' > ids.txt
+          import json
+          rows=json.load(open("seo-top500-hotel-review-dossier.json"))["records"]
+          ids={r["data"]["search_state"]["hotel"]:r["data"]["search_state"]["country"] for r in rows}
+          assert len(ids)==500 and all(type(i) is int and i>0 and c in (1,4,8) for i,c in ids.items())
+          print(json.dumps(ids))
+          PY
+          cat > extract.php <<'PHP'
+          <?php
+          declare(strict_types=1);
+          ini_set('display_errors','0');
+          require_once 'seo-offer-snapshot-v1.php';
+          $ids=json_decode('__IDS__',true,512,JSON_THROW_ON_ERROR);
+          $db=v2_data_db();
+          $db->exec('START TRANSACTION READ ONLY');
+          $out=[];
+          $when=$db->query("SELECT NOW()")->fetchColumn();
+          $day=substr($when,0,10);
+          $keys=array_flip(['hotelId','hotelName','regionName','departureDate','nights','price','currency','observedAt','roomType','mealId','operatorId','hotelCategory','segmentFingerprint','hotelImage']);
+          foreach(array_chunk(array_keys($ids),50) as $chunk){
+              $params=implode(',',array_fill(0,count($chunk),'?'));
+              $q=$db->prepare("SELECT s.country_id,s.hotel_id,s.departure_id,d.name AS city,s.expires_at,s.offers_json
+                FROM seo_offer_snapshots s JOIN catalog_departures d ON d.id=s.departure_id
+                WHERE s.page_type='hotel' AND s.hotel_id IN ($params) AND s.expires_at>NOW()
+                AND s.currency='RUB' AND s.offer_count>0 ORDER BY s.hotel_id,s.departure_id");
+              $q->execute($chunk);
+              while($r=$q->fetch(PDO::FETCH_ASSOC)){
+                  $id=(int)$r['hotel_id'];
+                  if((int)$r['country_id']!==$ids[$id]||(int)$r['departure_id']<=0)continue;
+                  foreach(json_decode($r['offers_json'],true,512,JSON_THROW_ON_ERROR) as $o){
+                      if(($o['hotelId']??0)!==$id||($o['adults']??0)!==2||($o['childrenCount']??-1)!==0||($o['currency']??'')!=='RUB')continue;
+                      $date=$o['departureDate']??'';
+                      $dt=DateTimeImmutable::createFromFormat('!Y-m-d',$date);
+                      if(!$dt||$dt->format('Y-m-d')!==$date||$date<$day||$o['nights']<1||$o['nights']>28||$o['price']<=0)continue;
+                      if(isset($out[$id]) && $out[$id]['price']<=$o['price'])continue;
+                      $out[$id]=array_intersect_key($o,$keys)+['city'=>$r['city'],'departureId'=>(int)$r['departure_id'],'expires'=>$r['expires_at']];
+                  }
+              }
+          }
+          $items=[];
+          foreach(array_chunk(array_values($out),50) as $chunk){
+              foreach(v2_seo_enrich_offer_prices($chunk,30) as $o){
+                  $o['imageUrlPresent']=v2_seo_offer_image_url($o)!==null;
+                  unset($o['hotelImage'],$o['segmentFingerprint']);
+                  $o['history']=array_intersect_key($o['priceIntelligence']??[],array_flip(['observedDays','historyReady','historicalLowPrice','medianDailyPrice','referencePrice','referenceDate','showPromoDrop']));
+                  unset($o['priceIntelligence']);
+                  $items[]=$o;
+              }
+          }
+          $db->rollBack();
+          echo json_encode(['asOf'=>$when,'reviewOnly'=>true,'items'=>$items],JSON_THROW_ON_ERROR);
+          PHP
+          php -l extract.php
+          sed "s/__IDS__/$(cat ids.txt)/" extract.php | ssh -i "$RUNNER_TEMP/anytoour_key" -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15 "$USER_VALUE@$HOST_VALUE" 'cd "$HOME/www/anytoour.ru" && php -d display_errors=0' > offers.json
+          python3 - <<'PY'
+          import json
+          data=json.load(open("offers.json"))
+          offers=data["items"]
+          ids=json.load(open('ids.txt'))
+          assert data["reviewOnly"] and len({o["hotelId"] for o in offers})==len(offers)
+          assert all(str(o['hotelId']) in ids and o['price']>0 and o['currency']=='RUB' for o in offers)
+          print("TOP500 review snapshot",data['asOf'],len(offers),"indexation=0")
+          PY
+      - name: Save separate private review evidence
+        if: steps.gate.outputs.run_collection == 'true' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' && github.run_attempt == 1
+        uses: actions/upload-artifact@v4
+        with:
+          name: seo-top500-review-offers
+          path: ${{ runner.temp }}/offers.json
+          retention-days: 3
+
+      - name: Refresh XML hotel PRICE series (private review only)
+        if: steps.gate.outputs.run_collection == 'true' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || (github.event_name == 'workflow_run' && steps.gate.outputs.xml_only == 'true') || (github.event_name == 'workflow_dispatch' && github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff'))
+        id: xml_prices
+        env:
+          HOST_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsS --max-time 40 --max-filesize 12000000 https://app.anytoour.ru/feed/hotel-posts-all.xml -o hotel-all.xml
+          python3 - <<'PY' > hotel-ids.json
+          import json,re,xml.etree.ElementTree as ET
+          raw=open('hotel-all.xml','rb').read()
+          if b'<!' + b'DOCTYPE' in raw.upper() or b'\x00' in raw: raise ValueError('unsupported XML')
+          offers=[o.attrib['id'] for o in ET.fromstring(raw).findall('./shop/offers/offer')]
+          assert len(offers)==len(set(offers)) and all(re.fullmatch(r'(tg|max)_[1-9][0-9]{0,8}',x) for x in offers)
+          ids=sorted({int(x.split('_')[1]) for x in offers})
+          assert 1<=len(ids)<=2500
+          print(json.dumps(ids))
+          PY
+          cp "$GITHUB_WORKSPACE/tools/seo_xml_review/review_prices.php" exact.php
+          php -l exact.php
+          sed "s/__IDS__/$(cat hotel-ids.json)/" exact.php | timeout 180 ssh -i "$RUNNER_TEMP/anytoour_key" -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15 "$USER_VALUE@$HOST_VALUE" 'cd "$HOME/www/anytoour.ru" && php -d display_errors=0' > xml-price.json
+          python3 - <<'PY'
+          import json
+          d=json.load(open('xml-price.json'))
+          assert d['reviewOnly'] and d['ids']==json.load(open('hotel-ids.json'))
+          assert len({o['hotelId'] for o in d['items']})==len(d['items'])
+          for o in d['items']:
+              assert o['hotelId'] in d['ids'] and o['price']>0 and o['departureId']==1
+              assert all(x['minPrice']>0 and x['date']<=d['asOf'][:10] for x in o['series'])
+          print('Daily table through',d['latestDaily'],'observation hotels',d['observationHotels'],
+                'last price',max((o['priceDate'] for o in d['items']),default=None))
+          print('Archive only',sum(o['archiveOnly'] for o in d['items']))
+          print('XML PRICE',len(d['ids']),len(d['items']),sum(bool(o['series']) for o in d['items']))
+          PY
+      - name: Save XML price history without publishing routes
+        if: steps.xml_prices.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: seo-xml-price-history
+          path: ${{ runner.temp }}/xml-price.json
+          retention-days: 3
+
+  xml-review:
+    needs: collect
+    if: needs.collect.outputs.xml_ready == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: seo-xml-price-history
+          path: ${{ runner.temp }}/hotel-review
+      - name: Build private noindex pages from fresh PRICE and current Search3 profiles
+        run: |
+          cd "$RUNNER_TEMP/hotel-review"
+          python3 "$GITHUB_WORKSPACE/tools/seo_xml_review/build_review.py"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seo-xml-review-pages
+          path: ${{ runner.temp }}/hotel-review/review/
+          if-no-files-found: error
+          retention-days: 3

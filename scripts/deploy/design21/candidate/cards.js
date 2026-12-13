@@ -1,0 +1,668 @@
+/* Preserve the reader's position during progressive results. Never change
+   ranking, the displayed inventory, data or the focus owned by the page. */
+(() => {
+  'use strict';
+  const cards = document.getElementById('cards');
+  if (!cards || !window.ResizeObserver) return;
+  // ANEX keeps its calculation separately. The generic fallback cannot
+  // distinguish an unselected flight from a quote the user can reopen.
+  const selection = '.current-card-selection[data-selected-key^="anex%3A"]';
+  function describeSelection(panel) {
+    const button = panel.querySelector('[data-card-selection="true"][data-action="offer"]');
+    if (button?.dataset.key !== panel.dataset.selectedKey) return;
+    // The heading already has a flex gap. A literal separator would
+    // start a new line when the hotel wraps below the selection label.
+    const hotel = panel.querySelector('.card-selection-copy > strong > .card-selection-hotel');
+    if (hotel?.childNodes.length === 1 && hotel.firstChild.nodeType === Node.TEXT_NODE &&
+        hotel.firstChild.data.startsWith('· ')) {
+      hotel.firstChild.deleteData(0, 2);
+    }
+    // The search amount can coexist with a different quote in the dialog.
+    // Only clarify the two generic labels. Keep specific statuses intact.
+    const price = panel.querySelector('.card-selection-price');
+    const caption = price?.querySelector(':scope > span');
+    const status = price?.querySelector(':scope > small');
+    if (caption?.textContent === 'Цена и условия требуют проверки' &&
+        status?.textContent === 'Цена из выдачи · требует проверки' &&
+        !caption.childElementCount && !status.childElementCount &&
+        price.querySelector(':scope > strong')?.textContent.includes('₽')) {
+      price.classList.add('at21-search-price');
+      caption.textContent = 'Цена из поиска';
+      status.textContent = 'Проверка цены и условий — в\u00a0деталях';
+    }
+    const line = panel.querySelector('.card-selection-trip > p:last-child');
+    if (line && !line.childElementCount && line.textContent === 'Рейс пока не выбран') {
+      line.textContent = 'Перелёт — в деталях тура';
+    }
+  }
+
+  // Results can replace whole cards or just the selection on dialog close.
+  let placed;
+  cards.querySelectorAll(selection).forEach(describeSelection);
+  new MutationObserver(records => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (node.nodeType !== 1) continue;
+        if (node.matches(selection)) describeSelection(node);
+        else if (node.matches('article.hotel-card')) node.querySelectorAll(selection).forEach(describeSelection);
+      }
+    }
+    // A gallery close rebuilds the selection without another offer click.
+    // Carry the layout only across a replacement in this mutation batch.
+    if (placed && !cards.contains(placed.panel)) {
+      const previous = placed;
+      const {panel, anchor} = previous;
+      if (previous.bar) summary.classList.remove('at21-brief');
+      placed = null;
+      if ((previous.captionOnly || panel.classList.contains('at21-resume')) &&
+          panel.dataset.selectedKey === anchor.key) {
+        placeResume(anchor, previous);
+      }
+    }
+  }).observe(cards, {childList:true, subtree:true});
+
+  const mobile = matchMedia('(max-width:760px)');
+  // On narrow screens a wrapped summary can be taller than half its
+  // width. Use its aspect ratio so hiding browser chrome won't pin it
+  // back over the selection. Mobile results also have an edit action below.
+  const summary = document.getElementById('compact-search');
+  if (summary) {
+    new ResizeObserver(() => {
+      const height = summary.offsetHeight;
+      summary.classList.toggle('at21-tall', mobile.matches && height > summary.offsetWidth / 2);
+      // A route or font can wrap without a scroll or window resize.
+      const filters = document.getElementById('filter-panel');
+      if (filters) filters.style.setProperty('--at21-summary-height', height + 'px');
+      refitAbovePhoto();
+    }).observe(summary);
+  }
+
+  let opened, returned;
+  let prior, lastY = scrollY, lastMove = -Infinity;
+  // Never start a correction during a swipe. Our own instant scroll can also
+  // emit a scroll event between two profile batches, so remember its destination.
+  window.addEventListener('scroll', () => {
+    if (lastY === scrollY) return;
+    lastY = scrollY;
+    lastMove = performance.now();
+    // On a width change the browser may anchor the hotel before resize fires.
+    // Let refitAbovePhoto check the edge of the selection in that case.
+    if (placed?.fit && placed.anchor.width === innerWidth && scrollY !== placed.fit.scroll) {
+      const {panel, fit} = placed;
+      if (fit.single && Math.abs(panel.getBoundingClientRect().bottom - fit.edge) <= 1) fit.scroll = scrollY;
+      else placed.fit = null;
+    }
+    if (placed?.bar) {
+      const rect = placed.action.getBoundingClientRect();
+      if (rect.bottom <= 0 || rect.top >= placed.bar || placed.anchor.url !== location.search) restoreBar();
+    }
+    // Native anchoring may change scrollY after resize while leaving the
+    // panel exactly where it was. Only release it if the reader moved.
+    if (returned?.desktop && returned.width === innerWidth) {
+      const box = selectedBox(returned);
+      if (!box || Math.abs(box.rect.top - returned.currentTop) > 1) returned = null;
+    }
+  }, {passive:true});
+
+  // The host restores the card's old Y on popstate. After rotation the
+  // selection can fall outside the viewport in either direction.
+  const landscape = matchMedia('(orientation: landscape)');
+  cards.addEventListener('click', event => {
+    const entry = event.target.closest('[data-card-entry="true"], [data-card-selection="true"]')
+      ?.closest('article.hotel-card');
+    if (placed?.bar && entry && entry.id !== placed.anchor.id) restoreBar();
+    if (entry) {
+      opened = {id:entry.id, url:location.search, width:innerWidth, entry:true};
+      return;
+    }
+    const button = event.target.closest('[data-action="hotel-details"], [data-action="all-offers"]');
+    const card = button?.closest('article.hotel-card');
+    const wide = landscape.matches;
+    if (card && !mobile.matches && matchMedia('(pointer: fine)').matches) {
+      opened = {id:card.id, url:location.search, desktop:true};
+      return;
+    }
+    // Landscape phones can use the desktop layout. Require touch input
+    // there and a mobile portrait viewport on return.
+    opened = card && (wide ? matchMedia('(pointer: coarse)').matches : mobile.matches)
+      ? {id:card.id, url:location.search, width:innerWidth, wide} : null;
+  }, true);
+
+  // The standard header can return as soon as it no longer covers the action.
+  function restoreBar() {
+    summary.classList.remove('at21-brief');
+    placed.bar = 0;
+  }
+
+  // A mobile header can scroll away only if editing is still available below.
+  function canReleaseBar() {
+    return mobile.matches && summary?.matches('body.mobile-results > .compact-search') &&
+      getComputedStyle(summary).position === 'sticky' &&
+      !!document.querySelector('.mobile-bottom [data-action="top"]')?.offsetHeight;
+  }
+
+  function tryBrief(top, actionTop, previousBar) {
+    if (mobile.matches ? !canReleaseBar() :
+        !summary?.classList.contains('compact-search') || getComputedStyle(summary).position !== 'fixed') return 0;
+    summary.classList.add('at21-brief');
+    if ((previousBar && mobile.matches) || summary.getBoundingClientRect().bottom <= actionTop) return previousBar || top;
+    summary.classList.remove('at21-brief');
+    return 0;
+  }
+
+  // If even the compact header covers the last row, use the space above
+  // a tall desktop photo. Never cover the image controls or grow the card.
+  function abovePhoto(panel, action, top, bottom, preferredTop) {
+    if (mobile.matches || !top || !summary?.matches('.compact-search') ||
+        getComputedStyle(summary).position !== 'fixed' ||
+        panel.parentElement.matches('.compact-gallery')) return false;
+    const photos = panel.nextElementSibling;
+    if (!photos?.matches('.hotel-photos')) return false;
+    const missing = photos.classList.contains('photo-unavailable');
+    if (missing !== panel.parentElement.classList.contains('no-hotel-photo')) return false;
+    const image = photos.querySelector(':scope > .hotel-image-wrap');
+    if (!image) return false;
+    const frame = image.getBoundingClientRect();
+    const button = action.getBoundingClientRect();
+    const covered = Math.max(0, top - frame.top);
+    const spare = Math.min(frame.height - 200, bottom - frame.top) - covered - button.height - 16;
+    if (frame.top < 0 || frame.width < button.width + 16 || spare < 0) return false;
+    // On a blank placeholder, allow a small scroll before the header reaches
+    // the action. Keep the full image area available on real galleries.
+    const extra = preferredTop == null ? (missing ? button.height : 0) : preferredTop - frame.top - covered - 8;
+    const gap = covered + Math.min(spare, Math.max(0, extra));
+    const space = gap + button.height + 16;
+    // The score shares the heading row with the hotel name. Only borrow
+    // empty space in this column, without making the row taller.
+    const score = panel.parentElement.querySelector(':scope > .hotel-info-top > .rating-block');
+    if (score?.previousElementSibling) {
+      const badge = score.getBoundingClientRect();
+      const room = score.previousElementSibling.getBoundingClientRect().bottom - badge.bottom;
+      const offset = Math.max(0, Math.min(room, top + 8 - badge.top));
+      score.style.setProperty('--at21-score-offset', offset + 'px');
+    }
+    photos.style.setProperty('--at21-space', space + 'px');
+    panel.style.setProperty('--at21-x', (frame.left + (frame.width - button.width) / 2 - button.left) + 'px');
+    panel.style.setProperty('--at21-y', (frame.top + gap + 8 - button.top) + 'px');
+    panel.classList.add('at21-above-photo');
+    const after = image.getBoundingClientRect();
+    const placedButton = action.getBoundingClientRect();
+    if (Math.abs(after.bottom - frame.bottom) <= 1 && placedButton.top >= top &&
+        placedButton.bottom <= after.top && placedButton.left >= after.left && placedButton.right <= after.right) return true;
+    panel.classList.remove('at21-above-photo');
+    return false;
+  }
+
+  // At large text sizes the search price can look like the confirmed
+  // quote when only the lower part of the selection is on screen.
+  function showPriceCaption(panel, top, bottom, preserveOrder) {
+    const price = panel.querySelector(':scope > .at21-search-price');
+    if (!price || price.children.length !== 3) return false;
+    const [caption, amount, note] = price.children;
+    const box = price.getBoundingClientRect();
+    // During a gallery repaint only an equivalent selection can keep
+    // its layout while the host is restoring the scroll position.
+    if (!preserveOrder && (box.top >= top || box.bottom > bottom ||
+        box.top + note.getBoundingClientRect().height < top)) return false;
+    price.classList.add('at21-caption-last');
+    if (Math.abs(price.getBoundingClientRect().height - box.height) > 1 ||
+        (!preserveOrder && (amount.getBoundingClientRect().top < top || caption.getBoundingClientRect().bottom > bottom))) {
+      price.classList.remove('at21-caption-last');
+      return false;
+    }
+    return true;
+  }
+
+  // Entry through "Номера и цены" can leave only the tail of the
+  // selection visible. Keep the hotel anchored and use that space.
+  function placeResume(anchor, previous) {
+    if (anchor.url !== location.search || anchor.width !== innerWidth ||
+        document.querySelector('dialog[open], #filter-panel.open')) return;
+    const card = document.getElementById(anchor.id);
+    const panel = card?.querySelector(selection);
+    const action = panel?.querySelector('[data-card-selection="true"][data-action="offer"]');
+    if (!action || !cards.contains(panel) || action.dataset.key !== anchor.key ||
+        panel.dataset.selectedKey !== anchor.key || panel.classList.contains('at21-room')) return;
+    // The host can reuse this panel after reopening the same offer.
+    panel.classList.remove('at21-above-photo');
+    const before = panel.getBoundingClientRect();
+    // During a full repaint the hotel can briefly sit above the viewport.
+    // Keep the existing order for an equivalent panel until layout settles.
+    const preserve = previous && Math.abs(before.height - previous.height) <= 1;
+    const header = document.getElementById('compact-search')?.getBoundingClientRect();
+    const top = header?.top <= 0 ? Math.max(0, header.bottom) : 0;
+    const button = action.getBoundingClientRect();
+    if (!preserve && before.bottom <= 0) return;
+    const footer = document.querySelector('.mobile-bottom')?.getBoundingClientRect();
+    const bottom = footer?.height ? Math.min(innerHeight, footer.top) : innerHeight;
+    if (preserve ? previous.captionOnly : button.top >= top) {
+      if (showPriceCaption(panel, top, bottom, preserve && previous.captionLast)) {
+        placed = {panel, anchor, height:before.height, captionOnly:true, captionLast:true};
+      }
+      return;
+    }
+    panel.classList.add('at21-resume');
+    let after = action.getBoundingClientRect();
+    // When only a sliver of the selection is visible, use one button's
+    // worth of the photo. Keep the title and the rest of the list still.
+    const partial = before.bottom > top && after.top < top && (after.top < 0 || !canReleaseBar());
+    const frame = (preserve ? previous.compact : partial) && mobile.matches &&
+      !card.matches('.compact-gallery,.no-hotel-photo') &&
+      panel.nextElementSibling?.matches('.hotel-photos:not(.photo-unavailable)') &&
+      panel.nextElementSibling.querySelector(':scope > .hotel-image-wrap');
+    if (frame) {
+      const end = frame.getBoundingClientRect().bottom;
+      panel.classList.add('at21-room');
+      const photo = frame.getBoundingClientRect();
+      after = action.getBoundingClientRect();
+      if (Math.abs(photo.bottom - end) > 1 || photo.height < 110 || after.bottom > photo.top) {
+        panel.classList.remove('at21-room', 'at21-resume');
+        return;
+      }
+    }
+    if ((!preserve && ((mobile.matches && after.top < 0) || after.bottom > bottom)) ||
+        (!frame && Math.abs(panel.getBoundingClientRect().height - before.height) > 1)) {
+      panel.classList.remove('at21-room', 'at21-resume');
+      return;
+    }
+    let bar = 0, above = false;
+    if (preserve && mobile.matches ? previous.bar : after.top < top) {
+      if (after.top >= 0 || mobile.matches) bar = tryBrief(top, after.top, preserve && previous.bar);
+      if (!bar) {
+        above = abovePhoto(panel, action, top, bottom);
+        if (!above && !preserve) {
+          panel.classList.remove('at21-room', 'at21-resume');
+          return;
+        }
+      }
+    }
+    const edge = bar ? Math.max(0, summary.getBoundingClientRect().bottom) : top;
+    const captionLast = showPriceCaption(panel, edge, bottom, preserve && previous.captionLast);
+    placed = {panel, anchor, height:before.height, compact:!!frame, bar, above, action, captionLast};
+    if (above) placed.fit = {
+      scroll:scrollY, header:top, y:action.getBoundingClientRect().top,
+      edge:panel.getBoundingClientRect().bottom
+    };
+    // Closing the gallery can move the card in either direction for one
+    // frame. Recheck desktop clearance at the restored scroll position.
+    if (preserve && !mobile.matches && (previous.bar || previous.above || after.top < top)) {
+      const pending = placed;
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        if (placed !== pending || !cards.contains(panel) || anchor.url !== location.search ||
+            anchor.width !== innerWidth || panel.dataset.selectedKey !== anchor.key ||
+            document.querySelector('dialog[open], #filter-panel.open')) return;
+        if (pending.bar) restoreBar();
+        placed = null;
+        panel.classList.remove('at21-resume', 'at21-above-photo');
+        placeResume(anchor);
+      }));
+    }
+  }
+
+  function selectedBox(anchor) {
+    if (returned !== anchor || anchor.url !== location.search ||
+        document.querySelector('dialog[open], #filter-panel.open')) return;
+    const card = document.activeElement?.closest('#cards article.hotel-card');
+    const panel = card?.querySelector('.current-card-selection[data-selected-key]');
+    if (card?.id !== anchor.id || !panel || panel.dataset.selectedKey !== anchor.key) return;
+    const header = document.getElementById('compact-search')?.getBoundingClientRect();
+    const footer = document.querySelector('.mobile-bottom')?.getBoundingClientRect();
+    const top = header?.top <= 0 ? Math.max(0, header.bottom) : 0;
+    const bottom = footer?.height ? Math.min(innerHeight, footer.top) : innerHeight;
+    const rect = panel.getBoundingClientRect();
+    if (!rect.height || bottom <= top) return;
+    return {top, bottom, rect, visible:rect.top >= top - 1 && rect.bottom <= bottom + 1};
+  }
+
+  function revealSelection(anchor) {
+    const box = selectedBox(anchor);
+    if (!box || box.visible) return;
+    const {top,bottom,rect} = box;
+    const pad = Math.min(12, Math.max(0, (bottom - top - rect.height) / 2));
+    window.scrollBy({top:rect.top - top - pad, behavior:'instant'});
+    lastY = scrollY;
+  }
+
+  window.addEventListener('popstate', () => {
+    returned = null;
+    if (!opened || document.querySelector('dialog[open]')) return;
+    const anchor = opened;
+    opened = null;
+    if (anchor.entry) {
+      anchor.key = document.getElementById(anchor.id)?.querySelector(selection)?.dataset.selectedKey;
+      if (!anchor.key) return;
+      // app.js registers first and restores scroll in its frame callback.
+      // Measure after that callback, before painting the old button position.
+      returned = anchor;
+      requestAnimationFrame(()=>{
+        if (returned !== anchor) return;
+        placeResume(anchor);
+        returned = null;
+      });
+      return;
+    }
+    // Let the host finish its own return first. Only a fully visible
+    // desktop selection is a reading position worth retaining on resize.
+    if (anchor.desktop) {
+      const panel = document.getElementById(anchor.id)?.querySelector(selection);
+      if (!panel) return;
+      anchor.key = panel.dataset.selectedKey;
+      returned = anchor;
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        if (returned !== anchor) return;
+        const box = selectedBox(anchor);
+        if (!box?.visible) { returned = null; return; }
+        Object.assign(anchor,{width:innerWidth, originalTop:box.rect.top, currentTop:box.rect.top});
+      }));
+      return;
+    }
+    if (landscape.matches === anchor.wide || innerWidth === anchor.width) return;
+    if (anchor.wide && !mobile.matches) return;
+    const panel = document.getElementById(anchor.id)?.querySelector('.current-card-selection');
+    if (!panel?.dataset.selectedKey) return;
+    anchor.key = panel.dataset.selectedKey;
+    returned = anchor;
+    requestAnimationFrame(() => {
+      if (landscape.matches !== anchor.wide) revealSelection(anchor);
+    });
+  });
+  // Keep the same target under a wrapping header until the reader scrolls.
+  // Measure the unmodified photo and reuse the original Y whenever it fits.
+  function refitAbovePhoto() {
+    if (!placed?.above && !placed?.fit) return;
+    const {anchor, panel, action, fit, above} = placed;
+    const resized = anchor.width !== innerWidth;
+    if (!resized && !fit) return;
+    const top = summary.getBoundingClientRect().bottom;
+    if (!resized && fit.header === top) return;
+    // Earlier hotels and the selection itself can rewrap. The boundary
+    // between the selection and the photo stays put under native anchoring.
+    let edge = panel.getBoundingClientRect().bottom;
+    const anchored = resized && fit && Math.abs(edge - fit.edge) <= 1;
+    panel.classList.remove('at21-above-photo');
+    placed.above = false;
+    // Stacking the columns changes both the scroll offset and the panel
+    // edge. Follow only the same visible choice until the first gesture.
+    const single = mobile.matches;
+    const follow = resized && fit && !fit.interacted && (single || fit.single);
+    if (!fit || (!follow && !anchored && scrollY !== fit.scroll) ||
+        (single && fit.interacted) || anchor.url !== location.search ||
+        !cards.contains(panel) || panel.parentElement.id !== anchor.id || !panel.contains(action) ||
+        panel.dataset.selectedKey !== anchor.key || action.dataset.key !== anchor.key ||
+        document.querySelector('dialog[open], #filter-panel.open, #search-form:not([hidden])')) {
+      placed.fit = null;
+      return;
+    }
+    if (follow) {
+      const footer = document.querySelector('.mobile-bottom')?.getBoundingClientRect();
+      const bottom = footer?.height ? Math.min(innerHeight, footer.top) : innerHeight;
+      const boundary = Math.max(0, top);
+      const button = action.getBoundingClientRect();
+      const room = bottom - boundary - button.height;
+      if (!button.height || !button.width || room < 0) {
+        placed.fit = null;
+        return;
+      }
+      if (button.top < boundary || button.bottom > bottom) {
+        // Show the offer with its action when it fits, otherwise keep
+        // the last rows and the whole button clear of the bottom bar.
+        const pad = Math.min(8, room / 2);
+        const offset = button.top - panel.getBoundingClientRect().top;
+        const y = Math.min(boundary + pad + offset, bottom - pad - button.height);
+        window.scrollBy({top:button.top - y, behavior:'instant'});
+        lastY = scrollY;
+        edge = panel.getBoundingClientRect().bottom;
+      }
+      fit.single = single;
+    }
+    // A direct width jump can rewrap earlier hotels without native anchoring.
+    // Recover the visible photo boundary only if the whole selection slipped
+    // above the viewport and the reader hasn't interacted since the return.
+    if (!follow && resized && above && !fit.interacted && edge < 0 && fit.edge >= 0 &&
+        scrollY === fit.scroll && top > 0 && action.getBoundingClientRect().height) {
+      window.scrollBy({top:edge - fit.edge, behavior:'instant'});
+      lastY = scrollY;
+      edge = panel.getBoundingClientRect().bottom;
+    }
+    // The column may be too short for just one layout. Retain the preferred
+    // position while the same selection and scroll position are current.
+    anchor.width = innerWidth;
+    fit.header = top;
+    fit.scroll = scrollY;
+    fit.edge = edge;
+    // With filters closed, use the available photo space on either side of the breakpoint.
+    if (action.getBoundingClientRect().top < top) {
+      const footer = document.querySelector('.mobile-bottom')?.getBoundingClientRect();
+      const bottom = footer?.height ? Math.min(innerHeight, footer.top) : innerHeight;
+      placed.above = abovePhoto(panel, action, top, bottom, fit.y);
+    }
+  }
+
+  // A split desktop window can change the height of every earlier card
+  // without changing orientation. Track only width, until the reader moves.
+  window.addEventListener('resize', () => {
+    refitAbovePhoto();
+    if (placed?.bar && placed.anchor.width !== innerWidth) restoreBar();
+    // A different width can put the price and action on the same row.
+    if (placed?.compact && placed.anchor.width !== innerWidth) {
+      placed.panel.classList.remove('at21-room');
+      placed.compact = false;
+    }
+    const anchor = returned;
+    if (!anchor?.desktop || !anchor.width || anchor.width === innerWidth) return;
+    const box = selectedBox(anchor);
+    if (!box || box.rect.height > box.bottom - box.top) { returned = null; return; }
+    const y = Math.max(box.top, Math.min(anchor.originalTop, box.bottom - box.rect.height));
+    if (Math.abs(box.rect.top - y) > 1) {
+      window.scrollBy({top:box.rect.top - y, behavior:'instant'});
+      lastY = scrollY;
+    }
+    anchor.width = innerWidth;
+    anchor.currentTop = y;
+  });
+  // Follow the selection once back to the opening orientation, unless
+  // a gesture has already taken priority.
+  landscape.addEventListener('change', () => {
+    if (!returned || returned.desktop || landscape.matches !== returned.wide) return;
+    const anchor = returned;
+    requestAnimationFrame(() => {
+      if (landscape.matches === anchor.wide) revealSelection(anchor);
+      if (returned === anchor) returned = null;
+    });
+  });
+  for (const type of ['pointerdown','wheel','touchstart']) {
+    window.addEventListener(type, () => {
+      returned = null;
+      if (placed?.fit) {
+        if (innerWidth <= 1100) placed.fit = null;
+        else placed.fit.interacted = true;
+      }
+    }, {capture:true, passive:true});
+  }
+
+  const byPrice = () => document.getElementById('sort')?.value === 'price' &&
+    document.getElementById('mobile-sort')?.value === 'price';
+  const reset = () => { prior = null; };
+  window.addEventListener('popstate', reset);
+  document.addEventListener('submit', reset, true);
+  document.addEventListener('change', event => {
+    if (event.target.matches('#sort, #mobile-sort, #filter-panel input')) reset();
+  }, true);
+
+  function measure() {
+    const price = byPrice();
+    if (!mobile.matches && !price) return null;
+    const bounds = cards.getBoundingClientRect();
+    if (!bounds.height) return null;
+    const ids = [], missing = new Map(), rows = new Map(), compact = new Set();
+    for (const card of cards.children) {
+      if (!card.matches('article.hotel-card')) continue;
+      ids.push(card.id);
+      if (price) {
+        const rect = card.getBoundingClientRect();
+        rows.set(card.id, {top:rect.top + scrollY, bottom:rect.bottom + scrollY});
+      }
+      if (!mobile.matches) continue;
+      if (card.classList.contains('compact-gallery')) compact.add(card.id);
+      if (!card.classList.contains('no-hotel-photo')) continue;
+      const strip = card.querySelector('.hotel-photos.photo-unavailable');
+      if (!strip) continue;
+      const rect = strip.getBoundingClientRect();
+      missing.set(card.id, {bottom:rect.bottom + scrollY, height:rect.height});
+    }
+    const pending = !!document.querySelector('#search-status:not([hidden]) [data-action="stop-search"]');
+    const header = summary && getComputedStyle(summary).top !== 'auto' ? summary.getBoundingClientRect().height : 0;
+    const footer = document.querySelector('.mobile-bottom')?.getBoundingClientRect().height || 0;
+    return {missing, ids, rows, pending, compact, header, footer, width:bounds.width, url:location.search,
+            top:bounds.top + scrollY, bottom:bounds.bottom + scrollY};
+  }
+
+  // If only the lower edge of a placeholder remains below the sticky header,
+  // keep that edge fixed. Never scroll its visible centre out of view.
+  const pastPhoto = (strip, top) => strip && strip.bottom - strip.height / 2 <= top;
+
+  // A placeholder already being read becomes a thumbnail in the same slot.
+  // Carry this choice across fresh markup for that result, never to new hotels.
+  function keepVisiblePhotos(records) {
+    if (!mobile.matches || !prior || prior.url !== location.search) return;
+    const top = lastY + (lastY > prior.top ? prior.header : 0);
+    const end = lastY + innerHeight - prior.footer;
+    for (const record of records) for (const card of record.addedNodes) {
+      if (card.nodeType !== 1 || !card.matches('article.hotel-card:not(.no-hotel-photo)')) continue;
+      const old = prior.missing.get(card.id);
+      if (prior.compact.has(card.id) ||
+          (old && !pastPhoto(old, top) && old.bottom - old.height / 2 < end)) {
+        card.classList.add('compact-gallery');
+      }
+    }
+  }
+
+  // Check rows independently so unrelated height changes cannot cancel out.
+  function rowGrowth(before, after, id, readingTop) {
+    const old = before.rows.get(id), row = after.rows.get(id);
+    const strip = before.missing.get(id);
+    let extra = 0;
+    if (strip && !after.missing.has(id) && !after.compact.has(id)) {
+      if (!pastPhoto(strip, readingTop)) return null;
+      const gallery = document.getElementById(id)?.querySelector('.hotel-photos:not(.photo-unavailable)');
+      if (!gallery) return null;
+      extra = gallery.getBoundingClientRect().height - strip.height;
+      if (extra <= 0) return null;
+    }
+    const change = (row.bottom - row.top) - (old.bottom - old.top);
+    return Math.abs(change - extra) <= 1 ? extra : null;
+  }
+
+  // A single results batch can insert hotels and fill in missing photos.
+  // Only follow a stable prefix of the old list through the reading point.
+  function batchShift(before, after, readingTop, startY) {
+    if (!before.pending || !before.rows.size || !after.rows.size ||
+        before.rows.size !== before.ids.length || after.rows.size !== after.ids.length) return 0;
+    const bar = document.querySelector('.mobile-bottom')?.getBoundingClientRect();
+    const end = startY + (bar?.height ? Math.min(bar.top, innerHeight) : innerHeight);
+    const middle = (readingTop + end) / 2;
+    const focus = document.activeElement?.closest('#cards article.hotel-card')?.id;
+    let anchor;
+    for (const [id, row] of before.rows) {
+      if (row.bottom <= readingTop || row.top >= end) continue;
+      if (id === focus) { anchor = id; break; }
+      // In a gap, keep the preceding visible row as the reading point.
+      if (row.top <= middle) anchor = id;
+    }
+    if (!anchor || anchor === before.ids[0] || !after.rows.has(anchor)) return 0;
+    let kept = 0, inserted = 0, growth = 0;
+    for (const [index,id] of after.ids.entries()) {
+      if (id === anchor) break;
+      if (before.rows.has(id)) {
+        if (id !== before.ids[kept++]) return 0;
+        const extra = rowGrowth(before, after, id, readingTop);
+        if (extra === null) return 0;
+        growth += extra;
+      } else {
+        inserted += after.rows.get(after.ids[index+1]).top - after.rows.get(id).top;
+      }
+    }
+    if (before.ids[kept] !== anchor) return 0;
+    // When the reader is already below the anchor's own photo, preserve
+    // the text and action beneath it, not the off-screen top of the card.
+    const own = pastPhoto(before.missing.get(anchor), readingTop)
+      ? rowGrowth(before, after, anchor, readingTop) : 0;
+    if (own === null || !(inserted || growth || own)) return 0;
+    const shift = after.rows.get(anchor).top - before.rows.get(anchor).top;
+    const listMove = after.top - before.top;
+    if (Math.abs(shift - listMove - inserted - growth) > 1) return 0;
+
+    // The last batch may also collapse the progress banner. Depending on frame
+    // timing, native scroll anchoring may already have absorbed that movement.
+    const nativeMove = scrollY - startY;
+    const finished = !after.pending && listMove < 0;
+    if (Math.abs(listMove) > 1 && !finished) return 0;
+    // Restoring keyboard focus may round the scroll offset by one CSS pixel.
+    const rounded = focus === anchor && Math.abs(nativeMove) <= 1;
+    if (nativeMove && !rounded && !(finished && Math.abs(nativeMove - listMove) <= 1)) return 0;
+    return shift + own - nativeMove;
+  }
+
+  const layout = new ResizeObserver(() => {
+    const before = prior;
+    prior = measure();
+    // A focus restore or native scroll anchor may have already handled this
+    // resize. Do not compete with a move, navigation, dialog or new result set.
+    if (!prior || !before || prior.width !== before.width ||
+        prior.url !== before.url ||
+        document.querySelector('dialog[open], #filter-panel.open, #search-form:not([hidden])')) return;
+
+    // The sticky search summary can fully cover a strip with positive viewport Y.
+    const header = document.getElementById('compact-search')?.getBoundingClientRect();
+    const covered = header?.top <= 0 ? Math.max(0, header.bottom) : 0;
+    if (prior.ids.join(',') !== before.ids.join(',')) {
+      const startY = before.startY ?? lastY;
+      if (startY <= before.top || startY >= before.bottom ||
+          performance.now() - (before.lastMove ?? lastMove) < 100) return;
+      const shift = batchShift(before, prior, startY + covered, startY);
+      if (shift > 1) {
+        window.scrollBy({top:shift,behavior:'instant'});
+        lastY = scrollY;
+      }
+      return;
+    }
+    if (!before.missing.size || Math.abs(prior.top - before.top) > 1 ||
+        lastY <= before.top || lastY >= before.bottom || lastY !== scrollY ||
+        performance.now() - lastMove < 100) return;
+    const readingTop = lastY + covered;
+    let growth = 0, delta = 0;
+    for (const [id, old] of before.missing) {
+      if (old.bottom > readingTop) break;
+      if (prior.missing.has(id)) continue;
+      const gallery = document.getElementById(id)?.querySelector('.hotel-photos:not(.photo-unavailable)');
+      if (!gallery) return;
+      const rect = gallery.getBoundingClientRect();
+      growth += rect.height - old.height;
+      delta = rect.bottom - (old.bottom - lastY);
+    }
+    // Do not overcorrect if another gallery above the reader also disappeared.
+    for (const [id, strip] of prior.missing) {
+      if (!before.missing.has(id) && strip.bottom - delta <= readingTop) return;
+    }
+    // Ignore unrelated geometry changes and any move already absorbed by the browser.
+    if (growth > 1 && Math.abs(delta - growth) <= 1) {
+      window.scrollBy({top:delta,behavior:'instant'});
+      lastY = scrollY;
+    }
+  });
+  layout.observe(cards);
+  // Growth above and shrinkage below can cancel out. Re-arm the size observation
+  // on card replacement so both cases use the same post-layout, pre-paint pass.
+  new MutationObserver(records => {
+    if (!mobile.matches && !byPrice()) return;
+    keepVisiblePhotos(records);
+    // Record the pre-layout position before Chromium can dispatch a native
+    // scroll event for a disappearing banner. Never read layout in this callback.
+    if (prior?.rows.size && prior.startY === undefined) {
+      prior.startY = lastY;
+      prior.lastMove = lastMove;
+    }
+    layout.unobserve(cards);
+    layout.observe(cards);
+  }).observe(cards,{childList:true});
+})();

@@ -1,0 +1,61 @@
+/* Limit the layer to result cards. The surrounding layout still owns placement. */
+#cards > .hotel-card > .hotel-facts[hidden],
+#cards > .hotel-card > .hotel-facts [hidden] {
+  display: none !important;
+}
+#cards > .hotel-card > .hotel-facts {
+  font-size: .875rem;
+  line-height: 1.45;
+  color: #384b64;
+  overflow-wrap: anywhere;
+}
+#cards > .hotel-card > .hotel-facts :is(.hotel-highlight-list, .hotel-match-line ul) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 5px 15px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+#cards > .hotel-card > .hotel-facts li {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+#cards > .hotel-card > .hotel-facts li::before {
+  content: none;
+}
+#cards > .hotel-card > .hotel-facts .fact-symbol {
+  flex: none;
+  width: 1.2em;
+  height: 1.2em;
+  margin-top: .11em;
+  color: #2363d5;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+#cards > .hotel-card > .hotel-match-facts .hotel-match-line {
+  align-items: baseline;
+  padding: 0;
+  background: none;
+  color: #193e7f;
+  gap: 4px 12px;
+}
+#cards > .hotel-card > .hotel-match-facts .hotel-match-line > strong {
+  color: #164eb2;
+  font-size: inherit;
+  font-weight: 650;
+}

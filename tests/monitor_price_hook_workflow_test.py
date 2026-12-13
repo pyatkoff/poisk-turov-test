@@ -94,8 +94,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = 'db20c1f83d65279d23e92ab834268a693413e2f814683d1d4fc98cd4f8409c90'
-        self.assertEqual(source.count('ref: 2a566660e3afea62c11cb4a3d08770e297deb092'), 2)
+        expected = '7cf430de4f90b2ae67a98b2cd953956fab711da3609b2bd9976373ccb37f9ceb'
+        self.assertEqual(source.count('ref: dd4e58dc0f4aa3ceb0c5688628046f4a95b71c5f'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -119,8 +119,10 @@ class ExistingCollectorHook(unittest.TestCase):
             '5da1fb87b4794641ef829ccce956bdac3d6250bbac0359456a66c4b6ce9a2111',
             'e5c2024eee2dc5045526d7370e588b5087dd21acae00c6c774741ce3572656c9',
             'dd4b2c4d152016490284530d95a7e23762cd5b4af92650a370e128ae81e58a39',
+            'a53a482d3f1b50f64e92eae337814ac0c23a2f41f4f7a8c2a261605b507923a8',
             'be7ea6fe9ea8f797372df0b75e4fc9924c08cc2ba5447d0ac15c7580d908ea21',
-            'db20c1f83d65279d23e92ab834268a693413e2f814683d1d4fc98cd4f8409c90',
+            '162dfe820e30293378f73bdefe85cdaf54db9587a7179a57cdf4a66ef8f389f2',
+            '7cf430de4f90b2ae67a98b2cd953956fab711da3609b2bd9976373ccb37f9ceb',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -389,7 +391,7 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
 class NativeWindowRouting(unittest.TestCase):
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = 'db20c1f83d65279d23e92ab834268a693413e2f814683d1d4fc98cd4f8409c90'
+    bundle = '7cf430de4f90b2ae67a98b2cd953956fab711da3609b2bd9976373ccb37f9ceb'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -648,7 +650,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = 'be7ea6fe9ea8f797372df0b75e4fc9924c08cc2ba5447d0ac15c7580d908ea21'
+        prior = '162dfe820e30293378f73bdefe85cdaf54db9587a7179a57cdf4a66ef8f389f2'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -685,7 +687,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         command = json.loads(self.ssh_log.read_text())[-1]
         self.assertIn(f"-lt '{expiry}'", command)
         self.assertIn(f"--native-receipt '{self.receipt}' '{self.head}' '{digest}'", command)
-        previous = 'be7ea6fe9ea8f797372df0b75e4fc9924c08cc2ba5447d0ac15c7580d908ea21'
+        previous = '162dfe820e30293378f73bdefe85cdaf54db9587a7179a57cdf4a66ef8f389f2'
         self.assertIn(f"""test "$installed_bundle" = '{self.bundle}' || test "$installed_bundle" = '{previous}';""", command)
 
     def test_only_exact_isolated_app_pr_checks_can_run_with_standing_price(self):
@@ -698,7 +700,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         visual_path = '.github/workflows/workspace-v2-visual-qa.yml'
         expected = {path: 'b7fe8ae9974e349ab413765b1f54f233c5cf98b9',
                     scope: 'bc80641a2ebf7caac4fe7a23eb28e73971cde196',
-                    visual_path: 'f11878bd6fadade4c485e84114f463c05651b020',
+                    visual_path: '750a0f43bfbb6b82c4da4655b9664f20b8ead996',
                     '.github/workflows/manager-personal-workspace.yml': '3b5a481e7b642428cc223fe2f86a6605906102e9',
                     '.github/workflows/retired-domain-guard.yml': 'fa0391596dde3f8a39e734d2e71d1fdb4597633a'}
         regression = dict(id=47713867004, workflow_id=340550044, event='pull_request', path=path,
@@ -710,7 +712,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                        path='.github/workflows/manager-personal-workspace.yml')
         guard = dict(regression, id=47713867058, workflow_id=348353174,
                      path='.github/workflows/retired-domain-guard.yml')
-        visual = dict(regression, id=47805262981, workflow_id=343986842, path=visual_path)
+        visual = dict(regression, id=48977882878, workflow_id=343986842, path=visual_path)
         policy = self.standing()
         env = dict(RECEIPT_SHA256=self.receipt, GITHUB_EVENT_NAME='workflow_run',
                    PRICE_STANDING_SHA256=hashlib.sha256(policy.encode()).hexdigest(),

@@ -8,7 +8,7 @@ function v2_seo_core_hotel_month_links(string $countrySlug,string $countryName):
         'may'=>'Май','june'=>'Июнь','july'=>'Июль','august'=>'Август',
         'september'=>'Сентябрь','october'=>'Октябрь','november'=>'Ноябрь','december'=>'Декабрь',
     ];
-    $links=[['label'=>'Все туры в '.$countryName,'href'=>'/country/'.$countrySlug.'/']];
+    $links=[['label'=>$countryName.' — все туры','href'=>'/country/'.$countrySlug.'/']];
     foreach($months as $slug=>$label){
         $links[]=['label'=>$countryName.' — '.$label,'href'=>'/country/'.$countrySlug.'/'.$slug.'/'];
     }
@@ -34,7 +34,9 @@ function v2_seo_core_hotel_cohort_records(array $rows,int $limit=500): array
         $countrySlug=trim((string)($row['country_slug']??''));
         $countryName=trim((string)($row['country_name']??''));
         if($hotelId<=0||$countryId<=0||$name===''||$countryName==='')continue;
-        if(!in_array($countryId,[1,4,8],true))continue;
+        $routes=[1=>['egypt','egipet'],4=>['turkey','turciya'],8=>['maldives','maldivy']];
+        if(!isset($routes[$countryId])||!in_array($countrySlug,$routes[$countryId],true))continue;
+        $countrySlug=$routes[$countryId][0];
         if(!preg_match('/^[a-z0-9-]+$/',$hotelSlug)||!preg_match('/^[a-z0-9-]+$/',$countrySlug))continue;
 
         $routeHotelSlug=str_ends_with($hotelSlug,'-'.$hotelId)?$hotelSlug:rtrim($hotelSlug,'-').'-'.$hotelId;
@@ -53,7 +55,7 @@ function v2_seo_core_hotel_cohort_records(array $rows,int $limit=500): array
             'data'=>[
                 'name'=>$name,
                 'title'=>'Туры в '.$name.' — подбор поездки | AnyTour',
-                'description'=>'Подберите тур в '.$name.': актуальные даты, цены и предложения, а также туры в '.$countryName.' по месяцам в AnyTour.',
+                'description'=>'Подберите тур в '.$name.': актуальные даты, цены и предложения, а также цены по месяцам в AnyTour.',
                 'h1'=>'Туры в '.$name,
                 'eyebrow'=>$countryName.' · отели AnyTour',
                 'intro'=>'Страница отеля помогает перейти от выбора '.$name.' к актуальным предложениям и сравнить поездку по месяцам. Даты, стоимость, доступность и состав тура меняются, поэтому коммерческие параметры показываются только из свежих данных и перепроверяются в поиске AnyTour.',
@@ -68,7 +70,7 @@ function v2_seo_core_hotel_cohort_records(array $rows,int $limit=500): array
                         'Стоимость и наличие не фиксируются в постоянном тексте страницы: перед заявкой их нужно проверить по актуальной выдаче.'
                     ]],
                     ['id'=>'choose-month','title'=>'Когда ехать в '.$name,'paragraphs'=>[
-                        'Если даты поездки ещё не определены, перейдите к турам в '.$countryName.' по месяцам. Так проще сравнить доступные периоды и затем вернуться к поиску предложений именно в '.$name.'.',
+                        'Если даты поездки ещё не определены, посмотрите предложения по месяцам. Так проще сравнить доступные периоды и затем вернуться к поиску предложений именно в '.$name.'.',
                         'Месячные страницы используются как постоянная навигация по календарю поездки и не фиксируют меняющиеся цены или наличие в тексте.'
                     ]],
                     ['id'=>'check-before-request','title'=>'Что проверить перед заявкой','paragraphs'=>[
@@ -76,7 +78,7 @@ function v2_seo_core_hotel_cohort_records(array $rows,int $limit=500): array
                         'Финальным источником коммерческих параметров остаётся поиск AnyTour.'
                     ]],
                 ],
-                'related_title'=>'Туры в '.$countryName.' по месяцам',
+                'related_title'=>'Туры '.[1=>'в Египет',4=>'в Турцию',8=>'на Мальдивы'][$countryId].' по месяцам',
                 'related'=>$related,
                 'internal_links'=>[[
                     'title'=>'Подбор тура',

@@ -1,0 +1,614 @@
+[
+ {
+  "tv": 15693,
+  "supplier": "THE MAKADI SPA ADULTS ONLY 18+",
+  "country": "Египет",
+  "countryId": 1,
+  "region": "Хургада",
+  "feed": "The Makadi Spa",
+  "evidence": "e124c1ebb837744828029c37fe2eef220b989049dcbde77a83e2a7704a2110d6"
+ },
+ {
+  "tv": 73343,
+  "supplier": "THE GRAND PALACE ADULTS ONLY 18+",
+  "country": "Египет",
+  "countryId": 1,
+  "region": "Хургада",
+  "feed": "The Grand Palace",
+  "evidence": "68f74f0e956c9bc3717da7cb8a678823e671b4407a1b80fe4865b9b8a85f882a"
+ },
+ {
+  "tv": 263,
+  "supplier": "STEIGENBERGER CORAYA BEACH ADULTS ONLY 16+",
+  "country": "Египет",
+  "countryId": 1,
+  "region": "Марса Алам",
+  "feed": "Steigenberger Coraya Beach",
+  "evidence": "75087ae26972222468a8b345a717048fff27908a76d5331545a4ccf799a287f3"
+ },
+ {
+  "tv": 7897,
+  "supplier": "CENTARA GRAND & BCC AT CENTRAL WORLD",
+  "country": "Таиланд",
+  "countryId": 2,
+  "region": "Бангкок",
+  "feed": "Centara Grand at CentralWorld",
+  "evidence": "6d527267cab88c69bbbdc4832e3f510071ccd47336884feb3d42e63cba835227"
+ },
+ {
+  "tv": 23290,
+  "supplier": "WESCOTT PLAZA HOTEL APARTMENTS (EX. WEST ZONE)",
+  "country": "ОАЭ",
+  "countryId": 9,
+  "region": "Дубай",
+  "feed": "Wescott Plaza Hotel Apartments",
+  "evidence": "0b4a2b37720d1733f339b1e2c24aac177c0c63ea842fe2c9acf7f9c8a415a877"
+ },
+ {
+  "tv": 69155,
+  "supplier": "STEIGENBERGER RESORT ALAYA MARSA ALAM ADULTS ONLY",
+  "country": "Египет",
+  "countryId": 1,
+  "region": "Марса Алам",
+  "feed": "Steigenberger Resort Alaya",
+  "evidence": "41b732b1db647d07e6e68a4a1992ff4ee7c8dbeea131d6b8e3baabe48832d1a5"
+ },
+ {
+  "tv": 52090,
+  "supplier": "AVANI+ RIVERSIDE BANGKOK",
+  "country": "Таиланд",
+  "countryId": 2,
+  "region": "Бангкок",
+  "feed": "Avani+ Riverside Bangkok Hotel",
+  "evidence": "f6cf72d1ee775f38df2ce6122f07341165d7cdf9be17877bfce8e7dad03d2c1f"
+ },
+ {
+  "tv": 119052,
+  "supplier": "HYATT REGENCY BANGKOK SUKHUMVIT",
+  "country": "Таиланд",
+  "countryId": 2,
+  "region": "Бангкок",
+  "feed": "Hyatt Regency Bangkok Sukhumvit",
+  "evidence": "2679fa1990d021439618b6aa53596503eb249b92103c05bcb951ee96bc4ca25c"
+ },
+ {
+  "tv": 4919,
+  "supplier": "FURAMA RESORT",
+  "country": "Вьетнам",
+  "countryId": 16,
+  "region": "Дананг",
+  "feed": "Furama Resort Danang",
+  "evidence": "479d01a3ef9d585c8f8e6472939435a8d28e660265711658eaecb82a1d06e70d"
+ },
+ {
+  "tv": 30158,
+  "supplier": "БОГАТЫРЬ",
+  "country": "Россия",
+  "countryId": 47,
+  "region": "Сочи",
+  "feed": "БОГАТЫРЬ",
+  "evidence": "59b51744d0d8c113a77ec87aebd6c73571a84733ddff0ee126cbaf808aad84a1"
+ },
+ {
+  "tv": 8987,
+  "supplier": "THE RITZ-CARLTON DIFC DOWNTOWN",
+  "country": "ОАЭ",
+  "countryId": 9,
+  "region": "Дубай",
+  "feed": "The Ritz Carlton Dubai DIFC",
+  "evidence": "18d4d6ce01bfdb83e1aa3e9072e6301b1c09f844472cb3695fc1b65f84b62e16"
+ },
+ {
+  "tv": 79460,
+  "supplier": "RENAISSANCE BALI NUSA DUA RESORT",
+  "country": "Индонезия",
+  "countryId": 7,
+  "region": "Бали",
+  "feed": "Renaissance Bali Nusa Dua Resort",
+  "evidence": "ab452d6becc4f3e8322984bbfc067812790a320790499f4009f9fac0657df3fc"
+ },
+ {
+  "tv": 2936,
+  "supplier": "ONE & ONLY THE PALM",
+  "country": "ОАЭ",
+  "countryId": 9,
+  "region": "Дубай",
+  "feed": "One&Only The Palm",
+  "evidence": "57ddc39d22a5140328a4ecd5720b56e175fade4b3497147bef59d728113f2a99"
+ },
+ {
+  "tv": 21695,
+  "supplier": "TUI BLUE SENO ADULTS ONLY 16+",
+  "country": "Турция",
+  "countryId": 4,
+  "region": "Даламан",
+  "feed": "TUI BLUE Seno",
+  "evidence": "f736e0e457f7eb9aad0e495762d66826f5b7a924153e7cb470e66c610bbec7cb"
+ },
+ {
+  "tv": 13845,
+  "supplier": "VILLAGGIO HOTEL ABU DHABI (EX. ONE TO ONE HOTEL THE VILLAGE)",
+  "country": "ОАЭ",
+  "countryId": 9,
+  "region": "Абу-Даби",
+  "feed": "Villaggio Hotel Abu Dhabi",
+  "evidence": "3b1f560d5c101197c50dd6ee0237fca49d1479bbbbdb1aa057fb86bb8e69b3b3"
+ },
+ {
+  "tv": 67897,
+  "supplier": "JAZ MARAYA",
+  "country": "Египет",
+  "countryId": 1,
+  "region": "Марса Алам",
+  "feed": "JAZ Elite Maraya",
+  "evidence": "9781e0359fe002d9e08ad0e449ebb7aa99401f244cc51cb7ad610c6736600632"
+ },
+ {
+  "tv": 76288,
+  "supplier": "MANGO HOUSE SEYCHELLES",
+  "country": "Сейшелы",
+  "countryId": 28,
+  "region": "Маэ о.",
+  "feed": "Mango House Seychelles",
+  "evidence": "6b1ee77f701c2645f30a1e5b3a24fba189473a060a2409d98967fced0c5272c4"
+ },
+ {
+  "tv": 11791,
+  "supplier": "SOFITEL MAURITIUS L IMPERIAL RESORT & SPA",
+  "country": "Маврикий",
+  "countryId": 27,
+  "region": "Маврикий",
+  "feed": "Sofitel Mauritius L’Impérial Resort & Spa",
+  "evidence": "31a05dd2acc82b9d1e13647f635697d96ac0eb23ab75aac2c88e09358c8e5156"
+ },
+ {
+  "tv": 2335,
+  "supplier": "KAYUMANIS NUSA DUA PRIVATE VILLA & SPA",
+  "country": "Индонезия",
+  "countryId": 7,
+  "region": "Бали",
+  "feed": "Kayumanis Nusa Dua Private Villa & Spa",
+  "evidence": "b2c5190a7e918d6e7f0c4cc5a1b9bba1e12f5f27b07c7ee3a92f0e891e027905"
+ },
+ {
+  "tv": 69774,
+  "supplier": "WALDORF ASTORIA DUBAI INTERNATIONAL FINANCIAL CENTRE",
+  "country": "ОАЭ",
+  "countryId": 9,
+  "region": "Дубай",
+  "feed": "Waldorf Astoria Dubai DIFC",
+  "evidence": "99dae3a870caf6729d2053a92b40ee12811a6a6e6c4b5d1b0bbf640fa903d900"
+ },
+ {
+  "tv": 1672,
+  "supplier": "KEMPINSKI BARBAROSS BAY HOTEL",
+  "country": "Турция",
+  "countryId": 4,
+  "region": "Бодрум",
+  "feed": "Kempinski Hotel Barbaros Bay",
+  "evidence": "4eb8f296c188f3d060e6194c4f2b6ca353a15a200689ff159fd41cb18254baf2"
+ },
+ {
+  "tv": 2478,
+  "supplier": "SHANGRI-LA'S VILLINGILI RESORT & SPA",
+  "country": "Мальдивы",
+  "countryId": 8,
+  "region": "Мальдивы",
+  "feed": "Shangri La Villingili Resort & Spa",
+  "evidence": "7789ce84ae332ee1dd07be5d53e9c22ac35d653cb67ded5f1a6705eefee3cb53"
+ },
+ {
+  "tv": 2986,
+  "supplier": "INTERCONTINENTAL BANGKOK",
+  "country": "Таиланд",
+  "countryId": 2,
+  "region": "Бангкок",
+  "feed": "InterContinental Bangkok",
+  "evidence": "060d7cec1b43aa271c3d85fcb2dc85dd2b407d7c235856088c960f5f4cc6c962"
+ },
+ {
+  "tv": 8019,
+  "supplier": "LE MERIDIEN BANGKOK",
+  "country": "Таиланд",
+  "countryId": 2,
+  "region": "Бангкок",
+  "feed": "Le Méridien Bangkok",
+  "evidence": "dd311bee7bfc462684be9b96bb576d2b0426d097f4b584b5f82fb4e473c98cb5"
+ },
+ {
+  "tv": 8169,
+  "supplier": "SOFITEL BANGKOK SUKHUMVIT",
+  "country": "Таиланд",
+  "countryId": 2,
+  "region": "Бангкок",
+  "feed": "Sofitel Bangkok Sukhumvit",
+  "evidence": "772717bedd522dfa9acf8671078b66753978ba4f86a2ed5d857cb2115e20578f"
+ },
+ {
+  "tv": 15852,
+  "supplier": "SHERATON HANOI",
+  "country": "Вьетнам",
+  "countryId": 16,
+  "region": "Ханой",
+  "feed": "Sheraton Hanoi Hotel",
+  "evidence": "4191a06328f523e870a1e53192d2fbd6b77f38544a0d033d318f666e6fc4e44c"
+ },
+ {
+  "tv": 15857,
+  "supplier": "SHERATON SAIGON HOTEL & TOWERS",
+  "country": "Вьетнам",
+  "countryId": 16,
+  "region": "Хошимин",
+  "feed": "Sheraton Saigon Grand Opera Hotel",
+  "evidence": "48b79c7f566c4775b9098ea853568b430e589109740c5ec15c888c6ba9073b20"
+ },
+ {
+  "tv": 15862,
+  "supplier": "INTERCONTINENTAL GRAND HO TRAM (EX. THE GRAND HO TRAM STRIP)",
+  "country": "Вьетнам",
+  "countryId": 16,
+  "region": "Вунг Тау",
+  "feed": "InterContinental Grand Ho Tram",
+  "evidence": "fc2d31221b0f64a11996dc91f6c383a278ac25bc92a170ea9bd192ff5ee4f395"
+ },
+ {
+  "tv": 23755,
+  "supplier": "MOVENPICK HOTEL HANOI",
+  "country": "Вьетнам",
+  "countryId": 16,
+  "region": "Ханой",
+  "feed": "Mövenpick Hotel Hanoi Centre",
+  "evidence": "f03aab54255c2797ff6f9937d887639ad4b79b451c07e4db3c339f272f49d369"
+ },
+ {
+  "tv": 28662,
+  "supplier": "TITANIC BUSINESS GOLDEN HORN (EX. TITANIC BUSINESS BAYRAMPASA)",
+  "country": "Турция",
+  "countryId": 4,
+  "region": "Стамбул",
+  "feed": "Titanic Business Golden Horn",
+  "evidence": "0114f7578a7f22c5f6130c29db4e69c29b71004b1e25dc2ee10210bef9a1938e"
+ },
+ {
+  "tv": 32226,
+  "supplier": "ONE TO ONE HOTEL & RESORT AIN AL FAIDA",
+  "country": "ОАЭ",
+  "countryId": 9,
+  "region": "Абу-Даби",
+  "feed": "One to One Ain Al Faida",
+  "evidence": "637505a6375a9cf9de8920217f7b672ecfee14d1052d4f3c4e86bf03196f88c2"
+ },
+ {
+  "tv": 37470,
+  "supplier": "GLORIA SPORTS ARENA",
+  "country": "Турция",
+  "countryId": 4,
+  "region": "Белек",
+  "feed": "Gloria Sports Arena",
+  "evidence": "f3dd588674340cf033fa152c7818b4d99587544727a6d88f85a75a05629b885a"
+ },
+ {
+  "tv": 38640,
+  "supplier": "PEARL SWISS HOTEL (EX. BLACK STONE HOTEL)",
+  "country": "ОАЭ",
+  "countryId": 9,
+  "region": "Дубай",
+  "feed": "Pearl Swiss Hotel",
+  "evidence": "d81dbcf2055d8ceaa6321e279c7b58ce57cf1c5912068bef98f78e2276f8ee06"
+ },
+ {
+  "tv": 43743,
+  "supplier": "THE VILLA BENTOTA BY KK COLLECTION",
+  "country": "Шри-Ланка",
+  "countryId": 12,
+  "region": "Бентота",
+  "feed": "The Villa Bentota",
+  "evidence": "8a4ddd46560942cd37d4c297e05ec068563d1a8948b77420fe562c13644addc2"
+ },
+ {
+  "tv": 45287,
+  "supplier": "NUMBER ONE TOWER SUITES",
+  "country": "ОАЭ",
+  "countryId": 9,
+  "region": "Дубай",
+  "feed": "Number One Tower Suites",
+  "evidence": "f9acf893568f3f3badda32954e44decdb1b9aa77485320499d98ad35c68eb653"
+ },
+ {
+  "tv": 47185,
+  "supplier": "PULLMAN HANOI",
+  "country": "Вьетнам",
+  "countryId": 16,
+  "region": "Ханой",
+  "feed": "Pullman Hanoi",
+  "evidence": "f5999610a7f6de44764c3bd758b700e5221ee6fa790d47e95cae31bbd7ac5a2f"
+ },
+ {
+  "tv": 47213,
+  "supplier": "CHIANG MAI MARRIOTT (EX. LE MERIDIEN CHIANG MAI)",
+  "country": "Таиланд",
+  "countryId": 2,
+  "region": "Чианг Май",
+  "feed": "Chiang Mai Marriott Hotel",
+  "evidence": "8ca30187d0aa16ce72a85152746bc0b83f5ac7b9380aab30d3677e7f411ad79f"
+ },
+ {
+  "tv": 47460,
+  "supplier": "VINPEARL RESORT & SPA HA LONG",
+  "country": "Вьетнам",
+  "countryId": 16,
+  "region": "Ханой",
+  "feed": "Vinpearl Resort & Spa Ha Long",
+  "evidence": "2b1956f970e8b12610e049fa401b52988b92999c5da21ff21e8ecc8535496a98"
+ },
+ {
+  "tv": 49176,
+  "supplier": "BANGKOK MARRIOTT HOTEL SUKHUMVIT",
+  "country": "Таиланд",
+  "countryId": 2,
+  "region": "Бангкок",
+  "feed": "Bangkok Marriott Hotel Sukhumvit",
+  "evidence": "f1d196a053a86bf2dacfa238be19025d7469c45116d654b3e2d6c556814a35be"
+ },
+ {
+  "tv": 49287,
+  "supplier": "CONRAD BANGKOK",
+  "country": "Таиланд",
+  "countryId": 2,
+  "region": "Бангкок",
+  "feed": "Conrad Bangkok",
+  "evidence": "6c19f015d265170a98c715b25541da34d5dc9f0106500a4e484b04f481be976c"
+ },
+ {
+  "tv": 62505,
+  "supplier": "ROBINSON SOMA BAY",
+  "country": "Египет",
+  "countryId": 1,
+  "region": "Хургада",
+  "feed": "ROBINSON Soma Bay",
+  "evidence": "f26d561a098c73c646310463fec742140869f3447bf4247f12fecb08cd1e3d19"
+ },
+ {
+  "tv": 64775,
+  "supplier": "OCEANAMI VILLAS & BEACH CLUB",
+  "country": "Вьетнам",
+  "countryId": 16,
+  "region": "Вунг Тау",
+  "feed": "Oceanami Villas & Beach Club",
+  "evidence": "06b72573bb7cfc36c5e13f2b25afff78cd855379152c91b7ef1d9a6e0ab04723"
+ },
+ {
+  "tv": 66450,
+  "supplier": "CHAKRA SUITES LEVENT HOTEL",
+  "country": "Турция",
+  "countryId": 4,
+  "region": "Стамбул",
+  "feed": "Chakra Suites Levent",
+  "evidence": "38d789e957c66afc3d43cd868fdfbec2d40102f450c5485f7b71c54a2294613c"
+ },
+ {
+  "tv": 68194,
+  "supplier": "ALBA WELLNESS RESORT BY FUSION",
+  "country": "Вьетнам",
+  "countryId": 16,
+  "region": "Дананг",
+  "feed": "Alba Wellness Resort by Fusion",
+  "evidence": "be0de8477d975fb0002d1bbcc7b8c19bd3e6ab71ee64963105a47a9b94b02053"
+ },
+ {
+  "tv": 68663,
+  "supplier": "VINPEARL LUXURY LANDMARK 81",
+  "country": "Вьетнам",
+  "countryId": 16,
+  "region": "Хошимин",
+  "feed": "Vinpearl Landmark 81, Autograph Collection",
+  "evidence": "c75e62fcff9aabfac1719053796f1cfea24f29205ff12ae12e8fa30c89704c26"
+ },
+ {
+  "tv": 69130,
+  "supplier": "MELIA HO TRAM",
+  "country": "Вьетнам",
+  "countryId": 16,
+  "region": "Вунг Тау",
+  "feed": "Meliá Ho Tram",
+  "evidence": "c2ce1da4658ba70fae9770cf6a281bb1b21f64368711cee63fda3d52c422dc8d"
+ },
+ {
+  "tv": 70778,
+  "supplier": "VINPEARL SEALINK NHA TRANG",
+  "country": "Вьетнам",
+  "countryId": 16,
+  "region": "Нячанг",
+  "feed": "Vinpearl Sealink Nha Trang",
+  "evidence": "b9109a9943cae6c8e66e646f66f3855d6ca63a5cccaca6db1c3ea127d2c69aa8"
+ },
+ {
+  "tv": 72910,
+  "supplier": "DELPHIN APART HOTEL",
+  "country": "Турция",
+  "countryId": 4,
+  "region": "Сиде",
+  "feed": "Delphin Apart Hotel",
+  "evidence": "6856d1bc1770ff07c9ac0d466896ebba7d975f69029c9e44aaf57488190f42c2"
+ },
+ {
+  "tv": 74110,
+  "supplier": "MELIA BA VI MOUNTAIN RETREAT",
+  "country": "Вьетнам",
+  "countryId": 16,
+  "region": "Ханой",
+  "feed": "Meliá Ba Vi Mountain Retreat",
+  "evidence": "fb504bce7566a32d11da34cd2a9c20affc78e824b25da73b37c4cde8ccd99d1f"
+ },
+ {
+  "tv": 74114,
+  "supplier": "JW MARRIOTT HOTEL HANOI",
+  "country": "Вьетнам",
+  "countryId": 16,
+  "region": "Ханой",
+  "feed": "JW Marriott Hotel Hanoi",
+  "evidence": "c1b08bd1dc36e8d7fb3b6507aead52a9339e015184bfa8cb6a402102799cf1b6"
+ },
+ {
+  "tv": 77810,
+  "supplier": "MOVENPICK RESORT EL SOKHNA",
+  "country": "Египет",
+  "countryId": 1,
+  "region": "Айн-эль-Сохна",
+  "feed": "Mövenpick Resort El Sokhna",
+  "evidence": "665d334942bcfcf8caa6d6144b2f74c13b262b5357de3cd42a571a733d225ae5"
+ },
+ {
+  "tv": 78834,
+  "supplier": "CLUB MED SEYCHELLES",
+  "country": "Сейшелы",
+  "countryId": 28,
+  "region": "Сейшелы",
+  "feed": "Club Med Seychelles",
+  "evidence": "c8c62ae75ae3ece37b83c3cc98c5236c967ac0700ab6d9358a3edb2c61d9e897"
+ },
+ {
+  "tv": 80748,
+  "supplier": "MOVENPICK CAIRO MEDIA CITY",
+  "country": "Египет",
+  "countryId": 1,
+  "region": "Каир",
+  "feed": "Mövenpick Hotel Cairo Media City",
+  "evidence": "73e2eee394696e198b0deca30b6ce1fec6986eba44af78d4e84937208bb2dedc"
+ },
+ {
+  "tv": 82631,
+  "supplier": "MELIA CHIANG MAI",
+  "country": "Таиланд",
+  "countryId": 2,
+  "region": "Чианг Май",
+  "feed": "Meliá Chiang Mai",
+  "evidence": "aeac14694d4e3046577383fae37ff652aa3c4b97a874ac0f5ee0014efdb24496"
+ },
+ {
+  "tv": 99319,
+  "supplier": "REGNUM ESCANA BOUTIQUE HOTEL",
+  "country": "Турция",
+  "countryId": 4,
+  "region": "Бодрум",
+  "feed": "Regnum Escana Boutique Hotel",
+  "evidence": "5acb881bf3b494a40d888afd6280709b6509b79c1a035a9cb7453977e41bb9f1"
+ },
+ {
+  "tv": 99608,
+  "supplier": "GLORIA TIBI HOTEL GUMBET",
+  "country": "Турция",
+  "countryId": 4,
+  "region": "Бодрум",
+  "feed": "Gloria Tibi Hotel Gumbet",
+  "evidence": "e21da9b46c9f7f6f6913a099ff903a35c26c46b2fa1e08575ca759c06563db12"
+ },
+ {
+  "tv": 102031,
+  "supplier": "STEIGENBERGER NILE PALACE LUXOR",
+  "country": "Египет",
+  "countryId": 1,
+  "region": "Люксор",
+  "feed": "Steigenberger Nile Palace",
+  "evidence": "7880c2a8e30c7ef2865a2c6004a675cdd2c190d522a82f7e72732f2609cecc20"
+ },
+ {
+  "tv": 102321,
+  "supplier": "CHAKRA BEACH KABAK",
+  "country": "Турция",
+  "countryId": 4,
+  "region": "Фетхие",
+  "feed": "Chakra Beach Kabak",
+  "evidence": "9ad239feaaa7b20d67ed559ecab4e5d172105e65c865a82f8eddb633c7768b20"
+ },
+ {
+  "tv": 102527,
+  "supplier": "NIRVANA APART HOTEL",
+  "country": "Турция",
+  "countryId": 4,
+  "region": "Мармарис",
+  "feed": "Nirvana Apart Hotel",
+  "evidence": "d79ce617716dfcd87570af67b3a955f5a932966ee929bda078b26fbd7ff74a35"
+ },
+ {
+  "tv": 109149,
+  "supplier": "THE BREAKERS DIVING & SURFING LODGE",
+  "country": "Египет",
+  "countryId": 1,
+  "region": "Хургада",
+  "feed": "The Breakers Soma Bay",
+  "evidence": "4c7b4d793cbf30e09295d7a8b74644c37dca69b3ccb6c9969592d9c9897e964a"
+ },
+ {
+  "tv": 110940,
+  "supplier": "GLORIA AIRPORT HOTEL",
+  "country": "Турция",
+  "countryId": 4,
+  "region": "Стамбул",
+  "feed": "Gloria Airport Hotel",
+  "evidence": "4c184f5217a60ef5ebe4d93945cbe3837817fd00900c705313909aa34e057e3a"
+ },
+ {
+  "tv": 111489,
+  "supplier": "FUSION ORIGINAL SAIGON CENTRE HO CHI MINH",
+  "country": "Вьетнам",
+  "countryId": 16,
+  "region": "Хошимин",
+  "feed": "Fusion Original Saigon Centre",
+  "evidence": "6d88afad3aea0b9ca00dc3af92d95463b28e35e445d458d396c90e9175d6963a"
+ },
+ {
+  "tv": 112772,
+  "supplier": "CAPE RACHA HOTEL",
+  "country": "Таиланд",
+  "countryId": 2,
+  "region": "Паттайя",
+  "feed": "Cape Racha Hotel",
+  "evidence": "921087253d89836560fb520d64b45caec981dc92a16c1ad27e8f1296b02f3f13"
+ },
+ {
+  "tv": 115812,
+  "supplier": "RADISSON BLU HOTEL HALONG (EX. SEA STARS)",
+  "country": "Вьетнам",
+  "countryId": 16,
+  "region": "Ханой",
+  "feed": "Radisson Blu Hotel Ha Long Bay",
+  "evidence": "efe19e907c663bd269a3a6fe9c200a8443e67c52d4c798dc0e6148c43e926947"
+ },
+ {
+  "tv": 116451,
+  "supplier": "INTERCONTINENTAL CHIANG MAI THE MAE PING",
+  "country": "Таиланд",
+  "countryId": 2,
+  "region": "Чианг Май",
+  "feed": "InterContinental Chiang Mai The Mae Ping",
+  "evidence": "a632e33b83eacacf196655ace8e4be24424741108bf44cd316a47e131662fd91"
+ },
+ {
+  "tv": 127009,
+  "supplier": "CHAKRA SPECIAL CAVES",
+  "country": "Турция",
+  "countryId": 4,
+  "region": "Каппадокия",
+  "feed": "Chakra Special Caves",
+  "evidence": "72114fe65bb0821d11c4b9b9e4f01fdc77db8a771f2fd3c56d1cae93d75a9632"
+ },
+ {
+  "tv": 127988,
+  "supplier": "JW MARRIOTT HOTEL & SUITES SAIGON",
+  "country": "Вьетнам",
+  "countryId": 16,
+  "region": "Хошимин",
+  "feed": "JW Marriott Hotel & Suites Saigon",
+  "evidence": "e565f239bef36518e2da69a3de38ca5e0ed395fe8511f83ca1efe0ac6c5854be"
+ },
+ {
+  "tv": 158417,
+  "supplier": "COCOMO MALDIVES",
+  "country": "Мальдивы",
+  "countryId": 8,
+  "region": "Мальдивы",
+  "feed": "Cocomo Maldives",
+  "evidence": "518365a6d8bcc858414386bfb8e2c96562fa97ba08d1aaf2c1f4787d4332af2b"
+ }
+]
