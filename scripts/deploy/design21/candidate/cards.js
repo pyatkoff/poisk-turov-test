@@ -78,7 +78,9 @@
     if (lastY === scrollY) return;
     lastY = scrollY;
     lastMove = performance.now();
-    if (placed?.fit && scrollY !== placed.fit.scroll) placed.fit = null;
+    // On a width change the browser may anchor the hotel before resize fires.
+    // Let refitAbovePhoto check the edge of the selection in that case.
+    if (placed?.fit && placed.anchor.width === innerWidth && scrollY !== placed.fit.scroll) placed.fit = null;
     if (placed?.bar) {
       const rect = placed.action.getBoundingClientRect();
       if (rect.bottom <= 0 || rect.top >= placed.bar || placed.anchor.url !== location.search) restoreBar();
@@ -266,7 +268,10 @@
     const edge = bar ? Math.max(0, summary.getBoundingClientRect().bottom) : top;
     const captionLast = showPriceCaption(panel, edge, bottom, preserve && previous.captionLast);
     placed = {panel, anchor, height:before.height, compact:!!frame, bar, above, action, captionLast};
-    if (above) placed.fit = {scroll:scrollY, header:top, y:action.getBoundingClientRect().top};
+    if (above) placed.fit = {
+      scroll:scrollY, header:top, y:action.getBoundingClientRect().top,
+      edge:panel.getBoundingClientRect().bottom
+    };
     // Closing the gallery can move the card in either direction for one
     // frame. Recheck desktop clearance at the restored scroll position.
     if (preserve && !mobile.matches && (previous.bar || previous.above || after.top < top)) {
@@ -358,9 +363,13 @@
     if (!resized && !fit) return;
     const top = summary.getBoundingClientRect().bottom;
     if (!resized && fit.header === top) return;
+    // Earlier hotels and the selection itself can rewrap. The boundary
+    // between the selection and the photo stays put under native anchoring.
+    const edge = panel.getBoundingClientRect().bottom;
+    const anchored = resized && fit && Math.abs(edge - fit.edge) <= 1;
     panel.classList.remove('at21-above-photo');
     placed.above = false;
-    if (!fit || scrollY !== fit.scroll || innerWidth <= 1100 || anchor.url !== location.search ||
+    if (!fit || (!anchored && scrollY !== fit.scroll) || innerWidth <= 1100 || anchor.url !== location.search ||
         !cards.contains(panel) || panel.parentElement.id !== anchor.id || !panel.contains(action) ||
         panel.dataset.selectedKey !== anchor.key || action.dataset.key !== anchor.key ||
         document.querySelector('dialog[open], #filter-panel.open')) {
@@ -371,6 +380,8 @@
     // position while the same selection and scroll position are current.
     anchor.width = innerWidth;
     fit.header = top;
+    fit.scroll = scrollY;
+    fit.edge = edge;
     if (action.getBoundingClientRect().top < top) {
       placed.above = abovePhoto(panel, action, top, innerHeight, fit.y);
     }
