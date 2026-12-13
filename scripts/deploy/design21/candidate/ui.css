@@ -417,6 +417,14 @@
       & .hotel-popularity-badge { grid-column:1/-1; grid-row:4; }
     }
   }
+  /* Keep a wrapped location compact enough to resume above the photo
+     on short phones, without reducing the type or the tap target. */
+  @container at21-hotels (width < 10rem) {
+    #cards .hotel-info-top:has(> .rating-block) {
+      padding-top:7px;
+      & .hotel-location { line-height:1.25; }
+    }
+  }
 }
 
 /* A visible 64px placeholder can acquire a gallery in a later batch.
