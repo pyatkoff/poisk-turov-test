@@ -310,6 +310,58 @@ async function checkConfirmationTitle(browser) {
   console.log('PASS confirmed quote title, controls and calculation isolation');
 }
 
+async function checkReturningBudget(browser) {
+  const page = await browser.newPage({viewport:{width:430,height:980},serviceWorkers:'block'});
+  await page.route('**/*', route => route.abort());
+  await page.setContent(`<!doctype html><style>
+    #modal-body {height:640px;overflow:auto;overflow-anchor:none}
+    .anex-application-price {height:480px}
+    .anex-budget-warning {display:block;height:120px}
+  </style><dialog open class="application-dialog">
+    <div id="modal-body">
+      <div style="height:1400px"><input name="phone"></div>
+      <div class="anex-application-price"><div style="height:360px">Цена</div>
+        <small class="anex-budget-warning">Превышение бюджета</small></div>
+    </div><div id="modal-footer"></div>
+  </dialog>`);
+  await page.addScriptTag({path:path.join(root,'candidate/flights.js')});
+  for (const mode of ['end','near','same-frame','up','focus','replaced','oversize','no-warning']) {
+    const result = await page.evaluate(async mode => {
+      const body = document.querySelector('#modal-body');
+      const footer = document.querySelector('#modal-footer');
+      const price = body.querySelector('.anex-application-price');
+      const warning = price.querySelector('small');
+      const settle = () => new Promise(resolve => requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      document.activeElement.blur();
+      warning.classList.toggle('anex-budget-warning',mode!=='no-warning');
+      body.style.height = '640px';
+      body.scrollTop = 0;
+      await settle();
+      body.scrollTop = body.scrollHeight - body.clientHeight - (mode==='near'?20:0);
+      await settle();
+      // Docking clamps scrollTop. A later resize leaves a gap without user input.
+      if (mode==='same-frame') body.scrollTop -= 250;
+      footer.append(price);
+      body.style.height = '260px';
+      await settle();
+      body.style.height = '225px';
+      if (mode==='up') body.scrollTop -= 90;
+      if (mode==='focus') body.querySelector('input').focus({preventScroll:true});
+      await settle();
+      const before = body.scrollTop;
+      if (mode==='replaced') price.replaceWith(price.cloneNode(true));
+      body.append(footer.firstElementChild);
+      body.style.height = mode==='oversize'?'420px':'640px';
+      await settle();
+      return {before,after:body.scrollTop,remaining:body.scrollHeight-body.clientHeight-body.scrollTop};
+    },mode);
+    if (mode==='end') assert.equal(result.remaining,0);
+    else assert.equal(result.after,result.before,mode);
+  }
+  await page.close();
+  console.log('PASS budget follows only a previously read end of the application');
+}
+
 async function checkPinnedApplication(browser) {
   const page = await browser.newPage({viewport:{width:430,height:970},serviceWorkers:'block'});
   await page.route('**/*', route => route.abort());
@@ -522,6 +574,7 @@ async function checkStaySummary(browser) {
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await checkReturningBudget(browser);
     await checkPinnedApplication(browser);
     await checkBudgetCurrency(browser);
     await checkConfirmationTitle(browser);

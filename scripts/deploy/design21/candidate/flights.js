@@ -1380,24 +1380,45 @@
   // Docking the quote can cover the field being read even as the viewport
   // grows. Record only the scroll geometry, and inspect controls once per move.
   function followApplication(body, dialog) {
-    let reading;
+    let reading, docked;
+    const current = width => dialog.matches('.application-dialog[open]') &&
+      innerWidth === width && (window.visualViewport?.scale || 1) <= 1.01 &&
+      !body.contains(document.activeElement);
     body.addEventListener('scroll',()=>{
       reading = null;
+      if (docked && body.scrollTop !== docked.top) docked = null;
       if (innerWidth > 760 || !dialog.matches('.application-dialog[open]')) return;
       const price = body.lastElementChild;
       if (price?.matches('.anex-application-price') && body.scrollTop > 0) {
-        reading = {price, top:body.scrollTop, height:body.clientHeight, width:innerWidth};
+        const top = body.scrollTop, height = body.clientHeight;
+        reading = {price,top,height,width:innerWidth,end:Math.abs(body.scrollHeight-height-top)<=1};
       }
     },{passive:true});
     return records=>{
+      // Only resume an already read total. Reaching the last form field
+      // while the price is pinned does not mean the user read the warning.
+      if (docked && records.some(r=>r.target===body)) {
+        const {price,top,width} = docked;
+        docked = null;
+        if (current(width) && body.scrollTop === top && body.lastElementChild === price) {
+          const warning = price.querySelector('.anex-budget-warning');
+          const bounds = body.getBoundingClientRect();
+          if (warning && price.getBoundingClientRect().height <= bounds.height &&
+              warning.getBoundingClientRect().bottom > bounds.bottom) body.scrollTop = body.scrollHeight;
+        }
+      }
       if (!reading || !records.some(r=>r.target===body && [...r.removedNodes].includes(reading.price))) return;
-      const {price,top,height,width} = reading;
+      const {price,top,height,width,end} = reading;
       reading = null;
-      // Leave focused controls to the host. Never follow a new quote, a
-      // rotation, a pinch zoom or a scroll that has already moved on.
-      if (!dialog.matches('.application-dialog[open]') || price.parentElement?.id !== 'modal-footer' ||
-          !dialog.contains(price) || width !== innerWidth || body.scrollTop !== top ||
-          (window.visualViewport?.scale || 1) > 1.01 || body.contains(document.activeElement)) return;
+      if (!current(width) || price.parentElement?.id !== 'modal-footer' || !dialog.contains(price)) return;
+      // Moving the total can clamp scrollTop. Remember the new position
+      // before the field guard rejects that clamp as a changed scroll.
+      if (end && price.querySelector('.anex-budget-warning')) {
+        const limit = Math.max(0,body.scrollHeight-body.clientHeight);
+        if (Math.abs(body.scrollTop-Math.min(top,limit))<=1) docked = {price,top:body.scrollTop,width};
+        return;
+      }
+      if (body.scrollTop !== top) return;
       const view = body.getBoundingClientRect();
       if (view.height >= height) return;
       let best, distance = height / 6;
