@@ -1428,12 +1428,21 @@
         const center = rect.top + rect.height / 2 - view.top;
         const delta = Math.abs(center - height / 2);
         if (delta < distance) {
-          best = {center,rect};
+          best = {field,center,rect};
           distance = delta;
         }
       }
       if (best && best.rect.bottom > view.bottom && best.rect.height <= view.height) {
-        body.scrollTop += best.center - view.height / 2;
+        // Keep the optional comment's label with the field when possible.
+        // For a manually enlarged field, preserve its lower edge first.
+        const label = best.field.matches('textarea[name="comment"]') && best.field.closest('label');
+        const top = label && label.getBoundingClientRect().top;
+        if (label && top >= view.top && top < best.rect.top) {
+          const center = (top + best.rect.bottom - view.top - view.bottom) / 2;
+          body.scrollTop += Math.max(center, Math.ceil(best.rect.bottom - view.bottom));
+        } else {
+          body.scrollTop += best.center - view.height / 2;
+        }
       }
     };
   }

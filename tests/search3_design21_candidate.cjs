@@ -362,6 +362,60 @@ async function checkReturningBudget(browser) {
   console.log('PASS budget follows only a previously read end of the application');
 }
 
+async function checkCommentLabel(browser) {
+  const page = await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><style>
+    html {font-size:32px}
+    #modal-body {width:350px;height:650px;overflow:auto;overflow-anchor:none}
+    label {display:block;font-size:28px;line-height:42px}
+    textarea {display:block;box-sizing:border-box;font:32px/1.5 Arial}
+    .application-dialog #prototype-lead-form textarea.input {height:auto;min-height:96px;resize:vertical}
+    .application-dialog #modal-body #prototype-lead-form .input {padding:10px 12px}
+  </style><dialog open class="application-dialog">
+    <div id="modal-body"><div style="height:900px"></div>
+      <form id="prototype-lead-form"><div class="form-row"><label>Комментарий<br>(необязательно)
+        <textarea class="input" name="comment" rows="3"></textarea></label></div></form>
+      <div style="height:700px"></div>
+      <div class="anex-application-price"><small class="anex-budget-warning">Выше бюджета</small></div>
+    </div><div id="modal-footer"></div>
+  </dialog>`);
+  await page.addStyleTag({path:path.join(root,'candidate/ui.css')});
+  await page.addScriptTag({path:path.join(root,'candidate/flights.js')});
+  const inspect = (height,manual=0) => page.evaluate(async ({height,manual}) => {
+    const body = document.querySelector('#modal-body'), price = document.querySelector('.anex-application-price');
+    const field = body.querySelector('textarea'), rect = el => el.getBoundingClientRect();
+    const settle = () => new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    body.append(price);
+    body.style.height = '650px';
+    field.style.height = manual ? manual+'px' : '';
+    body.scrollTop = 0;
+    await settle();
+    field.scrollIntoView({block:'center'});
+    await settle();
+    const initial = rect(field).height;
+    document.querySelector('#modal-footer').append(price);
+    body.style.height = height+'px';
+    await settle();
+    return {initial,height:rect(field).height,top:rect(field.closest('label')).top-rect(body).top,
+      bottom:rect(body).bottom-rect(field).bottom,lines:(field.clientHeight-
+        2*parseFloat(getComputedStyle(field).paddingBlockStart))/parseFloat(getComputedStyle(field).lineHeight)};
+  },{height,manual});
+  for (const height of [208,227,261]) {
+    const result = await inspect(height);
+    assert.ok(result.top>=0 && result.bottom>=0,JSON.stringify(result));
+    assert.equal(result.initial,result.height);
+    assert.ok(result.lines>=2);
+  }
+  const resized = await inspect(227,190);
+  assert.equal(resized.height,190);
+  assert.ok(resized.bottom>=0 && resized.bottom<5);
+  await page.evaluate(()=>document.querySelector('small').remove());
+  assert.equal((await inspect(300)).lines,3);
+  await page.close();
+  console.log('PASS mobile comment label, two readable lines and manual resize');
+}
+
 async function checkPinnedApplication(browser) {
   const page = await browser.newPage({viewport:{width:430,height:970},serviceWorkers:'block'});
   await page.route('**/*', route => route.abort());
@@ -574,6 +628,7 @@ async function checkStaySummary(browser) {
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await checkCommentLabel(browser);
     await checkReturningBudget(browser);
     await checkPinnedApplication(browser);
     await checkBudgetCurrency(browser);

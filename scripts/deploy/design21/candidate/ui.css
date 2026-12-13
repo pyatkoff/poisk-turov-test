@@ -75,6 +75,20 @@
   }
 }
 
+/* Keep two lines plus the full label readable at large text sizes.
+   Size the field the same way on both sides of the price move. */
+@media (max-width:760px) {
+  .application-dialog:has(.anex-application-price .anex-budget-warning) #prototype-lead-form .form-row:has(textarea[name="comment"]) {
+    container:at21-comment / inline-size;
+  }
+  @container at21-comment (width < 14rem) {
+    .application-dialog #modal-body #prototype-lead-form textarea.input[name="comment"] {
+      height:calc(2lh + 14px);
+      padding-block:6px;
+    }
+  }
+}
+
 /* On the confirmed quote, give the title its own row if the two
    44px controls and their gaps leave too little room for the last word. */
 @media (max-width:760px) {
