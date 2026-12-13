@@ -341,6 +341,39 @@ async function checkApplicationPrice(browser) {
     assert.deepEqual(amounts.map(a => a.lines),[1,1]);
     assert.equal(amounts[0].bottom <= amounts[1].top,size===32);
   }
+  // Real desktop footer: the review action competes with the price for width.
+  await page.addStyleTag({content:`
+    body {margin:0}
+    #modal-footer {display:flex;flex-wrap:wrap;gap:20px;align-items:center}
+    #modal-footer .footer-total {flex:1 1 270px;min-width:0}
+    #modal-footer .footer-total > strong {letter-spacing:-.03em}
+    #modal-footer .primary {box-sizing:border-box;padding:12px 24px;font:bold 1rem Arial}
+  `});
+  await page.evaluate(() => {
+    document.querySelector('.footer-total').removeAttribute('style');
+    const button = document.createElement('button');
+    button.className = 'primary';
+    button.textContent = 'Проверить заявку';
+    document.querySelector('#modal-footer').append(button);
+  });
+  for (const [width,size] of [[761,32],[820,32],[761,28],[761,16],[1280,32]]) {
+    await page.setViewportSize({width,height:900});
+    const layout = await page.evaluate(size => {
+      document.documentElement.style.fontSize = size+'px';
+      const footer = document.querySelector('#modal-footer');
+      footer.style.width = (innerWidth-90)+'px';
+      const button = footer.querySelector('button');
+      const price = footer.querySelector('strong');
+      const lines = el => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getClientRects().length;
+      };
+      return [lines(price), lines(button), footer.scrollWidth <= footer.clientWidth,
+        button.scrollWidth <= button.clientWidth, price.getBoundingClientRect().right <= button.getBoundingClientRect().left];
+    },size);
+    assert.deepEqual(layout,[1, width <= 820 && size >= 28 ? 2 : 1, true, true, true], width+' / '+size);
+  }
   await page.close();
   console.log('PASS desktop application price and cents at 200%');
 }

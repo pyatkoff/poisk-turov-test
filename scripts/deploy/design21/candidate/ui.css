@@ -18,6 +18,13 @@
     container:at21-prices / inline-size;
     flex-grow:1;
   }
+  /* Leave 13rem for a seven-digit total with kopecks plus the host's
+     20px gap. The action can wrap between words without moving below it. */
+  .application-dialog #modal-footer:has(> .anex-application-price > .anex-application-listing) > .primary {
+    max-width:calc(100% - 13rem - 20px);
+    min-width:min-content;
+    overflow-wrap:normal;
+  }
   @container at21-prices (width < 24rem) {
     .application-dialog .anex-application-price > :is(span,strong,.anex-application-listing) {
       grid-column:1 / -1;
