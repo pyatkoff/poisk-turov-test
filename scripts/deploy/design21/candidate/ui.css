@@ -239,9 +239,9 @@
   }
 }
 
-/* In a stacked leg, the missing departure date can take two lines.
-   Use only its spare height under arrival, never the city or carrier. */
-@container flight21 (9rem <= width <= 11.5rem) {
+/* In stacked legs, use only the space opposite the departure date.
+   Keep the clocks, cities and carrier clear at either line count. */
+@container flight21 (9rem <= width <= 16rem) {
   #modal-body .at21-segment:not(:has(.at21-from-time .at21-day)):has(.at21-middle-note[data-at21-middle]) {
     & > .at21-to-time { align-self:start; }
     & > .at21-carrier { display:contents; }
@@ -269,6 +269,15 @@
       content:attr(data-at21-middle) / "";
     }
   }
+  /* A single date line leaves room for the shorter caption only. */
+  @container at21-arrival (.88rem <= height < 1.72rem) and (min-width:5.5rem) {
+    .at21-middle-note[data-at21-middle]::after {
+      content:attr(data-at21-short) / "";
+    }
+  }
+}
+
+@container flight21 (9rem <= width <= 11.5rem) {
   /* Explicit day markers leave no date row. Keep the pair caption
      above both clocks, separate from the flight number. */
   #modal-body .at21-segment:has(.at21-from-time .at21-day):has(.at21-to-time .at21-day):has(.at21-middle-note[data-at21-middle]) {

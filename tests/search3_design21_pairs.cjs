@@ -220,7 +220,7 @@ async function phoneMiddle(browser) {
   const {page,rows,pair,triple} = await middleFixture(browser,{width:430,height:932},32);
   const notes = pair.locator('.at21-middle-note');
   assert.equal(await notes.count(),2);
-  for (const width of [280,288,298,338,368,380]) {
+  for (const width of [280,288,298,338,368,380,392,450,512,513]) {
     await pair.locator('.at21-leg').evaluateAll((legs,w)=>{
       for (const leg of legs) leg.style.width=w+'px';
     },width);
@@ -246,8 +246,38 @@ async function phoneMiddle(browser) {
       await notes.first().click();
       assert.equal(await page.locator('input:checked').inputValue(),'40');
     }
-    if (width<288 || width>368) assert.ok(layout.every(r=>r.text==='none'));
+    if (width===392 || width===450 || width===512) {
+      assert.ok(layout[0].text.includes('Туда · №40') &&
+        layout[1].text.includes('Обратно · №40'),JSON.stringify({width,layout}));
+    }
+    if (width<288 || width>512) assert.ok(layout.every(r=>r.text==='none'));
   }
+  // At 175% the date fits one line on a 430px phone. A different
+  // selected pair must not supply the caption after a list refresh.
+  await page.evaluate(()=>document.documentElement.style.setProperty('font-size','28px','important'));
+  await pair.locator('.at21-leg').evaluateAll(legs=>legs.forEach(el=>el.style.width='342px'));
+  const labels = () => notes.evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n,'::after').content));
+  await rows.last().locator('input').check();
+  for (const caption of ['Вариант 24','Вариант 88','Другой маршрут']) {
+    await pair.evaluate((el,value)=>{
+      el.querySelector('.flight-option-caption strong').textContent=value;
+      window.AnyTourFlights21.enhance();
+    },caption);
+    if (caption==='Другой маршрут') {
+      assert.deepEqual(await labels(),['none','none']);
+      assert.equal(await pair.locator('[data-at21-short]').count(),0);
+    } else {
+      const ids=await labels();
+      assert.ok(ids[0].includes('Туда · №'+caption.slice(-2)) &&
+        ids[1].includes('Обратно · №'+caption.slice(-2)));
+      if (caption==='Вариант 24') {
+        assert.equal(await page.locator('input:checked').inputValue(),'3');
+        await notes.last().click();
+        assert.equal(await page.locator('input:checked').inputValue(),'40');
+      }
+    }
+  }
+  await page.evaluate(()=>document.documentElement.style.setProperty('font-size','32px','important'));
   // A next-day marker at both ends leaves no date row under the clocks.
   const overnight = triple.replace('23:15 · 00:35+1','01:15+1 · 02:35+1')
     .replace('Стамбул IST · Анталья AYT','Стамбул аэропорт имени Сабихи Гёкчен SAW · Анкара международный аэропорт Эсенбога ESB');

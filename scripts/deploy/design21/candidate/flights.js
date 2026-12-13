@@ -581,10 +581,16 @@
         }
         stale.delete(note);
         const label = direction + ' · ' + caption;
-        if (note.dataset.at21Middle !== label) note.dataset.at21Middle = label;
+        if (note.dataset.at21Middle !== label) {
+          note.dataset.at21Middle = label;
+          note.dataset.at21Short = direction + ' · ' + caption.replace('Вариант ', '№');
+        }
       }
     }
-    for (const note of stale) delete note.dataset.at21Middle;
+    for (const note of stale) {
+      delete note.dataset.at21Middle;
+      delete note.dataset.at21Short;
+    }
   }
 
   // In stacked itineraries the option heading may be a screen above
