@@ -242,6 +242,58 @@ async function phoneMiddle(browser) {
   console.log('PASS phone middle segments');
 }
 
+async function desktopOvernight(browser) {
+  const {page,rows,pair,triple} = await middleFixture(browser,{width:1280,height:720},32);
+  const overnight = triple.replace('23:15 · 00:35+1','01:15+1 · 02:35+1');
+  const long = overnight.replace('Sky','Длинное наименование авиакомпании');
+  await page.locator('.anex-package-options').evaluate((list,html)=>{
+    list.innerHTML=html;
+    window.AnyTourFlights21.enhance();
+  },row(1,out,'',out)+row(40,overnight,'',long)+row(3,back,'',overnight.replace('02:35+1','02:35')));
+  const notes = pair.locator('.at21-middle-note');
+  const captions = () => notes.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el,'::after').content));
+  assert.equal(await rows.last().locator('.at21-middle-note').evaluate(el=>getComputedStyle(el,'::after').content),'none');
+  for (const [width,height,expect] of [[1280,801,false],[1099,720,false],[1100,800,true],[1280,720,true]]) {
+    await page.setViewportSize({width,height});
+    const text = await captions();
+    if (!expect) {
+      assert.deepEqual(text,['none','none']);
+      continue;
+    }
+    assert.ok(text[0].includes('Туда · Вариант 40') && text[1].includes('Обратно · Вариант 40'));
+    assert.ok(await notes.evaluateAll(nodes=>nodes.every(note=>{
+      const seg = note.closest('.at21-segment');
+      const time = s=>{
+        const range = document.createRange();
+        range.selectNodeContents(seg.querySelector(s));
+        return range.getBoundingClientRect();
+      };
+      const line = note.previousElementSibling.getBoundingClientRect();
+      const box = note.getBoundingClientRect();
+      return Math.min(line.left,box.left)>time('.at21-from-time').right &&
+        Math.max(line.right,box.right)<time('.at21-to-time').left &&
+        (line.right<box.left || line.bottom<=box.top) && box.height>0 &&
+        box.bottom<=seg.querySelector('.at21-destination').getBoundingClientRect().top &&
+        note.scrollWidth<=note.clientWidth+1;
+    })));
+  }
+  // The transparent part of the arrival grid cell can be on top.
+  // Click the visible coordinates and verify the native label target.
+  await notes.first().evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+  const point = await notes.first().evaluate(el=>{
+    const box = el.getBoundingClientRect();
+    const x = box.left+box.width/2, y = box.top+box.height/2;
+    const label = el.closest('label');
+    return {x,y,inside:label.contains(document.elementFromPoint(x,y))};
+  });
+  assert.ok(point.inside);
+  await page.mouse.click(point.x,point.y);
+  assert.equal(await page.locator('input:checked').inputValue(),'40');
+  assert.deepEqual(await pair.locator('.flight-option-leg').allTextContents(),[long,overnight]);
+  await page.close();
+  console.log('PASS desktop overnight middle flight');
+}
+
 async function middle(browser) {
   const {page,rows,pair,triple} = await middleFixture(browser,{width:932,height:430},24);
   const labels = () => pair.locator('.at21-middle-note').evaluateAll(nodes=>nodes.map(el=>
@@ -501,6 +553,7 @@ async function choiceSize(browser) {
 (async()=>{
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await desktopOvernight(browser);
     await phoneMiddle(browser);
     await choiceSize(browser);
     await enlargedDialog(browser);
