@@ -288,10 +288,17 @@ async function phoneMiddle(browser) {
   assert.equal(await rows.first().locator('.at21-middle-note').count(),0);
   const caption = el=>getComputedStyle(el,'::after').content;
   assert.equal(await rows.last().locator('.at21-middle-note').evaluate(caption),'none');
-  for (const width of [302,342]) {
+  // The stacked carrier layout ends at 16rem. Exercise both sides,
+  // including a 430px phone at 150% and 175% text size.
+  for (const [size,width] of [[32,302],[32,342],[24,342],[28,448],[28,449],[28,342]]) {
+    await page.evaluate(px=>document.documentElement.style.setProperty('font-size',px+'px','important'),size);
     await pair.locator('.at21-leg').evaluateAll((legs,w)=>{
       for (const leg of legs) leg.style.width=w+'px';
     },width);
+    if (width>16*size) {
+      assert.deepEqual(await labels(),['none','none']);
+      continue;
+    }
     for (const [i,direction] of ['Туда','Обратно'].entries()) {
       const note = notes.nth(i);
       assert.ok((await note.evaluate(caption)).includes(direction+' · Вариант 40'));
@@ -308,9 +315,26 @@ async function phoneMiddle(browser) {
       }));
     }
   }
+  assert.equal(await page.locator('input:checked').inputValue(),'1');
   await notes.last().click();
+  await page.evaluate(()=>window.AnyTourFlights21.enhance());
   assert.equal(await page.locator('input:checked').inputValue(),'40');
   assert.deepEqual(await pair.locator('.flight-option-leg').allTextContents(),[overnight,overnight]);
+  // Two +1 markers cannot share the clock row at 200% on a 320px phone.
+  await page.evaluate(()=>document.documentElement.style.setProperty('font-size','32px','important'));
+  await pair.locator('.at21-leg').evaluateAll(legs=>legs.forEach(el=>el.style.width='232px'));
+  const clocks = pair.locator('.at21-segment:has(.at21-from-time .at21-day)');
+  assert.equal(await clocks.count(),2);
+  assert.ok(await clocks.evaluateAll(nodes=>nodes.every(segment=>{
+    const box = selector=>segment.querySelector(selector).getBoundingClientRect();
+    return segment.scrollWidth<=segment.clientWidth+1 &&
+      box('.at21-from-time').right<box('.at21-to-time').left &&
+      ['.at21-from-time','.at21-to-time'].every(selector=>{
+        const marker=box(selector+' .at21-day');
+        return marker.top>box(selector).top && marker.bottom<=box('.at21-origin').top;
+      });
+  })));
+  await pair.locator('.at21-leg').evaluateAll(legs=>legs.forEach(el=>el.style.width='342px'));
   await page.evaluate(()=>document.documentElement.style.setProperty('font-size','16px','important'));
   assert.deepEqual(await notes.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el,'::after').content)),['none','none']);
   await page.close();

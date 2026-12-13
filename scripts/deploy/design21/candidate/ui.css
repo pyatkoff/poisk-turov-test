@@ -239,6 +239,18 @@
   }
 }
 
+/* Keep +1 with its own clock when both times fill the row at large text. */
+@container flight21 (width < 8.5rem) {
+  #modal-body .anex-pair-option .at21-segment:has(.at21-day) {
+    & > :is(.at21-from-time,.at21-to-time) { align-self:start; }
+    & .at21-day {
+      display:block;
+      margin-inline-start:0;
+      line-height:1;
+    }
+  }
+}
+
 /* In stacked legs, use only the space opposite the departure date.
    Keep the clocks, cities and carrier clear at either line count. */
 @container flight21 (9rem <= width <= 16rem) {
@@ -275,9 +287,7 @@
       content:attr(data-at21-short) / "";
     }
   }
-}
 
-@container flight21 (9rem <= width <= 11.5rem) {
   /* Explicit day markers leave no date row. Keep the pair caption
      above both clocks, separate from the flight number. */
   #modal-body .at21-segment:has(.at21-from-time .at21-day):has(.at21-to-time .at21-day):has(.at21-middle-note[data-at21-middle]) {
