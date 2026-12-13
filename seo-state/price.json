@@ -2,12 +2,16 @@
   "lane": "price",
   "last": {
     "deadline_utc": "2026-12-13T21:11:38+00:00",
+    "elapsed_s": 177,
+    "finish_utc": "2026-12-13T21:08:35+00:00",
     "lag_s": 158,
+    "over_budget": false,
+    "result": "price:f6417784f0ba856be327082a11fa3c64feadad04:16693333288-16693268489 49155573272 БД 13.12 22:49:02 daily 12.12 max 13.12 867/1025. 888/238/463. Нет 20:11. 49162257774 сбой, 49163892046 новая пара workflow_run. 49121639580 блок.",
     "run": "worker-d5febf7e690584810b9644ed9f14055a",
     "slot": 1797195780,
     "start_utc": "2026-12-13T21:05:38+00:00",
     "started": 1797195938,
-    "status": "running",
+    "status": "done",
     "task": "price:f6417784f0ba856be327082a11fa3c64feadad04:16693333288-16693268489"
   },
   "seen": [
@@ -31,7 +35,8 @@
     "82f7697e3fd2f388f859995e276e67d1434b9682ed4528ef3a5da8558df876e7",
     "a8c633f782ab34483f2a75b873291cc9b45af5ab6b3f77f63b4ba28d9745fc2d",
     "b32c4cf65803a54c691620fb3bb215f929e6d1a922be06d54a6ae2c0838292bd",
-    "4f8921656ceb0a2b2acbe74d50f7c01122d0fc181a67b096ac129b37cd1a304a"
+    "4f8921656ceb0a2b2acbe74d50f7c01122d0fc181a67b096ac129b37cd1a304a",
+    "c230a674198a07cbf7deda894fd00587dd1600e9dc7ae67563675273182c3ded"
   ],
   "version": 1
 }
