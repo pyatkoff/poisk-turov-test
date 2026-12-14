@@ -131,6 +131,7 @@ class Diagnostics(unittest.TestCase):
         self.assertFalse(out["current"]["prior_feed"]["matched"])
         self.assertEqual(out["evidence_status"], "UNKNOWN")
         self.assertNotIn("duplicate_update", out["issues"])
+        self.assertEqual(self.view(report=True)["by_reason"]["prior_feed_unconfirmed"], [1])
 
     def test_differences_and_detail(self):
         view = self.view(previous=self.a)
@@ -258,6 +259,67 @@ class Diagnostics(unittest.TestCase):
         self.assertTrue({"batch_mismatch", "batch_ids_invalid"} <= set(result["issues"]))
         self.assertEqual(self.view(hotel=3)["current"]["feed_batch"], {"server": "awaiting_feed_write"})
         self.assertEqual(self.view(hotel=4)["current"]["feed_batch"], {"publisher": "awaiting_feed_readback"})
+
+    def test_report_matches_all_pages_and_keeps_context(self):
+        errors = [dict(tourvisor_hotel_id=i, reason="unknown_after_write") for i in range(2, 46)]
+        self.change("publisher", deferred=errors, deferred_counts={"unknown_after_write": 44})
+        pages = [self.view(previous=self.a, limit=10, page=n) for n in range(1, 6)]
+        with patch.object(diag, "lookup", side_effect=AssertionError("per-hotel lookup")):
+            report = self.view(previous=self.a, report=True)
+        self.assertEqual(report["hotels"], [row for page in pages for row in page["hotels"]])
+        self.assertEqual(report["total"], 45)
+        self.assertIsNone(report["next_page"])
+        self.assertEqual(report["issues"], pages[0]["issues"])
+        self.assertEqual(report["previous_issues"], pages[0]["previous_issues"])
+        self.assertEqual(report["by_reason"]["unknown_after_write"], list(range(2, 46)))
+        self.assertEqual(report["xml_changes"][1]["tg"]["before"]["price"], 120)
+        self.assertEqual(report["xml_changes"][1]["max"]["after"]["price"], 130)
+        self.assertNotIn("private", diag.dump(report))
+
+    def test_report_on_cache_hit_preserves_no_fresh_and_holds(self):
+        self.change("publisher", held_pairs=1, held_ids=[3])
+        self.view()
+        r = self.view(report=True)
+        self.assertTrue(r["cached"])
+        self.assertEqual(r["by_reason"]["no_fresh_observation"], [2])
+        self.assertEqual(r["by_reason"]["held"], [3])
+        self.assertEqual(r["xml_changes"], {})
+        self.assertEqual(r["hotels"], self.view(full_page=True)["hotels"])
+
+    def test_report_never_treats_unscanned_as_cleared(self):
+        self.change("publisher", ok=False, result_status="blocked", scanned_pairs=0,
+                    updated_pairs=0, updates=[], deferred=[], deferred_counts={})
+        r = self.view(previous=self.a, report=True)
+        self.assertEqual(r["by_reason"]["not_scanned"], [2])
+        self.assertEqual(r["previous_by_reason"]["no_fresh_observation"], [2])
+        self.assertNotIn("no_fresh_observation", r["by_reason"])
+
+    def test_report_groups_all_promoted_holds_once_per_hotel(self):
+        target = {"hotel_id": 2, "reason": "observation_outside_36h"}
+        self.change("publisher", promoted_posts={"source_held": [target], "held_targets": [target]})
+        out = self.view(report=True)
+        reason = "promoted.observation_outside_36h"
+        self.assertEqual(out["by_reason"][reason], [2])
+        self.assertEqual(out["skips"][reason], 2)
+        self.assertEqual(out["by_reason"]["no_fresh_observation"], [2])
+
+    def test_report_separates_same_preflight_and_deferred_reason(self):
+        self.change("publisher", deferred=[{"tourvisor_hotel_id": 2, "reason": "abandoned_before_write"}],
+                    deferred_counts={"abandoned_before_write": 1},
+                    preflight_block={"tourvisor_hotel_id": 3, "terminal": {"state": "abandoned_before_write"}})
+        out = self.view(report=True)
+        self.assertEqual(out["by_reason"]["abandoned_before_write"], [2])
+        self.assertEqual(out["by_reason"]["preflight.abandoned_before_write"], [3])
+        self.assertIn("abandoned_before_write", dict(out["hotels"])[3])
+
+    def test_report_stable_cycle_keeps_unknown_and_reasons(self):
+        self.change("server", pending={"tourvisor_hotel_id": 3})
+        out = self.view(previous=self.b, report=True)
+        self.assertEqual(out["evidence_status"], "UNKNOWN")
+        self.assertEqual(out["by_reason"]["UNKNOWN"], [3])
+        self.assertEqual(out["previous_by_reason"], out["by_reason"])
+        self.assertEqual(out["xml_changes"], {})
+        self.assertEqual(out["hotels"], [[3, ["UNKNOWN"]]])
 
     def test_complete_pagination(self):
         errors = [dict(tourvisor_hotel_id=i, reason="unknown_after_write") for i in range(2, 46)]

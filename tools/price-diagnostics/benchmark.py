@@ -29,22 +29,39 @@ def benchmark(previous, current, cache):
     number = str(json.loads(summary)["hotels"][0][0]) if json.loads(summary)["hotels"] else "1"
     measure("hotel_index", "--hotel", number)
     measure("hotel_rebuild", "--hotel", number, "--refresh")
-    seen = set()
-    page = 1
-    size = 0
-    while page:
-        output, _ = run("--previous", previous, "--page", str(page))
-        data = json.loads(output)
-        size += len(output)
-        for i, _ in data["hotels"]:
-            if i in seen:
-                raise RuntimeError("duplicate TVID")
-            seen.add(i)
-        page = data["next_page"]
-    if len(seen) != data["total"]:
-        raise RuntimeError("incomplete traversal")
-    print("comparison_all_pages", size, "-")
-    print("unique_reported_hotels", len(seen))
+    def all_pages():
+        seen = set()
+        page = 1
+        size = 0
+        elapsed = 0
+        rows = []
+        while page:
+            output, ms = run("--previous", previous, "--page", str(page))
+            elapsed += ms
+            data = json.loads(output)
+            size += len(output)
+            for i, flags in data["hotels"]:
+                if i in seen:
+                    raise RuntimeError("duplicate TVID")
+                seen.add(i)
+                rows.append([i, flags])
+            page = data["next_page"]
+        if len(seen) != data["total"]:
+            raise RuntimeError("incomplete traversal")
+        return rows, size, elapsed
+
+    run("--previous", previous)
+    timings = []
+    for _ in range(5):
+        rows, size, ms = all_pages()
+        output, single = run("--previous", previous, "--report")
+        result = json.loads(output)
+        if result["hotels"] != rows or result["total"] != len(rows) or result["next_page"] is not None:
+            raise RuntimeError("report differs from pages")
+        timings.append((ms, single))
+    print("comparison_all_pages", size, round(median(a for a, _ in timings), 2))
+    print("comparison_report", len(output), round(median(b for _, b in timings), 2))
+    print("unique_reported_hotels", len(rows))
     print("index_bytes", cache.stat().st_size)
 
 

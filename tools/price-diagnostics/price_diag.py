@@ -428,7 +428,33 @@ def lookup(db, key, number):
     return json.loads(r[0]) if r else {"state": "UNKNOWN", "reason": "not_in_evidence"}
 
 
+def reasons(row, *, include_updates=False, complete=False):
+    flags = []
+    if row.get("held"):
+        flags.append("held")
+    if row.get("unknown"):
+        flags.append("UNKNOWN")
+    flags.extend(row.get("feed_batch", {}).values())
+    if row.get("preflight"):
+        prefix = "preflight." if complete else ""
+        flags.extend(prefix + row["preflight"][k] for k in ("error", "reason", "terminal"))
+    flags.extend(r for r in row.get("skipped", []) if complete or r != "no_fresh_observation")
+    if complete:
+        flags.extend("promoted." + r for r in row.get("promoted_skip", []))
+        prior = row.get("prior_feed")
+        if prior and (row.get("updated") or not prior["matched"] or not verified_pair(prior["posts"])):
+            flags.append("prior_feed_unconfirmed")
+    for _, _, result, reason in row.get("promoted", []):
+        if result not in ("already_current", "updated", "previous_edit_reconciled"):
+            flags.append(result if reason == "none" else reason)
+        elif include_updates and result != "already_current":
+            flags.append("promoted_" + result)
+    return flags
+
+
 def compact(db, args):
+    report = getattr(args, "report", False)
+
     db.execute("CREATE TABLE IF NOT EXISTS cycle(id TEXT PRIMARY KEY,info TEXT NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS hotel(cycle TEXT,tv INTEGER,detail TEXT,PRIMARY KEY(cycle,tv))")
     key, info, cache = index(db, args.manifest, args.refresh)
@@ -448,7 +474,7 @@ def compact(db, args):
             out.update(previous=lookup(db, prev, args.hotel), previous_issues=old["issues"])
         return out
     out.update({k: v for k, v in info.items() if k != "evidence"})
-    if not prev and cache and not args.proof and not args.full_page and args.page == 1:
+    if not report and not prev and cache and not args.proof and not args.full_page and args.page == 1:
         return {"cycle": key[:16], "cached": True, "unchanged": True, "issues": info["issues"],
                 "status": info["status"], "unknown_hotels": info["counts"]["unknown_hotels"],
                 "evidence_status": out.get("evidence_status", "indexed")}
@@ -460,6 +486,8 @@ def compact(db, args):
                                 if type(v) is int and type(old["counts"].get(k)) is int
                                 and v != old["counts"][k]})
     changes = []
+    if report:
+        by_reason, previous_by_reason, xml_changes = defaultdict(list), defaultdict(list), {}
     not_scanned = info["status"]["publication"] == "blocked" and info["counts"]["scanned_pairs"] == 0
     # Ignore the routine transition from "updated" to "unchanged" with the same content.
     for number, now, before in db.execute("""
@@ -483,21 +511,28 @@ def compact(db, args):
             flags = ["updated"] if row.get("updated") else []
             if row.get("prior_feed"):
                 flags.append("prior_feed")
-        if row.get("held"):
-            flags.append("held")
-        if row.get("unknown"):
-            flags.append("UNKNOWN")
-        flags.extend(row.get("feed_batch", {}).values())
-        if row.get("preflight"):
-            flags.extend(row["preflight"][k] for k in ("error", "reason", "terminal"))
-        flags.extend(r for r in row.get("skipped", []) if r != "no_fresh_observation")
-        for _, _, result, reason in row.get("promoted", []):
-            if result not in ("already_current", "updated", "previous_edit_reconciled"):
-                flags.append(result if reason == "none" else reason)
-            elif not prev and result != "already_current":
-                flags.append("promoted_" + result)
+        flags.extend(reasons(row, include_updates=not prev))
+        if report:
+            current_reasons = set(reasons(row, complete=True))
+            if "not_scanned" in flags:
+                current_reasons.add("not_scanned")
+            for reason in sorted(current_reasons):
+                by_reason[reason].append(number)
+            if prev:
+                for reason in sorted(set(reasons(prior, complete=True))):
+                    previous_by_reason[reason].append(number)
+                for field in ("tg", "max"):
+                    if field in flags:
+                        xml_changes.setdefault(number, {})[field] = {
+                            "before": prior.get(field), "after": row.get(field)}
         if flags:
             changes.append([number, sorted(set(flags))])
+    if report:
+        out.update(hotels=changes, total=len(changes), page=1, next_page=None,
+                   by_reason=dict(by_reason), xml_changes=xml_changes)
+        if prev:
+            out["previous_by_reason"] = dict(previous_by_reason)
+        return out
     start = (args.page - 1) * args.limit
     out.update(total=len(changes), page=args.page, next_page=args.page+1 if start+args.limit < len(changes) else None,
                hotels=changes[start:start+args.limit])
@@ -509,13 +544,19 @@ def main():
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--previous", type=Path)
     parser.add_argument("--hotel", type=int)
-    parser.add_argument("--page", type=int, default=1)
-    parser.add_argument("--limit", type=int, default=20)
+    parser.add_argument("--page", type=int)
+    parser.add_argument("--limit", type=int)
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--refresh", action="store_true")
     parser.add_argument("--full-page", action="store_true", help="show page even on cache hits")
     parser.add_argument("--proof", action="store_true")
+    parser.add_argument("--report", action="store_true",
+                        help="all changes, XML comparisons and reason groups in one pass")
     args = parser.parse_args()
+    if args.report and (args.hotel is not None or args.page is not None or args.limit is not None or args.full_page):
+        parser.error("--report cannot be combined with --hotel, --page, --limit or --full-page")
+    args.page = 1 if args.page is None else args.page
+    args.limit = 20 if args.limit is None else args.limit
     if args.page < 1 or args.limit < 1 or (args.hotel is not None and args.hotel < 1):
         parser.error("positive page, limit and TVID required")
     os.umask(0o077)
