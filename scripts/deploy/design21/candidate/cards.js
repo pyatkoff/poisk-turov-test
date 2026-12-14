@@ -19,7 +19,12 @@
     const original = text.data;
     const guests = /^За (\d+ взр\.(?: \+ \d+ реб\.)?) · весь тур$/.exec(original);
     if (!guests) return;
-    const caption = 'Туры в отель · ' + guests[1].replace(' + ', ', ');
+    // Equal amounts or room names need not mean the same tour. Only
+    // distinguish it when the terms and the price button agree.
+    const minimum = card.querySelector(':scope > .card-minimum-offer')?.dataset.minimumKey;
+    const entry = card.querySelector(':scope > .hotel-price > [data-card-entry="true"][data-action="offer"]');
+    const other = minimum && minimum === entry?.dataset.key && minimum !== panel.dataset.selectedKey;
+    const caption = (other ? 'Другой тур' : 'Туры в отель') + ' · ' + guests[1].replace(' + ', ', ');
     text.data = caption;
     // The host can remove just the selection, keeping the rest of the card.
     restoreCaption.set(panel, () => {

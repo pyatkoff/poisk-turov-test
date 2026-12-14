@@ -1504,24 +1504,43 @@ async function checkHotelPriceLabel(browser) {
     next.querySelector('button').dataset.key=key;
     el.replaceWith(next);
   },key);
-  await switchTo('anex%3Asecond');
+  // The entry action and the terms must refer to the same offer.
+  await page.locator('article').evaluate(card=>{
+    card.insertAdjacentHTML('beforeend','<div class="card-minimum-offer" data-minimum-key="anex%3Aoffer"></div>');
+    card.querySelector('.hotel-price').insertAdjacentHTML('beforeend',
+      '<button data-card-entry="true" data-action="offer" data-key="anex%3Aoffer">Номера и цены</button>');
+  });
+  await switchTo('anex%3Aoffer');
   assert.equal(await label.innerText(),'Туры в отель · 2 взр.');
+  await switchTo('anex%3Asecond');
+  assert.equal(await label.innerText(),'Другой тур · 2 взр.');
+  assert.equal(await page.locator('.starting-from').innerText(),'от');
   await switchTo('tourvisor%3Athird');
   assert.equal(await label.innerText(),'За 2 взр. · весь тур');
+  const terms=page.locator('.card-minimum-offer');
+  await terms.evaluate(el=>el.dataset.minimumKey='tourvisor%3Aold');
   await switchTo('anex%3Afourth');
+  assert.equal(await label.innerText(),'Туры в отель · 2 взр.');
+  await terms.evaluate(el=>el.removeAttribute('data-minimum-key'));
+  await switchTo('anex%3Afifth');
+  assert.equal(await label.innerText(),'Туры в отель · 2 взр.');
+  await terms.evaluate(el=>el.dataset.minimumKey='tourvisor%3Aentry');
+  await page.locator('[data-card-entry]').evaluate(el=>el.dataset.key='tourvisor%3Aentry');
+  await switchTo('anex%3Aoffer');
+  assert.equal(await label.innerText(),'Другой тур · 2 взр.');
   await clear();
   assert.equal(await label.innerText(),'За 2 взр. · весь тур');
   await select();
   await page.locator('article').evaluate(card=>{
-    card.outerHTML=card.outerHTML.replace('Туры в отель · 2 взр.','За 1 взр. · весь тур');
+    card.outerHTML=card.outerHTML.replace('Другой тур · 2 взр.','За 1 взр. · весь тур');
   });
-  assert.equal(await label.innerText(),'Туры в отель · 1 взр.');
+  assert.equal(await label.innerText(),'Другой тур · 1 взр.');
   await clear();
   assert.equal(await label.innerText(),'За 1 взр. · весь тур');
   await page.locator('.starting-from').evaluate(el=>el.remove());
   await label.evaluate(el=>el.textContent='За 2 взр. + 1 реб. · весь тур');
   await select();
-  assert.equal(await label.innerText(),'Туры в отель · 2 взр., 1 реб.');
+  assert.equal(await label.innerText(),'Другой тур · 2 взр., 1 реб.');
   assert.equal(await page.locator('.starting-price strong').innerText(),'128 500 ₽');
   await label.evaluate(el=>el.firstChild.data='Цена из поиска за 2 взр. + 1 реб.');
   await clear();
