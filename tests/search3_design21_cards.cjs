@@ -848,19 +848,22 @@ async function checkBrief(browser, mobile, origin='Москва') {
         return [2,r.height/2,r.height-2].every(d=>el.contains(document.elementFromPoint(r.x+r.width/2,r.y+d)));
       };
       const result = [];
-      for (const mode of ['photo','repaint','missing']) {
+      for (const mode of ['cropped','photo','repaint','missing']) {
+        // With enlarged text, even the top of a tall photo can be offscreen.
+        const cropped = mode === 'cropped';
         const repaint = mode === 'repaint';
         const missing = mode === 'missing';
         card.classList.toggle('no-hotel-photo', missing);
         photo.parentElement.classList.toggle('photo-unavailable', missing);
         photo.innerHTML = missing ? '<span class="photo-missing-label">Нет фотографий</span>' : '<button>Фото</button>';
-        card.querySelector('.hotel-info-top > div').style.height = repaint ? '210px' : '90px';
+        card.querySelector('.hotel-info-top > div').style.height = cropped ? '450px' : repaint ? '210px' : '90px';
         route.textContent = repaint ? 'Санкт-Петербург → Турция' : 'Санкт-Петербург → Объединённые Арабские Эмираты';
         panel.replaceWith(clean.cloneNode(true));
         panel = card.querySelector('section');
         await frame();
-        scrollBy({top:box(panel).bottom-(repaint?123:59),behavior:'instant'});
+        scrollBy({top:box(panel).bottom - (cropped ? -170 : repaint ? 123 : 59),behavior:'instant'});
         await frame();
+        if (cropped && box(photo).top >= 0) throw Error('Expected a cropped gallery');
         const y = scrollY, top = box(card).top, end = box(photo).bottom;
         entry.click();
         dispatchEvent(new PopStateEvent('popstate'));
@@ -879,6 +882,21 @@ async function checkBrief(browser, mobile, origin='Москва') {
         const anchored = () => scrollY === y && Math.abs(box(card).top - top) <= 1 &&
           Math.abs(box(photo).bottom - end) <= 1;
         const initialPosition = anchored();
+        if (cropped) {
+          // Scrolling back to the selection must not expose a tall empty band.
+          scrollBy({top:-50,behavior:'instant'});
+          await frame();
+          if (scrollY !== y - 50 || Math.abs(box(button).top - box(header).bottom - 8) > 1 ||
+              Math.abs(box(photo).top - box(button).bottom - 8) > 1) throw Error('Action separated from photo');
+          scrollBy({top:-300,behavior:'instant'});
+          await frame();
+          const gap = box(button).top - box(panel).bottom;
+          if (scrollY !== y - 350 || gap < 0 || gap > 9 || !exposed(button) ||
+              Math.abs(box(photo).bottom - end - 350) > 1) throw Error('Empty strip above photo: '+gap);
+          scrollTo({top:y,behavior:'instant'});
+          await frame();
+          if (!anchored() || !exposed(button)) throw Error('Lost action after manual scroll');
+        }
         if (missing) {
           // A small scroll should not immediately hide the action under the header.
           scrollBy({top:32,behavior:'instant'});
