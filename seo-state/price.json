@@ -2,12 +2,16 @@
   "lane": "price",
   "last": {
     "deadline_utc": "2026-12-14T03:14:20+00:00",
+    "elapsed_s": 121,
+    "finish_utc": "2026-12-14T03:10:21+00:00",
     "lag_s": 320,
+    "over_budget": false,
+    "result": "price:20debb02f761a7332ea8e0508ba356f590004bb5:16709186073-16709036657 49192239117 workflow_run 01:32Z. Нет 02:11. БД 14.12 04:31:25 daily 12.12 >24ч max 14.12 868/922. 886/238/465. 49191237104 BUSY_STOP, 49121639580 exit75.",
     "run": "worker-825e7619a7f4192a292569e854c305fa",
     "slot": 1797217380,
     "start_utc": "2026-12-14T03:08:20+00:00",
     "started": 1797217700,
-    "status": "running",
+    "status": "done",
     "task": "price:20debb02f761a7332ea8e0508ba356f590004bb5:16709186073-16709036657"
   },
   "seen": [
@@ -34,7 +38,8 @@
     "4f8921656ceb0a2b2acbe74d50f7c01122d0fc181a67b096ac129b37cd1a304a",
     "c230a674198a07cbf7deda894fd00587dd1600e9dc7ae67563675273182c3ded",
     "1863fed3d552a866bd82bbf81c0475243c6084f8f4ed3af2fbb8de1d487e7f64",
-    "3dc892df7d272175c2661b16d54b6612b9a729ad1b20937da2c905561299c15b"
+    "3dc892df7d272175c2661b16d54b6612b9a729ad1b20937da2c905561299c15b",
+    "926fbdeeb519b05e2fbf0b35326e2b241e6651fa7cf673219355ebf34b4db77e"
   ],
   "version": 1
 }
