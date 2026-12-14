@@ -390,12 +390,11 @@
   }
 
   // On phones a sticky header can hide the selected terms while a
-  // different meal is visible below the photo. Reuse the flight hint
-  // only when both facts fit on the same visible line.
-  function showMealInTrip(panel, action, top, bottom) {
+  // different meal is visible below the photo. Keep both facts on one line.
+  function showHiddenMeal(panel, action, top, bottom, onPrice = false) {
     if (!mobile.matches) return false;
-    const hint = panel.querySelector('.card-selection-trip > p:last-child');
-    const original = 'Перелёт — в деталях тура';
+    const hint = panel.querySelector(onPrice ? ':scope > .at21-search-price > span' : '.card-selection-trip > p:last-child');
+    const original = onPrice ? 'Цена из поиска' : 'Перелёт — в деталях тура';
     if (hint?.childNodes.length !== 1 || hint.firstChild.data !== original) return false;
     const meal = distinctMeal(panel, action);
     const copy = panel.querySelector('.card-selection-copy > p')?.getBoundingClientRect();
@@ -403,7 +402,7 @@
     const before = hint.getBoundingClientRect();
     if (!before.height || before.top < top || before.bottom > bottom) return false;
     const text = hint.firstChild;
-    const caption = meal + ' · ' + original;
+    const caption = onPrice ? original + ' · ' + meal : meal + ' · ' + original;
     text.data = caption;
     const after = hint.getBoundingClientRect();
     if (after.height !== before.height || after.width !== before.width ||
@@ -503,6 +502,26 @@
     return true;
   }
 
+  // A stacked button may clear the header while the amount above it
+  // is hidden. Move both below the trip only if the full group fits.
+  function fitStackedPrice(panel, action, button, top, bottom) {
+    if (!mobile.matches || !top || button.top < top || button.bottom > bottom) return false;
+    const price = panel.querySelector(':scope > .at21-search-price');
+    const amount = price?.querySelector(':scope > strong')?.getBoundingClientRect();
+    if (!amount?.height || price.getBoundingClientRect().bottom > button.top) return false;
+    if (amount.top >= top || panel.classList.contains('at21-resume')) return false;
+    const height = panel.getBoundingClientRect().height;
+    panel.classList.add('at21-resume', 'at21-stacked');
+    const flight = panel.querySelector('.card-selection-trip > p:last-child')?.getBoundingClientRect();
+    const box = price.getBoundingClientRect();
+    const after = action.getBoundingClientRect();
+    if (flight?.top >= top && flight.bottom <= box.top && box.bottom <= after.top && after.bottom <= bottom &&
+        after.width === button.width && after.height === button.height &&
+        panel.getBoundingClientRect().height === height && price.scrollWidth <= price.clientWidth) return true;
+    panel.classList.remove('at21-resume', 'at21-stacked');
+    return false;
+  }
+
   // Entry through "Номера и цены" can leave only the tail of the
   // selection visible. Keep the hotel anchored and use that space.
   function placeResume(anchor, previous) {
@@ -515,6 +534,7 @@
         panel.dataset.selectedKey !== anchor.key || panel.classList.contains('at21-room')) return;
     // The host can reuse this panel after reopening the same offer.
     resetPhotoAction(panel);
+    if (panel.classList.contains('at21-stacked')) panel.classList.remove('at21-stacked', 'at21-resume');
     // Keep the compact list layout through an equivalent gallery repaint.
     if (previous?.tight) {
       panel.classList.add('at21-tight');
@@ -537,7 +557,10 @@
     const bottom = footer?.height ? Math.min(innerHeight, footer.top) : innerHeight;
     if (preserve ? previous.captionOnly : button.top >= top) {
       const captionLast = showPriceCaption(panel, top, bottom, preserve && previous.captionLast);
-      if (showMealInTrip(panel, action, top, bottom) || captionLast) {
+      if (!captionLast && fitStackedPrice(panel, action, button, top, bottom)) {
+        showHiddenMeal(panel, action, top, bottom, true);
+        placed = {panel, anchor, height:before.height, captionOnly:true};
+      } else if (showHiddenMeal(panel, action, top, bottom) || captionLast) {
         placed = {panel, anchor, height:before.height, captionOnly:true, captionLast};
       }
       return;
@@ -579,7 +602,7 @@
     }
     const edge = bar ? Math.max(0, summary.getBoundingClientRect().bottom) : top;
     const captionLast = showPriceCaption(panel, edge, bottom, preserve && previous.captionLast);
-    showMealInTrip(panel, action, edge, bottom);
+    showHiddenMeal(panel, action, edge, bottom);
     placed = {panel, anchor, height:before.height, compact:!!frame, bar, above, action, captionLast};
     if (above) placed.fit = {
       scroll:scrollY, header:top, y:action.getBoundingClientRect().top,
@@ -827,8 +850,10 @@
   window.addEventListener('resize', () => {
     // Revert a mobile hint before it can wrap at the new width. The
     // desktop photo action has its own resize handling below.
-    if (placed && !placed.above && placed.anchor.width !== innerWidth && restoreAction.has(placed.panel)) {
-      resetPhotoAction(placed.panel);
+    if (placed && !placed.above && placed.anchor.width !== innerWidth) {
+      const {panel} = placed;
+      if (restoreAction.has(panel)) resetPhotoAction(panel);
+      if (panel.classList.contains('at21-stacked')) panel.classList.remove('at21-stacked', 'at21-resume');
     }
     refitAbovePhoto();
     if (placed?.bar && placed.anchor.width !== innerWidth) restoreBar();
