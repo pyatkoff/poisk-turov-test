@@ -201,7 +201,7 @@
     // The old photo and rating carried the matching space for this offset.
     // Use normal flow on the new card, whose gallery may have changed.
     if (panel.classList.contains('at21-above-photo')) {
-      panel.classList.remove('at21-above-photo');
+      resetPhotoAction(panel);
       if (placed?.panel === panel) {
         placed.above = false;
         placed.fit = null;
@@ -343,6 +343,45 @@
     return 0;
   }
 
+  const restoreAction = new WeakMap();
+  function resetPhotoAction(panel) {
+    panel.classList.remove('at21-above-photo', 'at21-cropped');
+    restoreAction.get(panel)?.();
+    restoreAction.delete(panel);
+  }
+
+  // The selected room may be offscreen while a different meal is visible
+  // beside the photo. Confirm the split against the button's own description:
+  // a room name may itself contain the separator.
+  function showSelectedMeal(panel, action, rect) {
+    const minimum = panel.parentElement.querySelector(':scope > .card-minimum-offer');
+    const other = minimum?.querySelector('.card-meal-line > span')?.textContent;
+    const text = action.firstChild;
+    if (!other || !minimum.dataset.minimumKey || minimum.dataset.minimumKey === action.dataset.key ||
+        action.dataset.key !== panel.dataset.selectedKey || text?.nodeType !== Node.TEXT_NODE ||
+        text.data.trim() !== 'Продолжить выбор') return;
+    const copy = panel.querySelector('.card-selection-copy > p')?.textContent;
+    const date = panel.querySelector('.card-selection-trip > p:first-child')?.textContent.split(' → ')[0];
+    const label = action.getAttribute('aria-label');
+    if (!copy || !date || !label) return;
+    const split = copy.lastIndexOf(' · ');
+    if (split <= 0) return;
+    const meal = copy.slice(split + 3);
+    if (!meal || meal === other || !label.endsWith(', ' + copy.slice(0, split) + ', ' + meal + ', ' + date)) return;
+    const original = text.data;
+    const caption = 'Продолжить ' + meal.replace(/ /g, '\u00a0') + ' ';
+    text.data = caption;
+    const after = action.getBoundingClientRect();
+    if (after.height !== rect.height || after.width !== rect.width ||
+        action.scrollWidth > action.clientWidth || action.scrollHeight > action.clientHeight) {
+      text.data = original;
+      return;
+    }
+    restoreAction.set(panel, () => {
+      if (text.data === caption) text.data = original;
+    });
+  }
+
   // If even the compact header covers the last row, use the space above
   // a tall desktop photo. Never cover the image controls or grow the card.
   function abovePhoto(panel, action, top, bottom, preferredTop) {
@@ -391,6 +430,7 @@
       if (!covered || missing || innerWidth <= 1100) return {};
       // As the hidden part scrolls back into view, give it back to the photo.
       // Move the button and the photo edge together, never the card or scrollY.
+      showSelectedMeal(panel, action, placedButton);
       let restored = 0;
       return {visible:true, onScroll() {
         if (!panel.isConnected || !panel.classList.contains('at21-above-photo')) return;
@@ -404,7 +444,7 @@
         panel.style.setProperty('--at21-y', (offset - delta) + 'px');
       }};
     }
-    panel.classList.remove('at21-above-photo');
+    resetPhotoAction(panel);
     return false;
   }
 
@@ -439,7 +479,7 @@
     if (!action || !cards.contains(panel) || action.dataset.key !== anchor.key ||
         panel.dataset.selectedKey !== anchor.key || panel.classList.contains('at21-room')) return;
     // The host can reuse this panel after reopening the same offer.
-    panel.classList.remove('at21-above-photo');
+    resetPhotoAction(panel);
     // Keep the compact list layout through an equivalent gallery repaint.
     if (previous?.tight) {
       panel.classList.add('at21-tight');
@@ -518,7 +558,8 @@
             document.querySelector('dialog[open], #filter-panel.open')) return;
         if (pending.bar) restoreBar();
         placed = null;
-        panel.classList.remove('at21-resume', 'at21-above-photo');
+        panel.classList.remove('at21-resume');
+        resetPhotoAction(panel);
         placeResume(anchor);
       }));
     }
@@ -675,7 +716,7 @@
       fit = {scroll:scrollY, edge, interacted:true};
     }
     const anchored = resized && fit && Math.abs(edge - fit.edge) <= 1;
-    panel.classList.remove('at21-above-photo');
+    resetPhotoAction(panel);
     placed.above = false;
     // Stacking the columns changes both the scroll offset and the panel
     // edge. Follow only the same visible choice until the first gesture.
