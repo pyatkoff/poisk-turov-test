@@ -2,12 +2,16 @@
   "lane": "search3",
   "last": {
     "deadline_utc": "2026-12-14T10:56:02+00:00",
+    "elapsed_s": 105,
+    "finish_utc": "2026-12-14T10:51:47+00:00",
     "lag_s": 362,
+    "over_budget": false,
+    "result": "search3:9a6a925df5c14bcdc12b8b027a5a01f955d53a4f412fcfdf5c71110a391fbbef:16742025156 49267861251: 1589 TVID, 1521 URL, 68 HOLD. Офлайн 6084 OK. Сброс дат 49/867 (+1151,82023 −6) #5486. TV108→3, Empire TV502→230. TV1149→4430 #5540. Без live.",
     "run": "worker-ff58cc6d9c38b0b5371e81df4be0da3f",
     "slot": 1797245040,
     "start_utc": "2026-12-14T10:50:02+00:00",
     "started": 1797245402,
-    "status": "running",
+    "status": "done",
     "task": "search3:9a6a925df5c14bcdc12b8b027a5a01f955d53a4f412fcfdf5c71110a391fbbef:16742025156"
   },
   "seen": [
@@ -31,7 +35,8 @@
     "59f6f96b542885aa5fda9d0e8a9767e7e0d6122f3a10880e95fedbf3764db890",
     "b95702dec451832140f528b3c4b20a8586f929a220951a192aea5a40fa011591",
     "f890e2ce05824dbd08838bb28267459e4c44c2bf2c3fefb6f9414103d5e98727",
-    "792741f98712b91ea38dc10655425c89ca06356cc0015d8234be1bfb062b6f83"
+    "792741f98712b91ea38dc10655425c89ca06356cc0015d8234be1bfb062b6f83",
+    "36f526cd49146b3f6327f552ede8d55eb2b96fe13f332ff52c0a8c79ac6bc4d1"
   ],
   "version": 1
 }
