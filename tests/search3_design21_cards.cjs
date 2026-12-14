@@ -1551,6 +1551,31 @@ async function checkHotelPriceLabel(browser) {
   await label.evaluate(el=>el.textContent='За 1 взр. · весь тур');
   await select();
   assert.equal(await label.innerText(),'За 1 взр. · весь тур');
+  // One hotel offer remains after filtering. The excluded choice is
+  // still pinned, even though the list of variants has disappeared.
+  await page.locator('section').evaluate(el=>el.insertAdjacentHTML('afterbegin',
+    '<div class="card-selection-copy"><small class="card-selection-filter-note">Не входит в текущие фильтры</small></div>'));
+  await switchTo('anex%3Asaved');
+  assert.equal(await label.innerText(),'Другой тур · 1 взр.');
+  await switchTo('tourvisor%3Aentry');
+  assert.equal(await label.innerText(),'За 1 взр. · весь тур');
+  // A transient panel may already be detached when mutations arrive.
+  await page.locator('section').evaluate(el=>{
+    const transient=el.cloneNode(true);
+    el.replaceWith(transient);
+    const next=transient.cloneNode(true);
+    next.dataset.selectedKey=next.querySelector('button').dataset.key='tourvisor%3Asaved';
+    transient.replaceWith(next);
+  });
+  assert.equal(await label.innerText(),'Другой тур · 1 взр.');
+  await terms.evaluate(el=>el.dataset.minimumKey='anex%3Astale');
+  await switchTo('anex%3Asaved');
+  assert.equal(await label.innerText(),'За 1 взр. · весь тур');
+  await terms.evaluate(el=>el.dataset.minimumKey='tourvisor%3Aentry');
+  await switchTo('anex%3Asaved');
+  assert.equal(await label.innerText(),'Другой тур · 1 взр.');
+  await clear();
+  assert.equal(await label.innerText(),'За 1 взр. · весь тур');
   await page.close();
   console.log('PASS hotel prices retain guests, equal amounts, special labels and selection cleanup');
 }
