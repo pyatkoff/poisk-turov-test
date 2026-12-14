@@ -860,6 +860,16 @@ async function checkBrief(browser, mobile, origin='Москва') {
         route.textContent = repaint ? 'Санкт-Петербург → Турция' : 'Санкт-Петербург → Объединённые Арабские Эмираты';
         panel.replaceWith(clean.cloneNode(true));
         panel = card.querySelector('section');
+        if (cropped) {
+          panel.querySelector('.card-selection-copy').innerHTML = '<p>Стандарт · Балкон · Всё включено</p>';
+          panel.querySelector('button').insertAdjacentHTML('beforeend',' <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"></svg>');
+          panel.querySelector('button').setAttribute('aria-label','Продолжить выбранный тур: Отель, Стандарт · Балкон, Всё включено, 26 дек');
+          panel.querySelector('.card-selection-trip').innerHTML = '<p>26 дек → 2 янв</p><p>Перелёт — в деталях тура</p>';
+          entry.insertAdjacentHTML('afterend', `
+            <div hidden class="card-minimum-offer" data-minimum-key="tourvisor%3Aother">
+              <p class="card-meal-line"><span>Завтраки</span></p>
+            </div>`);
+        }
         await frame();
         scrollBy({top:box(panel).bottom - (cropped ? -170 : repaint ? 123 : 59),behavior:'instant'});
         await frame();
@@ -883,6 +893,9 @@ async function checkBrief(browser, mobile, origin='Москва') {
           Math.abs(box(photo).bottom - end) <= 1;
         const initialPosition = anchored();
         if (cropped) {
+          if (!button.innerText.replace(/\s+/g,' ').includes('Всё включено') ||
+              button.scrollWidth > button.clientWidth) throw Error('Missing or clipped selected meal');
+          card.querySelector('.card-minimum-offer').remove();
           // Scrolling back to the selection must not expose a tall empty band.
           scrollBy({top:-50,behavior:'instant'});
           await frame();
