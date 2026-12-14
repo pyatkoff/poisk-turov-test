@@ -160,6 +160,39 @@ def project(files):
             value = s.get(key)
             if isinstance(value, dict) and value.get("tourvisor_hotel_id"):
                 rows[tv(value["tourvisor_hotel_id"])]["unknown"] = True
+    # Retain both sides of an interrupted XML handoff, even if they disagree.
+    batches = {}
+    for origin, batch in (("server", s.get("batch")), ("publisher", p.get("feed_batch_pending"))):
+        if batch is None:
+            continue
+        issues.add("batch_unresolved")
+        ids = batch.get("ids") if isinstance(batch, dict) else None
+        phase = code(batch.get("phase")) if isinstance(batch, dict) else "UNKNOWN"
+        if not isinstance(ids, list) or not ids:
+            issues.add("batch_ids_missing")
+            continue
+        members = set()
+        for number in ids:
+            if type(number) is not int or number <= 0 or number in members:
+                issues.add("batch_ids_invalid")
+                continue
+            members.add(number)
+            rows[number].setdefault("feed_batch", {})[origin] = phase
+            rows[number]["unknown"] = True
+        batches[origin] = (members, phase)
+    if batches and batches.get("server") != batches.get("publisher"):
+        issues.add("batch_mismatch")
+    block = p.get("preflight_block")
+    if isinstance(block, dict) and block.get("tourvisor_hotel_id"):
+        row = rows[tv(block["tourvisor_hotel_id"])]
+        failure = block.get("child_failure") or {}
+        check = failure.get("channel_preflight") or {}
+        terminal = block.get("terminal") or {}
+        row["preflight"] = dict(error=code(failure.get("error")), platform=code(check.get("platform")),
+                                reason=code(check.get("reason")), state=code(check.get("state")),
+                                terminal=code(terminal.get("state")))
+        row["unknown"] = True
+        issues.add("preflight_block")
     if (not s.get("cycle", {}).get("started_at")
             or s["cycle"]["started_at"] != p.get("nightly_cycle", {}).get("started_at")):
         issues.add("cycle_mismatch")
@@ -365,16 +398,22 @@ def compact(db, args):
     """, (key, prev, key, prev)):
         row, prior = json.loads(now or "{}"), json.loads(before or "{}")
         if prev:
-            flags = [k for k in ("tg", "max", "skipped", "held", "unknown", "unresolved", "promoted", "promoted_skip", "proof")
+            flags = [k for k in ("tg", "max", "skipped", "held", "unknown", "unresolved", "promoted",
+                                  "promoted_skip", "proof", "feed_batch", "preflight")
                      if row.get(k) != prior.get(k)]
             if not now or not before:
                 flags.append("absent_now" if not now else "new")
+            if prior.get("unknown") and not row.get("unknown"):
+                flags.append("previous_UNKNOWN")
         else:
             flags = ["updated"] if row.get("updated") else []
         if row.get("held"):
             flags.append("held")
         if row.get("unknown"):
             flags.append("UNKNOWN")
+        flags.extend(row.get("feed_batch", {}).values())
+        if row.get("preflight"):
+            flags.extend(row["preflight"][k] for k in ("error", "reason", "terminal"))
         flags.extend(r for r in row.get("skipped", []) if r != "no_fresh_observation")
         for _, _, result, reason in row.get("promoted", []):
             if result not in ("already_current", "updated", "previous_edit_reconciled"):

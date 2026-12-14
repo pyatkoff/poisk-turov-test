@@ -99,6 +99,32 @@ class Diagnostics(unittest.TestCase):
         self.assertTrue({"batch_unresolved", "pending_unresolved", "receipt_mismatch", "collection_mismatch",
                          "pair_set_mismatch", "telegram_digest_mismatch"} <= set(result["issues"]))
 
+    def test_batch_and_preflight_are_addressable_even_without_update(self):
+        b = dict(ids=[3, 4], phase="awaiting_feed_write")
+        self.change("server", batch=b)
+        self.change("publisher", feed_batch_pending=b, preflight_block=dict(
+            tourvisor_hotel_id=5, operation="private", terminal=dict(state="abandoned_before_write"),
+            child_failure=dict(error="unavailable", channel_preflight=dict(
+                platform="telegram", reason="provider_read_failed", state="unknown", body="private"))))
+        result = self.view(previous=self.a)
+        self.assertNotIn("batch_mismatch", result["issues"])
+        changed = dict(result["hotels"])
+        for i in [3, 4]:
+            self.assertIn("awaiting_feed_write", changed[i])
+            self.assertIn("UNKNOWN", changed[i])
+        self.assertIn("provider_read_failed", changed[5])
+        self.assertIn("previous_UNKNOWN", dict(self.view(manifest=self.a, previous=self.b)["hotels"])[3])
+        self.assertNotIn("private", diag.dump(self.view(hotel=5)))
+        self.assertIn("abandoned_before_write", dict(self.view(previous=self.b)["hotels"])[5])
+
+    def test_batch_conflict_keeps_both_sources(self):
+        self.change("server", batch=dict(ids=[3, 3, -1], phase="awaiting_feed_write"))
+        self.change("publisher", feed_batch_pending=dict(ids=[4], phase="awaiting_feed_readback"))
+        result = self.view()
+        self.assertTrue({"batch_mismatch", "batch_ids_invalid"} <= set(result["issues"]))
+        self.assertEqual(self.view(hotel=3)["current"]["feed_batch"], {"server": "awaiting_feed_write"})
+        self.assertEqual(self.view(hotel=4)["current"]["feed_batch"], {"publisher": "awaiting_feed_readback"})
+
     def test_complete_pagination(self):
         errors = [dict(tourvisor_hotel_id=i, reason="unknown_after_write") for i in range(2, 46)]
         self.change("publisher", deferred=errors, deferred_counts={"unknown_after_write": 44})
