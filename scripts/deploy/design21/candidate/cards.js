@@ -158,32 +158,46 @@
     const {more, prefix, index, panel, key, url, sort, y, height} = pendingAppend;
     pendingAppend = null;
     const old = prefix[index];
-    const next = cards.children[index];
+    const current = Array.from(cards.children);
+    const next = current[index];
     const removed = records.some(r => r.target === cards && r.removedNodes[0] === more);
-    const replaced = records.some(r => r.target === cards &&
-      r.removedNodes[0] === old && r.addedNodes[0] === next);
-    if (!removed || !replaced || url !== location.href || old.isConnected || more.isConnected ||
+    if (!removed || more.isConnected || url !== location.href ||
         sort !== document.getElementById('sort')?.value ||
         panel.parentElement !== old || panel.dataset.selectedKey !== key ||
         panel.querySelector('[data-card-selection="true"][data-action="offer"]')?.dataset.key !== key ||
-        !cards.children[prefix.length]?.matches('article.hotel-card') ||
-        prefix.some((card, i) => !card.id || card.id !== cards.children[i].id) ||
-        !next.matches('article.hotel-card') || next.dataset.hotelId !== old.dataset.hotelId ||
-        Array.from(cards.children).filter(card => card.id === old.id).length !== 1) return;
-    const panels = cards.querySelectorAll('.current-card-selection');
-    const replay = panels[0];
-    // A competing selection wins unless the host has replayed the exact
-    // cached panel of this hotel after the user switched offers.
-    if (replay && (panels.length !== 1 || replay !== next.firstElementChild ||
-        replay.dataset.selectedKey === key || replay.outerHTML !== initialSelection.get(old) ||
-        replay.querySelector('[data-card-selection="true"][data-action="offer"]')?.dataset.key !==
-          replay.dataset.selectedKey)) return;
+        !current[prefix.length]?.matches('article.hotel-card') ||
+        prefix.some((card, i) => !card.id || card.id !== current[i].id)) return;
+
     const entry = card => card.querySelector(':scope > .hotel-price > [data-card-entry="true"]')?.dataset.key;
     const minimum = card => card.querySelector(':scope > .card-minimum-offer')?.dataset.minimumKey;
     const price = card => card.querySelector(':scope > .hotel-price .starting-price strong')?.textContent;
     const terms = card => card.querySelector(':scope > .hotel-price .price-trip-summary')?.textContent;
-    if (!entry(old) || !price(old) || entry(old) !== entry(next) || price(old) !== price(next) ||
-        minimum(old) !== minimum(next) || terms(old) !== terms(next)) return;
+    function matchingReplacement(before, after) {
+      return before && !before.isConnected && before.matches('article.hotel-card[data-hotel-id]') &&
+        before.id === 'hotel-' + before.dataset.hotelId &&
+        after.matches('article.hotel-card') && after.dataset.hotelId === before.dataset.hotelId &&
+        current.filter(card => card.id === before.id).length === 1 &&
+        records.some(r => r.target === cards && r.removedNodes.length === 1 && r.addedNodes.length === 1 &&
+          r.removedNodes[0] === before && r.addedNodes[0] === after) &&
+        entry(before) && price(before) && entry(before) === entry(after) && price(before) === price(after) &&
+        minimum(before) === minimum(after) && terms(before) === terms(after);
+    }
+    if (!matchingReplacement(old, next)) return;
+    const panels = cards.querySelectorAll('.current-card-selection');
+    const replay = panels[0];
+    // More can also rebuild the previous hotel after a switch. Only
+    // discard its exact original panel if both replacements are proven.
+    if (replay) {
+      const owner = replay.parentElement;
+      const previous = prefix[current.indexOf(owner)];
+      if (panels.length !== 1 || replay !== owner.firstElementChild ||
+          replay.dataset.selectedKey === key || replay.outerHTML !== initialSelection.get(previous) ||
+          replay.querySelector('[data-card-selection="true"][data-action="offer"]')?.dataset.key !==
+            replay.dataset.selectedKey) return;
+      if (owner !== next && (!matchingReplacement(previous, owner) ||
+          previous.querySelector('.current-card-selection'))) return;
+      replay.remove();
+    }
     // The old photo and rating carried the matching space for this offset.
     // Use normal flow on the new card, whose gallery may have changed.
     if (panel.classList.contains('at21-above-photo')) {
@@ -193,8 +207,7 @@
         placed.fit = null;
       }
     }
-    if (replay) replay.replaceWith(panel);
-    else next.prepend(panel);
+    next.prepend(panel);
     // Focusing the first appended hotel forces layout while the panel is
     // missing. Undo only a synchronous upward clamp within its height.
     if (scrollY < y && y - scrollY <= height + 1) {
