@@ -122,6 +122,16 @@
 
   // On "more", the host can rebuild edited cards from the markup cached
   // before the dialog opened. Keep the live panel for this append only.
+  // A full render caches the first selection with the hotel. A later
+  // selection-only render changes just the panel. Remember the original
+  // before decorating it, for comparison only, never for insertion.
+  const initialSelection = new WeakMap();
+  function rememberCard(card) {
+    if (card.nodeType !== 1 || !card.matches('article.hotel-card') || initialSelection.has(card)) return;
+    const panel = card.firstElementChild;
+    initialSelection.set(card, panel?.matches(pricePanels) ? panel.outerHTML : null);
+  }
+
   let pendingAppend;
   cards.addEventListener('click', event => {
     const more = event.target.closest('[data-action="more-cards"]');
@@ -159,8 +169,15 @@
         !cards.children[prefix.length]?.matches('article.hotel-card') ||
         prefix.some((card, i) => !card.id || card.id !== cards.children[i].id) ||
         !next.matches('article.hotel-card') || next.dataset.hotelId !== old.dataset.hotelId ||
-        Array.from(cards.children).filter(card => card.id === old.id).length !== 1 ||
-        cards.querySelector('.current-card-selection')) return;
+        Array.from(cards.children).filter(card => card.id === old.id).length !== 1) return;
+    const panels = cards.querySelectorAll('.current-card-selection');
+    const replay = panels[0];
+    // A competing selection wins unless the host has replayed the exact
+    // cached panel of this hotel after the user switched offers.
+    if (replay && (panels.length !== 1 || replay !== next.firstElementChild ||
+        replay.dataset.selectedKey === key || replay.outerHTML !== initialSelection.get(old) ||
+        replay.querySelector('[data-card-selection="true"][data-action="offer"]')?.dataset.key !==
+          replay.dataset.selectedKey)) return;
     const entry = card => card.querySelector(':scope > .hotel-price > [data-card-entry="true"]')?.dataset.key;
     const minimum = card => card.querySelector(':scope > .card-minimum-offer')?.dataset.minimumKey;
     const price = card => card.querySelector(':scope > .hotel-price .starting-price strong')?.textContent;
@@ -176,7 +193,8 @@
         placed.fit = null;
       }
     }
-    next.prepend(panel);
+    if (replay) replay.replaceWith(panel);
+    else next.prepend(panel);
     // Focusing the first appended hotel forces layout while the panel is
     // missing. Undo only a synchronous upward clamp within its height.
     if (scrollY < y && y - scrollY <= height + 1) {
@@ -186,9 +204,13 @@
 
   // Results can replace whole cards or just the selection on dialog close.
   let placed;
+  for (const card of cards.children) rememberCard(card);
   cards.querySelectorAll(pricePanels).forEach(describeSelection);
   syncShortcut();
   new MutationObserver(records => {
+    for (const record of records) {
+      if (record.target === cards) record.addedNodes.forEach(rememberCard);
+    }
     keepSelectionOnAppend(records);
     for (const record of records) {
       for (const node of record.removedNodes) {
