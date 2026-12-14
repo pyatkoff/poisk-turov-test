@@ -3,6 +3,7 @@ import argparse
 from collections import Counter, defaultdict
 from datetime import datetime
 from hashlib import sha256
+from itertools import groupby
 import json
 import os
 from pathlib import Path
@@ -153,6 +154,59 @@ def prior_completion(item, server, i):
     return None
 
 
+def batch_order_matches(name, items):
+    match = re.fullmatch(r"commercial-channel-hotel-feeds-[0-9]{8}-update([0-9]+)", name)
+    if not match:
+        return False
+    operations = []
+    for item in items:
+        number, record = tv(item["tourvisor_hotel_id"]), item.get("record_id")
+        if not isinstance(record, str) or not re.fullmatch("[0-9a-f]{64}", record):
+            return False
+        operation = f"commercial-monitor-price-h{number}-{record}"
+        if item.get("operation") != operation:
+            return False
+        operations.append(operation)
+    digest = sha256("\n".join(operations).encode()).hexdigest()
+    return str(int(digest[:14], 16)) == match[1]
+
+
+def check_batch_order(publisher, rows, issues, counts):
+    # hook_flush_feed_batch hashes ordered post operation names, not XML or amounts.
+    # Match only this receipt format. Keep old exports with stripped IDs separate.
+    expected = publisher.get("verified_feed_batches")
+    if expected is None:
+        return
+    checked = unavailable = mismatches = 0
+    seen = set()
+    for field in ("reconciled_prior_feed_updates", "updates"):
+        for name, group in groupby(publisher.get(field, []), key=lambda x: x.get("feed_operation")):
+            items = list(group)
+            if not isinstance(name, str) or not name.startswith("commercial-channel-hotel-feeds-"):
+                unavailable += len(items)
+                for item in items:
+                    row = rows[tv(item["tourvisor_hotel_id"])]
+                    row["unknown"] = row["batch_order_unavailable"] = True
+                continue
+            ids = [tv(x["tourvisor_hotel_id"]) for x in items]
+            valid = (name not in seen and len(set(ids)) == len(ids)
+                     and batch_order_matches(name, items))
+            seen.add(name)
+            if valid:
+                checked += 1
+            else:
+                mismatches += 1
+                issues.add("batch_order_mismatch")
+                for i in ids:
+                    rows[i]["unknown"] = rows[i]["batch_order_mismatch"] = True
+    counts.update(batch_order_matches=checked, batch_order_mismatches=mismatches,
+                  batch_order_unavailable_rows=unavailable)
+    if unavailable:
+        issues.add("batch_order_unavailable")
+    elif type(expected) is not int or checked + mismatches != expected:
+        issues.add("batch_count_mismatch")
+
+
 def project(files):
     rows = defaultdict(dict)
     issues = set()
@@ -277,12 +331,13 @@ def project(files):
         for number in p.get(tag + "_ids", []):
             rows[tv(number)][tag] = True
     confirmed = s.get("feed_confirmed_since_writer_start", [])
-    seen = set()
+    current_updates = {}
     for item in p.get("updates", []):
         i = tv(item["tourvisor_hotel_id"])
-        if i in seen:
+        if i in current_updates:
             issues.add("duplicate_update")
-        seen.add(i)
+            rows[i]["unknown"] = True
+        current_updates[i] = item
         row = rows[i]
         row["updated"] = True
         row["amount"] = item["price"]
@@ -290,7 +345,9 @@ def project(files):
         if not verified_pair(row["posts"]) or i not in confirmed:
             row["unknown"] = True
 
+    check_batch_order(p, rows, issues, counts)
     recovered, since_start = set(), set()
+    seen = current_updates.keys()
     for item in p.get("reconciled_prior_feed_updates", []):
         i = tv(item["tourvisor_hotel_id"])
         row = rows[i]
@@ -303,6 +360,9 @@ def project(files):
         posts = post_pair(item, i)
         row["prior_feed"] = dict(amount=item["price"], posts=posts, matched=when is not None,
                                  since_start=when)
+        if i in seen:
+            # This comparison concerns the newer operation only. Preserve UNKNOWN below.
+            row["prior_feed"]["latest_matches_current"] = prior_completion(current_updates[i], s, i) is True
         if when is None or not verified_pair(posts) or i in seen:
             issues.add("prior_feed_unconfirmed")
             row["unknown"] = True
@@ -430,6 +490,10 @@ def lookup(db, key, number):
 
 def reasons(row, *, include_updates=False, complete=False):
     flags = []
+    if row.get("batch_order_unavailable"):
+        flags.append("batch_order_unavailable")
+    if row.get("batch_order_mismatch"):
+        flags.append("batch_order_mismatch")
     if row.get("held"):
         flags.append("held")
     if row.get("unknown"):
@@ -513,6 +577,11 @@ def compact(db, args):
                 flags.append("prior_feed")
         flags.extend(reasons(row, include_updates=not prev))
         if report:
+            if "latest_matches_current" in row.get("prior_feed", {}):
+                out.setdefault("prior_overlaps", {})[number] = {
+                    "latest_matches_current": row["prior_feed"]["latest_matches_current"],
+                    "prior_amount": row["prior_feed"]["amount"], "current_amount": row["amount"],
+                    "prior_posts": row["prior_feed"]["posts"], "current_posts": row["posts"]}
             current_reasons = set(reasons(row, complete=True))
             if "not_scanned" in flags:
                 current_reasons.add("not_scanned")

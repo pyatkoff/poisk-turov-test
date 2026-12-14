@@ -133,6 +133,40 @@ class Diagnostics(unittest.TestCase):
         self.assertNotIn("duplicate_update", out["issues"])
         self.assertEqual(self.view(report=True)["by_reason"]["prior_feed_unconfirmed"], [1])
 
+        report = self.view(report=True)
+        self.assertTrue(report["prior_overlaps"][1]["latest_matches_current"])
+        self.assertNotIn("new-post", diag.dump(report))
+        self.change("server", prior_batch_latest_completion={})
+        self.assertFalse(self.view(report=True)["prior_overlaps"][1]["latest_matches_current"])
+
+    def ordered_batch(self):
+        name = "commercial-channel-hotel-feeds-20261214-update44365630233006076"
+        return [dict(tourvisor_hotel_id=i, feed_operation=name, record_id=str(i)*64,
+                     operation=f"commercial-monitor-price-h{i}-" + str(i)*64) for i in (1, 2, 3)]
+
+    def test_batch_order_failures(self):
+        items = self.ordered_batch()
+        name = items[0]["feed_operation"]
+        self.assertTrue(diag.batch_order_matches(name, items))
+        for bad in (items[1:], items[::-1], items + items[:1],
+                    [items[0] | {"record_id": "0"*64}] + items[1:],
+                    [items[0] | {"operation": items[1]["operation"]}] + items[1:],
+                    [items[0] | {"tourvisor_hotel_id": 2}] + items[1:]):
+            self.assertFalse(diag.batch_order_matches(name, bad))
+
+    def test_batch_error_report(self):
+        self.change("publisher", verified_feed_batches=1)
+        self.assertEqual(self.view(report=True)["by_reason"]["batch_order_unavailable"], [1])
+        item = json.loads((self.b.parent / "publisher").read_bytes())["updates"][0]
+        self.change("publisher", updates=[item | self.ordered_batch()[0]])
+        out = self.view(report=True)
+        self.assertEqual(out["by_reason"]["batch_order_mismatch"], [1])
+        self.assertEqual(out["evidence_status"], "UNKNOWN")
+
+    def test_whole_batch_omitted(self):
+        self.change("publisher", verified_feed_batches=1, updates=[], updated_pairs=0)
+        self.assertIn("batch_count_mismatch", self.view()["issues"])
+
     def test_differences_and_detail(self):
         view = self.view(previous=self.a)
         self.assertEqual(view["issues"], [])
