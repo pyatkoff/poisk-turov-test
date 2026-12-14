@@ -1636,6 +1636,20 @@ async function checkSelectionPrice(browser) {
       if (width===320 && amount.startsWith('123')) assert.ok(result.stacked,label);
     }
   }
+  // Switching to a Tourvisor offer rebuilds the panel. The hotel
+  // heading uses the same gap, but the flight status belongs to the host.
+  const panel=page.locator('.current-card-selection');
+  for (const name of ['Отель у моря', 'Семейный отель с аквапарком и собственным пляжем']) {
+    await panel.evaluate((old,name)=>{
+      const next=old.cloneNode(true);
+      next.dataset.selectedKey=next.querySelector('button').dataset.key='tourvisor%3Aoffer';
+      next.querySelector('.card-selection-hotel').textContent='· '+name;
+      next.querySelector('.card-selection-trip').innerHTML='<p>Рейс пока не выбран</p>';
+      old.replaceWith(next);
+    },name);
+    assert.equal(await panel.locator('.card-selection-hotel').textContent(),name);
+    assert.equal(await panel.locator('.card-selection-trip').textContent(),'Рейс пока не выбран');
+  }
   await page.close();
   console.log('PASS selection amount stays together and clear of the button');
 }
