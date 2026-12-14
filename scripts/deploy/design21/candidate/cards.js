@@ -716,7 +716,12 @@
       fit = {scroll:scrollY, edge, interacted:true};
     }
     const anchored = resized && fit && Math.abs(edge - fit.edge) <= 1;
-    resetPhotoAction(panel);
+    // Keep the text stable during the intermediate layout. Replacing it
+    // while measuring the unmodified photo can change the scroll anchor.
+    const keepMeal = restoreAction.has(panel) && innerWidth > 1100 && fit &&
+      action.scrollWidth <= action.clientWidth && action.scrollHeight <= action.clientHeight;
+    if (keepMeal) panel.classList.remove('at21-above-photo');
+    else resetPhotoAction(panel);
     placed.above = false;
     // Stacking the columns changes both the scroll offset and the panel
     // edge. Follow only the same visible choice until the first gesture.
@@ -727,6 +732,7 @@
         !cards.contains(panel) || panel.parentElement.id !== anchor.id || !panel.contains(action) ||
         panel.dataset.selectedKey !== anchor.key || action.dataset.key !== anchor.key ||
         document.querySelector('dialog[open], #filter-panel.open, #search-form:not([hidden])')) {
+      if (keepMeal) resetPhotoAction(panel);
       placed.fit = null;
       return;
     }
@@ -772,6 +778,10 @@
       const footer = document.querySelector('.mobile-bottom')?.getBoundingClientRect();
       const bottom = footer?.height ? Math.min(innerHeight, footer.top) : innerHeight;
       placed.above = abovePhoto(panel, action, top, bottom, fit.y);
+    }
+    if (keepMeal && !placed.above?.onScroll) {
+      restoreAction.get(panel)?.();
+      restoreAction.delete(panel);
     }
   }
 
