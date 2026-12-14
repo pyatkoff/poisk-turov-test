@@ -1429,6 +1429,82 @@ async function checkStartingPrice(browser) {
   console.log('PASS starting amount and rooms button fit without overlap');
 }
 
+async function checkDesktopMeal(browser) {
+  const page=await browser.newPage({viewport:{width:1280,height:720},serviceWorkers:'block'});
+  // Tourvisor recap with a long title, a two-line room and a fixed price footer.
+  const markup=`<!doctype html><html lang="ru"><meta charset="utf-8">
+    <link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="ui.css">
+    <dialog class="wide-dialog tour-dialog" id="modal" data-offer-key="tourvisor%3Atest">
+      <div class="modal-header"><div><p class="eyebrow">Проверьте условия</p>
+        <h2 id="modal-title">Ваш тур в деталях</h2></div></div>
+      <div id="modal-body">
+        <ol class="selection-steps"><li><span>1</span>Номер и питание</li>
+          <li class="current"><span>2</span>Перелёт</li><li><span>3</span>Заявка</li></ol>
+        <div class="tour-layout tour-overview">
+          <div class="tour-main-details">
+            <div class="tour-hero"><img alt=""><div class="tour-photo-missing" hidden>Сбой загрузки</div>
+              <div><h3>Вымышленный отель с аквапарком и собственным песчаным пляжем на первой береговой линии · семейный отдых</h3>
+                <p>Белек, Турция</p></div></div>
+            <section class="chosen-stay">
+              <p class="chosen-trip"><strong>28 дек 2026 — 4 янв 2027 · 7 ночей</strong>
+                <span>2 взр. + 1 реб. · возраст ребёнка: 7 лет</span></p>
+              <dl class="saved-stay-summary">
+                <div><dt>Номер</dt><dd>Семейный двухкомнатный номер с видом на море и террасой</dd></div>
+                <div><dt>Питание</dt><dd id="meal">Завтраки</dd></div>
+                <div><dt>Размещение</dt><dd>DBL</dd></div>
+              </dl>
+            </section>
+          </div>
+          <section class="tour-section flight-summary">Перелёт</section>
+        </div>
+      </div>
+      <div id="modal-footer"><div class="footer-total selected-tour-total">
+        <span>За всех туристов</span><strong>1 238 000 ₽</strong>
+        <small class="footer-price-status">Цена предложения · перелёт уточняется</small>
+        <details class="tour-fuel-disclosure"><summary><span>Топливный сбор</span>
+          <strong>Без доплаты по сбору</strong></summary><p>Сбор включён</p></details>
+      </div><button class="primary" data-action="confirm-tour">Оставить заявку</button></div>
+    </dialog>`;
+  await page.route('**/*',route=>{
+    const url=new URL(route.request().url());
+    if(url.origin!==origin) return route.abort();
+    if(url.pathname==='/') return route.fulfill({contentType:'text/html',body:markup});
+    if(!/^\/(styles\.css|ui\.css|assets\/[\w-]+\.woff2)$/.test(url.pathname)) return route.abort();
+    return route.fulfill({path:path.join(bundle,'visual-search',url.pathname)});
+  });
+  await page.goto(origin);
+  await page.evaluate(async()=>{
+    document.querySelector('dialog').showModal();
+    await document.fonts.ready;
+  });
+  for(const missing of [false,true]) {
+    const state=await page.evaluate(missing=>{
+      const q=s=>document.querySelector(s);
+      q('.tour-hero img').hidden=missing;
+      q('.tour-photo-missing').hidden=!missing;
+      const body=q('#modal-body'), meal=q('#meal'), rect=e=>e.getBoundingClientRect();
+      const cut=Math.min(rect(body).bottom,rect(q('#modal-footer')).top);
+      return [body.scrollTop,cut-rect(meal).bottom,getComputedStyle(meal).fontSize,
+        rect(q('.tour-hero h3')).top>=rect(body).top,
+        rect(meal).height>0 && rect(meal).top>=rect(body).top];
+    },missing);
+    assert.equal(state[0],0);
+    assert.ok(state[1]>=8,'meal must clear the footer, gap '+state[1]);
+    assert.equal(state[2],'14px');
+    assert.ok(state[3] && state[4]);
+  }
+  const original=await page.evaluate(()=>{
+    document.querySelector('#modal').dataset.offerKey='anex%3Atest';
+    const img=document.querySelector('.tour-hero img');
+    img.hidden=false;
+    document.querySelector('.tour-photo-missing').hidden=true;
+    return img.getBoundingClientRect().width;
+  });
+  assert.equal(original,144);
+  await page.close();
+  console.log('PASS meal clears the price footer on short desktops with or without a photo');
+}
+
 async function checkShortTour(browser) {
   const page = await browser.newPage({serviceWorkers:'block',hasTouch:true});
   await page.route('**/*',route=>route.abort());
@@ -1937,6 +2013,7 @@ async function checkSelectionPrice(browser) {
     await checkFilteredSelection(browser);
     await checkSelectionPrice(browser);
     await checkHotelPriceLabel(browser);
+    await checkDesktopMeal(browser);
     await checkShortTour(browser);
     await checkRotatedReturn(browser,false);
     await checkRotatedReturn(browser,true);
