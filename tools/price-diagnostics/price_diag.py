@@ -1,6 +1,7 @@
 """Read-only, offline views of PRICE evidence. No network or write/retry API."""
 import argparse
 from collections import Counter, defaultdict
+from datetime import datetime
 from hashlib import sha256
 import json
 import os
@@ -107,6 +108,49 @@ def xml_rows(data, profile):
     if not entries:
         raise ValueError("empty feed")
     return entries
+
+
+def post_pair(item, i):
+    posts = {}
+    for post in item.get("posts", []):
+        platform = code(post.get("platform"))
+        price = post.get("monitor_price", {})
+        offer = price.get("offer", {})
+        verified = (post.get("state") == "sent" and post.get("existing_message_reused") is True
+                    and post.get("body_photo_button_verified") is True and post.get("price_link_verified") is True
+                    and price.get("tourvisor_hotel_id") == i == offer.get("tourvisorHotelId")
+                    and price.get("price") == item["price"] == offer.get("price"))
+        posts[platform] = dict(verified=verified and platform not in posts,
+                               observed=code(price.get("observed_at")),
+                               departure=code(offer.get("departureDate")), nights=offer.get("nights"),
+                               currency=code(price.get("currency")))
+    return posts
+
+
+def verified_pair(posts):
+    return (set(posts) == {"telegram", "max"} and all(post["verified"] for post in posts.values())
+            and posts["telegram"] == posts["max"])
+
+
+def prior_completion(item, server, i):
+    # The readback projects only the last completion for this TVID.
+    # A subsequent edit can supersede it, so never infer a match from the ID alone.
+    events = server.get("prior_batch_latest_completion")
+    event = events.get(str(i)) if isinstance(events, dict) else None
+    if not isinstance(event, dict):
+        return None
+    for field, digest in (("operation", "post_operation_sha256"), ("feed_operation", "feed_operation_sha256")):
+        op = item.get(field)
+        if not isinstance(op, str) or not op or sha256(op.encode()).hexdigest() != event.get(digest):
+            return None
+    try:
+        start, at, end = (datetime.fromisoformat(t) for t in (
+            server["cycle"]["started_at"], event["at"], server["checked_at"]))
+        if all(t.tzinfo for t in (start, at, end)) and max(start, at) <= end:
+            return at >= start
+    except (KeyError, ValueError, TypeError):
+        pass
+    return None
 
 
 def project(files):
@@ -230,25 +274,35 @@ def project(files):
         row = rows[i]
         row["updated"] = True
         row["amount"] = item["price"]
-        row["posts"] = {}
-        for post in item.get("posts", []):
-            platform = code(post.get("platform"))
-            price = post.get("monitor_price", {})
-            offer = price.get("offer", {})
-            verified = (post.get("state") == "sent" and post.get("existing_message_reused") is True
-                        and post.get("body_photo_button_verified") is True and post.get("price_link_verified") is True
-                        and price.get("tourvisor_hotel_id") == i == offer.get("tourvisorHotelId")
-                        and price.get("price") == item["price"] == offer.get("price"))
-            if not verified or platform in row["posts"]:
-                row["unknown"] = True
-            row["posts"][platform] = dict(verified=verified, observed=code(price.get("observed_at")),
-                                          departure=code(offer.get("departureDate")), nights=offer.get("nights"),
-                                          currency=code(price.get("currency")))
-        if set(row["posts"]) != {"telegram", "max"} or i not in confirmed:
+        row["posts"] = post_pair(item, i)
+        if not verified_pair(row["posts"]) or i not in confirmed:
             row["unknown"] = True
-    if len(seen) != counts["updated_pairs"] or sorted(seen) != sorted(confirmed):
+
+    recovered, since_start = set(), set()
+    for item in p.get("reconciled_prior_feed_updates", []):
+        i = tv(item["tourvisor_hotel_id"])
+        row = rows[i]
+        if i in recovered:
+            issues.add("duplicate_prior_feed")
+            row["unknown"] = True
+            continue
+        recovered.add(i)
+        when = prior_completion(item, s, i)
+        posts = post_pair(item, i)
+        row["prior_feed"] = dict(amount=item["price"], posts=posts, matched=when is not None,
+                                 since_start=when)
+        if when is None or not verified_pair(posts) or i in seen:
+            issues.add("prior_feed_unconfirmed")
+            row["unknown"] = True
+        if when:
+            since_start.add(i)
+    counts["reconciled_prior_feed_pairs"] = len(recovered)
+    if p.get("reconciled_prior_feed_pairs", 0) != len(recovered):
+        issues.add("prior_feed_count_mismatch")
+    expected = seen | since_start
+    if len(seen) != counts["updated_pairs"] or sorted(expected) != sorted(confirmed):
         issues.add("pair_set_mismatch")
-        for i in set(confirmed) ^ seen:
+        for i in set(confirmed) ^ expected:
             rows[tv(i)]["unknown"] = True
 
     for key in XML:
@@ -259,12 +313,12 @@ def project(files):
         platform, number = key.split("_")
         row = rows[tv(int(number))]
         entry = combined.get(key)
-        if not entry or entry != feeds.get("all", {}).get(key) or (
-                row.get("updated") and entry["price"] != row["amount"]):
+        if not entry or entry != feeds.get("all", {}).get(key):
             row["unknown"] = True
         row[platform] = entry
-    for i in seen:
-        if not all(rows[i].get(k) for k in ("tg", "max")):
+    for i in seen | recovered:
+        amount = rows[i]["amount"] if i in seen else rows[i]["prior_feed"]["amount"]
+        if not all(rows[i].get(k) and rows[i][k]["price"] == amount for k in ("tg", "max")):
             rows[i]["unknown"] = True
 
     tail = p.get("promoted_posts", {})
@@ -313,10 +367,10 @@ def project(files):
         if row.get("tg") and row.get("max") and any(
                 row["tg"][k] != row["max"][k] for k in ("price", "currency", "observed_msk", "departure")):
             row["unknown"] = True
-        if row.get("posts") and len({dump(v) for v in row["posts"].values()}) != 1:
-            row["unknown"] = True
     counts["unknown_hotels"] = sum(bool(row.get("unknown")) for row in rows.values())
-    if len(s.get("feed_confirmed_since_writer_start", [])) != s.get("cycle", {}).get("updated_pairs", len(seen)):
+    # The cycle counter excludes prior XML completions. The timestamp-based set can include both.
+    current_count = s.get("cycle", {}).get("updated_pairs", len(seen))
+    if current_count != len(seen) or len(confirmed) != len(expected):
         issues.add("server_count_mismatch")
     return {"status": status, "counts": counts, "skips": dict(reasons), "issues": sorted(issues),
             "evidence": refs, "started_at": n.get("started_at")}, rows
@@ -399,7 +453,7 @@ def compact(db, args):
         row, prior = json.loads(now or "{}"), json.loads(before or "{}")
         if prev:
             flags = [k for k in ("tg", "max", "skipped", "held", "unknown", "unresolved", "promoted",
-                                  "promoted_skip", "proof", "feed_batch", "preflight")
+                                  "promoted_skip", "proof", "feed_batch", "preflight", "prior_feed")
                      if row.get(k) != prior.get(k)]
             if not now or not before:
                 flags.append("absent_now" if not now else "new")
@@ -407,6 +461,8 @@ def compact(db, args):
                 flags.append("previous_UNKNOWN")
         else:
             flags = ["updated"] if row.get("updated") else []
+            if row.get("prior_feed"):
+                flags.append("prior_feed")
         if row.get("held"):
             flags.append("held")
         if row.get("unknown"):

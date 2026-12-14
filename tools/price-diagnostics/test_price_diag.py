@@ -65,6 +65,73 @@ class Diagnostics(unittest.TestCase):
         file = self.b.parent / role
         file.write_text(diag.dump(json.loads(file.read_bytes()) | fields))
 
+    def prior(self, both=False, time="2026-12-14T00:00:00Z"):
+        item = json.loads((self.b.parent / "publisher").read_bytes())["updates"][0]
+        item.update(operation="old-post", feed_operation="old-feed")
+        start = "2026-12-14T00:00:00Z"
+        updates = []
+        if both:
+            updates.append(dict(item, operation="new-post", feed_operation="new-feed"))
+        self.change("publisher", reconciled_prior_feed_updates=[item], reconciled_prior_feed_pairs=1,
+                    nightly_cycle=dict(started_at=start), updates=updates, updated_pairs=len(updates))
+        event = dict(at=time, post_operation_sha256=diag.sha256(b"old-post").hexdigest(),
+                     feed_operation_sha256=diag.sha256(b"old-feed").hexdigest())
+        self.change("server", cycle=dict(started_at=start, state="completed", updated_pairs=len(updates)),
+                    checked_at="2026-12-14T00:10:00Z", prior_batch_latest_completion={"1": event})
+
+    def test_reconciled_batch_is_distinct(self):
+        self.prior()
+        out = self.view()
+        self.assertEqual(out["issues"], [])
+        self.assertEqual(out["counts"]["updated_pairs"], 0)
+        self.assertEqual(out["counts"]["reconciled_prior_feed_pairs"], 1)
+        self.assertEqual(out["hotels"], [[1, ["prior_feed"]]])
+        detail = self.view(hotel=1)["current"]
+        self.assertTrue(detail["prior_feed"]["matched"])
+        self.assertNotIn("old-post", diag.dump(detail))
+        self.assertNotIn("unknown", detail)
+        self.change("server", prior_batch_latest_completion={})
+        self.assertTrue(self.view(hotel=1)["current"]["unknown"])
+
+    def test_reconciled_before_start_and_count_mismatch(self):
+        self.prior(time="2026-12-13T23:59:59Z")
+        self.change("server", feed_confirmed_since_writer_start=[])
+        self.assertEqual(self.view()["issues"], [])
+        self.change("publisher", reconciled_prior_feed_pairs=2)
+        self.assertIn("prior_feed_count_mismatch", self.view()["issues"])
+        self.change("server", prior_batch_latest_completion={"1": {"at": "invalid"}})
+        self.assertEqual(self.view()["evidence_status"], "UNKNOWN")
+
+    def test_prior_feed_mismatched_receipts(self):
+        self.prior()
+        item = json.loads((self.b.parent / "publisher").read_bytes())["reconciled_prior_feed_updates"][0]
+        for field in ("operation", "feed_operation"):
+            self.change("publisher", reconciled_prior_feed_updates=[item | {field: "different"}])
+            self.assertIn("prior_feed_unconfirmed", self.view()["issues"])
+        self.change("publisher", reconciled_prior_feed_updates=[item, item])
+        self.assertIn("duplicate_prior_feed", self.view()["issues"])
+        self.change("publisher", reconciled_prior_feed_updates=[item | {"posts": item["posts"][:1]}])
+        self.assertTrue(self.view(hotel=1)["current"]["unknown"])
+        self.change("publisher", reconciled_prior_feed_updates=[item])
+        self.change("server", feed_confirmed_since_writer_start=[1, 1])
+        self.assertIn("server_count_mismatch", self.view()["issues"])
+        self.change("server", feed_confirmed_since_writer_start=[1])
+        for name in ("all", "telegram", "max"):
+            path = self.b.parent / name
+            path.write_bytes(path.read_bytes().replace(b"130", b"131"))
+        self.assertTrue(self.view(hotel=1)["current"]["unknown"])
+
+    def test_prior_and_current_same_hotel(self):
+        self.prior(both=True)
+        self.change("server", prior_batch_latest_completion={"1": {
+            "at": "2026-12-14T00:03:00Z", "post_operation_sha256": diag.sha256(b"new-post").hexdigest(),
+            "feed_operation_sha256": diag.sha256(b"new-feed").hexdigest()}})
+        out = self.view(hotel=1)
+        self.assertTrue(out["current"]["updated"])
+        self.assertFalse(out["current"]["prior_feed"]["matched"])
+        self.assertEqual(out["evidence_status"], "UNKNOWN")
+        self.assertNotIn("duplicate_update", out["issues"])
+
     def test_differences_and_detail(self):
         view = self.view(previous=self.a)
         self.assertEqual(view["issues"], [])
