@@ -381,6 +381,7 @@
     panel.style.setProperty('--at21-x', (frame.left + (frame.width - button.width) / 2 - button.left) + 'px');
     const offset = frame.top + gap + 8 - button.top;
     panel.style.setProperty('--at21-y', offset + 'px');
+    panel.classList.toggle('at21-cropped', covered > 0 && !missing && innerWidth > 1100);
     panel.classList.add('at21-above-photo');
     const after = image.getBoundingClientRect();
     const placedButton = action.getBoundingClientRect();
@@ -391,9 +392,12 @@
       // As the hidden part scrolls back into view, give it back to the photo.
       // Move the button and the photo edge together, never the card or scrollY.
       let restored = 0;
-      return {onScroll() {
+      return {visible:true, onScroll() {
         if (!panel.isConnected || !panel.classList.contains('at21-above-photo')) return;
-        const delta = Math.min(covered, Math.max(0, photos.getBoundingClientRect().top - frame.top));
+        const shift = photos.getBoundingClientRect().top - frame.top;
+        const delta = Math.min(covered, Math.max(0, shift));
+        const y = placedButton.top + shift - delta;
+        this.visible = y + placedButton.height > top && y < innerHeight;
         if (delta === restored) return;
         restored = delta;
         photos.style.setProperty('--at21-space', (space - delta) + 'px');
@@ -667,11 +671,8 @@
     let edge = panel.getBoundingClientRect().bottom;
     // After manual scrolling, only refit a still-visible cropped action.
     // Do not restore the old scroll position or follow it to another layout.
-    if (!fit && resized && above?.onScroll && innerWidth > 1100) {
-      const rect = action.getBoundingClientRect();
-      if (rect.bottom > top && rect.top < innerHeight) {
-        fit = {scroll:scrollY, edge, interacted:true};
-      }
+    if (!fit && resized && above?.visible && innerWidth > 1100) {
+      fit = {scroll:scrollY, edge, interacted:true};
     }
     const anchored = resized && fit && Math.abs(edge - fit.edge) <= 1;
     panel.classList.remove('at21-above-photo');
