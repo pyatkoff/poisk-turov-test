@@ -618,6 +618,67 @@ async function checkListFit(browser,width,height) {
   console.log('PASS both list actions fit without scrolling',width);
 }
 
+async function checkMobileMeal(browser) {
+  const page = await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><body style="height:4000px">
+    <div id="compact-search" style="position:fixed;inset:0 0 auto;height:75px;background:white;z-index:9"></div>
+    <main id="cards" style="display:block;padding-top:1300px;width:358px">
+      <article id="hotel-5" class="hotel-card">
+        <section class="current-card-selection" data-selected-key="anex%3Aoffer">
+          <div class="card-selection-copy"><p>Номер · Балкон · Всё включено</p></div>
+          <div class="card-selection-price"><strong>123 000 ₽</strong></div>
+          <button class="secondary" data-card-selection="true" data-action="offer" data-key="anex%3Aoffer"
+            aria-label="Отель, Номер · Балкон, Всё включено, 26 дек">Продолжить выбор</button>
+          <div class="card-selection-trip"><p>26 дек → 2 янв</p><p>Перелёт — в деталях тура</p></div>
+        </section>
+        <div class="card-minimum-offer" data-minimum-key="tourvisor%3Aother">
+          <p class="card-meal-line"><span>Завтраки</span></p>
+        </div>
+      </article>
+    </main></body>`);
+  for (const css of ['styles.css','ui.css']) {
+    await page.addStyleTag({path:path.join(bundle,'visual-search',css)});
+  }
+  await page.addScriptTag({path:path.join(bundle,'visual-search/ui.js')});
+  const hint = 'Перелёт — в деталях тура';
+  const line = page.locator('.card-selection-trip p:last-child');
+  const result = await page.evaluate(async ()=>{
+    const frame = ()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+    const rect = sel=>document.querySelector(sel).getBoundingClientRect();
+    const geometry = ()=>[scrollY,rect('article').bottom,rect('button').top,rect('button').width,
+      rect('button').height,rect('.card-selection-trip').height];
+    const original = document.querySelector('section').outerHTML;
+    const labels = [];
+    for (const meal of ['Всё включено','Завтраки','Ультра всё включено с дополнительным ужином','Всё включено']) {
+      document.querySelector('section').outerHTML = original.replaceAll('Всё включено',meal);
+      await frame();
+      scrollBy({top:rect('button').top-80,behavior:'instant'});
+      await frame();
+      const before = geometry();
+      document.querySelector('button').click();
+      dispatchEvent(new PopStateEvent('popstate'));
+      await frame();
+      const line = document.querySelector('.card-selection-trip p:last-child');
+      if (rect('.card-selection-copy p').bottom > 75 || rect('.card-selection-trip p:last-child').top < 75 ||
+          JSON.stringify(before) !== JSON.stringify(geometry())) {
+        throw Error(JSON.stringify([meal,before,geometry(),line.innerText]));
+      }
+      labels.push(line.innerText);
+    }
+    document.querySelector('section').outerHTML = original;
+    await frame();
+    return labels;
+  });
+  const both = 'Всё включено · ' + hint;
+  assert.deepEqual(result,[both,hint,hint,both]);
+  assert.equal(await line.innerText(),both);
+  await page.setViewportSize({width:430,height:932});
+  await page.waitForFunction(hint=>document.querySelector('.card-selection-trip p:last-child').innerText===hint,hint);
+  await page.close();
+  console.log('PASS mobile hidden meal fits next to the flight hint without moving the button');
+}
+
 async function checkReturnCaption(browser, fromList=false) {
   const page = await browser.newPage({viewport:{width:430,height:932},serviceWorkers:'block'});
   await page.route('**/*',route=>route.abort());
@@ -2089,6 +2150,7 @@ async function checkSelectionPrice(browser) {
     await checkBrief(browser,false,'Санкт-Петербург');
     await checkListFit(browser,390,844);
     await checkListFit(browser,1280,720);
+    await checkMobileMeal(browser);
     await checkReturnCaption(browser);
     await checkReturnCaption(browser,true);
     for (const mobile of [true,false]) await checkBrief(browser,mobile);
