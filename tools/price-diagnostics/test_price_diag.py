@@ -156,6 +156,46 @@ class Diagnostics(unittest.TestCase):
         self.assertIn("provider_timeout", self.view()["issues"])
         self.assertFalse(self.view(refresh=True)["cached"])
 
+    def test_block_before_first_hotel_is_not_a_feed_mismatch(self):
+        manifest = json.loads(self.b.read_bytes())
+        del manifest["server"]
+        self.b.write_text(diag.dump(manifest))
+        self.change("publisher", ok=False, result_status="blocked", scanned_pairs=0,
+                    updated_pairs=0, updates=[], deferred=[], deferred_counts={},
+                    error="hook_pending_operation_requires_reconciliation")
+        self.change("native", counts={"failed": 0, "partial": 1})
+        page = self.view(previous=self.a)
+        self.assertEqual(page["evidence_status"], "UNKNOWN")
+        self.assertEqual(page["status"]["cycle"], "UNKNOWN")
+        self.assertIn("missing_server", page["issues"])
+        self.assertIn("collection_partial", page["issues"])
+        self.assertIn("hook_pending_operation_requires_reconciliation", page["issues"])
+        self.assertFalse(any(k.endswith("_mismatch") for k in page["issues"]))
+        self.assertNotIn("batch_unresolved", page["issues"])
+        self.assertIn("not_scanned", dict(page["hotels"])[2])
+        self.assertEqual(self.view(previous=self.a, hotel=2)["previous"]["skipped"],
+                         ["no_fresh_observation"])
+
+    def test_unreadable_server_keeps_publisher_evidence(self):
+        (self.b.parent / "server").write_text("incomplete")
+        self.change("publisher", feed_batch_pending={"phase": "started", "ids": [2]})
+        result = self.view()
+        self.assertIn("server_unreadable_or_incomplete", result["issues"])
+        self.assertIn("batch_unresolved", result["issues"])
+        self.assertNotIn("batch_mismatch", result["issues"])
+        self.assertFalse(any(i.endswith("_digest_mismatch") for i in result["issues"]))
+        self.assertTrue(self.view(hotel=1)["current"]["unknown"])
+        self.assertTrue(self.view(hotel=2)["current"]["unknown"])
+
+    def test_missing_digest_is_distinct_from_a_real_conflict(self):
+        self.change("server", feed_sha256={"telegram": "different", "max": "different"})
+        result = self.view()
+        self.assertEqual(result["evidence_status"], "UNKNOWN")
+        self.assertIn("all_digest_missing", result["issues"])
+        self.assertNotIn("all_digest_mismatch", result["issues"])
+        self.assertIn("telegram_digest_mismatch", result["issues"])
+        self.assertIn("max_digest_mismatch", result["issues"])
+
     def test_incomplete_or_mismatched(self):
         self.change("server", batch={"state": "started"}, pending={"tv": 1},
                     feed_confirmed_since_writer_start=[], collection={})

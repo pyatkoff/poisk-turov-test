@@ -181,6 +181,7 @@ def project(files):
         if key not in files:
             issues.add("missing_" + key)
     n, p, s, a = (parsed.get(k, {}) for k in MARKERS)
+    server_read = bool(s)
     exact = a.get("exact", {})
     a = a.get("journal", a)
     status = {k: code(v) for k, v in (
@@ -188,18 +189,20 @@ def project(files):
         ("cycle", s.get("cycle", {}).get("state")))}
     if n.get("state") != "collected" or n.get("counts", {}).get("failed") != 0:
         issues.add("collection_incomplete")
+    if n.get("counts", {}).get("partial"):
+        issues.add("collection_partial")
     if "UNKNOWN" in status.values():
         issues.add("missing_status")
     digest = n.get("original_sha256")
     if not digest or digest != p.get("native_receipt", {}).get("receipt_sha256"):
         issues.add("receipt_mismatch")
-    if not n.get("started_at") or any(n.get(k) != s.get("collection", {}).get(k)
-                                      for k in ("started_at", "finished_at")):
+    if server_read and (not n.get("started_at") or any(
+            n.get(k) != s.get("collection", {}).get(k) for k in ("started_at", "finished_at"))):
         issues.add("collection_mismatch")
     if s.get("ok") is not True or s.get("server_writes") != 0 or s.get("provider_calls") != 0:
         issues.add("unconfirmed_server_read")
     for key in ("pending", "batch"):
-        if s.get(key, "UNKNOWN") is not None:
+        if server_read and s.get(key, "UNKNOWN") is not None:
             issues.add(key + "_unresolved")
             value = s.get(key)
             if isinstance(value, dict) and value.get("tourvisor_hotel_id"):
@@ -224,7 +227,7 @@ def project(files):
             rows[number].setdefault("feed_batch", {})[origin] = phase
             rows[number]["unknown"] = True
         batches[origin] = (members, phase)
-    if batches and batches.get("server") != batches.get("publisher"):
+    if server_read and batches and batches.get("server") != batches.get("publisher"):
         issues.add("batch_mismatch")
     block = p.get("preflight_block")
     if isinstance(block, dict) and block.get("tourvisor_hotel_id"):
@@ -237,8 +240,8 @@ def project(files):
                                 terminal=code(terminal.get("state")))
         row["unknown"] = True
         issues.add("preflight_block")
-    if (not s.get("cycle", {}).get("started_at")
-            or s["cycle"]["started_at"] != p.get("nightly_cycle", {}).get("started_at")):
+    cycle_start = s.get("cycle", {}).get("started_at")
+    if server_read and (not cycle_start or cycle_start != p.get("nightly_cycle", {}).get("started_at")):
         issues.add("cycle_mismatch")
     if p.get("ok") is not True:
         issues.add("publisher_not_ok")
@@ -300,13 +303,18 @@ def project(files):
     if p.get("reconciled_prior_feed_pairs", 0) != len(recovered):
         issues.add("prior_feed_count_mismatch")
     expected = seen | since_start
-    if len(seen) != counts["updated_pairs"] or sorted(expected) != sorted(confirmed):
+    if len(seen) != counts["updated_pairs"] or (server_read and sorted(expected) != sorted(confirmed)):
         issues.add("pair_set_mismatch")
         for i in set(confirmed) ^ expected:
             rows[tv(i)]["unknown"] = True
 
+    # A missing readback leaves verification UNKNOWN. It cannot contradict the public XML.
     for key in XML:
-        if key not in feeds or refs[key] != s.get("feed_sha256", {}).get(key):
+        if not server_read or key not in refs:
+            continue
+        if not s.get("feed_sha256", {}).get(key):
+            issues.add(key + "_digest_missing")
+        elif refs[key] != s["feed_sha256"][key]:
             issues.add(key + "_digest_mismatch")
     combined = {**feeds.get("telegram", {}), **feeds.get("max", {})}
     for key in sorted(combined.keys() | feeds.get("all", {}).keys()):
@@ -370,7 +378,7 @@ def project(files):
     counts["unknown_hotels"] = sum(bool(row.get("unknown")) for row in rows.values())
     # The cycle counter excludes prior XML completions. The timestamp-based set can include both.
     current_count = s.get("cycle", {}).get("updated_pairs", len(seen))
-    if current_count != len(seen) or len(confirmed) != len(expected):
+    if server_read and (current_count != len(seen) or len(confirmed) != len(expected)):
         issues.add("server_count_mismatch")
     return {"status": status, "counts": counts, "skips": dict(reasons), "issues": sorted(issues),
             "evidence": refs, "started_at": n.get("started_at")}, rows
@@ -443,6 +451,7 @@ def compact(db, args):
                                 if type(v) is int and type(old["counts"].get(k)) is int
                                 and v != old["counts"][k]})
     changes = []
+    not_scanned = info["status"]["publication"] == "blocked" and info["counts"]["scanned_pairs"] == 0
     # Ignore the routine transition from "updated" to "unchanged" with the same content.
     for number, now, before in db.execute("""
         SELECT ids.tv,n.detail,b.detail FROM
@@ -457,6 +466,8 @@ def compact(db, args):
                      if row.get(k) != prior.get(k)]
             if not now or not before:
                 flags.append("absent_now" if not now else "new")
+            if not_scanned and any(prior.get(k) for k in ("held", "unknown", "skipped", "feed_batch", "preflight")):
+                flags.append("not_scanned")
             if prior.get("unknown") and not row.get("unknown"):
                 flags.append("previous_UNKNOWN")
         else:
