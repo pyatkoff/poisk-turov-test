@@ -177,13 +177,54 @@ def receipt_xml_errors(item, row, captions, number):
     return sorted(errors)
 
 
-def post_pair(item, i):
+# Key order in v2_hmp_offer is part of the digest. Age and export TTL are not.
+RECORD_FIELDS = (
+    "tourvisorHotelId tourId searchId observationId departureId countryId departureDate "
+    "nights adults childrenCount mealId roomId roomType operatorId price fuelCharge "
+    "currency observedAtRaw source priceKind"
+).split()
+
+
+def offer_digest(offer):
+    if not all(field in offer for field in RECORD_FIELDS):
+        return None
+    data = {field: offer[field] for field in RECORD_FIELDS}
+    for key in ("price", "fuelCharge"):
+        n = data[key]
+        if key == "fuelCharge" and n is None:
+            continue
+        # Avoid guessing PHP's exponential notation or rounded high-value floats.
+        if type(n) not in (int, float) or not (n == 0 or 0.0001 <= abs(n) < 2**53):
+            return None
+        if n == int(n):
+            data[key] = int(n)
+    raw = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    raw = raw.replace("\u2028", r"\u2028").replace("\u2029", r"\u2029")
+    return sha256(raw.encode()).hexdigest()
+
+
+def record_error(item, price, offer):
+    ids = (item.get("record_id"), price.get("record_id"), offer.get("recordId"))
+    tours = (price.get("tour_id"), offer.get("tourId"))
+    digest = offer_digest(offer)
+    if not digest or not all(isinstance(v, str) and v for v in ids + tours):
+        return "unavailable"
+    if not all(v == digest for v in ids) or tours[0] != tours[1]:
+        return "mismatch"
+    return None
+
+
+def post_pair(item, i, row, *, prior=False):
     posts = {}
     for post in item.get("posts", []):
         platform = code(post.get("platform"))
         price = post.get("monitor_price", {})
         offer = price.get("offer", {})
-        verified = (post.get("state") == "sent" and post.get("existing_message_reused") is True
+        error = record_error(item, price, offer)
+        if error:
+            key = "prior_receipt_record_" if prior else "receipt_record_"
+            row[key + error] = True
+        verified = (not error and post.get("state") == "sent" and post.get("existing_message_reused") is True
                     and post.get("body_photo_button_verified") is True and post.get("price_link_verified") is True
                     and price.get("tourvisor_hotel_id") == i == offer.get("tourvisorHotelId")
                     and price.get("price") == item["price"] == offer.get("price"))
@@ -408,7 +449,7 @@ def project(files):
         row = rows[i]
         row["updated"] = True
         row["amount"] = item["price"]
-        row["posts"] = post_pair(item, i)
+        row["posts"] = post_pair(item, i, row)
         if not verified_pair(row["posts"]) or i not in confirmed:
             row["unknown"] = True
 
@@ -426,7 +467,7 @@ def project(files):
         recovered.add(i)
         applicable.setdefault(i, item)
         when = prior_completion(item, s, i)
-        posts = post_pair(item, i)
+        posts = post_pair(item, i, row, prior=True)
         row["prior_feed"] = dict(amount=item["price"], posts=posts, matched=when is not None,
                                  since_start=when)
         if i in seen:
@@ -571,6 +612,8 @@ def reasons(row, *, include_updates=False, complete=False):
         flags.append("held")
     if row.get("unknown"):
         flags.append("UNKNOWN")
+    for prefix in ("receipt_record_", "prior_receipt_record_"):
+        flags.extend(prefix + error for error in ("mismatch", "unavailable") if row.get(prefix + error))
     flags.extend("receipt_xml_" + field for field in row.get("receipt_xml_errors", []))
     flags.extend(row.get("feed_batch", {}).values())
     if row.get("preflight"):

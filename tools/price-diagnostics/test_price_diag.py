@@ -48,9 +48,18 @@ class Diagnostics(unittest.TestCase):
                                      roomType="private room", mealId=3, adults=2, childrenCount=0,
                                      currency="RUB")))
                  for k in ("telegram", "max")]
+        for post in posts:
+            price = post["monitor_price"]
+            offer = price["offer"]
+            offer.update(tourId="demo-tour", observationId="observation", searchId="search",
+                         departureId=1, countryId=3, operatorId=12, roomId=None, fuelCharge=9.5,
+                         observedAtRaw="2026-12-13 11:00:00", source="scheduled_monitor",
+                         priceKind="listing_observation")
+            record = offer["recordId"] = diag.offer_digest(offer)
+            price.update(record_id=record, tour_id=offer["tourId"])
         pub = dict(native_receipt={"receipt_sha256": name}, nightly_cycle=identity, updated_pairs=1,
                    ok=True, result_status="completed", held_pairs=0, unchanged_pairs=0,
-                   updates=[dict(tourvisor_hotel_id=1, price=amount, posts=posts)],
+                   updates=[dict(tourvisor_hotel_id=1, price=amount, posts=posts, record_id=record)],
                    deferred=[dict(tourvisor_hotel_id=2, reason="no_fresh_observation")],
                    deferred_counts={"no_fresh_observation": 1})
         put("publisher", pub)
@@ -60,6 +69,38 @@ class Diagnostics(unittest.TestCase):
         manifest = folder / "manifest"
         manifest.write_text(diag.dump(files))
         return manifest
+
+    def test_php_offer_identity(self):
+        item = json.loads((self.b.parent / "publisher").read_bytes())["updates"][0]
+        offer = item["posts"][0]["monitor_price"]["offer"]
+        offer.update(roomType="Номер / 海", price=130.0, ageSecondsAtExport=600, expiresAt="later")
+        # PHP v2_hmp_offer vector with non-ASCII text, slash, null and decimal fuel.
+        self.assertEqual(diag.offer_digest(offer),
+                         "e008e8a056a4d08b7e05112dc3a70cafe4469c43ac59156b6a58f573ca7fb626")
+
+    def test_source_record_identity(self):
+        raw = (self.b.parent / "publisher").read_bytes()
+        for layer, key, value in [(0, "record_id", "a"*64), (1, "record_id", "b"*64),
+                                  (1, "tour_id", "other"), (2, "recordId", "c"*64),
+                                  (2, "fuelCharge", 10), (2, "operatorId", 13)]:
+            with self.subTest(layer=layer, key=key):
+                item = json.loads(raw)["updates"][0]
+                price = item["posts"][0]["monitor_price"]
+                (item, price, price["offer"])[layer][key] = value
+                self.change("publisher", updates=[item])
+                report = self.view(report=True)
+                self.assertEqual(report["by_reason"]["receipt_record_mismatch"], [1])
+                self.assertEqual(report["evidence_status"], "UNKNOWN")
+                self.assertNotIn("demo-tour", diag.dump(report))
+
+    def test_missing_prior_identity_on_overlap(self):
+        self.prior(both=True)
+        old = json.loads((self.b.parent / "publisher").read_bytes())["reconciled_prior_feed_updates"][0]
+        del old["posts"][1]["monitor_price"]["offer"]["fuelCharge"]
+        self.change("publisher", reconciled_prior_feed_updates=[old])
+        reasons = self.view(report=True)["by_reason"]
+        self.assertEqual(reasons["prior_receipt_record_unavailable"], [1])
+        self.assertNotIn("receipt_record_unavailable", reasons)
 
     def view(self, **options):
         args = dict(manifest=self.b, previous=None, refresh=False, hotel=None, page=1,
