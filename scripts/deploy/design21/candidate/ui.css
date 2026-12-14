@@ -1,3 +1,20 @@
+/* Give the hotel name room to wrap above the meal and the price footer.
+   Limit this to the two-column Tourvisor recap, outside flight editing. */
+@media (min-width:901px) and (max-height:800px) {
+  .tour-dialog[data-offer-key^="tourvisor%3A"]:not(.tour-flight-editing) .tour-overview:has(> .flight-summary) > .tour-main-details {
+    padding:12px 14px;
+    gap:10px;
+    & > .tour-hero {
+      gap:12px;
+      padding-bottom:10px;
+    }
+    & > .tour-hero h3 { margin:0 0 2px; }
+    & > .tour-hero > img { width:96px; height:72px; }
+    & > .tour-hero > .tour-photo-missing { width:96px; min-height:72px; }
+    & .chosen-trip { padding-bottom:6px; margin-bottom:6px; }
+  }
+}
+
 /* The host reserves 100px for each stay label even when text doubles.
    Stack within the recap column only when the value needs its own row. */
 :is(.application-dialog, .tour-dialog) .chosen-stay .saved-stay-summary {
