@@ -2,12 +2,16 @@
   "lane": "price",
   "last": {
     "deadline_utc": "2026-12-14T09:11:04+00:00",
+    "elapsed_s": 143,
+    "finish_utc": "2026-12-14T09:07:27+00:00",
     "lag_s": 124,
+    "over_budget": false,
+    "result": "price:fc6f428a9f8714efa6b00190fb03b281ed755d4a:16727418757-16728009265 49237785666 schedule 07:44Z. Нет 08:11. БД 14.12 10:48:25 daily 12.12 max 14.12 881/978. 887/237/465. 49237220547/49121639580 PRICE_DISPATCH_RECONCILIATION_REQUIRED",
     "run": "worker-464b94402e10a6a008ebafcab089130a",
     "slot": 1797238980,
     "start_utc": "2026-12-14T09:05:04+00:00",
     "started": 1797239104,
-    "status": "running",
+    "status": "done",
     "task": "price:fc6f428a9f8714efa6b00190fb03b281ed755d4a:16727418757-16728009265"
   },
   "seen": [
@@ -37,7 +41,8 @@
     "3dc892df7d272175c2661b16d54b6612b9a729ad1b20937da2c905561299c15b",
     "926fbdeeb519b05e2fbf0b35326e2b241e6651fa7cf673219355ebf34b4db77e",
     "0b459f3d06a68ab37dc7d984561e54d23931daec08ec3078f9abbcf0b5a369fb",
-    "f494ed742e4c9bd941e100d9ac8b5da188750bd74f0fb2d4e3eefd26fdda940f"
+    "f494ed742e4c9bd941e100d9ac8b5da188750bd74f0fb2d4e3eefd26fdda940f",
+    "e665658cdbb9561ba3218ee571ca925a9a67444f1413fb38787aff0e2ac099fc"
   ],
   "version": 1
 }
