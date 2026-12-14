@@ -120,11 +120,76 @@
     cards.before(shortcut);
   }
 
+  // On "more", the host can rebuild edited cards from the markup cached
+  // before the dialog opened. Keep the live panel for this append only.
+  let pendingAppend;
+  cards.addEventListener('click', event => {
+    const more = event.target.closest('[data-action="more-cards"]');
+    if (!more || more !== cards.lastElementChild) return;
+    const panels = cards.querySelectorAll('.current-card-selection');
+    if (panels.length !== 1 || !panels[0].matches(pricePanels)) return;
+    const panel = panels[0];
+    const old = panel.parentElement;
+    const prefix = Array.from(cards.children).slice(0, -1);
+    const index = prefix.indexOf(old);
+    if (index < 0 || !old.matches('article.hotel-card[data-hotel-id]') ||
+        old.id !== 'hotel-' + old.dataset.hotelId) return;
+    const attempt = {more, prefix, index, panel, key:panel.dataset.selectedKey,
+      y:scrollY, height:panel.getBoundingClientRect().height,
+      url:location.href, sort:document.getElementById('sort')?.value};
+    pendingAppend = attempt;
+    setTimeout(() => {
+      if (pendingAppend === attempt) pendingAppend = null;
+    }, 0);
+  }, true);
+
+  function keepSelectionOnAppend(records) {
+    if (!pendingAppend) return;
+    const {more, prefix, index, panel, key, url, sort, y, height} = pendingAppend;
+    pendingAppend = null;
+    const old = prefix[index];
+    const next = cards.children[index];
+    const removed = records.some(r => r.target === cards && r.removedNodes[0] === more);
+    const replaced = records.some(r => r.target === cards &&
+      r.removedNodes[0] === old && r.addedNodes[0] === next);
+    if (!removed || !replaced || url !== location.href || old.isConnected || more.isConnected ||
+        sort !== document.getElementById('sort')?.value ||
+        panel.parentElement !== old || panel.dataset.selectedKey !== key ||
+        panel.querySelector('[data-card-selection="true"][data-action="offer"]')?.dataset.key !== key ||
+        !cards.children[prefix.length]?.matches('article.hotel-card') ||
+        prefix.some((card, i) => !card.id || card.id !== cards.children[i].id) ||
+        !next.matches('article.hotel-card') || next.dataset.hotelId !== old.dataset.hotelId ||
+        Array.from(cards.children).filter(card => card.id === old.id).length !== 1 ||
+        cards.querySelector('.current-card-selection')) return;
+    const entry = card => card.querySelector(':scope > .hotel-price > [data-card-entry="true"]')?.dataset.key;
+    const minimum = card => card.querySelector(':scope > .card-minimum-offer')?.dataset.minimumKey;
+    const price = card => card.querySelector(':scope > .hotel-price .starting-price strong')?.textContent;
+    const terms = card => card.querySelector(':scope > .hotel-price .price-trip-summary')?.textContent;
+    if (!entry(old) || !price(old) || entry(old) !== entry(next) || price(old) !== price(next) ||
+        minimum(old) !== minimum(next) || terms(old) !== terms(next)) return;
+    // The old photo and rating carried the matching space for this offset.
+    // Use normal flow on the new card, whose gallery may have changed.
+    if (panel.classList.contains('at21-above-photo')) {
+      panel.classList.remove('at21-above-photo');
+      if (placed?.panel === panel) {
+        placed.above = false;
+        placed.fit = null;
+      }
+    }
+    next.prepend(panel);
+    // Focusing the first appended hotel forces layout while the panel is
+    // missing. Undo only a synchronous upward clamp within its height.
+    if (scrollY < y && y - scrollY <= height + 1) {
+      window.scrollTo({top:y, behavior:'instant'});
+    }
+  }
+
   // Results can replace whole cards or just the selection on dialog close.
   let placed;
   cards.querySelectorAll(pricePanels).forEach(describeSelection);
   syncShortcut();
   new MutationObserver(records => {
+    keepSelectionOnAppend(records);
     for (const record of records) {
       for (const node of record.removedNodes) {
         restoreCaption.get(node)?.();
