@@ -26,6 +26,8 @@
 
 ## Использование
 
+При доступном серверном чтении команда сравнивает время начала цикла с квитанцией издателя. Если одна из отметок отсутствует, результат остаётся `UNKNOWN` с причиной `server_cycle_start_missing` или `publisher_cycle_start_missing`. Код `cycle_mismatch` означает, что обе отметки получены и различаются. Время начала сбора не заменяет время начала публикации.
+
 ```sh
 python price_diag.py /private/current.json --cache /private/price.db
 python price_diag.py /private/current.json --previous /private/previous.json --cache /private/price.db

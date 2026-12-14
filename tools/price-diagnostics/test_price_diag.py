@@ -176,6 +176,33 @@ class Diagnostics(unittest.TestCase):
         self.assertEqual(self.view(previous=self.a, hotel=2)["previous"]["skipped"],
                          ["no_fresh_observation"])
 
+    def test_failed_publisher_without_cycle_preserves_hold_and_uncertainty(self):
+        path = self.b.parent / "publisher"
+        data = json.loads(path.read_bytes())
+        del data["nightly_cycle"]
+        path.write_text(diag.dump(data))
+        self.change("publisher", ok=False, error="hook_child_failed_read_original_journal",
+                    held_ids=[2], held_pairs=1)
+        page = self.view(hotel=2)
+        self.assertTrue(page["current"]["held"])
+        self.assertEqual(page["evidence_status"], "UNKNOWN")
+        self.assertIn("publisher_cycle_start_missing", page["issues"])
+        self.assertIn("hook_child_failed_read_original_journal", page["issues"])
+        self.assertNotIn("cycle_mismatch", page["issues"])
+
+    def test_missing_cycle_starts_are_not_a_conflict(self):
+        self.change("server", cycle={"state": "started"})
+        self.change("publisher", nightly_cycle=None)
+        page = self.view()
+        self.assertEqual(page["evidence_status"], "UNKNOWN")
+        self.assertIn("server_cycle_start_missing", page["issues"])
+        self.assertIn("publisher_cycle_start_missing", page["issues"])
+        self.assertNotIn("cycle_mismatch", page["issues"])
+
+    def test_different_cycle_starts_still_conflict(self):
+        self.change("publisher", nightly_cycle={"started_at": "other"})
+        self.assertIn("cycle_mismatch", self.view()["issues"])
+
     def test_unreadable_server_keeps_publisher_evidence(self):
         (self.b.parent / "server").write_text("incomplete")
         self.change("publisher", feed_batch_pending={"phase": "started", "ids": [2]})

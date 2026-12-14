@@ -182,11 +182,13 @@ def project(files):
             issues.add("missing_" + key)
     n, p, s, a = (parsed.get(k, {}) for k in MARKERS)
     server_read = bool(s)
+    server_cycle = s["cycle"] if isinstance(s.get("cycle"), dict) else {}
+    publisher_cycle = p["nightly_cycle"] if isinstance(p.get("nightly_cycle"), dict) else {}
     exact = a.get("exact", {})
     a = a.get("journal", a)
     status = {k: code(v) for k, v in (
         ("collection", n.get("state")), ("publication", p.get("result_status")),
-        ("cycle", s.get("cycle", {}).get("state")))}
+        ("cycle", server_cycle.get("state")))}
     if n.get("state") != "collected" or n.get("counts", {}).get("failed") != 0:
         issues.add("collection_incomplete")
     if n.get("counts", {}).get("partial"):
@@ -240,9 +242,16 @@ def project(files):
                                 terminal=code(terminal.get("state")))
         row["unknown"] = True
         issues.add("preflight_block")
-    cycle_start = s.get("cycle", {}).get("started_at")
-    if server_read and (not cycle_start or cycle_start != p.get("nightly_cycle", {}).get("started_at")):
-        issues.add("cycle_mismatch")
+    if server_read:
+        starts = []
+        for source, cycle in (("server", server_cycle), ("publisher", publisher_cycle)):
+            start = cycle.get("started_at")
+            if not isinstance(start, str) or not start.strip():
+                issues.add(source + "_cycle_start_missing")
+            else:
+                starts.append(start)
+        if len(starts) == 2 and starts[0] != starts[1]:
+            issues.add("cycle_mismatch")
     if p.get("ok") is not True:
         issues.add("publisher_not_ok")
     if p.get("error"):
@@ -377,7 +386,7 @@ def project(files):
             row["unknown"] = True
     counts["unknown_hotels"] = sum(bool(row.get("unknown")) for row in rows.values())
     # The cycle counter excludes prior XML completions. The timestamp-based set can include both.
-    current_count = s.get("cycle", {}).get("updated_pairs", len(seen))
+    current_count = server_cycle.get("updated_pairs", len(seen))
     if server_read and (current_count != len(seen) or len(confirmed) != len(expected)):
         issues.add("server_count_mismatch")
     return {"status": status, "counts": counts, "skips": dict(reasons), "issues": sorted(issues),
