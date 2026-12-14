@@ -2,12 +2,16 @@
   "lane": "search3",
   "last": {
     "deadline_utc": "2026-12-14T00:54:48+00:00",
+    "elapsed_s": 95,
+    "finish_utc": "2026-12-14T00:50:23+00:00",
     "lag_s": 288,
+    "over_budget": false,
+    "result": "search3:9a6a925df5c14bcdc12b8b027a5a01f955d53a4f412fcfdf5c71110a391fbbef:16704048726 49181752249: 1589 TVID, 1521 URL, 68 HOLD. 6084 сценария офлайн OK. Сброс дат 20/866 (+7 −14) #5486. TV1149→4430 разные названия #5540. Без live.",
     "run": "worker-2cd7aab1d5c4420ea610b7bf9642bd39",
     "slot": 1797209040,
     "start_utc": "2026-12-14T00:48:48+00:00",
     "started": 1797209328,
-    "status": "running",
+    "status": "done",
     "task": "search3:9a6a925df5c14bcdc12b8b027a5a01f955d53a4f412fcfdf5c71110a391fbbef:16704048726"
   },
   "seen": [
@@ -26,7 +30,8 @@
     "fcd7afdff1edfa9362d65a68fee989045042879c2ddadd07d7f5afe0ba58aefa",
     "f7719f29b63b798cc5bff20455849c881d0af14a6951dd80e1fbb931c23db6de",
     "e9c20edcd0dc2552cfc8c8e627f4e25d9d9191e90b3c687bcd3dc7231734f36b",
-    "6e5c2d91b2de6e4230784c330992ddc7e5fd4c5b6c0141bae442e26564503b13"
+    "6e5c2d91b2de6e4230784c330992ddc7e5fd4c5b6c0141bae442e26564503b13",
+    "923bd2c78d127d051f1b5e5c72a6838aa8c7cc37d76d2288fcc8314bf90c046a"
   ],
   "version": 1
 }
