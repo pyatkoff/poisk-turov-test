@@ -7,12 +7,18 @@
   // ANEX keeps its calculation separately. The generic fallback cannot
   // distinguish an unselected flight from a quote the user can reopen.
   const selection = '.current-card-selection[data-selected-key^="anex%3A"]';
+  const pricePanels = selection + ', .current-card-selection[data-selected-key^="tourvisor%3A"]';
   // The entry price covers the hotel's matching tours. It can equal the
   // selection, even with different meals. Leave special warnings intact.
   const restoreCaption = new WeakMap();
   function describeHotelPrice(panel) {
     const card = panel.parentElement;
-    if (!card?.querySelector(':scope > .hotel-more.has-variants')) return;
+    if (!card) return;
+    // Filtering can leave one matching tour alongside a saved one.
+    // Only the saved panel knows whether it was excluded.
+    const excluded = panel.querySelector('.card-selection-filter-note');
+    const variants = panel.matches(selection) && card.querySelector(':scope > .hotel-more.has-variants');
+    if (!variants && !excluded) return;
     const label = card.querySelector(':scope > .hotel-price > .starting-price > span');
     if (label?.childNodes.length !== 1 || label.firstChild.nodeType !== Node.TEXT_NODE) return;
     const text = label.firstChild;
@@ -24,6 +30,7 @@
     const minimum = card.querySelector(':scope > .card-minimum-offer')?.dataset.minimumKey;
     const entry = card.querySelector(':scope > .hotel-price > [data-card-entry="true"][data-action="offer"]');
     const other = minimum && minimum === entry?.dataset.key && minimum !== panel.dataset.selectedKey;
+    if (!variants && !other) return;
     const caption = (other ? 'Другой тур' : 'Туры в отель') + ' · ' + guests[1].replace(' + ', ', ');
     text.data = caption;
     // The host can remove just the selection, keeping the rest of the card.
@@ -36,6 +43,7 @@
     const button = panel.querySelector('[data-card-selection="true"][data-action="offer"]');
     if (button?.dataset.key !== panel.dataset.selectedKey) return;
     describeHotelPrice(panel);
+    if (!panel.matches(selection)) return;
     // The heading already has a flex gap. A literal separator would
     // start a new line when the hotel wraps below the selection label.
     const hotel = panel.querySelector('.card-selection-copy > strong > .card-selection-hotel');
@@ -64,7 +72,7 @@
 
   // Results can replace whole cards or just the selection on dialog close.
   let placed;
-  cards.querySelectorAll(selection).forEach(describeSelection);
+  cards.querySelectorAll(pricePanels).forEach(describeSelection);
   new MutationObserver(records => {
     for (const record of records) {
       for (const node of record.removedNodes) {
@@ -73,8 +81,8 @@
       }
       for (const node of record.addedNodes) {
         if (node.nodeType !== 1) continue;
-        if (node.matches(selection)) describeSelection(node);
-        else if (node.matches('article.hotel-card')) node.querySelectorAll(selection).forEach(describeSelection);
+        if (node.matches(pricePanels)) describeSelection(node);
+        else if (node.matches('article.hotel-card')) node.querySelectorAll(pricePanels).forEach(describeSelection);
       }
     }
     // A gallery close rebuilds the selection without another offer click.
