@@ -1580,6 +1580,58 @@ async function checkHotelPriceLabel(browser) {
   console.log('PASS hotel prices retain guests, equal amounts, special labels and selection cleanup');
 }
 
+async function checkFilteredSelection(browser) {
+  const page=await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><div id="active-filters"></div>
+    <main id="cards" style="display:block">
+      <article class="hotel-card" style="display:block;height:1350px"></article>
+      <article class="hotel-card" style="display:block;height:1200px">
+        <section class="current-card-selection" data-selected-key="tourvisor%3Aa">
+          <small class="card-selection-filter-note">Не входит в текущие фильтры</small>
+          <button data-card-selection="true" data-action="offer" data-key="tourvisor%3Aa">Продолжить выбор</button>
+        </section>
+      </article>
+    </main>`);
+  for (const file of ['styles.css','ui.css','facts.css','flights.css']) {
+    await page.addStyleTag({path:path.join(bundle,'visual-search',file)});
+  }
+  await page.addScriptTag({path:path.join(bundle,'visual-search/ui.js')});
+  const jump=page.locator('.at21-jump-selection button');
+  assert.equal(await jump.count(),1);
+  const [label,button]=await jump.evaluate(b=>[b.previousElementSibling,b].map(e=>{
+    const r=e.getBoundingClientRect();
+    return {right:r.right,left:r.left,height:r.height};
+  }));
+  assert.ok(label.right<=button.left && button.height>=44);
+  const target=page.locator('.card-selection-filter-note');
+  assert.ok((await target.boundingBox()).y>844);
+  await jump.click();
+  const rect=await target.boundingBox();
+  assert.ok(rect.y>0 && rect.y+rect.height<844);
+  const panel=page.locator('.current-card-selection').first();
+  await panel.evaluate(e=>e.parentElement.before(e.parentElement.cloneNode(true)));
+  assert.equal(await jump.count(),0);
+  await panel.evaluate(e=>e.parentElement.remove());
+  assert.equal(await jump.count(),1);
+  await panel.evaluate(e=>{
+    const copy=e.cloneNode(true);
+    copy.querySelector('button').dataset.key='anex%3Ab';
+    e.replaceWith(copy);
+  });
+  assert.equal(await jump.count(),0);
+  await panel.evaluate(e=>{
+    const copy=e.cloneNode(true);
+    copy.dataset.selectedKey='anex%3Ab';
+    e.replaceWith(copy);
+  });
+  assert.equal(await jump.count(),1);
+  await target.evaluate(e=>e.remove());
+  assert.equal(await jump.count(),0);
+  await page.close();
+  console.log('PASS filtered selection shortcut follows the unique matching panel');
+}
+
 async function checkSelectionPrice(browser) {
   const page = await browser.newPage({serviceWorkers:'block'});
   await page.route('**/*',route=>route.abort());
@@ -1671,6 +1723,7 @@ async function checkSelectionPrice(browser) {
     await checkHotelFacts(browser);
     await checkHotelHeading(browser);
     await checkStartingPrice(browser);
+    await checkFilteredSelection(browser);
     await checkSelectionPrice(browser);
     await checkHotelPriceLabel(browser);
     await checkShortTour(browser);

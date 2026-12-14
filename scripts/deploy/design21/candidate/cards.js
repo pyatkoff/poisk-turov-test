@@ -70,9 +70,60 @@
     }
   }
 
+  // Filter changes take the reader back to the results heading. A saved
+  // tour can still be present much further down, beside a matching offer.
+  // Keep navigation outside the host's replaceable filter chips.
+  function excludedSelection() {
+    const panels = cards.querySelectorAll(':scope > article.hotel-card > .current-card-selection');
+    if (panels.length !== 1) return;
+    const panel = panels[0];
+    if (!panel.matches(pricePanels) || !panel.parentElement.matches('.hotel-card ~ .hotel-card') ||
+        !panel.querySelector('.card-selection-filter-note')) return;
+    const action = panel.querySelector('[data-card-selection="true"][data-action="offer"]');
+    if (action?.dataset.key === panel.dataset.selectedKey) return panel;
+  }
+
+  let shortcut;
+  function syncShortcut() {
+    const panel = excludedSelection();
+    if (!panel) {
+      shortcut?.remove();
+      shortcut = null;
+      return;
+    }
+    if (shortcut) return;
+    shortcut = document.createElement('div');
+    shortcut.className = 'at21-jump-selection';
+    const label = document.createElement('span');
+    label.textContent = 'Выбранный тур не подходит под фильтры';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = 'К выбору ↓';
+    button.addEventListener('click', () => {
+      if (document.querySelector('dialog[open], #filter-panel.open')) return;
+      // Re-read the live selection after sorting or refreshing the list.
+      const current = excludedSelection();
+      if (!current || !current.offsetHeight) return;
+      // With large text the title can fill the screen. Keep the warning
+      // and the action together between the search header and bottom bar.
+      if (current.offsetHeight + 160 > innerHeight) {
+        const note = current.querySelector('.card-selection-filter-note').getBoundingClientRect();
+        const action = current.querySelector('[data-card-selection="true"]').getBoundingClientRect();
+        const top = Math.min(note.top, action.top);
+        const bottom = Math.max(note.bottom, action.bottom);
+        window.scrollBy({top:(top + bottom - innerHeight) / 2, behavior:'instant'});
+      } else {
+        current.scrollIntoView({block:'center', behavior:'instant'});
+      }
+    });
+    shortcut.append(label, button);
+    cards.before(shortcut);
+  }
+
   // Results can replace whole cards or just the selection on dialog close.
   let placed;
   cards.querySelectorAll(pricePanels).forEach(describeSelection);
+  syncShortcut();
   new MutationObserver(records => {
     for (const record of records) {
       for (const node of record.removedNodes) {
@@ -85,6 +136,7 @@
         else if (node.matches('article.hotel-card')) node.querySelectorAll(pricePanels).forEach(describeSelection);
       }
     }
+    syncShortcut();
     // A gallery close rebuilds the selection without another offer click.
     // Carry the layout only across a replacement in this mutation batch.
     if (placed && !cards.contains(placed.panel)) {

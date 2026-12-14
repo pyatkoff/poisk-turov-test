@@ -1923,3 +1923,35 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
     }
   }
 }
+
+/* Separate the saved tour from removable filter chips. */
+.at21-jump-selection {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:4px 12px;
+  margin-bottom:12px;
+  border-radius:12px;
+  padding:4px 12px;
+  color:#34476a;
+  background:#eef3ff;
+  font-size:.875rem;
+  line-height:1.4;
+  overflow-wrap:anywhere;
+  & > span { flex:1 1 11em; }
+  & > button {
+    width:auto;
+    max-width:100%;
+    flex:none;
+    min-height:44px;
+    padding:0 4px;
+    border:0;
+    color:#2242c9;
+    background:transparent;
+    font:inherit;
+    font-weight:700;
+    cursor:pointer;
+    &:hover { text-decoration:underline; }
+  }
+}
