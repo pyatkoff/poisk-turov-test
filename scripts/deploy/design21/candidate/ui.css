@@ -1972,3 +1972,24 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
     &:hover { text-decoration:underline; }
   }
 }
+
+/* Leave room for the itinerary at large text sizes on short desktops.
+   Allow the title to wrap and only pair a confirmed amount with its
+   labels. The editor keeps its own movable total during calculation. */
+@media (min-width:1100px) and (max-height:720px) {
+  #modal.tour-dialog:has(#modal-footer > :is(
+    [data-action="anex-package-calculate"], [data-action="anex-application-preview"]
+  )) {
+    max-height:calc(100dvh - 20px);
+    & .modal-header { padding-block:6px; }
+    & .modal-header > div { display:flex; align-items:center; flex-wrap:wrap; gap:0 16px; }
+    & #modal-kicker { margin:0; }
+    & #modal-footer { padding-block:8px max(8px,env(safe-area-inset-bottom)); }
+    & #modal-footer:has(> [data-action="anex-application-preview"]) > .footer-total {
+      grid-template-columns:minmax(0,auto) minmax(0,auto);
+      align-items:center;
+      column-gap:16px;
+      & > strong { grid-area:1/2/3; }
+    }
+  }
+}

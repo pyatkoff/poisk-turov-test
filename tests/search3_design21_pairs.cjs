@@ -27,6 +27,61 @@ function row(id, flight, price, outbound = out) {
   </label>`;
 }
 
+async function shortQuote(browser) {
+  const page=await browser.newPage({viewport:{width:1280,height:560}});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent(`<!doctype html><html style="font-size:32px">
+    <dialog id="modal" class="wide-dialog tour-dialog tour-flight-editing">
+      <div class="modal-header">
+        <button class="icon-button" id="modal-back" data-action="modal-back"></button>
+        <div><p class="eyebrow" id="modal-kicker">ANEX · АКТУАЛИЗАЦИЯ</p>
+          <h2 id="modal-title">Перелёт и цена тура</h2></div>
+        <button class="icon-button" data-action="close-modal"></button>
+      </div>
+      <div id="modal-body"><div style="height:1600px"></div></div>
+      <div id="modal-footer">
+        <div class="footer-total"><span>За всех туристов</span><strong>Нужен расчёт</strong>
+          <small class="footer-price-status at21-choice-note">Выбран вариант 40</small></div>
+        <button class="primary" data-action="anex-package-calculate">Уточнить цену варианта 40</button>
+      </div>
+    </dialog>`);
+  for (const file of ['styles.css','mobile-controls-v1.css','ui.css','flights.css']) {
+    await page.addStyleTag({path:path.join(assets,file)});
+  }
+  await page.evaluate(()=>document.querySelector('dialog').showModal());
+  for (const confirmed of [false,true]) {
+    if (confirmed) await page.evaluate(()=>{
+      document.querySelector('dialog').classList.remove('tour-flight-editing');
+      document.querySelector('#modal-title').textContent='Цена тура подтверждена';
+      document.querySelector('strong').textContent='1\u00a0312\u00a0975,5 ₽';
+      const status=document.querySelector('small');
+      status.classList.remove('at21-choice-note');
+      status.textContent='Подтверждённая цена';
+      const button=document.querySelector('.primary');
+      button.dataset.action='anex-application-preview';
+      button.textContent='К заявке';
+    });
+    const result=await page.evaluate(()=>{
+      const q=s=>document.querySelector(s);
+      const amount=q('strong');
+      const b=q('#modal-body').getBoundingClientRect();
+      const targets=[...document.querySelectorAll('button')].every(e=>{
+        const r=e.getBoundingClientRect();
+        return r.height>=44 && r.width>=44 && r.top>=0 && r.bottom<=innerHeight &&
+          e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+      });
+      return {targets,height:b.height,priceTop:amount.getBoundingClientRect().top-b.bottom,
+        lines:Math.round(amount.offsetHeight/parseFloat(getComputedStyle(amount).lineHeight)),
+        fits:[...document.querySelectorAll('dialog, .modal-header, #modal-footer, strong, small, button')]
+          .every(e=>e.scrollWidth<=e.clientWidth+1)};
+    });
+    assert.ok(result.height>=(confirmed?360:300) && result.priceTop>=0 &&
+      result.targets && result.fits && result.lines===1,JSON.stringify(result));
+  }
+  await page.close();
+  console.log('PASS short desktop quote and confirmed total with enlarged text');
+}
+
 async function shortApplication(browser) {
   const page = await browser.newPage({viewport:{width:390,height:844}});
   await page.route('**/*',route=>route.abort());
@@ -1085,6 +1140,7 @@ async function choiceSize(browser) {
 (async()=>{
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await shortQuote(browser);
     await shortApplication(browser);
     await phoneHint(browser);
     await readSummary(browser);
