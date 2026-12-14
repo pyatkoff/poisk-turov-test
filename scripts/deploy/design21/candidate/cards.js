@@ -741,8 +741,16 @@
       if (returned === anchor) returned = null;
     });
   });
+  let lastInput = -Infinity;
+  // A long press can outlive the node's :active state during replacement.
+  let pressingMore = false;
+  for (const type of ['pointerup','pointercancel','blur']) {
+    window.addEventListener(type, () => { pressingMore = false; });
+  }
   for (const type of ['pointerdown','wheel','touchstart']) {
-    window.addEventListener(type, () => {
+    window.addEventListener(type, event => {
+      if (type === 'pointerdown') pressingMore = !!event.target.closest?.('#cards > .load-more-cards');
+      lastInput = performance.now();
       returned = null;
       if (placed?.fit) {
         if (innerWidth <= 1100) placed.fit = null;
@@ -784,7 +792,12 @@
     const pending = !!document.querySelector('#search-status:not([hidden]) [data-action="stop-search"]');
     const header = summary && getComputedStyle(summary).top !== 'auto' ? summary.getBoundingClientRect().height : 0;
     const footer = document.querySelector('.mobile-bottom')?.getBoundingClientRect().height || 0;
-    return {missing, ids, rows, pending, compact, header, footer, width:bounds.width, url:location.search,
+    const last = pending && price && cards.lastElementChild?.matches('.load-more-cards')
+      ? cards.lastElementChild.previousElementSibling : null;
+    const entry = last?.querySelector(':scope > .hotel-price > .primary');
+    const tail = entry && !last.querySelector(':scope > .hotel-more.has-variants')
+      ? {id:last.id, key:entry.dataset.key, buttonTop:entry.getBoundingClientRect().top + scrollY} : null;
+    return {missing, ids, rows, pending, tail, compact, header, footer, width:bounds.width, url:location.search,
             top:bounds.top + scrollY, bottom:bounds.bottom + scrollY};
   }
 
@@ -874,6 +887,34 @@
     return shift + own - nativeMove;
   }
 
+  // Chromium may anchor the persistent pagination button when the last
+  // article is replaced. Undo only the exact movement due to its new link.
+  function keepLastOffer(before, after, covered) {
+    const {tail, startY} = before;
+    if (!before.pending || !tail?.key || startY === undefined ||
+        scrollY <= startY || performance.now() - Math.max(lastInput,before.lastMove) < 120 ||
+        Math.abs(after.top - before.top) > 1 || scrollY + innerHeight >= document.documentElement.scrollHeight - 1 ||
+        pressingMore || cards.matches(':active') || !cards.lastElementChild?.matches('.load-more-cards:not(:hover, :focus)')) return;
+    const old = before.rows.get(tail.id), row = after.rows.get(tail.id);
+    if (!old || !row || Math.abs(old.top - row.top) > 1) return;
+    const card = document.getElementById(tail.id);
+    const entry = card?.querySelector(':scope > .hotel-price > .primary');
+    const link = card?.querySelector(':scope > .hotel-more.has-variants');
+    if (!link || entry?.dataset.key !== tail.key) return;
+    const growth = row.bottom - old.bottom;
+    const height = link.getBoundingClientRect().height;
+    // A change in the price panel's padding can absorb part of the link.
+    if (growth <= 1 || growth > height + 1 ||
+        Math.abs(scrollY - startY - growth) > 1) return;
+    const button = entry.getBoundingClientRect();
+    const y = tail.buttonTop - startY;
+    const delta = button.top - y;
+    if (y < covered || y + button.height > innerHeight - after.footer ||
+        delta >= -1 || -delta > height + 1) return;
+    window.scrollBy({top:delta,behavior:'instant'});
+    lastY = scrollY;
+  }
+
   const layout = new ResizeObserver(() => {
     const before = prior;
     prior = measure();
@@ -897,6 +938,7 @@
       }
       return;
     }
+    keepLastOffer(before, prior, covered);
     if (!before.missing.size || Math.abs(prior.top - before.top) > 1 ||
         lastY <= before.top || lastY >= before.bottom || lastY !== scrollY ||
         performance.now() - lastMove < 100) return;

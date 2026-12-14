@@ -100,6 +100,62 @@ async function offlinePage(browser,width,height,scale,fixture) {
   return {page,errors};
 }
 
+// Keep the same cheapest offer on the last visible hotel. Its second offer
+// arrives before the progress banner disappears, with pagination still shown.
+async function checkLastVariant(browser,width,height) {
+  const line = "emit({type: 'results', hotels: clone(selectedRows(s))});";
+  assert.ok(adapter.includes(line));
+  const fixture = adapter.replace(line,`
+      const batch = clone(selectedRows(s)).filter(h=>h.offers.length>1);
+      const first = clone(batch);
+      first.find(h=>h.id===3170).offers.sort((a,b)=>a.total-b.total).splice(1);
+      emit({type:'results',hotels:first});
+      await new Promise(resolve=>{window.addVariants=resolve;});
+      emit({type:'results',hotels:batch});
+      await new Promise(resolve=>{window.finishResults=resolve;});
+  `);
+  const {page,errors} = await offlinePage(browser,width,height,16,fixture);
+  try {
+    await page.goto(origin+prefix+'poisk-turov/');
+    await page.waitForFunction(()=>!!window.addVariants);
+    await page.selectOption('#sort','price');
+    await page.locator('#cards > .load-more-cards').waitFor();
+    const card = page.locator('#cards > article').last();
+    await page.evaluate(()=>document.fonts.ready.then(()=>true));
+    await card.evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}));
+    const measure = ()=>card.evaluate(e=>{
+      const button = e.querySelector('.hotel-price > .primary');
+      const r = button.getBoundingClientRect();
+      return {id:e.id,key:button.dataset.key,
+        y:r.top,x:r.x+r.width/2,center:r.y+r.height/2};
+    });
+    // Let the deliberate scroll settle before releasing the next batch.
+    await page.waitForTimeout(180);
+    const start = await measure();
+    const stable = async stage=>{
+      const next = await measure();
+      assert.ok(start.key && next.id===start.id && next.key===start.key);
+      assert.ok(Math.abs(next.y-start.y)<=1,stage+' moved the last offer');
+      assert.ok(await card.evaluate((e,p)=>e.querySelector('.hotel-price > .primary')
+        .contains(document.elementFromPoint(p.x,p.center)),start));
+    };
+    assert.equal(await card.locator('.card-all-offers').count(),0);
+    await stable('before update');
+    await page.evaluate(()=>window.addVariants());
+    const list = card.locator('.card-all-offers');
+    await list.waitFor();
+    await stable('additional offer');
+    await page.evaluate(()=>window.finishResults());
+    await page.locator('#search-status [data-action="stop-search"]').waitFor({state:'hidden'});
+    await stable('search completion');
+    await list.click({trial:true});
+    assert.deepEqual(errors,[]);
+  } finally {
+    await page.close();
+  }
+  console.log('PASS late variants on last visible card',width);
+}
+
 async function checkInsertion(browser,width,height,mode) {
   const compact = mode==='mixed-visible';
   const edge = mode==='mixed-edge';
@@ -1993,6 +2049,8 @@ async function checkSelectionPrice(browser) {
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await checkLastVariant(browser,390,844);
+    await checkLastVariant(browser,1280,720);
     await checkListGuards(browser);
     await checkListReturn(browser,390,844,true);
     await checkListReturn(browser,430,932,false);
