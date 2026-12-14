@@ -1,7 +1,7 @@
 """Read-only, offline views of PRICE evidence. No network or write/retry API."""
 import argparse
 from collections import Counter, defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from itertools import groupby
 import json
@@ -85,7 +85,7 @@ def jobs(data):
     return len(ids)
 
 
-def xml_rows(data, profile):
+def xml_rows(data, profile, captions):
     if re.search(rb"<!\s*(DOCTYPE|ENTITY)", data, re.I):
         raise ValueError("unexpected declaration")
     root = ET.fromstring(data.decode("utf-8-sig"))
@@ -96,6 +96,9 @@ def xml_rows(data, profile):
         if not match or key in entries or profile not in ("all", {"tg": "telegram", "max": "max"}[match[1]]):
             raise ValueError("unexpected or duplicate offer")
         fields = [node.findtext(k) for k in ("price", "currencyId", "url", "description")]
+        # Ephemeral only. Never persist raw captions in the index or proof.
+        if profile != "all":
+            captions[key] = fields[3] or ""
         # Digest includes the destination and terms, never export captions or query strings.
         observed = re.search(r"Цена найдена мониторингом (\d\d\.\d\d\.\d{4}, \d\d:\d\d) МСК", fields[3] or "")
         departure = re.search(r"Вылет из Москвы (\d\d\.\d\d\.\d{4})", fields[3] or "")
@@ -109,6 +112,69 @@ def xml_rows(data, profile):
     if not entries:
         raise ValueError("empty feed")
     return entries
+
+
+# Current publisher's monitor_price_meals and six-line monitor_hook_draft.
+MEALS = {2: "Без питания", 3: "Завтраки", 4: "Завтрак и ужин", 5: "Полный пансион",
+         7: "Всё включено", 9: "Ультра всё включено"}
+MOSCOW = timezone(timedelta(hours=3))
+
+
+def receipt_xml_errors(item, row, captions, number):
+    """Compare the applicable post receipts with both profiles, even if all XML hashes agree."""
+    errors = set()
+    for post in item.get("posts", []):
+        key = {"telegram": "tg", "max": "max"}.get(post.get("platform"))
+        entry = row.get(key)
+        if not entry:
+            continue  # Missing profiles already mark the hotel UNKNOWN.
+        price = post.get("monitor_price", {})
+        offer = price.get("offer", {})
+        text = captions.get(f"{key}_{number}", "")
+        lines = [" ".join(line.split()) for line in text.splitlines() if line.strip()]
+        # Hotel prose may use the same bed and meal icons above the actual offer.
+        starts = [pos for pos, line in enumerate(lines) if line.startswith("💰 От ")]
+        block = lines[starts[0]:starts[0]+6] if len(starts) == 1 else []
+        if len(block) != 6:
+            errors.add("block")
+            continue
+        money, flight, occupancy, room_line, meal_line, observed = block
+        if not entry["currency"] == price.get("currency") == offer.get("currency") == "RUB":
+            errors.add("currency")
+        amount = item["price"]
+        if entry["price"] != amount:
+            errors.add("price")
+        if (type(amount) not in (int, float) or not amount > 0
+                or (isinstance(amount, float) and not amount.is_integer())
+                or money != f"💰 От {int(amount):,} ₽ за двоих".replace(",", " ")):
+            errors.add("caption_price")
+        day, _, nights = flight.partition(" · ")
+        try:
+            expected = datetime.strptime(offer["departureDate"], "%Y-%m-%d").strftime("%d.%m.%Y")
+        except (KeyError, TypeError, ValueError):
+            expected = None
+        if not expected or day != f"✈️ Вылет из Москвы {expected}" or entry["departure"] != expected:
+            errors.add("departure")
+        if not re.fullmatch(r"[1-9]\d* (?:ночь|ночи|ночей)", nights) or nights.split()[0] != str(offer.get("nights")):
+            errors.add("nights")
+        if (occupancy != "👥 2 взрослых" or offer.get("adults") != 2 or offer.get("childrenCount") != 0):
+            errors.add("occupancy")
+        room = offer.get("roomType")
+        if not isinstance(room, str) or not room.strip() or room_line != "🛏 " + " ".join(room.split()):
+            errors.add("room")
+        meal = offer.get("mealId")
+        if type(meal) is not int or meal not in MEALS or meal_line != "🍽 " + MEALS[meal]:
+            errors.add("meal")
+        try:
+            stamp = datetime.fromisoformat(price["observed_at"].replace("Z", "+00:00"))
+            minute = stamp.astimezone(MOSCOW).strftime("%d.%m.%Y, %H:%M") if stamp.tzinfo else None
+        except (KeyError, AttributeError, TypeError, ValueError, OverflowError):
+            minute = None
+        if (not minute or text.count("Цена найдена мониторингом ") != 1
+                or entry["observed_msk"] != minute
+                or not observed.startswith(f"Цена найдена мониторингом {minute} МСК.")):
+            errors.add("observed")
+    return sorted(errors)
 
 
 def post_pair(item, i):
@@ -214,6 +280,7 @@ def project(files):
     refs = {}
     parsed = {}
     feeds = {}
+    captions = {}
     for key, path in files.items():
         try:
             if key in MARKERS:
@@ -222,7 +289,7 @@ def project(files):
             data = path.read_bytes()
             refs[key] = sha256(data).hexdigest()
             if key in XML:
-                feeds[key] = xml_rows(data, key)
+                feeds[key] = xml_rows(data, key, captions)
                 counts[key + "_rows"] = len(feeds[key])
             elif key == "jobs":
                 counts["jobs"] = jobs(data)
@@ -347,6 +414,7 @@ def project(files):
 
     check_batch_order(p, rows, issues, counts)
     recovered, since_start = set(), set()
+    applicable = current_updates.copy()
     seen = current_updates.keys()
     for item in p.get("reconciled_prior_feed_updates", []):
         i = tv(item["tourvisor_hotel_id"])
@@ -356,6 +424,7 @@ def project(files):
             row["unknown"] = True
             continue
         recovered.add(i)
+        applicable.setdefault(i, item)
         when = prior_completion(item, s, i)
         posts = post_pair(item, i)
         row["prior_feed"] = dict(amount=item["price"], posts=posts, matched=when is not None,
@@ -393,9 +462,13 @@ def project(files):
         if not entry or entry != feeds.get("all", {}).get(key):
             row["unknown"] = True
         row[platform] = entry
-    for i in seen | recovered:
-        amount = rows[i]["amount"] if i in seen else rows[i]["prior_feed"]["amount"]
-        if not all(rows[i].get(k) and rows[i][k]["price"] == amount for k in ("tg", "max")):
+    # A newer edit supersedes the older XML, but does not close the prior operation.
+    for i, item in applicable.items():
+        if not all(rows[i].get(k) for k in ("tg", "max")):
+            rows[i]["unknown"] = True
+        errors = receipt_xml_errors(item, rows[i], captions, i)
+        if errors:
+            rows[i]["receipt_xml_errors"] = errors
             rows[i]["unknown"] = True
 
     tail = p.get("promoted_posts", {})
@@ -498,6 +571,7 @@ def reasons(row, *, include_updates=False, complete=False):
         flags.append("held")
     if row.get("unknown"):
         flags.append("UNKNOWN")
+    flags.extend("receipt_xml_" + field for field in row.get("receipt_xml_errors", []))
     flags.extend(row.get("feed_batch", {}).values())
     if row.get("preflight"):
         prefix = "preflight." if complete else ""

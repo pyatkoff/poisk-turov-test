@@ -30,7 +30,10 @@ class Diagnostics(unittest.TestCase):
 
         parts = [f'<offer id="{prefix}_1"><url>https://example.invalid/private</url>'
                  f'<price>{amount}</price><currencyId>RUB</currencyId>'
-                 '<description>private caption</description></offer>' for prefix in ("tg", "max")]
+                 f'<description>private caption\n💰 От {amount} ₽ за двоих\n'
+                 '✈️ Вылет из Москвы 30.12.2026 · 7 ночей\n👥 2 взрослых\n'
+                 '🛏 private room\n🍽 Завтраки\n'
+                 'Цена найдена мониторингом 13.12.2026, 11:00 МСК.</description></offer>' for prefix in ("tg", "max")]
         hashes = {}
         for k, block in zip(diag.XML, [*parts, "".join(parts)]):
             xml = "<yml_catalog><shop><offers>" + block + "</offers></shop></yml_catalog>"
@@ -41,7 +44,9 @@ class Diagnostics(unittest.TestCase):
         posts = [dict(platform=k, state="sent", existing_message_reused=True, price_link_verified=True,
                       body_photo_button_verified=True, monitor_price=dict(
                           tourvisor_hotel_id=1, price=amount, currency="RUB", observed_at="2026-12-13T08:00:00Z",
-                          offer=dict(tourvisorHotelId=1, price=amount, departureDate="2026-12-30", nights=7)))
+                          offer=dict(tourvisorHotelId=1, price=amount, departureDate="2026-12-30", nights=7,
+                                     roomType="private room", mealId=3, adults=2, childrenCount=0,
+                                     currency="RUB")))
                  for k in ("telegram", "max")]
         pub = dict(native_receipt={"receipt_sha256": name}, nightly_cycle=identity, updated_pairs=1,
                    ok=True, result_status="completed", held_pairs=0, unchanged_pairs=0,
@@ -78,6 +83,85 @@ class Diagnostics(unittest.TestCase):
                      feed_operation_sha256=diag.sha256(b"old-feed").hexdigest())
         self.change("server", cycle=dict(started_at=start, state="completed", updated_pairs=len(updates)),
                     checked_at="2026-12-14T00:10:00Z", prior_batch_latest_completion={"1": event})
+
+    def change_feeds(self, old, new):
+        hashes = {}
+        for role in diag.XML:
+            path = self.b.parent / role
+            text = path.read_text()
+            self.assertIn(old, text)
+            path.write_text(text.replace(old, new))
+            hashes[role] = diag.sha256(path.read_bytes()).hexdigest()
+        self.change("server", feed_sha256=hashes)
+
+    def test_all_feeds_agree_but_departure_differs(self):
+        self.change_feeds("30.12.2026", "29.12.2026")
+        report = self.view(report=True, proof=True, previous=self.a)
+        self.assertEqual(report.get("evidence_status"), "UNKNOWN")
+        self.assertEqual(report["by_reason"]["receipt_xml_departure"], [1])
+        self.assertNotIn("private", diag.dump(report))
+        self.assertNotIn("private", diag.dump(self.view(hotel=1)))
+
+    def test_consistent_stale_terms(self):
+        for old, new, field in [
+            ("11:00 МСК", "11:01 МСК", "observed"),
+            ("7 ночей", "8 ночей", "nights"),
+            ("От 130", "От 110", "caption_price"),
+            ("<price>130", "<price>131", "price"),
+            ("2 взрослых", "1 взрослый", "occupancy"),
+            ("private room", "suite", "room"),
+            ("Завтраки", "Без питания", "meal"),
+            ("RUB", "USD", "currency"),
+            ("11:00 МСК", "11:00 МСК. Цена найдена мониторингом 13.12.2026, 11:00 МСК", "observed"),
+        ]:
+            with self.subTest(field=field):
+                self.change_feeds(old, new)
+                self.assertEqual(self.view(report=True)["by_reason"]["receipt_xml_" + field], [1])
+                self.change_feeds(new, old)
+                self.assertNotIn("evidence_status", self.view(report=True))
+
+    def test_only_max_receipt_room_differs(self):
+        items = json.loads((self.b.parent / "publisher").read_bytes())["updates"]
+        items[0]["posts"][1]["monitor_price"]["offer"]["roomType"] = "other room"
+        self.change("publisher", updates=items)
+        report = self.view(report=True)
+        self.assertEqual(report["by_reason"]["receipt_xml_room"], [1])
+        self.assertNotIn("other room", diag.dump(report))
+        self.assertNotIn("private room", "".join(self.db.iterdump()))
+
+    def test_description_outside_block_and_ambiguity(self):
+        self.change_feeds("private caption", "🛏 Suites\n🍽 Restaurants")
+        self.assertNotIn("evidence_status", self.view(report=True))
+        self.change_feeds("🛏 private room", "🛏 suite")
+        self.assertEqual(self.view(report=True)["by_reason"]["receipt_xml_room"], [1])
+        self.change_feeds("💰 От 130", "💰 От 130 ₽ за двоих\n💰 От 130")
+        self.assertEqual(self.view(report=True)["by_reason"]["receipt_xml_block"], [1])
+
+    def test_prior_only_xml_and_supersession(self):
+        self.prior()
+        self.change_feeds("30.12.2026", "29.12.2026")
+        self.assertEqual(self.view(report=True)["by_reason"]["receipt_xml_departure"], [1])
+        self.prior_current_date("2026-12-29")
+        out = self.view(report=True)
+        self.assertNotIn("receipt_xml_departure", out["by_reason"])
+        self.assertIn("prior_feed_unconfirmed", out["by_reason"])
+
+    def prior_current_date(self, day):
+        old = json.loads((self.b.parent / "publisher").read_bytes())["reconciled_prior_feed_updates"][0]
+        for post in old["posts"]:
+            post["monitor_price"]["offer"]["departureDate"] = day
+        self.change("publisher", updates=[old | {"operation": "new-post", "feed_operation": "new-feed"}],
+                    updated_pairs=1)
+
+    def test_timestamp_rollover_and_missing_timezone(self):
+        self.change_feeds("13.12.2026, 11:00", "14.12.2026, 00:01")
+        items = json.loads((self.b.parent / "publisher").read_bytes())["updates"]
+        for stamp in ("2026-12-13T21:01:59Z", "2026-12-13T21:01:59", "UNKNOWN"):
+            for post in items[0]["posts"]:
+                post["monitor_price"]["observed_at"] = stamp
+            self.change("publisher", updates=items)
+            self.assertEqual("receipt_xml_observed" in self.view(report=True)["by_reason"],
+                             not stamp.endswith("Z"))
 
     def test_reconciled_batch_is_distinct(self):
         self.prior()
