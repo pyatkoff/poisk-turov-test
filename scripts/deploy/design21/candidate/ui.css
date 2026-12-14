@@ -1729,6 +1729,8 @@ html:not(.quality-text-200) .offers-dialog:not(.tour-comparison-dialog) #modal-b
 @media (width > 760px) {
   #cards .current-card-selection.at21-above-photo {
     & > .secondary { position:relative; z-index:1; translate:var(--at21-x) var(--at21-y); }
+    /* Anchor to the hotel content while both moving edges are refitted. */
+    &.at21-cropped, &.at21-cropped + .hotel-photos { overflow-anchor:none; }
     & + .hotel-photos { padding-top:var(--at21-space); background:#f3f6ff; }
     & ~ .hotel-info-top > .rating-block { margin-top:var(--at21-score-offset, 0px); }
   }

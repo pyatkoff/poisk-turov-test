@@ -282,6 +282,7 @@
       if (fit.single && Math.abs(panel.getBoundingClientRect().bottom - fit.edge) <= 1) fit.scroll = scrollY;
       else placed.fit = null;
     }
+    if (placed?.above && placed.anchor.width === innerWidth) placed.above.onScroll?.();
     if (placed?.bar) {
       const rect = placed.action.getBoundingClientRect();
       if (rect.bottom <= 0 || rect.top >= placed.bar || placed.anchor.url !== location.search) restoreBar();
@@ -358,7 +359,10 @@
     const button = action.getBoundingClientRect();
     const covered = Math.max(0, top - frame.top);
     const spare = Math.min(frame.height - 200, bottom - frame.top) - covered - button.height - 16;
-    if (frame.top < 0 || frame.width < button.width + 16 || spare < 0) return false;
+    // A tall photo may start above the viewport. Its hidden portion is
+    // already included in covered. Keep placeholders and narrow layouts unchanged.
+    if (frame.top < 0 && (missing || innerWidth <= 1100)) return false;
+    if (frame.width < button.width + 16 || spare < 0) return false;
     // On a blank placeholder, allow a small scroll before the header reaches
     // the action. Keep the full image area available on real galleries.
     const extra = preferredTop == null ? (missing ? button.height : 0) : preferredTop - frame.top - covered - 8;
@@ -375,12 +379,31 @@
     }
     photos.style.setProperty('--at21-space', space + 'px');
     panel.style.setProperty('--at21-x', (frame.left + (frame.width - button.width) / 2 - button.left) + 'px');
-    panel.style.setProperty('--at21-y', (frame.top + gap + 8 - button.top) + 'px');
+    const offset = frame.top + gap + 8 - button.top;
+    panel.style.setProperty('--at21-y', offset + 'px');
+    panel.classList.toggle('at21-cropped', covered > 0 && !missing && innerWidth > 1100);
     panel.classList.add('at21-above-photo');
     const after = image.getBoundingClientRect();
     const placedButton = action.getBoundingClientRect();
-    if (Math.abs(after.bottom - frame.bottom) <= 1 && placedButton.top >= top &&
-        placedButton.bottom <= after.top && placedButton.left >= after.left && placedButton.right <= after.right) return true;
+    if (Math.abs(after.bottom - frame.bottom) <= 1 && after.height >= 200 &&
+        placedButton.top >= top && placedButton.bottom <= bottom &&
+        placedButton.bottom <= after.top && placedButton.left >= after.left && placedButton.right <= after.right) {
+      if (!covered || missing || innerWidth <= 1100) return {};
+      // As the hidden part scrolls back into view, give it back to the photo.
+      // Move the button and the photo edge together, never the card or scrollY.
+      let restored = 0;
+      return {visible:true, onScroll() {
+        if (!panel.isConnected || !panel.classList.contains('at21-above-photo')) return;
+        const shift = photos.getBoundingClientRect().top - frame.top;
+        const delta = Math.min(covered, Math.max(0, shift));
+        const y = placedButton.top + shift - delta;
+        this.visible = y + placedButton.height > top && y < innerHeight;
+        if (delta === restored) return;
+        restored = delta;
+        photos.style.setProperty('--at21-space', (space - delta) + 'px');
+        panel.style.setProperty('--at21-y', (offset - delta) + 'px');
+      }};
+    }
     panel.classList.remove('at21-above-photo');
     return false;
   }
@@ -434,7 +457,7 @@
     const header = document.getElementById('compact-search')?.getBoundingClientRect();
     const top = header?.top <= 0 ? Math.max(0, header.bottom) : 0;
     const button = action.getBoundingClientRect();
-    if (!preserve && before.bottom <= 0) return;
+    if (!preserve && before.bottom <= 0 && innerWidth <= 1100) return;
     const footer = document.querySelector('.mobile-bottom')?.getBoundingClientRect();
     const bottom = footer?.height ? Math.min(innerHeight, footer.top) : innerHeight;
     if (preserve ? previous.captionOnly : button.top >= top) {
@@ -637,7 +660,8 @@
   // Measure the unmodified photo and reuse the original Y whenever it fits.
   function refitAbovePhoto() {
     if (!placed?.above && !placed?.fit) return;
-    const {anchor, panel, action, fit, above} = placed;
+    const {anchor, panel, action, above} = placed;
+    let {fit} = placed;
     const resized = anchor.width !== innerWidth;
     if (!resized && !fit) return;
     const top = summary.getBoundingClientRect().bottom;
@@ -645,6 +669,11 @@
     // Earlier hotels and the selection itself can rewrap. The boundary
     // between the selection and the photo stays put under native anchoring.
     let edge = panel.getBoundingClientRect().bottom;
+    // After manual scrolling, only refit a still-visible cropped action.
+    // Do not restore the old scroll position or follow it to another layout.
+    if (!fit && resized && above?.visible && innerWidth > 1100) {
+      fit = {scroll:scrollY, edge, interacted:true};
+    }
     const anchored = resized && fit && Math.abs(edge - fit.edge) <= 1;
     panel.classList.remove('at21-above-photo');
     placed.above = false;
