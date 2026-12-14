@@ -43,7 +43,6 @@
     const button = panel.querySelector('[data-card-selection="true"][data-action="offer"]');
     if (button?.dataset.key !== panel.dataset.selectedKey) return;
     describeHotelPrice(panel);
-    if (!panel.matches(selection)) return;
     // The heading already has a flex gap. A literal separator would
     // start a new line when the hotel wraps below the selection label.
     const hotel = panel.querySelector('.card-selection-copy > strong > .card-selection-hotel');
@@ -51,6 +50,7 @@
         hotel.firstChild.data.startsWith('· ')) {
       hotel.firstChild.deleteData(0, 2);
     }
+    if (!panel.matches(selection)) return;
     // The search amount can coexist with a different quote in the dialog.
     // Only clarify the two generic labels. Keep specific statuses intact.
     const price = panel.querySelector('.card-selection-price');
