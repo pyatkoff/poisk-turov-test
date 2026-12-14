@@ -353,7 +353,7 @@
   // The selected room may be offscreen while a different meal is visible
   // beside the photo. Confirm the split against the button's own description:
   // a room name may itself contain the separator.
-  function showSelectedMeal(panel, action, rect) {
+  function distinctMeal(panel, action) {
     const minimum = panel.parentElement.querySelector(':scope > .card-minimum-offer');
     const other = minimum?.querySelector('.card-meal-line > span')?.textContent;
     const text = action.firstChild;
@@ -368,6 +368,13 @@
     if (split <= 0) return;
     const meal = copy.slice(split + 3);
     if (!meal || meal === other || !label.endsWith(', ' + copy.slice(0, split) + ', ' + meal + ', ' + date)) return;
+    return meal;
+  }
+
+  function showSelectedMeal(panel, action, rect) {
+    const meal = distinctMeal(panel, action);
+    if (!meal) return;
+    const text = action.firstChild;
     const original = text.data;
     const caption = 'Продолжить ' + meal.replace(/ /g, '\u00a0') + ' ';
     text.data = caption;
@@ -380,6 +387,34 @@
     restoreAction.set(panel, () => {
       if (text.data === caption) text.data = original;
     });
+  }
+
+  // On phones a sticky header can hide the selected terms while a
+  // different meal is visible below the photo. Reuse the flight hint
+  // only when both facts fit on the same visible line.
+  function showMealInTrip(panel, action, top, bottom) {
+    if (!mobile.matches) return false;
+    const hint = panel.querySelector('.card-selection-trip > p:last-child');
+    const original = 'Перелёт — в деталях тура';
+    if (hint?.childNodes.length !== 1 || hint.firstChild.data !== original) return false;
+    const meal = distinctMeal(panel, action);
+    const copy = panel.querySelector('.card-selection-copy > p')?.getBoundingClientRect();
+    if (!meal || !copy?.height || copy.bottom > top) return false;
+    const before = hint.getBoundingClientRect();
+    if (!before.height || before.top < top || before.bottom > bottom) return false;
+    const text = hint.firstChild;
+    const caption = meal + ' · ' + original;
+    text.data = caption;
+    const after = hint.getBoundingClientRect();
+    if (after.height !== before.height || after.width !== before.width ||
+        after.height > parseFloat(getComputedStyle(hint).lineHeight) + 1 || hint.scrollWidth > hint.clientWidth) {
+      text.data = original;
+      return false;
+    }
+    restoreAction.set(panel, () => {
+      if (text.data === caption) text.data = original;
+    });
+    return true;
   }
 
   // If even the compact header covers the last row, use the space above
@@ -501,8 +536,9 @@
     const footer = document.querySelector('.mobile-bottom')?.getBoundingClientRect();
     const bottom = footer?.height ? Math.min(innerHeight, footer.top) : innerHeight;
     if (preserve ? previous.captionOnly : button.top >= top) {
-      if (showPriceCaption(panel, top, bottom, preserve && previous.captionLast)) {
-        placed = {panel, anchor, height:before.height, captionOnly:true, captionLast:true};
+      const captionLast = showPriceCaption(panel, top, bottom, preserve && previous.captionLast);
+      if (showMealInTrip(panel, action, top, bottom) || captionLast) {
+        placed = {panel, anchor, height:before.height, captionOnly:true, captionLast};
       }
       return;
     }
@@ -543,6 +579,7 @@
     }
     const edge = bar ? Math.max(0, summary.getBoundingClientRect().bottom) : top;
     const captionLast = showPriceCaption(panel, edge, bottom, preserve && previous.captionLast);
+    showMealInTrip(panel, action, edge, bottom);
     placed = {panel, anchor, height:before.height, compact:!!frame, bar, above, action, captionLast};
     if (above) placed.fit = {
       scroll:scrollY, header:top, y:action.getBoundingClientRect().top,
@@ -788,6 +825,11 @@
   // A split desktop window can change the height of every earlier card
   // without changing orientation. Track only width, until the reader moves.
   window.addEventListener('resize', () => {
+    // Revert a mobile hint before it can wrap at the new width. The
+    // desktop photo action has its own resize handling below.
+    if (placed && !placed.above && placed.anchor.width !== innerWidth && restoreAction.has(placed.panel)) {
+      resetPhotoAction(placed.panel);
+    }
     refitAbovePhoto();
     if (placed?.bar && placed.anchor.width !== innerWidth) restoreBar();
     if (placed?.tight && placed.anchor.width !== innerWidth) {
