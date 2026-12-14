@@ -1580,6 +1580,77 @@ async function checkHotelPriceLabel(browser) {
   console.log('PASS hotel prices retain guests, equal amounts, special labels and selection cleanup');
 }
 
+async function checkSelectionOnAppend(browser) {
+  const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});
+  await page.route('**/*',route=>route.abort());
+  await page.setContent('<main id="cards"></main>');
+  await page.addScriptTag({path:path.join(bundle,'visual-search/ui.js')});
+  for (const mode of ['append','new-entry','new-price','new-terms','duplicate','reorder','new-selection','replace','wrong-key']) {
+    await page.evaluate(mode=>{
+      const cards=document.getElementById('cards');
+      function hotel(id) {
+        const article=document.createElement('article');
+        article.className='hotel-card';
+        article.id='hotel-'+id;
+        article.dataset.hotelId=id;
+        article.innerHTML=`<div class="hotel-price"><div class="starting-price"><span>За 2 взр. · весь тур</span><strong>100 ₽</strong></div>
+          <button data-action="offer" data-card-entry="true" data-key="tourvisor%3A${id}">Подробнее</button></div>
+          <div class="card-minimum-offer" data-minimum-key="tourvisor%3A${id}"></div>
+          <div class="hotel-more has-variants"></div>`;
+        return article;
+      }
+      const more=document.createElement('button');
+      more.dataset.action='more-cards';
+      more.textContent='Ещё';
+      cards.replaceChildren(...Array.from({length:24},(_,i)=>hotel(i+1)),more);
+      const old=cards.children[23], panel=document.createElement('section');
+      panel.className='current-card-selection';
+      panel.dataset.selectedKey='anex%3Asaved';
+      panel.innerHTML='<button data-card-selection="true" data-action="offer" data-key="anex%3Asaved">Продолжить</button>';
+      if(mode==='wrong-key') panel.firstChild.dataset.key='anex%3Aother';
+      old.prepend(panel);
+      if(mode==='append') panel.classList.add('at21-above-photo');
+      window.livePanel=panel;
+      cards.style.margin='1200px 0';
+      more.scrollIntoView({block:'center',behavior:'instant'});
+      document.addEventListener('click',()=>{
+        window.beforeMore=scrollY;
+        const fresh=hotel(24);
+        if(mode==='new-entry') fresh.querySelector('button').dataset.key='tourvisor%3Aother';
+        if(mode==='new-price') fresh.querySelector('strong').textContent='200 ₽';
+        if(mode==='new-terms') fresh.querySelector('.hotel-price').insertAdjacentHTML('beforeend','<p class="price-trip-summary">Другие даты</p>');
+        if(mode==='new-selection') fresh.insertAdjacentHTML('afterbegin','<section class="current-card-selection" data-selected-key="anex%3Anew"></section>');
+        old.replaceWith(fresh);
+        if(mode==='reorder') cards.prepend(cards.children[1]);
+        more.remove();
+        if(mode!=='replace') cards.append(hotel(mode==='duplicate'?24:25));
+        cards.lastElementChild.querySelector('button').focus({preventScroll:true});
+        // Simulate an upward scroll adjustment during the temporary collapse.
+        window.scrollBy({top:-8,behavior:'instant'});
+      },{once:true});
+    },mode);
+    await page.locator('[data-action=more-cards]').tap();
+    const state=await page.evaluate(()=>({
+      live:window.livePanel.isConnected,
+      offset:window.livePanel.classList.contains('at21-above-photo'),
+      delta:scrollY-window.beforeMore,
+      keys:[...document.querySelectorAll('.current-card-selection')].map(e=>e.dataset.selectedKey),
+      focus:document.activeElement.closest('article')?.id,
+      label:document.querySelector('#hotel-24 .starting-price span').innerText
+    }));
+    assert.equal(state.live,mode==='append',mode);
+    assert.equal(state.delta,mode==='append'?0:-8,mode);
+    assert.deepEqual(state.keys,mode==='append'?['anex%3Asaved']:mode==='new-selection'?['anex%3Anew']:[],mode);
+    if(mode==='append') {
+      assert.equal(state.focus,'hotel-25');
+      assert.equal(state.offset,false);
+      assert.equal(state.label,'Другой тур · 2 взр.');
+    }
+  }
+  await page.close();
+  console.log('PASS append retains the live selection only across a matching card replacement');
+}
+
 async function checkFilteredSelection(browser) {
   const page=await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'});
   await page.route('**/*',route=>route.abort());
@@ -1723,6 +1794,7 @@ async function checkSelectionPrice(browser) {
     await checkHotelFacts(browser);
     await checkHotelHeading(browser);
     await checkStartingPrice(browser);
+    await checkSelectionOnAppend(browser);
     await checkFilteredSelection(browser);
     await checkSelectionPrice(browser);
     await checkHotelPriceLabel(browser);
