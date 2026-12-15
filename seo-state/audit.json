@@ -2,14 +2,20 @@
   "lane": "audit",
   "last": {
     "deadline_utc": "2026-12-15T00:14:16+00:00",
+    "elapsed_s": 176,
+    "finish_utc": "2026-12-15T00:11:12+00:00",
     "lag_s": 196,
+    "over_budget": false,
+    "result": "audit:fc6f428a9f8714efa6b00190fb03b281ed755d4a:16763363049-20261215. 10 HTML 200, 5 index/5 noindex, без новых дефектов. Sitemap 247. 1589 review noindex. Runs 49389600216/49379454704. Индекс, GEO и полевые CWV неизвестны.",
     "run": "worker-5f82180bd35840281f62b837be6cf578",
     "slot": 1797293100,
     "start_utc": "2026-12-15T00:08:16+00:00",
     "started": 1797293296,
-    "status": "running",
+    "status": "done",
     "task": "audit:fc6f428a9f8714efa6b00190fb03b281ed755d4a:16763363049-20261215"
   },
-  "seen": [],
+  "seen": [
+    "b59c39dcddf6c9df0f8693e998fab15def3ef8d99396094027fdc919ad6ba338"
+  ],
   "version": 1
 }
