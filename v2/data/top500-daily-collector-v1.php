@@ -125,6 +125,7 @@ try {
         v2_published_expansion217_monitor_ids_20261117(),
         v2_published_expansion123_monitor_ids_20261118(),
         v2_published_expansion55_monitor_ids_20261121(),
+        v2_published_step3_telegram_monitor_ids_20261210(),
     );
     $queue=v2_top500_monthly_queue($plan['targets'],$attempts,$now,$freshHours,$publishedPriorityIds);
     $gapTargets=[];$gapError=0;

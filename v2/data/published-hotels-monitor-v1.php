@@ -536,6 +536,36 @@ function v2_published_expansion55_monitor_ids_20261121(): array
     ];
 }
 
+// Step 3 TVIDs outside the installed TOP500 input roster at the pinned readback.
+function v2_published_step3_telegram_monitor_ids_20261210(): array
+{
+    return [
+        229, 560, 562, 571, 590, 622, 671, 680, 731, 734,
+        738, 740, 783, 793, 810, 1590, 1598, 1635, 1670, 1675,
+        1998, 2032, 2045, 2063, 2244, 2412, 2413, 2414, 2423, 2434,
+        2447, 2484, 2507, 2625, 2634, 2666, 2672, 2693, 2805, 2846,
+        2856, 2932, 2997, 3027, 3034, 4056, 4313, 4317, 4369, 4372,
+        4394, 4454, 4514, 4960, 7470, 7838, 7871, 7988, 7990, 8005,
+        8007, 8017, 8078, 8162, 8220, 8876, 8892, 8934, 8953, 8978,
+        9228, 11401, 11748, 11755, 11758, 11760, 11761, 11767, 11796, 11829,
+        12141, 12143, 12189, 13841, 15758, 15788, 15794, 15859, 15916, 17368,
+        17569, 20969, 22664, 23199, 23253, 23760, 24925, 26061, 26062, 28564,
+        32213, 32230, 32354, 32571, 33306, 34556, 35165, 37931, 37932, 37936,
+        37940, 39191, 40908, 42552, 43513, 43537, 43657, 43789, 44420, 44432,
+        44480, 45152, 45573, 45674, 45728, 47026, 47466, 47496, 49251, 50644,
+        52102, 52217, 52872, 54252, 54732, 55550, 55569, 56063, 57086, 57326,
+        57332, 57631, 57680, 57721, 58095, 58474, 58538, 58676, 60132, 61633,
+        62503, 62816, 62819, 63684, 63690, 64066, 64555, 64582, 64632, 64753,
+        65249, 65251, 66289, 66523, 66525, 66558, 66561, 66637, 67096, 67243,
+        67402, 68025, 68217, 68218, 69077, 69846, 70031, 70572, 71248, 71256,
+        72203, 74122, 74239, 77986, 78714, 78860, 79076, 79499, 80074, 80757,
+        80894, 81379, 83124, 83646, 100315, 102203, 103130, 103222, 103281, 103396,
+        104497, 108039, 109849, 109852, 111554, 111709, 112365, 112751, 113788, 115740,
+        116719, 116721, 116764, 116893, 118530, 125787, 126102, 126329, 126441, 126756,
+        128156, 128515, 129510, 132315, 132999, 142309, 151010,
+    ];
+}
+
 function v2_all_hotel_monitor_input_ids(?AnyTourAnexSearchMappingRegistry $registry = null): array
 {
     return array_values(array_unique(array_merge(
@@ -546,6 +576,7 @@ function v2_all_hotel_monitor_input_ids(?AnyTourAnexSearchMappingRegistry $regis
         v2_published_expansion217_monitor_ids_20261117(),
         v2_published_expansion123_monitor_ids_20261118(),
         v2_published_expansion55_monitor_ids_20261121(),
+        v2_published_step3_telegram_monitor_ids_20261210(),
     )));
 }
 
@@ -593,6 +624,7 @@ function v2_append_published_hotel_monthly_plan(array $plan, array $hotels, arra
     if($includeSitesRoster)$cohorts['published_expansion217_20261117']=v2_published_expansion217_monitor_ids_20261117();
     if($includeSitesRoster)$cohorts['published_expansion123_20261118']=v2_published_expansion123_monitor_ids_20261118();
     if($includeSitesRoster)$cohorts['published_expansion55_20261121']=v2_published_expansion55_monitor_ids_20261121();
+    if($includeSitesRoster)$cohorts['published_step3_telegram_20261210']=v2_published_step3_telegram_monitor_ids_20261210();
     $keys=array_fill_keys(array_column($plan['targets'],'target_key'),true);
     $summary=['requested'=>0,'searchable'=>0,'state'=>'awaiting_catalog_or_route','hotel_ids'=>[],'cohorts'=>[]];
     foreach($cohorts as $cohort=>$ids){

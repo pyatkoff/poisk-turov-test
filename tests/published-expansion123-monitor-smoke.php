@@ -16,7 +16,7 @@ check123(array_intersect($nativeOld,$ids)===[],'new123_already_in_native_input')
 $old=array_values(array_unique(array_merge(v2_collection_priority_hotel_ids($registry),v2_sites_hotel_monitor_ids_20261111(),v2_published_expansion20_monitor_ids_20261116(),v2_published_expansion32_monitor_ids_20261116(),v2_published_expansion217_monitor_ids_20261117())));
 $feed55Ids=v2_published_expansion55_monitor_ids_20261121();
 check123(count($feed55Ids)===55 && hash('sha256',implode(',',$feed55Ids))==='aa7bd86b8f24287033e557afcdf1167e27199e6ebfa5ff61ad4b3993885eff1c','production_feed55_exact_ids');
-$all=v2_all_hotel_monitor_input_ids($registry);check123(array_slice($all,0,count($old))===$old,'old_input_prefix');check123($all===array_values(array_unique(array_merge($old,$ids,$feed55Ids))),'exact_union');
+$all=v2_all_hotel_monitor_input_ids($registry);check123(array_slice($all,0,count($old))===$old,'old_input_prefix');check123($all===array_values(array_unique(array_merge($old,$ids,$feed55Ids,v2_published_step3_telegram_monitor_ids_20261210()))),'exact_union');
 $base=[['id'=>200001,'country_id'=>4,'country_name'=>'Fixture','is_active'=>1]];
 $rows=array_map(static fn(int $id):array=>['id'=>$id,'country_id'=>$countries[$id],'country_name'=>'Fixture','is_active'=>1],$ids);
 $departures=array_map(static fn(int $id):array=>['departure_id'=>1,'country_id'=>$id,'is_active'=>1],array_values(array_unique(array_merge([4],array_values($countries)))));
@@ -39,7 +39,7 @@ $oldPlan=v2_append_published_hotel_monthly_plan($before,array_merge($base,$oldRo
 $combined=v2_append_published_hotel_monthly_plan($before,array_merge($base,$oldRows,$allRows),$departures,'2026-11-18',12,1,true);
 check123(array_slice($combined['targets'],0,count($oldPlan['targets']))===$oldPlan['targets'],'all_prior_native_targets_changed');
 // Synthetic ANEX identity fixture can overlap numerically; union must deduplicate, never infer a native binding.
-check123(count($all)===count(array_unique(array_merge($old,$ids,$feed55Ids))),'input_union_duplicates');
+check123(count($all)===count(array_unique(array_merge($old,$ids,$feed55Ids,v2_published_step3_telegram_monitor_ids_20261210()))),'input_union_duplicates');
 $inactive=$allRows;$inactive[0]['is_active']=0;
 $held=v2_append_published_hotel_monthly_plan($before,array_merge($base,$inactive),$departures,'2026-11-18',12,1,true);
 check123($held['published_hotels']['cohorts'][$cohort]['searchable']===122,'inactive_admitted');
@@ -65,7 +65,7 @@ check123(str_contains($wf,'            v2/data/published-hotels-monitor-v1.php '
 $feed55Rows=array_map(static fn(int $id):array=>['id'=>$id,'country_id'=>4,'country_name'=>'Fixture new55','is_active'=>1],$feed55Ids);
 $feed55Cohort='published_expansion55_20261121';
 $nativeInputs=v2_all_hotel_monitor_input_ids($nativeRegistry);
-check123(array_slice($nativeInputs,-55)===$feed55Ids,'FEED55 appended after the native list');
+check123(array_slice(array_values(array_diff($nativeInputs,v2_published_step3_telegram_monitor_ids_20261210())),-55)===$feed55Ids,'FEED55 appended after the native list');
 $feed55Plan=v2_append_published_hotel_monthly_plan($before,array_merge($base,$oldRows,$allRows,$feed55Rows),$departures,'2026-11-18',12,1,true);
 check123($feed55Plan['published_hotels']['cohorts'][$feed55Cohort]['searchable']===55,'FEED55 all searchable with valid routes');
 check123(array_slice($feed55Plan['targets'],0,count($combined['targets']))===$combined['targets'],'FEED55 preserves previous target keys');
@@ -80,3 +80,25 @@ foreach($feed55Queue['targets'] as $target){
 }
 check123(array_diff($feed55Ids,$feed55Covered)===[],'FEED55 all covered by queue');
 echo "PUBLISHED_EXPANSION123_OK checks=$checks123 exact123 exact55 old_prefix_preserved supplier_calls=0 writes=0\n";
+
+$step3 = json_decode(file_get_contents(__DIR__.'/../docs/project/price-step3-telegram-scope-20261210.json'),true,32,JSON_THROW_ON_ERROR);
+$step3Ids = v2_published_step3_telegram_monitor_ids_20261210();
+check123($step3['activation']===false && $step3['state']==='draft_requires_owner_admission'
+    && $step3['existing_promoted_reserve_seconds']===90 && $step3['repeat_allowed']===false
+    && count($step3['app_blob_pins'])===27 && $step3['existing_hold_ids']===[630,1582,45496,55925]
+    && $step3Ids===$step3['addition_to_top500_roster'],'Step 3 scope or controls mismatch');
+$step3Bindings = [];
+foreach ($step3['rows'] as $binding) {
+    $tv = $binding['tourvisor_hotel_id'];
+    check123(!isset($step3Bindings[$tv]) && $binding['platform']==='telegram'
+        && $binding['offer_id']==='tg_'.$tv && $binding['url']==='https://t.me/anytour/'.$binding['telegram_mid'],
+        'Step 3 Telegram identity mismatch');
+    $step3Bindings[$tv] = $binding;
+}
+check123(count($step3Bindings)===227 && array_diff($step3Ids,array_keys($step3Bindings))===[]
+    && array_intersect($step3Ids,$step3['existing_hold_ids'])===[],'Step 3 candidate roster mismatch');
+$step3Fixture = array_map(static fn(int $id):array=>['id'=>$id,'country_id'=>4,'country_name'=>'Fixture Step 3','is_active'=>1],$step3Ids);
+$step3Plan = v2_append_published_hotel_monthly_plan($before,array_merge($base,$step3Fixture),$departures,'2026-11-18',12,1,true);
+check123($step3Plan['published_hotels']['cohorts']['published_step3_telegram_20261210']['searchable']===count($step3Ids)
+    && array_slice($step3Plan['targets'],0,count($before['targets']))===$before['targets'],
+    'Step 3 searchable cohort must preserve original targets');
