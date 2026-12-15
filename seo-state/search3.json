@@ -1,18 +1,14 @@
 {
   "lane": "search3",
   "last": {
-    "deadline_utc": "2026-12-15T22:52:51+00:00",
-    "elapsed_s": 178,
-    "finish_utc": "2026-12-15T22:49:49+00:00",
-    "lag_s": 171,
-    "over_budget": false,
-    "result": "search3:e8fe21fbc6905ddcd3adb15e3aae5ffde939786baaec71808b687a0255d2b4e1:16929309638 49649569024 SHA256 OK. 1589 TVID, 1521 URL, 68 HOLD. Даты 27/865 (+19 −37) #5486. 6084 OK, 3042 сброса дат. TV108→3, TV502→230. TV1149 #5540. Без live.",
-    "run": "worker-a7f6d5cef3a3ff466715fc33f48eb6ef",
-    "slot": 1797374640,
-    "start_utc": "2026-12-15T22:46:51+00:00",
-    "started": 1797374811,
-    "status": "done",
-    "task": "search3:e8fe21fbc6905ddcd3adb15e3aae5ffde939786baaec71808b687a0255d2b4e1:16929309638"
+    "deadline_utc": "2026-12-15T23:53:08+00:00",
+    "lag_s": 188,
+    "run": "worker-b5480b1b73f21cd8b9ff72a232dcfccd",
+    "slot": 1797378240,
+    "start_utc": "2026-12-15T23:47:08+00:00",
+    "started": 1797378428,
+    "status": "running",
+    "task": "search3:e8fe21fbc6905ddcd3adb15e3aae5ffde939786baaec71808b687a0255d2b4e1:16938374484"
   },
   "seen": [
     "bc0186d46927deaac8628729fdefe9f61d92e0a23442b93cc398599830782473",
