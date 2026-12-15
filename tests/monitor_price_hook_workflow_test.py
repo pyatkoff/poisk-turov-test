@@ -60,6 +60,30 @@ def actual_shell(event, attempt):
     return collector_shell().replace('${{ github.event_name }}', event).replace('${{ github.run_attempt }}', str(attempt)).replace('${{ github.run_id }}', '43205530035')
 
 class ExistingCollectorHook(unittest.TestCase):
+    def test_route_before_any_production_checkout(self):
+        name = 'Route PRICE and tour maintenance under the existing lock'
+        production = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text().split('  collect-production:', 1)[1]
+        self.assertTrue(production.split('    steps:', 1)[1].lstrip().startswith('- name: ' + name))
+        self.assertEqual(production.count("steps.price_route.outputs.route == 'backfill'"), 4)
+        self.assertEqual(production.count("steps.price_route.outputs.route == 'price'"), 1)
+        self.assertEqual(production.count("steps.price_route.outputs.route == 'scheduled'"), 5)
+        for event, receipt, route in [
+            ('workflow_run', '', 'price'), ('workflow_dispatch', 'a'*64, 'price'),
+            ('workflow_dispatch', '', 'backfill'), ('schedule', '', 'scheduled'),
+            ('workflow_dispatch', ' ', None), ('workflow_dispatch', 'a'*63, None),
+            ('workflow_dispatch', 'a'*64+'\n', None), ('push', '', None), ('pull_request', '', None),
+        ]:
+            for attempt in ('1', '2'):
+                with self.subTest(event=event, receipt=receipt, attempt=attempt), tempfile.TemporaryDirectory() as tmp:
+                    out = Path(tmp) / 'out'
+                    out.touch()
+                    result = subprocess.run(['bash', '-c', step_shell(name)], cwd=tmp,
+                        env=dict(GITHUB_OUTPUT=str(out), GITHUB_RUN_ATTEMPT=attempt,
+                                 GITHUB_EVENT_NAME=event, REQUESTED_RECEIPT=receipt))
+                    expected = route if attempt == '1' else None
+                    self.assertEqual(result.returncode == 0, bool(expected))
+                    self.assertEqual(out.read_text(), f'route={expected}\n' if expected else '')
+
     def test_collector_run_expression_fits_runner_limit(self):
         script = collector_shell()
         if '${{' in script:
@@ -311,7 +335,7 @@ class ExistingCollectorHook(unittest.TestCase):
             self.assertIn(value, select)
         self.assertIn('for _ in {1..15}; do', select)
         self.assertNotIn('issues: write', source)
-        no_second_collection = "if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '')"
+        no_second_collection = "if: (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '')) && (steps.price_route.outputs.route == 'scheduled' || steps.price_route.outputs.route == 'backfill')"
         production = source.split('\n  collect-production:\n', 1)[1]
         self.assertEqual(production.count(no_second_collection), 4)
         self.assertNotIn("if: github.event_name != 'workflow_dispatch' || inputs.native_receipt_sha256 == ''", production)
