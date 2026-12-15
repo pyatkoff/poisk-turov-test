@@ -448,42 +448,53 @@ jobs:
           import json, re, sys, time
           from datetime import datetime
 
-          prefix = re.compile(r'^\d{4}-\d{2}-\d{2}T[\d:.]+Z NATIVE_SLOT_TERMINAL ')
-          rows = []
-          for line in open(sys.argv[1], encoding='utf-8', errors='strict'):
-              match = prefix.match(line)
-              if match is None:
-                  continue
-              value, end = json.JSONDecoder().raw_decode(line[match.end():])
-              if line[match.end() + end:].strip():
-                  raise SystemExit('native_terminal_trailing_bytes')
-              rows.append(value)
-          if len(rows) != 1:
-              raise SystemExit('native_terminal_count')
-          row = rows[0]
-          stamp = lambda value: int(datetime.fromisoformat(value).timestamp())
-          start = stamp(row['started_at'])
-          finish = stamp(row['finished_at'])
-          strict = stamp(row['strict_admission_cutoff'])
-          deadline = stamp(row['cycle_deadline'])
-          counts = row['counts']
-          slot = int(sys.argv[2])
-          now = time.time()
-          if not (slot <= start < slot + 60 and start <= finish < strict and finish <= now
-                  and now < max(strict, finish + 600)
-                  and strict == start + 1500 and deadline == start + 1800
-                  and row['duration_seconds'] == finish - start
-                  and row['seconds_to_cutoff_when_finished'] == strict - finish
-                  and row['source_counts_usable'] is True and row['sql_busy'] is False
-                  and (row['state'], row['exit']) in (('collected', 0), ('partial', 2))
-                  and isinstance(counts, dict)
-                  and 0 < counts['processed'] <= 100
-                  and counts['logical_processed'] > 0 and counts['observations_written'] > 0
-                  and 0 <= counts['failed'] <= counts['processed']
-                  and 0 <= counts['partial'] <= counts['processed']
-                  and re.fullmatch(r'[0-9a-f]{64}', row['original_sha256'])):
-              raise SystemExit('native_terminal_not_admissible')
-          print(row['original_sha256'], strict, finish + 600)
+          def unique_fields(pairs):
+              result = dict(pairs)
+              if len(result) != len(pairs):
+                  raise SystemExit('native_terminal_duplicate_field')
+              return result
+
+          def original_terminal(lines):
+              prefix = re.compile(r'^\d{4}-\d{2}-\d{2}T[\d:.]+Z NATIVE_SLOT_TERMINAL ')
+              rows = []
+              for line in lines:
+                  match = prefix.match(line)
+                  if match is None:
+                      continue
+                  value, end = json.JSONDecoder(object_pairs_hook=unique_fields).raw_decode(line[match.end():])
+                  if line[match.end() + end:].strip():
+                      raise SystemExit('native_terminal_trailing_bytes')
+                  rows.append(value)
+              if len(rows) != 1:
+                  raise SystemExit('native_terminal_count')
+              return rows[0]
+
+          def receipt_limits(row, slot, now):
+              stamp = lambda value: int(datetime.fromisoformat(value).timestamp())
+              start = stamp(row['started_at'])
+              finish = stamp(row['finished_at'])
+              strict = stamp(row['strict_admission_cutoff'])
+              deadline = stamp(row['cycle_deadline'])
+              counts = row['counts']
+              if not (slot <= start < slot + 60 and start <= finish < strict and finish <= now
+                      and now < max(strict, finish + 600)
+                      and strict == start + 1500 and deadline == start + 1800
+                      and row['duration_seconds'] == finish - start
+                      and row['seconds_to_cutoff_when_finished'] == strict - finish
+                      and row['source_counts_usable'] is True and row['sql_busy'] is False
+                      and (row['state'], row['exit']) in (('collected', 0), ('partial', 2))
+                      and isinstance(counts, dict)
+                      and 0 < counts['processed'] <= 100
+                      and counts['logical_processed'] > 0 and counts['observations_written'] > 0
+                      and 0 <= counts['failed'] <= counts['processed']
+                      and 0 <= counts['partial'] <= counts['processed']
+                      and re.fullmatch(r'[0-9a-f]{64}', row['original_sha256'])):
+                  raise SystemExit('native_terminal_not_admissible')
+              return row['original_sha256'], strict, finish + 600
+
+          with open(sys.argv[1], encoding='utf-8', errors='strict') as source:
+              original = original_terminal(source)
+          print(*receipt_limits(original, int(sys.argv[2]), time.time()))
           PY
             )"
             read -r receipt cutoff writer_start_cutoff <<< "$terminal"
