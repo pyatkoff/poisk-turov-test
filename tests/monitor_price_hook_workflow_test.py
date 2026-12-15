@@ -19,6 +19,7 @@ from urllib.error import URLError
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL_SOURCE = Path(os.environ.get('LOCAL_TV_CAPTURE_SOURCE_ROOT', str(ROOT / 'local-tv-source')))
+PRICE_STAGE = 'scripts/deploy/price_rollup.sh'
 SHARED_HELPERS = 'scripts/deploy/collect_anytour_shared_helpers.sh'
 # Original stdout from run 43642921435, job 132594373152, 2026-11-14 21:42:20 UTC.
 ACTUAL_PARTIAL_RECEIPT = (
@@ -347,13 +348,14 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def run_pass(self, event='schedule', attempt=1, collector=0, exact_rollup=0,
                  collector_stdout='', scp=0, scp_fail_at=1,
-                 tamper='', helper_failure=0, dispatch=None, scheduled=0, matrix=0, slow_rollup=False, daily_rollup=0):
+                 tamper='', helper_failure=0, dispatch=None, scheduled=0, matrix=0, slow_rollup=False, daily_rollup=0, module='valid'):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); binary = root / 'bin'; binary.mkdir(); log = root / 'calls.jsonl'
             fixture_home = root / 'home'
             installed = fixture_home / 'www/anytoour.ru'; (installed / 'data').mkdir(parents=True)
             for path, origin in [('v2/data/db-v1.php', ROOT),
                                  (SHARED_HELPERS, ROOT),
+                                 (PRICE_STAGE, ROOT),
                                  ('v2/data/price-segment-v1.php', ROOT),
                                  ('v2/data/price-confidence-v1.php', ROOT),
                                  ('v2/data/price-intelligence-v1.php', ROOT),
@@ -361,6 +363,14 @@ class ExistingCollectorHook(unittest.TestCase):
                 destination = root / path; destination.parent.mkdir(parents=True, exist_ok=True)
                 source = origin / path.removeprefix('local-tv-source/')
                 shutil.copyfile(source, destination)
+            stage = root / PRICE_STAGE
+            if module == 'missing':
+                stage.unlink()
+            elif module == 'changed':
+                stage.write_text('exit 0\n')
+            elif module == 'symlink':
+                stage.unlink()
+                stage.symlink_to(ROOT / PRICE_STAGE)
             if dispatch is not None:
                 driver = fixture_home / '.anytour-price-result/dispatch-rolling-price.sh'
                 driver.parent.mkdir()
@@ -427,6 +437,26 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
             self.scp_calls=[json.loads(line) for line in scp_log.read_text().splitlines()] if scp_log.exists() else []
             names=[Path(a[0]).name for a in calls]
             return result,names,calls
+
+    def test_price_module_is_checked_before_backfill(self):
+        for state in ('missing', 'changed', 'symlink'):
+            with self.subTest(state=state):
+                result, names, _ = self.run_pass(event='workflow_dispatch', module=state)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.scp_calls, [])
+                self.assertEqual(names, [])
+
+    def test_price_module_owns_only_calculation(self):
+        stage = (ROOT / PRICE_STAGE).read_text()
+        workflow = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
+        self.assertEqual(workflow.count(f"      - '{PRICE_STAGE}'"), 2)
+        self.assertEqual(collector_shell().count('run_price_rollup '), 1)
+        self.assertNotIn(' --days=31', collector_shell())
+        for forbidden in ('collector-v1', 'monitor-price-hook', 'scp ', 'ssh ', 'build-seo'):
+            self.assertNotIn(forbidden, stage)
+        result = subprocess.run(['bash','-c',stage+'\nrun_price_rollup /unused unknown'],
+                                text=True, capture_output=True)
+        self.assertEqual((result.returncode, result.stdout), (64, ''))
 
     def test_failed_scp_stops_before_any_production_php(self):
         for failed_copy in (1, 2):
