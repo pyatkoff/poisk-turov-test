@@ -542,6 +542,9 @@ from pathlib import Path
 args = sys.argv[1:]
 assert args[0] == 'api'
 path = args[1]
+if '/contents/' in path:
+    with Path(os.environ['RECORDS_PATH']).with_suffix('.contents').open('a') as log:
+        print(path, file=log)
 data = json.loads(Path(os.environ['RECORDS_PATH']).read_text())
 if path in data:
     value = data[path]
@@ -798,6 +801,9 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             (policy + '\n' + self.standing(state='revoked'), 'FEED55_PERMIT_NONE', {}),
             (policy, 'FEED55_ACTIVE', {}),
             (policy, 'FEED55_PERMIT_NONE', {'GITHUB_EVENT_NAME': 'workflow_dispatch'}),
+            (policy, 'FEED55_PERMIT_NONE', {'GITHUB_RUN_ATTEMPT': '2'}),
+            (policy, 'FEED55_PERMIT_NONE', {'RECEIPT_SHA256': ''}),
+            (policy, 'FEED55_PERMIT_NONE', {'RECEIPT_SHA256': self.receipt[:-1]}),
             (policy, 'FEED55_PERMIT_NONE', {'PRICE_STANDING_CUTOFF': str(expiry - 100)}),
         ]
         step = 'Publish only from the verified native TOP500 receipt'
@@ -846,12 +852,17 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         env = dict(RECEIPT_SHA256=self.receipt, GITHUB_EVENT_NAME='workflow_run',
                    PRICE_STANDING_SHA256=hashlib.sha256(policy.encode()).hexdigest(),
                    PRICE_STANDING_CUTOFF=str(int(datetime.now(timezone.utc).timestamp()) + 45))
-        def verify(rows, admitted, *, blob_override=None, count=None):
+        def verify(rows, admitted, *, blob_override=None, count=None, queued=()):
             self.ssh_log.unlink(missing_ok=True)
+            reads = self.records.with_suffix('.contents')
+            reads.unlink(missing_ok=True)
             self.write_records(policy)
             records = json.loads(self.records.read_text())
             running = f'repos/{app}/actions/runs?status=in_progress&per_page=100'
             records[running] = {'total_count': len(rows) if count is None else count, 'workflow_runs': rows}
+            if queued:
+                records[running.replace('in_progress', 'queued')] = {
+                    'total_count': len(queued), 'workflow_runs': queued}
             for commit in (base, run_head):
                 for source, digest in expected.items():
                     records[f'repos/{app}/contents/{source}?ref={commit}'] = {'sha': digest}
@@ -864,7 +875,18 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             self.assertEqual(result.returncode == 0, admitted)
             if admitted:
                 self.assertIn('PRICE_ISOLATED_APP_TESTS_OK run_id=47713867004', result.stdout)
+                self.assertCountEqual(reads.read_text().splitlines(), [
+                    f'repos/{app}/contents/{source}?ref={commit}'
+                    for group in (rows, queued) if group
+                    for commit in (base, run_head)
+                    for source in {scope, *(row['path'] for row in group)}
+                ])
         verify([regression], True)
+        verify([regression, visual], True)
+        # A new status response must perform its own scope checks.
+        verify([regression], True, queued=[visual])
+        verify([regression], False, queued=[deployment])
+        verify([regression, visual], False, blob_override=(run_head, scope))
         verify([advanced_pr, manager, guard, visual], True)
         verify([advanced_pr, deployment], False)
         verify([regression, dict(guard, event='push')], False)
