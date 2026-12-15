@@ -228,9 +228,13 @@ def live_checks(files):
     return {'served_asset_hashes_checked': True, 'routes_200': 9, 'noindex': True, 'counter': 0, 'disabled_lead_HTTP': 403, 'real_leads': 0, 'supplier_searches': 0}
 
 
-def main():
+def main(*, preflight=False):
     env = os.environ; event = json.loads(Path(env['GITHUB_EVENT_PATH']).read_text())
     q = checked_command(event, env)
+    manual = env['GITHUB_EVENT_NAME'] == 'workflow_dispatch'
+    selected = event.get('inputs', {}).get('preflight_only', False) if manual else False
+    need(type(selected) is bool or selected in ('true', 'false'), 'invalid_preflight_selection')
+    need(preflight == (selected is True or selected == 'true'), 'preflight_mode_mismatch')
     q.update(deploy_run=int(env['GITHUB_RUN_ID']), attempt=1)
     api = Github(env['GH_TOKEN'])
     if env['GITHUB_EVENT_NAME'] == 'issue_comment':
@@ -241,6 +245,12 @@ def main():
     files = prepare_zip(api.download(q['artifact_id']), q, tree, zip_digest, work)
     evidence = {'source_sha': q['source_sha'], 'release_sha': q['release_sha'], 'artifact_id': q['artifact_id'],
                 'build_run': q['build_run'], 'ZIP_sha256': zip_digest, 'route': ROUTE, 'status': 'checked_not_published'}
+    if preflight:
+        evidence.update(archive_sha256=q['archive_sha256'], manifest_sha256=q['manifest_sha256'],
+                        payload_sha256=q['payload_sha256'], file_count=len(files))
+        (work / 'evidence.json').write_bytes(json_bytes(evidence))
+        print(json.dumps(evidence, indent=2))
+        return
     host = env['PREVIEW_HOST']; user = env['PREVIEW_USER']
     need(re.fullmatch('[A-Za-z0-9][A-Za-z0-9.-]*', host) and re.fullmatch('[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}', user), 'SSH_identity')
     key = work / 'key'; known = work / 'known_hosts'
@@ -308,4 +318,5 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    need(sys.argv[1:] in ([], ['--preflight']), 'unknown_arguments')
+    main(preflight=sys.argv[1:] == ['--preflight'])
