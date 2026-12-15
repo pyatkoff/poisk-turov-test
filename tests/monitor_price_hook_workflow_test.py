@@ -180,6 +180,29 @@ class ExistingCollectorHook(unittest.TestCase):
         self.assertIn('\n    needs: validate\n', production)
         self.assertIn('    timeout-minutes: 65', production.splitlines())
 
+    def test_production_publisher_setup_requires_a_successful_receipt(self):
+        source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
+        validation, production = source.split('\n  collect-production:\n', 1)
+        checkout = 'Exact existing post and feed publisher callback'
+        # Validation builds the pinned source even though no production receipt exists.
+        self.assertIn('name: ' + checkout, validation)
+        self.assertNotIn('steps.price_receipt.', validation)
+        ready = "steps.price_receipt.outcome == 'success' && steps.price_receipt.outputs.sha256 != ''"
+        for name in (checkout, 'Bundle the reviewed existing publisher callback',
+                     'Prepare unchanged server connection and host pin',
+                     'Publish only from the verified native TOP500 receipt'):
+            with self.subTest(step=name):
+                block = production.split('      - name: ' + name + '\n', 1)[1]
+                block = re.split(r'(?m)^      - ', block, maxsplit=1)[0]
+                expected = ready
+                if name.startswith('Publish only'):
+                    expected += " && steps.price_connection.outcome == 'success'"
+                self.assertEqual(re.findall(r'(?m)^        if: (.+)$', block), [expected])
+        self.assertIn("if: always() && steps.price_receipt.outputs.sha256 != ''",
+                      workflow_step('Remove native recovery connection files'))
+        self.assertIn("steps.price_receipt.outcome == 'failure'",
+                      workflow_step('Report a failed scheduled PRICE admission'))
+
     def test_native_receipt_reuses_the_production_job_without_starting_collection(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
         production = source.split('  collect-production:', 1)[1]
