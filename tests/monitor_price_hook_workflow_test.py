@@ -92,6 +92,44 @@ class ExistingCollectorHook(unittest.TestCase):
             refs.append(values[0])
         self.assertEqual(refs[0], refs[1], 'production must use the publisher checked by validation')
 
+    def test_sparse_publisher_matches_full_bundle(self):
+        source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
+        validation, production = source.split('\n  collect-production:\n', 1)
+        self.assertNotIn('sparse-checkout:', validation)
+        checkout = production.split('      - name: Exact existing post and feed publisher callback\n', 1)[1]
+        checkout = checkout.split('\n      - ', 1)[0]
+        self.assertIn('          sparse-checkout-cone-mode: false', checkout.splitlines())
+        paths = re.findall(r'^            (/[^\n]+)$', checkout.split('sparse-checkout: |\n')[1], re.M)
+        self.assertEqual(len(set(paths)), 13)
+        for path in paths:
+            self.assertRegex(path, r'^/tools/direct_demand/operations/[a-z0-9-]+\.(php|py|json|json\.gz)$')
+
+        # Use the same immutable source as the full validation checkout, without network I/O.
+        full = Path(os.environ.get('PRICE_PUBLISHER_SOURCE', ROOT / 'hotel-price-publisher'))
+        if not full.is_dir() and not os.environ.get('GITHUB_ACTIONS'):
+            self.skipTest('set PRICE_PUBLISHER_SOURCE to the pinned publisher checkout')
+        revision = re.search(r'(?m)^          ref: ([a-f0-9]{40})$', checkout)[1]
+        self.assertEqual(subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=full, text=True).strip(), revision)
+        with tempfile.TemporaryDirectory() as tmp:
+            sparse = Path(tmp) / 'publisher'
+            sparse.mkdir()
+            def git(*args, data=None):
+                subprocess.run(['git', *args], cwd=sparse, check=True, input=data, text=True, timeout=30)
+            git('init', '-q')
+            git('-c', 'protocol.allow=never', '-c', 'protocol.file.allow=always',
+                'fetch', '-q', '--depth=1', str(full.resolve()), revision)
+            git('sparse-checkout', 'set', '--no-cone', '--stdin', data='\n'.join(paths) + '\n')
+            git('checkout', '-q', '--detach', revision)
+            actual = {'/' + p.relative_to(sparse).as_posix() for p in sparse.rglob('*')
+                      if '.git' not in p.relative_to(sparse).parts and p.is_file()}
+            self.assertEqual(actual, set(paths))
+            def build(root, name):
+                out = Path(tmp) / name
+                subprocess.run(['python3', '-I', '-B', 'tools/direct_demand/operations/build-monitor-price-hook.py',
+                                str(out)], cwd=root, check=True, timeout=30)
+                return out.read_bytes()
+            self.assertEqual(build(sparse, 'small.php'), build(full, 'full.php'))
+
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
         expected = 'e335c1079055dee6760583797b98f5049fec4ae121fcf3e74766fde9de420ac2'
@@ -180,6 +218,34 @@ class ExistingCollectorHook(unittest.TestCase):
         self.assertIn('\n    needs: validate\n', production)
         self.assertIn('    timeout-minutes: 65', production.splitlines())
 
+    def test_production_publisher_setup_requires_a_successful_receipt(self):
+        source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
+        validation, production = source.split('\n  collect-production:\n', 1)
+        checkout = 'Exact existing post and feed publisher callback'
+        # Validation builds the pinned source even though no production receipt exists.
+        self.assertIn('name: ' + checkout, validation)
+        self.assertNotIn('steps.price_receipt.', validation)
+        ready = "steps.price_receipt.outcome == 'success' && steps.price_receipt.outputs.sha256 != ''"
+        stages = [
+            (checkout, 'price_checkout'),
+            ('Bundle the reviewed existing publisher callback', 'price_bundle'),
+            ('Prepare unchanged server connection and host pin', 'price_connection'),
+            ('Publish only from the verified native TOP500 receipt', 'price_publish'),
+        ]
+        for name, stage in stages:
+            with self.subTest(step=name):
+                block = production.split('      - name: ' + name + '\n', 1)[1]
+                block = re.split(r'(?m)^      - ', block, maxsplit=1)[0]
+                self.assertIn('        id: ' + stage, block.splitlines())
+                self.assertEqual(re.findall(r'(?m)^        if: (.+)$', block), [ready])
+                if stage in ('price_checkout', 'price_bundle'):
+                    self.assertNotIn('continue-on-error:', block)
+            ready += f" && steps.{stage}.outcome == 'success'"
+        self.assertIn("if: always() && steps.price_receipt.outputs.sha256 != ''",
+                      workflow_step('Remove native recovery connection files'))
+        self.assertIn("steps.price_receipt.outcome == 'failure'",
+                      workflow_step('Report a failed scheduled PRICE admission'))
+
     def test_native_receipt_reuses_the_production_job_without_starting_collection(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
         production = source.split('  collect-production:', 1)[1]
@@ -252,7 +318,7 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def run_pass(self, event='schedule', attempt=1, collector=0, exact_rollup=0,
                  collector_stdout='', scp=0, scp_fail_at=1,
-                 tamper='', helper_failure=0):
+                 tamper='', helper_failure=0, dispatch=None, scheduled=0, matrix=0):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); binary = root / 'bin'; binary.mkdir(); log = root / 'calls.jsonl'
             fixture_home = root / 'home'
@@ -266,6 +332,10 @@ class ExistingCollectorHook(unittest.TestCase):
                 destination = root / path; destination.parent.mkdir(parents=True, exist_ok=True)
                 source = origin / path.removeprefix('local-tv-source/')
                 shutil.copyfile(source, destination)
+            if dispatch is not None:
+                driver = fixture_home / '.anytour-price-result/dispatch-rolling-price.sh'
+                driver.parent.mkdir()
+                driver.write_text(f'exit {int(dispatch)}\n')
             scripts = {
                 'scp': '''#!/usr/bin/env python3
 import json,os,shutil,sys
@@ -304,6 +374,8 @@ name=Path(a[0]).name
 if name=='top500-daily-collector-v1.php':
     sys.stdout.write(os.environ['COLLECTOR_STDOUT'])
     raise SystemExit(int(os.environ['COLLECTOR_STATUS']))
+if name=='scheduled-collector-v1.php':raise SystemExit(int(os.environ['SCHEDULED_STATUS']))
+if name=='matrix-collector-v1.php':raise SystemExit(int(os.environ['MATRIX_STATUS']))
 if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXACT_ROLLUP_STATUS']))
 '''}
             for name, script in scripts.items():
@@ -312,7 +384,7 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
                      HOST_VALUE='fixture.invalid', USER_VALUE='fixture', BUDGET_VALUE='2', MATRIX_BUDGET_VALUE='9',
                      MATRIX_MONTHS_VALUE='12', MONTHLY_BUDGET_VALUE='64', TARGET_MONTH_VALUE='', TARGET_COUNTRY_VALUE='0',
                      HOOK_TEST_LOG=str(log), COLLECTOR_STATUS=str(collector), EXACT_ROLLUP_STATUS=str(exact_rollup),
-                     COLLECTOR_STDOUT=collector_stdout,
+                     COLLECTOR_STDOUT=collector_stdout, SCHEDULED_STATUS=str(scheduled), MATRIX_STATUS=str(matrix),
                      SCP_TEST_LOG=str(root/'scp-calls.jsonl'), SCP_STATUS=str(scp), SCP_FAIL_AT=str(scp_fail_at),
                      COLLECTOR_FIXTURE_ROOT=str(installed), COPY_TAMPER=tamper,
                      HELPER_STATUS=str(helper_failure))
@@ -383,6 +455,28 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
         self.assertEqual(names.count('matrix-collector-v1.php'), 1)
         self.assertNotIn('monitor-price-hook.php', names)
         self.assertNotIn('apply_promoted_hotel_prices.php', names)
+
+    def test_backfill_failures_remain_visible_when_dispatch_stops(self):
+        for status, expected in [(0, 9), (75, 75), (255, 255)]:
+            with self.subTest(dispatch=status):
+                result, names, _ = self.run_pass(event='workflow_dispatch', collector=2,
+                                                 scheduled=7, matrix=9, dispatch=status)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                messages = [line for line in result.stdout.splitlines() if line.startswith('BACKFILL_FAILED ')]
+                self.assertEqual(messages, ['BACKFILL_FAILED stage=top500 status=2',
+                                            'BACKFILL_FAILED stage=scheduled status=7',
+                                            'BACKFILL_FAILED stage=matrix status=9'])
+                self.assertEqual('ROLLING_PRICE_FAILED' in result.stdout, bool(status))
+                self.assertEqual('build-seo-offer-snapshots-v1.php' in names, status != 255)
+                self.assertNotIn('rollup-price-daily-v1.php', names)
+                self.assertNotIn('rollup-price-daily-exact-v1.php', names)
+
+    def test_timer_does_not_claim_backfill_on_dispatch_hold(self):
+        result, names, _ = self.run_pass(dispatch=75)
+        self.assertEqual(result.returncode, 75, result.stderr)
+        self.assertIn('ROLLING_PRICE_FAILED status=75', result.stdout)
+        self.assertNotIn('BACKFILL_', result.stdout)
+        self.assertNotIn('top500-daily-collector-v1.php', names)
 
     def test_aggregates_propagate_failures(self):
         result, names, _ = self.run_pass(exact_rollup=7)

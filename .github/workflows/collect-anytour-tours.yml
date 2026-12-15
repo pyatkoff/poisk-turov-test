@@ -553,13 +553,32 @@ jobs:
           printf 'sha256=%s\n' "$receipt" >> "$GITHUB_OUTPUT"
 
       - name: Exact existing post and feed publisher callback
+        id: price_checkout
+        if: steps.price_receipt.outcome == 'success' && steps.price_receipt.outputs.sha256 != ''
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
           ref: b84501556a5c04fadd0fd75ceaa61db59f86e5d0
           path: hotel-price-publisher
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/direct_demand/operations/build-monitor-price-hook.py
+            /tools/direct_demand/operations/monitor-price-after-collection.php
+            /tools/direct_demand/operations/monitor-price-contract.php
+            /tools/direct_demand/operations/monitor-price-expanded-roster-20261111.json.gz
+            /tools/direct_demand/operations/monitor-price-feed55-approved-20261208.json
+            /tools/direct_demand/operations/monitor-price-hook-contract.php
+            /tools/direct_demand/operations/monitor-price-journal-preparation.php
+            /tools/direct_demand/operations/monitor-price-native-policy.php
+            /tools/direct_demand/operations/monitor-price-telegram-ads19.php
+            /tools/direct_demand/operations/monitor-price-tv1582-manifest.php
+            /tools/direct_demand/operations/monitor-price-tv1582-recovery.php
+            /tools/direct_demand/operations/publish-commercial-channel-hotel-feeds-20261103-1.php
+            /tools/direct_demand/operations/update-commercial-price-20261104-remaining1.php
           persist-credentials: false
       - name: Bundle the reviewed existing publisher callback
+        id: price_bundle
+        if: steps.price_receipt.outcome == 'success' && steps.price_receipt.outputs.sha256 != '' && steps.price_checkout.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -569,7 +588,7 @@ jobs:
 
       - name: Prepare unchanged server connection and host pin
         id: price_connection
-        if: steps.price_receipt.outputs.sha256 != ''
+        if: steps.price_receipt.outcome == 'success' && steps.price_receipt.outputs.sha256 != '' && steps.price_checkout.outcome == 'success' && steps.price_bundle.outcome == 'success'
         continue-on-error: ${{ github.event_name == 'schedule' }}
         env:
           KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
@@ -597,7 +616,7 @@ jobs:
           PY
       - name: Publish only from the verified native TOP500 receipt
         id: price_publish
-        if: steps.price_receipt.outputs.sha256 != '' && steps.price_connection.outcome == 'success'
+        if: steps.price_receipt.outcome == 'success' && steps.price_receipt.outputs.sha256 != '' && steps.price_checkout.outcome == 'success' && steps.price_bundle.outcome == 'success' && steps.price_connection.outcome == 'success'
         continue-on-error: ${{ github.event_name == 'schedule' }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1005,14 +1024,26 @@ jobs:
             # runs the original bounded collectors and preserves failures after rollup.
             collector_status=0
             if [ '${{ github.event_name }}' = 'workflow_dispatch' ]; then
-              php \"\$root/top500-daily-collector-v1.php\" --preferred-departure-id=1 --months='$MATRIX_MONTHS_VALUE' --budget='$MONTHLY_BUDGET_VALUE' --max-seconds=1500 --only-month='$TARGET_MONTH_VALUE' --only-country='$TARGET_COUNTRY_VALUE' || collector_status=\$?
-              php \"\$root/scheduled-collector-v1.php\" --scheduled-search-budget='$BUDGET_VALUE' || collector_status=\$?
-              php \"\$root/matrix-collector-v1.php\" --budget='$MATRIX_BUDGET_VALUE' --months='$MATRIX_MONTHS_VALUE' || collector_status=\$?
+              php \"\$root/top500-daily-collector-v1.php\" --preferred-departure-id=1 --months='$MATRIX_MONTHS_VALUE' --budget='$MONTHLY_BUDGET_VALUE' --max-seconds=1500 --only-month='$TARGET_MONTH_VALUE' --only-country='$TARGET_COUNTRY_VALUE' || {
+                collector_status=\$?
+                echo \"BACKFILL_FAILED stage=top500 status=\$collector_status\"
+              }
+              php \"\$root/scheduled-collector-v1.php\" --scheduled-search-budget='$BUDGET_VALUE' || {
+                collector_status=\$?
+                echo \"BACKFILL_FAILED stage=scheduled status=\$collector_status\"
+              }
+              php \"\$root/matrix-collector-v1.php\" --budget='$MATRIX_BUDGET_VALUE' --months='$MATRIX_MONTHS_VALUE' || {
+                collector_status=\$?
+                echo \"BACKFILL_FAILED stage=matrix status=\$collector_status\"
+              }
               php \"\$root/top500-coverage-v1.php\"
             fi
             price_status=0
             if [ -s \"\$HOME/.anytour-price-result/dispatch-rolling-price.sh\" ] || [ -s \"\$HOME/.anytour-price-result/active-release\" ]; then
-              bash \"\$HOME/.anytour-price-result/dispatch-rolling-price.sh\" \"\$root\" both 31 || price_status=\$?
+              bash \"\$HOME/.anytour-price-result/dispatch-rolling-price.sh\" \"\$root\" both 31 || {
+                price_status=\$?
+                echo \"ROLLING_PRICE_FAILED status=\$price_status\"
+              }
               if [ \"\$price_status\" -ne 0 ] && [ \"\$price_status\" -ne 75 ]; then exit \"\$price_status\"; fi
             else
               php \"\$root/rollup-price-daily-v1.php\" --days=31
