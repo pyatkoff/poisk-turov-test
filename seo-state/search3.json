@@ -2,12 +2,16 @@
   "lane": "search3",
   "last": {
     "deadline_utc": "2026-12-15T23:53:08+00:00",
+    "elapsed_s": 134,
+    "finish_utc": "2026-12-15T23:49:22+00:00",
     "lag_s": 188,
+    "over_budget": false,
+    "result": "search3:e8fe21fbc6905ddcd3adb15e3aae5ffde939786baaec71808b687a0255d2b4e1:16938374484 49666679903 SHA✓ 1589 TVID, 1521 URL, 68 HOLD. Даты 26/865 (+8 −9) #5486. 6084 OK, 3042 сброса. TV108→3, TV502→230. TV1149 #5540. Replay 117. Без live.",
     "run": "worker-b5480b1b73f21cd8b9ff72a232dcfccd",
     "slot": 1797378240,
     "start_utc": "2026-12-15T23:47:08+00:00",
     "started": 1797378428,
-    "status": "running",
+    "status": "done",
     "task": "search3:e8fe21fbc6905ddcd3adb15e3aae5ffde939786baaec71808b687a0255d2b4e1:16938374484"
   },
   "seen": [
@@ -37,7 +41,8 @@
     "f8ca39d48e56bba4dfce899ab365f821aba52649b090f38392a3cbb6d97c197e",
     "6d548ea91e701f1e35c93b87438656c92cc8455abd0a2f79e887606ea5ca5783",
     "4ab497c17aab6148fd8907615e8ccccf06dc2ca99aff3b5543b782fc2a010f05",
-    "320415673b14d8a6022bdc948d8a8e2c80db0aeb1c7867fbb0bc06a4bedfc77a"
+    "320415673b14d8a6022bdc948d8a8e2c80db0aeb1c7867fbb0bc06a4bedfc77a",
+    "e7fc8e2d5a2016b8f50657ddbaba6175da9cb38fb9b34f1c6b5bf8581f75f23b"
   ],
   "version": 1
 }
