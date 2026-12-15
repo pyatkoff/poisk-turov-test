@@ -66,13 +66,31 @@ function hotel_price_timer_result(int $code, string $log): array
     return $terminal[0]+['exit'=>$code];
 }
 
+// The existing cron ticks every 15 minutes. Keep a full hour between
+// collection slots even if a small batch takes only a few seconds.
+function hotel_price_timer_due(array $last, int $now): bool
+{
+    $times = [];
+    foreach (['started_at', 'finished_at'] as $key) {
+        $raw = $last[$key] ?? null;
+        $ts = is_string($raw) ? strtotime($raw) : false;
+        if ($ts === false || gmdate('c', $ts) !== $raw || $ts > $now)
+            throw new RuntimeException('invalid_collection_time');
+        $times[] = $ts;
+    }
+    [$start, $end] = $times;
+    if ($end < $start || !in_array($last['state'] ?? null, ['partial','collected'], true))
+        throw new RuntimeException('invalid_collection_receipt');
+    return intdiv($now, 900) >= intdiv($start, 900) + 4 && $now - $end > 2100;
+}
+
 function hotel_price_timer_collector_command(string $data): array
 {
     // Allow time to persist the final search, then leave room for PRICE and its readback.
     return [
         PHP_BINARY,
         $data.'/top500-daily-collector-v1.php',
-        '--if-idle-minutes=65',
+        '--if-idle-minutes=35',
         '--preferred-departure-id=1',
         '--months=12',
         '--budget=100',
@@ -120,8 +138,25 @@ function hotel_price_timer_main(array $args): int
         echo "HOTEL_PRICE_TIMER_REGISTERED\n"; return 0;
     }
     $started=gmdate('c');
-    [$code,$log]=hotel_price_timer_command(hotel_price_timer_collector_command($data));
-    $receipt=['started_at'=>$started,'finished_at'=>gmdate('c')]+hotel_price_timer_result($code,$log);
+    $previous = $dir.'/last-collection.json';
+    if (is_link($previous)) throw new RuntimeException('invalid_collection_path');
+    $last = json_decode(file_get_contents($previous), true, 32, JSON_THROW_ON_ERROR);
+    if (!hotel_price_timer_due($last, strtotime($started))) {
+        $receipt = ['started_at'=>$started,'finished_at'=>gmdate('c'),'state'=>'recent','exit'=>0];
+    } else {
+        $path = dirname($dir).'/channel-post-operations/monitor-price-after-collection-v1.jsonl';
+        if (realpath($path) !== $path || !is_file($path)) throw new RuntimeException('missing_price_journal');
+        $journal = fopen($path,'rb');
+        if (!$journal || !flock($journal, LOCK_SH | LOCK_NB)) {
+            $receipt = ['started_at'=>$started,'finished_at'=>gmdate('c'),'state'=>'busy','exit'=>0];
+        } else {
+            // Do not hold the journal during supplier calls. The previous
+            // admission deadline has already passed, SQL still owns collection.
+            fclose($journal);
+            [$code,$log]=hotel_price_timer_command(hotel_price_timer_collector_command($data));
+            $receipt=['started_at'=>$started,'finished_at'=>gmdate('c')]+hotel_price_timer_result($code,$log);
+        }
+    }
     hotel_price_timer_save($dir.'/last-check.json',$receipt);
     if (isset($receipt['result'])) hotel_price_timer_save($dir.'/last-collection.json',$receipt);
     if (in_array($receipt['state'],['failed','partial'],true)) hotel_price_timer_save($dir.'/last-error.json',$receipt);

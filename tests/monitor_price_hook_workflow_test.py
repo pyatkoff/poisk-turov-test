@@ -946,7 +946,11 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         # The in-flight observer predates this pin. Its exact recipe must still
         # validate, while an arbitrary replacement must not reach publication.
         pin = next(line for line in source.splitlines(keepends=True) if self.bundle in line)
-        verify(True, recipe=source.replace(pin, ''))
+        previous = source.replace('06ddac13158b3703d3c337b0fbba6d80facf75bf9f00d3d107ad25ddd3335d67', '4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51')
+        self.assertNotEqual(previous, source)
+        verify(True, recipe=previous)
+        verify(True, recipe=previous.replace(pin, ''))
+        verify(False, recipe=source.replace('06ddac13158b3703d3c337b0fbba6d80facf75bf9f00d3d107ad25ddd3335d67', '0' * 64))
         verify(False, recipe=source.replace(self.bundle, '0' * 64))
         verify(False, upstream=dict(observer, run_attempt=2))
         verify(False, recipe=source.replace('checkCollection', 'changedCollection', 1))
