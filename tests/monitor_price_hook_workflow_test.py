@@ -318,7 +318,7 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def run_pass(self, event='schedule', attempt=1, collector=0, exact_rollup=0,
                  collector_stdout='', scp=0, scp_fail_at=1,
-                 tamper='', helper_failure=0, dispatch=None, scheduled=0, matrix=0, slow_rollup=False):
+                 tamper='', helper_failure=0, dispatch=None, scheduled=0, matrix=0, slow_rollup=False, daily_rollup=0):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); binary = root / 'bin'; binary.mkdir(); log = root / 'calls.jsonl'
             fixture_home = root / 'home'
@@ -377,6 +377,7 @@ if name=='top500-daily-collector-v1.php':
     raise SystemExit(int(os.environ['COLLECTOR_STATUS']))
 if name=='scheduled-collector-v1.php':raise SystemExit(int(os.environ['SCHEDULED_STATUS']))
 if name=='matrix-collector-v1.php':raise SystemExit(int(os.environ['MATRIX_STATUS']))
+if name=='rollup-price-daily-v1.php':raise SystemExit(int(os.environ['DAILY_ROLLUP_STATUS']))
 if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXACT_ROLLUP_STATUS']))
 '''}
             for name, script in scripts.items():
@@ -385,6 +386,7 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
                      HOST_VALUE='fixture.invalid', USER_VALUE='fixture', BUDGET_VALUE='2', MATRIX_BUDGET_VALUE='9',
                      MATRIX_MONTHS_VALUE='12', MONTHLY_BUDGET_VALUE='64', TARGET_MONTH_VALUE='', TARGET_COUNTRY_VALUE='0',
                      HOOK_TEST_LOG=str(log), COLLECTOR_STATUS=str(collector), EXACT_ROLLUP_STATUS=str(exact_rollup),
+                     DAILY_ROLLUP_STATUS=str(daily_rollup),
                      COLLECTOR_STDOUT=collector_stdout, SCHEDULED_STATUS=str(scheduled), MATRIX_STATUS=str(matrix),
                      SCP_TEST_LOG=str(root/'scp-calls.jsonl'), SCP_STATUS=str(scp), SCP_FAIL_AT=str(scp_fail_at),
                      COLLECTOR_FIXTURE_ROOT=str(installed), COPY_TAMPER=tamper,
@@ -498,6 +500,29 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
                 for name in ('top500-daily-collector-v1.php', 'scheduled-collector-v1.php',
                              'matrix-collector-v1.php'):
                     self.assertEqual(names.count(name), int(event == 'workflow_dispatch'))
+
+    def test_daily_rollup_failure_stops_before_exact(self):
+        result, names, _ = self.run_pass(daily_rollup=75)
+        self.assertEqual(result.returncode, 75, result.stderr)
+        self.assertEqual(names[-1], 'rollup-price-daily-v1.php')
+        self.assertNotIn('rollup-price-daily-exact-v1.php', names)
+        self.assertIn('PRICE_ROLLUP_END route=direct status=75', result.stdout)
+
+    def test_rollup_failure_cannot_reenter_collection_or_switch_executor(self):
+        for event in ('schedule', 'workflow_dispatch'):
+            for dispatch, exact, status in [(None, 0, 0), (None, 75, 75), (None, 7, 7), (255, 0, 255), (75, 0, 75), (0, 0, 0)]:
+                with self.subTest(event=event, dispatch=dispatch, exact=exact):
+                    result, names, _ = self.run_pass(event=event, dispatch=dispatch, exact_rollup=exact)
+                    self.assertEqual(result.returncode, status, result.stderr)
+                    route = 'direct' if dispatch is None else 'dispatch'
+                    self.assertEqual([line for line in result.stdout.splitlines() if line.startswith('PRICE_ROLLUP_')],
+                                     [f'PRICE_ROLLUP_START route={route}', f'PRICE_ROLLUP_END route={route} status={status}'])
+                    for name in ('top500-daily-collector-v1.php', 'scheduled-collector-v1.php', 'matrix-collector-v1.php'):
+                        self.assertEqual(names.count(name), int(event == 'workflow_dispatch'))
+                    for name in ('rollup-price-daily-v1.php', 'rollup-price-daily-exact-v1.php'):
+                        self.assertEqual(names.count(name), int(dispatch is None))
+                    self.assertEqual('build-seo-offer-snapshots-v1.php' in names, status == 0 or dispatch == 75)
+                    self.assertNotIn('monitor-price-hook.php', names)
 
     def test_timer_does_not_claim_backfill_on_dispatch_hold(self):
         result, names, _ = self.run_pass(dispatch=75)
@@ -793,6 +818,33 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
         self.assertEqual(self.gh_output.read_text(), f'sha256={self.receipt}\n')
 
+    def test_selected_receipt_is_rechecked_after_wait(self):
+        grant = self.window()
+        self.write_records(grant)
+        selection = self.run_step('Select a current PRICE receipt', REQUESTED_RECEIPT='')
+        self.assertEqual(selection.returncode, 0, selection.stderr)
+        self.assertEqual(self.gh_output.read_text(), f'sha256={self.receipt}\n')
+        selected = self.gh_output.read_text().strip().split('=', 1)[1]
+        publish = 'Publish only from the verified native TOP500 receipt'
+        for label, current, changes in [
+            ('removed', '', {}),
+            ('expired', self.window(expires_at='2020-01-01T00:00:00Z'), {}),
+            ('superseded', grant + '\n' + self.window(receipt_sha256='d' * 64), {}),
+            ('missing output', grant, {'RECEIPT_SHA256': ''}),
+            ('rerun', grant, {'GITHUB_RUN_ATTEMPT': '2'}),
+        ]:
+            with self.subTest(case=label):
+                self.write_records(current)
+                result = self.run_step(publish, **dict({'RECEIPT_SHA256': selected}, **changes))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(self.ssh_log.exists())
+                self.assertFalse(self.diagnostic_log.exists())
+        self.write_records(grant)
+        accepted = self.run_step(publish, RECEIPT_SHA256=selected)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        command = json.loads(self.ssh_log.read_text())[-1]
+        self.assertIn(f"--native-receipt '{selected}'", command)
+
     def test_relay_rechecks_handoff_before_ssh(self):
         for label, body, feed, actor in [
             ('missing', '', 'FEED55_PERMIT_NONE', 'pyatkoff'),
@@ -924,6 +976,9 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         verify([advanced_pr, visual], False, blob_override=(run_head, visual_path))
         verify([visual], False, blob_override=(base, scope))
         verify([dict(advanced_pr, head_sha='')], False)
+        verify([regression, regression], False)
+        verify([dict(regression, id=1.5)], False)
+        verify([], False, count=1)
         verify([advanced_pr], False, count=2)
 
     def exercise_authority_protocol(self, *, reject_feed=False, final_permit=None, standing=False, child_result=None):

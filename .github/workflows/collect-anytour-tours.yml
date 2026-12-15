@@ -696,24 +696,30 @@ jobs:
             local runs="$1" checks workflow path sha blob
             # Share only immutable scope checks within this single status response.
             local -A verified_scope=()
-            jq -e --arg app "$app" '
+            # Validate one complete status response before deriving immutable blob checks.
+            # Empty output is valid only for an explicitly empty queue.
+            checks="$(jq -er --arg app "$app" '
+              if (
               (.workflow_runs | type) == "array" and .total_count == (.workflow_runs | length)
+              and .total_count == ([.workflow_runs[].id] | unique | length)
               and all(.workflow_runs[];
-                (.id | type == "number" and . > 0) and .event == "pull_request"
+                (.id | type == "number" and . > 0 and . == floor) and .event == "pull_request"
                 and .repository.full_name == $app and .head_repository.full_name == $app
                 and (.head_sha | type == "string" and test("^[0-9a-f]{40}$"))
                 and (.pull_requests | type == "array" and length == 1)
                 and (.pull_requests[0].head.sha | type == "string" and test("^[0-9a-f]{40}$"))
-                and (.pull_requests[0].base.sha | type == "string" and test("^[0-9a-f]{40}$")))' \
-              <<< "$runs" >/dev/null || return 1
-            if jq -e '.total_count == 0' <<< "$runs" >/dev/null; then return 0; fi
+                and (.pull_requests[0].base.sha | type == "string" and test("^[0-9a-f]{40}$")))
+              ) then
+                if .total_count == 0 then ""
+                else [.workflow_runs[] as $run
+                  | [$run.head_sha, $run.pull_requests[0].base.sha][] as $ref
+                  | [$run.workflow_id, $run.path, $ref]]
+                  | unique[] | @tsv
+                end
+              else error("invalid APP queue") end' <<< "$runs")" || return 1
+            [[ -n "$checks" ]] || return 0
             [[ -n "$standing" ]] || return 1
-            # GitHub can advance the linked PR head while a run still tests its original SHA.
-            # Verify the reviewed workflow blobs at the run SHA and at the linked PR base.
-            checks="$(jq -er '[.workflow_runs[] as $run
-              | [$run.head_sha, $run.pull_requests[0].base.sha][] as $ref
-              | [$run.workflow_id, $run.path, $ref]]
-              | unique[] | @tsv' <<< "$runs")" || return 1
+            # A linked PR may have advanced. Verify the run SHA and linked PR base.
             while IFS=$'\t' read -r workflow path sha; do
               case "$workflow:$path" in
                 340550044:.github/workflows/regression-tests.yml) blob=b7fe8ae9974e349ab413765b1f54f233c5cf98b9 ;;
@@ -1058,16 +1064,31 @@ jobs:
               }
               php \"\$root/top500-coverage-v1.php\"
             fi
-            price_status=0
+            # The sole caller owns the lock. No collector or publisher in this stage.
+            calculate_rolling_price() {
+              local data_dir=\"\$1\"
+              local route=\"\$2\"
+              if [ \"\$route\" = dispatch ]; then
+                bash \"\$HOME/.anytour-price-result/dispatch-rolling-price.sh\" \"\$data_dir\" both 31
+              elif [ \"\$route\" = direct ]; then
+                php \"\$data_dir/rollup-price-daily-v1.php\" --days=31 || return \$?
+                php \"\$data_dir/rollup-price-daily-exact-v1.php\" --days=31
+              else
+                return 64
+              fi
+            }
+            price_route=direct
             if [ -s \"\$HOME/.anytour-price-result/dispatch-rolling-price.sh\" ] || [ -s \"\$HOME/.anytour-price-result/active-release\" ]; then
-              bash \"\$HOME/.anytour-price-result/dispatch-rolling-price.sh\" \"\$root\" both 31 || {
-                price_status=\$?
-                echo \"ROLLING_PRICE_FAILED status=\$price_status\"
-              }
-              if [ \"\$price_status\" -ne 0 ] && [ \"\$price_status\" -ne 75 ]; then exit \"\$price_status\"; fi
-            else
-              php \"\$root/rollup-price-daily-v1.php\" --days=31
-              php \"\$root/rollup-price-daily-exact-v1.php\" --days=31
+              price_route=dispatch
+            fi
+            price_status=0
+            echo \"PRICE_ROLLUP_START route=\$price_route\"
+            calculate_rolling_price \"\$root\" \"\$price_route\" || price_status=\$?
+            echo \"PRICE_ROLLUP_END route=\$price_route status=\$price_status\"
+            if [ \"\$price_status\" -ne 0 ]; then
+              if [ \"\$price_route\" = direct ]; then exit \"\$price_status\"; fi
+              echo \"ROLLING_PRICE_FAILED status=\$price_status\"
+              if [ \"\$price_status\" -ne 75 ]; then exit \"\$price_status\"; fi
             fi
             php \"\$root/build-seo-offer-snapshots-v1.php\" --fresh-hours=72 --expires-hours=72 --offers-per-page=10
             if [ \"\$price_status\" -ne 0 ]; then exit \"\$price_status\"; fi
