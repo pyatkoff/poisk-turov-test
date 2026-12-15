@@ -683,6 +683,8 @@ jobs:
           (( expiry > now && expiry <= now + max_window ))
           app_has_no_writers() {
             local runs="$1" checks workflow path sha blob
+            # Share only immutable scope checks within this single status response.
+            local -A verified_scope=()
             jq -e --arg app "$app" '
               (.workflow_runs | type) == "array" and .total_count == (.workflow_runs | length)
               and all(.workflow_runs[];
@@ -711,7 +713,9 @@ jobs:
               esac
               [[ "$(gh api "repos/$app/contents/$path?ref=$sha" --jq .sha)" = "$blob" ]] || return 1
               if [[ "$workflow" = 340550044 || "$workflow" = 343986842 ]]; then
+                [[ -z "${verified_scope[$sha]:-}" ]] || continue
                 [[ "$(gh api "repos/$app/contents/.github/workflows/ci-change-scope.yml?ref=$sha" --jq .sha)" = 'bc80641a2ebf7caac4fe7a23eb28e73971cde196' ]] || return 1
+                verified_scope[$sha]=1
               fi
             done <<< "$checks"
             jq -r '.workflow_runs[] | "PRICE_ISOLATED_APP_TESTS_OK run_id=\(.id)"' <<< "$runs"
@@ -953,6 +957,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # A failed aggregate can follow completed supplier searches.
+          if [[ '${{ github.event_name }}' == workflow_dispatch && '${{ github.run_attempt }}' != 1 ]]; then
+            echo 'BACKFILL_REPLAY_REFUSED inspect the original collection and rollup receipts' >&2
+            exit 1
+          fi
           test -n "$HOST_VALUE" && test -n "$USER_VALUE"
           [[ "$BUDGET_VALUE" =~ ^[0-9]+$ ]] && [[ "$MATRIX_BUDGET_VALUE" =~ ^[0-9]+$ ]] && [[ "$MATRIX_MONTHS_VALUE" =~ ^[0-9]+$ ]]
           [[ "$MONTHLY_BUDGET_VALUE" =~ ^[0-9]+$ ]] && [[ "$TARGET_COUNTRY_VALUE" =~ ^[0-9]+$ ]]

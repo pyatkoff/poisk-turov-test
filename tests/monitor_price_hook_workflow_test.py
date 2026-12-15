@@ -318,7 +318,7 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def run_pass(self, event='schedule', attempt=1, collector=0, exact_rollup=0,
                  collector_stdout='', scp=0, scp_fail_at=1,
-                 tamper='', helper_failure=0, dispatch=None, scheduled=0, matrix=0):
+                 tamper='', helper_failure=0, dispatch=None, scheduled=0, matrix=0, slow_rollup=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); binary = root / 'bin'; binary.mkdir(); log = root / 'calls.jsonl'
             fixture_home = root / 'home'
@@ -335,7 +335,8 @@ class ExistingCollectorHook(unittest.TestCase):
             if dispatch is not None:
                 driver = fixture_home / '.anytour-price-result/dispatch-rolling-price.sh'
                 driver.parent.mkdir()
-                driver.write_text(f'exit {int(dispatch)}\n')
+                delay = 'echo DISPATCH_STARTED\nsleep 0.1\n' if slow_rollup else ''
+                driver.write_text(delay + f'exit {int(dispatch)}\n')
             scripts = {
                 'scp': '''#!/usr/bin/env python3
 import json,os,shutil,sys
@@ -471,6 +472,33 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
                 self.assertNotIn('rollup-price-daily-v1.php', names)
                 self.assertNotIn('rollup-price-daily-exact-v1.php', names)
 
+    def test_manual_backfill_replay_stops_before_transfer_after_rollup_failure(self):
+        collectors = ['top500-daily-collector-v1.php', 'scheduled-collector-v1.php',
+                      'matrix-collector-v1.php']
+        for status in (75, 255):
+            with self.subTest(dispatch=status):
+                first, names, _ = self.run_pass(event='workflow_dispatch', dispatch=status)
+                self.assertEqual(first.returncode, status, first.stderr)
+                self.assertEqual([name for name in names if name in collectors], collectors)
+                self.assertIn('ROLLING_PRICE_FAILED status=' + str(status), first.stdout)
+                for attempt in (2, 3):
+                    retry, names, _ = self.run_pass(event='workflow_dispatch',
+                                                    attempt=attempt, dispatch=status)
+                    self.assertEqual(retry.returncode, 1)
+                    self.assertIn('BACKFILL_REPLAY_REFUSED', retry.stderr)
+                    self.assertEqual(self.scp_calls, [])
+                    self.assertEqual(names, [])
+
+    def test_delayed_rollup_does_not_restart_collection(self):
+        for event in ('schedule', 'workflow_dispatch'):
+            with self.subTest(event=event):
+                result, names, _ = self.run_pass(event=event, dispatch=75, slow_rollup=True)
+                self.assertEqual(result.returncode, 75, result.stderr)
+                self.assertEqual(result.stdout.count('DISPATCH_STARTED'), 1)
+                for name in ('top500-daily-collector-v1.php', 'scheduled-collector-v1.php',
+                             'matrix-collector-v1.php'):
+                    self.assertEqual(names.count(name), int(event == 'workflow_dispatch'))
+
     def test_timer_does_not_claim_backfill_on_dispatch_hold(self):
         result, names, _ = self.run_pass(dispatch=75)
         self.assertEqual(result.returncode, 75, result.stderr)
@@ -514,6 +542,9 @@ from pathlib import Path
 args = sys.argv[1:]
 assert args[0] == 'api'
 path = args[1]
+if '/contents/' in path:
+    with Path(os.environ['RECORDS_PATH']).with_suffix('.contents').open('a') as log:
+        print(path, file=log)
 data = json.loads(Path(os.environ['RECORDS_PATH']).read_text())
 if path in data:
     value = data[path]
@@ -770,6 +801,9 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             (policy + '\n' + self.standing(state='revoked'), 'FEED55_PERMIT_NONE', {}),
             (policy, 'FEED55_ACTIVE', {}),
             (policy, 'FEED55_PERMIT_NONE', {'GITHUB_EVENT_NAME': 'workflow_dispatch'}),
+            (policy, 'FEED55_PERMIT_NONE', {'GITHUB_RUN_ATTEMPT': '2'}),
+            (policy, 'FEED55_PERMIT_NONE', {'RECEIPT_SHA256': ''}),
+            (policy, 'FEED55_PERMIT_NONE', {'RECEIPT_SHA256': self.receipt[:-1]}),
             (policy, 'FEED55_PERMIT_NONE', {'PRICE_STANDING_CUTOFF': str(expiry - 100)}),
         ]
         step = 'Publish only from the verified native TOP500 receipt'
@@ -818,12 +852,17 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         env = dict(RECEIPT_SHA256=self.receipt, GITHUB_EVENT_NAME='workflow_run',
                    PRICE_STANDING_SHA256=hashlib.sha256(policy.encode()).hexdigest(),
                    PRICE_STANDING_CUTOFF=str(int(datetime.now(timezone.utc).timestamp()) + 45))
-        def verify(rows, admitted, *, blob_override=None, count=None):
+        def verify(rows, admitted, *, blob_override=None, count=None, queued=()):
             self.ssh_log.unlink(missing_ok=True)
+            reads = self.records.with_suffix('.contents')
+            reads.unlink(missing_ok=True)
             self.write_records(policy)
             records = json.loads(self.records.read_text())
             running = f'repos/{app}/actions/runs?status=in_progress&per_page=100'
             records[running] = {'total_count': len(rows) if count is None else count, 'workflow_runs': rows}
+            if queued:
+                records[running.replace('in_progress', 'queued')] = {
+                    'total_count': len(queued), 'workflow_runs': queued}
             for commit in (base, run_head):
                 for source, digest in expected.items():
                     records[f'repos/{app}/contents/{source}?ref={commit}'] = {'sha': digest}
@@ -836,7 +875,18 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             self.assertEqual(result.returncode == 0, admitted)
             if admitted:
                 self.assertIn('PRICE_ISOLATED_APP_TESTS_OK run_id=47713867004', result.stdout)
+                self.assertCountEqual(reads.read_text().splitlines(), [
+                    f'repos/{app}/contents/{source}?ref={commit}'
+                    for group in (rows, queued) if group
+                    for commit in (base, run_head)
+                    for source in {scope, *(row['path'] for row in group)}
+                ])
         verify([regression], True)
+        verify([regression, visual], True)
+        # A new status response must perform its own scope checks.
+        verify([regression], True, queued=[visual])
+        verify([regression], False, queued=[deployment])
+        verify([regression, visual], False, blob_override=(run_head, scope))
         verify([advanced_pr, manager, guard, visual], True)
         verify([advanced_pr, deployment], False)
         verify([regression, dict(guard, event='push')], False)
