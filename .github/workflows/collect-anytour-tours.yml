@@ -1022,14 +1022,26 @@ jobs:
             # runs the original bounded collectors and preserves failures after rollup.
             collector_status=0
             if [ '${{ github.event_name }}' = 'workflow_dispatch' ]; then
-              php \"\$root/top500-daily-collector-v1.php\" --preferred-departure-id=1 --months='$MATRIX_MONTHS_VALUE' --budget='$MONTHLY_BUDGET_VALUE' --max-seconds=1500 --only-month='$TARGET_MONTH_VALUE' --only-country='$TARGET_COUNTRY_VALUE' || collector_status=\$?
-              php \"\$root/scheduled-collector-v1.php\" --scheduled-search-budget='$BUDGET_VALUE' || collector_status=\$?
-              php \"\$root/matrix-collector-v1.php\" --budget='$MATRIX_BUDGET_VALUE' --months='$MATRIX_MONTHS_VALUE' || collector_status=\$?
+              php \"\$root/top500-daily-collector-v1.php\" --preferred-departure-id=1 --months='$MATRIX_MONTHS_VALUE' --budget='$MONTHLY_BUDGET_VALUE' --max-seconds=1500 --only-month='$TARGET_MONTH_VALUE' --only-country='$TARGET_COUNTRY_VALUE' || {
+                collector_status=\$?
+                echo \"BACKFILL_FAILED stage=top500 status=\$collector_status\"
+              }
+              php \"\$root/scheduled-collector-v1.php\" --scheduled-search-budget='$BUDGET_VALUE' || {
+                collector_status=\$?
+                echo \"BACKFILL_FAILED stage=scheduled status=\$collector_status\"
+              }
+              php \"\$root/matrix-collector-v1.php\" --budget='$MATRIX_BUDGET_VALUE' --months='$MATRIX_MONTHS_VALUE' || {
+                collector_status=\$?
+                echo \"BACKFILL_FAILED stage=matrix status=\$collector_status\"
+              }
               php \"\$root/top500-coverage-v1.php\"
             fi
             price_status=0
             if [ -s \"\$HOME/.anytour-price-result/dispatch-rolling-price.sh\" ] || [ -s \"\$HOME/.anytour-price-result/active-release\" ]; then
-              bash \"\$HOME/.anytour-price-result/dispatch-rolling-price.sh\" \"\$root\" both 31 || price_status=\$?
+              bash \"\$HOME/.anytour-price-result/dispatch-rolling-price.sh\" \"\$root\" both 31 || {
+                price_status=\$?
+                echo \"ROLLING_PRICE_FAILED status=\$price_status\"
+              }
               if [ \"\$price_status\" -ne 0 ] && [ \"\$price_status\" -ne 75 ]; then exit \"\$price_status\"; fi
             else
               php \"\$root/rollup-price-daily-v1.php\" --days=31
