@@ -98,9 +98,15 @@ try {
     $format = strtolower((string)collection_coverage_arg($argv, 'format', 'text'));
     if (!in_array($format, ['text', 'json'], true)) $format = 'text';
 
+    $asOf = collection_coverage_arg($argv, 'as-of');
+    $now = $asOf === null ? null : DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $asOf);
+    if ($now === false || ($now !== null && $now->format('Y-m-d H:i:s') !== $asOf)) {
+        throw new InvalidArgumentException('--as-of must use YYYY-MM-DD HH:MM:SS in the report timezone');
+    }
+
     $pdo = v2_data_db();
     $rows = collection_coverage_rows($pdo);
-    $now = new DateTimeImmutable('now');
+    $now ??= new DateTimeImmutable('now');
 
     foreach ($rows as &$row) {
         $row['priority_score'] = collection_coverage_score($row, $now);
