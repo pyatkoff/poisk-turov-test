@@ -318,7 +318,7 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def run_pass(self, event='schedule', attempt=1, collector=0, exact_rollup=0,
                  collector_stdout='', scp=0, scp_fail_at=1,
-                 tamper='', helper_failure=0, dispatch=None, scheduled=0, matrix=0):
+                 tamper='', helper_failure=0, dispatch=None, scheduled=0, matrix=0, slow_rollup=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); binary = root / 'bin'; binary.mkdir(); log = root / 'calls.jsonl'
             fixture_home = root / 'home'
@@ -335,7 +335,8 @@ class ExistingCollectorHook(unittest.TestCase):
             if dispatch is not None:
                 driver = fixture_home / '.anytour-price-result/dispatch-rolling-price.sh'
                 driver.parent.mkdir()
-                driver.write_text(f'exit {int(dispatch)}\n')
+                delay = 'echo DISPATCH_STARTED\nsleep 0.1\n' if slow_rollup else ''
+                driver.write_text(delay + f'exit {int(dispatch)}\n')
             scripts = {
                 'scp': '''#!/usr/bin/env python3
 import json,os,shutil,sys
@@ -470,6 +471,33 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
                 self.assertEqual('build-seo-offer-snapshots-v1.php' in names, status != 255)
                 self.assertNotIn('rollup-price-daily-v1.php', names)
                 self.assertNotIn('rollup-price-daily-exact-v1.php', names)
+
+    def test_manual_backfill_replay_stops_before_transfer_after_rollup_failure(self):
+        collectors = ['top500-daily-collector-v1.php', 'scheduled-collector-v1.php',
+                      'matrix-collector-v1.php']
+        for status in (75, 255):
+            with self.subTest(dispatch=status):
+                first, names, _ = self.run_pass(event='workflow_dispatch', dispatch=status)
+                self.assertEqual(first.returncode, status, first.stderr)
+                self.assertEqual([name for name in names if name in collectors], collectors)
+                self.assertIn('ROLLING_PRICE_FAILED status=' + str(status), first.stdout)
+                for attempt in (2, 3):
+                    retry, names, _ = self.run_pass(event='workflow_dispatch',
+                                                    attempt=attempt, dispatch=status)
+                    self.assertEqual(retry.returncode, 1)
+                    self.assertIn('BACKFILL_REPLAY_REFUSED', retry.stderr)
+                    self.assertEqual(self.scp_calls, [])
+                    self.assertEqual(names, [])
+
+    def test_delayed_rollup_does_not_restart_collection(self):
+        for event in ('schedule', 'workflow_dispatch'):
+            with self.subTest(event=event):
+                result, names, _ = self.run_pass(event=event, dispatch=75, slow_rollup=True)
+                self.assertEqual(result.returncode, 75, result.stderr)
+                self.assertEqual(result.stdout.count('DISPATCH_STARTED'), 1)
+                for name in ('top500-daily-collector-v1.php', 'scheduled-collector-v1.php',
+                             'matrix-collector-v1.php'):
+                    self.assertEqual(names.count(name), int(event == 'workflow_dispatch'))
 
     def test_timer_does_not_claim_backfill_on_dispatch_hold(self):
         result, names, _ = self.run_pass(dispatch=75)

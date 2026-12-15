@@ -953,6 +953,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # A failed aggregate can follow completed supplier searches.
+          if [[ '${{ github.event_name }}' == workflow_dispatch && '${{ github.run_attempt }}' != 1 ]]; then
+            echo 'BACKFILL_REPLAY_REFUSED inspect the original collection and rollup receipts' >&2
+            exit 1
+          fi
           test -n "$HOST_VALUE" && test -n "$USER_VALUE"
           [[ "$BUDGET_VALUE" =~ ^[0-9]+$ ]] && [[ "$MATRIX_BUDGET_VALUE" =~ ^[0-9]+$ ]] && [[ "$MATRIX_MONTHS_VALUE" =~ ^[0-9]+$ ]]
           [[ "$MONTHLY_BUDGET_VALUE" =~ ^[0-9]+$ ]] && [[ "$TARGET_COUNTRY_VALUE" =~ ^[0-9]+$ ]]
