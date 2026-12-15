@@ -25,3 +25,11 @@ aside .options button {order:0}
 .hotel-facts[open] summary::after{content:'−'}
 .hotel-facts li{list-style:none;position:relative}
 .hotel-facts li::before{content:'';position:absolute;left:-15px;top:.82em;width:5px;height:5px;border-radius:50%;background:#437bdd}
+.info .fit{padding:0 0 22px}
+.fit ul{margin:0 0 12px;border-radius:16px;background:#f3f7ff;padding:3px 18px}
+.fit li{display:grid;grid-template-columns:9em 1fr;gap:12px;padding:14px 0}
+.fit li:last-child{border:0}
+.fit b{color:#2246ad}
+.fit span{color:#283f5d}
+.fit span::first-letter{text-transform:uppercase}
+@media(max-width:890px){.fit li{grid-template-columns:1fr;gap:3px}.fit ul{padding:0 14px}}
