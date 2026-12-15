@@ -356,6 +356,8 @@ class ExistingCollectorHook(unittest.TestCase):
             for path, origin in [('v2/data/db-v1.php', ROOT),
                                  (SHARED_HELPERS, ROOT),
                                  (PRICE_STAGE, ROOT),
+                                 ('v2/data/rollup-price-daily-v1.php', ROOT),
+                                 ('v2/data/rollup-price-daily-exact-v1.php', ROOT),
                                  ('v2/data/price-segment-v1.php', ROOT),
                                  ('v2/data/price-confidence-v1.php', ROOT),
                                  ('v2/data/price-intelligence-v1.php', ROOT),
@@ -386,7 +388,8 @@ with log.open('a') as f:f.write(json.dumps(sys.argv[1:])+'\\n')
 status=int(os.environ['SCP_STATUS']) if call_number==int(os.environ['SCP_FAIL_AT']) else 0
 if status==0:
     for arg in sys.argv[1:]:
-        if arg in ('v2/data/db-v1.php','local-tv-source/v2/data/price-observer-v1.php'):
+        if arg in ('v2/data/db-v1.php','local-tv-source/v2/data/price-observer-v1.php',
+                   'v2/data/rollup-price-daily-v1.php','v2/data/rollup-price-daily-exact-v1.php'):
             target=Path(os.environ['COLLECTOR_FIXTURE_ROOT'])/'data'/Path(arg).name
             shutil.copyfile(arg,target)
             if target.name==os.environ['COPY_TAMPER']:target.write_text('synthetic corrupted copy')
@@ -450,13 +453,28 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
         stage = (ROOT / PRICE_STAGE).read_text()
         workflow = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
         self.assertEqual(workflow.count(f"      - '{PRICE_STAGE}'"), 2)
-        self.assertEqual(collector_shell().count('run_price_rollup '), 1)
+        self.assertEqual(collector_shell().count("<<'PRICE_STAGE_END'"), 1)
         self.assertNotIn(' --days=31', collector_shell())
         for forbidden in ('collector-v1', 'monitor-price-hook', 'scp ', 'ssh ', 'build-seo'):
             self.assertNotIn(forbidden, stage)
-        result = subprocess.run(['bash','-c',stage+'\nrun_price_rollup /unused unknown'],
-                                text=True, capture_output=True)
-        self.assertEqual((result.returncode, result.stdout), (64, ''))
+        for args in ([], ['/unused','direct','43205530035','2','a'*64,'b'*64],
+                     ['/unused','direct','wrong','1','a'*64,'b'*64]):
+            result = subprocess.run(['bash','-s','--',*args],input=stage,
+                                    text=True,capture_output=True)
+            self.assertEqual((result.returncode, result.stdout), (64, ''))
+
+    def test_changed_rollup_input_blocks_both_routes_without_recollection(self):
+        for filename in ('rollup-price-daily-v1.php', 'rollup-price-daily-exact-v1.php'):
+            for dispatch in (None, 0):
+                with self.subTest(filename=filename, dispatch=dispatch):
+                    result, names, _ = self.run_pass(event='workflow_dispatch', dispatch=dispatch,
+                                                    tamper=filename, slow_rollup=True)
+                    self.assertEqual(result.returncode, 65, result.stderr)
+                    self.assertEqual(names.count('top500-daily-collector-v1.php'), 1)
+                    self.assertFalse(any(name.startswith('rollup-') for name in names))
+                    self.assertNotIn('DISPATCH_STARTED',result.stdout)
+                    self.assertNotIn('PRICE_ROLLUP_START',result.stdout)
+                    self.assertNotIn('build-seo-offer-snapshots-v1.php',names)
 
     def test_failed_scp_stops_before_any_production_php(self):
         for failed_copy in (1, 2):
