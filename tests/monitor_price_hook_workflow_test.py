@@ -92,6 +92,44 @@ class ExistingCollectorHook(unittest.TestCase):
             refs.append(values[0])
         self.assertEqual(refs[0], refs[1], 'production must use the publisher checked by validation')
 
+    def test_sparse_publisher_matches_full_bundle(self):
+        source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
+        validation, production = source.split('\n  collect-production:\n', 1)
+        self.assertNotIn('sparse-checkout:', validation)
+        checkout = production.split('      - name: Exact existing post and feed publisher callback\n', 1)[1]
+        checkout = checkout.split('\n      - ', 1)[0]
+        self.assertIn('          sparse-checkout-cone-mode: false', checkout.splitlines())
+        paths = re.findall(r'^            (/[^\n]+)$', checkout.split('sparse-checkout: |\n')[1], re.M)
+        self.assertEqual(len(set(paths)), 13)
+        for path in paths:
+            self.assertRegex(path, r'^/tools/direct_demand/operations/[a-z0-9-]+\.(php|py|json|json\.gz)$')
+
+        # Use the same immutable source as the full validation checkout, without network I/O.
+        full = Path(os.environ.get('PRICE_PUBLISHER_SOURCE', ROOT / 'hotel-price-publisher'))
+        if not full.is_dir() and not os.environ.get('GITHUB_ACTIONS'):
+            self.skipTest('set PRICE_PUBLISHER_SOURCE to the pinned publisher checkout')
+        revision = re.search(r'(?m)^          ref: ([a-f0-9]{40})$', checkout)[1]
+        self.assertEqual(subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=full, text=True).strip(), revision)
+        with tempfile.TemporaryDirectory() as tmp:
+            sparse = Path(tmp) / 'publisher'
+            sparse.mkdir()
+            def git(*args, data=None):
+                subprocess.run(['git', *args], cwd=sparse, check=True, input=data, text=True, timeout=30)
+            git('init', '-q')
+            git('-c', 'protocol.allow=never', '-c', 'protocol.file.allow=always',
+                'fetch', '-q', '--depth=1', str(full.resolve()), revision)
+            git('sparse-checkout', 'set', '--no-cone', '--stdin', data='\n'.join(paths) + '\n')
+            git('checkout', '-q', '--detach', revision)
+            actual = {'/' + p.relative_to(sparse).as_posix() for p in sparse.rglob('*')
+                      if '.git' not in p.relative_to(sparse).parts and p.is_file()}
+            self.assertEqual(actual, set(paths))
+            def build(root, name):
+                out = Path(tmp) / name
+                subprocess.run(['python3', '-I', '-B', 'tools/direct_demand/operations/build-monitor-price-hook.py',
+                                str(out)], cwd=root, check=True, timeout=30)
+                return out.read_bytes()
+            self.assertEqual(build(sparse, 'small.php'), build(full, 'full.php'))
+
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
         expected = 'e335c1079055dee6760583797b98f5049fec4ae121fcf3e74766fde9de420ac2'

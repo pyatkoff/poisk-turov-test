@@ -559,6 +559,21 @@ jobs:
           repository: pyatkoff/max-search-bot
           ref: b84501556a5c04fadd0fd75ceaa61db59f86e5d0
           path: hotel-price-publisher
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/direct_demand/operations/build-monitor-price-hook.py
+            /tools/direct_demand/operations/monitor-price-after-collection.php
+            /tools/direct_demand/operations/monitor-price-contract.php
+            /tools/direct_demand/operations/monitor-price-expanded-roster-20261111.json.gz
+            /tools/direct_demand/operations/monitor-price-feed55-approved-20261208.json
+            /tools/direct_demand/operations/monitor-price-hook-contract.php
+            /tools/direct_demand/operations/monitor-price-journal-preparation.php
+            /tools/direct_demand/operations/monitor-price-native-policy.php
+            /tools/direct_demand/operations/monitor-price-telegram-ads19.php
+            /tools/direct_demand/operations/monitor-price-tv1582-manifest.php
+            /tools/direct_demand/operations/monitor-price-tv1582-recovery.php
+            /tools/direct_demand/operations/publish-commercial-channel-hotel-feeds-20261103-1.php
+            /tools/direct_demand/operations/update-commercial-price-20261104-remaining1.php
           persist-credentials: false
       - name: Bundle the reviewed existing publisher callback
         if: steps.price_receipt.outcome == 'success' && steps.price_receipt.outputs.sha256 != ''
