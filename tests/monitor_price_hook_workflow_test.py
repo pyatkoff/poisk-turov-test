@@ -982,14 +982,17 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 self.assertIn('PRICE_ISOLATED_APP_TESTS_OK run_id=47713867004', result.stdout)
                 self.assertCountEqual(reads.read_text().splitlines(), [
                     f'repos/{app}/contents/{source}?ref={commit}'
-                    for group in (rows, queued) if group
                     for commit in (base, run_head)
-                    for source in {scope, *(row['path'] for row in group)}
+                    for source in {scope, *(row['path'] for row in (*rows, *queued))}
                 ])
         verify([regression], True)
         verify([regression, visual], True)
-        # A new status response must perform its own scope checks.
+        # Reuse only identical immutable blobs. Validate each new queue independently.
         verify([regression], True, queued=[visual])
+        verify([regression], True, queued=[dict(regression, id=48977882879)])
+        verify([regression], False, queued=[visual], blob_override=(base, visual_path))
+        verify([regression], False, queued=[dict(regression, event='push')])
+        verify([regression], False, queued=[dict(regression, head_sha='1' * 40)])
         verify([regression], False, queued=[deployment])
         verify([regression, visual], False, blob_override=(run_head, scope))
         verify([advanced_pr, manager, guard, visual], True)
