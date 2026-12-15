@@ -312,9 +312,32 @@ jobs:
     # Existing collection (25 min) plus one bounded post-maintenance cycle and setup.
     timeout-minutes: 65
     steps:
+      - name: Route PRICE and tour maintenance under the existing lock
+        id: price_route
+        shell: bash
+        env:
+          REQUESTED_RECEIPT: ${{ inputs.native_receipt_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 ]] || exit 1
+          case "$GITHUB_EVENT_NAME" in
+            workflow_run) route=price ;;
+            schedule) route=scheduled ;;
+            workflow_dispatch)
+              if [[ -z "$REQUESTED_RECEIPT" ]]; then
+                route=backfill
+              elif [[ "$REQUESTED_RECEIPT" =~ ^[0-9a-f]{64}$ ]]; then
+                route=price
+              else
+                exit 1
+              fi ;;
+            *) exit 1 ;;
+          esac
+          echo "route=$route" >> "$GITHUB_OUTPUT"
+
       - name: Select a current PRICE receipt
         id: price_receipt
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_run' || inputs.native_receipt_sha256 != ''
+        if: (github.event_name == 'schedule' || github.event_name == 'workflow_run' || inputs.native_receipt_sha256 != '') && (steps.price_route.outputs.route == 'scheduled' || steps.price_route.outputs.route == 'price')
         continue-on-error: ${{ github.event_name == 'schedule' }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -935,16 +958,16 @@ jobs:
         run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
 
       - uses: actions/checkout@v4
-        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '')
+        if: (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '')) && (steps.price_route.outputs.route == 'scheduled' || steps.price_route.outputs.route == 'backfill')
       - name: Exact reviewed LOCAL observation hook
-        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '')
+        if: (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '')) && (steps.price_route.outputs.route == 'scheduled' || steps.price_route.outputs.route == 'backfill')
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: 4473719a21b10633fcdc506fb007ad3496282f4b
           path: local-tv-source
           persist-credentials: false
       - name: Prepare SSH key
-        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '')
+        if: (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '')) && (steps.price_route.outputs.route == 'scheduled' || steps.price_route.outputs.route == 'backfill')
         env:
           KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
         shell: bash
@@ -961,7 +984,7 @@ jobs:
           ssh-keygen -y -f "$key" >/dev/null
 
       - name: Collect due TOP500 months and refresh production aggregates
-        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '')
+        if: (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '')) && (steps.price_route.outputs.route == 'scheduled' || steps.price_route.outputs.route == 'backfill')
         env:
           HOST_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_USER }}

@@ -209,7 +209,13 @@ class CopyOwnerPins(unittest.TestCase):
             self.assertEqual(pinned_sources, [DAILY_SOURCE_SHA, DAILY_SOURCE_SHA],
                              name + ": validation and production must use the same reviewed LOCAL source")
             live=text.split("  collect-production:\n",1)[1]
-            self.assertIn("if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'", live)
+            if name == "collect-anytour-tours.yml":
+                gate = ("if: (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' "
+                        "&& inputs.native_receipt_sha256 == '')) && (steps.price_route.outputs.route == 'scheduled' "
+                        "|| steps.price_route.outputs.route == 'backfill')")
+                self.assertEqual(live.count(gate), 4)
+            else:
+                self.assertIn("if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'", live)
             self.assertNotIn("if: github.event_name != 'pull_request'", live)
             self.assertIn("            v2/data/db-v1.php", live)
             self.assertNotIn("local-tv-source/v2/data/db-v1.php", live)
