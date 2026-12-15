@@ -771,20 +771,30 @@ jobs:
             # Validate one complete status response before deriving immutable blob checks.
             # Empty output is valid only for an explicitly empty queue.
             checks="$(jq -er --arg app "$app" '
+              # This exact APP tree includes the reviewed observer and all its JS dependencies.
+              def observer:
+                .event == "workflow_run" and .workflow_id == 448821500
+                and .path == ".github/workflows/release-ci-observer.yml"
+                and .head_branch == "main" and .head_sha == "262a32293263964372d1e559d8c7cc9a3da0717f"
+                and .run_attempt == 1 and .pull_requests == []
+                and .actor.login == "pyatkoff" and .triggering_actor.login == "pyatkoff";
+              def pr:
+                .event == "pull_request" and (.workflow_id | type == "number") and .workflow_id != 448821500
+                and (.head_sha | type == "string" and test("^[0-9a-f]{40}$"))
+                and (.pull_requests | type == "array" and length == 1)
+                and (.pull_requests[0].head.sha | type == "string" and test("^[0-9a-f]{40}$"))
+                and (.pull_requests[0].base.sha | type == "string" and test("^[0-9a-f]{40}$"));
               if (
               (.workflow_runs | type) == "array" and .total_count == (.workflow_runs | length)
               and .total_count == ([.workflow_runs[].id] | unique | length)
               and all(.workflow_runs[];
-                (.id | type == "number" and . > 0 and . == floor) and .event == "pull_request"
+                (.id | type == "number" and . > 0 and . == floor)
                 and .repository.full_name == $app and .head_repository.full_name == $app
-                and (.head_sha | type == "string" and test("^[0-9a-f]{40}$"))
-                and (.pull_requests | type == "array" and length == 1)
-                and (.pull_requests[0].head.sha | type == "string" and test("^[0-9a-f]{40}$"))
-                and (.pull_requests[0].base.sha | type == "string" and test("^[0-9a-f]{40}$")))
+                and (pr or observer))
               ) then
                 if .total_count == 0 then ""
                 else [.workflow_runs[] as $run
-                  | [$run.head_sha, $run.pull_requests[0].base.sha][] as $ref
+                  | ($run | if observer then .head_sha else .head_sha, .pull_requests[0].base.sha end) as $ref
                   | [$run.workflow_id, $run.path, $ref]]
                   | unique[] | @tsv
                 end
@@ -794,6 +804,7 @@ jobs:
             # A linked PR may have advanced. Verify the run SHA and linked PR base.
             while IFS=$'\t' read -r workflow path sha; do
               case "$workflow:$path" in
+                448821500:.github/workflows/release-ci-observer.yml) blob=ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39 ;;
                 340550044:.github/workflows/regression-tests.yml) blob=b7fe8ae9974e349ab413765b1f54f233c5cf98b9 ;;
                 343986842:.github/workflows/workspace-v2-visual-qa.yml) blob=750a0f43bfbb6b82c4da4655b9664f20b8ead996 ;;
                 384671093:.github/workflows/manager-personal-workspace.yml) blob=3b5a481e7b642428cc223fe2f86a6605906102e9 ;;

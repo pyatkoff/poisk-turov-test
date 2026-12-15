@@ -979,6 +979,11 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         guard = dict(regression, id=47713867058, workflow_id=348353174,
                      path='.github/workflows/retired-domain-guard.yml')
         visual = dict(regression, id=48977882878, workflow_id=343986842, path=visual_path)
+        observer_sha = '262a32293263964372d1e559d8c7cc9a3da0717f'
+        observer_path = '.github/workflows/release-ci-observer.yml'
+        observer = dict(regression, id=49569384163, event='workflow_run', workflow_id=448821500,
+                        head_branch='main', head_sha=observer_sha, path=observer_path, run_attempt=1,
+                        actor={'login': 'pyatkoff'}, triggering_actor={'login': 'pyatkoff'}, pull_requests=[])
         policy = self.standing()
         env = dict(RECEIPT_SHA256=self.receipt, GITHUB_EVENT_NAME='workflow_run',
                    PRICE_STANDING_SHA256=hashlib.sha256(policy.encode()).hexdigest(),
@@ -997,6 +1002,8 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             for commit in (base, run_head):
                 for source, digest in expected.items():
                     records[f'repos/{app}/contents/{source}?ref={commit}'] = {'sha': digest}
+            records[f'repos/{app}/contents/{observer_path}?ref={observer_sha}'] = {
+                'sha': 'ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39'}
             if blob_override:
                 commit, source = blob_override
                 records[f'repos/{app}/contents/{source}?ref={commit}'] = {'sha': '0' * 40}
@@ -1005,12 +1012,30 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             self.assertEqual(self.ssh_log.exists(), admitted, result.stdout + result.stderr)
             self.assertEqual(result.returncode == 0, admitted)
             if admitted:
-                self.assertIn('PRICE_ISOLATED_APP_TESTS_OK run_id=47713867004', result.stdout)
+                for row in (*rows, *queued):
+                    self.assertIn(f"PRICE_ISOLATED_APP_TESTS_OK run_id={row['id']}", result.stdout)
+                required = set()
+                for row in (*rows, *queued):
+                    if row == observer:
+                        required.add((observer_path, observer_sha))
+                    else:
+                        for commit in (base, run_head):
+                            required.add((row['path'], commit))
+                            if row['path'] in (path, visual_path):
+                                required.add((scope, commit))
                 self.assertCountEqual(reads.read_text().splitlines(), [
-                    f'repos/{app}/contents/{source}?ref={commit}'
-                    for commit in (base, run_head)
-                    for source in {scope, *(row['path'] for row in (*rows, *queued))}
-                ])
+                    f'repos/{app}/contents/{source}?ref={commit}' for source, commit in required])
+        verify([observer], True)
+        verify([regression, observer], True, queued=[visual])
+        verify([observer], False, queued=[deployment])
+        verify([observer], False, blob_override=(observer_sha, observer_path))
+        verify([observer, observer], False)
+        for key, value in [('head_sha', run_head), ('head_branch', 'other'), ('run_attempt', 2),
+                           ('path', path), ('workflow_id', 340734782), ('event', 'pull_request'),
+                           ('head_repository', {'full_name': 'other/app'}), ('actor', {'login': 'other'}),
+                           ('triggering_actor', {'login': 'other'}), ('pull_requests', regression['pull_requests'])]:
+            with self.subTest(field=key):
+                verify([dict(observer, **{key: value})], False)
         verify([regression], True)
         verify([regression, visual], True)
         # Reuse only identical immutable blobs. Validate each new queue independently.
