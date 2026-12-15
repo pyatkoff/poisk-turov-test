@@ -51,6 +51,7 @@ on:
       - 'tests/monitor_price_hook_workflow_test.py'
       - 'tools/price-tv1582-readback/**'
       - 'scripts/deploy/collect_anytour_shared_helpers.sh'
+      - 'scripts/deploy/price_rollup.sh'
   push:
     branches: [main]
     paths:
@@ -101,6 +102,7 @@ on:
       - 'tests/monitor_price_hook_workflow_test.py'
       - 'tools/price-tv1582-readback/**'
       - 'scripts/deploy/collect_anytour_shared_helpers.sh'
+      - 'scripts/deploy/price_rollup.sh'
   schedule:
     # Small resumable passes; each successful/empty target is refreshed once/24h.
     - cron: '7 * * * *'
@@ -1075,6 +1077,12 @@ jobs:
           remote_dir='~/www/anytoour.ru/data'
           expected_db_sha=$(sha256sum v2/data/db-v1.php | cut -d' ' -f1)
           expected_observer_sha=$(sha256sum local-tv-source/v2/data/price-observer-v1.php | cut -d' ' -f1)
+          # Validate the exact calculation module before any transfer or backfill.
+          module=scripts/deploy/price_rollup.sh
+          [[ -f "$module" && ! -L "$module" ]]
+          price_stage="$(cat "$module")"
+          printf '%s\n' "$price_stage" | bash -n
+          [[ "$(printf '%s\n' "$price_stage" | sha256sum | cut -d' ' -f1)" == bd24591d49dc17e4174f7e84b4ec9263638e1785b3e5eef36789224aff0130d5 ]]
           # Shared helpers keep their identity when the delivered bytes already match.
           source scripts/deploy/collect_anytour_shared_helpers.sh
           deliver_shared_helpers \
@@ -1146,27 +1154,13 @@ jobs:
               }
               php \"\$root/top500-coverage-v1.php\"
             fi
-            # The sole caller owns the lock. No collector or publisher in this stage.
-            calculate_rolling_price() {
-              local data_dir=\"\$1\"
-              local route=\"\$2\"
-              if [ \"\$route\" = dispatch ]; then
-                bash \"\$HOME/.anytour-price-result/dispatch-rolling-price.sh\" \"\$data_dir\" both 31
-              elif [ \"\$route\" = direct ]; then
-                php \"\$data_dir/rollup-price-daily-v1.php\" --days=31 || return \$?
-                php \"\$data_dir/rollup-price-daily-exact-v1.php\" --days=31
-              else
-                return 64
-              fi
-            }
+            $price_stage
             price_route=direct
             if [ -s \"\$HOME/.anytour-price-result/dispatch-rolling-price.sh\" ] || [ -s \"\$HOME/.anytour-price-result/active-release\" ]; then
               price_route=dispatch
             fi
             price_status=0
-            echo \"PRICE_ROLLUP_START route=\$price_route\"
-            calculate_rolling_price \"\$root\" \"\$price_route\" || price_status=\$?
-            echo \"PRICE_ROLLUP_END route=\$price_route status=\$price_status\"
+            run_price_rollup \"\$root\" \"\$price_route\" || price_status=\$?
             if [ \"\$price_status\" -ne 0 ]; then
               if [ \"\$price_route\" = direct ]; then exit \"\$price_status\"; fi
               echo \"ROLLING_PRICE_FAILED status=\$price_status\"

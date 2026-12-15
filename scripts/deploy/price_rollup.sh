@@ -1,0 +1,19 @@
+# Loaded by the sole lock owner. No collection, publication or retries.
+run_price_rollup() (
+  local data_dir="$1" route="$2" status=0
+  case "$route" in
+    direct|dispatch) ;;
+    *) return 64 ;;
+  esac
+  printf 'PRICE_ROLLUP_START route=%s\n' "$route"
+  if [ "$route" = dispatch ]; then
+    bash "$HOME/.anytour-price-result/dispatch-rolling-price.sh" "$data_dir" both 31 || status=$?
+  else
+    php "$data_dir/rollup-price-daily-v1.php" --days=31 || status=$?
+    if [ "$status" -eq 0 ]; then
+      php "$data_dir/rollup-price-daily-exact-v1.php" --days=31 || status=$?
+    fi
+  fi
+  printf 'PRICE_ROLLUP_END route=%s status=%s\n' "$route" "$status"
+  return "$status"
+)
