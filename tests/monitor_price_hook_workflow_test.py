@@ -226,16 +226,21 @@ class ExistingCollectorHook(unittest.TestCase):
         self.assertIn('name: ' + checkout, validation)
         self.assertNotIn('steps.price_receipt.', validation)
         ready = "steps.price_receipt.outcome == 'success' && steps.price_receipt.outputs.sha256 != ''"
-        for name in (checkout, 'Bundle the reviewed existing publisher callback',
-                     'Prepare unchanged server connection and host pin',
-                     'Publish only from the verified native TOP500 receipt'):
+        stages = [
+            (checkout, 'price_checkout'),
+            ('Bundle the reviewed existing publisher callback', 'price_bundle'),
+            ('Prepare unchanged server connection and host pin', 'price_connection'),
+            ('Publish only from the verified native TOP500 receipt', 'price_publish'),
+        ]
+        for name, stage in stages:
             with self.subTest(step=name):
                 block = production.split('      - name: ' + name + '\n', 1)[1]
                 block = re.split(r'(?m)^      - ', block, maxsplit=1)[0]
-                expected = ready
-                if name.startswith('Publish only'):
-                    expected += " && steps.price_connection.outcome == 'success'"
-                self.assertEqual(re.findall(r'(?m)^        if: (.+)$', block), [expected])
+                self.assertIn('        id: ' + stage, block.splitlines())
+                self.assertEqual(re.findall(r'(?m)^        if: (.+)$', block), [ready])
+                if stage in ('price_checkout', 'price_bundle'):
+                    self.assertNotIn('continue-on-error:', block)
+            ready += f" && steps.{stage}.outcome == 'success'"
         self.assertIn("if: always() && steps.price_receipt.outputs.sha256 != ''",
                       workflow_step('Remove native recovery connection files'))
         self.assertIn("steps.price_receipt.outcome == 'failure'",
