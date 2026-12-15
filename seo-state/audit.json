@@ -1,6 +1,15 @@
 {
   "lane": "audit",
-  "last": null,
+  "last": {
+    "deadline_utc": "2026-12-15T00:14:16+00:00",
+    "lag_s": 196,
+    "run": "worker-5f82180bd35840281f62b837be6cf578",
+    "slot": 1797293100,
+    "start_utc": "2026-12-15T00:08:16+00:00",
+    "started": 1797293296,
+    "status": "running",
+    "task": "audit:fc6f428a9f8714efa6b00190fb03b281ed755d4a:16763363049-20261215"
+  },
   "seen": [],
   "version": 1
 }
