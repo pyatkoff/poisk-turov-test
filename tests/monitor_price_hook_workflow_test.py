@@ -676,6 +676,28 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
         self.assertEqual(self.gh_output.read_text(), f'sha256={self.receipt}\n')
 
+    def test_receipt_limits_stop_at_last_possible_window(self):
+        # Exercise only the pure receipt checks, without the owner grant or a checkout.
+        shell = step_shell('Select a current PRICE receipt')
+        code = shell.split("terminal=\"$(python3 - \"$log\" \"$slot\" <<'PY'\n", 1)[1]
+        scope = {}
+        exec(code.split("with open(sys.argv[1]", 1)[0], scope)
+        slot = 1800000000
+        utc = lambda t: datetime.fromtimestamp(t, timezone.utc).isoformat()
+        for duration in (800, 1400):
+            finish = slot + duration
+            row = dict(started_at=utc(slot), finished_at=utc(finish),
+                       state='collected', exit=0, duration_seconds=duration,
+                       original_sha256=self.receipt, strict_admission_cutoff=utc(slot + 1500),
+                       cycle_deadline=utc(slot + 1800), seconds_to_cutoff_when_finished=1500 - duration,
+                       counts=dict(processed=10, logical_processed=10, observations_written=10, failed=0, partial=0),
+                       source_counts_usable=True, sql_busy=False)
+            last = max(slot + 1500, finish + 600)
+            self.assertEqual(scope['receipt_limits'](row, slot, last - 1),
+                             (self.receipt, slot + 1500, finish + 600))
+            with self.assertRaisesRegex(SystemExit, 'native_terminal_not_admissible'):
+                scope['receipt_limits'](row, slot, last)
+
     def test_completed_observer_requires_matching_slot_recipe_and_bound_run(self):
         repository = 'pyatkoff/poisk-turov-test'
         repo = f'repos/{repository}'
@@ -705,9 +727,11 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                        source_counts_usable=True, sql_busy=False)
 
         def verify(accepted, *, upstream=observer, recipe=source, terminal=receipt, owner=origin, duplicate=False,
-                   policy=None, standing=False):
+                   policy=None, standing=False, raw=None):
             logs = f"{utc(now)} \x1b[36;1mPHP emit('NATIVE_SLOT_TERMINAL ', ...)\x1b[0m\n"
             row = f'{utc(now)} NATIVE_SLOT_TERMINAL {json.dumps(terminal)}\n'
+            if raw is not None:
+                row = f'{utc(now)} NATIVE_SLOT_TERMINAL {raw}\n' if raw else ''
             logs += row * (2 if duplicate else 1)
             self.write_records(self.window(observer_run_id=owner, expires_at=utc(now + 60)) if policy is None else policy)
             records = json.loads(self.records.read_text())
@@ -746,6 +770,11 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         verify(False, terminal=dict(receipt, sql_busy=True))
         verify(False, terminal=dict(receipt, started_at=utc(slot - 1)))
         verify(False, duplicate=True)
+        verify(False, raw='')
+        verify(False, raw='{"sql_busy":true,' + json.dumps(receipt)[1:])
+        verify(False, raw=json.dumps(receipt).replace('"processed":', '"processed":0,"processed":'))
+        verify(False, raw=json.dumps(receipt) + ' trailing')
+        verify(False, terminal=dict(receipt, strict_admission_cutoff=utc(now - 1)))
         verify(False, owner=origin + 1)
         verify(True, policy=self.standing(), standing=True)
         verify(False, policy=self.standing() + '\n' + self.standing(state='revoked'))
