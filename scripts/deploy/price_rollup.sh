@@ -1,5 +1,5 @@
 # Loaded by the sole lock owner. No collection, publication or retries.
-run_price_rollup() (
+run_price_rollup() {
   local data_dir="$1" route="$2" status=0
   case "$route" in
     direct|dispatch) ;;
@@ -16,4 +16,14 @@ run_price_rollup() (
   fi
   printf 'PRICE_ROLLUP_END route=%s status=%s\n' "$route" "$status"
   return "$status"
-)
+}
+
+# One invocation in the original locked session. Only consume the supplied files.
+set -euo pipefail
+[[ $# == 6 && "$3" =~ ^[1-9][0-9]*$ && "$4" == 1 ]] || exit 64
+[[ "$5" =~ ^[0-9a-f]{64}$ && "$6" =~ ^[0-9a-f]{64}$ ]] || exit 64
+daily="$1/rollup-price-daily-v1.php"
+exact="$1/rollup-price-daily-exact-v1.php"
+[[ -f "$daily" && ! -L "$daily" && -f "$exact" && ! -L "$exact" ]] || exit 65
+printf '%s  %s\n' "$5" "$daily" "$6" "$exact" | sha256sum --check --strict --status || exit 65
+run_price_rollup "$1" "$2" </dev/null

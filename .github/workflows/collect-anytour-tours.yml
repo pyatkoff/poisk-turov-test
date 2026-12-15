@@ -1082,7 +1082,9 @@ jobs:
           [[ -f "$module" && ! -L "$module" ]]
           price_stage="$(cat "$module")"
           printf '%s\n' "$price_stage" | bash -n
-          [[ "$(printf '%s\n' "$price_stage" | sha256sum | cut -d' ' -f1)" == bd24591d49dc17e4174f7e84b4ec9263638e1785b3e5eef36789224aff0130d5 ]]
+          [[ "$(printf '%s\n' "$price_stage" | sha256sum | cut -d' ' -f1)" == a561315e61b83ca79e8ea68e52bfb06f66c453fd36dd417a878a8e319c15288e ]]
+          daily_sha=$(sha256sum v2/data/rollup-price-daily-v1.php | cut -d' ' -f1)
+          exact_sha=$(sha256sum v2/data/rollup-price-daily-exact-v1.php | cut -d' ' -f1)
           # Shared helpers keep their identity when the delivered bytes already match.
           source scripts/deploy/collect_anytour_shared_helpers.sh
           deliver_shared_helpers \
@@ -1154,13 +1156,14 @@ jobs:
               }
               php \"\$root/top500-coverage-v1.php\"
             fi
-            $price_stage
             price_route=direct
             if [ -s \"\$HOME/.anytour-price-result/dispatch-rolling-price.sh\" ] || [ -s \"\$HOME/.anytour-price-result/active-release\" ]; then
               price_route=dispatch
             fi
             price_status=0
-            run_price_rollup \"\$root\" \"\$price_route\" || price_status=\$?
+            bash -s -- \"\$root\" \"\$price_route\" '${{ github.run_id }}' '${{ github.run_attempt }}' '$daily_sha' '$exact_sha' <<'PRICE_STAGE_END' || price_status=\$?
+          $price_stage
+          PRICE_STAGE_END
             if [ \"\$price_status\" -ne 0 ]; then
               if [ \"\$price_route\" = direct ]; then exit \"\$price_status\"; fi
               echo \"ROLLING_PRICE_FAILED status=\$price_status\"
