@@ -321,7 +321,12 @@ class ExistingCollectorHook(unittest.TestCase):
         self.assertNotIn('\n  schedule:', registered)
         validate = source.split('\n  validate:\n', 1)[1].split('\n  collect-production:\n', 1)[0]
         self.assertIn("github.event.workflow_run.head_sha == '274c8401069f0c8297e2d0ce7d52be0896fbb926'", validate)
-        select = workflow_step('Select a current PRICE receipt')
+        proof = workflow_step('Verify original PRICE receipt before the collector lock')
+        self.assertIn('actions/jobs/$native_job/logs', proof)
+        self.assertNotIn('issues/comments', proof)
+        self.assertNotIn('actions/jobs/$native_job/logs', source.split('  collect-production:', 1)[1])
+        self.assertIn('needs.validate.outputs.native_proof', source)
+        select = proof + workflow_step('Select a current PRICE receipt')
         for value in (
             '"$expected_head" = 274c8401069f0c8297e2d0ce7d52be0896fbb926',
             'expected_blob=56e467fe8e0c650dfe02268df379dbb926c4e76d',
@@ -727,7 +732,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
 
     def test_receipt_limits_stop_at_last_possible_window(self):
         # Exercise only the pure receipt checks, without the owner grant or a checkout.
-        shell = step_shell('Select a current PRICE receipt')
+        shell = step_shell('Verify original PRICE receipt before the collector lock')
         code = shell.split("terminal=\"$(python3 - \"$log\" \"$slot\" <<'PY'\n", 1)[1]
         scope = {}
         exec(code.split("with open(sys.argv[1]", 1)[0], scope)
@@ -776,7 +781,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                        source_counts_usable=True, sql_busy=False)
 
         def verify(accepted, *, upstream=observer, recipe=source, terminal=receipt, owner=origin, duplicate=False,
-                   policy=None, standing=False, raw=None):
+                   policy=None, standing=False, raw=None, change=None):
             logs = f"{utc(now)} \x1b[36;1mPHP emit('NATIVE_SLOT_TERMINAL ', ...)\x1b[0m\n"
             row = f'{utc(now)} NATIVE_SLOT_TERMINAL {json.dumps(terminal)}\n'
             if raw is not None:
@@ -795,8 +800,27 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             })
             self.records.write_text(json.dumps(records))
             self.gh_output.write_text('')
-            result = subprocess.run(['bash', '-c', shell], cwd=self.root, text=True, capture_output=True, timeout=15,
-                                    env=dict(self.env, GITHUB_EVENT_NAME='workflow_run', GITHUB_EVENT_PATH=str(event)))
+            env = dict(self.env, GITHUB_EVENT_NAME='workflow_run', GITHUB_EVENT_PATH=str(event))
+            result = subprocess.run(['bash', '-c', step_shell('Verify original PRICE receipt before the collector lock')],
+                                    cwd=self.root, text=True, capture_output=True, timeout=15, env=env)
+            if result.returncode == 0:
+                proof = self.gh_output.read_text().strip().removeprefix('proof=')
+                self.gh_output.write_text('')
+                if change == 'retry':
+                    records[f'{repo}/actions/runs/{origin}'] = dict(upstream, run_attempt=2)
+                if change == 'job':
+                    records[f'{repo}/actions/runs/{origin}/jobs?filter=latest&per_page=10']['jobs'] = [dict(native, id=job_id + 1)]
+                if change == 'expired':
+                    fields = proof.split()
+                    fields[2:4] = [str(now-2), str(now-1)]
+                    proof = ' '.join(fields)
+                if change == 'receipt':
+                    proof = proof.replace(self.receipt, 'b' * 64)
+                if change == 'missing':
+                    proof = ''
+                self.records.write_text(json.dumps(records))
+                result = subprocess.run(['bash', '-c', shell], cwd=self.root, text=True, capture_output=True,
+                                        timeout=15, env=dict(env, NATIVE_PROOF=proof))
             if accepted:
                 self.assertEqual(result.returncode, 0, result.stderr)
                 extra = ''
@@ -809,6 +833,8 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 self.assertEqual(self.gh_output.read_text(), '')
 
         verify(True)
+        for change in ('retry', 'job', 'expired', 'missing', 'receipt'):
+            verify(False, change=change, policy=self.standing())
         # The in-flight observer predates this pin. Its exact recipe must still
         # validate, while an arbitrary replacement must not reach publication.
         pin = next(line for line in source.splitlines(keepends=True) if self.bundle in line)
