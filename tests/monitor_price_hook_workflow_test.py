@@ -19,6 +19,7 @@ from urllib.error import URLError
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL_SOURCE = Path(os.environ.get('LOCAL_TV_CAPTURE_SOURCE_ROOT', str(ROOT / 'local-tv-source')))
+RELAY = ROOT / 'scripts/deploy/price_publisher_relay.py'
 PRICE_STAGE = 'scripts/deploy/price_rollup.sh'
 SHARED_HELPERS = 'scripts/deploy/collect_anytour_shared_helpers.sh'
 # Original stdout from run 43642921435, job 132594373152, 2026-11-14 21:42:20 UTC.
@@ -287,23 +288,25 @@ class ExistingCollectorHook(unittest.TestCase):
         self.assertNotIn('--nightly', production)
         self.assertNotIn('apply_promoted_hotel_prices.php', production)
         self.assertNotIn('monitor-price-hook.php', aux)
-        self.assertIn('--native-receipt', fallback)
+        self.assertNotIn('--native-receipt', fallback)
+        self.assertIn('--native-receipt', RELAY.read_text())
         self.assertIn('FEED55_PERMIT_NONE', fallback)
         self.assertIn('PRICE_NATIVE_WINDOW ', fallback)
         after_checks = fallback.split('          done\n', 1)[1]
-        before_ssh = after_checks.split('          remote=', 1)[0]
+        after_checks += RELAY.read_text()
+        before_ssh = after_checks.split('          relay=', 1)[0]
         self.assertIn('.workflow_sha == $workflow and (.bundle_sha256 == $bundle or .bundle_sha256 == $previous)', fallback)
         self.assertIn('.purpose == "native-top500-price"', fallback)
         self.assertIn("'PRICE_AUTHORITY_REQUEST '", after_checks)
         self.assertIn("['ssh', *ssh_options, target, remote]", after_checks)
         self.assertIn("child.stdin.flush()", after_checks)
-        self.assertIn("'$RECEIPT_SHA256' '$GITHUB_SHA' '$authority_revision'", after_checks)
+        self.assertIn("'{receipt}' '{head}' '{revision}'", after_checks)
         self.assertIn('repos/$repo/git/ref/heads/main', before_ssh)
         self.assertIn('repos/$app/issues/1566', before_ssh)
         self.assertIn('          verify_feed_permit\n', before_ssh)
         self.assertIn('repos/$app/issues/comments/7336465222', before_ssh)
-        self.assertIn('" -lt \'$expiry\' && installed_bundle=', after_checks)
-        self.assertIn('&& { $bundle_guard; } && env', after_checks)
+        self.assertIn('" -lt \'{expiry}\' && installed_bundle=', after_checks)
+        self.assertIn('&& {{ {guard}; }} && env', after_checks)
         self.assertIn('GITHUB_RUN_ATTEMPT" = 1', fallback)
         self.assertNotIn('top500-daily-collector-v1.php', fallback)
         self.assertNotIn('scp ', fallback)
@@ -625,6 +628,7 @@ class NativeWindowRouting(unittest.TestCase):
         workspace = tempfile.TemporaryDirectory()
         self.addCleanup(workspace.cleanup)
         self.root = Path(workspace.name)
+        shutil.copyfile(RELAY, self.root / RELAY.name)
         self.gh_output = self.root / 'gh-output'
         self.records = self.root / 'api.json'
         self.ssh_log = self.root / 'ssh-args'
@@ -757,6 +761,62 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
     def run_step(self, name, **extra):
         return subprocess.run(['bash', '-c', step_shell(name)], env=dict(self.env, **extra),
                               cwd=self.root, text=True, capture_output=True, timeout=30)
+
+    def test_isolated_relay_rejects_bad_inputs_before_ssh(self):
+        now = int(datetime.now(timezone.utc).timestamp())
+        args = [str(now + 60), self.handoff_at, self.bundle]
+        for extra, values in [
+            ({'RECEIPT_SHA256': ''}, args), ({'GITHUB_RUN_ATTEMPT': '2'}, args),
+            ({'GITHUB_SHA': 'bad'}, args), ({}, [str(now), *args[1:]]),
+            ({}, [str(now + 900), *args[1:]]), ({}, [*args[:2], 'f' * 64]),
+            ({}, [args[0], 'other', self.bundle]), ({}, [*args, 'unexpected']),
+            (dict(PRICE_STANDING_SHA256='a'*64, GITHUB_EVENT_NAME='workflow_run',
+                  PRICE_STANDING_CUTOFF=str(now+10)), [args[0], 'a'*64, self.bundle]),
+        ]:
+            with self.subTest(extra=extra, values=values):
+                env = dict(self.env, RECEIPT_SHA256=self.receipt)
+                env.update(extra)
+                result = subprocess.run(['python3', '-I', str(RELAY), *values], env=env,
+                                        cwd=self.root, capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 64, result.stderr)
+                self.assertFalse(self.ssh_log.exists())
+
+    def test_module_fetch_is_pinned_before_publisher_setup(self):
+        shell = step_shell('Bundle the reviewed existing publisher callback')
+        fetch = shell.split('          python3 hotel-price-publisher'.lstrip(), 1)[0]
+        gh = self.root / 'gh'
+        gh.write_text("#!/bin/bash\n" +
+                      '[[ "${!#}" == "repos/pyatkoff/poisk-turov-test/contents/scripts/deploy/price_publisher_relay.py?ref=$GITHUB_SHA" ]] || exit 2\n' +
+                      'cat "$FIXTURE"\n')
+        gh.chmod(0o755)
+        fixture = self.root / 'module'
+        for data in (b'', b'changed', RELAY.read_bytes()):
+            fixture.write_bytes(data)
+            result = subprocess.run(['bash','-c',fetch], cwd=self.root, capture_output=True,
+                                    env=dict(self.env, FIXTURE=str(fixture)))
+            self.assertEqual(result.returncode == 0, data == RELAY.read_bytes(), result.stderr)
+            self.assertFalse(self.ssh_log.exists())
+
+    def test_publisher_module_requires_exact_bytes_before_ssh(self):
+        pin = hashlib.sha256(RELAY.read_bytes()).hexdigest()
+        publish = 'Publish only from the verified native TOP500 receipt'
+        bundle = step_shell('Bundle the reviewed existing publisher callback')
+        self.assertIn('price_publisher_relay.py?ref=$GITHUB_SHA', bundle)
+        self.assertIn(pin, bundle)
+        self.assertIn(pin, step_shell(publish))
+        self.assertIn('python3 -I "$relay"', step_shell(publish))
+        self.write_records(self.window())
+        module = self.root / RELAY.name
+        for state in ('absent', 'symlink', 'modified'):
+            with self.subTest(state=state):
+                module.unlink(missing_ok=True)
+                if state == 'symlink':
+                    module.symlink_to(RELAY)
+                if state == 'modified':
+                    module.write_text(RELAY.read_text() + '# drift')
+                result = self.run_step(publish, RECEIPT_SHA256=self.receipt)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(self.ssh_log.exists())
 
     def test_schedule_selects_only_latest_authorized_receipt(self):
         invalid = [
@@ -1108,8 +1168,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         verify([advanced_pr], False, count=2)
 
     def exercise_authority_protocol(self, *, reject_feed=False, final_permit=None, standing=False, child_result=None):
-        script = step_shell('Publish only from the verified native TOP500 receipt')
-        script = script.split("<<'PY'\n", 1)[1].split('\nPY\n', 1)[0]
+        script = RELAY.read_text()
         names = ('main', 'feed', 'handoff') if standing else ('main', 'content', 'feed', 'handoff')
         permit = self.standing() if standing else self.window()
         responses = {
@@ -1169,10 +1228,12 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             def wait(self):
                 return 0
 
+        expiry = str(int(datetime.now(timezone.utc).timestamp()) + 90)
+        revision = 'a' * 64 if standing else self.handoff_at
         with patch('urllib.request.build_opener', return_value=FakeOpener()), \
                 patch('subprocess.Popen', return_value=FakeChild()), \
-                patch('sys.argv', ['fixture', 'fixture.invalid', 'read-only', '0' * 64]), \
-                patch.dict(os.environ, dict(self.env, PRICE_STANDING_SHA256='a' * 64 if standing else '')), \
+                patch('sys.argv', ['fixture', expiry, revision, self.bundle]), \
+                patch.dict(os.environ, dict(self.env, RECEIPT_SHA256=self.receipt, GITHUB_EVENT_NAME='workflow_run', PRICE_STANDING_CUTOFF=expiry, PRICE_STANDING_SHA256='a' * 64 if standing else '')), \
                 patch('sys.stdout', new=io.StringIO()) as output:
             with self.assertRaises(SystemExit) as status:
                 exec(compile(script, '<price-authority-relay>', 'exec'), {})

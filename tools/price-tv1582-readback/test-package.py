@@ -22,8 +22,13 @@ def main():
         assert artifact.name == f"price-tv1582-readback-{digest}.php"
         assert data.startswith(HEADER + CLI_GATE)
         assert hashlib.sha256(data.replace(HEADER + CLI_GATE, HEADER, 1)).hexdigest() == SOURCE_SHA
-        workflow = Path(__file__).resolve().parents[2] / ".github/workflows/collect-anytour-tours.yml"
-        assert f"readback_sha={digest}\n" in workflow.read_text()
+        repo = Path(__file__).resolve().parents[2]
+        workflow = (repo / ".github/workflows/collect-anytour-tours.yml").read_text()
+        relay = repo / "scripts/deploy/price_publisher_relay.py"
+        assert relay.read_text().splitlines().count(f"readback_sha = '{digest}'") == 1
+        pin = hashlib.sha256(relay.read_bytes()).hexdigest()
+        guard = f"""test "$(sha256sum "$relay" | cut -d' ' -f1)" = {pin}"""
+        assert workflow.count(guard) == 2  # bundle preparation and publication
         subprocess.run(["php", "-n", "-l", str(artifact)], check=True)
         subprocess.run(["php", str(Path(__file__).with_name("test.php"))], check=True)
         with socket.socket() as probe:
