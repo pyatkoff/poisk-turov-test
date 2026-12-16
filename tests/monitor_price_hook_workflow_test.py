@@ -1478,6 +1478,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                      path='.github/workflows/retired-domain-guard.yml')
         visual = dict(regression, id=48977882878, workflow_id=343986842, path=visual_path)
         observer_sha = '262a32293263964372d1e559d8c7cc9a3da0717f'
+        app2086 = '5e17cd16b5164a0f0263ee6a1a8f16f7aac27fb4'
         app2066 = '1ac8d1e730470dd1454a61ae138677706f82e75d'
         current_sha = 'ab78e8122c407a2dfde2f0140a35f4c0dc493d49'
         observer_path = '.github/workflows/release-ci-observer.yml'
@@ -1504,7 +1505,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                     records[f'repos/{app}/contents/{source}?ref={commit}'] = {'sha': digest}
             for ref, tree in (trees or {}).items():
                 records[f'repos/{app}/git/trees/{ref}'] = tree
-            for commit in (observer_sha, current_sha, app2066, *(trees or {})):
+            for commit in (observer_sha, current_sha, app2066, app2086, *(trees or {})):
                 records[f'repos/{app}/contents/{observer_path}?ref={commit}'] = {
                     'sha': 'ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39'}
             if blob_override:
@@ -1537,6 +1538,13 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                        run_attempt=1, actor=identity, triggering_actor=identity, repository=repo,
                        head_repository=repo, pull_requests=[{'head': {'sha': run_head, 'repo': repo},
                                                             'base': {'sha': base, 'repo': repo, 'ref': 'main'}}])
+        release_read = dict(observed, id=49907446412, head_sha=app2086)
+        verify([channel, release_read, regression], True)
+        verify([release_read], False, blob_override=(app2086, observer_path))
+        verify([dict(release_read, actor=dict(identity, id=1))], False)
+        verify([release_read], False, queued=[deployment])
+        verify([dict(release_read, workflow_id=454798596, event='workflow_dispatch',
+                     path='.github/workflows/manager3-ui-route.yml')], False)
         verify([channel, regression], True)
         for ref in (run_head, base):
             for file in (channel_path, scope):
