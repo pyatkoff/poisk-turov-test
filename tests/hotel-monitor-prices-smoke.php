@@ -32,6 +32,7 @@ function hmp_sqlite_time(string $sql,string $now): string {
         static fn(array $m):string=>"datetime(NOW(), '-".$m[1]." hours')",$sql);
     $sql=str_replace('TIMESTAMPDIFF(SECOND,h.observed_at,NOW())',
         "CAST(strftime('%s',NOW()) AS INTEGER)-CAST(strftime('%s',h.observed_at) AS INTEGER)",$sql);
+    $sql=str_replace('UNIX_TIMESTAMP()', "CAST(strftime('%s',NOW()) AS INTEGER)",$sql);
     return str_replace('NOW()',"'".$now."'",$sql);
 }
 $db=new PDO('sqlite::memory:');$db->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);
@@ -73,6 +74,27 @@ $db->exec('RELEASE ranked_lookup');
 $offer=v2_hmp_offer($rows[0],'2026-11-11T10:00:00Z');
 hmp_check($offer['price']===110000.0 && $offer['fuelCharge']===3000.0,'fuel not added twice');
 hmp_check(!$offer['currentPriceVerified']&&!$offer['fullPackagePriceVerified']&&$offer['fuelIncluded']===null,'listing never promoted to final total');
+// A prepare delay crosses the minute. The displayed observation must stay at 08:00:00.
+$timed=$winners;
+$epoch=strtotime('2026-11-11T10:00:00Z');
+$generated=v2_hmp_statement_time($timed,$epoch-2,$epoch+1);
+$timedOffer=v2_hmp_offer($timed[0],$generated);
+hmp_check(strtotime($generated)-$timedOffer['ageSecondsAtExport']===$epoch-7200
+    && strtotime($timedOffer['expiresAt'])===$epoch-2+900
+    && $timedOffer['recordId']===v2_hmp_offer($winners[0],$generated)['recordId'],'stable minute without extending TTL');
+$near=$timed[0];$near['observation_age_seconds']=129597;
+hmp_check(strtotime(v2_hmp_offer($near,$generated)['expiresAt'])===$epoch+1,'retain original near-expiry cutoff');
+foreach([$epoch-1,$epoch+2,null] as $wrong){
+    $badClock=$winners;$badClock[1]['price_statement_epoch']=$wrong;
+    try{v2_hmp_statement_time($badClock,$epoch-2,$epoch+1);throw new LogicException('mixed times accepted');}
+    catch(RuntimeException $e){hmp_check($e->getMessage()==='price_statement_clock_mismatch','wrong clock rejection');}
+}
+foreach([[$epoch+1,$epoch+2],[$epoch-5,$epoch-1],[$epoch-900,$epoch]] as [$start,$finish]){
+    try{v2_hmp_statement_time($timed,$start,$finish);throw new LogicException('invalid time accepted');}
+    catch(RuntimeException $e){hmp_check($e->getMessage()==='price_statement_clock_outside_read','wrong read clock rejection');}
+}
+$none=[];
+hmp_check(v2_hmp_statement_time($none,$epoch,$epoch+2)===$generated,'empty result time');
 $laterRow=$rows[0];$laterRow['observation_age_seconds']+=3600;
 $again=v2_hmp_offer($laterRow,'2026-11-11T11:00:00Z');
 hmp_check($offer['recordId']===$again['recordId'] && $again['ageSecondsAtExport']===$offer['ageSecondsAtExport']+3600,
