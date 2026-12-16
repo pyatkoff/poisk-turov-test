@@ -7,7 +7,8 @@ LIMIT = 65536
 FIELDS = ('st_dev', 'st_ino', 'st_mode', 'st_nlink', 'st_size',
           'st_mtime_ns', 'st_ctime_ns', 'st_uid', 'st_gid')
 ALLOWED = ('v2/data/db-v1.php', 'v2/data/price-segment-v1.php',
-           'v2/data/price-confidence-v1.php', 'v2/data/price-intelligence-v1.php')
+           'v2/data/price-confidence-v1.php', 'v2/data/price-intelligence-v1.php',
+         'v2/data/hotel-monitor-prices-v1.php', 'v2/data/hotel-monitor-prices-read-v1.php')
 paths = tuple(sys.argv[1:])
 if paths not in (ALLOWED, ALLOWED[:1]):
     raise SystemExit('shared_helper_source_scope')
@@ -46,7 +47,8 @@ import base64, ctypes, hashlib, json, os, pathlib, stat, sys
 LIMIT = 65536
 FIELDS = ('st_dev', 'st_ino', 'st_mode', 'st_nlink', 'st_size',
           'st_mtime_ns', 'st_ctime_ns', 'st_uid', 'st_gid')
-NAMES = ('db-v1.php', 'price-segment-v1.php', 'price-confidence-v1.php', 'price-intelligence-v1.php')
+NAMES = ('db-v1.php', 'price-segment-v1.php', 'price-confidence-v1.php', 'price-intelligence-v1.php',
+         'hotel-monitor-prices-v1.php', 'hotel-monitor-prices-read-v1.php')
 LIBC = ctypes.CDLL(None, use_errno=True)
 RENAME = getattr(LIBC, 'renameat2', None)
 def require(ok, reason):

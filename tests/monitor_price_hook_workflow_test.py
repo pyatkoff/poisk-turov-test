@@ -226,7 +226,18 @@ class ExistingCollectorHook(unittest.TestCase):
         self.assertNotIn('top500-daily-collector', publisher)
         self.assertNotIn('monitor-price-hook', tours)
         self.assertIn('needs: [validate, collect-production]', calc)
-        self.assertIn('needs: [validate, collect-production, price-calculation]', tours)
+        self.assertIn('needs: [validate, collect-production, price-calculation, validate-tours]', tours)
+        self.assertIn("needs.validate-tours.result == 'success'", tours)
+        checks, price = validate.split('\n  validate:\n')
+        self.assertIn('  validate-tours:', checks)
+        self.assertNotIn('workflow_run', checks)
+        self.assertIn("inputs.native_receipt_sha256 == ''", checks)
+        for marker in ('seo-offer-image-smoke', 'top500-monthly-plan', 'seasonal-page-gap-plan'):
+            self.assertIn(marker, checks)
+            self.assertNotIn(marker, price)
+        self.assertIn('hotel-monitor-prices-smoke', price)
+        self.assertNotIn('validate-tours', publisher + calc)
+        self.assertNotIn('v2/data/hotel-monitor-prices', calc.split('          scp ', 1)[1] + tours)
         self.assertIn("needs.price-calculation.result == 'success'", tours)
         self.assertIn('steps: *maintenance_steps', tours)
         self.assertIn('steps: &maintenance_steps', calc)
@@ -260,9 +271,9 @@ class ExistingCollectorHook(unittest.TestCase):
         # their metadata on every successful scheduled delivery.
         helpers = production.split('          deliver_shared_helpers \\\n', 1)[1].split('          scp ', 1)[0]
         self.assertEqual(re.findall(r'v2/data/([a-z0-9-]+\.php)', helpers),
-                         ['db-v1.php', 'price-segment-v1.php', 'price-confidence-v1.php', 'price-intelligence-v1.php'])
+                         ['db-v1.php', 'price-segment-v1.php', 'price-confidence-v1.php', 'price-intelligence-v1.php', 'hotel-monitor-prices-v1.php', 'hotel-monitor-prices-read-v1.php'])
         copied = production.split('          scp "${opts[@]}" \\\n', 1)[1].split('          ssh ', 1)[0]
-        for name in ('db-v1.php', 'price-segment-v1.php', 'price-confidence-v1.php', 'price-intelligence-v1.php'):
+        for name in ('db-v1.php', 'price-segment-v1.php', 'price-confidence-v1.php', 'price-intelligence-v1.php', 'hotel-monitor-prices-v1.php', 'hotel-monitor-prices-read-v1.php'):
             self.assertNotIn('v2/data/'+name, copied)
         self.assertIn("if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run'", production)
 
@@ -394,6 +405,8 @@ class ExistingCollectorHook(unittest.TestCase):
                                  ('v2/data/price-segment-v1.php', ROOT),
                                  ('v2/data/price-confidence-v1.php', ROOT),
                                  ('v2/data/price-intelligence-v1.php', ROOT),
+                                 ('v2/data/hotel-monitor-prices-v1.php', ROOT),
+                                 ('v2/data/hotel-monitor-prices-read-v1.php', ROOT),
                                  ('local-tv-source/v2/data/price-observer-v1.php', LOCAL_SOURCE)]:
                 destination = root / path; destination.parent.mkdir(parents=True, exist_ok=True)
                 source = origin / path.removeprefix('local-tv-source/')
