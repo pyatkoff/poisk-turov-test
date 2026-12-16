@@ -2,12 +2,16 @@
   "lane": "search3",
   "last": {
     "deadline_utc": "2026-12-16T07:55:38+00:00",
+    "elapsed_s": 86,
+    "finish_utc": "2026-12-16T07:51:04+00:00",
     "lag_s": 338,
+    "over_budget": false,
+    "result": "search3:e8fe21fbc6905ddcd3adb15e3aae5ffde939786baaec71808b687a0255d2b4e1:16967014161 49729994044 SHA✓ 1589 TVID, 1521 URL, 68 hold. Сброс 42/866 (+20 −3) #5486. 6084 OK. TV108→3 TV502→230 TV1149 #5540. Replay 117. Без live.",
     "run": "worker-5c5fd7c3d874c1d77be21fee431cc1bf",
     "slot": 1797407040,
     "start_utc": "2026-12-16T07:49:38+00:00",
     "started": 1797407378,
-    "status": "running",
+    "status": "done",
     "task": "search3:e8fe21fbc6905ddcd3adb15e3aae5ffde939786baaec71808b687a0255d2b4e1:16967014161"
   },
   "seen": [
@@ -41,7 +45,8 @@
     "e7fc8e2d5a2016b8f50657ddbaba6175da9cb38fb9b34f1c6b5bf8581f75f23b",
     "b94c205bc7eb67aa2d4dd9e9b0ed45076186bd4b16a934805b4ded87b306860c",
     "d4e736715c2ec93d37d5e1ab7a25f8ba4dd3770d32e4d87be5fd2368a5fd724e",
-    "27d77271a44e3cac28ceebb16b7ef0ed239f62c690221e88d45b697a171f0312"
+    "27d77271a44e3cac28ceebb16b7ef0ed239f62c690221e88d45b697a171f0312",
+    "616e8ba9508cadfe026b4c89150f3e15491a82aa7dcd64a452c69b076c0899af"
   ],
   "version": 1
 }
