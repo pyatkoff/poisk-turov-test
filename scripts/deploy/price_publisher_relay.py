@@ -110,7 +110,7 @@ def publication():
     expiry, revision, bundle = sys.argv[1:]
     receipt = env.get('RECEIPT_SHA256', '')
     head = env.get('GITHUB_SHA', '')
-    current = '714404ad63931be0453a2de47bda157c4b1f3a766e7bc3274e8b62f0e81e377e'
+    current = 'f4b7cb63bd791da549d2d37469f7c8aec34c57311f726dd2f09ca66ef1979845'
     previous = 'b98edd14b56400415dc2e621c8cdfc90614ce35a87f0dd7a16597fd6cae8a75a'
     now = int(time.time())
     if not (env.get('GITHUB_RUN_ATTEMPT') == '1'
