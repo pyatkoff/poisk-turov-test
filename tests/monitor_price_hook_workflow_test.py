@@ -226,7 +226,20 @@ class ExistingCollectorHook(unittest.TestCase):
         self.assertNotIn('top500-daily-collector', publisher)
         self.assertNotIn('monitor-price-hook', tours)
         self.assertIn('needs: [validate, collect-production]', calc)
-        self.assertIn('needs: [validate, collect-production, price-calculation]', tours)
+        self.assertIn('needs: [validate, collect-production, price-calculation, validate-tours]', tours)
+        self.assertIn("needs.validate-tours.result == 'success'", tours)
+        checks, price = validate.split('\n  validate:\n')
+        self.assertIn('  validate-tours:', checks)
+        self.assertNotIn('workflow_run', checks)
+        self.assertIn("inputs.native_receipt_sha256 == ''", checks)
+        for marker in ('seo-offer-image-smoke', 'top500-monthly-plan', 'seasonal-page-gap-plan'):
+            self.assertIn(marker, checks)
+            self.assertNotIn(marker, price)
+        self.assertIn('hotel-monitor-prices-smoke', price)
+        for job in (publisher, calc):
+            self.assertNotIn('validate-tours', job.split('\n    steps:', 1)[0])
+            self.assertNotIn('needs.validate-tours', job)
+        self.assertNotIn('v2/data/hotel-monitor-prices', calc.split('          scp ', 1)[1] + tours)
         self.assertIn("needs.price-calculation.result == 'success'", tours)
         self.assertIn('steps: *maintenance_steps', tours)
         self.assertIn('steps: &maintenance_steps', calc)
@@ -260,9 +273,9 @@ class ExistingCollectorHook(unittest.TestCase):
         # their metadata on every successful scheduled delivery.
         helpers = production.split('          deliver_shared_helpers \\\n', 1)[1].split('          scp ', 1)[0]
         self.assertEqual(re.findall(r'v2/data/([a-z0-9-]+\.php)', helpers),
-                         ['db-v1.php', 'price-segment-v1.php', 'price-confidence-v1.php', 'price-intelligence-v1.php'])
+                         ['db-v1.php', 'price-segment-v1.php', 'price-confidence-v1.php', 'price-intelligence-v1.php', 'hotel-monitor-prices-v1.php', 'hotel-monitor-prices-read-v1.php'])
         copied = production.split('          scp "${opts[@]}" \\\n', 1)[1].split('          ssh ', 1)[0]
-        for name in ('db-v1.php', 'price-segment-v1.php', 'price-confidence-v1.php', 'price-intelligence-v1.php'):
+        for name in ('db-v1.php', 'price-segment-v1.php', 'price-confidence-v1.php', 'price-intelligence-v1.php', 'hotel-monitor-prices-v1.php', 'hotel-monitor-prices-read-v1.php'):
             self.assertNotIn('v2/data/'+name, copied)
         self.assertIn("if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run'", production)
 
@@ -394,6 +407,8 @@ class ExistingCollectorHook(unittest.TestCase):
                                  ('v2/data/price-segment-v1.php', ROOT),
                                  ('v2/data/price-confidence-v1.php', ROOT),
                                  ('v2/data/price-intelligence-v1.php', ROOT),
+                                 ('v2/data/hotel-monitor-prices-v1.php', ROOT),
+                                 ('v2/data/hotel-monitor-prices-read-v1.php', ROOT),
                                  ('local-tv-source/v2/data/price-observer-v1.php', LOCAL_SOURCE)]:
                 destination = root / path; destination.parent.mkdir(parents=True, exist_ok=True)
                 source = origin / path.removeprefix('local-tv-source/')
@@ -1188,6 +1203,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                        cycle_deadline=utc(slot + 1800), seconds_to_cutoff_when_finished=1500 - duration,
                        counts=dict(processed=10, logical_processed=10, observations_written=10, failed=0, partial=0),
                        source_counts_usable=True, sql_busy=False)
+            row['collector_run_id'] = 'native-top500:' + hashlib.sha256(row['started_at'].encode()).hexdigest()
             last = max(slot + 1500, finish + 600)
             self.assertEqual(scope['receipt_limits'](row, slot, last - 1),
                              (self.receipt, slot + 1500, finish + 600))
@@ -1221,6 +1237,8 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                        cycle_deadline=utc(slot + 1801), seconds_to_cutoff_when_finished=slot + 1501 - finish,
                        counts=dict(processed=100, logical_processed=125, observations_written=20000, failed=0, partial=0),
                        source_counts_usable=True, sql_busy=False)
+
+        receipt['collector_run_id'] = 'native-top500:' + hashlib.sha256(receipt['started_at'].encode()).hexdigest()
 
         def verify(accepted, *, upstream=observer, recipe=source, terminal=receipt, owner=origin, duplicate=False,
                    policy=None, standing=False, raw=None, change=None):
@@ -1288,6 +1306,12 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         verify(False, recipe=source.replace(self.bundle, '0' * 64))
         verify(False, upstream=dict(observer, run_attempt=2))
         verify(False, recipe=source.replace('checkCollection', 'changedCollection', 1))
+        verify(False, terminal={k: v for k, v in receipt.items() if k != 'collector_run_id'})
+        previous_id = 'native-top500:' + hashlib.sha256(utc(slot - 3600).encode()).hexdigest()
+        verify(False, terminal=dict(receipt, collector_run_id=previous_id))
+        verify(False, terminal=dict(receipt, exit=False))
+        verify(False, terminal=dict(receipt, counts=dict(receipt['counts'], processed=True)))
+        verify(False, terminal=dict(receipt, counts=dict(receipt['counts'], observations_written=1.5)))
         verify(False, terminal=dict(receipt, sql_busy=True))
         verify(False, terminal=dict(receipt, started_at=utc(slot - 1)))
         verify(False, duplicate=True)
@@ -1448,7 +1472,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         env = dict(RECEIPT_SHA256=self.receipt, GITHUB_EVENT_NAME='workflow_run',
                    PRICE_STANDING_SHA256=hashlib.sha256(policy.encode()).hexdigest(),
                    PRICE_STANDING_CUTOFF=str(int(datetime.now(timezone.utc).timestamp()) + 45))
-        def verify(rows, admitted, *, blob_override=None, count=None, queued=()):
+        def verify(rows, admitted, *, blob_override=None, count=None, queued=(), trees=None):
             self.ssh_log.unlink(missing_ok=True)
             reads = self.records.with_suffix('.contents')
             reads.unlink(missing_ok=True)
@@ -1462,7 +1486,9 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             for commit in (base, run_head):
                 for source, digest in expected.items():
                     records[f'repos/{app}/contents/{source}?ref={commit}'] = {'sha': digest}
-            for commit in (observer_sha, current_sha, app2066):
+            for ref, tree in (trees or {}).items():
+                records[f'repos/{app}/git/trees/{ref}'] = tree
+            for commit in (observer_sha, current_sha, app2066, *(trees or {})):
                 records[f'repos/{app}/contents/{observer_path}?ref={commit}'] = {
                     'sha': 'ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39'}
             if blob_override:
@@ -1495,6 +1521,27 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         verify([regression, dict(guard, workflow_id=999999999)], False)
         self.assertFalse(self.records.with_suffix('.contents').exists())
         verify([observed], True)
+        newer = 'd' * 40
+        newer_observer = dict(observed, head_sha=newer)
+        def directory(name, digit):
+            return dict(path=name, type='tree', mode='040000', sha=digit * 40)
+        baseline = [directory('tools','1'), directory('.github','2'), directory('manager3','3')]
+        proposal = [directory('manager3','4'), *baseline[:2]]
+        def inventories(entries, **changes):
+            candidate = dict(sha=newer, truncated=False, tree=entries)
+            return {app2066: dict(sha=app2066, truncated=False, tree=baseline),
+                    newer: dict(candidate, **changes)}
+        trees = inventories(proposal)
+        verify([newer_observer], True, trees=trees)
+        verify([newer_observer], False, trees=trees, queued=[deployment])
+        verify([newer_observer], False, trees=trees, blob_override=(newer,observer_path))
+        verify([dict(newer_observer,actor=dict(identity,id=1))], False, trees=trees)
+        for invalid in (inventories(proposal, truncated=True), inventories(proposal, sha=app2066),
+                        inventories(proposal + [directory('node_modules','5')]),
+                        inventories(proposal + [proposal[0]]), inventories(proposal[:2]),
+                        inventories([dict(proposal[0],type='blob',mode='120000'),*baseline[:2]]),
+                        inventories([proposal[0],directory('tools','6'),baseline[1]])):
+            verify([newer_observer], False, trees=invalid)
         verify([observed], False, queued=[deployment])
         verify([observed], False, blob_override=(app2066, observer_path))
         for field, value in [('actor', dict(identity,id=1)), ('triggering_actor',dict(identity,id=2)),
@@ -1759,8 +1806,13 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         job = dict(run_id=1000,head_sha=self.head,run_attempt=1,name='collect-production',
                    status='completed',conclusion='success')
         tail = dict(job,name='tour-maintenance',status='queued',conclusion=None)
+        checks = dict(tail,name='validate-tours',status='in_progress')
         for sha, jobs, ok in [('0'*40,[job,tail],False),(self.head,[tail],False),
                               (self.head,[job,dict(tail,status='in_progress')],False),
+                              (self.head,[job,dict(checks,run_attempt=2)],False),
+                              (self.head,[job,dict(checks,name='price-calculation')],False),
+                              (self.head,[job,dict(checks,head_sha='0'*40)],False),
+                              (self.head,[job,tail,checks],True),
                               (self.head,[job,tail],True)]:
             data[route+'workflows/346454799/runs?event=schedule&status=in_progress&per_page=2'] = dict(
                 total_count=1,workflow_runs=[dict(row,head_sha=sha)])

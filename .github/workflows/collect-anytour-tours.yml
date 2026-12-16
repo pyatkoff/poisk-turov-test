@@ -154,6 +154,47 @@ on:
         type: string
 
 jobs:
+  validate-tours:
+    if: >-
+      github.event_name == 'pull_request' || github.event_name == 'push' ||
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate daily freshness and full-month TOP500 coverage
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l v2/data/sync-priority-hotels-v1.php >/dev/null
+          php -l v2/data/top500-daily-plan-v1.php >/dev/null
+          php -l v2/data/top500-monthly-plan-v1.php >/dev/null
+          php -l v2/data/top500-daily-collector-v1.php >/dev/null
+          php -l v2/data/seasonal-page-gap-plan-v1.php >/dev/null
+          php tests/seasonal-page-gap-plan-smoke.php --registry
+          php -l tests/top500-daily-plan-smoke.php >/dev/null
+          php -l tests/top500-monthly-plan-smoke.php >/dev/null
+          php -l v2/data/migrate-hotel-media-v1.php >/dev/null
+          php -l tests/seo-offer-image-smoke.php >/dev/null
+          php -l v2/data/top-hotels-v1.php >/dev/null
+          php -l v2/data/build-seo-offer-snapshots-v1.php >/dev/null
+          php -l v2/seo-offer-snapshot-v1.php >/dev/null
+          php tests/top500-daily-plan-smoke.php
+          php tests/top500-monthly-plan-smoke.php
+          php tests/seo-offer-image-smoke.php
+          php tests/top500-anex-namespace-smoke.php
+          grep -Fq "fresh-hours=72 --expires-hours=72" .github/workflows/collect-anytour-tours.yml
+          grep -Fq "'fresh-hours'), 72, 72, 168" v2/data/build-seo-offer-snapshots-v1.php
+          grep -Fq "'expires-hours'), 72, 72, 168" v2/data/build-seo-offer-snapshots-v1.php
+          grep -Fq 'segmentFingerprint' v2/data/build-seo-offer-snapshots-v1.php
+          grep -Fq 'hotelImage' v2/data/build-seo-offer-snapshots-v1.php
+          echo ANYTOUR_TOP500_MONTHLY_TOOLING_OK
+
   validate:
     outputs:
       native_proof: ${{ steps.native_proof.outputs.proof }}
@@ -167,7 +208,8 @@ jobs:
       contents: read
       actions: read
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    # Allow for cold checkout in CI only. Live receipt validation keeps its original deadline.
+    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 6 || 3 }}
     steps:
       - name: Verify original PRICE receipt before the collector lock
         id: native_proof
@@ -300,7 +342,7 @@ jobs:
             # and accept only an exact terminal record, never replay the log to stdout.
             gh api "repos/$repo/actions/jobs/$native_job/logs" --allow-escape-sequences > "$log"
             terminal="$(python3 - "$log" "$slot" <<'PY'
-          import json, re, sys, time
+          import hashlib, json, re, sys, time
           from datetime import datetime
 
           def unique_fields(pairs):
@@ -331,7 +373,11 @@ jobs:
               strict = stamp(row['strict_admission_cutoff'])
               deadline = stamp(row['cycle_deadline'])
               counts = row['counts']
+              collector = 'native-top500:' + hashlib.sha256(row['started_at'].encode()).hexdigest()
               if not (slot <= start < slot + 60 and start <= finish < strict and finish <= now
+                      and row.get('collector_run_id') == collector
+                      and all(type(row.get(key)) is int for key in
+                              ('exit', 'duration_seconds', 'seconds_to_cutoff_when_finished'))
                       and now < max(strict, finish + 600)
                       and strict == start + 1500 and deadline == start + 1800
                       and row['duration_seconds'] == finish - start
@@ -339,6 +385,8 @@ jobs:
                       and row['source_counts_usable'] is True and row['sql_busy'] is False
                       and (row['state'], row['exit']) in (('collected', 0), ('partial', 2))
                       and isinstance(counts, dict)
+                      and all(type(counts.get(key)) is int for key in
+                              ('processed', 'logical_processed', 'observations_written', 'failed', 'partial'))
                       and 0 < counts['processed'] <= 100
                       and counts['logical_processed'] > 0 and counts['observations_written'] > 0
                       and 0 <= counts['failed'] <= counts['processed']
@@ -423,19 +471,11 @@ jobs:
           ref: b84501556a5c04fadd0fd75ceaa61db59f86e5d0
           path: hotel-price-publisher
           persist-credentials: false
-      - name: Validate daily freshness and full-month TOP500 coverage
+      - name: Validate PRICE receipt, calculations and publisher
         if: steps.native_main_validation.outputs.accepted != 'true'
         shell: bash
         run: |
           set -euo pipefail
-          php -l v2/data/sync-priority-hotels-v1.php >/dev/null
-          php -l v2/data/top500-daily-plan-v1.php >/dev/null
-          php -l v2/data/top500-monthly-plan-v1.php >/dev/null
-          php -l v2/data/top500-daily-collector-v1.php >/dev/null
-          php -l v2/data/seasonal-page-gap-plan-v1.php >/dev/null
-          php tests/seasonal-page-gap-plan-smoke.php --registry
-          php -l tests/top500-daily-plan-smoke.php >/dev/null
-          php -l tests/top500-monthly-plan-smoke.php >/dev/null
           php -l v2/data/price-observer-v1.php >/dev/null
           php -l v2/data/hotel-monitor-prices-v1.php >/dev/null
           php -l v2/data/hotel-monitor-prices-read-v1.php >/dev/null
@@ -445,11 +485,8 @@ jobs:
           php -l v2/data/price-intelligence-v1.php >/dev/null
           php -l v2/data/price-intelligence-read-v1.php >/dev/null
           php -l v2/data/migrate-price-daily-exact-v1.php >/dev/null
-          php -l v2/data/migrate-hotel-media-v1.php >/dev/null
           php -l v2/data/rollup-price-daily-exact-v1.php >/dev/null
           php -l tests/price-intelligence-smoke.php >/dev/null
-          php -l tests/seo-offer-image-smoke.php >/dev/null
-          php -l v2/data/top-hotels-v1.php >/dev/null
           php -l v2/data/published-hotels-monitor-v1.php >/dev/null
           php tests/published-hotels-monitor-smoke.php
           php tests/published-expansion20-monitor-smoke.php
@@ -457,19 +494,8 @@ jobs:
           php tests/published-expansion217-monitor-smoke.php
           php tests/published-expansion123-monitor-smoke.php
           php -l v2/data/rollup-price-daily-v1.php >/dev/null
-          php -l v2/data/build-seo-offer-snapshots-v1.php >/dev/null
-          php -l v2/seo-offer-snapshot-v1.php >/dev/null
-          php tests/top500-daily-plan-smoke.php
-          php tests/top500-monthly-plan-smoke.php
           php tests/price-intelligence-smoke.php
-          php tests/seo-offer-image-smoke.php
-          php tests/top500-anex-namespace-smoke.php
-          grep -Fq "fresh-hours=72 --expires-hours=72" .github/workflows/collect-anytour-tours.yml
-          grep -Fq "'fresh-hours'), 72, 72, 168" v2/data/build-seo-offer-snapshots-v1.php
-          grep -Fq "'expires-hours'), 72, 72, 168" v2/data/build-seo-offer-snapshots-v1.php
           grep -Fq 'max_observed_price_exact_comparable_segment' v2/data/price-intelligence-v1.php
-          grep -Fq 'segmentFingerprint' v2/data/build-seo-offer-snapshots-v1.php
-          grep -Fq 'hotelImage' v2/data/build-seo-offer-snapshots-v1.php
           grep -Fq 'picturelink' v2/data/price-observer-v1.php
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-contract.php
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-hook.php
@@ -497,7 +523,7 @@ jobs:
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
           test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = e335c1079055dee6760583797b98f5049fec4ae121fcf3e74766fde9de420ac2
           python3 tests/monitor_price_hook_workflow_test.py
-          echo ANYTOUR_TOP500_MONTHLY_TOOLING_OK
+          echo ANYTOUR_PRICE_TOOLING_OK
 
   collect-production:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run'
@@ -787,6 +813,31 @@ jobs:
             [[ "$actual" == "$expected" ]] || return 1
             verified_blobs[$key]="$actual"
           }
+          verify_app_observer_tree() {
+            local sha="$1" reference=1ac8d1e730470dd1454a61ae138677706f82e75d ref
+            case "$sha" in
+              "$reference"|262a32293263964372d1e559d8c7cc9a3da0717f|ab78e8122c407a2dfde2f0140a35f4c0dc493d49) return 0 ;;
+            esac
+            # The observer runs tools/release_ci_event.js. Retain all of tools,
+            # .github, root files and module resolution paths in the comparison.
+            for ref in "$reference" "$sha"; do
+              [[ -z "${observer_trees[$ref]:-}" ]] || continue
+              local inventory
+              inventory="$(gh api "repos/$app/git/trees/$ref" | jq -ce --arg ref "$ref" '
+                select(.sha == $ref and .truncated == false and (.tree | type == "array"))
+                | .tree | select(length == (map(.path) | unique | length))
+                | select(all(.[]; (.path | type == "string" and length > 0 and (contains("/") | not))
+                    and (.sha | type == "string" and test("^[0-9a-f]{40}$"))))
+                | select(any(.[]; .path == "tools" and .type == "tree" and .mode == "040000")
+                     and any(.[]; .path == ".github" and .type == "tree" and .mode == "040000"))
+                | map([.path,.type,.mode,
+                    (if .type == "tree" and .mode == "040000" and
+                        (.path | IN("docs","tests","assets","manager","manager2","manager3","website"))
+                     then null else .sha end)]) | sort')" || return 1
+              observer_trees[$ref]="$inventory"
+            done
+            [[ "${observer_trees[$sha]}" == "${observer_trees[$reference]}" ]]
+          }
           app_has_no_writers() {
             local runs="$1" checks workflow path sha blob
             # Validate one complete status response before deriving immutable blob checks.
@@ -798,7 +849,7 @@ jobs:
                 and .path == ".github/workflows/release-ci-observer.yml"
                 and .head_branch == "main" and (.head_sha == "262a32293263964372d1e559d8c7cc9a3da0717f"
                     or .head_sha == "ab78e8122c407a2dfde2f0140a35f4c0dc493d49"
-                    or (.head_sha == "1ac8d1e730470dd1454a61ae138677706f82e75d"
+                    or ((.head_sha | type == "string" and length == 40 and test("^[0-9a-f]{40}$"))
                         and .actor.id == 226193297 and .triggering_actor.id == 226193297
                         and .repository.id == 1342493152 and .head_repository.id == 1342493152))
                 and .run_attempt == 1 and .pull_requests == []
@@ -842,6 +893,9 @@ jobs:
             # A linked PR may have advanced. Verify the run SHA and linked PR base.
             while IFS=$'\t' read -r workflow path sha; do
               verify_app_blob "$path" "$sha" "${pins[$workflow]}" || return 1
+              if [[ "$workflow" = 448821500 ]]; then
+                verify_app_observer_tree "$sha" || return 1
+              fi
               if [[ "$workflow" = 340550044 || "$workflow" = 343986842 ]]; then
                 verify_app_blob .github/workflows/ci-change-scope.yml "$sha" bc80641a2ebf7caac4fe7a23eb28e73971cde196 || return 1
               fi
@@ -862,14 +916,14 @@ jobs:
               exit 1
             fi
           }
-          declare -A verified_blobs=()
+          declare -A verified_blobs=() observer_trees=()
           check=0
           while :; do
             (( check += 1 ))
             blocking_status=''
             for status in in_progress queued waiting pending requested; do
               check_queue_deadline
-              # Only the maintenance tail of this same locked revision may overlap.
+              # Only read-only tour checks and queued work from this revision may overlap.
               scheduled=$(gh api "repos/$repo/actions/workflows/346454799/runs?event=schedule&status=$status&per_page=2")
               others=$(jq -er --argjson self "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA" '
                 select((.workflow_runs|type) == "array" and .total_count == (.workflow_runs|length))
@@ -889,6 +943,8 @@ jobs:
                     and ([.jobs[]|select(.name == "collect-production")]|length == 1 and
                         .[0].status == "completed" and .[0].conclusion == "success")
                     and all(.jobs[]; .status == "completed" or
+                        (.name == "validate-tours" and
+                         (.status == "in_progress" or .status == "queued" or .status == "waiting" or .status == "pending")) or
                         (.name == "price-calculation" or .name == "tour-maintenance") and
                         (.status == "queued" or .status == "waiting" or .status == "pending"))' >/dev/null || exit 1
               done
@@ -1081,7 +1137,9 @@ jobs:
             v2/data/db-v1.php \
             v2/data/price-segment-v1.php \
             v2/data/price-confidence-v1.php \
-            v2/data/price-intelligence-v1.php
+            v2/data/price-intelligence-v1.php \
+            v2/data/hotel-monitor-prices-v1.php \
+            v2/data/hotel-monitor-prices-read-v1.php
           scp "${opts[@]}" \
             local-tv-source/v2/data/price-observer-v1.php \
             v2/data/migrate-price-daily-exact-v1.php \
@@ -1172,8 +1230,6 @@ jobs:
             local-tv-source/v2/data/tourvisor-client-v1.php \
             local-tv-source/v2/data/hotel-details-v1.php \
             local-tv-source/v2/data/local-tv-catalog-v1.php \
-            v2/data/hotel-monitor-prices-v1.php \
-            v2/data/hotel-monitor-prices-read-v1.php \
             v2/data/migrate-hotel-media-v1.php \
             v2/data/migrate-collection-attempts-v1.php \
             v2/data/migrate-matrix-collection-v1.php \
@@ -1254,9 +1310,9 @@ jobs:
           "
 
   tour-maintenance:
-    needs: [validate, collect-production, price-calculation]
+    needs: [validate, collect-production, price-calculation, validate-tours]
     if: >-
-      ${{ !cancelled() && needs.validate.result == 'success' && github.run_attempt == '1' &&
+      ${{ !cancelled() && needs.validate-tours.result == 'success' && needs.validate.result == 'success' && github.run_attempt == '1' &&
           ((github.event_name == 'schedule' && needs.collect-production.outputs.route == 'scheduled' &&
             needs.price-calculation.result == 'success' && needs.price-calculation.outputs.record != '') ||
            (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '' && needs.price-calculation.result == 'skipped' &&

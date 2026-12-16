@@ -238,7 +238,7 @@ class IdempotentSharedHelperDelivery(unittest.TestCase):
     concurrency at actual read/rename boundaries; no delivery logic is copied.
     """
     CALLERS = {
-        "collect-anytour-tours.yml": ("db-v1.php", "price-segment-v1.php", "price-confidence-v1.php", "price-intelligence-v1.php"),
+        "collect-anytour-tours.yml": ("db-v1.php", "price-segment-v1.php", "price-confidence-v1.php", "price-intelligence-v1.php", "hotel-monitor-prices-v1.php", "hotel-monitor-prices-read-v1.php"),
         "collect-hotel-details.yml": ("db-v1.php",),
         "build-anytour-hot.yml": ("db-v1.php",),
         "rollup-anytour-prices.yml": ("db-v1.php",),
@@ -414,6 +414,17 @@ finally:
             with self.subTest(workflow=workflow):
                 _, paths, emitter, remote = shared_helper_shell(workflow)
                 self.assertEqual(paths, ["v2/data/" + name for name in names])
+                # Only PRICE ships the monitor pair. Compare every other byte,
+                # including both local and remote path checks.
+                if workflow == "collect-anytour-tours.yml":
+                    for prefix in ("v2/data/", ""):
+                        extra = (f",\n         '{prefix}hotel-monitor-prices-v1.php', "
+                                 f"'{prefix}hotel-monitor-prices-read-v1.php'")
+                        self.assertEqual(emitter.count(extra), 1)
+                        emitter = emitter.replace(extra, "")
+                        if not prefix:
+                            self.assertEqual(remote.count(extra), 1)
+                            remote = remote.replace(extra, "")
                 programs.append((emitter, remote))
                 source = (ROOT / ".github/workflows" / workflow).read_text()
                 for block in re.findall(r"(?m)^          scp [\s\S]*?(?<!\\)\n", source):
