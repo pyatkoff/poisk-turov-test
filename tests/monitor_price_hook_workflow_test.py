@@ -160,8 +160,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = 'e335c1079055dee6760583797b98f5049fec4ae121fcf3e74766fde9de420ac2'
-        self.assertEqual(source.count('ref: b84501556a5c04fadd0fd75ceaa61db59f86e5d0'), 2)
+        expected = 'b98edd14b56400415dc2e621c8cdfc90614ce35a87f0dd7a16597fd6cae8a75a'
+        self.assertEqual(source.count('ref: be0d01d231692066c148b35b62a332b3e7d9ea16'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -191,6 +191,7 @@ class ExistingCollectorHook(unittest.TestCase):
             '7cf430de4f90b2ae67a98b2cd953956fab711da3609b2bd9976373ccb37f9ceb',
             'e44da931d3c37d6f3bac2c78c96bf7d1418129e635f908b30241b3d5e8869319',
             'e335c1079055dee6760583797b98f5049fec4ae121fcf3e74766fde9de420ac2',
+            'b98edd14b56400415dc2e621c8cdfc90614ce35a87f0dd7a16597fd6cae8a75a',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -969,7 +970,7 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
 class NativeWindowRouting(unittest.TestCase):
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = 'e335c1079055dee6760583797b98f5049fec4ae121fcf3e74766fde9de420ac2'
+    bundle = 'b98edd14b56400415dc2e621c8cdfc90614ce35a87f0dd7a16597fd6cae8a75a'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -1298,10 +1299,16 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         # The in-flight observer predates this pin. Its exact recipe must still
         # validate, while an arbitrary replacement must not reach publication.
         pin = next(line for line in source.splitlines(keepends=True) if self.bundle in line)
-        previous = source.replace('06ddac13158b3703d3c337b0fbba6d80facf75bf9f00d3d107ad25ddd3335d67', '4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51')
+        prior_source = source.replace(pin, '')
+        verify(True, recipe=prior_source)
+        prior_pin = next(line for line in prior_source.splitlines(keepends=True)
+                         if 'e335c1079055dee6760583797b98f5049fec4ae121fcf3e74766fde9de420ac2' in line)
+        previous = prior_source.replace('06ddac13158b3703d3c337b0fbba6d80facf75bf9f00d3d107ad25ddd3335d67', '4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51')
         self.assertNotEqual(previous, source)
         verify(True, recipe=previous)
-        verify(True, recipe=previous.replace(pin, ''))
+        verify(True, recipe=previous.replace(prior_pin, ''))
+        # This combination of old timer and new publisher was never registered.
+        verify(False, recipe=source.replace('06ddac13158b3703d3c337b0fbba6d80facf75bf9f00d3d107ad25ddd3335d67', '4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51'))
         verify(False, recipe=source.replace('06ddac13158b3703d3c337b0fbba6d80facf75bf9f00d3d107ad25ddd3335d67', '0' * 64))
         verify(False, recipe=source.replace(self.bundle, '0' * 64))
         verify(False, upstream=dict(observer, run_attempt=2))
@@ -1395,7 +1402,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = '162dfe820e30293378f73bdefe85cdaf54db9587a7179a57cdf4a66ef8f389f2'
+        prior = 'e335c1079055dee6760583797b98f5049fec4ae121fcf3e74766fde9de420ac2'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1435,7 +1442,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         command = json.loads(self.ssh_log.read_text())[-1]
         self.assertIn(f"-lt '{expiry}'", command)
         self.assertIn(f"--native-receipt '{self.receipt}' '{self.head}' '{digest}'", command)
-        previous = '162dfe820e30293378f73bdefe85cdaf54db9587a7179a57cdf4a66ef8f389f2'
+        previous = 'e335c1079055dee6760583797b98f5049fec4ae121fcf3e74766fde9de420ac2'
         self.assertIn(f"""test "$installed_bundle" = '{self.bundle}' || test "$installed_bundle" = '{previous}';""", command)
 
     def test_only_exact_isolated_app_pr_checks_can_run_with_standing_price(self):
