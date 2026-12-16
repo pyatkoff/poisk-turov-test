@@ -1,18 +1,14 @@
 {
   "lane": "price",
   "last": {
-    "deadline_utc": "2026-12-16T06:13:59+00:00",
-    "elapsed_s": 156,
-    "finish_utc": "2026-12-16T06:10:35+00:00",
-    "lag_s": 299,
-    "over_budget": false,
-    "result": "price:1412ec47327e0eecc0396fca366b788ecca86af5:16967249814-16967014161 schedule 49729994044 05:59:04Z +28с TOP500, нет 05:11 XML-only. БД 16.12 08:58:15 d12.12 m16.12 882. 885/234/470. Нет 13–14.12. 49688720082 код 75.",
-    "run": "worker-352d0f67e3817c27c159496fb7bad47f",
-    "slot": 1797400980,
-    "start_utc": "2026-12-16T06:07:59+00:00",
-    "started": 1797401279,
-    "status": "done",
-    "task": "price:1412ec47327e0eecc0396fca366b788ecca86af5:16967249814-16967014161"
+    "deadline_utc": "2026-12-16T12:14:28+00:00",
+    "lag_s": 328,
+    "run": "worker-ace21fc09a3cdfdc614ed851be6023dc",
+    "slot": 1797422580,
+    "start_utc": "2026-12-16T12:08:28+00:00",
+    "started": 1797422908,
+    "status": "running",
+    "task": "price:469df5c12b0da6942c2bc5469580475341f5868c:16995686401-16994292809"
   },
   "seen": [
     "8f1482567d26f86c097635e40bb81fbdc1c18dd2af9b66f425c793febebb96cb",
