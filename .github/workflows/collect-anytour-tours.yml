@@ -341,7 +341,7 @@ jobs:
             # and accept only an exact terminal record, never replay the log to stdout.
             gh api "repos/$repo/actions/jobs/$native_job/logs" --allow-escape-sequences > "$log"
             terminal="$(python3 - "$log" "$slot" <<'PY'
-          import json, re, sys, time
+          import hashlib, json, re, sys, time
           from datetime import datetime
 
           def unique_fields(pairs):
@@ -372,7 +372,11 @@ jobs:
               strict = stamp(row['strict_admission_cutoff'])
               deadline = stamp(row['cycle_deadline'])
               counts = row['counts']
+              collector = 'native-top500:' + hashlib.sha256(row['started_at'].encode()).hexdigest()
               if not (slot <= start < slot + 60 and start <= finish < strict and finish <= now
+                      and row.get('collector_run_id') == collector
+                      and all(type(row.get(key)) is int for key in
+                              ('exit', 'duration_seconds', 'seconds_to_cutoff_when_finished'))
                       and now < max(strict, finish + 600)
                       and strict == start + 1500 and deadline == start + 1800
                       and row['duration_seconds'] == finish - start
@@ -380,6 +384,8 @@ jobs:
                       and row['source_counts_usable'] is True and row['sql_busy'] is False
                       and (row['state'], row['exit']) in (('collected', 0), ('partial', 2))
                       and isinstance(counts, dict)
+                      and all(type(counts.get(key)) is int for key in
+                              ('processed', 'logical_processed', 'observations_written', 'failed', 'partial'))
                       and 0 < counts['processed'] <= 100
                       and counts['logical_processed'] > 0 and counts['observations_written'] > 0
                       and 0 <= counts['failed'] <= counts['processed']

@@ -1203,6 +1203,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                        cycle_deadline=utc(slot + 1800), seconds_to_cutoff_when_finished=1500 - duration,
                        counts=dict(processed=10, logical_processed=10, observations_written=10, failed=0, partial=0),
                        source_counts_usable=True, sql_busy=False)
+            row['collector_run_id'] = 'native-top500:' + hashlib.sha256(row['started_at'].encode()).hexdigest()
             last = max(slot + 1500, finish + 600)
             self.assertEqual(scope['receipt_limits'](row, slot, last - 1),
                              (self.receipt, slot + 1500, finish + 600))
@@ -1236,6 +1237,8 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                        cycle_deadline=utc(slot + 1801), seconds_to_cutoff_when_finished=slot + 1501 - finish,
                        counts=dict(processed=100, logical_processed=125, observations_written=20000, failed=0, partial=0),
                        source_counts_usable=True, sql_busy=False)
+
+        receipt['collector_run_id'] = 'native-top500:' + hashlib.sha256(receipt['started_at'].encode()).hexdigest()
 
         def verify(accepted, *, upstream=observer, recipe=source, terminal=receipt, owner=origin, duplicate=False,
                    policy=None, standing=False, raw=None, change=None):
@@ -1303,6 +1306,12 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         verify(False, recipe=source.replace(self.bundle, '0' * 64))
         verify(False, upstream=dict(observer, run_attempt=2))
         verify(False, recipe=source.replace('checkCollection', 'changedCollection', 1))
+        verify(False, terminal={k: v for k, v in receipt.items() if k != 'collector_run_id'})
+        previous_id = 'native-top500:' + hashlib.sha256(utc(slot - 3600).encode()).hexdigest()
+        verify(False, terminal=dict(receipt, collector_run_id=previous_id))
+        verify(False, terminal=dict(receipt, exit=False))
+        verify(False, terminal=dict(receipt, counts=dict(receipt['counts'], processed=True)))
+        verify(False, terminal=dict(receipt, counts=dict(receipt['counts'], observations_written=1.5)))
         verify(False, terminal=dict(receipt, sql_busy=True))
         verify(False, terminal=dict(receipt, started_at=utc(slot - 1)))
         verify(False, duplicate=True)
