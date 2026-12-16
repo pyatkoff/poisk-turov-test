@@ -1772,8 +1772,13 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         job = dict(run_id=1000,head_sha=self.head,run_attempt=1,name='collect-production',
                    status='completed',conclusion='success')
         tail = dict(job,name='tour-maintenance',status='queued',conclusion=None)
+        checks = dict(tail,name='validate-tours',status='in_progress')
         for sha, jobs, ok in [('0'*40,[job,tail],False),(self.head,[tail],False),
                               (self.head,[job,dict(tail,status='in_progress')],False),
+                              (self.head,[job,dict(checks,run_attempt=2)],False),
+                              (self.head,[job,dict(checks,name='price-calculation')],False),
+                              (self.head,[job,dict(checks,head_sha='0'*40)],False),
+                              (self.head,[job,tail,checks],True),
                               (self.head,[job,tail],True)]:
             data[route+'workflows/346454799/runs?event=schedule&status=in_progress&per_page=2'] = dict(
                 total_count=1,workflow_runs=[dict(row,head_sha=sha)])

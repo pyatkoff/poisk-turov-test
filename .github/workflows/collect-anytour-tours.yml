@@ -888,7 +888,7 @@ jobs:
             blocking_status=''
             for status in in_progress queued waiting pending requested; do
               check_queue_deadline
-              # Only the maintenance tail of this same locked revision may overlap.
+              # Only read-only tour checks and queued work from this revision may overlap.
               scheduled=$(gh api "repos/$repo/actions/workflows/346454799/runs?event=schedule&status=$status&per_page=2")
               others=$(jq -er --argjson self "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA" '
                 select((.workflow_runs|type) == "array" and .total_count == (.workflow_runs|length))
@@ -908,6 +908,8 @@ jobs:
                     and ([.jobs[]|select(.name == "collect-production")]|length == 1 and
                         .[0].status == "completed" and .[0].conclusion == "success")
                     and all(.jobs[]; .status == "completed" or
+                        (.name == "validate-tours" and
+                         (.status == "in_progress" or .status == "queued" or .status == "waiting" or .status == "pending")) or
                         (.name == "price-calculation" or .name == "tour-maintenance") and
                         (.status == "queued" or .status == "waiting" or .status == "pending"))' >/dev/null || exit 1
               done
