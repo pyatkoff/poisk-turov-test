@@ -1,18 +1,14 @@
 {
   "lane": "search3",
   "last": {
-    "deadline_utc": "2026-12-16T16:54:29+00:00",
-    "elapsed_s": 97,
-    "finish_utc": "2026-12-16T16:50:06+00:00",
-    "lag_s": 269,
-    "over_budget": false,
-    "result": "search3:e8fe21fbc6905ddcd3adb15e3aae5ffde939786baaec71808b687a0255d2b4e1:17017809272 49839327859 SHA✓ 1589 TVID 1521 URL 68 HOLD. Даты 50/867 сброс (+2 −5) #5486. Формы 10647 OK. TV108→3 TV502→230 TV1149 #5540. Replay 117. Без live.",
-    "run": "worker-234bd83015196f635b475092c8e177bc",
-    "slot": 1797439440,
-    "start_utc": "2026-12-16T16:48:29+00:00",
-    "started": 1797439709,
-    "status": "done",
-    "task": "search3:e8fe21fbc6905ddcd3adb15e3aae5ffde939786baaec71808b687a0255d2b4e1:17017809272"
+    "deadline_utc": "2026-12-16T17:55:34+00:00",
+    "lag_s": 334,
+    "run": "worker-2051e0ecccf75d606b73bc84ba85ed4f",
+    "slot": 1797443040,
+    "start_utc": "2026-12-16T17:49:34+00:00",
+    "started": 1797443374,
+    "status": "running",
+    "task": "search3:e8fe21fbc6905ddcd3adb15e3aae5ffde939786baaec71808b687a0255d2b4e1:17025908240"
   },
   "seen": [
     "bc0186d46927deaac8628729fdefe9f61d92e0a23442b93cc398599830782473",
