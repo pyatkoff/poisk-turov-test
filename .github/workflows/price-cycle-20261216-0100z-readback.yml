@@ -1,4 +1,4 @@
-name: Read the original state of the PRICE cycle on 2026-12-16 at 01:00 UTC
+name: PRICE timer status after the original journal read
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -11,9 +11,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '7d40c55f60ba6d24f4d698fb855d4ffaa80e139c'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '32fa62871f8d4acbd1e6367ba08ad9f7f6f3b778'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 27
     steps:
       - name: Verify the published cycle has reached a terminal GitHub status
         env:
@@ -21,7 +21,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for run in 49692123864; do
+          for run in 49692123864 49770209782; do
             test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .status)" = completed
           done
       - name: Prepare unchanged server connection and host pin
@@ -50,7 +50,7 @@ jobs:
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
 
-      - name: Read the exact stopped operation under its original journal locks
+      - name: Read the existing timer under a shared lock
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -62,229 +62,140 @@ jobs:
           cat > "$source_file" <<'EXACT_PHP'
           <?php
           declare(strict_types=1);
-          
-          const OPS = '/var/www/anytoour/data/channel-post-operations';
-          const APP = '/var/www/anytoour/data/www/app.anytoour.ru';
-          const BUNDLE = '/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php';
-          const BUNDLE_SHA = 'e335c1079055dee6760583797b98f5049fec4ae121fcf3e74766fde9de420ac2';
-          
-          function requireRead(bool $condition, string $reason): void
-          {
-              if (!$condition) {
-                  throw new RuntimeException($reason);
+
+          const DATA = '/var/www/anytoour/data/www/anytoour.ru/data';
+          const RECEIPTS = '/var/www/anytoour/data/hotel-price-monitor';
+
+          function emit(string $kind, array $fields): void {
+              echo $kind, ' ', json_encode($fields + ['read_at'=>gmdate('c')], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;
+              flush();
+          }
+
+          function verifyInstalledFiles(?string $observedPublisher = null): string {
+              $files = [
+                  'hotel-price-timer-v1.php' => ['06ddac13158b3703d3c337b0fbba6d80facf75bf9f00d3d107ad25ddd3335d67'],
+                  'monitor-price-hook.php' => [
+                      '45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a',
+                      '3e4f565d83660372236485ec628f8bdacd64517381eec6e9e5e5c26726df72e5',
+                      'effa88e89d10dc032d5590ec36665e8eafd11dfc009f490812c16b30bfff400c',
+                      '5f36af7994f125a0484827d54a9f79e3315de5aae5879887805f16227758cff5',
+                      '928ac44999ae000de17df4f23c6ebd8307ad3e9898097247c70bc4ea08f6ac12',
+                      '7ef9ab94482470655f3ef1a0d1ac3c99bc83ae3b862ba1646af91bda16ed32d5',
+                      'add77da5702a16c16227a50f5c49e28a40b382d0a0d579192675bb1eaf516adf',
+                      '39d76213927ea7f8dab0dd92106c19bdc2af7d53f4b0f79558fa3b823afb9200',
+                      '9d30a93c276578942748ff4975e0986f3f56f67de6e9670a956bd11648607f3e',
+                      '5da1fb87b4794641ef829ccce956bdac3d6250bbac0359456a66c4b6ce9a2111',
+                      'e5c2024eee2dc5045526d7370e588b5087dd21acae00c6c774741ce3572656c9',
+                      'dd4b2c4d152016490284530d95a7e23762cd5b4af92650a370e128ae81e58a39',
+                      'a53a482d3f1b50f64e92eae337814ac0c23a2f41f4f7a8c2a261605b507923a8',
+                      'be7ea6fe9ea8f797372df0b75e4fc9924c08cc2ba5447d0ac15c7580d908ea21',
+                      '162dfe820e30293378f73bdefe85cdaf54db9587a7179a57cdf4a66ef8f389f2',
+                      '7cf430de4f90b2ae67a98b2cd953956fab711da3609b2bd9976373ccb37f9ceb',
+                      'e44da931d3c37d6f3bac2c78c96bf7d1418129e635f908b30241b3d5e8869319',
+                      'e335c1079055dee6760583797b98f5049fec4ae121fcf3e74766fde9de420ac2',
+                      'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
+                      '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
+                      '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
+                      '7d2cfb9817073e29fd6fe6df2db1d30eab8704338659c9fbef88d3b837cd56e5',
+                      '6524f98cc24e10124dd59abc45e49cd6aa8bd543dfc5846f0010b39d82e376cd',
+                      '1110931e399e137a6dca721d6812811ad19245492a730599199cb58151edd80d',
+                      '0e6e88cb74051888fa82e64939e7ab7c921c5664c637e6d2e31e2618700fcfbe',
+                      '11c828a299511ae5c7eed277485f5ccb7dbf5e701a574869c11c91c90471fd29',
+                      'dc55e0ab63a097756d30822209691e0a5801f8bc38ecd631dacad907265f9c8d',
+                      'f09f90c34084762c7bbfcca96ed07792b77b9a9ed9dac1d47d521073d46840d8',
+                      'bd7afeb00aeadf74695f2a58f6a8d747e5cfc35aa0388ebe4af798e4f4229cec',
+                      '4ea956d1f470d12db18a8e38b36cdd8f5d8096949544b44dc9716b8e9f4e7dbe',
+                      'bcb2223598a41277faddb814b8db7f8fb3da93ebbf0fe7879736be3ededeca70',
+                      '78fed153c9aa23e43d7f0c2e66b47e0619d693526b56a2c3fd6dd9f2ce8a4464',
+                  ],
+              ];
+              $digests = [];
+              foreach ($files as $name=>$expected) {
+                  $path = DATA.'/'.$name;
+                  clearstatcache(true,$path);
+                  if (realpath($path)!==$path || !is_file($path) || is_link($path))
+                      throw new RuntimeException('installed_file_changed_'.$name);
+                  $digest = hash_file('sha256',$path);
+                  if (!in_array($digest,$expected,true))
+                      throw new RuntimeException('installed_file_changed_'.$name);
+                  $digests[$name] = $digest;
               }
+              $publisher = $digests['monitor-price-hook.php'];
+              if ($observedPublisher!==null && $publisher!==$observedPublisher)
+                  throw new RuntimeException('publisher_changed_during_observation');
+              return $publisher;
           }
-          
-          function readJournalEnd(string $path, int $bound, array &$locks, ?int $expectedBytes = null, bool $tailOnly = false): array
-          {
-              requireRead(realpath($path) === $path && !is_link($path) && is_file($path), 'journal_path_changed');
-              $file = fopen($path, 'rb');
-              requireRead(is_resource($file), 'journal_open_refused');
-              $locks[] = $file;
-              requireRead(flock($file, LOCK_SH | LOCK_NB), 'journal_busy');
-              $before = fstat($file);
-              $named = lstat($path);
-              requireRead(is_array($before) && is_array($named) && $before['size'] > 0, 'journal_stat_invalid');
-              requireRead($tailOnly || ($expectedBytes === null ? $before['size'] <= $bound : $before['size'] === $expectedBytes), 'journal_size_changed');
-              $offset = max(0, $before['size'] - $bound);
-              requireRead(fseek($file, $offset) === 0, 'journal_seek_failed');
-              $raw = stream_get_contents($file, $bound + 1);
-              requireRead(is_string($raw) && strlen($raw) === $before['size'] - $offset && str_ends_with($raw, "\n"), 'journal_read_incomplete');
-              clearstatcache(true, $path);
-              $after = fstat($file);
-              $namedAfter = lstat($path);
-              foreach (['dev', 'ino', 'size', 'mtime', 'ctime'] as $field) {
-                  requireRead(($after[$field] ?? null) === $before[$field] && ($named[$field] ?? null) === $before[$field]
-                      && ($namedAfter[$field] ?? null) === $before[$field], 'journal_identity_changed');
+
+          function readReceipt(string $name): array {
+              $path = RECEIPTS.'/'.$name.'.json';
+              clearstatcache(true,$path);
+              if (realpath($path)!==$path || !is_file($path) || is_link($path)) throw new RuntimeException('bad_receipt_path');
+              $raw = file_get_contents($path,false,null,0,262145);
+              if (!is_string($raw) || strlen($raw)>262144 || !str_ends_with($raw,"\n")) throw new RuntimeException('bad_receipt_bytes');
+              $row = json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+              if (!is_array($row) || !isset($row['started_at'],$row['finished_at'],$row['state'],$row['exit'])) throw new RuntimeException('bad_receipt_fields');
+              return [$row,hash('sha256',$raw)];
+          }
+
+          function utcStamp(string $stamp): int {
+              $value = strtotime($stamp);
+              if ($value===false || gmdate('c',$value)!==$stamp) throw new RuntimeException('bad_native_utc_stamp');
+              return $value;
+          }
+
+          function checkCollection(array $row): array {
+              $keys = ['processed','logical_processed','observations_written','failed','partial'];
+              $counts = [];
+              foreach ($keys as $key) {
+                  $value = $row['result'][$key]??null;
+                  if (!is_int($value) || $value<0) throw new RuntimeException('invalid_collection_counts');
+                  $counts[$key] = $value;
               }
-              $withoutNewline = substr($raw, 0, -1);
-              $lastSeparator = strrpos($withoutNewline, "\n");
-              requireRead($offset === 0 || $lastSeparator !== false, 'journal_line_exceeds_bound');
-              $lastLine = substr($withoutNewline, $lastSeparator === false ? 0 : $lastSeparator + 1);
-              $state = json_decode($lastLine, true, 64, JSON_THROW_ON_ERROR);
-              requireRead(is_array($state), 'journal_record_invalid');
-              return ['record' => $state, 'tail_sha256' => hash('sha256', $lastLine . "\n"), 'read_sha256' => hash('sha256', $raw)];
+              if (!(($row['state']==='collected' && $row['exit']===0 && $counts['failed']===0) || ($row['state']==='partial' && $row['exit']===2 && $counts['failed']>0)))
+                  throw new RuntimeException('native_terminal_state_mismatch');
+              if ($counts['processed']>100 || $counts['partial']>$counts['processed'] || $counts['failed']>$counts['processed']) throw new RuntimeException('invalid_collection_counts');
+              return $counts;
           }
-          
-          
-          function readCollection(?array &$later): array
-          {
-              $path = '/var/www/anytoour/data/hotel-price-monitor/last-collection.json';
-              requireRead(realpath($path) === $path && is_file($path) && !is_link($path), 'collection_file_changed');
-              $raw = file_get_contents($path, false, null, 0, 262145);
-              // A newer file is scheduling evidence only. Never substitute it for the original.
-              if (is_string($raw) && strlen($raw) <= 262144 && hash('sha256', $raw) !== '13983d564080594b45420997862fa19de0d6dde7564a4f0746196fbf294df16c') {
-                  $row = json_decode($raw, true, 32);
-                  $timer = dirname(BUNDLE).'/hotel-price-timer-v1.php';
-                  if (is_array($row) && is_array($row['result'] ?? null)
-                      && in_array([$row['state'] ?? null, $row['exit'] ?? null], [['collected',0],['partial',2]], true)
-                      && realpath($timer) === $timer && is_file($timer)
-                      && hash_file('sha256', $timer) === '06ddac13158b3703d3c337b0fbba6d80facf75bf9f00d3d107ad25ddd3335d67') {
-                      $start = $row['started_at'] ?? null;
-                      $end = $row['finished_at'] ?? null;
-                      if (is_string($start) && is_string($end) && strlen($start) === 25 && strlen($end) === 25
-                          && strtotime($start) > strtotime('2026-12-16T01:48:41+00:00') && strtotime($end) > strtotime($start)
-                          && strtotime($end) <= time() && gmdate('c', strtotime($start)) === $start
-                          && gmdate('c', strtotime($end)) === $end) {
-                          $later = ['started_at'=>$start,'finished_at'=>$end,'sha256'=>hash('sha256', $raw)];
-                      }
-                  }
-              }
-              requireRead(is_string($raw) && strlen($raw) <= 262144
-                  && hash_equals('13983d564080594b45420997862fa19de0d6dde7564a4f0746196fbf294df16c', hash('sha256', $raw)), 'exact_collection_changed');
-              $row = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
-              requireRead(($row['started_at'] ?? null) === '2026-12-16T01:00:01+00:00'
-                  && ($row['finished_at'] ?? null) === '2026-12-16T01:22:05+00:00', 'exact_collection_changed');
-              $gaps = $row['price_gaps'] ?? null;
-              requireRead(is_array($gaps), 'collection_gap_counters_unavailable');
-              $count = $gaps['published_feed_hotels_without_price'] ?? null;
-              $planned = $gaps['published_feed_hotels_in_pass'] ?? null;
-              requireRead(($count === null && $planned === null)
-                  || (is_int($count) && is_int($planned) && $planned >= 0 && $planned <= $count), 'collection_gap_counters_invalid');
-              return ['started_at' => $row['started_at'], 'finished_at' => $row['finished_at'],
-                  'state' => $row['state'], 'feed_gaps_found' => $count, 'feed_gaps_planned' => $planned];
-          }
-          
-          function originalRead(): array
-          {
-              $locks = [];
-              try {
-                  $readStart = hrtime(true);
-                  $parent = readJournalEnd(OPS . '/monitor-price-after-collection-v1.jsonl', 4194304, $locks, null, true);
-                  $journalNs = hrtime(true) - $readStart;
-                  requireRead(realpath(BUNDLE) === BUNDLE && hash_file('sha256', BUNDLE) === BUNDLE_SHA, 'installed_bundle_changed');
-                  $state = $parent['record'];
-                  $cycle = $state['nightly_cycle'] ?? [];
-                  requireRead(($cycle['native_receipt_sha256'] ?? null) === '13983d564080594b45420997862fa19de0d6dde7564a4f0746196fbf294df16c'
-                      && ($cycle['collection_started_at'] ?? null) === '2026-12-16T01:00:01+00:00', 'publisher_cycle_changed');
-                  $fields = ['state','started_at','finished_at','night_date','updated_pairs','unchanged_pairs','held_pairs','scanned_pairs','remaining_unscanned_pairs'];
-                  $pending = $state['pending'] ?? null;
-                  $pendingSummary = null;
-                  $effective = [];
-                  if (is_array($pending)) {
-                      $tv = $pending['tourvisor_hotel_id'] ?? null;
-                      $op = $pending['operation'] ?? null;
-                      requireRead(is_int($tv) && $tv > 0 && is_string($op)
-                          && preg_match('/\Acommercial-monitor-price-h' . $tv . '-[a-f0-9]{64}\z/D', $op) === 1, 'pending_operation_changed');
-                      $pendingSummary = ['tourvisor_hotel_id' => $tv, 'operation' => $op,
-                          'phase' => in_array($pending['phase'] ?? null, ['post_started','feed_started'], true) ? $pending['phase'] : null,
-                          'at' => $pending['at'] ?? null];
-                      $childPath = OPS . '/' . $op . '/receipt.jsonl';
-                      $error = $pending['child_failure']['error'] ?? null;
-                      $pendingSummary['child_error'] = is_string($error) && preg_match('/\A[a-z_]{1,64}\z/D', $error) ? $error : null;
-                      if (is_file($childPath)) {
-                          $readStart = hrtime(true);
-                          $child = readJournalEnd($childPath, 10000000, $locks);
-                          $journalNs += hrtime(true) - $readStart;
-                          $receipt = $child['record'];
-                          requireRead(($receipt['operation'] ?? null) === $op, 'child_operation_changed');
-                          $pendingSummary['child_sha256'] = $child['read_sha256'];
-                          $pendingSummary['child_complete'] = ($receipt['complete'] ?? null) === true;
-                          foreach ($receipt['posts'] ?? [] as $post) {
-                              $platform = $post['plan']['platform'] ?? null;
-                              $stage = $post['state'] ?? null;
-                              if (in_array($platform, ['telegram','max'], true)) {
-                                  $pendingSummary['post_phases'][$platform] = in_array($stage, ['edit_started','provider_response_recorded','text_edit_returned','confirmed'], true) ? $stage : null;
-                              }
-                          }
-                      }
-                  }
-                  $writerStart = strtotime($cycle['started_at'] ?? '');
-                  requireRead($writerStart !== false && $writerStart >= strtotime('2026-12-16T01:22:05+00:00')
-                      && $writerStart <= strtotime('2026-12-16T01:48:41+00:00'), 'publisher_started_outside_run');
-                  foreach ($state['completed'] ?? [] as $tv => $event) {
-                      $time = is_string($event['at'] ?? null) ? strtotime($event['at']) : false;
-                      if ($time !== false && $time >= $writerStart && $time <= time()
-                          && is_int($tv) && $tv > 0) {
-                          $effective[] = $tv;
-                      }
-                  }
-                  sort($effective);
-                  $batch = $state['feed_batch'] ?? null;
-                  $batchSummary = null;
-                  if (is_array($batch)) {
-                      $batchSummary = ['ids' => array_keys($batch['pairs'] ?? []),
-                          'phase' => ($batch['started'] ?? null) === null ? 'awaiting_feed_write' : 'awaiting_feed_readback'];
-                  }
-                  // A later collection can replace last-collection.json. Report only
-                  // journal evidence for the bound cycle before checking that mutable file.
-                  $journal = [
-                      'journal_read_us' => intdiv($journalNs, 1000),
-                      'scope' => 'journal_only', 'delivery_confirmed' => false,
-                      'receipt_sha256' => $cycle['native_receipt_sha256'],
-                      'journal_tail_sha256' => $parent['tail_sha256'],
-                      'cycle' => array_intersect_key($cycle, array_flip($fields)),
-                      'pending' => $pendingSummary, 'batch' => $batchSummary,
-                      'held' => array_values(array_intersect([66860,68661], array_keys($state['holds'] ?? []))),
-                      'server_writes' => 0, 'provider_calls' => 0,
-                  ];
-                  echo 'PRICE_JOURNAL_ONLY ', json_encode($journal, JSON_THROW_ON_ERROR), PHP_EOL;
-                  $feeds = [];
-                  foreach (['telegram','max','all'] as $name) {
-                      $file = APP . '/feed/hotel-posts-' . $name . '.xml';
-                      requireRead(realpath($file) === $file && is_file($file) && filesize($file) <= 4000000, 'feed_path_changed');
-                      $feeds[$name] = hash_file('sha256', $file);
-                      requireRead(is_string($feeds[$name]), 'feed_read_failed');
-                  }
-                  try {
-                      $later = null;
-                      $collection = readCollection($later);
-                  } catch (RuntimeException $e) {
-                      if (in_array($e->getMessage(), ['exact_collection_changed','collection_file_changed'], true)) {
-                          // Only the current files, never evidence of delivery by this cycle.
-                          echo 'PRICE_CYCLE_FEEDS ', json_encode([
-                              'receipt_sha256'=>$journal['receipt_sha256'],
-                              'journal_tail_sha256'=>$journal['journal_tail_sha256'],
-                              'feed_sha256'=>$feeds, 'checked_at'=>gmdate('c'), 'later_timer'=>$later,
-                              'delivery_confirmed'=>false, 'server_writes'=>0, 'provider_calls'=>0,
-                          ], JSON_THROW_ON_ERROR), PHP_EOL;
-                      }
-                      throw $e;
-                  }
-                  $priorBatch = [];
-                  foreach ([] as $tv) {
-                      $event = $state['completed'][$tv] ?? null;
-                      if (!is_array($event)) continue;
-                      $op = $event['operation'] ?? null;
-                      $feedOp = $event['feed_operation'] ?? null;
-                      $at = $event['at'] ?? null;
-                      requireRead(is_string($op) && is_string($feedOp) && is_string($at), 'prior_batch_event_unreadable');
-                      $priorBatch[$tv] = ['at' => $at, 'post_operation_sha256' => hash('sha256', $op),
-                          'feed_operation_sha256' => hash('sha256', $feedOp)];
-                  }
-                  return ['ok' => true, 'checked_at' => gmdate('c'), 'journal_tail_sha256' => $parent['tail_sha256'],
-                      'cycle' => array_intersect_key($cycle, array_flip($fields)), 'pending' => $pendingSummary, 'batch' => $batchSummary,
-                      'feed_confirmed_since_writer_start' => $effective, 'prior_batch_latest_completion' => $priorBatch, 'feed_sha256' => $feeds, 'collection' => $collection,
-                      'original_tv66860_hold' => in_array(($state['holds'][66860]['reason'] ?? null), ['partial_write_or_readback_unavailable','unconfirmed_provider_attempt_unchanged'], true),
-                      'original_tv2591_hold' => in_array(($state['holds'][2591]['reason'] ?? null), ['partial_write_or_readback_unavailable','unconfirmed_provider_attempt_unchanged'], true),
-                      'original_tv73257_hold' => in_array(($state['holds'][73257]['reason'] ?? null), ['partial_write_or_readback_unavailable','unconfirmed_provider_attempt_unchanged'], true),
-                      'server_writes' => 0, 'provider_calls' => 0];
-              } finally {
-                  foreach (array_reverse($locks) as $lock) {
-                      fclose($lock);
-                  }
-              }
-          }
-          
-          if (PHP_SAPI !== 'cli') {
-              exit(2);
-          }
+
           try {
-              $result = originalRead();
-              echo 'PRICE_CYCLE_ORIGINAL_STATE ', json_encode($result, JSON_THROW_ON_ERROR), PHP_EOL;
-          } catch (RuntimeException $error) {
-              $reason = $error->getMessage();
-              echo 'PRICE_CYCLE_ORIGINAL_STOP ', preg_match('/\A[a-z_]+\z/D', $reason) ? $reason : 'read_failed', PHP_EOL;
-              exit(2);
-          } catch (Throwable) {
-              echo "PRICE_CYCLE_ORIGINAL_STOP evidence_unavailable\n";
+              $publisher = verifyInstalledFiles('e335c1079055dee6760583797b98f5049fec4ae121fcf3e74766fde9de420ac2');
+              $lock = RECEIPTS.'/timer.lock';
+              if (realpath($lock)!==$lock || !is_file($lock)) throw new RuntimeException();
+              $handle = fopen($lock,'rb');
+              if (!$handle) throw new RuntimeException();
+              $deadline = time()+1400;
+              while (!flock($handle,LOCK_SH|LOCK_NB)) {
+                  if (time()>=$deadline) throw new RuntimeException();
+                  sleep(5);
+              }
+              try {
+                  [$recent,$checkHash] = readReceipt('last-check');
+                  [$row,$hash] = readReceipt('last-collection');
+              } finally {
+                  flock($handle,LOCK_UN);
+              }
+              $start = utcStamp($row['started_at']);
+              $end = utcStamp($row['finished_at']);
+              $check = utcStamp($recent['started_at']);
+              $stop = utcStamp($recent['finished_at']);
+              if ($start%900>=60 || $start>=$end || $end>time() || $check<$start || $check>$stop || $stop>time()
+                  || ($check===$start && $hash!==$checkHash) || ($check>$start && ($check<$end || $recent['state']!=='recent' || $recent['exit']!==0)))
+                  throw new RuntimeException();
+              checkCollection($row);
+              verifyInstalledFiles($publisher);
+              $next = max(intdiv($start,900)*900+3600,(intdiv($end+2100,900)+1)*900);
+              emit('PRICE_TIMER_STATUS',['started_at'=>$row['started_at'],'finished_at'=>$row['finished_at'],
+                  'sha256'=>$hash,'last_check'=>$recent['started_at'],'next'=>gmdate('c',$next),
+                  'server_writes'=>0,'provider_calls'=>0,'publication_authorized'=>false]);
+          } catch (Throwable $error) {
+              echo "PRICE_TIMER_UNAVAILABLE\n";
               exit(2);
           }
           EXACT_PHP
-          printf '%s  %s\n' '7c5f39b3051938fe8e51aefedc49a30de04ab28de430d45ce01b4dc5b4d9538a' "$source_file" | sha256sum --check --status
+          printf '%s  %s\n' 'b77e4bc5cd107286ebf2283c7d5aa2a78886fb6f61406d16d02e6548663a69f9' "$source_file" | sha256sum --check --status
           php -l "$source_file" >/dev/null
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=2)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'exec timeout 50 /usr/bin/php -d display_errors=0 -d log_errors=0' < "$source_file"
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'exec timeout 1450 /usr/bin/php -d display_errors=0 -d log_errors=0' < "$source_file"
       - name: Remove runner-local connection material and source copy
         if: always()
         shell: bash
