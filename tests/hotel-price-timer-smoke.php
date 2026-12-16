@@ -37,4 +37,19 @@ timer_check(hotel_price_timer_result(0,'TOP500_MONTHLY_BUSY')['state']==='busy',
 timer_check(hotel_price_timer_result(0,'TOP500_MONTHLY_RECENT idle_minutes=35')['state']==='recent','healthy schedule skipped');
 foreach ([[0,''],[2,'TOP500_MONTHLY_BUSY'],[0,$done."\n".$done],[255,$done]] as [$code,$log])
     timer_check(hotel_price_timer_result($code,$log)['state']==='failed','unknown or contradictory outcome');
+foreach ([0=>'exited_zero',124=>'timeout_exit_124',2=>'nonzero',-1=>'command_error'] as $exit=>$expected) {
+    $calls = 0;
+    $run = static function(array $command) use (&$calls,$exit):array {
+        ++$calls;
+        timer_check($command===['/usr/bin/timeout','100',PHP_BINARY,__FILE__,'--prepare-journal'],'prepare only');
+        if ($exit===-1) throw new RuntimeException('private detail');
+        return [$exit,'private detail'];
+    };
+    $sample=hotel_price_timer_prepare(__FILE__,gmdate('c',$slot),$run);
+    timer_check($calls===1 && $sample['outcome']===$expected && $sample['elapsed_ms']>=0,'one preparation');
+    timer_check($sample['tick_at']===gmdate('c',$slot) && $sample['exit']===($exit===-1?null:$exit),'bind tick');
+    timer_check(!str_contains(json_encode($sample),'private detail') && !isset($sample['result']),'no raw output or receipt');
+}
+$missing=hotel_price_timer_prepare(__FILE__.'.missing',gmdate('c',$slot),static function(){throw new LogicException('must not start');});
+timer_check($missing['outcome']==='unavailable' && $missing['exit']===null,'no fallback collection');
 echo "HOTEL_PRICE_TIMER_OK\n";
