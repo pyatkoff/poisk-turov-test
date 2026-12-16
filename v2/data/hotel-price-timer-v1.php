@@ -99,47 +99,6 @@ function hotel_price_timer_collector_command(string $data): array
     ];
 }
 
-// Keep only a bounded preparation status. No publisher payload enters the timer files.
-function hotel_price_timer_preparation_status(int $exit, string $output): ?string
-{
-    $prefix = 'MONITOR_POST_FEED_RESULT=';
-    if ($exit !== 0 || strlen($output) > 65536 || !str_starts_with($output, $prefix)) return null;
-    $row = json_decode(substr($output, strlen($prefix)), true, 16);
-    if (!is_array($row) || ($row['ok'] ?? null) !== true
-        || ($row['mode'] ?? null) !== 'existing_monitor_post_feed_hook'
-        || ($row['updates'] ?? null) !== []) return null;
-    foreach (['supplier_calls','new_posts','site_writes','updated_pairs','scanned_pairs'] as $key) {
-        if (($row[$key] ?? null) !== 0) return null;
-    }
-    $state = $row['journal_preparation'] ?? null;
-    return in_array($state, ['current','prepared','changed','unavailable'], true) ? $state : null;
-}
-
-// Diagnostic only. Exit zero does not prove a reusable journal or grant a write.
-function hotel_price_timer_prepare(string $publisher, string $tick, callable $run): array
-{
-    $started = gmdate('c');
-    $clock = hrtime(true);
-    $exit = null;
-    $status = null;
-    $outcome = 'unavailable';
-    if (realpath($publisher) === $publisher && is_file($publisher)) {
-        try {
-            [$exit,$output] = $run(['/usr/bin/timeout','100',PHP_BINARY,$publisher,'--prepare-journal']);
-            $status = hotel_price_timer_preparation_status($exit, $output);
-            $outcome = match ($exit) {
-                0 => 'exited_zero',
-                124 => 'timeout_exit_124',
-                default => 'nonzero',
-            };
-        } catch (RuntimeException) {
-            $outcome = 'command_error';
-        }
-    }
-    return ['tick_at'=>$tick, 'started_at'=>$started, 'finished_at'=>gmdate('c'),
-            'elapsed_ms'=>intdiv(hrtime(true)-$clock,1000000), 'exit'=>$exit, 'outcome'=>$outcome, 'preparation_status'=>$status];
-}
-
 function hotel_price_timer_main(array $args): int
 {
     if (count($args)!==2 || !in_array($args[1],['--install','--status','--tick'],true)) return 2;
@@ -151,7 +110,7 @@ function hotel_price_timer_main(array $args): int
     if ($args[1] === '--status') {
         $current=hotel_price_timer_crontab();
         $out=['registered'=>hotel_price_timer_proposed_cron($current,$entry)===$current];
-        foreach (['last-check','last-collection','last-error','last-preparation'] as $name) {
+        foreach (['last-check','last-collection','last-error'] as $name) {
             $path=$dir.'/'.$name.'.json';
             $out[$name]=is_file($path)?json_decode(file_get_contents($path),true,32,JSON_THROW_ON_ERROR):null;
         }
@@ -202,12 +161,15 @@ function hotel_price_timer_main(array $args): int
     if (isset($receipt['result'])) hotel_price_timer_save($dir.'/last-collection.json',$receipt);
     if (in_array($receipt['state'],['failed','partial'],true)) hotel_price_timer_save($dir.'/last-error.json',$receipt);
     if ($receipt['state'] === 'recent') {
-        // Preparation is optional. Never replace a collector receipt with its outcome.
-        try {
-            $sample = hotel_price_timer_prepare($data.'/monitor-price-hook.php', $started, 'hotel_price_timer_command');
-            hotel_price_timer_save($dir.'/last-preparation.json', $sample);
-        } catch (RuntimeException) {
-            // Failure to record diagnostics cannot retry collection or the publisher.
+        // Prepare the existing writer before the next collection. Failure to
+        // prepare leaves the original publisher's full journal read available.
+        $publisher = $data.'/monitor-price-hook.php';
+        if (realpath($publisher) === $publisher && is_file($publisher)) {
+            try {
+                hotel_price_timer_command(['/usr/bin/timeout','100',PHP_BINARY,$publisher,'--prepare-journal']);
+            } catch (RuntimeException) {
+                // Timer results and retries belong to the collector.
+            }
         }
     }
     return in_array($receipt['state'],['failed','partial'],true)?1:0;
