@@ -128,7 +128,7 @@ class ExistingCollectorHook(unittest.TestCase):
         checkout = checkout.split('\n      - ', 1)[0]
         self.assertIn('          sparse-checkout-cone-mode: false', checkout.splitlines())
         paths = re.findall(r'^            (/[^\n]+)$', checkout.split('sparse-checkout: |\n')[1], re.M)
-        self.assertEqual(len(set(paths)), 13)
+        self.assertEqual(len(set(paths)), 14)
         for path in paths:
             self.assertRegex(path, r'^/tools/direct_demand/operations/[a-z0-9-]+\.(php|py|json|json\.gz)$')
 
@@ -160,8 +160,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = '3ac289ebbfc7a37b5e8ed46ea8d9463b04f607c8d6e7e4ca14571a22f3e69554'
-        self.assertEqual(source.count('ref: 097babfb66e2eb9e4a146617199c13f0155ca3d6'), 2)
+        expected = '7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9'
+        self.assertEqual(source.count('ref: eaab206103085542dcf922184e75d5dc28a8e55c'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -195,6 +195,7 @@ class ExistingCollectorHook(unittest.TestCase):
             '714404ad63931be0453a2de47bda157c4b1f3a766e7bc3274e8b62f0e81e377e',
             'f4b7cb63bd791da549d2d37469f7c8aec34c57311f726dd2f09ca66ef1979845',
             '3ac289ebbfc7a37b5e8ed46ea8d9463b04f607c8d6e7e4ca14571a22f3e69554',
+            '7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -973,7 +974,7 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
 class NativeWindowRouting(unittest.TestCase):
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = '3ac289ebbfc7a37b5e8ed46ea8d9463b04f607c8d6e7e4ca14571a22f3e69554'
+    bundle = '7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -1303,6 +1304,9 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         # validate, while an arbitrary replacement must not reach publication.
         pin = next(line for line in source.splitlines(keepends=True) if self.bundle in line)
         prior_source = source.replace(pin, '')
+        verify(True, recipe=prior_source)
+        previous_split_pin = next(line for line in prior_source.splitlines(keepends=True) if '3ac289ebbfc7a37b5e8ed46ea8d9463b04f607c8d6e7e4ca14571a22f3e69554' in line)
+        prior_source = prior_source.replace(previous_split_pin, '')
         verify(True, recipe=prior_source)
         previous_clock_pin = next(line for line in prior_source.splitlines(keepends=True) if 'f4b7cb63bd791da549d2d37469f7c8aec34c57311f726dd2f09ca66ef1979845' in line)
         prior_source = prior_source.replace(previous_clock_pin, '')
