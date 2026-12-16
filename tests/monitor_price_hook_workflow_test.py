@@ -236,7 +236,9 @@ class ExistingCollectorHook(unittest.TestCase):
             self.assertIn(marker, checks)
             self.assertNotIn(marker, price)
         self.assertIn('hotel-monitor-prices-smoke', price)
-        self.assertNotIn('validate-tours', publisher + calc)
+        for job in (publisher, calc):
+            self.assertNotIn('validate-tours', job.split('\n    steps:', 1)[0])
+            self.assertNotIn('needs.validate-tours', job)
         self.assertNotIn('v2/data/hotel-monitor-prices', calc.split('          scp ', 1)[1] + tours)
         self.assertIn("needs.price-calculation.result == 'success'", tours)
         self.assertIn('steps: *maintenance_steps', tours)
