@@ -1092,6 +1092,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                      path='.github/workflows/retired-domain-guard.yml')
         visual = dict(regression, id=48977882878, workflow_id=343986842, path=visual_path)
         observer_sha = '262a32293263964372d1e559d8c7cc9a3da0717f'
+        current_sha = 'ab78e8122c407a2dfde2f0140a35f4c0dc493d49'
         observer_path = '.github/workflows/release-ci-observer.yml'
         observer = dict(regression, id=49569384163, event='workflow_run', workflow_id=448821500,
                         head_branch='main', head_sha=observer_sha, path=observer_path, run_attempt=1,
@@ -1114,8 +1115,9 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             for commit in (base, run_head):
                 for source, digest in expected.items():
                     records[f'repos/{app}/contents/{source}?ref={commit}'] = {'sha': digest}
-            records[f'repos/{app}/contents/{observer_path}?ref={observer_sha}'] = {
-                'sha': 'ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39'}
+            for commit in (observer_sha, current_sha):
+                records[f'repos/{app}/contents/{observer_path}?ref={commit}'] = {
+                    'sha': 'ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39'}
             if blob_override:
                 commit, source = blob_override
                 records[f'repos/{app}/contents/{source}?ref={commit}'] = {'sha': '0' * 40}
@@ -1128,8 +1130,8 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                     self.assertIn(f"PRICE_ISOLATED_APP_TESTS_OK run_id={row['id']}", result.stdout)
                 required = set()
                 for row in (*rows, *queued):
-                    if row == observer:
-                        required.add((observer_path, observer_sha))
+                    if row['workflow_id'] == 448821500:
+                        required.add((observer_path, row['head_sha']))
                     else:
                         for commit in (base, run_head):
                             required.add((row['path'], commit))
@@ -1137,6 +1139,13 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                                 required.add((scope, commit))
                 self.assertCountEqual(reads.read_text().splitlines(), [
                     f'repos/{app}/contents/{source}?ref={commit}' for source, commit in required])
+        current = dict(observer, id=49670114307, head_sha=current_sha)
+        verify([current], True)
+        verify([current], False, queued=[deployment])
+        verify([current], False, blob_override=(current_sha, observer_path))
+        verify([dict(current, run_attempt=2)], False)
+        verify([dict(current, event='push')], False)
+        verify([dict(current, head_sha='0' * 40)], False)
         verify([observer], True)
         verify([regression, observer], True, queued=[visual])
         verify([observer], False, queued=[deployment])

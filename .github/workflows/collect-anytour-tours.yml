@@ -786,11 +786,12 @@ jobs:
             # Validate one complete status response before deriving immutable blob checks.
             # Empty output is valid only for an explicitly empty queue.
             checks="$(jq -er --arg app "$app" '
-              # This exact APP tree includes the reviewed observer and all its JS dependencies.
+              # Pin the read-only CI observer and its JS dependencies to reviewed APP trees.
               def observer:
                 .event == "workflow_run" and .workflow_id == 448821500
                 and .path == ".github/workflows/release-ci-observer.yml"
-                and .head_branch == "main" and .head_sha == "262a32293263964372d1e559d8c7cc9a3da0717f"
+                and .head_branch == "main" and (.head_sha == "262a32293263964372d1e559d8c7cc9a3da0717f"
+                    or .head_sha == "ab78e8122c407a2dfde2f0140a35f4c0dc493d49")
                 and .run_attempt == 1 and .pull_requests == []
                 and .actor.login == "pyatkoff" and .triggering_actor.login == "pyatkoff";
               def pr:
