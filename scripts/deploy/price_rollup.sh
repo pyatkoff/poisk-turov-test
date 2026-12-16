@@ -26,4 +26,8 @@ daily="$1/rollup-price-daily-v1.php"
 exact="$1/rollup-price-daily-exact-v1.php"
 [[ -f "$daily" && ! -L "$daily" && -f "$exact" && ! -L "$exact" ]] || exit 65
 printf '%s  %s\n' "$5" "$daily" "$6" "$exact" | sha256sum --check --strict --status || exit 65
-run_price_rollup "$1" "$2" </dev/null
+# Only the parent lock owner reads this result. Child output stays on the log stream.
+status=0
+run_price_rollup "$1" "$2" </dev/null >&3 3>&- || status=$?
+printf 'v1:%s:%s:%s:%s:%s:%s\n' "$3" "$4" "$2" "$5" "$6" "$status"
+exit "$status"

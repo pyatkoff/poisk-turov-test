@@ -509,8 +509,10 @@ jobs:
     concurrency:
       group: anytour-scheduled-tour-collector
       cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
-    # Existing collection (25 min) plus one bounded post-maintenance cycle and setup.
+    outputs:
+      route: ${{ steps.maintenance.outputs.route }}
     timeout-minutes: 65
     steps:
       - name: Route PRICE and tour maintenance under the existing lock
@@ -521,6 +523,8 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_RUN_ATTEMPT" == 1 ]] || exit 1
+          # Automatic routes must derive the receipt from their original source.
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch || -z "$REQUESTED_RECEIPT" ]] || exit 1
           case "$GITHUB_EVENT_NAME" in
             workflow_run) route=price ;;
             schedule) route=scheduled ;;
@@ -756,11 +760,13 @@ jobs:
             [[ "$authority_revision" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
             content_updated="$(gh api "repos/$app/issues/1566" --jq .updated_at)"
             # Keep approved one-shot windows usable while the installed publisher is switched.
-            legacy="$(jq -er --arg receipt "$RECEIPT_SHA256" --arg updated "$content_updated" --arg workflow "$GITHUB_SHA" \
+            legacy="$(jq -er --arg event "$GITHUB_EVENT_NAME" --arg receipt "$RECEIPT_SHA256" --arg updated "$content_updated" --arg workflow "$GITHUB_SHA" \
                 --arg bundle "$bundle_sha" --arg previous "$previous_bundle_sha" '
               select(.user.login == "pyatkoff") | .body | split("\n")
               | map(select(startswith("PRICE_NATIVE_WINDOW ")) | ltrimstr("PRICE_NATIVE_WINDOW ") | fromjson)
-              | last | select(.purpose == "native-top500-price" and .receipt_sha256 == $receipt and .content_issue_updated_at == $updated
+              | last
+              | select($event != "schedule" or (has("observer_run_id") | not))
+              | select(.purpose == "native-top500-price" and .receipt_sha256 == $receipt and .content_issue_updated_at == $updated
                   and .workflow_sha == $workflow and (.bundle_sha256 == $bundle or .bundle_sha256 == $previous)
                   and (.app_sha | test("^[0-9a-f]{40}$")))
               | [.expires_at, .bundle_sha256] | @tsv' <<< "$handoff")"
@@ -772,7 +778,7 @@ jobs:
           verify_feed_permit
           now="$(date -u +%s)"
           (( expiry > now && expiry <= now + max_window ))
-          # Cache only successful immutable blob proofs within one queue scan.
+          # Reuse only successful commit/path proofs during this publisher invocation.
           verify_app_blob() {
             local path="$1" sha="$2" expected="$3" actual
             local key="$sha:$path"
@@ -791,7 +797,10 @@ jobs:
                 .event == "workflow_run" and .workflow_id == 448821500
                 and .path == ".github/workflows/release-ci-observer.yml"
                 and .head_branch == "main" and (.head_sha == "262a32293263964372d1e559d8c7cc9a3da0717f"
-                    or .head_sha == "ab78e8122c407a2dfde2f0140a35f4c0dc493d49")
+                    or .head_sha == "ab78e8122c407a2dfde2f0140a35f4c0dc493d49"
+                    or (.head_sha == "1ac8d1e730470dd1454a61ae138677706f82e75d"
+                        and .actor.id == 226193297 and .triggering_actor.id == 226193297
+                        and .repository.id == 1342493152 and .head_repository.id == 1342493152))
                 and .run_attempt == 1 and .pull_requests == []
                 and .actor.login == "pyatkoff" and .triggering_actor.login == "pyatkoff";
               def pr:
@@ -817,7 +826,8 @@ jobs:
               else error("invalid APP queue") end' <<< "$runs")" || return 1
             [[ -n "$checks" ]] || return 0
             [[ -n "$standing" ]] || return 1
-            # A linked PR may have advanced. Verify the run SHA and linked PR base.
+            # Reject unknown workflows across the whole response before fetching files.
+            local -A pins=()
             while IFS=$'\t' read -r workflow path sha; do
               case "$workflow:$path" in
                 448821500:.github/workflows/release-ci-observer.yml) blob=ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39 ;;
@@ -827,32 +837,75 @@ jobs:
                 348353174:.github/workflows/retired-domain-guard.yml) blob=fa0391596dde3f8a39e734d2e71d1fdb4597633a ;;
                 *) return 1 ;;
               esac
-              verify_app_blob "$path" "$sha" "$blob" || return 1
+              pins[$workflow]="$blob"
+            done <<< "$checks"
+            # A linked PR may have advanced. Verify the run SHA and linked PR base.
+            while IFS=$'\t' read -r workflow path sha; do
+              verify_app_blob "$path" "$sha" "${pins[$workflow]}" || return 1
               if [[ "$workflow" = 340550044 || "$workflow" = 343986842 ]]; then
                 verify_app_blob .github/workflows/ci-change-scope.yml "$sha" bc80641a2ebf7caac4fe7a23eb28e73971cde196 || return 1
               fi
             done <<< "$checks"
             jq -r '.workflow_runs[] | "PRICE_ISOLATED_APP_TESTS_OK run_id=\(.id)"' <<< "$runs"
           }
+          # Include retries after the first busy response, exclude initial checks.
+          wait_start=''
+          report_app_wait() {
+            local elapsed=0
+            if [[ -n "$wait_start" ]]; then elapsed=$(( SECONDS - wait_start )); fi
+            echo "PRICE_APP_WAIT_END outcome=$1 retries=$((check - 1)) elapsed_s=$elapsed"
+          }
+          check_queue_deadline() {
+            now="$(date -u +%s)"
+            if (( now >= expiry )); then
+              report_app_wait expired
+              exit 1
+            fi
+          }
+          declare -A verified_blobs=()
           check=0
           while :; do
             (( check += 1 ))
-            declare -A verified_blobs=()
             blocking_status=''
             for status in in_progress queued waiting pending requested; do
-              if ! gh api "repos/$repo/actions/workflows/346454799/runs?event=schedule&status=$status&per_page=2" | jq -e --argjson self "$GITHUB_RUN_ID" '
-                .total_count == (.workflow_runs | length) and all(.workflow_runs[]; .id == $self)' >/dev/null; then
+              check_queue_deadline
+              # Only the maintenance tail of this same locked revision may overlap.
+              scheduled=$(gh api "repos/$repo/actions/workflows/346454799/runs?event=schedule&status=$status&per_page=2")
+              others=$(jq -er --argjson self "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA" '
+                select((.workflow_runs|type) == "array" and .total_count == (.workflow_runs|length))
+                | [.workflow_runs[] | select(.id != $self)]
+                | select(all(.[]; .workflow_id == 346454799 and .event == "schedule" and
+                    .head_branch == "main" and .head_sha == $sha and .run_attempt == 1 and
+                    .status == "in_progress" and (.id|tostring|test("^[1-9][0-9]+$"))))
+                | map(.id) | join(" ")' <<< "$scheduled") || {
                 echo "PRICE_SCHEDULED_RUN_CHECK_STOP status=$status"
                 exit 1
-              fi
+              }
+              for other in $others; do
+                gh api "repos/$repo/actions/runs/$other/attempts/1/jobs?per_page=100" |
+                  jq -e --argjson id "$other" --arg sha "$GITHUB_SHA" '
+                    (.jobs|type) == "array" and .total_count == (.jobs|length)
+                    and all(.jobs[]; .run_id == $id and .head_sha == $sha and .run_attempt == 1)
+                    and ([.jobs[]|select(.name == "collect-production")]|length == 1 and
+                        .[0].status == "completed" and .[0].conclusion == "success")
+                    and all(.jobs[]; .status == "completed" or
+                        (.name == "price-calculation" or .name == "tour-maintenance") and
+                        (.status == "queued" or .status == "waiting" or .status == "pending"))' >/dev/null || exit 1
+              done
               app_runs="$(gh api "repos/$app/actions/runs?status=$status&per_page=100")"
               if ! app_has_no_writers "$app_runs"; then
                 blocking_status="$status"
                 break
               fi
             done
-            [[ -n "$blocking_status" ]] || break
-            if (( $(date -u +%s) + 60 >= expiry )) || [[ -z "$standing" && "$check" -ge 6 ]]; then
+            check_queue_deadline
+            if [[ -z "$blocking_status" ]]; then
+              report_app_wait clear
+              break
+            fi
+            if [[ -z "$wait_start" ]]; then wait_start=$SECONDS; fi
+            if (( now + 60 >= expiry )) || [[ -z "$standing" && "$check" -ge 6 ]]; then
+              report_app_wait blocked
               echo "PRICE_APP_ACTIONS_BUSY_STOP status=$blocking_status"
               exit 1
             fi
@@ -865,7 +918,11 @@ jobs:
             verify_standing "$(gh api "repos/$app/issues/comments/7336465222")" >/dev/null
           else
             test "$(gh api "repos/$app/issues/1566" --jq .updated_at)" = "$content_updated"
-            test "$(gh api "repos/$app/issues/comments/7336465222" --jq .updated_at)" = "$authority_revision"
+            # GitHub timestamps have second precision. Recheck the one-shot grant itself.
+            current_handoff="$(gh api "repos/$app/issues/comments/7336465222")"
+            printf '%s\n' "$handoff" "$current_handoff" | jq -es '
+              def grant: [.updated_at, .user.id, .user.login, .body];
+              length == 2 and (.[0] | grant) == (.[1] | grant)' >/dev/null
           fi
           now="$(date -u +%s)"
           (( expiry > now && expiry <= now + max_window ))
@@ -878,6 +935,47 @@ jobs:
         shell: bash
         run: rm -f -- "$RUNNER_TEMP/price_publisher_relay.py" "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
 
+      - name: Hand off tour maintenance after publisher cleanup
+        id: maintenance
+        if: success() && (steps.price_route.outputs.route == 'scheduled' || steps.price_route.outputs.route == 'backfill')
+        env:
+          ROUTE: ${{ steps.price_route.outputs.route }}
+        run: echo "route=$ROUTE" >> "$GITHUB_OUTPUT"
+
+      - name: Report a failed scheduled PRICE admission
+        if: ${{ !cancelled() && github.event_name == 'schedule' && (steps.price_receipt.outcome == 'failure' || steps.price_connection.outcome == 'failure' || steps.price_publish.outcome == 'failure') }}
+        shell: bash
+        run: exit 1
+
+  price-calculation:
+    needs: [validate, collect-production]
+    if: >-
+      ${{ !cancelled() && needs.validate.result == 'success' && github.run_attempt == '1' &&
+          github.event_name == 'schedule' && needs.collect-production.outputs.route == 'scheduled' }}
+    outputs:
+      record: ${{ steps.aggregate.outputs.record }}
+    permissions:
+      contents: read
+    concurrency:
+      group: anytour-scheduled-tour-collector
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps: &maintenance_steps
+      - name: Check maintenance handoff before checkout
+        id: price_route
+        shell: bash
+        env:
+          ROUTE: ${{ needs.collect-production.outputs.route }}
+          REQUESTED_RECEIPT: ${{ inputs.native_receipt_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && -z "$REQUESTED_RECEIPT" ]]
+          case "$GITHUB_EVENT_NAME:$ROUTE" in
+            schedule:scheduled|workflow_dispatch:backfill) echo "route=$ROUTE" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
       - uses: actions/checkout@v4
         if: (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '')) && (steps.price_route.outputs.route == 'scheduled' || steps.price_route.outputs.route == 'backfill')
       - name: Exact reviewed LOCAL observation hook
@@ -905,6 +1003,7 @@ jobs:
           ssh-keygen -y -f "$key" >/dev/null
 
       - name: Collect due TOP500 months and refresh production aggregates
+        id: aggregate
         if: (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '')) && (steps.price_route.outputs.route == 'scheduled' || steps.price_route.outputs.route == 'backfill')
         env:
           HOST_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
@@ -918,20 +1017,39 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # A detached calculation must reject replays before transfer or migrations.
+          if [[ '${{ github.event_name }}' == schedule && '${{ github.run_attempt }}' != 1 ]]; then
+            echo 'PRICE_ROLLUP_REPLAY_REFUSED inspect the original rollup receipt' >&2
+            exit 1
+          fi
           # A failed aggregate can follow completed supplier searches.
           if [[ '${{ github.event_name }}' == workflow_dispatch && '${{ github.run_attempt }}' != 1 ]]; then
             echo 'BACKFILL_REPLAY_REFUSED inspect the original collection and rollup receipts' >&2
             exit 1
           fi
           test -n "$HOST_VALUE" && test -n "$USER_VALUE"
-          [[ "$BUDGET_VALUE" =~ ^[0-9]+$ ]] && [[ "$MATRIX_BUDGET_VALUE" =~ ^[0-9]+$ ]] && [[ "$MATRIX_MONTHS_VALUE" =~ ^[0-9]+$ ]]
-          [[ "$MONTHLY_BUDGET_VALUE" =~ ^[0-9]+$ ]] && [[ "$TARGET_COUNTRY_VALUE" =~ ^[0-9]+$ ]]
-          [[ -z "$TARGET_MONTH_VALUE" || "$TARGET_MONTH_VALUE" =~ ^[0-9]{4}-(0[1-9]|1[0-2])$ ]]
-          test "$BUDGET_VALUE" -ge 0 && test "$BUDGET_VALUE" -le 20
-          test "$MATRIX_BUDGET_VALUE" -ge 1 && test "$MATRIX_BUDGET_VALUE" -le 30
-          test "$MATRIX_MONTHS_VALUE" -ge 1 && test "$MATRIX_MONTHS_VALUE" -le 18
-          test "$MONTHLY_BUDGET_VALUE" -ge 1 && test "$MONTHLY_BUDGET_VALUE" -le 100
-          test "$TARGET_COUNTRY_VALUE" -ge 0 && test "$TARGET_COUNTRY_VALUE" -le 1000000
+          if [[ '${{ github.event_name }}' == workflow_dispatch ]]; then
+            [[ "$BUDGET_VALUE" =~ ^[0-9]+$ ]]
+            [[ "$MATRIX_BUDGET_VALUE" =~ ^[0-9]+$ ]]
+            [[ "$MATRIX_MONTHS_VALUE" =~ ^[0-9]+$ ]]
+            [[ "$MONTHLY_BUDGET_VALUE" =~ ^[0-9]+$ ]]
+            [[ "$TARGET_COUNTRY_VALUE" =~ ^[0-9]+$ ]]
+            [[ -z "$TARGET_MONTH_VALUE" || "$TARGET_MONTH_VALUE" =~ ^[0-9]{4}-(0[1-9]|1[0-2])$ ]]
+            test "$BUDGET_VALUE" -ge 0
+            test "$BUDGET_VALUE" -le 20
+            test "$MATRIX_BUDGET_VALUE" -ge 1
+            test "$MATRIX_BUDGET_VALUE" -le 30
+            test "$MATRIX_MONTHS_VALUE" -ge 1
+            test "$MATRIX_MONTHS_VALUE" -le 18
+            test "$MONTHLY_BUDGET_VALUE" -ge 1
+            test "$MONTHLY_BUDGET_VALUE" -le 100
+            test "$TARGET_COUNTRY_VALUE" -ge 0
+            test "$TARGET_COUNTRY_VALUE" -le 1000000
+          else
+            # The remote shell expands the manual branch even when it will not run.
+            BUDGET_VALUE='' MATRIX_BUDGET_VALUE='' MATRIX_MONTHS_VALUE=''
+            MONTHLY_BUDGET_VALUE='' TARGET_COUNTRY_VALUE='' TARGET_MONTH_VALUE=''
+          fi
           opts=(-i "$RUNNER_TEMP/anytoour_key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=6)
           remote="$USER_VALUE@$HOST_VALUE"
           remote_dir='~/www/anytoour.ru/data'
@@ -942,9 +1060,21 @@ jobs:
           [[ -f "$module" && ! -L "$module" ]]
           price_stage="$(cat "$module")"
           printf '%s\n' "$price_stage" | bash -n
-          [[ "$(printf '%s\n' "$price_stage" | sha256sum | cut -d' ' -f1)" == a561315e61b83ca79e8ea68e52bfb06f66c453fd36dd417a878a8e319c15288e ]]
+          [[ "$(printf '%s\n' "$price_stage" | sha256sum | cut -d' ' -f1)" == 5fa94ebfe1c0c7acdbcb0dce817e896de6f71168e33fcd0b8b46eaae301021a7 ]]
           daily_sha=$(sha256sum v2/data/rollup-price-daily-v1.php | cut -d' ' -f1)
           exact_sha=$(sha256sum v2/data/rollup-price-daily-exact-v1.php | cut -d' ' -f1)
+          check_install="
+            set -euo pipefail
+            root=\"\$HOME/www/anytoour.ru/data\"
+            printf '%s  %s\n' '$expected_db_sha' \"\$root/db-v1.php\" '$expected_observer_sha' \"\$root/price-observer-v1.php\" | sha256sum --check --strict -
+            printf 'ANYTOUR_LOCAL_PRICE_READBACK_OK db=%s observer=%s\n' '$expected_db_sha' '$expected_observer_sha'
+          "
+          if [[ "$GITHUB_JOB" == tour-maintenance && '${{ github.event_name }}' == schedule ]]; then
+            price_status=0
+            record="PRICE_FOLLOWUP ${PRICE_CALCULATION_RECORD:-}"
+          else
+            [[ "$GITHUB_JOB:${{ github.event_name }}" == price-calculation:schedule ||
+               "$GITHUB_JOB:${{ github.event_name }}" == tour-maintenance:workflow_dispatch ]] || exit 65
           # Shared helpers keep their identity when the delivered bytes already match.
           source scripts/deploy/collect_anytour_shared_helpers.sh
           deliver_shared_helpers \
@@ -952,20 +1082,100 @@ jobs:
             v2/data/price-segment-v1.php \
             v2/data/price-confidence-v1.php \
             v2/data/price-intelligence-v1.php
-          ssh "${opts[@]}" "$remote" 'mkdir -p "$HOME/www/anytoour.ru/app/integrations"'
-          scp "${opts[@]}" app/integrations/anex-search-mapping-registry.php "$remote:~/www/anytoour.ru/app/integrations/"
+          scp "${opts[@]}" \
+            local-tv-source/v2/data/price-observer-v1.php \
+            v2/data/migrate-price-daily-exact-v1.php \
+            v2/data/rollup-price-daily-exact-v1.php \
+            v2/data/rollup-price-daily-v1.php \
+            "$remote:$remote_dir/"
+          migration="
+            php \"\$root/migrate-price-daily-exact-v1.php\"
+          "
+          calculation="
+            price_route=direct
+            if [ -s \"\$HOME/.anytour-price-result/dispatch-rolling-price.sh\" ] || [ -s \"\$HOME/.anytour-price-result/active-release\" ]; then
+              price_route=dispatch
+            fi
+            price_status=0
+            exec 3>&1
+            price_result=\$(bash -s -- \"\$root\" \"\$price_route\" '${{ github.run_id }}' '${{ github.run_attempt }}' '$daily_sha' '$exact_sha' <<'PRICE_STAGE_END'
+          $price_stage
+          PRICE_STAGE_END
+            ) || price_status=\$?
+            exec 3>&-
+            if [ \"\$price_result\" != \"v1:${{ github.run_id }}:${{ github.run_attempt }}:\$price_route:$daily_sha:$exact_sha:\$price_status\" ]; then
+              echo PRICE_CALCULATION_RESULT_REFUSED >&2
+              if [ \"\$price_status\" -ne 0 ]; then exit \"\$price_status\"; fi
+              exit 65
+            fi
+            # Diagnostic only. The publisher still requires its own original receipt and permit.
+            printf 'PRICE_CALCULATION_RECORD %s\n' \"\$price_result\" || {
+              echo \"PRICE_CALCULATION_RECORD_FAILED price_status=\$price_status\" >&2 || :
+              if [ \"\$price_status\" -ne 0 ]; then exit \"\$price_status\"; fi
+              exit 74
+            }
+            if [ \"\$price_status\" -ne 0 ]; then
+              if [ \"\$price_route\" = direct ]; then exit \"\$price_status\"; fi
+              echo \"ROLLING_PRICE_FAILED status=\$price_status\"
+              if [ \"\$price_status\" -ne 75 ]; then exit \"\$price_status\"; fi
+            fi
+          "
+          price_status=0
+          if [[ '${{ github.event_name }}' == schedule ]]; then
+            # The locked runner forwards diagnostics, retaining only the final line.
+            shopt -s lastpipe
+            record=''
+            calculation_record=''
+            records=0
+            handoffs=0
+            ssh "${opts[@]}" "$remote" "$check_install$migration$calculation
+              printf 'PRICE_FOLLOWUP %s\n' \"\$price_result\"
+            " | while IFS= read -r line; do
+              printf '%s\n' "$line"
+              case "$line" in
+                "PRICE_CALCULATION_RECORD "*) records=$((records+1)); calculation_record="${line#* }" ;;
+                "PRICE_FOLLOWUP "*) handoffs=$((handoffs+1)) ;;
+              esac
+              record="$line"
+            done
+            if [[ "$records" != 1 || "$handoffs" != 1 || "$record" != "PRICE_FOLLOWUP $calculation_record" ]]; then
+              echo PRICE_FOLLOWUP_REFUSED >&2
+              exit 65
+            fi
+          fi
+          fi
+          if [[ '${{ github.event_name }}' == schedule ]]; then
+            prefix='PRICE_FOLLOWUP v1:${{ github.run_id }}:1'
+            case "$record" in
+              "$prefix:direct:$daily_sha:$exact_sha:0"|"$prefix:dispatch:$daily_sha:$exact_sha:0") ;;
+              "$prefix:dispatch:$daily_sha:$exact_sha:75") price_status=75 ;;
+              *) echo PRICE_FOLLOWUP_REFUSED >&2; exit 65 ;;
+            esac
+            if [[ "$GITHUB_JOB" == price-calculation ]]; then
+              printf 'record=%s\n' "$calculation_record" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
+          # Tour-only transfers cannot delay or retry the scheduled calculation.
+          transfer_failed() {
+            if (( price_status != 0 )); then exit "$price_status"; fi
+            exit "$1"
+          }
+          ssh "${opts[@]}" "$remote" 'mkdir -p "$HOME/www/anytoour.ru/app/integrations"' || transfer_failed $?
+          scp "${opts[@]}" app/integrations/anex-search-mapping-registry.php "$remote:~/www/anytoour.ru/app/integrations/" || transfer_failed $?
+          backfill_files=()
+          if [[ '${{ github.event_name }}' == workflow_dispatch ]]; then
+            backfill_files=(v2/data/scheduled-collector-v1.php v2/data/matrix-collector-v1.php)
+          fi
           scp "${opts[@]}" \
             local-tv-source/v2/data/tourvisor-client-v1.php \
             local-tv-source/v2/data/hotel-details-v1.php \
             local-tv-source/v2/data/local-tv-catalog-v1.php \
             v2/data/hotel-monitor-prices-v1.php \
             v2/data/hotel-monitor-prices-read-v1.php \
-            local-tv-source/v2/data/price-observer-v1.php \
-            v2/data/migrate-price-daily-exact-v1.php \
             v2/data/migrate-hotel-media-v1.php \
-            v2/data/rollup-price-daily-exact-v1.php \
             v2/data/migrate-collection-attempts-v1.php \
-            v2/data/scheduled-collector-v1.php \
             v2/data/migrate-matrix-collection-v1.php \
             v2/data/top-hotels-v1.php \
             v2/data/top500-anex-priority-v1.php \
@@ -976,32 +1186,40 @@ jobs:
             v2/data/top500-monthly-plan-v1.php \
             v2/data/seasonal-page-gap-plan-v1.php \
             v2/data/top500-daily-collector-v1.php \
-            v2/data/matrix-collector-v1.php \
-            v2/data/rollup-price-daily-v1.php \
+            "${backfill_files[@]}" \
             v2/data/build-seo-offer-snapshots-v1.php \
-            "$remote:$remote_dir/"
-          ssh "${opts[@]}" "$remote" "
-            set -euo pipefail
-            root=\"\$HOME/www/anytoour.ru/data\"
-            printf '%s  %s\n' '$expected_db_sha' \"\$root/db-v1.php\" '$expected_observer_sha' \"\$root/price-observer-v1.php\" | sha256sum --check --strict -
-            printf 'ANYTOUR_LOCAL_PRICE_READBACK_OK db=%s observer=%s\n' '$expected_db_sha' '$expected_observer_sha'
-            php -l \"\$root/sync-priority-hotels-v1.php\" >/dev/null
-            php -l \"\$root/top500-daily-plan-v1.php\" >/dev/null
-            php -l \"\$root/top500-monthly-plan-v1.php\" >/dev/null
-            php -l \"\$root/seasonal-page-gap-plan-v1.php\" >/dev/null
-            php -l \"\$root/top500-daily-collector-v1.php\" >/dev/null
-            php \"\$root/migrate-collection-attempts-v1.php\"
-            php \"\$root/migrate-matrix-collection-v1.php\"
-            php \"\$root/migrate-price-daily-exact-v1.php\"
-            php \"\$root/migrate-hotel-media-v1.php\"
-            reconcile_status=0
-            php \"\$root/sync-priority-hotels-v1.php\" --limit=500 || reconcile_status=\$?
-            if [ \"\$reconcile_status\" -ne 0 ]; then echo \"PRIORITY_HOTEL_SYNC_WARNING status=\$reconcile_status\"; fi
-            php \"\$root/top500-coverage-v1.php\"
+            "$remote:$remote_dir/" || transfer_failed $?
+          if [[ '${{ github.event_name }}' == schedule ]]; then
+            migration=''
+            calculation=''
+          fi
+          ssh "${opts[@]}" "$remote" "$check_install
+            price_status=$price_status
+            prepare_tour_history() {
+              php -l \"\$root/sync-priority-hotels-v1.php\" >/dev/null || return \$?
+              php -l \"\$root/top500-daily-plan-v1.php\" >/dev/null || return \$?
+              php -l \"\$root/top500-monthly-plan-v1.php\" >/dev/null || return \$?
+              php -l \"\$root/seasonal-page-gap-plan-v1.php\" >/dev/null || return \$?
+              php -l \"\$root/top500-daily-collector-v1.php\" >/dev/null || return \$?
+              php \"\$root/migrate-collection-attempts-v1.php\" || return \$?
+              php \"\$root/migrate-matrix-collection-v1.php\"
+            }
+            if [ '${{ github.event_name }}' = 'workflow_dispatch' ]; then
+              prepare_tour_history
+            fi
+            $migration
+            sync_priority_catalog() {
+              reconcile_status=0
+              php \"\$root/sync-priority-hotels-v1.php\" --limit=500 || reconcile_status=\$?
+              if [ \"\$reconcile_status\" -ne 0 ]; then echo \"PRIORITY_HOTEL_SYNC_WARNING status=\$reconcile_status\"; fi
+            }
             # Ordinary TOP500 is owned by the server timer. An explicit backfill still
             # runs the original bounded collectors and preserves failures after rollup.
             collector_status=0
             if [ '${{ github.event_name }}' = 'workflow_dispatch' ]; then
+              php \"\$root/migrate-hotel-media-v1.php\"
+              sync_priority_catalog
+              php \"\$root/top500-coverage-v1.php\"
               php \"\$root/top500-daily-collector-v1.php\" --preferred-departure-id=1 --months='$MATRIX_MONTHS_VALUE' --budget='$MONTHLY_BUDGET_VALUE' --max-seconds=1500 --only-month='$TARGET_MONTH_VALUE' --only-country='$TARGET_COUNTRY_VALUE' || {
                 collector_status=\$?
                 echo \"BACKFILL_FAILED stage=top500 status=\$collector_status\"
@@ -1016,25 +1234,41 @@ jobs:
               }
               php \"\$root/top500-coverage-v1.php\"
             fi
-            price_route=direct
-            if [ -s \"\$HOME/.anytour-price-result/dispatch-rolling-price.sh\" ] || [ -s \"\$HOME/.anytour-price-result/active-release\" ]; then
-              price_route=dispatch
+            $calculation
+            stop_after_price() {
+              local stage=\"\$1\" status=\"\$2\"
+              echo \"\${stage}_FAILED status=\$status price_status=\$price_status\" >&2 || :
+              if [ \"\$price_status\" -ne 0 ]; then exit \"\$price_status\"; fi
+              exit \"\$status\"
+            }
+            # The scheduled coverage report reads tour history after PRICE calculation.
+            if [ '${{ github.event_name }}' = 'schedule' ]; then
+              prepare_tour_history || stop_after_price TOUR_HISTORY \$?
+              php \"\$root/migrate-hotel-media-v1.php\" || stop_after_price HOTEL_MEDIA \$?
+              sync_priority_catalog
+              php \"\$root/top500-coverage-v1.php\" || stop_after_price TOP500_COVERAGE \$?
             fi
-            price_status=0
-            bash -s -- \"\$root\" \"\$price_route\" '${{ github.run_id }}' '${{ github.run_attempt }}' '$daily_sha' '$exact_sha' <<'PRICE_STAGE_END' || price_status=\$?
-          $price_stage
-          PRICE_STAGE_END
-            if [ \"\$price_status\" -ne 0 ]; then
-              if [ \"\$price_route\" = direct ]; then exit \"\$price_status\"; fi
-              echo \"ROLLING_PRICE_FAILED status=\$price_status\"
-              if [ \"\$price_status\" -ne 75 ]; then exit \"\$price_status\"; fi
-            fi
-            php \"\$root/build-seo-offer-snapshots-v1.php\" --fresh-hours=72 --expires-hours=72 --offers-per-page=10
+            php \"\$root/build-seo-offer-snapshots-v1.php\" --fresh-hours=72 --expires-hours=72 --offers-per-page=10 || stop_after_price SEO_SNAPSHOT \$?
             if [ \"\$price_status\" -ne 0 ]; then exit \"\$price_status\"; fi
             exit \"\$collector_status\"
           "
 
-      - name: Report a failed scheduled PRICE admission
-        if: ${{ !cancelled() && github.event_name == 'schedule' && (steps.price_receipt.outcome == 'failure' || steps.price_connection.outcome == 'failure' || steps.price_publish.outcome == 'failure') }}
-        shell: bash
-        run: exit 1
+  tour-maintenance:
+    needs: [validate, collect-production, price-calculation]
+    if: >-
+      ${{ !cancelled() && needs.validate.result == 'success' && github.run_attempt == '1' &&
+          ((github.event_name == 'schedule' && needs.collect-production.outputs.route == 'scheduled' &&
+            needs.price-calculation.result == 'success' && needs.price-calculation.outputs.record != '') ||
+           (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '' && needs.price-calculation.result == 'skipped' &&
+            needs.collect-production.result == 'success' && needs.collect-production.outputs.route == 'backfill')) }}
+    permissions:
+      contents: read
+    concurrency:
+      group: anytour-scheduled-tour-collector
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      PRICE_CALCULATION_RECORD: ${{ needs.price-calculation.outputs.record }}
+    steps: *maintenance_steps

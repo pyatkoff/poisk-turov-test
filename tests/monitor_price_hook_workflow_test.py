@@ -66,12 +66,14 @@ class ExistingCollectorHook(unittest.TestCase):
         name = 'Route PRICE and tour maintenance under the existing lock'
         production = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text().split('  collect-production:', 1)[1]
         self.assertTrue(production.split('    steps:', 1)[1].lstrip().startswith('- name: ' + name))
-        self.assertEqual(production.count("steps.price_route.outputs.route == 'backfill'"), 4)
+        self.assertEqual(production.count("steps.price_route.outputs.route == 'backfill'"), 5)
         self.assertEqual(production.count("steps.price_route.outputs.route == 'price'"), 1)
-        self.assertEqual(production.count("steps.price_route.outputs.route == 'scheduled'"), 5)
+        self.assertEqual(production.count("steps.price_route.outputs.route == 'scheduled'"), 6)
         for event, receipt, route in [
             ('workflow_run', '', 'price'), ('workflow_dispatch', 'a'*64, 'price'),
             ('workflow_dispatch', '', 'backfill'), ('schedule', '', 'scheduled'),
+            ('schedule', 'a'*64, None), ('workflow_run', 'a'*64, None),
+            ('schedule', ' ', None), ('workflow_run', ' ', None),
             ('workflow_dispatch', ' ', None), ('workflow_dispatch', 'a'*63, None),
             ('workflow_dispatch', 'a'*64+'\n', None), ('push', '', None), ('pull_request', '', None),
         ]:
@@ -214,8 +216,36 @@ class ExistingCollectorHook(unittest.TestCase):
         self.assertNotIn('\nconcurrency:', top, 'PR validation must not wait for the production lock')
         self.assertNotIn('\n    concurrency:', validate, 'validation must not acquire the production lock')
         self.assertIn('\n    concurrency:\n      group: anytour-scheduled-tour-collector\n      cancel-in-progress: false\n', production)
-        self.assertEqual(source.count('group: anytour-scheduled-tour-collector'), 1)
-        self.assertEqual(source.count('\n    concurrency:'), 1)
+        self.assertEqual(source.count('group: anytour-scheduled-tour-collector'), 3)
+        self.assertEqual(source.count('\n    concurrency:'), 3)
+        self.assertEqual(source.count('      queue: max'), 3)
+        publisher, rest = production.split('\n  price-calculation:\n')
+        calc, tours = rest.split('\n  tour-maintenance:\n')
+        for job in (publisher, calc, tours):
+            self.assertEqual(job.count('group: anytour-scheduled-tour-collector\n      cancel-in-progress: false'), 1)
+        self.assertNotIn('top500-daily-collector', publisher)
+        self.assertNotIn('monitor-price-hook', tours)
+        self.assertIn('needs: [validate, collect-production]', calc)
+        self.assertIn('needs: [validate, collect-production, price-calculation]', tours)
+        self.assertIn("needs.price-calculation.result == 'success'", tours)
+        self.assertIn('steps: *maintenance_steps', tours)
+        self.assertIn('steps: &maintenance_steps', calc)
+        self.assertIn('route: ${{ steps.maintenance.outputs.route }}', publisher)
+        self.assertIn('ROUTE: ${{ needs.collect-production.outputs.route }}', calc)
+
+    def test_tour_handoff_refuses_price_events_and_replays(self):
+        shell = step_shell('Check maintenance handoff before checkout')
+        for event in ('schedule', 'workflow_dispatch', 'workflow_run'):
+            for route in ('scheduled', 'backfill', 'price', ''):
+                for attempt, receipt in [('1',''), ('2',''), ('1','a'*64)]:
+                    with self.subTest(event=event, route=route, attempt=attempt, receipt=receipt):
+                        ok = (attempt == '1' and not receipt and (event,route) in
+                              [('schedule','scheduled'),('workflow_dispatch','backfill')])
+                        result = subprocess.run(['bash','-c',shell], capture_output=True, text=True,
+                            env=dict(GITHUB_EVENT_NAME=event, GITHUB_RUN_ATTEMPT=attempt,
+                                     ROUTE=route, REQUESTED_RECEIPT=receipt, GITHUB_OUTPUT='/dev/stdout'))
+                        self.assertEqual(result.returncode == 0, ok, result.stderr)
+                        self.assertEqual(result.stdout, f'route={route}\n' if ok else '')
 
     def test_observer_deploy_uses_single_reviewed_source(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
@@ -228,7 +258,7 @@ class ExistingCollectorHook(unittest.TestCase):
         self.assertIn('            v2/data/db-v1.php \\\n', production)
         # MAIN still owns DB/price helpers, but blanket SCP must not rewrite
         # their metadata on every successful scheduled delivery.
-        helpers = production.split('          deliver_shared_helpers \\\n', 1)[1].split('          ssh ', 1)[0]
+        helpers = production.split('          deliver_shared_helpers \\\n', 1)[1].split('          scp ', 1)[0]
         self.assertEqual(re.findall(r'v2/data/([a-z0-9-]+\.php)', helpers),
                          ['db-v1.php', 'price-segment-v1.php', 'price-confidence-v1.php', 'price-intelligence-v1.php'])
         copied = production.split('          scp "${opts[@]}" \\\n', 1)[1].split('          ssh ', 1)[0]
@@ -349,9 +379,9 @@ class ExistingCollectorHook(unittest.TestCase):
         self.assertEqual(production.count(no_second_collection), 4)
         self.assertNotIn("if: github.event_name != 'workflow_dispatch' || inputs.native_receipt_sha256 == ''", production)
 
-    def run_pass(self, event='schedule', attempt=1, collector=0, exact_rollup=0,
-                 collector_stdout='', scp=0, scp_fail_at=1,
-                 tamper='', helper_failure=0, dispatch=None, scheduled=0, matrix=0, slow_rollup=False, daily_rollup=0, module='valid'):
+    def run_pass(self, event='schedule', attempt=1, collector=0, exact_rollup=0, result_override=None, handoff=None,
+                 collector_stdout='', backfill_inputs=None, scp=0, scp_fail_at=1,
+                 tamper='', helper_failure=0, dispatch=None, scheduled=0, matrix=0, slow_rollup=False, coverage=0, catalog=0, media=0, failed_history="", failed_lint="", seo=0, daily_rollup=0, module='valid'):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); binary = root / 'bin'; binary.mkdir(); log = root / 'calls.jsonl'
             fixture_home = root / 'home'
@@ -420,6 +450,12 @@ name=Path(a[0]).name
 if name=='top500-daily-collector-v1.php':
     sys.stdout.write(os.environ['COLLECTOR_STDOUT'])
     raise SystemExit(int(os.environ['COLLECTOR_STATUS']))
+if name=='build-seo-offer-snapshots-v1.php':raise SystemExit(int(os.environ['SEO_STATUS']))
+if name=='-l' and Path(a[1]).name==os.environ['FAILED_LINT']:raise SystemExit(27)
+if name==os.environ['FAILED_HISTORY']:raise SystemExit(26)
+if name=='migrate-hotel-media-v1.php':raise SystemExit(int(os.environ['MEDIA_STATUS']))
+if name=='sync-priority-hotels-v1.php':raise SystemExit(int(os.environ['CATALOG_STATUS']))
+if name=='top500-coverage-v1.php':raise SystemExit(int(os.environ['COVERAGE_STATUS']))
 if name=='scheduled-collector-v1.php':raise SystemExit(int(os.environ['SCHEDULED_STATUS']))
 if name=='matrix-collector-v1.php':raise SystemExit(int(os.environ['MATRIX_STATUS']))
 if name=='rollup-price-daily-v1.php':raise SystemExit(int(os.environ['DAILY_ROLLUP_STATUS']))
@@ -431,18 +467,44 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
                      HOST_VALUE='fixture.invalid', USER_VALUE='fixture', BUDGET_VALUE='2', MATRIX_BUDGET_VALUE='9',
                      MATRIX_MONTHS_VALUE='12', MONTHLY_BUDGET_VALUE='64', TARGET_MONTH_VALUE='', TARGET_COUNTRY_VALUE='0',
                      HOOK_TEST_LOG=str(log), COLLECTOR_STATUS=str(collector), EXACT_ROLLUP_STATUS=str(exact_rollup),
-                     DAILY_ROLLUP_STATUS=str(daily_rollup),
+                     DAILY_ROLLUP_STATUS=str(daily_rollup), COVERAGE_STATUS=str(coverage), CATALOG_STATUS=str(catalog), MEDIA_STATUS=str(media), FAILED_HISTORY=failed_history, FAILED_LINT=failed_lint, SEO_STATUS=str(seo),
                      COLLECTOR_STDOUT=collector_stdout, SCHEDULED_STATUS=str(scheduled), MATRIX_STATUS=str(matrix),
                      SCP_TEST_LOG=str(root/'scp-calls.jsonl'), SCP_STATUS=str(scp), SCP_FAIL_AT=str(scp_fail_at),
                      COLLECTOR_FIXTURE_ROOT=str(installed), COPY_TAMPER=tamper,
                      HELPER_STATUS=str(helper_failure))
+            env.update(backfill_inputs or {})
             script = actual_shell(event, attempt)
-            result=subprocess.run(['bash','-c',script],env=env,cwd=root,capture_output=True,text=True,timeout=10)
+            if result_override is not None:
+                marker = '  exec 3>&-'
+                self.assertEqual(script.count(marker), 1)
+                script = script.replace(marker, '  price_result=' + result_override + '\n' + marker)
+            output = root/'aggregate.out'
+            def invoke(job, record=''):
+                return subprocess.run(['bash','-c',script],env=dict(env,GITHUB_JOB=job,
+                    GITHUB_OUTPUT=str(output),PRICE_CALCULATION_RECORD=record),
+                    cwd=root,capture_output=True,text=True,timeout=10)
+            if event == 'schedule':
+                result = invoke('price-calculation')
+                if result.returncode == 0:
+                    record = output.read_text().strip().removeprefix('record=')
+                    follow = invoke('tour-maintenance',record if handoff is None else handoff)
+                    follow.stdout = result.stdout + follow.stdout
+                    follow.stderr = result.stderr + follow.stderr
+                    result = follow
+            else:
+                result = invoke('tour-maintenance')
             calls=[json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
             scp_log=root/'scp-calls.jsonl'
             self.scp_calls=[json.loads(line) for line in scp_log.read_text().splitlines()] if scp_log.exists() else []
             names=[Path(a[0]).name for a in calls]
             return result,names,calls
+
+    def test_no_recalculation_on_missing_or_foreign_job_output(self):
+        for record in ('', 'v1:999:1:direct:bad:bad:0'):
+            result,names,_ = self.run_pass(handoff=record)
+            self.assertEqual(result.returncode,65)
+            self.assertEqual(names.count('rollup-price-daily-v1.php'),1)
+            self.assertNotIn('top500-daily-collector-v1.php',names)
 
     def test_price_module_is_checked_before_backfill(self):
         for state in ('missing', 'changed', 'symlink'):
@@ -479,15 +541,48 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
                     self.assertNotIn('PRICE_ROLLUP_START',result.stdout)
                     self.assertNotIn('build-seo-offer-snapshots-v1.php',names)
 
-    def test_failed_scp_stops_before_any_production_php(self):
-        for failed_copy in (1, 2):
-            with self.subTest(failed_copy=failed_copy):
-                result,names,_=self.run_pass(scp=23,scp_fail_at=failed_copy)
-                self.assertEqual(result.returncode,23,result.stderr)
-                self.assertEqual(len(self.scp_calls),failed_copy)
-                if failed_copy==2:
-                    self.assertIn('v2/data/hotel-monitor-prices-v1.php',self.scp_calls[-1])
-                self.assertEqual(names,[], 'failed copy must not reach collection, callback or aggregates')
+    def test_failed_price_transfer_stops_before_any_production_php(self):
+        result,names,_=self.run_pass(scp=23)
+        self.assertEqual(result.returncode,23,result.stderr)
+        self.assertEqual(len(self.scp_calls),1)
+        self.assertEqual(names,[])
+
+    def test_schedule_refuses_missing_repeated_or_changed_handoff(self):
+        original = actual_shell
+        for change in ('missing','duplicate','wrong-run','wrong-status'):
+            def alter(*args):
+                script = original(*args)
+                marker, = [line for line in script.splitlines() if "printf 'PRICE_FOLLOWUP " in line]
+                replacement = {
+                    'missing': ':',
+                    'duplicate': marker + '\n' + marker,
+                    'wrong-run': marker.replace('PRICE_FOLLOWUP ', 'PRICE_FOLLOWUP other:'),
+                    'wrong-status': marker.replace('price_result', '{price_result%:75}:0'),
+                }
+                return script.replace(marker, replacement[change])
+            with self.subTest(change=change), patch(__name__ + '.actual_shell', side_effect=alter):
+                result,names,_=self.run_pass(dispatch=75)
+                self.assertEqual(result.returncode,65,result.stderr)
+                self.assertEqual(len(self.scp_calls),1)
+                self.assertEqual(result.stdout.count('PRICE_ROLLUP_START'),1)
+                self.assertNotIn('top500-coverage-v1.php',names)
+                self.assertNotIn('monitor-price-hook.php',names)
+
+    def test_tour_transfer_failure_does_not_block_or_repeat_scheduled_calculation(self):
+        for failed_copy in (2,3):
+            for dispatch in (None,75):
+                with self.subTest(failed_copy=failed_copy,dispatch=dispatch):
+                    result,names,_=self.run_pass(dispatch=dispatch,scp=23,scp_fail_at=failed_copy)
+                    self.assertEqual(result.returncode,dispatch or 23,result.stderr)
+                    self.assertEqual(len(self.scp_calls),failed_copy)
+                    self.assertEqual(result.stdout.count('PRICE_CALCULATION_RECORD '),1)
+                    self.assertEqual(result.stdout.count('PRICE_ROLLUP_START'),1)
+                    self.assertNotIn('top500-coverage-v1.php',names)
+                    self.assertNotIn('monitor-price-hook.php',names)
+                    self.assertFalse(any(n.endswith('-collector-v1.php') for n in names))
+            result,names,_=self.run_pass(event='workflow_dispatch',scp=23,scp_fail_at=failed_copy)
+            self.assertEqual(result.returncode,23,result.stderr)
+            self.assertEqual(names,[])
 
     def test_failed_shared_delivery_stops_before_scp_or_any_production_php(self):
         result,names,_=self.run_pass(helper_failure=73)
@@ -504,6 +599,40 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
                 self.assertNotIn('ANYTOUR_LOCAL_PRICE_READBACK_OK', result.stdout)
                 self.assertEqual(names, [])
 
+    def test_schedule_ignores_manual_collection_inputs(self):
+        result,names,_=self.run_pass(backfill_inputs={'TARGET_MONTH_VALUE':'invalid','MATRIX_MONTHS_VALUE':'19'})
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stdout.count('PRICE_ROLLUP_START'),1)
+        self.assertFalse(any(n.endswith('-collector-v1.php') for n in names))
+
+    def test_invalid_manual_inputs_stop_before_transfer(self):
+        for key,value in [('BUDGET_VALUE','-1'),('MATRIX_BUDGET_VALUE','0'),
+                          ('MATRIX_MONTHS_VALUE','0'),('MONTHLY_BUDGET_VALUE','101'),
+                          ('TARGET_COUNTRY_VALUE','-1'),('TARGET_MONTH_VALUE','2026-13')]:
+            with self.subTest(key=key):
+                result,names,_=self.run_pass(event='workflow_dispatch',backfill_inputs={key:value})
+                self.assertNotEqual(result.returncode,0)
+                self.assertEqual(self.scp_calls,[])
+                self.assertEqual(names,[])
+
+    def test_backfill_files_only_travel_with_manual_collection(self):
+        for event in ('schedule','workflow_dispatch'):
+            with self.subTest(event=event):
+                result,names,_=self.run_pass(event=event)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual(len(self.scp_calls),3)
+                files=self.scp_calls[-1]
+                self.assertFalse(any('top500' in path for path in self.scp_calls[0]))
+                self.assertFalse(any('rollup-' in path for path in files))
+                self.assertNotIn('',files)
+                for name in ('scheduled-collector-v1.php','matrix-collector-v1.php'):
+                    self.assertEqual(files.count('v2/data/'+name),int(event=='workflow_dispatch'))
+                    self.assertEqual(names.count(name),int(event=='workflow_dispatch'))
+                self.assertIn('v2/data/top500-daily-collector-v1.php',files)
+                for name in ('rollup-price-daily-v1.php',
+                             'rollup-price-daily-exact-v1.php'):
+                    self.assertEqual(self.scp_calls[0].count('v2/data/'+name),1)
+
     def test_scheduled_collection_keeps_aggregates_without_editing_posts(self):
         result, names, _ = self.run_pass()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -513,8 +642,128 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
         self.assertNotIn('matrix-collector-v1.php', names)
         self.assertNotIn('monitor-price-hook.php', names)
         self.assertNotIn('apply_promoted_hotel_prices.php', names)
-        self.assertEqual(names[-3:], ['rollup-price-daily-v1.php', 'rollup-price-daily-exact-v1.php',
+        self.assertEqual(names[-13:], ['rollup-price-daily-v1.php', 'rollup-price-daily-exact-v1.php',
+                                      '-l', '-l', '-l', '-l', '-l',
+                                      'migrate-collection-attempts-v1.php', 'migrate-matrix-collection-v1.php',
+                                      'migrate-hotel-media-v1.php',
+                                      'sync-priority-hotels-v1.php',
+                                      'top500-coverage-v1.php',
                                       'build-seo-offer-snapshots-v1.php'])
+
+    def test_tour_report_failure_does_not_prevent_scheduled_calculation(self):
+        for dispatch in (None, 0):
+            with self.subTest(dispatch=dispatch):
+                result, names, _ = self.run_pass(coverage=23, dispatch=dispatch)
+                self.assertEqual(result.returncode, 23, result.stderr)
+                self.assertEqual(result.stdout.count('PRICE_ROLLUP_END'), 1)
+                self.assertEqual(names.count('top500-coverage-v1.php'), 1)
+                self.assertEqual(names[-1], 'top500-coverage-v1.php')
+                self.assertFalse(any(n.endswith('-collector-v1.php') for n in names))
+                self.assertNotIn('monitor-price-hook.php', names)
+
+    def test_tour_lint_failure_stops_only_before_tour_work_on_schedule(self):
+        checks=['sync-priority-hotels-v1.php','top500-daily-plan-v1.php',
+                'top500-monthly-plan-v1.php','seasonal-page-gap-plan-v1.php',
+                'top500-daily-collector-v1.php']
+        for i,failed in enumerate(checks):
+            with self.subTest(failed=failed):
+                result,names,calls=self.run_pass(failed_lint=failed)
+                self.assertEqual(result.returncode,27,result.stderr)
+                self.assertEqual(result.stdout.count('PRICE_ROLLUP_END'),1)
+                self.assertEqual([Path(a[1]).name for a in calls if a[0]=='-l'],checks[:i+1])
+                self.assertEqual(names[-1],'-l')
+                self.assertNotIn('migrate-collection-attempts-v1.php',names)
+                self.assertFalse(any(n.endswith('-collector-v1.php') for n in names))
+        result,names,_=self.run_pass(dispatch=75,failed_lint=checks[0])
+        self.assertEqual(result.returncode,75,result.stderr)
+        self.assertIn('TOUR_HISTORY_FAILED status=27 price_status=75',result.stderr)
+        result,names,_=self.run_pass(event='workflow_dispatch',failed_lint=checks[-1])
+        self.assertEqual(result.returncode,27,result.stderr)
+        self.assertEqual(names,['-l']*5)
+        self.assertNotIn('PRICE_ROLLUP_START',result.stdout)
+
+    def test_history_failure_is_independent_of_scheduled_price(self):
+        for failed in ('migrate-collection-attempts-v1.php','migrate-matrix-collection-v1.php'):
+            for dispatch in (None,0,75):
+                with self.subTest(failed=failed,dispatch=dispatch):
+                    result,names,_=self.run_pass(dispatch=dispatch,failed_history=failed)
+                    self.assertEqual(result.returncode,dispatch or 26,result.stderr)
+                    self.assertEqual(result.stdout.count('PRICE_ROLLUP_END'),1)
+                    self.assertIn(f'TOUR_HISTORY_FAILED status=26 price_status={dispatch or 0}',result.stderr)
+                    self.assertEqual(names[-1],failed)
+                    self.assertEqual(names.count(failed),1)
+                    self.assertFalse(any(n.endswith('-collector-v1.php') for n in names))
+            result,names,_=self.run_pass(event='workflow_dispatch',failed_history=failed)
+            self.assertEqual(result.returncode,26,result.stderr)
+            self.assertEqual(names[-1],failed)
+            self.assertNotIn('PRICE_ROLLUP_START',result.stdout)
+            self.assertNotIn('migrate-price-daily-exact-v1.php',names)
+
+    def test_media_failure_preserves_calculation_and_hold(self):
+        for dispatch in (None, 0, 75):
+            with self.subTest(dispatch=dispatch):
+                result,names,_=self.run_pass(dispatch=dispatch,media=24)
+                self.assertEqual(result.returncode,dispatch or 24,result.stderr)
+                self.assertEqual(result.stdout.count('PRICE_ROLLUP_END'),1)
+                self.assertIn(f'HOTEL_MEDIA_FAILED status=24 price_status={dispatch or 0}',result.stderr)
+                self.assertEqual(names.count('migrate-hotel-media-v1.php'),1)
+                self.assertEqual(names[-1],'migrate-hotel-media-v1.php')
+                self.assertFalse(any(n.endswith('-collector-v1.php') for n in names))
+        result,names,_=self.run_pass(event='workflow_dispatch',media=24)
+        self.assertEqual(result.returncode,24,result.stderr)
+        self.assertNotIn('PRICE_ROLLUP_START',result.stdout)
+        self.assertNotIn('sync-priority-hotels-v1.php',names)
+        self.assertFalse(any(n.endswith('-collector-v1.php') for n in names))
+
+    def test_catalog_is_outside_scheduled_calculation(self):
+        sync = 'sync-priority-hotels-v1.php'
+        for event in ('schedule','workflow_dispatch'):
+            for dispatch in (None,0,75):
+                with self.subTest(event=event,dispatch=dispatch):
+                    result,names,calls=self.run_pass(event=event,dispatch=dispatch,catalog=28)
+                    self.assertEqual(result.returncode,dispatch or 0,result.stderr)
+                    self.assertEqual(names.count(sync),1)
+                    self.assertEqual(calls[names.index(sync)][1:],['--limit=500'])
+                    self.assertLess(names.index(sync),names.index('top500-coverage-v1.php'))
+                    warning='PRIORITY_HOTEL_SYNC_WARNING status=28'
+                    self.assertEqual(result.stdout.count(warning),1)
+                    if event=='schedule':
+                        self.assertLess(result.stdout.index('PRICE_ROLLUP_END'),result.stdout.index(warning))
+                        self.assertFalse(any(n.endswith('-collector-v1.php') for n in names))
+                    else:
+                        self.assertLess(result.stdout.index(warning),result.stdout.index('PRICE_ROLLUP_START'))
+                        self.assertLess(names.index(sync),names.index('top500-daily-collector-v1.php'))
+
+    def test_scheduled_tour_failure_keeps_price_hold(self):
+        for dispatch,expected in ((75,75),(0,23),(None,23)):
+            with self.subTest(dispatch=dispatch):
+                result,names,_=self.run_pass(dispatch=dispatch, coverage=23)
+                self.assertEqual(result.returncode,expected,result.stderr)
+                self.assertIn(f'TOP500_COVERAGE_FAILED status=23 price_status={dispatch or 0}',result.stderr)
+                self.assertEqual(result.stdout.count('PRICE_ROLLUP_START'),1)
+                self.assertEqual(names.count('top500-coverage-v1.php'),1)
+                self.assertNotIn('build-seo-offer-snapshots-v1.php',names)
+                self.assertFalse(any(n.endswith('-collector-v1.php') for n in names))
+                self.assertNotIn('monitor-price-hook.php',names)
+
+    def test_seo_failure_cannot_mask_price_hold(self):
+        for event in ('schedule','workflow_dispatch'):
+            for dispatch in (None,0,75):
+                with self.subTest(event=event,dispatch=dispatch):
+                    result,names,_=self.run_pass(event=event,dispatch=dispatch,seo=17)
+                    self.assertEqual(result.returncode,dispatch or 17,result.stderr)
+                    self.assertIn(f'SEO_SNAPSHOT_FAILED status=17 price_status={dispatch or 0}',result.stderr)
+                    self.assertEqual(names.count('build-seo-offer-snapshots-v1.php'),1)
+                    self.assertEqual(result.stdout.count('PRICE_ROLLUP_START'),1)
+                    for collector in ('top500-daily','matrix','scheduled'):
+                        self.assertEqual(names.count(collector+'-collector-v1.php'),int(event=='workflow_dispatch'))
+                    self.assertNotIn('monitor-price-hook.php',names)
+
+    def test_manual_coverage_failure_still_precedes_backfill(self):
+        result, names, _ = self.run_pass(event='workflow_dispatch', coverage=23)
+        self.assertEqual(result.returncode, 23, result.stderr)
+        self.assertNotIn('PRICE_ROLLUP_START', result.stdout)
+        self.assertFalse(any(n.endswith('-collector-v1.php') for n in names))
 
     def test_manual_partial_busy_and_failed_collection_keep_outputs_and_status(self):
         cases = [('TOP500_MONTHLY_BUSY\n', 0), (ACTUAL_PARTIAL_RECEIPT, 2), ('', 7)]
@@ -570,6 +819,91 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
                     self.assertIn('BACKFILL_REPLAY_REFUSED', retry.stderr)
                     self.assertEqual(self.scp_calls, [])
                     self.assertEqual(names, [])
+
+    def test_scheduled_rollup_replay_stops_before_transfer_or_migrations(self):
+        for attempt in (2, 3, 0, ''):
+            with self.subTest(attempt=attempt):
+                result, names, _ = self.run_pass(event='schedule', attempt=attempt)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn('PRICE_ROLLUP_REPLAY_REFUSED', result.stderr)
+                self.assertEqual(self.scp_calls, [])
+                self.assertEqual(names, [])
+
+    def test_calculation_requires_its_own_result(self):
+        for override in ("''", r'\$price_result:\$price_result', r'v1:999:\$price_result',
+                         r'\$price_result:stale'):
+            with self.subTest(override=override):
+                result,names,_ = self.run_pass(event='workflow_dispatch',result_override=override)
+                self.assertEqual(result.returncode,65,result.stderr)
+                self.assertIn('PRICE_CALCULATION_RESULT_REFUSED',result.stderr)
+                self.assertNotIn('PRICE_CALCULATION_RECORD ',result.stdout)
+                self.assertNotIn('build-seo-offer-snapshots-v1.php',names)
+                self.assertNotIn('monitor-price-hook.php',names)
+                self.assertEqual(names.count('top500-daily-collector-v1.php'),1)
+                self.assertEqual(names.count('rollup-price-daily-exact-v1.php'),1)
+
+    def test_hold_requires_matching_result_before_followup(self):
+        for override in ("''", r'\$price_result:\$price_result', r'\${price_result%:75}:0',
+                         r'\${price_result/dispatch/direct}', r'\${price_result/43205530035/43205530034}'):
+            with self.subTest(override=override):
+                result,names,_=self.run_pass(dispatch=75,result_override=override)
+                self.assertEqual(result.returncode,75,result.stderr)
+                self.assertIn('PRICE_CALCULATION_RESULT_REFUSED',result.stderr)
+                self.assertNotIn('PRICE_CALCULATION_RECORD ',result.stdout)
+                self.assertEqual(result.stdout.count('PRICE_ROLLUP_START route=dispatch'),1)
+                self.assertEqual(names,['migrate-price-daily-exact-v1.php'])
+                self.assertNotIn('monitor-price-hook.php',names)
+
+    def test_calculation_record_survives_later_failure(self):
+        daily,exact=[hashlib.sha256((ROOT/'v2/data'/f).read_bytes()).hexdigest()
+                     for f in ('rollup-price-daily-v1.php','rollup-price-daily-exact-v1.php')]
+        for dispatch,code,final in [(None,0,23),(0,0,23),(75,75,75),(7,7,7)]:
+            with self.subTest(dispatch=dispatch):
+                result,names,_=self.run_pass(dispatch=dispatch,coverage=23)
+                self.assertEqual(result.returncode,final,result.stderr)
+                route='direct' if dispatch is None else 'dispatch'
+                record=f'PRICE_CALCULATION_RECORD v1:43205530035:1:{route}:{daily}:{exact}:{code}'
+                lines=result.stdout.splitlines()
+                self.assertEqual([x for x in lines if x.startswith('PRICE_CALCULATION_RECORD ')],[record])
+                self.assertLess(lines.index(f'PRICE_ROLLUP_END route={route} status={code}'),lines.index(record))
+                self.assertEqual(names.count('top500-coverage-v1.php'),int(code!=7))
+                self.assertNotIn('monitor-price-hook.php',names)
+
+    def test_tour_diagnostic_write_error_preserves_exit_status(self):
+        original = actual_shell
+        def fail_log(*args):
+            lines = original(*args).splitlines(keepends=True)
+            return ''.join(line.replace('>&2', '>/dev/full')
+                           if '_FAILED status=' in line and 'price_status=' in line
+                           else line for line in lines)
+        with patch(__name__ + '.actual_shell', side_effect=fail_log):
+            for dispatch, stage, code in [(75, 'coverage', 23), (0, 'media', 24), (75, 'seo', 25)]:
+                with self.subTest(dispatch=dispatch, stage=stage):
+                    result,names,_=self.run_pass(dispatch=dispatch, **{stage:code})
+                    self.assertIn('No space left', result.stderr)
+                    self.assertEqual(result.returncode,dispatch or code,result.stderr)
+                    self.assertEqual(result.stdout.count('PRICE_ROLLUP_START'),1)
+                    self.assertNotIn('monitor-price-hook.php',names)
+
+    def test_record_write_error_stops_without_replaying(self):
+        original = actual_shell
+        def fail_record(*args):
+            script = original(*args)
+            marker = "printf 'PRICE_CALCULATION_RECORD "
+            self.assertEqual(script.count(marker), 1)
+            return script.replace(marker, '>/dev/full ' + marker)
+        with patch(__name__ + '.actual_shell', side_effect=fail_record):
+            for dispatch in (None, 0, 75, 7):
+                with self.subTest(dispatch=dispatch):
+                    result,names,_=self.run_pass(dispatch=dispatch)
+                    self.assertEqual(result.returncode,dispatch or 74,result.stderr)
+                    self.assertIn(f'PRICE_CALCULATION_RECORD_FAILED price_status={dispatch or 0}',result.stderr)
+                    self.assertEqual(result.stdout.count('PRICE_ROLLUP_START'),1)
+                    self.assertNotIn('PRICE_CALCULATION_RECORD ',result.stdout)
+                    self.assertFalse(any(n.endswith('-collector-v1.php') for n in names))
+                    self.assertNotIn('migrate-collection-attempts-v1.php',names)
+                    self.assertNotIn('build-seo-offer-snapshots-v1.php',names)
+                    self.assertNotIn('monitor-price-hook.php',names)
 
     def test_delayed_rollup_does_not_restart_collection(self):
         for event in ('schedule', 'workflow_dispatch'):
@@ -980,6 +1314,18 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
         self.assertEqual(self.gh_output.read_text(), f'sha256={self.receipt}\n')
 
+    def test_schedule_stops_if_same_receipt_becomes_observer_only(self):
+        self.write_records(self.window())
+        selection = self.run_step('Select a current PRICE receipt', REQUESTED_RECEIPT='')
+        self.assertEqual(selection.returncode, 0, selection.stderr)
+        self.assertEqual(self.gh_output.read_text(), f'sha256={self.receipt}\n')
+        self.write_records(self.window() + '\n' + self.window(observer_run_id=25))
+        result = self.run_step('Publish only from the verified native TOP500 receipt',
+                               RECEIPT_SHA256=self.receipt)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.ssh_log.exists())
+        self.assertFalse(self.diagnostic_log.exists())
+
     def test_selected_receipt_is_rechecked_after_wait(self):
         grant = self.window()
         self.write_records(grant)
@@ -1092,6 +1438,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                      path='.github/workflows/retired-domain-guard.yml')
         visual = dict(regression, id=48977882878, workflow_id=343986842, path=visual_path)
         observer_sha = '262a32293263964372d1e559d8c7cc9a3da0717f'
+        app2066 = '1ac8d1e730470dd1454a61ae138677706f82e75d'
         current_sha = 'ab78e8122c407a2dfde2f0140a35f4c0dc493d49'
         observer_path = '.github/workflows/release-ci-observer.yml'
         observer = dict(regression, id=49569384163, event='workflow_run', workflow_id=448821500,
@@ -1115,7 +1462,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             for commit in (base, run_head):
                 for source, digest in expected.items():
                     records[f'repos/{app}/contents/{source}?ref={commit}'] = {'sha': digest}
-            for commit in (observer_sha, current_sha):
+            for commit in (observer_sha, current_sha, app2066):
                 records[f'repos/{app}/contents/{observer_path}?ref={commit}'] = {
                     'sha': 'ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39'}
             if blob_override:
@@ -1140,6 +1487,22 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 self.assertCountEqual(reads.read_text().splitlines(), [
                     f'repos/{app}/contents/{source}?ref={commit}' for source, commit in required])
         current = dict(observer, id=49670114307, head_sha=current_sha)
+        identity = dict(login='pyatkoff', id=226193297)
+        repo = dict(full_name=app, id=1342493152)
+        observed = dict(observer, id=49695967234, head_sha=app2066, actor=identity,
+                        triggering_actor=identity, repository=repo, head_repository=repo)
+        # An unreviewed workflow blocks the entire response before any blob reads.
+        verify([regression, dict(guard, workflow_id=999999999)], False)
+        self.assertFalse(self.records.with_suffix('.contents').exists())
+        verify([observed], True)
+        verify([observed], False, queued=[deployment])
+        verify([observed], False, blob_override=(app2066, observer_path))
+        for field, value in [('actor', dict(identity,id=1)), ('triggering_actor',dict(identity,id=2)),
+                             ('repository',dict(repo,id=3)), ('head_repository',dict(repo,id=4)),
+                             ('run_attempt',2), ('event','workflow_dispatch'), ('head_sha','1'*40),
+                             ('path','.github/workflows/manager3-ui-route.yml')]:
+            with self.subTest(app2066=field):
+                verify([dict(observed, **{field:value})], False)
         verify([current], True)
         verify([current], False, queued=[deployment])
         verify([current], False, blob_override=(current_sha, observer_path))
@@ -1387,6 +1750,26 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 self.assertFalse(Path(str(self.diagnostic_log) + '.executed').exists())
                 self.assertNotIn('PRICE_TV1582_READBACK ', result.stdout)
 
+    def test_only_same_revision_waiting_tours_can_overlap(self):
+        self.write_records(self.window())
+        data = json.loads(self.records.read_text())
+        route = 'repos/pyatkoff/poisk-turov-test/actions/'
+        row = dict(id=1000,workflow_id=346454799,event='schedule',head_branch='main',
+                   head_sha=self.head,run_attempt=1,status='in_progress')
+        job = dict(run_id=1000,head_sha=self.head,run_attempt=1,name='collect-production',
+                   status='completed',conclusion='success')
+        tail = dict(job,name='tour-maintenance',status='queued',conclusion=None)
+        for sha, jobs, ok in [('0'*40,[job,tail],False),(self.head,[tail],False),
+                              (self.head,[job,dict(tail,status='in_progress')],False),
+                              (self.head,[job,tail],True)]:
+            data[route+'workflows/346454799/runs?event=schedule&status=in_progress&per_page=2'] = dict(
+                total_count=1,workflow_runs=[dict(row,head_sha=sha)])
+            data[route+'runs/1000/attempts/1/jobs?per_page=100'] = dict(total_count=len(jobs),jobs=jobs)
+            self.records.write_text(json.dumps(data))
+            result = self.run_step('Publish only from the verified native TOP500 receipt',RECEIPT_SHA256=self.receipt)
+            self.assertEqual(result.returncode == 0,ok,result.stderr)
+            self.assertEqual(self.ssh_log.exists(),ok)
+
     def test_relay_ignores_only_its_own_scheduler_run(self):
         self.write_records(self.window(), scheduled_ids=(999, 1000))
         blocked = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
@@ -1400,6 +1783,82 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         self.assertNotIn('--nightly', remote)
         self.assertNotIn('inert-test-value', remote)
 
+    def test_app_retry_reuses_only_verified_commit_paths(self):
+        repo = 'pyatkoff/max-search-bot'
+        app = 'repos/' + repo
+        running = app + '/actions/runs?status=in_progress&per_page=100'
+        queued = running.replace('in_progress', 'queued')
+        path = '.github/workflows/retired-domain-guard.yml'
+        first, base, second = 'a'*40, 'b'*40, 'c'*40
+        row = dict(id=25, workflow_id=348353174, path=path, event='pull_request',
+                   repository={'full_name':repo}, head_repository={'full_name':repo},
+                   head_sha=first, pull_requests=[{'head':{'sha':first}, 'base':{'sha':base}}])
+        policy = self.standing()
+        self.write_records(policy)
+        data = json.loads(self.records.read_text())
+        data[running] = dict(total_count=1, workflow_runs=[row])
+        data[queued] = dict(total_count=1, workflow_runs=[dict(row,id=26,event='push')])
+        urls = [f'{app}/contents/{path}?ref={sha}' for sha in (first,base,second)]
+        for url in urls:
+            data[url] = {'sha':'fa0391596dde3f8a39e734d2e71d1fdb4597633a'}
+        self.records.write_text(json.dumps(data))
+        data[running] = dict(total_count=2, workflow_runs=[row,dict(row,id=27,head_sha=second)])
+        data[queued] = dict(total_count=0, workflow_runs=[])
+        self.records.with_suffix('.next').write_text(json.dumps(data))
+        stub = self.root / 'sleep'
+        stub.write_text('#!/bin/sh\nmv api.next api.json\n')
+        stub.chmod(0o755)
+        result = self.run_step('Publish only from the verified native TOP500 receipt',
+                               RECEIPT_SHA256=self.receipt, GITHUB_EVENT_NAME='workflow_run',
+                               PRICE_STANDING_SHA256=hashlib.sha256(policy.encode()).hexdigest(),
+                               PRICE_STANDING_CUTOFF=str(int(datetime.now(timezone.utc).timestamp()) + 180))
+        self.assertEqual(result.returncode,0,result.stdout + result.stderr)
+        self.assertIn('PRICE_APP_WAIT_END outcome=clear retries=1',result.stdout)
+        self.assertIn('PRICE_ISOLATED_APP_TESTS_OK run_id=27',result.stdout)
+        self.assertCountEqual(self.records.with_suffix('.contents').read_text().splitlines(), urls)
+
+    def test_expiry_during_app_sleep_stops_before_another_queue_scan(self):
+        deadline = int(datetime.now(timezone.utc).timestamp()) + 180
+        self.write_records(self.window(expires_at=datetime.fromtimestamp(
+            deadline, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')))
+        data = json.loads(self.records.read_text())
+        self.records.write_text(json.dumps(dict(data, app_active_once=True)))
+        # Resume at the exact deadline. Any new GitHub read is observable.
+        stub = self.root / 'sleep'
+        stub.write_text(f"""#!/bin/sh
+printf '#!/bin/sh\\necho {deadline}\\n' > date
+chmod +x date
+printf '#!/bin/sh\\ntouch extra-read\\n' > gh
+""")
+        stub.chmod(0o755)
+        result = self.run_step('Publish only from the verified native TOP500 receipt',
+                               RECEIPT_SHA256=self.receipt)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('PRICE_APP_WAIT_END outcome=expired retries=1', result.stdout)
+        self.assertNotIn('outcome=clear', result.stdout)
+        self.assertFalse((self.root / 'extra-read').exists())
+        self.assertFalse(self.ssh_log.exists())
+        self.assertFalse(self.diagnostic_log.exists())
+
+    def test_same_second_reassignment_during_app_wait_stops_before_ssh(self):
+        grant = self.window()
+        self.write_records(grant)
+        data = json.loads(self.records.read_text())
+        data['app_active_once'] = True
+        self.records.write_text(json.dumps(data))
+        # Preserve updated_at while reserving the same receipt for another executor.
+        data['repos/pyatkoff/max-search-bot/issues/comments/7336465222']['body'] = self.window(observer_run_id=25)
+        self.records.with_suffix('.changed').write_text(json.dumps(data))
+        stub = self.root / 'sleep'
+        stub.write_text('#!/bin/sh\ncp api.changed api.json\n')
+        stub.chmod(0o755)
+        result = self.run_step('Publish only from the verified native TOP500 receipt',
+                               RECEIPT_SHA256=self.receipt)
+        self.assertIn('PRICE_APP_WAIT_END outcome=clear retries=1', result.stdout)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.ssh_log.exists())
+        self.assertFalse(self.diagnostic_log.exists())
+
     def test_relay_rechecks_transient_app_activity_and_keeps_cutoff(self):
         stub_sleep = self.root / 'sleep'
         stub_sleep.write_text('#!/bin/sh\nexit 0\n')
@@ -1411,6 +1870,8 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         cleared = self.run_step(step, RECEIPT_SHA256=self.receipt)
         self.assertEqual(cleared.returncode, 0, cleared.stderr)
         self.assertIn('PRICE_APP_ACTIONS_WAIT status=in_progress', cleared.stdout)
+        self.assertEqual(cleared.stdout.count('PRICE_APP_WAIT_END'), 1)
+        self.assertRegex(cleared.stdout, r'PRICE_APP_WAIT_END outcome=clear retries=1 elapsed_s=[0-9]+')
         self.assertTrue(self.ssh_log.exists())
 
         self.ssh_log.unlink()
@@ -1422,6 +1883,8 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         blocked = self.run_step(step, RECEIPT_SHA256=self.receipt)
         self.assertNotEqual(blocked.returncode, 0, blocked.stdout)
         self.assertIn('PRICE_APP_ACTIONS_BUSY_STOP status=in_progress', blocked.stdout)
+        self.assertEqual(blocked.stdout.count('PRICE_APP_WAIT_END'), 1)
+        self.assertRegex(blocked.stdout, r'PRICE_APP_WAIT_END outcome=blocked retries=0 elapsed_s=[0-9]+')
         self.assertFalse(self.ssh_log.exists())
 
 if __name__=='__main__':unittest.main()
