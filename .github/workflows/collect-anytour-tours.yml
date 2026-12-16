@@ -208,7 +208,8 @@ jobs:
       contents: read
       actions: read
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    # Allow for cold checkout in CI only. Live receipt validation keeps its original deadline.
+    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 6 || 3 }}
     steps:
       - name: Verify original PRICE receipt before the collector lock
         id: native_proof
