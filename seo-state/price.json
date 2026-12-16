@@ -2,12 +2,16 @@
   "lane": "price",
   "last": {
     "deadline_utc": "2026-12-16T18:12:52+00:00",
+    "elapsed_s": 83,
+    "finish_utc": "2026-12-16T18:08:15+00:00",
     "lag_s": 232,
+    "over_budget": false,
+    "result": "price:ea4ec03a0e37feaeaa61e4e029205ee09b5ec53c:17025379913-17025908240 49853908753 TOP500 17:07:55Z +43с. Нет 17:11. БД 16.12 20:06:54 d12.12 max16.12 obs883. 1589=886+233+470. 1065:980→980. Нет 13–14.12. 49796511245/75.",
     "run": "worker-a038b9d23e411488db570e08c6e26219",
     "slot": 1797444180,
     "start_utc": "2026-12-16T18:06:52+00:00",
     "started": 1797444412,
-    "status": "running",
+    "status": "done",
     "task": "price:ea4ec03a0e37feaeaa61e4e029205ee09b5ec53c:17025379913-17025908240"
   },
   "seen": [
@@ -50,7 +54,8 @@
     "b9c91c307c6fbc72c8daa8d7521586bd6588c96ed15fb02246df8ea8229ec811",
     "d548a122432b95cbf58094ede427dcdaabcefc5d22695495934367e3ba19c25b",
     "222292ee323239d73cd61819154a0b9e8de9f2fa612e7e9ab0d246d45e04bfff",
-    "ca6943a7c3dc51c61a19aed9edd2ed5fae0fced9b9d176901bfd4d8e41fda43f"
+    "ca6943a7c3dc51c61a19aed9edd2ed5fae0fced9b9d176901bfd4d8e41fda43f",
+    "ee3b8719abf05c1cbfb54efa013ddf0e128799fae92f0afdf4469f9371da01e3"
   ],
   "version": 1
 }
