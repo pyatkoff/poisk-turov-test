@@ -1472,7 +1472,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         env = dict(RECEIPT_SHA256=self.receipt, GITHUB_EVENT_NAME='workflow_run',
                    PRICE_STANDING_SHA256=hashlib.sha256(policy.encode()).hexdigest(),
                    PRICE_STANDING_CUTOFF=str(int(datetime.now(timezone.utc).timestamp()) + 45))
-        def verify(rows, admitted, *, blob_override=None, count=None, queued=()):
+        def verify(rows, admitted, *, blob_override=None, count=None, queued=(), trees=None):
             self.ssh_log.unlink(missing_ok=True)
             reads = self.records.with_suffix('.contents')
             reads.unlink(missing_ok=True)
@@ -1486,7 +1486,9 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             for commit in (base, run_head):
                 for source, digest in expected.items():
                     records[f'repos/{app}/contents/{source}?ref={commit}'] = {'sha': digest}
-            for commit in (observer_sha, current_sha, app2066):
+            for ref, tree in (trees or {}).items():
+                records[f'repos/{app}/git/trees/{ref}'] = tree
+            for commit in (observer_sha, current_sha, app2066, *(trees or {})):
                 records[f'repos/{app}/contents/{observer_path}?ref={commit}'] = {
                     'sha': 'ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39'}
             if blob_override:
@@ -1519,6 +1521,27 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         verify([regression, dict(guard, workflow_id=999999999)], False)
         self.assertFalse(self.records.with_suffix('.contents').exists())
         verify([observed], True)
+        newer = 'd' * 40
+        newer_observer = dict(observed, head_sha=newer)
+        def directory(name, digit):
+            return dict(path=name, type='tree', mode='040000', sha=digit * 40)
+        baseline = [directory('tools','1'), directory('.github','2'), directory('manager3','3')]
+        proposal = [directory('manager3','4'), *baseline[:2]]
+        def inventories(entries, **changes):
+            candidate = dict(sha=newer, truncated=False, tree=entries)
+            return {app2066: dict(sha=app2066, truncated=False, tree=baseline),
+                    newer: dict(candidate, **changes)}
+        trees = inventories(proposal)
+        verify([newer_observer], True, trees=trees)
+        verify([newer_observer], False, trees=trees, queued=[deployment])
+        verify([newer_observer], False, trees=trees, blob_override=(newer,observer_path))
+        verify([dict(newer_observer,actor=dict(identity,id=1))], False, trees=trees)
+        for invalid in (inventories(proposal, truncated=True), inventories(proposal, sha=app2066),
+                        inventories(proposal + [directory('node_modules','5')]),
+                        inventories(proposal + [proposal[0]]), inventories(proposal[:2]),
+                        inventories([dict(proposal[0],type='blob',mode='120000'),*baseline[:2]]),
+                        inventories([proposal[0],directory('tools','6'),baseline[1]])):
+            verify([newer_observer], False, trees=invalid)
         verify([observed], False, queued=[deployment])
         verify([observed], False, blob_override=(app2066, observer_path))
         for field, value in [('actor', dict(identity,id=1)), ('triggering_actor',dict(identity,id=2)),
