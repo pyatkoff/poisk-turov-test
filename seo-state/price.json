@@ -2,12 +2,16 @@
   "lane": "price",
   "last": {
     "deadline_utc": "2026-12-16T02:09:41+00:00",
+    "elapsed_s": 158,
+    "finish_utc": "2026-12-16T02:06:19+00:00",
     "lag_s": 41,
+    "over_budget": false,
+    "result": "price:1412ec47327e0eecc0396fca366b788ecca86af5:16953012804-16951963055 49696008550 workflow_run 01:49:34Z +27с. Нет 01:11. БД 16.12 04:48:57 d12.12 m16.12 870. 884/235/470. Нет 13–14.12. 49688720082 PRICE_DISPATCH_RECONCILIATION_REQUIRED",
     "run": "worker-ee68a1c77873e7dc3d9c355ff6a535fc",
     "slot": 1797386580,
     "start_utc": "2026-12-16T02:03:41+00:00",
     "started": 1797386621,
-    "status": "running",
+    "status": "done",
     "task": "price:1412ec47327e0eecc0396fca366b788ecca86af5:16953012804-16951963055"
   },
   "seen": [
@@ -44,7 +48,8 @@
     "7ea04e7f2ebd5da706b4e72e20eed0c2e28c0d4165dbbd13950e6d1645e76dff",
     "0e0917fafa6bcc2419632ea7063d21bd33a000620f8d4ab87868200565a2f0ce",
     "5d581cd093a371aad94b39dcabaf6604b13fa7d2b1e52c45817913318b181524",
-    "6edbff7c5eaa3f6b18957cb09ecabefb579dba59293df403f88b03f690b7794a"
+    "6edbff7c5eaa3f6b18957cb09ecabefb579dba59293df403f88b03f690b7794a",
+    "d38e2e0c910c37852188252096959e0ba76964623818d333891a3ccf98c34805"
   ],
   "version": 1
 }
