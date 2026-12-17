@@ -1473,7 +1473,8 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         base = 'bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f'
         path, scope = '.github/workflows/regression-tests.yml', '.github/workflows/ci-change-scope.yml'
         visual_path = '.github/workflows/workspace-v2-visual-qa.yml'
-        expected = {path: 'b7fe8ae9974e349ab413765b1f54f233c5cf98b9',
+        channel_path = '.github/workflows/channel-post-context.yml'
+        expected = {channel_path: 'cdb4136effb11d72b88dc0b741099335579bd5e3', path: 'b7fe8ae9974e349ab413765b1f54f233c5cf98b9',
                     scope: 'bc80641a2ebf7caac4fe7a23eb28e73971cde196',
                     visual_path: '750a0f43bfbb6b82c4da4655b9664f20b8ead996',
                     '.github/workflows/manager-personal-workspace.yml': '3b5a481e7b642428cc223fe2f86a6605906102e9',
@@ -1489,6 +1490,8 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                      path='.github/workflows/retired-domain-guard.yml')
         visual = dict(regression, id=48977882878, workflow_id=343986842, path=visual_path)
         observer_sha = '262a32293263964372d1e559d8c7cc9a3da0717f'
+        app2093 = '9e48bd98ab02d90254e7eda15c5d337016fc5052'
+        app2086 = '5e17cd16b5164a0f0263ee6a1a8f16f7aac27fb4'
         app2066 = '1ac8d1e730470dd1454a61ae138677706f82e75d'
         current_sha = 'ab78e8122c407a2dfde2f0140a35f4c0dc493d49'
         observer_path = '.github/workflows/release-ci-observer.yml'
@@ -1515,7 +1518,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                     records[f'repos/{app}/contents/{source}?ref={commit}'] = {'sha': digest}
             for ref, tree in (trees or {}).items():
                 records[f'repos/{app}/git/trees/{ref}'] = tree
-            for commit in (observer_sha, current_sha, app2066, *(trees or {})):
+            for commit in (observer_sha, current_sha, app2066, app2086, app2093, *(trees or {})):
                 records[f'repos/{app}/contents/{observer_path}?ref={commit}'] = {
                     'sha': 'ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39'}
             if blob_override:
@@ -1535,7 +1538,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                     else:
                         for commit in (base, run_head):
                             required.add((row['path'], commit))
-                            if row['path'] in (path, visual_path):
+                            if row['path'] in (path, visual_path, channel_path):
                                 required.add((scope, commit))
                 self.assertCountEqual(reads.read_text().splitlines(), [
                     f'repos/{app}/contents/{source}?ref={commit}' for source, commit in required])
@@ -1544,6 +1547,30 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         repo = dict(full_name=app, id=1342493152)
         observed = dict(observer, id=49695967234, head_sha=app2066, actor=identity,
                         triggering_actor=identity, repository=repo, head_repository=repo)
+        channel = dict(regression, id=49906917985, workflow_id=384242777, path=channel_path,
+                       run_attempt=1, actor=identity, triggering_actor=identity, repository=repo,
+                       head_repository=repo, pull_requests=[{'head': {'sha': run_head, 'repo': repo},
+                                                            'base': {'sha': base, 'repo': repo, 'ref': 'main'}}])
+        release_read = dict(observed, id=49907446412, head_sha=app2086)
+        current_read = dict(observed, id=49936745788, head_sha=app2093)
+        verify([channel, current_read, regression], True)
+        verify([current_read], False, blob_override=(app2093, observer_path))
+        verify([current_read], False, queued=[deployment])
+        verify([dict(current_read, run_attempt=2)], False)
+        verify([channel, release_read, regression], True)
+        verify([release_read], False, blob_override=(app2086, observer_path))
+        verify([dict(release_read, actor=dict(identity, id=1))], False)
+        verify([release_read], False, queued=[deployment])
+        verify([dict(release_read, workflow_id=454798596, event='workflow_dispatch',
+                     path='.github/workflows/manager3-ui-route.yml')], False)
+        verify([channel, regression], True)
+        for ref in (run_head, base):
+            for file in (channel_path, scope):
+                verify([channel], False, blob_override=(ref, file))
+        for change in (dict(event='workflow_dispatch'), dict(run_attempt=2), dict(actor={'id':1}),
+                       dict(path='.github/workflows/manager3-ui-route.yml'), dict(head_repository=dict(repo,id=1))):
+            verify([dict(channel, **change)], False)
+        verify([channel], False, queued=[deployment])
         # An unreviewed workflow blocks the entire response before any blob reads.
         verify([regression, dict(guard, workflow_id=999999999)], False)
         self.assertFalse(self.records.with_suffix('.contents').exists())
@@ -1556,7 +1583,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         proposal = [directory('manager3','4'), *baseline[:2]]
         def inventories(entries, **changes):
             candidate = dict(sha=newer, truncated=False, tree=entries)
-            return {app2066: dict(sha=app2066, truncated=False, tree=baseline),
+            return {app2093: dict(sha=app2093, truncated=False, tree=baseline),
                     newer: dict(candidate, **changes)}
         trees = inventories(proposal)
         verify([newer_observer], True, trees=trees)
