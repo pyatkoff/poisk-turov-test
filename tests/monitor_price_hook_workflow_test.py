@@ -219,18 +219,22 @@ class ExistingCollectorHook(unittest.TestCase):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
         top, jobs = source.split('\njobs:\n', 1)
         validate, production = jobs.split('\n  collect-production:\n', 1)
-        self.assertNotIn('\nconcurrency:', top, 'PR validation must not wait for the production lock')
-        self.assertNotIn('\n    concurrency:', validate, 'validation must not acquire the production lock')
-        self.assertIn('\n    concurrency:\n      group: anytour-scheduled-tour-collector\n      cancel-in-progress: false\n', production)
-        self.assertEqual(source.count('group: anytour-scheduled-tour-collector'), 2)
+        self.assertNotIn('\n    concurrency:', validate)
+        self.assertEqual(top.count('\nconcurrency:'), 1)
+        self.assertEqual(top.split('\nconcurrency:\n')[1].strip(), (
+            "group: ${{ github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '' "
+            "&& 'anytour-scheduled-tour-collector' || format('anytour-price-run-{0}', github.run_id) }}\n"
+            "  cancel-in-progress: false\n  queue: max"))
         self.assertEqual(source.count('\n    concurrency:'), 3)
         self.assertEqual(source.count('      queue: max'), 3)
         publisher, rest = production.split('\n  price-calculation:\n')
         calc, tours = rest.split('\n  tour-maintenance:\n')
         self.assertIn('group: anytour-price-publication\n      cancel-in-progress: false', publisher)
         self.assertNotIn('anytour-scheduled-tour-collector', publisher)
-        for job in (calc, tours):
-            self.assertEqual(job.count('group: anytour-scheduled-tour-collector\n      cancel-in-progress: false'), 1)
+        self.assertIn('group: anytour-price-calculation\n      cancel-in-progress: false', calc)
+        self.assertNotIn('anytour-scheduled-tour-collector', calc)
+        self.assertIn("group: ${{ github.event_name == 'workflow_dispatch' && 'anytour-price-calculation' "
+                      "|| 'anytour-scheduled-tour-collector' }}\n      cancel-in-progress: false", tours)
         self.assertNotIn('top500-daily-collector', publisher)
         self.assertNotIn('monitor-price-hook', tours)
         self.assertIn('needs: validate', calc)

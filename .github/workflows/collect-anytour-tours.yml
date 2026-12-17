@@ -153,6 +153,14 @@ on:
         default: '0'
         type: string
 
+# Only a manual backfill uses both resources. Reserve tours first and take
+# the calculation queue in its job. A scheduled calculation releases its
+# queue before any tour job can start. All other runs have private groups.
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '' && 'anytour-scheduled-tour-collector' || format('anytour-price-run-{0}', github.run_id) }}
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   validate-tours:
     if: >-
@@ -1102,7 +1110,7 @@ jobs:
     permissions:
       contents: read
     concurrency:
-      group: anytour-scheduled-tour-collector
+      group: anytour-price-calculation
       cancel-in-progress: false
       queue: max
     runs-on: ubuntu-latest
@@ -1408,7 +1416,7 @@ jobs:
     permissions:
       contents: read
     concurrency:
-      group: anytour-scheduled-tour-collector
+      group: ${{ github.event_name == 'workflow_dispatch' && 'anytour-price-calculation' || 'anytour-scheduled-tour-collector' }}
       cancel-in-progress: false
       queue: max
     runs-on: ubuntu-latest
