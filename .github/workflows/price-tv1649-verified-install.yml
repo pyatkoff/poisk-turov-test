@@ -9,7 +9,7 @@ permissions:
   actions: read
 jobs:
   install:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '9dc79dbd344b8e3e27644fa5df1cbb7923d3d5aa'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '7562f5c2cdee16827d2d9c0df97aa215f201feab'
     concurrency:
       group: anytour-scheduled-tour-collector
       cancel-in-progress: false
@@ -376,7 +376,7 @@ jobs:
           test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$main"
           gh api "repos/$app/contents/deploy_status.json?ref=diagnostics" |
             jq -e --arg sha "$app_head" --arg deploy "$price_deploy" '
-              .content | @base64d | fromjson |
+              select(.encoding == "base64") | .content | gsub("\n";"") | @base64d | fromjson |
               .schema == 2 and .sha == $sha and .run_id == $deploy and .install_attempt == 1
               and .repository_release.application_sha == $sha
               and .repository_release.phase == "pending_terminal"
