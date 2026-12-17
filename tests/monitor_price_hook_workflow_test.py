@@ -1558,7 +1558,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                      path='.github/workflows/retired-domain-guard.yml')
         visual = dict(regression, id=48977882878, workflow_id=343986842, path=visual_path)
         observer_sha = '262a32293263964372d1e559d8c7cc9a3da0717f'
-        installed_sha = 'd22a1902fcf3f9e7b86b7f43afa9a3b82307e878'
+        installed_sha = '116957270e363507bd886cc73d6237c8302f07a7'
         app2093 = '9e48bd98ab02d90254e7eda15c5d337016fc5052'
         app2086 = '5e17cd16b5164a0f0263ee6a1a8f16f7aac27fb4'
         app2066 = '1ac8d1e730470dd1454a61ae138677706f82e75d'
@@ -1664,6 +1664,15 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         for source in release_files:
             verify([release], False, jobs=[install], blob_override=(installed_sha,source))
         verify([dict(release,event='workflow_dispatch')], False, jobs=[install])
+        # Replay the #2111 protocol. Preflight and verification can overlap PRICE.
+        release_files['tools/deploy_locked_migrations.sh'] = '30566d682e233e84e0dd6e754d35695a04add6f9'
+        verify([release], True, jobs=[pre])
+        verify([release], True, jobs=[install, tail])
+        verify([release], False, jobs=[dict(busy, steps=[dict(sync, status='in_progress'), proof])])
+        verify([release], False, jobs=[dict(busy, steps=[dict(sync, **done), dict(proof, status='in_progress')])])
+        verify([release], False, jobs=[pre], blob_override=(installed_sha, 'tools/deploy_monitor_lock.sh'))
+        verify([release], False, jobs=[pre], blob_override=(installed_sha, 'tools/deploy_locked_migrations.sh'))
+
         verify([channel, current_read, regression], True)
         verify([current_read], False, blob_override=(app2093, observer_path))
         verify([current_read], False, queued=[deployment])
