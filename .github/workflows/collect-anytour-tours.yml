@@ -198,6 +198,7 @@ jobs:
   validate:
     outputs:
       native_proof: ${{ steps.native_proof.outputs.proof }}
+      schedule_window: ${{ steps.schedule_window.outputs.current }}
     if: >-
       github.event_name != 'workflow_run' ||
       (github.event.workflow_run.conclusion == 'success' &&
@@ -211,6 +212,27 @@ jobs:
     # Allow for cold checkout in CI only. Live receipt validation keeps its original deadline.
     timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 6 || 3 }}
     steps:
+      # A maintenance tick must not occupy the publication queue without a window.
+      # This hint grants nothing. The publisher selects and revalidates the live grant.
+      - name: Check scheduled PRICE window before joining the publisher queue
+        id: schedule_window
+        if: github.event_name == 'schedule' && github.run_attempt == '1'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          receipt="$(gh api repos/pyatkoff/max-search-bot/issues/comments/7336465222 | jq -r --arg workflow "$GITHUB_SHA" '
+            select(.user.login == "pyatkoff") | .body | split("\n")
+            | map(select(startswith("PRICE_NATIVE_WINDOW "))) | last // empty
+            | ltrimstr("PRICE_NATIVE_WINDOW ") | fromjson
+            | select(.purpose == "native-top500-price" and .workflow_sha == $workflow)
+            | select(has("observer_run_id") | not)
+            | (.expires_at | fromdateiso8601) as $expiry
+            | select($expiry > now and $expiry <= now + 600)
+            | .receipt_sha256')"
+          if [[ "$receipt" =~ ^[0-9a-f]{64}$ ]]; then echo current=true >> "$GITHUB_OUTPUT"; fi
       - name: Verify original PRICE receipt before the collector lock
         id: native_proof
         if: github.event_name == 'workflow_run'
@@ -534,7 +556,11 @@ jobs:
 
   # Preserve the job ID for signed receipts and original job readers.
   collect-production:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run'
+    if: >-
+      github.run_attempt == '1' &&
+      (github.event_name == 'workflow_run' ||
+       (github.event_name == 'schedule' && needs.validate.outputs.schedule_window == 'true') ||
+       (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 != ''))
     needs: validate
     permissions:
       contents: read
@@ -545,11 +571,9 @@ jobs:
       cancel-in-progress: false
       queue: max
     runs-on: ubuntu-latest
-    outputs:
-      route: ${{ steps.maintenance.outputs.route }}
     timeout-minutes: 65
     steps:
-      - name: Route PRICE and tour maintenance under the existing lock
+      - name: Verify PRICE publication route
         id: price_route
         shell: bash
         env:
@@ -564,7 +588,7 @@ jobs:
             schedule) route=scheduled ;;
             workflow_dispatch)
               if [[ -z "$REQUESTED_RECEIPT" ]]; then
-                route=backfill
+                exit 1
               elif [[ "$REQUESTED_RECEIPT" =~ ^[0-9a-f]{64}$ ]]; then
                 route=price
               else
@@ -857,17 +881,32 @@ jobs:
             verify_app_blob tools/deploy_monitor_lock.sh "$sha" 4b324827048b10a9c14f209b9dbaa3bb2cfb1f26 || return 1
             verify_app_blob tools/deploy_locked_migrations.sh "$sha" 437df7029636e658b914797241d77e722d56bc38 || return 1
             verify_app_blob tools/run_deploy_sync.py "$sha" d961506bd357f6b29773b952fab712ec73193eaf || return 1
-            # Re-read mutable job state on each pass. Never overlap an active
-            # installation or infer success from a failed or missing job.
+            # The pinned workflow holds the journal during step 9. Step 10
+            # authenticates its migration receipt. Never cache mutable steps.
             gh api "repos/$app/actions/runs/$run/attempts/1/jobs?per_page=100" |
               jq -e --argjson id "$run" --arg sha "$sha" '
                 def pre: .name | IN("verify-syntax","verify-inventory","verify / application","verify / diagnostics");
+                def outside_sync:
+                  .name == "deploy" and .status == "in_progress" and (.steps|type) == "array" and
+                  ([.steps[]|select(.number==9)] as $sync |
+                   [.steps[]|select(.number==10)] as $proof |
+                   [.steps[]|select(.status=="in_progress")] as $active |
+                   ($sync|length)==1 and ($proof|length)==1 and ($active|length)==1 and
+                   ($active[0].number|type)=="number" and
+                   $sync[0].name=="Sync canonical production checkout" and
+                   $proof[0].name=="Apply database migrations and fence the old hotel contour" and
+                   (($active[0].number>=1 and $active[0].number<9 and
+                     all($sync[], $proof[]; .status=="pending" and .conclusion==null))
+                    or ($active[0].number>10 and
+                        all($sync[], $proof[]; .status=="completed" and .conclusion=="success"))));
                 (.jobs|type) == "array" and .total_count == (.jobs|length) and .total_count > 0
                 and all(.jobs[]; .run_id == $id and .head_sha == $sha and .run_attempt == 1)
                 and (.jobs|length) == ([.jobs[].name]|unique|length)
                 and all(.jobs[]; .status | IN("in_progress","queued","waiting","pending","completed"))
                 and ((any(.jobs[]; pre) and all(.jobs[]; pre or
                        (.name == "deploy" and (.status | IN("queued","waiting","pending")))))
+                  or (any(.jobs[]; outside_sync) and
+                      all(.jobs[]; .name=="deploy" or (pre and .status=="completed" and .conclusion=="success")))
                   or (any(.jobs[]; .name == "deploy" and .status == "completed" and .conclusion == "success")
                        and all(.jobs[]; .status == "completed" or .name == "verify")))' >/dev/null
           }
@@ -997,12 +1036,11 @@ jobs:
                     (.jobs|type) == "array" and .total_count == (.jobs|length)
                     and all(.jobs[]; .run_id == $id and .head_sha == $sha and .run_attempt == 1)
                     and (.jobs|length) == ([.jobs[].name]|unique|length)
+                    and any(.jobs[]; .name == "validate" or .name == "collect-production")
                     and all(.jobs[]; (.name | IN("validate","validate-tours","collect-production","tour-maintenance","price-calculation"))
                         and (.status | IN("queued","waiting","pending","requested","in_progress","completed"))
                         and (.name != "collect-production" or
-                            (.status != "in_progress" and (.status != "completed" or .conclusion == "success"))))
-                    and (all(.jobs[]; .name != "tour-maintenance" and .name != "price-calculation") or
-                         any(.jobs[]; .name == "collect-production" and .status == "completed" and .conclusion == "success"))' >/dev/null || exit 1
+                            (.status != "in_progress" and (.status != "completed" or (.conclusion | IN("success","skipped"))))))' >/dev/null || exit 1
               done
               app_runs="$(gh api "repos/$app/actions/runs?status=$status&per_page=100")"
               if ! app_has_no_writers "$app_runs"; then
@@ -1047,23 +1085,16 @@ jobs:
         shell: bash
         run: rm -f -- "$RUNNER_TEMP/price_publisher_relay.py" "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
 
-      - name: Hand off tour maintenance after publisher cleanup
-        id: maintenance
-        if: success() && (steps.price_route.outputs.route == 'scheduled' || steps.price_route.outputs.route == 'backfill')
-        env:
-          ROUTE: ${{ steps.price_route.outputs.route }}
-        run: echo "route=$ROUTE" >> "$GITHUB_OUTPUT"
-
       - name: Report a failed scheduled PRICE admission
         if: ${{ !cancelled() && github.event_name == 'schedule' && (steps.price_receipt.outcome == 'failure' || steps.price_connection.outcome == 'failure' || steps.price_publish.outcome == 'failure') }}
         shell: bash
         run: exit 1
 
   price-calculation:
-    needs: [validate, collect-production]
+    needs: validate
     if: >-
       ${{ !cancelled() && needs.validate.result == 'success' && github.run_attempt == '1' &&
-          github.event_name == 'schedule' && needs.collect-production.outputs.route == 'scheduled' }}
+          github.event_name == 'schedule' }}
     outputs:
       record: ${{ steps.aggregate.outputs.record }}
     permissions:
@@ -1079,7 +1110,7 @@ jobs:
         id: price_route
         shell: bash
         env:
-          ROUTE: ${{ needs.collect-production.outputs.route }}
+          ROUTE: ${{ github.event_name == 'schedule' && 'scheduled' || 'backfill' }}
           REQUESTED_RECEIPT: ${{ inputs.native_receipt_sha256 }}
         run: |
           set -euo pipefail
@@ -1366,13 +1397,12 @@ jobs:
           "
 
   tour-maintenance:
-    needs: [validate, collect-production, price-calculation, validate-tours]
+    needs: [validate, price-calculation, validate-tours]
     if: >-
       ${{ !cancelled() && needs.validate-tours.result == 'success' && needs.validate.result == 'success' && github.run_attempt == '1' &&
-          ((github.event_name == 'schedule' && needs.collect-production.outputs.route == 'scheduled' &&
+          ((github.event_name == 'schedule' &&
             needs.price-calculation.result == 'success' && needs.price-calculation.outputs.record != '') ||
-           (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '' && needs.price-calculation.result == 'skipped' &&
-            needs.collect-production.result == 'success' && needs.collect-production.outputs.route == 'backfill')) }}
+           (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '' && needs.price-calculation.result == 'skipped')) }}
     permissions:
       contents: read
     concurrency:

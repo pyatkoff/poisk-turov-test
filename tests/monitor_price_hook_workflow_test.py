@@ -63,15 +63,15 @@ def actual_shell(event, attempt):
 
 class ExistingCollectorHook(unittest.TestCase):
     def test_route_before_any_production_checkout(self):
-        name = 'Route PRICE and tour maintenance under the existing lock'
+        name = 'Verify PRICE publication route'
         production = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text().split('  collect-production:', 1)[1]
         self.assertTrue(production.split('    steps:', 1)[1].lstrip().startswith('- name: ' + name))
-        self.assertEqual(production.count("steps.price_route.outputs.route == 'backfill'"), 5)
+        self.assertEqual(production.count("steps.price_route.outputs.route == 'backfill'"), 4)
         self.assertEqual(production.count("steps.price_route.outputs.route == 'price'"), 1)
-        self.assertEqual(production.count("steps.price_route.outputs.route == 'scheduled'"), 6)
+        self.assertEqual(production.count("steps.price_route.outputs.route == 'scheduled'"), 5)
         for event, receipt, route in [
             ('workflow_run', '', 'price'), ('workflow_dispatch', 'a'*64, 'price'),
-            ('workflow_dispatch', '', 'backfill'), ('schedule', '', 'scheduled'),
+            ('workflow_dispatch', '', None), ('schedule', '', 'scheduled'),
             ('schedule', 'a'*64, None), ('workflow_run', 'a'*64, None),
             ('schedule', ' ', None), ('workflow_run', ' ', None),
             ('workflow_dispatch', ' ', None), ('workflow_dispatch', 'a'*63, None),
@@ -233,8 +233,9 @@ class ExistingCollectorHook(unittest.TestCase):
             self.assertEqual(job.count('group: anytour-scheduled-tour-collector\n      cancel-in-progress: false'), 1)
         self.assertNotIn('top500-daily-collector', publisher)
         self.assertNotIn('monitor-price-hook', tours)
-        self.assertIn('needs: [validate, collect-production]', calc)
-        self.assertIn('needs: [validate, collect-production, price-calculation, validate-tours]', tours)
+        self.assertIn('needs: validate', calc)
+        self.assertNotIn('collect-production', rest)
+        self.assertIn('needs: [validate, price-calculation, validate-tours]', tours)
         self.assertIn("needs.validate-tours.result == 'success'", tours)
         checks, price = validate.split('\n  validate:\n')
         self.assertIn('  validate-tours:', checks)
@@ -251,8 +252,8 @@ class ExistingCollectorHook(unittest.TestCase):
         self.assertIn("needs.price-calculation.result == 'success'", tours)
         self.assertIn('steps: *maintenance_steps', tours)
         self.assertIn('steps: &maintenance_steps', calc)
-        self.assertIn('route: ${{ steps.maintenance.outputs.route }}', publisher)
-        self.assertIn('ROUTE: ${{ needs.collect-production.outputs.route }}', calc)
+        self.assertNotIn('steps.maintenance', publisher)
+        self.assertIn("ROUTE: ${{ github.event_name == 'schedule' && 'scheduled' || 'backfill' }}", calc)
 
     def test_tour_handoff_refuses_price_events_and_replays(self):
         shell = step_shell('Check maintenance handoff before checkout')
@@ -285,13 +286,15 @@ class ExistingCollectorHook(unittest.TestCase):
         copied = production.split('          scp "${opts[@]}" \\\n', 1)[1].split('          ssh ', 1)[0]
         for name in ('db-v1.php', 'price-segment-v1.php', 'price-confidence-v1.php', 'price-intelligence-v1.php', 'hotel-monitor-prices-v1.php', 'hotel-monitor-prices-read-v1.php'):
             self.assertNotIn('v2/data/'+name, copied)
-        self.assertIn("if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run'", production)
+        self.assertNotIn("workflow_run", production.split("\n  price-calculation:\n", 1)[1])
 
     def test_production_keeps_its_event_and_successful_validation_gate(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
         production = source.split('\n  collect-production:\n', 1)[1].split('\n    steps:\n', 1)[0]
-        self.assertEqual([line for line in production.splitlines() if line.startswith('    if:')],
-                         ["    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run'"])
+        self.assertIn("github.event_name == 'schedule' && needs.validate.outputs.schedule_window == 'true'",production)
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 != ''",production)
+        self.assertIn("github.event_name == 'workflow_run'",production)
+        self.assertIn("github.run_attempt == '1'",production)
         self.assertIn('\n    needs: validate\n', production)
         self.assertIn('    timeout-minutes: 65', production.splitlines())
 
@@ -1175,6 +1178,21 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(self.ssh_log.exists())
 
+    def test_schedule_without_authority_does_not_queue_and_hint_is_not_a_grant(self):
+        hint = 'Check scheduled PRICE window before joining the publisher queue'
+        for body in ('',self.window(observer_run_id=25),self.window(workflow_sha='a'*40)):
+            self.write_records(body)
+            self.assertEqual(self.run_step(hint).returncode,0)
+            self.assertEqual(self.gh_output.read_text(),'')
+        self.write_records(self.window())
+        self.assertEqual(self.run_step(hint).returncode,0)
+        self.assertEqual(self.gh_output.read_text(),'current=true\n')
+        self.gh_output.write_text('')
+        self.write_records('')
+        self.assertEqual(self.run_step('Select a current PRICE receipt').returncode,0)
+        self.assertEqual(self.gh_output.read_text(),'')
+        self.assertFalse(self.ssh_log.exists())
+
     def test_schedule_selects_only_latest_authorized_receipt(self):
         invalid = [
             ('missing', 'empty', 'pyatkoff'),
@@ -1577,6 +1595,19 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         verify([release], True, jobs=[pre])
         verify([release], True, jobs=[pre,dict(install,status='queued',conclusion=None)])
         verify([release], False, jobs=[pre,dict(install,status='in_progress',conclusion=None)])
+        sync = dict(number=9,name='Sync canonical production checkout',status='pending',conclusion=None)
+        proof = dict(sync,number=10,name='Apply database migrations and fence the old hotel contour')
+        active = dict(number=8,status='in_progress',name='Build exact deployment bundle')
+        done = dict(status='completed',conclusion='success')
+        busy = dict(install,status='in_progress',conclusion=None)
+        verify([release], True, jobs=[dict(busy,steps=[active,sync,proof])])
+        after = dict(active,number=12,name='Ensure Metrika offline uploader cron')
+        verify([release], True, jobs=[dict(busy,steps=[dict(sync,**done),dict(proof,**done),after])])
+        for steps in ([active,sync],[active,sync,sync,proof],[active,dict(sync,name='other'),proof],
+                      [dict(sync,status='in_progress'),proof],
+                      [dict(sync,**done),dict(proof,status='in_progress')],
+                      [dict(sync,**done),dict(proof,status='completed',conclusion='failure'),after]):
+            verify([release], False, jobs=[dict(busy,steps=steps)])
         verify([release], True, jobs=[install,tail])
         for bad in ([], [tail], [install,install], [dict(install,run_attempt=2)],
                     [dict(install,head_sha=base)], [dict(install,status='in_progress')],
@@ -1895,6 +1926,8 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         checks = dict(tail,name='validate-tours',status='in_progress')
         for sha, jobs, ok in [('0'*40,[job,tail],False),(self.head,[tail],False),
                               (self.head,[job,dict(tail,status='in_progress')],True),
+                              (self.head,[dict(job,conclusion='skipped'),tail],True),
+                              (self.head,[dict(job,name='validate'),tail],True),
                               (self.head,[dict(job,status='queued',conclusion=None)],True),
                               (self.head,[dict(job,status='in_progress',conclusion=None)],False),
                               (self.head,[job,dict(checks,name='unknown')],False),
