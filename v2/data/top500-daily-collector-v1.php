@@ -66,6 +66,28 @@ function top500_monthly_attempts(PDO $pdo): array
     return $pdo->query("SELECT a.*,UNIX_TIMESTAMP(a.started_at) started_epoch,UNIX_TIMESTAMP(a.finished_at) finished_epoch FROM tour_matrix_collection_attempts a JOIN (SELECT target_key,MAX(id) id FROM tour_matrix_collection_attempts WHERE (target_key LIKE 'monthly:%' OR target_key LIKE 'page_gap:%') AND started_at>=DATE_SUB(NOW(),INTERVAL 7 DAY) GROUP BY target_key) last_attempt ON last_attempt.id=a.id")->fetchAll(PDO::FETCH_ASSOC)?:[];
 }
 
+// Bound the transaction to one logical target, never across supplier calls.
+// Large targets keep their existing per-row commits to limit lock duration.
+function top500_daily_persist(PDO $pdo, array $hotels, callable $observe): array
+{
+    $rows = 0;
+    foreach ($hotels as $hotel) {
+        $rows += is_array($hotel['tours']??null) ? count($hotel['tours']) : 0;
+        if ($rows>1000) return $observe();
+    }
+    if ($rows<2 || $pdo->inTransaction()) return $observe();
+    if (!$pdo->beginTransaction()) throw new RuntimeException('observation_transaction_unavailable');
+    try {
+        $result = $observe();
+        if (!$pdo->commit()) throw new RuntimeException('observation_commit_failed');
+        return $result;
+    } finally {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+    }
+}
+
+if (realpath($_SERVER['SCRIPT_FILENAME']??'')!==__FILE__) return;
+
 if (top500_daily_arg($argv, 'resume-only') !== null) {
     throw new InvalidArgumentException('use --resume-only without a value');
 }
@@ -235,7 +257,7 @@ try {
                 // Disjoint member hotel sets: each returned hotel is observed once.
                 // Retain the total per-search 50,000-tour write envelope.
                 if($trusted!==[]&&$remainingTours>0){
-                    $observed=v2_data_observe_search_results($trusted,['searchId'=>$searchId,'departureId'=>(int)$member['departure_id'],'countryId'=>(int)$member['country_id'],'adults'=>2,'childs'=>[],'currency'=>'RUB','source'=>'scheduled_monitor','maxHotels'=>5000,'maxTours'=>$remainingTours]);
+                    $observed=top500_daily_persist($pdo,$trusted,fn()=>v2_data_observe_search_results($trusted,['searchId'=>$searchId,'departureId'=>(int)$member['departure_id'],'countryId'=>(int)$member['country_id'],'adults'=>2,'childs'=>[],'currency'=>'RUB','source'=>'scheduled_monitor','maxHotels'=>5000,'maxTours'=>$remainingTours]));
                     $memberWritten[$key]=(int)($observed['written']??0);$writtenTotal+=$memberWritten[$key];
                     $remainingTours-=max(0,(int)($observed['seen']??0));
                 }

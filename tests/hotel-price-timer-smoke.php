@@ -37,4 +37,61 @@ timer_check(hotel_price_timer_result(0,'TOP500_MONTHLY_BUSY')['state']==='busy',
 timer_check(hotel_price_timer_result(0,'TOP500_MONTHLY_RECENT idle_minutes=35')['state']==='recent','healthy schedule skipped');
 foreach ([[0,''],[2,'TOP500_MONTHLY_BUSY'],[0,$done."\n".$done],[255,$done]] as [$code,$log])
     timer_check(hotel_price_timer_result($code,$log)['state']==='failed','unknown or contradictory outcome');
+$warm='2,17,32,47 * * * * /usr/bin/php /srv/data/hotel-price-timer-v1.php --warm';
+$cron=hotel_price_timer_proposed_cron($entry."\n",$entry,$warm);
+timer_check($cron===$entry."\n".$warm."\n" && hotel_price_timer_proposed_cron($cron,$entry,$warm)===$cron,'single separate preparer');
+foreach ([$warm,'1 * * * * php hook.php --prepare-journal'] as $duplicate) {
+    try { hotel_price_timer_proposed_cron($cron.$duplicate,$entry,$warm); throw new LogicException('duplicate'); }
+    catch (RuntimeException $expected) {}
+}
+$slot=1800000000;
+$last=['started_at'=>gmdate('c',$slot+2),'finished_at'=>gmdate('c',$slot+1281),'state'=>'partial','result'=>$totals];
+$check=['started_at'=>gmdate('c',$slot+2701),'finished_at'=>gmdate('c',$slot+2702),'state'=>'recent','exit'=>0];
+foreach ([1920,2819,2820,2879,2880,3720] as $at)
+    timer_check(hotel_price_warm_due($last,$check,$slot+$at)===in_array($at,[2820,2879],true),'prepare window');
+timer_check(!hotel_price_warm_due($last,[],$slot+2820),'missing check');
+timer_check(!hotel_price_warm_due($last,['state'=>'busy']+$check,$slot+2820),'busy check');
+// A saved prefix is progress only. Never infer readiness from a zero exit.
+$prep=['mode'=>'existing_monitor_post_feed_hook','ok'=>true,'updates'=>[],
+    'supplier_calls'=>0,'new_posts'=>0,'site_writes'=>0,'updated_pairs'=>0,'scanned_pairs'=>0];
+foreach (['current','prepared','partial','changed','unavailable','unknown'] as $outcome) {
+    $payload=$prep+['journal_preparation'=>$outcome];
+    $log='MONITOR_POST_FEED_RESULT='.json_encode($payload);
+    timer_check(hotel_price_timer_preparation_status(0,$log)===($outcome==='unknown'?null:$outcome),'prepare status');
+    timer_check(hotel_price_timer_preparation_status(124,$log)===null,'prepare timeout');
+    $payload['site_writes']=1;
+    timer_check(hotel_price_timer_preparation_status(0,'MONITOR_POST_FEED_RESULT='.json_encode($payload))===null,'prepare side effect');
+}
+require_once __DIR__.'/../scripts/deploy/install_price_collector.php';
+$receipt=json_encode($last);
+$cycle=['native_receipt_sha256'=>hash('sha256',$receipt),'state'=>'budget_exhausted','finished_at'=>gmdate('c',$slot+2300)];
+foreach (['ok','pending','batch','late','other','started'] as $case) {
+    $row=['schema'=>1,'pending'=>$case==='pending'?[]:null,'feed_batch'=>$case==='batch'?[]:null,'nightly_cycle'=>$cycle];
+    if ($case==='started') $row['nightly_cycle']['state']='started';
+    $stream=fopen('php://temp','w+');
+    fwrite($stream,"{}\n".json_encode($row)."\n");
+    try {
+        price_idle($stream,$case==='other'?$receipt."\n":$receipt,$slot+($case==='late'?3490:3090));
+        if ($case!=='ok') throw new LogicException('accepted '.$case);
+    } catch (RuntimeException $e) { if ($case==='ok') throw $e; }
+}
+require_once __DIR__.'/../v2/data/top500-daily-collector-v1.php';
+$db=new PDO('sqlite::memory:');
+$db->exec('CREATE TABLE prices(id INTEGER PRIMARY KEY)');
+foreach ([1,2,1000,1001] as $count) {
+    $rows=top500_daily_persist($db,[['tours'=>range(1,$count)]],function()use($db,$count){
+        timer_check($db->inTransaction()===($count>=2 && $count<=1000),'bounded commits');
+        $db->exec("INSERT INTO prices VALUES ($count)");
+        return ['written'=>1];
+    });
+    timer_check(!$db->inTransaction() && $rows===['written'=>1],'returned after commit');
+}
+try {
+    top500_daily_persist($db,[['tours'=>[1,2]]],function()use($db){
+        $db->exec('INSERT INTO prices VALUES (55)');
+        throw new RuntimeException('fixture');
+    });
+    throw new LogicException('error lost');
+} catch (RuntimeException $e) { timer_check($e->getMessage()==='fixture','unexpected error'); }
+timer_check(!$db->inTransaction() && (int)$db->query('SELECT COUNT(*) FROM prices')->fetchColumn()===4,'failed batch rolled back');
 echo "HOTEL_PRICE_TIMER_OK\n";

@@ -73,7 +73,8 @@ jobs:
           
           function verifyInstalledFiles(?string $observedPublisher = null): string {
               $files = [
-                  'hotel-price-timer-v1.php' => ['06ddac13158b3703d3c337b0fbba6d80facf75bf9f00d3d107ad25ddd3335d67'],
+                  'hotel-price-timer-v1.php' => ['911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33'],
+                  'top500-daily-collector-v1.php' => ['9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5'],
                   'monitor-price-hook.php' => [
                       '45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a',
                       '3e4f565d83660372236485ec628f8bdacd64517381eec6e9e5e5c26726df72e5',
@@ -176,7 +177,7 @@ jobs:
               $db = v2_data_db();
               $busy = sqlBusy($db);
               emit('NATIVE_SLOT_BEGIN',['slot'=>gmdate('c',SLOT),'stop_at'=>gmdate('c',SLOT+HORIZON),
-                  'timer_sha256'=>'06ddac13158b3703d3c337b0fbba6d80facf75bf9f00d3d107ad25ddd3335d67','bundle_sha256'=>$publisher,'sql_busy'=>$busy]);
+                  'timer_sha256'=>'911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33','bundle_sha256'=>$publisher,'sql_busy'=>$busy]);
               while (time()<SLOT+HORIZON) {
                   [$check,$checkHash] = readReceipt('last-check');
                   [$collection,$collectionHash] = readReceipt('last-collection');

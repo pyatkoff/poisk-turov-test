@@ -1369,6 +1369,14 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         verify(True)
         for change in ('retry', 'job', 'expired', 'missing', 'receipt'):
             verify(False, change=change, policy=self.standing())
+        timer = hashlib.sha256((ROOT / 'v2/data/hotel-price-timer-v1.php').read_bytes()).hexdigest()
+        collector = hashlib.sha256((ROOT / 'v2/data/top500-daily-collector-v1.php').read_bytes()).hexdigest()
+        self.assertEqual(source.count(timer), 2)
+        self.assertEqual(source.count(collector), 1)
+        verify(False, recipe=source.replace(collector, '0'*64))
+        verify(False, recipe=source.replace(timer, '06ddac13158b3703d3c337b0fbba6d80facf75bf9f00d3d107ad25ddd3335d67'))
+        source = source.replace(timer, '06ddac13158b3703d3c337b0fbba6d80facf75bf9f00d3d107ad25ddd3335d67').replace("                  'top500-daily-collector-v1.php' => ['9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5'],\n", '')
+        verify(True, recipe=source)
         # The in-flight observer predates this pin. Its exact recipe must still
         # validate, while an arbitrary replacement must not reach publication.
         pin = next(line for line in source.splitlines(keepends=True) if self.bundle in line)
