@@ -1084,7 +1084,15 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             check(original, dict(validated, **{key: wrong}), False)
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
         validation = source.split('\n  validate:\n', 1)[1].split('\n  collect-production:\n', 1)[0]
-        self.assertIn("if: github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 != '')", validation)
+        self.assertIn("if: github.event_name == 'workflow_run' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'", validation)
+        for event in ('schedule','workflow_run','workflow_dispatch'):
+            self.env.update(GITHUB_EVENT_NAME=event,RECEIPT_SHA256='')
+            check(original,validated,True)
+            check(original,dict(validated,head_sha='c'*40),False)
+            self.env.update(RECEIPT_SHA256='invalid')
+            check(original,validated,False)
+        self.env.update(GITHUB_EVENT_NAME='pull_request',RECEIPT_SHA256='')
+        check(original,validated,False)
         self.assertEqual(validation.count("if: steps.native_main_validation.outputs.accepted != 'true'"), 5)
 
     def window(self, **changes):

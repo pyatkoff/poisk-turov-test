@@ -442,7 +442,7 @@ jobs:
           fi
       - name: Read the original validation of this exact main revision
         id: native_main_validation
-        if: github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 != '')
+        if: github.event_name == 'workflow_run' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           RECEIPT_SHA256: ${{ inputs.native_receipt_sha256 }}
@@ -455,9 +455,11 @@ jobs:
                 ! "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]; then
             exit 0
           fi
-          if [[ "$GITHUB_EVENT_NAME" != workflow_run && ! "$RECEIPT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
-            exit 0
-          fi
+          case "$GITHUB_EVENT_NAME" in
+            workflow_run|schedule) [[ -z "$RECEIPT_SHA256" ]] || exit 0 ;;
+            workflow_dispatch) [[ -z "$RECEIPT_SHA256" || "$RECEIPT_SHA256" =~ ^[0-9a-f]{64}$ ]] || exit 0 ;;
+            *) exit 0 ;;
+          esac
           runs="/actions/workflows/346454799/runs?event=push&head_sha=$GITHUB_SHA&per_page=5"
           if ! original="$(gh api "repos/$repo$runs" | jq -er --arg sha "$GITHUB_SHA" '
             select(.total_count == 1 and (.workflow_runs | length) == 1)
