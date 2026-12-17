@@ -59,7 +59,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          case "$BOOTSTRAP_MODE" in files-only|schema) ;; *) exit 1 ;; esac
+          case "$BOOTSTRAP_MODE" in files-only|schema|price-collector) ;; *) exit 1 ;; esac
+          if [[ "$BOOTSTRAP_MODE" == price-collector ]]; then
+            php -l scripts/deploy/install_price_collector.php
+            php tests/hotel-price-timer-smoke.php
+            exit 0
+          fi
           php -l app/integrations/anex-search-mapping-registry.php >/dev/null
           php -l v2/data/top500-anex-priority-v1.php >/dev/null
           if [[ "$BOOTSTRAP_MODE" == schema ]]; then
@@ -94,10 +99,30 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          case "$BOOTSTRAP_MODE" in files-only|schema) ;; *) exit 1 ;; esac
+          case "$BOOTSTRAP_MODE" in files-only|schema|price-collector) ;; *) exit 1 ;; esac
           test -n "$HOST_VALUE" && test -n "$USER_VALUE"
           opts=(-i "$RUNNER_TEMP/anytoour_key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15)
           remote="$USER_VALUE@$HOST_VALUE"
+          if [[ "$BOOTSTRAP_MODE" == price-collector ]]; then
+            # Send the two reviewed files over stdin. Never copy the general data tree.
+            python3 - <<'PY' | ssh "${opts[@]}" "$remote" '/usr/bin/php' > "$RUNNER_TEMP/price-install.out"
+          import base64, hashlib, json, pathlib
+          files = {}
+          reader = pathlib.Path('.github/workflows/price-native-observer-2115.yml').read_text()
+          for name in ('top500-daily-collector-v1.php','hotel-price-timer-v1.php'):
+              body = (pathlib.Path('v2/data') / name).read_bytes()
+              digest = hashlib.sha256(body).hexdigest()
+              if f"'{name}' => ['{digest}']" not in reader:
+                  raise SystemExit('unregistered_price_file')
+              files[name] = [digest, base64.b64encode(body).decode()]
+          print(pathlib.Path('scripts/deploy/install_price_collector.php').read_text())
+          print("price_install(json_decode('" + json.dumps(files) + "',true,8,JSON_THROW_ON_ERROR));")
+          PY
+            expected="PRICE_COLLECTOR_INSTALLED $(sha256sum v2/data/top500-daily-collector-v1.php | cut -d' ' -f1) $(sha256sum v2/data/hotel-price-timer-v1.php | cut -d' ' -f1)"
+            test "$(cat "$RUNNER_TEMP/price-install.out")" = "$expected"
+            echo "$expected"
+            exit 0
+          fi
           root='~/www/anytoour.ru'
           ssh "${opts[@]}" "$remote" 'mkdir -p "$HOME/www/anytoour.ru/data" && test -s "$HOME/www/anytoour.ru/config.php"'
           # Install the unchanged MATCH dependency before its TOP500 consumers.

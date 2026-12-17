@@ -313,6 +313,37 @@ class BootstrapDeliveryTest(unittest.TestCase):
 
 
 class BootstrapScopeTest(unittest.TestCase):
+    def test_price_delivery_checks_receipt_and_sends_only_the_pair(self):
+        block = copy_step(ROOT / '.github/workflows/bootstrap-anytour-data.yml')
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            ssh = folder / 'ssh'
+            ssh.write_text('#!/bin/sh\ncat > "$RUNNER_TEMP/payload"\nprintf "%s\\n" "$REPLY_TEXT"\n')
+            ssh.chmod(0o700)
+            files = ['top500-daily-collector-v1.php', 'hotel-price-timer-v1.php']
+            hashes = [hashlib.sha256((ROOT/'v2/data'/f).read_bytes()).hexdigest() for f in files]
+            receipt = 'PRICE_COLLECTOR_INSTALLED ' + ' '.join(hashes)
+            for reply in ('', receipt + ' extra', receipt):
+                env = dict(os.environ, PATH=work+':'+os.environ['PATH'], HOST_VALUE='offline',
+                           USER_VALUE='test', BOOTSTRAP_MODE='price-collector',
+                           RUNNER_TEMP=work, REPLY_TEXT=reply)
+                result = subprocess.run(['bash','-c',block],cwd=ROOT,env=env,capture_output=True)
+                self.assertEqual(result.returncode == 0, reply == receipt, result.stderr)
+            payload = folder/'payload'
+            subprocess.run(['php','-l',str(payload)],check=True,capture_output=True)
+            data = json.loads(payload.read_text().split("price_install(json_decode('")[1].split("'")[0])
+            self.assertEqual(list(data), files)
+            self.assertEqual([item[0] for item in data.values()], hashes)
+
+    def test_price_release_requires_exact_scope(self):
+        paths = sorted(scope.PRICE_RELEASE)
+        self.assertEqual(scope.choose_scope('push', paths)['mode'], 'price-collector')
+        for other in (paths+['v2/data/schema-v1.sql'], ['v2/data/hotel-price-timer-v1.php']):
+            with self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push', other)
+        with self.assertRaises(scope.ScopeError):
+            scope.choose_scope('push', paths, paths[:1])
+
     def test_closed_scope_and_malformed_diff(self):
         self.assertEqual(scope.choose_scope('workflow_dispatch')['mode'], 'schema')
         self.assertEqual(scope.choose_scope('push', list(scope.FILES_ONLY_PATHS))['mode'], 'files-only')

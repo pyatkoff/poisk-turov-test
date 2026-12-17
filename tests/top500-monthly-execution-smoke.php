@@ -40,8 +40,14 @@ execution_check(array_unique(array_column(v2_top500_execution_outcomes($packed[0
 $source=file_get_contents(__DIR__.'/../v2/data/top500-daily-collector-v1.php');
 $begin=strpos($source,'    $processed=0;');$end=strpos($source,'    $after=v2_top500_monthly_queue(', $begin);
 execution_check($begin!==false&&$end!==false,'actual loop boundaries');$loop=substr($source,$begin,$end-$begin);
-class ExecutionFakeDb{public function prepare(string $sql):ExecutionFakeStatement{return new ExecutionFakeStatement;}}
-class ExecutionFakeStatement{public function execute(array $p):void{$GLOBALS['execution_io']['bindings'][$p['id']]=$p['search_id'];}}
+$persistStart=strpos($source,'function top500_daily_persist(');
+$persistEnd=strpos($source,'if (realpath(',$persistStart);
+eval(substr($source,$persistStart,$persistEnd-$persistStart));
+class ExecutionFakeDb extends PDO {
+    public function __construct(){parent::__construct('sqlite::memory:');}
+    public function prepare(string $query,array $options=[]):PDOStatement|false{return new ExecutionFakeStatement;}
+}
+class ExecutionFakeStatement extends PDOStatement{public function execute(?array $p=null):bool{$GLOBALS['execution_io']['bindings'][$p['id']]=$p['search_id'];return true;}}
 function top500_daily_attempt_start($pdo,array $t):int{$id=count($GLOBALS['execution_io']['starts'])+1;$GLOBALS['execution_io']['starts'][$id]=$t;return $id;}
 function top500_daily_attempt_finish($pdo,int $id,string $status,?int $searchId,int $rows,int $written,?string $error):void{
     if(($GLOBALS['execution_io']['fail_finish']??0)===$id)throw new RuntimeException('completion unavailable');
@@ -62,7 +68,7 @@ function v2_data_observe_search_results(array $rows,array $context):array{
 }
 function execution_run(string $loop,array $passTargets,array $rows,bool $complete=true,array $options=[]):array{
     $GLOBALS['execution_io']=['starts'=>[],'bindings'=>[],'finishes'=>[],'requests'=>[],'result_reads'=>[],'observations'=>[],'rows'=>$rows,'complete'=>$complete]+$options;
-    $pdo=new ExecutionFakeDb;$budget=64;$deadline=microtime(true)+10;$gapError=0;$pollAttempts=1;$pollSeconds=0;
+    $resumeOnly=false;$pdo=new ExecutionFakeDb;$budget=64;$deadline=microtime(true)+10;$gapError=0;$pollAttempts=1;$pollSeconds=0;
     ob_start();try{eval($loop);}finally{ob_end_clean();}
     return $GLOBALS['execution_io']+compact('processed','logicalProcessed','writtenTotal','failed','partial');
 }

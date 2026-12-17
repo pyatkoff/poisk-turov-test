@@ -322,6 +322,7 @@ jobs:
           normalized = re.sub(rb'(?m)^( +(?:slot=|const SLOT = ))[0-9]{10}(;?)$', rb'\1<slot>\2', normalized)
           normalized = re.sub(rb"(github\.event\.before == )'[0-9a-f]{40}'", rb"\1'<parent>'", normalized)
           if hashlib.sha256(normalized).hexdigest() not in (
+              '50087e8bfd0ca4c2c26279cc8b99fbe98b9d4dbd7dbc7cabdeec63e1630a7b54',
               'ce61f8fa141297758325e0e09ff1d1f3717690535e9989c05f197068ce41ffd3',
               'ad4367d387d4f3a4bebc283207f407c60bf2dfcd19a7111d320f331df149f7cf',
               '3302af62b0c2492d96f967c308bbd70d43287ad54080a8274f13f59a27874e8f',
