@@ -110,8 +110,8 @@ def publication():
     expiry, revision, bundle = sys.argv[1:]
     receipt = env.get('RECEIPT_SHA256', '')
     head = env.get('GITHUB_SHA', '')
-    current = '7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9'
-    previous = 'f4b7cb63bd791da549d2d37469f7c8aec34c57311f726dd2f09ca66ef1979845'
+    current = '5c4b82ef2f9913ffff2b3c84b0fa4df3c9d8f06d00fe04971b591c264353dd51'
+    previous = '7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9'
     now = int(time.time())
     if not (env.get('GITHUB_RUN_ATTEMPT') == '1'
             and env.get('GITHUB_REPOSITORY') == 'pyatkoff/poisk-turov-test'
@@ -127,14 +127,15 @@ def publication():
                 and re.fullmatch('[a-f0-9]{64}', revision) and revision == env['PRICE_STANDING_SHA256']
                 and re.fullmatch('[1-9][0-9]{9}', cutoff) and int(expiry) <= int(cutoff)):
             raise SystemExit(64)
-        allowed.append(previous)
+        # Reconciliation must never run the fallback publisher.
     elif not re.fullmatch('[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', revision):
         raise SystemExit(64)
     hook = '/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php'
+    mode = '--reconcile-tv1649' if standing else '--native-receipt'
     guard = ' || '.join(f"""test "$installed_bundle" = '{sha}'""" for sha in allowed)
     return (f"""test "$(date -u +%s)" -lt '{expiry}' && installed_bundle=$(sha256sum {hook} | cut -d' ' -f1) """
             f"&& {{ {guard}; }} && env -u ANYTOUR_MONITOR_COLLECTION_STARTED_AT -u ANYTOUR_MONITOR_COLLECTOR_RUN_ID "
-            f"/usr/bin/php {hook} --native-receipt '{receipt}' '{head}' '{revision}'")
+            f"/usr/bin/php {hook} {mode} '{receipt}' '{head}' '{revision}'")
 
 remote = publication()
 target = os.environ['DEPLOY_USER'] + '@' + os.environ['DEPLOY_HOST']

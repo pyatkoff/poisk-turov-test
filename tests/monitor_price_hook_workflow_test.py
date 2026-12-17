@@ -160,8 +160,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = '7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9'
-        self.assertEqual(source.count('ref: eaab206103085542dcf922184e75d5dc28a8e55c'), 2)
+        expected = '5c4b82ef2f9913ffff2b3c84b0fa4df3c9d8f06d00fe04971b591c264353dd51'
+        self.assertEqual(source.count('ref: 5c66546a18fe34fd9a6b5854209ce6c3d600a29f'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -196,6 +196,7 @@ class ExistingCollectorHook(unittest.TestCase):
             'f4b7cb63bd791da549d2d37469f7c8aec34c57311f726dd2f09ca66ef1979845',
             '3ac289ebbfc7a37b5e8ed46ea8d9463b04f607c8d6e7e4ca14571a22f3e69554',
             '7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9',
+            '5c4b82ef2f9913ffff2b3c84b0fa4df3c9d8f06d00fe04971b591c264353dd51',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -974,7 +975,7 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
 class NativeWindowRouting(unittest.TestCase):
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = '7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9'
+    bundle = '5c4b82ef2f9913ffff2b3c84b0fa4df3c9d8f06d00fe04971b591c264353dd51'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -1305,6 +1306,9 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         pin = next(line for line in source.splitlines(keepends=True) if self.bundle in line)
         prior_source = source.replace(pin, '')
         verify(True, recipe=prior_source)
+        split_pin = next(line for line in prior_source.splitlines(keepends=True) if '7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9' in line)
+        prior_source = prior_source.replace(split_pin, '')
+        verify(True, recipe=prior_source)
         previous_split_pin = next(line for line in prior_source.splitlines(keepends=True) if '3ac289ebbfc7a37b5e8ed46ea8d9463b04f607c8d6e7e4ca14571a22f3e69554' in line)
         prior_source = prior_source.replace(previous_split_pin, '')
         verify(True, recipe=prior_source)
@@ -1418,7 +1422,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = 'f4b7cb63bd791da549d2d37469f7c8aec34c57311f726dd2f09ca66ef1979845'
+        prior = '7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1457,9 +1461,11 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         self.assertEqual(result.returncode, 0, result.stderr)
         command = json.loads(self.ssh_log.read_text())[-1]
         self.assertIn(f"-lt '{expiry}'", command)
-        self.assertIn(f"--native-receipt '{self.receipt}' '{self.head}' '{digest}'", command)
-        previous = 'f4b7cb63bd791da549d2d37469f7c8aec34c57311f726dd2f09ca66ef1979845'
-        self.assertIn(f"""test "$installed_bundle" = '{self.bundle}' || test "$installed_bundle" = '{previous}';""", command)
+        self.assertIn(f"--reconcile-tv1649 '{self.receipt}' '{self.head}' '{digest}'", command)
+        self.assertNotIn('f4b7cb63bd791da549d2d37469f7c8aec34c57311f726dd2f09ca66ef1979845', command)
+        self.assertNotIn("--native-receipt", command)
+        self.assertNotIn("|| test", command)
+        self.assertIn(f"""test "$installed_bundle" = '{self.bundle}';""", command)
 
     def test_only_exact_isolated_app_pr_checks_can_run_with_standing_price(self):
         app = 'pyatkoff/max-search-bot'

@@ -289,6 +289,7 @@ jobs:
           normalized = re.sub(rb'(?m)^( +(?:slot=|const SLOT = ))[0-9]{10}(;?)$', rb'\1<slot>\2', normalized)
           normalized = re.sub(rb"(github\.event\.before == )'[0-9a-f]{40}'", rb"\1'<parent>'", normalized)
           if hashlib.sha256(normalized).hexdigest() not in (
+              'd5c1ef9b2f2ec5a110309055a4919328bfb8cdd5bf337ee612944563915262e0',
               'ad4367d387d4f3a4bebc283207f407c60bf2dfcd19a7111d320f331df149f7cf',
               '3302af62b0c2492d96f967c308bbd70d43287ad54080a8274f13f59a27874e8f',
               'c2bfe55cedb208bed2275108bae6b1d439ffe1667ae363cbf83865475e286714',
@@ -473,7 +474,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: eaab206103085542dcf922184e75d5dc28a8e55c
+          ref: 5c66546a18fe34fd9a6b5854209ce6c3d600a29f
           path: hotel-price-publisher
           persist-credentials: false
       - name: Validate PRICE receipt, calculations and publisher
@@ -527,7 +528,7 @@ jobs:
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-expansion32.php
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 5c4b82ef2f9913ffff2b3c84b0fa4df3c9d8f06d00fe04971b591c264353dd51
           python3 tests/monitor_price_hook_workflow_test.py
           echo ANYTOUR_PRICE_TOOLING_OK
 
@@ -675,7 +676,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: eaab206103085542dcf922184e75d5dc28a8e55c
+          ref: 5c66546a18fe34fd9a6b5854209ce6c3d600a29f
           path: hotel-price-publisher
           sparse-checkout-cone-mode: false
           sparse-checkout: |
@@ -709,10 +710,10 @@ jobs:
           unset GH_TOKEN
           relay="$RUNNER_TEMP/price_publisher_relay.py"
           [[ -f "$relay" && ! -L "$relay" ]]
-          test "$(sha256sum "$relay" | cut -d' ' -f1)" = 2853db652d5125fd520494eb1759f73f4d79b427b2648be74220b4f04727e637
+          test "$(sha256sum "$relay" | cut -d' ' -f1)" = 5efb54a50f3d307af4cba291498e682069cf6a7864a1e08d1b79b2d9ff9a8765
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 5c4b82ef2f9913ffff2b3c84b0fa4df3c9d8f06d00fe04971b591c264353dd51
 
       - name: Prepare unchanged server connection and host pin
         id: price_connection
@@ -761,8 +762,8 @@ jobs:
           repo=pyatkoff/poisk-turov-test
           app=pyatkoff/max-search-bot
           test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
-          bundle_sha=7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9
-          previous_bundle_sha=f4b7cb63bd791da549d2d37469f7c8aec34c57311f726dd2f09ca66ef1979845
+          bundle_sha=5c4b82ef2f9913ffff2b3c84b0fa4df3c9d8f06d00fe04971b591c264353dd51
+          previous_bundle_sha=7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9
           handoff="$(gh api "repos/$app/issues/comments/7336465222")"
           standing="${PRICE_STANDING_SHA256:-}"
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -991,7 +992,7 @@ jobs:
           (( expiry > now && expiry <= now + max_window ))
           relay="$RUNNER_TEMP/price_publisher_relay.py"
           [[ -f "$relay" && ! -L "$relay" ]]
-          test "$(sha256sum "$relay" | cut -d' ' -f1)" = 2853db652d5125fd520494eb1759f73f4d79b427b2648be74220b4f04727e637
+          test "$(sha256sum "$relay" | cut -d' ' -f1)" = 5efb54a50f3d307af4cba291498e682069cf6a7864a1e08d1b79b2d9ff9a8765
           PRICE_STANDING_SHA256="$standing" python3 -I "$relay" "$expiry" "$authority_revision" "$bundle_sha" </dev/null
       - name: Remove native recovery connection files
         if: always() && steps.price_receipt.outputs.sha256 != ''
