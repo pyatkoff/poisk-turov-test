@@ -472,6 +472,10 @@ raise SystemExit(status)
 import os,subprocess,sys
 from pathlib import Path
 command=sys.argv[-1]
+if os.environ.get('FAIL_TOUR_LOG')=='1':
+    command=''.join(line.replace('>&2','>/dev/full')
+                    if '_FAILED status=' in line and 'price_status=' in line
+                    else line for line in command.splitlines(keepends=True))
 if command=='python3 -' and int(os.environ['HELPER_STATUS']):
     sys.stdin.buffer.read()
     raise SystemExit(int(os.environ['HELPER_STATUS']))
@@ -939,20 +943,13 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
                 self.assertNotIn('monitor-price-hook.php',names)
 
     def test_tour_diagnostic_write_error_preserves_exit_status(self):
-        original = actual_shell
-        def fail_log(*args):
-            lines = original(*args).splitlines(keepends=True)
-            return ''.join(line.replace('>&2', '>/dev/full')
-                           if '_FAILED status=' in line and 'price_status=' in line
-                           else line for line in lines)
-        with patch(__name__ + '.actual_shell', side_effect=fail_log):
-            for dispatch, stage, code in [(75, 'coverage', 23), (0, 'media', 24), (75, 'seo', 25)]:
-                with self.subTest(dispatch=dispatch, stage=stage):
-                    result,names,_=self.run_pass(dispatch=dispatch, **{stage:code})
-                    self.assertIn('No space left', result.stderr)
-                    self.assertEqual(result.returncode,dispatch or code,result.stderr)
-                    self.assertEqual(result.stdout.count('PRICE_ROLLUP_START'),1)
-                    self.assertNotIn('monitor-price-hook.php',names)
+        for dispatch, stage, code in [(75, 'coverage', 23), (0, 'media', 24), (75, 'seo', 25)]:
+            with self.subTest(dispatch=dispatch, stage=stage):
+                result,names,_=self.run_pass(dispatch=dispatch, backfill_inputs={'FAIL_TOUR_LOG':'1'}, **{stage:code})
+                self.assertIn('No space left', result.stderr)
+                self.assertEqual(result.returncode,dispatch or code,result.stderr)
+                self.assertEqual(result.stdout.count('PRICE_ROLLUP_START'),1)
+                self.assertNotIn('monitor-price-hook.php',names)
 
     def test_record_write_error_stops_without_replaying(self):
         original = actual_shell

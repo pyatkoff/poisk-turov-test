@@ -61,7 +61,9 @@ $collectorPriorityBlock = 'v2_sites_hotel_monitor_ids_20261111(),
         v2_published_expansion55_monitor_ids_20261121(),';
 check123(str_contains($caller,$collectorPriorityBlock) && str_contains($caller,'$freshHours,$publishedPriorityIds);'),'published_priority_caller');
 check123(substr_count($wf,"- 'tests/published-expansion123-monitor-smoke.php'")===2&&str_contains($wf,'php tests/published-expansion123-monitor-smoke.php'),'ci_missing123');
-check123(str_contains($wf,'            v2/data/published-hotels-monitor-v1.php '.chr(92).chr(10))&&str_contains($wf,'            v2/data/top500-daily-collector-v1.php '.chr(92).chr(10)),'runtime_delivery_missing123');
+$tour=file_get_contents(__DIR__.'/../scripts/deploy/tour_maintenance.sh');
+check123(str_contains($wf,'source scripts/deploy/tour_maintenance.sh')&&str_contains($wf,hash('sha256',$tour)),'tour_module_missing123');
+check123(str_contains($tour,'  v2/data/published-hotels-monitor-v1.php '.chr(92).chr(10))&&str_contains($tour,'  v2/data/top500-daily-collector-v1.php '.chr(92).chr(10)),'runtime_delivery_missing123');
 $feed55Rows=array_map(static fn(int $id):array=>['id'=>$id,'country_id'=>4,'country_name'=>'Fixture new55','is_active'=>1],$feed55Ids);
 $feed55Cohort='published_expansion55_20261121';
 $nativeInputs=v2_all_hotel_monitor_input_ids($nativeRegistry);
