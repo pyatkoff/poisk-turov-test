@@ -110,8 +110,8 @@ def publication():
     expiry, revision, bundle = sys.argv[1:]
     receipt = env.get('RECEIPT_SHA256', '')
     head = env.get('GITHUB_SHA', '')
-    current = '7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9'
-    previous = 'f4b7cb63bd791da549d2d37469f7c8aec34c57311f726dd2f09ca66ef1979845'
+    current = 'bed2899fc4443f226d335c257fb1ee9cd9a48f0cbc7576b4758dbcda390e8935'
+    previous = '7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9'
     now = int(time.time())
     if not (env.get('GITHUB_RUN_ATTEMPT') == '1'
             and env.get('GITHUB_REPOSITORY') == 'pyatkoff/poisk-turov-test'
