@@ -51,6 +51,17 @@ foreach ([1920,2819,2820,2879,2880,3720] as $at)
     timer_check(hotel_price_warm_due($last,$check,$slot+$at)===in_array($at,[2820,2879],true),'prepare window');
 timer_check(!hotel_price_warm_due($last,[],$slot+2820),'missing check');
 timer_check(!hotel_price_warm_due($last,['state'=>'busy']+$check,$slot+2820),'busy check');
+// A saved prefix is progress only. Never infer readiness from a zero exit.
+$prep=['mode'=>'existing_monitor_post_feed_hook','ok'=>true,'updates'=>[],
+    'supplier_calls'=>0,'new_posts'=>0,'site_writes'=>0,'updated_pairs'=>0,'scanned_pairs'=>0];
+foreach (['current','prepared','partial','changed','unavailable','unknown'] as $outcome) {
+    $payload=$prep+['journal_preparation'=>$outcome];
+    $log='MONITOR_POST_FEED_RESULT='.json_encode($payload);
+    timer_check(hotel_price_timer_preparation_status(0,$log)===($outcome==='unknown'?null:$outcome),'prepare status');
+    timer_check(hotel_price_timer_preparation_status(124,$log)===null,'prepare timeout');
+    $payload['site_writes']=1;
+    timer_check(hotel_price_timer_preparation_status(0,'MONITOR_POST_FEED_RESULT='.json_encode($payload))===null,'prepare side effect');
+}
 require_once __DIR__.'/../scripts/deploy/install_price_collector.php';
 $receipt=json_encode($last);
 $cycle=['native_receipt_sha256'=>hash('sha256',$receipt),'state'=>'budget_exhausted','finished_at'=>gmdate('c',$slot+2300)];

@@ -117,7 +117,7 @@ function hotel_price_timer_preparation_status(int $exit, string $output): ?strin
         if (($row[$key] ?? null) !== 0) return null;
     }
     $state = $row['journal_preparation'] ?? null;
-    return in_array($state, ['current','prepared','changed','unavailable'], true) ? $state : null;
+    return in_array($state, ['current','prepared','partial','changed','unavailable'], true) ? $state : null;
 }
 
 // Only prepare after the third idle quarter. Never delay a due collection
@@ -193,7 +193,7 @@ function hotel_price_timer_main(array $args): int
     if ($args[1] === '--status') {
         $current=hotel_price_timer_crontab();
         $out=['registered'=>hotel_price_timer_proposed_cron($current,$entry,$warm)===$current];
-        foreach (['last-check','last-collection','last-error'] as $name) {
+        foreach (['last-check','last-collection','last-error','last-prepare'] as $name) {
             $path=$dir.'/'.$name.'.json';
             $out[$name]=is_file($path)?json_decode(file_get_contents($path),true,32,JSON_THROW_ON_ERROR):null;
         }
