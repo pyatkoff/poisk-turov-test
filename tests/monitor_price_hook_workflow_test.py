@@ -161,8 +161,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = 'bed2899fc4443f226d335c257fb1ee9cd9a48f0cbc7576b4758dbcda390e8935'
-        self.assertEqual(source.count('ref: dda2171583057861994357308e39b09d636f27d7'), 2)
+        expected = 'b473763c75b64f5b3da94162888055f979d1a32765f884b1d67300d8605cd3e7'
+        self.assertEqual(source.count('ref: e34e7c13413fb58d5da61f9ed1bf7d9bed173e9a'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -198,6 +198,7 @@ class ExistingCollectorHook(unittest.TestCase):
             '3ac289ebbfc7a37b5e8ed46ea8d9463b04f607c8d6e7e4ca14571a22f3e69554',
             '7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9',
             'bed2899fc4443f226d335c257fb1ee9cd9a48f0cbc7576b4758dbcda390e8935',
+            'b473763c75b64f5b3da94162888055f979d1a32765f884b1d67300d8605cd3e7',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -1020,7 +1021,7 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
 class NativeWindowRouting(unittest.TestCase):
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = 'bed2899fc4443f226d335c257fb1ee9cd9a48f0cbc7576b4758dbcda390e8935'
+    bundle = 'b473763c75b64f5b3da94162888055f979d1a32765f884b1d67300d8605cd3e7'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -1369,6 +1370,10 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         verify(True)
         for change in ('retry', 'job', 'expired', 'missing', 'receipt'):
             verify(False, change=change, policy=self.standing())
+        verify(False, recipe=source.replace(self.bundle, '0' * 64))
+        new_line, = [line for line in source.splitlines(keepends=True) if self.bundle in line]
+        source = source.replace(new_line, '')
+        verify(True, recipe=source)
         timer = hashlib.sha256((ROOT / 'v2/data/hotel-price-timer-v1.php').read_bytes()).hexdigest()
         collector = hashlib.sha256((ROOT / 'v2/data/top500-daily-collector-v1.php').read_bytes()).hexdigest()
         self.assertEqual(source.count(timer), 2)
@@ -1379,7 +1384,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         verify(True, recipe=source)
         # The in-flight observer predates this pin. Its exact recipe must still
         # validate, while an arbitrary replacement must not reach publication.
-        pin = next(line for line in source.splitlines(keepends=True) if self.bundle in line)
+        pin = next(line for line in source.splitlines(keepends=True) if 'bed2899fc4443f226d335c257fb1ee9cd9a48f0cbc7576b4758dbcda390e8935' in line)
         prior_source = source.replace(pin, '')
         verify(True, recipe=prior_source)
         previous_delivery_pin = next(line for line in prior_source.splitlines(keepends=True) if '7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9' in line)
@@ -1406,7 +1411,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         # This combination of old timer and new publisher was never registered.
         verify(False, recipe=source.replace('06ddac13158b3703d3c337b0fbba6d80facf75bf9f00d3d107ad25ddd3335d67', '4eee53109452502067b5a14fdeb1e847530107da0180c48664fb8c8fb959ed51'))
         verify(False, recipe=source.replace('06ddac13158b3703d3c337b0fbba6d80facf75bf9f00d3d107ad25ddd3335d67', '0' * 64))
-        verify(False, recipe=source.replace(self.bundle, '0' * 64))
+        verify(False, recipe=source.replace('bed2899fc4443f226d335c257fb1ee9cd9a48f0cbc7576b4758dbcda390e8935', '0' * 64))
         verify(False, upstream=dict(observer, run_attempt=2))
         verify(False, recipe=source.replace('checkCollection', 'changedCollection', 1))
         verify(False, terminal={k: v for k, v in receipt.items() if k != 'collector_run_id'})
@@ -1498,7 +1503,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = '7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9'
+        prior = 'bed2899fc4443f226d335c257fb1ee9cd9a48f0cbc7576b4758dbcda390e8935'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1538,7 +1543,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         command = json.loads(self.ssh_log.read_text())[-1]
         self.assertIn(f"-lt '{expiry}'", command)
         self.assertIn(f"--native-receipt '{self.receipt}' '{self.head}' '{digest}'", command)
-        previous = '7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9'
+        previous = 'bed2899fc4443f226d335c257fb1ee9cd9a48f0cbc7576b4758dbcda390e8935'
         self.assertIn(f"""test "$installed_bundle" = '{self.bundle}' || test "$installed_bundle" = '{previous}';""", command)
 
     def test_only_exact_isolated_app_pr_checks_can_run_with_standing_price(self):
