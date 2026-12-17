@@ -50,5 +50,7 @@ $caller=file_get_contents(__DIR__.'/../v2/data/top500-daily-collector-v1.php');
 $compactCollector=preg_replace('/\s+/','',$caller);
 check217(str_contains($compactCollector,'array_merge(v2_sites_hotel_monitor_ids_20261111(),v2_published_expansion20_monitor_ids_20261116(),v2_published_expansion32_monitor_ids_20261116(),v2_published_expansion217_monitor_ids_20261117(),v2_published_expansion123_monitor_ids_20261118(),v2_published_expansion55_monitor_ids_20261121(),)') && str_contains($compactCollector,'$freshHours,$publishedPriorityIds);'),'actual_caller_missing217');
 check217(substr_count($wf,"- 'tests/published-expansion217-monitor-smoke.php'")===2&&str_contains($wf,'php tests/published-expansion217-monitor-smoke.php'),'ci_missing217');
-check217(str_contains($wf,'            v2/data/published-hotels-monitor-v1.php '.chr(92).chr(10))&&str_contains($wf,'            v2/data/top500-daily-collector-v1.php '.chr(92).chr(10)),'runtime_delivery_missing217');
+$tour=file_get_contents(__DIR__.'/../scripts/deploy/tour_maintenance.sh');
+check217(str_contains($wf,'source scripts/deploy/tour_maintenance.sh')&&str_contains($wf,hash('sha256',$tour)),'tour_module_missing217');
+check217(str_contains($tour,'  v2/data/published-hotels-monitor-v1.php '.chr(92).chr(10))&&str_contains($tour,'  v2/data/top500-daily-collector-v1.php '.chr(92).chr(10)),'runtime_delivery_missing217');
 echo "PUBLISHED_EXPANSION217_OK checks=$checks217 exact217 old_prefix_preserved supplier_calls=0 writes=0\n";
