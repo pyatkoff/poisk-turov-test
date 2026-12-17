@@ -1749,6 +1749,12 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         verify([advanced_pr], False, blob_override=(base, scope))
         verify([advanced_pr, visual], False, blob_override=(run_head, visual_path))
         verify([visual], False, blob_override=(base, scope))
+        expected[visual_path] = 'ba1ca3fedc6db52bc290fd203d9c03bf1c200942'
+        verify([visual], True)
+        verify([visual], False, blob_override=(base, visual_path))
+        verify([visual], False, blob_override=(run_head, scope))
+        verify([dict(visual, event='workflow_dispatch')], False)
+        expected[visual_path] = '750a0f43bfbb6b82c4da4655b9664f20b8ead996'
         verify([dict(advanced_pr, head_sha='')], False)
         verify([regression, regression], False)
         verify([dict(regression, id=1.5)], False)
