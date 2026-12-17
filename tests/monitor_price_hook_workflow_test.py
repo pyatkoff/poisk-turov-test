@@ -215,19 +215,21 @@ class ExistingCollectorHook(unittest.TestCase):
         self.assertIn("'bundle_sha256'=>$publisher", registered)
         self.assertEqual(registered.count('verifyInstalledFiles($publisher);'), 2)
 
-    def test_only_production_owns_the_existing_collector_lock(self):
+    def test_publisher_queue_is_independent_of_calculation_and_tours(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
         top, jobs = source.split('\njobs:\n', 1)
         validate, production = jobs.split('\n  collect-production:\n', 1)
         self.assertNotIn('\nconcurrency:', top, 'PR validation must not wait for the production lock')
         self.assertNotIn('\n    concurrency:', validate, 'validation must not acquire the production lock')
         self.assertIn('\n    concurrency:\n      group: anytour-scheduled-tour-collector\n      cancel-in-progress: false\n', production)
-        self.assertEqual(source.count('group: anytour-scheduled-tour-collector'), 3)
+        self.assertEqual(source.count('group: anytour-scheduled-tour-collector'), 2)
         self.assertEqual(source.count('\n    concurrency:'), 3)
         self.assertEqual(source.count('      queue: max'), 3)
         publisher, rest = production.split('\n  price-calculation:\n')
         calc, tours = rest.split('\n  tour-maintenance:\n')
-        for job in (publisher, calc, tours):
+        self.assertIn('group: anytour-price-publication\n      cancel-in-progress: false', publisher)
+        self.assertNotIn('anytour-scheduled-tour-collector', publisher)
+        for job in (calc, tours):
             self.assertEqual(job.count('group: anytour-scheduled-tour-collector\n      cancel-in-progress: false'), 1)
         self.assertNotIn('top500-daily-collector', publisher)
         self.assertNotIn('monitor-price-hook', tours)
@@ -1473,7 +1475,8 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         base = 'bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f'
         path, scope = '.github/workflows/regression-tests.yml', '.github/workflows/ci-change-scope.yml'
         visual_path = '.github/workflows/workspace-v2-visual-qa.yml'
-        expected = {path: 'b7fe8ae9974e349ab413765b1f54f233c5cf98b9',
+        channel_path = '.github/workflows/channel-post-context.yml'
+        expected = {channel_path: 'cdb4136effb11d72b88dc0b741099335579bd5e3', path: 'b7fe8ae9974e349ab413765b1f54f233c5cf98b9',
                     scope: 'bc80641a2ebf7caac4fe7a23eb28e73971cde196',
                     visual_path: '750a0f43bfbb6b82c4da4655b9664f20b8ead996',
                     '.github/workflows/manager-personal-workspace.yml': '3b5a481e7b642428cc223fe2f86a6605906102e9',
@@ -1489,6 +1492,9 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                      path='.github/workflows/retired-domain-guard.yml')
         visual = dict(regression, id=48977882878, workflow_id=343986842, path=visual_path)
         observer_sha = '262a32293263964372d1e559d8c7cc9a3da0717f'
+        installed_sha = 'd22a1902fcf3f9e7b86b7f43afa9a3b82307e878'
+        app2093 = '9e48bd98ab02d90254e7eda15c5d337016fc5052'
+        app2086 = '5e17cd16b5164a0f0263ee6a1a8f16f7aac27fb4'
         app2066 = '1ac8d1e730470dd1454a61ae138677706f82e75d'
         current_sha = 'ab78e8122c407a2dfde2f0140a35f4c0dc493d49'
         observer_path = '.github/workflows/release-ci-observer.yml'
@@ -1497,9 +1503,10 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                         actor={'login': 'pyatkoff'}, triggering_actor={'login': 'pyatkoff'}, pull_requests=[])
         policy = self.standing()
         env = dict(RECEIPT_SHA256=self.receipt, GITHUB_EVENT_NAME='workflow_run',
-                   PRICE_STANDING_SHA256=hashlib.sha256(policy.encode()).hexdigest(),
-                   PRICE_STANDING_CUTOFF=str(int(datetime.now(timezone.utc).timestamp()) + 45))
-        def verify(rows, admitted, *, blob_override=None, count=None, queued=(), trees=None):
+                   PRICE_STANDING_SHA256=hashlib.sha256(policy.encode()).hexdigest())
+        def verify(rows, admitted, *, blob_override=None, count=None, queued=(), trees=None, jobs=None):
+            # Independent scenarios do not spend each other’s admission time.
+            env["PRICE_STANDING_CUTOFF"] = str(int(datetime.now(timezone.utc).timestamp()) + 45)
             self.ssh_log.unlink(missing_ok=True)
             reads = self.records.with_suffix('.contents')
             reads.unlink(missing_ok=True)
@@ -1513,9 +1520,13 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             for commit in (base, run_head):
                 for source, digest in expected.items():
                     records[f'repos/{app}/contents/{source}?ref={commit}'] = {'sha': digest}
+            if jobs is not None:
+                records[f'repos/{app}/actions/runs/50066233541/attempts/1/jobs?per_page=100'] = dict(total_count=len(jobs),jobs=jobs)
+                for source, digest in release_files.items():
+                    records[f'repos/{app}/contents/{source}?ref={installed_sha}'] = {'sha':digest}
             for ref, tree in (trees or {}).items():
                 records[f'repos/{app}/git/trees/{ref}'] = tree
-            for commit in (observer_sha, current_sha, app2066, *(trees or {})):
+            for commit in (observer_sha, current_sha, app2066, app2086, app2093, *(trees or {})):
                 records[f'repos/{app}/contents/{observer_path}?ref={commit}'] = {
                     'sha': 'ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39'}
             if blob_override:
@@ -1530,12 +1541,14 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                     self.assertIn(f"PRICE_ISOLATED_APP_TESTS_OK run_id={row['id']}", result.stdout)
                 required = set()
                 for row in (*rows, *queued):
-                    if row['workflow_id'] == 448821500:
+                    if row['workflow_id'] == 340734782:
+                        required.update((source, installed_sha) for source in release_files)
+                    elif row['workflow_id'] == 448821500:
                         required.add((observer_path, row['head_sha']))
                     else:
                         for commit in (base, run_head):
                             required.add((row['path'], commit))
-                            if row['path'] in (path, visual_path):
+                            if row['path'] in (path, visual_path, channel_path):
                                 required.add((scope, commit))
                 self.assertCountEqual(reads.read_text().splitlines(), [
                     f'repos/{app}/contents/{source}?ref={commit}' for source, commit in required])
@@ -1544,6 +1557,52 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         repo = dict(full_name=app, id=1342493152)
         observed = dict(observer, id=49695967234, head_sha=app2066, actor=identity,
                         triggering_actor=identity, repository=repo, head_repository=repo)
+        channel = dict(regression, id=49906917985, workflow_id=384242777, path=channel_path,
+                       run_attempt=1, actor=identity, triggering_actor=identity, repository=repo,
+                       head_repository=repo, pull_requests=[{'head': {'sha': run_head, 'repo': repo},
+                                                            'base': {'sha': base, 'repo': repo, 'ref': 'main'}}])
+        release_read = dict(observed, id=49907446412, head_sha=app2086)
+        current_read = dict(observed, id=49936745788, head_sha=app2093)
+        deploy_path = '.github/workflows/deploy.yml'
+        release_files = {deploy_path: '4c57d77bb2b4e1d9ea25dc89e428c2682089bb89',
+                         'tools/deploy_monitor_lock.sh': '4b324827048b10a9c14f209b9dbaa3bb2cfb1f26',
+                         'tools/deploy_locked_migrations.sh': '437df7029636e658b914797241d77e722d56bc38',
+                         'tools/run_deploy_sync.py': 'd961506bd357f6b29773b952fab712ec73193eaf'}
+        release = dict(observed, id=50066233541, workflow_id=340734782, path=deploy_path,
+                       head_sha=installed_sha, event='push', status='in_progress')
+        install = dict(name='deploy', run_id=release['id'], head_sha=installed_sha,
+                       run_attempt=1, status='completed', conclusion='success')
+        tail = dict(install, name='verify', status='in_progress', conclusion=None)
+        pre = dict(tail, name='verify-syntax')
+        verify([release], True, jobs=[pre])
+        verify([release], True, jobs=[pre,dict(install,status='queued',conclusion=None)])
+        verify([release], False, jobs=[pre,dict(install,status='in_progress',conclusion=None)])
+        verify([release], True, jobs=[install,tail])
+        for bad in ([], [tail], [install,install], [dict(install,run_attempt=2)],
+                    [dict(install,head_sha=base)], [dict(install,status='in_progress')],
+                    [dict(install,conclusion='failure')], [install,dict(tail,name='writer')]):
+            verify([release], False, jobs=bad)
+        for source in release_files:
+            verify([release], False, jobs=[install], blob_override=(installed_sha,source))
+        verify([dict(release,event='workflow_dispatch')], False, jobs=[install])
+        verify([channel, current_read, regression], True)
+        verify([current_read], False, blob_override=(app2093, observer_path))
+        verify([current_read], False, queued=[deployment])
+        verify([dict(current_read, run_attempt=2)], False)
+        verify([channel, release_read, regression], True)
+        verify([release_read], False, blob_override=(app2086, observer_path))
+        verify([dict(release_read, actor=dict(identity, id=1))], False)
+        verify([release_read], False, queued=[deployment])
+        verify([dict(release_read, workflow_id=454798596, event='workflow_dispatch',
+                     path='.github/workflows/manager3-ui-route.yml')], False)
+        verify([channel, regression], True)
+        for ref in (run_head, base):
+            for file in (channel_path, scope):
+                verify([channel], False, blob_override=(ref, file))
+        for change in (dict(event='workflow_dispatch'), dict(run_attempt=2), dict(actor={'id':1}),
+                       dict(path='.github/workflows/manager3-ui-route.yml'), dict(head_repository=dict(repo,id=1))):
+            verify([dict(channel, **change)], False)
+        verify([channel], False, queued=[deployment])
         # An unreviewed workflow blocks the entire response before any blob reads.
         verify([regression, dict(guard, workflow_id=999999999)], False)
         self.assertFalse(self.records.with_suffix('.contents').exists())
@@ -1556,7 +1615,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         proposal = [directory('manager3','4'), *baseline[:2]]
         def inventories(entries, **changes):
             candidate = dict(sha=newer, truncated=False, tree=entries)
-            return {app2066: dict(sha=app2066, truncated=False, tree=baseline),
+            return {installed_sha: dict(sha=installed_sha, truncated=False, tree=baseline),
                     newer: dict(candidate, **changes)}
         trees = inventories(proposal)
         verify([newer_observer], True, trees=trees)
@@ -1824,7 +1883,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 self.assertFalse(Path(str(self.diagnostic_log) + '.executed').exists())
                 self.assertNotIn('PRICE_TV1582_READBACK ', result.stdout)
 
-    def test_only_same_revision_waiting_tours_can_overlap(self):
+    def test_same_revision_tours_can_overlap_without_a_second_publisher(self):
         self.write_records(self.window())
         data = json.loads(self.records.read_text())
         route = 'repos/pyatkoff/poisk-turov-test/actions/'
@@ -1835,12 +1894,16 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         tail = dict(job,name='tour-maintenance',status='queued',conclusion=None)
         checks = dict(tail,name='validate-tours',status='in_progress')
         for sha, jobs, ok in [('0'*40,[job,tail],False),(self.head,[tail],False),
-                              (self.head,[job,dict(tail,status='in_progress')],False),
+                              (self.head,[job,dict(tail,status='in_progress')],True),
+                              (self.head,[dict(job,status='queued',conclusion=None)],True),
+                              (self.head,[dict(job,status='in_progress',conclusion=None)],False),
+                              (self.head,[job,dict(checks,name='unknown')],False),
                               (self.head,[job,dict(checks,run_attempt=2)],False),
-                              (self.head,[job,dict(checks,name='price-calculation')],False),
+                              (self.head,[job,dict(checks,name='price-calculation')],True),
                               (self.head,[job,dict(checks,head_sha='0'*40)],False),
                               (self.head,[job,tail,checks],True),
                               (self.head,[job,tail],True)]:
+            self.ssh_log.unlink(missing_ok=True)
             data[route+'workflows/346454799/runs?event=schedule&status=in_progress&per_page=2'] = dict(
                 total_count=1,workflow_runs=[dict(row,head_sha=sha)])
             data[route+'runs/1000/attempts/1/jobs?per_page=100'] = dict(total_count=len(jobs),jobs=jobs)
