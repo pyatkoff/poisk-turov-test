@@ -20,6 +20,7 @@ from urllib.error import URLError
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL_SOURCE = Path(os.environ.get('LOCAL_TV_CAPTURE_SOURCE_ROOT', str(ROOT / 'local-tv-source')))
 RELAY = ROOT / 'scripts/deploy/price_publisher_relay.py'
+TOUR_STAGE = 'scripts/deploy/tour_maintenance.sh'
 PRICE_STAGE = 'scripts/deploy/price_rollup.sh'
 SHARED_HELPERS = 'scripts/deploy/collect_anytour_shared_helpers.sh'
 # Original stdout from run 43642921435, job 132594373152, 2026-11-14 21:42:20 UTC.
@@ -280,7 +281,7 @@ class ExistingCollectorHook(unittest.TestCase):
         self.assertIn('            local-tv-source/v2/data/price-observer-v1.php \\\n', production)
         self.assertNotIn('            v2/data/price-observer-v1.php \\\n', production)
         self.assertEqual(production.count('            local-tv-source/v2/data/price-observer-v1.php \\\n'), 1)
-        self.assertIn('            local-tv-source/v2/data/local-tv-catalog-v1.php \\\n', production)
+        self.assertIn('  local-tv-source/v2/data/local-tv-catalog-v1.php \\\n', (ROOT / TOUR_STAGE).read_text())
         self.assertIn('            v2/data/db-v1.php \\\n', production)
         # MAIN still owns DB/price helpers, but blanket SCP must not rewrite
         # their metadata on every successful scheduled delivery.
@@ -409,13 +410,14 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def run_pass(self, event='schedule', attempt=1, collector=0, exact_rollup=0, result_override=None, handoff=None,
                  collector_stdout='', backfill_inputs=None, scp=0, scp_fail_at=1,
-                 tamper='', helper_failure=0, dispatch=None, scheduled=0, matrix=0, slow_rollup=False, coverage=0, catalog=0, media=0, failed_history="", failed_lint="", seo=0, daily_rollup=0, module='valid'):
+                 tamper='', helper_failure=0, dispatch=None, scheduled=0, matrix=0, slow_rollup=False, coverage=0, catalog=0, media=0, failed_history="", failed_lint="", seo=0, daily_rollup=0, module='valid', tour_module='valid', drop_rollup=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); binary = root / 'bin'; binary.mkdir(); log = root / 'calls.jsonl'
             fixture_home = root / 'home'
             installed = fixture_home / 'www/anytoour.ru'; (installed / 'data').mkdir(parents=True)
             for path, origin in [('v2/data/db-v1.php', ROOT),
                                  (SHARED_HELPERS, ROOT),
+                                 (TOUR_STAGE, ROOT),
                                  (PRICE_STAGE, ROOT),
                                  ('v2/data/rollup-price-daily-v1.php', ROOT),
                                  ('v2/data/rollup-price-daily-exact-v1.php', ROOT),
@@ -428,6 +430,14 @@ class ExistingCollectorHook(unittest.TestCase):
                 destination = root / path; destination.parent.mkdir(parents=True, exist_ok=True)
                 source = origin / path.removeprefix('local-tv-source/')
                 shutil.copyfile(source, destination)
+            tour = root / TOUR_STAGE
+            if tour_module == 'missing':
+                tour.unlink()
+            elif tour_module == 'changed':
+                tour.write_text('exit 0\n')
+            elif tour_module == 'symlink':
+                tour.unlink()
+                tour.symlink_to(ROOT / TOUR_STAGE)
             stage = root / PRICE_STAGE
             if module == 'missing':
                 stage.unlink()
@@ -517,6 +527,8 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
                 result = invoke('price-calculation')
                 if result.returncode == 0:
                     record = output.read_text().strip().removeprefix('record=')
+                    if drop_rollup:
+                        stage.unlink()
                     follow = invoke('tour-maintenance',record if handoff is None else handoff)
                     follow.stdout = result.stdout + follow.stdout
                     follow.stderr = result.stderr + follow.stderr
@@ -535,6 +547,33 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
             self.assertEqual(result.returncode,65)
             self.assertEqual(names.count('rollup-price-daily-v1.php'),1)
             self.assertNotIn('top500-daily-collector-v1.php',names)
+
+    def test_scheduled_stages_do_not_load_each_others_code(self):
+        for state in ('missing', 'changed', 'symlink'):
+            with self.subTest(state=state):
+                result,names,_ = self.run_pass(tour_module=state)
+                self.assertNotEqual(result.returncode,0)
+                self.assertEqual(names.count('rollup-price-daily-v1.php'),1)
+                self.assertEqual(names.count('rollup-price-daily-exact-v1.php'),1)
+                self.assertNotIn('top500-coverage-v1.php',names)
+                result,names,_ = self.run_pass(event='workflow_dispatch',tour_module=state)
+                self.assertNotEqual(result.returncode,0)
+                self.assertEqual((names,self.scp_calls),([],[]))
+        result,names,_ = self.run_pass(drop_rollup=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(names.count('rollup-price-daily-v1.php'),1)
+        self.assertEqual(names.count('top500-coverage-v1.php'),1)
+
+    def test_tour_code_is_confined_to_maintenance(self):
+        workflow = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
+        self.assertEqual(workflow.count(f"      - '{TOUR_STAGE}'"),2)
+        script = collector_shell()
+        self.assertLess(script.index('>> "$GITHUB_OUTPUT"'),script.index('source '+TOUR_STAGE))
+        for name in ('matrix-collector-v1.php','scheduled-collector-v1.php','top500-daily-collector-v1.php'):
+            self.assertNotIn(name,script)
+            self.assertIn(name,(ROOT / TOUR_STAGE).read_text())
+        result = subprocess.run(['bash',TOUR_STAGE],cwd=ROOT,env=dict(GITHUB_JOB='price-calculation'))
+        self.assertEqual(result.returncode,65)
 
     def test_price_module_is_checked_before_backfill(self):
         for state in ('missing', 'changed', 'symlink'):

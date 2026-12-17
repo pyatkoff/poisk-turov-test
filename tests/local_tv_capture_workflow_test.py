@@ -219,6 +219,9 @@ class CopyOwnerPins(unittest.TestCase):
             self.assertNotIn("if: github.event_name != 'pull_request'", live)
             self.assertIn("            v2/data/db-v1.php", live)
             self.assertNotIn("local-tv-source/v2/data/db-v1.php", live)
+            if name == "collect-anytour-tours.yml":
+                self.assertIn("source scripts/deploy/tour_maintenance.sh",live)
+                live = (ROOT / "scripts/deploy/tour_maintenance.sh").read_text()
             for dependency in ("hotel-details-v1.php", "local-tv-catalog-v1.php"):
                 self.assertIn("local-tv-source/v2/data/"+dependency, live)
         tour=(ROOT / ".github/workflows/collect-anytour-tours.yml").read_text()
