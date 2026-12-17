@@ -1478,6 +1478,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                      path='.github/workflows/retired-domain-guard.yml')
         visual = dict(regression, id=48977882878, workflow_id=343986842, path=visual_path)
         observer_sha = '262a32293263964372d1e559d8c7cc9a3da0717f'
+        app2093 = '9e48bd98ab02d90254e7eda15c5d337016fc5052'
         app2086 = '5e17cd16b5164a0f0263ee6a1a8f16f7aac27fb4'
         app2066 = '1ac8d1e730470dd1454a61ae138677706f82e75d'
         current_sha = 'ab78e8122c407a2dfde2f0140a35f4c0dc493d49'
@@ -1505,7 +1506,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                     records[f'repos/{app}/contents/{source}?ref={commit}'] = {'sha': digest}
             for ref, tree in (trees or {}).items():
                 records[f'repos/{app}/git/trees/{ref}'] = tree
-            for commit in (observer_sha, current_sha, app2066, app2086, *(trees or {})):
+            for commit in (observer_sha, current_sha, app2066, app2086, app2093, *(trees or {})):
                 records[f'repos/{app}/contents/{observer_path}?ref={commit}'] = {
                     'sha': 'ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39'}
             if blob_override:
@@ -1539,6 +1540,11 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                        head_repository=repo, pull_requests=[{'head': {'sha': run_head, 'repo': repo},
                                                             'base': {'sha': base, 'repo': repo, 'ref': 'main'}}])
         release_read = dict(observed, id=49907446412, head_sha=app2086)
+        current_read = dict(observed, id=49936745788, head_sha=app2093)
+        verify([channel, current_read, regression], True)
+        verify([current_read], False, blob_override=(app2093, observer_path))
+        verify([current_read], False, queued=[deployment])
+        verify([dict(current_read, run_attempt=2)], False)
         verify([channel, release_read, regression], True)
         verify([release_read], False, blob_override=(app2086, observer_path))
         verify([dict(release_read, actor=dict(identity, id=1))], False)
@@ -1565,7 +1571,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         proposal = [directory('manager3','4'), *baseline[:2]]
         def inventories(entries, **changes):
             candidate = dict(sha=newer, truncated=False, tree=entries)
-            return {app2066: dict(sha=app2066, truncated=False, tree=baseline),
+            return {app2093: dict(sha=app2093, truncated=False, tree=baseline),
                     newer: dict(candidate, **changes)}
         trees = inventories(proposal)
         verify([newer_observer], True, trees=trees)
