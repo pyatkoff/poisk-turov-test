@@ -863,15 +863,22 @@ jobs:
               verified_blobs[$key]="$expected"
               return 0
             fi
+            # #2111 adds Manager3 server history checks under the same installation lock.
+            if [[ "$path" == tools/deploy_locked_migrations.sh &&
+                  "$expected" == 437df7029636e658b914797241d77e722d56bc38 &&
+                  "$actual" == 30566d682e233e84e0dd6e754d35695a04add6f9 ]]; then
+              verified_blobs[$key]="$expected"
+              return 0
+            fi
             [[ "$actual" == "$expected" ]] || return 1
             verified_blobs[$key]="$actual"
           }
           verify_app_observer_tree() {
-            local sha="$1" reference=d22a1902fcf3f9e7b86b7f43afa9a3b82307e878 ref
+            local sha="$1" reference=116957270e363507bd886cc73d6237c8302f07a7 ref
             case "$sha" in
-              # Compare UI-only successors to APP #2108. Prior reviewed
+              # Compare UI-only successors to APP #2111. Prior reviewed
               # revisions remain exact matches after the observer blob check.
-              "$reference"|9e48bd98ab02d90254e7eda15c5d337016fc5052|1ac8d1e730470dd1454a61ae138677706f82e75d|5e17cd16b5164a0f0263ee6a1a8f16f7aac27fb4|262a32293263964372d1e559d8c7cc9a3da0717f|ab78e8122c407a2dfde2f0140a35f4c0dc493d49) return 0 ;;
+              "$reference"|d22a1902fcf3f9e7b86b7f43afa9a3b82307e878|9e48bd98ab02d90254e7eda15c5d337016fc5052|1ac8d1e730470dd1454a61ae138677706f82e75d|5e17cd16b5164a0f0263ee6a1a8f16f7aac27fb4|262a32293263964372d1e559d8c7cc9a3da0717f|ab78e8122c407a2dfde2f0140a35f4c0dc493d49) return 0 ;;
             esac
             # The observer runs tools/release_ci_event.js. Retain all of tools,
             # .github, root files and module resolution paths in the comparison.
