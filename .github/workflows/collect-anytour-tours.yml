@@ -858,10 +858,11 @@ jobs:
             local key="$sha:$path"
             [[ "${verified_blobs[$key]:-}" != "$expected" ]] || return 0
             actual="$(gh api "repos/$app/contents/$path?ref=$sha" --jq .sha)" || return 1
-            # APP #2111 only added three Manager3 paths to the visual QA trigger.
+            # Reviewed Manager3 trigger-only changes. The visual QA jobs and permissions are identical.
             if [[ "$path" == .github/workflows/workspace-v2-visual-qa.yml &&
                   "$expected" == 750a0f43bfbb6b82c4da4655b9664f20b8ead996 &&
-                  "$actual" == ba1ca3fedc6db52bc290fd203d9c03bf1c200942 ]]; then
+                  ( "$actual" == ba1ca3fedc6db52bc290fd203d9c03bf1c200942 ||
+                    "$actual" == 75b9d845e24effc3c94c3a79a3987570392955cc ) ]]; then
               verified_blobs[$key]="$expected"
               return 0
             fi
