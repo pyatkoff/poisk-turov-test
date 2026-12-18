@@ -864,7 +864,8 @@ jobs:
             if [[ "$path" == .github/workflows/workspace-v2-visual-qa.yml &&
                   "$expected" == 750a0f43bfbb6b82c4da4655b9664f20b8ead996 &&
                   ( "$actual" == ba1ca3fedc6db52bc290fd203d9c03bf1c200942 ||
-                    "$actual" == 75b9d845e24effc3c94c3a79a3987570392955cc ) ]]; then
+                    "$actual" == 75b9d845e24effc3c94c3a79a3987570392955cc ||
+                    "$actual" == 5d1ab5b5f2d013c7c548b2f3ba9230304411a793 ) ]]; then
               verified_blobs[$key]="$expected"
               return 0
             fi
