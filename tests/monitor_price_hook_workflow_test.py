@@ -161,8 +161,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = 'b473763c75b64f5b3da94162888055f979d1a32765f884b1d67300d8605cd3e7'
-        self.assertEqual(source.count('ref: 8176508098875026b7e4e819cdc6a34b6ee91956'), 2)
+        expected = 'dcd2f232a81bee5d05c9ee4a32dcb939a9f7ae039c3ac5acc24daf1622c174a0'
+        self.assertEqual(source.count('ref: cf5701c31f21f93b5ffb3c45cf2133df6631c31d'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -199,6 +199,7 @@ class ExistingCollectorHook(unittest.TestCase):
             '7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9',
             'bed2899fc4443f226d335c257fb1ee9cd9a48f0cbc7576b4758dbcda390e8935',
             'b473763c75b64f5b3da94162888055f979d1a32765f884b1d67300d8605cd3e7',
+            'dcd2f232a81bee5d05c9ee4a32dcb939a9f7ae039c3ac5acc24daf1622c174a0',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -1021,7 +1022,7 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
 class NativeWindowRouting(unittest.TestCase):
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = 'b473763c75b64f5b3da94162888055f979d1a32765f884b1d67300d8605cd3e7'
+    bundle = 'dcd2f232a81bee5d05c9ee4a32dcb939a9f7ae039c3ac5acc24daf1622c174a0'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -1374,6 +1375,10 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         new_line, = [line for line in source.splitlines(keepends=True) if self.bundle in line]
         source = source.replace(new_line, '')
         verify(True, recipe=source)
+        verify(False, recipe=source.replace('b473763c75b64f5b3da94162888055f979d1a32765f884b1d67300d8605cd3e7', '0' * 64))
+        new_line, = [line for line in source.splitlines(keepends=True) if 'b473763c75b64f5b3da94162888055f979d1a32765f884b1d67300d8605cd3e7' in line]
+        source = source.replace(new_line, '')
+        verify(True, recipe=source)
         timer = hashlib.sha256((ROOT / 'v2/data/hotel-price-timer-v1.php').read_bytes()).hexdigest()
         collector = hashlib.sha256((ROOT / 'v2/data/top500-daily-collector-v1.php').read_bytes()).hexdigest()
         self.assertEqual(source.count(timer), 2)
@@ -1503,7 +1508,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = 'bed2899fc4443f226d335c257fb1ee9cd9a48f0cbc7576b4758dbcda390e8935'
+        prior = 'b473763c75b64f5b3da94162888055f979d1a32765f884b1d67300d8605cd3e7'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1543,7 +1548,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         command = json.loads(self.ssh_log.read_text())[-1]
         self.assertIn(f"-lt '{expiry}'", command)
         self.assertIn(f"--native-receipt '{self.receipt}' '{self.head}' '{digest}'", command)
-        previous = 'bed2899fc4443f226d335c257fb1ee9cd9a48f0cbc7576b4758dbcda390e8935'
+        previous = 'b473763c75b64f5b3da94162888055f979d1a32765f884b1d67300d8605cd3e7'
         self.assertIn(f"""test "$installed_bundle" = '{self.bundle}' || test "$installed_bundle" = '{previous}';""", command)
 
     def test_only_exact_isolated_app_pr_checks_can_run_with_standing_price(self):
