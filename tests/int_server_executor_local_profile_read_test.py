@@ -47,7 +47,7 @@ class Admission(unittest.TestCase):
 
     def test_real_owner_main_source_guards(self):
         c=wrapper().core;body=c.PREFIX+' '.join([m.SOURCE_SHA,m.MODE,m.OPERATION])
-        event={'issue':{'number':4709},'comment':{'id':101,'user':{'id':226193297},'author_association':'OWNER','body':body}}
+        event={'issue':{'number':5364},'comment':{'id':101,'user':{'id':226193297},'author_association':'OWNER','body':body}}
         def api(path,token):
             return {'body':body,'user':{'id':226193297}} if path=='/issues/comments/101' else {'object':{'sha':CONTROL if path=='/git/ref/heads/main' else m.SOURCE_SHA}}
         with mock.patch.object(c,'api_get',side_effect=api):
@@ -297,7 +297,7 @@ class EvidenceAdmission(unittest.TestCase):
 
     def test_real_owner_main_and_fresh_release_guard(self):
         c=wrapper().core;body=c.PREFIX+' '.join([m.EVIDENCE_SOURCE,m.EVIDENCE_MODE,m.EVIDENCE_OPERATION])
-        event={'issue':{'number':4709},'comment':{'id':101,'user':{'id':226193297},'author_association':'OWNER','body':body}}
+        event={'issue':{'number':5364},'comment':{'id':101,'user':{'id':226193297},'author_association':'OWNER','body':body}}
         def api(path,token):return {'body':body,'user':{'id':226193297}}if path=='/issues/comments/101'else{'object':{'sha':CONTROL if path=='/git/ref/heads/main'else m.EVIDENCE_SOURCE}}
         with mock.patch.object(c,'api_get',side_effect=api):
             self.assertEqual(c.checked_event('fixture',event,CONTROL),m.evidence_command())
@@ -395,7 +395,7 @@ class TopologyAdmission(unittest.TestCase):
 
     def test_stock_owner_main_and_fresh_release_admission(self):
         c=wrapper().core;body=c.PREFIX+' '.join([m.TOPOLOGY_SOURCE,m.TOPOLOGY_MODE,m.TOPOLOGY_OPERATION])
-        event={'issue':{'number':4709},'comment':{'id':101,'user':{'id':226193297},'author_association':'OWNER','body':body}}
+        event={'issue':{'number':5364},'comment':{'id':101,'user':{'id':226193297},'author_association':'OWNER','body':body}}
         def api(path,token):return {'body':body,'user':{'id':226193297}}if path=='/issues/comments/101'else{'object':{'sha':CONTROL if path=='/git/ref/heads/main'else m.TOPOLOGY_SOURCE}}
         with mock.patch.object(c,'api_get',side_effect=api):
             self.assertEqual(c.checked_event('fixture',event,CONTROL),m.topology_command())

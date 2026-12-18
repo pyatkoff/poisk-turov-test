@@ -1,13 +1,13 @@
 {
   "coordination_journal": {
-    "issue": 4217,
-    "url": "https://github.com/pyatkoff/poisk-turov-test/issues/4217",
     "history_issues": [
+      4709,
+      4217,
       3419,
       2530,
       996
     ],
-    "updated_at": "2026-10-01",
+    "updated_at": "2026-11-29",
     "queues": {
       "search": 1646,
       "int": 2506,
@@ -17,7 +17,7 @@
       "site": 1719,
       "seo": 1720
     },
-    "rule": "Fresh claims/results/authorized commands go to #4217. Preserve inherited claims, receipts and no-replay; on blocker record/defer it and continue the next independent available task.",
+    "rule": "Record claims and results in the workstream queue. Check the command journal on current main before any execution. Preserve inherited claims, receipts and no-replay.",
     "entrypoint": "docs/project/coordination-journal.md"
   },
   "schema_version": 20,

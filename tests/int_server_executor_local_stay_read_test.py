@@ -113,7 +113,7 @@ class Admission(unittest.TestCase):
     def test_owner_main_release_guards_remain_actual(self):
         c = wrapper().core
         body = f'{c.PREFIX}{m.SOURCE_SHA} {m.MODE} {m.OPERATION}'
-        event = {'issue': {'number': 4709}, 'comment': {'id': 101, 'user': {'id': 226193297},
+        event = {'issue': {'number': 5364}, 'comment': {'id': 101, 'user': {'id': 226193297},
                  'author_association': 'OWNER', 'body': body}}
         def api(path, token):
             if path == '/issues/comments/101': return {'body': body, 'user': {'id': 226193297}}
@@ -122,7 +122,7 @@ class Admission(unittest.TestCase):
             raise AssertionError(path)
         with mock.patch.object(c, 'api_get', side_effect=api):
             self.assertEqual(c.checked_event('fixture', event, CONTROL), command(c))
-            for invalid in (dict(event, issue={'number': 4217}), dict(event, issue={'number': 4709, 'pull_request': {'url': 'fixture'}})):
+            for invalid in (dict(event, issue={'number': 4217}), dict(event, issue={'number': 5364, 'pull_request': {'url': 'fixture'}})):
                 with self.assertRaises(ValueError): c.checked_event('fixture', invalid, CONTROL)
             with self.assertRaisesRegex(ValueError, 'main_changed'): c.checked_event('fixture', event, 'c' * 40)
 
@@ -240,7 +240,7 @@ class SchemaAdmission(unittest.TestCase):
     def test_owner_main_and_fresh_release_are_still_checked(self):
         c = wrapper().core
         body = f'{c.PREFIX}{m.SCHEMA_SOURCE_SHA} {m.SCHEMA_MODE} {m.SCHEMA_OPERATION}'
-        event = {'issue': {'number': 4709}, 'comment': {'id': 102, 'user': {'id': 226193297},
+        event = {'issue': {'number': 5364}, 'comment': {'id': 102, 'user': {'id': 226193297},
                  'author_association': 'OWNER', 'body': body}}
         def api(path, token):
             if path == '/issues/comments/102': return {'body': body, 'user': {'id': 226193297}}
@@ -576,7 +576,7 @@ class InstallAdmission(unittest.TestCase):
         for invalid in (body+' --apply',body.replace(m.INSTALL_SOURCE_SHA,'a'*40),body.replace(m.INSTALL_OPERATION,m.INSTALL_OPERATION+'-v2')):
             with self.subTest(body=invalid),self.assertRaises(ValueError): c.parse_command(invalid)
         with mock.patch.dict(os.environ,{'GITHUB_RUN_ATTEMPT':'2'}),self.assertRaises(ValueError): c.parse_command(body)
-        event={'issue':{'number':4709},'comment':{'id':111,'user':{'id':226193297},'author_association':'OWNER','body':body}}
+        event={'issue':{'number':5364},'comment':{'id':111,'user':{'id':226193297},'author_association':'OWNER','body':body}}
         def api(path,token):
             if path=='/issues/comments/111': return {'body':body,'user':{'id':226193297}}
             if path=='/git/ref/heads/main': return {'object':{'sha':CONTROL}}
@@ -584,7 +584,7 @@ class InstallAdmission(unittest.TestCase):
             raise AssertionError(path)
         with mock.patch.object(c,'api_get',side_effect=api):
             self.assertEqual(c.checked_event('fixture',event,CONTROL),parsed)
-            for wrong in (dict(event,issue={'number':4217}),dict(event,issue={'number':4709,'pull_request':{}})):
+            for wrong in (dict(event,issue={'number':4217}),dict(event,issue={'number':5364,'pull_request':{}})):
                 if wrong['issue'].get('pull_request')=={}: wrong['issue']['pull_request']={'url':'fixture'}
                 with self.assertRaises(ValueError): c.checked_event('fixture',wrong,CONTROL)
             with self.assertRaises(ValueError): c.checked_event('fixture',event,'c'*40)
@@ -773,7 +773,7 @@ class ContextAdmission(unittest.TestCase):
         for invalid in (body+' --apply',body.replace(m.CONTEXT_SOURCE_SHA,'a'*40),body.replace(m.CONTEXT_OPERATION,m.CONTEXT_OPERATION+'-v2')):
             with self.subTest(body=invalid),self.assertRaises(ValueError): c.parse_command(invalid)
         with mock.patch.dict(os.environ,{'GITHUB_RUN_ATTEMPT':'2'}),self.assertRaises(ValueError): c.parse_command(body)
-        event={'issue':{'number':4709},'comment':{'id':112,'user':{'id':226193297},'author_association':'OWNER','body':body}}
+        event={'issue':{'number':5364},'comment':{'id':112,'user':{'id':226193297},'author_association':'OWNER','body':body}}
         def api(path,token):
             if path=='/issues/comments/112': return {'body':body,'user':{'id':226193297}}
             if path=='/git/ref/heads/main': return {'object':{'sha':CONTROL}}
@@ -947,7 +947,7 @@ class ContextInstallAdmission(unittest.TestCase):
                         body.replace(m.CONTEXT_INSTALL_OPERATION,m.CONTEXT_INSTALL_OPERATION+'-retry')):
             with self.subTest(body=invalid),self.assertRaises(ValueError): c.parse_command(invalid)
         with mock.patch.dict(os.environ,{'GITHUB_RUN_ATTEMPT':'2'}),self.assertRaises(ValueError): c.parse_command(body)
-        event={'issue':{'number':4709},'comment':{'id':113,'user':{'id':226193297},'author_association':'OWNER','body':body}}
+        event={'issue':{'number':5364},'comment':{'id':113,'user':{'id':226193297},'author_association':'OWNER','body':body}}
         def api(path,token):
             if path=='/issues/comments/113': return {'body':body,'user':{'id':226193297}}
             if path=='/git/ref/heads/main': return {'object':{'sha':CONTROL}}
@@ -1142,7 +1142,7 @@ class SourceFactsAdmission(unittest.TestCase):
                         body.replace(m.SOURCE_FACTS_SOURCE_SHA,m.CONTEXT_INSTALL_SOURCE_SHA),body.replace(m.SOURCE_FACTS_OPERATION,m.SOURCE_FACTS_OPERATION+'-retry')):
             with self.subTest(body=invalid),self.assertRaises(ValueError): c.parse_command(invalid)
         with mock.patch.dict(os.environ,{'GITHUB_RUN_ATTEMPT':'2'}),self.assertRaises(ValueError): c.parse_command(body)
-        event={'issue':{'number':4709},'comment':{'id':114,'user':{'id':226193297},'author_association':'OWNER','body':body}}
+        event={'issue':{'number':5364},'comment':{'id':114,'user':{'id':226193297},'author_association':'OWNER','body':body}}
         def api(path,token):
             if path=='/issues/comments/114': return {'body':body,'user':{'id':226193297}}
             if path=='/git/ref/heads/main': return {'object':{'sha':CONTROL}}
@@ -1324,7 +1324,7 @@ class PermissionAdmission(unittest.TestCase):
                         body.replace(m.PERMISSION_OPERATION,m.PERMISSION_OPERATION+'-retry')):
             with self.subTest(body=invalid),self.assertRaises(ValueError): c.parse_command(invalid)
         with mock.patch.dict(os.environ,{'GITHUB_RUN_ATTEMPT':'2'}),self.assertRaises(ValueError): c.parse_command(body)
-        event={'issue':{'number':4709},'comment':{'id':115,'user':{'id':226193297},'author_association':'OWNER','body':body}}
+        event={'issue':{'number':5364},'comment':{'id':115,'user':{'id':226193297},'author_association':'OWNER','body':body}}
         def api(path,token):
             if path=='/issues/comments/115': return {'body':body,'user':{'id':226193297}}
             if path=='/git/ref/heads/main': return {'object':{'sha':CONTROL}}
@@ -1496,7 +1496,7 @@ class ProtectedContextAdmission(unittest.TestCase):
         for invalid in (body+' config.php',body+' --apply',body.replace(m.PROTECTED_CONTEXT_SOURCE_SHA,m.INSTALL_SOURCE_SHA),body+' retry'):
             with self.subTest(body=invalid),self.assertRaises(ValueError): c.parse_command(invalid)
         with mock.patch.dict(os.environ,{'GITHUB_RUN_ATTEMPT':'2'}),self.assertRaises(ValueError): c.parse_command(body)
-        event={'issue':{'number':4709},'comment':{'id':116,'user':{'id':226193297},'author_association':'OWNER','body':body}}
+        event={'issue':{'number':5364},'comment':{'id':116,'user':{'id':226193297},'author_association':'OWNER','body':body}}
         def api(path,token):
             if path=='/issues/comments/116': return {'body':body,'user':{'id':226193297}}
             if path=='/git/ref/heads/main': return {'object':{'sha':CONTROL}}
@@ -1686,7 +1686,7 @@ class ContextPermissionAdmission(unittest.TestCase):
         for invalid in (body+' --apply',body+' expected_hash',body.replace(m.CONTEXT_PERMISSION_SOURCE_SHA,m.INSTALL_SOURCE_SHA),body+' retry'):
             with self.subTest(body=invalid),self.assertRaises(ValueError): c.parse_command(invalid)
         with mock.patch.dict(os.environ,{'GITHUB_RUN_ATTEMPT':'2'}),self.assertRaises(ValueError): c.parse_command(body)
-        event={'issue':{'number':4709},'comment':{'id':117,'user':{'id':226193297},'author_association':'OWNER','body':body}}
+        event={'issue':{'number':5364},'comment':{'id':117,'user':{'id':226193297},'author_association':'OWNER','body':body}}
         def api(path,token):
             if path=='/issues/comments/117': return {'body':body,'user':{'id':226193297}}
             if path=='/git/ref/heads/main': return {'object':{'sha':CONTROL}}
