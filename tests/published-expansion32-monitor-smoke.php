@@ -62,6 +62,6 @@ $caller=file_get_contents(__DIR__.'/../v2/data/top500-daily-collector-v1.php');
 $compactCollector=preg_replace('/\s+/','',$caller);
 check32(str_contains($compactCollector,'array_merge(v2_sites_hotel_monitor_ids_20261111(),v2_published_expansion20_monitor_ids_20261116(),v2_published_expansion32_monitor_ids_20261116(),v2_published_expansion217_monitor_ids_20261117(),v2_published_expansion123_monitor_ids_20261118(),v2_published_expansion55_monitor_ids_20261121(),)') && str_contains($compactCollector,'$freshHours,$publishedPriorityIds);'),'actual_caller_missing32');
 $workflow=file_get_contents(__DIR__.'/../.github/workflows/collect-anytour-tours.yml');
-check32(substr_count($workflow,'ref: 62ccfd4f7d647bd587d35b0ec8cd20cc2b055272')===2,'publisher_source_not_pinned_twice');
+check32(substr_count($workflow,'ref: d74ca8d5ff6a0914bdd9952d0031ab26b3fb8f75')===2,'publisher_source_not_pinned_twice');
 check32(str_contains($workflow,"- cron: '7 * * * *'")&&str_contains($workflow,"MONTHLY_BUDGET_VALUE: $"."{{ inputs.monthly_budget || '64' }}"),'schedule_or_budget_changed');
 echo 'PUBLISHED_EXPANSION32_OK checks='.$checks32.' exact_native_ids=32 old20_targets=preserved existing_search=resumed supplier_calls=0 writes=0',PHP_EOL;

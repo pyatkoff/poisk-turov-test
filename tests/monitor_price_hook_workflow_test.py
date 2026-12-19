@@ -157,12 +157,21 @@ class ExistingCollectorHook(unittest.TestCase):
                 subprocess.run(['python3', '-I', '-B', 'tools/direct_demand/operations/build-monitor-price-hook.py',
                                 str(out)], cwd=root, check=True, timeout=30)
                 return out.read_bytes()
-            self.assertEqual(build(sparse, 'small.php'), build(full, 'full.php'))
+            expected = build(full, 'full.php')
+            self.assertEqual(build(sparse, 'small.php'), expected)
+            # PRICE must build without an APP checkout, Manager3 or Git history.
+            isolated = Path(tmp) / 'price-only'
+            shutil.copytree(sparse, isolated, ignore=shutil.ignore_patterns('.git'))
+            package = build(isolated, 'isolated.php')
+            self.assertEqual(package, expected)
+            digest = hashlib.sha256(package).hexdigest()
+            for stage in (validation, production):
+                self.assertIn("""monitor-price-hook.php" | cut -d' ' -f1)" = """ + digest, stage)
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = '73ad9ab74e846532aba9e175c283782536d9b0ba20b9b88c9f6c488da9b6e753'
-        self.assertEqual(source.count('ref: 62ccfd4f7d647bd587d35b0ec8cd20cc2b055272'), 2)
+        expected = '2cde61614a7bafdd9bded0f53896d93219348f21354f0dd07d6d0a6250bbfc26'
+        self.assertEqual(source.count('ref: d74ca8d5ff6a0914bdd9952d0031ab26b3fb8f75'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -204,7 +213,7 @@ class ExistingCollectorHook(unittest.TestCase):
             '80e273d701768dc9014621114787ac2ac6b659fa289cc5bbd8a4c89f59c8f48a',
             'b0e82f75df43ec0d8a024dcb9f5b3216d6d16bcb80b7ddc2d53ae88ca14fdc84',
             'fec952eb4f402018001ba7108783c978569a62b3561bb0d6fee37afbb3c7d51a',
-            '73ad9ab74e846532aba9e175c283782536d9b0ba20b9b88c9f6c488da9b6e753',
+            '2cde61614a7bafdd9bded0f53896d93219348f21354f0dd07d6d0a6250bbfc26',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -1027,7 +1036,7 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
 class NativeWindowRouting(unittest.TestCase):
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = '73ad9ab74e846532aba9e175c283782536d9b0ba20b9b88c9f6c488da9b6e753'
+    bundle = '2cde61614a7bafdd9bded0f53896d93219348f21354f0dd07d6d0a6250bbfc26'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
