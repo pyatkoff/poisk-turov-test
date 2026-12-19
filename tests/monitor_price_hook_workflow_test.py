@@ -1609,6 +1609,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         guard = dict(regression, id=47713867058, workflow_id=348353174,
                      path='.github/workflows/retired-domain-guard.yml')
         visual = dict(regression, id=48977882878, workflow_id=343986842, path=visual_path)
+        app2165 = '3fe22f63a9df461b62fffd77d3175a361ac9a338'
         observer_sha = '262a32293263964372d1e559d8c7cc9a3da0717f'
         installed_sha = '116957270e363507bd886cc73d6237c8302f07a7'
         app2093 = '9e48bd98ab02d90254e7eda15c5d337016fc5052'
@@ -1644,7 +1645,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                     records[f'repos/{app}/contents/{source}?ref={installed_sha}'] = {'sha':digest}
             for ref, tree in (trees or {}).items():
                 records[f'repos/{app}/git/trees/{ref}'] = tree
-            for commit in (observer_sha, current_sha, app2066, app2086, app2093, *(trees or {})):
+            for commit in (observer_sha, current_sha, app2066, app2086, app2093, app2165, *(trees or {})):
                 records[f'repos/{app}/contents/{observer_path}?ref={commit}'] = {
                     'sha': 'ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39'}
             if blob_override:
@@ -1747,6 +1748,15 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         verify([regression, dict(guard, workflow_id=999999999)], False)
         self.assertFalse(self.records.with_suffix('.contents').exists())
         verify([observed], True)
+        # The installed APP has new read-only Manager3 incident validators.
+        # Only the exact release observer may use this reference.
+        installed_read = dict(observed, head_sha=app2165)
+        verify([installed_read], True)
+        verify([installed_read], False, blob_override=(app2165, observer_path))
+        verify([installed_read], False, queued=[deployment])
+        verify([dict(installed_read, workflow_id=454798596,
+                     path='.github/workflows/manager3-ui-route.yml', event='workflow_dispatch')], False)
+        verify([dict(installed_read, run_attempt=2)], False)
         newer = 'd' * 40
         newer_observer = dict(observed, head_sha=newer)
         def directory(name, digit):
@@ -1755,7 +1765,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         proposal = [directory('manager3','4'), *baseline[:2]]
         def inventories(entries, **changes):
             candidate = dict(sha=newer, truncated=False, tree=entries)
-            return {installed_sha: dict(sha=installed_sha, truncated=False, tree=baseline),
+            return {app2165: dict(sha=app2165, truncated=False, tree=baseline),
                     newer: dict(candidate, **changes)}
         trees = inventories(proposal)
         verify([newer_observer], True, trees=trees)

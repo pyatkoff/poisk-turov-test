@@ -884,11 +884,11 @@ jobs:
             verified_blobs[$key]="$actual"
           }
           verify_app_observer_tree() {
-            local sha="$1" reference=116957270e363507bd886cc73d6237c8302f07a7 ref
+            local sha="$1" reference=3fe22f63a9df461b62fffd77d3175a361ac9a338 ref
             case "$sha" in
-              # Compare UI-only successors to APP #2111. Prior reviewed
+              # Compare UI-only successors to APP #2165. Prior reviewed
               # revisions remain exact matches after the observer blob check.
-              "$reference"|d22a1902fcf3f9e7b86b7f43afa9a3b82307e878|9e48bd98ab02d90254e7eda15c5d337016fc5052|1ac8d1e730470dd1454a61ae138677706f82e75d|5e17cd16b5164a0f0263ee6a1a8f16f7aac27fb4|262a32293263964372d1e559d8c7cc9a3da0717f|ab78e8122c407a2dfde2f0140a35f4c0dc493d49) return 0 ;;
+              "$reference"|116957270e363507bd886cc73d6237c8302f07a7|d22a1902fcf3f9e7b86b7f43afa9a3b82307e878|9e48bd98ab02d90254e7eda15c5d337016fc5052|1ac8d1e730470dd1454a61ae138677706f82e75d|5e17cd16b5164a0f0263ee6a1a8f16f7aac27fb4|262a32293263964372d1e559d8c7cc9a3da0717f|ab78e8122c407a2dfde2f0140a35f4c0dc493d49) return 0 ;;
             esac
             # The observer runs tools/release_ci_event.js. Retain all of tools,
             # .github, root files and module resolution paths in the comparison.
