@@ -230,3 +230,16 @@ limit. A wider policy does not change record IDs or reopen a terminal operation.
 Returning the reader to 24 hours is compatible with the bridge; a 24-only
 publisher must not replace it while the reader exports 36-hour snapshots.
 
+
+## Offline comparison of saved exports
+
+Run `php tools/monitor-price-delta.php before.json after.json` on two local
+v1 responses for the same scope in chronological order. Append a TVID for
+both original rows. Invalid or incomplete sets of hotel IDs exit with code 2.
+Keep the originals. The comparison ignores export age and expiry changes only,
+so an unchanged record can still expire. It lists unknown prices, incomplete
+windows, truncated attempts and attempt issues even for unchanged hotels.
+Prices refer to the first retained offer. Inspect the complete rows for
+secondary offers and coverage changes. Never use this output to approve a
+publication, prove availability or prolong a quote. No database or API access.
+Run `php tests/monitor-price-delta.php` for the offline fixtures.
