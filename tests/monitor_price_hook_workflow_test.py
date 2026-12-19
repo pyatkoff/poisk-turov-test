@@ -170,8 +170,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = '2cde61614a7bafdd9bded0f53896d93219348f21354f0dd07d6d0a6250bbfc26'
-        self.assertEqual(source.count('ref: d74ca8d5ff6a0914bdd9952d0031ab26b3fb8f75'), 2)
+        expected = '9c02cea61a3c6b9ec905283bf3fa095a7c9d0200bef19ac902571f3732eff11a'
+        self.assertEqual(source.count('ref: 8fae175dd0c4785d258d02f196a9fcf3b816725e'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -213,7 +213,7 @@ class ExistingCollectorHook(unittest.TestCase):
             '80e273d701768dc9014621114787ac2ac6b659fa289cc5bbd8a4c89f59c8f48a',
             'b0e82f75df43ec0d8a024dcb9f5b3216d6d16bcb80b7ddc2d53ae88ca14fdc84',
             'fec952eb4f402018001ba7108783c978569a62b3561bb0d6fee37afbb3c7d51a',
-            '2cde61614a7bafdd9bded0f53896d93219348f21354f0dd07d6d0a6250bbfc26',
+            '9c02cea61a3c6b9ec905283bf3fa095a7c9d0200bef19ac902571f3732eff11a',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -1036,7 +1036,7 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
 class NativeWindowRouting(unittest.TestCase):
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = '2cde61614a7bafdd9bded0f53896d93219348f21354f0dd07d6d0a6250bbfc26'
+    bundle = '9c02cea61a3c6b9ec905283bf3fa095a7c9d0200bef19ac902571f3732eff11a'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -1609,6 +1609,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         guard = dict(regression, id=47713867058, workflow_id=348353174,
                      path='.github/workflows/retired-domain-guard.yml')
         visual = dict(regression, id=48977882878, workflow_id=343986842, path=visual_path)
+        app2168 = '4f02e22da0dc7528a08e77fd1c7c24baa098ec66'
         app2165 = '3fe22f63a9df461b62fffd77d3175a361ac9a338'
         observer_sha = '262a32293263964372d1e559d8c7cc9a3da0717f'
         installed_sha = '116957270e363507bd886cc73d6237c8302f07a7'
@@ -1645,7 +1646,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                     records[f'repos/{app}/contents/{source}?ref={installed_sha}'] = {'sha':digest}
             for ref, tree in (trees or {}).items():
                 records[f'repos/{app}/git/trees/{ref}'] = tree
-            for commit in (observer_sha, current_sha, app2066, app2086, app2093, app2165, *(trees or {})):
+            for commit in (observer_sha, current_sha, app2066, app2086, app2093, app2165, app2168, *(trees or {})):
                 records[f'repos/{app}/contents/{observer_path}?ref={commit}'] = {
                     'sha': 'ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39'}
             if blob_override:
@@ -1748,11 +1749,14 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         verify([regression, dict(guard, workflow_id=999999999)], False)
         self.assertFalse(self.records.with_suffix('.contents').exists())
         verify([observed], True)
-        # The installed APP has new read-only Manager3 incident validators.
+        # The photo fix changed services and resources, leaving the observer
+        # and its tools intact. Verify the previously installed release too.
+        verify([dict(observed, head_sha=app2165)], True)
+        verify([dict(observed, head_sha=app2165)], False, blob_override=(app2165, observer_path))
         # Only the exact release observer may use this reference.
-        installed_read = dict(observed, head_sha=app2165)
+        installed_read = dict(observed, head_sha=app2168)
         verify([installed_read], True)
-        verify([installed_read], False, blob_override=(app2165, observer_path))
+        verify([installed_read], False, blob_override=(app2168, observer_path))
         verify([installed_read], False, queued=[deployment])
         verify([dict(installed_read, workflow_id=454798596,
                      path='.github/workflows/manager3-ui-route.yml', event='workflow_dispatch')], False)
@@ -1765,7 +1769,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         proposal = [directory('manager3','4'), *baseline[:2]]
         def inventories(entries, **changes):
             candidate = dict(sha=newer, truncated=False, tree=entries)
-            return {app2165: dict(sha=app2165, truncated=False, tree=baseline),
+            return {app2168: dict(sha=app2168, truncated=False, tree=baseline),
                     newer: dict(candidate, **changes)}
         trees = inventories(proposal)
         verify([newer_observer], True, trees=trees)
