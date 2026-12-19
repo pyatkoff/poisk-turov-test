@@ -728,6 +728,9 @@ jobs:
           sparse-checkout: |
             /tools/direct_demand/operations/build-monitor-price-hook.py
             /tools/direct_demand/operations/monitor-price-delivery.php
+            /tools/direct_demand/operations/monitor-price-original-plan.php
+            /tools/direct_demand/operations/monitor-price-original-recovery.php
+            /tools/direct_demand/operations/monitor-price-original-native.php
             /tools/direct_demand/operations/monitor-price-after-collection.php
             /tools/direct_demand/operations/monitor-price-contract.php
             /tools/direct_demand/operations/monitor-price-expanded-roster-20261111.json.gz
@@ -756,7 +759,7 @@ jobs:
           unset GH_TOKEN
           relay="$RUNNER_TEMP/price_publisher_relay.py"
           [[ -f "$relay" && ! -L "$relay" ]]
-          test "$(sha256sum "$relay" | cut -d' ' -f1)" = bd2452719c7b48c014fb27e61221a5b6fcdae0d5f17348bf8a2da3491e6f3ead
+          test "$(sha256sum "$relay" | cut -d' ' -f1)" = 10d7e73e4e5c90a87ee64b80abe4526043560d542e59de5b1eb728903a12b6d4
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
           test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 348237f72029d56310728c08f9f7344ce15304688b24bc2def80a6df0b87f21f
@@ -1115,7 +1118,7 @@ jobs:
           (( expiry > now && expiry <= now + max_window ))
           relay="$RUNNER_TEMP/price_publisher_relay.py"
           [[ -f "$relay" && ! -L "$relay" ]]
-          test "$(sha256sum "$relay" | cut -d' ' -f1)" = bd2452719c7b48c014fb27e61221a5b6fcdae0d5f17348bf8a2da3491e6f3ead
+          test "$(sha256sum "$relay" | cut -d' ' -f1)" = 10d7e73e4e5c90a87ee64b80abe4526043560d542e59de5b1eb728903a12b6d4
           PRICE_STANDING_SHA256="$standing" python3 -I "$relay" "$expiry" "$authority_revision" "$bundle_sha" </dev/null
       - name: Remove native recovery connection files
         if: always() && steps.price_receipt.outputs.sha256 != ''

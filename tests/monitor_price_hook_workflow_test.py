@@ -129,7 +129,9 @@ class ExistingCollectorHook(unittest.TestCase):
         checkout = checkout.split('\n      - ', 1)[0]
         self.assertIn('          sparse-checkout-cone-mode: false', checkout.splitlines())
         paths = re.findall(r'^            (/[^\n]+)$', checkout.split('sparse-checkout: |\n')[1], re.M)
-        self.assertEqual(len(set(paths)), 14)
+        self.assertEqual(len(set(paths)), 17)
+        for part in ("plan", "recovery", "native"):
+            self.assertIn(f"/tools/direct_demand/operations/monitor-price-original-{part}.php", paths)
         for path in paths:
             self.assertRegex(path, r'^/tools/direct_demand/operations/[a-z0-9-]+\.(php|py|json|json\.gz)$')
 
