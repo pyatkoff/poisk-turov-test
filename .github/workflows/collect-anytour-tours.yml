@@ -2,7 +2,7 @@ name: Collect AnyTour tour observations
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, review/price-queue-route-20261219]
     paths:
       - 'v2/data/price-observer-v1.php'
       - 'v2/data/hotel-monitor-prices-v1.php'
@@ -521,7 +521,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: 89f2d731c566e58b3d94cab19fce4f1364dc71c0
+          ref: ae38b6f8133261e605a5033fb3048d0c05c8d7f0
           path: hotel-price-publisher
           persist-credentials: false
       - name: Validate PRICE receipt, calculations and publisher
@@ -726,7 +726,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: 89f2d731c566e58b3d94cab19fce4f1364dc71c0
+          ref: ae38b6f8133261e605a5033fb3048d0c05c8d7f0
           path: hotel-price-publisher
           sparse-checkout-cone-mode: false
           sparse-checkout: |
