@@ -1,0 +1,315 @@
+set -euo pipefail
+[[ "$GITHUB_REPOSITORY" = pyatkoff/poisk-turov-test && "$GITHUB_REF" = refs/heads/main &&
+   "$GITHUB_ACTOR" = pyatkoff && "$GITHUB_RUN_ATTEMPT" = 1 && "$RECEIPT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+repo=pyatkoff/poisk-turov-test
+app=pyatkoff/max-search-bot
+test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+bundle_sha=be3b7d3fe91a231c03915d4d2b49aa71792dbd6addd4b2bc86dffc58b92e429e
+previous_bundle_sha=fec952eb4f402018001ba7108783c978569a62b3561bb0d6fee37afbb3c7d51a
+handoff="$(gh api "repos/$app/issues/comments/7336465222")"
+standing="${PRICE_STANDING_SHA256:-}"
+[[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+verify_feed_permit() {
+  gh api "repos/$app/issues/comments/7029866773" | jq -e '(.body | fromjson | .state) == "FEED55_PERMIT_NONE"' >/dev/null
+}
+verify_standing() {
+  local policy until
+  policy="$(jq -er '
+    select(.user.login == "pyatkoff" and .user.id == 226193297) | .body | split("\n")
+    | map(select(startswith("PRICE_NATIVE_POLICY "))) | last // empty' <<< "$1")" || return 1
+  [[ "$(printf '%s' "$policy" | sha256sum | cut -d' ' -f1)" = "$standing" ]] || return 1
+  until="$(jq -er 'select(type == "object" and keys == ["expires_at","scope","state"]
+    and .state == "active" and .scope == "price-1000-and-baseline-85") | .expires_at | fromdateiso8601' \
+    <<< "${policy#PRICE_NATIVE_POLICY }")" || return 1
+  (( until > $(date -u +%s) )) || return 1
+  printf '%s\n' "$until"
+}
+if [[ -n "$standing" ]]; then
+  [[ "$GITHUB_EVENT_NAME" = workflow_run && "$standing" =~ ^[0-9a-f]{64}$ &&
+      "${PRICE_STANDING_CUTOFF:-}" =~ ^[1-9][0-9]{9}$ ]]
+  authority_revision="$standing"
+  expiry="$(verify_standing "$handoff")"
+  if (( PRICE_STANDING_CUTOFF < expiry )); then expiry="$PRICE_STANDING_CUTOFF"; fi
+  max_window=600
+else
+  authority_revision="$(jq -er .updated_at <<< "$handoff")"
+  [[ "$authority_revision" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
+  content_updated="$(gh api "repos/$app/issues/1566" --jq .updated_at)"
+  # Keep approved one-shot windows usable while the installed publisher is switched.
+  legacy="$(jq -er --arg event "$GITHUB_EVENT_NAME" --arg receipt "$RECEIPT_SHA256" --arg updated "$content_updated" --arg workflow "$GITHUB_SHA" \
+      --arg bundle "$bundle_sha" --arg previous "$previous_bundle_sha" '
+    select(.user.login == "pyatkoff") | .body | split("\n")
+    | map(select(startswith("PRICE_NATIVE_WINDOW ")) | ltrimstr("PRICE_NATIVE_WINDOW ") | fromjson)
+    | last
+    | select($event != "schedule" or (has("observer_run_id") | not))
+    | select(.purpose == "native-top500-price" and .receipt_sha256 == $receipt and .content_issue_updated_at == $updated
+        and .workflow_sha == $workflow and (.bundle_sha256 == $bundle or .bundle_sha256 == $previous)
+        and (.app_sha | test("^[0-9a-f]{40}$")))
+    | [.expires_at, .bundle_sha256] | @tsv' <<< "$handoff")"
+  read -r window bundle_sha <<< "$legacy"
+  [[ "$window" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
+  expiry="$(date -u -d "$window" +%s)"
+  max_window=600
+fi
+verify_feed_permit
+now="$(date -u +%s)"
+(( expiry > now && expiry <= now + max_window ))
+# Reuse only successful commit/path proofs during this publisher invocation.
+verify_app_blob() {
+  local path="$1" sha="$2" expected="$3" actual
+  local key="$sha:$path"
+  [[ "${verified_blobs[$key]:-}" != "$expected" ]] || return 0
+  actual="$(gh api "repos/$app/contents/$path?ref=$sha" --jq .sha)" || return 1
+  # Reviewed Manager3 trigger-only changes. The visual QA jobs and permissions are identical.
+  if [[ "$path" == .github/workflows/workspace-v2-visual-qa.yml &&
+        "$expected" == 750a0f43bfbb6b82c4da4655b9664f20b8ead996 &&
+        ( "$actual" == ba1ca3fedc6db52bc290fd203d9c03bf1c200942 ||
+          "$actual" == 75b9d845e24effc3c94c3a79a3987570392955cc ||
+          "$actual" == 5d1ab5b5f2d013c7c548b2f3ba9230304411a793 ) ]]; then
+    verified_blobs[$key]="$expected"
+    return 0
+  fi
+  # #2111 adds Manager3 server history checks under the same installation lock.
+  if [[ "$path" == tools/deploy_locked_migrations.sh &&
+        "$expected" == 437df7029636e658b914797241d77e722d56bc38 &&
+        "$actual" == 30566d682e233e84e0dd6e754d35695a04add6f9 ]]; then
+    verified_blobs[$key]="$expected"
+    return 0
+  fi
+  [[ "$actual" == "$expected" ]] || return 1
+  verified_blobs[$key]="$actual"
+}
+verify_app_observer_tree() {
+  local sha="$1" reference=4f02e22da0dc7528a08e77fd1c7c24baa098ec66 ref
+  case "$sha" in
+    # Compare UI-only successors to APP #2168. Prior reviewed
+    # revisions remain exact matches after the observer blob check.
+    "$reference"|3fe22f63a9df461b62fffd77d3175a361ac9a338|116957270e363507bd886cc73d6237c8302f07a7|d22a1902fcf3f9e7b86b7f43afa9a3b82307e878|9e48bd98ab02d90254e7eda15c5d337016fc5052|1ac8d1e730470dd1454a61ae138677706f82e75d|5e17cd16b5164a0f0263ee6a1a8f16f7aac27fb4|262a32293263964372d1e559d8c7cc9a3da0717f|ab78e8122c407a2dfde2f0140a35f4c0dc493d49) return 0 ;;
+  esac
+  # The observer runs tools/release_ci_event.js. Retain all of tools,
+  # .github, root files and module resolution paths in the comparison.
+  for ref in "$reference" "$sha"; do
+    [[ -z "${observer_trees[$ref]:-}" ]] || continue
+    local inventory
+    inventory="$(gh api "repos/$app/git/trees/$ref" | jq -ce --arg ref "$ref" '
+      select(.sha == $ref and .truncated == false and (.tree | type == "array"))
+      | .tree | select(length == (map(.path) | unique | length))
+      | select(all(.[]; (.path | type == "string" and length > 0 and (contains("/") | not))
+          and (.sha | type == "string" and test("^[0-9a-f]{40}$"))))
+      | select(any(.[]; .path == "tools" and .type == "tree" and .mode == "040000")
+           and any(.[]; .path == ".github" and .type == "tree" and .mode == "040000"))
+      | map([.path,.type,.mode,
+          (if .type == "tree" and .mode == "040000" and
+              (.path | IN("docs","tests","assets","manager","manager2","manager3","website"))
+           then null else .sha end)]) | sort')" || return 1
+    observer_trees[$ref]="$inventory"
+  done
+  [[ "${observer_trees[$sha]}" == "${observer_trees[$reference]}" ]]
+}
+# APP checkout and migrations take the publisher's journal flock.
+# Pin that protocol, not the unrelated application revision. If sync
+# starts after this check, the server mutex and runtime pins arbitrate.
+app_outside_install() {
+  local run="$1" sha="$2"
+  verify_app_blob tools/deploy_monitor_lock.sh "$sha" 4b324827048b10a9c14f209b9dbaa3bb2cfb1f26 || return 1
+  verify_app_blob tools/deploy_locked_migrations.sh "$sha" 437df7029636e658b914797241d77e722d56bc38 || return 1
+  verify_app_blob tools/run_deploy_sync.py "$sha" d961506bd357f6b29773b952fab712ec73193eaf || return 1
+  # The pinned workflow holds the journal during step 9. Step 10
+  # authenticates its migration receipt. Never cache mutable steps.
+  gh api "repos/$app/actions/runs/$run/attempts/1/jobs?per_page=100" |
+    jq -e --argjson id "$run" --arg sha "$sha" '
+      def pre: .name | IN("verify-syntax","verify-inventory","verify / application","verify / diagnostics");
+      def outside_sync:
+        .name == "deploy" and .status == "in_progress" and (.steps|type) == "array" and
+        ([.steps[]|select(.number==9)] as $sync |
+         [.steps[]|select(.number==10)] as $proof |
+         [.steps[]|select(.status=="in_progress")] as $active |
+         ($sync|length)==1 and ($proof|length)==1 and ($active|length)==1 and
+         ($active[0].number|type)=="number" and
+         $sync[0].name=="Sync canonical production checkout" and
+         $proof[0].name=="Apply database migrations and fence the old hotel contour" and
+         (($active[0].number>=1 and $active[0].number<9 and
+           all($sync[], $proof[]; .status=="pending" and .conclusion==null))
+          or ($active[0].number>10 and
+              all($sync[], $proof[]; .status=="completed" and .conclusion=="success"))));
+      (.jobs|type) == "array" and .total_count == (.jobs|length) and .total_count > 0
+      and all(.jobs[]; .run_id == $id and .head_sha == $sha and .run_attempt == 1)
+      and (.jobs|length) == ([.jobs[].name]|unique|length)
+      and all(.jobs[]; .status | IN("in_progress","queued","waiting","pending","completed"))
+      and ((any(.jobs[]; pre) and all(.jobs[]; pre or
+             (.name == "deploy" and (.status | IN("queued","waiting","pending")))))
+        or (any(.jobs[]; outside_sync) and
+            all(.jobs[]; .name=="deploy" or (pre and .status=="completed" and .conclusion=="success")))
+        or (any(.jobs[]; .name == "deploy" and .status == "completed" and .conclusion == "success")
+             and all(.jobs[]; .status == "completed" or .name == "verify")))' >/dev/null
+}
+app_has_no_writers() {
+  local runs="$1" checks workflow path sha blob run
+  # Validate one complete status response before deriving immutable blob checks.
+  # Empty output is valid only for an explicitly empty queue.
+  checks="$(jq -er --arg app "$app" '
+    # Pin the read-only CI observer and its JS dependencies to reviewed APP trees.
+    def observer:
+      .event == "workflow_run" and .workflow_id == 448821500
+      and .path == ".github/workflows/release-ci-observer.yml"
+      and .head_branch == "main" and (.head_sha == "262a32293263964372d1e559d8c7cc9a3da0717f"
+          or .head_sha == "ab78e8122c407a2dfde2f0140a35f4c0dc493d49"
+          or ((.head_sha | type == "string" and length == 40 and test("^[0-9a-f]{40}$"))
+              and .actor.id == 226193297 and .triggering_actor.id == 226193297
+              and .repository.id == 1342493152 and .head_repository.id == 1342493152))
+      and .run_attempt == 1 and .pull_requests == []
+      and .actor.login == "pyatkoff" and .triggering_actor.login == "pyatkoff";
+    def locked_release:
+      .workflow_id == 340734782 and .path == ".github/workflows/deploy.yml"
+      and .head_branch == "main" and .event == "push" and .run_attempt == 1
+      and (.status | IN("in_progress","queued","waiting","pending")) and .pull_requests == []
+      and .repository.id == 1342493152 and .head_repository.id == 1342493152
+      and .actor.id == 226193297 and .triggering_actor.id == 226193297
+      and (.head_sha | type == "string" and length == 40 and test("^[0-9a-f]{40}$"));
+    def pr:
+      .workflow_id != 340734782 and
+      .event == "pull_request" and (.workflow_id | type == "number") and .workflow_id != 448821500
+      and (.head_sha | type == "string" and test("^[0-9a-f]{40}$"))
+      and (.pull_requests | type == "array" and length == 1)
+      and (.pull_requests[0].head.sha | type == "string" and test("^[0-9a-f]{40}$"))
+      and (.pull_requests[0].base.sha | type == "string" and test("^[0-9a-f]{40}$"));
+    # Only the reviewed PR checks, never the manual channel workflow.
+    def channel_ci:
+      .workflow_id != 384242777 or (
+        .event == "pull_request" and .run_attempt == 1
+        and .actor.id == 226193297 and .triggering_actor.id == 226193297
+        and .repository.id == 1342493152 and .head_repository.id == 1342493152
+        and .pull_requests[0].head.repo.id == 1342493152
+        and .pull_requests[0].base.repo.id == 1342493152
+        and .pull_requests[0].base.ref == "main"
+        and .pull_requests[0].head.sha == .head_sha);
+    if (
+    (.workflow_runs | type) == "array" and .total_count == (.workflow_runs | length)
+    and .total_count == ([.workflow_runs[].id] | unique | length)
+    and all(.workflow_runs[];
+      (.id | type == "number" and . > 0 and . == floor)
+      and .repository.full_name == $app and .head_repository.full_name == $app
+      and (pr or observer or locked_release) and channel_ci)
+    ) then
+      if .total_count == 0 then ""
+      else [.workflow_runs[] as $run
+        | ($run | if observer or locked_release then .head_sha else .head_sha, .pull_requests[0].base.sha end) as $ref
+        | [$run.workflow_id, $run.path, $ref, $run.id]]
+        | unique[] | @tsv
+      end
+    else error("invalid APP queue") end' <<< "$runs")" || return 1
+  [[ -n "$checks" ]] || return 0
+  [[ -n "$standing" ]] || return 1
+  # Reject unknown workflows across the whole response before fetching files.
+  local -A pins=()
+  while IFS=$'\t' read -r workflow path sha run; do
+    case "$workflow:$path" in
+      340734782:.github/workflows/deploy.yml) blob=4c57d77bb2b4e1d9ea25dc89e428c2682089bb89 ;;
+      448821500:.github/workflows/release-ci-observer.yml) blob=ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39 ;;
+      340550044:.github/workflows/regression-tests.yml) blob=b7fe8ae9974e349ab413765b1f54f233c5cf98b9 ;;
+      384242777:.github/workflows/channel-post-context.yml) blob=cdb4136effb11d72b88dc0b741099335579bd5e3 ;;
+      343986842:.github/workflows/workspace-v2-visual-qa.yml) blob=750a0f43bfbb6b82c4da4655b9664f20b8ead996 ;;
+      384671093:.github/workflows/manager-personal-workspace.yml) blob=3b5a481e7b642428cc223fe2f86a6605906102e9 ;;
+      348353174:.github/workflows/retired-domain-guard.yml) blob=fa0391596dde3f8a39e734d2e71d1fdb4597633a ;;
+      *) return 1 ;;
+    esac
+    pins[$workflow]="$blob"
+  done <<< "$checks"
+  # A linked PR may have advanced. Verify the run SHA and linked PR base.
+  while IFS=$'\t' read -r workflow path sha run; do
+    verify_app_blob "$path" "$sha" "${pins[$workflow]}" || return 1
+    if [[ "$workflow" = 340734782 ]]; then
+      app_outside_install "$run" "$sha" || return 1
+    fi
+    if [[ "$workflow" = 448821500 ]]; then
+      verify_app_observer_tree "$sha" || return 1
+    fi
+    if [[ "$workflow" = 340550044 || "$workflow" = 343986842 || "$workflow" = 384242777 ]]; then
+      verify_app_blob .github/workflows/ci-change-scope.yml "$sha" bc80641a2ebf7caac4fe7a23eb28e73971cde196 || return 1
+    fi
+  done <<< "$checks"
+  jq -r '.workflow_runs[] | "PRICE_ISOLATED_APP_TESTS_OK run_id=\(.id)"' <<< "$runs"
+}
+# Include retries after the first busy response, exclude initial checks.
+wait_start=''
+report_app_wait() {
+  local elapsed=0
+  if [[ -n "$wait_start" ]]; then elapsed=$(( SECONDS - wait_start )); fi
+  echo "PRICE_APP_WAIT_END outcome=$1 retries=$((check - 1)) elapsed_s=$elapsed"
+}
+check_queue_deadline() {
+  now="$(date -u +%s)"
+  if (( now >= expiry )); then
+    report_app_wait expired
+    exit 1
+  fi
+}
+declare -A verified_blobs=() observer_trees=()
+check=0
+while :; do
+  (( check += 1 ))
+  blocking_status=''
+  for status in in_progress queued waiting pending requested; do
+    check_queue_deadline
+    # The dedicated queue excludes another publisher. Reject old revisions and unknown jobs.
+    scheduled=$(gh api "repos/$repo/actions/workflows/346454799/runs?event=schedule&status=$status&per_page=2")
+    others=$(jq -er --arg status "$status" --argjson self "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA" '
+      select((.workflow_runs|type) == "array" and .total_count == (.workflow_runs|length))
+      | [.workflow_runs[] | select(.id != $self)]
+      | select(all(.[]; .workflow_id == 346454799 and .event == "schedule" and
+          .head_branch == "main" and .head_sha == $sha and .run_attempt == 1 and
+          .status == $status and (.id|tostring|test("^[1-9][0-9]+$"))))
+      | map(.id) | join(" ")' <<< "$scheduled") || {
+      echo "PRICE_SCHEDULED_RUN_CHECK_STOP status=$status"
+      exit 1
+    }
+    for other in $others; do
+      gh api "repos/$repo/actions/runs/$other/attempts/1/jobs?per_page=100" |
+        jq -e --argjson id "$other" --arg sha "$GITHUB_SHA" '
+          (.jobs|type) == "array" and .total_count == (.jobs|length)
+          and all(.jobs[]; .run_id == $id and .head_sha == $sha and .run_attempt == 1)
+          and (.jobs|length) == ([.jobs[].name]|unique|length)
+          and any(.jobs[]; .name == "validate" or .name == "collect-production")
+          and all(.jobs[]; (.name | IN("validate","validate-tours","collect-production","tour-maintenance","price-calculation"))
+              and (.status | IN("queued","waiting","pending","requested","in_progress","completed"))
+              and (.name != "collect-production" or
+                  (.status != "in_progress" and (.status != "completed" or (.conclusion | IN("success","skipped"))))))' >/dev/null || exit 1
+    done
+    app_runs="$(gh api "repos/$app/actions/runs?status=$status&per_page=100")"
+    if ! app_has_no_writers "$app_runs"; then
+      blocking_status="$status"
+      break
+    fi
+  done
+  check_queue_deadline
+  if [[ -z "$blocking_status" ]]; then
+    report_app_wait clear
+    break
+  fi
+  if [[ -z "$wait_start" ]]; then wait_start=$SECONDS; fi
+  if (( now + 60 >= expiry )) || [[ -z "$standing" && "$check" -ge 6 ]]; then
+    report_app_wait blocked
+    echo "PRICE_APP_ACTIONS_BUSY_STOP status=$blocking_status"
+    exit 1
+  fi
+  echo "PRICE_APP_ACTIONS_WAIT status=$blocking_status"
+  if [[ -n "$standing" ]]; then sleep 10; else sleep 4; fi
+done
+test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+verify_feed_permit
+if [[ -n "$standing" ]]; then
+  verify_standing "$(gh api "repos/$app/issues/comments/7336465222")" >/dev/null
+else
+  test "$(gh api "repos/$app/issues/1566" --jq .updated_at)" = "$content_updated"
+  # GitHub timestamps have second precision. Recheck the one-shot grant itself.
+  current_handoff="$(gh api "repos/$app/issues/comments/7336465222")"
+  printf '%s\n' "$handoff" "$current_handoff" | jq -es '
+    def grant: [.updated_at, .user.id, .user.login, .body];
+    length == 2 and (.[0] | grant) == (.[1] | grant)' >/dev/null
+fi
+now="$(date -u +%s)"
+(( expiry > now && expiry <= now + max_window ))
+relay="$RUNNER_TEMP/price_publisher_relay.py"
+[[ -f "$relay" && ! -L "$relay" ]]
+test "$(sha256sum "$relay" | cut -d' ' -f1)" = 3822d2c13c07d9f7739b3f955c8ac8fb8d17a0bc7e43345d6b1ce5a60816bc13
+PRICE_STANDING_SHA256="$standing" python3 -I "$relay" "$expiry" "$authority_revision" "$bundle_sha" </dev/null
