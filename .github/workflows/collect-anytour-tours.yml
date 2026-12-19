@@ -517,7 +517,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: babde6dc0e9a602e21d45ee1ea2ca5b07c9c592d
+          ref: 63c80821a330427972292b92d6ae37fd2bcaa6de
           path: hotel-price-publisher
           persist-credentials: false
       - name: Validate PRICE receipt, calculations and publisher
@@ -571,7 +571,7 @@ jobs:
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-expansion32.php
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 9c02cea61a3c6b9ec905283bf3fa095a7c9d0200bef19ac902571f3732eff11a
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 348237f72029d56310728c08f9f7344ce15304688b24bc2def80a6df0b87f21f
           python3 tests/monitor_price_hook_workflow_test.py
           echo ANYTOUR_PRICE_TOOLING_OK
 
@@ -722,7 +722,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: babde6dc0e9a602e21d45ee1ea2ca5b07c9c592d
+          ref: 63c80821a330427972292b92d6ae37fd2bcaa6de
           path: hotel-price-publisher
           sparse-checkout-cone-mode: false
           sparse-checkout: |
@@ -759,7 +759,7 @@ jobs:
           test "$(sha256sum "$relay" | cut -d' ' -f1)" = bd2452719c7b48c014fb27e61221a5b6fcdae0d5f17348bf8a2da3491e6f3ead
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 9c02cea61a3c6b9ec905283bf3fa095a7c9d0200bef19ac902571f3732eff11a
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 348237f72029d56310728c08f9f7344ce15304688b24bc2def80a6df0b87f21f
 
       - name: Prepare unchanged server connection and host pin
         id: price_connection
@@ -808,7 +808,7 @@ jobs:
           repo=pyatkoff/poisk-turov-test
           app=pyatkoff/max-search-bot
           test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
-          bundle_sha=9c02cea61a3c6b9ec905283bf3fa095a7c9d0200bef19ac902571f3732eff11a
+          bundle_sha=348237f72029d56310728c08f9f7344ce15304688b24bc2def80a6df0b87f21f
           previous_bundle_sha=fec952eb4f402018001ba7108783c978569a62b3561bb0d6fee37afbb3c7d51a
           handoff="$(gh api "repos/$app/issues/comments/7336465222")"
           standing="${PRICE_STANDING_SHA256:-}"
