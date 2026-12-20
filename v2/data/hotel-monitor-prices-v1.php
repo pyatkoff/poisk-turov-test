@@ -64,7 +64,8 @@ function v2_hmp_offer_sql(int $count): string
     ), hotel_rows AS (
         SELECT e.*,ROW_NUMBER() OVER (PARTITION BY e.hotel_id ORDER BY e.price ASC,e.observed_at DESC,e.id DESC) hotel_rank
         FROM exact_rows e WHERE e.exact_rank=1
-    ) SELECT o.*,h.exact_rank,h.hotel_rank,TIMESTAMPDIFF(SECOND,h.observed_at,NOW()) observation_age_seconds
+    ) SELECT o.*,h.exact_rank,h.hotel_rank,TIMESTAMPDIFF(SECOND,h.observed_at,NOW()) observation_age_seconds,
+        UNIX_TIMESTAMP() price_statement_epoch
         FROM hotel_rows h JOIN tour_price_observations o ON o.id=h.id
         WHERE h.hotel_rank<=3 ORDER BY h.hotel_id,h.hotel_rank";
 }
@@ -167,7 +168,9 @@ function v2_hmp_offer(array $r, string $generatedAt): array
     // Stable identity excludes export time. Fuel is retained, never added to an unproved total.
     $offer['recordId'] = hash('sha256', json_encode($offer, JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
     $offer['ageSecondsAtExport'] = $age;
-    $offer['expiresAt'] = (new DateTimeImmutable($generatedAt))->modify('+'.max(0,min(900,129600-$age)).' seconds')->format('Y-m-d\TH:i:s\Z');
+    $generated = (new DateTimeImmutable($generatedAt))->getTimestamp();
+    $limit = min($generated, $r['price_read_started'] ?? $generated);
+    $offer['expiresAt'] = gmdate('Y-m-d\TH:i:s\Z', $limit + max(0,min(900,129600-$age)));
     $offer['currentPriceVerified'] = false;
     $offer['fullPackagePriceVerified'] = false;
     $offer['fuelIncluded'] = null;
@@ -177,6 +180,17 @@ function v2_hmp_offer(array $r, string $generatedAt): array
 
 function v2_hmp_payload(array $scope, array $rows, array $attempts, string $dbNow, string $generatedAt, bool $truncated, array $diagnostics = []): array
 {
+    // hook_retained_source calls payload directly after fetch. Read the
+    // statement time here too, without extending either export deadline.
+    if ($rows && !array_key_exists('price_read_started', $rows[0])) {
+        $finish = strtotime($generatedAt);
+        $epoch = (int)($rows[0]['price_statement_epoch'] ?? 0);
+        // The entire retained-source child is limited to 12 seconds.
+        if ($finish === false || $epoch <= 0 || $finish - $epoch > 12) {
+            throw new RuntimeException('price_statement_clock_outside_read');
+        }
+        $generatedAt = v2_hmp_statement_time($rows, $epoch, $finish);
+    }
     $byHotel = [];
     foreach ($rows as $r) $byHotel[(int)$r['hotel_id']][] = v2_hmp_offer($r,$generatedAt);
     $items = [];
@@ -193,14 +207,35 @@ function v2_hmp_payload(array $scope, array $rows, array $attempts, string $dbNo
         'missingSemantics'=>'unknown_not_no_tours', 'automaticDispatch'=>false];
 }
 
+/** Statement time and observation_age_seconds must refer to the same database second. */
+function v2_hmp_statement_time(array &$rows, int $started, int $finished): string
+{
+    $epoch = $started;
+    if ($rows) {
+        $epoch = (int)($rows[0]['price_statement_epoch'] ?? 0);
+        if ($epoch < $started || $epoch > $finished || $epoch - $started >= 900) {
+            throw new RuntimeException('price_statement_clock_outside_read');
+        }
+        foreach ($rows as $key => $row) {
+            if ((string)($row['price_statement_epoch'] ?? '') !== (string)$epoch) {
+                throw new RuntimeException('price_statement_clock_mismatch');
+            }
+            // Keep the original pre-query deadline even if preparing the statement took time.
+            $rows[$key]['price_read_started'] = $started;
+        }
+    }
+    return gmdate('Y-m-d\TH:i:s\Z', $epoch);
+}
+
 function v2_hmp_read(PDO $pdo, array $query): array
 {
     $dbNow = (string)$pdo->query('SELECT NOW()')->fetchColumn();
     $scope = v2_hmp_request($query, substr($dbNow,0,10));
-    $generatedAt = gmdate('Y-m-d\TH:i:s\Z');
+    $started = time();
     $q = $pdo->prepare(v2_hmp_offer_sql(count($scope['tourvisorHotelIds'])));
     $q->execute([...$scope['tourvisorHotelIds'],$scope['departureId'],$scope['dateFrom'],$scope['dateTo']]);
     $rows = $q->fetchAll(PDO::FETCH_ASSOC);
+    $generatedAt = v2_hmp_statement_time($rows, $started, time());
     $q = $pdo->prepare("SELECT id,target_key,departure_id,hotel_ids_json,date_from,date_to,nights_from,nights_to,status,finished_at
         FROM tour_matrix_collection_attempts WHERE target_key LIKE 'monthly:%' AND criterion='hotel_batch'
         AND departure_id=? AND date_to>=? AND date_from<=? AND started_at>=DATE_SUB(NOW(),INTERVAL 7 DAY)
