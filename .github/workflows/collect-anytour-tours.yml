@@ -813,7 +813,7 @@ jobs:
           set -euo pipefail
           worker="$RUNNER_TEMP/price_publication.sh"
           [[ -f "$worker" && ! -L "$worker" ]] || exit 65
-          [[ "$(sha256sum "$worker" | cut -d' ' -f1)" == 38bf79e1e3d5b3c660ee3c071ff2d432775a0957c087f7f39da5ea92f75893fb ]] || exit 65
+          [[ "$(sha256sum "$worker" | cut -d' ' -f1)" == a1cb5b281824f0325521526ec9e6bc52bd080503ad1a061f4c815086c90db191 ]] || exit 65
           source "$worker"
       - name: Remove native recovery connection files
         if: always() && steps.price_receipt.outputs.sha256 != ''
