@@ -1157,14 +1157,17 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         after = dict(before, number=6, name='Preserve the Manager3 result')
         active = dict(ui, steps=[before, switch])
         complete = dict(ui, steps=[dict(before, **ok), dict(switch, **ok), after])
-        def check(jobs, allowed, *, candidate=row, count=None, pin='58a5b774329e3f3fe692f79649dcb6b1b9a5a10a'):
+        def check(jobs, allowed, *, candidate=row, count=None, trees=None,
+                  pin='58a5b774329e3f3fe692f79649dcb6b1b9a5a10a'):
             self.ssh_log.unlink(missing_ok=True)
             policy = self.standing()
             self.write_records(policy)
             records = json.loads(self.records.read_text())
             records[f'repos/{app}/actions/runs?status=in_progress&per_page=100'] = dict(
                 total_count=1, workflow_runs=[candidate])
-            records[f'repos/{app}/contents/{path}?ref={head}'] = {'sha':pin}
+            for ref, tree in (trees or {}).items():
+                records[f'repos/{app}/git/trees/{ref}'] = tree
+            records[f"repos/{app}/contents/{candidate['path']}?ref={candidate['head_sha']}"] = {'sha':pin}
             records[f'repos/{app}/actions/runs/{run}/attempts/1/jobs?per_page=100'] = dict(
                 total_count=len(jobs) if count is None else count, jobs=jobs)
             self.records.write_text(json.dumps(records))
@@ -1187,6 +1190,46 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         check([prepare], False, candidate=dict(row, actor=dict(owner,id=2)))
         check([prepare], False, candidate=dict(row, display_title='other'))
         check([prepare], False, candidate=dict(row, event='pull_request'))
+
+        # #2183 and #2187 also changed Manager services alongside the interface.
+        current = '8c2498733aff934ac445094e6d0aa864da818607'
+        candidate = dict(row, head_sha=current)
+        preview = dict(prepare, head_sha=current)
+        def directory(name, rev):
+            return dict(path=name, mode='040000', type='tree', sha=rev*40)
+        def file(name, rev):
+            return dict(path=name, mode='100644', type='blob', sha=rev*40)
+        def page(ref, *entries):
+            return dict(sha=ref, truncated=False, tree=list(entries))
+        fixed = [directory('tools','1'), directory('.github','2'), directory('migrations','3')]
+        registry = file('ChannelPostRegistryService.php','4')
+        ai = file('ManagerDraftClient.php','5')
+        manager = file('Manager3ReadHttp.php','6')
+        ghost = file('ManagerGhostQuickReply.php','7')
+        old = page(head, *fixed, directory('ai','a'), directory('services','b'))
+        new = page(current, *fixed, directory('ai','c'), directory('services','d'))
+        trees = {head:old, current:new, 'a'*40:page('a'*40, ai),
+                 'b'*40:page('b'*40, registry, manager),
+                 'c'*40:page('c'*40, dict(ai, sha='f'*40)),
+                 'd'*40:page('d'*40, registry, dict(manager, sha='e'*40), ghost)}
+        check([preview], True, candidate=candidate, trees=trees)
+        observer = dict(candidate, workflow_id=448821500, event='workflow_run',
+                        path='.github/workflows/release-ci-observer.yml', id=50622476043)
+        check([], True, candidate=observer, trees=trees, pin='ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39')
+        check([dict(ready, head_sha=current), dict(ui, head_sha=current, steps=[
+            dict(before, **ok), dict(switch, status='in_progress')])], False, candidate=candidate, trees=trees)
+        services = trees['d'*40]
+        for broken in (dict(services, truncated=True), dict(services, sha='0'*40),
+                       page('d'*40, dict(registry, sha='0'*40), manager),
+                       page('d'*40, registry, manager, dict(ghost, mode='120000')),
+                       page('d'*40, registry, manager, file('ManagerUnknown.php','8')),
+                       page('d'*40, registry, registry, manager),
+                       page('d'*40, registry, ghost)):
+            check([preview], False, candidate=candidate, trees={**trees, 'd'*40:broken})
+        for i in range(len(fixed)):
+            changed = list(new['tree'])
+            changed[i] = dict(changed[i], sha='0'*40)
+            check([preview], False, candidate=candidate, trees={**trees, current:page(current,*changed)})
 
     def test_native_dispatch_reuses_only_an_original_successful_main_job(self):
         self.env.update(GITHUB_EVENT_NAME='workflow_dispatch', RECEIPT_SHA256=self.receipt)

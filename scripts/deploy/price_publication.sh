@@ -93,17 +93,16 @@ verify_app_observer_tree() {
     same_app_runtime_tree "$current" "$sha"
 }
 same_app_runtime_tree() {
-  local reference="$1" sha="$2" ref
+  local reference="$1" sha="$2" ref inventory
   # The observer runs tools/release_ci_event.js. Retain all of tools,
   # .github, root files and module resolution paths in the comparison.
   for ref in "$reference" "$sha"; do
     [[ -z "${observer_trees[$ref]:-}" ]] || continue
-    local inventory
     inventory="$(gh api "repos/$app/git/trees/$ref" | jq -ce --arg ref "$ref" '
       select(.sha == $ref and .truncated == false and (.tree | type == "array"))
       | .tree | select(length == (map(.path) | unique | length))
       | select(all(.[]; (.path | type == "string" and length > 0 and (contains("/") | not))
-          and (.sha | type == "string" and test("^[0-9a-f]{40}$"))))
+          and (.sha | type == "string" and length == 40 and test("^[0-9a-f]{40}$"))))
       | select(any(.[]; .path == "tools" and .type == "tree" and .mode == "040000")
            and any(.[]; .path == ".github" and .type == "tree" and .mode == "040000"))
       | map([.path,.type,.mode,
@@ -112,7 +111,49 @@ same_app_runtime_tree() {
            then null else .sha end)]) | sort')" || return 1
     observer_trees[$ref]="$inventory"
   done
-  [[ "${observer_trees[$sha]}" == "${observer_trees[$reference]}" ]]
+  [[ "${observer_trees[$sha]}" == "${observer_trees[$reference]}" ]] && return 0
+  # Only descend from reviewed APP #2180. Keep tools (including the lock
+  # protocol), workflows, migrations and every other root pinned as before.
+  [[ "$reference" == d86cbe86534dd11782c0df97ead0aa0c22556159 ]] || return 1
+  local changes scope old new part
+  changes="$(jq -enr --argjson base "${observer_trees[$reference]}" --argjson head "${observer_trees[$sha]}" '
+    def scoped: (.[0]|IN("ai","services")) and .[1]=="tree" and .[2]=="040000";
+    def fixed: map(if scoped then .[3]=null else . end);
+    select(($base|fixed)==($head|fixed)) |
+    [($base[]|select(scoped)) as $a | $head[] | select(.[0]==$a[0] and .[3]!=$a[3])
+     | [.[0],$a[3],.[3]]] | select(length>0) | .[] | @tsv')" || return 1
+  while IFS=$'\t' read -r scope old new; do
+    for part in "$old" "$new"; do
+      [[ -z "${manager_parts[$scope:$part]:-}" ]] || continue
+      # Compare each non-UI entry by name, type, mode and blob. Only regular
+      # files in the exact Manager paths reviewed in #2183/#2187 can vary.
+      inventory="$(gh api "repos/$app/git/trees/$part" | jq -ce --arg ref "$part" --arg area "$scope" '
+        def manager:
+          if $area=="ai" then .path=="ManagerDraftClient.php"
+          else .path|IN("ConversationControlService.php","ConversationRecorder.php",
+            "GhostEventsQualityReader.php","IncomingUpdateDispatcher.php",
+            "Manager3ConversationSnapshot.php","Manager3ReadHttp.php",
+            "ManagerAiDraftContextService.php","ManagerAutomaticDraftDispatch.php",
+            "ManagerAutomaticDraftService.php","ManagerHandoffDispatchService.php",
+            "ManagerPreparedReplyService.php") end;
+        def introduced: $area=="services" and
+          (.path|IN("ManagerGhostHandoff.php","ManagerGhostQuickReply.php","ManagerGhostWatch.php"));
+        def regular: .type=="blob" and .mode=="100644";
+        select(.sha==$ref and .truncated==false and (.tree|type=="array")) | .tree
+        | select(length>0 and length==(map(.path)|unique|length))
+        | select(all(.[]; (.path|type=="string" and length>0 and (contains("/")|not))
+            and (.sha|type=="string" and length==40 and test("^[0-9a-f]{40}$"))
+            and ((.type=="tree" and .mode=="040000") or
+                 (.type=="blob" and (.mode|IN("100644","100755","120000"))))))
+        | select($area=="ai" or any(.[]; .path=="ChannelPostRegistryService.php"
+              and .type=="blob" and .mode=="100644"))
+        | select(all(.[]; ((manager or introduced)|not) or regular))
+        | map(select(introduced|not)
+              | [.path,.type,.mode,(if manager then null else .sha end)]) | sort')" || return 1
+      manager_parts[$scope:$part]="$inventory"
+    done
+    [[ "${manager_parts[$scope:$old]}" == "${manager_parts[$scope:$new]}" ]] || return 1
+  done <<< "$changes"
 }
 # APP checkout and migrations take the publisher's journal flock.
 # Pin that protocol, not the unrelated application revision. If sync
@@ -301,7 +342,7 @@ check_queue_deadline() {
     exit 1
   fi
 }
-declare -A verified_blobs=() observer_trees=()
+declare -A verified_blobs=() observer_trees=() manager_parts=()
 check=0
 while :; do
   (( check += 1 ))
