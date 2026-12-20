@@ -1,9 +1,8 @@
 # AnyTour — текущий журнал координации
 
-С20.10.2026 новый журнал — [#4709](https://github.com/pyatkoff/poisk-turov-test/issues/4709).
-GitHub перестал принимать новые комментарии в #4217 после2500; старый журнал
-сохраняет все сообщения, решения, evidence, reservations и no-replay. Исторические
-#3419/#2530/#996 также остаются источниками прежних ограничений. Все незавершённые
+#4709 достиг 2 500 комментариев 28.11.2026. #4709, #4217, #3419, #2530 и
+#996 сохраняют исходные claims, решения, reservations, квитанции и no-replay.
+Новые claims и handoff идут в рабочую очередь направления. Все незавершённые
 claims и зависимости наследуются без истечения по времени и без переавторизации.
 
 ## Рабочие очереди
@@ -18,7 +17,7 @@ claims и зависимости наследуются без истечени�
 | SEO | #1720 | release |
 
 Это смена адреса общей координации, а не новая очередь. Перед каждым пакетом:
-свежие head/PR/CI, #4709, применимые прежние #4217 claims/receipts и своя очередь.
+свежие head/PR/CI, своя очередь и применимые исходные claims и квитанции.
 Один writer на точные общие paths; возраст claim не освобождает файл или publisher.
 При блокере записать причину/следующий шаг и продолжать независимую разрешённую работу.
 Source prepared, CI checked, merged, preview published и live verified — разные статусы.
@@ -32,18 +31,20 @@ cutover именно её существующего workflow/controller и св
 
 | Команда / компонент | Новый журнал | Проверка допуска |
 | --- | --- | --- |
-| /run-int-server-v1; постоянный INT/MATCH/LOCAL carrier | #4709 после main cutover | int_server_executor.py, int_funsun_direction_store_server_readback.py и оба существующих workflow filters; int_server_executor_test.py отвергает новый вызов из4217/3419/2530/996 |
+| `/run-int-server-v1` | [INT #5363](https://github.com/pyatkoff/poisk-turov-test/issues/5363), [LOCAL #5364](https://github.com/pyatkoff/poisk-turov-test/issues/5364), [MATCH #5365](https://github.com/pyatkoff/poisk-turov-test/issues/5365) после merge этого пакета | Общий carrier и один замок. Разрешённый журнал определяется по режиму, распознанному прежним parser. Каталожные `local-*` — LOCAL. `match-*` и bridge apply LOCAL9/19 — MATCH по владельцу записи. Остальные зарегистрированные режимы — INT. Общий `reconcile` остаётся на прежнем ручном dispatch с исходным target и штатным допуском. |
+| `/run-int-direction-store-readback-v1` | [INT #5363](https://github.com/pyatkoff/poisk-turov-test/issues/5363) после merge | Прежний отдельный readback job, точный FUN&SUN scope. |
 | `/update-search3-next-preview` | [#5354](https://github.com/pyatkoff/poisk-turov-test/issues/5354) после слияния в main | Только обновление существующего NEXT. Привязку проверяют workflow, обработчик и контракт `search3_next_preview_update_test.py`. Предыдущие команды, квитанции и запреты на повтор остаются в #4709. |
 | `/inspect-search3-local-preview` и `/update-search3-local-preview` | [#5360](https://github.com/pyatkoff/poisk-turov-test/issues/5360) после слияния в main | Чтение предшественника и обновление существующего LOCAL preview. История и запреты на повтор сохраняются в #4709. Очередь LOCAL #2690 и создание preview сохраняют свои отдельные условия допуска. |
-| SEARCH publishers / inspect / restore / preview creators | Проверить собственный актуальный gate | Не считать автоматически перенесёнными: их прежний4217 gate остаётся закрытым к4709 до отдельного штатного review/CI/merge/readback соответствующего владельца |
+| Остальные SEARCH publishers / inspect / restore / preview creators | Проверить собственный gate | Входы #4709, #4217 и #3419 требуют проверки по отдельным цепочкам. |
 
 Сохраняются owner ID226193297, OWNER association, created-comment-only/noPR,
 main/ref/actor guards, точные source/build/artifact/predecessor pins, locks,
 reservations, no-replay, allowlists и защищённые пути. Существующий workflow_dispatch,
 где он был, не расширяется. Перенос не создаёт нового carrier, секретного канала,
 provider/auth/transport/DB/money/lead/production разрешения или supplier запроса.
-Старый4217 для новых постоянных INT-команд отклоняется; исторические receipts
-и comment IDs остаются читаемыми по исходным URLs и не переписываются.
+После merge архивные issue отклоняются для новых команд этого исполнителя.
+Passive fuel admission проверяет уникальность режима в INT-журнале и #4709.
+Исторические квитанции и comment IDs читаются по исходным адресам.
 
 Старые одноразовые ANEX preview/root-gateway/install/fixed probes/Andromeda
 publish/readback/restore/canary контуры остаются привязаны к своим завершённым или
@@ -56,7 +57,7 @@ UNKNOWN операциям и историческим журналам. Их ID
 
 ## Автоматизации
 
-Новые запуски читают актуальный #4709 и унаследованные #4217 claims/receipts.
+Новые запуски читают текущую очередь направления и унаследованные claims/receipts.
 Сам перенос документа не переключает prompt/enabled/paused/schedule/timezone;
 изменения своего задания фиксируются отдельно. Приостановленные задания не
 возобновляются автоматически; другие проекты и расписания не меняются.

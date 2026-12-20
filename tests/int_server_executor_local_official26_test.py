@@ -137,7 +137,7 @@ class Carrier26Contract(unittest.TestCase):
     def test_fresh_owner_main_release_gate_and_supplier_exclusion(self):
         m, c = self.m, self.core
         body = self.body()
-        event = {'issue': {'number': 4709}, 'comment': {'id': 101, 'body': body,
+        event = {'issue': {'number': 5364}, 'comment': {'id': 101, 'body': body,
                  'user': {'id': 226193297}, 'author_association': 'OWNER'}}
         paths = []
         def api(path, token):
