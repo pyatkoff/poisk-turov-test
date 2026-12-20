@@ -28,7 +28,18 @@ def main():
         assert relay.read_text().splitlines().count(f"readback_sha = '{digest}'") == 1
         pin = hashlib.sha256(relay.read_bytes()).hexdigest()
         guard = f"""test "$(sha256sum "$relay" | cut -d' ' -f1)" = {pin}"""
-        assert workflow.count(guard) == 2  # bundle preparation and publication
+        # Preparation and execution must independently authenticate the same relay.
+        worker = relay.with_name("price_publication.sh")
+        script = worker.read_text()
+        worker_pin = hashlib.sha256(worker.read_bytes()).hexdigest()
+        worker_guard = f"""[[ "$(sha256sum "$worker" | cut -d' ' -f1)" == {worker_pin} ]] || exit 65"""
+        publication = workflow.split("\n  collect-production:", 1)[1].split("\n  price-calculation:", 1)[0]
+        assert publication.count(guard) == script.count(guard) == 1
+        assert publication.count(worker_guard) == 1
+        assert publication.index(guard) < publication.index('worker="$RUNNER_TEMP/price_publication.sh"')
+        assert publication.index('worker="$RUNNER_TEMP/price_publication.sh"') < publication.index(worker_guard)
+        assert publication.index(worker_guard) < publication.index('source "$worker"')
+        assert script.index(guard) < script.index('python3 -I "$relay"')
         subprocess.run(["php", "-n", "-l", str(artifact)], check=True)
         subprocess.run(["php", str(Path(__file__).with_name("test.php"))], check=True)
         with socket.socket() as probe:
