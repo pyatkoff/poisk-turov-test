@@ -1,0 +1,445 @@
+name: Validate fixed receipt 5b8b2b16 with the full UTC parser before any grant
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-validated-native-1512-20261220-09z.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: price-validated-native-1512-20261220-09z
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'b8ef962a203d965952bc2c8f43a2a4c7342c2e09'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify the published cycle has reached a terminal GitHub status
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156152981576" | jq -e '.id==156152981576 and .run_id==50606528546 and .head_sha=="3993203875ce87a54e5d54bcc400545a0f934396" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156047984624" | jq -e '.id==156047984624 and .run_id==50572675060 and .head_sha=="f04d4063d9b840d43583db503c48368a6ce15152" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156046818154" | jq -e '.id==156046818154 and .run_id==50572303223 and .head_sha=="3177cd915e4858eaa73d266e88b3451b18185bc5" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156029829384" | jq -e '.id==156029829384 and .run_id==50566928362 and .head_sha=="24d3613bae8cb7848453716f7876e3b5eb3de53f" and .head_branch=="ops/price-hook-reviewed-pass-20261117" and .name=="read" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50567237140" | jq -e '.id==50567237140 and .workflow_id==441222060 and .event=="push" and .head_branch=="ops/price-hook-reviewed-pass-20261117" and .head_sha=="d0e0b7b4399500bb92f524012ac9e24de3694c0a" and .status=="completed" and .run_attempt==1 and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156030775699" | jq -e '.id==156030775699 and .run_id==50567237140 and .head_sha=="d0e0b7b4399500bb92f524012ac9e24de3694c0a" and .name=="native" and .run_attempt==1 and .status=="completed"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50569969067" | jq -e '.id==50569969067 and .workflow_id==346454799 and .event=="workflow_run" and .head_branch=="main" and .head_sha=="de5b76e33b2aaa1b3b2cf01c05f1a8940c59683c" and .status=="completed" and .run_attempt==1 and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156039444164" | jq -e '.id==156039444164 and .run_id==50569969067 and .head_sha=="de5b76e33b2aaa1b3b2cf01c05f1a8940c59683c" and .name=="collect-production" and .run_attempt==1 and .status=="completed"' >/dev/null
+      - name: Prepare unchanged server connection and host pin
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER'];assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35);matches=[]
+          for line in scan.stdout.splitlines():
+            f=line.split()
+            if len(f)<3 or f[0].startswith('#'):continue
+            try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+            except Exception:continue
+            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY
+
+      - name: Read the exact stopped operation under its original journal locks
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          source_file="$RUNNER_TEMP/price-dec11-original.php"
+          cat > "$source_file" <<'EXACT_PHP'
+          <?php
+          declare(strict_types=1);
+          
+          const OPS = '/var/www/anytoour/data/channel-post-operations';
+          const APP = '/var/www/anytoour/data/www/app.anytoour.ru';
+          const BUNDLE = '/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php';
+          const BUNDLE_SHA = 'd5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564';
+          
+          function requireRead(bool $condition, string $reason): void
+          {
+              if (!$condition) {
+                  throw new RuntimeException($reason);
+              }
+          }
+          
+          function readJournalEnd(string $path, int $bound, array &$locks, ?int $expectedBytes = null, bool $tailOnly = false): array
+          {
+              requireRead(realpath($path) === $path && !is_link($path) && is_file($path), 'journal_path_changed');
+              $file = fopen($path, 'rb');
+              requireRead(is_resource($file), 'journal_open_refused');
+              $locks[] = $file;
+              requireRead(flock($file, LOCK_SH | LOCK_NB), 'journal_busy');
+              $before = fstat($file);
+              $named = lstat($path);
+              requireRead(is_array($before) && is_array($named) && $before['size'] > 0, 'journal_stat_invalid');
+              requireRead($tailOnly || ($expectedBytes === null ? $before['size'] <= $bound : $before['size'] === $expectedBytes), 'journal_size_changed');
+              $offset = max(0, $before['size'] - $bound);
+              requireRead(fseek($file, $offset) === 0, 'journal_seek_failed');
+              $raw = stream_get_contents($file, $bound + 1);
+              requireRead(is_string($raw) && strlen($raw) === $before['size'] - $offset && str_ends_with($raw, "\n"), 'journal_read_incomplete');
+              clearstatcache(true, $path);
+              $after = fstat($file);
+              $namedAfter = lstat($path);
+              foreach (['dev', 'ino', 'size', 'mtime', 'ctime'] as $field) {
+                  requireRead(($after[$field] ?? null) === $before[$field] && ($named[$field] ?? null) === $before[$field]
+                      && ($namedAfter[$field] ?? null) === $before[$field], 'journal_identity_changed');
+              }
+              $withoutNewline = substr($raw, 0, -1);
+              $lastSeparator = strrpos($withoutNewline, "\n");
+              requireRead($offset === 0 || $lastSeparator !== false, 'journal_line_exceeds_bound');
+              $lastLine = substr($withoutNewline, $lastSeparator === false ? 0 : $lastSeparator + 1);
+              $state = json_decode($lastLine, true, 64, JSON_THROW_ON_ERROR);
+              requireRead(is_array($state), 'journal_record_invalid');
+              return ['record' => $state, 'tail_sha256' => hash('sha256', $lastLine . "\n"), 'read_sha256' => hash('sha256', $raw)];
+          }
+          
+          
+          function monitor_price_time($value):int {
+              monitor_price_require(is_string($value)&&preg_match('/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\z/D',$value)===1,'monitor_time_invalid');
+              $time=strtotime($value);monitor_price_require($time!==false,'monitor_time_invalid');return $time;
+          }
+          function monitor_hook_preflight_utc_time($value):?int {
+              if(!is_string($value)||preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\+00:00\z/D',$value)!==1)return null;
+              try{$time=monitor_price_time($value);return gmdate('c',$time)===$value?$time:null;}catch(Throwable $e){return null;}
+          }
+          function monitor_hook_native_cycle_id(string $startedAt):string {
+              return 'native-top500:'.hash('sha256',$startedAt);
+          }
+          function monitor_hook_native_receipt(string $raw,string $expectedSha,int $now):array {
+              monitor_price_require(preg_match('/\A[a-f0-9]{64}\z/D',$expectedSha)===1
+                  && strlen($raw)<=262144&&str_ends_with($raw,"\n")&&hash_equals($expectedSha,hash('sha256',$raw)),
+                  'hook_native_receipt_changed');
+              try{$r=json_decode($raw,true,32,JSON_THROW_ON_ERROR);}catch(JsonException){throw new RuntimeException('hook_native_receipt_invalid');}
+              monitor_price_require(is_array($r)&&array_keys($r)===['started_at','finished_at','state','result','price_gaps','exit']
+                  &&is_array($r['result']),'hook_native_receipt_invalid');
+              $start=monitor_hook_preflight_utc_time($r['started_at']);$finish=monitor_hook_preflight_utc_time($r['finished_at']);
+              monitor_price_require($start!==null&&$finish!==null&&$start<=$finish&&$finish<=$now,'hook_native_time_invalid');
+              monitor_price_require($now+300<$start+1800,'hook_native_deadline_elapsed');
+              $counts=$r['result'];
+              foreach(['processed','logical_processed','failed','partial','observations_written'] as $key){
+                  monitor_price_require(is_int($counts[$key]??null)&&$counts[$key]>=0,'hook_native_receipt_invalid');
+              }
+              monitor_price_require($counts['processed']>=1&&$counts['processed']<=100&&$counts['logical_processed']>0
+                  &&$counts['observations_written']>0&&$counts['failed']<=$counts['processed']&&$counts['partial']<=$counts['processed']
+                  &&(($r['state']==='collected'&&$r['exit']===0&&$counts['failed']===0)
+                      ||($r['state']==='partial'&&$r['exit']===2&&$counts['failed']>0)),
+                  'hook_native_not_collected');
+              return ['collection_started_at'=>$r['started_at'],'collector_run_id'=>monitor_hook_native_cycle_id($r['started_at']),
+                  'finished_at'=>$r['finished_at'],'receipt_sha256'=>$expectedSha,'deadline'=>$start+1800];
+          }
+          function laterTimer(): ?array
+          {
+              $path = '/var/www/anytoour/data/hotel-price-monitor/last-collection.json';
+              requireRead(realpath($path) === $path && is_file($path) && !is_link($path), 'collection_file_changed');
+              $raw = file_get_contents($path, false, null, 0, 262145);
+              // A newer file is scheduling evidence only. Never substitute it for the original.
+              if (is_string($raw) && strlen($raw) <= 262144 && hash('sha256', $raw) !== 'f52726946783c814445b44c067e4e9655604986175a52642789035508ab9b129') {
+                  $row = json_decode($raw, true, 32);
+                  $timer = dirname(BUNDLE).'/hotel-price-timer-v1.php';
+                  if (is_array($row) && is_array($row['result'] ?? null)
+                      && in_array([$row['state'] ?? null, $row['exit'] ?? null], [['collected',0],['partial',2]], true)
+                      && realpath($timer) === $timer && is_file($timer)
+                      && hash_file('sha256', $timer) === '911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33') {
+                      $start = $row['started_at'] ?? null;
+                      $end = $row['finished_at'] ?? null;
+                      if (is_string($start) && is_string($end) && strlen($start) === 25 && strlen($end) === 25
+                          && strtotime($start) > strtotime('2026-12-20T08:22:05+00:00') && strtotime($end) > strtotime($start)
+                          && strtotime($end) <= time() && gmdate('c', strtotime($start)) === $start
+                          && gmdate('c', strtotime($end)) === $end) {
+                          $later = ['started_at'=>$start,'finished_at'=>$end,'sha256'=>hash('sha256', $raw)];
+                          $later['validated']=false;
+                          try{
+                              $native=monitor_hook_native_receipt($raw,$later['sha256'],strtotime($end));
+                              $later['collector_run_id']=$native['collector_run_id'];
+                              $later['result']=array_intersect_key($row['result'],array_flip(['processed','logical_processed','failed','partial','observations_written']));
+                              $later['state']=$row['state'];
+                              $later['exit']=$row['exit'];
+                              $later['validated']=true;
+                              $later['idle_verified']=false;
+                              $check=dirname($path).'/last-check.json';
+                              $collector=dirname(BUNDLE).'/top500-daily-collector-v1.php';
+                              requireRead(realpath($check)===$check && is_file($check) && !is_link($check)
+                                  && realpath($collector)===$collector && is_file($collector)
+                                  && hash_file('sha256',$collector)==='9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5','timer_changed');
+                              $last=file_get_contents($check,false,null,0,262145);
+                              requireRead(is_string($last)&&strlen($last)<=262144&&str_ends_with($last,"\n"),'bad_last_check');
+                              $checked=json_decode($last,true,32,JSON_THROW_ON_ERROR);
+                              $at=monitor_hook_preflight_utc_time($checked['started_at']??null);
+                              requireRead($at!==null && $at>=strtotime($start) && $at<=time()
+                                  && ($at>strtotime($start)||hash_equals($last,$raw)),'last_check_drift');
+                              $later['check_sha256']=hash('sha256',$last);
+                              $later['check_start']=$checked['started_at'];
+                              $later['timer_and_preparer']=true;
+                              foreach(['timer.lock','journal-prepare.lock'] as $name){
+                                  $f=dirname($path).'/'.$name;
+                                  if(realpath($f)!==$f||!is_file($f)||is_link($f)||lstat($f)['nlink']!==1){
+                                      $later['timer_and_preparer']=false;
+                                  }
+                              }
+                              $marker=OPS.'/price-original-only-c8f806b846db8e29f50d7b2cb200319f9c83d7a7c78b96cbd2e5ca39b516312d.json';
+                              $later['has_attempt']=file_exists($marker)||is_link($marker);
+                              require_once dirname(BUNDLE).'/db-v1.php';
+                              $sql=v2_data_db()->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1') IS NOT NULL")->fetchColumn();
+                              requireRead(in_array((string)$sql,['0','1'],true),'no_sql_lock_status');
+                              $later['sql_busy']=(string)$sql==='1';
+                              $later['idle_verified']=!$later['sql_busy'] && $later['timer_and_preparer'] && !$later['has_attempt']
+                                  && hash_file('sha256',$path)===$later['sha256'];
+                          }catch(Throwable){}
+                          $later['timely_at_read']=time()<strtotime($end)+600;
+                      }
+                  }
+              }
+              return $later??null;
+          }
+          function monitor_price_require(bool $condition,string $why): void { requireRead($condition,$why); }
+          function priceClockSample5587(int $before, array $row, int $after): array {
+              requireRead(count($row)===2 && preg_match('/^[1-9][0-9]{9}$/D',(string)$row[0])===1
+                  && preg_match('/^([1-9][0-9]{9})\.([0-9]{6})$/D',(string)$row[1],$m)===1,'invalid_clock_sample');
+              $sec=(int)$row[0];
+              $us=(int)$m[1]*1000000+(int)$m[2];
+              return ['before_us'=>$before,'sql_s'=>$sec,'sql_us'=>$us,'after_us'=>$after,
+                  'compatible'=>$before<=$us && $us<=$after && $after-$before<1000000 && (int)$m[1]===$sec
+                      && intdiv($before,1000000)<=$sec && $sec<=intdiv($after,1000000)];
+          }
+          function priceClock5587(): array {
+              $root='/var/www/anytoour/data/www/anytoour.ru/data';
+              $pins=[
+                  'db-v1.php'=>'c1c841d38c62845bc36e559183da17e0411c1c5bdd909517ffc02b5fbb1e2f13',
+                  'hotel-monitor-prices-v1.php'=>'bd4917175026fad8715ede5918702417013fe8d11327562f192006985b346774',
+                  'hotel-monitor-prices-read-v1.php'=>'9c561bd68f6e469c4ee3e3357a323858591404ac366d00384969685af7581f1d',
+              ];
+              $result=['compatible'=>false,'hashes'=>[],'samples'=>[]];
+              try {
+                  foreach($pins as $name=>$sha) {
+                      $f=$root.'/'.$name;
+                      requireRead(realpath($f)===$f && !is_link($f) && is_file($f) && filesize($f)<=65536,'clock_path');
+                      $result['hashes'][$name]=hash_file('sha256',$f);
+                  }
+                  requireRead($pins===$result['hashes'],'clock_pins');
+                  require_once $root.'/db-v1.php';
+                  $db=v2_data_db();
+                  requireRead($db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql','clock_driver');
+                  for($i=0;$i<3;$i++) {
+                      $before=(int)floor(microtime(true)*1000000);
+                      $row=$db->query('SELECT UNIX_TIMESTAMP(), UNIX_TIMESTAMP(NOW(6))')->fetch(PDO::FETCH_NUM);
+                      $after=(int)ceil(microtime(true)*1000000);
+                      $result['samples'][]=priceClockSample5587($before,$row,$after);
+                  }
+                  foreach($pins as $name=>$sha) {
+                      $f=$root.'/'.$name;
+                      clearstatcache(true,$f);
+                      requireRead(realpath($f)===$f && !is_link($f) && is_file($f) && hash_file('sha256',$f)===$sha,'clock_changed');
+                  }
+                  $result['compatible']=array_column($result['samples'],'compatible')===[true,true,true];
+              }catch(Throwable $e){
+                  $result['reason']=in_array($e->getMessage(),['clock_path','clock_pins','clock_driver','clock_changed','invalid_clock_sample'],true)
+                      ?$e->getMessage():'clock_unavailable';
+              }
+              return $result;
+          }
+          
+          function extraPin11():void {
+              requireRead(realpath(APP)===APP && realpath(OPS)===OPS && realpath(BUNDLE)===BUNDLE,'intent_paths');
+              $src=file_get_contents(BUNDLE);
+              requireRead(is_string($src) && hash('sha256',$src)===BUNDLE_SHA
+                  && preg_match('/^const HOOK_RUNTIME_PINS_B64="([A-Za-z0-9+\\/=]+)";/m',$src,$m)===1,'intent_bundle');
+              $pins=json_decode(base64_decode($m[1],true),true,32,JSON_THROW_ON_ERROR);
+              requireRead(count($pins)===23 && isset($pins['services/ConversationDb.php'],$pins['services/ChannelPostRegistryService.php']),'intent_contract');
+              foreach($pins as $name=>$sha){
+                  $path=APP.'/'.$name;
+                  requireRead(realpath($path)===$path && is_file($path) && filesize($path)<=2000000,'intent_runtime_path');
+                  $raw=file_get_contents($path);
+                  requireRead(is_string($raw) && sha1('blob '.strlen($raw)."\0".$raw)===$sha,'intent_runtime');
+              }
+          }
+          function extraRegistry11(PDO $db,array $plan,string $op,string $record):array {
+              requireRead($db->inTransaction(),'intent_transaction');
+              $pub=(new ChannelPostRegistryService($db))->publication($plan['publication_id']);
+              requireRead(is_array($pub) && $pub['project_key']==='anytour' && $pub['platform']==='telegram'
+                  && $pub['bot_key']==='anyru_bot' && (string)$pub['channel_id']==='-1002262666616'
+                  && $pub['source_key']==='tg_anytour_msk' && $pub['publication_id']===$plan['publication_id']
+                  && $pub['external_message_id']===$plan['mid'] && $pub['snapshot']['post_url']===$plan['url'],'intent_registry_identity');
+              $snap=$pub['snapshot']; $photo=$snap['attachments'][0]??[];
+              $id=$photo['photo_id']??$photo['file_unique_id']??null;
+              $body=hash('sha256',$snap['text']??'');
+              $event=$op.':telegram:'.$plan['mid'];
+              $q=$db->prepare('SELECT COUNT(*) FROM post_observations WHERE publication_id=? AND source_event_key=?');
+              requireRead($q->execute([$plan['publication_id'],hash('sha256',$event)]),'intent_event_read');
+              $events=$q->fetchColumn();
+              $q=$db->prepare('SELECT COUNT(*) FROM post_versions WHERE publication_id=? AND id>?');
+              requireRead($q->execute([$plan['publication_id'],$plan['version_id']]),'intent_version_read');
+              $later=$q->fetchColumn();
+              requireRead(is_numeric($events)&&is_numeric($later),'intent_registry_count');
+              return [
+                  'identity'=>true,'old_version'=>$pub['version_id']===$plan['version_id'],
+                  'version'=>$pub['version_id'],'sent'=>$pub['state']==='sent',
+                  'unclaimed'=>!isset($pub['claim_token'])&&!isset($pub['claimed_at']),
+                  'photo'=>count($snap['attachments']??[])===1&&($photo['type']??null)==='image'
+                      &&is_string($id)&&$id!==''&&[$photo['provider']??null,$id]===$plan['photo'],
+                  'button'=>ChannelPostButtonTransport::buttonUrl($pub)===$plan['button'],
+                  'old'=>$body===$plan['old'],'target'=>$body===$plan['target'],
+                  'record'=>($snap['metadata']['monitor_price_record_id']??null)===$record,
+                  'event'=>($snap['metadata']['source_event_id']??null)===$event,
+                  'observations'=>(int)$events,'newer_versions'=>(int)$later
+              ];
+          }
+          function extraIntent11(int $tv,array $intent,string $op,array $plan,array $r,array $locks):array {
+              requireRead(in_array($tv,[1512,82212],true) && $op===$intent['operation']
+                  && $plan===$intent['plan'] && $intent['until']<time() && is_resource($locks[0])
+                  && $r['child']===($tv===1512?'initial':'no_directory'),'intent_binding');
+              $result=['pending_sha256'=>hash('sha256',json_encode($intent,JSON_THROW_ON_ERROR)),
+                  'publication_id'=>$plan['publication_id'],'photo_sha256'=>hash('sha256',json_encode($plan['photo'],JSON_THROW_ON_ERROR)),
+                  'pending_at'=>$intent['mark']['at'],'receipt_sha256'=>$intent['receipt_sha256'],
+                  'delivery_confirmed'=>false,'provider_writes'=>0,'admitted'=>false];
+              if($tv===1512){
+                  $f=end($locks);
+                  requireRead(count($locks)===2 && is_resource($f) && fseek($f,0)===0,'intent_initial_seek');
+                  $raw=stream_get_contents($f,10000001);
+                  requireRead(hash('sha256',$raw)==='62c015122e7f273958056f8e25b0d7b0e4d78595a016f98972b48bd9ef937280'
+                      && substr_count($raw,"\n")===1 && fstat($f)['nlink']===1,'intent_initial_changed');
+                  $c=json_decode($raw,true,64,JSON_THROW_ON_ERROR);
+                  $snap=$c['monitor_snapshot'];$offer=$snap['item']['offers'][0];
+                  requireRead($c['operation']===$op && $c['posts']===[] && $c['configs']===[]
+                      && !isset($c['terminal']) && ($c['complete']??false)===false
+                      && $c['manifest_hash']===$intent['manifest_hash'] && $c['feed_binding']['tourvisor_hotel_id']===$tv
+                      && $offer['recordId']===$intent['mark']['record_id'] && $offer['price']==$intent['mark']['price']
+                      && strtotime($snap['generatedAt'])-$offer['ageSecondsAtExport']===strtotime($intent['mark']['observed_at']),
+                      'intent_initial_contents');
+                  $result['initial']=['bytes'=>strlen($raw),'sha256'=>hash('sha256',$raw),'generated'=>$snap['generatedAt'],
+                      'expires'=>$offer['expiresAt'],'expired'=>strtotime($offer['expiresAt'])>0 && strtotime($offer['expiresAt'])<time()];
+              }else{
+                  $list=scandir(OPS,SCANDIR_SORT_NONE);
+                  requireRead(is_array($list)&&!in_array($op,$list,true),'intent_directory_changed');
+                  $result['directory_absent']=true;
+              }
+              extraPin11();
+              $cwd=getcwd();
+              requireRead(is_string($cwd)&&chdir(APP),'intent_cwd');
+              ob_start();
+              try{
+                  require_once APP.'/config.php';
+                  require_once APP.'/services/ChannelPostRuntime.php';
+                  require_once APP.'/services/ChannelPostAdminService.php';
+                  $db=ConversationDb::connection();
+                  requireRead(!$db->inTransaction() && $db->query('SET TRANSACTION READ ONLY')!==false
+                      && $db->beginTransaction(),'intent_registry_unavailable');
+                  try{
+                      $result['registry']=extraRegistry11($db,$plan,$op,$intent['mark']['record_id']);
+                  }finally{
+                      requireRead($db->inTransaction()&&$db->rollBack(),'intent_rollback');
+                  }
+              }finally{
+                  ob_end_clean();
+                  requireRead(chdir($cwd),'intent_return');
+              }
+              extraPin11();
+              $result['at']=gmdate('c');
+              return $result;
+          }
+          
+          function inspectTargets():array {
+              $locks=[];
+              try{
+                  $t=hrtime(true);
+                  $p=readJournalEnd(OPS.'/monitor-price-after-collection-v1.jsonl',4194304,$locks,21310012768,true);
+                  requireRead($p['tail_sha256']==='618d63e5edcac438be655b5b98b380eba3cd3d6781c26f9da7804c51a5de3b75'
+                      && fstat($locks[0])['size']===21310012768 && realpath(BUNDLE)===BUNDLE
+                      && hash_file('sha256',BUNDLE)===BUNDLE_SHA,'anchor_changed');
+                  $s=$p['record'];$c=$s['nightly_cycle'];
+                  requireRead($c['native_receipt_sha256']==='e03cae921753ce8ad9f9120bfc84ebdd8c545a75fb40a494b6a2fedc47939e1f'
+                      && $c['state']==='budget_exhausted' && $c['finished_at']==='2026-12-20T02:47:38+00:00'
+                      && !isset($s['pending']) && !isset($s['feed_batch']) && !isset($s['xml_pending']),'not_terminal');
+                  $summary=[];
+                  foreach([1512,82212,4078,4095,55721,64914,949,1255,133,79954,66860,68661] as $tv){
+                      $scan=$s['delivery_scanned'][$tv]['at']??null;
+                      $checked=$s['telegram_checked'][$tv]??null;
+                      $r=['scanned'=>$scan!==null && strtotime($scan)>=strtotime($c['started_at']),
+                          'checked'=>is_int($checked) && $checked>=strtotime($c['started_at']),
+                          'held'=>isset($s['holds'][$tv]),'pending'=>isset($s['telegram_pending'][$tv])];
+                      foreach(['xml','telegram'] as $name){
+                          $mark=$s[$name.'_confirmed'][$tv]??[];
+                          if($mark)$r[$name]=array_intersect_key($mark,array_flip(['price','observed_at','at','record_id']));
+                      }
+                      if(in_array($tv,[1512,82212],true)){
+                          $intent=$s['telegram_pending'][$tv];$plan=$intent['plan'];
+                          $op=$intent['operation'];
+                          $id=$tv===1512?'278':'887';
+                          requireRead(preg_match('/^commercial-monitor-price-h'.$tv.'-[a-f0-9]{64}$/D',$op)===1
+                              && $op==='commercial-monitor-price-h'.$tv.'-'.$intent['mark']['record_id']
+                              && (string)$plan['mid']===$id && $plan['url']==='https://t.me/any_toour/'.$id
+                              && $intent['until']<time() && $plan['old']!==$plan['target']
+                              && preg_match('/^[a-f0-9]{64}$/D',$intent['manifest_hash'])===1
+                              && $intent['receipt_sha256']===($tv===1512?'6a68ab4d348ff1a9ca01d91fce9845297fefebbdba8aded2f361cb6a085f034c':$c['native_receipt_sha256']),
+                              'wrong_intent');
+                          $dir=OPS.'/'.$op;$path=$dir.'/receipt.jsonl';
+                          requireRead(!is_link($dir) && !is_link($path) && is_readable(OPS) && is_executable(OPS),'unsafe_path');
+                          if($tv===1512){
+                              $ch=readJournalEnd($path,10000000,$locks);
+                              requireRead($ch['read_sha256']==='62c015122e7f273958056f8e25b0d7b0e4d78595a016f98972b48bd9ef937280'
+                                  && $ch['tail_sha256']===$ch['read_sha256'] && $ch['record']['posts']===[]
+                                  && $ch['record']['manifest_hash']===$intent['manifest_hash'],'different_child');
+                              $r['child']='initial';
+                          }else{
+                              requireRead(!file_exists($path) && (!file_exists($dir) ||
+                                  (realpath($dir)===$dir && is_dir($dir) && is_readable($dir) && is_executable($dir))),'inspect_child');
+                              $r['child']=file_exists($dir)?'no_receipt':'no_directory';
+                          }
+                          $r['intent']=['old'=>$plan['old'],'target'=>$plan['target'],'url'=>$plan['url'],'button'=>hash('sha256',$plan['button']),
+                              'version'=>$plan['version_id'],'until'=>$intent['until'],'manifest'=>$intent['manifest_hash'],
+                              'offer'=>array_intersect_key($intent['mark'],array_flip(['observed_at','price','record_id']))];
+                      }
+                      $summary[$tv]=$r;
+                      if(in_array($tv,[1512,82212],true)){
+                          try{$summary[$tv]['extra']=extraIntent11($tv,$intent,$op,$plan,$r,$locks);}
+                          catch(Throwable $e){$summary[$tv]['stop']=preg_match('/^intent_[a-z_]+$/D',$e->getMessage())?$e->getMessage():'unavailable';}
+                      }
+                  }
+                  return ['tail'=>$p['tail_sha256'],'read_us'=>intdiv(hrtime(true)-$t,1000),'at'=>gmdate('c'),
+                      'targets'=>$summary,'provider_calls'=>0,'server_writes'=>0,'delivery_confirmed'=>false];
+              }finally{foreach($locks as $f)fclose($f);}
+          }
+          
+          if (PHP_SAPI !== 'cli') {
+              exit(2);
+          }
+          try {
+              requireRead(time()<strtotime('2026-12-20T09:30:00Z'),'window_expired');
+              $result = inspectTargets();
+              
+              $result['timer_only']=laterTimer(); requireRead(($result['timer_only']['sha256']??null)==='5b8b2b16816c4b8eed3c9d7f9a89d90c192e813c62bf4767923a5bf002bbcd2f' && ($result['timer_only']['idle_verified']??false)===true,'invalid_receipt');
+              echo 'PRICE_GATE_ORIGINAL ', json_encode($result, JSON_THROW_ON_ERROR), PHP_EOL;
+          } catch (RuntimeException $error) {
+              $reason = $error->getMessage();
+              echo 'PRICE_CYCLE_ORIGINAL_STOP ', preg_match('/\A[a-z_]+\z/D', $reason) ? $reason : 'read_failed', PHP_EOL;
+              exit(2);
+          } catch (Throwable) {
+              echo "PRICE_CYCLE_ORIGINAL_STOP evidence_unavailable\n";
+              exit(2);
+          }
+          EXACT_PHP
+          printf '%s  %s\n' '4c5e2040c70f1979a9fc7f0424aef92dfe60dbe4edecf8c8d367fcc45fd21539' "$source_file" | sha256sum --check --status
+          php -l "$source_file" >/dev/null
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=2)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'exec timeout 50 /usr/bin/php -d display_errors=0 -d log_errors=0' < "$source_file"
+      - name: Remove runner-local connection material and source copy
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/price-dec11-original.php"
