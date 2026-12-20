@@ -1,0 +1,265 @@
+name: PRICE original-only recovery under a single native grant
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-original-recovery-2175-0200.yml']
+permissions:
+  contents: read
+  issues: read
+  actions: read
+jobs:
+  reconcile:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'b8c9f63eb5780508f93e2d214b0f9bda296706fd'
+    concurrency:
+      group: anytour-scheduled-tour-collector
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Rebuild from the exact reviewed PRICE source in PR 2174
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: ae38b6f8133261e605a5033fb3048d0c05c8d7f0
+          persist-credentials: false
+      - name: Prepare unchanged server connection and host pin
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER'];assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35);matches=[]
+          for line in scan.stdout.splitlines():
+            f=line.split()
+            if len(f)<3 or f[0].startswith('#'):continue
+            try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+            except Exception:continue
+            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY
+      - name: Verify the reviewed publisher and recovery module without invoking the publisher
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          python3 "$GITHUB_WORKSPACE/tools/direct_demand/operations/build-monitor-price-hook.py" "$RUNNER_TEMP/reviewed.php"
+          printf '%s  %s\n' d5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564 reviewed.php | sha256sum --check --status
+          python3 - <<'REBUILD'
+          from pathlib import Path
+          base,entry=Path('reviewed.php').read_text().split("\n$inspect=getenv('ANYTOUR_MONITOR_HOOK_INSPECT')")
+          if not entry.startswith("==='1'"):raise ValueError()
+          Path('original-only.php').write_text(base+'\n/** For the one-shot recovery carrier only. The authority callback must verify\n * the independent grant and the held outer locks on every call. No CLI.\n * Do not pass a publication or collection permit here. */\nfunction priceReconcileBeforeInstall(PDO $db,string $root,array $expected,array $state,\n    Closure $authority,Closure $read,$parent):array {\n    monitor_price_require(is_resource($parent),"original_parent_missing");\n    $binding=$expected[\'settlement_binding\'];\n    $scope=[\'purpose\'=>\'price-original-only-v1\',\'registry\'=>[949,64914],\'abandon\'=>[1255],\n        \'key\'=>$binding[\'key\'],\'parent\'=>$expected[\'journal_tail_sha256\'],\n        \'prior_receipt\'=>$expected[\'receipt_sha256\'],\'provider_writes\'=>0];\n    $lease=$authority($scope);\n    monitor_price_require(is_array($lease)&&($lease[\'scope\']??null)===$scope\n        && is_int($lease[\'start\']??null)&&is_int($lease[\'end\']??null)\n        && $lease[\'start\']<=time()&&time()<$lease[\'end\']\n        && is_string($lease[\'id\']??null)&&preg_match(\'/^[a-f0-9]{64}$/D\',$lease[\'id\'])\n        && !$db->inTransaction() && !isset($state[\'price_original_settlement\'])\n        && count($state[\'telegram_pending\'])===$binding[\'pending_count\'],\'invalid_original_only_grant\');\n    $check=static fn($until)=>$until===$lease[\'end\']&&time()<$until\n        && $authority($scope)===$lease && time()<$until;\n    $permit=static fn($key)=>$key===$binding[\'key\']&&$check($lease[\'end\'])?$lease[\'end\']:0;\n    $consume=static function($key,$until)use($check,$lease,$binding,$root){\n        monitor_price_require($key===$binding[\'key\']&&$check($until),\'original_only_revoked\');\n        $path=$root.\'/price-original-only-\'.$key.\'.json\';\n        $line=json_encode($lease,JSON_THROW_ON_ERROR)."\\n";\n        $fp=@fopen($path,\'x+b\');\n        monitor_price_require(is_resource($fp),\'inspect_original_only_attempt\');\n        try{\n            monitor_price_require(fwrite($fp,$line)===strlen($line)&&fflush($fp)&&fsync($fp)\n                && rewind($fp)&&stream_get_contents($fp)===$line,\'inspect_original_only_attempt\');\n            $dir=fopen($root,\'r\');\n            try{monitor_price_require(fsync($dir),\'inspect_original_only_attempt\');}\n            finally{fclose($dir);}\n        }finally{fclose($fp);}\n        return $check($until);\n    };\n    [$batch,$child]=priceBindOriginalGrant($expected,$consume,$check);\n    [$gate,$finish]=priceSettlementMarker($expected,$permit,$check,priceRegistryFinish($db,$child,$check));\n    $final=priceLockSettlement($root,$expected,$gate,$batch,pricePrepareOriginals($expected,$read,$finish),$parent);\n    $left=$state[\'telegram_pending\'];\n    unset($left[949],$left[64914],$left[1255]);\n    monitor_price_require($final[\'nightly_cycle\']===$state[\'nightly_cycle\']\n        && $final[\'holds\']===$state[\'holds\'] && $final[\'telegram_pending\']===$left\n        && isset($final[\'telegram_confirmed\'][949],$final[\'telegram_confirmed\'][64914],\n            $final[\'telegram_abandoned\'][$state[\'telegram_pending\'][1255][\'operation\']])\n        && $final[\'price_original_settlement\'][\'key\']===$binding[\'key\'],\'inspect_original_only_outcome\');\n    return $final;\n}\n\n// Called by the external one-time carrier under its timer, preparer and SQL locks.\n// This module cannot open a publication window or install itself.\nfunction priceRunBoundReconciliation(array $history,array $binding,Closure $outerLocks,$parent,array $collection):array {\n    monitor_price_require($outerLocks()===true && is_string($binding[\'receipt_sha256\']??null)\n        && preg_match(\'/^[a-f0-9]{64}$/D\',$binding[\'receipt_sha256\']),\'original_outer_locks\');\n    [$started,$receipt,$raw]=$collection;\n    $locks=static function()use($outerLocks,$receipt){\n        return $outerLocks()===true && (int)v2_data_db()->query("SELECT IS_USED_LOCK(\'anytour_top500_monthly_v1\')=CONNECTION_ID()")->fetchColumn()===1\n            && hash_equals($receipt[\'receipt_sha256\'],hash(\'sha256\',hook_read(\'/var/www/anytoour/data/hotel-price-monitor/last-collection.json\',262144)));\n    };\n    $liveAuthority=priceOriginalOnlyAuthority($binding,$receipt,$raw,$started,$history,Closure::fromCallable(\'hook_native_authority\'),$locks);\n    $expected=priceOriginalBatchProof();\n    $state=$history[\'state\'];\n    $app=\'9f14b43662eb7b86af6ca4234e16c6c186f545f9\';\n    $root=\'/var/www/anytoour/data/channel-post-operations\';\n    monitor_price_require(getcwd()===\'/var/www/anytoour/data/www/app.anytoour.ru\'\n       && hook_runtime()===$app && realpath($root)===$root\n       && $history[\'pin\'][\'bytes\']===$expected[\'parent_bytes\']\n       && $history[\'trailing_blank_lines\']===0\n       && hash(\'sha256\',json_encode($state,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)."\\n")===$expected[\'journal_tail_sha256\'],\n       \'original_transition_changed\');\n    $authority=static function($scope)use($app,$liveAuthority){\n        monitor_price_require(hook_runtime()===$app,\'original_runtime_changed\');\n        return $liveAuthority($scope,$app,hash_file(\'sha256\',__FILE__));\n    };\n    require_once getcwd().\'/config.php\';\n    require_once getcwd().\'/services/ChannelPostRuntime.php\';\n    $service=getcwd().\'/services/ChannelPostReconciliationService.php\';\n    monitor_price_require(hook_git([\'hash-object\',\'--\',$service],\'hook_runtime_changed\')===\'9ab5eb8af649a7dd1079071bd086f515f1ffb775\',\'hook_runtime_changed\');\n    foreach([\'services/ChannelPostAdminService.php\',\'services/ChannelPostEntryService.php\',\n        \'integrations/ChannelPostApiTransport.php\',\'services/ChannelPostButtonTransport.php\',\n        \'services/ChannelPostReconciliationService.php\'] as $file)require_once getcwd().\'/\'.$file;\n    $db=ConversationDb::connection();\n    $reader=priceFreshReader($db,$expected,$history[\'state\']);\n    $read=static function(...$args)use($db,$reader){\n        monitor_price_require(!$db->inTransaction() && $db->exec(\'SET TRANSACTION READ ONLY\')!==false\n            && $db->beginTransaction(),\'original_preview_transaction\');\n        try{return $reader(...$args);}\n        finally{monitor_price_require($db->inTransaction()&&$db->rollBack(),\'original_preview_rollback\');}\n    };\n    return priceReconcileBeforeInstall($db,$root,$expected,$state,$authority,$read,$parent);\n}\n\n// No standing grant for a pre-install operation. This consumes only a live,\n// receipt-specific window that names this exact recovery module.\nfunction priceOriginalOnlyAuthority(array $binding,array $receipt,string $raw,int $started,\n array $history,Closure $read,Closure $locks):Closure {\n    $expected=priceOriginalBatchProof();\n    monitor_price_require(!array_key_exists(\'standing_policy_sha256\',$binding)\n        && $binding[\'workflow_sha\']===\'ab78e84ed8a4895d6c94cd950c053d119dc8b569\'\n        && $binding[\'receipt_sha256\']===$receipt[\'receipt_sha256\'] && $locks()===true,\n        \'original_only_binding\');\n    $window=static function()use($binding,$read,$locks){\n        monitor_price_require($locks()===true,\'original_locks_changed\');\n        $permit=null;\n        $until=hook_native_require_window($binding,$read,$permit);\n        monitor_price_require(($permit[\'settlement_key\']??null)===priceOriginalBatchProof()[\'settlement_binding\'][\'key\']\n            && ($permit[\'publisher_sha256\']??null)===\'d5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564\'\n            && ($permit[\'provider_writes\']??null)===0,\'original_only_scope\');\n        monitor_price_require($locks()===true,\'original_locks_changed\');\n        return $until;\n    };\n    [$permit,$verify]=priceOriginalWindow($raw,$receipt,$started,$history,$expected,$window);\n    $until=null;\n    return static function($scope,$app,$sha)use($binding,$permit,$verify,&$until,$started,$expected){\n        monitor_price_require($binding[\'app_sha\']===$app && $sha===$binding[\'bundle_sha256\']\n            && $scope[\'key\']===$expected[\'settlement_binding\'][\'key\'],\'original_scope_changed\');\n        if($until===null)$until=$permit($scope[\'key\']);\n        else monitor_price_require($verify($until)===true,\'original_only_revoked\');\n        return [\'id\'=>hash(\'sha256\',json_encode([$scope,$binding],JSON_THROW_ON_ERROR)),\n            \'scope\'=>$scope,\'start\'=>$started,\'end\'=>$until];\n    };\n}\n\nfunction priceOriginalSiblingPins():array {return json_decode(\'{"1065":"ea214e07b7a429a8b04ec3cb609d159163c2a8998eebf62d9d3d7483407d4372","107940":"6edf9d8c8fdfc50a1d4e34ad62357ef233950ee1ee4cc9aa74010d606d4604d5","108167":"2cb7062af9c70fda8f4e2d5b75cc33ead38a62f1f2ce80e29cd7540fc633db25","1095":"c3679576422fc6c7846ee5cee1545d0a239655ab9bcd9d7f17414cf86761f6e9","109586":"67c79b6c0be01b6d090f428a89e169a8079b7793f6113fe379f2dcbebf6af1a2","109655":"47c2dcd9042276966104202474317d92996c9a7638ad6999b1faf1e71a2d40a3","109786":"9a90d20b20b25b23a368efb00cd191aacdea9cb160bd706200acad08b1903a0b","109900":"f039c71f59c7bb960567d3ea80a0078c019bc33491c62b1acccb18045c49b2c8","1100":"e11dcb090c418a8f72e1de591d19962ae8c3765e2e24c58b8c2589cfe1c4cb11","1101":"8a1108ed4e80d0c25bb00ba123d32773dd4bb39d8fd349174b9454f8d3c90c1b","1112":"8ef6d1cc1221ec452a37a4f9ea047a527f098e787556245c852e7a7516e2cd07","1124":"561250e5ce4d8b8624fa49fba5b98c065ebcdf8431a255283cc52fe340c94064","1126":"96f59b47792f71aea8457e050e4c33b62795ff1eba9cc21ab10f39e5bb05e534","1134":"0267b690ef63e0730a6d1ad64273e875373ea005ef9e83824dbf56e2d63cb178","1139":"eee2ba43c6fbfe92cefbbd0bbb4ddb1669b2fb530fc01d82dd532ada8848d37c","1150":"8b8a69bac4265b036329ac86de26a4e76789eacda7dae180beb2a0d89521062b","119046":"dc1dddcb70035755dde008b125d9234fd1244965e3f6cb3880f27ffcf9ead12a","123374":"3653a15f1270db97984f0a4926dbfe129eece2633ab9d382110f16896166e625","123757":"b8096ddfb2d6888edac8ee0b9b2782968ce22d9d8a668ed9306870d0a299c5ec","132016":"682ff3d288418bb93b235c9f1973b5478593aca6722a8dc69bd09c98dbbc0820","134":"b09a54acaa0775924c9e2916981e51580e33c165a33f6eb0d43119493aa3fcf8","13844":"854cf9fff37c2fa375e6d823f0dd5106aea46a38a2ceca89517c4ae4f738a86c","13996":"6b3f07406f72509fa1d92e6b055e24daf7d409359489f3b533fbc9c338ad88a0","1521":"a7cc13c2564df0ef83d71918bb5fbfda59c6d16d2c9b0a0c50cf009ee6ecdd55","15774":"9efeac6b5835a9fe90250ce1f14ad30dbd5408793167826849a72cd30962976f","15872":"f8b90e5f1f0ab689c24bcc0b5e0fea7dd7b579cfe93350d8dd0ce314cceb7a4e","15879":"ff1e4c43ff743fe4375cac8b99ab6953c899efe47c1a1546820c31d55d34893a","15889":"f739987a7647e461126f3f99853ce15b175699d3fe8ee466c2324f64170bc04b","1589":"6580fa30d00416464ac15cacbdd0cb05e7b4a162fd928fb1cd99cfd333be778a","159":"5b582aca12cc2a3b99450719bef5dac7810e48e656fb852ce100d898339d5f05","15910":"aa81f9d2c474803e8fa38c1f0cef7bf2e52c613e50937536a6df645c3e7fc324","17669":"7545a0a381bfe73ca6ae463e9a3f5aef50e8a786ddafbb91ea88bafe90fc5649","20971":"32ff417fd61a0858c5d58e7d01c02c2b98ec0330234d6c5998c3ba03c6c54740","21673":"7e1c949dbb06871466f469366e3b4f29fbbc9ffa8d4dc961ff819fa971d5ff1e","21817":"66b86fb7d9c7da89735ea20887905032531a0728772651bcffce53d4fcfeeb68","22660":"4de68bfbd43edacf8fcfec487a1cb1077d855981a8f859bb22a1226eb7714391","233":"a54fab001982f9862966a944b1e9f95fd820aec8492cf69e8ba9eef3b778f07b","236":"1fd0c443cad49ce0787ccd6c6043e174f19a25244337904f90debf3612c8528a","24462":"26fd379844e6c68eba5cc1f99bf2c013a6b4ba84211e90b34e3d491495cff4eb","246":"ab9041f9a96338169e2c9c754cf43cb101b2fcfd74f68b20e7428845f633bfaf","24898":"5d41356dcf1dd96c450d78d5dce2d40eeacfc77a49d46dcbecc05e83f3724e6c","249":"eccd582e824878719671d002af79b5f31fe27bd96114d26dd7ee0b64f8321713","254":"c72c548c372baf446e72edd2980dc09d066be2d4e0e9bffd77ea24d9ad468f8e","2592":"027b4dfd44591c6733f5048ac13d0c802c646cf140856603b0d3e50ef9fb07dd","2602":"bdf9ad97445309fb9e44cbf45a45a5c16351cba9b958a0721dd3f94d4e1a45aa","2603":"77cb3929349282df81bb41c4559ea585994b168aafda12700ffe85181e848c7f","264":"565f6b8e4a84b29062986faf09424dabd979a75558557c37149def17bda85034","267":"6a2c63b8de9462a774ad1fe4f88b6abda1e9c76e60ad97c5b751bb707dd435f5","2681":"82cecc82806ffe2ed7cdb5498d86d470e653b78644930904c7e1f95488749cab","2685":"c920c0df3a0477bf464c48b5a4c099dbf1c58857bb7e6642b0a5d3d9941bcaa1","2686":"fc9a7d4042ebf9fefdb896c98d801995de2b8ebb8221ccf4da243a2b4a1ad01a","2688":"7fb80e55388c80a852aeaf2d59e1bf1d1edddd4be56ffc4a8d94a9029e5c9bcf","27652":"5bf22f277f60ef4b62123943e2e3a7dca3b9435cbdcf2a563a4bcb66f836927a","278":"01bb2287ce1cb10d9b76670adc3adaa276a7df30b9e3aa221c2ca790870e2907","2791":"1349a645143dab8de82743cee6518eddbf40fbb566c9ee9c850cc419d861dd70","2810":"c86e69c5c8e7aa4eb588c37c158f8f4ac220560362ccca4e558e81b641813c85","28460":"2c820c81f0c9c79e0bf40b352a799f674802d04784932f14a756708f372534e8","28509":"0314e6004ddcdc2da38fb55c86c5820cfbc3a221004171b1b05ad0e7c656db80","28666":"e77ef1b30b61cbbcf2b5b6f88219b63ff60ab0eebeff1df781b8a3e9077c7456","32339":"fa05a1dc93a1f49d711945d03f24edabb4c48f608e0d8c0a4758f22a0ff8c27c","36453":"1daed0fa70a019d79fa6e98b101e53f75fc8099b66218a630bca7bd9f9dc826b","37396":"5995156938c5d50e38938df236b0b05563a157814f124cb41d89334b154106ec","4032":"751e927f1194f19c9444dc0b331a811047c644a9cf4a48a7ac096b6ee8fb2a4c","4054":"68ecbd80963fefdfe5291d85173b10cdc2fd6c289792f769c5dc6600618bcb17","4076":"18322d7e7ed59d5e4185ee4f29005722f7d30056cc51e29fa0579020045640ac","4078":"fcdb83b306fd7f13dc5e0d2cec28b2e4d20cb0a2ca237b84a5304e8126852cd6","46770":"6a49407c526df1cad72c0450e9f98330510720ea87c3d4556ff67571ce13b5a7","47025":"0195c8bc8198d3e428f4895844adc928f9c3f3d08a57399a18313794bdfda73f","513":"de1e05b7766b182bc28906e43d827c20625664bee7f1b25332e885b947e14d43","55511":"3026532804cfaef67e991ea88fb90eeb40c5c45a0281c5a5f14a6104544c4eb3","55647":"8da22c89501b71795e634d5a3c6e2e3ce5e18cdb1eb390d4bf528d64d0494daf","55828":"5df6f41410ee944c2c388ed1796a1490ec6cccb9437c9810767021e0a859502b","56092":"e207382fa922a44fc2d5c8fb0aa9835f82384887812de01901e98aae15014f7b","57028":"767ed6a1bd1627b1a796edaf74417444cd32a7f01adb0f6caf993900112489c4","57066":"3c69b563a84336c558c0660419625c8469678f434e1339e749112a4cd6be662f","57652":"2980f6c537a51066e4fcd6084137f643b348ea6e2b36d7a45fd5ac22c7626199","59114":"d735483a304e9ac4d99722d7e87a48257bd6980144f4b2b698a3ac443dcf2efe","61591":"3ac51da83a485990f2f44a1eed33b51b2300d3c90900a87e622ae94f7fc5de14","63191":"e825e806172a6a6ee205ec76eb2f747f7f2a365f38f58353b3ace6c7e4374816","63673":"2b6096b28cd87f28bfe45ba384f97d2938460ad9bc8d88337939f3627cf8be77","64330":"7db4918a58190f889d2b28bd10c432f3b1bc1d94aba15466b4159eddf24919af","64371":"f6c0d9ba5176271661e9a89f5cc2674e95359d491a090b6c220a285dcda85d3b","64672":"230559adc5a744668f5e539a564ff9671be7131be7f2795119131aa22d87cbc8","64918":"893d0db2d22e7a3d78ea8be5f7aa1adaa6cfefabd705ce6b140c122576276a1f","66198":"6f3b19ea9022914740b847b4ec1c912ab7e681f8190a4de246a7c37e06129a00","66496":"50021b3ca8ebc4ac7db4842d6331ff38579e32964e49856b0bcd4b30607791d8","66564":"9dd21d2f7ed9e91211e2eb21d0a05127a4e7e526ead6b84997fba86c136ba4a4","67897":"6c21329e1e1fdceacd69f020357b2af7786c595cfa751e2eae6b9c3337d2362c","68907":"b0616b5de4778106b4a146e2742229c74be3930faac3be4680863207ac7e0b94","68939":"25f2f38838d3fe35ce4496f256317f141664c4eeabfb0e13c195b28e26c07931","69116":"6892862881267dbdc154ed8161c7e00802958eeac5fe7dbfa4846f9c55f2f0ee","70032":"0403acaafa1989f07eb2b1c940469b055d7a1c7ce0f0e9cb8aa76dc36cd28e37","70033":"8d148e127ff327cbb8d70503663b191d4dbc1dfc449b1e696a29766a791ceeed","70048":"be802db113655ad00ad071d5440c8c311968fcdf8f036aeee7acad29d9ae5c0e","703":"91294603b7acc3292d46e37973ff30f24fe778721c6277dbaba207251ceefc2b","71147":"522b977d2f27dfb985e04ce2ead7228cfbf11a75256c4a0ecf053e422f732b22","748":"9c866c2cbb1b4a2823858a9a27248517b46e3b57a02b7edb7dc5fbf3ed5837e9","792":"1642aa3d9a822f2ca5062dba70060b5d0a65036455b8d58926b0ee4003b5f61f","817":"2279538c270ce7258693adb11dc6585393b803c41b184643294174d7a6f0386e","83106":"1847cb99b93a7d89f29c47c5ae5e0f2b6480dfc30588fdc65fd9e02d01421880","956":"6f492ed0440540d21750c9e2ef39922f12500e6ac630483e38595057cded9873","970":"1c32fc39820de06c4f775ce8f6b63f49c3fb18012cae1ad163ade383367b8f36"}\',true,4,JSON_THROW_ON_ERROR); }\n\n\n/**\n * $expected is the independently pinned TVID => full receipt SHA-256 map from\n * proof00.scope.inspect()[\'untouched\']. The caller verifies the parent and the\n * three target receipts separately. No action may be retried on postcheck failure.\n */\nfunction priceOriginalSiblings(string $root,array $state,array $expected,Closure $action):mixed\n{\n    $require=static function(bool $ok,string $why):void {\n        if (!$ok) throw new RuntimeException(\'original_siblings_\'.$why);\n    };\n    $digest=static fn($value)=>is_string($value) && preg_match(\'/^[a-f0-9]{64}$/D\',$value)===1;\n    $pending=$state[\'telegram_pending\']??null;\n    $require(is_array($pending) && count($expected)===102,\'scope\');\n    $targets=[949=>true,1255=>true,64914=>true];\n    $siblings=array_diff_key($pending,$targets);\n    $require(in_array(count($pending),[102,105],true) && count($siblings)===102\n        && !array_diff_key($expected,$siblings),\'scope\');\n    clearstatcache(true);\n    $require(realpath($root)===$root && is_dir($root),\'root\');\n    $seen=[];\n    $paths=[];\n    ksort($expected,SORT_NUMERIC);\n    foreach ($expected as $tv=>$hash) {\n        $p=$siblings[$tv];\n        $id=$p[\'mark\'][\'record_id\']??null;\n        $op=$p[\'operation\']??null;\n        $require(is_int($tv) && $tv>0 && $digest($hash) && !isset($seen[$hash])\n            && $digest($id) && $op===\'commercial-monitor-price-h\'.$tv.\'-\'.$id\n            && $digest($p[\'manifest_hash\']??null) && $digest($p[\'plan\'][\'target\']??null),\'binding\');\n        $seen[$hash]=true;\n        $paths[$tv]=$root.\'/\'.$op.\'/receipt.jsonl\';\n    }\n    $identity=static function(string $path,$file,array $before)use($require):void {\n        clearstatcache(true);\n        $require(realpath($path)===$path && is_file($path) && !is_link($path),\'path\');\n        $named=@lstat($path);\n        $open=fstat($file);\n        foreach ([\'dev\',\'ino\',\'size\',\'mtime\',\'ctime\',\'nlink\',\'mode\'] as $field) {\n            $require(($named[$field]??null)===$before[$field] && ($open[$field]??null)===$before[$field],\'identity\');\n        }\n    };\n    $locks=[];\n    $pins=[];\n    $verify=static function()use(&$locks,&$pins,$paths,$expected,$siblings,$identity,$require):void {\n        foreach ($paths as $tv=>$path) {\n            $file=$locks[$tv];\n            $size=$pins[$tv][\'size\'];\n            $identity($path,$file,$pins[$tv]);\n            $require(rewind($file),\'seek\');\n            $bytes=stream_get_contents($file,$size+1);\n            $require(is_string($bytes) && strlen($bytes)===$size && str_ends_with($bytes,"\\n")\n                && hash_equals($expected[$tv],hash(\'sha256\',$bytes)),\'digest\');\n            $pos=strrpos($bytes,"\\n",-2);\n            $tail=json_decode(substr($bytes,$pos===false?0:$pos+1),true,64,JSON_THROW_ON_ERROR);\n            $p=$siblings[$tv];\n            $posts=$tail[\'posts\']??null;\n            $post=is_array($posts) && count($posts)===1 ? array_values($posts)[0] : null;\n            $receipt=$post[\'receipt\']??null;\n            $require(($tail[\'operation\']??null)===$p[\'operation\']\n                && ($tail[\'manifest_hash\']??null)===$p[\'manifest_hash\']\n                && ($tail[\'complete\']??false)===true && ($post[\'state\']??null)===\'confirmed\'\n                && ($receipt[\'platform\']??null)===\'telegram\'\n                && ($receipt[\'body_photo_button_verified\']??null)===true\n                && ($receipt[\'existing_message_reused\']??null)===true\n                && ($receipt[\'text_sha256\']??null)===$p[\'plan\'][\'target\'],\'child\');\n            $identity($path,$file,$pins[$tv]);\n        }\n    };\n    try {\n        foreach ($paths as $tv=>$path) {\n            clearstatcache(true);\n            $require(realpath($path)===$path && is_file($path) && !is_link($path),\'path\');\n            $pin=@lstat($path);\n            $require(is_array($pin) && $pin[\'nlink\']===1 && $pin[\'size\']>=3 && $pin[\'size\']<=10000000,\'stat\');\n            $pins[$tv]=$pin;\n            $file=@fopen($path,\'rb\');\n            $require(is_resource($file),\'open\');\n            $locks[$tv]=$file;\n            $require(flock($file,LOCK_SH|LOCK_NB),\'busy\');\n            $identity($path,$file,$pin);\n        }\n        $verify();\n        try { return $action(); }\n        finally { $verify(); }\n    } finally {\n        foreach (array_reverse($locks) as $file) fclose($file);\n    }\n}\n\n// Only the established lock order. Never create a missing lock or journal.\nfunction priceOriginalSession(string $base,Closure $acquireCollector,Closure $use):mixed {\n    $spec=[\n        \'timer\'=>$base.\'/hotel-price-monitor/timer.lock\',\n        \'preparer\'=>$base.\'/hotel-price-monitor/journal-prepare.lock\',\n        \'parent\'=>$base.\'/channel-post-operations/monitor-price-after-collection-v1.jsonl\',\n    ];\n    $handles=[];$stats=[];\n    $validate=static function()use(&$handles,&$stats,$spec){\n        if(count($handles)!==3)return false;\n        foreach($spec as $name=>$file){\n            clearstatcache(true);\n            if(!is_resource($handles[$name])||realpath($file)!==$file || is_link($file))return false;\n            $open=fstat($handles[$name]);$named=lstat($file);\n            foreach([\'dev\',\'ino\',\'mode\',\'uid\',\'nlink\'] as $field){\n                if($open[$field]!==$stats[$name][$field]||($named[$field]??null)!==$open[$field])return false;\n            }\n        }\n        return true;\n    };\n    try{\n        foreach($spec as $name=>$file){\n            if($name===\'parent\')$collection=$acquireCollector();\n            clearstatcache(true);\n            monitor_price_require(realpath($file)===$file && is_file($file) && !is_link($file),\'missing_\'.$name);\n            $stat=lstat($file);\n            monitor_price_require($stat[\'nlink\']===1,\'invalid_\'.$name);\n            $stats[$name]=$stat;\n            $f=@fopen($file,$name===\'parent\'?\'r+b\':\'rb\');\n            monitor_price_require(is_resource($f),\'open_\'.$name);\n            $handles[$name]=$f;\n            monitor_price_require(flock($f,LOCK_EX|LOCK_NB),\'busy_\'.$name);\n        }\n        monitor_price_require($validate(),\'original_lock_changed\');\n        $result=$use($handles[\'parent\'],$spec[\'parent\'],$validate,$collection);\n        monitor_price_require($validate(),\'original_lock_changed\');\n        return $result;\n    }finally{\n        foreach(array_reverse($handles) as $f)if(is_resource($f))fclose($f);\n    }\n}\n\n// Library entry point for the existing authorized one-shot transport only.\n// No CLI, no remote access or token acquisition on include. No deployment.\nfunction priceOriginalOnlySession(array $binding):array {\n    $base=\'/var/www/anytoour/data\';\n    $pins=[\n        \'monitor-price-hook.php\'=>\'fec952eb4f402018001ba7108783c978569a62b3561bb0d6fee37afbb3c7d51a\',\n        \'hotel-price-timer-v1.php\'=>\'911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33\',\n        \'top500-daily-collector-v1.php\'=>\'9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5\',\n    ];\n    monitor_price_require(count($binding)===5 && ($binding[\'bundle_sha256\']??null)===hash_file(\'sha256\',__FILE__)\n        && ($binding[\'app_sha\']??null)===\'9f14b43662eb7b86af6ca4234e16c6c186f545f9\'\n        && ($binding[\'workflow_sha\']??null)===\'ab78e84ed8a4895d6c94cd950c053d119dc8b569\'\n        && preg_match(\'/^[a-f0-9]{64}$/D\',$binding[\'receipt_sha256\']??\'\')===1\n        && preg_match(\'/^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$/D\',$binding[\'handoff_updated_at\']??\'\')===1,\n        \'original_only_binding\');\n    $authority=Closure::fromCallable(\'hook_native_authority\');\n    hook_native_require_window($binding,$authority);\n    $prior=umask(0077);\n    try{\n        $acquire=static function()use($binding){\n            $started=time();\n            $raw=null;\n            $receipt=hook_native_receipt($binding[\'receipt_sha256\'],$started,true,$raw);\n            return [$started,$receipt,$raw];\n        };\n        return priceOriginalSession($base,$acquire,static function($parent,$path,$validate,$collection)use($base,$binding,$pins){\n            $locks=static function()use($base,$validate,$pins){\n                if(!$validate())return false;\n                foreach($pins as $name=>$hash){\n                    $script=$base.\'/www/anytoour.ru/data/\'.$name;\n                    if(realpath($script)!==$script||is_link($script)||hash_file(\'sha256\',$script)!==$hash)return false;\n                }\n                return true;\n            };\n            $expected=priceOriginalBatchProof();\n            $root=dirname($path);\n            $attempt=$root.\'/price-original-only-\'.$expected[\'settlement_binding\'][\'key\'].\'.json\';\n            monitor_price_require($locks() && !is_link($attempt) && !file_exists($attempt)\n                && fstat($parent)[\'size\']===$expected[\'parent_bytes\'],\'inspect_original_only_attempt\');\n            $before=monitor_hook_journal_generation($parent,$path);\n            $t=hrtime(true);\n            $history=monitor_hook_prepared_history($parent,$path,$pins[\'monitor-price-hook.php\'],$cursor);\n            if($history===null){\n                $cursor??=monitor_history_cursor();\n                monitor_price_require(monitor_history_scan($parent,$cursor,$t+90000000000),\'original_history_timeout\');\n                $history=monitor_history_result($cursor);\n            }\n            $elapsed=intdiv(hrtime(true)-$t,1000);\n            monitor_price_require($before!==null && $before===monitor_hook_journal_generation($parent,$path)\n                && $history[\'pin\'][\'bytes\']===$expected[\'parent_bytes\'] && $locks(),\'original_history_changed\');\n            $final=priceOriginalSiblings($root,$history[\'state\'],priceOriginalSiblingPins(),\n                static fn()=>priceRunBoundReconciliation($history,$binding,$locks,$parent,$collection));\n            return [\'key\'=>$final[\'price_original_settlement\'][\'key\'],\'siblings\'=>102,\'journal_us\'=>$elapsed,\n                \'parent_bytes\'=>fstat($parent)[\'size\'],\'provider_writes\'=>0,\'delivery_confirmed\'=>false];\n        });\n    }finally{umask($prior);}\n}\n')
+          REBUILD
+          printf '%s  %s\n' 55b2af2c79e3ee57e2d42b805756b2513c9b626f527a97448fe74d32e219a3df original-only.php | sha256sum --check --status
+          php -l original-only.php
+      - name: Check release, source receipt, lease and original outcomes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=pyatkoff/poisk-turov-test
+          app=pyatkoff/max-search-bot
+          test "$(date +%s)" -lt 1797726543
+          gh api "repos/$app/pulls/2174" | jq -e '.state=="open" and (.draft|not) and (.merged|not) and .auto_merge==null and .head.sha=="ae38b6f8133261e605a5033fb3048d0c05c8d7f0" and .base.sha=="63c80821a330427972292b92d6ae37fd2bcaa6de" and .user.id==226193297' >/dev/null
+          gh api "repos/$repo/pulls/5607" | jq -e '.state=="open" and (.draft|not) and (.merged|not) and .auto_merge==null and .head.sha=="7f0626fd92ecdf40f8fc7d7e206a96eca05a8368" and .base.sha=="5fdde16a3cc7e8636ecf71804c972704f3c281ac" and .user.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50551698810" | jq -e '.head_sha=="ae38b6f8133261e605a5033fb3048d0c05c8d7f0" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50551717274" | jq -e '.head_sha=="ae38b6f8133261e605a5033fb3048d0c05c8d7f0" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/runs/50552145322" | jq -e '.head_sha=="7f0626fd92ecdf40f8fc7d7e206a96eca05a8368" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/runs/50552145334" | jq -e '.head_sha=="7f0626fd92ecdf40f8fc7d7e206a96eca05a8368" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50553190485" | jq -e '.head_sha=="9f14b43662eb7b86af6ca4234e16c6c186f545f9" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50553190489" | jq -e '.head_sha=="9f14b43662eb7b86af6ca4234e16c6c186f545f9" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50554310808" | jq -e '.head_sha=="9f14b43662eb7b86af6ca4234e16c6c186f545f9" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/runs/50354069777" | jq -e '.head_sha=="ab78e84ed8a4895d6c94cd950c053d119dc8b569" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/runs/50354069786" | jq -e '.head_sha=="ab78e84ed8a4895d6c94cd950c053d119dc8b569" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/runs/50558880563" | jq -e '.head_sha=="b8c9f63eb5780508f93e2d214b0f9bda296706fd" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/jobs/156004585064" | jq -e '.run_id==50558880563 and .run_attempt==1 and .name=="read" and .conclusion=="success" and .head_sha=="b8c9f63eb5780508f93e2d214b0f9bda296706fd"' >/dev/null
+          test "$(gh api "repos/$repo/git/ref/heads/ops/price-hook-reviewed-pass-20261117" --jq .object.sha)" = "$GITHUB_SHA"
+          gh api "repos/$app/issues/comments/7320449705" | jq -e '.user.id==226193297 and .updated_at=="2026-12-06T17:31:13Z"' >/dev/null
+          gh api "repos/$app/issues/comments/7570766350" | jq -e '.user.id==226193297 and .updated_at=="2026-12-10T00:39:53Z"' >/dev/null
+          gh api "repos/$app/contents/deploy_status.json?ref=diagnostics" --jq .content | base64 -d | jq -e --arg head '9f14b43662eb7b86af6ca4234e16c6c186f545f9' '.schema==2 and .sha==$head and .run_id=="50553190489" and .install_attempt==1 and .repository_release.application_sha==$head and .repository_release.phase=="pending_terminal" and .repository_release.closure.recovery==null and .repository_release.closure.run_id=="50554310808"' >/dev/null
+          for state in in_progress queued waiting pending requested; do
+            for worker in "$app/actions/workflows/deploy.yml" "$repo/actions/workflows/346454799" "$repo/actions/workflows/441222060" "$repo/actions/workflows/346154114"; do
+              gh api "repos/$worker/runs?status=$state&per_page=5" | jq -e '.total_count == 0' >/dev/null
+            done
+          done
+          python3 - <<'ORIGINAL_ONLY'
+          """Single PRICE relay. Called only after the receipt, APP and queue checks."""
+          import json, os, re, subprocess, sys
+          from concurrent.futures import ThreadPoolExecutor
+          from urllib.error import HTTPError, URLError
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+          class RejectRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+          records = {
+              'main': ('poisk-turov-test/git/ref/heads/main', ('object',)),
+              'content': ('max-search-bot/issues/1566', ('updated_at',)),
+              'feed': ('max-search-bot/issues/comments/7029866773', ('body',)),
+              'handoff': ('max-search-bot/issues/comments/7336465222', ('user', 'updated_at', 'body')),
+          }
+          standing = bool(os.environ.get('PRICE_STANDING_SHA256'))
+          independent_records = ('main', 'feed') if standing else ('main', 'content', 'feed')
+          cache = {}
+
+          def read_record(name):
+              path, keys = records[name]
+              headers = {'Authorization': 'Bearer ' + os.environ['GH_TOKEN'],
+                         'Accept': 'application/vnd.github+json', 'Cache-Control': 'no-cache'}
+              if name in cache and cache[name][0]:
+                  headers['If-None-Match'] = cache[name][0]
+              request = Request('https://api.github.com/repos/pyatkoff/' + path, headers=headers)
+              try:
+                  with build_opener(RejectRedirect()).open(request, timeout=6) as response:
+                      limit = 1048576 if name == 'handoff' else 262144
+                      raw = response.read(limit + 1)
+                      if len(raw) > limit:
+                          raise ValueError('PRICE authority response exceeds its size limit')
+                      data = json.loads(raw)
+                      value = {key: data[key] for key in keys}
+                      if name == 'handoff':
+                          # Preserve the last permit and every standing FEED55 grant.
+                          # The publisher rejects malformed or duplicate grant lines.
+                          lines = value['body'].split('\n')
+                          permit_prefix = 'PRICE_NATIVE_POLICY ' if standing else 'PRICE_NATIVE_WINDOW '
+                          permit = next((line for line in reversed(lines)
+                                         if line.startswith(permit_prefix)), '')
+                          grants = [line for line in lines if line.startswith('PRICE_NATIVE_FEED55 ')] if standing else []
+                          value['body'] = '\n'.join([permit, *grants])
+                      cache[name] = response.headers.get('ETag'), value
+                      return value
+              except HTTPError as error:
+                  if error.code == 304 and name in cache:
+                      return cache[name][1]
+                  raise
+
+          # Runner-side only, following the original publisher's approved authority protocol.
+          import base64, hashlib, pathlib, shlex, time
+          from datetime import datetime
+          def need(test):
+              if not test:raise ValueError('rejected')
+          def digest(data):
+              return hashlib.sha256(data).hexdigest()
+
+          def verified(row, number, comment=None):
+              need(row['user']['id']==226193297 and row['user']['login']=='pyatkoff')
+              if comment is not None:
+                  need(row['issue_url']=='https://api.github.com/repos/pyatkoff/max-search-bot/issues/'+str(number) and row['id']==comment)
+              else:
+                  need(row['number']==number)
+              return row
+
+          def unexpired(spec):
+              need(spec['finished']<=time.time()<spec['deadline']==spec['finished']+600)
+
+          def setup():
+              extra={
+                 'slot':('issues/comments/6930365076',('id','user','updated_at','body','issue_url')),
+                 'app':('git/ref/heads/main',('object',)),
+                 'owner':('issues/1142',('user','number','updated_at','state','locked','comments')),
+                 'release':('issues/1122',('user','number','updated_at','state','locked','comments')),
+                 'exact':('issues/comments/7336465222',('id','user','body','updated_at','issue_url')),
+              }
+              for k,(p,fields) in extra.items():records[k]=('max-search-bot/'+p,fields)
+              records['feed']=(records['feed'][0],('user','body','id','updated_at'))
+              records['content']=(records['content'][0],('number','user','updated_at'))
+              need(not standing)
+          def read_group(pool,spec):
+              unexpired(spec)
+              keys=(*independent_records,'app','slot','owner','release')
+              rows=dict(zip(keys,pool.map(read_record,keys)))
+              need(rows['app']['object']['sha']==spec['binding']['app_sha'] and rows['main']['object']['sha']==spec['binding']['workflow_sha'])
+              slot=verified(rows['slot'],1122,6930365076)
+              need(slot['body']=='PR2175: установлено, выпуск свободен' and slot['updated_at']=='2026-12-19T23:35:42Z')
+              content=verified(rows['content'],1566)
+              need(content['updated_at']==spec['window']['content_issue_updated_at'])
+              for which,num,total,at in [('owner',1142,160,spec['issue_time']),('release',1122,1505,'2026-12-20T00:03:12Z')]:
+                  h=verified(rows[which],num)
+                  need(h['state']=='open' and not h['locked'] and h['comments']==total and h['updated_at']==at)
+              f=rows['feed']
+              need(f['user']['id']==226193297 and f['user']['login']=='pyatkoff' and f['id']==7029866773
+                  and f['updated_at']=='2026-11-20T08:11:29Z' and json.loads(f['body'])['state']=='FEED55_PERMIT_NONE')
+              return {'main':{'object':{'sha':rows['main']['object']['sha']}},'content':{'updated_at':content['updated_at']},'feed':{'body':f['body']}}
+
+          def lease(spec):
+              h=verified(read_record('exact'),1142,7336465222)
+              need(h['updated_at']==spec['binding']['handoff_updated_at'] and digest(h['body'].encode())==spec['body_sha256'])
+              line=[line for line in h['body'].split('\n') if line.startswith('PRICE_NATIVE_WINDOW ')][-1]
+              w=json.loads(line.removeprefix('PRICE_NATIVE_WINDOW '))
+              need(w==spec['window'] and type(w['provider_writes']) is int and w['provider_writes']==0
+                and int(datetime.fromisoformat(w['expires_at'].replace('Z','+00:00')).timestamp())==spec['deadline'])
+              unexpired(spec)
+              return {'user':{'id':226193297,'login':'pyatkoff'},'body':line,'updated_at':h['updated_at']}
+
+          def exchange(proc,pool,spec,source):
+              need(len(source)==1180226 and digest(source)==spec['binding']['bundle_sha256'])
+              unexpired(spec)
+              proc.stdin.write(source)
+              proc.stdin.flush()
+              order=('main','content','feed','handoff')
+              turn=0
+              while True:
+                  line=proc.stdout.readline(8192)
+                  if not line.startswith(b'PRICE_AUTHORITY_REQUEST '):break
+                  key=order[turn%4]
+                  need(line==('PRICE_AUTHORITY_REQUEST '+key+'\n').encode())
+                  if key=='main':group=read_group(pool,spec)
+                  answer=lease(spec) if key=='handoff' else group.pop(key)
+                  unexpired(spec)
+                  proc.stdin.write(json.dumps(answer,separators=(',',':')).encode()+b'\n')
+                  proc.stdin.flush()
+                  turn+=1
+              proc.stdin.close()
+              need(proc.stdout.read(1)==b'' and line.endswith(b'\n'))
+              status=proc.wait(timeout=20)
+              if status==2 and re.fullmatch(rb'PRICE_ORIGINAL_STOP [a-z_0-9]{1,96}\n',line):
+                  print(line.decode().strip(),flush=True)
+                  raise SystemExit(2)
+              need(status==0 and turn>=4 and turn%4==0 and line.startswith(b'PRICE_ORIGINAL_SESSION '))
+              row=json.loads(line.split(b' ',1)[1])
+              need(set(row)=={'key','siblings','provider_writes','delivery_confirmed','journal_us','parent_bytes'}
+                and row['key']==spec['window']['settlement_key'] and row['siblings']==102 and row['provider_writes']==0
+                and row['delivery_confirmed'] is False and row['parent_bytes']>20044721956 and row['journal_us']>=0)
+              print(line.decode().strip(),flush=True)
+
+          def run(spec,bridge):
+              setup()
+              source=pathlib.Path(os.environ['RUNNER_TEMP'],'original-only.php').read_bytes()
+              target=os.environ['DEPLOY_USER']+'@'+os.environ['DEPLOY_HOST']
+              temp=os.environ['RUNNER_TEMP']
+              ssh_options=['-i',temp+'/channel_key','-o','BatchMode=yes','-o','IdentitiesOnly=yes',
+                '-o','StrictHostKeyChecking=yes','-o','GlobalKnownHostsFile=/dev/null','-o','UserKnownHostsFile='+temp+'/channel_known_hosts',
+                '-o','ConnectTimeout=15','-o','ServerAliveInterval=20','-o','ServerAliveCountMax=2']
+              remote='exec timeout --kill-after=5 350 /usr/bin/php -d display_errors=0 -d log_errors=0 -r '+shlex.quote(bridge)
+              with ThreadPoolExecutor(max_workers=7) as pool:
+                  read_group(pool,spec)
+                  lease(spec)
+                  need(time.time()+180<spec['deadline'])
+                  with subprocess.Popen(['ssh',*ssh_options,target,remote],stdin=subprocess.PIPE,stdout=subprocess.PIPE) as proc:
+                      exchange(proc,pool,spec,source)
+
+          try:
+              run({'finished': 1797726123, 'deadline': 1797726723, 'parent': 'b8c9f63eb5780508f93e2d214b0f9bda296706fd', 'run': 50558880563, 'job': 156004585064, 'window': {'purpose': 'native-top500-price', 'receipt_sha256': '8c8e07cb812cb1f381a2e6cdaaed6bba1ba8b7a822d5e3ad9230aab1f723eb22', 'observer_run_id': 50558880563, 'content_issue_updated_at': '2026-12-10T01:42:15Z', 'workflow_sha': 'ab78e84ed8a4895d6c94cd950c053d119dc8b569', 'bundle_sha256': '55b2af2c79e3ee57e2d42b805756b2513c9b626f527a97448fe74d32e219a3df', 'app_sha': '9f14b43662eb7b86af6ca4234e16c6c186f545f9', 'settlement_key': '4a9f9b505c806336021666bd05e2fb9daa5c00cc4df3608ca572d19d70bd1d1d', 'publisher_sha256': 'd5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564', 'provider_writes': 0, 'expires_at': '2026-12-20T00:32:03Z'}, 'binding': {'workflow_sha': 'ab78e84ed8a4895d6c94cd950c053d119dc8b569', 'app_sha': '9f14b43662eb7b86af6ca4234e16c6c186f545f9', 'receipt_sha256': '8c8e07cb812cb1f381a2e6cdaaed6bba1ba8b7a822d5e3ad9230aab1f723eb22', 'bundle_sha256': '55b2af2c79e3ee57e2d42b805756b2513c9b626f527a97448fe74d32e219a3df', 'handoff_updated_at': '2026-12-20T00:23:29Z'}, 'issue_time': '2026-12-20T00:23:29Z', 'body_sha256': '29f54d0ff023526de93059cdb8260e3cfda794b81a6693b4295379d96390a9c8'},'declare(strict_types=1);\n// Only one stream, one immutable PHP module, no deployed files, no editor invocation.\nini_set(\'display_errors\',\'0\');\nini_set(\'log_errors\',\'0\');\numask(0077);\n$stage=null;\ntry {\n    if(PHP_SAPI!==\'cli\'||PHP_INT_SIZE!==8||!function_exists(\'fsync\')||!function_exists(\'proc_open\')||!class_exists(\'DOMDocument\'))\n        throw new RuntimeException(\'host_unsupported\');\n    $binding=json_decode(\'{"workflow_sha":"ab78e84ed8a4895d6c94cd950c053d119dc8b569","app_sha":"9f14b43662eb7b86af6ca4234e16c6c186f545f9","receipt_sha256":"8c8e07cb812cb1f381a2e6cdaaed6bba1ba8b7a822d5e3ad9230aab1f723eb22","bundle_sha256":"55b2af2c79e3ee57e2d42b805756b2513c9b626f527a97448fe74d32e219a3df","handoff_updated_at":"2026-12-20T00:23:29Z"}\',true,8,JSON_THROW_ON_ERROR);\n    $sha=\'55b2af2c79e3ee57e2d42b805756b2513c9b626f527a97448fe74d32e219a3df\';\n    if($binding[\'bundle_sha256\']!==$sha || time()>=1797726723)throw new RuntimeException(\'binding_expired\');\n    $stage=tmpfile();\n    if(!$stage || stream_copy_to_stream(STDIN,$stage,1180226)!==1180226 || !fflush($stage))throw new RuntimeException(\'transfer_incomplete\');\n    $path=stream_get_meta_data($stage)[\'uri\'];\n    if(realpath($path)!==$path || is_link($path) || (fileperms($path)&077)!==0 ||\n        lstat($path)[\'ino\']!==fstat($stage)[\'ino\'] || fstat($stage)[\'nlink\']!==1 || hash_file(\'sha256\',$path)!==$sha)\n        throw new RuntimeException(\'module_mismatch\');\n    require $path;\n    $result=priceOriginalOnlySession($binding);\n    if(($result[\'provider_writes\']??null)!==0 || ($result[\'siblings\']??null)!==102 ||\n        $result[\'key\']!==priceOriginalBatchProof()[\'settlement_binding\'][\'key\'] || $result[\'delivery_confirmed\']!==false)\n        throw new RuntimeException(\'inspect_original\');\n    echo "PRICE_ORIGINAL_SESSION ",json_encode($result,JSON_THROW_ON_ERROR),"\\n";\n} catch(Throwable $error) {\n    $reason=$error->getMessage();\n    if(!($error instanceof RuntimeException)||!preg_match(\'/\\A(?:host_|binding_|transfer_|module_|original_|hook_|inspect_|settlement_|check_|missing_|invalid_|busy_|open_|fresh_|terminal_|review_|price_)[a-z0-9_]{1,72}\\z/D\',$reason))\n        $reason=\'inspect_original\';\n    echo "PRICE_ORIGINAL_STOP ",$reason,"\\n";\n    exit(2);\n} finally {\n    if(is_resource($stage))fclose($stage);\n}\n')
+          except Exception:
+              print('PRICE_RECONCILIATION_REQUIRES_INSPECTION',flush=True)
+              raise SystemExit(1) from None
+          ORIGINAL_ONLY
+      - name: Remove runner-local staging
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/reviewed.php" "$RUNNER_TEMP/original-only.php"
