@@ -95,6 +95,25 @@ foreach([[$epoch+1,$epoch+2],[$epoch-5,$epoch-1],[$epoch-900,$epoch]] as [$start
 }
 $none=[];
 hmp_check(v2_hmp_statement_time($none,$epoch,$epoch+2)===$generated,'empty result time');
+// The installed PRICE worker calls payload directly, after fetch. It must
+// export the same observation as the public reader, even across a minute.
+$workerScope=array_replace($scope,['tourvisorHotelIds'=>[99991,99992]]);
+$local=v2_hmp_payload($workerScope,$winners,[],'2026-11-11 10:00:00','2026-11-11T10:00:11Z',true);
+$remote=v2_hmp_payload($workerScope,$timed,[],'2026-11-11 10:00:00',$generated,true);
+hmp_check($local['generatedAt']===$generated && $remote['generatedAt']===$generated
+    && $local['items'][0]['offers'][0]['recordId']===$timedOffer['recordId']
+    && strtotime($local['items'][0]['offers'][0]['expiresAt'])===$epoch+900
+    && strtotime($remote['items'][0]['offers'][0]['expiresAt'])===$epoch-2+900,
+    'same statement clock, preserve the earlier public expiry');
+foreach (['2026-11-11T09:59:59Z','2026-11-11T10:00:13Z'] as $finish) {
+    try { v2_hmp_payload($workerScope,$winners,[],'2026-11-11 10:00:00',$finish,true);
+        throw new LogicException('invalid worker time accepted');
+    } catch (RuntimeException $error) {hmp_check($error->getMessage()==='price_statement_clock_outside_read','reject clock skew');}
+}
+unset($near['price_read_started']);
+$nearLocal=v2_hmp_payload($workerScope,[$near],[],'2026-11-11 10:00:00','2026-11-11T10:00:11Z',true);
+hmp_check(strtotime($nearLocal['items'][0]['offers'][0]['expiresAt'])===$epoch+3,
+    'a slow fetch cannot restore an expired observation');
 $laterRow=$rows[0];$laterRow['observation_age_seconds']+=3600;
 $again=v2_hmp_offer($laterRow,'2026-11-11T11:00:00Z');
 hmp_check($offer['recordId']===$again['recordId'] && $again['ageSecondsAtExport']===$offer['ageSecondsAtExport']+3600,

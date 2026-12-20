@@ -180,6 +180,17 @@ function v2_hmp_offer(array $r, string $generatedAt): array
 
 function v2_hmp_payload(array $scope, array $rows, array $attempts, string $dbNow, string $generatedAt, bool $truncated, array $diagnostics = []): array
 {
+    // hook_retained_source calls payload directly after fetch. Read the
+    // statement time here too, without extending either export deadline.
+    if ($rows && !array_key_exists('price_read_started', $rows[0])) {
+        $finish = strtotime($generatedAt);
+        $epoch = (int)($rows[0]['price_statement_epoch'] ?? 0);
+        // The entire retained-source child is limited to 12 seconds.
+        if ($finish === false || $epoch <= 0 || $finish - $epoch > 12) {
+            throw new RuntimeException('price_statement_clock_outside_read');
+        }
+        $generatedAt = v2_hmp_statement_time($rows, $epoch, $finish);
+    }
     $byHotel = [];
     foreach ($rows as $r) $byHotel[(int)$r['hotel_id']][] = v2_hmp_offer($r,$generatedAt);
     $items = [];
