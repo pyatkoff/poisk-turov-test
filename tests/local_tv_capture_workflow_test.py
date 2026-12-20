@@ -251,6 +251,7 @@ class IdempotentSharedHelperDelivery(unittest.TestCase):
     The filesystem is real. Only the SSH transport is replaced. Hooks inject
     concurrency at actual read/rename boundaries; no delivery logic is copied.
     """
+    READER = "hotel-monitor-prices-v1.php"
     CALLERS = {
         "collect-anytour-tours.yml": ("db-v1.php", "price-segment-v1.php", "price-confidence-v1.php", "price-intelligence-v1.php", "hotel-monitor-prices-v1.php", "hotel-monitor-prices-read-v1.php"),
         "collect-hotel-details.yml": ("db-v1.php",),
@@ -361,8 +362,11 @@ finally:
             for name, body in wanted.items():
                 (sources / name).write_bytes(body)
                 (sources / name).chmod(0o644)
-                if initial != "missing":
-                    (data / name).write_bytes(body if initial == "same" else b"previous installed source")
+                current = "same" if name == self.READER else initial
+                if name == self.READER and initial.startswith("reader_"):
+                    current = initial.removeprefix("reader_")
+                if current != "missing":
+                    (data / name).write_bytes(body if current == "same" else b"previous installed source")
                     (data / name).chmod(0o644)
             for path in (site / "config.php", site / "api-v2.php", data / "supplier-owned.php"):
                 path.write_bytes(b"synthetic unrelated installed bytes")
@@ -431,6 +435,14 @@ finally:
                 # Only PRICE ships the monitor pair. Compare every other byte,
                 # including both local and remote path checks.
                 if workflow == "collect-anytour-tours.yml":
+                    guard = """        # A calculation can verify the PRICE reader but must never switch it.
+        reader = 'hotel-monitor-prices-v1.php'
+        if reader in names:
+            require(before[reader] is not None and before[reader][0] == wanted[reader],
+                    'price_reader_release_required')
+"""
+                    self.assertEqual((emitter.count(guard), remote.count(guard)), (1, 1))
+                    emitter, remote = emitter.replace(guard, ""), remote.replace(guard, "")
                     for prefix in ("v2/data/", ""):
                         extra = (f",\n         '{prefix}hotel-monitor-prices-v1.php', "
                                  f"'{prefix}hotel-monitor-prices-read-v1.php'")
@@ -466,7 +478,9 @@ finally:
                     self.assertEqual(results[0].returncode, 0, results[0].stderr)
                     self.assertTrue(reached)
                     receipt = json.loads(results[0].stdout.split("ANYTOUR_SHARED_HELPERS ", 1)[1])
-                    self.assertEqual(receipt, {"status": "delivered", "unchanged": [], "written": list(names)})
+                    self.assertEqual(receipt, {"status": "delivered",
+                        "unchanged": [n for n in names if n == self.READER],
+                        "written": [n for n in names if n != self.READER]})
                     for name in names:
                         key = "www/anytoour.ru/data/" + name
                         self.assertEqual(after[key][0], wanted[name])
@@ -476,6 +490,16 @@ finally:
                     self.assertEqual({key: value for key, value in before.items() if key not in allowed},
                                      {key: value for key, value in after.items() if key not in allowed})
                     self.assertFalse(any(".anytour-shared-" in key for key in after))
+
+    def test_calculation_never_installs_a_missing_or_different_reader(self):
+        for initial in ("reader_missing", "reader_different"):
+            results, audits, before, after, reached, _ = self.run_delivery(
+                "collect-anytour-tours.yml", initial=initial)
+            self.assertNotEqual(results[0].returncode, 0)
+            self.assertIn("price_reader_release_required", results[0].stdout)
+            self.assertFalse(reached)
+            self.assertEqual(after, before)
+            self.assertEqual(audits[0]["mutations"], [])
 
     def test_unsafe_last_target_or_parent_blocks_the_whole_preflight_without_any_mutation(self):
         for workflow in self.CALLERS:
@@ -542,7 +566,8 @@ finally:
                     # writes honestly; it must not manufacture bundle atomicity.
                     receipt = json.loads(results[0].stdout.split("ANYTOUR_SHARED_HELPERS ", 1)[1])
                     self.assertEqual(receipt["status"], "failed")
-                    self.assertTrue(set(names[:-1]).issubset(receipt["written"]))
+                    self.assertTrue((set(names[:-1]) - {self.READER}).issubset(receipt["written"]))
+                    self.assertNotIn(self.READER, receipt["written"])
                     for name in names[:-1]:
                         self.assertEqual(after["www/anytoour.ru/data/" + name][0], wanted[name])
 

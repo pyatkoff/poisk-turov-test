@@ -133,6 +133,16 @@ def fake_transport(tool: str, args: list[str]) -> int:
             else:
                 raise ValueError('remote command not allowed by offline double')
         return 0
+    if tool == 'scp' and recursive and args[-1] == 'fixture@offline.invalid:~/www/anytoour.ru/data/':
+        files = [repo / path for path in args[:-1]]
+        expected = set((repo/'v2/data').iterdir()) - {repo/scope.READER}
+        if len(files) != len(expected) or set(files) != expected:
+            raise ValueError('unexpected bootstrap data files')
+        target = remote / REGISTRY
+        record('data_copy', dependency_ready=target.is_file() and target.read_bytes() == (repo / REGISTRY).read_bytes())
+        for file in files:
+            shutil.copy2(file, remote / 'data' / file.name)
+        return 0
     if tool != 'scp' or len(args) != 2 or not args[1].startswith('fixture@offline.invalid:'):
         raise ValueError('unexpected SCP command')
     source = (repo / args[0]).resolve()
@@ -195,7 +205,9 @@ class BootstrapDeliveryTest(unittest.TestCase):
         for path in (HELPER, REGISTRY, *MONITOR_FILES):
             (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / path, self.repo / path)
-        self.remote.mkdir()
+        (self.remote / 'data').mkdir(parents=True)
+        self.reader = self.remote / 'data' / Path(scope.READER).name
+        shutil.copy2(ROOT / scope.READER, self.reader)
         (self.remote / 'config.php').write_text('offline fixture, not a configuration\n')
         binaries = self.directory / 'bin'
         binaries.mkdir()
@@ -256,7 +268,6 @@ class BootstrapDeliveryTest(unittest.TestCase):
         self.assertFalse(any(event['kind'] == 'schema_block_intercepted' for event in events))
 
     def test_missing_dependency_stays_unresolved(self):
-        (self.remote / 'data').mkdir()
         shutil.copy2(self.repo / HELPER, self.remote / 'data' / HELPER.name)
         self.assertEqual(self.read_delivered_identity(),
                          {'loaded': False, 'state': 'registry_unavailable', 'ids': []})
@@ -281,6 +292,31 @@ class BootstrapDeliveryTest(unittest.TestCase):
                          'files-only delivery attempted schema bootstrap or database diagnostics')
         self.assertIn('ANYTOUR_DATA_SCHEMA_SKIPPED', result.stdout)
         self.assertTrue(any(event['kind'] == 'file_readback_verified' for event in self.events()))
+
+    def test_bootstrap_never_replaces_price_reader(self):
+        installed = self.reader.stat()
+        for mode in ('schema', 'files-only'):
+            self.assertEqual(self.deliver(mode=mode).returncode, 0)
+            self.assertEqual(self.reader.stat().st_ctime_ns, installed.st_ctime_ns)
+        self.reader.write_bytes(b'foreign')
+        self.assertNotEqual(self.deliver().returncode, 0)
+        self.assertEqual(self.reader.read_bytes(), b'foreign')
+        self.reader.unlink()
+        self.assertNotEqual(self.deliver().returncode, 0)
+        self.assertFalse(self.reader.exists())
+
+    def test_price_reader_validation_has_no_transport(self):
+        for files in ([scope.READER], [scope.READER, scope.READER_TEST], list(scope.READER_CONTROL)):
+            self.assertEqual(scope.choose_scope('push', files)['mode'], 'validate-only')
+        for other in ['v2/data/db-v1.php', 'v2/data/schema-v1.sql', 'other']:
+            with self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push', [scope.READER,other])
+        with self.assertRaises(scope.ScopeError):
+            scope.choose_scope('push', [scope.READER], [scope.READER])
+        for step in ('Prepare SSH key', STEP):
+            self.assertIn('- name: '+step+"\n        if: steps.scope.outputs.mode != 'validate-only'", self.workflow().read_text())
+        self.assertNotEqual(self.deliver(mode='validate-only').returncode, 0)
+        self.assertEqual(self.events(), [])
 
     def test_invalid_scope_stops_before_transport(self):
         for mode in (None, '', 'unknown'):
