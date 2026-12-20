@@ -23,6 +23,17 @@ FILES_ONLY_PATHS = frozenset({
 })
 
 
+READER = 'v2/data/hotel-monitor-prices-v1.php'
+READER_TEST = 'tests/hotel-monitor-prices-smoke.php'
+READER_CONTROL = {
+    '.github/workflows/bootstrap-anytour-data.yml',
+    'scripts/deploy/anytour_data_bootstrap_scope.py',
+    'scripts/deploy/collect_anytour_shared_helpers.sh',
+    'tests/anytour_data_bootstrap_delivery_test.py',
+    'tests/local_tv_capture_workflow_test.py',
+    'tests/monitor_price_hook_workflow_test.py',
+}
+
 PRICE_FILES = {'v2/data/hotel-price-timer-v1.php', 'v2/data/top500-daily-collector-v1.php'}
 PRICE_RELEASE = PRICE_FILES | {
     '.github/workflows/bootstrap-anytour-data.yml',
@@ -89,6 +100,13 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
         return {'mode':'price-collector', 'reason':'price_timer_transition',
                 'changed_paths':len(changed), 'deleted_paths':0}
     need('v2/data/hotel-price-timer-v1.php' not in changed, 'unreviewed_timer_transition')
+    if READER in changed:
+        need(not deleted and changed <= {READER, READER_TEST}, 'mixed_monitor_transition')
+        return {'mode':'validate-only', 'reason':'price_reader_owned',
+                'changed_paths':len(changed), 'deleted_paths':0}
+    if not deleted and changed <= READER_CONTROL:
+        return {'mode':'validate-only', 'reason':'delivery_logic_only',
+                'changed_paths':len(changed), 'deleted_paths':0}
     files_only = not deleted and changed <= FILES_ONLY_PATHS
     return {'mode': 'files-only' if files_only else 'schema',
             'reason': 'delivery_inputs_only' if files_only else 'schema_or_unknown_input',

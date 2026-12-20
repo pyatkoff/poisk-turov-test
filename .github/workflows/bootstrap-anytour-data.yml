@@ -8,6 +8,7 @@ on:
       - '.github/workflows/bootstrap-anytour-data.yml'
       - 'tests/anytour_data_bootstrap_delivery_test.py'
       - 'scripts/deploy/anytour_data_bootstrap_scope.py'
+      - 'v2/data/hotel-monitor-prices-v1.php'
       - 'v2/data/top500-anex-priority-v1.php'
       - 'v2/data/top-hotels-v1.php'
       - 'app/integrations/anex-search-mapping-registry.php'
@@ -53,7 +54,15 @@ jobs:
         id: scope
         run: python3 scripts/deploy/anytour_data_bootstrap_scope.py
 
+      - name: Validate the isolated PRICE reader without deployment
+        if: steps.scope.outputs.mode == 'validate-only'
+        run: |
+          php -l v2/data/hotel-monitor-prices-v1.php
+          php tests/hotel-monitor-prices-smoke.php
+          python3 tests/anytour_data_bootstrap_delivery_test.py
+
       - name: Validate data tooling
+        if: steps.scope.outputs.mode != 'validate-only'
         env:
           BOOTSTRAP_MODE: ${{ steps.scope.outputs.mode }}
         shell: bash
@@ -76,6 +85,7 @@ jobs:
           echo "ANYTOUR_DATA_TOOLING_OK"
 
       - name: Prepare SSH key
+        if: steps.scope.outputs.mode != 'validate-only'
         env:
           KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
         shell: bash
@@ -92,6 +102,7 @@ jobs:
           ssh-keygen -y -f "$key" >/dev/null
 
       - name: Copy data tooling and verify installed files
+        if: steps.scope.outputs.mode != 'validate-only'
         env:
           HOST_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -128,7 +139,14 @@ jobs:
           # Install the unchanged MATCH dependency before its TOP500 consumers.
           ssh "${opts[@]}" "$remote" 'mkdir -p "$HOME/www/anytoour.ru/app/integrations"'
           scp "${opts[@]}" app/integrations/anex-search-mapping-registry.php "$remote:$root/app/integrations/"
-          scp "${opts[@]}" -r v2/data/. "$remote:$root/data/"
+          # PRICE owns this file. Keep its exact SHA in the readback below.
+          shopt -s dotglob nullglob
+          data_files=()
+          for entry in v2/data/*; do
+            if [[ "$entry" != v2/data/hotel-monitor-prices-v1.php ]]; then data_files+=("$entry"); fi
+          done
+          (( ${#data_files[@]} > 0 ))
+          scp "${opts[@]}" -r "${data_files[@]}" "$remote:$root/data/"
           sha256sum app/integrations/anex-search-mapping-registry.php v2/data/top500-anex-priority-v1.php \
             v2/data/price-observer-v1.php v2/data/top500-monthly-plan-v1.php \
             v2/data/top500-daily-collector-v1.php v2/data/hotel-monitor-prices-v1.php \

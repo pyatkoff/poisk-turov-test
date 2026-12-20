@@ -145,6 +145,11 @@ def deliver(payload):
         parents_stable()
         require({name: read_target(directory, name) for name in names} == before,
                 'shared_helper_inventory_changed')
+        # A calculation can verify the PRICE reader but must never switch it.
+        reader = 'hotel-monitor-prices-v1.php'
+        if reader in names:
+            require(before[reader] is not None and before[reader][0] == wanted[reader],
+                    'price_reader_release_required')
         after = {}
         for name in names:
             parents_stable()

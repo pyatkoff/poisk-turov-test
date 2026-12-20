@@ -460,6 +460,8 @@ class ExistingCollectorHook(unittest.TestCase):
                 destination = root / path; destination.parent.mkdir(parents=True, exist_ok=True)
                 source = origin / path.removeprefix('local-tv-source/')
                 shutil.copyfile(source, destination)
+            # The independent PRICE release owns this installed helper.
+            shutil.copyfile(root/'v2/data/hotel-monitor-prices-v1.php', installed/'data/hotel-monitor-prices-v1.php')
             calculation = root / CALC.relative_to(ROOT)
             shutil.copyfile(CALC, calculation)
             tour = root / TOUR_STAGE
