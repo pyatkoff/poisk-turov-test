@@ -1562,6 +1562,31 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertFalse(self.ssh_log.exists())
 
+    def test_original_only_settlement_cannot_publish_or_mask_next_standing_receipt(self):
+        step = 'Publish only from the verified native TOP500 receipt'
+        module = '55b2af2c79e3ee57e2d42b805756b2513c9b626f527a97448fe74d32e219a3df'
+        recovery = dict(bundle_sha256=module, publisher_sha256=self.bundle,
+                        settlement_key='8' * 64, observer_run_id=111, provider_writes=0)
+        policy = self.standing()
+        for when in (self.window(**recovery), self.window(**recovery, expires_at='2020-01-01T00:00:00Z')):
+            self.write_records(policy + '\n' + when)
+            for event in ('workflow_dispatch', 'schedule', 'workflow_run'):
+                with self.subTest(event=event, window=when):
+                    denied = self.run_step(step, RECEIPT_SHA256=self.receipt, GITHUB_EVENT_NAME=event)
+                    self.assertNotEqual(denied.returncode, 0)
+                    self.assertFalse(self.ssh_log.exists())
+                    self.assertFalse(self.diagnostic_log.exists())
+        fresh = 'd' * 64
+        digest = hashlib.sha256(policy.encode()).hexdigest()
+        result = self.run_step(step, RECEIPT_SHA256=fresh, GITHUB_EVENT_NAME='workflow_run',
+                               PRICE_STANDING_SHA256=digest,
+                               PRICE_STANDING_CUTOFF=str(int(datetime.now(timezone.utc).timestamp()) + 180))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        command = json.loads(self.ssh_log.read_text())[-1]
+        self.assertIn(f"--native-receipt '{fresh}' '{self.head}' '{digest}'", command)
+        self.assertNotIn(self.receipt, command)
+        self.assertNotIn(module, command)
+
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
         prior = 'fec952eb4f402018001ba7108783c978569a62b3561bb0d6fee37afbb3c7d51a'
         self.write_records(self.window(bundle_sha256=prior))
