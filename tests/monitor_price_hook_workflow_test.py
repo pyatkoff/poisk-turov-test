@@ -1133,6 +1133,59 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
 """)
         php.chmod(0o755)
 
+    def test_manager3_overlap_excludes_the_server_switch(self):
+        # Original run 50566948453, replayed at each phase without any remote call.
+        app, run = 'pyatkoff/max-search-bot', 50566948453
+        head = 'd86cbe86534dd11782c0df97ead0aa0c22556159'
+        path = '.github/workflows/manager3-ui-route.yml'
+        owner, repo = dict(login='pyatkoff', id=226193297), dict(full_name=app, id=1342493152)
+        row = dict(id=run, workflow_id=454798596, event='workflow_dispatch', path=path, head_sha=head,
+                   actor=owner, triggering_actor=owner, repository=repo, head_repository=repo,
+                   head_branch='main', status='in_progress', run_attempt=1, pull_requests=[],
+                   display_title='m3-ui:v2:publish:6930365076:2026-12-20T01:48:55Z')
+        prepare = dict(id=156029893815, name='prepare', run_id=run, run_attempt=1, head_sha=head,
+                       head_branch='main', status='in_progress', conclusion=None)
+        ok = dict(status='completed', conclusion='success')
+        ready = dict(prepare, **ok)
+        ui = dict(prepare, name='manager3-interface', id=156030139070)
+        switch = dict(number=5, name='Revalidate and switch the installed Manager3 interface',
+                      status='pending', conclusion=None)
+        before = dict(number=4, name='Recheck Manager3 admission before server access',
+                      status='in_progress', conclusion=None)
+        after = dict(before, number=6, name='Preserve the Manager3 result')
+        active = dict(ui, steps=[before, switch])
+        complete = dict(ui, steps=[dict(before, **ok), dict(switch, **ok), after])
+        def check(jobs, allowed, *, candidate=row, count=None, pin='58a5b774329e3f3fe692f79649dcb6b1b9a5a10a'):
+            self.ssh_log.unlink(missing_ok=True)
+            policy = self.standing()
+            self.write_records(policy)
+            records = json.loads(self.records.read_text())
+            records[f'repos/{app}/actions/runs?status=in_progress&per_page=100'] = dict(
+                total_count=1, workflow_runs=[candidate])
+            records[f'repos/{app}/contents/{path}?ref={head}'] = {'sha':pin}
+            records[f'repos/{app}/actions/runs/{run}/attempts/1/jobs?per_page=100'] = dict(
+                total_count=len(jobs) if count is None else count, jobs=jobs)
+            self.records.write_text(json.dumps(records))
+            result = self.run_step('Publish only from the verified native TOP500 receipt',
+                RECEIPT_SHA256=self.receipt, GITHUB_EVENT_NAME='workflow_run',
+                PRICE_STANDING_SHA256=hashlib.sha256(policy.encode()).hexdigest(),
+                PRICE_STANDING_CUTOFF=str(int(datetime.now(timezone.utc).timestamp()) + 45))
+            self.assertEqual(self.ssh_log.exists(), allowed, result.stdout + result.stderr)
+            self.assertEqual(result.returncode == 0, allowed)
+        check([prepare], True)
+        check([ready, active], True)
+        check([ready, complete], True)
+        check([ready, dict(ui, steps=[dict(before, **ok), dict(switch, status='in_progress')])], False)
+        check([ready, dict(ui, steps=[dict(before, **ok), dict(switch, status='completed', conclusion='failure'), after])], False)
+        check([ready, dict(ui, steps=[before])], False)
+        check([ready, dict(ui, steps=[before, switch, switch])], False)
+        check([prepare], False, count=2)
+        check([prepare], False, pin='0'*40)
+        check([dict(prepare, run_attempt=2)], False)
+        check([prepare], False, candidate=dict(row, actor=dict(owner,id=2)))
+        check([prepare], False, candidate=dict(row, display_title='other'))
+        check([prepare], False, candidate=dict(row, event='pull_request'))
+
     def test_native_dispatch_reuses_only_an_original_successful_main_job(self):
         self.env.update(GITHUB_EVENT_NAME='workflow_dispatch', RECEIPT_SHA256=self.receipt)
         prefix = 'repos/pyatkoff/poisk-turov-test/actions/'
@@ -1655,6 +1708,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         guard = dict(regression, id=47713867058, workflow_id=348353174,
                      path='.github/workflows/retired-domain-guard.yml')
         visual = dict(regression, id=48977882878, workflow_id=343986842, path=visual_path)
+        app2180 = 'd86cbe86534dd11782c0df97ead0aa0c22556159'
         app2168 = '4f02e22da0dc7528a08e77fd1c7c24baa098ec66'
         app2165 = '3fe22f63a9df461b62fffd77d3175a361ac9a338'
         observer_sha = '262a32293263964372d1e559d8c7cc9a3da0717f'
@@ -1692,7 +1746,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                     records[f'repos/{app}/contents/{source}?ref={installed_sha}'] = {'sha':digest}
             for ref, tree in (trees or {}).items():
                 records[f'repos/{app}/git/trees/{ref}'] = tree
-            for commit in (observer_sha, current_sha, app2066, app2086, app2093, app2165, app2168, *(trees or {})):
+            for commit in (observer_sha, current_sha, app2066, app2086, app2093, app2165, app2168, app2180, *(trees or {})):
                 records[f'repos/{app}/contents/{observer_path}?ref={commit}'] = {
                     'sha': 'ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39'}
             if blob_override:
@@ -1800,6 +1854,8 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         verify([dict(observed, head_sha=app2165)], True)
         verify([dict(observed, head_sha=app2165)], False, blob_override=(app2165, observer_path))
         # Only the exact release observer may use this reference.
+        verify([dict(observed, head_sha=app2180)], True)
+        verify([dict(observed, head_sha=app2180)], False, blob_override=(app2180, observer_path))
         installed_read = dict(observed, head_sha=app2168)
         verify([installed_read], True)
         verify([installed_read], False, blob_override=(app2168, observer_path))
@@ -1817,6 +1873,12 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             candidate = dict(sha=newer, truncated=False, tree=entries)
             return {app2168: dict(sha=app2168, truncated=False, tree=baseline),
                     newer: dict(candidate, **changes)}
+        extension = [directory('services','5'),directory('migrations','6')]
+        later = inventories(proposal+extension)
+        later[app2180] = dict(sha=app2180,truncated=False,tree=baseline+extension)
+        verify([newer_observer], True, trees=later)
+        later[newer]['tree'] = proposal+extension+[directory('other','7')]
+        verify([newer_observer], False, trees=later)
         trees = inventories(proposal)
         verify([newer_observer], True, trees=trees)
         verify([newer_observer], False, trees=trees, queued=[deployment])

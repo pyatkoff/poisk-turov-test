@@ -80,12 +80,20 @@ verify_app_blob() {
   verified_blobs[$key]="$actual"
 }
 verify_app_observer_tree() {
-  local sha="$1" reference=4f02e22da0dc7528a08e77fd1c7c24baa098ec66 ref
+  local sha="$1" reference=4f02e22da0dc7528a08e77fd1c7c24baa098ec66
   case "$sha" in
     # Compare UI-only successors to APP #2168. Prior reviewed
     # revisions remain exact matches after the observer blob check.
     "$reference"|3fe22f63a9df461b62fffd77d3175a361ac9a338|116957270e363507bd886cc73d6237c8302f07a7|d22a1902fcf3f9e7b86b7f43afa9a3b82307e878|9e48bd98ab02d90254e7eda15c5d337016fc5052|1ac8d1e730470dd1454a61ae138677706f82e75d|5e17cd16b5164a0f0263ee6a1a8f16f7aac27fb4|262a32293263964372d1e559d8c7cc9a3da0717f|ab78e8122c407a2dfde2f0140a35f4c0dc493d49) return 0 ;;
   esac
+  # #2180 changed services and migrations, but the observer and all
+  # executable tools are byte-identical. Accept only the reviewed roots.
+  local current=d86cbe86534dd11782c0df97ead0aa0c22556159
+  [[ "$sha" == "$current" ]] || same_app_runtime_tree "$reference" "$sha" ||
+    same_app_runtime_tree "$current" "$sha"
+}
+same_app_runtime_tree() {
+  local reference="$1" sha="$2" ref
   # The observer runs tools/release_ci_event.js. Retain all of tools,
   # .github, root files and module resolution paths in the comparison.
   for ref in "$reference" "$sha"; do
@@ -143,11 +151,47 @@ app_outside_install() {
         or (any(.jobs[]; .name == "deploy" and .status == "completed" and .conclusion == "success")
              and all(.jobs[]; .status == "completed" or .name == "verify")))' >/dev/null
 }
+# The only Manager3 step with server access is step 5. Re-read the first
+# attempt every time. A race with the switch still meets the journal flock
+# and second runtime check on the server. No grant is issued here.
+manager3_outside_switch() {
+  local run="$1" sha="$2" base=d86cbe86534dd11782c0df97ead0aa0c22556159
+  if [[ "$sha" != "$base" ]]; then
+    same_app_runtime_tree "$base" "$sha" || return 1
+  fi
+  gh api "repos/$app/actions/runs/$run/attempts/1/jobs?per_page=100" |
+    jq -e --argjson id "$run" --arg sha "$sha" '
+      def done: .status == "completed" and .conclusion == "success";
+      def waiting: (.status|IN("queued","waiting","pending")) and .conclusion == null;
+      def running: .status == "in_progress" and .conclusion == null;
+      def outside:
+        (.steps|type) == "array" and
+        (.steps|length) == ([.steps[].number]|unique|length) and
+        all(.steps[]; waiting or done or running) and
+        ([.steps[]|select(.number==4 and .name=="Recheck Manager3 admission before server access")] as $check |
+         [.steps[]|select(.number==5 and .name=="Revalidate and switch the installed Manager3 interface")] as $switch |
+         [.steps[]|select(.status=="in_progress")] as $active |
+         ($check|length)==1 and ($switch|length)==1 and ($active|length)==1 and
+         ($active[0]|running) and
+         ((($active[0].number|IN(1,2,3,4)) and ($switch[0]|waiting) and
+            (if $active[0].number==4 then ($check[0]|running) else ($check[0]|waiting) end))
+          or (($active[0].number|IN(6,7,13,14,15)) and ($check[0]|done) and ($switch[0]|done))));
+      (.jobs|type)=="array" and .total_count==(.jobs|length) and (.total_count|IN(1,2)) and
+      .total_count==([.jobs[].id]|unique|length) and
+      all(.jobs[]; .run_id==$id and .head_sha==$sha and .run_attempt==1 and .head_branch=="main"
+          and (.id|type=="number" and .>0 and .==floor)) and
+      ([.jobs[]|select(.name=="prepare")] as $pre |
+       [.jobs[]|select(.name=="manager3-interface")] as $ui |
+       ($pre|length)==1 and ($pre[0]|waiting or running or done) and
+       (if .total_count==1 then ($pre[0]|waiting or running)
+        else ($ui|length)==1 and ($pre[0]|done) and
+             ($ui[0]|waiting or (running and outside)) end))' >/dev/null
+}
 app_has_no_writers() {
   local runs="$1" checks workflow path sha blob run
   # Validate one complete status response before deriving immutable blob checks.
   # Empty output is valid only for an explicitly empty queue.
-  checks="$(jq -er --arg app "$app" '
+  checks="$(jq -er --arg app "$app" --arg state "$status" '
     # Pin the read-only CI observer and its JS dependencies to reviewed APP trees.
     def observer:
       .event == "workflow_run" and .workflow_id == 448821500
@@ -166,8 +210,17 @@ app_has_no_writers() {
       and .repository.id == 1342493152 and .head_repository.id == 1342493152
       and .actor.id == 226193297 and .triggering_actor.id == 226193297
       and (.head_sha | type == "string" and length == 40 and test("^[0-9a-f]{40}$"));
+    def manager3:
+      .workflow_id == 454798596 and .path == ".github/workflows/manager3-ui-route.yml"
+      and .head_branch == "main" and .event == "workflow_dispatch" and .run_attempt == 1
+      and .status == $state and (.status|IN("in_progress","queued","waiting","pending"))
+      and .pull_requests == [] and .repository.id == 1342493152 and .head_repository.id == 1342493152
+      and .actor.id == 226193297 and .triggering_actor.id == 226193297
+      and .actor.login == "pyatkoff" and .triggering_actor.login == "pyatkoff"
+      and (.head_sha|type == "string" and length == 40 and test("^[0-9a-f]{40}$"))
+      and (.display_title|test("^m3-ui:v2:(publish|restore|retire):6930365076:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"));
     def pr:
-      .workflow_id != 340734782 and
+      .workflow_id != 340734782 and .workflow_id != 454798596 and
       .event == "pull_request" and (.workflow_id | type == "number") and .workflow_id != 448821500
       and (.head_sha | type == "string" and test("^[0-9a-f]{40}$"))
       and (.pull_requests | type == "array" and length == 1)
@@ -189,11 +242,11 @@ app_has_no_writers() {
     and all(.workflow_runs[];
       (.id | type == "number" and . > 0 and . == floor)
       and .repository.full_name == $app and .head_repository.full_name == $app
-      and (pr or observer or locked_release) and channel_ci)
+      and (pr or observer or locked_release or manager3) and channel_ci)
     ) then
       if .total_count == 0 then ""
       else [.workflow_runs[] as $run
-        | ($run | if observer or locked_release then .head_sha else .head_sha, .pull_requests[0].base.sha end) as $ref
+        | ($run | if observer or locked_release or manager3 then .head_sha else .head_sha, .pull_requests[0].base.sha end) as $ref
         | [$run.workflow_id, $run.path, $ref, $run.id]]
         | unique[] | @tsv
       end
@@ -204,6 +257,7 @@ app_has_no_writers() {
   local -A pins=()
   while IFS=$'\t' read -r workflow path sha run; do
     case "$workflow:$path" in
+      454798596:.github/workflows/manager3-ui-route.yml) blob=58a5b774329e3f3fe692f79649dcb6b1b9a5a10a ;;
       340734782:.github/workflows/deploy.yml) blob=4c57d77bb2b4e1d9ea25dc89e428c2682089bb89 ;;
       448821500:.github/workflows/release-ci-observer.yml) blob=ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39 ;;
       340550044:.github/workflows/regression-tests.yml) blob=b7fe8ae9974e349ab413765b1f54f233c5cf98b9 ;;
@@ -218,6 +272,9 @@ app_has_no_writers() {
   # A linked PR may have advanced. Verify the run SHA and linked PR base.
   while IFS=$'\t' read -r workflow path sha run; do
     verify_app_blob "$path" "$sha" "${pins[$workflow]}" || return 1
+    if [[ "$workflow" = 454798596 ]]; then
+      manager3_outside_switch "$run" "$sha" || return 1
+    fi
     if [[ "$workflow" = 340734782 ]]; then
       app_outside_install "$run" "$sha" || return 1
     fi
