@@ -110,7 +110,7 @@ def publication():
     expiry, revision, bundle = sys.argv[1:]
     receipt = env.get('RECEIPT_SHA256', '')
     head = env.get('GITHUB_SHA', '')
-    current = '348237f72029d56310728c08f9f7344ce15304688b24bc2def80a6df0b87f21f'
+    current = 'd5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564'
     previous = 'fec952eb4f402018001ba7108783c978569a62b3561bb0d6fee37afbb3c7d51a'
     now = int(time.time())
     if not (env.get('GITHUB_RUN_ATTEMPT') == '1'
@@ -136,6 +136,131 @@ def publication():
             f"&& {{ {guard}; }} && env -u ANYTOUR_MONITOR_COLLECTION_STARTED_AT -u ANYTOUR_MONITOR_COLLECTOR_RUN_ID "
             f"/usr/bin/php {hook} --native-receipt '{receipt}' '{head}' '{revision}'")
 
+def cycle_metrics(row, digest):
+    """Report only receipt-bound measurements. No prior-cycle or MAX post credit."""
+    from datetime import datetime
+    def require(ok):
+        if not ok:
+            raise ValueError('inconsistent PRICE evidence')
+
+    def at(value):
+        stamp = datetime.fromisoformat(value)
+        require(stamp.tzinfo is not None)
+        return stamp
+
+    def count(value):
+        require(type(value) is int and value >= 0)
+        return value
+
+    native = row['native_receipt']
+    cycle = row['nightly_cycle']
+    key = native['collector_run_id']
+    require(re.fullmatch('native-top500:[0-9a-f]{64}', key) and re.fullmatch('[0-9a-f]{64}', digest))
+    require(native['receipt_sha256'] == cycle['native_receipt_sha256'] == digest
+            and key == cycle['collector_run_id']
+            and native['collection_started_at'] == cycle['collection_started_at'])
+    finish, start, end = map(at, (native['finished_at'], cycle['started_at'], row['completed_at']))
+    require(at(native['collection_started_at']) <= finish <= start <= end)
+    wait = (start - finish).total_seconds()
+    delivery = row['channel_delivery']
+    require(count(delivery['max']['post_writes']) == 0)
+    files = ('hotel-posts-telegram.xml', 'hotel-posts-max.xml', 'hotel-posts-all.xml')
+    # A batch receipt records the joint verification time, not each file's first read.
+    batches = []
+    observed = {name: [] for name in ('telegram', *files)}
+    for tv, value in delivery.get('telegram', {}).get('verified_at', {}).items():
+        require(int(tv) in delivery['telegram']['confirmed'])
+        instant = at(value)
+        require(start <= instant <= end)
+        observed['telegram'].append((instant - finish).total_seconds())
+    for batch in delivery.get('xml', {}).get('batches', []):
+        require(set(batch['files']) == set(files)
+                and all(re.fullmatch('[0-9a-f]{64}', v) for v in batch['files'].values()))
+        when = at(batch['at'])
+        require(start <= when <= end)
+        if batch.get('receipt_sha256') == digest:
+            require(set(batch['verified_at']) == set(files))
+            for name, value in batch['verified_at'].items():
+                instant = at(value)
+                require(start <= instant <= when)
+                observed[name].append((instant - finish).total_seconds())
+        if batch.get('receipt_sha256', digest) == digest:
+            batches.append((when - finish).total_seconds())
+    reasons = row['deferred_counts'] or {}
+    skips = dict(hold=count(row['held_pairs']), no_fresh=count(reasons.get('no_fresh_observation', 0)),
+                 expired=0, budget=0)
+    if cycle['state'] == 'budget_exhausted':
+        skips['budget'] = count(row['remaining_unscanned_pairs'])
+    for reason, n in reasons.items():
+        if 'expired' in reason:
+            skips['expired'] += count(n)
+    # TVIDs held by a channel are a separate set, never add them to pair totals.
+    expired = set()
+    for channel in ('telegram', 'xml'):
+        for tv, reason in (delivery.get(channel, {}).get('held') or {}).items():
+            if 'expired' in reason:
+                expired.add(tv)
+    metrics = dict(cycle=key, receipt=digest, start_s=wait, start_ok=wait < 600,
+                   journal_ms=row['timings_ms'].get('journal_prepared_read'),
+                   source_records=count(delivery['source_records']), skips=skips,
+                   expired_channel_tv=len(expired), xml_batch_last_s=max(batches, default=None),
+                   last_verified_s={k: max(v, default=None) for k,v in observed.items()},
+                   admitted=None, confirmed=None, fraction=None)
+    # Only a complete, separately verified destination ledger can supply this denominator.
+    times = dict.fromkeys(('telegram', 'max2', *files))
+    ledger = delivery.get('verified_destinations')
+    if ledger is not None:
+        require(ledger['receipt_sha256'] == digest and ledger['collector_run_id'] == key)
+        ids = ledger['admitted']
+        require(isinstance(ids, list) and all(type(i) is int and i > 0 for i in ids)
+                and len(ids) == len(set(ids)) <= metrics['source_records'])
+        admitted = set(ids)
+        done = set(admitted)
+        require(set(ledger['channels']) == set(times))
+        for channel, events in ledger['channels'].items():
+            checked = {}
+            for event in events:
+                tv = event['tv']
+                require(type(tv) is int and tv in admitted and tv not in checked
+                        and event['terms_verified'] is True and event['destination_verified'] is True
+                        and (channel != 'max2' or event['display_verified'] is True))
+                stamp = at(event['at'])
+                require(start <= stamp <= end)
+                checked[tv] = (stamp - finish).total_seconds()
+            done.intersection_update(checked)
+            if checked and checked.keys() == admitted:
+                times[channel] = max(checked.values())
+        metrics.update(admitted=len(ids), confirmed=len(done), fraction=len(done)/len(ids) if ids else None)
+    metrics['delivery_s'] = times
+    metrics['delivery_ok'] = {k: v < 1800 if v is not None else None for k, v in times.items()}
+    return metrics
+
+
+def report_cycle(line):
+    # Observability must never change the publisher's status or trigger a retry.
+    try:
+        metrics = cycle_metrics(json.loads(line.removeprefix('MONITOR_POST_FEED_RESULT=')),
+                                os.environ['RECEIPT_SHA256'])
+        print('PRICE_SLA_V1 ' + json.dumps(metrics, allow_nan=False, separators=(',', ':')), flush=True)
+        if os.environ.get('GITHUB_STEP_SUMMARY'):
+            with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as out:
+                print('### PRICE · ' + metrics['receipt'][:12], file=out)
+                print('| Этап | Секунды | Цель |\n|---|---:|---|', file=out)
+                for name, value in {'Старт': metrics['start_s'], **metrics['delivery_s']}.items():
+                    target = 600 if name == 'Старт' else 1800
+                    result = 'нет данных' if value is None else ('в срок' if value < target else 'просрочено')
+                    print(f'| {name} | {value if value is not None else "—"} | {result} |', file=out)
+                print('\nПоследняя подтверждённая проверка в секундах от сбора (частичное покрытие)\n',file=out)
+                for k,v in metrics['last_verified_s'].items():
+                    print(f"- {k} — {v if v is not None else 'нет данных'}",file=out)
+                print(f"\nTVID с просрочкой в каналах — {metrics['expired_channel_tv']}",file=out)
+                ratio = 'нет данных' if metrics['fraction'] is None else f"{metrics['confirmed']}/{metrics['admitted']}"
+                print(f"\nПодтверждено / допущено — {ratio}\n", file=out)
+                print(' · '.join(f'{k} {v}' for k, v in metrics['skips'].items()), file=out)
+    except Exception:
+        print('PRICE_SLA_UNAVAILABLE', file=sys.stderr)
+
+
 remote = publication()
 target = os.environ['DEPLOY_USER'] + '@' + os.environ['DEPLOY_HOST']
 temp = os.environ['RUNNER_TEMP']
@@ -143,6 +268,7 @@ ssh_options = ['-i', temp + '/channel_key', '-o', 'BatchMode=yes', '-o', 'Strict
                '-o', 'UserKnownHostsFile=' + temp + '/channel_known_hosts', '-o', 'ConnectTimeout=15',
                '-o', 'ServerAliveInterval=20', '-o', 'ServerAliveCountMax=3']
 readback_sha = '81b7973d5d53f31a7c34fcc4105433eff7077082094c0d8bea0a5f54b4428ca1'
+result_line = None
 output_lines = 0
 needs_readback = False
 prefix = 'PRICE_AUTHORITY_REQUEST '
@@ -154,6 +280,8 @@ with ThreadPoolExecutor(max_workers=len(independent_records)) as pool, subproces
         if not line.startswith(prefix):
             output_lines += 1
             if output_lines == 1 and len(line.encode()) <= 1048576:
+                if line.startswith("MONITOR_POST_FEED_RESULT="):
+                    result_line = line
                 needs_readback = needs_original_readback(line)
             print(line, end='', flush=True)
             continue
@@ -182,6 +310,8 @@ with ThreadPoolExecutor(max_workers=len(independent_records)) as pool, subproces
             raise SystemExit(1)
     child.stdin.close()
     status = child.wait()
+if output_lines == 1 and result_line is not None:
+    report_cycle(result_line)
 if status == 2 and output_lines == 1 and needs_readback:
     print('PRICE_TV1582_DIAGNOSTIC_EXIT=' + str(read_original_operation(target, ssh_options, readback_sha)),
           flush=True)

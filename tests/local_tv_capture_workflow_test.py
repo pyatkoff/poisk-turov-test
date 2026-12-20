@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import fnmatch
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -33,10 +34,18 @@ def file_identity(path):
     return tuple(getattr(value, field) for field in STAT_FIELDS)
 
 
+def include_calculation(text):
+    path = ROOT / 'scripts/deploy/price_calculation.sh'
+    pin = hashlib.sha256(path.read_bytes()).hexdigest()
+    marker = f'== {pin} ]] || exit 65\n          source "$worker"'
+    assert text.count(marker) == 1
+    return text.replace(marker, marker + '\n' + textwrap.indent(path.read_text(), ' '*10))
+
 def shared_helper_shell(workflow):
     """Read the real function and its call, including its exact source argv."""
     text = (ROOT / ".github/workflows" / workflow).read_text()
     if workflow == "collect-anytour-tours.yml":
+        text = include_calculation(text)
         path = "scripts/deploy/collect_anytour_shared_helpers.sh"
         include = f"          source {path}\n"
         if text.count(include) != 1:
@@ -210,6 +219,7 @@ class CopyOwnerPins(unittest.TestCase):
                              name + ": validation and production must use the same reviewed LOCAL source")
             live=text.split("  collect-production:\n",1)[1]
             if name == "collect-anytour-tours.yml":
+                live = include_calculation(live)
                 gate = ("if: (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' "
                         "&& inputs.native_receipt_sha256 == '')) && (steps.price_route.outputs.route == 'scheduled' "
                         "|| steps.price_route.outputs.route == 'backfill')")
@@ -225,6 +235,7 @@ class CopyOwnerPins(unittest.TestCase):
             for dependency in ("hotel-details-v1.php", "local-tv-catalog-v1.php"):
                 self.assertIn("local-tv-source/v2/data/"+dependency, live)
         tour=(ROOT / ".github/workflows/collect-anytour-tours.yml").read_text()
+        tour=include_calculation(tour)
         self.assertIn("local-tv-source/v2/data/price-observer-v1.php",tour)
         self.assertNotIn("            v2/data/price-observer-v1.php",tour)
         validation=tour.split("  validate:\n",1)[1].split("  collect-production:\n",1)[0]
