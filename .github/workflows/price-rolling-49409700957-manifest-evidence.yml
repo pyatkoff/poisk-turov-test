@@ -1,0 +1,227 @@
+name: PRICE source access after 49409700957 under both original locks
+on:
+  push:
+    branches: ['ops/price-pilot-sample-20261127']
+    paths: ['.github/workflows/price-rolling-49409700957-manifest-evidence.yml']
+permissions:
+  contents: read
+concurrency:
+  group: anytour-price-rollup-production
+  cancel-in-progress: false
+jobs:
+  reconcile:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e74f186cb8e0d3a05a2b5ad709e2109f42f0a7e3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Verify the saved checkpoint and bounded source return, without publishing
+        shell: bash
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          scratch=$(mktemp -d)
+          trap 'rm -f -- "$scratch/key" "$scratch/known_hosts"; rmdir -- "$scratch"' EXIT
+          [[ "$DEPLOY_USER" == anytoour && -n "$DEPLOY_KEY" && "$DEPLOY_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]+$ ]]
+          if [[ "$DEPLOY_KEY" == *'PRIVATE KEY'* ]]; then
+            printf '%s\n' "$DEPLOY_KEY" | tr -d '\r' > "$scratch/key"
+          else
+            printf '%s\n' "$DEPLOY_KEY" | base64 --decode > "$scratch/key"
+          fi
+          printf '%s %s\n' "$DEPLOY_HOST" 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXxjWqpuN07MTGcXrRnshpTX3KKK/wvQeaYl03RY8DA' > "$scratch/known_hosts"
+          ssh -4 -T -i "$scratch/key" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o ConnectTimeout=8 -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 \
+            -o UserKnownHostsFile="$scratch/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \
+            "$DEPLOY_USER@$DEPLOY_HOST" 'umask 077; exec python3 -B - 2026-12-20T09:30:00Z' <<'PRICE_RECONCILE'
+          """Incident 48704381162, independent access evidence after 49409700957. No apply mode."""
+          import datetime as dt
+          import fcntl
+          import hashlib
+          import sys
+          import types
+          import json
+          import os
+          import pathlib
+          import pwd
+          import re
+          import stat
+          import subprocess
+          import tempfile
+          
+          UTC = dt.timezone.utc
+          RELEASE = '83f83d59bf8a1a4db69b3f3bde92c1e79b23f380'
+          INCIDENT_START = dt.datetime.fromisoformat('2026-12-11T03:16:21+00:00')
+          INCIDENT_END = dt.datetime.fromisoformat('2026-12-11T03:20:19+00:00')
+          EARLIEST = dt.datetime.fromisoformat('2026-12-20T09:10:00+00:00')
+          LIMIT = dt.datetime.fromisoformat('2026-12-20T10:00:00+00:00')
+          ACCOUNT = pwd.getpwuid(os.getuid())
+          HOME_PATH = pathlib.Path(ACCOUNT.pw_dir)
+          STATE = HOME_PATH / '.anytour-price-result'
+          PACKAGE = STATE / 'releases' / RELEASE
+          PINS = {
+              'dispatcher': '3b92f39081be6f6f12523b6138297dc3384a14ac',
+              'digest': '41c3b9868fce6f036b24be5170ec9e3173388dc5',
+              'reader': 'd7c7a23d805110112569d4b2d5265f50f9a82678',
+          }
+          
+          
+          class ReadStopped(Exception):
+              pass
+          
+          
+          def check(condition, reason):
+              if not condition:
+                  raise ReadStopped(reason)
+          
+          
+          def read_file(path, limit, private=False):
+              with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+                  opened = os.fstat(stream.fileno())
+                  check(stat.S_ISREG(opened.st_mode) and opened.st_uid == os.getuid(), 'file_ownership')
+                  check(not private or stat.S_IMODE(opened.st_mode) == 0o600, 'private_file_mode')
+                  data = stream.read(limit + 1)
+                  named = path.lstat()
+                  fields = ('st_dev', 'st_ino', 'st_size', 'st_ctime_ns', 'st_mtime_ns')
+                  check(0 < len(data) <= limit and all(getattr(opened, key) == getattr(named, key) for key in fields), 'file_changed')
+                  return data
+          
+          
+          def pinned_file(path, blob):
+              content = read_file(path, 262144)
+              pin = hashlib.sha1(f'blob {len(content)}\0'.encode() + content).hexdigest()
+              check(pin == blob, 'source_pin_changed')
+              return content
+          
+          
+          def take_lock(path):
+              fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+              try:
+                  attrs = os.fstat(fd)
+                  named = path.lstat()
+                  check(stat.S_ISREG(attrs.st_mode) and attrs.st_uid == os.getuid()
+                        and attrs.st_ino == named.st_ino and attrs.st_dev == named.st_dev, 'lock_identity')
+                  fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                  return fd
+              except Exception:
+                  os.close(fd)
+                  raise
+          
+          
+          def now():
+              return dt.datetime.now(UTC)
+          
+          
+          def window(end, reserve=0):
+              check(EARLIEST <= now() < end - dt.timedelta(seconds=reserve) and end <= LIMIT, 'outside_read_window')
+          
+          
+          def checkpoint():
+              for path in (STATE, STATE / 'releases', PACKAGE):
+                  info = path.lstat()
+                  check(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid(), 'invalid_directory')
+              pinned_file(STATE / 'dispatch-rolling-price.sh', PINS['dispatcher'])
+              pinned_file(PACKAGE / 'rolling-digest.php', PINS['digest'])
+              reader = pinned_file(PACKAGE / 'rolling-publication.py', PINS['reader'])
+              host = pinned_file(PACKAGE / 'return-vps-host-key.pub', 'c69fdb118087b80ed4baf968a4bb7d9a49ec5cee').decode().strip()
+              check(re.fullmatch('ssh-ed25519 [A-Za-z0-9+/=]+',host), 'host_pin_changed')
+              check(read_file(STATE/'active-release',128,True)==(RELEASE+'\n').encode(), 'active_release_changed')
+              marker = read_file(STATE/'publication-pending',256,True)
+              check(marker == (RELEASE+' both 2026-12-11T03:18:28Z\n').encode(), 'incident_changed')
+              journal = read_file(STATE/'publication.json',262144,True)
+              check(hashlib.sha256(marker).hexdigest()=='9d8c89a78e3dd8fde9b79538719ce258f9176ed7b712b7e8bd6997213d332046'
+                    and hashlib.sha256(journal).hexdigest()=='428c42c04b05fec712b79fa3deba5420fdded3277ac26dbb6cc842560a047de6', 'checkpoint_changed')
+              return reader, host, marker, journal
+          
+          
+          def load_reader(reader):
+              price = types.ModuleType('pinned_rolling_price')
+              price.__file__ = str(PACKAGE / 'rolling-publication.py')
+              exec(compile(reader,price.__file__,'exec'),price.__dict__)
+              return price
+          
+          
+          def parse_manifest(price, day, candidate):
+              # Source watermark is a decimal string in the production protocol.
+              source = candidate['source']
+              stamp = dt.datetime.fromisoformat(candidate['generated_at'])
+              check(type(candidate['contract']) is int and candidate['contract']==1
+                    and candidate['date']==source['date']==day and stamp.tzinfo is not None
+                    and stamp <= now(), 'manifest_metadata_changed')
+              n, upper = source['observations'],source['upper_id']
+              check(type(n) is int and n>0 and isinstance(upper,str)
+                    and re.fullmatch('[1-9][0-9]{0,17}',upper) and int(upper)>=n, 'manifest_source_changed')
+              pair = price.snapshot_identity(candidate)
+              check(0 < pair['exact']['observations'] == pair['coarse']['observations'] <= n
+                    and all(v['groups'] > 0 for v in pair.values()), 'manifest_counts_changed')
+              return dict(day=day,status='current_manifest_only',generated_at=stamp.isoformat(),
+                          observations=n,upper_id=upper,exact=pair['exact'],coarse=pair['coarse'])
+          
+          
+          def read_sources(price, transfer, end):
+              rows = []
+              for day in ('2026-12-11','2026-12-12'):
+                  window(end,20)
+                  try:
+                      rows.append(parse_manifest(price, day, transfer.manifest(day)))
+                  except subprocess.CalledProcessError as error:
+                      message = (error.stderr or b'').lower()
+                      reasons = [('ssh_host_key_mismatch',rb'host key verification failed|identification has changed'),
+                                 ('ssh_auth_refused',rb'permission denied|authentication failed'),
+                                 ('ssh_network_timeout',rb'timed out|operation timeout'),
+                                 ('ssh_network_refused',rb'connection refused|no route to host|network is unreachable'),
+                                 ('ssh_connection_closed',rb'connection closed|connection reset|broken pipe'),
+                                 ('manifest_not_ready',rb'price_result_not_ready')]
+                      reason = next((name for name,pattern in reasons if re.search(pattern,message)), 'dependency_error')
+                      rows.append(dict(day=day,status=reason,dependency_exit=error.returncode))
+                      break
+                  except subprocess.TimeoutExpired:
+                      rows.append(dict(day=day,status='manifest_transfer_timeout'))
+                      break
+                  except (KeyError,ValueError,TypeError,RuntimeError,ReadStopped):
+                      rows.append(dict(day=day,status='manifest_contract_unconfirmed'))
+                      break
+              return rows
+          
+          
+          def inspect_access(end):
+              check(ACCOUNT.pw_name=='anytoour' and pathlib.Path.home()==HOME_PATH, 'unexpected_account')
+              window(end,40)
+              locks=[]
+              try:
+                  for name in ('dispatch.lock','publication.lock'):
+                      locks.append(take_lock(STATE/name))
+                  before=checkpoint()
+                  reader,host,marker,journal=before
+                  price=load_reader(reader)
+                  key=STATE/'return_ed25519'
+                  check(price.private_file(key), 'return_access_unavailable')
+                  with tempfile.TemporaryDirectory(prefix='price-source-read-',dir=STATE) as folder:
+                      known_hosts=pathlib.Path(folder)/'known_hosts'
+                      known_hosts.write_text(f'{price.VPS} {host}\n')
+                      rows=read_sources(price,price.Transfer(key,known_hosts),end)
+                  check(checkpoint()==before,'state_changed_during_read')
+                  window(end)
+                  return dict(release=RELEASE,marker_sha256=hashlib.sha256(marker).hexdigest(),
+                              journal_sha256=hashlib.sha256(journal).hexdigest(),source=rows,
+                              original_candidate_bound=False,read_at=now().isoformat(),server_writes=0)
+              finally:
+                  for f in reversed(locks):
+                      os.close(f)
+          
+          
+          if __name__=='__main__':
+              try:
+                  check(len(sys.argv)==2 and re.fullmatch(r'2026-12-20T\d\d:\d\d:\d\d(Z|\+00:00)',sys.argv[1]),'bad_expiry')
+                  info=inspect_access(dt.datetime.fromisoformat(sys.argv[1].replace('Z','+00:00')))
+              except ReadStopped as exc:
+                  raise SystemExit('PRICE_MANIFEST_STOP '+str(exc))
+              except BlockingIOError:
+                  raise SystemExit('PRICE_MANIFEST_STOP busy')
+              except Exception:
+                  raise SystemExit('PRICE_MANIFEST_STOP evidence_unavailable')
+              print('PRICE_MANIFEST_EVIDENCE '+json.dumps(info,sort_keys=True),flush=True)
+          PRICE_RECONCILE
