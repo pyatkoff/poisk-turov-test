@@ -246,6 +246,41 @@ class ExistingCollectorHook(unittest.TestCase):
         self.assertIn("'bundle_sha256'=>$publisher", registered)
         self.assertEqual(registered.count('verifyInstalledFiles($publisher);'), 2)
 
+    def test_calculation_checkout_excludes_tour_and_publisher_workers(self):
+        main = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
+        prefix, rest = main.split('\n  price-calculation:\n')
+        calc, tour = rest.split('\n  tour-maintenance:\n')
+        self.assertNotIn('PRICE_CALCULATION_FILES', prefix + tour)
+        self.assertNotIn('PRICE_CALCULATION_LOCAL', prefix + tour)
+        files = calc.split('      PRICE_CALCULATION_FILES: |\n')[1].split('      PRICE_CALCULATION_LOCAL:')[0]
+        paths = [line.strip() for line in files.splitlines()]
+        expected = ['/' + x for x in (PRICE_STAGE, SHARED_HELPERS, CALC.relative_to(ROOT).as_posix())]
+        expected += ['/' + x for x in re.findall(r'(?<!/)v2/data/[a-z0-9-]+\.php', CALC.read_text())]
+        self.assertCountEqual(paths, expected)
+        self.assertEqual(len(set(paths)), 12)
+        self.assertIn('      PRICE_CALCULATION_LOCAL: /v2/data/price-observer-v1.php\n', calc)
+        self.assertEqual(calc.count('actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803'), 2)
+        self.assertEqual(calc.count('persist-credentials: false'), 2)
+        for key in ('FILES', 'LOCAL'):
+            self.assertIn('          sparse-checkout-cone-mode: false\n'
+                          '          sparse-checkout: ${{ env.PRICE_CALCULATION_' + key + ' }}\n', calc)
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            for path in paths + ['/' + TOUR_STAGE, '/scripts/deploy/price_publication.sh']:
+                target = work / path[1:]
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / path[1:], target)
+            def git(*args, data=None):
+                subprocess.run(['git', *args], cwd=work, input=data, text=True, timeout=15, check=True)
+            git('init', '-q')
+            git('add', '.')
+            git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture')
+            git('sparse-checkout', 'set', '--no-cone', '--stdin', data='\n'.join(paths) + '\n')
+            actual = sorted('/' + x.relative_to(work).as_posix() for x in work.rglob('*')
+                            if x.is_file() and '.git' not in x.relative_to(work).parts)
+            self.assertEqual(actual, sorted(paths))
+
     def test_publisher_queue_is_independent_of_calculation_and_tours(self):
         source = with_worker((ROOT / '.github/workflows/collect-anytour-tours.yml').read_text(), CALC)
         top, jobs = source.split('\njobs:\n', 1)
