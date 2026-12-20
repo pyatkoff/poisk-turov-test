@@ -840,6 +840,23 @@ jobs:
       queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 65
+    # The shared steps are also used by tour-maintenance. Only the scheduled
+    # calculation defines these inputs. The tour job retains its full checkout.
+    env:
+      PRICE_CALCULATION_FILES: |
+        /scripts/deploy/price_calculation.sh
+        /scripts/deploy/price_rollup.sh
+        /scripts/deploy/collect_anytour_shared_helpers.sh
+        /v2/data/db-v1.php
+        /v2/data/price-segment-v1.php
+        /v2/data/price-confidence-v1.php
+        /v2/data/price-intelligence-v1.php
+        /v2/data/hotel-monitor-prices-v1.php
+        /v2/data/hotel-monitor-prices-read-v1.php
+        /v2/data/migrate-price-daily-exact-v1.php
+        /v2/data/rollup-price-daily-exact-v1.php
+        /v2/data/rollup-price-daily-v1.php
+      PRICE_CALCULATION_LOCAL: /v2/data/price-observer-v1.php
     steps: &maintenance_steps
       - name: Check maintenance handoff before checkout
         id: price_route
@@ -854,8 +871,12 @@ jobs:
             schedule:scheduled|workflow_dispatch:backfill) echo "route=$ROUTE" >> "$GITHUB_OUTPUT" ;;
             *) exit 1 ;;
           esac
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         if: (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '')) && (steps.price_route.outputs.route == 'scheduled' || steps.price_route.outputs.route == 'backfill')
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: ${{ env.PRICE_CALCULATION_FILES }}
       - name: Exact reviewed LOCAL observation hook
         if: (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '')) && (steps.price_route.outputs.route == 'scheduled' || steps.price_route.outputs.route == 'backfill')
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -863,6 +884,8 @@ jobs:
           ref: 4473719a21b10633fcdc506fb007ad3496282f4b
           path: local-tv-source
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: ${{ env.PRICE_CALCULATION_LOCAL }}
       - name: Prepare SSH key
         if: (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '')) && (steps.price_route.outputs.route == 'scheduled' || steps.price_route.outputs.route == 'backfill')
         env:
