@@ -85,7 +85,9 @@ try {
     $db->add(2,1589,130,50,'b',$day);
     $db->add(3,1589,160,50,'c',$day);
     $db->add(4,1589,180,50,'d',$day);
-    $db->add(5,143,15,129599,'old',$day);
+    // The PHP clock may cross a second while SQLite's fixture clock is frozen.
+    // The two-second step below must hit the exact 36-hour expiry boundary.
+    $db->add(5,143,15,129598,'old',$day);
     $db->add(6,143,23,2000,'other',$day);
     $db->add(7,228,1,129600,'expired',$day);
     foreach (["source='user_search'","departure_id=2","currency='USD'","adults=1","nights=15",
@@ -110,6 +112,7 @@ try {
         'latest observation displaces previous cheaper price');
     $db->add(5029,1589,110,4,'late',$day);
     check_offer($service->get('1589')['items'][0]['offers'][0]['price']==110,'late commit below head');
+    check_offer($service->get('143')['items'][0]['offers'][0]['price']==15,'fresh just before expiry');
     $db->now+=2;
     check_offer($service->get('143')['items'][0]['offers'][0]['price']==23,'expiry with no writes');
     $db->fail=true;
