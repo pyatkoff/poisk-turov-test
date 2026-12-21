@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+define('V2_OFFERS_CANDIDATE_DIR',realpath(__DIR__.'/../v2/data'));
 require_once __DIR__.'/../v2/data/published-hotels-monitor-v1.php';
 require_once __DIR__.'/../v2/data/top500-monthly-plan-v1.php';
 require_once __DIR__.'/../app/integrations/anex-search-mapping-registry.php';
@@ -16,7 +17,7 @@ check123(array_intersect($nativeOld,$ids)===[],'new123_already_in_native_input')
 $old=array_values(array_unique(array_merge(v2_collection_priority_hotel_ids($registry),v2_sites_hotel_monitor_ids_20261111(),v2_published_expansion20_monitor_ids_20261116(),v2_published_expansion32_monitor_ids_20261116(),v2_published_expansion217_monitor_ids_20261117())));
 $feed55Ids=v2_published_expansion55_monitor_ids_20261121();
 check123(count($feed55Ids)===55 && hash('sha256',implode(',',$feed55Ids))==='aa7bd86b8f24287033e557afcdf1167e27199e6ebfa5ff61ad4b3993885eff1c','production_feed55_exact_ids');
-$all=v2_all_hotel_monitor_input_ids($registry);check123(array_slice($all,0,count($old))===$old,'old_input_prefix');check123($all===array_values(array_unique(array_merge($old,$ids,$feed55Ids))),'exact_union');
+$all=v2_all_hotel_monitor_input_ids($registry);check123(array_slice($all,0,count($old))===$old,'old_input_prefix');check123($all===array_values(array_unique(array_merge($old,$ids,$feed55Ids,v2_offers_catalogue_monitor_ids()))),'exact_union');
 $base=[['id'=>200001,'country_id'=>4,'country_name'=>'Fixture','is_active'=>1]];
 $rows=array_map(static fn(int $id):array=>['id'=>$id,'country_id'=>$countries[$id],'country_name'=>'Fixture','is_active'=>1],$ids);
 $departures=array_map(static fn(int $id):array=>['departure_id'=>1,'country_id'=>$id,'is_active'=>1],array_values(array_unique(array_merge([4],array_values($countries)))));
@@ -39,7 +40,7 @@ $oldPlan=v2_append_published_hotel_monthly_plan($before,array_merge($base,$oldRo
 $combined=v2_append_published_hotel_monthly_plan($before,array_merge($base,$oldRows,$allRows),$departures,'2026-11-18',12,1,true);
 check123(array_slice($combined['targets'],0,count($oldPlan['targets']))===$oldPlan['targets'],'all_prior_native_targets_changed');
 // Synthetic ANEX identity fixture can overlap numerically; union must deduplicate, never infer a native binding.
-check123(count($all)===count(array_unique(array_merge($old,$ids,$feed55Ids))),'input_union_duplicates');
+check123(count($all)===count(array_unique(array_merge($old,$ids,$feed55Ids,v2_offers_catalogue_monitor_ids()))),'input_union_duplicates');
 $inactive=$allRows;$inactive[0]['is_active']=0;
 $held=v2_append_published_hotel_monthly_plan($before,array_merge($base,$inactive),$departures,'2026-11-18',12,1,true);
 check123($held['published_hotels']['cohorts'][$cohort]['searchable']===122,'inactive_admitted');
@@ -67,7 +68,8 @@ check123(str_contains($tour,'  v2/data/published-hotels-monitor-v1.php '.chr(92)
 $feed55Rows=array_map(static fn(int $id):array=>['id'=>$id,'country_id'=>4,'country_name'=>'Fixture new55','is_active'=>1],$feed55Ids);
 $feed55Cohort='published_expansion55_20261121';
 $nativeInputs=v2_all_hotel_monitor_input_ids($nativeRegistry);
-check123(array_slice($nativeInputs,-55)===$feed55Ids,'FEED55 appended after the native list');
+$historical=array_values(array_unique(array_merge($nativeOld,$ids,$feed55Ids)));
+check123(array_slice($nativeInputs,0,count($historical))===$historical && array_slice($historical,-55)===$feed55Ids,'FEED55 remains after previous native cohorts');
 $feed55Plan=v2_append_published_hotel_monthly_plan($before,array_merge($base,$oldRows,$allRows,$feed55Rows),$departures,'2026-11-18',12,1,true);
 check123($feed55Plan['published_hotels']['cohorts'][$feed55Cohort]['searchable']===55,'FEED55 all searchable with valid routes');
 check123(array_slice($feed55Plan['targets'],0,count($combined['targets']))===$combined['targets'],'FEED55 preserves previous target keys');
@@ -81,4 +83,33 @@ foreach($feed55Queue['targets'] as $target){
     $feed55Covered=array_merge($feed55Covered,$members);
 }
 check123(array_diff($feed55Ids,$feed55Covered)===[],'FEED55 all covered by queue');
+// The added roster is the TVID file, regardless of posts or a successful MATCH lookup.
+$catalogue=v2_offers_catalogue_monitor_ids();
+$additional=array_values(array_diff($catalogue,$historical));
+check123(count($catalogue)===1330 && count(array_unique($catalogue))===1330 && count($additional)===280,'catalogue_size');
+check123($nativeInputs===array_merge($historical,$additional),'catalogue_appended_once');
+check123(array_diff([143,228,516,877,1554,1654,2077,3726,3737],$additional)===[],'hotel_id_entry_coverage');
+$moreRows=array_map(static fn(int $id):array=>['id'=>$id,'country_id'=>4,'country_name'=>'Fixture','is_active'=>1],$additional);
+$allRowsWithOffers=array_merge($base,$oldRows,$allRows,$feed55Rows,$moreRows);
+$expandedPlan=v2_append_published_hotel_monthly_plan($before,$allRowsWithOffers,$departures,'2026-11-18',12,1,true);
+$offset=count($feed55Plan['targets']);
+check123(array_slice($expandedPlan['targets'],0,$offset)===$feed55Plan['targets'],'catalogue_preserves_started_targets');
+$added=[];
+foreach(array_slice($expandedPlan['targets'],$offset) as $target){
+    check123(count($target['hotel_ids'])<=30 && $target['departure_id']===1,'new_batch_contract');
+    foreach($target['hotel_ids'] as $id)$added[$id]=true;
+}
+check123(array_keys($added)===$additional,'all_new_ids_covered_no_repeat');
+$otherCity=[['departure_id'=>2,'country_id'=>4,'is_active'=>1]];
+$unrouted=v2_append_published_hotel_monthly_plan($before,$moreRows,$otherCity,'2026-11-18',12,1,true);
+check123($unrouted['published_hotels']['cohorts']['hotel_offers_1330_v1']['searchable']===0,'new_cohort_never_uses_another_city');
+$rotation=array_slice($expandedPlan['targets'],$offset,2);
+$rotation[]=$feed55Plan['targets'][0];
+$oldHotel=$rotation[2]['hotel_ids'][0];
+$oldAttempt=['target_key'=>$rotation[2]['target_key'],'status'=>'empty','started_epoch'=>$now-90000,'finished_epoch'=>$now-89000,'id'=>24];
+$rotate=v2_top500_monthly_queue($rotation,[$oldAttempt],$now,24,[$oldHotel]);
+check123($rotate['targets'][0]['target_key']===$rotation[0]['target_key'],'repeated_old_batch_cannot_starve_unvisited');
+$resume=array_replace($oldAttempt,['status'=>'timeout','started_epoch'=>$now-20,'search_id'=>87654]);
+$rotate=v2_top500_monthly_queue($rotation,[$resume],$now,24,[$oldHotel]);
+check123($rotate['targets'][0]['resume_search_id']===87654,'retained_search_first');
 echo "PUBLISHED_EXPANSION123_OK checks=$checks123 exact123 exact55 old_prefix_preserved supplier_calls=0 writes=0\n";

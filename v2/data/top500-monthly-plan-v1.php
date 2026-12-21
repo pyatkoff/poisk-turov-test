@@ -97,8 +97,13 @@ function v2_top500_monthly_queue(array $targets, array $attempts, int $now, int 
         }
         $due[] = $target;
     }
+    // Retained searches always come first. Once the offers roster is enabled,
+    // rotate all due batches by last attempt, even those without a historical post.
+    $rotate = $publishedHotelIds && function_exists('v2_offers_catalogue_monitor_ids')
+        && v2_offers_catalogue_monitor_ids()!==[];
     usort($due, static fn(array $a, array $b): int =>
         ((int)($b['resume_search_id'] !== null) <=> (int)($a['resume_search_id'] !== null))
+        ?: ($rotate ? ($a['_age'] <=> $b['_age']) : 0)
         ?: ((int)$b['_published'] <=> (int)$a['_published'])
         ?: ($a['_age'] <=> $b['_age']) ?: ($a['_order'] <=> $b['_order']));
     return ['targets'=>$due,'fresh'=>$fresh,'pending'=>count($due)+$deferred,'deferred'=>$deferred,'months'=>$months];

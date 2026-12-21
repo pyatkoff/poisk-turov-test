@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+define('V2_OFFERS_CANDIDATE_DIR',realpath(__DIR__.'/../v2/data'));
 require_once __DIR__.'/../v2/data/published-hotels-monitor-v1.php';
 require_once __DIR__.'/../v2/data/top500-monthly-plan-v1.php';
 require_once __DIR__.'/../app/integrations/anex-search-mapping-registry.php';
@@ -15,7 +16,7 @@ $registry=AnyTourAnexSearchMappingRegistry::fromRows($fixtureRows);
 $oldInput=array_values(array_unique(array_merge(v2_collection_priority_hotel_ids($registry),v2_sites_hotel_monitor_ids_20261111(),$old20)));
 $all=v2_all_hotel_monitor_input_ids($registry);
 check32(array_slice($all,0,count($oldInput))===$oldInput,'old_input_prefix_changed');
-check32($all===array_values(array_unique(array_merge($oldInput,$ids,v2_published_expansion217_monitor_ids_20261117(),v2_published_expansion123_monitor_ids_20261118(),v2_published_expansion55_monitor_ids_20261121()))),'all_input_union_changed');
+check32($all===array_values(array_unique(array_merge($oldInput,$ids,v2_published_expansion217_monitor_ids_20261117(),v2_published_expansion123_monitor_ids_20261118(),v2_published_expansion55_monitor_ids_20261121(),v2_offers_catalogue_monitor_ids()))),'all_input_union_changed');
 $countries=array_fill_keys($ids,8);$countries[548]=2;$countries[2947]=2;$countries[4032]=16;$countries[43675]=12;$countries[218]=1;$countries[63191]=9;
 check32(array_count_values($countries)===[2=>2,16=>1,12=>1,8=>26,1=>1,9=>1],'new32_country_scope_changed');
 $oldCountries=[88169=>2,547=>2,15774=>9,12125=>8,57335=>8,2480=>8,2417=>8,2418=>8,2468=>8,12127=>8,27481=>9,23289=>9,50262=>8,72939=>8,2489=>8,85417=>8,2466=>8,2460=>8,99713=>9,43676=>12];

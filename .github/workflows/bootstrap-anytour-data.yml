@@ -10,6 +10,10 @@ on:
       - 'scripts/deploy/anytour_data_bootstrap_scope.py'
       - 'v2/data/hotel-monitor-prices-v1.php'
       - 'v2/data/hotel-offers*'
+      - 'v2/data/top500-monthly-plan-v1.php'
+      - 'v2/data/published-hotels-monitor-v1.php'
+      - 'scripts/deploy/install_hotel_monitor.php'
+      - 'tests/hotel_monitor_release_test.py'
       - 'scripts/deploy/install_hotel_offers.php'
       - 'scripts/deploy/deliver_hotel_offers.py'
       - 'tests/hotel_offers_delivery_test.py'
@@ -29,7 +33,7 @@ on:
       operation:
         type: choice
         description: "Use hotel-offers-disable only for a verified installed release"
-        options: [bootstrap, hotel-offers-install, hotel-offers-disable]
+        options: [bootstrap, hotel-offers-install, hotel-offers-disable, hotel-offers-monitor, hotel-offers-hold]
         default: bootstrap
       reviewed_sha:
         type: string
@@ -58,6 +62,14 @@ jobs:
           php -l v2/data/hotel-offers-v1.php
           php tests/hotel-offers-smoke.php
           python3 tests/hotel_offers_delivery_test.py
+
+      - name: Verify the isolated monitor coverage offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l scripts/deploy/install_hotel_monitor.php
+          python3 tests/hotel_monitor_release_test.py
+          for task in tests/{published-*-monitor,top500-monthly-plan,top500-monthly-execution,hotel-price-timer}-smoke.php; do php "$task"; done
 
   bootstrap-data:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
@@ -105,6 +117,15 @@ jobs:
           python3 tests/hotel_offers_delivery_test.py
           python3 tests/anytour_data_bootstrap_delivery_test.py
 
+      - name: Validate monitor coverage before the approved dispatch
+        if: steps.scope.outputs.mode == 'hotel-offers-monitor' || steps.scope.outputs.mode == 'hotel-offers-hold'
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l scripts/deploy/install_hotel_monitor.php
+          python3 tests/hotel_monitor_release_test.py
+          for task in tests/{published-*-monitor,top500-monthly-plan,top500-monthly-execution,hotel-price-timer}-smoke.php; do php "$task"; done
+
       - name: Validate data tooling
         if: steps.scope.outputs.mode != 'validate-only' && !startsWith(steps.scope.outputs.mode, 'hotel-offers-')
         env:
@@ -146,7 +167,7 @@ jobs:
           chmod 600 "$key"
           ssh-keygen -y -f "$key" >/dev/null
 
-      - name: Deliver only the three hotel offers files or disable the verified entry point
+      - name: Deliver the selected hotel offers scope
         if: startsWith(steps.scope.outputs.mode, 'hotel-offers-')
         timeout-minutes: 18
         env:
