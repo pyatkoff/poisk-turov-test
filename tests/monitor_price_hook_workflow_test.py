@@ -146,6 +146,8 @@ class ExistingCollectorHook(unittest.TestCase):
         for unit in ('expiry', 'expiry-plan', 'expiry-transaction'):
             self.assertIn(f"/tools/direct_demand/operations/monitor-price-{unit}.php", paths)
             self.assertIn(f"php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-{unit}.php", validation)
+        for unit in ('queue', 'queue-integration', 'telegram-preflight'):
+            self.assertIn(f"php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-{unit}.php", validation)
         self.assertEqual(len(set(paths)), 23)
         xml_inputs = {
             'monitor-price-hotel-xml-evidence.json': '93502a6b6e95d318737e5b06e5defc1bcfab173ae2fef34c621a8d3fcf77f305',
@@ -198,8 +200,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = '4ddc6b868551a992dfefcb9a14e04ab8d0d254e4f0862de2338a482b2ea4a6ea'
-        self.assertEqual(source.count('ref: f295178ac14fb68ef2b6c60ecc78aa497d4812f5'), 2)
+        expected = '8a37d136258c39e49a274d1530c2e3d2d4f0d12692e766ab88a8dab42a977c80'
+        self.assertEqual(source.count('ref: 0226ac9cc9f53a03d81c29d68cf1a3d93db05ec8'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -248,6 +250,7 @@ class ExistingCollectorHook(unittest.TestCase):
             '97e86296658756fd2f2b38f3616c1d4c4dd3e019bca3c9f318657c4c7716f444',
             '7a5d6b34efe6f8a2ba12ccc6bfb472dcb5acdd742aa08922578f5af4ca8b372e',
             '4ddc6b868551a992dfefcb9a14e04ab8d0d254e4f0862de2338a482b2ea4a6ea',
+            '8a37d136258c39e49a274d1530c2e3d2d4f0d12692e766ab88a8dab42a977c80',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -1148,6 +1151,7 @@ class NativeWindowRouting(unittest.TestCase):
                ready.replace('{', '{"records": 1000,', 1)]
         for field, value in [('receipt_sha256', ''), ('workflow_sha', 'e'*40),
                              ('policy_sha256', 'e'*64), ('bundle_sha256', '97e86296658756fd2f2b38f3616c1d4c4dd3e019bca3c9f318657c4c7716f444'),
+                             ('bundle_sha256', '4ddc6b868551a992dfefcb9a14e04ab8d0d254e4f0862de2338a482b2ea4a6ea'),
                              ('snapshot_sha256', ''), ('records', 1042), ('offers', True),
                              ('unread', 900), ('calculation_ms', 600000)]:
             bad.append('PRICE_MINIMA_READY ' + json.dumps(dict(doc, **{field:value})) + '\n')
@@ -1180,6 +1184,7 @@ class NativeWindowRouting(unittest.TestCase):
         self.assertEqual((status, out), (0, 'snapshot=' + previous + '\n'))
         self.assertIn(f"""test "$installed_bundle" = '{earlier}'""", cmd)
         self.assertIn(f"""test "$installed_bundle" = '{self.bundle}'""", cmd)
+        self.assertNotIn('4ddc6b868551a992dfefcb9a14e04ab8d0d254e4f0862de2338a482b2ea4a6ea', cmd)
         self.assertEqual(cmd.count('--prepare-minima'), 1)
         self.assertNotIn('--native-receipt', cmd)
         status, cmd, _ = invoke('collect-production', token=previous)
@@ -1213,7 +1218,7 @@ class NativeWindowRouting(unittest.TestCase):
 
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = '4ddc6b868551a992dfefcb9a14e04ab8d0d254e4f0862de2338a482b2ea4a6ea'
+    bundle = '8a37d136258c39e49a274d1530c2e3d2d4f0d12692e766ab88a8dab42a977c80'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -1945,6 +1950,10 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         new_line, = [line for line in source.splitlines(keepends=True) if self.bundle in line]
         source = source.replace(new_line, '')
         verify(True, recipe=source)
+        verify(False, recipe=source.replace('4ddc6b868551a992dfefcb9a14e04ab8d0d254e4f0862de2338a482b2ea4a6ea', '0' * 64))
+        new_line, = [line for line in source.splitlines(keepends=True) if '4ddc6b868551a992dfefcb9a14e04ab8d0d254e4f0862de2338a482b2ea4a6ea' in line]
+        source = source.replace(new_line, '')
+        verify(True, recipe=source)
         verify(False, recipe=source.replace('7a5d6b34efe6f8a2ba12ccc6bfb472dcb5acdd742aa08922578f5af4ca8b372e', '0' * 64))
         new_line, = [line for line in source.splitlines(keepends=True) if '7a5d6b34efe6f8a2ba12ccc6bfb472dcb5acdd742aa08922578f5af4ca8b372e' in line]
         source = source.replace(new_line, '')
@@ -2153,7 +2162,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         self.assertFalse(self.ssh_log.exists())
 
     def test_retired_publisher_cannot_consume_a_new_window(self):
-        for retired in ('97e86296658756fd2f2b38f3616c1d4c4dd3e019bca3c9f318657c4c7716f444', '382f95bde9dfbb4a93f8054fec92f0cdbea680a69a9ca4179fec7554044352d9', 'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e', 'd5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564', '0' * 64):
+        for retired in ('4ddc6b868551a992dfefcb9a14e04ab8d0d254e4f0862de2338a482b2ea4a6ea', '97e86296658756fd2f2b38f3616c1d4c4dd3e019bca3c9f318657c4c7716f444', '382f95bde9dfbb4a93f8054fec92f0cdbea680a69a9ca4179fec7554044352d9', 'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e', 'd5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564', '0' * 64):
             self.write_records(self.window(bundle_sha256=retired))
             result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
             self.assertNotEqual(result.returncode, 0)
