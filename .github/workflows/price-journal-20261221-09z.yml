@@ -1,0 +1,1416 @@
+name: Read the original PRICE journal after the Telegram queue transfer
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-journal-20261221-09z.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: price-journal-20261221-09z
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ca4df36cb3694854f15387c1417ad4896421724d'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Authenticate the exact observer and its terminal publisher
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156337008061" | jq -e '.id==156337008061 and .run_id==50665300729 and .name=="read" and .head_sha=="e29e190afd5df1d6530b70c698871967a817c03a" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156319587943" | jq -e '.id==156319587943 and .run_id==50659728374 and .name=="read" and .head_sha=="20b0a82e9e4d88415834eef9277ebec1fcc61809" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156317142196" | jq -e '.id==156317142196 and .run_id==50658933916 and .name=="read" and .head_sha=="3f3ed4c13fe24ad79cbe009fd07f69b17738d0be" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156352267128" | jq -e '.id==156352267128 and .run_id==50670195680 and .name=="read" and .head_sha=="5e957a7daae9866698020059ca1e7257f4c7898b" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156353017008" | jq -e '.id==156353017008 and .run_id==50670434558 and .name=="native" and .head_sha=="859f6cb394eb9b0fc8c06b8cad69a36df5271045" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156368560876" | jq -e '.id==156368560876 and .run_id==50675321748 and .name=="collect-production" and .head_sha=="baa28ff4cef27a9c2d54dc89f8bd0733191ee14c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156381154292" | jq -e '.id==156381154292 and .run_id==50679352010 and .name=="read" and .head_sha=="60f51f85d9df276a7a9a5bf5e9582cd7f7bc7f88" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156398226321" | jq -e '.id==156398226321 and .run_id==50684769042 and .name=="read" and .head_sha=="597fd45c7511c62818b06871252b43beda34c292" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156413024531" | jq -e '.id==156413024531 and .run_id==50689436650 and .name=="read" and .head_sha=="578df6c43f69b0513cf0d6e184238fa50de92f28" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156433417165" | jq -e '.id==156433417165 and .run_id==50695876716 and .name=="read" and .head_sha=="5d502e73803a66358b7b20285e0746bdf3cdbec0" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156438007043" | jq -e '.id==156438007043 and .run_id==50697315480 and .name=="install" and .head_sha=="da4fb0ce5d051c6db2a439a32602701ae1e843cf" and .status=="completed" and .conclusion=="failure" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156451929791" | jq -e '.id==156451929791 and .run_id==50701724726 and .name=="read" and .head_sha=="03f1b8e31b2e7673387a56db22b2ce38ff382215" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156453878357" | jq -e '.id==156453878357 and .run_id==50702337685 and .name=="install" and .head_sha=="5699bb3818fe4d1e9eb575b4e5d204cdd745e55d" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156456904217" | jq -e '.id==156456904217 and .run_id==50703291640 and .name=="native" and .head_sha=="9dd90fe82413259948af20b0dd58eff654d67142" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156468778181" | jq -e '.id==156468778181 and .run_id==50707016235 and .name=="collect-production" and .head_sha=="199f5c4ce86ddb8f3ff2984899ae42f58d1c901d" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156479193981" | jq -e '.id==156479193981 and .run_id==50710341534 and .name=="read" and .head_sha=="d29613f27673cb548d4e3f3e839f514476e80afb" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156481924971" | jq -e '.id==156481924971 and .run_id==50711216884 and .name=="native" and .head_sha=="230852100fed3f3619edfac84e3e1df95926f3cf" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156488452554" | jq -e '.id==156488452554 and .run_id==50713258820 and .name=="collect-production" and .head_sha=="199f5c4ce86ddb8f3ff2984899ae42f58d1c901d" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156499900452" | jq -e '.id==156499900452 and .run_id==50716862208 and .name=="read" and .head_sha=="739f1abfa7381c21d9d95c5bc94da5d781da0906" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156516437539" | jq -e '.id==156516437539 and .run_id==50722081479 and .name=="read" and .head_sha=="2b219b3b6ceb8d641fea4f8c4b384ef496767fa3" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156518348143" | jq -e '.id==156518348143 and .run_id==50722687430 and .name=="install" and .head_sha=="35a984ab73c67133bd33e7ff4d9be7bf58a1f7d0" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156522378136" | jq -e '.id==156522378136 and .run_id==50723961075 and .name=="native" and .head_sha=="4f780c221103bf17cc9f1560fe53e32ba5c0481a" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156533922936" | jq -e '.id==156533922936 and .run_id==50727584233 and .name=="collect-production" and .head_sha=="0f806e4b10234497dbd33593c0b0c4342675a5ae" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156543763222" | jq -e '.id==156543763222 and .run_id==50730728667 and .name=="read" and .head_sha=="0ea3a326211158470b125ec72c7b81f9277c2936" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156547432980" | jq -e '.id==156547432980 and .run_id==50731870282 and .name=="native" and .head_sha=="47bdb9dfe8c3f63eb3538db9f14c82f8b68fd65b" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156556368566" | jq -e '.id==156556368566 and .run_id==50734696143 and .name=="collect-production" and .head_sha=="0f806e4b10234497dbd33593c0b0c4342675a5ae" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156567007539" | jq -e '.id==156567007539 and .run_id==50738157490 and .name=="read" and .head_sha=="fbe4b4aea32f690da927c48f64e4616c13b5e0f0" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156569410733" | jq -e '.id==156569410733 and .run_id==50738934219 and .name=="native" and .head_sha=="dc5b47d28de8e99d4165df06e9d89f49838c9cbe" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156579949467" | jq -e '.id==156579949467 and .run_id==50742220478 and .name=="collect-production" and .head_sha=="0f806e4b10234497dbd33593c0b0c4342675a5ae" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156589854183" | jq -e '.id==156589854183 and .run_id==50745373857 and .name=="read" and .head_sha=="226b576d9d8076aca506efe20000681a2db2023f" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156612256892" | jq -e '.id==156612256892 and .run_id==50752454521 and .name=="read" and .head_sha=="5c951ab84f4a1fff41d00ddd6244d4f493b10850" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156614708289" | jq -e '.id==156614708289 and .run_id==50753225586 and .name=="install" and .head_sha=="ec05fa6aba9308f173f4201ecdb1272634789a3b" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156619296080" | jq -e '.id==156619296080 and .run_id==50754659204 and .name=="native" and .head_sha=="5547fa5f54f1569aab3cc6891cf2174127809286" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156634781014" | jq -e '.id==156634781014 and .run_id==50759370646 and .name=="price-minima" and .head_sha=="cf24c366220c180ff8e9de1efcbb0f7116774c2f" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156639126919" | jq -e '.id==156639126919 and .run_id==50759370646 and .name=="collect-production" and .head_sha=="cf24c366220c180ff8e9de1efcbb0f7116774c2f" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156646064453" | jq -e '.id==156646064453 and .run_id==50762786177 and .name=="read" and .head_sha=="2806501b81287ad845cdf8a4e313c6334f681c18" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156651883830" | jq -e '.id==156651883830 and .run_id==50764538640 and .name=="native" and .head_sha=="ca4df36cb3694854f15387c1417ad4896421724d" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156666964560" | jq -e '.id==156666964560 and .run_id==50769033143 and .name=="price-minima" and .head_sha=="cf24c366220c180ff8e9de1efcbb0f7116774c2f" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156671407368" | jq -e '.id==156671407368 and .run_id==50769033143 and .name=="collect-production" and .head_sha=="cf24c366220c180ff8e9de1efcbb0f7116774c2f" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "cf24c366220c180ff8e9de1efcbb0f7116774c2f" ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156211765144" | jq -e '.id==156211765144 and .run_id==50625282761 and .name=="read" and .head_sha=="3a71146f6467fb8928b66b726bec66a886ad56fb" and .status=="completed" and .conclusion=="failure" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156212567499" | jq -e '.id==156212567499 and .run_id==50625551352 and .name=="read" and .head_sha=="0b92654aa75a344c26431a5bf0e3699c7ecdbd6a" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156228712456" | jq -e '.id==156228712456 and .run_id==50630739761 and .name=="read" and .head_sha=="701d212d2021e4394783b3f1d3aba4fb41811908" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156232876557" | jq -e '.id==156232876557 and .run_id==50632059623 and .name=="native" and .head_sha=="9424f1b390afb9d0d99e6373459508991be2065b" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156247995727" | jq -e '.id==156247995727 and .run_id==50636860267 and .name=="collect-production" and .head_sha=="ff0956179ca1594b040329e10271404712af1fc7" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156256950822" | jq -e '.id==156256950822 and .run_id==50639717557 and .name=="read" and .head_sha=="dde4e3c2ff64745b880119b00074fd55cc9b80db" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156257888739" | jq -e '.id==156257888739 and .run_id==50640024410 and .name=="native" and .head_sha=="4d5ef0f54e35bb45537779c8f005bfea81633d43" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156268126874" | jq -e '.id==156268126874 and .run_id==50643260742 and .name=="collect-production" and .head_sha=="ff0956179ca1594b040329e10271404712af1fc7" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156278133998" | jq -e '.id==156278133998 and .run_id==50646482872 and .name=="read" and .head_sha=="908158d4fdc0460f21a21b25aecbc36b88ae5372" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156288662155" | jq -e '.id==156288662155 and .run_id==50649838204 and .name=="read" and .head_sha=="91ec8c2650d91bbf4f47f2b964ebceeedc353162" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156293688084" | jq -e '.id==156293688084 and .run_id==50651445588 and .name=="read" and .head_sha=="643c8510baf8715bec84b8bac342c0ab233b4d69" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156296043204" | jq -e '.id==156296043204 and .run_id==50652195551 and .name=="native" and .head_sha=="4f853bbc45b75b1c2c6398cd32ad04aa59153e7c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156306268994" | jq -e '.id==156306268994 and .run_id==50655437306 and .name=="collect-production" and .head_sha=="baa28ff4cef27a9c2d54dc89f8bd0733191ee14c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)" == "$GITHUB_SHA" ]]
+      - name: Prepare unchanged server connection and host pin
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER'];assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35);matches=[]
+          for line in scan.stdout.splitlines():
+            f=line.split()
+            if len(f)<3 or f[0].startswith('#'):continue
+            try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+            except Exception:continue
+            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY
+
+      - name: Inspect files and compare original exports under shared locks
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          source_file="$RUNNER_TEMP/price-dec11-original.php"
+          cat > "$source_file" <<'EXACT_PHP'
+          <?php
+          declare(strict_types=1);
+
+          const OPS = '/var/www/anytoour/data/channel-post-operations';
+          const APP = '/var/www/anytoour/data/www/app.anytoour.ru';
+          const BUNDLE = '/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php';
+          const BUNDLE_SHA = '382f95bde9dfbb4a93f8054fec92f0cdbea680a69a9ca4179fec7554044352d9';
+
+          ini_set('display_errors','0');ini_set('log_errors','0');
+          const SOURCE='4d60aac3c29243c31b8eb4ff0e08fbd03038354990d45a161b16c95742e16352';
+          function requireRead(bool $condition, string $reason): void
+          {
+              if (!$condition) {
+                  throw new RuntimeException($reason);
+              }
+          }
+          function readJournalEnd(string $path, int $bound, array &$locks, ?int $expectedBytes = null, bool $tailOnly = false): array
+          {
+              requireRead(realpath($path) === $path && !is_link($path) && is_file($path), 'journal_path_changed');
+              $file = fopen($path, 'rb');
+              requireRead(is_resource($file), 'journal_open_refused');
+              $locks[] = $file;
+              requireRead(flock($file, LOCK_SH | LOCK_NB), 'journal_busy');
+              $before = fstat($file);
+              $named = lstat($path);
+              requireRead(is_array($before) && is_array($named) && $before['nlink']===1 && $before['size'] > 0, 'journal_stat_invalid');
+              requireRead($tailOnly || ($expectedBytes === null ? $before['size'] <= $bound : $before['size'] === $expectedBytes), 'journal_size_changed');
+              $offset = max(0, $before['size'] - $bound);
+              requireRead(fseek($file, $offset) === 0, 'journal_seek_failed');
+              $raw = stream_get_contents($file, $bound + 1);
+              requireRead(is_string($raw) && strlen($raw) === $before['size'] - $offset && str_ends_with($raw, "\n"), 'journal_read_incomplete');
+              clearstatcache(true, $path);
+              $after = fstat($file);
+              $namedAfter = lstat($path);
+              foreach (['dev', 'ino', 'size', 'mtime', 'ctime'] as $field) {
+                  requireRead(($after[$field] ?? null) === $before[$field] && ($named[$field] ?? null) === $before[$field]
+                      && ($namedAfter[$field] ?? null) === $before[$field], 'journal_identity_changed');
+              }
+              $withoutNewline = substr($raw, 0, -1);
+              $lastSeparator = strrpos($withoutNewline, "\n");
+              requireRead($offset === 0 || $lastSeparator !== false, 'journal_line_exceeds_bound');
+              $lastLine = substr($withoutNewline, $lastSeparator === false ? 0 : $lastSeparator + 1);
+              $state = json_decode($lastLine, true, 64, JSON_THROW_ON_ERROR);
+              requireRead(is_array($state), 'journal_record_invalid');
+              return ['record' => $state, 'tail_sha256' => hash('sha256', $lastLine . "\n"), 'read_sha256' => hash('sha256', $raw)];
+          }
+          function monitor_price_validate_text(string $text,array $price):void {
+              $o=$price['offer'];$normal=str_replace(["\u{00a0}","\u{202f}"],' ',$text);
+              $amount=number_format((float)$price['price'],(floor((float)$price['price'])===(float)$price['price'])?0:2,',',' ');
+              $amount=rtrim(str_contains($amount,',')?rtrim($amount,'0'):$amount,',');
+              $day=implode('.',array_reverse(explode('-',$o['departureDate'])));$n=$o['nights'];$night=$n>=11&&$n<=14?'ночей':($n%10===1?'ночь':(in_array($n%10,[2,3,4],true)?'ночи':'ночей'));
+              $block="💰 От $amount ₽ за двоих\n✈️ Вылет из Москвы $day · $n $night\n👥 2 взрослых\n🛏 ".$o['roomType']."\n🍽 ".monitor_price_meals()[$o['mealId']];
+              $closings=[
+                  140=>'✈️ Подберём категорию под состав семьи и рассчитаем тур в Golden Beach с перелётом на ваши даты.',
+                  386=>'✈️ Подберём категорию и расположение номера, рассчитаем тур с перелётом на ваши даты.',
+                  1033=>'✈️ Подберём семейный номер в Barut Hemera и рассчитаем тур с перелётом на ваши даты.',
+                  1095=>'✈️ Подберём тур в Side Star Resort с перелётом и подходящим номером. Рассчитаем полную стоимость на вашу семью.',
+                  8053=>'✈️ Подберём номер и питание, рассчитаем тур с перелётом на ваши даты.',
+                  33313=>'✈️ Подберём номер и питание в Sugar Marina Surf, рассчитаем тур с перелётом на ваши даты и состав семьи.',
+                  58987=>'✈️ Подберём номер и питание в Seashells, рассчитаем тур с перелётом на ваши даты.',
+              ];
+              $ctaCount=substr_count($normal,'Узнать стоимость тура')
+                  +substr_count($normal,'✈️ Подберём подходящий номер и рассчитаем тур с перелётом на ваши даты.');
+              $closingAllowed=true;
+              foreach($closings as $tv=>$closing){$n=substr_count($normal,$closing);$ctaCount+=$n;
+                  if($n>0&&(($price['tourvisor_hotel_id']??null)!==$tv||!str_ends_with($normal,"\n\n".$closing)))$closingAllowed=false;
+              }
+              monitor_price_require(preg_match('/\A✈️ Туры в [^\r\n]+\n/u',$normal)===1&&!preg_match('/с перел[её]том/u',explode("\n",$normal)[0])
+                  &&substr_count($normal,$block)===1&&substr_count($normal,'💰')===1&&$ctaCount===1&&$closingAllowed
+                  &&str_contains($normal,'Цена найдена мониторингом '),'monitor_text_conditions_mismatch');
+              monitor_price_require(mb_strlen($text,'UTF-8')>0&&strlen(mb_convert_encoding($text,'UTF-16LE','UTF-8'))/2<=1024,'monitor_caption_too_long');
+          }
+          function monitor_price_observation(array $snapshot,int $tourvisorId,int $now,bool $requireExportFresh=true):array {
+              monitor_price_require(($snapshot['format']??null)==='anytour-hotel-monitor-prices-v1'
+                  &&($snapshot['identityNamespace']??null)==='tourvisor'&&($snapshot['source']??null)==='scheduled_monitor'
+                  &&in_array($snapshot['observationWindowHours']??null,[24,36],true)&&($snapshot['supplierRequests']??null)===0&&($snapshot['writes']??null)===0
+                  &&($snapshot['timeBasis']??null)==='database-relative; stored observation timezone is not asserted','monitor_source_invalid');
+              // Keep the window recorded with each snapshot; new policy never extends an old receipt.
+              $maximumAge=$snapshot['observationWindowHours']*3600;
+              $source=parse_url((string)($snapshot['sourceUrl']??''));
+              monitor_price_require(is_array($source)&&($source['scheme']??'')==='https'&&($source['host']??'')==='anytoour.ru'
+                  &&($source['path']??'')==='/data/hotel-monitor-prices-read-v1.php'&&!isset($source['user'])&&!isset($source['pass'])&&!isset($source['port'])&&!isset($source['fragment']),'monitor_source_url_invalid');
+              $scope=$snapshot['scope']??[];$item=$snapshot['item']??[];$offers=$item['offers']??[];
+              monitor_price_require($tourvisorId>0&&in_array($tourvisorId,$scope['tourvisorHotelIds']??[],true)&&($item['tourvisorHotelId']??null)===$tourvisorId
+                  &&($item['state']??null)==='observed'&&count($offers)>=1&&count($offers)<=3,'monitor_identity_invalid');
+              monitor_price_require(($scope['departureId']??null)===1&&($scope['adults']??null)===2&&($scope['childrenCount']??null)===0
+                  &&($scope['currency']??null)==='RUB'&&($scope['nightsFrom']??null)===5&&($scope['nightsTo']??null)===14,'monitor_scope_invalid');
+              $generated=monitor_price_time($snapshot['generatedAt']??null);$previous=0.;$seen=[];
+              foreach($offers as $offer){
+                  $price=$offer['price']??null;$id=$offer['recordId']??null;
+                  monitor_price_require((is_int($price)||is_float($price))&&is_finite((float)$price)&&$price>0&&$price>=$previous
+                      &&abs($price*100-round($price*100))<0.00001&&is_string($id)&&preg_match('/\A[a-f0-9]{64}\z/D',$id)===1&&!isset($seen[$id]),'monitor_price_invalid');
+                  $previous=(float)$price;$seen[$id]=true;
+                  monitor_price_require(($offer['tourvisorHotelId']??null)===$tourvisorId&&($offer['departureId']??null)===1
+                      &&($offer['adults']??null)===2&&($offer['childrenCount']??null)===0&&($offer['currency']??null)==='RUB'
+                      &&is_int($offer['nights']??null)&&$offer['nights']>=5&&$offer['nights']<=14
+                      &&is_string($offer['tourId']??null)&&$offer['tourId']!==''&&is_string($offer['roomType']??null)&&trim($offer['roomType'])!==''
+                      &&isset(monitor_price_meals()[$offer['mealId']??0]),'monitor_terms_invalid');
+                  $day=$offer['departureDate']??'';
+                  monitor_price_require(is_string($day)&&preg_match('/\A\d{4}-\d{2}-\d{2}\z/D',$day)===1
+                      &&checkdate((int)substr($day,5,2),(int)substr($day,8,2),(int)substr($day,0,4))&&$day>=($scope['dateFrom']??'9999')&&$day<=($scope['dateTo']??''),'monitor_departure_invalid');
+                  foreach(['currentPriceVerified','fullPackagePriceVerified','availabilityVerified'] as $flag)monitor_price_require(($offer[$flag]??null)===false,'monitor_verification_claim_invalid');
+                  monitor_price_require(array_key_exists('fuelIncluded',$offer)&&$offer['fuelIncluded']===null
+                      &&($offer['source']??null)==='scheduled_monitor'&&($offer['priceKind']??null)==='listing_observation','monitor_price_basis_invalid');
+                  $age=$offer['ageSecondsAtExport']??null;$expiry=monitor_price_time($offer['expiresAt']??null);
+                  monitor_price_require(is_int($age)&&$age>=0&&$age<$maximumAge&&$generated<=$now+60&&$age+max(0,$now-$generated)<$maximumAge
+                      &&$expiry>=$generated&&$expiry-$generated<=min(900,$maximumAge-$age)&&(!$requireExportFresh||$expiry>$now),'monitor_price_expired');
+              }
+              $minimum=$offers[0];
+              return ['record_id'=>$minimum['recordId'],'tourvisor_hotel_id'=>$tourvisorId,'tour_id'=>$minimum['tourId'],'price'=>$minimum['price'],'currency'=>'RUB',
+                  'observed_at'=>gmdate('Y-m-d\TH:i:s\Z',$generated-$minimum['ageSecondsAtExport']),
+                  'price_basis'=>'scheduled_monitor_result','fuel_added_separately'=>false,'full_package_price_verified'=>false,'availability_verified'=>false,'offer'=>$minimum];
+          }
+          function monitor_price_require(bool $ok,string $reason):void {
+              if(!$ok)throw new RuntimeException($reason);
+          }
+          function monitor_price_time($value):int {
+              monitor_price_require(is_string($value)&&preg_match('/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\z/D',$value)===1,'monitor_time_invalid');
+              $time=strtotime($value);monitor_price_require($time!==false,'monitor_time_invalid');return $time;
+          }
+          function monitor_price_meals():array {return [2=>'Без питания',3=>'Завтраки',4=>'Завтрак и ужин',5=>'Полный пансион',7=>'Всё включено',9=>'Ультра всё включено'];}
+          function monitor_price_amount($price):string {return rtrim(rtrim(number_format((float)$price,2,'.',''),'0'),'.');}
+          function monitor_hook_telegram_redirect(int $hotelId): ?array {
+              $target = monitor_hook_transferred_telegram_target($hotelId);
+              return $target === null ? monitor_hook_legacy_telegram_redirect($hotelId) : [$target[0], $target[1]];
+          }
+          function monitor_hook_legacy_telegram_redirect(int $hotelId): ?array {
+              $redirects = [
+                  174 => ['https://t.me/any_toour/67', 'https://t.me/anytour/1792'],
+                  12107 => ['https://t.me/any_toour/556', 'https://t.me/anytour/809'],
+                  132 => ['https://t.me/any_toour/78', 'https://t.me/anytour/17'],
+                  469 => ['https://t.me/any_toour/12', 'https://t.me/anytour/19'],
+                  12111 => ['https://t.me/any_toour/24', 'https://t.me/anytour/23'],
+                  70048 => ['https://t.me/any_toour/523', 'https://t.me/anytour/37'],
+                  82606 => ['https://t.me/any_toour/248', 'https://t.me/anytour/48'],
+                  1344 => ['https://t.me/any_toour/411', 'https://t.me/anytour/82'],
+                  260 => ['https://t.me/any_toour/118', 'https://t.me/anytour/192'],
+                  415 => ['https://t.me/any_toour/472', 'https://t.me/anytour/1754'],
+                  2493 => ['https://t.me/any_toour/661', 'https://t.me/anytour/196'],
+                  3452 => ['https://t.me/any_toour/220', 'https://t.me/anytour/1148'],
+                  4181 => ['https://t.me/any_toour/555', 'https://t.me/anytour/204'],
+                  37668 => ['https://t.me/any_toour/66', 'https://t.me/anytour/402'],
+                  43676 => ['https://t.me/any_toour/642', 'https://t.me/anytour/414'],
+                  64895 => ['https://t.me/any_toour/49', 'https://t.me/anytour/993'],
+                  73974 => ['https://t.me/any_toour/207', 'https://t.me/anytour/455'],
+                  74503 => ['https://t.me/any_toour/146', 'https://t.me/anytour/474'],
+                  99713 => ['https://t.me/any_toour/641', 'https://t.me/anytour/483'],
+                  2458 => ['https://t.me/any_toour/686', 'https://t.me/anytour/1272'],
+              ];
+              return $redirects[$hotelId] ?? null;
+          }
+          function monitor_hook_transferred_telegram_target(int $hotelId): ?array {
+              static $targets = [
+                  106 => ['https://t.me/any_toour/468', 'https://t.me/anytour/928', 3734, 928],
+                  109 => ['https://t.me/any_toour/82', 'https://t.me/anytour/819', 3794, 819],
+                  111 => ['https://t.me/any_toour/134', 'https://t.me/anytour/1742', 4302, 1742],
+                  114 => ['https://t.me/any_toour/469', 'https://t.me/anytour/948', 3750, 948],
+                  125 => ['https://t.me/any_toour/77', 'https://t.me/anytour/852', 3795, 852],
+                  132 => ['https://t.me/any_toour/78', 'https://t.me/anytour/1793', 3576, 1793],
+                  133 => ['https://t.me/any_toour/735', 'https://t.me/anytour/867', 3796, 867],
+                  139 => ['https://t.me/any_toour/140', 'https://t.me/anytour/905', 3725, 905],
+                  140 => ['https://t.me/any_toour/209', 'https://t.me/anytour/949', 3751, 949],
+                  150 => ['https://t.me/any_toour/71', 'https://t.me/anytour/1034', 3771, 1034],
+                  195 => ['https://t.me/any_toour/617', 'https://t.me/anytour/952', 3752, 952],
+                  206 => ['https://t.me/any_toour/622', 'https://t.me/anytour/963', 3753, 963],
+                  218 => ['https://t.me/any_toour/673', 'https://t.me/anytour/579', 3673, 579],
+                  231 => ['https://t.me/any_toour/598', 'https://t.me/anytour/969', 3754, 969],
+                  232 => ['https://t.me/any_toour/55', 'https://t.me/anytour/831', 3872, 831],
+                  233 => ['https://t.me/any_toour/56', 'https://t.me/anytour/1099', 4284, 1099],
+                  237 => ['https://t.me/any_toour/46', 'https://t.me/anytour/1021', 3916, 1021],
+                  240 => ['https://t.me/any_toour/22', 'https://t.me/anytour/501', 3683, 501],
+                  241 => ['https://t.me/any_toour/21', 'https://t.me/anytour/968', 4294, 968],
+                  246 => ['https://t.me/any_toour/106', 'https://t.me/anytour/970', 3755, 970],
+                  247 => ['https://t.me/any_toour/206', 'https://t.me/anytour/889', 3797, 889],
+                  262 => ['https://t.me/any_toour/50', 'https://t.me/anytour/1080', 3904, 1080],
+                  264 => ['https://t.me/any_toour/103', 'https://t.me/anytour/1288', 4245, 1288],
+                  266 => ['https://t.me/any_toour/757', 'https://t.me/anytour/1003', 3757, 1003],
+                  267 => ['https://t.me/any_toour/109', 'https://t.me/anytour/1317', 4246, 1317],
+                  272 => ['https://t.me/any_toour/117', 'https://t.me/anytour/894', 3798, 894],
+                  278 => ['https://t.me/any_toour/105', 'https://t.me/anytour/1253', 4272, 1253],
+                  280 => ['https://t.me/any_toour/59', 'https://t.me/anytour/292', 3875, 292],
+                  287 => ['https://t.me/any_toour/95', 'https://t.me/anytour/964', 3799, 964],
+                  288 => ['https://t.me/any_toour/471', 'https://t.me/anytour/1128', 3772, 1128],
+                  293 => ['https://t.me/any_toour/83', 'https://t.me/anytour/249', 3713, 249],
+                  302 => ['https://t.me/any_toour/222', 'https://t.me/anytour/972', 3800, 972],
+                  310 => ['https://t.me/any_toour/11', 'https://t.me/anytour/1708', 4286, 1708],
+                  325 => ['https://t.me/any_toour/599', 'https://t.me/anytour/208', 3677, 208],
+                  352 => ['https://t.me/any_toour/346', 'https://t.me/anytour/540', 3681, 540],
+                  358 => ['https://t.me/any_toour/65', 'https://t.me/anytour/328', 3701, 328],
+                  371 => ['https://t.me/any_toour/80', 'https://t.me/anytour/1037', 3758, 1037],
+                  380 => ['https://t.me/any_toour/250', 'https://t.me/anytour/1572', 4279, 1572],
+                  381 => ['https://t.me/any_toour/13', 'https://t.me/anytour/1721', 4285, 1721],
+                  389 => ['https://t.me/any_toour/81', 'https://t.me/anytour/1105', 4268, 1105],
+                  393 => ['https://t.me/any_toour/85', 'https://t.me/anytour/1083', 3702, 1083],
+                  408 => ['https://t.me/any_toour/120', 'https://t.me/anytour/997', 3710, 997],
+                  416 => ['https://t.me/any_toour/42', 'https://t.me/anytour/1051', 3759, 1051],
+                  418 => ['https://t.me/any_toour/566', 'https://t.me/anytour/300', 3678, 300],
+                  435 => ['https://t.me/any_toour/96', 'https://t.me/anytour/906', 3726, 906],
+                  441 => ['https://t.me/any_toour/121', 'https://t.me/anytour/1001', 3801, 1001],
+                  454 => ['https://t.me/any_toour/62', 'https://t.me/anytour/956', 3784, 956],
+                  456 => ['https://t.me/any_toour/60', 'https://t.me/anytour/476', 3876, 476],
+                  462 => ['https://t.me/any_toour/195', 'https://t.me/anytour/1438', 4276, 1438],
+                  465 => ['https://t.me/any_toour/116', 'https://t.me/anytour/1052', 3760, 1052],
+                  466 => ['https://t.me/any_toour/473', 'https://t.me/anytour/925', 3736, 925],
+                  483 => ['https://t.me/any_toour/575', 'https://t.me/anytour/603', 3773, 603],
+                  497 => ['https://t.me/any_toour/597', 'https://t.me/anytour/1057', 3761, 1057],
+                  513 => ['https://t.me/any_toour/217', 'https://t.me/anytour/908', 3727, 908],
+                  599 => ['https://t.me/any_toour/839', 'https://t.me/anytour/995', 3802, 995],
+                  613 => ['https://t.me/any_toour/187', 'https://t.me/anytour/1709', 4267, 1709],
+                  632 => ['https://t.me/any_toour/928', 'https://t.me/anytour/955', 3803, 955],
+                  706 => ['https://t.me/any_toour/853', 'https://t.me/anytour/355', 3804, 355],
+                  713 => ['https://t.me/any_toour/297', 'https://t.me/anytour/731', 3774, 731],
+                  768 => ['https://t.me/any_toour/855', 'https://t.me/anytour/516', 3775, 516],
+                  932 => ['https://t.me/any_toour/574', 'https://t.me/anytour/1059', 3762, 1059],
+                  948 => ['https://t.me/any_toour/582', 'https://t.me/anytour/1087', 3763, 1087],
+                  949 => ['https://t.me/any_toour/438', 'https://t.me/anytour/1748', 4304, 1748],
+                  954 => ['https://t.me/any_toour/393', 'https://t.me/anytour/1055', 3805, 1055],
+                  955 => ['https://t.me/any_toour/392', 'https://t.me/anytour/1095', 3806, 1095],
+                  961 => ['https://t.me/any_toour/348', 'https://t.me/anytour/971', 3897, 971],
+                  964 => ['https://t.me/any_toour/259', 'https://t.me/anytour/1110', 3764, 1110],
+                  975 => ['https://t.me/any_toour/254', 'https://t.me/anytour/1131', 3765, 1131],
+                  996 => ['https://t.me/any_toour/325', 'https://t.me/anytour/1063', 3768, 1063],
+                  1013 => ['https://t.me/any_toour/591', 'https://t.me/anytour/920', 3766, 920],
+                  1014 => ['https://t.me/any_toour/345', 'https://t.me/anytour/1604', 3823, 1604],
+                  1015 => ['https://t.me/any_toour/368', 'https://t.me/anytour/1526', 3920, 1526],
+                  1026 => ['https://t.me/any_toour/263', 'https://t.me/anytour/676', 3922, 676],
+                  1032 => ['https://t.me/any_toour/387', 'https://t.me/anytour/1069', 3807, 1069],
+                  1033 => ['https://t.me/any_toour/212', 'https://t.me/anytour/698', 3888, 698],
+                  1035 => ['https://t.me/any_toour/185', 'https://t.me/anytour/610', 3785, 610],
+                  1055 => ['https://t.me/any_toour/419', 'https://t.me/anytour/1090', 3808, 1090],
+                  1067 => ['https://t.me/any_toour/273', 'https://t.me/anytour/1066', 3809, 1066],
+                  1074 => ['https://t.me/any_toour/189', 'https://t.me/anytour/232', 3676, 232],
+                  1096 => ['https://t.me/any_toour/302', 'https://t.me/anytour/743', 3885, 743],
+                  1100 => ['https://t.me/any_toour/173', 'https://t.me/anytour/1072', 3810, 1072],
+                  1105 => ['https://t.me/any_toour/349', 'https://t.me/anytour/1018', 3786, 1018],
+                  1142 => ['https://t.me/any_toour/343', 'https://t.me/anytour/1081', 3811, 1081],
+                  1143 => ['https://t.me/any_toour/235', 'https://t.me/anytour/738', 3889, 738],
+                  1149 => ['https://t.me/any_toour/741', 'https://t.me/anytour/890', 3887, 890],
+                  1151 => ['https://t.me/any_toour/152', 'https://t.me/anytour/1102', 3812, 1102],
+                  1196 => ['https://t.me/any_toour/440', 'https://t.me/anytour/860', 3891, 860],
+                  1221 => ['https://t.me/any_toour/238', 'https://t.me/anytour/1078', 3813, 1078],
+                  1246 => ['https://t.me/any_toour/351', 'https://t.me/anytour/885', 3892, 885],
+                  1257 => ['https://t.me/any_toour/251', 'https://t.me/anytour/865', 3886, 865],
+                  1258 => ['https://t.me/any_toour/280', 'https://t.me/anytour/418', 3893, 418],
+                  1260 => ['https://t.me/any_toour/548', 'https://t.me/anytour/288', 3703, 288],
+                  1273 => ['https://t.me/any_toour/355', 'https://t.me/anytour/1098', 3687, 1098],
+                  1313 => ['https://t.me/any_toour/329', 'https://t.me/anytour/1056', 4257, 1056],
+                  1334 => ['https://t.me/any_toour/169', 'https://t.me/anytour/664', 3814, 664],
+                  1336 => ['https://t.me/any_toour/453', 'https://t.me/anytour/1032', 3815, 1032],
+                  1354 => ['https://t.me/any_toour/197', 'https://t.me/anytour/453', 3894, 453],
+                  1362 => ['https://t.me/any_toour/191', 'https://t.me/anytour/950', 3909, 950],
+                  1402 => ['https://t.me/any_toour/312', 'https://t.me/anytour/1085', 3830, 1085],
+                  1420 => ['https://t.me/any_toour/540', 'https://t.me/anytour/769', 3890, 769],
+                  1421 => ['https://t.me/any_toour/552', 'https://t.me/anytour/1076', 3816, 1076],
+                  1429 => ['https://t.me/any_toour/285', 'https://t.me/anytour/1125', 3817, 1125],
+                  1433 => ['https://t.me/any_toour/350', 'https://t.me/anytour/1314', 3898, 1314],
+                  1439 => ['https://t.me/any_toour/300', 'https://t.me/anytour/954', 3688, 954],
+                  1451 => ['https://t.me/any_toour/151', 'https://t.me/anytour/702', 3787, 702],
+                  1456 => ['https://t.me/any_toour/362', 'https://t.me/anytour/919', 3895, 919],
+                  1494 => ['https://t.me/any_toour/361', 'https://t.me/anytour/647', 4159, 647],
+                  1569 => ['https://t.me/any_toour/571', 'https://t.me/anytour/674', 3884, 674],
+                  1588 => ['https://t.me/any_toour/257', 'https://t.me/anytour/1279', 4269, 1279],
+                  1649 => ['https://t.me/any_toour/369', 'https://t.me/anytour/882', 3919, 882],
+                  1659 => ['https://t.me/any_toour/165', 'https://t.me/anytour/1350', 4247, 1350],
+                  1702 => ['https://t.me/any_toour/515', 'https://t.me/anytour/953', 3910, 953],
+                  1715 => ['https://t.me/any_toour/170', 'https://t.me/anytour/1416', 4274, 1416],
+                  1716 => ['https://t.me/any_toour/371', 'https://t.me/anytour/1250', 3921, 1250],
+                  1959 => ['https://t.me/any_toour/470', 'https://t.me/anytour/526', 3831, 526],
+                  1960 => ['https://t.me/any_toour/203', 'https://t.me/anytour/578', 3788, 578],
+                  1963 => ['https://t.me/any_toour/64', 'https://t.me/anytour/587', 3901, 587],
+                  1972 => ['https://t.me/any_toour/391', 'https://t.me/anytour/316', 3715, 316],
+                  2015 => ['https://t.me/any_toour/261', 'https://t.me/anytour/1640', 4280, 1640],
+                  2435 => ['https://t.me/any_toour/710', 'https://t.me/anytour/1256', 4240, 1256],
+                  2436 => ['https://t.me/any_toour/670', 'https://t.me/anytour/1309', 4296, 1309],
+                  2457 => ['https://t.me/any_toour/719', 'https://t.me/anytour/1265', 4242, 1265],
+                  2470 => ['https://t.me/any_toour/658', 'https://t.me/anytour/914', 3728, 914],
+                  2490 => ['https://t.me/any_toour/685', 'https://t.me/anytour/912', 3877, 912],
+                  2493 => ['https://t.me/any_toour/661', 'https://t.me/anytour/1797', 3585, 1797],
+                  2514 => ['https://t.me/any_toour/429', 'https://t.me/anytour/1058', 3848, 1058],
+                  2588 => ['https://t.me/any_toour/689', 'https://t.me/anytour/346', 3716, 346],
+                  2651 => ['https://t.me/any_toour/424', 'https://t.me/anytour/605', 3925, 605],
+                  2673 => ['https://t.me/any_toour/425', 'https://t.me/anytour/1534', 3926, 1534],
+                  3405 => ['https://t.me/any_toour/158', 'https://t.me/anytour/1760', 74, 1760],
+                  3415 => ['https://t.me/any_toour/258', 'https://t.me/anytour/755', 3789, 755],
+                  4060 => ['https://t.me/any_toour/289', 'https://t.me/anytour/916', 3820, 916],
+                  4074 => ['https://t.me/any_toour/497', 'https://t.me/anytour/1724', 4283, 1724],
+                  4091 => ['https://t.me/any_toour/264', 'https://t.me/anytour/1092', 3769, 1092],
+                  4181 => ['https://t.me/any_toour/555', 'https://t.me/anytour/1798', 3588, 1798],
+                  4270 => ['https://t.me/any_toour/857', 'https://t.me/anytour/911', 3790, 911],
+                  4432 => ['https://t.me/any_toour/247', 'https://t.me/anytour/1503', 4278, 1503],
+                  8020 => ['https://t.me/any_toour/899', 'https://t.me/anytour/839', 3821, 839],
+                  8094 => ['https://t.me/any_toour/905', 'https://t.me/anytour/567', 3870, 567],
+                  12112 => ['https://t.me/any_toour/43', 'https://t.me/anytour/1046', 3685, 1046],
+                  12117 => ['https://t.me/any_toour/51', 'https://t.me/anytour/1280', 4244, 1280],
+                  12119 => ['https://t.me/any_toour/52', 'https://t.me/anytour/1039', 3905, 1039],
+                  13869 => ['https://t.me/any_toour/108', 'https://t.me/anytour/1307', 4271, 1307],
+                  13872 => ['https://t.me/any_toour/57', 'https://t.me/anytour/842', 3873, 842],
+                  13873 => ['https://t.me/any_toour/58', 'https://t.me/anytour/774', 3874, 774],
+                  14140 => ['https://t.me/any_toour/593', 'https://t.me/anytour/909', 3829, 909],
+                  17595 => ['https://t.me/any_toour/455', 'https://t.me/anytour/862', 3700, 862],
+                  21475 => ['https://t.me/any_toour/63', 'https://t.me/anytour/445', 3900, 445],
+                  24909 => ['https://t.me/any_toour/188', 'https://t.me/anytour/372', 3717, 372],
+                  26044 => ['https://t.me/any_toour/53', 'https://t.me/anytour/1528', 3906, 1528],
+                  27652 => ['https://t.me/any_toour/315', 'https://t.me/anytour/1141', 4781, 1141],
+                  28272 => ['https://t.me/any_toour/683', 'https://t.me/anytour/1642', 4264, 1642],
+                  28326 => ['https://t.me/any_toour/347', 'https://t.me/anytour/967', 3896, 967],
+                  28448 => ['https://t.me/any_toour/370', 'https://t.me/anytour/1434', 3917, 1434],
+                  28460 => ['https://t.me/any_toour/743', 'https://t.me/anytour/1570', 3778, 1570],
+                  28509 => ['https://t.me/any_toour/485', 'https://t.me/anytour/1077', 4254, 1077],
+                  28512 => ['https://t.me/any_toour/353', 'https://t.me/anytour/1461', 3927, 1461],
+                  28581 => ['https://t.me/any_toour/326', 'https://t.me/anytour/270', 3679, 270],
+                  28668 => ['https://t.me/any_toour/167', 'https://t.me/anytour/1405', 4273, 1405],
+                  32322 => ['https://t.me/any_toour/682', 'https://t.me/anytour/1603', 3822, 1603],
+                  32342 => ['https://t.me/any_toour/239', 'https://t.me/anytour/1747', 4303, 1747],
+                  32575 => ['https://t.me/any_toour/47', 'https://t.me/anytour/596', 3902, 596],
+                  42647 => ['https://t.me/any_toour/718', 'https://t.me/anytour/957', 3878, 957],
+                  43676 => ['https://t.me/any_toour/642', 'https://t.me/anytour/1800', 3592, 1800],
+                  43689 => ['https://t.me/any_toour/878', 'https://t.me/anytour/884', 3723, 884],
+                  47025 => ['https://t.me/any_toour/271', 'https://t.me/anytour/901', 3724, 901],
+                  50261 => ['https://t.me/any_toour/713', 'https://t.me/anytour/1725', 4255, 1725],
+                  51238 => ['https://t.me/any_toour/514', 'https://t.me/anytour/431', 3791, 431],
+                  54605 => ['https://t.me/any_toour/431', 'https://t.me/anytour/892', 3779, 892],
+                  54914 => ['https://t.me/any_toour/879', 'https://t.me/anytour/1706', 4256, 1706],
+                  55511 => ['https://t.me/any_toour/579', 'https://t.me/anytour/1641', 4265, 1641],
+                  55828 => ['https://t.me/any_toour/268', 'https://t.me/anytour/1121', 3923, 1121],
+                  56092 => ['https://t.me/any_toour/99', 'https://t.me/anytour/915', 3729, 915],
+                  57028 => ['https://t.me/any_toour/76', 'https://t.me/anytour/626', 3719, 626],
+                  57066 => ['https://t.me/any_toour/260', 'https://t.me/anytour/1583', 4295, 1583],
+                  57217 => ['https://t.me/any_toour/246', 'https://t.me/anytour/1494', 4277, 1494],
+                  59114 => ['https://t.me/any_toour/619', 'https://t.me/anytour/917', 3730, 917],
+                  61760 => ['https://t.me/any_toour/373', 'https://t.me/anytour/1714', 4306, 1714],
+                  63191 => ['https://t.me/any_toour/674', 'https://t.me/anytour/918', 3731, 918],
+                  63833 => ['https://t.me/any_toour/422', 'https://t.me/anytour/1093', 3924, 1093],
+                  64914 => ['https://t.me/any_toour/426', 'https://t.me/anytour/938', 3780, 938],
+                  65020 => ['https://t.me/any_toour/292', 'https://t.me/anytour/1734', 4301, 1734],
+                  65164 => ['https://t.me/any_toour/875', 'https://t.me/anytour/1691', 4266, 1691],
+                  65877 => ['https://t.me/any_toour/227', 'https://t.me/anytour/646', 3720, 646],
+                  66150 => ['https://t.me/any_toour/54', 'https://t.me/anytour/1736', 3907, 1736],
+                  68984 => ['https://t.me/any_toour/192', 'https://t.me/anytour/1426', 4275, 1426],
+                  70030 => ['https://t.me/any_toour/517', 'https://t.me/anytour/982', 3686, 982],
+                  70048 => ['https://t.me/any_toour/523', 'https://t.me/anytour/1795', 3581, 1795],
+                  73055 => ['https://t.me/any_toour/510', 'https://t.me/anytour/927', 3690, 927],
+                  73342 => ['https://t.me/any_toour/104', 'https://t.me/anytour/1295', 4270, 1295],
+                  73974 => ['https://t.me/any_toour/207', 'https://t.me/anytour/1801', 3594, 1801],
+                  75100 => ['https://t.me/any_toour/726', 'https://t.me/anytour/1380', 3770, 1380],
+                  77914 => ['https://t.me/any_toour/45', 'https://t.me/anytour/924', 3733, 924],
+                  78905 => ['https://t.me/any_toour/354', 'https://t.me/anytour/1510', 3899, 1510],
+                  79071 => ['https://t.me/any_toour/234', 'https://t.me/anytour/846', 3792, 846],
+                  82106 => ['https://t.me/any_toour/754', 'https://t.me/anytour/983', 3781, 983],
+                  85417 => ['https://t.me/any_toour/638', 'https://t.me/anytour/737', 3793, 737],
+                  88750 => ['https://t.me/any_toour/356', 'https://t.me/anytour/926', 3918, 926],
+                  91404 => ['https://t.me/any_toour/476', 'https://t.me/anytour/913', 3689, 913],
+                  95159 => ['https://t.me/any_toour/294', 'https://t.me/anytour/1735', 4281, 1735],
+                  107938 => ['https://t.me/any_toour/224', 'https://t.me/anytour/783', 3782, 783],
+                  108146 => ['https://t.me/any_toour/190', 'https://t.me/anytour/937', 3908, 937],
+                  112914 => ['https://t.me/any_toour/48', 'https://t.me/anytour/876', 3903, 876],
+                  118475 => ['https://t.me/any_toour/194', 'https://t.me/anytour/1780', 447, 1780],
+              ];
+              return $targets[$hotelId] ?? null;
+          }
+          function pending11Key():string{return 'c8f806b846db8e29f50d7b2cb200319f9c83d7a7c78b96cbd2e5ca39b516312d';}
+          /** Unique verified previous parent. A retained initial row is never evidence of delivery. */
+          function verifyTransfer1530(array $state,array $proof):void {
+              $old='commercial-monitor-price-h1512-bfd64a234cbaa4124b2889509fe68869883376a3ce064be8bf4d6b573be5b218';
+              $receipt='32b4d9354c3e45da4a2cdf1be67b6876e23469358e1945cdc7bc1c2e4eb8d106';
+              $held='84d1c161c6c9df29daa9c4abffbee766b1d7e8edd7d3a1fdf266c1bbf0010873';
+              $done='4b26b2a28c66fa91830d10953e4ecfa395f64bf9ffbd1c97da61031e1566b7ba';
+              requireRead($proof['tail']==='a97ee28a8767d5de1f58de67329566537b121438102aa660e29e880dfc9203fb' && $proof['receipt']==='a519a5857845484f3c229581eb599f7694547d151c03754e874e7165480ea899'
+                  && $proof['parent_bytes']===29496181840 && $proof['size']===28
+                  && count($proof['children'])===26 && ($proof['initial']??null)===[1530=>$held,817=>'8c6f58a06415814ddbfbb25a73e3f40d4680276daa1ff7cc6056f0ae3ed8bc9a']
+                  && ($proof['children'][1530]??null)===$held && ($proof['sources'][1530]??null)===$receipt
+                  && in_array($done,$proof['seen_children'],true),'bound_queue_changed');
+
+              $noRequest=$state['telegram_pending'][817]??[];
+              requireRead(($proof['children'][817]??null)==='8c6f58a06415814ddbfbb25a73e3f40d4680276daa1ff7cc6056f0ae3ed8bc9a'
+                  && ($proof['sources'][817]??null)==='62266a3c7767da29bfb20812b0b2b6481538a86d282cbd27d401b8730a952484'
+                  && ($noRequest['receipt_sha256']??null)==='62266a3c7767da29bfb20812b0b2b6481538a86d282cbd27d401b8730a952484'
+                  && ($noRequest['mark']['record_id']??null)==='7631ad6bcf29afd41f57460c966a067f023191f4c88eafdf6446d00f92a8af73'
+                  && ($noRequest['mark']['price']??null)===275460
+                  && ($noRequest['mark']['observed_at']??null)==='2026-12-20T20:20:55Z'
+                  && ($noRequest['operation']??null)==='commercial-monitor-price-h817-7631ad6bcf29afd41f57460c966a067f023191f4c88eafdf6446d00f92a8af73',
+                  'bound_817_changed');
+              $doneMark=$state['telegram_confirmed'][1512]??[];
+              requireRead(!isset($proof['children'][1512]) && !isset($state['telegram_pending'][1512])
+                  && ($doneMark['record_id']??null)==='59177b072fae923c69db2cfb59f9edbfc95b69e48cd20274441771dd3aaf221f'
+                  && ($doneMark['price']??null)===104138 && ($doneMark['observed_at']??null)==='2026-12-20T07:06:20Z',
+                  'confirmed_1512_changed');
+              $z=$state['telegram_abandoned'][$old]??[];
+              requireRead(($z['original']['operation']??null)===$old
+                  && ($z['terminal']['state']??null)==='abandoned_before_write'
+                  && ($z['journal_sha256']??null)==='1f9ba9fc51730d0081fe480203e45d68ab5db6f5d019926198c496b89134b315'
+                  && ($state['price_origin_1512']['key']??null)==='c8f806b846db8e29f50d7b2cb200319f9c83d7a7c78b96cbd2e5ca39b516312d',
+                  'old_1512_changed');
+              foreach([
+                  1530=>['bccec20d4a573082bac8f42a2a2c32447e05326cd0f496292336b6bfc201800b',126336,'2026-12-19T16:12:32Z']
+              ] as $tv=>[$record,$price,$observed]){
+                  $p=$state['telegram_pending'][$tv]??[];
+                  requireRead(($p['mark']['record_id']??null)===$record && ($p['mark']['price']??null)===$price
+                      && ($p['mark']['observed_at']??null)===$observed && ($p['receipt_sha256']??null)===$receipt
+                      && ($p['operation']??null)==='commercial-monitor-price-h'.$tv.'-'.$record
+                      && ($tv!==1512 || ($p['plan']['target']??null)==='47a9bfaa29ef880a7b092f246b74af66c9edc0e87ec81083effac528cc2608c0'),
+                      'bound_intent_changed');
+              }
+              $projection=[];
+              foreach ($proof['children'] as $tv=>$hash) {
+                  if (isset($proof['initial'][$tv])) continue;
+                  $pending=$state['telegram_pending'][$tv]??[];
+                  $m=$pending['mark']??[];
+                  $projection[]=[$tv,$m['record_id']??null,$m['observed_at']??null,$m['price']??null,$pending['plan']['target']??null];
+              }
+              requireRead(count($projection)===24 && hash('sha256',json_encode($projection,JSON_THROW_ON_ERROR))==='4331f0e511ac4b7abf520da816c0d3d9060902beecb597621b308d5259f43446',
+                  'confirmed_operation_changed');
+          }
+
+          /** Read-only lock and identity checks. Reader retains the shared parent lock throughout. */
+          function bindInstallerQueue(array $state,string $tail):array {
+              $proof=reviewedQueuePins();
+              verifyTransfer1530($state,$proof);
+              $cycle=$state['nightly_cycle']??[];
+              $pending=$state['telegram_pending']??[];
+              $receipts=$proof['children'];
+              $sources=$proof['sources'];
+              $isolated=$proof['isolated'];
+              $digest=static fn($x)=>is_string($x)&&preg_match('/^[a-f0-9]{64}$/D',$x)===1;
+              requireRead($proof['installation_allowed']===false && $proof['publication_allowed']===false
+                  && $proof['delivery_confirmed']===false && $proof['server_writes']===0 && $proof['provider_calls']===0
+                  && $digest($tail) && hash_equals($proof['tail'],$tail)
+                  && ($state['schema']??null)===1 && array_key_exists('pending',$state) && $state['pending']===null
+                  && !isset($state['feed_batch']) && !isset($state['xml_pending'])
+                  && isset($state['holds'][66860],$state['holds'][68661]) && isset($pending[1530]) && !isset($pending[1512])
+                  && in_array($proof['state'],['budget_exhausted','completed'],true) && ($cycle['state']??null)===$proof['state']
+                  && ($cycle['finished_at']??null)===$proof['finished_at']
+                  && strtotime($cycle['finished_at'])>0 && strtotime($cycle['finished_at'])<=time()
+                  && $digest($proof['receipt']) && ($cycle['native_receipt_sha256']??null)===$proof['receipt'],'parent_changed');
+              requireRead(is_array($pending) && count($pending)===$proof['size']
+                  && array_keys($isolated)===[82212,13853]
+                  && count($receipts)+count($isolated)===count($pending)
+                  && !array_intersect_key($receipts,$isolated)
+                  && !array_diff_key($pending,$receipts+$isolated)
+                  && count(array_unique($receipts))===count($receipts)
+                  && array_keys($receipts)===array_keys($sources),'different_pending');
+              clearstatcache(true);
+              requireRead(realpath(OPS)===OPS && is_dir(OPS) && is_readable(OPS) && is_executable(OPS),'operations_path');
+              $entries=scandir(OPS,SCANDIR_SORT_NONE);
+              requireRead(is_array($entries),'operations_unreadable');
+              foreach ($receipts+$isolated as $tv=>$hash) {
+                  $p=$pending[$tv];
+                  $id=$p['mark']['record_id']??null;
+                  $op=$p['operation']??null;
+                  requireRead(is_int($tv) && $tv>0 && $digest($hash) && $digest($id)
+                      && $op==='commercial-monitor-price-h'.$tv.'-'.$id
+                      && $digest($p['receipt_sha256']??null) && $digest($p['manifest_hash']??null)
+                      && $digest($p['plan']['target']??null) && !isset($state['telegram_abandoned'][$op])
+                      && ($state['telegram_confirmed'][$tv]['record_id']??null)!==$id,'intent_changed');
+                  if(isset($receipts[$tv])){
+                      requireRead($p['receipt_sha256']===$sources[$tv],'different_source');
+                      continue;
+                  }
+                  requireRead(hash_equals($hash,hash('sha256',json_encode($p,JSON_THROW_ON_ERROR))),'intent_changed');
+                  $dir=OPS.'/'.$op;
+                  requireRead(!in_array($op,$entries,true) && !file_exists($dir) && !is_link($dir),'child_appeared');
+              }
+              return $proof;
+          }
+
+          function installerPendingIdentity(string $path,$file,array $before):void {
+              clearstatcache(true);
+              requireRead(is_resource($file) && realpath($path)===$path && is_file($path) && !is_link($path),'child_path');
+              $named=lstat($path);
+              $opened=fstat($file);
+              foreach(['dev','ino','size','mtime','ctime','nlink','mode'] as $field){
+                  requireRead(isset($before[$field]) && ($opened[$field]??null)===$before[$field]
+                      && ($named[$field]??null)===$before[$field],'child_identity');
+              }
+          }
+
+          function lockInstallerPending(array $state,string $tail,array &$pendingLocks):void {
+              requireRead($pendingLocks===[],'pending_already_locked');
+              $proof=bindInstallerQueue($state,$tail);
+              $pendingLocks=['handles'=>[],'stats'=>[]];
+              foreach($proof['children'] as $tv=>$hash){
+                  $path=OPS.'/'.$state['telegram_pending'][$tv]['operation'].'/receipt.jsonl';
+                  clearstatcache(true);
+                  requireRead(realpath($path)===$path && is_file($path) && !is_link($path),'child_path');
+                  $pin=lstat($path);
+                  requireRead(is_array($pin) && $pin['nlink']===1 && $pin['size']>=3 && $pin['size']<=10000000,'child_stat');
+                  $file=fopen($path,'rb');
+                  requireRead(is_resource($file),'child_open');
+                  $pendingLocks['handles'][$tv]=$file;
+                  $pendingLocks['stats'][$tv]=$pin;
+                  requireRead(flock($file,LOCK_SH|LOCK_NB),'child_busy');
+                  installerPendingIdentity($path,$file,$pin);
+              }
+              guardInstallerPending($state,$tail,$pendingLocks);
+          }
+
+          function guardInstallerPending(array $state,string $tail,array $pendingLocks):void {
+              $proof=bindInstallerQueue($state,$tail);
+              $keys=array_keys($proof['children']);
+              requireRead(array_keys($pendingLocks['handles']??[])===$keys
+                  && array_keys($pendingLocks['stats']??[])===$keys,'lost_child_lock');
+              foreach($proof['children'] as $tv=>$hash){
+                  $p=$state['telegram_pending'][$tv];
+                  $path=OPS.'/'.$p['operation'].'/receipt.jsonl';
+                  $file=$pendingLocks['handles'][$tv];
+                  $pin=$pendingLocks['stats'][$tv];
+                  installerPendingIdentity($path,$file,$pin);
+                  requireRead(rewind($file),'child_seek');
+                  $bytes=stream_get_contents($file,$pin['size']+1);
+                  requireRead(is_string($bytes) && strlen($bytes)===$pin['size'] && str_ends_with($bytes,"\n")
+                      && hash_equals($hash,hash('sha256',$bytes)),'child_digest');
+                  $pos=strrpos($bytes,"\n",-2);
+                  $row=json_decode(substr($bytes,$pos===false?0:$pos+1),true,64,JSON_THROW_ON_ERROR);
+                  if($tv===1530){
+                      requireRead($pos===false && ($row['operation']??null)===$p['operation']
+                          && ($row['manifest_hash']??null)===$p['manifest_hash']
+                          && ($row['posts']??null)===[] && ($row['configs']??null)===[]
+                          && (!array_key_exists('complete',$row)||$row['complete']===false)
+                          && !array_key_exists('terminal',$row) && !array_key_exists('_terminal_journal_sha256',$row)
+                          && !array_key_exists('provider_write_attempts',$row) && !array_key_exists('provider_response',$row)
+                          && !array_key_exists('edit_request_start_ms',$row) && is_array($row['monitor_snapshot']??null)
+                          && ($row['feed_binding']['tourvisor_hotel_id']??null)===1530,'initial_1530_changed');
+                      installerPendingIdentity($path,$file,$pin);
+                      continue;
+                  }
+                  if($tv===817){
+                      requireRead($pos===false && ($row['operation']??null)===$p['operation']
+                          && ($row['manifest_hash']??null)===$p['manifest_hash']
+                          && ($row['posts']??null)===[] && ($row['configs']??null)===[]
+                          && (!array_key_exists('complete',$row)||$row['complete']===false)
+                          && !array_key_exists('terminal',$row) && !array_key_exists('_terminal_journal_sha256',$row)
+                          && !array_key_exists('provider_write_attempts',$row) && !array_key_exists('provider_response',$row)
+                          && !array_key_exists('edit_request_start_ms',$row) && is_array($row['monitor_snapshot']??null)
+                          && ($row['feed_binding']['tourvisor_hotel_id']??null)===817,'initial_817_changed');
+                      installerPendingIdentity($path,$file,$pin);
+                      continue;
+                  }
+                  $posts=$row['posts']??null;
+                  $post=is_array($posts) && count($posts)===1 ? array_values($posts)[0] : null;
+                  $receipt=$post['receipt']??null;
+                  requireRead(($row['operation']??null)===$p['operation']
+                      && ($row['manifest_hash']??null)===$p['manifest_hash']
+                      && ($row['complete']??false)===true && ($post['state']??null)==='confirmed'
+                      && ($receipt['platform']??null)==='telegram'
+                      && ($receipt['body_photo_button_verified']??null)===true
+                      && ($receipt['existing_message_reused']??null)===true
+                      && ($receipt['text_sha256']??null)===$p['plan']['target'],'child_binding');
+                  installerPendingIdentity($path,$file,$pin);
+              }
+              bindInstallerQueue($state,$tail);
+          }
+
+          function reviewedQueuePins():array {
+              $payload=gzuncompress(base64_decode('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',true),1000000);
+              requireRead(is_string($payload) && hash('sha256',$payload)==='6a24ee9c49e3e0cdb40d19b4286dd76f3d492d2b2563fb2237af2beac1cda92c','wrong_pending_snapshot');
+              return json_decode($payload,true,8,JSON_THROW_ON_ERROR);
+          }
+          function priceOriginalSiblingPins():array{return reviewedQueuePins()['children'];}
+          function priceOriginalSiblings(string $root,array $base,array $expected,Closure $action):mixed {
+              requireRead($root===OPS && $expected===priceOriginalSiblingPins(),'wrong_siblings');
+              $held=[];$tail=reviewedQueuePins()['tail'];
+              try {
+                  lockInstallerPending($base,$tail,$held);
+                  try { return $action(); }
+                  finally { guardInstallerPending($base,$tail,$held); }
+              } finally {
+                  foreach(array_reverse($held['handles']??[]) as $h)if(is_resource($h))fclose($h);
+              }
+          }
+          function read04Parent($file,array $state):array {
+              $offset=29496181840;
+              $span=4194304;
+              requireRead(fstat($file)['size']>$offset && fseek($file,$offset-$span)===0,'missing_previous_tail');
+              $raw=fread($file,$span);
+              requireRead(is_string($raw) && strlen($raw)===$span && str_ends_with($raw,"\n"),'previous_tail_short');
+              $pos=strrpos($raw,"\n",-2);
+              requireRead($pos!==false,'previous_tail_exceeds_bound');
+              $last=substr($raw,$pos+1);
+              requireRead(hash('sha256',$last)==='a97ee28a8767d5de1f58de67329566537b121438102aa660e29e880dfc9203fb','previous_tail_changed');
+              $base=json_decode($last,true,64,JSON_THROW_ON_ERROR);
+              $prior=$base['nightly_cycle']??[];
+              requireRead(($prior['native_receipt_sha256']??null)==='a519a5857845484f3c229581eb599f7694547d151c03754e874e7165480ea899'
+                  && ($prior['collector_run_id']??null)==='native-top500:c5e3525800e5b404f9885517f041f0e3474ffe67b6a60bfc2d5a5268f69053eb'
+                  && ($prior['collection_started_at']??null)==='2026-12-21T08:00:02+00:00'
+                  && in_array($prior['state']??null,['completed','budget_exhausted'],true)
+                  && !isset($base['pending']) && !isset($base['xml_pending']) && !isset($base['feed_batch']),
+                  'unresolved_previous_cycle');
+              $next=fgets($file,$span+1);
+              requireRead(is_string($next) && str_ends_with($next,"\n"),'missing_cycle_start');
+              $opened=json_decode($next,true,64,JSON_THROW_ON_ERROR);
+              $first=$opened['nightly_cycle']??[];
+              requireRead(($first['state']??null)==='started' && ($first['native_receipt_sha256']??null)==='4d60aac3c29243c31b8eb4ff0e08fbd03038354990d45a161b16c95742e16352'
+                  && ($first['collector_run_id']??null)==='native-top500:19db0fc0f89890db4477595166a705c8fe33fb51ee0dd233a53967458a732939'
+                  && ($first['collection_started_at']??null)==='2026-12-21T09:00:02+00:00'
+                  && strtotime($prior['finished_at'])<=strtotime($first['collection_started_at']),'intervening_cycle');
+              foreach(['started_at','collector_run_id','native_receipt_sha256','collection_started_at'] as $name){
+                  requireRead($first[$name]===$state['nightly_cycle'][$name],'cycle_identity_changed');
+              }
+              foreach(['price_original_settlement','telegram_abandoned'] as $name){
+                  requireRead(isset($base[$name]) && ($state[$name]??null)===$base[$name],'settlement_changed');
+              }
+              unset($base['nightly_cycle'],$opened['nightly_cycle']);
+              requireRead($opened===$base,'intervening_write');
+              $base['nightly_cycle']=$prior;
+              return $base;
+          }
+          function read03Op(int $tv,array $mark):string {
+              $id=$mark['record_id']??null;
+              requireRead($tv>0 && is_string($id) && preg_match('/^[a-f0-9]{64}$/D',$id)===1,'invalid_record');
+              return 'commercial-monitor-price-h'.$tv.'-'.$id;
+          }
+          function read03Attempt(string $raw,string $op,array $mark,int $start,int $end,bool $confirmed,array $bindings):array {
+              $lines=explode("\n",substr($raw,0,-1));
+              requireRead(str_ends_with($raw,"\n") && count($lines)<=6,'unbounded_attempt');
+              $plan=null;$at=null;$reply=null;$key=null;$prior=null;$stage='initial';$extra=false;
+              foreach($lines as $i=>$line){
+                  $r=json_decode($line,true,64,JSON_THROW_ON_ERROR);
+                  requireRead(($r['operation']??null)===$op && !isset($r['terminal'])
+                      && ($r['configs']??null)===[] && is_array($r['posts']??null),'unexpected_operation');
+                  if($i===0){
+                      requireRead($r['posts']===[] && empty($r['complete']) && preg_match('/^[0-9a-f]{64}$/D',$r['manifest_hash']??''),
+                          'unknown_initial_state');
+                      $manifest=$r['manifest_hash'];
+                      $snapshot=$r['monitor_snapshot'];
+                      $binding=$r['feed_binding'];
+                      requireRead(is_int($binding['tourvisor_hotel_id']??null)
+                          && read03Op($binding['tourvisor_hotel_id'],$mark)===$op
+                          && isset($bindings[$binding['tourvisor_hotel_id']])
+                          && !array_key_exists('provider_write_attempts',$r) && !array_key_exists('provider_response',$r)
+                          && !array_key_exists('edit_request_start_ms',$r),'initial_scope');
+                      continue;
+                  }
+                  $key??=array_key_first($r['posts']);
+                  requireRead(array_keys($r['posts'])===[$key] && $r['manifest_hash']===$manifest
+                      && $r['monitor_snapshot']===$snapshot && $r['feed_binding']===$binding,'attempt_scope_changed');
+                  $post=$r['posts'][$key];
+                  $next=$post['state']??null;
+                  $plan??=$post['plan']??[];
+                  $at??=$post['edit_request_start_ms']??null;
+                  requireRead(($post['provider_write_attempts']??null)===1 && ($post['plan']??null)===$plan
+                      && $plan['platform']==='telegram' && $plan['monitor_price']['record_id']===$mark['record_id']
+                      && is_int($at) && $at>=$start*1000 && $at<($end+1)*1000 && $post['edit_request_start_ms']===$at,
+                      'attempt_identity_changed');
+                  requireRead(($plan['monitor_price']['tourvisor_hotel_id']??null)===($r['feed_binding']['tourvisor_hotel_id']??null)
+                      && ($plan['monitor_price']['observed_at']??null)===$mark['observed_at']
+                      && ($plan['monitor_price']['price']??null)===$mark['price']
+                      && read03Op($plan['monitor_price']['tourvisor_hotel_id'],$mark)===$op,'price_identity_changed');
+                  if($stage==='initial'){
+                      requireRead($next==='edit_started' && !isset($post['provider_response']),'different_start');
+                  }elseif($stage==='edit_started'){
+                      requireRead($next==='provider_response_recorded' && is_array($post['provider_response']??null),'repeated_attempt');
+                      $reply=$post['provider_response'];
+                  }elseif($stage==='provider_response_recorded'){
+                      requireRead($post['provider_response']===$reply,'changed_response');
+                      if($next===$stage){
+                          requireRead(!$extra && isset($post['button_result']) && !isset($prior['button_result'])
+                              && $post===($prior+['button_result'=>$post['button_result']]),'repeated_response');
+                          $extra=true;
+                      }else{
+                          $rc=$post['receipt']??[];
+                          $message=$reply['data']['result']??[];
+                          requireRead(($reply['http']??null)===200 && ($reply['data']['ok']??null)===true
+                              && ($message['chat']['username']??null)==='any_toour'
+                              && ($message['caption']??null)===$plan['text']
+                              && (string)($message['message_id']??'')===(string)$plan['message_id'],'provider_identity_changed');
+                          requireRead($next==='confirmed' && ($rc['platform']??null)==='telegram'
+                              && ($rc['post_url']??null)===$plan['post_url'] && ($rc['publication_id']??null)===$plan['publication_id']
+                              && (string)$rc['message_id']===(string)$plan['message_id'] && $rc['body_photo_button_verified']===true
+                              && $rc['existing_message_reused']===true && $rc['price_link_verified']===true
+                              && $rc['text_sha256']===hash('sha256',$plan['text']),'invalid_confirmation');
+                      }
+                  }elseif($stage==='confirmed'){
+                      requireRead($next==='confirmed' && $prior===$post && ($r['complete']??false)===true,'duplicate_confirmation');
+                      $next='complete';
+                  }else{throw new RuntimeException('repeated_operation');}
+                  requireRead(($next==='complete')===(($r['complete']??false)===true),'unexpected_completion');
+                  $stage=$next;$prior=$post;
+              }
+              requireRead(!$confirmed || $stage==='complete','incomplete_confirmation');
+              $terms=null;
+              if($plan!==null){
+                  $offer=$plan['monitor_price']['offer']??[];
+                  $hours=$r['monitor_snapshot']['observationWindowHours']??null;
+                  $tv=$plan['monitor_price']['tourvisor_hotel_id'];
+                  requireRead(($offer['recordId']??null)===$mark['record_id'] && ($offer['tourvisorHotelId']??null)===$tv
+                      && ($offer['price']??null)===$mark['price'] && in_array($hours,[24,36],true)
+                      && ($plan['post_url']??null)===($r['feed_binding']['posts']['telegram']??null),'offer_binding_changed');
+                  requireRead(($bindings[$tv]['posts']['telegram']??null)===$plan['post_url']
+                      && $plan['post_url']==='https://t.me/any_toour/'.$plan['message_id'],'post_binding_changed');
+                  if($confirmed || $stage==='complete'){
+                      requireRead(($rc['button_text']??null)==='✈️ Узнать стоимость тура'
+                          && ($rc['price_link_url']??null)===($rc['button_url']??null)
+                          && is_string($rc['button_url']??null) && $rc['button_url']!=='','button_receipt_changed');
+                      $buttonHash=hash('sha256',$rc['button_url']);
+                      $price=monitor_price_observation($snapshot,$tv,intdiv($at,1000),false);
+                      requireRead($price===$plan['monitor_price'],'snapshot_binding_changed');
+                      monitor_price_validate_text($plan['text'],$price);
+                  }
+                  // Share public offer terms only, never provider payloads, button data or full post bodies.
+                  $terms=array_intersect_key($offer,array_flip(['departureDate','nights','roomType','mealId','adults','childrenCount','currency']));
+                  $terms['window_h']=$hours;
+                  $terms['post_url']=$plan['post_url'];
+              }
+              return ['state'=>$stage,'attempts'=>$at===null?0:1,'sha256'=>hash('sha256',$raw),
+                  'edit_start_ms'=>$at,'provider_edited_at'=>is_int($message['edit_date']??null)?gmdate('c',$message['edit_date']):null,'target'=>$plan===null?null:hash('sha256',$plan['text']),'terms'=>$terms,
+                  'button_sha256'=>$buttonHash??null, 'mark'=>array_intersect_key($mark,array_flip(['price','record_id','observed_at']))];
+          }
+          function read03Latest(array $base,array $state,array $protected,array $resolved):array {
+              $start=strtotime($state['nightly_cycle']['started_at']);
+              $end=monitor_price_time($state['nightly_cycle']['finished_at']);
+              $new=[];$tg=[];$xml=[];$prior=[];$open=[];
+              foreach(['telegram_confirmed','xml_confirmed'] as $channel){
+                  $prev=$base[$channel]??[];$current=$state[$channel]??[];
+                  requireRead(!array_diff_key($prev,$current),'lost_confirmation');
+                  foreach($current as $tv=>$mark){
+                      if($mark===($prev[$tv]??null))continue;
+                      $op=read03Op($tv,$mark);
+                      requireRead(strtotime($mark['at'])>=$start && strtotime($mark['at'])<=$end,'confirmation_time');
+                      if($channel==='telegram_confirmed' && in_array($tv,$resolved,true)){
+                          $prior[$tv]=$mark['at'];
+                          continue;
+                      }
+                      requireRead(!isset($prev[$tv]) || ($prev[$tv]['record_id']!==$mark['record_id']
+                          && strtotime($prev[$tv]['observed_at'])<strtotime($mark['observed_at'])),'repeated_mark');
+                      $summary=array_intersect_key($mark,array_flip(['at','price','record_id','observed_at']));
+                      if($channel==='xml_confirmed'){$xml[$tv]=$summary;continue;}
+                      requireRead(!isset($base['telegram_pending'][$tv]) && ($protected[$tv]??null)!==$op
+                          && !isset($state['telegram_abandoned'][$op]),'old_operation_repeated');
+                      $tg[$tv]=$summary;$new[$tv]=[$op,$mark,true];
+                  }
+              }
+              foreach($state['telegram_pending']??[] as $tv=>$row){
+                  if(isset($base['telegram_pending'][$tv]))continue;
+                  $op=read03Op($tv,$row['mark']);
+                  requireRead(!isset($new[$tv]) && $op===$row['operation'] && $row['receipt_sha256']==='4d60aac3c29243c31b8eb4ff0e08fbd03038354990d45a161b16c95742e16352'
+                      && ($protected[$tv]??null)!==$op && !isset($state['telegram_abandoned'][$op]),'unbound_new_pending');
+                  $new[$tv]=[$op,$row['mark'],false];
+              }
+              $attempts=[];$bindings=scopeBindings();$seen=array_fill_keys(reviewedQueuePins()['seen_children'],true);
+              foreach($new as $tv=>[$op,$mark,$confirmed]){
+                  $dir=OPS.'/'.$op;
+                  requireRead(!is_link($dir) && (!file_exists($dir) || (realpath($dir)===$dir && is_dir($dir) && is_readable($dir))),'unsafe_child');
+                  $path=$dir.'/receipt.jsonl';
+                  if(!$confirmed && !file_exists($path) && !is_link($path)){
+                      $open[$tv]='missing_child';continue;
+                  }
+                  $locks=[];
+                  try{
+                      $r=readJournalEnd($path,10000000,$locks);
+                      requireRead(fseek($locks[0],0)===0,'attempt_seek');
+                      $raw=stream_get_contents($locks[0],10000001);
+                      requireRead(hash('sha256',$raw)===$r['read_sha256'],'attempt_changed');
+                      requireRead(!isset($seen[$r['read_sha256']]),'repeated_child');
+                      $seen[$r['read_sha256']]=true;
+                      $attempts[$tv]=read03Attempt($raw,$op,$mark,$start,$end,$confirmed,$bindings);
+                      if(!$confirmed){
+                          $intent=$state['telegram_pending'][$tv];
+                          requireRead($r['record']['manifest_hash']===$intent['manifest_hash']
+                              && ($attempts[$tv]['target']===null || $attempts[$tv]['target']===$intent['plan']['target']),'attempt_plan_changed');
+                          $open[$tv]=$attempts[$tv]['state'];
+                      }
+                  }finally{foreach($locks as $f)fclose($f);}
+              }
+              return ['preserved'=>count($protected),'settlement_key'=>'c8f806b846db8e29f50d7b2cb200319f9c83d7a7c78b96cbd2e5ca39b516312d','prior_resolved_at'=>$prior,
+                  'telegram'=>$tg,'xml'=>$xml,'attempts'=>$attempts,'open'=>$open,
+                  'xml_pending'=>isset($state['xml_pending']),'provider_calls'=>0,'server_writes'=>0,'delivery_confirmed'=>false];
+          }
+          function scopeBindings():array {
+              static $bindings=null;
+              if($bindings!==null)return $bindings;
+              requireRead(realpath(BUNDLE)===BUNDLE && is_file(BUNDLE),"bundle_path");
+              $src=file_get_contents(BUNDLE,false,null,0,2000001);
+              requireRead(realpath(BUNDLE)===BUNDLE && hash('sha256',$src)===BUNDLE_SHA,'bundle_changed');
+              $bindings=[];
+              foreach(['HOOK_ROSTER_GZIP_B64','HOOK_FEED55_SCOPE_B64'] as $name){
+                  requireRead(preg_match('/^const '.$name.'="([A-Za-z0-9+\\/=]+)";/m',$src,$m)===1,'roster_missing');
+                  $list=json_decode(gzdecode(base64_decode($m[1],true),10000000),true,64,JSON_THROW_ON_ERROR);
+                  foreach($list['rows'] as $r){
+                      $tv=$r['tourvisor_hotel_id'];
+                      requireRead(is_int($tv)&&$tv>0&&!isset($bindings[$tv])&&$r['feed_binding']['tourvisor_hotel_id']===$tv,'roster_changed');
+                      $hotel=originalHotelRoutes()[$tv]??null;
+                      if($hotel!==null){
+                          requireRead(hash('sha256',json_encode($r,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES))
+                              ===$hotel['row_sha256'],'hotel_roster_changed');
+                      }
+                      $bindings[$tv]=$r['feed_binding'];
+                  }
+              }
+              requireRead(count($bindings)===1043,'roster_size');
+              return $bindings;
+          }
+
+          function noonUnchanged82212(array $base,array $state):void {
+              $p=$base['telegram_pending'][82212]??null;
+              requireRead(hash('sha256',json_encode($p,JSON_THROW_ON_ERROR))==='66745e1dd3b693991e33847f8f7ca3ce7f4ab371ca6b527f36244a4c2aa59bcc'
+                  && ($state['telegram_pending'][82212]??null)===$p
+                  && !isset($state['telegram_abandoned'][$p['operation']])
+                  && ($base['telegram_confirmed'][82212]??null)===($state['telegram_confirmed'][82212]??null),'unresolved_operation_changed');
+              $dir=OPS.'/'.$p['operation'];
+              clearstatcache(true);
+              requireRead(realpath(OPS)===OPS && is_readable(OPS) && is_executable(OPS)
+                  && !file_exists($dir) && !is_link($dir) && !in_array($p['operation'],scandir(OPS,SCANDIR_SORT_NONE),true),'child_appeared');
+          }
+
+          function noonUnchanged13853(array $base,array $state):void {
+              $p=$base['telegram_pending'][13853]??null;
+              requireRead(is_array($p)
+                  && ($p['receipt_sha256']??null)==='9079e25d1d17008754d5e3afa96ee99561177a88e285adb84f004012de39dc88'
+                  && ($p['plan']['url']??null)==='https://t.me/any_toour/1111'
+                  && $p['operation']===read03Op(13853,$p['mark']),'missing_intent_changed');
+              requireRead(hash('sha256',json_encode($p,JSON_THROW_ON_ERROR))==='e69a2c1eac97d8af0bf4cef36f659dfe6b0ba04d61b7c687ed52e3d1ce1d1bf6'
+                  && ($state['telegram_pending'][13853]??null)===$p
+                  && !isset($state['telegram_abandoned'][$p['operation']])
+                  && ($base['telegram_confirmed'][13853]??null)===($state['telegram_confirmed'][13853]??null),'unresolved_operation_changed');
+              $dir=OPS.'/'.$p['operation'];
+              clearstatcache(true);
+              requireRead(realpath(OPS)===OPS && is_readable(OPS) && is_executable(OPS)
+                  && !file_exists($dir) && !is_link($dir) && !in_array($p['operation'],scandir(OPS,SCANDIR_SORT_NONE),true),'child_appeared');
+          }
+
+          function noonAbandoned(array $base,array $state,array &$locks):void {
+              foreach(['price_origin_1512','telegram_abandoned','price_original_settlement'] as $k){
+                  requireRead(isset($base[$k])&&($state[$k]??null)===$base[$k],'audit_changed');
+              }
+              $a=$base['price_origin_1512'];
+              $op='commercial-monitor-price-h1512-bfd64a234cbaa4124b2889509fe68869883376a3ce064be8bf4d6b573be5b218';
+              $z=$base['telegram_abandoned'][$op];
+              requireRead($a['key']===pending11Key()&&$a['receipt']==='5b8b2b16816c4b8eed3c9d7f9a89d90c192e813c62bf4767923a5bf002bbcd2f'
+                  && $a['parent_tail']==='618d63e5edcac438be655b5b98b380eba3cd3d6781c26f9da7804c51a5de3b75'
+                  && !isset($base['telegram_pending'][1512]) && $z['original']['mark']['record_id']==='bfd64a234cbaa4124b2889509fe68869883376a3ce064be8bf4d6b573be5b218' && $z['original']['operation']===$op
+                  && $z['terminal']['state']==='abandoned_before_write' && $z['terminal']['recorded_at']===$a['at']
+                  && $z['journal_sha256']==='1f9ba9fc51730d0081fe480203e45d68ab5db6f5d019926198c496b89134b315'
+                  && ($state['telegram_pending'][1512]['operation']??null)!==$op
+                  && ($state['telegram_confirmed'][1512]['record_id']??null)!==$z['original']['mark']['record_id'],'abandonment_changed');
+              $closed=readJournalEnd(OPS.'/commercial-monitor-price-h1512-59177b072fae923c69db2cfb59f9edbfc95b69e48cd20274441771dd3aaf221f/receipt.jsonl',10000000,$locks);
+              requireRead($closed['read_sha256']==='4b26b2a28c66fa91830d10953e4ecfa395f64bf9ffbd1c97da61031e1566b7ba' && ($closed['record']['complete']??false)===true,
+                  'closed_child_changed');
+              $r=readJournalEnd(OPS.'/'.$op.'/receipt.jsonl',15000,$locks);
+              requireRead($r['read_sha256']===$z['journal_sha256']&&$r['record']['terminal']===$z['terminal']
+                  && $r['record']['posts']===[] && $r['record']['configs']===[],'abandoned_child_changed');
+              $path=OPS.'/price-original-only-'.pending11Key().'.json';
+              requireRead(is_file($path)&&realpath($path)===$path,'marker_path');
+              $f=fopen($path,'rb');$locks[]=$f;
+              requireRead(is_resource($f)&&flock($f,LOCK_SH|LOCK_NB),'marker_busy');
+              $st=fstat($f);$raw=stream_get_contents($f,16385);clearstatcache(true,$path);
+              $named=lstat($path);
+              requireRead(strlen($raw)===$st['size']&&strlen($raw)<=16384&&$st['nlink']===1
+                  &&$named['dev']===$st['dev']&&$named['ino']===$st['ino']&&$named['size']===$st['size'],'marker_changed');
+              $v=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+              requireRead($v['scope']===['purpose'=>'price-original-only-v1','registry'=>[],'abandon'=>[1512],
+                  'key'=>pending11Key(),'parent'=>$a['parent_tail'],'prior_receipt'=>'e03cae921753ce8ad9f9120bfc84ebdd8c545a75fb40a494b6a2fedc47939e1f',
+                  'provider_writes'=>0]&&$v['start']<=strtotime($a['at'])&&strtotime($a['at'])<$v['end']&&$v['end']===$a['deadline'],'marker_scope');
+          }
+
+          function noonPrior(array $base,array $state,array $pins):array {
+              $resolved=[];$pending=[];
+              foreach($pins as $tv=>$hash){
+                  $intent=$base['telegram_pending'][$tv];
+                  requireRead($intent['receipt_sha256']!==SOURCE && read03Op($tv,$intent['mark'])===$intent['operation']
+                      && !isset($state['telegram_abandoned'][$intent['operation']]),'old_intent_changed');
+                  if(isset($state['telegram_pending'][$tv])){
+                      requireRead($state['telegram_pending'][$tv]===$intent
+                          && ($base['telegram_confirmed'][$tv]??null)===($state['telegram_confirmed'][$tv]??null),'prior_replaced');
+                      $pending[]=$tv;
+                  }else{
+                      $mark=$state['telegram_confirmed'][$tv]??[];
+                      requireRead(isset($mark['at']) && $mark===array_replace($intent['mark'],['at'=>$mark['at']])
+                          && $mark!==($base['telegram_confirmed'][$tv]??null),'prior_not_confirmed');
+                      $resolved[]=$tv;
+                  }
+              }
+              foreach($state['telegram_pending']??[] as $tv=>$intent){
+                  if(isset($base['telegram_pending'][$tv]))continue;
+                  $mark=$intent['mark'];
+                  $prev=$base['telegram_confirmed'][$tv]??null;
+                  requireRead($intent['receipt_sha256']===SOURCE && $intent['operation']===read03Op($tv,$mark)
+                      && !isset($state['telegram_abandoned'][$intent['operation']])
+                      && ($prev===null || ($prev['record_id']!==$mark['record_id']&&monitor_price_time($prev['observed_at'])<monitor_price_time($mark['observed_at'])))
+                      && monitor_price_time($mark['at'])>=monitor_price_time($state['nightly_cycle']['started_at'])
+                      && monitor_price_time($mark['at'])<=monitor_price_time($state['nightly_cycle']['finished_at']),'pending_reused');
+              }
+              requireRead(in_array(1530,$pending,true) && !in_array(1530,$resolved,true)
+                  && ($state['telegram_pending'][1530]??null)===$base['telegram_pending'][1530]
+                  && !isset($state['telegram_abandoned'][$base['telegram_pending'][1530]['operation']]),
+                  'initial_child_changed');
+              requireRead(in_array(817,$pending,true) && !in_array(817,$resolved,true)
+                  && ($state['telegram_pending'][817]??null)===$base['telegram_pending'][817]
+                  && !isset($state['telegram_abandoned'][$base['telegram_pending'][817]['operation']]),
+                  'initial_child_817_changed');
+              return [$resolved,$pending];
+          }
+
+          function noonFeedRows(string $xml,array $targets):array {
+              requireRead(stripos($xml,'<!DOCTYPE')===false&&stripos($xml,'<!ENTITY')===false,'feed_entities');
+              $dom=new DOMDocument();
+              requireRead($dom->loadXML($xml,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING)
+                  &&$dom->documentElement?->tagName==='yml_catalog','feed_invalid');
+              $out=[];
+              foreach($dom->getElementsByTagName('offer') as $e){
+                  $id=$e->getAttribute('id');
+                  if(!isset($targets[$id]))continue;
+                  requireRead(!isset($out[$id]),'duplicate_target');
+                  $row=[];
+                  foreach(['price','currencyId','url','description'] as $k){
+                      $nodes=$e->getElementsByTagName($k);
+                      $row[$k]=$nodes->length===1?$nodes->item(0)->textContent:null;
+                  }
+                  $out[$id]=$row;
+              }
+              return $out;
+          }
+
+
+          function originalHotelRoutes():array {
+              static $routes=null;
+              if($routes!==null)return $routes;
+              $raw=file_get_contents(BUNDLE,false,null,0,2000001);
+              requireRead(realpath(BUNDLE)===BUNDLE && hash('sha256',$raw)===BUNDLE_SHA
+                  && preg_match('/^const HOOK_HOTEL_XML_B64="([A-Za-z0-9+\\/=]+)";/m',$raw,$m)===1,'hotel_scope');
+              $proof=base64_decode($m[1],true);
+              requireRead(is_string($proof) && hash('sha256',$proof)==='7f4529bdca8bb2f0c07ec276d51bc43bb398dd6c666ebb046b2f186c86210d59','hotel_map_changed');
+              $routes=json_decode($proof,true,32,JSON_THROW_ON_ERROR);
+              requireRead(array_keys($routes)===[236,1589,2522,2794,26844,64918,73082],'hotel_scope_changed');
+              foreach($routes as $tv=>$r){
+                  requireRead($r['blocked']===($tv===1589) && $r['url']==='https://t.me/anytour/'.$r['mid']
+                      && monitor_hook_telegram_redirect($tv)===null,'hotel_route_changed');
+              }
+              return $routes;
+          }
+
+          function originalHotelMaps():bool {
+              foreach(['hotel-posts-telegram-main19.php'=>'e1abef13712c71bed708877da9d70fa42ef060b1',
+                  'hotel-posts-main-channels.php'=>'b32c1c3f64fc2154e727a51aaa545cb8862e086a'] as $name=>$oid){
+                  $path=APP.'/'.$name;
+                  clearstatcache(true,$path);
+                  if(realpath($path)!==$path || !is_file($path) || !is_readable($path))return false;
+                  $raw=file_get_contents($path,false,null,0,2000001);
+                  if(!is_string($raw)||strlen($raw)>2000000||sha1('blob '.strlen($raw)."\0".$raw)!==$oid)return false;
+              }
+              return true;
+          }
+
+          function originalHotelSource(int $tv,array $ops,array $verified):?string {
+              $fresh=$ops['attempts'][$tv]??null;
+              $prior=$ops['prior_marks'][$tv]??null;
+              if($fresh!==null || $prior!==null){
+                  if($fresh!==null && $prior!==null)return null;
+                  $item=$fresh['mark']??$prior;
+                  foreach(['record_id','observed_at','price'] as $key){
+                      if(($item[$key]??null)!==$verified[$key])return null;
+                  }
+                  if($fresh!==null){
+                      return isset($ops['telegram'][$tv]) && $fresh['state']==='complete' && $fresh['attempts']===1
+                          ? $fresh['target'] : null;
+                  }
+                  return $prior['target_sha256'];
+              }
+              // A previous confirmation can predate the current queue. Require its exact
+              // prior child receipt in the history and re-check the original operation.
+              $op=read03Op($tv,$verified);
+              $locks=[];
+              try {
+                  $path=OPS.'/'.$op.'/receipt.jsonl';
+                  if(realpath($path)!==$path || !is_file($path))return null;
+                  $r=readJournalEnd($path,10000000,$locks);
+                  if(!in_array($r['read_sha256'],reviewedQueuePins()['seen_children'],true))return null;
+                  requireRead(rewind($locks[0]),'hotel_child_seek');
+                  $raw=stream_get_contents($locks[0],10000001);
+                  requireRead(hash('sha256',$raw)===$r['read_sha256'],'hotel_child_changed');
+                  $a=read03Attempt($raw,$op,$verified,monitor_price_time($verified['observed_at']),
+                      monitor_price_time($verified['at']),true,scopeBindings());
+                  return $a['state']==='complete' && $a['attempts']===1 ? $a['target'] : null;
+              } catch (RuntimeException|JsonException $error) {
+                  return null;
+              } finally {foreach(array_reverse($locks) as $h)if(is_resource($h))fclose($h);}
+          }
+
+          function originalHotelCheck(int $tv,array $route,array $binding,array $docs,?array $mark,
+                  array $ops,array $state,array $receipt,array $files,bool $maps):array {
+              $id=$binding['offer_ids']['telegram'];$mx=$binding['offer_ids']['max'];
+              $tg=$docs['telegram'][$id]??null;$card=$docs['max'][$mx]??null;
+              $source=$state['telegram_confirmed'][$tv]??null;
+              $same=$mark!==null && isset($source) && !isset($state['telegram_pending'][$tv])
+                  && $binding['posts']['telegram']===$route['source_url']
+                  && $binding['destinations']['telegram']===$route['source_url']
+                  && $mark['record_id']===$source['record_id'] && $mark['price']===$source['price']
+                  && $mark['observed_at']===$source['observed_at'] && monitor_price_time($source['at'])<=monitor_price_time($mark['at']);
+              $changed=isset($ops['xml'][$tv]);
+              $target=$same && $changed && !$route['blocked'] ? originalHotelSource($tv,$ops,$source) : null;
+              $bound=$changed && in_array($tv,$receipt['ids']['xml']??[],true) && count($files)===3;
+              foreach($files as $item)$bound=$bound && $item['matches_publisher']===true;
+              return ['changed'=>$changed,'blocked'=>$route['blocked'],'maps'=>$maps,
+                  'telegram_route'=>($tg['url']??null)===$route['url'] && $tg===($docs['all'][$id]??null),
+                  'max_route'=>($card['url']??null)===$binding['destinations']['max'] && $card===($docs['all'][$mx]??null),
+                  'same_observation'=>$same,'same_caption'=>is_string($target)&&is_string($tg['description']??null)
+                      && hash_equals($target,hash('sha256',$tg['description'])),
+                  'publisher_match'=>$bound,'admitted'=>false];
+          }
+
+          function noonFeeds(array $ops,array $state,array $receipt):array {
+              $bindings=scopeBindings();$want=[];$byTv=[];
+              $sample=[4074,4078,4091,4095,23766,41149,54193,55721,108167,1512,82212,66860,68661,64914,26844,73082,2522,975,996,1013,23290,40222,13853,236,1589,2794,64918];
+              foreach($ops['xml']+nextPriceTargets()+array_fill_keys($sample,null) as $tv=>$m){
+                  $b=$bindings[$tv];
+                  foreach(['telegram','max'] as $channel)$want[$b['offer_ids'][$channel]]=true;
+                  $byTv[$tv]=$b;
+              }
+              $docs=[];$files=[];$stat=[];
+              foreach(['telegram','max','all'] as $name){
+                  $key='hotel-posts-'.$name.'.xml';
+                  $path=APP.'/feed/'.$key;clearstatcache(true,$path);
+                  requireRead(realpath($path)===$path&&is_file($path)&&!is_link($path),'feed_path');
+                  $stat[$path]=lstat($path);
+                  $raw=file_get_contents($path,false,null,0,4000001);
+                  requireRead(is_string($raw)&&strlen($raw)===$stat[$path]['size']&&strlen($raw)<=4000000,'feed_bounds');
+                  $files[$key]=['sha256'=>hash('sha256',$raw),'checked_at'=>gmdate('c'),
+                      'publisher_verified_at'=>$receipt['verified_at'][$key]??null,
+                      'matches_publisher'=>isset($receipt['files'][$key])?hash('sha256',$raw)===$receipt['files'][$key]:null];
+                  $docs[$name]=noonFeedRows($raw,$want);
+              }
+              foreach($stat as $path=>$before){
+                  clearstatcache(true,$path);$after=lstat($path);
+                  foreach(['dev','ino','size','mtime','ctime'] as $k)requireRead($before[$k]===$after[$k],'feed_changed');
+              }
+              $sampleResults=[];$diff=[];$matched=0;$carryIssues=[];$routes=[];$hotels=[];$maps=originalHotelMaps();
+              foreach($byTv as $tv=>$b){
+                  $mark=$state['xml_confirmed'][$tv]??null;
+                  $why=[];$terms=[];$values=[];
+                  $hotel=originalHotelRoutes()[$tv]??null;
+                  $supported=false;
+                  if($hotel!==null){
+                      $test=originalHotelCheck($tv,$hotel,$b,$docs,$mark,$ops,$state,$receipt,$files,$maps);
+                      $supported=$test['changed'] && !$test['blocked'] && $test['maps'] && $test['telegram_route']
+                          && $test['max_route'] && $test['same_observation'] && $test['same_caption'] && $test['publisher_match'];
+                      if($test['blocked'])$why[]='hotel_xml_map_missing';
+                      elseif($test['changed'] && !$supported)$why[]='hotel_xml_unverified';
+                  }
+                  if($mark!==null){
+                      $age=monitor_price_time($state['nightly_cycle']['finished_at'])-monitor_price_time($mark['observed_at']);
+                      if($age<0 || $age>=36*3600)$why[]='outside_36h_at_cycle_end';
+                  }
+                  foreach(['telegram','max'] as $channel){
+                      $id=$b['offer_ids'][$channel];
+                      $row=$docs[$channel][$id]??null;
+                      if($row===null||$row!==($docs['all'][$id]??null)){$why[]=$channel.'_copy';continue;}
+                      $url=$b['destinations'][$channel];
+                      if($channel==='telegram'){
+                          if($supported)$url=$hotel['url'];
+                          $redirect=monitor_hook_telegram_redirect($tv);
+                          if($redirect!==null&&($row['url']!==$url||monitor_hook_transferred_telegram_target($tv)!==null))$url=$redirect[1];
+                      }
+                      if($row['url']!==$url)$why[]=$channel.'_route';
+                      if($mark===null||$row['price']!==monitor_price_amount($mark['price'])||$row['currencyId']!=='RUB')$why[]=$channel.'_price';
+                      $text=$row['description']??'';
+                      if(preg_match('/^💰 [^\n]+\n✈️ [^\n]+\n👥 [^\n]+\n🛏 [^\n]+\n🍽 [^\n]+\nЦена найдена мониторингом [^\n]+/mu',$text,$m)!==1){
+                          $why[]=$channel.'_terms';continue;
+                      }
+                      $terms[$channel]=hash('sha256',$m[0]);
+                      if($mark!==null){
+                          $amount=number_format((float)$mark['price'],floor((float)$mark['price'])===(float)$mark['price']?0:2,',',' ');
+                          if(str_contains($amount,','))$amount=rtrim(rtrim($amount,'0'),',');
+                          if(!str_starts_with($m[0],"💰 От ".$amount." ₽ за двоих\n"))$why[]=$channel.'_caption_price';
+                      }
+                      $values[$channel]=is_numeric($row['price'])?(float)$row['price']:null;
+                      if($mark!==null){
+                          $stamp=(new DateTimeImmutable($mark['observed_at']))->setTimezone(new DateTimeZone('Europe/Moscow'))->format('d.m.Y, H:i');
+                          if(!str_contains($m[0],'мониторингом '.$stamp.' МСК.'))$why[]=$channel.'_observed';
+                      }
+                      $t=$ops['attempts'][$tv]??null;
+                      if($channel==='telegram'&&$t!==null&&$t['target']!==null&&$mark!==null&&$mark['record_id']===$t['mark']['record_id']
+                          &&$t['target']!==hash('sha256',$text))$why[]='telegram_target';
+                  }
+                  if(count(array_unique($terms))!==1||count($terms)!==2)$why[]='terms_differ';
+                  if(isset($ops['xml'][$tv])){
+                      if($why)$diff[$tv]=$why;else $matched++;
+                  }
+                  if($hotel!==null)$hotels[$tv]=$test+['issues'=>$why,'verified'=>$supported&&!$why];
+                  if(isset(nextPriceRoutes()[$tv])){
+                      $routes[$tv]=nextPriceRouteCheck($tv,$b,$docs,$mark,$why);
+                  }
+                  if(isset(nextPriceTargets()[$tv])&&$why)$carryIssues[$tv]=$why;
+                  if(in_array($tv,$sample,true)){
+                      $sampleResults[$tv]=['amount'=>$values,'terms_sha256'=>$terms,'issues'=>$why,
+                          'observed_at'=>$mark['observed_at']??null,'xml_at'=>$mark['at']??null,
+                          'telegram_at'=>$state['telegram_confirmed'][$tv]['at']??null,
+                          'same_observation'=>$mark!==null
+                              && $mark['record_id']===($state['telegram_confirmed'][$tv]['record_id']??null)
+                              && $mark['observed_at']===($state['telegram_confirmed'][$tv]['observed_at']??null)
+                              && $mark['price']===($state['telegram_confirmed'][$tv]['price']??null),
+                          'same_record'=>$mark!==null&&$mark['record_id']===($state['telegram_confirmed'][$tv]['record_id']??null)];
+                  }
+              }
+              requireRead($maps===originalHotelMaps() && count($hotels)===7,'hotel_inventory_changed');
+              return ['hotel_checks'=>$hotels,'files'=>$files,'changed'=>count($ops['xml']),'matching_pairs'=>$matched,'differences'=>$diff,'first_issues'=>$carryIssues,'route_checks'=>$routes,'sample'=>$sampleResults];
+          }
+          function nextPriceTargets():array {
+              static $targets=null;
+              return $targets??=json_decode('{"1137":["5e25b5a1ab423cee951dbe6816b6c73cf91163a60d574d7199d3dfb8e8577d80","2026-12-20T18:10:49Z",214451,"b7d46ce3579dce61c38603291bf1dee3b4041a73648933e04806de01e804aacb"],"1148":["f773d2538d22b5dcab978b81c48184a861fbdbdf905ca87711704bccccaef982","2026-12-21T08:11:34Z",165717,"70a4527c4966a5b87e1f69d9b90fd89f6ee023f9fe30ba5ef2290edc294e7be0"],"1151":["01376aa628f9c9e65aa48e0a60a8114e79eb770185e3e31d9f812ab8b63747ad","2026-12-21T07:16:38Z",186586,"b1bdd5fe5e5b382260bd3eedc301f4e97130782aa40795e7f5ccc5af57c92ba7"],"1165":["a662a75bfaae32ff0373b6b034c800ec6f4b79ea6ff831374b52ee6ded8b3426","2026-12-21T08:07:14Z",142555,"0ad494641170382af2acb059574f5881c5cf59736a68013c59d4e1b059f92315"],"12120":["81ece8abee0770fff872d4e49b05fa738a44234449b899956f09b67722474081","2026-12-21T07:19:40Z",867453,"f53ade3d4be182bbdfc991c18013123369fe3c3ff71d567d47dec630707dc80e"],"1352":["8920ad9b166362fe00891cea05bbbe983cd339afc396eb26c66d66b5bdc0e120","2026-12-21T06:07:45Z",131916,"fff27f6e783bc5a8b0b33d2fab85c3c126851d66b187fd41932a6c5aeca3d588"],"13996":["6204fd842e98a49c72a3eef3d1c96b5b0bcbda33cc49a75208f157013d23ab38","2026-12-20T21:08:47Z",85857,"69a38693b5b068235dd708c07f50b132a8348635dd8eae6fda838da6d0441a08"],"1583":["52dd95a30f31896f2538ba35a890601d35fa5240be7934dd8f5d699a57ee1357","2026-12-21T07:09:55Z",181623,"32766ee92a5502f40d7835572800e0f4630161f5fbe0e04def128fcd908ceaff"],"17424":["082ac0b230c3c1392f4d8adb929a0452432420aea0f4ba0c1f338261818abf59","2026-12-21T07:04:47Z",309071,"3b0f5b1cd5f867063c130841f0eaf08757bd0dd6bdac9ff00def82fcb8904e67"],"1963":["a07f16b8865a00ba8a3c4df5aa1303f27facee71565139faffbb4623951695bb","2026-12-21T08:07:20Z",146875,"d7ea872e5c6f13428726740ae550b98a2663e3a9eb08598ad2855759d1240b13"],"22777":["51640deeb781738afdf6c8f459fa0a23e102472ada17c935cbd24316eb9b34dc","2026-12-21T08:05:48Z",342512,"555fb019dda07f716f398a0623ebe846f013a8141bebea8a830d5984b6ddb7b6"],"232":["2ed416c46ca783f4aa0fbeac25be5f27b73b6aa17b7f8cf05c524a91e8aa06bd","2026-12-21T08:07:20Z",129471,"e19e508a9f06e71181f4ab2e74707192737af13b2b5cf87138401b55ee2b21af"],"4076":["3ce27bdb5276f72bd304af496c6f1f08a3157afa29463cc74a505d19566d983d","2026-12-21T07:03:19Z",184116,"1a69262b37560ac04f915d0ca0ec9988cad5650478201e83eafb811e3a920501"],"4090":["33c19dd8573019940c1ed4fe337eae91e2986bb35211636858bc264187187f6c","2026-12-21T07:03:19Z",208493,"c3e77212353ede8cded15cfa734c956eb0d0ca9ee3f1386862b3c73ff94e7663"],"43494":["1239681de156a47049ad9e3252b1b41e3edfe3cf805d084f962c2768822e0b45","2026-12-21T07:05:36Z",396209,"63b347b0b31f0d477ebfef5dd48f19c3e3a274d4ee9219e75c6f8a1bab693f04"],"483":["b73e37df04a4520f6c25c1955eaf8b063b980c5ce283eeb3e6e9441cc6232601","2026-12-21T08:07:55Z",120284,"2b58e000b7da9e60713115d68cb03b9c87a3eb3e119191c5bd5972046506aee0"],"49365":["16ad946d1db76721e850e9bbc17825b29c3b8a92ed00cef339ce222ea67a2677","2026-12-21T07:14:28Z",199960,"25710910f8dfbdff25b35407ad724dfb7c997cf19c3e6745bd66ae06c3d0e556"],"52090":["7c93bfa4c54301ce7e0bed31601272a9c972e60f523a050980cc54b23f20bc99","2026-12-21T07:05:36Z",402317,"6ee544998fe9ab65fa614ebb77a3de4243149e306a5c7a74db2340869080caaa"],"64130":["017ce50db8425ea16a37a036f649507a6c575f9834ff13d2043c7f5a5999753a","2026-12-21T07:19:40Z",1242382,"9228b84aed74f8ddc2e4af14b77c82811219810eb961447018eabf854b80d0eb"],"64957":["20c5e7d06abfaa143c3a2bfcf9aef5c165323b677e4163011c0cb5b2d4322202","2026-12-21T07:19:40Z",1364709,"7aa86ad5b04fca80187268d478c88709e1cd1e0055bc2da8a330b62102f24103"],"65341":["7040ab2f013a3b59743ba2c89edbfba4d7deafddf018d7f86f1547e29e484792","2026-12-21T08:11:34Z",242544,"12603b2625003c2171cfed7952cb397fc3c3c727f66f9fda1e6fca7163501fa3"],"66555":["06f448982e24274eac341c0ac6903d60e9926957aa3022772f7889fd6b7fdf67","2026-12-21T08:04:11Z",250605,"ee9244e9cc76baeb1da0314983906c758c12e3429a202de7c6b4155cbd7115ff"],"77625":["90a285608d3082fbc827ef371555b2f88d60ee5c3ac8f8e2a8494d84fc9834e0","2026-12-21T06:07:30Z",259745,"2c0f33401a929b091f3ed4918ae8141411bf8646618fe1868dddd20a2c3bc765"],"8170":["aba104bf59a7212363f96bbd1c31d93e2819c1cc16ce8371a9c543ef38164865","2026-12-21T07:03:45Z",343241,"cbd42f8eaff65f6063ff09d0bb195a35ea94277ad1da92c0b345c60ffd6f4d29"]}',true,4,JSON_THROW_ON_ERROR);
+          }
+          function nextPriceRoutes():array {
+              static $routes=null;
+              return $routes??=json_decode('{"26844":799,"73082":588,"2522":1120}',true,4,JSON_THROW_ON_ERROR);
+          }
+          // The previously observed destination is evidence only, never a new allowlist.
+          function nextPriceRouteCheck(int $tv,array $binding,array $docs,?array $mark,array $why):array {
+              $id=$binding['offer_ids']['telegram'];$max=$binding['offer_ids']['max'];
+              $expected=json_decode('{"26844":["c7a513126b9a51edc9adc54f16c58c7731e14911bb2f206e9262d1ab6be9f0cc","2026-12-19T10:16:59Z",300896,"7ec8d969da6456215961b2ea9965b9e71a0bba2276903e5bc51ac17208bccd00"],"73082":["36fcdf8151868c76c7ff6ea73d0d7886b88bb7925f71cf93918d5b24bb3d6a45","2026-12-19T10:10:51Z",173531,"03c09d18b1e387fdec3a11a37413e0838e6f1fbcd3dec7a5089a37436f67e6ae"],"2522":["43be32aa9e9af37d11535c7accb6020a4ed7a98eb9e40c9b9663f491ab5d0d89","2026-12-19T21:18:09Z",129739,"3d63445933c101081999ffc33b562181654fe04d8bd965091f8267b17dd87378"]}',true,4,JSON_THROW_ON_ERROR)[$tv];
+              $old='https://t.me/anytour/'.nextPriceRoutes()[$tv];
+              $tg=$docs['telegram'][$id]??null;
+              $tgAll=$docs['all'][$id]??null;
+              $card=$docs['max'][$max]??null;
+              $cardAll=$docs['all'][$max]??null;
+              return ['still_previous_redirect'=>($tg['url']??null)===$old&&($tgAll['url']??null)===$old,
+                  'telegram_route'=>($tg['url']??null)===$binding['destinations']['telegram']&&$tg===$tgAll,
+                  'max_route'=>($card['url']??null)===$binding['destinations']['max']&&$card===$cardAll,
+                  'same_amount_as_previous_post'=>($tg['price']??null)===monitor_price_amount($expected[2])
+                      &&($card['price']??null)===($tg['price']??null)&&$tg===$tgAll&&$card===$cardAll,
+                  'same_caption_as_previous_post'=>isset($tg['description'])&&$tg===$tgAll&&hash('sha256',$tg['description'])===$expected[3],
+                  'same_record_as_previous_post'=>($mark['record_id']??null)===$expected[0],
+                  'issues'=>$why,'admitted'=>false];
+          }
+          function nextPricePrior(array $base,array $state,array $resolved,array $pending):array {
+              $expected=nextPriceTargets();
+              requireRead(count($expected)===24 && count($resolved)+count($pending)===26,'pending_partition');
+              $proof=['resolved'=>[],'pending'=>[],'xml_at_first'=>[],'xml_still_same'=>[],'xml_other_or_missing'=>[],'xml_clock_delta_s'=>[]];
+              foreach($base['telegram_pending'] as $tv=>$v){
+                  requireRead(($v['receipt_sha256']==='a519a5857845484f3c229581eb599f7694547d151c03754e874e7165480ea899')===isset($expected[$tv]),'previous_source');
+                  if(!isset($expected[$tv]))continue;
+                  $m=$v['mark'];
+                  requireRead([$m['record_id'],$m['observed_at'],$m['price'],$v['plan']['target']]===$expected[$tv]
+                      && in_array($tv,$resolved,true)!==in_array($tv,$pending,true),'previous_target');
+                  if(in_array($tv,$resolved,true))$proof['resolved'][]=$tv;
+                  else $proof['pending'][]=$tv;
+                  $same=static function(?array $current)use($m):bool{
+                      if($current===null)return false;
+                      foreach(['record_id','price','observed_at'] as $k)if($current[$k]!==$m[$k])return false;
+                      return true;
+                  };
+                  if($same($base['xml_confirmed'][$tv]??null))$proof['xml_at_first'][]=$tv;
+                  $xml=$state['xml_confirmed'][$tv]??null;
+                  if(($xml['record_id']??null)===$m['record_id'] && $xml['observed_at']!==$m['observed_at']){
+                      $proof['xml_clock_delta_s'][$tv]=monitor_price_time($xml['observed_at'])-monitor_price_time($m['observed_at']);
+                  }
+                  if($same($xml))$proof['xml_still_same'][]=$tv;
+                  else $proof['xml_other_or_missing'][]=$tv;
+              }
+              requireRead(count($proof['resolved'])+count($proof['pending'])===24,'prior_incomplete');
+              return $proof;
+          }
+
+          function checkReadSurface2197(): void {
+              // Fixed #2197 registry and 27 approved files for the exact installed bundle.
+              clearstatcache(true);
+              requireRead(realpath(APP)===APP && realpath(OPS)===OPS && realpath(BUNDLE)===BUNDLE && is_file(BUNDLE),'read_paths');
+              $raw=file_get_contents(BUNDLE,false,null,0,2000001);
+              requireRead(is_string($raw) && hash('sha256',$raw)===BUNDLE_SHA
+                  && preg_match('/^const HOOK_RUNTIME_PINS_B64="([A-Za-z0-9+\\/=]+)";/m',$raw,$matched)===1,'read_bundle');
+              $encoded=base64_decode($matched[1],true);
+              requireRead(is_string($encoded) && hash('sha256',$encoded)==='5c2ba4ca127a5a160905ac9ce9734a5f53f084b3ad229c443f0e93c3b3550819','old_publisher_manifest');
+              $surface=json_decode($encoded,true,32,JSON_THROW_ON_ERROR);
+              $registry='services/ChannelPostRegistryService.php';
+              requireRead(count($surface)===23 && $surface[$registry]==='7a157f6226baa43d030d6bda65dd2c83bcab24a3','old_registry_manifest');
+              $surface[$registry]='2e27216ae957b206d57094fbbc66a00a626e5ba1';
+              ksort($surface,SORT_STRING);
+              requireRead(hash('sha256',json_encode($surface,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES))==='a4acfe5f53927e053b8ac1a150224ec43a611e876c377f7f9862903a32ebfbfc','read_manifest');
+              $surface+=json_decode('{"services/PromotedHotelPriceMaintenance.php":"d317d34587c69c0d24b07d2d2478ca61a3c5e37e","services/PromotedHotelPriceWriter.php":"3f0eab4a96af1396bf45b4df6174c9514f9d4537","tools/prepare_promoted_hotel_prices.py":"15c9e8fd248d46ffe1c84a5bb28d0ef4c2e331ea","config/promoted_hotel_price_targets.json":"f8872646c7304d74ebf0fe6bcf4fe5f9698ee093"}',true,4,JSON_THROW_ON_ERROR);
+              ksort($surface,SORT_STRING);
+              requireRead(count($surface)===27
+                  && hash('sha256',json_encode($surface,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES))==='959e04614408b99aa4cf03fe803dce96e6f4eb05feeafcf9a703932213b5c4a5','runtime_inventory');
+              foreach($surface as $name=>$oid){
+                  $path=APP.'/'.$name;
+                  requireRead(realpath($path)===$path && is_file($path) && filesize($path)<=2000000,'read_runtime_path');
+                  $contents=file_get_contents($path,false,null,0,2000001);
+                  requireRead(is_string($contents) && strlen($contents)<=2000000
+                      && sha1('blob '.strlen($contents)."\0".$contents)===$oid
+                      && ($name!==$registry || hash('sha256',$contents)==='a852a8b7df6331cf59a4210418e7754da101adcd1fa0154cbdb58c05773807b1'),'read_runtime');
+              }
+          }
+
+          function readWaiting2204(array $base,array $state,?array $expected):array {
+              requireRead(!array_key_exists('telegram_waiting_ids',$base),'unexpected_legacy_hint');
+              $present=array_key_exists('telegram_waiting_ids',$state);
+              $ids=$present?$state['telegram_waiting_ids']:[];
+              requireRead(is_array($ids) && array_values($ids)===$ids && count($ids)<=1000
+                  && (!$present || $ids!==[]),'invalid_waiting_ids');
+              foreach($ids as $tv)requireRead(is_int($tv) && $tv>0,'invalid_waiting_id');
+              requireRead(count(array_unique($ids))===count($ids),'duplicate_waiting_ids');
+              $proof=['waiting'=>count($ids),'waiting_sha256'=>hash('sha256',json_encode($ids,JSON_THROW_ON_ERROR))];
+              requireRead($expected===null || $proof===$expected,'waiting_projection_changed');
+              return $proof;
+          }
+
+          function noonRead():array {
+              checkReadSurface2197();
+              $locks=[];$t=hrtime(true);
+              try{
+                  $file=OPS.'/monitor-price-after-collection-v1.jsonl';
+                  $p=readJournalEnd($file,4194304,$locks,null,true);
+                  $stat=fstat($locks[0]);$state=$p['record'];unset($p['record']);
+                  $c=$state['nightly_cycle']??[];
+                  requireRead(($c['native_receipt_sha256']??null)!==SOURCE ||
+                      (in_array($c['state']??null,['completed','budget_exhausted'],true)
+                      && !isset($state['pending']) && !isset($state['feed_batch'])),'prior_cycle_unfinished');
+                  requireRead(($c['native_receipt_sha256']??null)===SOURCE && ($c['collector_run_id']??null)==='native-top500:19db0fc0f89890db4477595166a705c8fe33fb51ee0dd233a53967458a732939'
+                      && ($c['collection_started_at']??null)==='2026-12-21T09:00:02+00:00'
+                      && in_array($c['state']??null,['completed','budget_exhausted'],true)
+                      && monitor_price_time($c['started_at'])>=monitor_price_time('2026-12-21T09:22:03+00:00')
+                      && monitor_price_time($c['started_at'])<=monitor_price_time($c['finished_at'])
+                      && monitor_price_time($c['finished_at'])<=monitor_price_time('2026-12-21T09:34:13Z')
+                      && !isset($state['pending'])&&!isset($state['feed_batch']),'wrong_cycle');
+                  $base=read04Parent($locks[0],$state);
+                  $hint=readWaiting2204($base,$state,['waiting'=>0,'waiting_sha256'=>'4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945']);
+                  $pins=priceOriginalSiblingPins();
+                  requireRead(count($pins)===26 && count($base['telegram_pending'])===28,'previous_count');
+                  noonUnchanged82212($base,$state);noonUnchanged13853($base,$state);
+                  noonAbandoned($base,$state,$locks);
+                  [$resolved,$pending]=noonPrior($base,$state,$pins);
+                  $carry=nextPricePrior($base,$state,$resolved,$pending);
+                  $anchorUs=intdiv(hrtime(true)-$t,1000);
+                  $t1=hrtime(true);
+                  $ops=priceOriginalSiblings(OPS,$base,$pins,static function()use($state,$base,$resolved,$pins){
+                      $protected=[];
+                      foreach($pins as $tv=>$_)$protected[$tv]=$base['telegram_pending'][$tv]['operation'];
+                      return read03Latest($base,$state,$protected,$resolved);
+                  });
+                  requireRead(count($ops['prior_resolved_at'])===count($resolved),'prior_count');
+                  $ops['prior_marks']=[];
+                  foreach($resolved as $tv){
+                      $prior=$base['telegram_pending'][$tv];
+                      $m=$prior['mark'];
+                      $ops['prior_marks'][$tv]=['record_id'=>$m['record_id'],'price'=>$m['price'],'observed_at'=>$m['observed_at'],
+                          'original_at'=>$m['at'],'target_sha256'=>$prior['plan']['target'],'child_sha256'=>$pins[$tv]];
+                  }
+                  $childrenUs=intdiv(hrtime(true)-$t1,1000);
+                  $receipt=json_decode('{"ids":{"telegram":[1105,1203,1228,1440,1469,2610,2612,9287,28325,48184,55828,76588,113978],"prior_telegram":[232,483,1137,1148,1151,1165,1352,1583,1963,4076,4090,8170,12120,13996,17424,22777,43494,49365,52090,64130,64957,65341,66555,77625],"xml":[596,1042,1105,1203,1228,1352,1440,1469,2469,2470,2479,2554,2610,2612,4446,9287,12120,16794,17424,28325,43569,48184,50261,55828,64130,64957,76588,78002,78006,112391,123308]},"started_at":"2026-12-21T09:30:20+00:00","finished_at":"2026-12-21T09:34:10+00:00","telegram_times":{"1105":"2026-12-21T09:33:48+00:00","1203":"2026-12-21T09:34:01+00:00","1228":"2026-12-21T09:34:08+00:00","1440":"2026-12-21T09:33:12+00:00","1469":"2026-12-21T09:33:20+00:00","2610":"2026-12-21T09:32:30+00:00","2612":"2026-12-21T09:32:37+00:00","9287":"2026-12-21T09:32:57+00:00","28325":"2026-12-21T09:33:12+00:00","48184":"2026-12-21T09:32:45+00:00","55828":"2026-12-21T09:33:32+00:00","76588":"2026-12-21T09:33:26+00:00","113978":"2026-12-21T09:32:19+00:00"},"files":{"hotel-posts-telegram.xml":"7ee1661cd1109f77141f9b3143cc8d6d233c96d58752bbed29c5923a580c3d28","hotel-posts-max.xml":"220e790d4abb60352e55731aaa83ce4eeeca95ecea91da3b1f8b31b576e58e28","hotel-posts-all.xml":"ab242c6defe2d6ea250237b234e587f6933217c1e98fef000def64a60ea653fa"},"verified_at":{"hotel-posts-telegram.xml":"2026-12-21T09:30:55+00:00","hotel-posts-max.xml":"2026-12-21T09:30:56+00:00","hotel-posts-all.xml":"2026-12-21T09:30:56+00:00"},"lag":[1105,1203,1228,1440,1469,2610,2612,9287,28325,48184,55828,76588,113978]}',true,32,JSON_THROW_ON_ERROR);
+                  $compared=null;
+                  if($receipt){
+                      foreach($receipt['lag'] as $tv){
+                          $a=$ops['attempts'][$tv]??[];
+                          requireRead(isset($ops['telegram'][$tv]) && ($a['state']??null)==='complete' && $a['attempts']===1
+                              && is_int($a['edit_start_ms']) && strtotime($ops['telegram'][$tv]['at'])>=intdiv($a['edit_start_ms'],1000)+60,
+                              'lag_without_single_original');
+                      }
+                      $compared=[];
+                      foreach(['xml'=>$ops['xml'],'telegram'=>$ops['telegram'],'prior_telegram'=>$ops['prior_resolved_at']] as $name=>$rows){
+                          $ids=array_keys($rows);sort($ids,SORT_NUMERIC);
+                          $compared[$name]=$ids===$receipt['ids'][$name];
+                      }
+                      $events=[];
+                      foreach($ops['telegram'] as $tv=>$mark)$events[$tv]=$mark['at'];
+                      ksort($events,SORT_NUMERIC);
+                      $compared['telegram_times']=$events===$receipt['telegram_times'];
+                      $compared['cycle']=$c['started_at']===$receipt['started_at']&&$c['finished_at']===$receipt['finished_at'];
+                  }
+                  $tf=hrtime(true);
+                  $feeds=noonFeeds($ops,$state,$receipt);
+                  $feedsUs=intdiv(hrtime(true)-$tf,1000);
+                  noonUnchanged82212($base,$state);noonUnchanged13853($base,$state);
+                  clearstatcache(true,$file);$named=lstat($file);$end=fstat($locks[0]);
+                  foreach(['dev','ino','size','mtime','ctime','nlink'] as $k){
+                      requireRead($stat[$k]===$end[$k]&&$stat[$k]===$named[$k]&&$stat['nlink']===1,'parent_changed');
+                  }
+                  requireRead(realpath(BUNDLE)===BUNDLE && hash_file('sha256',BUNDLE)===BUNDLE_SHA,'bundle_changed');
+                  $helper=dirname(BUNDLE).'/hotel-monitor-prices-v1.php';
+                  requireRead(realpath($helper)===$helper && hash_file('sha256',$helper)==='d5d4734d997711ba0e98b530116aa8efee98efef8d9a21b963824f9f3702e9a9','helper_changed');
+                  checkReadSurface2197();
+                  $hold=[];
+                  foreach([66860,68661] as $tv){
+                      $hold[$tv]=['present'=>isset($state['holds'][$tv]),'unchanged'=>($base['holds'][$tv]??null)===($state['holds'][$tv]??null)];
+                  }
+                  $fields=['started_at','finished_at','state','scanned_pairs','held_pairs','remaining_unscanned_pairs'];
+                  return ['receipt_sha256'=>SOURCE,'journal_tail_sha256'=>$p['tail_sha256'],'parent_bytes'=>$stat['size'],
+                      'previous_tail'=>'a97ee28a8767d5de1f58de67329566537b121438102aa660e29e880dfc9203fb',
+                      'cycle'=>array_intersect_key($c,array_flip($fields)),'collection_finished_at'=>'2026-12-21T09:22:03+00:00',
+                      'start_s'=>monitor_price_time($c['started_at'])-monitor_price_time('2026-12-21T09:22:03+00:00'),
+                      'checked_at'=>gmdate('c'),'first_followup'=>$carry,'queue_evidence'=>$hint,'queue_checks'=>array_map(
+                          static fn($tv)=>[$tv,$base['telegram_checked'][$tv]??null,$state['telegram_checked'][$tv]??null],
+                          [4074,108167,4091,54193,4078,4095,23766,41149,55721,1512,82212,64914,66860,68661,13853]),'old_pending'=>$pending,'pending_count'=>count($state['telegram_pending']??[]),
+                      'held'=>[82212,13853],'abandoned'=>[1512],'holds'=>$hold,'operations'=>$ops,'feeds'=>$feeds,'publisher_matches'=>$compared,
+                      'anchor_us'=>$anchorUs,'children_us'=>$childrenUs,'journal_read_us'=>$anchorUs+$childrenUs,'feeds_us'=>$feedsUs,
+                      'total_us'=>intdiv(hrtime(true)-$t,1000),'provider_calls'=>0,'server_writes'=>0,'delivery_confirmed'=>false];
+              }finally{foreach(array_reverse($locks) as $f)if(is_resource($f))fclose($f);}
+          }
+          if(PHP_SAPI!=='cli')exit(2);
+          try{
+              $result=noonRead();
+              $raw=json_encode($result,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+              requireRead(strlen($raw)<480000,'output_limit');
+              echo 'PRICE_NOON_ORIGINAL ',$raw,PHP_EOL;
+          }catch(Throwable $e){
+              $reason=$e instanceof RuntimeException && preg_match('/^[a-z][a-z0-9_]{1,90}$/D',$e->getMessage())?$e->getMessage():'evidence_unavailable';
+              echo 'PRICE_NOON_STOP ',$reason,PHP_EOL;
+              exit(2);
+          }
+          EXACT_PHP
+          printf '%s  %s\n' '533bf7acca8d137e6b9a81d3ff7f4f6935d5b7fc0434ae807aa3986389eefd56' "$source_file" | sha256sum --check --status
+          php -l "$source_file" >/dev/null
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=2)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'exec timeout 60 /usr/bin/php -d display_errors=0 -d log_errors=0' < "$source_file"
+      - name: Remove runner-local connection material and source copy
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/price-dec11-original.php"
