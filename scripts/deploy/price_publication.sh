@@ -83,8 +83,31 @@ verify_app_blob() {
 # interface-only successors may share this anchor. Keep the old proofs
 # independent for runs still finishing on earlier revisions.
 ui_base=78ece7f7c0b74d267d08aa7c925a1ed29e53a83b
+# #2207 leaves the 27 publisher files and 8 deploy/lock files unchanged.
+# Its signed merge tree also pins the extra Manager command in tools. Never
+# trust a commit ID as a tree ID. Only a direct UI change may share this base.
+app2207=aca89d0c3111769674166a1b0a3ed91caa80c5b4
+app2207_tree=7d8d9d9e71d7d7ee395fc24a099569d46ab44ee9
+verify_2207_tree() {
+  local ref="$1" tree
+  [[ -z "${reviewed_2207[$ref]:-}" ]] || return 0
+  tree="$(gh api "repos/$app/git/commits/$ref" | jq -er --arg ref "$ref" --arg base "$app2207" \
+    --arg parent "$ui_base" --arg tree "$app2207_tree" '
+    select(.sha==$ref and (.parents|type=="array")
+      and (.tree.sha|type=="string" and length==40 and test("^[0-9a-f]{40}$")))
+    | select(if $ref==$base then .verification.verified==true and .tree.sha==$tree and
+          [.parents[].sha]==[$parent,"0cdca97e71892d292fc828ac6a37f48eb833b843"]
+        else [.parents[].sha]==[$base] end)
+    | .tree.sha')" || return 1
+  if [[ "$ref" != "$app2207" ]]; then
+    verify_2207_tree "$app2207" || return 1
+    [[ "$tree" == "$app2207_tree" ]] || same_app_runtime_tree "$app2207_tree" "$tree" || return 1
+  fi
+  reviewed_2207[$ref]=1
+}
 verify_app_observer_tree() {
   local sha="$1" reference=4f02e22da0dc7528a08e77fd1c7c24baa098ec66
+  if [[ "$sha" == "$app2207" ]]; then verify_2207_tree "$sha" || return 1; return 0; fi
   case "$sha" in
     # Compare UI-only successors to APP #2168. Prior reviewed
     # revisions remain exact matches after the observer blob check.
@@ -95,7 +118,7 @@ verify_app_observer_tree() {
   local current=d86cbe86534dd11782c0df97ead0aa0c22556159
   [[ "$sha" == "$current" || "$sha" == "$ui_base" ]] ||
     same_app_runtime_tree "$reference" "$sha" || same_app_runtime_tree "$current" "$sha" ||
-    same_app_runtime_tree "$ui_base" "$sha"
+    same_app_runtime_tree "$ui_base" "$sha" || verify_2207_tree "$sha"
 }
 same_app_runtime_tree() {
   local reference="$1" sha="$2" ref inventory
@@ -202,8 +225,11 @@ app_outside_install() {
 # and second runtime check on the server. No grant is issued here.
 manager3_outside_switch() {
   local run="$1" sha="$2" base=d86cbe86534dd11782c0df97ead0aa0c22556159
-  if [[ "$sha" != "$base" && "$sha" != "$ui_base" ]]; then
-    same_app_runtime_tree "$base" "$sha" || same_app_runtime_tree "$ui_base" "$sha" || return 1
+  if [[ "$sha" == "$app2207" ]]; then
+    verify_2207_tree "$sha" || return 1
+  elif [[ "$sha" != "$base" && "$sha" != "$ui_base" ]]; then
+    same_app_runtime_tree "$base" "$sha" || same_app_runtime_tree "$ui_base" "$sha" ||
+      verify_2207_tree "$sha" || return 1
   fi
   gh api "repos/$app/actions/runs/$run/attempts/1/jobs?per_page=100" |
     jq -e --argjson id "$run" --arg sha "$sha" '
@@ -236,19 +262,25 @@ manager3_outside_switch() {
 # Both read-only PR checks use the reviewed APP QA image. Bind the
 # workflow definitions, local actions and tools on BOTH merge inputs.
 verify_workspace_tree() {
-  local ref="$1"
-  [[ -z "${workspace_trees[$ref]:-}" ]] || return 0
-  gh api "repos/$app/git/trees/$ref" | jq -e --arg ref "$ref" '
+  local ref="$1" base="$2" tools=01764ea347b5e1f2cec747acfdf4b4fb1e00b8b1
+  # Pin the complete QA image on BOTH inputs to the same reviewed base.
+  # A PR can predate the merge. It is not a trusted APP runtime successor.
+  if [[ "$base" == "$app2207" ]]; then
+    verify_2207_tree "$base" || return 1
+    tools=634501d649c4dcd2e143fd58118a00d7c56ed48e
+  fi
+  [[ -z "${workspace_trees[$tools:$ref]:-}" ]] || return 0
+  gh api "repos/$app/git/trees/$ref" | jq -e --arg ref "$ref" --arg tools "$tools" '
     .sha==$ref and .truncated==false and (.tree|type=="array")
     and (.tree|length)==([.tree[].path]|unique|length)
     and ([.tree[] | select(.path=="tools" or .path==".github")
         | [.path,.type,.mode,.sha]] | sort) == [
         [".github","tree","040000","9a3c9a9998f056a8f1f171074183b1e9e9674e1b"],
-        ["tools","tree","040000","01764ea347b5e1f2cec747acfdf4b4fb1e00b8b1"]]' >/dev/null || return 1
-  workspace_trees[$ref]=1
+        ["tools","tree","040000",$tools]]' >/dev/null || return 1
+  workspace_trees[$tools:$ref]=1
 }
 app_has_no_writers() {
-  local runs="$1" checks workflow path sha blob run
+  local runs="$1" checks workflow path sha blob run qa_base
   # Validate one complete status response before deriving immutable blob checks.
   # Empty output is valid only for an explicitly empty queue.
   checks="$(jq -er --arg app "$app" --arg state "$status" '
@@ -315,7 +347,7 @@ app_has_no_writers() {
       if .total_count == 0 then ""
       else [.workflow_runs[] as $run
         | ($run | if observer or locked_release or manager3 then .head_sha else .head_sha, .pull_requests[0].base.sha end) as $ref
-        | [$run.workflow_id, $run.path, $ref, $run.id]]
+        | [$run.workflow_id, $run.path, $ref, $run.id, ($run | if workspace then .pull_requests[0].base.sha else "-" end)]]
         | unique[] | @tsv
       end
     else error("invalid APP queue") end' <<< "$runs")" || return 1
@@ -323,7 +355,7 @@ app_has_no_writers() {
   [[ -n "$standing" ]] || return 1
   # Reject unknown workflows across the whole response before fetching files.
   local -A pins=()
-  while IFS=$'\t' read -r workflow path sha run; do
+  while IFS=$'\t' read -r workflow path sha run qa_base; do
     case "$workflow:$path" in
       454798596:.github/workflows/manager3-ui-route.yml) blob=58a5b774329e3f3fe692f79649dcb6b1b9a5a10a ;;
       340734782:.github/workflows/deploy.yml) blob=4c57d77bb2b4e1d9ea25dc89e428c2682089bb89 ;;
@@ -340,7 +372,7 @@ app_has_no_writers() {
     pins[$workflow]="$blob"
   done <<< "$checks"
   # A linked PR may have advanced. Verify the run SHA and linked PR base.
-  while IFS=$'\t' read -r workflow path sha run; do
+  while IFS=$'\t' read -r workflow path sha run qa_base; do
     verify_app_blob "$path" "$sha" "${pins[$workflow]}" || return 1
     if [[ "$workflow" = 454798596 ]]; then
       manager3_outside_switch "$run" "$sha" || return 1
@@ -352,7 +384,7 @@ app_has_no_writers() {
       verify_app_observer_tree "$sha" || return 1
     fi
     if [[ "$workflow" = 359853352 || "$workflow" = 363300483 ]]; then
-      verify_workspace_tree "$sha" || return 1
+      verify_workspace_tree "$sha" "$qa_base" || return 1
     fi
     if [[ "$workflow" = 340550044 || "$workflow" = 343986842 || "$workflow" = 384242777 || "$workflow" = 363300483 ]]; then
       verify_app_blob .github/workflows/ci-change-scope.yml "$sha" bc80641a2ebf7caac4fe7a23eb28e73971cde196 || return 1
@@ -374,8 +406,9 @@ check_queue_deadline() {
     exit 1
   fi
 }
-declare -A verified_blobs=() observer_trees=() manager_parts=() workspace_trees=()
+declare -A verified_blobs=() observer_trees=() manager_parts=() workspace_trees=() reviewed_2207=()
 check=0
+retried_page=''
 while :; do
   (( check += 1 ))
   blocking_status=''
@@ -408,6 +441,20 @@ while :; do
     done
     app_runs="$(gh api "repos/$app/actions/runs?status=$status&per_page=100")"
     if ! app_has_no_writers "$app_runs"; then
+      # GitHub sometimes returns a total from a different instant. Never
+      # accept partial data. Re-read all statuses once, under the same cutoff.
+      if counts="$(jq -er '
+        select((.workflow_runs|type)=="array" and (.workflow_runs|length)<=100
+          and (.total_count|type=="number" and .==floor and .>=0 and .<=100)
+          and .total_count!=(.workflow_runs|length))
+        | "total=\(.total_count) rows=\(.workflow_runs|length)"' <<< "$app_runs")"; then
+        echo "PRICE_APP_INCOMPLETE status=$status $counts"
+        if [[ -n "$standing" && -z "$retried_page" ]]; then
+          retried_page="$status"
+          if [[ -z "$wait_start" ]]; then wait_start=$SECONDS; fi
+          continue 2
+        fi
+      fi
       blocking_status="$status"
       break
     fi

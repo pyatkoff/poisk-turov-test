@@ -1254,6 +1254,11 @@ elif '/actions/' in path and 'runs?' in path:
             value = {'total_count': 1, 'workflow_runs': [{'id': 1001, 'status': 'in_progress'}]}
 else:
     raise SystemExit('unexpected fixture endpoint: ' + path)
+if 'app_first_page' in data and path=='repos/pyatkoff/max-search-bot/actions/runs?status=in_progress&per_page=100':
+    first=Path(os.environ['RECORDS_PATH']).with_suffix('.first-page')
+    if not first.exists():
+        first.touch()
+        value=data['app_first_page']
 if '--jq' in args:
     subprocess.run(['jq', '-r', args[args.index('--jq') + 1]], input=json.dumps(value), text=True, check=True)
 elif path.endswith('/logs'):
@@ -1288,6 +1293,109 @@ sys.stdout.write(os.environ['DIAGNOSTIC_OUTPUT'])
 raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
 """)
         php.chmod(0o755)
+
+    def test_app2207_no_write_overlap_and_busy_switch(self):
+        # Both stages run the real admission script. SSH and GitHub are inert.
+        app = 'pyatkoff/max-search-bot'
+        prefix = f'repos/{app}/'
+        base = 'aca89d0c3111769674166a1b0a3ed91caa80c5b4'
+        tree = '7d8d9d9e71d7d7ee395fc24a099569d46ab44ee9'
+        merge = dict(sha=base, tree=dict(sha=tree), verification=dict(verified=True), parents=[
+            dict(sha='78ece7f7c0b74d267d08aa7c925a1ed29e53a83b'),
+            dict(sha='0cdca97e71892d292fc828ac6a37f48eb833b843')])
+        user, repo = dict(login='pyatkoff', id=226193297), dict(full_name=app, id=1342493152)
+        observer = dict(id=101, repository=repo, head_repository=repo, head_sha=base, head_branch='main',
+            status='in_progress', conclusion=None, actor=user, triggering_actor=user, run_attempt=1,
+            pull_requests=[], workflow_id=448821500, event='workflow_run', path='.github/workflows/release-ci-observer.yml')
+        manager = dict(observer, id=102, workflow_id=454798596, event='workflow_dispatch',
+            path='.github/workflows/manager3-ui-route.yml',
+            display_title='m3-ui:v2:publish:6930365076:2026-12-21T14:26:00Z')
+        prepare = dict(id=201, name='prepare', run_id=102, head_sha=base, head_branch='main',
+            run_attempt=1, status='completed', conclusion='success')
+        step = dict(number=4, name='Recheck Manager3 admission before server access', status='in_progress', conclusion=None)
+        switch = dict(number=5, name='Revalidate and switch the installed Manager3 interface', status='pending', conclusion=None)
+        ready = dict(prepare, id=202, name='manager3-interface', status='in_progress', conclusion=None, steps=[step,switch])
+        busy = dict(ready, steps=[dict(step,status='completed',conclusion='success'), dict(switch,status='in_progress')])
+        head, changed = '1'*40, '2'*40
+        qa = dict(observer, id=103, workflow_id=359853352, event='pull_request', path='.github/workflows/workspace-photo-viewer.yml',
+            head_branch='ui', head_sha=head, pull_requests=[dict(number=2210, head=dict(repo=repo,ref='ui',sha=head),
+                                                              base=dict(repo=repo,ref='main',sha=base))])
+        child = dict(sha=head,tree=dict(sha=changed),parents=[dict(sha=base)])
+        def inventory(sha, view):
+            return dict(sha=sha, truncated=False, tree=[
+                dict(path=name,type='tree',mode='040000',sha=digest) for name,digest in (
+                    ('.github','9a3c9a9998f056a8f1f171074183b1e9e9674e1b'),
+                    ('tools','634501d649c4dcd2e143fd58118a00d7c56ed48e'),
+                    ('services','3'*40), ('migrations','4'*40), ('manager3',view))])
+        old, new = inventory(tree,'5'*40), inventory(changed,'6'*40)
+        proof = {
+            'git/commits/'+base:merge, 'git/commits/'+head:child,
+            'git/trees/'+tree:old, 'git/trees/'+changed:new,
+            'git/trees/'+base:dict(old,sha=base), 'git/trees/'+head:dict(new,sha=head),
+            f"contents/{observer['path']}?ref={base}":dict(sha='ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39'),
+            f"contents/{manager['path']}?ref={base}":dict(sha='58a5b774329e3f3fe692f79649dcb6b1b9a5a10a'),
+        }
+        for sha in (head,base):
+            proof[f"contents/{qa['path']}?ref={sha}"]=dict(sha='e192cfd7621d985eec3f3aa409d4b016262198e3')
+        sound = dict(qa,id=104,workflow_id=363300483,path='.github/workflows/workspace-sound.yml')
+        for sha in (head,base):
+            proof[f"contents/{sound['path']}?ref={sha}"]=dict(sha='f721461249e6b14968174b90cf7cb37c61f5a84b')
+            proof[f"contents/.github/workflows/ci-change-scope.yml?ref={sha}"]=dict(sha='bc80641a2ebf7caac4fe7a23eb28e73971cde196')
+        def check(rows, allowed, *, stage='collect-production', ui=ready, edit=None, partial=None):
+            self.ssh_log.unlink(missing_ok=True)
+            policy = self.standing()
+            grant = hashlib.sha256(policy.encode()).hexdigest()
+            self.write_records(policy)
+            records = json.loads(self.records.read_text())
+            records.update({prefix+k:v for k,v in {**proof, **(edit or {})}.items()})
+            records[prefix+'actions/runs?status=in_progress&per_page=100']=dict(total_count=len(rows),workflow_runs=rows)
+            records[prefix+'actions/runs/102/attempts/1/jobs?per_page=100']=dict(total_count=2,jobs=[prepare,ui])
+            if partial is not None:
+                records['app_first_page']=partial
+                records.update({prefix+k:v for k,v in (edit or {}).items()})
+                self.records.with_suffix('.first-page').unlink(missing_ok=True)
+            self.records.write_text(json.dumps(records))
+            calc = stage=='price-minima'
+            output = 'PRICE_MINIMA_READY '+json.dumps(dict(receipt_sha256=self.receipt, workflow_sha=self.head,
+                bundle_sha256=self.bundle, policy_sha256=grant, snapshot_sha256='c'*64,
+                records=1043,offers=100,unread=3,calculation_ms=70))+'\n'
+            result = self.run_step('Publish only from the verified native TOP500 receipt',
+                RECEIPT_SHA256=self.receipt, GITHUB_EVENT_NAME='workflow_run', GITHUB_JOB=stage,
+                PRICE_MINIMA_SHA='' if calc else 'c'*64, EDITOR_OUTPUT=output if calc else '',
+                PRICE_STANDING_SHA256=grant, PRICE_STANDING_CUTOFF=str(int(datetime.now(timezone.utc).timestamp())+45))
+            if partial is not None:
+                self.assertIn('PRICE_APP_INCOMPLETE status=in_progress total=2 rows=1',result.stdout)
+                self.assertIn('retries=1',result.stdout)
+            self.assertEqual(self.ssh_log.exists(),allowed,result.stdout+result.stderr)
+            self.assertEqual(result.returncode==0,allowed,result.stdout+result.stderr)
+            if allowed:
+                command = json.loads(self.ssh_log.read_text())[-1]
+                self.assertEqual('--prepare-minima' in command,calc)
+                self.assertEqual('--native-receipt' in command,not calc)
+            else:
+                self.assertIn('PRICE_APP_ACTIONS_BUSY_STOP',result.stdout)
+        for stage in ('price-minima','collect-production'):
+            for rows in ([observer],[manager],[qa],[observer,manager,qa]):
+                check(rows,True,stage=stage)
+            check([observer,manager,qa],False,stage=stage,ui=busy)
+            partial=dict(total_count=2,workflow_runs=[qa])
+            check([qa,sound],True,stage=stage,partial=partial,edit={'git/commits/'+head:{}})
+            check([qa,dict(sound,workflow_id=42)],False,stage=stage,partial=partial)
+            check([qa,sound],False,stage=stage,partial=partial,
+                  edit={'actions/runs?status=in_progress&per_page=100':partial})
+        for bad in (dict(merge,verification=dict(verified=False)),dict(merge,tree=dict(sha=changed)),
+                    dict(merge,parents=merge['parents'][::-1]),dict(merge,sha=head)):
+            check([observer],False,edit={'git/commits/'+base:bad})
+        check([manager],False,edit={f"contents/{manager['path']}?ref={base}":dict(sha='0'*40)})
+        check([dict(observer,run_attempt=2)],False)
+        check([dict(qa,event='workflow_dispatch')],False)
+        for ref in (head,base):
+            for i in (0,1):
+                items = list(new['tree'])
+                items[i] = dict(items[i],sha='01764ea347b5e1f2cec747acfdf4b4fb1e00b8b1')
+                check([qa],False,edit={'git/trees/'+ref:dict(new,sha=ref,tree=items)})
+            check([qa],False,edit={'git/trees/'+ref:dict(new,sha=ref,truncated=True)})
+        check([qa],False,edit={'git/commits/'+base:dict(merge,verification=dict(verified=False))})
 
     def test_manager3_overlap_excludes_the_server_switch(self):
         # Original run 50566948453, replayed at each phase without any remote call.
