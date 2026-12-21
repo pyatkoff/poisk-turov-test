@@ -1258,6 +1258,11 @@ elif '/actions/' in path and 'runs?' in path:
             value = {'total_count': 1, 'workflow_runs': [{'id': 1001, 'status': 'in_progress'}]}
 else:
     raise SystemExit('unexpected fixture endpoint: ' + path)
+if 'app_first_page' in data and path=='repos/pyatkoff/max-search-bot/actions/runs?status=in_progress&per_page=100':
+    first=Path(os.environ['RECORDS_PATH']).with_suffix('.first-page')
+    if not first.exists():
+        first.touch()
+        value=data['app_first_page']
 if '--jq' in args:
     subprocess.run(['jq', '-r', args[args.index('--jq') + 1]], input=json.dumps(value), text=True, check=True)
 elif path.endswith('/logs'):
@@ -1292,6 +1297,265 @@ sys.stdout.write(os.environ['DIAGNOSTIC_OUTPUT'])
 raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
 """)
         php.chmod(0o755)
+
+    def test_app2207_no_write_overlap_and_busy_switch(self):
+        # Both stages run the real admission script. SSH and GitHub are inert.
+        app = 'pyatkoff/max-search-bot'
+        prefix = f'repos/{app}/'
+        base = 'aca89d0c3111769674166a1b0a3ed91caa80c5b4'
+        tree = '7d8d9d9e71d7d7ee395fc24a099569d46ab44ee9'
+        merge = dict(sha=base, tree=dict(sha=tree), verification=dict(verified=True), parents=[
+            dict(sha='78ece7f7c0b74d267d08aa7c925a1ed29e53a83b'),
+            dict(sha='0cdca97e71892d292fc828ac6a37f48eb833b843')])
+        user, repo = dict(login='pyatkoff', id=226193297), dict(full_name=app, id=1342493152)
+        observer = dict(id=101, repository=repo, head_repository=repo, head_sha=base, head_branch='main',
+            status='in_progress', conclusion=None, actor=user, triggering_actor=user, run_attempt=1,
+            pull_requests=[], workflow_id=448821500, event='workflow_run', path='.github/workflows/release-ci-observer.yml')
+        manager = dict(observer, id=102, workflow_id=454798596, event='workflow_dispatch',
+            path='.github/workflows/manager3-ui-route.yml',
+            display_title='m3-ui:v2:publish:6930365076:2026-12-21T14:26:00Z')
+        prepare = dict(id=201, name='prepare', run_id=102, head_sha=base, head_branch='main',
+            run_attempt=1, status='completed', conclusion='success')
+        step = dict(number=4, name='Recheck Manager3 admission before server access', status='in_progress', conclusion=None)
+        switch = dict(number=5, name='Revalidate and switch the installed Manager3 interface', status='pending', conclusion=None)
+        ready = dict(prepare, id=202, name='manager3-interface', status='in_progress', conclusion=None, steps=[step,switch])
+        busy = dict(ready, steps=[dict(step,status='completed',conclusion='success'), dict(switch,status='in_progress')])
+        head, changed = '1'*40, '2'*40
+        qa = dict(observer, id=103, workflow_id=359853352, event='pull_request', path='.github/workflows/workspace-photo-viewer.yml',
+            head_branch='ui', head_sha=head, pull_requests=[dict(number=2210, head=dict(repo=repo,ref='ui',sha=head),
+                                                              base=dict(repo=repo,ref='main',sha=base))])
+        child = dict(sha=head,tree=dict(sha=changed),parents=[dict(sha=base)])
+        def inventory(sha, view):
+            return dict(sha=sha, truncated=False, tree=[
+                dict(path=name,type='tree',mode='040000',sha=digest) for name,digest in (
+                    ('.github','9a3c9a9998f056a8f1f171074183b1e9e9674e1b'),
+                    ('tools','634501d649c4dcd2e143fd58118a00d7c56ed48e'),
+                    ('services','3'*40), ('migrations','4'*40), ('manager3',view))])
+        old, new = inventory(tree,'5'*40), inventory(changed,'6'*40)
+        proof = {
+            'git/commits/'+base:merge, 'git/commits/'+head:child,
+            'git/trees/'+tree:old, 'git/trees/'+changed:new,
+            'git/trees/'+base:dict(old,sha=base), 'git/trees/'+head:dict(new,sha=head),
+            f"contents/{observer['path']}?ref={base}":dict(sha='ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39'),
+            f"contents/{manager['path']}?ref={base}":dict(sha='58a5b774329e3f3fe692f79649dcb6b1b9a5a10a'),
+        }
+        for sha in (head,base):
+            proof[f"contents/{qa['path']}?ref={sha}"]=dict(sha='e192cfd7621d985eec3f3aa409d4b016262198e3')
+        sound = dict(qa,id=104,workflow_id=363300483,path='.github/workflows/workspace-sound.yml')
+        for sha in (head,base):
+            proof[f"contents/{sound['path']}?ref={sha}"]=dict(sha='f721461249e6b14968174b90cf7cb37c61f5a84b')
+            proof[f"contents/.github/workflows/ci-change-scope.yml?ref={sha}"]=dict(sha='bc80641a2ebf7caac4fe7a23eb28e73971cde196')
+        def check(rows, allowed, *, stage='collect-production', ui=ready, edit=None, partial=None):
+            self.ssh_log.unlink(missing_ok=True)
+            policy = self.standing()
+            grant = hashlib.sha256(policy.encode()).hexdigest()
+            self.write_records(policy)
+            records = json.loads(self.records.read_text())
+            records.update({prefix+k:v for k,v in {**proof, **(edit or {})}.items()})
+            records[prefix+'actions/runs?status=in_progress&per_page=100']=dict(total_count=len(rows),workflow_runs=rows)
+            records[prefix+'actions/runs/102/attempts/1/jobs?per_page=100']=dict(total_count=2,jobs=[prepare,ui])
+            if partial is not None:
+                records['app_first_page']=partial
+                records.update({prefix+k:v for k,v in (edit or {}).items()})
+                self.records.with_suffix('.first-page').unlink(missing_ok=True)
+            self.records.write_text(json.dumps(records))
+            calc = stage=='price-minima'
+            output = 'PRICE_MINIMA_READY '+json.dumps(dict(receipt_sha256=self.receipt, workflow_sha=self.head,
+                bundle_sha256=self.bundle, policy_sha256=grant, snapshot_sha256='c'*64,
+                records=1043,offers=100,unread=3,calculation_ms=70))+'\n'
+            result = self.run_step('Publish only from the verified native TOP500 receipt',
+                RECEIPT_SHA256=self.receipt, GITHUB_EVENT_NAME='workflow_run', GITHUB_JOB=stage,
+                PRICE_MINIMA_SHA='' if calc else 'c'*64, EDITOR_OUTPUT=output if calc else '',
+                PRICE_STANDING_SHA256=grant, PRICE_STANDING_CUTOFF=str(int(datetime.now(timezone.utc).timestamp())+45))
+            if partial is not None:
+                self.assertIn('PRICE_APP_INCOMPLETE status=in_progress total=2 rows=1',result.stdout)
+                self.assertIn('retries=1',result.stdout)
+            self.assertEqual(self.ssh_log.exists(),allowed,result.stdout+result.stderr)
+            self.assertEqual(result.returncode==0,allowed,result.stdout+result.stderr)
+            if allowed:
+                command = json.loads(self.ssh_log.read_text())[-1]
+                self.assertEqual('--prepare-minima' in command,calc)
+                self.assertEqual('--native-receipt' in command,not calc)
+            else:
+                self.assertIn('PRICE_APP_ACTIONS_BUSY_STOP',result.stdout)
+        for stage in ('price-minima','collect-production'):
+            for rows in ([observer],[manager],[qa],[observer,manager,qa]):
+                check(rows,True,stage=stage)
+            check([observer,manager,qa],False,stage=stage,ui=busy)
+            partial=dict(total_count=2,workflow_runs=[qa])
+            check([qa,sound],True,stage=stage,partial=partial,edit={'git/commits/'+head:{}})
+            check([qa,dict(sound,workflow_id=42)],False,stage=stage,partial=partial)
+            check([qa,sound],False,stage=stage,partial=partial,
+                  edit={'actions/runs?status=in_progress&per_page=100':partial})
+        for bad in (dict(merge,verification=dict(verified=False)),dict(merge,tree=dict(sha=changed)),
+                    dict(merge,parents=merge['parents'][::-1]),dict(merge,sha=head)):
+            check([observer],False,edit={'git/commits/'+base:bad})
+        check([manager],False,edit={f"contents/{manager['path']}?ref={base}":dict(sha='0'*40)})
+        check([dict(observer,run_attempt=2)],False)
+        check([dict(qa,event='workflow_dispatch')],False)
+        for ref in (head,base):
+            for i in (0,1):
+                items = list(new['tree'])
+                items[i] = dict(items[i],sha='01764ea347b5e1f2cec747acfdf4b4fb1e00b8b1')
+                check([qa],False,edit={'git/trees/'+ref:dict(new,sha=ref,tree=items)})
+            check([qa],False,edit={'git/trees/'+ref:dict(new,sha=ref,truncated=True)})
+        check([qa],False,edit={'git/commits/'+base:dict(merge,verification=dict(verified=False))})
+
+    def test_ui_contract_full_root_and_provenance(self):
+        # Original signed APP #2216, only path/mode/blob from the root.
+        # This is local fake gh, using the same functions as both PRICE stages.
+        ref = '8437ef640aa7b32f57e1de652238479f0d11633b'
+        tree = '982e88f79fa5321532b62ee4c8ba34fba191504c'
+        parent = '0dbe621e55c8ae08bf8ea4e8b8f09d269590b6ef'
+        branch = 'f92b89923954316ed24899ae177be4dc16fc6acf'
+        inv = [
+            ('.github', '040000', 'c67e6c43d761c309c61b3c3be989bae9d841cad8'),
+            ('.gitignore', '100644', '349b9c058708cb30b5ac1fdc818bc02836bab9aa'),
+            ('.htaccess', '100644', '06e0a2fc4a0d1e3eefaff1baa7def83baf3e21ac'),
+            ('.well-known', '040000', '8a8b102bcd42a6e11623e4150266e0a03e03ee9a'),
+            ('AGENTS.md', '100644', 'ceca8bb65e8af0eb8ea3c9de27f5460a98c2947b'),
+            ('DepartureRouteAdvisor.php', '100644', '73d4b111e0a459afa5aca14fc2bfc2008c3f7dfe'),
+            ('DepartureRouteResolver.php', '100644', 'b0a0386864793a543f8de316c27500eb4160f2ec'),
+            ('README.md', '100644', '46130d5b25534b0711fcdb3782ad736b4113420d'),
+            ('START_HERE.md', '100644', '83a13a5d5caf767f36a3aa5be0500a84fff3cbc2'),
+            ('actions', '040000', '0509669a22c86872d7f216ecb6ae94f23957e7bc'),
+            ('ai', '040000', '5c8e886928f643dd63e7c3ba583fc1cbb1bd6de6'),
+            ('appleservice39_telegram_webhook.php', '100644', 'c4ae69572234e88482b6da2e7c579c763490f308'),
+            ('appleservice39_webhook.php', '100644', 'aa201695aa545261c42f542a8957abe74cc85891'),
+            ('assets', '040000', 'cd94e213e67a2a6184c0aa0b734547aeaa081eb9'),
+            ('config.example.php', '100644', 'e645224f9e18babae793a29ddcf51a1aec98ab21'),
+            ('config', '040000', 'edb18be7c7489f486dd9cd5eac6c541b75fe969f'),
+            ('contracts', '040000', '871c207aea9bdbf9a06f96e35926f06f93268414'),
+            ('cron_followup.php', '100644', '5a2de2d5fdf2132980547a7aad21525e84e55c9d'),
+            ('cron_metrika.php', '100644', 'b06b100caaaac7f944fa71eb21a615183b1b1338'),
+            ('departure_fallbacks.json', '100644', 'd18048069a0a84580053fa3796098508a94601bb'),
+            ('departure_route_test.php', '100644', 'dc2489930f1242a54e7f619a575b9e5cf723228d'),
+            ('docs', '040000', 'b6c61e73aa252e2ec1d02998d29cad749a6d2625'),
+            ('export_debug_logs.php', '100644', 'c1438eb9150741a9391fc320f32521b9b4bab082'),
+            ('extensions', '040000', 'a169e9b65213b8e7f0949968f0de1c472565e9ae'),
+            ('funnel_report.php', '100644', '9fbdf0ad10c1f9201f5383f3fde9ec17f89651a9'),
+            ('handlers', '040000', '0eb04a710a38d6053bc9d0d80db29f4661cdb167'),
+            ('hotel-posts-main-channels.php', '100644', 'b32c1c3f64fc2154e727a51aaa545cb8862e086a'),
+            ('hotel-posts-telegram-main19.php', '100644', 'e1abef13712c71bed708877da9d70fa42ef060b1'),
+            ('hotel-server-input.php', '100644', '61bd990cd79dbf744b0329bd573da70fc15c480f'),
+            ('integrations', '040000', '98edfcc33b4d391221c008fb8671a993971197f9'),
+            ('knowledge', '040000', '7789e2a5339d9c5c033cfdef91f37dce342523bb'),
+            ('lead-receiver.php', '100644', 'c54a6238f5f40a061ebf1abf9d58d5c469cff988'),
+            ('manager', '040000', '9a9e46fb08f44414616763f48ac5a1e4c3a03f20'),
+            ('manager2', '040000', 'f9fa1512415e8b55b35cca05011859e44193fbb5'),
+            ('manager3', '040000', '9a99dad8e97aa924ba60e87aaedd409a4cf235e2'),
+            ('max-attribution-lookup.php', '100644', 'dd8f2dc43ba1c6d155363746c480082d096ab2b1'),
+            ('max2-hotel-media.php', '100644', '21b6f48b7489deb4782a8c26438cdb1b5d6b375e'),
+            ('maxsearchbaseclass.php', '100644', '16524cc3166120e971db803b86d108defc99f50a'),
+            ('maxsearchclass.php', '100644', '1abfcd38e73a4b98b1318db3e2130675defcba50'),
+            ('metrika_queue.php', '100644', '1417c8d763f46eabbc411678af68dce56c9b4e25'),
+            ('migrations', '040000', 'd274170a759728ada5adf460e30d5724696e9156'),
+            ('modules', '040000', 'b074eedb4e0a071d170e5f81ba4076513589fcc1'),
+            ('open_channel.php', '100644', 'e167733ecaec8e94e71c7509392a3d27cd3b162b'),
+            ('open_tours.php', '100644', '05c5911525a6d6ba5fdb04e91f753f6f5f358a18'),
+            ('poisk-turov', '040000', '9d3fc5deb46db8a1c3fcc5efa35cba7740efe3e7'),
+            ('project.php', '100644', '380718abb9b86ddaceaaa769a5cc1d9f544cb45f'),
+            ('project_features.php', '100644', '3179fae1b2e6e936a3dd15125f3afd57a52c223b'),
+            ('project_funnel.php', '100644', '0c316c4fd8ef8afaeec91d0531be08c9e22369ec'),
+            ('project_max_webhook.php', '100644', 'dd5bbaba85c05c13f68a0962d2169150b1d70d5e'),
+            ('repair_max_search_subscription.php', '100644', 'd20f62d2e6166cc3cd38a5212c494ba2c3b17ac5'),
+            ('resources', '040000', '68e2ee71625a97f493a69ee5d9d8c057b8a87754'),
+            ('rotate_funnel_fix4.php', '100644', '148819ff878593392665775f77b44c27e18ca3e4'),
+            ('search3', '040000', 'd9a170751007327abc1377ddcecfd542af073242'),
+            ('selection', '040000', '22f60251398030305abee2d4d20a3d37440f7804'),
+            ('services', '040000', '18e55a80b2d538fc19adb97782c6e5c3fd19b0c6'),
+            ('telegram_archive_webhook.php', '100644', '40b8730ad6199e71bbad1f049f336b9626e0bbc5'),
+            ('telegram_webhook.php', '100644', '44ef38b2e5c6ff489aba397486aff13f19955b0e'),
+            ('telegram_webhook_admin.php', '100644', '4b4229299d9891b45ed7cedfb3c757f7178eadeb'),
+            ('tests', '040000', '2fb345cc71dcda4ef0461f54ae57a09065d1dbac'),
+            ('tools', '040000', '081a62250eb3f4817a9d5bd54ab92c7540275645'),
+            ('web-consultant', '040000', '0f52a7b32edf3dc176530e318614b559cea71a60'),
+            ('webhook.php', '100644', 'b0526673c8ee8161a74340d2a0aed891373dcbe5'),
+            ('website', '040000', '5f47041df579e399a8ef261a82a0f9c5c43d70bf'),
+            ('website_consultant_api.php', '100644', '335de7b61c8959f4049e3963deb41f3fe184fb4a'),
+            ('website_consultant_widget.js', '100644', '251d66089c3e5b5c1d85e1f907973d64a5309c1e'),
+        ]
+        rows = [dict(path=n, mode=m, sha=h, type='tree' if m == '040000' else 'blob') for n,m,h in inv]
+        commit = dict(sha=ref, tree=dict(sha=tree), parents=[dict(sha=parent),dict(sha=branch)],
+                      verification=dict(verified=True))
+        root = dict(sha=tree, tree=rows, truncated=False)
+        app = 'pyatkoff/max-search-bot'
+        prefix = 'repos/'+app+'/'
+        data = {
+            'git/commits/'+ref:commit, 'git/trees/'+tree:root,
+            'git/trees/'+ref:dict(root, sha=ref), 'git/trees/'+branch:dict(root, sha=branch),
+        }
+        def changed(path, value):
+            return [dict(row,sha=value) if row['path']==path else row for row in rows]
+        with_worker((ROOT / '.github/workflows/collect-anytour-tours.yml').read_text(), PUBLISH)
+        worker = PUBLISH.read_text()
+        body = worker[worker.index('verify_app_blob() {'):worker.index("wait_start=''")]
+        init = ('set -euo pipefail\napp='+app+'\ndeclare -A verified_blobs=() observer_trees=() '
+                'manager_parts=() workspace_trees=() reviewed_2207=() verified_ui=()\n')
+        def check(allowed, patch, command='verify_ui_contract '+ref):
+            self.records.write_text(json.dumps({prefix+k:v for k,v in {**data,**patch}.items()}))
+            out = subprocess.run(['bash','-c',init+body+'\nif '+command+'; then exit 0; else exit 17; fi'],
+                                 env=self.env, capture_output=True, text=True)
+            self.assertEqual(out.returncode, 0 if allowed else 17, out.stderr)
+        check(True,{})
+        later = 'd'*40
+        changed_tree = 'e'*40
+        successor = dict(commit,sha=later,parents=[dict(sha=ref),dict(sha=branch)],tree=dict(sha=changed_tree))
+        check(True,{'git/commits/'+later:successor,
+                    'git/trees/'+changed_tree:dict(root,sha=changed_tree,tree=changed('manager3','a'*40))},
+              'verify_app_observer_tree '+later)
+        check(True,{},'verify_app_observer_tree '+ref)
+        check(False,{'git/commits/'+ref:dict(commit,verification=dict(verified=False))})
+        check(False,{'git/trees/'+tree:dict(root,truncated=True)})
+        check(False,{'git/trees/'+tree:dict(root,tree=rows+[rows[0]])})
+        for name in ('tools','.github','migrations','services','config'):
+            check(False,{'git/trees/'+tree:dict(root,tree=changed(name,'b'*40))})
+        command = f'verify_workspace_tree {ref} {ref} && verify_workspace_tree {branch} {ref}'
+        check(True,{},command)
+        for side in (ref,branch):
+            for name in ('tools','.github'):
+                check(False,{'git/trees/'+side:dict(root,sha=side,tree=changed(name,'b'*40))},command)
+
+        prepare = dict(id=201, name='prepare', run_id=102, head_sha=ref, head_branch='main',
+                       run_attempt=1, status='completed', conclusion='success')
+        step = dict(number=4, name='Recheck Manager3 admission before server access', status='in_progress', conclusion=None)
+        switch = dict(number=5, name='Revalidate and switch the installed Manager3 interface', status='pending', conclusion=None)
+        ready = dict(prepare,id=202,name='manager3-interface',status='in_progress',conclusion=None,steps=[step,switch])
+        busy = dict(ready,steps=[dict(step,status='completed',conclusion='success'),dict(switch,status='in_progress')])
+        jobs = 'actions/runs/102/attempts/1/jobs?per_page=100'
+        for status,accepted in ((ready,True),(busy,False),(dict(ready,run_attempt=2),False)):
+            check(accepted,{jobs:dict(total_count=2,jobs=[prepare,status])},'manager3_outside_switch 102 '+ref)
+
+        # No change of the release SHA list is required for Manager-only PHP.
+        roots = {item['path']:item['sha'] for item in rows}
+        head = {'ai':'6'*40, 'services':'7'*40}
+        names = {'ai':['ManagerDraftClient.php','Other.php'],
+                 'services':['GhostEventsQualityReader.php','ManagerAiDraftService.php',
+                             'ManagerPreparedReplyService.php','ManagerRequestHotelFocus.php',
+                             'ManagerRequestProfile.php','TourConsultationPolicy.php','ChannelPostRegistryService.php']}
+        changed_root = [dict(v,sha=head.get(v['path'],v['sha'])) for v in rows]
+        scoped = {'git/commits/'+later:successor,
+                  'git/trees/'+changed_tree:dict(root,sha=changed_tree,tree=changed_root)}
+        for area, paths in names.items():
+            for oid in (roots[area],head[area]):
+                entries = [dict(path=n,mode='100644',type='blob',
+                                sha=('d' if oid==head[area] and n!=paths[-1] else 'c')*40) for n in paths]
+                scoped['git/trees/'+oid] = dict(sha=oid,truncated=False,tree=entries)
+        command = 'verify_ui_contract '+later
+        check(True,scoped,command)
+        for area,oid in head.items():
+            key = 'git/trees/'+oid
+            doc = scoped[key]
+            entries = doc['tree']
+            for bad in (dict(doc,truncated=True),dict(doc,sha=tree),
+                        dict(doc,tree=entries+[entries[0]]),dict(doc,tree=entries[1:]),
+                        dict(doc,tree=entries[:-1]+[dict(entries[-1],sha='f'*40)]),
+                        dict(doc,tree=[dict(entries[0],mode='120000')]+entries[1:]),
+                        dict(doc,tree=[dict(entries[0],path='Renamed.php')]+entries[1:])):
+                check(False,{**scoped,key:bad},command)
+        for area in ('tools','.github','migrations'):
+            altered = [dict(v,sha='8'*40) if v['path']==area else v for v in changed_root]
+            check(False,{**scoped,'git/trees/'+changed_tree:dict(root,sha=changed_tree,tree=altered)},command)
 
     def test_manager3_overlap_excludes_the_server_switch(self):
         # Original run 50566948453, replayed at each phase without any remote call.
