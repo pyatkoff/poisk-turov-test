@@ -110,8 +110,8 @@ def publication():
     expiry, revision, bundle = sys.argv[1:]
     receipt = env.get('RECEIPT_SHA256', '')
     head = env.get('GITHUB_SHA', '')
-    current = '6ad9892c40ce82d6d30248c5225018a538dc91641c5484279ca88580b5580ac2'
-    previous = 'd5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564'
+    current = 'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e'
+    previous = '6ad9892c40ce82d6d30248c5225018a538dc91641c5484279ca88580b5580ac2'
     now = int(time.time())
     if not (env.get('GITHUB_RUN_ATTEMPT') == '1'
             and env.get('GITHUB_REPOSITORY') == 'pyatkoff/poisk-turov-test'
@@ -200,8 +200,13 @@ def cycle_metrics(row, digest):
         for tv, reason in (delivery.get(channel, {}).get('held') or {}).items():
             if 'expired' in reason:
                 expired.add(tv)
+    # The checkpoint lookup and replay of the unprepared suffix are distinct calls.
+    timings = row['timings_ms']
+    if row.get('journal_preparation') == 'miss':
+        require('journal_read' in timings)
+    parts = [count(timings[k]) for k in ('journal_prepared_read', 'journal_read') if k in timings]
     metrics = dict(cycle=key, receipt=digest, start_s=wait, start_ok=wait < 600,
-                   journal_ms=row['timings_ms'].get('journal_prepared_read'),
+                   journal_ms=sum(parts) if parts else None,
                    source_records=count(delivery['source_records']), skips=skips,
                    expired_channel_tv=len(expired), xml_batch_last_s=max(batches, default=None),
                    last_verified_s={k: max(v, default=None) for k,v in observed.items()},

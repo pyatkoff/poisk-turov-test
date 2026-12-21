@@ -141,7 +141,14 @@ class ExistingCollectorHook(unittest.TestCase):
         checkout = checkout.split('\n      - ', 1)[0]
         self.assertIn('          sparse-checkout-cone-mode: false', checkout.splitlines())
         paths = re.findall(r'^            (/[^\n]+)$', checkout.split('sparse-checkout: |\n')[1], re.M)
-        self.assertEqual(len(set(paths)), 17)
+        self.assertEqual(len(paths), 19)
+        self.assertEqual(len(set(paths)), 19)
+        xml_inputs = {
+            'monitor-price-hotel-xml-evidence.json': '93502a6b6e95d318737e5b06e5defc1bcfab173ae2fef34c621a8d3fcf77f305',
+            'monitor-price-transferred-204-bindings.json': '945b36e562ece39385012f9fa2b1abc86d1c6ccf491ace73f03bdf2f1854adf2',
+        }
+        for name in xml_inputs:
+            self.assertIn('/tools/direct_demand/operations/' + name, paths)
         for part in ("plan", "recovery", "native"):
             self.assertIn(f"/tools/direct_demand/operations/monitor-price-original-{part}.php", paths)
         for path in paths:
@@ -166,6 +173,9 @@ class ExistingCollectorHook(unittest.TestCase):
             actual = {'/' + p.relative_to(sparse).as_posix() for p in sparse.rglob('*')
                       if '.git' not in p.relative_to(sparse).parts and p.is_file()}
             self.assertEqual(actual, set(paths))
+            for name, digest in xml_inputs.items():
+                evidence = sparse / 'tools/direct_demand/operations' / name
+                self.assertEqual(hashlib.sha256(evidence.read_bytes()).hexdigest(), digest)
             def build(root, name):
                 out = Path(tmp) / name
                 subprocess.run(['python3', '-I', '-B', 'tools/direct_demand/operations/build-monitor-price-hook.py',
@@ -184,8 +194,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = '6ad9892c40ce82d6d30248c5225018a538dc91641c5484279ca88580b5580ac2'
-        self.assertEqual(source.count('ref: 5b82b9064069c722f246724d3535f50e00c518d2'), 2)
+        expected = 'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e'
+        self.assertEqual(source.count('ref: a6dc89fb303f7e38e2a410661b2827cfccb75e70'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -229,6 +239,7 @@ class ExistingCollectorHook(unittest.TestCase):
             'fec952eb4f402018001ba7108783c978569a62b3561bb0d6fee37afbb3c7d51a',
             'd5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564',
             '6ad9892c40ce82d6d30248c5225018a538dc91641c5484279ca88580b5580ac2',
+            'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -1092,7 +1103,7 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
 class NativeWindowRouting(unittest.TestCase):
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = '6ad9892c40ce82d6d30248c5225018a538dc91641c5484279ca88580b5580ac2'
+    bundle = 'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -1544,6 +1555,10 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         new_line, = [line for line in source.splitlines(keepends=True) if self.bundle in line]
         source = source.replace(new_line, '')
         verify(True, recipe=source)
+        verify(False, recipe=source.replace('6ad9892c40ce82d6d30248c5225018a538dc91641c5484279ca88580b5580ac2', '0' * 64))
+        new_line, = [line for line in source.splitlines(keepends=True) if '6ad9892c40ce82d6d30248c5225018a538dc91641c5484279ca88580b5580ac2' in line]
+        source = source.replace(new_line, '')
+        verify(True, recipe=source)
         verify(False, recipe=source.replace('d5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564', '0' * 64))
         new_line, = [line for line in source.splitlines(keepends=True) if 'd5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564' in line]
         source = source.replace(new_line, '')
@@ -1731,8 +1746,15 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.ssh_log.exists())
 
+    def test_retired_publisher_cannot_consume_a_new_window(self):
+        for retired in ('d5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564', '0' * 64):
+            self.write_records(self.window(bundle_sha256=retired))
+            result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(self.ssh_log.exists())
+
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = 'd5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564'
+        prior = '6ad9892c40ce82d6d30248c5225018a538dc91641c5484279ca88580b5580ac2'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1772,8 +1794,9 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         command = json.loads(self.ssh_log.read_text())[-1]
         self.assertIn(f"-lt '{expiry}'", command)
         self.assertIn(f"--native-receipt '{self.receipt}' '{self.head}' '{digest}'", command)
-        previous = 'd5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564'
+        previous = '6ad9892c40ce82d6d30248c5225018a538dc91641c5484279ca88580b5580ac2'
         self.assertIn(f"""test "$installed_bundle" = '{self.bundle}' || test "$installed_bundle" = '{previous}';""", command)
+        self.assertNotIn('d5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564', command)
 
     def test_only_exact_isolated_app_pr_checks_can_run_with_standing_price(self):
         app = 'pyatkoff/max-search-bot'
@@ -2418,6 +2441,15 @@ class CycleSLA(unittest.TestCase):
                         channel_delivery=dict(max=dict(post_writes=0), source_records=2),
                         held_pairs=1, deferred_counts=dict(no_fresh_observation=2, monitor_price_expired=1),
                         remaining_unscanned_pairs=4, timings_ms=dict(journal_prepared_read=90))
+
+    def test_journal_lookup_and_suffix_are_timed_separately(self):
+        self.assertEqual(self.measure(self.row,self.digest)['journal_ms'],90)
+        self.row.update(journal_preparation='miss',timings_ms=dict(journal_prepared_read=5,journal_read=470223))
+        self.assertEqual(self.measure(self.row,self.digest)['journal_ms'],470228)
+        self.assertIsNone(self.measure(self.row,self.digest)['fraction'])
+        for bad in ({}, {'journal_read': -1}, {'journal_read': True}):
+            with self.assertRaises(ValueError):
+                self.measure(dict(self.row,timings_ms=bad),self.digest)
 
     def test_partial_is_not_zero_or_success(self):
         result = self.measure(self.row,self.digest)
