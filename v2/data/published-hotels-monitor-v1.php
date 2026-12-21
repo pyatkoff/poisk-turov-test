@@ -536,6 +536,30 @@ function v2_published_expansion55_monitor_ids_20261121(): array
     ];
 }
 
+/** Append the same verified Tourvisor catalogue used by the public offers reader.
+ * A missing or replaced file must neither trigger arbitrary searches nor stop the legacy cohorts. */
+function v2_offers_catalogue_monitor_ids(): array
+{
+    static $ids = null;
+    if ($ids !== null) return $ids;
+    // A scheduled maintenance copy alone cannot activate this pair of planners.
+    // The verified candidate can also be evaluated in an isolated CLI dry run.
+    if (PHP_SAPI!=='cli') return $ids=[];
+    if (!defined('V2_OFFERS_CANDIDATE_DIR') || V2_OFFERS_CANDIDATE_DIR!==__DIR__) {
+        $proof = '/var/www/anytoour/data/anytour-hotel-offers-v1/monitor-active-v1';
+        if (!is_file($proof) || is_link($proof) || (fileperms($proof)&0777)!==0600) return $ids=[];
+        $expected = hash('sha256',hash_file('sha256',__DIR__.'/top500-monthly-plan-v1.php').' '.hash_file('sha256',__FILE__));
+        if (file_get_contents($proof,false,null,0,65)!==$expected) return $ids=[];
+    }
+    $path = __DIR__.'/hotel-offers-ids-v1.json';
+    $bytes = is_file($path) && !is_link($path) ? file_get_contents($path,false,null,0,16385) : false;
+    if ($bytes===false || hash('sha256',$bytes)!=='5b84ee86e689d780af568b99b3ae4caa88af9f5346b37498c68d351b2adabae4') {
+        error_log('HOTEL_OFFERS_COHORT_SKIPPED catalogue_not_verified');
+        return $ids = [];
+    }
+    return $ids = json_decode($bytes,true,4,JSON_THROW_ON_ERROR);
+}
+
 function v2_all_hotel_monitor_input_ids(?AnyTourAnexSearchMappingRegistry $registry = null): array
 {
     return array_values(array_unique(array_merge(
@@ -546,6 +570,7 @@ function v2_all_hotel_monitor_input_ids(?AnyTourAnexSearchMappingRegistry $regis
         v2_published_expansion217_monitor_ids_20261117(),
         v2_published_expansion123_monitor_ids_20261118(),
         v2_published_expansion55_monitor_ids_20261121(),
+        v2_offers_catalogue_monitor_ids(),
     )));
 }
 
@@ -593,6 +618,7 @@ function v2_append_published_hotel_monthly_plan(array $plan, array $hotels, arra
     if($includeSitesRoster)$cohorts['published_expansion217_20261117']=v2_published_expansion217_monitor_ids_20261117();
     if($includeSitesRoster)$cohorts['published_expansion123_20261118']=v2_published_expansion123_monitor_ids_20261118();
     if($includeSitesRoster)$cohorts['published_expansion55_20261121']=v2_published_expansion55_monitor_ids_20261121();
+    if($includeSitesRoster && $departureId===1)$cohorts['hotel_offers_1330_v1']=v2_offers_catalogue_monitor_ids();
     $keys=array_fill_keys(array_column($plan['targets'],'target_key'),true);
     $summary=['requested'=>0,'searchable'=>0,'state'=>'awaiting_catalog_or_route','hotel_ids'=>[],'cohorts'=>[]];
     foreach($cohorts as $cohort=>$ids){
@@ -603,7 +629,11 @@ function v2_append_published_hotel_monthly_plan(array $plan, array $hotels, arra
         $summary['hotel_ids']=array_merge($summary['hotel_ids'],$additional);
         try {
             // Separate planning deliberately preserves every older cohort hash.
-            $extra=v2_top500_monthly_plan($additional,$hotels,$departures,$today,$months,$departureId);
+            // The offers reader admits Moscow only. Do not spend its new slots on a fallback city.
+            $routes = $cohort==='hotel_offers_1330_v1'
+                ? array_filter($departures, static fn(array $route): bool => (int)($route['departure_id']??0)===1)
+                : $departures;
+            $extra=v2_top500_monthly_plan($additional,$hotels,$routes,$today,$months,$departureId);
         } catch(RuntimeException $e) {
             if($e->getMessage()!=='no priority hotels have both a factual active catalog mapping and an active departure route')throw $e;
             $summary['cohorts'][$cohort]=['requested'=>count($additional),'searchable'=>0,'state'=>'awaiting_catalog_or_route'];

@@ -11,6 +11,7 @@ import tempfile
 
 
 NAMES = ('hotel-offers-ids-v1.json', 'hotel-offers-core-v1.php', 'hotel-offers-v1.php')
+PLANNERS = ('top500-monthly-plan-v1.php','published-hotels-monitor-v1.php')
 PIN = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0'
 URL = 'https://anytoour.ru/data/hotel-offers-v1.php?ids=1589,143,228'
 
@@ -37,7 +38,7 @@ def require_event(env, mode):
          and env['GITHUB_RUN_ATTEMPT']=='1' and re.fullmatch('[a-f0-9]{40}',env['GITHUB_SHA'])
          and ((env['GITHUB_EVENT_NAME']=='push' and mode=='hotel-offers-install')
               or (env['GITHUB_EVENT_NAME']=='workflow_dispatch'
-                  and mode in ('hotel-offers-disable','hotel-offers-install'))), 'wrong_source')
+                  and mode in ('hotel-offers-disable','hotel-offers-install','hotel-offers-monitor','hotel-offers-hold'))), 'wrong_source')
 
 
 def require_idle_delivery(env):
@@ -73,19 +74,21 @@ def prepare(mode, sha):
     def blob(path):
         return run(['git','show',sha+':'+path])
     files = {}
-    for name in NAMES:
+    monitor = mode in ('monitor','hold')
+    for name in PLANNERS if monitor else NAMES:
         body = blob('v2/data/'+name)
         need(0<len(body)<=512*1024,'size')
         files[name] = [hashlib.sha256(body).hexdigest(),
-                       base64.b64encode(body).decode() if mode=='install' else '']
+                       base64.b64encode(body).decode() if mode in ('install','monitor') else '']
     release = hashlib.sha256(' '.join(digest for digest,_ in files.values()).encode()).hexdigest()
-    code = blob('scripts/deploy/install_hotel_offers.php')
+    code = blob('scripts/deploy/install_hotel_monitor.php' if monitor else 'scripts/deploy/install_hotel_offers.php')
+    receiver = 'monitor_install' if monitor else 'offers_install'
     args = json.dumps(files, separators=(',',':'))
     payload = code + f"""
 ini_set('display_errors','0');
 ini_set('log_errors','0');
 try {{
-    offers_install('{mode}',json_decode('{args}',true,8,JSON_THROW_ON_ERROR));
+    {receiver}('{mode}',json_decode('{args}',true,8,JSON_THROW_ON_ERROR));
 }} catch (Throwable $e) {{
     $reason=$e->getMessage();
     echo preg_match('/^stop_[a-z_]+$/D',$reason) ? $reason : 'stop_preflight_or_install';
@@ -127,16 +130,24 @@ def main():
               '-o','UserKnownHostsFile='+str(pin),'-o','IdentitiesOnly=yes','-o','BatchMode=yes',
               '-o','ConnectTimeout=15','-o','ServerAliveInterval=20','-o','ServerAliveCountMax=5',
               user+'@'+host,'/usr/bin/php -d display_errors=0 -d log_errors=0']
-        if mode=='hotel-offers-install':
+        if mode in ('hotel-offers-install','hotel-offers-monitor'):
             require_idle_delivery(env)
         need(run(['gh','api','repos/'+env['GITHUB_REPOSITORY']+'/git/ref/heads/main',
                   '--jq','.object.sha']).decode().strip()==sha,'stale_main')
         result=subprocess.run(args,input=payload,capture_output=True,timeout=970)
+        if mode=='hotel-offers-monitor' and b'\n' in result.stdout:
+            plan, result.stdout = result.stdout.split(b'\n',1)
+            need(re.fullmatch(rb'HOTEL_MONITOR_PLAN input=1330 appended=\d+ covered=\d+ inactive=\d+ windows=\d+',plan),'plan_receipt')
+            print(plan.decode(),flush=True)
         if re.fullmatch(rb'stop_[a-z_]+',result.stdout):
             raise Stop(result.stdout.decode())
         need(result.returncode==0,'unknown_receipt_verify_before_retry')
         lines=result.stdout.decode().splitlines()
-    if mode=='hotel-offers-disable':
+    if mode=='hotel-offers-monitor':
+        need(lines==['HOTEL_MONITOR_ACTIVE '+release],'monitor_receipt')
+    elif mode=='hotel-offers-hold':
+        need(lines==['HOTEL_MONITOR_HELD '+release],'hold_receipt')
+    elif mode=='hotel-offers-disable':
         need(lines==['HOTEL_OFFERS_DISABLED '+release], 'disabled_receipt')
     else:
         need(len(lines)==2 and re.fullmatch(r'HOTEL_OFFERS_READY total=1330 priced=\d+ empty=\d+',lines[0])
