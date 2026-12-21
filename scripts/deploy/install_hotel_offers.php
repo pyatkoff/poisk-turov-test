@@ -59,7 +59,7 @@ function offers_warm(string $entry): string {
     return $out[0];
 }
 
-function offers_install(string $mode, array $files): void {
+function offers_install(string $mode, array $files, bool $restorePrevious=false): void {
     umask(0077);
     $base = OFFERS_DATA;
     $data = $base.'/www/anytoour.ru/data';
@@ -90,6 +90,8 @@ function offers_install(string $mode, array $files): void {
         }
     }
     offers_need(in_array($existing,[[],array_slice(OFFERS_FILES,0,2),OFFERS_FILES],true), 'partial_install');
+    // A previous, explicitly selected release may only restore its disabled endpoint.
+    if ($restorePrevious) offers_need($existing===array_slice(OFFERS_FILES,0,2), 'not_disabled');
     if (!is_dir($cache)) offers_need(!is_link($cache) && mkdir($cache,0700), 'mkdir');
     offers_need(realpath($cache)===$cache && (fileperms($cache)&0777)===0700 && is_writable($cache)
         && fileowner($cache)===fileowner(dirname($data)) && stat($cache)['dev']===stat($data)['dev']
