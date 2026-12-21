@@ -37,6 +37,18 @@ pending or unknown outcome before issuing a new command. Lead-route recovery
 retains its own issue #4709 admission. NEXT and LOCAL preview updates use their
 dedicated journals.
 
+## Verify a retained artifact before publication
+
+For a fresh exact build, select **preflight_only** in the existing manual
+workflow with the same four inputs. This job has read-only GitHub access and
+does not enter the production deployment concurrency group. It verifies the
+original archive, internal manifest and preview invariants without connecting
+to the site. Its receipt `search3-site-preflight-RUN-ATTEMPT` identifies the
+same source, release, build, artifact and digests for a later owner-approved
+publication. The receipt reports `checked_not_published`. Publication still
+checks fresh provenance, activates under its existing locks, and retains its
+own live acceptance and rollback evidence.
+
 ## Gates and evidence
 
 The trusted control code comes only from main, not the source/artifact branch.

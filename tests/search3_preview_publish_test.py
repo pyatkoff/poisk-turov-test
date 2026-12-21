@@ -133,6 +133,59 @@ class Authorization(unittest.TestCase):
                                   (root / 'update-search3-local-preview.yml').read_text())
         self.assertEqual(update_guards, ['5360', '5354'])
 
+    def test_preflight_validates_the_saved_archive_without_live_access(self):
+        q, files, _, archive = fixture()
+        event = {**self.event, 'inputs': dict(source_sha=SOURCE, release_sha=RELEASE,
+                 build_run='456', artifact_id='123', preflight_only='true')}
+        with tempfile.TemporaryDirectory() as root:
+            event_file = Path(root) / 'event.json'
+            event_file.write_text(json.dumps(event))
+            env = {**self.env, 'GITHUB_EVENT_NAME': 'workflow_dispatch', 'GITHUB_EVENT_PATH': str(event_file),
+                   'GITHUB_SHA': 'd' * 40, 'GITHUB_RUN_ID': '789', 'RUNNER_TEMP': root, 'GH_TOKEN': 'fixture'}
+            with patch.dict(os.environ, env, clear=True), patch.object(publish, 'Github') as api, \
+                    patch.object(publish, 'verify_provenance', return_value=(TREE, remote.digest(archive))) as provenance, \
+                    patch.object(publish, 'http') as http, patch.object(publish, 'command') as command, \
+                    patch('builtins.print'):
+                api.return_value.download.return_value = archive
+                with self.assertRaisesRegex(ValueError, 'preflight_mode_mismatch'):
+                    publish.main()
+                api.assert_not_called()
+
+                publish.main(preflight=True)
+                provenance.assert_called_once()
+                api.return_value.download.assert_called_once_with(123)
+                http.assert_not_called()
+                command.assert_not_called()
+
+            evidence = json.loads((Path(root) / 'search3-preview-publish' / 'evidence.json').read_text())
+            self.assertEqual(evidence['status'], 'checked_not_published')
+            self.assertEqual(evidence['artifact_id'], 123)
+            self.assertEqual(evidence['archive_sha256'], q['archive_sha256'])
+            self.assertEqual(evidence['file_count'], len(files))
+
+    def test_preflight_refuses_an_owner_comment_or_unselected_dispatch(self):
+        for event_name in ('issue_comment', 'workflow_dispatch'):
+            with self.subTest(event_name=event_name), tempfile.TemporaryDirectory() as root:
+                event_file = Path(root) / 'event.json'
+                event = {**self.event, 'inputs': dict(source_sha=SOURCE, release_sha=RELEASE,
+                         build_run='456', artifact_id='123', preflight_only='false')}
+                event_file.write_text(json.dumps(event))
+                env = {**self.env, 'GITHUB_EVENT_NAME': event_name, 'GITHUB_EVENT_PATH': str(event_file)}
+                with patch.dict(os.environ, env, clear=True), patch.object(publish, 'Github') as api:
+                    with self.assertRaisesRegex(ValueError, 'preflight_mode_mismatch'):
+                        publish.main(preflight=True)
+                    api.assert_not_called()
+
+    def test_offline_job_has_no_deploy_queue_or_ssh_access(self):
+        workflow = (Path(__file__).resolve().parents[1] / '.github/workflows'
+                    / 'deploy-search3-whole-site-preview.yml').read_text()
+        preflight, publish_job = workflow.split('  verify-preview-artifact:', 1)[1].split('  publish-preview:', 1)
+        self.assertIn('inputs.preflight_only', preflight)
+        self.assertIn('search3_preview_publish.py --preflight', preflight)
+        self.assertNotIn('concurrency:', preflight)
+        self.assertNotIn('secrets.', preflight)
+        self.assertIn('!inputs.preflight_only', publish_job)
+
     def test_manual(self):
         self.env['GITHUB_EVENT_NAME']='workflow_dispatch'
         self.event['inputs']=dict(source_sha=SOURCE,release_sha=RELEASE,build_run='456',artifact_id='123')
