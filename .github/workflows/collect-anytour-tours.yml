@@ -326,6 +326,7 @@ jobs:
           normalized = re.sub(rb'(?m)^( +(?:slot=|const SLOT = ))[0-9]{10}(;?)$', rb'\1<slot>\2', normalized)
           normalized = re.sub(rb"(github\.event\.before == )'[0-9a-f]{40}'", rb"\1'<parent>'", normalized)
           if hashlib.sha256(normalized).hexdigest() not in (
+              'a3542875df4717ab4bdadb0ff8346c749cd56160bb4d4485c778182017c21b03',
               '05f906ec39d252d55ea03641607403f8526d9fb33ff247e55b2e6081d0a00101',
               '34e1c8c906663e2084962709221c329fa282e0a8c470bd99047b6e5c11b63645',
               'b6968b1595bcdd26930618ca32462d9cc906e2d489a93aefcd1ecb1e13bc732a',
@@ -523,7 +524,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: a6dc89fb303f7e38e2a410661b2827cfccb75e70
+          ref: 5200ca2104a0c0396eda148c404e7ff37584586a
           path: hotel-price-publisher
           persist-credentials: false
       - name: Validate PRICE receipt, calculations and publisher
@@ -577,18 +578,20 @@ jobs:
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-expansion32.php
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 382f95bde9dfbb4a93f8054fec92f0cdbea680a69a9ca4179fec7554044352d9
           python3 tests/monitor_price_hook_workflow_test.py
           echo ANYTOUR_PRICE_TOOLING_OK
 
   # Preserve the job ID for signed receipts and original job readers.
   collect-production:
     if: >-
-      github.run_attempt == '1' &&
-      (github.event_name == 'workflow_run' ||
+      !cancelled() && github.run_attempt == '1' && needs.validate.result == 'success' &&
+      ((github.event_name == 'workflow_run' && needs.price-minima.result == 'success') ||
        (github.event_name == 'schedule' && needs.validate.outputs.schedule_window == 'true') ||
        (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 != ''))
-    needs: validate
+    needs: [validate, price-minima]
+    env:
+      PRICE_MINIMA_SHA: ${{ needs.price-minima.outputs.snapshot }}
     permissions:
       contents: read
       actions: read
@@ -599,7 +602,7 @@ jobs:
       queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 65
-    steps:
+    steps: &price_stages
       - name: Verify PRICE publication route
         id: price_route
         shell: bash
@@ -728,12 +731,13 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: a6dc89fb303f7e38e2a410661b2827cfccb75e70
+          ref: 5200ca2104a0c0396eda148c404e7ff37584586a
           path: hotel-price-publisher
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /tools/direct_demand/operations/build-monitor-price-hook.py
             /tools/direct_demand/operations/monitor-price-delivery.php
+            /tools/direct_demand/operations/monitor-price-minima.php
             /tools/direct_demand/operations/monitor-price-original-plan.php
             /tools/direct_demand/operations/monitor-price-original-recovery.php
             /tools/direct_demand/operations/monitor-price-original-native.php
@@ -768,10 +772,10 @@ jobs:
           unset GH_TOKEN
           relay="$RUNNER_TEMP/price_publisher_relay.py"
           [[ -f "$relay" && ! -L "$relay" ]]
-          test "$(sha256sum "$relay" | cut -d' ' -f1)" = af6c9a2f48c33c94a158e83cfc9911ba617a25cbc4589bb4c2d8610211504f58
+          test "$(sha256sum "$relay" | cut -d' ' -f1)" = 92e11d7c0760d07da15d7a9853076f45f4219e81d4ab97d3ecb1fae88a4cb460
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 382f95bde9dfbb4a93f8054fec92f0cdbea680a69a9ca4179fec7554044352d9
 
       - name: Prepare unchanged server connection and host pin
         id: price_connection
@@ -817,7 +821,7 @@ jobs:
           set -euo pipefail
           worker="$RUNNER_TEMP/price_publication.sh"
           [[ -f "$worker" && ! -L "$worker" ]] || exit 65
-          [[ "$(sha256sum "$worker" | cut -d' ' -f1)" == 073e9a26d86598f97fce970de3ea63d6351e719ca14bb4da6e1cdb996d20ca1d ]] || exit 65
+          [[ "$(sha256sum "$worker" | cut -d' ' -f1)" == 1d7f364df63584ef1504dbaebf8ba8a5c0e85423381053a09738f833f502e759 ]] || exit 65
           source "$worker"
       - name: Remove native recovery connection files
         if: always() && steps.price_receipt.outputs.sha256 != ''
@@ -828,6 +832,28 @@ jobs:
         if: ${{ !cancelled() && github.event_name == 'schedule' && (steps.price_receipt.outcome == 'failure' || steps.price_connection.outcome == 'failure' || steps.price_publish.outcome == 'failure') }}
         shell: bash
         run: exit 1
+
+  # Two separate jobs share the exact admission, release and transport checks.
+  # GITHUB_JOB binds the read-only calculator to --prepare-minima. The writer
+  # must obtain its own fresh grant and verify the snapshot before any edit.
+  price-minima:
+    needs: validate
+    if: >-
+      github.event_name == 'workflow_run' && github.run_attempt == '1' &&
+      needs.validate.result == 'success' && needs.validate.outputs.native_proof != ''
+    outputs:
+      snapshot: ${{ steps.price_publish.outputs.snapshot }}
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+    concurrency:
+      group: anytour-price-minima
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps: *price_stages
 
   price-calculation:
     needs: validate
