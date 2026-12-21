@@ -109,24 +109,21 @@ def minima_command(hook, receipt, head, revision, current, previous, expiry, sta
     if stage == 'price-minima':
         if prepared:
             raise SystemExit(64)
-        # A previous installation has no snapshot protocol. Identify it without calling it.
-        return (common + f"""&& if test "$installed_bundle" = '{previous}'; then echo 'PRICE_MINIMA_PREVIOUS {previous}'; """
-                f"""else test "$installed_bundle" = '{current}' && {php} --prepare-minima '{receipt}' '{head}' '{revision}'; fi""")
+        # Both reviewed bundles require a snapshot. The writer must still match
+        # the exact calculator bundle, even if a deployment happens between jobs.
+        return (common + f"""&& {{ test "$installed_bundle" = '{current}' || test "$installed_bundle" = '{previous}'; }} """
+                f"&& {php} --prepare-minima '{receipt}' '{head}' '{revision}'")
     if stage != 'collect-production':
         raise SystemExit(64)
-    if prepared == 'previous.' + previous:
-        required, suffix = previous, ''
-    elif re.fullmatch('[a-f0-9]{64}', prepared):
-        required, suffix = current, f" '{prepared}'"
-    else:
+    match = re.fullmatch(r'(prior-snapshot[.])?([a-f0-9]{64})', prepared)
+    if not match:
         raise SystemExit(64)
+    required = previous if match[1] else current
     return (common + f"""&& test "$installed_bundle" = '{required}' """
-            f"&& {php} --native-receipt '{receipt}' '{head}' '{revision}'{suffix}")
+            f"&& {php} --native-receipt '{receipt}' '{head}' '{revision}' '{match[2]}'")
 
 
 def checked_minima(line, receipt, head, revision, current, previous):
-    if line == f'PRICE_MINIMA_PREVIOUS {previous}\n':
-        return 'previous.' + previous
     def unique(pairs):
         if len(pairs) != len(dict(pairs)):
             raise ValueError('duplicate key')
@@ -135,20 +132,22 @@ def checked_minima(line, receipt, head, revision, current, previous):
     if not line.startswith(prefix) or len(line) > 2048 or line.count('\n') != 1 or not line.endswith('\n'):
         raise ValueError('missing calculation')
     row = json.loads(line[len(prefix):], object_pairs_hook=unique)
-    identity = dict(receipt_sha256=receipt, workflow_sha=head, policy_sha256=revision, bundle_sha256=current)
+    identity = dict(receipt_sha256=receipt, workflow_sha=head, policy_sha256=revision)
+    if not isinstance(row, dict) or row.get('bundle_sha256') not in (current, previous):
+        raise ValueError('unbound calculator')
     counts = ('records', 'offers', 'unread', 'calculation_ms')
-    if not (isinstance(row, dict) and set(row) == set(identity) | set(counts) | {'snapshot_sha256'}
+    if not (set(row) == set(identity) | set(counts) | {'bundle_sha256', 'snapshot_sha256'}
             and all(row[k] == v for k,v in identity.items())
             and all(type(row[k]) is int and row[k] >= 0 for k in counts)
             and row['records'] in (1000, 1043) and row['offers'] + row['unread'] <= row['records']
             and row['unread'] < row['records'] and row['calculation_ms'] < 600000
             and isinstance(row['snapshot_sha256'], str) and re.fullmatch('[a-f0-9]{64}', row['snapshot_sha256'])):
         raise ValueError('unbound calculation')
-    return row['snapshot_sha256']
+    return ('prior-snapshot.' if row['bundle_sha256'] == previous else '') + row['snapshot_sha256']
 
 
-current = '382f95bde9dfbb4a93f8054fec92f0cdbea680a69a9ca4179fec7554044352d9'
-previous = 'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e'
+current = '97e86296658756fd2f2b38f3616c1d4c4dd3e019bca3c9f318657c4c7716f444'
+previous = '382f95bde9dfbb4a93f8054fec92f0cdbea680a69a9ca4179fec7554044352d9'
 
 def publication():
     env = os.environ
