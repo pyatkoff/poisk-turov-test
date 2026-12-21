@@ -146,7 +146,7 @@ class ExistingCollectorHook(unittest.TestCase):
         for unit in ('expiry', 'expiry-plan', 'expiry-transaction'):
             self.assertIn(f"/tools/direct_demand/operations/monitor-price-{unit}.php", paths)
             self.assertIn(f"php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-{unit}.php", validation)
-        for unit in ('queue', 'queue-integration', 'telegram-preflight'):
+        for unit in ('queue', 'queue-integration', 'telegram-preflight', 'live-xml'):
             self.assertIn(f"php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-{unit}.php", validation)
         self.assertEqual(len(set(paths)), 23)
         xml_inputs = {
@@ -200,8 +200,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = '8a37d136258c39e49a274d1530c2e3d2d4f0d12692e766ab88a8dab42a977c80'
-        self.assertEqual(source.count('ref: 0226ac9cc9f53a03d81c29d68cf1a3d93db05ec8'), 2)
+        expected = '5945663087e91e56938a0638a1aededcc6095f221b977ae9f112ac3593d22858'
+        self.assertEqual(source.count('ref: 5bdd9dfa52c0db92b8859d8d2ee12ef6731f55ed'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -251,6 +251,7 @@ class ExistingCollectorHook(unittest.TestCase):
             '7a5d6b34efe6f8a2ba12ccc6bfb472dcb5acdd742aa08922578f5af4ca8b372e',
             '4ddc6b868551a992dfefcb9a14e04ab8d0d254e4f0862de2338a482b2ea4a6ea',
             '8a37d136258c39e49a274d1530c2e3d2d4f0d12692e766ab88a8dab42a977c80',
+            '5945663087e91e56938a0638a1aededcc6095f221b977ae9f112ac3593d22858',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -1151,6 +1152,7 @@ class NativeWindowRouting(unittest.TestCase):
                ready.replace('{', '{"records": 1000,', 1)]
         for field, value in [('receipt_sha256', ''), ('workflow_sha', 'e'*40),
                              ('policy_sha256', 'e'*64), ('bundle_sha256', '97e86296658756fd2f2b38f3616c1d4c4dd3e019bca3c9f318657c4c7716f444'),
+                             ('bundle_sha256', '8a37d136258c39e49a274d1530c2e3d2d4f0d12692e766ab88a8dab42a977c80'),
                              ('bundle_sha256', '7a5d6b34efe6f8a2ba12ccc6bfb472dcb5acdd742aa08922578f5af4ca8b372e'),
                              ('snapshot_sha256', ''), ('records', 1042), ('offers', True),
                              ('unread', 900), ('calculation_ms', 600000)]:
@@ -1184,6 +1186,7 @@ class NativeWindowRouting(unittest.TestCase):
         self.assertEqual((status, out), (0, 'snapshot=' + previous + '\n'))
         self.assertIn(f"""test "$installed_bundle" = '{earlier}'""", cmd)
         self.assertIn(f"""test "$installed_bundle" = '{self.bundle}'""", cmd)
+        self.assertNotIn('8a37d136258c39e49a274d1530c2e3d2d4f0d12692e766ab88a8dab42a977c80', cmd)
         self.assertNotIn('7a5d6b34efe6f8a2ba12ccc6bfb472dcb5acdd742aa08922578f5af4ca8b372e', cmd)
         self.assertEqual(cmd.count('--prepare-minima'), 1)
         self.assertNotIn('--native-receipt', cmd)
@@ -1218,7 +1221,7 @@ class NativeWindowRouting(unittest.TestCase):
 
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = '8a37d136258c39e49a274d1530c2e3d2d4f0d12692e766ab88a8dab42a977c80'
+    bundle = '5945663087e91e56938a0638a1aededcc6095f221b977ae9f112ac3593d22858'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -1950,6 +1953,10 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         new_line, = [line for line in source.splitlines(keepends=True) if self.bundle in line]
         source = source.replace(new_line, '')
         verify(True, recipe=source)
+        verify(False, recipe=source.replace('8a37d136258c39e49a274d1530c2e3d2d4f0d12692e766ab88a8dab42a977c80', '0' * 64))
+        new_line, = [line for line in source.splitlines(keepends=True) if '8a37d136258c39e49a274d1530c2e3d2d4f0d12692e766ab88a8dab42a977c80' in line]
+        source = source.replace(new_line, '')
+        verify(True, recipe=source)
         verify(False, recipe=source.replace('4ddc6b868551a992dfefcb9a14e04ab8d0d254e4f0862de2338a482b2ea4a6ea', '0' * 64))
         new_line, = [line for line in source.splitlines(keepends=True) if '4ddc6b868551a992dfefcb9a14e04ab8d0d254e4f0862de2338a482b2ea4a6ea' in line]
         source = source.replace(new_line, '')
@@ -2162,7 +2169,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         self.assertFalse(self.ssh_log.exists())
 
     def test_retired_publisher_cannot_consume_a_new_window(self):
-        for retired in ('7a5d6b34efe6f8a2ba12ccc6bfb472dcb5acdd742aa08922578f5af4ca8b372e', '97e86296658756fd2f2b38f3616c1d4c4dd3e019bca3c9f318657c4c7716f444', '382f95bde9dfbb4a93f8054fec92f0cdbea680a69a9ca4179fec7554044352d9', 'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e', 'd5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564', '0' * 64):
+        for retired in ('8a37d136258c39e49a274d1530c2e3d2d4f0d12692e766ab88a8dab42a977c80', '7a5d6b34efe6f8a2ba12ccc6bfb472dcb5acdd742aa08922578f5af4ca8b372e', '97e86296658756fd2f2b38f3616c1d4c4dd3e019bca3c9f318657c4c7716f444', '382f95bde9dfbb4a93f8054fec92f0cdbea680a69a9ca4179fec7554044352d9', 'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e', 'd5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564', '0' * 64):
             self.write_records(self.window(bundle_sha256=retired))
             result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
             self.assertNotEqual(result.returncode, 0)
