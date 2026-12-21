@@ -1123,7 +1123,7 @@ class NativeWindowRouting(unittest.TestCase):
     def test_native_minima_are_bound_and_cannot_recollect_or_publish(self):
         now = int(datetime.now(timezone.utc).timestamp())
         sha, grant = 'c' * 64, 'd' * 64
-        earlier = '7a5d6b34efe6f8a2ba12ccc6bfb472dcb5acdd742aa08922578f5af4ca8b372e'
+        earlier = '4ddc6b868551a992dfefcb9a14e04ab8d0d254e4f0862de2338a482b2ea4a6ea'
         doc = dict(workflow_sha=self.head, policy_sha256=grant, bundle_sha256=self.bundle,
                    receipt_sha256=self.receipt, snapshot_sha256=sha, records=1043,
                    offers=312, unread=10, calculation_ms=38909)
@@ -1151,7 +1151,7 @@ class NativeWindowRouting(unittest.TestCase):
                ready.replace('{', '{"records": 1000,', 1)]
         for field, value in [('receipt_sha256', ''), ('workflow_sha', 'e'*40),
                              ('policy_sha256', 'e'*64), ('bundle_sha256', '97e86296658756fd2f2b38f3616c1d4c4dd3e019bca3c9f318657c4c7716f444'),
-                             ('bundle_sha256', '4ddc6b868551a992dfefcb9a14e04ab8d0d254e4f0862de2338a482b2ea4a6ea'),
+                             ('bundle_sha256', '7a5d6b34efe6f8a2ba12ccc6bfb472dcb5acdd742aa08922578f5af4ca8b372e'),
                              ('snapshot_sha256', ''), ('records', 1042), ('offers', True),
                              ('unread', 900), ('calculation_ms', 600000)]:
             bad.append('PRICE_MINIMA_READY ' + json.dumps(dict(doc, **{field:value})) + '\n')
@@ -1184,7 +1184,7 @@ class NativeWindowRouting(unittest.TestCase):
         self.assertEqual((status, out), (0, 'snapshot=' + previous + '\n'))
         self.assertIn(f"""test "$installed_bundle" = '{earlier}'""", cmd)
         self.assertIn(f"""test "$installed_bundle" = '{self.bundle}'""", cmd)
-        self.assertNotIn('4ddc6b868551a992dfefcb9a14e04ab8d0d254e4f0862de2338a482b2ea4a6ea', cmd)
+        self.assertNotIn('7a5d6b34efe6f8a2ba12ccc6bfb472dcb5acdd742aa08922578f5af4ca8b372e', cmd)
         self.assertEqual(cmd.count('--prepare-minima'), 1)
         self.assertNotIn('--native-receipt', cmd)
         status, cmd, _ = invoke('collect-production', token=previous)
@@ -2162,14 +2162,14 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         self.assertFalse(self.ssh_log.exists())
 
     def test_retired_publisher_cannot_consume_a_new_window(self):
-        for retired in ('4ddc6b868551a992dfefcb9a14e04ab8d0d254e4f0862de2338a482b2ea4a6ea', '97e86296658756fd2f2b38f3616c1d4c4dd3e019bca3c9f318657c4c7716f444', '382f95bde9dfbb4a93f8054fec92f0cdbea680a69a9ca4179fec7554044352d9', 'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e', 'd5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564', '0' * 64):
+        for retired in ('7a5d6b34efe6f8a2ba12ccc6bfb472dcb5acdd742aa08922578f5af4ca8b372e', '97e86296658756fd2f2b38f3616c1d4c4dd3e019bca3c9f318657c4c7716f444', '382f95bde9dfbb4a93f8054fec92f0cdbea680a69a9ca4179fec7554044352d9', 'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e', 'd5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564', '0' * 64):
             self.write_records(self.window(bundle_sha256=retired))
             result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = '7a5d6b34efe6f8a2ba12ccc6bfb472dcb5acdd742aa08922578f5af4ca8b372e'
+        prior = '4ddc6b868551a992dfefcb9a14e04ab8d0d254e4f0862de2338a482b2ea4a6ea'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)

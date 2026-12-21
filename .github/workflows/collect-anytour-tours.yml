@@ -785,7 +785,7 @@ jobs:
           unset GH_TOKEN
           relay="$RUNNER_TEMP/price_publisher_relay.py"
           [[ -f "$relay" && ! -L "$relay" ]]
-          test "$(sha256sum "$relay" | cut -d' ' -f1)" = 71b8706292733b7657fa51ff9081e19c38eb22bc45498f9fde47e8b915d83731
+          test "$(sha256sum "$relay" | cut -d' ' -f1)" = 6546eea5990ca14250da662549728e700dd1e6aacd3c68ba5e2880bf26853f72
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
           test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 8a37d136258c39e49a274d1530c2e3d2d4f0d12692e766ab88a8dab42a977c80
@@ -834,7 +834,7 @@ jobs:
           set -euo pipefail
           worker="$RUNNER_TEMP/price_publication.sh"
           [[ -f "$worker" && ! -L "$worker" ]] || exit 65
-          [[ "$(sha256sum "$worker" | cut -d' ' -f1)" == f0ddc4720a4aba459137b23f13a4ab31f0f4c41e62b87292fa52a81638d175fb ]] || exit 65
+          [[ "$(sha256sum "$worker" | cut -d' ' -f1)" == 234bdfc5c929d5ec5bf48829fe6e040fd76e8a91d9440c753f947fc7f4da5aa0 ]] || exit 65
           source "$worker"
       - name: Remove native recovery connection files
         if: always() && steps.price_receipt.outputs.sha256 != ''

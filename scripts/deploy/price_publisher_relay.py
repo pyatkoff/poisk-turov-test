@@ -147,7 +147,7 @@ def checked_minima(line, receipt, head, revision, current, previous):
 
 
 current = '8a37d136258c39e49a274d1530c2e3d2d4f0d12692e766ab88a8dab42a977c80'
-previous = '7a5d6b34efe6f8a2ba12ccc6bfb472dcb5acdd742aa08922578f5af4ca8b372e'
+previous = '4ddc6b868551a992dfefcb9a14e04ab8d0d254e4f0862de2338a482b2ea4a6ea'
 
 def publication():
     env = os.environ
