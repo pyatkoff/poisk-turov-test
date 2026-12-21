@@ -51,6 +51,18 @@ OFFERS_RELEASE = OFFERS_FILES | OFFERS_TOOLS | {
 }
 
 
+CORE_TOOLS = {'scripts/deploy/switch_hotel_offers.php', 'tests/hotel_offers_switch_test.py'}
+CORE_RELEASE = CORE_TOOLS | {
+    'scripts/deploy/install_hotel_offers.php',
+    '.github/workflows/bootstrap-anytour-data.yml',
+    'scripts/deploy/anytour_data_bootstrap_scope.py',
+    'scripts/deploy/deliver_hotel_offers.py',
+    'v2/data/hotel-offers-core-v1.php',
+    'tests/hotel-offers-smoke.php',
+}
+CORE_MODES = ('hotel-offers-core-update', 'hotel-offers-core-rollback')
+
+
 MONITOR_FILES = {
     'v2/data/top500-monthly-plan-v1.php', 'v2/data/published-hotels-monitor-v1.php',
     'scripts/deploy/install_hotel_monitor.php', 'tests/hotel_monitor_release_test.py',
@@ -128,6 +140,10 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
     deleted = checked_paths(deleted_paths)
     need(bool(changed), 'empty_change_set')
     need(deleted <= changed, 'inconsistent_deleted_paths')
+    if changed & CORE_TOOLS:
+        need(changed == CORE_RELEASE and not deleted, 'mixed_core_release')
+        return {'mode':'validate-only', 'reason':'core_requires_reviewed_dispatch',
+                'changed_paths':len(changed), 'deleted_paths':0}
     if changed & MONITOR_FILES:
         need(changed == MONITOR_RELEASE and not deleted, 'mixed_monitor_release')
         return {'mode':'validate-only', 'reason':'monitor_requires_reviewed_dispatch',
@@ -170,6 +186,12 @@ def inspect_scope(event_name, event, source_sha, repo=Path('.')):
         inputs = event.get('inputs', {}) if isinstance(event, dict) else None
         need(isinstance(inputs, dict), 'invalid_dispatch')
         action = inputs.get('operation','bootstrap')
+        if action in CORE_MODES or (inputs.get('core_sha256') and action in ('hotel-offers-install','hotel-offers-disable')):
+            pin = inputs.get('core_sha256')
+            need(isinstance(pin, str) and re.fullmatch('[a-f0-9]{64}',pin)
+                 and checked_sha(inputs.get('reviewed_sha'))==source_sha, 'unreviewed_core_release')
+            return {'mode':action, 'reason':'operator_action','changed_paths':0,'deleted_paths':0}
+        need(not inputs.get('core_sha256'), 'unexpected_core_pin')
         if action in ('hotel-offers-install', 'hotel-offers-disable','hotel-offers-monitor','hotel-offers-hold'):
             need(checked_sha(inputs.get('reviewed_sha'))==source_sha, 'unreviewed_offers_sha')
             return {'mode':action, 'reason':'operator_action','changed_paths':0,'deleted_paths':0}

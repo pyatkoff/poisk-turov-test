@@ -17,6 +17,8 @@ on:
       - 'scripts/deploy/install_hotel_offers.php'
       - 'scripts/deploy/deliver_hotel_offers.py'
       - 'tests/hotel_offers_delivery_test.py'
+      - 'scripts/deploy/switch_hotel_offers.php'
+      - 'tests/hotel_offers_switch_test.py'
       - 'tests/hotel-offers-smoke.php'
       - 'v2/data/top500-anex-priority-v1.php'
       - 'v2/data/top-hotels-v1.php'
@@ -33,11 +35,15 @@ on:
       operation:
         type: choice
         description: "Use hotel-offers-disable only for a verified installed release"
-        options: [bootstrap, hotel-offers-install, hotel-offers-disable, hotel-offers-monitor, hotel-offers-hold]
+        options: [bootstrap, hotel-offers-install, hotel-offers-disable, hotel-offers-monitor, hotel-offers-hold, hotel-offers-core-update, hotel-offers-core-rollback]
         default: bootstrap
       reviewed_sha:
         type: string
         description: "Required full current main SHA for hotel offers only"
+        default: ''
+      core_sha256:
+        type: string
+        description: "Target SHA256 for core update or rollback. For install/disable only, specify the previous SHA256 to restore/disable its exact release."
         default: ''
 
 jobs:
@@ -62,6 +68,8 @@ jobs:
           php -l v2/data/hotel-offers-v1.php
           php tests/hotel-offers-smoke.php
           python3 tests/hotel_offers_delivery_test.py
+          php -l scripts/deploy/switch_hotel_offers.php
+          python3 tests/hotel_offers_switch_test.py
 
       - name: Verify the isolated monitor coverage offline
         shell: bash
@@ -102,11 +110,12 @@ jobs:
         if: startsWith(steps.scope.outputs.mode, 'hotel-offers-')
         env:
           OFFERS_MODE: ${{ steps.scope.outputs.mode }}
+          CORE_SHA256: ${{ inputs.core_sha256 }}
         run: |
           python3 -c 'import os,sys; sys.path.insert(0,"scripts/deploy"); import deliver_hotel_offers as d; d.require_event(os.environ,os.environ["OFFERS_MODE"])'
 
       - name: Validate isolated hotel offers without database or SSH
-        if: steps.scope.outputs.mode == 'hotel-offers-install'
+        if: steps.scope.outputs.mode == 'hotel-offers-install' || startsWith(steps.scope.outputs.mode, 'hotel-offers-core-')
         shell: bash
         run: |
           set -euo pipefail
@@ -115,6 +124,8 @@ jobs:
           php -l v2/data/hotel-offers-v1.php
           php tests/hotel-offers-smoke.php
           python3 tests/hotel_offers_delivery_test.py
+          php -l scripts/deploy/switch_hotel_offers.php
+          python3 tests/hotel_offers_switch_test.py
           python3 tests/anytour_data_bootstrap_delivery_test.py
 
       - name: Validate monitor coverage before the approved dispatch
@@ -175,6 +186,7 @@ jobs:
           HOST_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
           OFFERS_MODE: ${{ steps.scope.outputs.mode }}
+          CORE_SHA256: ${{ inputs.core_sha256 }}
         run: python3 scripts/deploy/deliver_hotel_offers.py
 
       - name: Remove temporary hotel offers key

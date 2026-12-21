@@ -11,6 +11,16 @@ import tempfile
 
 
 NAMES = ('hotel-offers-ids-v1.json', 'hotel-offers-core-v1.php', 'hotel-offers-v1.php')
+CORE = NAMES[1]
+BASE_SHA = '24f0caeab38d86c981498cfa6120705429e8512c'
+PREVIOUS_CORE = '923dd6fd5be0c56250d1998d9539b2e077cdafbb2a7f604389435fa5dcb685a8'
+REVIEWED_CORE = '79b06bd6d2249f36e6219f0ff342ed3f4a27c3da3a7e570346a92d908ff4bddf'
+PREVIOUS_FILES = {
+    NAMES[0]:'5b84ee86e689d780af568b99b3ae4caa88af9f5346b37498c68d351b2adabae4',
+    CORE:PREVIOUS_CORE,
+    NAMES[2]:'796515eaa05158cd2aea08152e0963335eef29c93be29d928e6eb8a9a8f62ced',
+}
+CORE_TARGETS = {'hotel-offers-core-update':REVIEWED_CORE, 'hotel-offers-core-rollback':PREVIOUS_CORE}
 PLANNERS = ('top500-monthly-plan-v1.php','published-hotels-monitor-v1.php')
 PIN = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0'
 URL = 'https://anytoour.ru/data/hotel-offers-v1.php?ids=1589,143,228'
@@ -38,7 +48,15 @@ def require_event(env, mode):
          and env['GITHUB_RUN_ATTEMPT']=='1' and re.fullmatch('[a-f0-9]{40}',env['GITHUB_SHA'])
          and ((env['GITHUB_EVENT_NAME']=='push' and mode=='hotel-offers-install')
               or (env['GITHUB_EVENT_NAME']=='workflow_dispatch'
-                  and mode in ('hotel-offers-disable','hotel-offers-install','hotel-offers-monitor','hotel-offers-hold'))), 'wrong_source')
+                  and mode in ('hotel-offers-disable','hotel-offers-install','hotel-offers-monitor','hotel-offers-hold',
+                               *CORE_TARGETS))), 'wrong_source')
+    if mode in CORE_TARGETS:
+        need(env.get('CORE_SHA256')==CORE_TARGETS[mode] and env.get('GITHUB_TRIGGERING_ACTOR')=='pyatkoff',
+             'unreviewed_core_target')
+    elif env.get('CORE_SHA256'):
+        need(env['GITHUB_EVENT_NAME']=='workflow_dispatch' and env.get('GITHUB_TRIGGERING_ACTOR')=='pyatkoff'
+             and mode in ('hotel-offers-install','hotel-offers-disable') and env['CORE_SHA256']==PREVIOUS_CORE,
+             'unreviewed_previous_release')
 
 
 def require_idle_delivery(env):
@@ -69,26 +87,49 @@ def known_host(rows, host):
     raise Stop('host_pin_mismatch')
 
 
-def prepare(mode, sha):
+def prepare(mode, sha, previous=False):
     # Read the tested commit directly. No working tree substitutions.
     def blob(path):
         return run(['git','show',sha+':'+path])
     files = {}
     monitor = mode in ('monitor','hold')
-    for name in PLANNERS if monitor else NAMES:
+    core_mode = 'hotel-offers-'+mode in CORE_TARGETS
+    need(not previous or mode in ('install','disable'), 'previous_scope')
+    for name in ((CORE,) if core_mode else PLANNERS if monitor else NAMES):
         body = blob('v2/data/'+name)
+        if name==CORE and (core_mode or previous):
+            need(hashlib.sha256(body).hexdigest()==REVIEWED_CORE, 'core_source_drift')
+            if previous and mode=='disable':
+                # Emergency disable requires exact installed hashes, not access to the old source.
+                files[name]=[PREVIOUS_CORE,'']
+                continue
+            if mode=='core-rollback' or previous:
+                # The shallow checkout may not include the reviewed predecessor.
+                body = run(['gh','api','repos/pyatkoff/poisk-turov-test/contents/v2/data/'+CORE+'?ref='+BASE_SHA,
+                            '-H','Accept: application/vnd.github.raw+json'])
+                need(hashlib.sha256(body).hexdigest()==PREVIOUS_CORE, 'core_base_drift')
         need(0<len(body)<=512*1024,'size')
         files[name] = [hashlib.sha256(body).hexdigest(),
-                       base64.b64encode(body).decode() if mode in ('install','monitor') else '']
+                       base64.b64encode(body).decode() if core_mode or mode in ('install','monitor') else '']
+    if previous:
+        need({name:row[0] for name,row in files.items()}==PREVIOUS_FILES, 'previous_release_drift')
     release = hashlib.sha256(' '.join(digest for digest,_ in files.values()).encode()).hexdigest()
     code = blob('scripts/deploy/install_hotel_monitor.php' if monitor else 'scripts/deploy/install_hotel_offers.php')
     receiver = 'monitor_install' if monitor else 'offers_install'
+    if core_mode:
+        extra = blob('scripts/deploy/switch_hotel_offers.php')
+        need(extra.startswith(b'<?php\n') and PREVIOUS_CORE.encode() in extra and REVIEWED_CORE.encode() in extra,
+             'core_receiver_drift')
+        code += b'\n'+extra[6:]
+        receiver = 'offers_switch'
+        release = files[CORE][0]
+    restore = ',true' if previous and mode=='install' else ''
     args = json.dumps(files, separators=(',',':'))
     payload = code + f"""
 ini_set('display_errors','0');
 ini_set('log_errors','0');
 try {{
-    {receiver}('{mode}',json_decode('{args}',true,8,JSON_THROW_ON_ERROR));
+    {receiver}('{mode}',json_decode('{args}',true,8,JSON_THROW_ON_ERROR){restore});
 }} catch (Throwable $e) {{
     $reason=$e->getMessage();
     echo preg_match('/^stop_[a-z_]+$/D',$reason) ? $reason : 'stop_preflight_or_install';
@@ -120,7 +161,8 @@ def main():
     need(re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.:-]*',host)
          and re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_-]*',user), 'target')
     sha=env['GITHUB_SHA']
-    release,payload=prepare(mode.removeprefix('hotel-offers-'),sha)
+    previous = mode not in CORE_TARGETS and env.get('CORE_SHA256')==PREVIOUS_CORE
+    release,payload=prepare(mode.removeprefix('hotel-offers-'),sha,previous)
     known=known_host(run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],timeout=40),host)
     with tempfile.TemporaryDirectory(dir=env['RUNNER_TEMP']) as directory:
         pin=Path(directory)/'known_hosts'
@@ -130,7 +172,7 @@ def main():
               '-o','UserKnownHostsFile='+str(pin),'-o','IdentitiesOnly=yes','-o','BatchMode=yes',
               '-o','ConnectTimeout=15','-o','ServerAliveInterval=20','-o','ServerAliveCountMax=5',
               user+'@'+host,'/usr/bin/php -d display_errors=0 -d log_errors=0']
-        if mode in ('hotel-offers-install','hotel-offers-monitor'):
+        if mode in ('hotel-offers-install','hotel-offers-monitor',*CORE_TARGETS):
             require_idle_delivery(env)
         need(run(['gh','api','repos/'+env['GITHUB_REPOSITORY']+'/git/ref/heads/main',
                   '--jq','.object.sha']).decode().strip()==sha,'stale_main')
@@ -143,7 +185,11 @@ def main():
             raise Stop(result.stdout.decode())
         need(result.returncode==0,'unknown_receipt_verify_before_retry')
         lines=result.stdout.decode().splitlines()
-    if mode=='hotel-offers-monitor':
+    if mode in CORE_TARGETS:
+        previous = PREVIOUS_CORE if mode=='hotel-offers-core-update' else REVIEWED_CORE
+        action = mode.removeprefix('hotel-offers-')
+        need(lines==[f'HOTEL_OFFERS_CORE_OK {action} {previous} {release}'], 'core_receipt_verify_before_retry')
+    elif mode=='hotel-offers-monitor':
         need(lines==['HOTEL_MONITOR_ACTIVE '+release],'monitor_receipt')
     elif mode=='hotel-offers-hold':
         need(lines==['HOTEL_MONITOR_HELD '+release],'hold_receipt')
@@ -153,7 +199,7 @@ def main():
         need(len(lines)==2 and re.fullmatch(r'HOTEL_OFFERS_READY total=1330 priced=\d+ empty=\d+',lines[0])
              and lines[1]=='HOTEL_OFFERS_INSTALLED '+release, 'installed_receipt')
     print(*lines,'source='+sha,sep='\n',flush=True)
-    if mode=='hotel-offers-install':
+    if mode=='hotel-offers-install' or mode in CORE_TARGETS:
         probe(run(['curl','-q','--fail','--silent','--max-time','35','--max-filesize','1048576',
                    '--proto','=https',URL],timeout=40))
         print('HOTEL_OFFERS_HTTPS_OK hotels=3 writes=0 supplierRequests=0')

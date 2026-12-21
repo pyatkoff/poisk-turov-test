@@ -19,6 +19,7 @@ final class OfferFixture extends PDO
 {
     public int $now;
     public int $rankQueries=0;
+    public int $incrementalQueries=0;
     public bool $fail=false;
 
     public function __construct()
@@ -29,7 +30,7 @@ final class OfferFixture extends PDO
         $this->sqliteCreateFunction('UNIX_TIMESTAMP',fn()=>$this->now,0);
         $this->exec("CREATE TABLE tour_price_observations (
             id INTEGER PRIMARY KEY, hotel_id INTEGER, price NUMERIC, observed_at TEXT, tour_id TEXT,
-            room_type TEXT DEFAULT 'Standard', search_id INTEGER DEFAULT 22, departure_id INTEGER DEFAULT 1,
+            room_type TEXT COLLATE NOCASE DEFAULT 'Standard', search_id INTEGER DEFAULT 22, departure_id INTEGER DEFAULT 1,
             country_id INTEGER DEFAULT 4, departure_date TEXT, nights INTEGER DEFAULT 7,
             adults INTEGER DEFAULT 2, children_count INTEGER DEFAULT 0, child_ages_signature TEXT DEFAULT '',
             meal_id INTEGER DEFAULT 7,room_id INTEGER DEFAULT 2,operator_id INTEGER DEFAULT 3,
@@ -49,6 +50,10 @@ final class OfferFixture extends PDO
             ['', "datetime(?-129600,'unixepoch')"],$sql);
         if ($this->fail) throw new RuntimeException('fixture_failure');
         if (str_contains($sql,'exact_rank')) $this->rankQueries++;
+        if (str_contains($sql,'FORCE INDEX (PRIMARY)')) {
+            $this->incrementalQueries++;
+            $sql=str_replace(' FORCE INDEX (PRIMARY)','',$sql);
+        }
         $sql=str_replace([' FORCE INDEX (idx_price_segment)','TIMESTAMPDIFF(SECOND,h.observed_at,NOW())',
             'DATE_SUB(NOW(),INTERVAL 36 HOUR)','NOW()'],
             ['', "UNIX_TIMESTAMP()-strftime('%s',h.observed_at)", "datetime(UNIX_TIMESTAMP()-129600,'unixepoch')",
@@ -80,7 +85,9 @@ try {
     $db->add(2,1589,130,50,'b',$day);
     $db->add(3,1589,160,50,'c',$day);
     $db->add(4,1589,180,50,'d',$day);
-    $db->add(5,143,15,129599,'old',$day);
+    // The PHP clock may cross a second while SQLite's fixture clock is frozen.
+    // The two-second step below must hit the exact 36-hour expiry boundary.
+    $db->add(5,143,15,129598,'old',$day);
     $db->add(6,143,23,2000,'other',$day);
     $db->add(7,228,1,129600,'expired',$day);
     foreach (["source='user_search'","departure_id=2","currency='USD'","adults=1","nights=15",
@@ -105,6 +112,7 @@ try {
         'latest observation displaces previous cheaper price');
     $db->add(5029,1589,110,4,'late',$day);
     check_offer($service->get('1589')['items'][0]['offers'][0]['price']==110,'late commit below head');
+    check_offer($service->get('143')['items'][0]['offers'][0]['price']==15,'fresh just before expiry');
     $db->now+=2;
     check_offer($service->get('143')['items'][0]['offers'][0]['price']==23,'expiry with no writes');
     $db->fail=true;
@@ -118,6 +126,56 @@ try {
     check_offer($restored['supplierRequests']===0 && $restored['writes']===0 && !$restored['automaticDispatch'],'read only');
     $s=hotel_offers_scope(strtotime('2026-12-31T21:00:00Z'),[1589]);
     check_offer($s['dateFrom']==='2027-01-02' && $s['dateTo']==='2027-12-31','Moscow rollover');
+    // Update 168 hotels, then query just one. The complete catalogue must advance together.
+    $db->now=max(time(),$db->now);
+    $service->get('all',true);
+    $queryCount=$db->rankQueries;
+    $db->incrementalQueries=0;
+    $key=6000;
+    foreach (array_slice($ids,0,168) as $index=>$id) {
+        $db->add(++$key,$id,41.28+$index,0,'increment',$day);
+    }
+    $service->get((string)$ids[0]);
+    check_offer($db->rankQueries===$queryCount+1 && $db->incrementalQueries===1,'one bounded incremental ranking');
+    $cache=$dir.'/projection-v1';
+    $snapshot=static fn()=>json_decode(substr(file_get_contents($cache),64),true,12,JSON_THROW_ON_ERROR);
+    $updated=$snapshot();
+    $service->get('all',true);
+    $rebuilt=$snapshot();
+    check_offer($updated['revision']===$rebuilt['revision'] && $updated['rows']===$rebuilt['rows'],'incremental vs full top three');
+
+    $id=end($ids);
+    foreach (['a','b','c','d'] as $i=>$name) $db->add(++$key,$id,101+$i,0,$name,$day);
+    $readPrices=static fn()=>array_column($service->get((string)$id)['items'][0]['offers'],'price');
+    check_offer($readPrices()===[101.0,102.0,103.0],'hidden fourth');
+    $prior=$db->rankQueries;
+    $db->add(++$key,$id,110,0,'a',$day);
+    $db->exec("UPDATE tour_price_observations SET room_type='sTanDard' WHERE id=$key");
+    check_offer($readPrices()===[102.0,103.0,104.0] && $db->rankQueries===$prior+2,'collation and fourth choice fallback');
+    $queries=$db->incrementalQueries;
+    $db->add(++$key,$id,1,20,'a',$day);
+    check_offer($readPrices()===[102.0,103.0,104.0] && $queries===$db->incrementalQueries,'older timestamp cannot revive a hidden product');
+    $key+=2;
+    $db->add($key,$id,90,0,'b',$day);
+    check_offer($readPrices()===[90.0,103.0,104.0],'current price');
+    $queries=$db->incrementalQueries;
+    $db->add($key-1,$id,1,0,'b',$day);
+    check_offer($readPrices()===[90.0,103.0,104.0] && $queries===$db->incrementalQueries,'late lower ID loses timestamp tie');
+    $db->add(++$key,$id,89,0,'b',$day);
+    $db->exec("UPDATE tour_price_observations SET room_type='Deluxe' WHERE id=$key");
+    check_offer($readPrices()===[89.0,90.0,103.0],'different room remains distinct');
+    $db->add(++$key,$id,1,0,'rejected',$day);
+    $db->exec("UPDATE tour_price_observations SET room_type='  ' WHERE id=$key");
+    check_offer($readPrices()===[89.0,90.0,103.0],'same incremental eligibility');
+    $legacy=$snapshot();
+    unset($legacy['rankedUntil']);
+    $bytes=json_encode($legacy,JSON_THROW_ON_ERROR);
+    file_put_contents($cache,hash('sha256',$bytes).$bytes);
+    $queries=$db->incrementalQueries;
+    $db->add(++$key,$id,30,0,'legacy',$day);
+    check_offer($readPrices()===[30.0,89.0,90.0] && $queries===$db->incrementalQueries && isset($snapshot()['rankedUntil']),'legacy cache upgrade');
+    for ($i=0;$i<1000;$i++) $db->add(++$key,$id,50+$i,0,'bulk-'.$i,$day);
+    check_offer($readPrices()===[30.0,50.0,51.0] && $queries===$db->incrementalQueries,'oversize hotel never split');
     echo "HOTEL_OFFERS_SMOKE_OK total=1330\n";
 } finally {
     foreach (glob($dir.'/*') as $f) unlink($f);
