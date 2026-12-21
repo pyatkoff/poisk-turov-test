@@ -1,0 +1,995 @@
+name: Install verified PRICE publisher with verified independent channel scope
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-publisher-transfer-2191-20261221-03z.yml']
+permissions:
+  contents: read
+  issues: read
+  actions: read
+concurrency:
+  group: anytour-price-publication
+  cancel-in-progress: false
+  queue: max
+jobs:
+  install:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '2b219b3b6ceb8d641fea4f8c4b384ef496767fa3'
+    concurrency:
+      group: anytour-scheduled-tour-collector
+      queue: max
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Fetch the accepted PRICE source pinned by PR 5613
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: a6dc89fb303f7e38e2a410661b2827cfccb75e70
+          persist-credentials: false
+      - name: Prepare unchanged server connection and host pin
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER'];assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35);matches=[]
+          for line in scan.stdout.splitlines():
+            f=line.split()
+            if len(f)<3 or f[0].startswith('#'):continue
+            try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+            except Exception:continue
+            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY
+      - name: Stage and verify the accepted bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/monitor-price-hook.php"
+          python3 tools/direct_demand/operations/build-monitor-price-hook.py "$bundle"
+          php -l "$bundle"
+          printf '%s  %s\n' a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e "$bundle" | sha256sum --check --status
+          cat > "$RUNNER_TEMP/price-install-lazy.php" <<'PHP'
+          <?php
+          declare(strict_types=1);
+          // Verify exact signed-off bytes without invoking the publisher.
+          function ensurePrice(bool $ok, string $reason): void {
+              if (!$ok) throw new RuntimeException($reason);
+          }
+          function priceGit(string $app, array $args): string {
+              $cmd = array_merge(['git','-c','core.fsmonitor=false','-c','core.untrackedCache=false','-C',$app], $args);
+              exec('GIT_OPTIONAL_LOCKS=0 '.implode(' ', array_map('escapeshellarg',$cmd)).' 2>/dev/null', $lines, $code);
+              ensurePrice($code === 0, 'app_git_failed');
+              return implode("\n", $lines);
+          }
+          const OPS='/var/www/anytoour/data/channel-post-operations';
+          function requireRead(bool $condition, string $reason): void
+          {
+              if (!$condition) {
+                  throw new RuntimeException($reason);
+              }
+          }
+
+          function readJournalEnd(string $path, int $bound, array &$locks, ?int $expectedBytes = null, bool $tailOnly = false): array
+          {
+              requireRead(realpath($path) === $path && !is_link($path) && is_file($path), 'journal_path_changed');
+              $file = fopen($path, 'rb');
+              requireRead(is_resource($file), 'journal_open_refused');
+              $locks[] = $file;
+              requireRead(flock($file, LOCK_SH | LOCK_NB), 'journal_busy');
+              $before = fstat($file);
+              $named = lstat($path);
+              requireRead(is_array($before) && is_array($named) && $before['size'] > 0, 'journal_stat_invalid');
+              requireRead($tailOnly || ($expectedBytes === null ? $before['size'] <= $bound : $before['size'] === $expectedBytes), 'journal_size_changed');
+              $offset = max(0, $before['size'] - $bound);
+              requireRead(fseek($file, $offset) === 0, 'journal_seek_failed');
+              $raw = stream_get_contents($file, $bound + 1);
+              requireRead(is_string($raw) && strlen($raw) === $before['size'] - $offset && str_ends_with($raw, "\n"), 'journal_read_incomplete');
+              clearstatcache(true, $path);
+              $after = fstat($file);
+              $namedAfter = lstat($path);
+              foreach (['dev', 'ino', 'size', 'mtime', 'ctime'] as $field) {
+                  requireRead(($after[$field] ?? null) === $before[$field] && ($named[$field] ?? null) === $before[$field]
+                      && ($namedAfter[$field] ?? null) === $before[$field], 'journal_identity_changed');
+              }
+              $withoutNewline = substr($raw, 0, -1);
+              $lastSeparator = strrpos($withoutNewline, "\n");
+              requireRead($offset === 0 || $lastSeparator !== false, 'journal_line_exceeds_bound');
+              $lastLine = substr($withoutNewline, $lastSeparator === false ? 0 : $lastSeparator + 1);
+              $state = json_decode($lastLine, true, 64, JSON_THROW_ON_ERROR);
+              requireRead(is_array($state), 'journal_record_invalid');
+              return ['record' => $state, 'tail_sha256' => hash('sha256', $lastLine . "\n"), 'read_sha256' => hash('sha256', $raw)];
+          }
+
+
+          /** Unique verified 04:00 parent. A retained initial row is never evidence of delivery. */
+          function verifyTransfer1530(array $state,array $proof):void {
+              $old='commercial-monitor-price-h1512-bfd64a234cbaa4124b2889509fe68869883376a3ce064be8bf4d6b573be5b218';
+              $receipt='32b4d9354c3e45da4a2cdf1be67b6876e23469358e1945cdc7bc1c2e4eb8d106';
+              $held='84d1c161c6c9df29daa9c4abffbee766b1d7e8edd7d3a1fdf266c1bbf0010873';
+              $done='4b26b2a28c66fa91830d10953e4ecfa395f64bf9ffbd1c97da61031e1566b7ba';
+              requireRead($proof['tail']==='14ddf6eafad553ce1204674cddb3918b18f5e6979ebe88e466834ab97ad0734b' && $proof['receipt']==='a7a4aef1c8001ac91d604ef159ee3482a1c4f631093c1fb9fc4da95378cdfd46'
+                  && $proof['parent_bytes']===27097180772 && $proof['size']===47
+                  && count($proof['children'])===45 && ($proof['initial']??null)===[1530=>$held,817=>'8c6f58a06415814ddbfbb25a73e3f40d4680276daa1ff7cc6056f0ae3ed8bc9a']
+                  && ($proof['children'][1530]??null)===$held && ($proof['sources'][1530]??null)===$receipt
+                  && in_array($done,$proof['seen_children'],true),'bound_queue_changed');
+
+              $noRequest=$state['telegram_pending'][817]??[];
+              requireRead(($proof['children'][817]??null)==='8c6f58a06415814ddbfbb25a73e3f40d4680276daa1ff7cc6056f0ae3ed8bc9a'
+                  && ($proof['sources'][817]??null)==='62266a3c7767da29bfb20812b0b2b6481538a86d282cbd27d401b8730a952484'
+                  && ($noRequest['receipt_sha256']??null)==='62266a3c7767da29bfb20812b0b2b6481538a86d282cbd27d401b8730a952484'
+                  && ($noRequest['mark']['record_id']??null)==='7631ad6bcf29afd41f57460c966a067f023191f4c88eafdf6446d00f92a8af73'
+                  && ($noRequest['mark']['price']??null)===275460
+                  && ($noRequest['mark']['observed_at']??null)==='2026-12-20T20:20:55Z'
+                  && ($noRequest['operation']??null)==='commercial-monitor-price-h817-7631ad6bcf29afd41f57460c966a067f023191f4c88eafdf6446d00f92a8af73',
+                  'bound_817_changed');
+              $doneMark=$state['telegram_confirmed'][1512]??[];
+              requireRead(!isset($proof['children'][1512]) && !isset($state['telegram_pending'][1512])
+                  && ($doneMark['record_id']??null)==='59177b072fae923c69db2cfb59f9edbfc95b69e48cd20274441771dd3aaf221f'
+                  && ($doneMark['price']??null)===104138 && ($doneMark['observed_at']??null)==='2026-12-20T07:06:20Z',
+                  'confirmed_1512_changed');
+              $z=$state['telegram_abandoned'][$old]??[];
+              requireRead(($z['original']['operation']??null)===$old
+                  && ($z['terminal']['state']??null)==='abandoned_before_write'
+                  && ($z['journal_sha256']??null)==='1f9ba9fc51730d0081fe480203e45d68ab5db6f5d019926198c496b89134b315'
+                  && ($state['price_origin_1512']['key']??null)==='c8f806b846db8e29f50d7b2cb200319f9c83d7a7c78b96cbd2e5ca39b516312d',
+                  'old_1512_changed');
+              foreach([
+                  1530=>['bccec20d4a573082bac8f42a2a2c32447e05326cd0f496292336b6bfc201800b',126336,'2026-12-19T16:12:32Z']
+              ] as $tv=>[$record,$price,$observed]){
+                  $p=$state['telegram_pending'][$tv]??[];
+                  requireRead(($p['mark']['record_id']??null)===$record && ($p['mark']['price']??null)===$price
+                      && ($p['mark']['observed_at']??null)===$observed && ($p['receipt_sha256']??null)===$receipt
+                      && ($p['operation']??null)==='commercial-monitor-price-h'.$tv.'-'.$record
+                      && ($tv!==1512 || ($p['plan']['target']??null)==='47a9bfaa29ef880a7b092f246b74af66c9edc0e87ec81083effac528cc2608c0'),
+                      'bound_intent_changed');
+              }
+              $projection=[];
+              foreach ($proof['children'] as $tv=>$hash) {
+                  if (isset($proof['initial'][$tv])) continue;
+                  $pending=$state['telegram_pending'][$tv]??[];
+                  $m=$pending['mark']??[];
+                  $projection[]=[$tv,$m['record_id']??null,$m['observed_at']??null,$m['price']??null,$pending['plan']['target']??null];
+              }
+              requireRead(count($projection)===43 && hash('sha256',json_encode($projection,JSON_THROW_ON_ERROR))==='c6141b1f641f75a673ca1c32480b0e821fe6ca359f179ede2f36cbe7292be4de',
+                  'confirmed_operation_changed');
+          }
+
+          /** Read-only lock and identity checks. Caller keeps parent LOCK_EX until all guards have passed. */
+          function bindInstallerQueue(array $state,string $tail):array {
+              $proof=reviewedQueuePins();
+              verifyTransfer1530($state,$proof);
+              $cycle=$state['nightly_cycle']??[];
+              $pending=$state['telegram_pending']??[];
+              $receipts=$proof['children'];
+              $sources=$proof['sources'];
+              $isolated=$proof['isolated'];
+              $digest=static fn($x)=>is_string($x)&&preg_match('/^[a-f0-9]{64}$/D',$x)===1;
+              requireRead($proof['installation_allowed']===false && $proof['publication_allowed']===false
+                  && $proof['delivery_confirmed']===false && $proof['server_writes']===0 && $proof['provider_calls']===0
+                  && $digest($tail) && hash_equals($proof['tail'],$tail)
+                  && ($state['schema']??null)===1 && array_key_exists('pending',$state) && $state['pending']===null
+                  && !isset($state['feed_batch']) && !isset($state['xml_pending'])
+                  && isset($state['holds'][66860],$state['holds'][68661]) && isset($pending[1530]) && !isset($pending[1512])
+                  && in_array($proof['state'],['budget_exhausted','completed'],true) && ($cycle['state']??null)===$proof['state']
+                  && ($cycle['finished_at']??null)===$proof['finished_at']
+                  && strtotime($cycle['finished_at'])>0 && strtotime($cycle['finished_at'])<=time()
+                  && $digest($proof['receipt']) && ($cycle['native_receipt_sha256']??null)===$proof['receipt'],'parent_changed');
+              requireRead(is_array($pending) && count($pending)===$proof['size']
+                  && array_keys($isolated)===[82212,13853]
+                  && count($receipts)+count($isolated)===count($pending)
+                  && !array_intersect_key($receipts,$isolated)
+                  && !array_diff_key($pending,$receipts+$isolated)
+                  && count(array_unique($receipts))===count($receipts)
+                  && array_keys($receipts)===array_keys($sources),'different_pending');
+              clearstatcache(true);
+              requireRead(realpath(OPS)===OPS && is_dir(OPS) && is_readable(OPS) && is_executable(OPS),'operations_path');
+              $entries=scandir(OPS,SCANDIR_SORT_NONE);
+              requireRead(is_array($entries),'operations_unreadable');
+              foreach ($receipts+$isolated as $tv=>$hash) {
+                  $p=$pending[$tv];
+                  $id=$p['mark']['record_id']??null;
+                  $op=$p['operation']??null;
+                  requireRead(is_int($tv) && $tv>0 && $digest($hash) && $digest($id)
+                      && $op==='commercial-monitor-price-h'.$tv.'-'.$id
+                      && $digest($p['receipt_sha256']??null) && $digest($p['manifest_hash']??null)
+                      && $digest($p['plan']['target']??null) && !isset($state['telegram_abandoned'][$op])
+                      && ($state['telegram_confirmed'][$tv]['record_id']??null)!==$id,'intent_changed');
+                  if(isset($receipts[$tv])){
+                      requireRead($p['receipt_sha256']===$sources[$tv],'different_source');
+                      continue;
+                  }
+                  requireRead(hash_equals($hash,hash('sha256',json_encode($p,JSON_THROW_ON_ERROR))),'intent_changed');
+                  $dir=OPS.'/'.$op;
+                  requireRead(!in_array($op,$entries,true) && !file_exists($dir) && !is_link($dir),'child_appeared');
+              }
+              return $proof;
+          }
+
+          function installerPendingIdentity(string $path,$file,array $before):void {
+              clearstatcache(true);
+              requireRead(is_resource($file) && realpath($path)===$path && is_file($path) && !is_link($path),'child_path');
+              $named=lstat($path);
+              $opened=fstat($file);
+              foreach(['dev','ino','size','mtime','ctime','nlink','mode'] as $field){
+                  requireRead(isset($before[$field]) && ($opened[$field]??null)===$before[$field]
+                      && ($named[$field]??null)===$before[$field],'child_identity');
+              }
+          }
+
+          function lockInstallerPending(array $state,string $tail,array &$pendingLocks):void {
+              requireRead($pendingLocks===[],'pending_already_locked');
+              $proof=bindInstallerQueue($state,$tail);
+              $pendingLocks=['handles'=>[],'stats'=>[]];
+              foreach($proof['children'] as $tv=>$hash){
+                  $path=OPS.'/'.$state['telegram_pending'][$tv]['operation'].'/receipt.jsonl';
+                  clearstatcache(true);
+                  requireRead(realpath($path)===$path && is_file($path) && !is_link($path),'child_path');
+                  $pin=lstat($path);
+                  requireRead(is_array($pin) && $pin['nlink']===1 && $pin['size']>=3 && $pin['size']<=10000000,'child_stat');
+                  $file=fopen($path,'rb');
+                  requireRead(is_resource($file),'child_open');
+                  $pendingLocks['handles'][$tv]=$file;
+                  $pendingLocks['stats'][$tv]=$pin;
+                  requireRead(flock($file,LOCK_SH|LOCK_NB),'child_busy');
+                  installerPendingIdentity($path,$file,$pin);
+              }
+              guardInstallerPending($state,$tail,$pendingLocks);
+          }
+
+          function guardInstallerPending(array $state,string $tail,array $pendingLocks):void {
+              $proof=bindInstallerQueue($state,$tail);
+              $keys=array_keys($proof['children']);
+              requireRead(array_keys($pendingLocks['handles']??[])===$keys
+                  && array_keys($pendingLocks['stats']??[])===$keys,'lost_child_lock');
+              foreach($proof['children'] as $tv=>$hash){
+                  $p=$state['telegram_pending'][$tv];
+                  $path=OPS.'/'.$p['operation'].'/receipt.jsonl';
+                  $file=$pendingLocks['handles'][$tv];
+                  $pin=$pendingLocks['stats'][$tv];
+                  installerPendingIdentity($path,$file,$pin);
+                  requireRead(rewind($file),'child_seek');
+                  $bytes=stream_get_contents($file,$pin['size']+1);
+                  requireRead(is_string($bytes) && strlen($bytes)===$pin['size'] && str_ends_with($bytes,"\n")
+                      && hash_equals($hash,hash('sha256',$bytes)),'child_digest');
+                  $pos=strrpos($bytes,"\n",-2);
+                  $row=json_decode(substr($bytes,$pos===false?0:$pos+1),true,64,JSON_THROW_ON_ERROR);
+                  if($tv===1530){
+                      requireRead($pos===false && ($row['operation']??null)===$p['operation']
+                          && ($row['manifest_hash']??null)===$p['manifest_hash']
+                          && ($row['posts']??null)===[] && ($row['configs']??null)===[]
+                          && (!array_key_exists('complete',$row)||$row['complete']===false)
+                          && !array_key_exists('terminal',$row) && !array_key_exists('_terminal_journal_sha256',$row)
+                          && !array_key_exists('provider_write_attempts',$row) && !array_key_exists('provider_response',$row)
+                          && !array_key_exists('edit_request_start_ms',$row) && is_array($row['monitor_snapshot']??null)
+                          && ($row['feed_binding']['tourvisor_hotel_id']??null)===1530,'initial_1530_changed');
+                      installerPendingIdentity($path,$file,$pin);
+                      continue;
+                  }
+                  if($tv===817){
+                      requireRead($pos===false && ($row['operation']??null)===$p['operation']
+                          && ($row['manifest_hash']??null)===$p['manifest_hash']
+                          && ($row['posts']??null)===[] && ($row['configs']??null)===[]
+                          && (!array_key_exists('complete',$row)||$row['complete']===false)
+                          && !array_key_exists('terminal',$row) && !array_key_exists('_terminal_journal_sha256',$row)
+                          && !array_key_exists('provider_write_attempts',$row) && !array_key_exists('provider_response',$row)
+                          && !array_key_exists('edit_request_start_ms',$row) && is_array($row['monitor_snapshot']??null)
+                          && ($row['feed_binding']['tourvisor_hotel_id']??null)===817,'initial_817_changed');
+                      installerPendingIdentity($path,$file,$pin);
+                      continue;
+                  }
+                  $posts=$row['posts']??null;
+                  $post=is_array($posts) && count($posts)===1 ? array_values($posts)[0] : null;
+                  $receipt=$post['receipt']??null;
+                  requireRead(($row['operation']??null)===$p['operation']
+                      && ($row['manifest_hash']??null)===$p['manifest_hash']
+                      && ($row['complete']??false)===true && ($post['state']??null)==='confirmed'
+                      && ($receipt['platform']??null)==='telegram'
+                      && ($receipt['body_photo_button_verified']??null)===true
+                      && ($receipt['existing_message_reused']??null)===true
+                      && ($receipt['text_sha256']??null)===$p['plan']['target'],'child_binding');
+                  installerPendingIdentity($path,$file,$pin);
+              }
+              bindInstallerQueue($state,$tail);
+          }
+
+          function reviewedQueuePins():array {
+              $payload=gzuncompress(base64_decode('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',true),1000000);
+              requireRead(is_string($payload) && hash('sha256',$payload)==='955bb3c6a2515ece6e4afee12f0419f47a1c9322c4ea917b20426f48140bcf8d','wrong_pending_snapshot');
+              return json_decode($payload,true,8,JSON_THROW_ON_ERROR);
+          }
+
+          function pending11Key():string{return 'c8f806b846db8e29f50d7b2cb200319f9c83d7a7c78b96cbd2e5ca39b516312d';}
+          function noonAbandoned(array $base,array $state,array &$locks):string {
+              foreach(['price_origin_1512','telegram_abandoned','price_original_settlement'] as $k){
+                  requireRead(isset($base[$k])&&($state[$k]??null)===$base[$k],'audit_changed');
+              }
+              verifyTransfer1530($base,reviewedQueuePins());
+              verifyTransfer1530($state,reviewedQueuePins());
+              $a=$base['price_origin_1512'];
+              $op='commercial-monitor-price-h1512-bfd64a234cbaa4124b2889509fe68869883376a3ce064be8bf4d6b573be5b218';
+              $z=$base['telegram_abandoned'][$op];
+              requireRead($a['key']===pending11Key()&&$a['receipt']==='5b8b2b16816c4b8eed3c9d7f9a89d90c192e813c62bf4767923a5bf002bbcd2f'
+                  && $a['parent_tail']==='618d63e5edcac438be655b5b98b380eba3cd3d6781c26f9da7804c51a5de3b75'
+                  && !isset($base['telegram_pending'][1512]) && $z['original']['mark']['record_id']==='bfd64a234cbaa4124b2889509fe68869883376a3ce064be8bf4d6b573be5b218' && $z['original']['operation']===$op
+                  && $z['terminal']['state']==='abandoned_before_write' && $z['terminal']['recorded_at']===$a['at']
+                  && $z['journal_sha256']==='1f9ba9fc51730d0081fe480203e45d68ab5db6f5d019926198c496b89134b315'
+                  && ($state['telegram_pending'][1512]['operation']??null)!==$op
+                  && ($state['telegram_confirmed'][1512]['record_id']??null)!==$z['original']['mark']['record_id'],'abandonment_changed');
+              requireRead($a['receipt']!==reviewedQueuePins()['sources'][1530] &&
+                  $z['journal_sha256']!=='4b26b2a28c66fa91830d10953e4ecfa395f64bf9ffbd1c97da61031e1566b7ba','old_child_reused');
+              $closed=readJournalEnd(OPS.'/commercial-monitor-price-h1512-59177b072fae923c69db2cfb59f9edbfc95b69e48cd20274441771dd3aaf221f/receipt.jsonl',10000000,$locks);
+              requireRead($closed['read_sha256']==='4b26b2a28c66fa91830d10953e4ecfa395f64bf9ffbd1c97da61031e1566b7ba' && ($closed['record']['complete']??false)===true,
+                  'closed_child_changed');
+              $r=readJournalEnd(OPS.'/'.$op.'/receipt.jsonl',15000,$locks);
+              requireRead($r['read_sha256']===$z['journal_sha256']&&$r['record']['terminal']===$z['terminal']
+                  && $r['record']['posts']===[] && $r['record']['configs']===[],'abandoned_child_changed');
+              $path=OPS.'/price-original-only-'.pending11Key().'.json';
+              requireRead(is_file($path)&&realpath($path)===$path,'marker_path');
+              $f=fopen($path,'rb');$locks[]=$f;
+              requireRead(is_resource($f)&&flock($f,LOCK_SH|LOCK_NB),'marker_busy');
+              $st=fstat($f);$raw=stream_get_contents($f,16385);clearstatcache(true,$path);
+              $named=lstat($path);
+              requireRead(strlen($raw)===$st['size']&&strlen($raw)<=16384&&$st['nlink']===1
+                  &&$named['dev']===$st['dev']&&$named['ino']===$st['ino']&&$named['size']===$st['size'],'marker_changed');
+              $v=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+              requireRead($v['scope']===['purpose'=>'price-original-only-v1','registry'=>[],'abandon'=>[1512],
+                  'key'=>pending11Key(),'parent'=>$a['parent_tail'],'prior_receipt'=>'e03cae921753ce8ad9f9120bfc84ebdd8c545a75fb40a494b6a2fedc47939e1f',
+                  'provider_writes'=>0]&&$v['start']<=strtotime($a['at'])&&strtotime($a['at'])<$v['end']&&$v['end']===$a['deadline'],'marker_scope');
+              return hash('sha256',$raw);
+          }
+
+          // Read the exact line ending at the already authenticated settlement offset.
+          // Later confirmations for 949 and 64914 do not identify their original receipts.
+          function priceSettlement($journal):array {
+              $end=20054883512;
+              requireRead(fstat($journal)['size']>$end && fseek($journal,$end-4194304)===0,'historic_offset');
+              $raw=stream_get_contents($journal,4194304);
+              requireRead(is_string($raw)&&strlen($raw)===4194304&&str_ends_with($raw,"\n"),'historic_read');
+              $split=strrpos($raw,"\n",-2);
+              requireRead($split!==false,'historic_line');
+              $line=substr($raw,$split+1);
+              requireRead(hash('sha256',$line)==='abeb073f5dee8447f96f043690aa1f074040e4cd307f87f9dc02848697e224df','historic_parent_changed');
+              $old=json_decode($line,true,64,JSON_THROW_ON_ERROR);
+              requireRead(($old['schema']??null)===1 && count($old['telegram_pending'])===102
+                  && isset($old['telegram_confirmed'][949],$old['telegram_confirmed'][64914])
+                  && ($old['price_original_settlement']['key']??null)==='4a9f9b505c806336021666bd05e2fb9daa5c00cc4df3608ca572d19d70bd1d1d',
+                  'historic_scope_changed');
+              return $old;
+          }
+
+          function priceHistoricalLocks($journal,array $current,array &$locks):array {
+              requireRead($locks===[],'unexpected_scope');
+              $state=priceSettlement($journal);
+              requireRead(($current['price_original_settlement']??null)===$state['price_original_settlement']
+                  && isset($current['telegram_confirmed'][949],$current['telegram_confirmed'][64914]),'settlement_changed');
+              $bound=[];
+              foreach(json_decode('{"1255":"afe691fd1cf1574760ef0965e759738231234b25da18abd407ab94eb13808b48","949":"e506781c8972ea98e963dabca6413e66b0c85513cd6e071b62bede304dbe01fe","64914":"a050317db6ca28ecf826c42b93d1304715783d07e378c7ea2ac77ccb7b9dfdd8"}',true,4,JSON_THROW_ON_ERROR) as $tv=>$sha){
+                  $op=$tv===1255 ? array_values(array_filter(array_keys($state['telegram_abandoned']??[]),
+                      static fn($key)=>str_starts_with($key,'commercial-monitor-price-h1255-')
+                         && $state['telegram_abandoned'][$key]['journal_sha256']===$sha)) : ['commercial-monitor-price-h'.$tv.'-'.$state['telegram_confirmed'][$tv]['record_id']];
+                  requireRead(count($op)===1 && preg_match('/^commercial-monitor-price-h'.$tv.'-[a-f0-9]{64}$/D',$op[0]),'settled_child_missing');
+                  $path=OPS.'/'.$op[0].'/receipt.jsonl';
+                  $r=readJournalEnd($path,15000000,$locks);
+                  requireRead($r['read_sha256']===$sha && ($r['record']['operation']??null)===$op[0],'settled_child_changed');
+                  $bound[]=['path'=>$path,'sha'=>$sha];
+              }
+
+              foreach($bound as $item) {
+                  $op=basename(dirname($item['path']));
+                  requireRead(($current['telegram_pending'][949]['operation']??null)!==$op
+                      && ($current['telegram_pending'][1255]['operation']??null)!==$op
+                      && ($current['telegram_pending'][64914]['operation']??null)!==$op,'settlement_reopened');
+                  if(str_starts_with($op,'commercial-monitor-price-h1255-')){
+                      requireRead(($current['telegram_abandoned'][$op]??null)===$state['telegram_abandoned'][$op]
+                          && ($current['telegram_abandoned'][$op]['terminal']['state']??null)==='abandoned_before_write',
+                          'settlement_reopened');
+                  }
+              }
+              $markerSha=noonAbandoned($current,$current,$locks);
+              $bound[]=['path'=>OPS.'/commercial-monitor-price-h1512-59177b072fae923c69db2cfb59f9edbfc95b69e48cd20274441771dd3aaf221f/receipt.jsonl','sha'=>'4b26b2a28c66fa91830d10953e4ecfa395f64bf9ffbd1c97da61031e1566b7ba'];
+              $op=$current['telegram_abandoned']['commercial-monitor-price-h1512-bfd64a234cbaa4124b2889509fe68869883376a3ce064be8bf4d6b573be5b218'];
+              $bound[]=['path'=>OPS.'/'.$op['original']['operation'].'/receipt.jsonl','sha'=>$op['journal_sha256']];
+              $bound[]=['path'=>OPS.'/price-original-only-'.pending11Key().'.json','sha'=>$markerSha];
+              requireRead(count(array_unique(array_column($bound,'sha')))===6,'duplicate_child');
+              priceCheckOriginals($bound,$locks);
+              return $bound;
+          }
+
+          function priceCheckOriginals(array $files,array $locks):void {
+              requireRead(count($locks)===6 && count($files)===6,'lost_child_lock');
+              foreach($files as $i=>$entry){
+                  $path=$entry['path'];
+                  $fp=$locks[$i]??null;
+                  clearstatcache(true,$path);
+                  requireRead(is_resource($fp) && realpath($path)===$path && !is_link($path),'child_path_changed');
+                  $before=fstat($fp);
+                  requireRead($before && $before['size']>0 && $before['size']<=10000000 && rewind($fp),'child_stat_changed');
+                  $digest=hash_init('sha256');
+                  requireRead(hash_update_stream($digest,$fp,10000001)===$before['size']
+                      && hash_final($digest)===$entry['sha'],'child_bytes_changed');
+                  clearstatcache(true,$path);
+                  $after=fstat($fp);
+                  $named=lstat($path);
+                  foreach(['dev','ino','size','mtime','ctime'] as $field){
+                      requireRead($before[$field]===($after[$field]??null)
+                          && $before[$field]===($named[$field]??null),'child_replaced');
+                  }
+              }
+          }
+
+          function priceJournalTail($journal,?array &$evidence=null): string {
+              $size = fstat($journal)['size'];
+              $start = max(0, $size - 4194304);
+              ensurePrice($size > 0 && fseek($journal, $start) === 0, 'journal_size_changed');
+              $raw = stream_get_contents($journal, 4194304);
+              ensurePrice(is_string($raw) && strlen($raw) === $size-$start && str_ends_with($raw, "\n"), 'journal_tail_invalid');
+              $offset = strrpos(substr($raw, 0, -1), "\n");
+              ensurePrice($start === 0 || $offset !== false, 'journal_tail_incomplete');
+              $line=substr($raw,$offset===false?0:$offset+1);
+              $evidence=priceHoldEvidence($line);
+              ensurePrice(!$evidence['pending_pair'] && !$evidence['flush_started'] && $evidence['cycle_state']==='budget_exhausted'
+                  && $evidence['pending_feed']===[] && $evidence['cycle_id']==='native-top500:5e9ce3c7c7eac860aa40a59122f7f8f4ad2c368c86f3b27a6106a3c6e76faa23','cycle_changed');
+              return hash('sha256',$line);
+          }
+          function priceHoldEvidence(string $tail):array {
+              $state=json_decode($tail,true,64,JSON_THROW_ON_ERROR);
+              ensurePrice(is_array($state)&&($state['schema']??null)===1&&array_key_exists('pending',$state),'bad_journal_schema');
+              $incident=$state['pending'];
+              $cycle=$state['nightly_cycle']??null;
+              $batch=$state['feed_batch']??null;
+              ensurePrice($batch===null && $incident===null && ($state['xml_pending']??null)===null
+                  && isset($state['holds'][1649],$state['holds'][66860],$state['holds'][68661],$state['holds'][2591],$state['holds'][73257])
+                  && ($cycle['native_receipt_sha256']??null)==='a7a4aef1c8001ac91d604ef159ee3482a1c4f631093c1fb9fc4da95378cdfd46'
+                  && ($cycle['collection_started_at']??null)==='2026-12-21T02:00:02+00:00','original_cycle_changed');
+              $held=array_map('intval',array_keys($state['holds']??[]));
+              $address=$held;sort($address,SORT_NUMERIC);
+              $protected=[];
+              if(is_array($state['tv630_hold']??null)){$protected[]=630;$held[]=630;}
+              if(is_array($state['tv1582_hold']??null)){$protected[]=1582;$held[]=1582;}
+              sort($held,SORT_NUMERIC);
+              $pending=array_map('intval',array_keys($state['feed_batch']['pairs']??[]));
+              sort($pending,SORT_NUMERIC);
+              return ['journalState'=>$state,'protected_ids'=>$protected,'address_hold_ids'=>$address,'held_ids'=>$held,'held'=>count($held),'pending_pair'=>$state['pending']!==null,
+                'pending_feed'=>$pending,'flush_started'=>isset($state['feed_batch']['started']),
+                'cycle_state'=>$state['nightly_cycle']['state']??null,'cycle_id'=>$state['nightly_cycle']['collector_run_id']??null,
+                'journal_tail_no_lf'=>hash('sha256',substr($tail,0,-1))];
+          }
+          function priceNamedFile(string $path): array {
+              clearstatcache(true, $path);
+              ensurePrice(is_file($path) && !is_link($path) && realpath($path) === $path, 'path_changed');
+              $stat = lstat($path);
+              ensurePrice(is_array($stat), 'stat_unavailable');
+              return array_intersect_key($stat,array_flip(['dev','ino','mode','uid','gid','size','mtime','ctime']));
+          }
+          function passiveFileIdentity(string $path, $handle, array $original): void {
+              clearstatcache(true,$path);
+              $named=lstat($path);
+              $open=fstat($handle);
+              requireRead(is_array($named)&&is_array($open)&&realpath($path)===$path&&!is_link($path)
+                  &&($named['mode']&0170000)===0100000&&$named['nlink']===1,'passive_file_path');
+              foreach(['dev','ino','size','mtime','ctime','mode','nlink'] as $k){
+                  requireRead($original[$k]===$open[$k]&&$open[$k]===$named[$k],'passive_file_changed');
+              }
+          }
+          function passiveFileLock(string $path,int $limit,array &$locks): void {
+              clearstatcache(true,$path);
+              requireRead(realpath($path)===$path&&is_file($path)&&!is_link($path),'passive_file_path');
+              $before=lstat($path);
+              requireRead(is_array($before)&&$before['size']>0&&$before['size']<=$limit
+                  &&$before['nlink']===1&&($before['mode']&0170000)===0100000,'passive_file_size');
+              $fp=fopen($path,'rb');
+              requireRead(is_resource($fp),'passive_file_open');
+              $locks[$path]=[$fp,$before];
+              requireRead(flock($fp,LOCK_SH|LOCK_NB),'passive_file_busy');
+              passiveFileIdentity($path,$fp,$before);
+          }
+          function passiveFileBytes(string $path,array $locks): string {
+              [$fp,$before]=$locks[$path];
+              passiveFileIdentity($path,$fp,$before);
+              requireRead(rewind($fp),'passive_file_seek');
+              $bytes=stream_get_contents($fp,$before['size']+1);
+              requireRead(is_string($bytes)&&strlen($bytes)===$before['size'],'passive_file_bytes');
+              passiveFileIdentity($path,$fp,$before);
+              return $bytes;
+          }
+          function installerFeedReadback(string $app,array $files,array $locks): array {
+              $sizes=json_decode('{"telegram":1660607,"max":1696892,"all":3343450}',true,4,JSON_THROW_ON_ERROR);
+              ensurePrice(count($locks)===3&&array_keys($files)===array_keys($locks),'feed_lock_count');
+              $hashes=[];
+              foreach($sizes as $feed=>$size){
+                  $path=$app.'/feed/hotel-posts-'.$feed.'.xml';
+                  ensurePrice(isset($locks[$path],$files[$path]),'feed_lock_missing');
+                  $bytes=passiveFileBytes($path,$locks);
+                  $hashes[$feed]=hash('sha256',$bytes);
+                  ensurePrice(strlen($bytes)===$size&&$hashes[$feed]===$files[$path],'feed_preimage_changed');
+              }
+              foreach($locks as $path=>[$fp,$before])passiveFileIdentity($path,$fp,$before);
+              return $hashes;
+          }
+          function installReviewedPrice(string $encoded): array {
+              $base = '/var/www/anytoour/data';
+              $path = $base.'/www/anytoour.ru/data/monitor-price-hook.php';
+              $app = $base.'/www/app.anytoour.ru';
+              $journalPath = $base.'/channel-post-operations/monitor-price-after-collection-v1.jsonl';
+              $expectedOld = '6ad9892c40ce82d6d30248c5225018a538dc91641c5484279ca88580b5580ac2';
+              $expectedNew = 'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e';
+              $appBaseline = '779b3b8895d2804c27b1fb0da3079268ce7a3e24';
+              $tailHash = '14ddf6eafad553ce1204674cddb3918b18f5e6979ebe88e466834ab97ad0734b';
+              $bundle = base64_decode($encoded, true);
+              ensurePrice(is_string($bundle) && strlen($bundle) === 1218107 && hash('sha256', $bundle) === $expectedNew
+                  && preg_match('/const HOOK_RUNTIME_PINS_B64="([A-Za-z0-9+\/=]+)";/', $bundle, $pinsMatch) === 1,
+                  'candidate_invalid');
+              $pins = json_decode(base64_decode($pinsMatch[1], true), true, 32, JSON_THROW_ON_ERROR);
+              ensurePrice(is_array($pins) && count($pins) === 23 && str_contains($bundle, 'const HOOK_ROSTER_COUNT=1000;'), 'candidate_pins_invalid');
+              ensurePrice($expectedNew==='a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e' && count($pins)===23
+                  && ($pins['services/ChannelPostRegistryService.php']??null)==='7a157f6226baa43d030d6bda65dd2c83bcab24a3','registry_surface_manifest');
+              $approvedFile=$app.'/services/ChannelPostRegistryService.php';
+              ensurePrice(realpath($approvedFile)===$approvedFile && is_file($approvedFile)
+                  && filesize($approvedFile)<=2000000 && hash_file('sha256',$approvedFile)==='a852a8b7df6331cf59a4210418e7754da101adcd1fa0154cbdb58c05773807b1','registry_surface_bytes');
+              $pins['services/ChannelPostRegistryService.php']='2e27216ae957b206d57094fbbc66a00a626e5ba1';
+              $approvedStat=priceNamedFile($approvedFile);
+              $promoted = [
+                  'services/PromotedHotelPriceMaintenance.php'=>'d317d34587c69c0d24b07d2d2478ca61a3c5e37e',
+                  'services/PromotedHotelPriceWriter.php'=>'3f0eab4a96af1396bf45b4df6174c9514f9d4537',
+                  'tools/prepare_promoted_hotel_prices.py'=>'15c9e8fd248d46ffe1c84a5bb28d0ef4c2e331ea',
+                  'config/promoted_hotel_price_targets.json'=>'f8872646c7304d74ebf0fe6bcf4fe5f9698ee093',
+              ];
+              ensurePrice(array_intersect_key($pins, $promoted) === [], 'duplicate_runtime_pin');
+              $pins += $promoted;
+              $timerPath=dirname($path).'/hotel-price-timer-v1.php';
+              ensurePrice(time()%900<870&&time()>=1797824099&&time()<1797825480,'reserved_cycle_imminent');
+              $timerLockPath=$base.'/hotel-price-monitor/timer.lock';
+              $timerLockStat=priceNamedFile($timerLockPath);
+              $timerLock=fopen($timerLockPath,'rb');
+              ensurePrice(is_resource($timerLock)&&flock($timerLock,LOCK_EX|LOCK_NB),'native_timer_busy');
+              $openedTimer=fstat($timerLock);
+              ensurePrice($openedTimer['ino']===$timerLockStat['ino']&&$openedTimer['dev']===$timerLockStat['dev'],'native_timer_lock_changed');
+              $warmPath=$base.'/hotel-price-monitor/journal-prepare.lock';
+              $warmStat=priceNamedFile($warmPath);
+              $warm=fopen($warmPath,'rb');
+              ensurePrice(is_resource($warm)&&flock($warm,LOCK_EX|LOCK_NB),'preparer_busy');
+              $openedWarm=fstat($warm);
+              ensurePrice($openedWarm['ino']===$warmStat['ino']&&$openedWarm['dev']===$warmStat['dev'],'preparer_changed');
+              $collector=dirname($path).'/top500-daily-collector-v1.php';
+              $collectorStat=priceNamedFile($collector);
+              ensurePrice(hash_file('sha256',$collector)==='9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5','collector_changed');
+              $timerStat=priceNamedFile($timerPath);
+              ensurePrice(hash_file('sha256',$timerPath)==='911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33','accepted_timer_missing');
+              require_once dirname($path).'/db-v1.php';
+              $pdo = v2_data_db();
+              ensurePrice((int)$pdo->query("SELECT GET_LOCK('anytour_top500_monthly_v1', 0)")->fetchColumn() === 1, 'top500_busy');
+              $journal = null;
+              $child = null;
+              $incidentChild = null;
+              $target = null;
+              $maxChild = null;
+              $tgLocks=[];
+              $pendingLocks=[];
+              $feedLocks=[];$feedHashes=[];
+              $stage = null;
+              try {
+                  $nativePath=$base.'/hotel-price-monitor/last-collection.json';
+                  $nativeStat=priceNamedFile($nativePath);
+                  $nativeRaw=file_get_contents($nativePath,false,null,0,262145);
+                  ensurePrice(is_string($nativeRaw) && strlen($nativeRaw)===$nativeStat['size']
+                      && strlen($nativeRaw)<=262144 && str_ends_with($nativeRaw, "\n"),'native_projection_invalid');
+                  $latestNative=json_decode($nativeRaw,true,32,JSON_THROW_ON_ERROR);
+                  $nativeStart=$latestNative['started_at']??null;
+                  $nativeFinish=$latestNative['finished_at']??null;
+                  $nativeState=$latestNative['state']??null;
+                  ensurePrice(is_string($nativeStart) && is_string($nativeFinish)
+                      && strtotime($nativeStart)!==false && strtotime($nativeFinish)!==false
+                      && strtotime($nativeStart)<=strtotime($nativeFinish) && strtotime($nativeFinish)<=time()
+                      && gmdate('c',strtotime($nativeStart))===$nativeStart && gmdate('c',strtotime($nativeFinish))===$nativeFinish
+                      && in_array($nativeState,['collected','partial','failed'],true) && is_int($latestNative['exit']??null),
+                      'native_projection_invalid');
+                  $nativeProjection=['started_at'=>$nativeStart,'finished_at'=>$nativeFinish,'state'=>$nativeState,
+                      'exit'=>$latestNative['exit'],'original_sha256'=>hash('sha256',$nativeRaw)];
+                  ensurePrice($nativeProjection['original_sha256']==='ab5d057e7a0371bc34ae1cb761165039da5a6da04309b2d2421161883918a3b8'
+                      && $nativeStart==='2026-12-21T03:00:02+00:00' && $nativeFinish==='2026-12-21T03:22:05+00:00'
+                      && $nativeState==='collected' && $latestNative['exit']===0,'native_changed');
+                  $journalStat = priceNamedFile($journalPath);
+                  $journal = fopen($journalPath, 'rb');
+                  ensurePrice(is_resource($journal) && flock($journal, LOCK_EX | LOCK_NB), 'price_writer_busy');
+                  $parentReadStart=hrtime(true);
+                  $opened = fstat($journal);
+                  ensurePrice($opened['dev'] === $journalStat['dev'] && $opened['ino'] === $journalStat['ino']
+                      && priceJournalTail($journal,$evidence) === $tailHash, 'original_journal_changed');
+                  $evidence['journal_read_us']=intdiv(hrtime(true)-$parentReadStart,1000);
+                  $state=$evidence['journalState'];
+                  unset($evidence['journalState']);
+                  ensurePrice($opened['size']===reviewedQueuePins()['parent_bytes'],'different_parent_size');
+                  $readStart=hrtime(true);
+                  $tg=priceHistoricalLocks($journal,$state,$tgLocks);
+                  lockInstallerPending($state,$tailHash,$pendingLocks);
+                  $evidence['telegram_children']=count($pendingLocks['handles']);
+                  $evidence['unresolved']=[82212,13853];
+                  $evidence['settled_children']=3;
+                  $evidence['abandoned']=[1512];
+                  $evidence['initial']=[817,1530];
+                  $evidence['retained_complete']=[106,237,245,260,262,1183,1186,1198,1236,1287,1330,1369,1379,1715,2050,2794,2947,3405,4203,15693,15869,15889,32575,49750,56236,59116,65782,66496,66555,66564,67897,68323,68907,68939,68971,69116,69155,69261,69409,80008,81173,83106,123374];
+                  $evidence['telegram_read_us']=intdiv(hrtime(true)-$readStart,1000);
+                  $childPath=$base.'/channel-post-operations/commercial-monitor-price-h2591-a791a7471d91f67b290d8698c363d96c8d574d29831fb4775009bed6d2eeba56/receipt.jsonl';
+                  $childStat=priceNamedFile($childPath);
+                  $child=fopen($childPath,'rb');
+                  ensurePrice(is_resource($child) && flock($child,LOCK_SH|LOCK_NB), 'original_child_busy');
+                  $openedChild=fstat($child);
+                  ensurePrice($openedChild['dev']===$childStat['dev'] && $openedChild['ino']===$childStat['ino']
+                      && $openedChild['size']>0 && $openedChild['size']<=10000000
+                      && hash_file('sha256',$childPath)==='5e82812a2164b28a8fd558da078b2e0b1bbdf0812d1a638da59605f2a607edb6', 'original_child_changed');
+                  $incidentChildPath=$base.'/channel-post-operations/commercial-monitor-price-h66860-a5d85125f33a1e8adf8ada5c40b3827845bc3856a4f77336cb2a8d81faf62137/receipt.jsonl';
+                  $incidentChildStat=priceNamedFile($incidentChildPath);
+                  $incidentChild=fopen($incidentChildPath,'rb');
+                  ensurePrice(is_resource($incidentChild) && flock($incidentChild,LOCK_SH|LOCK_NB), 'original_child_busy');
+                  $openedIncidentChild=fstat($incidentChild);
+                  ensurePrice($openedIncidentChild['dev']===$incidentChildStat['dev'] && $openedIncidentChild['ino']===$incidentChildStat['ino']
+                      && $openedIncidentChild['size']>0 && $openedIncidentChild['size']<=10000000
+                      && hash_file('sha256',$incidentChildPath)==='b8793192f966b9c1ba81481f33fc3ec5b415769832e8df4eb16bff75b559bca7', 'original_child_changed');
+                  $targetPath=$base.'/channel-post-operations/commercial-monitor-price-h1649-377f19c4fefa98241c52dc729e5cbf26e1a6798a6c9653f7f78355768b829467/receipt.jsonl';
+                  $targetStat=priceNamedFile($targetPath);
+                  $target=fopen($targetPath,'rb');
+                  ensurePrice(is_resource($target) && flock($target,LOCK_SH|LOCK_NB)
+                      && fstat($target)['ino']===$targetStat['ino'] && fstat($target)['dev']===$targetStat['dev']
+                      && $targetStat['size']>0 && $targetStat['size']<=10000000
+                      && hash_file('sha256',$targetPath)==='b62ff7af83ca7b3cad66d143bddc7cdea299df8e01212d51bcb2ac6245a46c0c','tv1649_child_changed');
+                  $maxChildPath=$base.'/channel-post-operations/commercial-monitor-price-h68661-643961f23a98c4ac69babe7bd4cb7e352aa1ad687657b1487c768124f895ee02/receipt.jsonl';
+                  $maxChildStat=priceNamedFile($maxChildPath);
+                  $maxChild=fopen($maxChildPath,'rb');
+                  ensurePrice(is_resource($maxChild) && flock($maxChild,LOCK_SH|LOCK_NB), 'original_child_busy');
+                  $openedMaxChild=fstat($maxChild);
+                  ensurePrice($openedMaxChild['dev']===$maxChildStat['dev'] && $openedMaxChild['ino']===$maxChildStat['ino']
+                      && $openedMaxChild['size']>0 && $openedMaxChild['size']<=10000000
+                      && hash_file('sha256',$maxChildPath)==='120424c4e9640689c3dcaaa9e882926b1a2a5ad2c84bd22e6d90f570c0d32285', 'original_child_changed');
+                  foreach ([
+                      'telegram' => 'c1ad3432653e2c207407d837c7d210b17382aa232128ce2857bbc7ebb78ade97',
+                      'max' => '3955b3b32bbd88130dfbee53183954557540111b41fa5d51669fd4354cdfa439',
+                      'all' => '95c5821dce528d10917baeaef54c2da0a2d6c0e8e151c3e86f9466d462e89f9a',
+                  ] as $feed => $sha) {
+                      $feedPath=$app.'/feed/hotel-posts-'.$feed.'.xml';
+                      $feedHashes[$feedPath]=$sha;
+                      passiveFileLock($feedPath,4000000,$feedLocks);
+                      priceNamedFile($feedPath);
+                      ensurePrice(hash_file('sha256',$feedPath)===$sha,'feed_preimage_changed');
+                  }
+                  ensurePrice(!array_key_exists('feed_hashes',$evidence),'duplicate_feed_evidence');
+                  installerFeedReadback($app,$feedHashes,$feedLocks);
+                  $appHead=priceGit($app,['rev-parse','HEAD']);
+                  priceGit($app,['merge-base','--is-ancestor',$appBaseline,$appHead]);
+                  ensurePrice($appHead==='78ece7f7c0b74d267d08aa7c925a1ed29e53a83b'
+                      && priceGit($app, ['status','--porcelain','--untracked-files=no']) === ''
+                      && explode("\n", priceGit($app, array_merge(['hash-object','--'], array_keys($pins)))) === array_values($pins), 'app_pins_changed');
+                  priceGit($app, ['merge-base','--is-ancestor','779b3b8895d2804c27b1fb0da3079268ce7a3e24','HEAD']);
+                  ensurePrice(priceNamedFile($approvedFile)===$approvedStat
+                      && hash_file('sha256',$approvedFile)==='a852a8b7df6331cf59a4210418e7754da101adcd1fa0154cbdb58c05773807b1'
+                      && count($pins)===27 && $pins['services/ChannelPostRegistryService.php']==='2e27216ae957b206d57094fbbc66a00a626e5ba1','registry_surface_changed');
+                  $oldStat = priceNamedFile($path);
+                  $previous = file_get_contents($path, false, null, 0, 2000001);
+                  ensurePrice(is_string($previous) && strlen($previous) === $oldStat['size'], 'original_bundle_unreadable');
+                  $backupDir = dirname($journalPath);
+                  $backup = $backupDir.'/price-publisher-lazy-backup-'.$expectedOld.'.bin';
+                  $installedSha = hash('sha256', $previous);
+                  if ($installedSha === $expectedNew) {
+                      priceNamedFile($backup);
+                      ensurePrice(hash_file('sha256',$backup) === $expectedOld, 'already_installed_backup_invalid');
+                      return $evidence+['native_collection'=>$nativeProjection,'feed_hashes'=>installerFeedReadback($app,$feedHashes,$feedLocks),'state'=>'already_installed','new'=>$expectedNew,'prior'=>$expectedOld,'app'=>$appHead,'pins'=>count($pins),'at'=>gmdate('c'),'publisher_calls'=>0,'collector_calls'=>0,'feed_writes'=>0];
+                  }
+                  ensurePrice($installedSha === $expectedOld, 'original_bundle_changed');
+                  if (!file_exists($backup)) {
+                      $fp = fopen($backup, 'xb');
+                      ensurePrice(is_resource($fp), 'backup_create_failed');
+                      try {
+                          ensurePrice(fwrite($fp,$previous) === strlen($previous) && fflush($fp) && fsync($fp), 'backup_write_failed');
+                      } finally { fclose($fp); }
+                  }
+                  priceNamedFile($backup);
+                  ensurePrice(hash_file('sha256',$backup) === $expectedOld, 'backup_readback_failed');
+                  // A PHP suffix and 0600 permissions keep the staged code private under the app tree.
+                  $stage = dirname($path).'/.price-publisher-lazy-'.bin2hex(random_bytes(12)).'.php';
+                  $fp = fopen($stage,'xb');
+                  ensurePrice(is_resource($fp), 'stage_create_failed');
+                  try {
+                      ensurePrice(fwrite($fp,$bundle) === strlen($bundle) && fflush($fp) && fsync($fp), 'stage_write_failed');
+                  } finally { fclose($fp); }
+                  ensurePrice(chgrp($stage,$oldStat['gid']) && chmod($stage,$oldStat['mode'] & 0777), 'stage_permissions_failed');
+                  $stageStat = priceNamedFile($stage);
+                  ensurePrice($stageStat['uid'] === $oldStat['uid'] && $stageStat['gid'] === $oldStat['gid']
+                      && ($stageStat['mode'] & 0777) === ($oldStat['mode'] & 0777)
+                      && hash_file('sha256',$stage) === $expectedNew, 'stage_readback_failed');
+                  ensurePrice(time()%900<870&&time()>=1797824099&&time()<1797825480,'reserved_cycle_imminent');
+                  guardInstallerPending($state,$tailHash,$pendingLocks);
+                  priceCheckOriginals($tg,$tgLocks);
+                  priceSettlement($journal);
+                  foreach ($feedHashes as $file=>$digest) {
+                      priceNamedFile($file);
+                      ensurePrice(hash_file('sha256',$file)===$digest,'feed_preimage_changed');
+                  }
+                  ensurePrice(priceNamedFile($path) === $oldStat && hash_file('sha256',$path) === $expectedOld
+                      && priceNamedFile($journalPath) === $journalStat && priceJournalTail($journal) === $tailHash
+                      && priceNamedFile($childPath)===$childStat
+                      && priceNamedFile($targetPath)===$targetStat && hash_file('sha256',$targetPath)==='b62ff7af83ca7b3cad66d143bddc7cdea299df8e01212d51bcb2ac6245a46c0c'
+                      && priceNamedFile($maxChildPath)===$maxChildStat
+                      && hash_file('sha256',$maxChildPath)==='120424c4e9640689c3dcaaa9e882926b1a2a5ad2c84bd22e6d90f570c0d32285'
+                      && priceNamedFile($incidentChildPath)===$incidentChildStat
+                      && hash_file('sha256',$incidentChildPath)==='b8793192f966b9c1ba81481f33fc3ec5b415769832e8df4eb16bff75b559bca7'
+                      && priceNamedFile($nativePath)===$nativeStat && hash_file('sha256',$nativePath)===$nativeProjection['original_sha256']
+                      && priceNamedFile($timerPath)===$timerStat
+                      && priceNamedFile($warmPath)===$warmStat && priceNamedFile($collector)===$collectorStat
+                      && priceGit($app, ['rev-parse','HEAD']) === $appHead
+                      && explode("\n", priceGit($app, array_merge(['hash-object','--'], array_keys($pins)))) === array_values($pins)
+                      && priceGit($app, ['status','--porcelain','--untracked-files=no']) === '', 'state_changed_before_install');
+                  ensurePrice(hash_file('sha256',$childPath)==='5e82812a2164b28a8fd558da078b2e0b1bbdf0812d1a638da59605f2a607edb6','preimage_changed');
+                  ensurePrice(hash_file('sha256',$timerPath)==='911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33','preimage_changed');
+                  ensurePrice(hash_file('sha256',$collector)==='9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5','preimage_changed');
+                  ensurePrice(priceNamedFile($approvedFile)===$approvedStat
+                      && hash_file('sha256',$approvedFile)==='a852a8b7df6331cf59a4210418e7754da101adcd1fa0154cbdb58c05773807b1'
+                      && count($pins)===27 && $pins['services/ChannelPostRegistryService.php']==='2e27216ae957b206d57094fbbc66a00a626e5ba1','registry_surface_changed');
+                  ensurePrice(priceNamedFile($timerLockPath)===$timerLockStat
+                      && priceNamedFile($stage)===$stageStat && hash_file('sha256',$stage)===$expectedNew
+                      && priceNamedFile($backup)['size']===$oldStat['size'] && hash_file('sha256',$backup)===$expectedOld
+                      && priceNamedFile($path)===$oldStat && hash_file('sha256',$path)===$expectedOld,'swap_changed');
+                  installerFeedReadback($app,$feedHashes,$feedLocks);
+                  ensurePrice(time()%900<870&&time()>=1797824099&&time()<1797825480,'transition_closed');
+                  ensurePrice(rename($stage,$path), 'atomic_install_failed');
+                  $stage = null;
+                  guardInstallerPending($state,$tailHash,$pendingLocks);
+                  priceCheckOriginals($tg,$tgLocks);
+                  priceSettlement($journal);
+                  ensurePrice(priceNamedFile($journalPath)===$journalStat && priceJournalTail($journal)===$tailHash,'journal_readback_changed');
+                  ensurePrice(priceNamedFile($approvedFile)===$approvedStat
+                      && hash_file('sha256',$approvedFile)==='a852a8b7df6331cf59a4210418e7754da101adcd1fa0154cbdb58c05773807b1'
+                      && count($pins)===27 && $pins['services/ChannelPostRegistryService.php']==='2e27216ae957b206d57094fbbc66a00a626e5ba1','registry_surface_changed');
+                  ensurePrice(priceGit($app,['rev-parse','HEAD'])===$appHead
+                      && priceGit($app,['status','--porcelain','--untracked-files=no'])===''
+                      && explode("\n",priceGit($app,array_merge(['hash-object','--'],array_keys($pins))))===array_values($pins),
+                      'app_readback_changed');
+                  ensurePrice(hash_file('sha256',$path) === $expectedNew, 'install_readback_failed');
+                  return $evidence+['native_collection'=>$nativeProjection,'feed_hashes'=>installerFeedReadback($app,$feedHashes,$feedLocks),'old'=>$expectedOld,'new'=>$expectedNew,'app'=>$appHead,'pins'=>count($pins),
+                      'native_timer'=>'911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33','journal_tail'=>$tailHash,'at'=>gmdate('c'),'publisher_calls'=>0,'collector_calls'=>0,'feed_writes'=>0];
+              } finally {
+                  if ($stage !== null && is_file($stage)) unlink($stage);
+                  foreach(array_reverse($feedLocks) as [$h])if(is_resource($h))fclose($h);
+                  foreach(array_reverse($pendingLocks['handles']??[]) as $h)if(is_resource($h))fclose($h);
+                  foreach($tgLocks as $tgLock)if(is_resource($tgLock))fclose($tgLock);
+                  if (is_resource($target)) fclose($target);
+                  if (is_resource($maxChild)) fclose($maxChild);
+                  if (is_resource($incidentChild)) fclose($incidentChild);
+                  if (is_resource($child)) fclose($child);
+                  if (is_resource($journal)) fclose($journal);
+                  $pdo->query("SELECT RELEASE_LOCK('anytour_top500_monthly_v1')");
+                  fclose($warm);fclose($timerLock);
+              }
+          }
+          umask(0077);
+          try {
+              echo 'PRICE_CODE_INSTALL '.json_encode(installReviewedPrice(PRICE_BUNDLE_B64), JSON_THROW_ON_ERROR).PHP_EOL;
+          } catch (Throwable $e) {
+              $reason = $e instanceof RuntimeException && preg_match('/\A[a-z0-9_]{1,60}\z/D',$e->getMessage()) ? $e->getMessage() : 'unexpected_install_error';
+              echo 'PRICE_CODE_INSTALL_BLOCKED '.$reason.PHP_EOL;
+              exit(2);
+          }
+          PHP
+          {
+            head -n 2 "$RUNNER_TEMP/price-install-lazy.php"
+            printf "const PRICE_BUNDLE_B64 = '"
+            base64 -w0 "$bundle"
+            printf "';\n"
+            tail -n +3 "$RUNNER_TEMP/price-install-lazy.php"
+          } > "$RUNNER_TEMP/price-install-lazy-bundled.php"
+          php -l "$RUNNER_TEMP/price-install-lazy-bundled.php"
+      - name: Confirm accepted source, exact runtime and free PRICE release window
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=pyatkoff/poisk-turov-test
+          app=pyatkoff/max-search-bot
+          main=0f806e4b10234497dbd33593c0b0c4342675a5ae
+          source=a6dc89fb303f7e38e2a410661b2827cfccb75e70
+          bundle=a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e
+          price_deploy=50693414302
+          app_head=78ece7f7c0b74d267d08aa7c925a1ed29e53a83b
+          phase=source_and_integration
+          trap 'echo "PRICE_INSTALL_GATE_STOP phase=$phase line=$LINENO"' ERR
+          (( $(date -u +%s) >= 1797824099 && $(date -u +%s) < 1797825300 ))
+          gh api "repos/$repo/commits?sha=2b219b3b6ceb8d641fea4f8c4b384ef496767fa3&path=.github/workflows/price-publisher-transfer-2191-20261221-03z.yml&per_page=1" | jq -e 'type=="array" and length==0' >/dev/null
+          gh api "repos/$app/pulls/2199" | jq -e '.merged==true and .merged_by.id==226193297 and .head.sha=="5b82b9064069c722f246724d3535f50e00c518d2" and .merge_commit_sha=="3d36c2bacb5d3a57779f4be1a4d7f7bba9ced0eb" and .base.ref=="review/price-prior-outcome-20261219"' >/dev/null
+          test "$(gh api "repos/$app/git/ref/heads/review/price-prior-outcome-20261219" --jq .object.sha)" = "519b7d0fe67f32a55d8184a4f7c14ef60567615a"
+          gh api "repos/$app/git/commits/3d36c2bacb5d3a57779f4be1a4d7f7bba9ced0eb" | jq -e '.sha=="3d36c2bacb5d3a57779f4be1a4d7f7bba9ced0eb" and .tree.sha=="4e21e5280a5361fa5ba76163e02c7b7887ea6a76" and (.parents|map(.sha))==["4663baf38c9ddad6709f268b60253c2efc677b76","5b82b9064069c722f246724d3535f50e00c518d2"]' >/dev/null
+          gh api "repos/$repo/pulls/5611" | jq -e '.merged==true and .merged_at=="2026-12-20T22:39:25Z" and .merged_by.id==226193297 and .head.sha=="7d9f1ed7e99d052efb7f125b0cd28f7d4121afeb" and .merge_commit_sha=="199f5c4ce86ddb8f3ff2984899ae42f58d1c901d" and .base.ref=="main"' >/dev/null
+          test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "0f806e4b10234497dbd33593c0b0c4342675a5ae"
+          gh api "repos/$repo/git/commits/199f5c4ce86ddb8f3ff2984899ae42f58d1c901d" | jq -e '.sha=="199f5c4ce86ddb8f3ff2984899ae42f58d1c901d" and .tree.sha=="8f1301617f4baf2383a8adc0fd4040ba2f8fc3ee" and (.parents|map(.sha))==["baa28ff4cef27a9c2d54dc89f8bd0733191ee14c","7d9f1ed7e99d052efb7f125b0cd28f7d4121afeb"]' >/dev/null
+          gh api "repos/$app/pulls/2197" | jq -e '.merged==true and .merged_by.id==226193297 and .head.sha=="bd21ddc935f7f7c688ef2f2c95a64b9a7581698a" and .merge_commit_sha=="cc20d2df1f76cf69480613285c956c1b29c4c7ea" and .base.ref=="main"' >/dev/null
+          gh api "repos/$app/git/commits/cc20d2df1f76cf69480613285c956c1b29c4c7ea" | jq -e '.sha=="cc20d2df1f76cf69480613285c956c1b29c4c7ea" and .tree.sha=="aa7c005b5d8fd7beb7e1015047af6693af4108e8" and (.parents|map(.sha))==["24d9d05b2c1adc61dfb726b7a935e0726e94307e","bd21ddc935f7f7c688ef2f2c95a64b9a7581698a"]' >/dev/null
+          gh api "repos/$app/pulls/2198" | jq -e '.merged==true and .merged_by.id==226193297 and .head.sha=="77f2b1b7366269cb8726d7d9a5c3e730b2f791e3" and .merge_commit_sha=="46542027be217685756f377e35002f9360304125" and .base.ref=="main"' >/dev/null
+          gh api "repos/$app/git/commits/46542027be217685756f377e35002f9360304125" | jq -e '.sha=="46542027be217685756f377e35002f9360304125" and .tree.sha=="c4448f4885e1aa1b7deaf2d6d6bc5c1d1f577a33" and (.parents|map(.sha))==["cc20d2df1f76cf69480613285c956c1b29c4c7ea","77f2b1b7366269cb8726d7d9a5c3e730b2f791e3"]' >/dev/null
+          gh api "repos/$app/pulls/2200" | jq -e '.merged==true and .merged_by.id==226193297 and .head.sha=="4a22069bf3ce7c448742156ebc7983a1909b5bd0" and .merge_commit_sha=="ab6b804ed5328aa6c82451de1a787129853e9032" and .base.ref=="main"' >/dev/null
+          test "$(gh api "repos/$app/git/ref/heads/main" --jq .object.sha)" = "78ece7f7c0b74d267d08aa7c925a1ed29e53a83b"
+          gh api "repos/$app/git/commits/ab6b804ed5328aa6c82451de1a787129853e9032" | jq -e '.sha=="ab6b804ed5328aa6c82451de1a787129853e9032" and .tree.sha=="9b008d1f1097b78c118ebdf8b216518f9a369725" and (.parents|map(.sha))==["46542027be217685756f377e35002f9360304125","4a22069bf3ce7c448742156ebc7983a1909b5bd0"]' >/dev/null
+          gh api "repos/$app/pulls/2195" | jq -e '.merged and .merged_by.id==226193297 and .head.sha=="59eb586af2423d0509622312c74c710093ec6917" and .merge_commit_sha=="4663baf38c9ddad6709f268b60253c2efc677b76" and .base.ref=="review/price-prior-outcome-20261219"' >/dev/null
+          gh api "repos/$app/git/commits/4663baf38c9ddad6709f268b60253c2efc677b76" | jq -e '.tree.sha=="eceadbb253d502c314ddb32636371bc35ad8537d" and (.parents|map(.sha))==["881555303be7a17e7623af71e0595a0c5e4d6f59","59eb586af2423d0509622312c74c710093ec6917"]' >/dev/null
+          gh api "repos/$repo/git/commits/7d9f1ed7e99d052efb7f125b0cd28f7d4121afeb" | jq -e '(.parents|map(.sha))==["907e48f482e96c1f4c3f783e3d72bd7e0706e357"]' >/dev/null
+          gh api "repos/$repo/git/commits/597fd45c7511c62818b06871252b43beda34c292" | jq -e '(.parents|map(.sha))==["60f51f85d9df276a7a9a5bf5e9582cd7f7bc7f88"]' >/dev/null
+          gh api "repos/$repo/actions/runs/50684769042" | jq -e '.id==50684769042 and .head_sha=="597fd45c7511c62818b06871252b43beda34c292" and .event=="push" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/jobs/156398226321" | jq -e '.id==156398226321 and .run_id==50684769042 and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .name=="read" and .head_sha=="597fd45c7511c62818b06871252b43beda34c292"' >/dev/null
+          gh api "repos/$repo/git/commits/578df6c43f69b0513cf0d6e184238fa50de92f28" | jq -e '(.parents|map(.sha))==["597fd45c7511c62818b06871252b43beda34c292"]' >/dev/null
+          gh api "repos/$repo/actions/runs/50689436650" | jq -e '.id==50689436650 and .head_sha=="578df6c43f69b0513cf0d6e184238fa50de92f28" and .event=="push" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/jobs/156413024531" | jq -e '.id==156413024531 and .run_id==50689436650 and .started_at=="2026-12-20T22:36:20Z" and .completed_at=="2026-12-20T22:36:58Z" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .name=="read" and .head_sha=="578df6c43f69b0513cf0d6e184238fa50de92f28"' >/dev/null
+          gh api "repos/$repo/git/commits/60f51f85d9df276a7a9a5bf5e9582cd7f7bc7f88" | jq -e '(.parents|map(.sha))==["859f6cb394eb9b0fc8c06b8cad69a36df5271045"]' >/dev/null
+          gh api "repos/$app/actions/runs/50668657189" | jq -e '.id==50668657189 and .head_sha=="59eb586af2423d0509622312c74c710093ec6917" and .event=="push" and .workflow_id==348353174 and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50668673087" | jq -e '.id==50668673087 and .head_sha=="59eb586af2423d0509622312c74c710093ec6917" and .event=="workflow_dispatch" and .workflow_id==340550044 and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50673450458" | jq -e '.id==50673450458 and .head_sha=="4663baf38c9ddad6709f268b60253c2efc677b76" and .event=="push" and .workflow_id==348353174 and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50677361494" | jq -e '.id==50677361494 and .head_sha=="5b82b9064069c722f246724d3535f50e00c518d2" and .event=="push" and .workflow_id==348353174 and .head_branch=="review/price-queue-1043-20261220" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50677323802" | jq -e '.id==50677323802 and .head_sha=="5b82b9064069c722f246724d3535f50e00c518d2" and .event=="workflow_dispatch" and .workflow_id==340550044 and .head_branch=="review/price-registry-contract-2197" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/runs/50677609399" | jq -e '.id==50677609399 and .head_sha=="7d9f1ed7e99d052efb7f125b0cd28f7d4121afeb" and .event=="pull_request" and .workflow_id==343527001 and .head_branch=="review/price-telegram-receipt-contract-20261220" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/runs/50677609407" | jq -e '.id==50677609407 and .head_sha=="7d9f1ed7e99d052efb7f125b0cd28f7d4121afeb" and .event=="pull_request" and .workflow_id==346454799 and .head_branch=="review/price-telegram-receipt-contract-20261220" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50677981454" | jq -e '.id==50677981454 and .head_sha=="3d36c2bacb5d3a57779f4be1a4d7f7bba9ced0eb" and .event=="push" and .workflow_id==348353174 and .head_branch=="review/price-prior-outcome-20261219" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/runs/50689790243" | jq -e '.id==50689790243 and .created_at=="2026-12-20T22:39:28Z" and .updated_at=="2026-12-20T22:39:41Z" and .head_sha=="199f5c4ce86ddb8f3ff2984899ae42f58d1c901d" and .event=="push" and .workflow_id==343527001 and .head_branch=="main" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/runs/50689790256" | jq -e '.id==50689790256 and .created_at=="2026-12-20T22:39:28Z" and .updated_at=="2026-12-20T22:43:38Z" and .head_sha=="199f5c4ce86ddb8f3ff2984899ae42f58d1c901d" and .event=="push" and .workflow_id==346454799 and .head_branch=="main" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50677113323" | jq -e '.id==50677113323 and .head_sha=="cc20d2df1f76cf69480613285c956c1b29c4c7ea" and .event=="push" and .workflow_id==348353174 and .head_branch=="main" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50677113337" | jq -e '.id==50677113337 and .head_sha=="cc20d2df1f76cf69480613285c956c1b29c4c7ea" and .event=="push" and .workflow_id==340734782 and .head_branch=="main" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50678362997" | jq -e '.id==50678362997 and .head_sha=="cc20d2df1f76cf69480613285c956c1b29c4c7ea" and .event=="workflow_run" and .workflow_id==404979772 and .head_branch=="main" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50681678293" | jq -e '.id==50681678293 and .head_sha=="46542027be217685756f377e35002f9360304125" and .event=="push" and .workflow_id==348353174 and .head_branch=="main" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50681678261" | jq -e '.id==50681678261 and .head_sha=="46542027be217685756f377e35002f9360304125" and .event=="push" and .workflow_id==340734782 and .head_branch=="main" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50682965740" | jq -e '.id==50682965740 and .head_sha=="46542027be217685756f377e35002f9360304125" and .event=="workflow_run" and .workflow_id==404979772 and .head_branch=="main" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50684190832" | jq -e '.id==50684190832 and .head_sha=="ab6b804ed5328aa6c82451de1a787129853e9032" and .event=="push" and .workflow_id==348353174 and .head_branch=="main" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50684190839" | jq -e '.id==50684190839 and .head_sha=="ab6b804ed5328aa6c82451de1a787129853e9032" and .event=="push" and .workflow_id==340734782 and .head_branch=="main" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50685557909" | jq -e '.id==50685557909 and .head_sha=="ab6b804ed5328aa6c82451de1a787129853e9032" and .event=="workflow_run" and .workflow_id==404979772 and .head_branch=="main" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/runs/50670434558" | jq -e '.id==50670434558 and .head_sha=="859f6cb394eb9b0fc8c06b8cad69a36df5271045" and .event=="push" and .workflow_id==441222060 and .head_branch=="ops/price-hook-reviewed-pass-20261117" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/runs/50675321748" | jq -e '.id==50675321748 and .head_sha=="baa28ff4cef27a9c2d54dc89f8bd0733191ee14c" and .event=="workflow_run" and .workflow_id==346454799 and .head_branch=="main" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/runs/50679352010" | jq -e '.id==50679352010 and .head_sha=="60f51f85d9df276a7a9a5bf5e9582cd7f7bc7f88" and .event=="push" and .head_branch=="ops/price-hook-reviewed-pass-20261117" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50677113337/attempts/1/jobs?per_page=100" | jq -e '.total_count==(.jobs|length) and ([.jobs[]|select(.name=="deploy" or .name=="verify")|select(.head_sha=="cc20d2df1f76cf69480613285c956c1b29c4c7ea" and .run_attempt==1 and .status=="completed" and .conclusion=="success")|.name]|sort)==["deploy","verify"]' >/dev/null
+          gh api "repos/$app/actions/runs/50681678261/attempts/1/jobs?per_page=100" | jq -e '.total_count==(.jobs|length) and ([.jobs[]|select(.name=="deploy" or .name=="verify")|select(.head_sha=="46542027be217685756f377e35002f9360304125" and .run_attempt==1 and .status=="completed" and .conclusion=="success")|.name]|sort)==["deploy","verify"]' >/dev/null
+          gh api "repos/$app/actions/runs/50684190839/attempts/1/jobs?per_page=100" | jq -e '.total_count==(.jobs|length) and ([.jobs[]|select(.name=="deploy" or .name=="verify")|select(.head_sha=="ab6b804ed5328aa6c82451de1a787129853e9032" and .run_attempt==1 and .status=="completed" and .conclusion=="success")|.name]|sort)==["deploy","verify"]' >/dev/null
+          gh api "repos/$repo/actions/jobs/156353017008" | jq -e '.id==156353017008 and .run_id==50670434558 and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .name=="native" and .head_sha=="859f6cb394eb9b0fc8c06b8cad69a36df5271045"' >/dev/null
+          gh api "repos/$repo/actions/jobs/156368560876" | jq -e '.id==156368560876 and .run_id==50675321748 and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .name=="collect-production" and .head_sha=="baa28ff4cef27a9c2d54dc89f8bd0733191ee14c"' >/dev/null
+          gh api "repos/$repo/actions/jobs/156381154292" | jq -e '.id==156381154292 and .run_id==50679352010 and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .name=="read" and .head_sha=="60f51f85d9df276a7a9a5bf5e9582cd7f7bc7f88"' >/dev/null
+          # Early source PR 7c98757ff29a2ddfd81796c1436940c331e4244e252250c0014b94c7134ad22c push 9991069e2aea3255b9fea8ae4d3d4c49e03de4ee25d37f74b820c732f0862824 commit 21b3872319f64b495e6a5b6b3f1c965c5b14c4bae93f7cb825864286463f99f0
+          # APP profile afb73951d0fa6ee91a4842d5a79384ee0f3ee3a3c6c01ee189415a870453de47 receipt 1279ce8c932f446b016c6faac60ea523d55ceb23350d5fda9b02be6f2120ca5b
+          # Deploy jobs 4af9da920cc03ffb8c390b25db366a8a05266f209e8a505c82ab30f51860c57c archive ci
+          gh api "repos/$app/pulls/2202" | jq -e '.merged==true and .merged_by.id==226193297 and .head.sha=="66180d22d4725c197712e1991fa4bd8bad6eb4a3" and .merge_commit_sha=="b98068a421f04accac8315e1d895d653bb315f3a" and .base.ref=="main" and .merged_at=="2026-12-20T22:32:03Z"' >/dev/null
+          gh api "repos/$app/git/commits/b98068a421f04accac8315e1d895d653bb315f3a" | jq -e '.sha=="b98068a421f04accac8315e1d895d653bb315f3a" and .tree.sha=="372e281cdfddcf347c7589884f1bd3bf4f0c05f7" and (.parents|map(.sha))==["ab6b804ed5328aa6c82451de1a787129853e9032","66180d22d4725c197712e1991fa4bd8bad6eb4a3"] and .verification.verified==true' >/dev/null
+          gh api "repos/$app/actions/runs/50689029535" | jq -e '.id==50689029535 and .head_sha=="b98068a421f04accac8315e1d895d653bb315f3a" and .event=="push" and .workflow_id==348353174 and .head_branch=="main" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50689029657" | jq -e '.id==50689029657 and .head_sha=="b98068a421f04accac8315e1d895d653bb315f3a" and .event=="push" and .workflow_id==340734782 and .head_branch=="main" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50690303576" | jq -e '.id==50690303576 and .head_sha=="b98068a421f04accac8315e1d895d653bb315f3a" and .event=="workflow_run" and .workflow_id==404979772 and .head_branch=="main" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50688171649" | jq -e '.id==50688171649 and .head_sha=="66180d22d4725c197712e1991fa4bd8bad6eb4a3" and .event=="pull_request" and .workflow_id==384242777 and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50688171660" | jq -e '.id==50688171660 and .head_sha=="66180d22d4725c197712e1991fa4bd8bad6eb4a3" and .event=="pull_request" and .workflow_id==340550044 and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50688171714" | jq -e '.id==50688171714 and .head_sha=="66180d22d4725c197712e1991fa4bd8bad6eb4a3" and .event=="pull_request" and .workflow_id==348353174 and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50689029657/attempts/1/jobs?per_page=100" | jq -e '.total_count==(.jobs|length) and all(.jobs[];.head_sha=="b98068a421f04accac8315e1d895d653bb315f3a" and .run_attempt==1 and .run_id==50689029657 and .status=="completed") and ([.jobs[]|select(.name=="deploy")]|length==1 and .[0].id==156414208162 and .[0].started_at=="2026-12-20T22:40:00Z" and .[0].completed_at=="2026-12-20T22:43:13Z" and .[0].conclusion=="success") and ([.jobs[]|select(.name=="verify")]|length==1 and .[0].id==156415417303 and .[0].started_at=="2026-12-20T22:43:20Z" and .[0].completed_at=="2026-12-20T22:44:20Z" and .[0].conclusion=="success")' >/dev/null
+          # 01:00 after recipe 2745f401b7533d02a38b20f23f9846bfdd0c5b4c641aa58ec4d8e691b8cbaa4a receipt 2b4c85c933e8cfb4338bf994616c5c45de4780a8d8aadb7c28609aa56c95ff6b
+          gh api "repos/$repo/git/commits/5d502e73803a66358b7b20285e0746bdf3cdbec0" | jq -e '.sha=="5d502e73803a66358b7b20285e0746bdf3cdbec0" and (.parents|map(.sha))==["578df6c43f69b0513cf0d6e184238fa50de92f28"]' >/dev/null
+          gh api "repos/$repo/actions/runs/50695876716" | jq -e '.id==50695876716 and .head_sha=="5d502e73803a66358b7b20285e0746bdf3cdbec0" and .event=="push" and .head_branch=="ops/price-hook-reviewed-pass-20261117" and .path==".github/workflows/price-archive-after-terminal-20261220-23z.yml" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/jobs/156433417165" | jq -e '.id==156433417165 and .run_id==50695876716 and .started_at=="2026-12-20T23:39:04Z" and .completed_at=="2026-12-20T23:39:43Z" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .name=="read" and .head_sha=="5d502e73803a66358b7b20285e0746bdf3cdbec0"' >/dev/null
+          # Compatible APP 7dee2b4152435aba4f6e3fdc5ee921d8650694ab43acac66a57ba8e7c16a104c receipt 62685edd306407163756729b7c844d66d48681de6d3de13622156ff5e100fdfd jobs f9bf46d22bf819cc1018a844f8ee64c61fa1febfafb24f6817a26b31b9e4363f
+          gh api "repos/$app/pulls/2201" | jq -e '.merged==true and .merged_by.id==226193297 and .head.sha=="4c6e759aa92a20793ddff002b3546aec88bf0f47" and .merge_commit_sha=="78ece7f7c0b74d267d08aa7c925a1ed29e53a83b" and .base.ref=="main" and .merged_at=="2026-12-20T23:14:52Z"' >/dev/null
+          gh api "repos/$app/git/commits/78ece7f7c0b74d267d08aa7c925a1ed29e53a83b" | jq -e '.sha=="78ece7f7c0b74d267d08aa7c925a1ed29e53a83b" and .tree.sha=="0282f509b6d6b3482c36891f784df1ea6d8d51f1" and (.parents|map(.sha))==["b98068a421f04accac8315e1d895d653bb315f3a","4c6e759aa92a20793ddff002b3546aec88bf0f47"] and .verification.verified==true' >/dev/null
+          gh api "repos/$app/actions/runs/50693414292" | jq -e '.id==50693414292 and .head_sha=="78ece7f7c0b74d267d08aa7c925a1ed29e53a83b" and .event=="push" and .workflow_id==348353174 and .head_branch=="main" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50693414302" | jq -e '.id==50693414302 and .head_sha=="78ece7f7c0b74d267d08aa7c925a1ed29e53a83b" and .event=="push" and .workflow_id==340734782 and .head_branch=="main" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50694942552" | jq -e '.id==50694942552 and .head_sha=="78ece7f7c0b74d267d08aa7c925a1ed29e53a83b" and .event=="workflow_run" and .workflow_id==404979772 and .head_branch=="main" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50690748442" | jq -e '.id==50690748442 and .head_sha=="4c6e759aa92a20793ddff002b3546aec88bf0f47" and .event=="pull_request" and .workflow_id==384242777 and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50690748340" | jq -e '.id==50690748340 and .head_sha=="4c6e759aa92a20793ddff002b3546aec88bf0f47" and .event=="pull_request" and .workflow_id==384671093 and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50690748334" | jq -e '.id==50690748334 and .head_sha=="4c6e759aa92a20793ddff002b3546aec88bf0f47" and .event=="pull_request" and .workflow_id==340550044 and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50690748362" | jq -e '.id==50690748362 and .head_sha=="4c6e759aa92a20793ddff002b3546aec88bf0f47" and .event=="pull_request" and .workflow_id==348353174 and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50690748347" | jq -e '.id==50690748347 and .head_sha=="4c6e759aa92a20793ddff002b3546aec88bf0f47" and .event=="pull_request" and .workflow_id==359853352 and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50690748344" | jq -e '.id==50690748344 and .head_sha=="4c6e759aa92a20793ddff002b3546aec88bf0f47" and .event=="pull_request" and .workflow_id==363300483 and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50690748464" | jq -e '.id==50690748464 and .head_sha=="4c6e759aa92a20793ddff002b3546aec88bf0f47" and .event=="pull_request" and .workflow_id==343986842 and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50693414302/attempts/1/jobs?per_page=100" | jq -e '.total_count==6 and .total_count==(.jobs|length) and all(.jobs[];.head_sha=="78ece7f7c0b74d267d08aa7c925a1ed29e53a83b" and .head_branch=="main" and .run_attempt==1 and .run_id==50693414302 and .status=="completed" and .conclusion=="success") and ([.jobs[]|select(.name=="deploy")]|length==1 and .[0].id==156429021560 and .[0].started_at=="2026-12-20T23:25:18Z" and .[0].completed_at=="2026-12-20T23:28:13Z") and ([.jobs[]|select(.name=="verify")]|length==1 and .[0].id==156430012504 and .[0].started_at=="2026-12-20T23:28:27Z" and .[0].completed_at=="2026-12-20T23:29:46Z")' >/dev/null
+          gh api "repos/$repo/git/commits/da4fb0ce5d051c6db2a439a32602701ae1e843cf" | jq -e '.sha=="da4fb0ce5d051c6db2a439a32602701ae1e843cf" and (.parents|map(.sha))==["5d502e73803a66358b7b20285e0746bdf3cdbec0"]' >/dev/null
+          gh api "repos/$repo/git/commits/03f1b8e31b2e7673387a56db22b2ce38ff382215" | jq -e '.sha=="03f1b8e31b2e7673387a56db22b2ce38ff382215" and (.parents|map(.sha))==["da4fb0ce5d051c6db2a439a32602701ae1e843cf"]' >/dev/null
+          gh api "repos/$app/actions/runs/50683398141" | jq -e '.id==50683398141 and .event=="push" and .path==".github/workflows/publish-max2-eight.yml" and .actor.id==226193297 and .triggering_actor.id==226193297 and .head_sha=="62661cca5dd5945f176a2f205f58f20d97f608dc" and .head_branch=="ops/max2-eight-follow-2198-20261220" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
+          gh api "repos/$app/actions/jobs/156393880152" | jq -e '.id==156393880152 and .run_id==50683398141 and .name=="verify" and .head_sha=="62661cca5dd5945f176a2f205f58f20d97f608dc" and .head_branch=="ops/max2-eight-follow-2198-20261220" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
+          gh api "repos/$app/actions/runs/50683548214" | jq -e '.id==50683548214 and .event=="push" and .path==".github/workflows/publish-max2-eight.yml" and .actor.id==226193297 and .triggering_actor.id==226193297 and .head_sha=="83457c8e39ece344aa4e242d4ecb63b840031e94" and .head_branch=="ops/max2-eight-follow-2198-20261220" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
+          gh api "repos/$app/actions/jobs/156394363262" | jq -e '.id==156394363262 and .run_id==50683548214 and .name=="verify" and .head_sha=="83457c8e39ece344aa4e242d4ecb63b840031e94" and .head_branch=="ops/max2-eight-follow-2198-20261220" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
+          gh api "repos/$repo/actions/runs/50697315480" | jq -e '.id==50697315480 and .event=="push" and .path==".github/workflows/price-publisher-transfer-2199.yml" and .actor.id==226193297 and .triggering_actor.id==226193297 and .head_sha=="da4fb0ce5d051c6db2a439a32602701ae1e843cf" and .head_branch=="ops/price-hook-reviewed-pass-20261117" and .run_attempt==1 and .status=="completed" and .conclusion=="failure"' >/dev/null
+          gh api "repos/$repo/actions/jobs/156438007043" | jq -e '.id==156438007043 and .run_id==50697315480 and .name=="install" and .head_sha=="da4fb0ce5d051c6db2a439a32602701ae1e843cf" and .head_branch=="ops/price-hook-reviewed-pass-20261117" and .run_attempt==1 and .status=="completed" and .conclusion=="failure"' >/dev/null
+          gh api "repos/$repo/actions/runs/50701724726" | jq -e '.id==50701724726 and .event=="push" and .path==".github/workflows/price-archive-after-terminal-20261221-00z.yml" and .actor.id==226193297 and .triggering_actor.id==226193297 and .head_sha=="03f1b8e31b2e7673387a56db22b2ce38ff382215" and .head_branch=="ops/price-hook-reviewed-pass-20261117" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
+          gh api "repos/$repo/actions/jobs/156451929791" | jq -e '.id==156451929791 and .run_id==50701724726 and .name=="read" and .head_sha=="03f1b8e31b2e7673387a56db22b2ce38ff382215" and .head_branch=="ops/price-hook-reviewed-pass-20261117" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .started_at=="2026-12-21T00:34:46Z" and .completed_at=="2026-12-21T00:35:26Z"' >/dev/null
+          gh api "repos/$app/pulls/2191" | jq -e '.merged==true and .merged_by.id==226193297 and .base.ref=="review/price-prior-outcome-20261219" and .base.sha=="3d36c2bacb5d3a57779f4be1a4d7f7bba9ced0eb" and .head.sha=="a6dc89fb303f7e38e2a410661b2827cfccb75e70" and .merge_commit_sha=="519b7d0fe67f32a55d8184a4f7c14ef60567615a" and .merged_at=="2026-12-21T02:56:38Z"' >/dev/null
+          gh api "repos/$app/git/commits/519b7d0fe67f32a55d8184a4f7c14ef60567615a" | jq -e '.sha=="519b7d0fe67f32a55d8184a4f7c14ef60567615a" and .tree.sha=="46784dd59293abb640f85387511e833b0120f0bb" and (.parents|map(.sha))==["3d36c2bacb5d3a57779f4be1a4d7f7bba9ced0eb", "a6dc89fb303f7e38e2a410661b2827cfccb75e70"]' >/dev/null
+          gh api "repos/$repo/pulls/5613" | jq -e '.merged==true and .merged_by.id==226193297 and .base.ref=="main" and .base.sha=="199f5c4ce86ddb8f3ff2984899ae42f58d1c901d" and .head.sha=="a2d9296b0851067ee04b400d4600d43c6f4d54ba" and .merge_commit_sha=="0f806e4b10234497dbd33593c0b0c4342675a5ae" and .merged_at=="2026-12-21T02:58:03Z"' >/dev/null
+          gh api "repos/$repo/git/commits/0f806e4b10234497dbd33593c0b0c4342675a5ae" | jq -e '.sha=="0f806e4b10234497dbd33593c0b0c4342675a5ae" and .tree.sha=="bd8975482fe4aee7930892e80054d78807cde42f" and (.parents|map(.sha))==["199f5c4ce86ddb8f3ff2984899ae42f58d1c901d", "a2d9296b0851067ee04b400d4600d43c6f4d54ba"]' >/dev/null
+          gh api "repos/$repo/git/commits/5699bb3818fe4d1e9eb575b4e5d204cdd745e55d" | jq -e '.sha=="5699bb3818fe4d1e9eb575b4e5d204cdd745e55d" and (.parents|map(.sha))==["03f1b8e31b2e7673387a56db22b2ce38ff382215"]' >/dev/null
+          gh api "repos/$repo/actions/runs/50702337685" | jq -e '.created_at=="2026-12-21T00:39:58Z" and .event=="push" and .head_branch=="ops/price-hook-reviewed-pass-20261117" and .head_sha=="5699bb3818fe4d1e9eb575b4e5d204cdd745e55d" and .id==50702337685 and .path==".github/workflows/price-publisher-transfer-2199-1330.yml" and .updated_at=="2026-12-21T00:41:34Z" and .workflow_id==461894927 and .status=="completed" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/jobs/156453878357" | jq -e '.completed_at=="2026-12-21T00:41:34Z" and .id==156453878357 and .name=="install" and .started_at=="2026-12-21T00:40:04Z" and .run_id==50702337685 and .head_sha=="5699bb3818fe4d1e9eb575b4e5d204cdd745e55d" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
+          gh api "repos/$repo/git/commits/9dd90fe82413259948af20b0dd58eff654d67142" | jq -e '.sha=="9dd90fe82413259948af20b0dd58eff654d67142" and (.parents|map(.sha))==["5699bb3818fe4d1e9eb575b4e5d204cdd745e55d"]' >/dev/null
+          gh api "repos/$repo/actions/runs/50703291640" | jq -e '.created_at=="2026-12-21T00:48:32Z" and .event=="push" and .head_branch=="ops/price-hook-reviewed-pass-20261117" and .head_sha=="9dd90fe82413259948af20b0dd58eff654d67142" and .id==50703291640 and .path==".github/workflows/price-native-observer-2115.yml" and .updated_at=="2026-12-21T01:22:12Z" and .workflow_id==441222060 and .status=="completed" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/jobs/156456904217" | jq -e '.completed_at=="2026-12-21T01:22:12Z" and .id==156456904217 and .name=="native" and .started_at=="2026-12-21T00:48:39Z" and .run_id==50703291640 and .head_sha=="9dd90fe82413259948af20b0dd58eff654d67142" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
+          gh api "repos/$repo/actions/runs/50707016235" | jq -e '.created_at=="2026-12-21T01:22:14Z" and .event=="workflow_run" and .head_branch=="main" and .head_sha=="199f5c4ce86ddb8f3ff2984899ae42f58d1c901d" and .id==50707016235 and .path==".github/workflows/collect-anytour-tours.yml" and .updated_at=="2026-12-21T01:47:49Z" and .workflow_id==346454799 and .status=="completed" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/jobs/156468778181" | jq -e '.completed_at=="2026-12-21T01:47:48Z" and .id==156468778181 and .name=="collect-production" and .started_at=="2026-12-21T01:22:42Z" and .run_id==50707016235 and .head_sha=="199f5c4ce86ddb8f3ff2984899ae42f58d1c901d" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
+          gh api "repos/$repo/git/commits/d29613f27673cb548d4e3f3e839f514476e80afb" | jq -e '.sha=="d29613f27673cb548d4e3f3e839f514476e80afb" and (.parents|map(.sha))==["9dd90fe82413259948af20b0dd58eff654d67142"]' >/dev/null
+          gh api "repos/$repo/actions/runs/50710341534" | jq -e '.created_at=="2026-12-21T01:52:31Z" and .event=="push" and .head_branch=="ops/price-hook-reviewed-pass-20261117" and .head_sha=="d29613f27673cb548d4e3f3e839f514476e80afb" and .id==50710341534 and .path==".github/workflows/price-journal-20261221-01z.yml" and .updated_at=="2026-12-21T01:53:21Z" and .workflow_id==461939415 and .status=="completed" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/jobs/156479193981" | jq -e '.completed_at=="2026-12-21T01:53:20Z" and .id==156479193981 and .name=="read" and .started_at=="2026-12-21T01:52:39Z" and .run_id==50710341534 and .head_sha=="d29613f27673cb548d4e3f3e839f514476e80afb" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
+          gh api "repos/$repo/git/commits/230852100fed3f3619edfac84e3e1df95926f3cf" | jq -e '.sha=="230852100fed3f3619edfac84e3e1df95926f3cf" and (.parents|map(.sha))==["d29613f27673cb548d4e3f3e839f514476e80afb"]' >/dev/null
+          gh api "repos/$repo/actions/runs/50711216884" | jq -e '.created_at=="2026-12-21T02:00:30Z" and .event=="push" and .head_branch=="ops/price-hook-reviewed-pass-20261117" and .head_sha=="230852100fed3f3619edfac84e3e1df95926f3cf" and .id==50711216884 and .path==".github/workflows/price-native-observer-2115.yml" and .updated_at=="2026-12-21T02:17:40Z" and .workflow_id==441222060 and .status=="completed" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/jobs/156481924971" | jq -e '.completed_at=="2026-12-21T02:17:40Z" and .id==156481924971 and .name=="native" and .started_at=="2026-12-21T02:00:53Z" and .run_id==50711216884 and .head_sha=="230852100fed3f3619edfac84e3e1df95926f3cf" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
+          gh api "repos/$repo/actions/runs/50713258820" | jq -e '.created_at=="2026-12-21T02:17:42Z" and .event=="workflow_run" and .head_branch=="main" and .head_sha=="199f5c4ce86ddb8f3ff2984899ae42f58d1c901d" and .id==50713258820 and .path==".github/workflows/collect-anytour-tours.yml" and .updated_at=="2026-12-21T02:43:12Z" and .workflow_id==346454799 and .status=="completed" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/jobs/156488452554" | jq -e '.completed_at=="2026-12-21T02:43:12Z" and .id==156488452554 and .name=="collect-production" and .started_at=="2026-12-21T02:18:03Z" and .run_id==50713258820 and .head_sha=="199f5c4ce86ddb8f3ff2984899ae42f58d1c901d" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
+          gh api "repos/$repo/git/commits/739f1abfa7381c21d9d95c5bc94da5d781da0906" | jq -e '.sha=="739f1abfa7381c21d9d95c5bc94da5d781da0906" and (.parents|map(.sha))==["230852100fed3f3619edfac84e3e1df95926f3cf"]' >/dev/null
+          gh api "repos/$repo/actions/runs/50716862208" | jq -e '.created_at=="2026-12-21T02:49:09Z" and .event=="push" and .head_branch=="ops/price-hook-reviewed-pass-20261117" and .head_sha=="739f1abfa7381c21d9d95c5bc94da5d781da0906" and .id==50716862208 and .path==".github/workflows/price-journal-20261221-02z.yml" and .updated_at=="2026-12-21T02:49:41Z" and .workflow_id==461977358 and .status=="completed" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/jobs/156499900452" | jq -e '.completed_at=="2026-12-21T02:49:40Z" and .id==156499900452 and .name=="read" and .started_at=="2026-12-21T02:49:17Z" and .run_id==50716862208 and .head_sha=="739f1abfa7381c21d9d95c5bc94da5d781da0906" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
+          gh api "repos/$app/actions/runs/50712238031" | jq -e '.created_at=="2026-12-21T02:09:13Z" and .event=="push" and .head_branch=="review/price-hotel-xml-20261220" and .head_sha=="a6dc89fb303f7e38e2a410661b2827cfccb75e70" and .id==50712238031 and .path==".github/workflows/retired-domain-guard.yml" and .updated_at=="2026-12-21T02:09:49Z" and .workflow_id==348353174 and .status=="completed" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50712273395" | jq -e '.created_at=="2026-12-21T02:09:32Z" and .event=="workflow_dispatch" and .head_branch=="review/price-hotel-xml-20261220" and .head_sha=="a6dc89fb303f7e38e2a410661b2827cfccb75e70" and .id==50712273395 and .path==".github/workflows/regression-tests.yml" and .updated_at=="2026-12-21T02:15:25Z" and .workflow_id==340550044 and .status=="completed" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$app/actions/runs/50717695316" | jq -e '.created_at=="2026-12-21T02:56:41Z" and .event=="push" and .head_branch=="review/price-prior-outcome-20261219" and .head_sha=="519b7d0fe67f32a55d8184a4f7c14ef60567615a" and .id==50717695316 and .path==".github/workflows/retired-domain-guard.yml" and .updated_at=="2026-12-21T02:57:11Z" and .workflow_id==348353174 and .status=="completed" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/runs/50717005475" | jq -e '.created_at=="2026-12-21T02:50:25Z" and .event=="pull_request" and .head_branch=="review/price-hotel-xml-2191-20261221" and .head_sha=="a2d9296b0851067ee04b400d4600d43c6f4d54ba" and .id==50717005475 and .path==".github/workflows/security-guard.yml" and .updated_at=="2026-12-21T02:50:45Z" and .workflow_id==343527001 and .status=="completed" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/runs/50717005477" | jq -e '.created_at=="2026-12-21T02:50:25Z" and .event=="pull_request" and .head_branch=="review/price-hotel-xml-2191-20261221" and .head_sha=="a2d9296b0851067ee04b400d4600d43c6f4d54ba" and .id==50717005477 and .path==".github/workflows/collect-anytour-tours.yml" and .updated_at=="2026-12-21T02:53:33Z" and .workflow_id==346454799 and .status=="completed" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/runs/50717838719" | jq -e '.created_at=="2026-12-21T02:58:05Z" and .event=="push" and .head_branch=="main" and .head_sha=="0f806e4b10234497dbd33593c0b0c4342675a5ae" and .id==50717838719 and .path==".github/workflows/security-guard.yml" and .updated_at=="2026-12-21T02:58:18Z" and .workflow_id==343527001 and .status=="completed" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/runs/50717838749" | jq -e '.created_at=="2026-12-21T02:58:05Z" and .event=="push" and .head_branch=="main" and .head_sha=="0f806e4b10234497dbd33593c0b0c4342675a5ae" and .id==50717838749 and .path==".github/workflows/collect-anytour-tours.yml" and .updated_at=="2026-12-21T03:01:50Z" and .workflow_id==346454799 and .status=="completed" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/git/commits/2b219b3b6ceb8d641fea4f8c4b384ef496767fa3" | jq -e '.sha=="2b219b3b6ceb8d641fea4f8c4b384ef496767fa3" and (.parents|map(.sha))==["739f1abfa7381c21d9d95c5bc94da5d781da0906"]' >/dev/null
+          gh api "repos/$repo/actions/runs/50722081479" | jq -e '.id==50722081479 and .workflow_id==462007886 and .event=="push" and .head_branch=="ops/price-hook-reviewed-pass-20261117" and .head_sha=="2b219b3b6ceb8d641fea4f8c4b384ef496767fa3" and .path==".github/workflows/price-archive-after-terminal-20261221-03z.yml" and .created_at=="2026-12-21T03:34:24Z" and .updated_at=="2026-12-21T03:35:02Z" and .status=="completed" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297 and .triggering_actor.id==226193297' >/dev/null
+          gh api "repos/$repo/actions/jobs/156516437539" | jq -e '.id==156516437539 and .name=="read" and .started_at=="2026-12-21T03:34:32Z" and .completed_at=="2026-12-21T03:35:01Z" and .run_id==50722081479 and .head_sha=="2b219b3b6ceb8d641fea4f8c4b384ef496767fa3" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
+          phase=post_merge_validation
+          test "$(gh api "repos/$repo/contents/.github/workflows/collect-anytour-tours.yml?ref=$main" --jq .content | base64 --decode | sha256sum | cut -d' ' -f1)" = "da8b072274b7f8cc47a707d976411b663c2e9ed6d562ece4559744b36ec991cb"
+          test "$(gh api "repos/$repo/contents/.github/workflows/price-native-observer-2115.yml?ref=$main" --jq .content | base64 --decode | sha256sum | cut -d' ' -f1)" = "96c7c00f17df682195dbd13847b788db1f2494189851a408edbe141e8e978897"
+          test "$(gh api "repos/$repo/contents/scripts/deploy/price_publication.sh?ref=$main" --jq .content | base64 --decode | sha256sum | cut -d' ' -f1)" = "073e9a26d86598f97fce970de3ea63d6351e719ca14bb4da6e1cdb996d20ca1d"
+          test "$(gh api "repos/$repo/contents/scripts/deploy/price_publisher_relay.py?ref=$main" --jq .content | base64 --decode | sha256sum | cut -d' ' -f1)" = "af6c9a2f48c33c94a158e83cfc9911ba617a25cbc4589bb4c2d8610211504f58"
+          test "$(gh api "repos/$repo/contents/tests/monitor_price_hook_workflow_test.py?ref=$main" --jq .content | base64 --decode | sha256sum | cut -d' ' -f1)" = "0f99bdd67197b114555782f24a6764f4997dad933299d20df32eaf557fbbac27"
+          test "$(gh api "repos/$repo/contents/tests/published-expansion32-monitor-smoke.php?ref=$main" --jq .content | base64 --decode | sha256sum | cut -d' ' -f1)" = "69ece54520248020bce08852b3d5981adde5a335dcca8499bea8ffec1dd952c6"
+          phase=active_writers
+          for status in in_progress queued waiting pending requested; do
+            gh api "repos/$repo/actions/workflows/346454799/runs?status=$status&per_page=5" | jq -e '.total_count == 0' > /dev/null
+            gh api "repos/$app/actions/workflows/deploy.yml/runs?status=$status&per_page=5" | jq -e '.total_count == 0' > /dev/null
+            gh api "repos/$repo/actions/workflows/441222060/runs?status=$status&per_page=5" | jq -e '.total_count == 0' >/dev/null
+            gh api "repos/$repo/actions/workflows/346154114/runs?status=$status&per_page=5" | jq -e '.total_count == 0' >/dev/null
+          done
+          phase=price_authority
+          gh api "repos/$app/issues/comments/7336465222" | jq -e '
+            .user.login == "pyatkoff" and .user.id == 226193297 and .updated_at == "2026-12-20T09:24:14Z"
+            and ([.body|split("\n")[]|select(startswith("PRICE_NATIVE_WINDOW "))|ltrimstr("PRICE_NATIVE_WINDOW ")|fromjson|select((.expires_at|fromdateiso8601)>now)]|length == 0)
+            and ([.body|split("\n")[]|select(startswith("PRICE_NATIVE_POLICY "))]|last|ltrimstr("PRICE_NATIVE_POLICY ")|fromjson
+             | .state=="active" and .scope=="price-1000-and-baseline-85" and (.expires_at|fromdateiso8601)>now)
+          ' > /dev/null
+          gh api "repos/$app/issues/comments/7320449705" | jq -e '.user.login == "pyatkoff" and .updated_at == "2026-12-06T17:31:13Z"' > /dev/null
+          gh api "repos/$app/issues/comments/7029866773" | jq -e '.user.login == "pyatkoff" and (.body | fromjson | .state == "FEED55_PERMIT_NONE")' > /dev/null
+          phase=compare_refs
+          test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$main"
+          gh api "repos/$app/contents/deploy_status.json?ref=diagnostics" |
+            jq -e --arg sha "$app_head" --arg deploy "$price_deploy" '
+              select(.encoding == "base64") | .content | gsub("\n";"") | @base64d | fromjson |
+              .schema == 2 and .sha == $sha and .run_id == $deploy and .install_attempt == 1
+              and .repository_release.application_sha == $sha
+              and .repository_release.phase == "pending_terminal"
+              and (.repository_release.closure.recovery == null)
+                  and .repository_release.kind=="installed" and .repository_release.repository_sha==$sha
+                  and .repository_release.closure.job=="release-slot" and .repository_release.closure.run_attempt==1
+                  and (.repository_release.closure|has("recovery")|not)
+                  and .repository_release.closure.binding.owner_id==226193297
+                  and .repository_release.closure.binding.comment_id==6930365076
+                  and .repository_release.closure.binding.updated_at=="2026-12-20T23:12:42Z"
+                  and .smoke=="success" and .smoke_attempt==1
+                  and .repository_release.closure.binding.pr==2201
+                  and .repository_release.closure.binding.head_sha=="4c6e759aa92a20793ddff002b3546aec88bf0f47"
+                  and .repository_release.closure.run_id=="50694942552"
+                  and .repository_release.closure.expected_terminal=="PR2201: установлено, выпуск свободен"' >/dev/null
+          test "$(gh api "repos/$repo/git/ref/heads/ops/price-hook-reviewed-pass-20261117" --jq .object.sha)" = "$GITHUB_SHA"
+
+          test "$(gh api "repos/$app/issues/1122" --jq .updated_at)" = "2026-12-20T23:32:20Z"
+          gh api "repos/$app/issues/comments/6930365076" | jq -e '.user.id==226193297 and .updated_at=="2026-12-20T23:32:20Z" and .body=="PR2201: установлено, выпуск свободен"' >/dev/null
+              test "$(gh api "repos/$app/issues/1142" --jq .updated_at)" = "2026-12-20T09:24:14Z"
+              test "$(gh api "repos/$app/issues/1566" --jq .updated_at)" = "2026-12-10T01:42:15Z"
+              test "$(gh api "repos/$app/issues/comments/7570766350" --jq .updated_at)" = "2026-12-10T00:39:53Z"
+              test "$(gh api "repos/$app/git/ref/heads/main" --jq .object.sha)" = "$app_head"
+              test "$(gh api "repos/$app/issues/comments/7336465222" | jq -j .body | sha256sum | cut -d' ' -f1)" = "579cb7989ccd1fe3647a9fcf31b8dfc08f2b9fc33b34454748d47d6dc120c1bb"
+              test "$(gh api "repos/$repo/actions/workflows/441222060/runs?event=push&per_page=1" --jq '.workflow_runs[0].id')" = 50711216884
+              test "$(gh api "repos/$repo/actions/workflows/346454799/runs?event=workflow_run&per_page=1" --jq '.workflow_runs[0].id')" = 50713258820
+              (( $(date -u +%s) >= 1797824099 && $(date -u +%s) < 1797825420 ))
+              phase=server_install
+              opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/price-install-lazy-bundled.php"
+      - name: Remove runner-local installation files
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/monitor-price-hook.php" "$RUNNER_TEMP/price-install-lazy.php" "$RUNNER_TEMP/price-install-lazy-bundled.php" "$RUNNER_TEMP/reviewed-price-main.yml"
