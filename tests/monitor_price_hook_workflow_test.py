@@ -1526,6 +1526,37 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         for status,accepted in ((ready,True),(busy,False),(dict(ready,run_attempt=2),False)):
             check(accepted,{jobs:dict(total_count=2,jobs=[prepare,status])},'manager3_outside_switch 102 '+ref)
 
+        # No change of the release SHA list is required for Manager-only PHP.
+        roots = {item['path']:item['sha'] for item in rows}
+        head = {'ai':'6'*40, 'services':'7'*40}
+        names = {'ai':['ManagerDraftClient.php','Other.php'],
+                 'services':['GhostEventsQualityReader.php','ManagerAiDraftService.php',
+                             'ManagerPreparedReplyService.php','ManagerRequestHotelFocus.php',
+                             'ManagerRequestProfile.php','TourConsultationPolicy.php','ChannelPostRegistryService.php']}
+        changed_root = [dict(v,sha=head.get(v['path'],v['sha'])) for v in rows]
+        scoped = {'git/commits/'+later:successor,
+                  'git/trees/'+changed_tree:dict(root,sha=changed_tree,tree=changed_root)}
+        for area, paths in names.items():
+            for oid in (roots[area],head[area]):
+                entries = [dict(path=n,mode='100644',type='blob',
+                                sha=('d' if oid==head[area] and n!=paths[-1] else 'c')*40) for n in paths]
+                scoped['git/trees/'+oid] = dict(sha=oid,truncated=False,tree=entries)
+        command = 'verify_ui_contract '+later
+        check(True,scoped,command)
+        for area,oid in head.items():
+            key = 'git/trees/'+oid
+            doc = scoped[key]
+            entries = doc['tree']
+            for bad in (dict(doc,truncated=True),dict(doc,sha=tree),
+                        dict(doc,tree=entries+[entries[0]]),dict(doc,tree=entries[1:]),
+                        dict(doc,tree=entries[:-1]+[dict(entries[-1],sha='f'*40)]),
+                        dict(doc,tree=[dict(entries[0],mode='120000')]+entries[1:]),
+                        dict(doc,tree=[dict(entries[0],path='Renamed.php')]+entries[1:])):
+                check(False,{**scoped,key:bad},command)
+        for area in ('tools','.github','migrations'):
+            altered = [dict(v,sha='8'*40) if v['path']==area else v for v in changed_root]
+            check(False,{**scoped,'git/trees/'+changed_tree:dict(root,sha=changed_tree,tree=altered)},command)
+
     def test_manager3_overlap_excludes_the_server_switch(self):
         # Original run 50566948453, replayed at each phase without any remote call.
         app, run = 'pyatkoff/max-search-bot', 50566948453
