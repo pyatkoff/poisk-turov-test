@@ -4,8 +4,8 @@ set -euo pipefail
 repo=pyatkoff/poisk-turov-test
 app=pyatkoff/max-search-bot
 test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
-bundle_sha=a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e
-previous_bundle_sha=6ad9892c40ce82d6d30248c5225018a538dc91641c5484279ca88580b5580ac2
+bundle_sha=382f95bde9dfbb4a93f8054fec92f0cdbea680a69a9ca4179fec7554044352d9
+previous_bundle_sha=a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e
 handoff="$(gh api "repos/$app/issues/comments/7336465222")"
 standing="${PRICE_STANDING_SHA256:-}"
 [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -79,6 +79,10 @@ verify_app_blob() {
   [[ "$actual" == "$expected" ]] || return 1
   verified_blobs[$key]="$actual"
 }
+# APP #2201 has a reviewed toolchain and the same deploy lock. Only
+# interface-only successors may share this anchor. Keep the old proofs
+# independent for runs still finishing on earlier revisions.
+ui_base=78ece7f7c0b74d267d08aa7c925a1ed29e53a83b
 verify_app_observer_tree() {
   local sha="$1" reference=4f02e22da0dc7528a08e77fd1c7c24baa098ec66
   case "$sha" in
@@ -89,8 +93,9 @@ verify_app_observer_tree() {
   # #2180 changed services and migrations, but the observer and all
   # executable tools are byte-identical. Accept only the reviewed roots.
   local current=d86cbe86534dd11782c0df97ead0aa0c22556159
-  [[ "$sha" == "$current" ]] || same_app_runtime_tree "$reference" "$sha" ||
-    same_app_runtime_tree "$current" "$sha"
+  [[ "$sha" == "$current" || "$sha" == "$ui_base" ]] ||
+    same_app_runtime_tree "$reference" "$sha" || same_app_runtime_tree "$current" "$sha" ||
+    same_app_runtime_tree "$ui_base" "$sha"
 }
 same_app_runtime_tree() {
   local reference="$1" sha="$2" ref inventory
@@ -197,8 +202,8 @@ app_outside_install() {
 # and second runtime check on the server. No grant is issued here.
 manager3_outside_switch() {
   local run="$1" sha="$2" base=d86cbe86534dd11782c0df97ead0aa0c22556159
-  if [[ "$sha" != "$base" ]]; then
-    same_app_runtime_tree "$base" "$sha" || return 1
+  if [[ "$sha" != "$base" && "$sha" != "$ui_base" ]]; then
+    same_app_runtime_tree "$base" "$sha" || same_app_runtime_tree "$ui_base" "$sha" || return 1
   fi
   gh api "repos/$app/actions/runs/$run/attempts/1/jobs?per_page=100" |
     jq -e --argjson id "$run" --arg sha "$sha" '
@@ -227,6 +232,20 @@ manager3_outside_switch() {
        (if .total_count==1 then ($pre[0]|waiting or running)
         else ($ui|length)==1 and ($pre[0]|done) and
              ($ui[0]|waiting or (running and outside)) end))' >/dev/null
+}
+# Both read-only PR checks use the reviewed APP QA image. Bind the
+# workflow definitions, local actions and tools on BOTH merge inputs.
+verify_workspace_tree() {
+  local ref="$1"
+  [[ -z "${workspace_trees[$ref]:-}" ]] || return 0
+  gh api "repos/$app/git/trees/$ref" | jq -e --arg ref "$ref" '
+    .sha==$ref and .truncated==false and (.tree|type=="array")
+    and (.tree|length)==([.tree[].path]|unique|length)
+    and ([.tree[] | select(.path=="tools" or .path==".github")
+        | [.path,.type,.mode,.sha]] | sort) == [
+        [".github","tree","040000","9a3c9a9998f056a8f1f171074183b1e9e9674e1b"],
+        ["tools","tree","040000","01764ea347b5e1f2cec747acfdf4b4fb1e00b8b1"]]' >/dev/null || return 1
+  workspace_trees[$ref]=1
 }
 app_has_no_writers() {
   local runs="$1" checks workflow path sha blob run
@@ -267,23 +286,31 @@ app_has_no_writers() {
       and (.pull_requests | type == "array" and length == 1)
       and (.pull_requests[0].head.sha | type == "string" and test("^[0-9a-f]{40}$"))
       and (.pull_requests[0].base.sha | type == "string" and test("^[0-9a-f]{40}$"));
-    # Only the reviewed PR checks, never the manual channel workflow.
-    def channel_ci:
-      .workflow_id != 384242777 or (
+    # Only the reviewed PR checks, never their manual triggers.
+    def workspace: .workflow_id | IN(359853352,363300483);
+    def pinned_pr:
+      (.workflow_id != 384242777 and (workspace|not)) or (
         .event == "pull_request" and .run_attempt == 1
         and .actor.id == 226193297 and .triggering_actor.id == 226193297
         and .repository.id == 1342493152 and .head_repository.id == 1342493152
         and .pull_requests[0].head.repo.id == 1342493152
         and .pull_requests[0].base.repo.id == 1342493152
         and .pull_requests[0].base.ref == "main"
-        and .pull_requests[0].head.sha == .head_sha);
+        and .pull_requests[0].head.sha == .head_sha
+        and ((workspace|not) or (
+          .actor.login=="pyatkoff" and .triggering_actor.login=="pyatkoff"
+          and .status==$state and .conclusion==null
+          and (.pull_requests[0].number|type=="number" and .>0 and .==floor)
+          and (.head_branch|type=="string" and length>0 and .!="main")
+          and .pull_requests[0].head.ref==.head_branch
+          and .pull_requests[0].base.sha!=.head_sha)));
     if (
     (.workflow_runs | type) == "array" and .total_count == (.workflow_runs | length)
     and .total_count == ([.workflow_runs[].id] | unique | length)
     and all(.workflow_runs[];
       (.id | type == "number" and . > 0 and . == floor)
       and .repository.full_name == $app and .head_repository.full_name == $app
-      and (pr or observer or locked_release or manager3) and channel_ci)
+      and (pr or observer or locked_release or manager3) and pinned_pr)
     ) then
       if .total_count == 0 then ""
       else [.workflow_runs[] as $run
@@ -303,6 +330,8 @@ app_has_no_writers() {
       448821500:.github/workflows/release-ci-observer.yml) blob=ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39 ;;
       340550044:.github/workflows/regression-tests.yml) blob=b7fe8ae9974e349ab413765b1f54f233c5cf98b9 ;;
       384242777:.github/workflows/channel-post-context.yml) blob=cdb4136effb11d72b88dc0b741099335579bd5e3 ;;
+      359853352:.github/workflows/workspace-photo-viewer.yml) blob=e192cfd7621d985eec3f3aa409d4b016262198e3 ;;
+      363300483:.github/workflows/workspace-sound.yml) blob=f721461249e6b14968174b90cf7cb37c61f5a84b ;;
       343986842:.github/workflows/workspace-v2-visual-qa.yml) blob=750a0f43bfbb6b82c4da4655b9664f20b8ead996 ;;
       384671093:.github/workflows/manager-personal-workspace.yml) blob=3b5a481e7b642428cc223fe2f86a6605906102e9 ;;
       348353174:.github/workflows/retired-domain-guard.yml) blob=fa0391596dde3f8a39e734d2e71d1fdb4597633a ;;
@@ -322,7 +351,10 @@ app_has_no_writers() {
     if [[ "$workflow" = 448821500 ]]; then
       verify_app_observer_tree "$sha" || return 1
     fi
-    if [[ "$workflow" = 340550044 || "$workflow" = 343986842 || "$workflow" = 384242777 ]]; then
+    if [[ "$workflow" = 359853352 || "$workflow" = 363300483 ]]; then
+      verify_workspace_tree "$sha" || return 1
+    fi
+    if [[ "$workflow" = 340550044 || "$workflow" = 343986842 || "$workflow" = 384242777 || "$workflow" = 363300483 ]]; then
       verify_app_blob .github/workflows/ci-change-scope.yml "$sha" bc80641a2ebf7caac4fe7a23eb28e73971cde196 || return 1
     fi
   done <<< "$checks"
@@ -342,7 +374,7 @@ check_queue_deadline() {
     exit 1
   fi
 }
-declare -A verified_blobs=() observer_trees=() manager_parts=()
+declare -A verified_blobs=() observer_trees=() manager_parts=() workspace_trees=()
 check=0
 while :; do
   (( check += 1 ))
@@ -368,7 +400,8 @@ while :; do
           and all(.jobs[]; .run_id == $id and .head_sha == $sha and .run_attempt == 1)
           and (.jobs|length) == ([.jobs[].name]|unique|length)
           and any(.jobs[]; .name == "validate" or .name == "collect-production")
-          and all(.jobs[]; (.name | IN("validate","validate-tours","collect-production","tour-maintenance","price-calculation"))
+          and all(.jobs[]; (.name | IN("validate","validate-tours","collect-production","tour-maintenance","price-calculation","price-minima"))
+              and (.name != "price-minima" or (.status == "completed" and .conclusion == "skipped"))
               and (.status | IN("queued","waiting","pending","requested","in_progress","completed"))
               and (.name != "collect-production" or
                   (.status != "in_progress" and (.status != "completed" or (.conclusion | IN("success","skipped"))))))' >/dev/null || exit 1
@@ -409,5 +442,5 @@ now="$(date -u +%s)"
 (( expiry > now && expiry <= now + max_window ))
 relay="$RUNNER_TEMP/price_publisher_relay.py"
 [[ -f "$relay" && ! -L "$relay" ]]
-test "$(sha256sum "$relay" | cut -d' ' -f1)" = af6c9a2f48c33c94a158e83cfc9911ba617a25cbc4589bb4c2d8610211504f58
+test "$(sha256sum "$relay" | cut -d' ' -f1)" = 92e11d7c0760d07da15d7a9853076f45f4219e81d4ab97d3ecb1fae88a4cb460
 PRICE_STANDING_SHA256="$standing" python3 -I "$relay" "$expiry" "$authority_revision" "$bundle_sha" </dev/null

@@ -78,7 +78,7 @@ class ExistingCollectorHook(unittest.TestCase):
     def test_route_before_any_production_checkout(self):
         name = 'Verify PRICE publication route'
         production = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text().split('  collect-production:', 1)[1]
-        self.assertTrue(production.split('    steps:', 1)[1].lstrip().startswith('- name: ' + name))
+        self.assertTrue(production.split('    steps: &price_stages', 1)[1].lstrip().startswith('- name: ' + name))
         self.assertEqual(production.count("steps.price_route.outputs.route == 'backfill'"), 4)
         self.assertEqual(production.count("steps.price_route.outputs.route == 'price'"), 1)
         self.assertEqual(production.count("steps.price_route.outputs.route == 'scheduled'"), 5)
@@ -141,8 +141,9 @@ class ExistingCollectorHook(unittest.TestCase):
         checkout = checkout.split('\n      - ', 1)[0]
         self.assertIn('          sparse-checkout-cone-mode: false', checkout.splitlines())
         paths = re.findall(r'^            (/[^\n]+)$', checkout.split('sparse-checkout: |\n')[1], re.M)
-        self.assertEqual(len(paths), 19)
-        self.assertEqual(len(set(paths)), 19)
+        self.assertEqual(len(paths), 20)
+        self.assertIn("/tools/direct_demand/operations/monitor-price-minima.php", paths)
+        self.assertEqual(len(set(paths)), 20)
         xml_inputs = {
             'monitor-price-hotel-xml-evidence.json': '93502a6b6e95d318737e5b06e5defc1bcfab173ae2fef34c621a8d3fcf77f305',
             'monitor-price-transferred-204-bindings.json': '945b36e562ece39385012f9fa2b1abc86d1c6ccf491ace73f03bdf2f1854adf2',
@@ -194,8 +195,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = 'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e'
-        self.assertEqual(source.count('ref: a6dc89fb303f7e38e2a410661b2827cfccb75e70'), 2)
+        expected = '382f95bde9dfbb4a93f8054fec92f0cdbea680a69a9ca4179fec7554044352d9'
+        self.assertEqual(source.count('ref: 58f4731f2f983acb56df83da2743708bc4cd510b'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -240,6 +241,7 @@ class ExistingCollectorHook(unittest.TestCase):
             'd5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564',
             '6ad9892c40ce82d6d30248c5225018a538dc91641c5484279ca88580b5580ac2',
             'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e',
+            '382f95bde9dfbb4a93f8054fec92f0cdbea680a69a9ca4179fec7554044352d9',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -303,8 +305,8 @@ class ExistingCollectorHook(unittest.TestCase):
             "group: ${{ github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '' "
             "&& 'anytour-scheduled-tour-collector' || format('anytour-price-run-{0}', github.run_id) }}\n"
             "  cancel-in-progress: false\n  queue: max"))
-        self.assertEqual(source.count('\n    concurrency:'), 3)
-        self.assertEqual(source.count('      queue: max'), 3)
+        self.assertEqual(source.count('\n    concurrency:'), 4)
+        self.assertEqual(source.count('      queue: max'), 4)
         publisher, rest = production.split('\n  price-calculation:\n')
         calc, tours = rest.split('\n  tour-maintenance:\n')
         self.assertIn('group: anytour-price-publication\n      cancel-in-progress: false', publisher)
@@ -377,7 +379,15 @@ class ExistingCollectorHook(unittest.TestCase):
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 != ''",production)
         self.assertIn("github.event_name == 'workflow_run'",production)
         self.assertIn("github.run_attempt == '1'",production)
-        self.assertIn('\n    needs: validate\n', production)
+        self.assertIn('\n    needs: [validate, price-minima]\n', production)
+        self.assertIn("needs.validate.result == 'success'", production)
+        self.assertIn("github.event_name == 'workflow_run' && needs.price-minima.result == 'success'", production)
+        self.assertIn("needs.price-minima.outputs.snapshot", production)
+        calculator = source.split('\n  price-minima:\n',1)[1].split('\n  price-calculation:\n',1)[0]
+        self.assertIn('group: anytour-price-minima', calculator)
+        self.assertIn('steps: *price_stages', calculator)
+        self.assertNotIn('collect-production', calculator)
+        self.assertIn("needs.validate.outputs.native_proof != ''", calculator)
         self.assertIn('    timeout-minutes: 65', production.splitlines())
 
     def test_production_publisher_setup_requires_a_successful_receipt(self):
@@ -1101,9 +1111,90 @@ if name=='rollup-price-daily-exact-v1.php':raise SystemExit(int(os.environ['EXAC
         self.assertNotIn('build-seo-offer-snapshots-v1.php', names)
 
 class NativeWindowRouting(unittest.TestCase):
+    def test_native_minima_are_bound_and_cannot_recollect_or_publish(self):
+        now = int(datetime.now(timezone.utc).timestamp())
+        sha, grant = 'c' * 64, 'd' * 64
+        earlier = 'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e'
+        doc = dict(workflow_sha=self.head, policy_sha256=grant, bundle_sha256=self.bundle,
+                   receipt_sha256=self.receipt, snapshot_sha256=sha, records=1043,
+                   offers=312, unread=10, calculation_ms=38909)
+
+        def invoke(stage, token='', output='', expiry=now + 90, code=0):
+            self.gh_output.write_text('')
+            self.ssh_log.unlink(missing_ok=True)
+            env = dict(self.env, GITHUB_JOB=stage, PRICE_MINIMA_SHA=token,
+                       GITHUB_EVENT_NAME='workflow_run', PRICE_STANDING_SHA256=grant,
+                       RECEIPT_SHA256=self.receipt, PRICE_STANDING_CUTOFF=str(expiry),
+                       EDITOR_OUTPUT=output, EDITOR_EXIT=str(code))
+            result = subprocess.run(['python3', '-I', str(RELAY), str(expiry), grant, self.bundle],
+                                    env=env, cwd=self.root, capture_output=True, timeout=5)
+            cmd = json.loads(self.ssh_log.read_text())[-1] if self.ssh_log.exists() else ''
+            return result.returncode, cmd, self.gh_output.read_text()
+
+        ready = 'PRICE_MINIMA_READY ' + json.dumps(doc) + '\n'
+        status, cmd, out = invoke('price-minima', output=ready)
+        self.assertEqual((status, out), (0, f'snapshot={sha}\n'))
+        self.assertIn(f"--prepare-minima '{self.receipt}' '{self.head}' '{grant}'", cmd)
+        self.assertNotIn('--native-receipt', cmd)
+        self.assertNotIn('--nightly', cmd)
+        self.assertNotIn('--prepare-journal', cmd)
+        bad = ['', ready*2, 'PRICE_MINIMA_PREVIOUS ' + sha + '\n',
+               ready.replace('{', '{"records": 1000,', 1)]
+        for field, value in [('receipt_sha256', ''), ('workflow_sha', 'e'*40),
+                             ('policy_sha256', 'e'*64), ('bundle_sha256', earlier),
+                             ('snapshot_sha256', ''), ('records', 1042), ('offers', True),
+                             ('unread', 900), ('calculation_ms', 600000)]:
+            bad.append('PRICE_MINIMA_READY ' + json.dumps(dict(doc, **{field:value})) + '\n')
+        for line in bad:
+            with self.subTest(line=line[:50]):
+                status, _, out = invoke('price-minima', output=line)
+                self.assertNotEqual(status, 0)
+                self.assertEqual(out, '')
+        self.assertNotEqual(invoke('price-minima', output=ready, code=1)[0], 0)
+        self.assertEqual(invoke('price-minima', output=ready, expiry=now-1), (64, '', ''))
+        self.assertEqual(invoke('price-minima', token=sha), (64, '', ''))
+        for invalid in ['', sha[:-1], 'previous.' + self.bundle, 'a'*64+'\n']:
+            self.assertEqual(invoke('collect-production', token=invalid), (64, '', ''))
+        self.assertEqual(invoke('collect-production', token=sha, expiry=now-1), (64, '', ''))
+        self.assertEqual(invoke('tour-maintenance', token=sha), (64, '', ''))
+        status, cmd, out = invoke('collect-production', token=sha)
+        self.assertEqual((status, out), (0, ''))
+        self.assertNotIn('--prepare-minima', cmd)
+        self.assertTrue(cmd.endswith(f"--native-receipt '{self.receipt}' '{self.head}' '{grant}' '{sha}'"))
+        previous = 'previous.' + earlier
+        self.assertEqual(invoke('price-minima', output='PRICE_MINIMA_PREVIOUS ' + earlier + '\n')[2],
+                         'snapshot=' + previous + '\n')
+        status, cmd, _ = invoke('collect-production', token=previous)
+        self.assertEqual(status, 0)
+        self.assertIn(earlier, cmd)
+        self.assertNotIn(self.bundle, cmd)
+        self.assertTrue(cmd.endswith(f"--native-receipt '{self.receipt}' '{self.head}' '{grant}'"))
+
+    def test_slow_calculation_does_not_pass_expired_snapshot_to_writer(self):
+        now = int(datetime.now(timezone.utc).timestamp())
+        grant = 'a' * 64
+        expiry = str(now + 90)
+        row = dict(workflow_sha=self.head, policy_sha256=grant, bundle_sha256=self.bundle,
+                   receipt_sha256=self.receipt, snapshot_sha256='b' * 64, records=1000,
+                   offers=400, unread=7, calculation_ms=90001)
+        env = dict(self.env, GITHUB_JOB='price-minima', PRICE_MINIMA_SHA='',
+                   GITHUB_EVENT_NAME='workflow_run', PRICE_STANDING_SHA256=grant,
+                   RECEIPT_SHA256=self.receipt, PRICE_STANDING_CUTOFF=expiry,
+                   EDITOR_OUTPUT='PRICE_MINIMA_READY ' + json.dumps(row) + '\n')
+        with patch.dict(os.environ, env), patch('sys.argv', ['fixture', expiry, grant, self.bundle]), \
+                patch('time.time', side_effect=[now, now + 90]), self.assertRaises(SystemExit) as result:
+            exec(compile(RELAY.read_text(), '<minima-relay>', 'exec'), {})
+        self.assertEqual(result.exception.code, 'PRICE_MINIMA_UNVERIFIED')
+        cmd = json.loads(self.ssh_log.read_text())[-1]
+        self.assertEqual(cmd.count('--prepare-minima'), 1)
+        self.assertNotIn('--native-receipt', cmd)
+        self.assertNotIn('--nightly', cmd)
+        self.assertEqual(self.gh_output.read_text(), '')
+
+
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = 'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e'
+    bundle = '382f95bde9dfbb4a93f8054fec92f0cdbea680a69a9ca4179fec7554044352d9'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -1121,7 +1212,8 @@ class NativeWindowRouting(unittest.TestCase):
         self.env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ['PATH'],
                         GITHUB_REPOSITORY='pyatkoff/poisk-turov-test', GITHUB_REF='refs/heads/main',
                         GITHUB_ACTOR='pyatkoff', GITHUB_RUN_ID='999', GITHUB_RUN_ATTEMPT='1',
-                        GITHUB_SHA=self.head, GITHUB_OUTPUT=str(self.gh_output), GITHUB_EVENT_NAME='schedule',
+                        GITHUB_SHA=self.head, GITHUB_OUTPUT=str(self.gh_output),
+                        GITHUB_JOB='collect-production', PRICE_MINIMA_SHA='c'*64, GITHUB_EVENT_NAME='schedule',
                         DEPLOY_HOST='fixture.invalid', DEPLOY_USER='fixture', RUNNER_TEMP=str(self.root),
                         GH_TOKEN='inert-test-value', RECORDS_PATH=str(self.records), SSH_LOG=str(self.ssh_log),
                         DIAGNOSTIC_LOG=str(self.diagnostic_log), HOME=str(self.root))
@@ -1238,6 +1330,13 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         check([prepare], False, candidate=dict(row, display_title='other'))
         check([prepare], False, candidate=dict(row, event='pull_request'))
 
+        # APP #2201 is a second reviewed baseline. The switch is still exclusive.
+        baseline = '78ece7f7c0b74d267d08aa7c925a1ed29e53a83b'
+        installed = dict(row, head_sha=baseline)
+        check([dict(prepare, head_sha=baseline)], True, candidate=installed)
+        check([dict(ready, head_sha=baseline), dict(ui, head_sha=baseline,
+            steps=[dict(before, **ok), dict(switch, status='in_progress')])], False, candidate=installed)
+
         # #2183 and #2187 also changed Manager services alongside the interface.
         current = '8c2498733aff934ac445094e6d0aa864da818607'
         candidate = dict(row, head_sha=current)
@@ -1253,6 +1352,14 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         ai = file('ManagerDraftClient.php','5')
         manager = file('Manager3ReadHttp.php','6')
         ghost = file('ManagerGhostQuickReply.php','7')
+        # A newer Manager3 interface on #2201 may vary only in the UI roots.
+        later = {head: page(head, *fixed), baseline: page(baseline, *fixed, directory('manager3','a')),
+                 current: page(current, *fixed, directory('manager3','b'))}
+        check([preview], True, candidate=candidate, trees=later)
+        for i in range(len(fixed)):
+            changed = list(later[current]['tree'])
+            changed[i] = dict(changed[i], sha='0'*40)
+            check([preview], False, candidate=candidate, trees={**later, current:page(current,*changed)})
         old = page(head, *fixed, directory('ai','a'), directory('services','b'))
         new = page(current, *fixed, directory('ai','c'), directory('services','d'))
         trees = {head:old, current:new, 'a'*40:page('a'*40, ai),
@@ -1555,6 +1662,10 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         new_line, = [line for line in source.splitlines(keepends=True) if self.bundle in line]
         source = source.replace(new_line, '')
         verify(True, recipe=source)
+        verify(False, recipe=source.replace('a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e', '0' * 64))
+        new_line, = [line for line in source.splitlines(keepends=True) if 'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e' in line]
+        source = source.replace(new_line, '')
+        verify(True, recipe=source)
         verify(False, recipe=source.replace('6ad9892c40ce82d6d30248c5225018a538dc91641c5484279ca88580b5580ac2', '0' * 64))
         new_line, = [line for line in source.splitlines(keepends=True) if '6ad9892c40ce82d6d30248c5225018a538dc91641c5484279ca88580b5580ac2' in line]
         source = source.replace(new_line, '')
@@ -1754,7 +1865,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = '6ad9892c40ce82d6d30248c5225018a538dc91641c5484279ca88580b5580ac2'
+        prior = 'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1794,8 +1905,9 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         command = json.loads(self.ssh_log.read_text())[-1]
         self.assertIn(f"-lt '{expiry}'", command)
         self.assertIn(f"--native-receipt '{self.receipt}' '{self.head}' '{digest}'", command)
-        previous = '6ad9892c40ce82d6d30248c5225018a538dc91641c5484279ca88580b5580ac2'
-        self.assertIn(f"""test "$installed_bundle" = '{self.bundle}' || test "$installed_bundle" = '{previous}';""", command)
+        self.assertIn(f"""test "$installed_bundle" = '{self.bundle}'""", command)
+        self.assertNotIn("|| test", command)
+        self.assertTrue(command.endswith("'" + 'c'*64 + "'"))
         self.assertNotIn('d5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564', command)
 
     def test_only_exact_isolated_app_pr_checks_can_run_with_standing_price(self):
@@ -1807,7 +1919,11 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         path, scope = '.github/workflows/regression-tests.yml', '.github/workflows/ci-change-scope.yml'
         visual_path = '.github/workflows/workspace-v2-visual-qa.yml'
         channel_path = '.github/workflows/channel-post-context.yml'
-        expected = {channel_path: 'cdb4136effb11d72b88dc0b741099335579bd5e3', path: 'b7fe8ae9974e349ab413765b1f54f233c5cf98b9',
+        photo_path = '.github/workflows/workspace-photo-viewer.yml'
+        sound_path = '.github/workflows/workspace-sound.yml'
+        expected = {photo_path: 'e192cfd7621d985eec3f3aa409d4b016262198e3',
+                    sound_path: 'f721461249e6b14968174b90cf7cb37c61f5a84b',
+                    channel_path: 'cdb4136effb11d72b88dc0b741099335579bd5e3', path: 'b7fe8ae9974e349ab413765b1f54f233c5cf98b9',
                     scope: 'bc80641a2ebf7caac4fe7a23eb28e73971cde196',
                     visual_path: '750a0f43bfbb6b82c4da4655b9664f20b8ead996',
                     '.github/workflows/manager-personal-workspace.yml': '3b5a481e7b642428cc223fe2f86a6605906102e9',
@@ -1882,7 +1998,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                     else:
                         for commit in (base, run_head):
                             required.add((row['path'], commit))
-                            if row['path'] in (path, visual_path, channel_path):
+                            if row['path'] in (path, visual_path, channel_path, sound_path):
                                 required.add((scope, commit))
                 self.assertCountEqual(reads.read_text().splitlines(), [
                     f'repos/{app}/contents/{source}?ref={commit}' for source, commit in required])
@@ -1895,6 +2011,31 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                        run_attempt=1, actor=identity, triggering_actor=identity, repository=repo,
                        head_repository=repo, pull_requests=[{'head': {'sha': run_head, 'repo': repo},
                                                             'base': {'sha': base, 'repo': repo, 'ref': 'main'}}])
+        # PR #2201, read-only browser jobs. Manual runs and changed trees stay blocked.
+        app2201 = '78ece7f7c0b74d267d08aa7c925a1ed29e53a83b'
+        verify([dict(observed,head_sha=app2201)], True, trees={app2201:{}})
+        branch = 'feature/ghost-display-live-20261221'
+        def qa_tree(ref):
+            return dict(sha=ref,truncated=False,tree=[
+                dict(path='tools',mode='040000',type='tree',sha='01764ea347b5e1f2cec747acfdf4b4fb1e00b8b1'),
+                dict(path='.github',mode='040000',type='tree',sha='9a3c9a9998f056a8f1f171074183b1e9e9674e1b')])
+        qa = {ref:qa_tree(ref) for ref in (base,run_head)}
+        pr = dict(channel['pull_requests'][0],number=2201,head=dict(channel['pull_requests'][0]['head'],ref=branch))
+        photo = dict(channel,id=50690748347,workflow_id=359853352,path=photo_path,status='in_progress',
+                     conclusion=None,head_branch=branch,pull_requests=[pr])
+        sound = dict(photo,id=50690748344,workflow_id=363300483,path=sound_path)
+        verify([photo, sound], True, trees=qa)
+        verify([photo, sound], False, queued=[deployment], trees=qa)
+        for ref in (base,run_head):
+            verify([sound], False, trees=qa, blob_override=(ref,scope))
+            verify([photo], False, trees=qa, blob_override=(ref,photo_path))
+            verify([photo], False, trees={**qa,ref:dict(qa[ref],truncated=True)})
+            changed = qa_tree(ref)
+            changed['tree'][0]['sha']='0'*40
+            verify([sound], False, trees={**qa,ref:changed})
+        for change in (dict(event='workflow_dispatch'),dict(run_attempt=2),dict(status='queued'),
+                       dict(head_branch='main'),dict(actor=dict(identity,id=1)),dict(path=sound_path)):
+            verify([dict(photo,**change)], False, trees=qa)
         release_read = dict(observed, id=49907446412, head_sha=app2086)
         current_read = dict(observed, id=49936745788, head_sha=app2093)
         deploy_path = '.github/workflows/deploy.yml'

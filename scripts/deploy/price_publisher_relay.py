@@ -1,5 +1,5 @@
 """Single PRICE relay. Called only after the receipt, APP and queue checks."""
-import json, os, re, subprocess, sys
+import json, os, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -102,16 +102,61 @@ def read_original_operation(target, ssh_options, digest):
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return 2
 
+def minima_command(hook, receipt, head, revision, current, previous, expiry, stage, prepared):
+    # No server process can choose its own stage or extend a receipt deadline.
+    common = (f"""test "$(date -u +%s)" -lt '{expiry}' && installed_bundle=$(sha256sum {hook} | cut -d' ' -f1) """)
+    php = f'env -u ANYTOUR_MONITOR_COLLECTION_STARTED_AT -u ANYTOUR_MONITOR_COLLECTOR_RUN_ID /usr/bin/php {hook}'
+    if stage == 'price-minima':
+        if prepared:
+            raise SystemExit(64)
+        # A previous installation has no snapshot protocol. Identify it without calling it.
+        return (common + f"""&& if test "$installed_bundle" = '{previous}'; then echo 'PRICE_MINIMA_PREVIOUS {previous}'; """
+                f"""else test "$installed_bundle" = '{current}' && {php} --prepare-minima '{receipt}' '{head}' '{revision}'; fi""")
+    if stage != 'collect-production':
+        raise SystemExit(64)
+    if prepared == 'previous.' + previous:
+        required, suffix = previous, ''
+    elif re.fullmatch('[a-f0-9]{64}', prepared):
+        required, suffix = current, f" '{prepared}'"
+    else:
+        raise SystemExit(64)
+    return (common + f"""&& test "$installed_bundle" = '{required}' """
+            f"&& {php} --native-receipt '{receipt}' '{head}' '{revision}'{suffix}")
+
+
+def checked_minima(line, receipt, head, revision, current, previous):
+    if line == f'PRICE_MINIMA_PREVIOUS {previous}\n':
+        return 'previous.' + previous
+    def unique(pairs):
+        if len(pairs) != len(dict(pairs)):
+            raise ValueError('duplicate key')
+        return dict(pairs)
+    prefix = 'PRICE_MINIMA_READY '
+    if not line.startswith(prefix) or len(line) > 2048 or line.count('\n') != 1 or not line.endswith('\n'):
+        raise ValueError('missing calculation')
+    row = json.loads(line[len(prefix):], object_pairs_hook=unique)
+    identity = dict(receipt_sha256=receipt, workflow_sha=head, policy_sha256=revision, bundle_sha256=current)
+    counts = ('records', 'offers', 'unread', 'calculation_ms')
+    if not (isinstance(row, dict) and set(row) == set(identity) | set(counts) | {'snapshot_sha256'}
+            and all(row[k] == v for k,v in identity.items())
+            and all(type(row[k]) is int and row[k] >= 0 for k in counts)
+            and row['records'] in (1000, 1043) and row['offers'] + row['unread'] <= row['records']
+            and row['unread'] < row['records'] and row['calculation_ms'] < 600000
+            and isinstance(row['snapshot_sha256'], str) and re.fullmatch('[a-f0-9]{64}', row['snapshot_sha256'])):
+        raise ValueError('unbound calculation')
+    return row['snapshot_sha256']
+
+
+current = '382f95bde9dfbb4a93f8054fec92f0cdbea680a69a9ca4179fec7554044352d9'
+previous = 'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e'
+
 def publication():
-    import time
     env = os.environ
     if len(sys.argv) != 4:
         raise SystemExit(64)
     expiry, revision, bundle = sys.argv[1:]
     receipt = env.get('RECEIPT_SHA256', '')
     head = env.get('GITHUB_SHA', '')
-    current = 'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e'
-    previous = '6ad9892c40ce82d6d30248c5225018a538dc91641c5484279ca88580b5580ac2'
     now = int(time.time())
     if not (env.get('GITHUB_RUN_ATTEMPT') == '1'
             and env.get('GITHUB_REPOSITORY') == 'pyatkoff/poisk-turov-test'
@@ -127,10 +172,12 @@ def publication():
                 and re.fullmatch('[a-f0-9]{64}', revision) and revision == env['PRICE_STANDING_SHA256']
                 and re.fullmatch('[1-9][0-9]{9}', cutoff) and int(expiry) <= int(cutoff)):
             raise SystemExit(64)
-        allowed.append(previous)
     elif not re.fullmatch('[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', revision):
         raise SystemExit(64)
     hook = '/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php'
+    if standing:
+        return minima_command(hook, receipt, head, revision, current, previous, expiry,
+                              env.get('GITHUB_JOB'), env.get('PRICE_MINIMA_SHA', ''))
     guard = ' || '.join(f"""test "$installed_bundle" = '{sha}'""" for sha in allowed)
     return (f"""test "$(date -u +%s)" -lt '{expiry}' && installed_bundle=$(sha256sum {hook} | cut -d' ' -f1) """
             f"&& {{ {guard}; }} && env -u ANYTOUR_MONITOR_COLLECTION_STARTED_AT -u ANYTOUR_MONITOR_COLLECTOR_RUN_ID "
@@ -266,6 +313,11 @@ def report_cycle(line):
         print('PRICE_SLA_UNAVAILABLE', file=sys.stderr)
 
 
+preparing = os.environ.get('GITHUB_JOB') == 'price-minima'
+if preparing and not standing:
+    # A one-shot permit remains bound to its exact publisher and does not
+    # grant authority to build a standalone snapshot.
+    raise SystemExit(0)
 remote = publication()
 target = os.environ['DEPLOY_USER'] + '@' + os.environ['DEPLOY_HOST']
 temp = os.environ['RUNNER_TEMP']
@@ -284,6 +336,9 @@ with ThreadPoolExecutor(max_workers=len(independent_records)) as pool, subproces
     for line in child.stdout:
         if not line.startswith(prefix):
             output_lines += 1
+            if preparing:
+                result_line = line
+                continue
             if output_lines == 1 and len(line.encode()) <= 1048576:
                 if line.startswith("MONITOR_POST_FEED_RESULT="):
                     result_line = line
@@ -315,6 +370,20 @@ with ThreadPoolExecutor(max_workers=len(independent_records)) as pool, subproces
             raise SystemExit(1)
     child.stdin.close()
     status = child.wait()
+if preparing:
+    try:
+        if status != 0 or output_lines != 1:
+            raise ValueError('no unique successful result')
+        snapshot = checked_minima(result_line, os.environ['RECEIPT_SHA256'], os.environ['GITHUB_SHA'],
+                                  sys.argv[2], current, previous)
+        if int(time.time()) >= int(sys.argv[1]):
+            raise ValueError('admission expired during calculation')
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+            print('snapshot=' + snapshot, file=out)
+        print(result_line, end='', flush=True)
+    except (ValueError, KeyError, TypeError):
+        raise SystemExit('PRICE_MINIMA_UNVERIFIED')
+    raise SystemExit(0)
 if output_lines == 1 and result_line is not None:
     report_cycle(result_line)
 if status == 2 and output_lines == 1 and needs_readback:
