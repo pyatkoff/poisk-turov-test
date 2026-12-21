@@ -9,6 +9,11 @@ on:
       - 'tests/anytour_data_bootstrap_delivery_test.py'
       - 'scripts/deploy/anytour_data_bootstrap_scope.py'
       - 'v2/data/hotel-monitor-prices-v1.php'
+      - 'v2/data/hotel-offers*'
+      - 'scripts/deploy/install_hotel_offers.php'
+      - 'scripts/deploy/deliver_hotel_offers.py'
+      - 'tests/hotel_offers_delivery_test.py'
+      - 'tests/hotel-offers-smoke.php'
       - 'v2/data/top500-anex-priority-v1.php'
       - 'v2/data/top-hotels-v1.php'
       - 'app/integrations/anex-search-mapping-registry.php'
@@ -20,6 +25,16 @@ on:
       - '.github/workflows/bootstrap-anytour-data.yml'
       - 'scripts/deploy/anytour_data_bootstrap_scope.py'
   workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        description: "Use hotel-offers-disable only for a verified installed release"
+        options: [bootstrap, hotel-offers-install, hotel-offers-disable]
+        default: bootstrap
+      reviewed_sha:
+        type: string
+        description: "Required full current main SHA for hotel offers only"
+        default: ''
 
 jobs:
   validate-bootstrap-delivery:
@@ -34,6 +49,15 @@ jobs:
           persist-credentials: false
       - name: Verify data dependency delivery offline
         run: python3 tests/anytour_data_bootstrap_delivery_test.py
+      - name: Verify the isolated hotel offers release offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l scripts/deploy/install_hotel_offers.php
+          php -l v2/data/hotel-offers-core-v1.php
+          php -l v2/data/hotel-offers-v1.php
+          php tests/hotel-offers-smoke.php
+          python3 tests/hotel_offers_delivery_test.py
 
   bootstrap-data:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
@@ -43,6 +67,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -61,8 +86,27 @@ jobs:
           php tests/hotel-monitor-prices-smoke.php
           python3 tests/anytour_data_bootstrap_delivery_test.py
 
+      - name: Require authorized hotel offers source
+        if: startsWith(steps.scope.outputs.mode, 'hotel-offers-')
+        env:
+          OFFERS_MODE: ${{ steps.scope.outputs.mode }}
+        run: |
+          python3 -c 'import os,sys; sys.path.insert(0,"scripts/deploy"); import deliver_hotel_offers as d; d.require_event(os.environ,os.environ["OFFERS_MODE"])'
+
+      - name: Validate isolated hotel offers without database or SSH
+        if: steps.scope.outputs.mode == 'hotel-offers-install'
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l scripts/deploy/install_hotel_offers.php
+          php -l v2/data/hotel-offers-core-v1.php
+          php -l v2/data/hotel-offers-v1.php
+          php tests/hotel-offers-smoke.php
+          python3 tests/hotel_offers_delivery_test.py
+          python3 tests/anytour_data_bootstrap_delivery_test.py
+
       - name: Validate data tooling
-        if: steps.scope.outputs.mode != 'validate-only'
+        if: steps.scope.outputs.mode != 'validate-only' && !startsWith(steps.scope.outputs.mode, 'hotel-offers-')
         env:
           BOOTSTRAP_MODE: ${{ steps.scope.outputs.mode }}
         shell: bash
@@ -92,6 +136,7 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$KEY_VALUE"
+          umask 077
           key="$RUNNER_TEMP/anytoour_key"
           if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
             printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$key"
@@ -101,8 +146,22 @@ jobs:
           chmod 600 "$key"
           ssh-keygen -y -f "$key" >/dev/null
 
+      - name: Deliver only the three hotel offers files or disable the verified entry point
+        if: startsWith(steps.scope.outputs.mode, 'hotel-offers-')
+        timeout-minutes: 18
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOST_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+          OFFERS_MODE: ${{ steps.scope.outputs.mode }}
+        run: python3 scripts/deploy/deliver_hotel_offers.py
+
+      - name: Remove temporary hotel offers key
+        if: always() && startsWith(steps.scope.outputs.mode, 'hotel-offers-')
+        run: rm -f -- "$RUNNER_TEMP/anytoour_key"
+
       - name: Copy data tooling and verify installed files
-        if: steps.scope.outputs.mode != 'validate-only'
+        if: steps.scope.outputs.mode != 'validate-only' && !startsWith(steps.scope.outputs.mode, 'hotel-offers-')
         env:
           HOST_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -143,6 +202,8 @@ jobs:
           shopt -s dotglob nullglob
           data_files=()
           for entry in v2/data/*; do
+            # This release has a separate hash guard and a private warm-up.
+            case "$entry" in v2/data/hotel-offers*) continue ;; esac
             if [[ "$entry" != v2/data/hotel-monitor-prices-v1.php ]]; then data_files+=("$entry"); fi
           done
           (( ${#data_files[@]} > 0 ))

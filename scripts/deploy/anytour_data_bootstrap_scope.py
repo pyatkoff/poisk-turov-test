@@ -34,6 +34,23 @@ READER_CONTROL = {
     'tests/monitor_price_hook_workflow_test.py',
 }
 
+OFFERS_FILES = {
+    'v2/data/hotel-offers-v1.php',
+    'v2/data/hotel-offers-core-v1.php',
+    'v2/data/hotel-offers-ids-v1.json',
+}
+OFFERS_TOOLS = {
+    'scripts/deploy/install_hotel_offers.php',
+    'scripts/deploy/deliver_hotel_offers.py',
+    'tests/hotel_offers_delivery_test.py',
+    'tests/hotel-offers-smoke.php',
+}
+OFFERS_RELEASE = OFFERS_FILES | OFFERS_TOOLS | {
+    '.github/workflows/bootstrap-anytour-data.yml',
+    'scripts/deploy/anytour_data_bootstrap_scope.py',
+}
+
+
 PRICE_FILES = {'v2/data/hotel-price-timer-v1.php', 'v2/data/top500-daily-collector-v1.php'}
 PRICE_RELEASE = PRICE_FILES | {
     '.github/workflows/bootstrap-anytour-data.yml',
@@ -96,6 +113,10 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
     deleted = checked_paths(deleted_paths)
     need(bool(changed), 'empty_change_set')
     need(deleted <= changed, 'inconsistent_deleted_paths')
+    if changed & OFFERS_TOOLS or any(path.startswith('v2/data/hotel-offers') for path in changed):
+        need(changed == OFFERS_RELEASE and not deleted, 'mixed_offers_release')
+        return {'mode':'hotel-offers-install', 'reason':'offers_initial_release',
+                'changed_paths':len(changed), 'deleted_paths':0}
     if changed == PRICE_RELEASE and not deleted:
         return {'mode':'price-collector', 'reason':'price_timer_transition',
                 'changed_paths':len(changed), 'deleted_paths':0}
@@ -127,6 +148,13 @@ def inspect_scope(event_name, event, source_sha, repo=Path('.')):
     head = git_read(repo, ['rev-parse', '--verify', 'HEAD'], 'checkout_unavailable').strip()
     need(head == source_sha.encode('ascii'), 'checkout_sha_mismatch')
     if event_name == 'workflow_dispatch':
+        inputs = event.get('inputs', {}) if isinstance(event, dict) else None
+        need(isinstance(inputs, dict), 'invalid_dispatch')
+        action = inputs.get('operation','bootstrap')
+        if action in ('hotel-offers-install', 'hotel-offers-disable'):
+            need(checked_sha(inputs.get('reviewed_sha'))==source_sha, 'unreviewed_offers_sha')
+            return {'mode':action, 'reason':'operator_action','changed_paths':0,'deleted_paths':0}
+        need(action=='bootstrap' and not inputs.get('reviewed_sha'), 'invalid_dispatch')
         return choose_scope(event_name)
     need(event_name == 'push' and isinstance(event, dict), 'unsupported_event')
     before = checked_sha(event.get('before'))
