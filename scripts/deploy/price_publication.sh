@@ -105,6 +105,31 @@ verify_2207_tree() {
   fi
   reviewed_2207[$ref]=1
 }
+# A signed main merge may change the seven existing interface directories.
+# Bind every other root object (including .github, tools, services, config,
+# migrations and JS resolution paths) by name, type, mode and Git object.
+# #2216 tree 982e88f79fa5321532b62ee4c8ba34fba191504c is the reviewed image.
+# No mutable run, step, clock or permission is cached.
+verify_ui_contract() {
+  local ref="$1" tree proof
+  [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || return 1
+  [[ -z "${verified_ui[$ref]:-}" ]] || return 0
+  tree="$(gh api "repos/$app/git/commits/$ref" | jq -ser --arg ref "$ref" '
+    def oid: type=="string" and length==40 and test("^[0-9a-f]{40}$");
+    select(length==1) | .[0] | select(.sha==$ref and .verification.verified==true
+      and (.parents|type=="array" and length==2 and all(.[]; .sha|oid))
+      and (.parents[0].sha!=.parents[1].sha) and (.tree.sha|oid))
+    | .tree.sha')" || return 1
+  proof="$(gh api "repos/$app/git/trees/$tree" | jq -sce --arg tree "$tree" '
+    select(length==1) | .[0] | select(.sha==$tree and .truncated==false and (.tree|type=="array"))
+    | .tree | select(length==(map(.path)|unique|length))
+    | select(all(.[]; (.sha|type=="string" and length==40 and test("^[0-9a-f]{40}$"))))
+    | map([.path,.type,.mode,(if .type=="tree" and .mode=="040000"
+          and (.path|IN("docs","tests","assets","manager","manager2","manager3","website"))
+          then null else .sha end)]) | sort' | sha256sum | cut -d' ' -f1)" || return 1
+  [[ "$proof" == db2e8764f1490962c52b2dd6bbbefeaebb41d0d44f5436c793f9d4a8aa8e1fdd ]] || return 1
+  verified_ui[$ref]=1
+}
 verify_app_observer_tree() {
   local sha="$1" reference=4f02e22da0dc7528a08e77fd1c7c24baa098ec66
   if [[ "$sha" == "$app2207" ]]; then verify_2207_tree "$sha" || return 1; return 0; fi
@@ -116,7 +141,7 @@ verify_app_observer_tree() {
   # #2180 changed services and migrations, but the observer and all
   # executable tools are byte-identical. Accept only the reviewed roots.
   local current=d86cbe86534dd11782c0df97ead0aa0c22556159
-  [[ "$sha" == "$current" || "$sha" == "$ui_base" ]] ||
+  [[ "$sha" == "$current" || "$sha" == "$ui_base" ]] || verify_ui_contract "$sha" ||
     same_app_runtime_tree "$reference" "$sha" || same_app_runtime_tree "$current" "$sha" ||
     same_app_runtime_tree "$ui_base" "$sha" || verify_2207_tree "$sha"
 }
@@ -228,7 +253,7 @@ manager3_outside_switch() {
   if [[ "$sha" == "$app2207" ]]; then
     verify_2207_tree "$sha" || return 1
   elif [[ "$sha" != "$base" && "$sha" != "$ui_base" ]]; then
-    same_app_runtime_tree "$base" "$sha" || same_app_runtime_tree "$ui_base" "$sha" ||
+    verify_ui_contract "$sha" || same_app_runtime_tree "$base" "$sha" || same_app_runtime_tree "$ui_base" "$sha" ||
       verify_2207_tree "$sha" || return 1
   fi
   gh api "repos/$app/actions/runs/$run/attempts/1/jobs?per_page=100" |
@@ -263,19 +288,23 @@ manager3_outside_switch() {
 # workflow definitions, local actions and tools on BOTH merge inputs.
 verify_workspace_tree() {
   local ref="$1" base="$2" tools=01764ea347b5e1f2cec747acfdf4b4fb1e00b8b1
+  local github=9a3c9a9998f056a8f1f171074183b1e9e9674e1b
   # Pin the complete QA image on BOTH inputs to the same reviewed base.
   # A PR can predate the merge. It is not a trusted APP runtime successor.
   if [[ "$base" == "$app2207" ]]; then
     verify_2207_tree "$base" || return 1
     tools=634501d649c4dcd2e143fd58118a00d7c56ed48e
+  elif verify_ui_contract "$base"; then
+    github=c67e6c43d761c309c61b3c3be989bae9d841cad8
+    tools=081a62250eb3f4817a9d5bd54ab92c7540275645
   fi
   [[ -z "${workspace_trees[$tools:$ref]:-}" ]] || return 0
-  gh api "repos/$app/git/trees/$ref" | jq -e --arg ref "$ref" --arg tools "$tools" '
+  gh api "repos/$app/git/trees/$ref" | jq -e --arg ref "$ref" --arg tools "$tools" --arg github "$github" '
     .sha==$ref and .truncated==false and (.tree|type=="array")
     and (.tree|length)==([.tree[].path]|unique|length)
     and ([.tree[] | select(.path=="tools" or .path==".github")
         | [.path,.type,.mode,.sha]] | sort) == [
-        [".github","tree","040000","9a3c9a9998f056a8f1f171074183b1e9e9674e1b"],
+        [".github","tree","040000",$github],
         ["tools","tree","040000",$tools]]' >/dev/null || return 1
   workspace_trees[$tools:$ref]=1
 }
@@ -406,7 +435,7 @@ check_queue_deadline() {
     exit 1
   fi
 }
-declare -A verified_blobs=() observer_trees=() manager_parts=() workspace_trees=() reviewed_2207=()
+declare -A verified_blobs=() observer_trees=() manager_parts=() workspace_trees=() reviewed_2207=() verified_ui=()
 check=0
 retried_page=''
 while :; do
