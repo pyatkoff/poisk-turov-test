@@ -2041,6 +2041,12 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         self.assertNotEqual(collector, previous_collector)
         verify(False, recipe=source.replace(collector, previous_collector))
         verify(False, recipe=source.replace(collector, '6e5a727add866f285104294ab0f226ab0e6d71f07325bc150d6bc6caa01bc46e'))
+        verify(False, recipe=source.replace(new_line, ''))
+        installed_vn = '099219eb694be5af1e5f39fa3c67cae690d7e701ae0baffea7767ede1f52f7b6'
+        self.assertNotEqual(collector, installed_vn)
+        source = source.replace(collector, installed_vn)
+        collector = installed_vn
+        verify(True, recipe=source)
         source = source.replace(new_line, '')
         verify(True, recipe=source)
         new_line, = [line for line in source.splitlines(keepends=True) if '5945663087e91e56938a0638a1aededcc6095f221b977ae9f112ac3593d22858' in line]

@@ -382,6 +382,7 @@ jobs:
               'f951565c816446b77fb7bef453ea37f75c3fac265ce910547ec42324a8be8e82',
               'dd2f3384fefe334bd05b7f9ed97e0258a6cc37896de1664857ac156071aab539',
               '5f2784549c848af15567089a5ba45f84ba3e00dea17a4e400af9eb5babbc4b0a',
+              'aeeab2318d2b5b01a45da3adbc86b00a2e4689c42e03f5142c55576783a67782',
           ):
               raise SystemExit('native_observer_recipe_changed')
           print(slot)

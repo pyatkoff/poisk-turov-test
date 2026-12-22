@@ -111,7 +111,6 @@ COVERAGE_TOOLS = {
     'tests/hotel-coverage-smoke.php',
 }
 COVERAGE_RELEASE = COVERAGE_TOOLS | {
-    'tests/hotel_monitor_release_test.py',
     'scripts/deploy/read_hotel_window.php',
     '.github/workflows/price-native-observer-2115.yml',
     '.github/workflows/collect-anytour-tours.yml',

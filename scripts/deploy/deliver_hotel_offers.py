@@ -22,11 +22,11 @@ PREVIOUS_FILES = {
 }
 CORE_TARGETS = {'hotel-offers-core-update':REVIEWED_CORE, 'hotel-offers-core-rollback':PREVIOUS_CORE}
 COLLECTOR = 'top500-daily-collector-v1.php'
-COVERAGE_BASE_SHA = '186d79e91c204929cc1e619ecd696e40a91cdb8d'
-PREVIOUS_COLLECTOR = '6e5a727add866f285104294ab0f226ab0e6d71f07325bc150d6bc6caa01bc46e'
-REVIEWED_COLLECTOR = '099219eb694be5af1e5f39fa3c67cae690d7e701ae0baffea7767ede1f52f7b6'
+COVERAGE_BASE_SHA = '82688a18e98e49146e5cf8ee4c2df5ad48a1e81c'
+PREVIOUS_COLLECTOR = '099219eb694be5af1e5f39fa3c67cae690d7e701ae0baffea7767ede1f52f7b6'
+REVIEWED_COLLECTOR = 'e5f2b05664e8e42ff0114a1e5ba4f50153afc6e39b04727a324a213ed9daace3'
 WINDOW_AUDIT = 'hotel-offers-coverage-audit'
-WINDOW_PIN = 'd4f723a9beb163d4b2134608205dcbbe2ca032719feeb859027f68009728fc35'
+WINDOW_PIN = '9effe346285819cf79090fe9ad8c0200610ac08bdea92825982d1bfbc5156c6b'
 COVERAGE_TARGETS = {'hotel-offers-coverage-update': REVIEWED_COLLECTOR,
                     'hotel-offers-coverage-rollback': PREVIOUS_COLLECTOR}
 PLANNERS = ('top500-monthly-plan-v1.php','published-hotels-monitor-v1.php')
@@ -208,12 +208,27 @@ def coverage_receipt(mode, release, lines):
 
 
 def window_receipt(lines):
-    # Never forward raw output from SSH, including PHP/SQL diagnostics.
+    # The first line is the original fixed window. A seven-day expiry has
+    # exactly one spelling. Never forward diagnostics received over SSH.
+    reason = 'invalid_window_receipt'
+    need(len(lines)==2 and len('\n'.join(lines))+1<=1024, reason)
     integer = r'(?:0|[1-9][0-9]{0,9})'
     error = r'(?:none|timeout|http_[1-5][0-9]{2}|transport|bad_shape|storage|no_search|auth|unknown)'
     row = ','.join([r'(?:started|success|empty|timeout|failure)',r'[1-9][0-9]{9}',integer,'[01]',integer,integer,error])
-    need(len(lines)==1 and re.fullmatch('HOTEL_WINDOW_OK current='+row+' previous=(?:none|'+row+') same=[01]',
-                                       lines[0]), 'invalid_window_receipt')
+    need(lines[0]=='HOTEL_WINDOW_OK current=none previous=none same=0'
+         or re.fullmatch('HOTEL_WINDOW_OK current='+row+' previous=(?:none|'+row+') same=[01]',lines[0]), reason)
+    pin = '08971b9b2b7dcb23a313a3b6fe9e2c3e442d7e74eef8155f6fab47eacc2ef2c1'
+    count = r'(0|[1-9][0-9]{0,3})'
+    match = re.fullmatch('HOTEL_SINGLE_OK cohort='+pin+r' attempts=(0|[1-9][0-9]{0,4})'
+                         r' status=([NSERFT]{239}) price=([012]{239}) other='+','.join([count]*7),lines[1])
+    need(match,reason)
+    attempts, statuses, prices, *counts = match.groups()
+    success, empty, running, failed, timeout, ever, fresh = map(int,counts)
+    other = success+empty+running+failed+timeout
+    hotels = 239-statuses.count('N')+other
+    need(fresh<=ever<=other<=1091 and hotels<=int(attempts)<=20000
+         and bool(hotels)==bool(int(attempts))
+         and all(p=='0' for c,p in zip(statuses,prices) if c=='N'),reason)
 
 
 def main():
@@ -243,10 +258,12 @@ def main():
                   '--jq','.object.sha']).decode().strip()==sha,'stale_main')
         result=subprocess.run(args,input=payload,capture_output=True,timeout=40 if mode==WINDOW_AUDIT else 970)
         if mode==WINDOW_AUDIT:
-            need(result.returncode==0 and len(result.stdout)<=256, 'window_read_failed')
+            need(result.returncode==0 and len(result.stdout)<=1024
+                 and result.stdout.endswith(b'\n') and result.stdout.count(b'\n')==2
+                 and b'\r' not in result.stdout, 'window_read_failed')
             lines=result.stdout.decode('ascii').splitlines()
             window_receipt(lines)
-            print(lines[0],'reader='+release,'source='+sha,sep='\n',flush=True)
+            print(*lines,'reader='+release,'source='+sha,sep='\n',flush=True)
             return
         if mode=='hotel-offers-monitor' and b'\n' in result.stdout:
             plan, result.stdout = result.stdout.split(b'\n',1)

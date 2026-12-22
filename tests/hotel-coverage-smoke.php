@@ -167,4 +167,84 @@ for ($run=0;$run<180;++$run) {
         unset($original[$target['target_key']]);
     }
 }
+// A completed group may omit one or more hotels. The single queue uses the entire
+// calendar, does not claim monthly coverage and must never be repacked with groups.
+$clock=1797940800;
+$batch=array_merge([80955,126417],range(1,28));
+$jan=cohort(901,$batch,'2027-01',0,1,16);
+$jan['date_from']='2027-01-22'; $jan['date_to']='2027-01-28';
+$feb=cohort(902,$batch,'2027-02',0,1,16);
+$calendar=['date_from'=>'2026-12-23','targets'=>[$feb,$jan,cohort(903,[29],city:2)]];
+$gaps=array_fill_keys(array_diff($batch,[28]),true);
+$complete=['target_key'=>$jan['target_key'],'status'=>'success','finished_epoch'=>$clock-60,'id'=>99];
+$singles=top500_single_targets($calendar,$batch,$gaps,[],[$complete],[],$clock,100);
+coverage_test(count($singles)===10 && count(top500_coverage_ids($singles,$gaps))===9,'one comparison, nine gaps');
+$byId=[];
+foreach ($singles as $single) {
+    $id=$single['hotel_ids'][0];
+    $byId[$id]=$single;
+    $params=v2_top500_target_search_params($single);
+    coverage_test(count($single['_logical_targets'])===1 && $params['hotelIds']===[$id]
+        && $params['departureId']===1 && $params['countryId']===16
+        && $params['adults']===2 && $params['currency']==='RUB'
+        && $params['nightsFrom']===5 && $params['nightsTo']===14
+        && $single['target_key']==="single:$id:1:16:2027-01-22:2027-01-28",'one trusted request');
+}
+coverage_test(count($byId)===10 && isset($byId[80955],$byId[126417],$byId[28]),'paired omissions and comparison');
+coverage_test(top500_single_targets($calendar,[],$gaps,[],[],[],$clock,100)===[],'catalogue required');
+coverage_test(top500_single_targets($calendar,$batch,$gaps,[],[],[],$clock,100,true)===[],'no fresh resume-only');
+coverage_test(top500_single_targets($calendar,$batch,$gaps,[],[],[],$clock,9)===[],'small budget');
+$match=$byId[80955];
+$attempt=['target_key'=>$match['target_key'],'status'=>'timeout','search_id'=>431,'id'=>111,
+    'started_epoch'=>$clock-1800,'finished_epoch'=>$clock-120,'observations_written'=>0];
+$one=static fn(array $attempts, bool $resumeOnly=false, array $groups=[], array $gap=[80955=>true])=>
+    top500_single_targets($calendar,[80955],$gap,[],$attempts,$groups,$clock,100,$resumeOnly);
+foreach ([true,false] as $resumeOnly) {
+    $again=$one([$attempt],$resumeOnly,[],[]);
+    coverage_test(count($again)===1 && $again[0]['resume_search_id']===431 && $again[0]['resume_attempt_id']===111,
+        'keep pending search even if a partial has a price');
+}
+coverage_test(!$one([['status'=>'started','search_id'=>null]+$attempt]),'uncertain start cooldown');
+coverage_test(!$one([['status'=>'failure']+$attempt]),'failure cooldown');
+coverage_test(!$one([['status'=>'empty']+$attempt]),'do not retry a fresh miss');
+$stale=['status'=>'empty','finished_epoch'=>$clock-90000,'started_epoch'=>$clock-90100]+$attempt;
+coverage_test($one([$stale])[0]['date_from']===$feb['date_from'],'rotate empty to another week');
+$hit=['status'=>'success','observations_written'=>5]+$stale;
+coverage_test($one([$hit],false,[],[])[0]['date_from']===$jan['date_from'],'refresh a previously productive week');
+$gone=['status'=>'failure','error_text'=>'Tourvisor HTTP 410 after 1 attempt(s)','finished_epoch'=>$clock-1200]+$attempt;
+coverage_test(!$one([$gone],true) && $one([$gone])[0]['resume_search_id']===null,'expired search cannot resume');
+coverage_test($one([],false,[['hotel_ids'=>[80955]]+$jan])[0]['date_from']===$feb['date_from'],'avoid duplicate standalone group');
+$normal=array_fill(0,100,$jan);
+foreach ([0,3,95,100] as $retained) {
+    $groups=$normal;
+    for ($i=0;$i<$retained;++$i) $groups[$i]['resume_search_id']=$i+1;
+    $pass=top500_with_singles($groups,$singles,100);
+    coverage_test(count($pass)===100 && array_slice($pass,0,$retained)===array_slice($groups,0,$retained)
+        && count(array_filter($pass,fn($t)=>str_starts_with($t['target_key'],'monthly:')))>=90,'budget and priority');
+}
+$tour=['date'=>'2027-01-22','id'=>'a','nights'=>6,'price'=>10000,'currency'=>'RUB','meal'=>['id'=>7],
+    'adults'=>2,'childs'=>0,'roomType'=>'DBL'];
+$invalid=[];
+foreach (['date'=>'2027-01-29','nights'=>15,'currency'=>'EUR','meal'=>99,'adults'=>1,'childs'=>1,
+    'roomType'=>' ','id'=>'','price'=>0] as $key=>$value) $invalid[]=[$key=>$value]+$tour;
+$room=['id'=>80955,'country'=>16,'tours'=>[$tour]];
+coverage_test(top500_single_rows($match,[['id'=>126417]+$room,['country'=>17]+$room,
+    array_replace($room,['tours'=>[...$invalid,$tour]])])===[$room],'exclude other hotels, countries, products and parties');
+
+// Traverse a stable missing roster with no network. Never starve the last ID.
+$roster=array_slice(v2_offers_catalogue_monitor_ids(),0,239);
+$targets=[];
+foreach (array_chunk($roster,30) as $i=>$part) $targets[]=cohort(1000+$i,$part);
+$history=$tried=[];
+for ($hour=0;$hour<24;++$hour) {
+    $stamp=$clock+$hour*3600;
+    $list=top500_single_targets(['targets'=>$targets,'date_from'=>'2026-12-23'],$roster,
+        array_flip($roster),[],$history,[],$stamp,100);
+    foreach ($list as $item) {
+        $tried[$item['hotel_ids'][0]]=true;
+        $history[]=['id'=>count($history)+1,'status'=>'empty','started_epoch'=>$stamp,
+            'finished_epoch'=>$stamp+1,'target_key'=>$item['target_key']];
+    }
+}
+coverage_test(count($tried)===239 && count($history)===239,'full first pass without repeated empty windows');
 echo "HOTEL_COVERAGE_PLAN_OK checks=$checks catalogue=1330 supplier_requests=0 writes=0\n";
