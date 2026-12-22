@@ -200,8 +200,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = '5945663087e91e56938a0638a1aededcc6095f221b977ae9f112ac3593d22858'
-        self.assertEqual(source.count('ref: 5bdd9dfa52c0db92b8859d8d2ee12ef6731f55ed'), 2)
+        expected = '004ed6f55dd84ed69bc424cd83fd7db8d9cd9d0f9bfa3e4fbaddcc2ea316ef76'
+        self.assertEqual(source.count('ref: 4295a13020ed1c1603d80e32e8a72f9c2ef116aa'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -252,6 +252,7 @@ class ExistingCollectorHook(unittest.TestCase):
             '4ddc6b868551a992dfefcb9a14e04ab8d0d254e4f0862de2338a482b2ea4a6ea',
             '8a37d136258c39e49a274d1530c2e3d2d4f0d12692e766ab88a8dab42a977c80',
             '5945663087e91e56938a0638a1aededcc6095f221b977ae9f112ac3593d22858',
+            '004ed6f55dd84ed69bc424cd83fd7db8d9cd9d0f9bfa3e4fbaddcc2ea316ef76',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -1124,7 +1125,7 @@ class NativeWindowRouting(unittest.TestCase):
     def test_native_minima_are_bound_and_cannot_recollect_or_publish(self):
         now = int(datetime.now(timezone.utc).timestamp())
         sha, grant = 'c' * 64, 'd' * 64
-        earlier = '4ddc6b868551a992dfefcb9a14e04ab8d0d254e4f0862de2338a482b2ea4a6ea'
+        earlier = '5945663087e91e56938a0638a1aededcc6095f221b977ae9f112ac3593d22858'
         doc = dict(workflow_sha=self.head, policy_sha256=grant, bundle_sha256=self.bundle,
                    receipt_sha256=self.receipt, snapshot_sha256=sha, records=1043,
                    offers=312, unread=10, calculation_ms=38909)
@@ -1221,7 +1222,7 @@ class NativeWindowRouting(unittest.TestCase):
 
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = '5945663087e91e56938a0638a1aededcc6095f221b977ae9f112ac3593d22858'
+    bundle = '004ed6f55dd84ed69bc424cd83fd7db8d9cd9d0f9bfa3e4fbaddcc2ea316ef76'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -2027,6 +2028,11 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         collector = hashlib.sha256((ROOT / 'v2/data/top500-daily-collector-v1.php').read_bytes()).hexdigest()
         previous_collector = '9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5'
         self.assertNotEqual(collector, previous_collector)
+        verify(False, recipe=source.replace(collector, previous_collector))
+        verify(False, recipe=source.replace(collector, '6e5a727add866f285104294ab0f226ab0e6d71f07325bc150d6bc6caa01bc46e'))
+        source = source.replace(new_line, '')
+        verify(True, recipe=source)
+        new_line, = [line for line in source.splitlines(keepends=True) if '5945663087e91e56938a0638a1aededcc6095f221b977ae9f112ac3593d22858' in line]
         installed = '6e5a727add866f285104294ab0f226ab0e6d71f07325bc150d6bc6caa01bc46e'
         self.assertNotEqual(collector, installed)
         verify(True, recipe=source.replace(collector, installed))
@@ -2263,7 +2269,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = '4ddc6b868551a992dfefcb9a14e04ab8d0d254e4f0862de2338a482b2ea4a6ea'
+        prior = '5945663087e91e56938a0638a1aededcc6095f221b977ae9f112ac3593d22858'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)
