@@ -1524,6 +1524,54 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             for name in ('tools','.github'):
                 check(False,{'git/trees/'+side:dict(root,sha=side,tree=changed(name,'b'*40))},command)
 
+
+        # #2221 ships an inactive feed reader. Both QA inputs must retain
+        # its complete tools tree. Activating or replacing the reader is separate.
+        candidate = '7c3fec6bea9d4f4ac7a9e897cfa544daa85a3c11'
+        reader_tree = 'bb763e9460f1cb6feb5d292fc122e107929b97f7'
+        reader_parts = dict(ai='4f2a7f265813cba4a6676ebad39c3b50888a928a',
+                            resources='9cc6cf03bbc7065ab2a76e5f6a172886959483f3',
+                            services='0e96c308ed8c43a6e28db7424896bf0e872ec5c3',
+                            tools='877fee183dc5af909d0215076d9f9ce477684afa')
+        baseline = [dict(x,sha=reader_parts.get(x['path'],x['sha'])) for x in rows]
+        baseline.append(dict(path='feed',mode='040000',type='tree',sha='bb901f364638422da0399b00d1173f0541927ff3'))
+        reader = dict(commit,sha=candidate,tree=dict(sha=reader_tree),
+                      parents=[dict(sha='c68cdfdb9137e8380bff2b3a7bb0b97c20888b49'),
+                               dict(sha='4f4b74354ae27cbcaecd693c3f85cf242dabc79a')])
+        active = {'git/commits/'+candidate:reader}
+        for key in (candidate,reader_tree,branch):
+            active['git/trees/'+key] = dict(root,sha=key,tree=baseline)
+        pair = f'verify_workspace_tree {candidate} {candidate} && verify_workspace_tree {branch} {candidate}'
+        check(True,active,pair)
+        check(True,active,'verify_app_observer_tree '+candidate)
+        check(False,{**active,'git/trees/'+branch:data['git/trees/'+branch]},pair)
+        check(False,{**active,'git/commits/'+candidate:dict(reader,verification=dict(verified=False))},
+              'verify_ui_contract '+candidate)
+        for area in ('feed','tools','.github','resources','migrations','manager3'):
+            variant = [dict(x,sha='3'*40) if x['path']==area else x for x in baseline]
+            patch = {**active,'git/commits/'+later:successor,
+                     'git/trees/'+changed_tree:dict(root,sha=changed_tree,tree=variant)}
+            check(area=='manager3',patch,'verify_ui_contract '+later)
+
+        # Installed MAX feed and Ghost migration. QA cannot mix the tools
+        # of one release with the workflows or feed of another.
+        installed = '6bc784237da1c6872a1ac940b259bfd7f42c207b'
+        deployed = '1cb6877a3ee9cc57fab7c1416989c0265e19c9cb'
+        parts = {'.github': '833c52b9059c24012c7541d72154d0fd78c3d6d4', 'feed': '4161ba2af7dc1231b1b43d9f61d49817cd48a19e', 'migrations': 'd30708bba527ef2f5531dce1421fc3b4d96ced20', 'services': 'fb453828a7af6f2ffbaaafee5acc7b3dc6346356', 'tools': 'e4a56d0eaa79a5374dfd06a7b62c81596f051d39'}
+        live = [dict(x,sha=parts.get(x['path'],x['sha'])) for x in baseline]
+        fixture = {'git/commits/'+installed:dict(reader,sha=installed,tree=dict(sha=deployed))}
+        for key in (installed,deployed,branch):
+            fixture['git/trees/'+key] = dict(root,sha=key,tree=live)
+        pair = f'verify_workspace_tree {installed} {installed} && verify_workspace_tree {branch} {installed}'
+        check(True,fixture,pair)
+        check(True,fixture,'verify_app_observer_tree '+installed)
+        for area in (*parts,'manager3'):
+            variant = [dict(x,sha='3'*40) if x['path']==area else x for x in live]
+            patch = {**fixture,'git/commits/'+later:successor,
+                     'git/trees/'+changed_tree:dict(root,sha=changed_tree,tree=variant)}
+            check(area=='manager3',patch,'verify_ui_contract '+later)
+        check(False,{**fixture,'git/trees/'+branch:active['git/trees/'+branch]},pair)
+
         prepare = dict(id=201, name='prepare', run_id=102, head_sha=ref, head_branch='main',
                        run_attempt=1, status='completed', conclusion='success')
         step = dict(number=4, name='Recheck Manager3 admission before server access', status='in_progress', conclusion=None)
@@ -1539,6 +1587,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         head = {'ai':'6'*40, 'services':'7'*40}
         names = {'ai':['ManagerDraftClient.php','Other.php'],
                  'services':['GhostEventsQualityReader.php','ManagerAiDraftService.php',
+                             'ManagerAiDraftReferenceContext.php','ManagerGhostTriggerLatency.php',
                              'ManagerPreparedReplyService.php','ManagerRequestHotelFocus.php',
                              'ManagerRequestProfile.php','TourConsultationPolicy.php','ChannelPostRegistryService.php']}
         changed_root = [dict(v,sha=head.get(v['path'],v['sha'])) for v in rows]
@@ -1564,6 +1613,30 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         for area in ('tools','.github','migrations'):
             altered = [dict(v,sha='8'*40) if v['path']==area else v for v in changed_root]
             check(False,{**scoped,'git/trees/'+changed_tree:dict(root,sha=changed_tree,tree=altered)},command)
+
+        # Neither direction may mix QA images. A switch on the new base
+        # must block the same way, even with compatible UI-only changes.
+        check(False,active,f'verify_workspace_tree {ref} {ref} && verify_workspace_tree {branch} {ref}')
+        for status,accepted in ((ready,True),(busy,False),(dict(ready,run_attempt=2),False)):
+            pair_jobs = [dict(job,head_sha=candidate) for job in (prepare,status)]
+            check(accepted,{**active,jobs:dict(total_count=2,jobs=pair_jobs)},
+                  'manager3_outside_switch 102 '+candidate)
+
+        reader_scoped = {**active,**scoped}
+        for area in names:
+            reader_scoped['git/trees/'+reader_parts[area]] = dict(scoped['git/trees/'+roots[area]],
+                                                                   sha=reader_parts[area])
+        evolved = [dict(v,sha=head.get(v['path'],v['sha'])) for v in baseline]
+        reader_scoped['git/trees/'+changed_tree] = dict(root,sha=changed_tree,tree=evolved)
+        reader_scoped['git/commits/'+later] = dict(successor,parents=[dict(sha=candidate),dict(sha=branch)])
+        check(True,reader_scoped,command)
+        key = 'git/trees/'+head['services']
+        for name in ('ManagerAiDraftReferenceContext.php','ManagerGhostTriggerLatency.php'):
+            without = [v for v in reader_scoped[key]['tree'] if v['path']!=name]
+            check(False,{**reader_scoped,key:dict(reader_scoped[key],tree=without)},command)
+        registry = [dict(v,sha='f'*40) if v['path']=='ChannelPostRegistryService.php' else v
+                    for v in reader_scoped[key]['tree']]
+        check(False,{**reader_scoped,key:dict(reader_scoped[key],tree=registry)},command)
 
     def test_manager3_overlap_excludes_the_server_switch(self):
         # Original run 50566948453, replayed at each phase without any remote call.
