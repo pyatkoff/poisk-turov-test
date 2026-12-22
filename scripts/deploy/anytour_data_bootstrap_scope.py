@@ -103,12 +103,10 @@ COVERAGE_TOOLS = {
     'tests/hotel-coverage-smoke.php',
 }
 COVERAGE_RELEASE = COVERAGE_TOOLS | {
-    '.github/workflows/bootstrap-anytour-data.yml',
     '.github/workflows/price-native-observer-2115.yml',
     '.github/workflows/collect-anytour-tours.yml',
     'scripts/deploy/anytour_data_bootstrap_scope.py',
     'scripts/deploy/deliver_hotel_offers.py',
-    'tests/hotel_monitor_release_test.py',
     'tests/monitor_price_hook_workflow_test.py',
     'v2/data/top500-daily-collector-v1.php',
 }

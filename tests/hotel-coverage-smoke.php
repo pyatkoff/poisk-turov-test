@@ -22,6 +22,18 @@ $strict=top500_eligible_filter(2,true);
 coverage_test(str_contains($strict,v2_hmp_eligible_where(2)) && str_contains($strict,"TRIM(o.room_type)<>''")
     && str_contains($strict,"TRIM(o.tour_id)<>''") && substr_count($strict,'?')===5, 'exact public terms');
 coverage_test(top500_eligible_filter(1,false)===v2_hmp_eligible_where(1),'legacy eligibility');
+foreach ([1,10,24] as $n) {
+    $sql=top500_price_presence_sql($n);
+    coverage_test(substr_count($sql,'LIMIT 1')===$n && substr_count($sql,'?')===4*$n
+        && substr_count($sql,'UNION ALL')===$n-1 && substr_count($sql,'FORCE INDEX (idx_price_segment)')===$n,
+        'bounded one result per hotel');
+    coverage_test(str_contains($sql,str_replace('o.nights BETWEEN 5 AND 14','o.nights IN (5,6,7,8,9,10,11,12,13,14)',
+        top500_eligible_filter(1,true))), 'same scope and strict lifetime');
+}
+foreach ([0,25] as $n) {
+    try {top500_price_presence_sql($n);throw new LogicException('invalid presence group');}
+    catch (InvalidArgumentException $expected) {++$checks;}
+}
 $missing=array_fill_keys([265,69179,24744,59604,109335],true);
 $hints=[69179=>['2027-05-07'=>'2026-12-16 13:15:00'],24744=>['2027-03-08'=>'2026-12-01 10:00:00']];
 $targets=[cohort(0,[143]),cohort(1,[228]),cohort(2,[265,69179,24744], '2027-03',5,2),
