@@ -105,13 +105,14 @@ verify_2207_tree() {
   fi
   reviewed_2207[$ref]=1
 }
-# Compare both sides as complete ordinary blob lists. Only these seven
+# Compare both sides as complete ordinary blob lists. Only these nine
 # Manager implementation bodies may vary. Every other name, object, mode
 # and type (including the entire PRICE runtime) remains fixed.
 manager_php_inventory() {
   gh api "repos/$app/git/trees/$2" | jq -sce --arg area "$1" --arg tree "$2" '
     (if $area=="ai" then ["ManagerDraftClient.php"]
      else ["GhostEventsQualityReader.php","ManagerAiDraftService.php",
+       "ManagerAiDraftReferenceContext.php","ManagerGhostTriggerLatency.php",
        "ManagerPreparedReplyService.php","ManagerRequestHotelFocus.php",
        "ManagerRequestProfile.php","TourConsultationPolicy.php"] end) as $allowed
     | select(length==1) | .[0] | select(.sha==$tree and .truncated==false and (.tree|type=="array"))
@@ -133,7 +134,7 @@ ui_root_inventory() {
 }
 verify_manager_scope() {
   local baseline changes area before after prior current
-  baseline="$(ui_root_inventory 982e88f79fa5321532b62ee4c8ba34fba191504c)" || return 1
+  baseline="$(ui_root_inventory "$3")" || return 1
   [[ "$(printf '%s\n' "$baseline" | sha256sum | cut -d' ' -f1)" == "$2" ]] || return 1
   changes="$(jq -enr --argjson old "$baseline" --argjson new "$1" '
     def scoped: (.[0]|IN("ai","services")) and .[1]=="tree" and .[2]=="040000";
@@ -152,7 +153,7 @@ verify_manager_scope() {
 # plus the narrow Manager PHP scope above.
 # Bind every other root object (including .github, tools, services, config,
 # migrations and JS resolution paths) by name, type, mode and Git object.
-# #2216 tree 982e88f79fa5321532b62ee4c8ba34fba191504c is the reviewed image.
+# #2216, #2221 and #2225 have distinct reviewed roots and QA tools.
 # No mutable run, step, clock or permission is cached.
 verify_ui_contract() {
   local ref="$1" tree proof
@@ -165,10 +166,25 @@ verify_ui_contract() {
       and (.parents[0].sha!=.parents[1].sha) and (.tree.sha|oid))
     | .tree.sha')" || return 1
   local expected=db2e8764f1490962c52b2dd6bbbefeaebb41d0d44f5436c793f9d4a8aa8e1fdd
+  local anchor=982e88f79fa5321532b62ee4c8ba34fba191504c tools
   proof="$(ui_root_inventory "$tree")" || return 1
+  # The tree of tools selects one entire reviewed root. #2221 includes
+  # the inactive reader only. Activating feed/.htaccess changes this proof.
+  tools="$(jq -er '[.[] | select(.[0]=="tools" and .[1]=="tree" and .[2]=="040000") | .[3]]
+    | select(length==1) | .[0]' <<< "$proof")" || return 1
+  case "$tools" in
+    081a62250eb3f4817a9d5bd54ab92c7540275645) ;;
+    877fee183dc5af909d0215076d9f9ce477684afa)
+      anchor=bb763e9460f1cb6feb5d292fc122e107929b97f7
+      expected=4632a471d39274467d432310c5b5c4b3576165192076afef57ff0c693f197796 ;;
+    e4a56d0eaa79a5374dfd06a7b62c81596f051d39)
+      anchor=1cb6877a3ee9cc57fab7c1416989c0265e19c9cb
+      expected=0d399a12a9834aac2c308a24845db0adfa0a2965c94ca7b9b51d9156d55e8309 ;;
+    *) return 1 ;;
+  esac
   [[ "$(printf '%s\n' "$proof" | sha256sum | cut -d' ' -f1)" == "$expected" ]] ||
-    verify_manager_scope "$proof" "$expected" || return 1
-  verified_ui[$ref]=1
+    verify_manager_scope "$proof" "$expected" "$anchor" || return 1
+  verified_ui[$ref]="$tools"
 }
 verify_app_observer_tree() {
   local sha="$1" reference=4f02e22da0dc7528a08e77fd1c7c24baa098ec66
@@ -336,7 +352,10 @@ verify_workspace_tree() {
     tools=634501d649c4dcd2e143fd58118a00d7c56ed48e
   elif verify_ui_contract "$base"; then
     github=c67e6c43d761c309c61b3c3be989bae9d841cad8
-    tools=081a62250eb3f4817a9d5bd54ab92c7540275645
+    tools="${verified_ui[$base]}"
+    if [[ "$tools" == e4a56d0eaa79a5374dfd06a7b62c81596f051d39 ]]; then
+      github=833c52b9059c24012c7541d72154d0fd78c3d6d4
+    fi
   fi
   [[ -z "${workspace_trees[$tools:$ref]:-}" ]] || return 0
   gh api "repos/$app/git/trees/$ref" | jq -e --arg ref "$ref" --arg tools "$tools" --arg github "$github" '
