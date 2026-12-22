@@ -121,6 +121,14 @@ manager_php_inventory() {
         and (.path|type=="string" and length>0 and (contains("/")|not))
         and (.sha|type=="string" and length==40 and test("^[0-9a-f]{40}$"))))
     | select(($allowed-map(.path))==[])
+    # #2230: only the reviewed pair of regular Ghost presentation files
+    # has the same PRICE contract as the preceding reader.
+    | if $area=="services" and any(.[]; .path=="ManagerGhostReviewDisplay.php") then
+        select(any(.[]; .path=="ManagerGhostReviewDisplay.php" and .sha=="3f861d06bfe522bcf18f02a1885a46e3273364c8"))
+        | select(any(.[]; .path=="ManagerGhostReviewSource.php" and .sha=="46cd8d1285cfb92efa3423dc63869d43cbb047aa"))
+        | map(select(.path!="ManagerGhostReviewDisplay.php"))
+        | map(if .path=="ManagerGhostReviewSource.php" then .sha="018155467456cad416601f4004c8e75aed73a442" else . end)
+      else . end
     | map([.path,(if (.path as $name | $allowed | index($name))!=null then null else .sha end)]) | sort'
 }
 ui_root_inventory() {

@@ -1632,6 +1632,17 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         reader_scoped['git/commits/'+later] = dict(successor,parents=[dict(sha=candidate),dict(sha=branch)])
         check(True,reader_scoped,command)
         key = 'git/trees/'+head['services']
+        source = dict(path='ManagerGhostReviewSource.php',mode='100644',type='blob',
+                      sha='018155467456cad416601f4004c8e75aed73a442')
+        display = dict(source,path='ManagerGhostReviewDisplay.php',sha='3f861d06bfe522bcf18f02a1885a46e3273364c8')
+        newer = dict(source,sha='46cd8d1285cfb92efa3423dc63869d43cbb047aa')
+        original = 'git/trees/'+reader_parts['services']
+        base_doc = reader_scoped[original]
+        for additions,ok in (([newer,display],True),([newer],False),([source,display],False),
+                             ([newer,dict(display,mode='120000')],False),([newer,dict(display,sha='a'*40)],False)):
+            candidate_doc = reader_scoped[key]
+            check(ok,{**reader_scoped,original:dict(base_doc,tree=base_doc['tree']+[source]),
+                      key:dict(candidate_doc,tree=candidate_doc['tree']+additions)},command)
         for name in ('ManagerAiDraftReferenceContext.php','ManagerGhostTriggerLatency.php'):
             without = [v for v in reader_scoped[key]['tree'] if v['path']!=name]
             check(False,{**reader_scoped,key:dict(reader_scoped[key],tree=without)},command)
