@@ -46,6 +46,59 @@ def source(mode):
 
 
 class FixedWindow(unittest.TestCase):
+    def test_singles_seven_day_receipt_and_private_fields(self):
+        code="""require 'scripts/deploy/read_hotel_window.php';
+        $row=['id'=>99,'target_key'=>'single:265:1:16:2027-01-22:2027-01-28','departure_id'=>1,'country_id'=>16,
+              'region_id'=>null,'hotel_ids_json'=>'[265]','date_from'=>'2027-01-22','date_to'=>'2027-01-28',
+              'nights_from'=>5,'nights_to'=>14,'status'=>'failure','search_id'=>123987,'rows_received'=>0,
+              'observations_written'=>0,'error_text'=>'private message','proof'=>0,
+              'started_epoch'=>1800000001,'finished_epoch'=>1800003601,'now_epoch'=>1800004000];
+        $older=['id'=>98,'status'=>'success','rows_received'=>1,'observations_written'=>5,
+                'started_epoch'=>1799990000,'finished_epoch'=>1799990300,'search_id'=>123986,'proof'=>2]+$row;
+        $second=['id'=>97,'status'=>'empty','hotel_ids_json'=>'[269]','search_id'=>123985,
+                 'target_key'=>'single:269:1:16:2027-01-22:2027-01-28']+$row;
+        $partial=['id'=>96,'hotel_ids_json'=>'[302]','status'=>'timeout','proof'=>1,'search_id'=>123984,
+                  'target_key'=>'single:302:1:16:2027-01-22:2027-01-28']+$older;
+        $other=['id'=>95,'hotel_ids_json'=>'[104973]','search_id'=>123983,
+                'target_key'=>'single:104973:1:16:2027-01-22:2027-01-28']+$older;
+        echo hw_format([]),PHP_EOL,hw_single_format([$row,$older,$second,$partial,$other]),PHP_EOL;
+        echo hw_single_format([]),PHP_EOL;
+        foreach (['date_from'=>'2027-01-21','hotel_ids_json'=>'[265,269]','country_id'=>3,'target_key'=>'other',
+                  'nights_from'=>6,'status'=>'invalid','started_epoch'=>1799399199,'proof'=>1,'region_id'=>2,
+                  'finished_epoch'=>1800004001,'departure_id'=>2] as $name=>$value) {
+            try { hw_single_format([[$name=>$value]+$row]);exit(2); } catch (RuntimeException $expected) {}
+        }
+        foreach ([[$older,$row],[$row,$row],array_fill(0,20001,$row)] as $bad) {
+            try { hw_single_format($bad);exit(3); } catch (RuntimeException $expected) {}
+        }
+        foreach (["a.target_key LIKE 'single:%'","INTERVAL 7 DAY","INTERVAL 36 HOUR",
+                  'o.search_id=a.search_id','o.country_id=a.country_id','o.departure_date BETWEEN a.date_from AND a.date_to',
+                  'TRIM(o.room_type)','TRIM(o.tour_id)','LIMIT 20001'] as $fragment)
+            if (!str_contains(hw_single_sql(),$fragment)) exit(4);
+        echo json_encode(HW_SINGLE_IDS),PHP_EOL;"""
+        raw=subprocess.check_output(['php','-r',code],cwd=ROOT,text=True)
+        window,summary,none,ids=raw.splitlines()
+        self.assertEqual(window,'HOTEL_WINDOW_OK current=none previous=none same=0')
+        cohort=json.loads(ids)
+        self.assertEqual(cohort,sorted(set(cohort)))
+        self.assertEqual(len(cohort),239)
+        self.assertTrue(set(cohort).issubset(json.loads((DATA/'hotel-offers-ids-v1.json').read_text())))
+        self.assertIn('cohort='+sha(','.join(map(str,cohort)).encode()),summary)
+        self.assertIn('attempts=5 status=SET'+'N'*236+' price=201'+'0'*236+' other=1,0,0,0,0,1,1',summary)
+        self.assertNotIn('private',summary)
+        self.assertNotIn('12398',summary)
+        for line in (summary,none):
+            delivery.window_receipt([window,line])
+        for bad in (summary+' secret', summary.replace('cohort=0','cohort=1'),
+                    summary.replace('price=2010','price=2011'), summary.replace('price=201','price=901'),
+                    summary.replace('status=SET','status=SE'), summary.replace('attempts=5','attempts=3'),
+                    summary.replace('other=1','other=1092'), summary[:-1]+'2', none.replace('attempts=0','attempts=1')):
+            with self.assertRaises(delivery.Stop):
+                delivery.window_receipt([window,bad])
+        for bad in ([window],[window,summary,none],[window.replace('same=0','same=1'),summary]):
+            with self.assertRaises(delivery.Stop):
+                delivery.window_receipt(bad)
+
     def test_scoped_read_only_and_exact_owner(self):
         files=sorted(scope.WINDOW_RELEASE)
         self.assertEqual(len(files),5)
@@ -93,13 +146,14 @@ class FixedWindow(unittest.TestCase):
         }"""
         lines=subprocess.check_output(['php','-r',code],cwd=ROOT,text=True).splitlines()
         self.assertEqual(len(lines),2)
+        empty=subprocess.check_output(['php','-r',"require 'scripts/deploy/read_hotel_window.php'; echo hw_single_format([]);"],cwd=ROOT,text=True)
         for line in lines:
-            delivery.window_receipt([line])
+            delivery.window_receipt([line,empty])
             self.assertNotIn('12398',line)
             self.assertNotIn('sensitive',line)
         self.assertIn('http_404 previous=empty',lines[0])
         self.assertIn('unknown previous=none',lines[1])
-        for bad in (lines,[],[lines[0]+' secret'],[lines[0].replace('http_404','sensitive')]):
+        for bad in (lines,[],[lines[0]+' secret',empty],[lines[0].replace('http_404','sensitive'),empty]):
             with self.assertRaises(delivery.Stop):
                 delivery.window_receipt(bad)
 
@@ -107,7 +161,7 @@ class FixedWindow(unittest.TestCase):
 class Authorization(unittest.TestCase):
     def test_exact_package_only_and_no_push_install(self):
         files = sorted(scope.COVERAGE_RELEASE)
-        self.assertEqual(len(files),11)
+        self.assertEqual(len(files),10)
         self.assertEqual(scope.choose_scope('push',files)['mode'],'validate-only')
         for path in files:
             with self.assertRaises(scope.ScopeError):
@@ -124,7 +178,7 @@ class Authorization(unittest.TestCase):
         self.assertEqual(sha((DATA/COLLECTOR).read_bytes()), NEW)
         self.assertNotEqual(OLD, NEW)
         self.assertEqual(set(scope.COVERAGE_MODES),set(delivery.COVERAGE_TARGETS))
-        self.assertEqual(delivery.COVERAGE_BASE_SHA,'186d79e91c204929cc1e619ecd696e40a91cdb8d')
+        self.assertEqual(delivery.COVERAGE_BASE_SHA,'82688a18e98e49146e5cf8ee4c2df5ad48a1e81c')
 
     def test_dependency_proof_only_never_installs(self):
         files=sorted(scope.COVERAGE_LOCAL_PINS)

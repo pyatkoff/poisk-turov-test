@@ -63,7 +63,7 @@ function top500_daily_attempt_finish(PDO $pdo,int $id,string $status,?int $searc
 }
 function top500_monthly_attempts(PDO $pdo): array
 {
-    return $pdo->query("SELECT a.*,UNIX_TIMESTAMP(a.started_at) started_epoch,UNIX_TIMESTAMP(a.finished_at) finished_epoch FROM tour_matrix_collection_attempts a JOIN (SELECT target_key,MAX(id) id FROM tour_matrix_collection_attempts WHERE (target_key LIKE 'monthly:%' OR target_key LIKE 'page_gap:%') AND started_at>=DATE_SUB(NOW(),INTERVAL 7 DAY) GROUP BY target_key) last_attempt ON last_attempt.id=a.id")->fetchAll(PDO::FETCH_ASSOC)?:[];
+    return $pdo->query("SELECT a.*,UNIX_TIMESTAMP(a.started_at) started_epoch,UNIX_TIMESTAMP(a.finished_at) finished_epoch FROM tour_matrix_collection_attempts a JOIN (SELECT target_key,MAX(id) id FROM tour_matrix_collection_attempts WHERE (target_key LIKE 'monthly:%' OR target_key LIKE 'page_gap:%' OR target_key LIKE 'single:%') AND started_at>=DATE_SUB(NOW(),INTERVAL 7 DAY) GROUP BY target_key) last_attempt ON last_attempt.id=a.id")->fetchAll(PDO::FETCH_ASSOC)?:[];
 }
 
 // Bound the transaction to one logical target, never across supplier calls.
@@ -294,6 +294,129 @@ function top500_coverage_pass(array $hotels, array $pages, int $budget, int $res
     return array_slice(array_merge($first,$remaining),0,$budget);
 }
 
+/** A bounded exception to batch collection for gaps and a rotating price comparison.
+ * Derive every scope from the verified Moscow calendar, including groups still fresh.
+ * Keep independent attempts outside monthly coverage and outside the group packer. */
+function top500_single_targets(array $plan, array $catalogue, array $missing, array $hints,
+    array $attempts, array $groups, int $now, int $budget, bool $resumeOnly=false): array
+{
+    $limit=intdiv($budget,10);
+    if (!$limit || !$catalogue) return [];
+    $allowed=array_flip($catalogue);
+    $last=$seen=$productive=$standalone=[];
+    foreach ($attempts as $a) {
+        $key=$a['target_key'];
+        if (str_starts_with($key,'monthly:') && $a['status']==='success') $productive[$key]=true;
+        if (!str_starts_with($key,'single:')) continue;
+        $id=(int)explode(':',$key)[1];
+        if (!isset($allowed[$id])) continue;
+        $seen[$key]=$a;
+        if ((int)$a['id']>(int)($last[$id]['id']??0)) $last[$id]=$a;
+    }
+    foreach (array_slice($groups,0,$budget) as $group) {
+        if (count($group['hotel_ids'])===1 && $group['departure_id']===1) {
+            $standalone[$group['hotel_ids'][0]][$group['date_from']]=true;
+        }
+    }
+    $best=$ranks=[];
+    $anchor=(new DateTimeImmutable($plan['date_from']))->modify('+30 days')->format('Y-m-d');
+    foreach ($plan['targets'] as $group) {
+        if ($group['departure_id']!==1 || $group['criterion']!=='hotel_batch') continue;
+        $from=$group['date_from']; $to=$group['date_to']; $country=$group['country_id'];
+        $full=(int)substr($to,-2)-(int)substr($from,-2)===6;
+        foreach ($group['hotel_ids'] as $id) {
+            if (!isset($allowed[$id])) continue;
+            $key="single:$id:1:$country:$from:$to";
+            $prior=$last[$id]??null;
+            $pending=$prior && !in_array($prior['status'],['success','empty'],true);
+            if ($resumeOnly && !$pending) continue;
+            if ($prior && !$pending && (int)$prior['finished_epoch']>=$now-86400) continue;
+            if ($pending && (int)$prior['started_epoch']>=$now-21600 && $prior['target_key']!==$key) continue;
+            if (isset($standalone[$id][$from]) && !$pending) continue;
+            // First reproduce the two confirmed omissions from the 22 Dec paired search.
+            // No saved quotes. A new search is still required, only in the live calendar.
+            $paired=!$prior && $country===16 && $from==='2027-01-22' && $to==='2027-01-28'
+                && in_array($id,[80955,126417],true) && isset($missing[$id]);
+            $previous=$seen[$key]??null;
+            $hit=$prior && $prior['target_key']===$key && $prior['status']==='success'
+                && (int)$prior['observations_written']>0;
+            $signal='';
+            foreach ($hints[$id]??[] as $date=>$at) {
+                if ($date>=$from && $date<=$to) $signal=max($signal,$at);
+            }
+            // Refresh confirmed hits. Rotate completed misses to an untried week.
+            $rank=[$paired,$hit,!$previous,$signal,$full,isset($productive[$group['target_key']]),
+                $from>=$anchor,$from>=$anchor ? -(int)str_replace('-','',$from) : (int)str_replace('-','',$from)];
+            if (isset($ranks[$id]) && $ranks[$id]>=$rank) continue;
+            $ranks[$id]=$rank;
+            $best[$id]=array_replace($group,['target_key'=>$key,'hotel_ids'=>[$id]]);
+        }
+    }
+    $queue=v2_top500_monthly_queue(array_values($best),array_values($seen),$now);
+    $resume=$gaps=$refresh=$sample=[];
+    foreach ($queue['targets'] as $target) {
+        $id=$target['hotel_ids'][0];
+        $order=[!$ranks[$id][0],(int)($last[$id]['started_epoch']??0),$id];
+        $item=[$order,$target];
+        if ($target['resume_search_id']!==null) $resume[]=$item;
+        elseif ($resumeOnly) continue;
+        elseif (isset($missing[$id])) $gaps[]=$item;
+        elseif ($ranks[$id][1]) $refresh[]=$item;
+        else {
+            // Advance the comparison across the whole roster, beyond the seven-day attempt log.
+            $item[0][2]=($allowed[$id]+intdiv($now,3600))%count($catalogue);
+            $sample[]=$item;
+        }
+    }
+    sort($resume); sort($gaps); sort($refresh); sort($sample);
+    // Reserve one rotating comparison and up to one refresh. Unused slots revert to groups.
+    $chosen=array_slice(array_merge($resume,array_slice($refresh,0,1),array_slice($sample,0,1),$gaps),0,$limit);
+    $result=[];
+    foreach ($chosen as [, $target]) $result[]=v2_top500_execution_targets([$target],$resumeOnly)[0];
+    return $result;
+}
+
+/** Never displace a retained group. Start singles early enough to survive the wall-clock cap. */
+function top500_with_singles(array $groups, array $singles, int $budget): array
+{
+    $offset=0;
+    foreach ($groups as $group) {
+        if ($group['resume_search_id']===null) break;
+        ++$offset;
+    }
+    // A series of slow searches must not occupy the entire start of the pass.
+    $fresh=0;
+    foreach ($singles as $single) {
+        if ($single['resume_search_id']===null && ++$fresh>3) $offset+=4;
+        array_splice($groups,$offset++,0,[$single]);
+    }
+    return array_slice($groups,0,$budget);
+}
+
+function top500_single_rows(array $target, array $rows): array
+{
+    $result=[];
+    foreach ($rows as $hotel) {
+        if (!is_array($hotel) || !v2_top500_target_accepts_hotel($target,$hotel)) continue;
+        $tours=[];
+        foreach (is_array($hotel['tours']??null) ? $hotel['tours'] : [] as $tour) {
+            if (!is_array($tour)) continue;
+            $date=v2_price_observer_date($tour['date']??null)?->format('Y-m-d');
+            $nights=filter_var($tour['nights']??null,FILTER_VALIDATE_INT);
+            if (!$date || $date<$target['date_from'] || $date>$target['date_to'] || $nights<5 || $nights>14
+                || filter_var($tour['adults']??2,FILTER_VALIDATE_INT)!==2
+                || !in_array($tour['childs']??0,[0,'0',[]],true)
+                || ($tour['currency']??'RUB')!=='RUB' || !is_numeric($tour['price']??null) || $tour['price']<=0
+                || !in_array(v2_price_observer_id($tour['meal']??null),[2,3,4,5,7,9],true)
+                || trim((string)($tour['id']??$tour['tourId']??''))===''
+                || trim((string)($tour['roomType']??''))==='') continue;
+            $tours[]=$tour;
+        }
+        if ($tours) $result[]=array_replace($hotel,['tours'=>$tours]);
+    }
+    return $result;
+}
+
 /** Called only under the installer's read-only transaction. No search client or persistence. */
 function top500_coverage_review(PDO $pdo): array
 {
@@ -308,10 +431,13 @@ function top500_coverage_review(PDO $pdo): array
     $now=(int)$pdo->query('SELECT UNIX_TIMESTAMP()')->fetchColumn();
     $queue=v2_top500_monthly_queue($plan['targets'],$attempts,$now,24,$catalogue);
     $due=v2_top500_execution_targets($queue['targets']);
-    $eligible=top500_coverage_ids($due,$missing);
+    $eligible=$missing;
     $hints=top500_departure_hints($pdo,$eligible,$plan);
     $recovery=$eligible ? top500_expired_windows($pdo,$attempts,$now) : [];
     $pass=top500_coverage_pass($due,[],100,0,'',0,$eligible,$hints,$recovery);
+    $singles=top500_single_targets($plan,$catalogue,$missing,$hints,$attempts,$pass,$now,100);
+    $pass=top500_with_singles($pass,$singles,100);
+    $due=array_merge($due,$singles);
     $retained=0; $allowed=array_column($due,null,'target_key');
     foreach ($pass as $index=>$target) {
         $key=$target['target_key'];
@@ -356,7 +482,7 @@ try {
     if ($idleMinutes > 0) {
         $recent = $pdo->query("SELECT 1 FROM tour_matrix_collection_attempts
             WHERE status IN ('success','empty','timeout') AND criterion='hotel_batch'
-              AND target_key LIKE 'monthly:%'
+              AND (target_key LIKE 'monthly:%' OR target_key LIKE 'single:%')
               AND started_at >= DATE_SUB(NOW(),INTERVAL 7 HOUR)
               AND finished_at BETWEEN DATE_SUB(NOW(),INTERVAL $idleMinutes MINUTE) AND NOW()
             LIMIT 1")->fetchColumn();
@@ -392,6 +518,8 @@ try {
         if ($target['criterion'] !== 'hotel_batch') continue;
         foreach ($target['hotel_ids'] as $id) $idsByDeparture[$target['departure_id']][$id] = true;
     }
+    $singleMode=$catalogue && !$onlyCountry && $onlyMonth==='' && !$gapReserve && $months===12;
+    if ($singleMode && !$resumeOnly) $idsByDeparture[1]=($idsByDeparture[1]??[])+array_fill_keys($catalogue,true);
     $missingPrices = top500_missing_prices($pdo,$idsByDeparture,$plan,(bool)$catalogue);
     // Compatibility only for sites without the verified catalogue.
     // Missing Moscow prices identified by the 8 December PRICE publication audit.
@@ -437,6 +565,12 @@ try {
             $onlyMonth, $onlyCountry, $missingPrices, $publicationPriority, $feedGaps ? [1 => $feedGaps] : [],
         );
     }
+    $singles=[];
+    if ($singleMode) {
+        $singles=top500_single_targets($plan,$catalogue,$catalogueGaps,$signals??[],$attempts,$passTargets,
+            $now,$budget,$resumeOnly);
+        $passTargets=top500_with_singles($passTargets,$singles,$budget);
+    }
     $selectedFeedGaps = [];
     if ($feedGaps) {
         foreach ($passTargets as $target) {
@@ -446,7 +580,8 @@ try {
         }
     }
     echo 'TOP500_PRICE_GAPS '.json_encode(['departure_hotel_pairs_without_eligible_observation'=>array_sum(array_map('count',$missingPrices)),
-        'observation_window_hours'=>36,'within_due_hotel_batches'=>true,
+        'observation_window_hours'=>36,'within_due_hotel_batches'=>!$singleMode,
+        'single_selected'=>count(array_filter($passTargets,static fn($t)=>str_starts_with($t['target_key'],'single:'))),
         'catalogue_hotels_without_price'=>$catalogue ? count($catalogueGaps) : null,
         'catalogue_hotels_in_pass'=>$catalogue ? count(top500_coverage_ids($passTargets,$catalogueGaps)) : null,
         'published_feed_hotels_without_price'=>$feedGaps === null ? null : count($feedGaps),
@@ -492,6 +627,7 @@ try {
             $rows=top500_daily_fetch_results($searchId);
             if(!$complete)$partial++;
             $remainingTours=50000;
+            if (str_starts_with($target['target_key'],'single:')) $rows=top500_single_rows($target,$rows);
             $outcomes=v2_top500_execution_outcomes($target,$rows,$complete);
             foreach($outcomes as $outcome){
                 $member=$outcome['target'];$key=$member['target_key'];$trusted=$outcome['rows'];
