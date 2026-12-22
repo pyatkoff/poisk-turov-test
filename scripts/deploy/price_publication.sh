@@ -577,5 +577,5 @@ now="$(date -u +%s)"
 (( expiry > now && expiry <= now + max_window ))
 relay="$RUNNER_TEMP/price_publisher_relay.py"
 [[ -f "$relay" && ! -L "$relay" ]]
-test "$(sha256sum "$relay" | cut -d' ' -f1)" = 1378a63bd5a06f1f403b7630d3e0b8c89017712a61b25595d5de369b6d47f30a
+test "$(sha256sum "$relay" | cut -d' ' -f1)" = 454b0c46bf75b8cd96fa75274c1a6eeeb3a91479a49f75ee4b92136a050f838f
 PRICE_STANDING_SHA256="$standing" python3 -I "$relay" "$expiry" "$authority_revision" "$bundle_sha" </dev/null
