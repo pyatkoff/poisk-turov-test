@@ -92,6 +92,11 @@ PRICE_RELEASE = PRICE_FILES | {
 }
 
 
+COVERAGE_LOCAL_PINS = {
+    'scripts/deploy/switch_hotel_coverage.php',
+    'scripts/deploy/anytour_data_bootstrap_scope.py',
+    'tests/hotel_coverage_release_test.py',
+}
 COVERAGE_TOOLS = {
     'scripts/deploy/switch_hotel_coverage.php',
     'tests/hotel_coverage_release_test.py',
@@ -158,6 +163,9 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
     deleted = checked_paths(deleted_paths)
     need(bool(changed), 'empty_change_set')
     need(deleted <= changed, 'inconsistent_deleted_paths')
+    if changed == COVERAGE_LOCAL_PINS and not deleted:
+        return {'mode':'validate-only', 'reason':'review_installed_local_dependencies',
+                'changed_paths':len(changed), 'deleted_paths':0}
     if changed & COVERAGE_TOOLS or (
         'v2/data/top500-daily-collector-v1.php' in changed and changed != PRICE_RELEASE
     ):

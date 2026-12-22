@@ -8,8 +8,12 @@ const HCOV_DEPS = [
     'published-hotels-monitor-v1.php'=>'9fd82f9f9243620404916b097c79eea6e2e2febb292984bab2d19cbbf334ebae',
     'hotel-offers-core-v1.php'=>'79b06bd6d2249f36e6219f0ff342ed3f4a27c3da3a7e570346a92d908ff4bddf',
     'hotel-monitor-prices-v1.php'=>'d5d4734d997711ba0e98b530116aa8efee98efef8d9a21b963824f9f3702e9a9',
-    'price-observer-v1.php'=>'6477792595bd4fc42953f6f81d769cc299fc25ad9cc20c3cf1a203433c84590b',
-    'tourvisor-client-v1.php'=>'03764ec6732eb7a698b5090fee20675438db1fd43c5f26ae85b9c8c374d46167',
+    // The production maintenance jobs install these four files from LOCAL
+    // 4473719a21b10633fcdc506fb007ad3496282f4b, not from main. Do not mix builds.
+    'price-observer-v1.php'=>'7112b84b7de1ddc901663f48bacc120c6f870b41ea7b39ba2b472e94a8564ae5',
+    'tourvisor-client-v1.php'=>'f669434c2b0bf6af0a68684d02eea964173f2d3c0408e49b94db9606e8273a17',
+    'local-tv-catalog-v1.php'=>'9dc60eb39100126d97307b83083d6a1b190cfdf8f684a18af47d8edd87b1c3b5',
+    'hotel-details-v1.php'=>'137bbf53ef87fab50505ecd41a075cb5f571193480da7f0e3face51190c0f77f',
 ];
 
 function hcov_dependencies(string $data, string $private, int $uid): void {
