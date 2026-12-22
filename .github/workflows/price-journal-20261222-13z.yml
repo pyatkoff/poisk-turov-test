@@ -1,0 +1,534 @@
+name: Read terminal PRICE checkpoint and verified XML hashes after the 13 UTC cycle
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-journal-20261222-13z.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: price-journal-20261222-13z
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'c7b9124d445e9ad40d85f6d8a7f089f593e33883'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Authenticate the exact observer and its terminal publisher
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'echo PRICE_AUTH_STOP $LINENO' ERR
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157653837688" | jq -e '.id==157653837688 and .run_id==51060085378 and .head_sha=="e110e9391d9a06d53ce4803fbd30542f3d2b4563" and .conclusion=="failure" and .run_attempt==1 and .steps[1].conclusion=="failure" and .steps[2].conclusion=="skipped" and .steps[3].conclusion=="skipped"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157656513119" | jq -e '.id==157656513119 and .run_id==51060861577 and .head_sha=="2b99e9fe7a8ba22dbe8bf079acb3cc8ab4bd38bc" and .conclusion=="failure" and .run_attempt==1 and .steps[1].conclusion=="failure" and .steps[2].conclusion=="skipped" and .steps[3].conclusion=="skipped"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156337008061" | jq -e '.id==156337008061 and .run_id==50665300729 and .name=="read" and .head_sha=="e29e190afd5df1d6530b70c698871967a817c03a" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156319587943" | jq -e '.id==156319587943 and .run_id==50659728374 and .name=="read" and .head_sha=="20b0a82e9e4d88415834eef9277ebec1fcc61809" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156317142196" | jq -e '.id==156317142196 and .run_id==50658933916 and .name=="read" and .head_sha=="3f3ed4c13fe24ad79cbe009fd07f69b17738d0be" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156352267128" | jq -e '.id==156352267128 and .run_id==50670195680 and .name=="read" and .head_sha=="5e957a7daae9866698020059ca1e7257f4c7898b" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156353017008" | jq -e '.id==156353017008 and .run_id==50670434558 and .name=="native" and .head_sha=="859f6cb394eb9b0fc8c06b8cad69a36df5271045" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156368560876" | jq -e '.id==156368560876 and .run_id==50675321748 and .name=="collect-production" and .head_sha=="baa28ff4cef27a9c2d54dc89f8bd0733191ee14c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156381154292" | jq -e '.id==156381154292 and .run_id==50679352010 and .name=="read" and .head_sha=="60f51f85d9df276a7a9a5bf5e9582cd7f7bc7f88" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156398226321" | jq -e '.id==156398226321 and .run_id==50684769042 and .name=="read" and .head_sha=="597fd45c7511c62818b06871252b43beda34c292" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156413024531" | jq -e '.id==156413024531 and .run_id==50689436650 and .name=="read" and .head_sha=="578df6c43f69b0513cf0d6e184238fa50de92f28" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156433417165" | jq -e '.id==156433417165 and .run_id==50695876716 and .name=="read" and .head_sha=="5d502e73803a66358b7b20285e0746bdf3cdbec0" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156438007043" | jq -e '.id==156438007043 and .run_id==50697315480 and .name=="install" and .head_sha=="da4fb0ce5d051c6db2a439a32602701ae1e843cf" and .status=="completed" and .conclusion=="failure" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156451929791" | jq -e '.id==156451929791 and .run_id==50701724726 and .name=="read" and .head_sha=="03f1b8e31b2e7673387a56db22b2ce38ff382215" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156453878357" | jq -e '.id==156453878357 and .run_id==50702337685 and .name=="install" and .head_sha=="5699bb3818fe4d1e9eb575b4e5d204cdd745e55d" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156456904217" | jq -e '.id==156456904217 and .run_id==50703291640 and .name=="native" and .head_sha=="9dd90fe82413259948af20b0dd58eff654d67142" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156468778181" | jq -e '.id==156468778181 and .run_id==50707016235 and .name=="collect-production" and .head_sha=="199f5c4ce86ddb8f3ff2984899ae42f58d1c901d" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156479193981" | jq -e '.id==156479193981 and .run_id==50710341534 and .name=="read" and .head_sha=="d29613f27673cb548d4e3f3e839f514476e80afb" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156481924971" | jq -e '.id==156481924971 and .run_id==50711216884 and .name=="native" and .head_sha=="230852100fed3f3619edfac84e3e1df95926f3cf" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156488452554" | jq -e '.id==156488452554 and .run_id==50713258820 and .name=="collect-production" and .head_sha=="199f5c4ce86ddb8f3ff2984899ae42f58d1c901d" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156499900452" | jq -e '.id==156499900452 and .run_id==50716862208 and .name=="read" and .head_sha=="739f1abfa7381c21d9d95c5bc94da5d781da0906" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156516437539" | jq -e '.id==156516437539 and .run_id==50722081479 and .name=="read" and .head_sha=="2b219b3b6ceb8d641fea4f8c4b384ef496767fa3" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156518348143" | jq -e '.id==156518348143 and .run_id==50722687430 and .name=="install" and .head_sha=="35a984ab73c67133bd33e7ff4d9be7bf58a1f7d0" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156522378136" | jq -e '.id==156522378136 and .run_id==50723961075 and .name=="native" and .head_sha=="4f780c221103bf17cc9f1560fe53e32ba5c0481a" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156533922936" | jq -e '.id==156533922936 and .run_id==50727584233 and .name=="collect-production" and .head_sha=="0f806e4b10234497dbd33593c0b0c4342675a5ae" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156543763222" | jq -e '.id==156543763222 and .run_id==50730728667 and .name=="read" and .head_sha=="0ea3a326211158470b125ec72c7b81f9277c2936" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156547432980" | jq -e '.id==156547432980 and .run_id==50731870282 and .name=="native" and .head_sha=="47bdb9dfe8c3f63eb3538db9f14c82f8b68fd65b" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156556368566" | jq -e '.id==156556368566 and .run_id==50734696143 and .name=="collect-production" and .head_sha=="0f806e4b10234497dbd33593c0b0c4342675a5ae" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156567007539" | jq -e '.id==156567007539 and .run_id==50738157490 and .name=="read" and .head_sha=="fbe4b4aea32f690da927c48f64e4616c13b5e0f0" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156569410733" | jq -e '.id==156569410733 and .run_id==50738934219 and .name=="native" and .head_sha=="dc5b47d28de8e99d4165df06e9d89f49838c9cbe" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156579949467" | jq -e '.id==156579949467 and .run_id==50742220478 and .name=="collect-production" and .head_sha=="0f806e4b10234497dbd33593c0b0c4342675a5ae" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156589854183" | jq -e '.id==156589854183 and .run_id==50745373857 and .name=="read" and .head_sha=="226b576d9d8076aca506efe20000681a2db2023f" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156612256892" | jq -e '.id==156612256892 and .run_id==50752454521 and .name=="read" and .head_sha=="5c951ab84f4a1fff41d00ddd6244d4f493b10850" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156614708289" | jq -e '.id==156614708289 and .run_id==50753225586 and .name=="install" and .head_sha=="ec05fa6aba9308f173f4201ecdb1272634789a3b" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156619296080" | jq -e '.id==156619296080 and .run_id==50754659204 and .name=="native" and .head_sha=="5547fa5f54f1569aab3cc6891cf2174127809286" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156634781014" | jq -e '.id==156634781014 and .run_id==50759370646 and .name=="price-minima" and .head_sha=="cf24c366220c180ff8e9de1efcbb0f7116774c2f" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156639126919" | jq -e '.id==156639126919 and .run_id==50759370646 and .name=="collect-production" and .head_sha=="cf24c366220c180ff8e9de1efcbb0f7116774c2f" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156646064453" | jq -e '.id==156646064453 and .run_id==50762786177 and .name=="read" and .head_sha=="2806501b81287ad845cdf8a4e313c6334f681c18" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156651883830" | jq -e '.id==156651883830 and .run_id==50764538640 and .name=="native" and .head_sha=="ca4df36cb3694854f15387c1417ad4896421724d" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156666964560" | jq -e '.id==156666964560 and .run_id==50769033143 and .name=="price-minima" and .head_sha=="cf24c366220c180ff8e9de1efcbb0f7116774c2f" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156671407368" | jq -e '.id==156671407368 and .run_id==50769033143 and .name=="collect-production" and .head_sha=="cf24c366220c180ff8e9de1efcbb0f7116774c2f" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156677975640" | jq -e '.id==156677975640 and .run_id==50772370361 and .name=="read" and .head_sha=="8bc1e95e012f0b04f5ddd2bbda031d1625eb8018" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156716950450" | jq -e '.id==156716950450 and .run_id==50783894560 and .name=="read" and .head_sha=="f1d4e70167b5bda33d69098f511cf76778d2615c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156718651597" | jq -e '.id==156718651597 and .run_id==50784390268 and .name=="install" and .head_sha=="d259736ad4008edbe56b81b15278fc1f0a331e13" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156722408397" | jq -e '.id==156722408397 and .run_id==50785479281 and .name=="native" and .head_sha=="00f5249ce783483da3f64fdb6e7e8e19a526ef8b" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156736404700" | jq -e '.id==156736404700 and .run_id==50789571682 and .name=="price-minima" and .head_sha=="421f088a433d4146d51801be2ce403a171121e29" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156741437285" | jq -e '.id==156741437285 and .run_id==50789571682 and .name=="collect-production" and .head_sha=="421f088a433d4146d51801be2ce403a171121e29" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156748079485" | jq -e '.id==156748079485 and .run_id==50793108893 and .name=="read" and .head_sha=="f1ed623850e609e0ea31b240cab98ce0cfb7055b" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156860551821" | jq -e '.id==156860551821 and .run_id==50825984822 and .name=="read" and .head_sha=="283e7f8e685a8b81fdde03e4caf9f6fa48b7b4f6" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156862815690" | jq -e '.id==156862815690 and .run_id==50826632265 and .name=="install" and .head_sha=="1050bf88083780c363ce399a0b8d30ba65cf59ef" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156867031111" | jq -e '.id==156867031111 and .run_id==50827838201 and .name=="native" and .head_sha=="cb058c309712561040df2dad4683e96a5d43d01d" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156885027556" | jq -e '.id==156885027556 and .run_id==50833009292 and .name=="price-minima" and .head_sha=="b44e3a9fce326bcf8aba695e762462e0a41f83d2" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156891415152" | jq -e '.id==156891415152 and .run_id==50833009292 and .name=="collect-production" and .head_sha=="b44e3a9fce326bcf8aba695e762462e0a41f83d2" and .status=="completed" and .conclusion=="failure" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156906457438" | jq -e '.id==156906457438 and .run_id==50839175481 and .name=="read" and .head_sha=="af62cf93b9050086ab6d0125da746affd0fa9557" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156911672279" | jq -e '.id==156911672279 and .run_id==50840663651 and .name=="native" and .head_sha=="a1443da88143850230b4d13ef64fd3c17ee676a5" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156927175903" | jq -e '.id==156927175903 and .run_id==50845060984 and .name=="price-minima" and .head_sha=="b44e3a9fce326bcf8aba695e762462e0a41f83d2" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156933105254" | jq -e '.id==156933105254 and .run_id==50845060984 and .name=="collect-production" and .head_sha=="b44e3a9fce326bcf8aba695e762462e0a41f83d2" and .status=="completed" and .conclusion=="failure" and .run_attempt==1' >/dev/null
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "a9cf17a959bbaed1311baf607e0d910f2fbfc4aa" ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156211765144" | jq -e '.id==156211765144 and .run_id==50625282761 and .name=="read" and .head_sha=="3a71146f6467fb8928b66b726bec66a886ad56fb" and .status=="completed" and .conclusion=="failure" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156212567499" | jq -e '.id==156212567499 and .run_id==50625551352 and .name=="read" and .head_sha=="0b92654aa75a344c26431a5bf0e3699c7ecdbd6a" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156228712456" | jq -e '.id==156228712456 and .run_id==50630739761 and .name=="read" and .head_sha=="701d212d2021e4394783b3f1d3aba4fb41811908" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156232876557" | jq -e '.id==156232876557 and .run_id==50632059623 and .name=="native" and .head_sha=="9424f1b390afb9d0d99e6373459508991be2065b" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156247995727" | jq -e '.id==156247995727 and .run_id==50636860267 and .name=="collect-production" and .head_sha=="ff0956179ca1594b040329e10271404712af1fc7" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156256950822" | jq -e '.id==156256950822 and .run_id==50639717557 and .name=="read" and .head_sha=="dde4e3c2ff64745b880119b00074fd55cc9b80db" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156257888739" | jq -e '.id==156257888739 and .run_id==50640024410 and .name=="native" and .head_sha=="4d5ef0f54e35bb45537779c8f005bfea81633d43" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156268126874" | jq -e '.id==156268126874 and .run_id==50643260742 and .name=="collect-production" and .head_sha=="ff0956179ca1594b040329e10271404712af1fc7" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156278133998" | jq -e '.id==156278133998 and .run_id==50646482872 and .name=="read" and .head_sha=="908158d4fdc0460f21a21b25aecbc36b88ae5372" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156288662155" | jq -e '.id==156288662155 and .run_id==50649838204 and .name=="read" and .head_sha=="91ec8c2650d91bbf4f47f2b964ebceeedc353162" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156293688084" | jq -e '.id==156293688084 and .run_id==50651445588 and .name=="read" and .head_sha=="643c8510baf8715bec84b8bac342c0ab233b4d69" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156296043204" | jq -e '.id==156296043204 and .run_id==50652195551 and .name=="native" and .head_sha=="4f853bbc45b75b1c2c6398cd32ad04aa59153e7c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156306268994" | jq -e '.id==156306268994 and .run_id==50655437306 and .name=="collect-production" and .head_sha=="baa28ff4cef27a9c2d54dc89f8bd0733191ee14c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156949866709" | jq -e '.id==156949866709 and .run_id==50851616957 and .name=="read" and .head_sha=="2aa27ed6c1fb951cfade3d4d57a44ba6fa966dec" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156952565844" | jq -e '.id==156952565844 and .run_id==50852380781 and .name=="native" and .head_sha=="eec682b650594676e6aea0d81ebe93cf5cac4ba8" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156968092830" | jq -e '.id==156968092830 and .run_id==50856848629 and .name=="price-minima" and .head_sha=="b44e3a9fce326bcf8aba695e762462e0a41f83d2" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156972727613" | jq -e '.id==156972727613 and .run_id==50856848629 and .name=="collect-production" and .head_sha=="b44e3a9fce326bcf8aba695e762462e0a41f83d2" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157581916816" | jq -e '.id==157581916816 and .run_id==51038958110 and .name=="native" and .head_sha=="9b7dcc7bac966225bfc3e05482ea081538ffd8c9" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157598764655" | jq -e '.id==157598764655 and .run_id==51043881765 and .name=="price-minima" and .head_sha=="82688a18e98e49146e5cf8ee4c2df5ad48a1e81c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157603566944" | jq -e '.id==157603566944 and .run_id==51043881765 and .name=="collect-production" and .head_sha=="82688a18e98e49146e5cf8ee4c2df5ad48a1e81c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157207256430" | jq -e '.id==157207256430 and .run_id==50926322669 and .name=="read" and .head_sha=="3368a193f4935c8218fe753f5b3e694e98d8c10e" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157209241563" | jq -e '.id==157209241563 and .run_id==50926920162 and .name=="install" and .head_sha=="a6d619ffdc5b5383c16473848325e0a5c5d99099" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157657804382" | jq -e '.id==157657804382 and .run_id==51061237604 and .name=="read" and .head_sha=="41b144ecf5b61c3bbf7af594a15ea23c44cb3b2f" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157659679801" | jq -e '.id==157659679801 and .run_id==51061781666 and .name=="native" and .head_sha=="c7b9124d445e9ad40d85f6d8a7f089f593e33883" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157676570285" | jq -e '.id==157676570285 and .run_id==51066664556 and .name=="price-minima" and .head_sha=="a9cf17a959bbaed1311baf607e0d910f2fbfc4aa" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157681686282" | jq -e '.id==157681686282 and .run_id==51066664556 and .name=="collect-production" and .head_sha=="a9cf17a959bbaed1311baf607e0d910f2fbfc4aa" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)" == "$GITHUB_SHA" ]]
+      - name: Prepare unchanged server connection and host pin
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER'];assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35);matches=[]
+          for line in scan.stdout.splitlines():
+            f=line.split()
+            if len(f)<3 or f[0].startswith('#'):continue
+            try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+            except Exception:continue
+            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY
+
+      - name: Inspect files and compare original exports under shared locks
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          source_file="$RUNNER_TEMP/price-dec11-original.php"
+          cat > "$source_file" <<'EXACT_PHP'
+          <?php
+          declare(strict_types=1);
+
+          const OPS = '/var/www/anytoour/data/channel-post-operations';
+          const APP = '/var/www/anytoour/data/www/app.anytoour.ru';
+          const BUNDLE = '/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php';
+          const BUNDLE_SHA = '5945663087e91e56938a0638a1aededcc6095f221b977ae9f112ac3593d22858';
+
+          ini_set('display_errors','0');ini_set('log_errors','0');
+          const SOURCE='5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df';
+          function requireRead(bool $condition, string $reason): void
+          {
+              if (!$condition) {
+                  throw new RuntimeException($reason);
+              }
+          }
+          function readJournalEnd(string $path, int $bound, array &$locks, ?int $expectedBytes = null, bool $tailOnly = false): array
+          {
+              requireRead(realpath($path) === $path && !is_link($path) && is_file($path), 'journal_path_changed');
+              $file = fopen($path, 'rb');
+              requireRead(is_resource($file), 'journal_open_refused');
+              $locks[] = $file;
+              requireRead(flock($file, LOCK_SH | LOCK_NB), 'journal_busy');
+              $before = fstat($file);
+              $named = lstat($path);
+              requireRead(is_array($before) && is_array($named) && $before['nlink']===1 && $before['size'] > 0, 'journal_stat_invalid');
+              requireRead($tailOnly || ($expectedBytes === null ? $before['size'] <= $bound : $before['size'] === $expectedBytes), 'journal_size_changed');
+              $offset = max(0, $before['size'] - $bound);
+              requireRead(fseek($file, $offset) === 0, 'journal_seek_failed');
+              $raw = stream_get_contents($file, $bound + 1);
+              requireRead(is_string($raw) && strlen($raw) === $before['size'] - $offset && str_ends_with($raw, "\n"), 'journal_read_incomplete');
+              clearstatcache(true, $path);
+              $after = fstat($file);
+              $namedAfter = lstat($path);
+              foreach (['dev', 'ino', 'size', 'mtime', 'ctime'] as $field) {
+                  requireRead(($after[$field] ?? null) === $before[$field] && ($named[$field] ?? null) === $before[$field]
+                      && ($namedAfter[$field] ?? null) === $before[$field], 'journal_identity_changed');
+              }
+              $withoutNewline = substr($raw, 0, -1);
+              $lastSeparator = strrpos($withoutNewline, "\n");
+              requireRead($offset === 0 || $lastSeparator !== false, 'journal_line_exceeds_bound');
+              $lastLine = substr($withoutNewline, $lastSeparator === false ? 0 : $lastSeparator + 1);
+              $state = json_decode($lastLine, true, 64, JSON_THROW_ON_ERROR);
+              requireRead(is_array($state), 'journal_record_invalid');
+              return ['record' => $state, 'tail_sha256' => hash('sha256', $lastLine . "\n"), 'read_sha256' => hash('sha256', $raw), 'tail_no_lf'=>hash('sha256',$lastLine)];
+          }
+          function read03Op(int $tv,array $mark):string {
+              $id=$mark['record_id']??null;
+              requireRead($tv>0 && is_string($id) && preg_match('/^[a-f0-9]{64}$/D',$id)===1,'invalid_record');
+              return 'commercial-monitor-price-h'.$tv.'-'.$id;
+          }
+          function noonUnchanged82212(array $base,array $state):void {
+              $p=$base['telegram_pending'][82212]??null;
+              requireRead(hash('sha256',json_encode($p,JSON_THROW_ON_ERROR))==='66745e1dd3b693991e33847f8f7ca3ce7f4ab371ca6b527f36244a4c2aa59bcc'
+                  && ($state['telegram_pending'][82212]??null)===$p
+                  && !isset($state['telegram_abandoned'][$p['operation']])
+                  && ($base['telegram_confirmed'][82212]??null)===($state['telegram_confirmed'][82212]??null),'unresolved_operation_changed');
+              $dir=OPS.'/'.$p['operation'];
+              clearstatcache(true);
+              requireRead(realpath(OPS)===OPS && is_readable(OPS) && is_executable(OPS)
+                  && !file_exists($dir) && !is_link($dir) && !in_array($p['operation'],scandir(OPS,SCANDIR_SORT_NONE),true),'child_appeared');
+          }
+
+          function noonUnchanged13853(array $base,array $state):void {
+              $p=$base['telegram_pending'][13853]??null;
+              requireRead(is_array($p)
+                  && ($p['receipt_sha256']??null)==='9079e25d1d17008754d5e3afa96ee99561177a88e285adb84f004012de39dc88'
+                  && ($p['plan']['url']??null)==='https://t.me/any_toour/1111'
+                  && $p['operation']===read03Op(13853,$p['mark']),'missing_intent_changed');
+              requireRead(hash('sha256',json_encode($p,JSON_THROW_ON_ERROR))==='e69a2c1eac97d8af0bf4cef36f659dfe6b0ba04d61b7c687ed52e3d1ce1d1bf6'
+                  && ($state['telegram_pending'][13853]??null)===$p
+                  && !isset($state['telegram_abandoned'][$p['operation']])
+                  && ($base['telegram_confirmed'][13853]??null)===($state['telegram_confirmed'][13853]??null),'unresolved_operation_changed');
+              $dir=OPS.'/'.$p['operation'];
+              clearstatcache(true);
+              requireRead(realpath(OPS)===OPS && is_readable(OPS) && is_executable(OPS)
+                  && !file_exists($dir) && !is_link($dir) && !in_array($p['operation'],scandir(OPS,SCANDIR_SORT_NONE),true),'child_appeared');
+          }
+
+          function checkReadSurface2197(): void {
+              // Fixed #2197 registry and 27 approved files for the exact installed bundle.
+              clearstatcache(true);
+              requireRead(realpath(APP)===APP && realpath(OPS)===OPS && realpath(BUNDLE)===BUNDLE && is_file(BUNDLE),'read_paths');
+              $raw=file_get_contents(BUNDLE,false,null,0,2000001);
+              requireRead(is_string($raw) && hash('sha256',$raw)===BUNDLE_SHA
+                  && preg_match('/^const HOOK_RUNTIME_PINS_B64="([A-Za-z0-9+\\/=]+)";/m',$raw,$matched)===1,'read_bundle');
+              $encoded=base64_decode($matched[1],true);
+              requireRead(is_string($encoded) && hash('sha256',$encoded)==='5c2ba4ca127a5a160905ac9ce9734a5f53f084b3ad229c443f0e93c3b3550819','old_publisher_manifest');
+              $surface=json_decode($encoded,true,32,JSON_THROW_ON_ERROR);
+              $registry='services/ChannelPostRegistryService.php';
+              requireRead(count($surface)===23 && $surface[$registry]==='7a157f6226baa43d030d6bda65dd2c83bcab24a3','old_registry_manifest');
+              $surface[$registry]='2e27216ae957b206d57094fbbc66a00a626e5ba1';
+              ksort($surface,SORT_STRING);
+              requireRead(hash('sha256',json_encode($surface,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES))==='a4acfe5f53927e053b8ac1a150224ec43a611e876c377f7f9862903a32ebfbfc','read_manifest');
+              $surface+=json_decode('{"services/PromotedHotelPriceMaintenance.php":"d317d34587c69c0d24b07d2d2478ca61a3c5e37e","services/PromotedHotelPriceWriter.php":"3f0eab4a96af1396bf45b4df6174c9514f9d4537","tools/prepare_promoted_hotel_prices.py":"15c9e8fd248d46ffe1c84a5bb28d0ef4c2e331ea","config/promoted_hotel_price_targets.json":"f8872646c7304d74ebf0fe6bcf4fe5f9698ee093"}',true,4,JSON_THROW_ON_ERROR);
+              ksort($surface,SORT_STRING);
+              requireRead(count($surface)===27
+                  && hash('sha256',json_encode($surface,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES))==='959e04614408b99aa4cf03fe803dce96e6f4eb05feeafcf9a703932213b5c4a5','runtime_inventory');
+              foreach($surface as $name=>$oid){
+                  $path=APP.'/'.$name;
+                  requireRead(realpath($path)===$path && is_file($path) && filesize($path)<=2000000,'read_runtime_path');
+                  $contents=file_get_contents($path,false,null,0,2000001);
+                  requireRead(is_string($contents) && strlen($contents)<=2000000
+                      && sha1('blob '.strlen($contents)."\0".$contents)===$oid
+                      && ($name!==$registry || hash('sha256',$contents)==='a852a8b7df6331cf59a4210418e7754da101adcd1fa0154cbdb58c05773807b1'),'read_runtime');
+              }
+          }
+
+          function passiveFileIdentity(string $path, $handle, array $original): void {
+              clearstatcache(true,$path);
+              $named=lstat($path);
+              $open=fstat($handle);
+              requireRead(is_array($named)&&is_array($open)&&realpath($path)===$path&&!is_link($path)
+                  &&($named['mode']&0170000)===0100000&&$named['nlink']===1,'passive_file_path');
+              foreach(['dev','ino','size','mtime','ctime','mode','nlink'] as $k){
+                  requireRead($original[$k]===$open[$k]&&$open[$k]===$named[$k],'passive_file_changed');
+              }
+          }
+          function passiveFileLock(string $path,int $limit,array &$locks): void {
+              clearstatcache(true,$path);
+              requireRead(realpath($path)===$path&&is_file($path)&&!is_link($path),'passive_file_path');
+              $before=lstat($path);
+              requireRead(is_array($before)&&$before['size']>0&&$before['size']<=$limit
+                  &&$before['nlink']===1&&($before['mode']&0170000)===0100000,'passive_file_size');
+              $fp=fopen($path,'rb');
+              requireRead(is_resource($fp),'passive_file_open');
+              $locks[$path]=[$fp,$before];
+              requireRead(flock($fp,LOCK_SH|LOCK_NB),'passive_file_busy');
+              passiveFileIdentity($path,$fp,$before);
+          }
+          function passiveFileBytes(string $path,array $locks): string {
+              [$fp,$before]=$locks[$path];
+              passiveFileIdentity($path,$fp,$before);
+              requireRead(rewind($fp),'passive_file_seek');
+              $bytes=stream_get_contents($fp,$before['size']+1);
+              requireRead(is_string($bytes)&&strlen($bytes)===$before['size'],'passive_file_bytes');
+              passiveFileIdentity($path,$fp,$before);
+              return $bytes;
+          }
+          function passiveVerifiedState(): array {
+              $expected=json_decode('{"config/promoted_hotel_price_targets.json":"f8872646c7304d74ebf0fe6bcf4fe5f9698ee093","integrations/ChannelPostApiTransport.php":"1398ac908fce80d233950f0988586b7512ac39e1","migrations/033_channel_post_context.sql":"0530458030a4bfe6b6cc55d1e5e441745c29b947","migrations/036_channel_post_member_delivery.sql":"1bda463e52b33130ad12752ddef4ee5c92699c05","migrations/040_channel_post_reconciliation.sql":"0f24b838eacd45333c5ade9a2991d060488c6035","services/ChannelPostAdminService.php":"b80eefc801054bfe6fdb58ec345ecdf687b2e89a","services/ChannelPostAutomationService.php":"9f131fb514cc0261a1e85febba0a516be3eafb91","services/ChannelPostButtonTransport.php":"96732057da765a833df339e41a2c470eaedcec0a","services/ChannelPostEntryService.php":"67495424fdf415b489240e7115e9efedfb1d5c3b","services/ChannelPostMaxAlbumRecovery.php":"de266cd068587cc3b2ff83f308a966ea66887a04","services/ChannelPostMediaService.php":"c9e63c252ae819121def5fada285a14283144de7","services/ChannelPostMemberDeliveryService.php":"20c1d7984898b2a5996a5f9e20e4d2d8c20b4778","services/ChannelPostReconciliationService.php":"9ab5eb8af649a7dd1079071bd086f515f1ffb775","services/ChannelPostReconciliationState.php":"d9583ceca80d1424a44ade3561c21282a23a52f0","services/ChannelPostRegistryService.php":"2e27216ae957b206d57094fbbc66a00a626e5ba1","services/ChannelPostRuntime.php":"2f1dd9b77474fdbaa92f0402f3b0aa170c595474","services/ChannelPostTelegramAlbum.php":"faa1a14bc279a4af33936282126bf0d46e343040","services/ChannelPostWebhookConfigService.php":"d5fdcb056088f1e3a541b4046325d97eef6417d9","services/ConversationDb.php":"bb6281faf55aca7beeae7f8a57389d19751936f7","services/ConversationRecordClock.php":"8f1d5b9a4888174a0867408594a164fc776ddbe4","services/MaxTlsConfig.php":"032c0211ee3f39c6f0d27c669abd5b467e321dea","services/MaxTransport.php":"9401ae0787779997fe2fa399837e18789d17ca0e","services/ProjectConfig.php":"63c17c8103412f8cff8cdcc4bbb062e744106af9","services/ProjectConfiguration.php":"07019d473c588e3386ace42977db93092e8112e3","services/PromotedHotelPriceMaintenance.php":"d317d34587c69c0d24b07d2d2478ca61a3c5e37e","services/PromotedHotelPriceWriter.php":"3f0eab4a96af1396bf45b4df6174c9514f9d4537","tools/prepare_promoted_hotel_prices.py":"15c9e8fd248d46ffe1c84a5bb28d0ef4c2e331ea"}',true,8,JSON_THROW_ON_ERROR);
+              $feeds=json_decode('{"all":["30f3f108920adb7038cf583223cb9025fa0ae83054bd4ca4b053f3627fb275bf"],"max":["276e6b5e73a791ee7278c24a260e2d5a3c36144ae3513eebb0d84282a3386f32"],"telegram":["3f7301bc25d11d1a192ad436f5c7e872d5a13524a9f9ea3480bee33725c7a9d9"]}',true,8,JSON_THROW_ON_ERROR);
+              requireRead(count($expected)===27&&array_keys($feeds)===['all','max','telegram'],'passive_scope');
+              $locks=[];$feedNs=0;
+              try {
+                  passiveFileLock(BUNDLE,2000000,$locks);
+                  foreach($expected as $name=>$oid)passiveFileLock(APP.'/'.$name,2000000,$locks);
+                  $begin=hrtime(true);
+                  foreach($feeds as $name=>$pair)passiveFileLock(APP.'/feed/hotel-posts-'.$name.'.xml',4000000,$locks);
+                  $feedNs+=hrtime(true)-$begin;
+                  requireRead(count($locks)===31,'passive_lock_count');
+                  for($pass=0;$pass<2;++$pass){
+                      $publisher=hash('sha256',passiveFileBytes(BUNDLE,$locks));
+                      requireRead($publisher===BUNDLE_SHA,'passive_bundle');
+                      $runtime=[];
+                      foreach($expected as $name=>$oid){
+                          $data=passiveFileBytes(APP.'/'.$name,$locks);
+                          $runtime[$name]=sha1('blob '.strlen($data)."\0".$data);
+                          requireRead($runtime[$name]===$oid,'passive_runtime');
+                      }
+                      $runtimeSha=hash('sha256',json_encode($runtime,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
+                      requireRead($runtimeSha==='959e04614408b99aa4cf03fe803dce96e6f4eb05feeafcf9a703932213b5c4a5','passive_runtime_digest');
+                      $begin=hrtime(true);
+                      $sizes=[];$hashes=[];
+                      foreach($feeds as $name=>[$sha]){
+                          $file=APP.'/feed/hotel-posts-'.$name.'.xml';
+                          $data=passiveFileBytes($file,$locks);
+                          $sizes[$name]=strlen($data);$hashes[$name]=hash('sha256',$data);
+                          requireRead($sizes[$name]>0&&$sizes[$name]<=4000000&&$sha===$hashes[$name],'feed_preimage_changed');
+                      }
+                      $feedNs+=hrtime(true)-$begin;
+                  }
+                  foreach($locks as $path=>[$fp,$stat])passiveFileIdentity($path,$fp,$stat);
+                  return ['feed_hashes'=>$hashes,'feed_bytes'=>$sizes,'feed_read_us'=>intdiv($feedNs,1000),
+                          'runtime_sha256'=>$runtimeSha,'publisher_sha256'=>$publisher,'stop_run'=>50697315480,'installation_run'=>50826632265,'journal_run'=>50793108893];
+              } finally {foreach(array_reverse($locks)as [$fp])if(is_resource($fp))fclose($fp);}
+          }
+          function monitor_history_cursor():array {
+              $hash=hash_init('sha256');$bytes=0;$lines=0;$last=null;$trailingBlankLines=0;$attempted=[];
+              $tv1582=null;$tv1582ClosedCycle=null;$tv1582Hold=null;
+              return compact('hash', 'bytes', 'lines', 'last', 'trailingBlankLines', 'attempted', 'tv1582', 'tv1582ClosedCycle', 'tv1582Hold');
+          }
+
+          function monitor_hook_journal_generation($stream, string $path): ?string
+          {
+              if (!is_resource($stream) || !is_executable('/usr/bin/stat')) {
+                  return null;
+              }
+              clearstatcache(true, $path);
+              $named = lstat($path);
+              $opened = fstat($stream);
+              if (!is_array($named) || !is_array($opened) || is_link($path)
+                  || $named['dev'] !== $opened['dev'] || $named['ino'] !== $opened['ino']) {
+                  return null;
+              }
+              // GNU stat includes sub-second mtime and ctime, unlike PHP fstat().
+              $cmd = ['/usr/bin/stat', '-L', '--printf=%d:%i:%s:%y:%z', '--', $path];
+              $proc = proc_open($cmd, [0=>['file','/dev/null','r'],1=>['pipe','w'],2=>['file','/dev/null','a']],
+                  $pipes, null, ['LC_ALL'=>'C','TZ'=>'UTC']);
+              if (!is_resource($proc)) {
+                  return null;
+              }
+              $generation = stream_get_contents($pipes[1], 256);
+              fclose($pipes[1]);
+              if (proc_close($proc) !== 0 || !is_string($generation) || strlen($generation) >= 256) {
+                  return null;
+              }
+              $prefix = $opened['dev'].':'.$opened['ino'].':'.$opened['size'].':';
+              if (!str_starts_with($generation, $prefix)
+                  || preg_match('/\.\d{9} \+0000:[0-9 -]+:\d{2}:\d{2}\.\d{9} \+0000\z/D', $generation) !== 1) {
+                  return null;
+              }
+              return $generation;
+          }
+
+          function priceLoadLockedCursor($stream, string $path, string $bundleSha, string $cache): ?array
+          {
+              $generation = monitor_hook_journal_generation($stream, $path);
+              if ($generation === null) {
+                  return null;
+              }
+              clearstatcache(true, $cache);
+              if (!is_file($cache) || is_link($cache)) {
+                  return null;
+              }
+              $file = fopen($cache, 'rb');
+              if (!is_resource($file)) {
+                  return null;
+              }
+              try {
+                  $opened = fstat($file);
+                  $named = lstat($cache);
+                  $journal = fstat($stream);
+                  if (!is_array($opened) || !is_array($named) || !is_array($journal)
+                      || $opened['ino'] !== $named['ino'] || $opened['dev'] !== $named['dev']
+                      || $opened['uid'] !== $journal['uid'] || ($opened['mode'] & 0777) !== 0600
+                      || $opened['size'] < 1 || $opened['size'] > 16000000) {
+                      return null;
+                  }
+                  try {
+                      $raw = stream_get_contents($file, 16000000);
+                      if (strlen($raw) !== $opened['size'] || substr($raw,64,1) !== "\n"
+                          || !hash_equals(hash('sha256',substr($raw,65)),substr($raw,0,64))) return null;
+                      $value = json_decode(substr($raw,65), true, 128, JSON_THROW_ON_ERROR);
+                  } catch (JsonException|TypeError) {
+                      return null;
+                  }
+                  $cursor = $value['cursor'] ?? null;
+                  if (($value['schema'] ?? null) !== 2 || ($value['php'] ?? null) !== PHP_VERSION_ID
+                      || ($value['bundle_sha256'] ?? null) !== $bundleSha
+                      || ($value['generation'] ?? null) !== $generation
+                      || !is_array($cursor) || array_keys($cursor) !== array_keys(monitor_history_cursor())
+                      || !is_int($cursor['bytes']) || $cursor['bytes'] < 0 || $cursor['bytes'] > $journal['size']
+                      || !is_int($cursor['lines']) || !is_int($cursor['trailingBlankLines'])
+                      || !is_array($cursor['attempted']) || !is_string($cursor['hash'])
+                      || monitor_hook_journal_generation($stream,$path) !== $generation) return null;
+                  // Only the engine's exact SHA-256 layout, no arbitrary objects or references.
+                  $encoded = base64_decode($cursor['hash'],true);
+                  if (!is_string($encoded) || strlen($encoded)>512 ||
+                      !preg_match('/\AO:11:"HashContext":5:\{i:0;s:6:"sha256";i:1;i:0;i:2;a:11:\{(?:i:[0-9];i:-?[0-9]{1,10};){10}i:10;s:64:".{64}";\}i:3;i:2;i:4;a:0:\{\}\}\z/sD',$encoded)) return null;
+                  try {
+                      $ctx = unserialize($encoded,['allowed_classes'=>[HashContext::class],'max_depth'=>3]);
+                      if (!$ctx instanceof HashContext || serialize($ctx)!==$encoded
+                          || hash_final(hash_copy($ctx))!==($value['pin']??null)) return null;
+                      $cursor['hash']=$ctx;
+                      return $cursor;
+                  } catch (Throwable) {
+                      return null;
+                  }
+              } finally {
+                  fclose($file);
+              }
+          }
+
+          /** Inside the existing installer only. No acquisition of publication rights. */
+          function priceCursorProof($journal,string $path,string $owner,string $file,array $state):array {
+              $cursor=priceLoadLockedCursor($journal,$path,$owner,$file);
+              $id=$state['nightly_cycle']['collector_run_id']??null;
+              requireRead(is_array($cursor) && $cursor['bytes']===fstat($journal)['size'] && $cursor['bytes']>0
+                  && $cursor['lines']>0 && $cursor['trailingBlankLines']===0
+                  && $cursor['last']===$state && is_string($id) && ($cursor['attempted']['run:'.$id]??null)===true,
+                  'checkpoint_incomplete');
+              requireRead(!array_key_exists('run:native-top500:1166f7474e770ab55070b916eb41d9a1282eccbf891d1984b5423f4399c4d3fe',$cursor['attempted']),'unexpected_attempt');
+              requireRead(!array_key_exists('run:native-top500:28f9f2194f9b813563c6b09481d88fa869587abb08089cc1a51265da9b503521',$cursor['attempted']),'unexpected_attempt');
+              return ['history_sha256'=>hash_final(hash_copy($cursor['hash'])),
+                      'bytes'=>$cursor['bytes'],'lines'=>$cursor['lines']];
+          }
+
+          function noonRead():array {
+              requireRead(time()>=1797947280 && time()<1797947820,'audit_deadline');
+              checkReadSurface2197();
+              $doc=json_decode('{"source":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","cycle":{"night_date":"2026-12-22","state":"budget_exhausted","collector_run_id":"native-top500:9fddbfe5d9995b12357ebc7809ef4180e0f3db5920788b36944338bdcab87238","collection_started_at":"2026-12-22T13:00:02+00:00","started_at":"2026-12-22T13:22:32+00:00","budget_seconds":1800,"finish_reserve_seconds":300,"native_receipt_sha256":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","finished_at":"2026-12-22T13:47:18+00:00","duration_seconds":1487,"updated_pairs":0,"unchanged_pairs":0,"eligible_pairs":0,"held_pairs":366,"scanned_pairs":1043,"remaining_unscanned_pairs":0},"parent":{"sha256":"6a36eb79167979b62262c4a5a138d6617ea42dff5641817c9972065351beaa2a","bytes":31830306993,"lines":48353},"waiting":[9404,11847,12107,14140,46724,26530,12124,13110,13837,46770,1972,54621,172,173,235,55574,55721,40222,748,253,792,1126,57652,36453,61591,32339,2688,2791,4032,4054,4078,64330,28779,64672,24462,28509,233,246,264,56478,57066,267,63191,1653,266,12112,1067,1313,90236,77914,2490,689,2460,2466,23289,1216,77685,67910,469,117935,8053,8171,8859,371,272,49850,2681,975,11842,245,12104,16750,1070,1026,1095,13941,50624,28754,178,30095,57082,57650,36451,41495,32356,33313,33531,83189,2602,1981,123757,13869,140,206,58473,43204,681,800,108,1586,1417,107938,76318,1145,28666,1521,71147,416,15879,60232,13845,48863,85417,128487,77625,2417,110597,1148,80397,2468,80431,275,113544,49083,65895,98713,4076,48263,123365,82751,232,78033,4090,13996,66555,73477,383,60433,103063,483,948,65341,8170,22777,8987,113978,2444,2554,1042,2445,2469,123308,78002,2479,1014,2470,43569,67897,281,23283,2536,112391,1559,2075,2651,1422,1591,95165,15905,488,502,74940,75041,1346,57672,4966,8117,32322,380,17608,1015,118475,1032,47027,57720,956,27349,24743,27426,99713,66547,132016,21673,1459,55511,1137,56092,59114,37376,42928,1077,3434,123247,75538,1035,104973,1029,1033,1436,124,82067,4203,1379,76515,77358,1100,15889,15910,17682,68971,123374,70051,595,17595,64130,64957,12120,50261,2522,8945,265,454,126417,80955,342,1051,63674,1483,28581,1196,1273,78905,766,2491,1189,1198,1255,1287,15873,45199,2553,1352,4499,157359,57867,79323,981,48184,13870,55647,1101,249,79954,12114,2549,78200,15774,112603,932,129,4181,78006,64918,596,2493,73082,73974,1589,2794,236,241,268,310,381,7443,43676,132,1221,1260,70048,3469,12125,57335,109586,2603,58088,1491,218,1112],"old":[163,165,195,250,254,287,340,341,432,468,599,703,817,825,1065,1151,1257,1439,1456,1507,1530,1702,1971,2435,2457,9260,9434,13853,17423,17480,21477,22791,26043,26844,28159,33310,46672,47025,54605,57536,59563,61611,62515,77515,82212,110289],"fresh":[110,213,418,456,462,466,526,613,632,685,706,713,768,791,954,996,1330,1410,1429,1569,1960,2418,2451,2611,4074,4095,5389,8999,15913,21847,23766,56091,61623,64954,65020,65938,69116,69155,81358,111801,116934,126601],"prior_confirmed":[1451,2015,41149],"verified":{"106":"2026-12-22T13:32:35+00:00","111":"2026-12-22T13:42:25+00:00","113":"2026-12-22T13:35:46+00:00","114":"2026-12-22T13:32:41+00:00","133":"2026-12-22T13:27:05+00:00","212":"2026-12-22T13:33:18+00:00","237":"2026-12-22T13:31:59+00:00","247":"2026-12-22T13:32:05+00:00","262":"2026-12-22T13:32:18+00:00","263":"2026-12-22T13:38:20+00:00","282":"2026-12-22T13:41:00+00:00","288":"2026-12-22T13:32:19+00:00","325":"2026-12-22T13:33:56+00:00","331":"2026-12-22T13:41:06+00:00","343":"2026-12-22T13:41:18+00:00","358":"2026-12-22T13:45:35+00:00","384":"2026-12-22T13:41:19+00:00","415":"2026-12-22T13:42:27+00:00","443":"2026-12-22T13:41:27+00:00","464":"2026-12-22T13:41:40+00:00","475":"2026-12-22T13:41:56+00:00","476":"2026-12-22T13:41:56+00:00","478":"2026-12-22T13:42:02+00:00","482":"2026-12-22T13:42:07+00:00","501":"2026-12-22T13:42:27+00:00","538":"2026-12-22T13:42:44+00:00","542":"2026-12-22T13:42:56+00:00","547":"2026-12-22T13:43:03+00:00","598":"2026-12-22T13:43:12+00:00","669":"2026-12-22T13:33:30+00:00","697":"2026-12-22T13:26:58+00:00","818":"2026-12-22T13:38:14+00:00","949":"2026-12-22T13:28:46+00:00","990":"2026-12-22T13:39:31+00:00","1140":"2026-12-22T13:26:00+00:00","1141":"2026-12-22T13:34:37+00:00","1154":"2026-12-22T13:43:50+00:00","1186":"2026-12-22T13:29:34+00:00","1199":"2026-12-22T13:29:44+00:00","1201":"2026-12-22T13:29:50+00:00","1246":"2026-12-22T13:28:21+00:00","1292":"2026-12-22T13:29:58+00:00","1293":"2026-12-22T13:34:38+00:00","1294":"2026-12-22T13:29:59+00:00","1335":"2026-12-22T13:30:24+00:00","1338":"2026-12-22T13:34:02+00:00","1339":"2026-12-22T13:34:34+00:00","1348":"2026-12-22T13:30:31+00:00","1350":"2026-12-22T13:30:38+00:00","1353":"2026-12-22T13:30:38+00:00","1369":"2026-12-22T13:34:45+00:00","1370":"2026-12-22T13:34:56+00:00","1380":"2026-12-22T13:30:44+00:00","1416":"2026-12-22T13:35:53+00:00","1452":"2026-12-22T13:29:22+00:00","1543":"2026-12-22T13:29:23+00:00","1715":"2026-12-22T13:32:48+00:00","1959":"2026-12-22T13:32:54+00:00","1983":"2026-12-22T13:28:05+00:00","2006":"2026-12-22T13:39:52+00:00","2050":"2026-12-22T13:41:46+00:00","2074":"2026-12-22T13:34:51+00:00","2489":"2026-12-22T13:26:44+00:00","2519":"2026-12-22T13:39:45+00:00","2588":"2026-12-22T13:33:07+00:00","2931":"2026-12-22T13:39:30+00:00","2936":"2026-12-22T13:40:30+00:00","2947":"2026-12-22T13:31:07+00:00","3405":"2026-12-22T13:36:28+00:00","3415":"2026-12-22T13:36:29+00:00","4060":"2026-12-22T13:27:16+00:00","4079":"2026-12-22T13:29:33+00:00","4091":"2026-12-22T13:30:11+00:00","4191":"2026-12-22T13:34:33+00:00","4202":"2026-12-22T13:34:34+00:00","4294":"2026-12-22T13:34:36+00:00","4309":"2026-12-22T13:44:41+00:00","4343":"2026-12-22T13:44:49+00:00","4432":"2026-12-22T13:27:34+00:00","4533":"2026-12-22T13:28:06+00:00","4919":"2026-12-22T13:45:17+00:00","7938":"2026-12-22T13:45:17+00:00","7985":"2026-12-22T13:45:18+00:00","8008":"2026-12-22T13:45:29+00:00","14133":"2026-12-22T13:42:50+00:00","15871":"2026-12-22T13:36:31+00:00","21475":"2026-12-22T13:31:26+00:00","23290":"2026-12-22T13:44:59+00:00","24492":"2026-12-22T13:40:54+00:00","26044":"2026-12-22T13:31:32+00:00","28272":"2026-12-22T13:31:43+00:00","28460":"2026-12-22T13:36:27+00:00","28512":"2026-12-22T13:25:19+00:00","30158":"2026-12-22T13:45:54+00:00","32341":"2026-12-22T13:38:55+00:00","32575":"2026-12-22T13:31:44+00:00","43236":"2026-12-22T13:39:29+00:00","49084":"2026-12-22T13:45:47+00:00","49750":"2026-12-22T13:33:13+00:00","50869":"2026-12-22T13:45:53+00:00","52925":"2026-12-22T13:45:29+00:00","53617":"2026-12-22T13:46:02+00:00","56236":"2026-12-22T13:27:28+00:00","59116":"2026-12-22T13:36:48+00:00","61583":"2026-12-22T13:31:21+00:00","61760":"2026-12-22T13:37:36+00:00","63208":"2026-12-22T13:33:42+00:00","65108":"2026-12-22T13:46:32+00:00","65164":"2026-12-22T13:33:47+00:00","65782":"2026-12-22T13:44:03+00:00","65877":"2026-12-22T13:31:58+00:00","66150":"2026-12-22T13:25:40+00:00","66496":"2026-12-22T13:44:24+00:00","66564":"2026-12-22T13:36:54+00:00","68323":"2026-12-22T13:37:30+00:00","68907":"2026-12-22T13:37:46+00:00","68984":"2026-12-22T13:25:41+00:00","69260":"2026-12-22T13:38:26+00:00","69261":"2026-12-22T13:37:59+00:00","69409":"2026-12-22T13:38:04+00:00","70032":"2026-12-22T13:38:38+00:00","70033":"2026-12-22T13:38:50+00:00","70233":"2026-12-22T13:39:01+00:00","71259":"2026-12-22T13:39:32+00:00","73342":"2026-12-22T13:28:34+00:00","73343":"2026-12-22T13:39:39+00:00","74032":"2026-12-22T13:40:42+00:00","75100":"2026-12-22T13:28:58+00:00","75725":"2026-12-22T13:43:25+00:00","76011":"2026-12-22T13:46:38+00:00","76029":"2026-12-22T13:43:45+00:00","76032":"2026-12-22T13:26:19+00:00","76288":"2026-12-22T13:26:33+00:00","80008":"2026-12-22T13:27:40+00:00","80915":"2026-12-22T13:26:33+00:00","80964":"2026-12-22T13:29:05+00:00","81173":"2026-12-22T13:28:13+00:00","82023":"2026-12-22T13:39:33+00:00","82567":"2026-12-22T13:28:27+00:00","83105":"2026-12-22T13:28:52+00:00","83106":"2026-12-22T13:35:03+00:00","83563":"2026-12-22T13:31:06+00:00","88169":"2026-12-22T13:25:12+00:00","95159":"2026-12-22T13:27:10+00:00","101694":"2026-12-22T13:27:49+00:00","103731":"2026-12-22T13:36:29+00:00","111045":"2026-12-22T13:46:26+00:00","115677":"2026-12-22T13:44:15+00:00","115918":"2026-12-22T13:44:29+00:00","116932":"2026-12-22T13:44:34+00:00","120209":"2026-12-22T13:36:30+00:00","127349":"2026-12-22T13:26:13+00:00","128508":"2026-12-22T13:25:26+00:00","129161":"2026-12-22T13:36:42+00:00","129406":"2026-12-22T13:27:53+00:00","140013":"2026-12-22T13:38:12+00:00"},"files":{"hotel-posts-telegram.xml":"3f7301bc25d11d1a192ad436f5c7e872d5a13524a9f9ea3480bee33725c7a9d9","hotel-posts-max.xml":"276e6b5e73a791ee7278c24a260e2d5a3c36144ae3513eebb0d84282a3386f32","hotel-posts-all.xml":"30f3f108920adb7038cf583223cb9025fa0ae83054bd4ca4b053f3627fb275bf"}}',true,32,JSON_THROW_ON_ERROR);
+              $locks=[];$extra=[];
+              try{
+                  $file=OPS.'/monitor-price-after-collection-v1.jsonl';
+                  $row=readJournalEnd($file,4194304,$locks,null,true);
+                  $fp=$locks[0];$stat=fstat($fp);$state=$row['record'];
+                  $pos=$doc['parent']['bytes'];
+                  requireRead($stat['size']>$pos && fseek($fp,$pos-4194304)===0,'unknown_parent');
+                  $raw=fread($fp,4194304);
+                  requireRead(strlen($raw)===4194304 && str_ends_with($raw,"\n"),'parent_incomplete');
+                  $last=substr($raw,strrpos($raw,"\n",-2)+1);
+                  requireRead(hash('sha256',$last)==='4a581dbaf985efdb7db2246c57c8b1856813eac6f3270e7f567b788d552d4bfb','previous_tail_changed');
+                  $base=json_decode($last,true,64,JSON_THROW_ON_ERROR);
+                  $opened=json_decode(fgets($fp,4194305),true,64,JSON_THROW_ON_ERROR);
+                  $first=$opened['nightly_cycle'];$old=$base['nightly_cycle'];
+                  unset($opened['nightly_cycle'],$base['nightly_cycle']);
+                  requireRead($opened===$base && $old['native_receipt_sha256']==='edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace'
+                      && $first['state']==='started' && $first['native_receipt_sha256']===SOURCE
+                      && $first['collector_run_id']===$doc['cycle']['collector_run_id'],'intervening_cycle');
+                  foreach($doc['cycle'] as $k=>$v)requireRead(($state['nightly_cycle'][$k]??null)===$v,'cycle_changed');
+                  requireRead(array_key_exists('pending',$state) && $state['pending']===null && !isset($state['xml_pending']) && !isset($state['feed_batch'])
+                      && $state['telegram_waiting_ids']===$doc['waiting'],'queue_changed');
+                  foreach(['price_origin_1512','telegram_abandoned','price_original_settlement'] as $k)
+                      requireRead(isset($base[$k])&&$state[$k]===$base[$k],'audit_changed');
+                  foreach([66860,68661] as $tv)requireRead(isset($base['holds'][$tv])&&$state['holds'][$tv]===$base['holds'][$tv],'hold_changed');
+                  noonUnchanged82212($base,$state);noonUnchanged13853($base,$state);
+                  $queue=$state['telegram_pending'];ksort($queue,SORT_NUMERIC);
+                  $expected=array_merge($doc['old'],$doc['fresh']);sort($expected,SORT_NUMERIC);
+                  requireRead(array_keys($queue)===$expected && count($base['telegram_pending'])===49,'pending_changed');
+                  foreach($doc['old'] as $tv)requireRead($queue[$tv]===$base['telegram_pending'][$tv],'old_intent_changed');
+                  foreach($doc['prior_confirmed'] as $tv){
+                      $mark=$state['telegram_confirmed'][$tv];
+                      requireRead(isset($mark['at']) && $mark===array_replace($base['telegram_pending'][$tv]['mark'],['at'=>$mark['at']]),'prior_changed');
+                  }
+                  foreach($doc['verified'] as $tv=>$at)requireRead($state['telegram_confirmed'][$tv]['at']===$at,'confirmation_changed');
+                  $children=[];$sources=[];$projection=[];
+                  foreach($queue as $tv=>$intent){
+                      if(in_array($tv,[82212,13853],true))continue;
+                      $m=$intent['mark'];$op=$intent['operation'];
+                      requireRead(preg_match('/^[a-f0-9]{64}$/D',$m['record_id']) && $op==='commercial-monitor-price-h'.$tv.'-'.$m['record_id']
+                          && !isset($state['telegram_abandoned'][$op]),'child_identity');
+                      $item=readJournalEnd(OPS.'/'.$op.'/receipt.jsonl',10000000,$locks);
+                      requireRead(($item['record']['operation']??null)===$op && ($item['record']['manifest_hash']??null)===$intent['manifest_hash'],'wrong_operation');
+                      $children[$tv]=$item['read_sha256'];$sources[$tv]=$intent['receipt_sha256'];
+                      if(!in_array($tv,$doc['fresh'],true))continue;
+                      $child=$item['record'];
+                      requireRead($sources[$tv]===SOURCE && $child['complete']===true && $child['manifest_hash']===$intent['manifest_hash']
+                          && count($child['posts'])===1,'new_child_changed');
+                      $post=array_values($child['posts'])[0];$rec=$post['receipt'];
+                      requireRead($post['state']==='confirmed' && $rec['platform']==='telegram' && $rec['existing_message_reused']===true
+                          && $rec['body_photo_button_verified']===true && $rec['text_sha256']===$intent['plan']['target']
+                          && is_int($rec['version_id']??null) && is_int($intent['plan']['version_id']??null)
+                          && $rec['version_id']>$intent['plan']['version_id'] && $rec['previous_version_id']===$intent['plan']['version_id']
+                          && $rec['publication_id']===$intent['plan']['publication_id'] && $rec['message_id']===$intent['plan']['mid']
+                          && $rec['post_url']===$intent['plan']['url']
+                          && $rec['monitor_price']['record_id']===$m['record_id'],'wrong_child_receipt');
+                      $projection[]=[$tv,$m['record_id'],$m['observed_at'],$m['price'],$intent['plan']['target']];
+                  }
+                  requireRead(count(array_unique($children))===86,'child_count');
+                  $cache=$file.'.prepared-v1.json';
+                  passiveFileLock($cache,16000000,$extra);
+                  $cp=priceCursorProof($fp,$file,BUNDLE_SHA,$cache,$state);
+                  $pin=hash('sha256',passiveFileBytes($cache,$extra));
+                  $fixed=passiveVerifiedState();
+                  requireRead($pin===hash('sha256',passiveFileBytes($cache,$extra)) && priceCursorProof($fp,$file,BUNDLE_SHA,$cache,$state)===$cp
+                      && $cp['lines']>48353 && $cp['bytes']===$stat['size'],'checkpoint_changed');
+                  passiveFileIdentity($file,$fp,$stat);
+                  checkReadSurface2197();
+                  $digest=static fn($a)=>hash('sha256',json_encode($a,JSON_THROW_ON_ERROR));
+                  return $cp+['tail'=>$row['tail_sha256'],'tail_no_lf'=>$row['tail_no_lf'],'checkpoint'=>$pin,'queue'=>$digest([$children,$sources]),
+                      'waiting'=>$digest($doc['waiting']),'projection'=>$digest($projection),'pending'=>count($queue),'children'=>count($children),
+                      'waiting_count'=>count($doc['waiting']),'feed_bytes'=>$fixed['feed_bytes'],'publication_allowed'=>false,
+                      'installation_allowed'=>false,'delivery_confirmed'=>false,'server_writes'=>0,'provider_calls'=>0];
+              }finally{
+                  foreach(array_reverse($extra) as [$h])if(is_resource($h))fclose($h);
+                  foreach(array_reverse($locks)as $h)if(is_resource($h))fclose($h);
+              }
+          }
+          if(PHP_SAPI!=='cli')exit(2);
+          try{
+              $result=noonRead();
+              $raw=json_encode($result,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+              requireRead(strlen($raw)<2500,'output_limit');
+              echo 'PRICE_CHECKPOINT_ORIGINAL ',$raw,PHP_EOL;
+          }catch(Throwable $e){
+              $reason=$e instanceof RuntimeException && preg_match('/^[a-z][a-z0-9_]{1,90}$/D',$e->getMessage())?$e->getMessage():'evidence_unavailable';
+              echo 'PRICE_CHECKPOINT_STOP ',$reason,PHP_EOL;
+              exit(2);
+          }
+          EXACT_PHP
+          printf '%s  %s\n' 'a60f71dd909c9698b628e82f8a19c706533cb9a13bdda890a0981e530e552310' "$source_file" | sha256sum --check --status
+          php -l "$source_file" >/dev/null
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=2)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'exec timeout 60 /usr/bin/php -d display_errors=0 -d log_errors=0' < "$source_file"
+      - name: Remove runner-local connection material and source copy
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/price-dec11-original.php"
