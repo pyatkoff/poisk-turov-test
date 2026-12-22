@@ -1,0 +1,1097 @@
+name: Read terminal PRICE checkpoint and verified XML hashes after the 16 UTC cycle and inspect the separate closed 17 UTC timer
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-journal-20261222-17z-transfer-cohorts.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: price-journal-20261222-17z-transfer-proof
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '89d62d4d01fe10e307395422c88b526668e65816'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Authenticate the exact observer and its terminal publisher
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'echo PRICE_AUTH_STOP $LINENO' ERR
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157653837688" | jq -e '.id==157653837688 and .run_id==51060085378 and .head_sha=="e110e9391d9a06d53ce4803fbd30542f3d2b4563" and .conclusion=="failure" and .run_attempt==1 and .steps[1].conclusion=="failure" and .steps[2].conclusion=="skipped" and .steps[3].conclusion=="skipped"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157656513119" | jq -e '.id==157656513119 and .run_id==51060861577 and .head_sha=="2b99e9fe7a8ba22dbe8bf079acb3cc8ab4bd38bc" and .conclusion=="failure" and .run_attempt==1 and .steps[1].conclusion=="failure" and .steps[2].conclusion=="skipped" and .steps[3].conclusion=="skipped"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156337008061" | jq -e '.id==156337008061 and .run_id==50665300729 and .name=="read" and .head_sha=="e29e190afd5df1d6530b70c698871967a817c03a" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156319587943" | jq -e '.id==156319587943 and .run_id==50659728374 and .name=="read" and .head_sha=="20b0a82e9e4d88415834eef9277ebec1fcc61809" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156317142196" | jq -e '.id==156317142196 and .run_id==50658933916 and .name=="read" and .head_sha=="3f3ed4c13fe24ad79cbe009fd07f69b17738d0be" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156352267128" | jq -e '.id==156352267128 and .run_id==50670195680 and .name=="read" and .head_sha=="5e957a7daae9866698020059ca1e7257f4c7898b" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156353017008" | jq -e '.id==156353017008 and .run_id==50670434558 and .name=="native" and .head_sha=="859f6cb394eb9b0fc8c06b8cad69a36df5271045" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156368560876" | jq -e '.id==156368560876 and .run_id==50675321748 and .name=="collect-production" and .head_sha=="baa28ff4cef27a9c2d54dc89f8bd0733191ee14c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156381154292" | jq -e '.id==156381154292 and .run_id==50679352010 and .name=="read" and .head_sha=="60f51f85d9df276a7a9a5bf5e9582cd7f7bc7f88" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156398226321" | jq -e '.id==156398226321 and .run_id==50684769042 and .name=="read" and .head_sha=="597fd45c7511c62818b06871252b43beda34c292" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156413024531" | jq -e '.id==156413024531 and .run_id==50689436650 and .name=="read" and .head_sha=="578df6c43f69b0513cf0d6e184238fa50de92f28" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156433417165" | jq -e '.id==156433417165 and .run_id==50695876716 and .name=="read" and .head_sha=="5d502e73803a66358b7b20285e0746bdf3cdbec0" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156438007043" | jq -e '.id==156438007043 and .run_id==50697315480 and .name=="install" and .head_sha=="da4fb0ce5d051c6db2a439a32602701ae1e843cf" and .status=="completed" and .conclusion=="failure" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156451929791" | jq -e '.id==156451929791 and .run_id==50701724726 and .name=="read" and .head_sha=="03f1b8e31b2e7673387a56db22b2ce38ff382215" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156453878357" | jq -e '.id==156453878357 and .run_id==50702337685 and .name=="install" and .head_sha=="5699bb3818fe4d1e9eb575b4e5d204cdd745e55d" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156456904217" | jq -e '.id==156456904217 and .run_id==50703291640 and .name=="native" and .head_sha=="9dd90fe82413259948af20b0dd58eff654d67142" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156468778181" | jq -e '.id==156468778181 and .run_id==50707016235 and .name=="collect-production" and .head_sha=="199f5c4ce86ddb8f3ff2984899ae42f58d1c901d" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156479193981" | jq -e '.id==156479193981 and .run_id==50710341534 and .name=="read" and .head_sha=="d29613f27673cb548d4e3f3e839f514476e80afb" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156481924971" | jq -e '.id==156481924971 and .run_id==50711216884 and .name=="native" and .head_sha=="230852100fed3f3619edfac84e3e1df95926f3cf" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156488452554" | jq -e '.id==156488452554 and .run_id==50713258820 and .name=="collect-production" and .head_sha=="199f5c4ce86ddb8f3ff2984899ae42f58d1c901d" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156499900452" | jq -e '.id==156499900452 and .run_id==50716862208 and .name=="read" and .head_sha=="739f1abfa7381c21d9d95c5bc94da5d781da0906" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156516437539" | jq -e '.id==156516437539 and .run_id==50722081479 and .name=="read" and .head_sha=="2b219b3b6ceb8d641fea4f8c4b384ef496767fa3" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156518348143" | jq -e '.id==156518348143 and .run_id==50722687430 and .name=="install" and .head_sha=="35a984ab73c67133bd33e7ff4d9be7bf58a1f7d0" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156522378136" | jq -e '.id==156522378136 and .run_id==50723961075 and .name=="native" and .head_sha=="4f780c221103bf17cc9f1560fe53e32ba5c0481a" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156533922936" | jq -e '.id==156533922936 and .run_id==50727584233 and .name=="collect-production" and .head_sha=="0f806e4b10234497dbd33593c0b0c4342675a5ae" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156543763222" | jq -e '.id==156543763222 and .run_id==50730728667 and .name=="read" and .head_sha=="0ea3a326211158470b125ec72c7b81f9277c2936" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156547432980" | jq -e '.id==156547432980 and .run_id==50731870282 and .name=="native" and .head_sha=="47bdb9dfe8c3f63eb3538db9f14c82f8b68fd65b" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156556368566" | jq -e '.id==156556368566 and .run_id==50734696143 and .name=="collect-production" and .head_sha=="0f806e4b10234497dbd33593c0b0c4342675a5ae" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156567007539" | jq -e '.id==156567007539 and .run_id==50738157490 and .name=="read" and .head_sha=="fbe4b4aea32f690da927c48f64e4616c13b5e0f0" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156569410733" | jq -e '.id==156569410733 and .run_id==50738934219 and .name=="native" and .head_sha=="dc5b47d28de8e99d4165df06e9d89f49838c9cbe" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156579949467" | jq -e '.id==156579949467 and .run_id==50742220478 and .name=="collect-production" and .head_sha=="0f806e4b10234497dbd33593c0b0c4342675a5ae" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156589854183" | jq -e '.id==156589854183 and .run_id==50745373857 and .name=="read" and .head_sha=="226b576d9d8076aca506efe20000681a2db2023f" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156612256892" | jq -e '.id==156612256892 and .run_id==50752454521 and .name=="read" and .head_sha=="5c951ab84f4a1fff41d00ddd6244d4f493b10850" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156614708289" | jq -e '.id==156614708289 and .run_id==50753225586 and .name=="install" and .head_sha=="ec05fa6aba9308f173f4201ecdb1272634789a3b" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156619296080" | jq -e '.id==156619296080 and .run_id==50754659204 and .name=="native" and .head_sha=="5547fa5f54f1569aab3cc6891cf2174127809286" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156634781014" | jq -e '.id==156634781014 and .run_id==50759370646 and .name=="price-minima" and .head_sha=="cf24c366220c180ff8e9de1efcbb0f7116774c2f" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156639126919" | jq -e '.id==156639126919 and .run_id==50759370646 and .name=="collect-production" and .head_sha=="cf24c366220c180ff8e9de1efcbb0f7116774c2f" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156646064453" | jq -e '.id==156646064453 and .run_id==50762786177 and .name=="read" and .head_sha=="2806501b81287ad845cdf8a4e313c6334f681c18" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156651883830" | jq -e '.id==156651883830 and .run_id==50764538640 and .name=="native" and .head_sha=="ca4df36cb3694854f15387c1417ad4896421724d" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156666964560" | jq -e '.id==156666964560 and .run_id==50769033143 and .name=="price-minima" and .head_sha=="cf24c366220c180ff8e9de1efcbb0f7116774c2f" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156671407368" | jq -e '.id==156671407368 and .run_id==50769033143 and .name=="collect-production" and .head_sha=="cf24c366220c180ff8e9de1efcbb0f7116774c2f" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156677975640" | jq -e '.id==156677975640 and .run_id==50772370361 and .name=="read" and .head_sha=="8bc1e95e012f0b04f5ddd2bbda031d1625eb8018" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156716950450" | jq -e '.id==156716950450 and .run_id==50783894560 and .name=="read" and .head_sha=="f1d4e70167b5bda33d69098f511cf76778d2615c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156718651597" | jq -e '.id==156718651597 and .run_id==50784390268 and .name=="install" and .head_sha=="d259736ad4008edbe56b81b15278fc1f0a331e13" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156722408397" | jq -e '.id==156722408397 and .run_id==50785479281 and .name=="native" and .head_sha=="00f5249ce783483da3f64fdb6e7e8e19a526ef8b" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156736404700" | jq -e '.id==156736404700 and .run_id==50789571682 and .name=="price-minima" and .head_sha=="421f088a433d4146d51801be2ce403a171121e29" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156741437285" | jq -e '.id==156741437285 and .run_id==50789571682 and .name=="collect-production" and .head_sha=="421f088a433d4146d51801be2ce403a171121e29" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156748079485" | jq -e '.id==156748079485 and .run_id==50793108893 and .name=="read" and .head_sha=="f1ed623850e609e0ea31b240cab98ce0cfb7055b" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156860551821" | jq -e '.id==156860551821 and .run_id==50825984822 and .name=="read" and .head_sha=="283e7f8e685a8b81fdde03e4caf9f6fa48b7b4f6" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156862815690" | jq -e '.id==156862815690 and .run_id==50826632265 and .name=="install" and .head_sha=="1050bf88083780c363ce399a0b8d30ba65cf59ef" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156867031111" | jq -e '.id==156867031111 and .run_id==50827838201 and .name=="native" and .head_sha=="cb058c309712561040df2dad4683e96a5d43d01d" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156885027556" | jq -e '.id==156885027556 and .run_id==50833009292 and .name=="price-minima" and .head_sha=="b44e3a9fce326bcf8aba695e762462e0a41f83d2" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156891415152" | jq -e '.id==156891415152 and .run_id==50833009292 and .name=="collect-production" and .head_sha=="b44e3a9fce326bcf8aba695e762462e0a41f83d2" and .status=="completed" and .conclusion=="failure" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156906457438" | jq -e '.id==156906457438 and .run_id==50839175481 and .name=="read" and .head_sha=="af62cf93b9050086ab6d0125da746affd0fa9557" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156911672279" | jq -e '.id==156911672279 and .run_id==50840663651 and .name=="native" and .head_sha=="a1443da88143850230b4d13ef64fd3c17ee676a5" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156927175903" | jq -e '.id==156927175903 and .run_id==50845060984 and .name=="price-minima" and .head_sha=="b44e3a9fce326bcf8aba695e762462e0a41f83d2" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156933105254" | jq -e '.id==156933105254 and .run_id==50845060984 and .name=="collect-production" and .head_sha=="b44e3a9fce326bcf8aba695e762462e0a41f83d2" and .status=="completed" and .conclusion=="failure" and .run_attempt==1' >/dev/null
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "a9cf17a959bbaed1311baf607e0d910f2fbfc4aa" ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156211765144" | jq -e '.id==156211765144 and .run_id==50625282761 and .name=="read" and .head_sha=="3a71146f6467fb8928b66b726bec66a886ad56fb" and .status=="completed" and .conclusion=="failure" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156212567499" | jq -e '.id==156212567499 and .run_id==50625551352 and .name=="read" and .head_sha=="0b92654aa75a344c26431a5bf0e3699c7ecdbd6a" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156228712456" | jq -e '.id==156228712456 and .run_id==50630739761 and .name=="read" and .head_sha=="701d212d2021e4394783b3f1d3aba4fb41811908" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156232876557" | jq -e '.id==156232876557 and .run_id==50632059623 and .name=="native" and .head_sha=="9424f1b390afb9d0d99e6373459508991be2065b" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156247995727" | jq -e '.id==156247995727 and .run_id==50636860267 and .name=="collect-production" and .head_sha=="ff0956179ca1594b040329e10271404712af1fc7" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156256950822" | jq -e '.id==156256950822 and .run_id==50639717557 and .name=="read" and .head_sha=="dde4e3c2ff64745b880119b00074fd55cc9b80db" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156257888739" | jq -e '.id==156257888739 and .run_id==50640024410 and .name=="native" and .head_sha=="4d5ef0f54e35bb45537779c8f005bfea81633d43" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156268126874" | jq -e '.id==156268126874 and .run_id==50643260742 and .name=="collect-production" and .head_sha=="ff0956179ca1594b040329e10271404712af1fc7" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156278133998" | jq -e '.id==156278133998 and .run_id==50646482872 and .name=="read" and .head_sha=="908158d4fdc0460f21a21b25aecbc36b88ae5372" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156288662155" | jq -e '.id==156288662155 and .run_id==50649838204 and .name=="read" and .head_sha=="91ec8c2650d91bbf4f47f2b964ebceeedc353162" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156293688084" | jq -e '.id==156293688084 and .run_id==50651445588 and .name=="read" and .head_sha=="643c8510baf8715bec84b8bac342c0ab233b4d69" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156296043204" | jq -e '.id==156296043204 and .run_id==50652195551 and .name=="native" and .head_sha=="4f853bbc45b75b1c2c6398cd32ad04aa59153e7c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156306268994" | jq -e '.id==156306268994 and .run_id==50655437306 and .name=="collect-production" and .head_sha=="baa28ff4cef27a9c2d54dc89f8bd0733191ee14c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156949866709" | jq -e '.id==156949866709 and .run_id==50851616957 and .name=="read" and .head_sha=="2aa27ed6c1fb951cfade3d4d57a44ba6fa966dec" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156952565844" | jq -e '.id==156952565844 and .run_id==50852380781 and .name=="native" and .head_sha=="eec682b650594676e6aea0d81ebe93cf5cac4ba8" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156968092830" | jq -e '.id==156968092830 and .run_id==50856848629 and .name=="price-minima" and .head_sha=="b44e3a9fce326bcf8aba695e762462e0a41f83d2" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156972727613" | jq -e '.id==156972727613 and .run_id==50856848629 and .name=="collect-production" and .head_sha=="b44e3a9fce326bcf8aba695e762462e0a41f83d2" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157581916816" | jq -e '.id==157581916816 and .run_id==51038958110 and .name=="native" and .head_sha=="9b7dcc7bac966225bfc3e05482ea081538ffd8c9" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157598764655" | jq -e '.id==157598764655 and .run_id==51043881765 and .name=="price-minima" and .head_sha=="82688a18e98e49146e5cf8ee4c2df5ad48a1e81c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157603566944" | jq -e '.id==157603566944 and .run_id==51043881765 and .name=="collect-production" and .head_sha=="82688a18e98e49146e5cf8ee4c2df5ad48a1e81c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157207256430" | jq -e '.id==157207256430 and .run_id==50926322669 and .name=="read" and .head_sha=="3368a193f4935c8218fe753f5b3e694e98d8c10e" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157209241563" | jq -e '.id==157209241563 and .run_id==50926920162 and .name=="install" and .head_sha=="a6d619ffdc5b5383c16473848325e0a5c5d99099" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157657804382" | jq -e '.id==157657804382 and .run_id==51061237604 and .name=="read" and .head_sha=="41b144ecf5b61c3bbf7af594a15ea23c44cb3b2f" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157702187070" | jq -e '.id==157702187070 and .run_id==51074172442 and .name=="read" and .head_sha=="2c25974e356b558034b5338a1ca582fda69c4a44" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157787729198" | jq -e '.id==157787729198 and .run_id==51098696646 and .name=="read" and .head_sha=="d34a15fae079263c9c01ccde47c951a4a5a3c182" and .status=="completed" and .conclusion=="failure" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157659679801" | jq -e '.id==157659679801 and .run_id==51061781666 and .name=="native" and .head_sha=="c7b9124d445e9ad40d85f6d8a7f089f593e33883" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157676570285" | jq -e '.id==157676570285 and .run_id==51066664556 and .name=="price-minima" and .head_sha=="a9cf17a959bbaed1311baf607e0d910f2fbfc4aa" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157681686282" | jq -e '.id==157681686282 and .run_id==51066664556 and .name=="collect-production" and .head_sha=="a9cf17a959bbaed1311baf607e0d910f2fbfc4aa" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157792062082" | jq -e '.id==157792062082 and .run_id==51099928396 and .name=="read" and .head_sha=="adbcaf6170f96fe6a051df542f40148169aa6093" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157844841704" | jq -e '.id==157844841704 and .run_id==51114929580 and .name=="read" and .head_sha=="89d62d4d01fe10e307395422c88b526668e65816" and .status=="completed" and .conclusion=="failure" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157799749288" | jq -e '.id==157799749288 and .run_id==51102116652 and .name=="native" and .head_sha=="05083e895d4c995e7e160262d99600d9270910c5" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157817768027" | jq -e '.id==157817768027 and .run_id==51107128102 and .name=="price-minima" and .head_sha=="a9cf17a959bbaed1311baf607e0d910f2fbfc4aa" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157823558082" | jq -e '.id==157823558082 and .run_id==51107128102 and .name=="collect-production" and .head_sha=="a9cf17a959bbaed1311baf607e0d910f2fbfc4aa" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)" == "$GITHUB_SHA" ]]
+      - name: Prepare unchanged server connection and host pin
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER'];assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35);matches=[]
+          for line in scan.stdout.splitlines():
+            f=line.split()
+            if len(f)<3 or f[0].startswith('#'):continue
+            try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+            except Exception:continue
+            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY
+
+      - name: Inspect files and compare original exports under shared locks
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          source_file="$RUNNER_TEMP/price-dec11-original.php"
+          cat > "$source_file" <<'EXACT_PHP'
+          <?php
+          declare(strict_types=1);
+
+          const OPS = '/var/www/anytoour/data/channel-post-operations';
+          const APP = '/var/www/anytoour/data/www/app.anytoour.ru';
+          const BUNDLE = '/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php';
+          const BUNDLE_SHA = '5945663087e91e56938a0638a1aededcc6095f221b977ae9f112ac3593d22858';
+
+          ini_set('display_errors','0');ini_set('log_errors','0');
+          const SOURCE='2ef36ed215ec029971b7177e444be6a4f210a6950c44e17ea500a6e02aeb36f0';
+          function requireRead(bool $condition, string $reason): void
+          {
+              if (!$condition) {
+                  throw new RuntimeException($reason);
+              }
+          }
+          function readJournalEnd(string $path, int $bound, array &$locks, ?int $expectedBytes = null, bool $tailOnly = false): array
+          {
+              requireRead(realpath($path) === $path && !is_link($path) && is_file($path), 'journal_path_changed');
+              $file = fopen($path, 'rb');
+              requireRead(is_resource($file), 'journal_open_refused');
+              $locks[] = $file;
+              requireRead(flock($file, LOCK_SH | LOCK_NB), 'journal_busy');
+              $before = fstat($file);
+              $named = lstat($path);
+              requireRead(is_array($before) && is_array($named) && $before['nlink']===1 && $before['size'] > 0, 'journal_stat_invalid');
+              requireRead($tailOnly || ($expectedBytes === null ? $before['size'] <= $bound : $before['size'] === $expectedBytes), 'journal_size_changed');
+              $offset = max(0, $before['size'] - $bound);
+              requireRead(fseek($file, $offset) === 0, 'journal_seek_failed');
+              $raw = stream_get_contents($file, $bound + 1);
+              requireRead(is_string($raw) && strlen($raw) === $before['size'] - $offset && str_ends_with($raw, "\n"), 'journal_read_incomplete');
+              clearstatcache(true, $path);
+              $after = fstat($file);
+              $namedAfter = lstat($path);
+              foreach (['dev', 'ino', 'size', 'mtime', 'ctime'] as $field) {
+                  requireRead(($after[$field] ?? null) === $before[$field] && ($named[$field] ?? null) === $before[$field]
+                      && ($namedAfter[$field] ?? null) === $before[$field], 'journal_identity_changed');
+              }
+              $withoutNewline = substr($raw, 0, -1);
+              $lastSeparator = strrpos($withoutNewline, "\n");
+              requireRead($offset === 0 || $lastSeparator !== false, 'journal_line_exceeds_bound');
+              $lastLine = substr($withoutNewline, $lastSeparator === false ? 0 : $lastSeparator + 1);
+              $state = json_decode($lastLine, true, 64, JSON_THROW_ON_ERROR);
+              requireRead(is_array($state), 'journal_record_invalid');
+              return ['record' => $state, 'tail_sha256' => hash('sha256', $lastLine . "\n"), 'read_sha256' => hash('sha256', $raw), 'tail_no_lf'=>hash('sha256',$lastLine)];
+          }
+          function read03Op(int $tv,array $mark):string {
+              $id=$mark['record_id']??null;
+              requireRead($tv>0 && is_string($id) && preg_match('/^[a-f0-9]{64}$/D',$id)===1,'invalid_record');
+              return 'commercial-monitor-price-h'.$tv.'-'.$id;
+          }
+          function noonUnchanged82212(array $base,array $state):void {
+              $p=$base['telegram_pending'][82212]??null;
+              requireRead(hash('sha256',json_encode($p,JSON_THROW_ON_ERROR))==='66745e1dd3b693991e33847f8f7ca3ce7f4ab371ca6b527f36244a4c2aa59bcc'
+                  && ($state['telegram_pending'][82212]??null)===$p
+                  && !isset($state['telegram_abandoned'][$p['operation']])
+                  && ($base['telegram_confirmed'][82212]??null)===($state['telegram_confirmed'][82212]??null),'unresolved_operation_changed');
+              $dir=OPS.'/'.$p['operation'];
+              clearstatcache(true);
+              requireRead(realpath(OPS)===OPS && is_readable(OPS) && is_executable(OPS)
+                  && !file_exists($dir) && !is_link($dir) && !in_array($p['operation'],scandir(OPS,SCANDIR_SORT_NONE),true),'child_appeared');
+          }
+
+          function noonUnchanged13853(array $base,array $state):void {
+              $p=$base['telegram_pending'][13853]??null;
+              requireRead(is_array($p)
+                  && ($p['receipt_sha256']??null)==='9079e25d1d17008754d5e3afa96ee99561177a88e285adb84f004012de39dc88'
+                  && ($p['plan']['url']??null)==='https://t.me/any_toour/1111'
+                  && $p['operation']===read03Op(13853,$p['mark']),'missing_intent_changed');
+              requireRead(hash('sha256',json_encode($p,JSON_THROW_ON_ERROR))==='e69a2c1eac97d8af0bf4cef36f659dfe6b0ba04d61b7c687ed52e3d1ce1d1bf6'
+                  && ($state['telegram_pending'][13853]??null)===$p
+                  && !isset($state['telegram_abandoned'][$p['operation']])
+                  && ($base['telegram_confirmed'][13853]??null)===($state['telegram_confirmed'][13853]??null),'unresolved_operation_changed');
+              $dir=OPS.'/'.$p['operation'];
+              clearstatcache(true);
+              requireRead(realpath(OPS)===OPS && is_readable(OPS) && is_executable(OPS)
+                  && !file_exists($dir) && !is_link($dir) && !in_array($p['operation'],scandir(OPS,SCANDIR_SORT_NONE),true),'child_appeared');
+          }
+
+          function checkReadSurface2197(): void {
+              // Fixed #2197 registry and 27 approved files for the exact installed bundle.
+              clearstatcache(true);
+              requireRead(realpath(APP)===APP && realpath(OPS)===OPS && realpath(BUNDLE)===BUNDLE && is_file(BUNDLE),'read_paths');
+              $raw=file_get_contents(BUNDLE,false,null,0,2000001);
+              requireRead(is_string($raw) && hash('sha256',$raw)===BUNDLE_SHA
+                  && preg_match('/^const HOOK_RUNTIME_PINS_B64="([A-Za-z0-9+\\/=]+)";/m',$raw,$matched)===1,'read_bundle');
+              $encoded=base64_decode($matched[1],true);
+              requireRead(is_string($encoded) && hash('sha256',$encoded)==='5c2ba4ca127a5a160905ac9ce9734a5f53f084b3ad229c443f0e93c3b3550819','old_publisher_manifest');
+              $surface=json_decode($encoded,true,32,JSON_THROW_ON_ERROR);
+              $registry='services/ChannelPostRegistryService.php';
+              requireRead(count($surface)===23 && $surface[$registry]==='7a157f6226baa43d030d6bda65dd2c83bcab24a3','old_registry_manifest');
+              $surface[$registry]='2e27216ae957b206d57094fbbc66a00a626e5ba1';
+              ksort($surface,SORT_STRING);
+              requireRead(hash('sha256',json_encode($surface,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES))==='a4acfe5f53927e053b8ac1a150224ec43a611e876c377f7f9862903a32ebfbfc','read_manifest');
+              $surface+=json_decode('{"services/PromotedHotelPriceMaintenance.php":"d317d34587c69c0d24b07d2d2478ca61a3c5e37e","services/PromotedHotelPriceWriter.php":"3f0eab4a96af1396bf45b4df6174c9514f9d4537","tools/prepare_promoted_hotel_prices.py":"15c9e8fd248d46ffe1c84a5bb28d0ef4c2e331ea","config/promoted_hotel_price_targets.json":"f8872646c7304d74ebf0fe6bcf4fe5f9698ee093"}',true,4,JSON_THROW_ON_ERROR);
+              ksort($surface,SORT_STRING);
+              requireRead(count($surface)===27
+                  && hash('sha256',json_encode($surface,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES))==='959e04614408b99aa4cf03fe803dce96e6f4eb05feeafcf9a703932213b5c4a5','runtime_inventory');
+              foreach($surface as $name=>$oid){
+                  $path=APP.'/'.$name;
+                  requireRead(realpath($path)===$path && is_file($path) && filesize($path)<=2000000,'read_runtime_path');
+                  $contents=file_get_contents($path,false,null,0,2000001);
+                  requireRead(is_string($contents) && strlen($contents)<=2000000
+                      && sha1('blob '.strlen($contents)."\0".$contents)===$oid
+                      && ($name!==$registry || hash('sha256',$contents)==='a852a8b7df6331cf59a4210418e7754da101adcd1fa0154cbdb58c05773807b1'),'read_runtime');
+              }
+          }
+
+          function passiveFileIdentity(string $path, $handle, array $original): void {
+              clearstatcache(true,$path);
+              $named=lstat($path);
+              $open=fstat($handle);
+              requireRead(is_array($named)&&is_array($open)&&realpath($path)===$path&&!is_link($path)
+                  &&($named['mode']&0170000)===0100000&&$named['nlink']===1,'passive_file_path');
+              foreach(['dev','ino','size','mtime','ctime','mode','nlink'] as $k){
+                  requireRead($original[$k]===$open[$k]&&$open[$k]===$named[$k],'passive_file_changed');
+              }
+          }
+          function passiveFileLock(string $path,int $limit,array &$locks): void {
+              clearstatcache(true,$path);
+              requireRead(realpath($path)===$path&&is_file($path)&&!is_link($path),'passive_file_path');
+              $before=lstat($path);
+              requireRead(is_array($before)&&$before['size']>0&&$before['size']<=$limit
+                  &&$before['nlink']===1&&($before['mode']&0170000)===0100000,'passive_file_size');
+              $fp=fopen($path,'rb');
+              requireRead(is_resource($fp),'passive_file_open');
+              $locks[$path]=[$fp,$before];
+              requireRead(flock($fp,LOCK_SH|LOCK_NB),'passive_file_busy');
+              passiveFileIdentity($path,$fp,$before);
+          }
+          function passiveFileBytes(string $path,array $locks): string {
+              [$fp,$before]=$locks[$path];
+              passiveFileIdentity($path,$fp,$before);
+              requireRead(rewind($fp),'passive_file_seek');
+              $bytes=stream_get_contents($fp,$before['size']+1);
+              requireRead(is_string($bytes)&&strlen($bytes)===$before['size'],'passive_file_bytes');
+              passiveFileIdentity($path,$fp,$before);
+              return $bytes;
+          }
+          function passiveVerifiedState(): array {
+              $expected=json_decode('{"config/promoted_hotel_price_targets.json":"f8872646c7304d74ebf0fe6bcf4fe5f9698ee093","integrations/ChannelPostApiTransport.php":"1398ac908fce80d233950f0988586b7512ac39e1","migrations/033_channel_post_context.sql":"0530458030a4bfe6b6cc55d1e5e441745c29b947","migrations/036_channel_post_member_delivery.sql":"1bda463e52b33130ad12752ddef4ee5c92699c05","migrations/040_channel_post_reconciliation.sql":"0f24b838eacd45333c5ade9a2991d060488c6035","services/ChannelPostAdminService.php":"b80eefc801054bfe6fdb58ec345ecdf687b2e89a","services/ChannelPostAutomationService.php":"9f131fb514cc0261a1e85febba0a516be3eafb91","services/ChannelPostButtonTransport.php":"96732057da765a833df339e41a2c470eaedcec0a","services/ChannelPostEntryService.php":"67495424fdf415b489240e7115e9efedfb1d5c3b","services/ChannelPostMaxAlbumRecovery.php":"de266cd068587cc3b2ff83f308a966ea66887a04","services/ChannelPostMediaService.php":"c9e63c252ae819121def5fada285a14283144de7","services/ChannelPostMemberDeliveryService.php":"20c1d7984898b2a5996a5f9e20e4d2d8c20b4778","services/ChannelPostReconciliationService.php":"9ab5eb8af649a7dd1079071bd086f515f1ffb775","services/ChannelPostReconciliationState.php":"d9583ceca80d1424a44ade3561c21282a23a52f0","services/ChannelPostRegistryService.php":"2e27216ae957b206d57094fbbc66a00a626e5ba1","services/ChannelPostRuntime.php":"2f1dd9b77474fdbaa92f0402f3b0aa170c595474","services/ChannelPostTelegramAlbum.php":"faa1a14bc279a4af33936282126bf0d46e343040","services/ChannelPostWebhookConfigService.php":"d5fdcb056088f1e3a541b4046325d97eef6417d9","services/ConversationDb.php":"bb6281faf55aca7beeae7f8a57389d19751936f7","services/ConversationRecordClock.php":"8f1d5b9a4888174a0867408594a164fc776ddbe4","services/MaxTlsConfig.php":"032c0211ee3f39c6f0d27c669abd5b467e321dea","services/MaxTransport.php":"9401ae0787779997fe2fa399837e18789d17ca0e","services/ProjectConfig.php":"63c17c8103412f8cff8cdcc4bbb062e744106af9","services/ProjectConfiguration.php":"07019d473c588e3386ace42977db93092e8112e3","services/PromotedHotelPriceMaintenance.php":"d317d34587c69c0d24b07d2d2478ca61a3c5e37e","services/PromotedHotelPriceWriter.php":"3f0eab4a96af1396bf45b4df6174c9514f9d4537","tools/prepare_promoted_hotel_prices.py":"15c9e8fd248d46ffe1c84a5bb28d0ef4c2e331ea"}',true,8,JSON_THROW_ON_ERROR);
+              $feeds=json_decode('{"all":["eca8d3c65071495951a91d90a717a8a11033320f6c8bae6be8ffbac9141cbceb"],"max":["276e6b5e73a791ee7278c24a260e2d5a3c36144ae3513eebb0d84282a3386f32"],"telegram":["e30303932433616926cf66ed0c2e6208e3d07346cd59155e4cf46c728930bde6"]}',true,8,JSON_THROW_ON_ERROR);
+              requireRead(count($expected)===27&&array_keys($feeds)===['all','max','telegram'],'passive_scope');
+              $locks=[];$feedNs=0;
+              try {
+                  passiveFileLock(BUNDLE,2000000,$locks);
+                  foreach($expected as $name=>$oid)passiveFileLock(APP.'/'.$name,2000000,$locks);
+                  $begin=hrtime(true);
+                  foreach($feeds as $name=>$pair)passiveFileLock(APP.'/feed/hotel-posts-'.$name.'.xml',4000000,$locks);
+                  $feedNs+=hrtime(true)-$begin;
+                  requireRead(count($locks)===31,'passive_lock_count');
+                  for($pass=0;$pass<2;++$pass){
+                      $publisher=hash('sha256',passiveFileBytes(BUNDLE,$locks));
+                      requireRead($publisher===BUNDLE_SHA,'passive_bundle');
+                      $runtime=[];
+                      foreach($expected as $name=>$oid){
+                          $data=passiveFileBytes(APP.'/'.$name,$locks);
+                          $runtime[$name]=sha1('blob '.strlen($data)."\0".$data);
+                          requireRead($runtime[$name]===$oid,'passive_runtime');
+                      }
+                      $runtimeSha=hash('sha256',json_encode($runtime,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
+                      requireRead($runtimeSha==='959e04614408b99aa4cf03fe803dce96e6f4eb05feeafcf9a703932213b5c4a5','passive_runtime_digest');
+                      $begin=hrtime(true);
+                      $sizes=[];$hashes=[];
+                      foreach($feeds as $name=>[$sha]){
+                          $file=APP.'/feed/hotel-posts-'.$name.'.xml';
+                          $data=passiveFileBytes($file,$locks);
+                          $sizes[$name]=strlen($data);$hashes[$name]=hash('sha256',$data);
+                          requireRead($sizes[$name]>0&&$sizes[$name]<=4000000&&$sha===$hashes[$name],'feed_preimage_changed');
+                      }
+                      $feedNs+=hrtime(true)-$begin;
+                  }
+                  foreach($locks as $path=>[$fp,$stat])passiveFileIdentity($path,$fp,$stat);
+                  return ['feed_hashes'=>$hashes,'feed_bytes'=>$sizes,'feed_read_us'=>intdiv($feedNs,1000),
+                          'runtime_sha256'=>$runtimeSha,'publisher_sha256'=>$publisher,'stop_run'=>50697315480,'installation_run'=>50826632265,'journal_run'=>50793108893];
+              } finally {foreach(array_reverse($locks)as [$fp])if(is_resource($fp))fclose($fp);}
+          }
+          function monitor_history_cursor():array {
+              $hash=hash_init('sha256');$bytes=0;$lines=0;$last=null;$trailingBlankLines=0;$attempted=[];
+              $tv1582=null;$tv1582ClosedCycle=null;$tv1582Hold=null;
+              return compact('hash', 'bytes', 'lines', 'last', 'trailingBlankLines', 'attempted', 'tv1582', 'tv1582ClosedCycle', 'tv1582Hold');
+          }
+
+          function monitor_hook_journal_generation($stream, string $path): ?string
+          {
+              if (!is_resource($stream) || !is_executable('/usr/bin/stat')) {
+                  return null;
+              }
+              clearstatcache(true, $path);
+              $named = lstat($path);
+              $opened = fstat($stream);
+              if (!is_array($named) || !is_array($opened) || is_link($path)
+                  || $named['dev'] !== $opened['dev'] || $named['ino'] !== $opened['ino']) {
+                  return null;
+              }
+              // GNU stat includes sub-second mtime and ctime, unlike PHP fstat().
+              $cmd = ['/usr/bin/stat', '-L', '--printf=%d:%i:%s:%y:%z', '--', $path];
+              $proc = proc_open($cmd, [0=>['file','/dev/null','r'],1=>['pipe','w'],2=>['file','/dev/null','a']],
+                  $pipes, null, ['LC_ALL'=>'C','TZ'=>'UTC']);
+              if (!is_resource($proc)) {
+                  return null;
+              }
+              $generation = stream_get_contents($pipes[1], 256);
+              fclose($pipes[1]);
+              if (proc_close($proc) !== 0 || !is_string($generation) || strlen($generation) >= 256) {
+                  return null;
+              }
+              $prefix = $opened['dev'].':'.$opened['ino'].':'.$opened['size'].':';
+              if (!str_starts_with($generation, $prefix)
+                  || preg_match('/\.\d{9} \+0000:[0-9 -]+:\d{2}:\d{2}\.\d{9} \+0000\z/D', $generation) !== 1) {
+                  return null;
+              }
+              return $generation;
+          }
+
+          function priceLoadLockedCursor($stream, string $path, string $bundleSha, string $cache): ?array
+          {
+              $generation = monitor_hook_journal_generation($stream, $path);
+              if ($generation === null) {
+                  return null;
+              }
+              clearstatcache(true, $cache);
+              if (!is_file($cache) || is_link($cache)) {
+                  return null;
+              }
+              $file = fopen($cache, 'rb');
+              if (!is_resource($file)) {
+                  return null;
+              }
+              try {
+                  $opened = fstat($file);
+                  $named = lstat($cache);
+                  $journal = fstat($stream);
+                  if (!is_array($opened) || !is_array($named) || !is_array($journal)
+                      || $opened['ino'] !== $named['ino'] || $opened['dev'] !== $named['dev']
+                      || $opened['uid'] !== $journal['uid'] || ($opened['mode'] & 0777) !== 0600
+                      || $opened['size'] < 1 || $opened['size'] > 16000000) {
+                      return null;
+                  }
+                  try {
+                      $raw = stream_get_contents($file, 16000000);
+                      if (strlen($raw) !== $opened['size'] || substr($raw,64,1) !== "\n"
+                          || !hash_equals(hash('sha256',substr($raw,65)),substr($raw,0,64))) return null;
+                      $value = json_decode(substr($raw,65), true, 128, JSON_THROW_ON_ERROR);
+                  } catch (JsonException|TypeError) {
+                      return null;
+                  }
+                  $cursor = $value['cursor'] ?? null;
+                  if (($value['schema'] ?? null) !== 2 || ($value['php'] ?? null) !== PHP_VERSION_ID
+                      || ($value['bundle_sha256'] ?? null) !== $bundleSha
+                      || ($value['generation'] ?? null) !== $generation
+                      || !is_array($cursor) || array_keys($cursor) !== array_keys(monitor_history_cursor())
+                      || !is_int($cursor['bytes']) || $cursor['bytes'] < 0 || $cursor['bytes'] > $journal['size']
+                      || !is_int($cursor['lines']) || !is_int($cursor['trailingBlankLines'])
+                      || !is_array($cursor['attempted']) || !is_string($cursor['hash'])
+                      || monitor_hook_journal_generation($stream,$path) !== $generation) return null;
+                  // Only the engine's exact SHA-256 layout, no arbitrary objects or references.
+                  $encoded = base64_decode($cursor['hash'],true);
+                  if (!is_string($encoded) || strlen($encoded)>512 ||
+                      !preg_match('/\AO:11:"HashContext":5:\{i:0;s:6:"sha256";i:1;i:0;i:2;a:11:\{(?:i:[0-9];i:-?[0-9]{1,10};){10}i:10;s:64:".{64}";\}i:3;i:2;i:4;a:0:\{\}\}\z/sD',$encoded)) return null;
+                  try {
+                      $ctx = unserialize($encoded,['allowed_classes'=>[HashContext::class],'max_depth'=>3]);
+                      if (!$ctx instanceof HashContext || serialize($ctx)!==$encoded
+                          || hash_final(hash_copy($ctx))!==($value['pin']??null)) return null;
+                      $cursor['hash']=$ctx;
+                      return $cursor;
+                  } catch (Throwable) {
+                      return null;
+                  }
+              } finally {
+                  fclose($file);
+              }
+          }
+
+          /** Inside the existing installer only. No acquisition of publication rights. */
+          function priceCursorProof($journal,string $path,string $owner,string $file,array $state):array {
+              $cursor=priceLoadLockedCursor($journal,$path,$owner,$file);
+              $id=$state['nightly_cycle']['collector_run_id']??null;
+              requireRead(is_array($cursor) && $cursor['bytes']===fstat($journal)['size'] && $cursor['bytes']>0
+                  && $cursor['lines']>0 && $cursor['trailingBlankLines']===0
+                  && $cursor['last']===$state && is_string($id) && ($cursor['attempted']['run:'.$id]??null)===true,
+                  'checkpoint_incomplete');
+              requireRead(!array_key_exists('run:native-top500:1166f7474e770ab55070b916eb41d9a1282eccbf891d1984b5423f4399c4d3fe',$cursor['attempted']),'unexpected_attempt');
+              requireRead(!array_key_exists('run:native-top500:28f9f2194f9b813563c6b09481d88fa869587abb08089cc1a51265da9b503521',$cursor['attempted']),'unexpected_attempt');
+              return ['history_sha256'=>hash_final(hash_copy($cursor['hash'])),
+                      'bytes'=>$cursor['bytes'],'lines'=>$cursor['lines']];
+          }
+
+          function noonRead():array {
+              requireRead(time()>=1797960660 && time()<1797962280,'audit_deadline');
+              checkReadSurface2197();
+              $doc=json_decode('{"source":"2ef36ed215ec029971b7177e444be6a4f210a6950c44e17ea500a6e02aeb36f0","cycle":{"night_date":"2026-12-22","state":"budget_exhausted","collector_run_id":"native-top500:64fd18aec187cccf4cc1139cf991d99ee0de6310c3373da1054a2d344c820970","collection_started_at":"2026-12-22T16:00:02+00:00","started_at":"2026-12-22T16:25:04+00:00","budget_seconds":1800,"finish_reserve_seconds":300,"native_receipt_sha256":"2ef36ed215ec029971b7177e444be6a4f210a6950c44e17ea500a6e02aeb36f0","finished_at":"2026-12-22T16:49:48+00:00","duration_seconds":1486,"updated_pairs":0,"unchanged_pairs":0,"eligible_pairs":0,"held_pairs":470,"scanned_pairs":1043,"remaining_unscanned_pairs":0},"parent":{"sha256":"21e2df50c5f0cdbc2e76af98340d3a5d0f2de573c06e192caee105642ca8ddb9","bytes":32816097550,"lines":48740},"waiting":[2075,2651,1422,1591,15905,488,502,74940,75041,33313,1346,57672,83189,4499,2602,4966,95165,8117,8945,32322,380,17608,58473,1015,118475,681,1032,800,47027,57720,1586,956,27349,27426,99713,132016,21673,1459,55511,56092,59114,24743,37376,42928,66547,1077,3434,123247,157359,57867,79323,1035,981,104973,1029,1033,75538,1436,124,82067,4203,1379,76515,77358,1100,15774,15889,15910,17682,68971,123374,70051,595,112603,13870,55647,1101,249,79954,17595,932,1260,3469,12114,12125,2603,1491,218,64130,64957,12120,2522,129,4181,78006,64918,596,2493,73082,73974,1589,2794,236,241,268,310,381,43676,132,1221,70048,57335,109586,58088,1112,1980,1183,1212,1217,1368,2175,159,293,15869,143372,65031,69184,1420,79071,4270,306,344,72939,107965,389,393,50262,649,77818,1013,12126,12127,970,37168,1031,54193,45516,967,32342,973,82504,53514,4446,1451,108942,126119,2404,3452,81154,2480,2481,1614,1699,9303,81140,132002,80225,1004,4077,9321,50659,107940,2685,2686,24898,64371,20971,22660,839,120117,128087,80478,24909,41149,2015,24778,1531,4071,28512,128508,68984,80915,2489,95159,4060,4432,1246,82567,949,4079,4091,65877,1339,13844,69261,818,70233,2050,14133,542,115677,66496,116932,7938,7985,8008],"old":[110,163,165,195,213,250,254,287,340,341,418,432,456,462,466,468,526,599,613,632,685,703,706,768,791,817,825,954,996,1065,1151,1257,1429,1439,1456,1507,1530,1569,1702,1960,1971,2435,2451,2457,2611,4095,5389,8999,9260,9434,13853,15913,17423,17480,21477,21847,22791,26043,28159,33310,46672,54605,56091,57536,59563,61611,61623,62515,64954,65020,65938,69155,77515,81358,82212,110289,111801,116934,126601],"fresh":[264,266,272,281,371,748,1014,1070,1216,1287,1352,1483,1559,2417,2444,2445,2491,2536,2549,2553,2688,8987,9404,12107,12112,23283,23289,32356,46724,49083,50261,54621,55574,57066,63674,64330,65341,67897,76318,77914,78002,98713,112391,117935],"prior_confirmed":[713,1330,1410,2418,4074,23766,26844,47025,69116],"verified":{"108":"2026-12-22T16:42:09+00:00","140":"2026-12-22T16:41:17+00:00","172":"2026-12-22T16:31:47+00:00","173":"2026-12-22T16:32:03+00:00","178":"2026-12-22T16:40:04+00:00","206":"2026-12-22T16:41:52+00:00","232":"2026-12-22T16:45:52+00:00","233":"2026-12-22T16:34:43+00:00","235":"2026-12-22T16:32:04+00:00","245":"2026-12-22T16:38:52+00:00","246":"2026-12-22T16:34:43+00:00","253":"2026-12-22T16:29:00+00:00","267":"2026-12-22T16:35:13+00:00","275":"2026-12-22T16:44:31+00:00","383":"2026-12-22T16:46:45+00:00","416":"2026-12-22T16:43:11+00:00","469":"2026-12-22T16:37:27+00:00","483":"2026-12-22T16:47:19+00:00","689":"2026-12-22T16:36:49+00:00","792":"2026-12-22T16:32:47+00:00","948":"2026-12-22T16:38:24+00:00","975":"2026-12-22T16:38:43+00:00","1026":"2026-12-22T16:39:27+00:00","1042":"2026-12-22T16:48:34+00:00","1051":"2026-12-22T16:29:38+00:00","1067":"2026-12-22T16:35:59+00:00","1095":"2026-12-22T16:39:11+00:00","1126":"2026-12-22T16:32:55+00:00","1137":"2026-12-22T16:43:49+00:00","1145":"2026-12-22T16:42:38+00:00","1148":"2026-12-22T16:44:14+00:00","1189":"2026-12-22T16:31:53+00:00","1196":"2026-12-22T16:30:37+00:00","1198":"2026-12-22T16:28:44+00:00","1255":"2026-12-22T16:32:27+00:00","1273":"2026-12-22T16:30:58+00:00","1313":"2026-12-22T16:36:07+00:00","1417":"2026-12-22T16:42:21+00:00","1521":"2026-12-22T16:42:55+00:00","1653":"2026-12-22T16:35:24+00:00","1972":"2026-12-22T16:31:26+00:00","1981":"2026-12-22T16:40:48+00:00","2460":"2026-12-22T16:36:49+00:00","2466":"2026-12-22T16:36:57+00:00","2468":"2026-12-22T16:45:57+00:00","2469":"2026-12-22T16:48:41+00:00","2470":"2026-12-22T16:49:06+00:00","2479":"2026-12-22T16:49:00+00:00","2490":"2026-12-22T16:36:32+00:00","2554":"2026-12-22T16:48:07+00:00","2681":"2026-12-22T16:38:36+00:00","2791":"2026-12-22T16:33:55+00:00","4032":"2026-12-22T16:33:57+00:00","4054":"2026-12-22T16:40:49+00:00","4076":"2026-12-22T16:45:34+00:00","4078":"2026-12-22T16:41:08+00:00","4090":"2026-12-22T16:46:04+00:00","8053":"2026-12-22T16:48:22+00:00","8170":"2026-12-22T16:47:31+00:00","8171":"2026-12-22T16:37:45+00:00","8859":"2026-12-22T16:37:51+00:00","11842":"2026-12-22T16:38:49+00:00","11847":"2026-12-22T16:36:13+00:00","12104":"2026-12-22T16:39:10+00:00","12124":"2026-12-22T16:30:30+00:00","13110":"2026-12-22T16:30:49+00:00","13837":"2026-12-22T16:31:06+00:00","13845":"2026-12-22T16:43:28+00:00","13869":"2026-12-22T16:40:55+00:00","13941":"2026-12-22T16:39:36+00:00","13996":"2026-12-22T16:46:10+00:00","14140":"2026-12-22T16:29:41+00:00","15873":"2026-12-22T16:33:28+00:00","15879":"2026-12-22T16:43:17+00:00","16750":"2026-12-22T16:39:21+00:00","22777":"2026-12-22T16:47:37+00:00","24462":"2026-12-22T16:34:22+00:00","26530":"2026-12-22T16:30:15+00:00","28509":"2026-12-22T16:34:40+00:00","28581":"2026-12-22T16:30:30+00:00","28666":"2026-12-22T16:42:47+00:00","28754":"2026-12-22T16:39:35+00:00","28779":"2026-12-22T16:34:10+00:00","30095":"2026-12-22T16:39:48+00:00","32339":"2026-12-22T16:33:40+00:00","33531":"2026-12-22T16:40:48+00:00","36451":"2026-12-22T16:40:24+00:00","36453":"2026-12-22T16:33:14+00:00","40222":"2026-12-22T16:32:28+00:00","41495":"2026-12-22T16:40:26+00:00","43204":"2026-12-22T16:42:01+00:00","43569":"2026-12-22T16:49:14+00:00","45199":"2026-12-22T16:46:59+00:00","46770":"2026-12-22T16:31:21+00:00","48184":"2026-12-22T16:48:27+00:00","48263":"2026-12-22T16:47:20+00:00","48863":"2026-12-22T16:43:37+00:00","49850":"2026-12-22T16:38:11+00:00","50624":"2026-12-22T16:39:55+00:00","55721":"2026-12-22T16:38:16+00:00","56478":"2026-12-22T16:34:57+00:00","57082":"2026-12-22T16:40:05+00:00","57652":"2026-12-22T16:33:07+00:00","60232":"2026-12-22T16:43:22+00:00","60433":"2026-12-22T16:46:52+00:00","61591":"2026-12-22T16:33:20+00:00","63191":"2026-12-22T16:35:17+00:00","64672":"2026-12-22T16:34:16+00:00","65895":"2026-12-22T16:37:15+00:00","66555":"2026-12-22T16:46:23+00:00","67910":"2026-12-22T16:37:25+00:00","71147":"2026-12-22T16:43:03+00:00","73477":"2026-12-22T16:46:29+00:00","77625":"2026-12-22T16:44:08+00:00","77685":"2026-12-22T16:46:39+00:00","78033":"2026-12-22T16:47:47+00:00","78905":"2026-12-22T16:31:10+00:00","80397":"2026-12-22T16:44:21+00:00","80431":"2026-12-22T16:44:29+00:00","80955":"2026-12-22T16:29:06+00:00","82751":"2026-12-22T16:45:44+00:00","85417":"2026-12-22T16:44:44+00:00","90236":"2026-12-22T16:36:19+00:00","103063":"2026-12-22T16:47:17+00:00","107938":"2026-12-22T16:42:25+00:00","110597":"2026-12-22T16:44:09+00:00","113544":"2026-12-22T16:44:52+00:00","113978":"2026-12-22T16:47:53+00:00","123308":"2026-12-22T16:48:47+00:00","123365":"2026-12-22T16:45:43+00:00","123757":"2026-12-22T16:41:23+00:00","126417":"2026-12-22T16:29:00+00:00","128487":"2026-12-22T16:43:40+00:00"},"files":{"hotel-posts-telegram.xml":"e30303932433616926cf66ed0c2e6208e3d07346cd59155e4cf46c728930bde6","hotel-posts-max.xml":"276e6b5e73a791ee7278c24a260e2d5a3c36144ae3513eebb0d84282a3386f32","hotel-posts-all.xml":"eca8d3c65071495951a91d90a717a8a11033320f6c8bae6be8ffbac9141cbceb"}}',true,32,JSON_THROW_ON_ERROR);
+              $locks=[];$extra=[];
+              try{
+                  $file=OPS.'/monitor-price-after-collection-v1.jsonl';
+                  $row=readJournalEnd($file,4194304,$locks,null,true);
+                  $fp=$locks[0];$stat=fstat($fp);$state=$row['record'];
+                  $pos=$doc['parent']['bytes'];
+                  requireRead($stat['size']>$pos && fseek($fp,$pos-4194304)===0,'unknown_parent');
+                  $raw=fread($fp,4194304);
+                  requireRead(strlen($raw)===4194304 && str_ends_with($raw,"\n"),'parent_incomplete');
+                  $last=substr($raw,strrpos($raw,"\n",-2)+1);
+                  requireRead(hash('sha256',$last)==='46eb016d5a0f071a41e3d850ecf60742140f0f980682b29bba8ce6a9367df0d2','previous_tail_changed');
+                  $base=json_decode($last,true,64,JSON_THROW_ON_ERROR);
+                  $opened=json_decode(fgets($fp,4194305),true,64,JSON_THROW_ON_ERROR);
+                  $first=$opened['nightly_cycle'];$old=$base['nightly_cycle'];
+                  unset($opened['nightly_cycle'],$base['nightly_cycle']);
+                  requireRead($opened===$base && $old['native_receipt_sha256']==='5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df'
+                      && $first['state']==='started' && $first['native_receipt_sha256']===SOURCE
+                      && $first['collector_run_id']===$doc['cycle']['collector_run_id'],'intervening_cycle');
+                  foreach($doc['cycle'] as $k=>$v)requireRead(($state['nightly_cycle'][$k]??null)===$v,'cycle_changed');
+                  requireRead(array_key_exists('pending',$state) && $state['pending']===null && !isset($state['xml_pending']) && !isset($state['feed_batch'])
+                      && $state['telegram_waiting_ids']===$doc['waiting'],'queue_changed');
+                  foreach(['price_origin_1512','telegram_abandoned','price_original_settlement'] as $k)
+                      requireRead(isset($base[$k])&&$state[$k]===$base[$k],'audit_changed');
+                  foreach([66860,68661] as $tv)requireRead(isset($base['holds'][$tv])&&$state['holds'][$tv]===$base['holds'][$tv],'hold_changed');
+                  noonUnchanged82212($base,$state);noonUnchanged13853($base,$state);
+                  $queue=$state['telegram_pending'];ksort($queue,SORT_NUMERIC);
+                  $expected=array_merge($doc['old'],$doc['fresh']);sort($expected,SORT_NUMERIC);
+                  requireRead(array_keys($queue)===$expected && count($base['telegram_pending'])===88,'pending_changed');
+                  foreach($doc['old'] as $tv)requireRead($queue[$tv]===$base['telegram_pending'][$tv],'old_intent_changed');
+                  foreach($doc['prior_confirmed'] as $tv){
+                      $mark=$state['telegram_confirmed'][$tv];
+                      requireRead(isset($mark['at']) && $mark===array_replace($base['telegram_pending'][$tv]['mark'],['at'=>$mark['at']]),'prior_changed');
+                  }
+                  foreach($doc['verified'] as $tv=>$at)requireRead($state['telegram_confirmed'][$tv]['at']===$at,'confirmation_changed');
+                  $children=[];$sources=[];$projection=[];
+                  foreach($queue as $tv=>$intent){
+                      if(in_array($tv,[82212,13853],true))continue;
+                      $m=$intent['mark'];$op=$intent['operation'];
+                      requireRead(preg_match('/^[a-f0-9]{64}$/D',$m['record_id']) && $op==='commercial-monitor-price-h'.$tv.'-'.$m['record_id']
+                          && !isset($state['telegram_abandoned'][$op]),'child_identity');
+                      $item=readJournalEnd(OPS.'/'.$op.'/receipt.jsonl',10000000,$locks);
+                      requireRead(($item['record']['operation']??null)===$op && ($item['record']['manifest_hash']??null)===$intent['manifest_hash'],'wrong_operation');
+                      $children[$tv]=$item['read_sha256'];$sources[$tv]=$intent['receipt_sha256'];
+                      if(!in_array($tv,$doc['fresh'],true))continue;
+                      $child=$item['record'];
+                      requireRead($sources[$tv]===SOURCE && $child['complete']===true && $child['manifest_hash']===$intent['manifest_hash']
+                          && count($child['posts'])===1,'new_child_changed');
+                      $post=array_values($child['posts'])[0];$rec=$post['receipt'];
+                      requireRead($post['state']==='confirmed' && $rec['platform']==='telegram' && $rec['existing_message_reused']===true
+                          && $rec['body_photo_button_verified']===true && $rec['text_sha256']===$intent['plan']['target']
+                          && is_int($rec['version_id']??null) && is_int($intent['plan']['version_id']??null)
+                          && $rec['version_id']>$intent['plan']['version_id'] && $rec['previous_version_id']===$intent['plan']['version_id']
+                          && $rec['publication_id']===$intent['plan']['publication_id'] && $rec['message_id']===$intent['plan']['mid']
+                          && $rec['post_url']===$intent['plan']['url']
+                          && $rec['monitor_price']['record_id']===$m['record_id'],'wrong_child_receipt');
+                      $projection[]=[$tv,$m['record_id'],$m['observed_at'],$m['price'],$intent['plan']['target']];
+                  }
+                  requireRead(count(array_unique($children))===121,'child_count');
+                  $cache=$file.'.prepared-v1.json';
+                  passiveFileLock($cache,16000000,$extra);
+                  $cp=priceCursorProof($fp,$file,BUNDLE_SHA,$cache,$state);
+                  $pin=hash('sha256',passiveFileBytes($cache,$extra));
+                  $fixed=passiveVerifiedState();
+                  requireRead($pin===hash('sha256',passiveFileBytes($cache,$extra)) && priceCursorProof($fp,$file,BUNDLE_SHA,$cache,$state)===$cp
+                      && $cp['lines']>48740 && $cp['bytes']===$stat['size'],'checkpoint_changed');
+                  passiveFileIdentity($file,$fp,$stat);
+                  checkReadSurface2197();
+                  $digest=static fn($a)=>hash('sha256',json_encode($a,JSON_THROW_ON_ERROR));
+
+                  $base['nightly_cycle']=$old;
+                  $history=[];$pendingLocks=[];$proof=reviewedQueuePins($base);
+                  $child1512=guardHistory17($fp,$base,$locks);
+                  $files=priceHistoricalLocks($fp,$base,$history);
+                  lockInstallerPending($base,'46eb016d5a0f071a41e3d850ecf60742140f0f980682b29bba8ce6a9367df0d2',$pendingLocks);
+                  priceCheckOriginals($files,$history);
+                  guardInstallerPending($base,'46eb016d5a0f071a41e3d850ecf60742140f0f980682b29bba8ce6a9367df0d2',$pendingLocks);
+                  requireRead($GLOBALS['verified_projection17']==='fe4fb0b8f63e9b4a0f34dad25bef6e19dbd8593501cf67456c6b4aeabe911299' && $child1512===["153d2bfff6107f7097b8230bd53e9d2d8a3a1a203942d02196175a37766f8b09", "93c9f556aa513553812f71f06c67bb6be7c53a10e0e2c8f395f04e40c6928684"]
+                      && $digest(timer18Marks($base))==='53a0ba2bfade75705e76c5d4416ed009d82612c979d70916f649280554df1b74','parent_17_changed');
+                  requireRead($base['telegram_confirmed'][1512]===$state['telegram_confirmed'][1512],'latest_1512_changed');
+                  $all=[];
+                  foreach($queue as $tv=>$v){
+                      if(in_array($tv,[817,1530,13853,82212],true))continue;
+                      $m=$v['mark'];$all[]=[$tv,$m['record_id'],$m['observed_at'],$m['price'],$v['plan']['target']];
+                  }
+                  passiveFileIdentity($file,$fp,$stat);
+                  return ['full_projection'=>$digest($all),'marks'=>$digest(timer18Marks($state)),'child1512'=>$child1512]+$cp+['tail'=>$row['tail_sha256'],'tail_no_lf'=>$row['tail_no_lf'],'checkpoint'=>$pin,'queue'=>$digest([$children,$sources]),
+                      'waiting'=>$digest($doc['waiting']),'projection'=>$digest($projection),'pending'=>count($queue),'children'=>count($children),
+                      'waiting_count'=>count($doc['waiting']),'feed_bytes'=>$fixed['feed_bytes'],'publication_allowed'=>false,
+                      'installation_allowed'=>false,'delivery_confirmed'=>false,'server_writes'=>0,'provider_calls'=>0];
+              }finally{
+                  foreach(array_reverse($extra) as [$h])if(is_resource($h))fclose($h);
+                  foreach(array_reverse($locks)as $h)if(is_resource($h))fclose($h);
+              }
+          }
+          /** Unique verified 13:00 parent. A retained initial row is never evidence of delivery. */
+          function verifyTransfer1530(array $state,array $proof):void {
+              requireRead(is_array($state['telegram_waiting_ids']??null) && count($state['telegram_waiting_ids'])===299
+                  && hash('sha256',json_encode($state['telegram_waiting_ids'],JSON_THROW_ON_ERROR))==='9c0649b6144483745cb12afdead7f0c1871a48ea940495e92a7da123125cfc7a','queue_hint_changed');
+              $old='commercial-monitor-price-h1512-bfd64a234cbaa4124b2889509fe68869883376a3ce064be8bf4d6b573be5b218';
+              $receipt='32b4d9354c3e45da4a2cdf1be67b6876e23469358e1945cdc7bc1c2e4eb8d106';
+              $held='84d1c161c6c9df29daa9c4abffbee766b1d7e8edd7d3a1fdf266c1bbf0010873';
+              $done='4b26b2a28c66fa91830d10953e4ecfa395f64bf9ffbd1c97da61031e1566b7ba';
+              requireRead($proof['tail']==='46eb016d5a0f071a41e3d850ecf60742140f0f980682b29bba8ce6a9367df0d2' && $proof['receipt']==='5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df'
+                  && $proof['parent_bytes']===32816097550 && $proof['size']===88
+                  && count($proof['children'])===86 && ($proof['initial']??null)===[1530=>$held,817=>'8c6f58a06415814ddbfbb25a73e3f40d4680276daa1ff7cc6056f0ae3ed8bc9a']
+                  && ($proof['children'][1530]??null)===$held && ($proof['sources'][1530]??null)===$receipt
+                  && in_array($done,$proof['seen_children'],true),'bound_queue_changed');
+
+              $noRequest=$state['telegram_pending'][817]??[];
+              requireRead(($proof['children'][817]??null)==='8c6f58a06415814ddbfbb25a73e3f40d4680276daa1ff7cc6056f0ae3ed8bc9a'
+                  && ($proof['sources'][817]??null)==='62266a3c7767da29bfb20812b0b2b6481538a86d282cbd27d401b8730a952484'
+                  && ($noRequest['receipt_sha256']??null)==='62266a3c7767da29bfb20812b0b2b6481538a86d282cbd27d401b8730a952484'
+                  && ($noRequest['mark']['record_id']??null)==='7631ad6bcf29afd41f57460c966a067f023191f4c88eafdf6446d00f92a8af73'
+                  && ($noRequest['mark']['price']??null)===275460
+                  && ($noRequest['mark']['observed_at']??null)==='2026-12-20T20:20:55Z'
+                  && ($noRequest['operation']??null)==='commercial-monitor-price-h817-7631ad6bcf29afd41f57460c966a067f023191f4c88eafdf6446d00f92a8af73',
+                  'bound_817_changed');
+              $doneMark=$state['telegram_confirmed'][1512]??[];
+              requireRead(!isset($proof['children'][1512]) && !isset($state['telegram_pending'][1512])
+                  && ($doneMark['at']??null)==='2026-12-22T11:47:48+00:00' && preg_match('/^[0-9a-f]{64}$/D',$doneMark['record_id']??'') && ($doneMark['price']??0)>0,'live_1512_changed');
+              $z=$state['telegram_abandoned'][$old]??[];
+              requireRead(($z['original']['operation']??null)===$old
+                  && ($z['terminal']['state']??null)==='abandoned_before_write'
+                  && ($z['journal_sha256']??null)==='1f9ba9fc51730d0081fe480203e45d68ab5db6f5d019926198c496b89134b315'
+                  && ($state['price_origin_1512']['key']??null)==='c8f806b846db8e29f50d7b2cb200319f9c83d7a7c78b96cbd2e5ca39b516312d',
+                  'old_1512_changed');
+              foreach([
+                  1530=>['bccec20d4a573082bac8f42a2a2c32447e05326cd0f496292336b6bfc201800b',126336,'2026-12-19T16:12:32Z']
+              ] as $tv=>[$record,$price,$observed]){
+                  $p=$state['telegram_pending'][$tv]??[];
+                  requireRead(($p['mark']['record_id']??null)===$record && ($p['mark']['price']??null)===$price
+                      && ($p['mark']['observed_at']??null)===$observed && ($p['receipt_sha256']??null)===$receipt
+                      && ($p['operation']??null)==='commercial-monitor-price-h'.$tv.'-'.$record
+                      && ($tv!==1512 || ($p['plan']['target']??null)==='47a9bfaa29ef880a7b092f246b74af66c9edc0e87ec81083effac528cc2608c0'),
+                      'bound_intent_changed');
+              }
+              $projection=[];
+              foreach ($proof['children'] as $tv=>$hash) {
+                  if (isset($proof['initial'][$tv])) continue;
+                  $pending=$state['telegram_pending'][$tv]??[];
+                  $m=$pending['mark']??[];
+                  $projection[]=[$tv,$m['record_id']??null,$m['observed_at']??null,$m['price']??null,$pending['plan']['target']??null];
+              }
+
+              requireRead(count($projection)===84,'confirmed_population_changed');
+              $fresh=array_values(array_filter($projection,static fn($r)=>in_array($r[0],[110, 213, 418, 456, 462, 466, 526, 613, 632, 685, 706, 713, 768, 791, 954, 996, 1330, 1410, 1429, 1569, 1960, 2418, 2451, 2611, 4074, 4095, 5389, 8999, 15913, 21847, 23766, 56091, 61623, 64954, 65020, 65938, 69116, 69155, 81358, 111801, 116934, 126601],true)));
+              requireRead(count($fresh)===42 && hash('sha256',json_encode($fresh,JSON_THROW_ON_ERROR))==='43c379610235e34c3213526c40c764f9c4a903a81d9381e73c1586152e326b84','new_operations_changed');
+              $GLOBALS['verified_projection17']=hash('sha256',json_encode($projection,JSON_THROW_ON_ERROR));
+
+          }
+
+          /** Read-only lock and identity checks. Caller keeps parent LOCK_EX until all guards have passed. */
+          function bindInstallerQueue(array $state,string $tail):array {
+              $proof=reviewedQueuePins();
+              verifyTransfer1530($state,$proof);
+              $cycle=$state['nightly_cycle']??[];
+              $pending=$state['telegram_pending']??[];
+              $receipts=$proof['children'];
+              $sources=$proof['sources'];
+              $isolated=$proof['isolated'];
+              $digest=static fn($x)=>is_string($x)&&preg_match('/^[a-f0-9]{64}$/D',$x)===1;
+              requireRead($proof['installation_allowed']===false && $proof['publication_allowed']===false
+                  && $proof['delivery_confirmed']===false && $proof['server_writes']===0 && $proof['provider_calls']===0
+                  && $digest($tail) && hash_equals($proof['tail'],$tail)
+                  && ($state['schema']??null)===1 && array_key_exists('pending',$state) && $state['pending']===null
+                  && !isset($state['feed_batch']) && !isset($state['xml_pending'])
+                  && isset($state['holds'][66860],$state['holds'][68661]) && isset($pending[1530]) && !isset($pending[1512])
+                  && in_array($proof['state'],['budget_exhausted','completed'],true) && ($cycle['state']??null)===$proof['state']
+                  && ($cycle['finished_at']??null)===$proof['finished_at']
+                  && strtotime($cycle['finished_at'])>0 && strtotime($cycle['finished_at'])<=time()
+                  && $digest($proof['receipt']) && ($cycle['native_receipt_sha256']??null)===$proof['receipt'],'parent_changed');
+              requireRead(is_array($pending) && count($pending)===$proof['size']
+                  && array_keys($isolated)===[82212,13853]
+                  && count($receipts)+count($isolated)===count($pending)
+                  && !array_intersect_key($receipts,$isolated)
+                  && !array_diff_key($pending,$receipts+$isolated)
+                  && count(array_unique($receipts))===count($receipts)
+                  && array_keys($receipts)===array_keys($sources),'different_pending');
+              clearstatcache(true);
+              requireRead(realpath(OPS)===OPS && is_dir(OPS) && is_readable(OPS) && is_executable(OPS),'operations_path');
+              $entries=scandir(OPS,SCANDIR_SORT_NONE);
+              requireRead(is_array($entries),'operations_unreadable');
+              foreach ($receipts+$isolated as $tv=>$hash) {
+                  $p=$pending[$tv];
+                  $id=$p['mark']['record_id']??null;
+                  $op=$p['operation']??null;
+                  requireRead(is_int($tv) && $tv>0 && $digest($hash) && $digest($id)
+                      && $op==='commercial-monitor-price-h'.$tv.'-'.$id
+                      && $digest($p['receipt_sha256']??null) && $digest($p['manifest_hash']??null)
+                      && $digest($p['plan']['target']??null) && !isset($state['telegram_abandoned'][$op])
+                      && ($state['telegram_confirmed'][$tv]['record_id']??null)!==$id,'intent_changed');
+                  if(isset($receipts[$tv])){
+                      requireRead($p['receipt_sha256']===$sources[$tv],'different_source');
+                      continue;
+                  }
+                  requireRead(hash_equals($hash,hash('sha256',json_encode($p,JSON_THROW_ON_ERROR))),'intent_changed');
+                  $dir=OPS.'/'.$op;
+                  requireRead(!in_array($op,$entries,true) && !file_exists($dir) && !is_link($dir),'child_appeared');
+              }
+              return $proof;
+          }
+
+          function installerPendingIdentity(string $path,$file,array $before):void {
+              clearstatcache(true);
+              requireRead(is_resource($file) && realpath($path)===$path && is_file($path) && !is_link($path),'child_path');
+              $named=lstat($path);
+              $opened=fstat($file);
+              foreach(['dev','ino','size','mtime','ctime','nlink','mode'] as $field){
+                  requireRead(isset($before[$field]) && ($opened[$field]??null)===$before[$field]
+                      && ($named[$field]??null)===$before[$field],'child_identity');
+              }
+          }
+
+          function lockInstallerPending(array $state,string $tail,array &$pendingLocks):void {
+              requireRead($pendingLocks===[],'pending_already_locked');
+              $proof=bindInstallerQueue($state,$tail);
+              $pendingLocks=['handles'=>[],'stats'=>[]];
+              foreach($proof['children'] as $tv=>$hash){
+                  $path=OPS.'/'.$state['telegram_pending'][$tv]['operation'].'/receipt.jsonl';
+                  clearstatcache(true);
+                  requireRead(realpath($path)===$path && is_file($path) && !is_link($path),'child_path');
+                  $pin=lstat($path);
+                  requireRead(is_array($pin) && $pin['nlink']===1 && $pin['size']>=3 && $pin['size']<=10000000,'child_stat');
+                  $file=fopen($path,'rb');
+                  requireRead(is_resource($file),'child_open');
+                  $pendingLocks['handles'][$tv]=$file;
+                  $pendingLocks['stats'][$tv]=$pin;
+                  requireRead(flock($file,LOCK_SH|LOCK_NB),'child_busy');
+                  installerPendingIdentity($path,$file,$pin);
+              }
+              guardInstallerPending($state,$tail,$pendingLocks);
+          }
+
+          function guardInstallerPending(array $state,string $tail,array $pendingLocks):void {
+              $proof=bindInstallerQueue($state,$tail);
+              $keys=array_keys($proof['children']);
+              requireRead(array_keys($pendingLocks['handles']??[])===$keys
+                  && array_keys($pendingLocks['stats']??[])===$keys,'lost_child_lock');
+              foreach($proof['children'] as $tv=>$hash){
+                  $p=$state['telegram_pending'][$tv];
+                  $path=OPS.'/'.$p['operation'].'/receipt.jsonl';
+                  $file=$pendingLocks['handles'][$tv];
+                  $pin=$pendingLocks['stats'][$tv];
+                  installerPendingIdentity($path,$file,$pin);
+                  requireRead(rewind($file),'child_seek');
+                  $bytes=stream_get_contents($file,$pin['size']+1);
+                  requireRead(is_string($bytes) && strlen($bytes)===$pin['size'] && str_ends_with($bytes,"\n")
+                      && hash_equals($hash,hash('sha256',$bytes)),'child_digest');
+                  $pos=strrpos($bytes,"\n",-2);
+                  $row=json_decode(substr($bytes,$pos===false?0:$pos+1),true,64,JSON_THROW_ON_ERROR);
+                  if($tv===1530){
+                      requireRead($pos===false && ($row['operation']??null)===$p['operation']
+                          && ($row['manifest_hash']??null)===$p['manifest_hash']
+                          && ($row['posts']??null)===[] && ($row['configs']??null)===[]
+                          && (!array_key_exists('complete',$row)||$row['complete']===false)
+                          && !array_key_exists('terminal',$row) && !array_key_exists('_terminal_journal_sha256',$row)
+                          && !array_key_exists('provider_write_attempts',$row) && !array_key_exists('provider_response',$row)
+                          && !array_key_exists('edit_request_start_ms',$row) && is_array($row['monitor_snapshot']??null)
+                          && ($row['feed_binding']['tourvisor_hotel_id']??null)===1530,'initial_1530_changed');
+                      installerPendingIdentity($path,$file,$pin);
+                      continue;
+                  }
+                  if($tv===817){
+                      requireRead($pos===false && ($row['operation']??null)===$p['operation']
+                          && ($row['manifest_hash']??null)===$p['manifest_hash']
+                          && ($row['posts']??null)===[] && ($row['configs']??null)===[]
+                          && (!array_key_exists('complete',$row)||$row['complete']===false)
+                          && !array_key_exists('terminal',$row) && !array_key_exists('_terminal_journal_sha256',$row)
+                          && !array_key_exists('provider_write_attempts',$row) && !array_key_exists('provider_response',$row)
+                          && !array_key_exists('edit_request_start_ms',$row) && is_array($row['monitor_snapshot']??null)
+                          && ($row['feed_binding']['tourvisor_hotel_id']??null)===817,'initial_817_changed');
+                      installerPendingIdentity($path,$file,$pin);
+                      continue;
+                  }
+                  $posts=$row['posts']??null;
+                  $post=is_array($posts) && count($posts)===1 ? array_values($posts)[0] : null;
+                  $receipt=$post['receipt']??null;
+                  requireRead(($row['operation']??null)===$p['operation']
+                      && ($row['manifest_hash']??null)===$p['manifest_hash']
+                      && ($row['complete']??false)===true && ($post['state']??null)==='confirmed'
+                      && ($receipt['platform']??null)==='telegram'
+                      && ($receipt['body_photo_button_verified']??null)===true
+                      && ($receipt['existing_message_reused']??null)===true
+                      && ($receipt['text_sha256']??null)===$p['plan']['target'],'child_binding');
+                  installerPendingIdentity($path,$file,$pin);
+              }
+              bindInstallerQueue($state,$tail);
+          }
+
+          // The exact terminal journal row was authenticated before this binding.
+          // Re-form the receipt-ordered commitments locally. No child records leave the server.
+          function reviewedQueuePins(?array $current=null):array {
+              static $frozen=null;
+              if($frozen!==null)return $frozen;
+              requireRead(is_array($current) && is_array($current['telegram_pending']??null),'no_bound_parent');
+              $proof=previousQueuePins();
+              requireRead($proof['tail']==='a03a56507f102cf59fdfb21e9fb66b91acbf8bbc94de131a0f16466f1c60b223' && $proof['size']===5 && count($proof['children'])===3
+                  && $proof['receipt']==='cb4ede83031e85e037a080ea77442d35c699b7a7237b655f0fbe0a90fdf2e5f2' && $proof['parent_bytes']===29933995136,'predecessor_changed');
+              $pending=$current['telegram_pending'];
+              requireRead(count($pending)===88,'different_pending');
+              ksort($pending,SORT_NUMERIC);$children=[];$sources=[];
+              foreach($pending as $tv=>$intent){
+                  if(isset($proof['isolated'][$tv]))continue;
+                  $op=$intent['operation']??'';
+                  $record=$intent['mark']['record_id']??'';
+                  requireRead(is_int($tv) && $tv>0 && is_string($record) && preg_match('/^[0-9a-f]{64}$/D',$record)===1
+                      && $op==='commercial-monitor-price-h'.$tv.'-'.$record,'invalid_intent');
+                  $path=OPS.'/'.$op.'/receipt.jsonl';
+                  $pins=[];
+                  try{
+                      $row=readJournalEnd($path,10000000,$pins);
+                      $hash=$row['read_sha256'];
+                      $source=$intent['receipt_sha256']??null;
+                      if(isset($proof['initial'][$tv])){
+                          requireRead($hash===$proof['children'][$tv] && $source===$proof['sources'][$tv],'earlier_child_changed');
+                      }else{
+                          $allowed=json_decode('{"1065":"2347475149c473d3710a98c9715fc27afdf0d0d247e894d57130d16c68e099ff","110":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","110289":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","111801":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","1151":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","116934":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","1257":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","126601":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","1330":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","1410":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","1429":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","1439":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","1456":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","1507":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","1569":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","15913":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","163":"2347475149c473d3710a98c9715fc27afdf0d0d247e894d57130d16c68e099ff","165":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","1702":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","17423":"2347475149c473d3710a98c9715fc27afdf0d0d247e894d57130d16c68e099ff","17480":"2347475149c473d3710a98c9715fc27afdf0d0d247e894d57130d16c68e099ff","195":"2347475149c473d3710a98c9715fc27afdf0d0d247e894d57130d16c68e099ff","1960":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","1971":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","213":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","21477":"2347475149c473d3710a98c9715fc27afdf0d0d247e894d57130d16c68e099ff","21847":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","22791":"2347475149c473d3710a98c9715fc27afdf0d0d247e894d57130d16c68e099ff","23766":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","2418":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","2435":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","2451":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","2457":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","250":"2347475149c473d3710a98c9715fc27afdf0d0d247e894d57130d16c68e099ff","254":"2347475149c473d3710a98c9715fc27afdf0d0d247e894d57130d16c68e099ff","26043":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","2611":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","26844":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","28159":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","287":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","33310":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","340":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","341":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","4074":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","4095":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","418":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","432":"2347475149c473d3710a98c9715fc27afdf0d0d247e894d57130d16c68e099ff","456":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","462":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","466":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","46672":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","468":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","47025":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","526":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","5389":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","54605":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","56091":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","57536":"2347475149c473d3710a98c9715fc27afdf0d0d247e894d57130d16c68e099ff","59563":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","599":"2347475149c473d3710a98c9715fc27afdf0d0d247e894d57130d16c68e099ff","613":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","61611":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","61623":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","62515":"2347475149c473d3710a98c9715fc27afdf0d0d247e894d57130d16c68e099ff","632":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","64954":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","65020":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","65938":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","685":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","69116":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","69155":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","703":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","706":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","713":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","768":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","77515":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","791":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","81358":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","825":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","8999":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","9260":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","9434":"edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace","954":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df","996":"5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df"}',true,4,JSON_THROW_ON_ERROR);
+                          requireRead(isset($allowed[$tv]) && $source===$allowed[$tv] && !in_array($hash,$proof['seen_children'],true),'replayed_child');
+                      }
+                      $children[$tv]=$hash;$sources[$tv]=$source;
+                  }finally{foreach(array_reverse($pins) as $h)if(is_resource($h))fclose($h);}
+              }
+              requireRead(hash('sha256',json_encode([$children,$sources],JSON_THROW_ON_ERROR))==='6ed5cd752475370c2ea64e1681f82d8c05d28a12a93a4f13fc04d4954f0aeebd'
+                  && count($children)===86 && count(array_unique($children))===86,'bound_queue_hash_changed');
+              $proof['parent_bytes']=32816097550;
+              $proof['children']=$children;$proof['sources']=$sources;$proof['size']=88;
+              $proof['receipt']='5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df';$proof['tail']='46eb016d5a0f071a41e3d850ecf60742140f0f980682b29bba8ce6a9367df0d2';
+              $proof['state']='budget_exhausted';$proof['finished_at']='2026-12-22T13:47:18+00:00';
+              $proof['seen_children']=array_values(array_unique(array_merge($proof['seen_children'],array_values($children))));
+              $proof['seen_receipts'][]=$proof['receipt'];
+              return $frozen=$proof;
+          }
+
+          function previousQueuePins():array {
+              $payload=gzuncompress(base64_decode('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',true),1000000);
+              requireRead(is_string($payload) && hash('sha256',$payload)==='0f327f3a24e109ec6d1fd13076ac95226d71fb4e2323cd1085bcaf266027eabe','wrong_pending_snapshot');
+              return json_decode($payload,true,8,JSON_THROW_ON_ERROR);
+          }
+
+          function pending11Key():string{return 'c8f806b846db8e29f50d7b2cb200319f9c83d7a7c78b96cbd2e5ca39b516312d';}
+          function noonAbandoned(array $base,array $state,array &$locks):string {
+              foreach(['price_origin_1512','telegram_abandoned','price_original_settlement'] as $k){
+                  requireRead(isset($base[$k])&&($state[$k]??null)===$base[$k],'audit_changed');
+              }
+              verifyTransfer1530($base,reviewedQueuePins());
+              verifyTransfer1530($state,reviewedQueuePins());
+              $a=$base['price_origin_1512'];
+              $op='commercial-monitor-price-h1512-bfd64a234cbaa4124b2889509fe68869883376a3ce064be8bf4d6b573be5b218';
+              $z=$base['telegram_abandoned'][$op];
+              requireRead($a['key']===pending11Key()&&$a['receipt']==='5b8b2b16816c4b8eed3c9d7f9a89d90c192e813c62bf4767923a5bf002bbcd2f'
+                  && $a['parent_tail']==='618d63e5edcac438be655b5b98b380eba3cd3d6781c26f9da7804c51a5de3b75'
+                  && !isset($base['telegram_pending'][1512]) && $z['original']['mark']['record_id']==='bfd64a234cbaa4124b2889509fe68869883376a3ce064be8bf4d6b573be5b218' && $z['original']['operation']===$op
+                  && $z['terminal']['state']==='abandoned_before_write' && $z['terminal']['recorded_at']===$a['at']
+                  && $z['journal_sha256']==='1f9ba9fc51730d0081fe480203e45d68ab5db6f5d019926198c496b89134b315'
+                  && ($state['telegram_pending'][1512]['operation']??null)!==$op
+                  && ($state['telegram_confirmed'][1512]['record_id']??null)!==$z['original']['mark']['record_id'],'abandonment_changed');
+              requireRead($a['receipt']!==reviewedQueuePins()['sources'][1530] &&
+                  $z['journal_sha256']!=='4b26b2a28c66fa91830d10953e4ecfa395f64bf9ffbd1c97da61031e1566b7ba','old_child_reused');
+              $closed=readJournalEnd(OPS.'/commercial-monitor-price-h1512-59177b072fae923c69db2cfb59f9edbfc95b69e48cd20274441771dd3aaf221f/receipt.jsonl',10000000,$locks);
+              requireRead($closed['read_sha256']==='4b26b2a28c66fa91830d10953e4ecfa395f64bf9ffbd1c97da61031e1566b7ba' && ($closed['record']['complete']??false)===true,
+                  'closed_child_changed');
+              $r=readJournalEnd(OPS.'/'.$op.'/receipt.jsonl',15000,$locks);
+              requireRead($r['read_sha256']===$z['journal_sha256']&&$r['record']['terminal']===$z['terminal']
+                  && $r['record']['posts']===[] && $r['record']['configs']===[],'abandoned_child_changed');
+              $path=OPS.'/price-original-only-'.pending11Key().'.json';
+              requireRead(is_file($path)&&realpath($path)===$path,'marker_path');
+              $f=fopen($path,'rb');$locks[]=$f;
+              requireRead(is_resource($f)&&flock($f,LOCK_SH|LOCK_NB),'marker_busy');
+              $st=fstat($f);$raw=stream_get_contents($f,16385);clearstatcache(true,$path);
+              $named=lstat($path);
+              requireRead(strlen($raw)===$st['size']&&strlen($raw)<=16384&&$st['nlink']===1
+                  &&$named['dev']===$st['dev']&&$named['ino']===$st['ino']&&$named['size']===$st['size'],'marker_changed');
+              $v=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+              requireRead($v['scope']===['purpose'=>'price-original-only-v1','registry'=>[],'abandon'=>[1512],
+                  'key'=>pending11Key(),'parent'=>$a['parent_tail'],'prior_receipt'=>'e03cae921753ce8ad9f9120bfc84ebdd8c545a75fb40a494b6a2fedc47939e1f',
+                  'provider_writes'=>0]&&$v['start']<=strtotime($a['at'])&&strtotime($a['at'])<$v['end']&&$v['end']===$a['deadline'],'marker_scope');
+              return hash('sha256',$raw);
+          }
+
+          // Read the exact line ending at the already authenticated settlement offset.
+          // Later confirmations for 949 and 64914 do not identify their original receipts.
+          function priceSettlement($journal):array {
+              $end=20054883512;
+              requireRead(fstat($journal)['size']>$end && fseek($journal,$end-4194304)===0,'historic_offset');
+              $raw=stream_get_contents($journal,4194304);
+              requireRead(is_string($raw)&&strlen($raw)===4194304&&str_ends_with($raw,"\n"),'historic_read');
+              $split=strrpos($raw,"\n",-2);
+              requireRead($split!==false,'historic_line');
+              $line=substr($raw,$split+1);
+              requireRead(hash('sha256',$line)==='abeb073f5dee8447f96f043690aa1f074040e4cd307f87f9dc02848697e224df','historic_parent_changed');
+              $old=json_decode($line,true,64,JSON_THROW_ON_ERROR);
+              requireRead(($old['schema']??null)===1 && count($old['telegram_pending'])===102
+                  && isset($old['telegram_confirmed'][949],$old['telegram_confirmed'][64914])
+                  && ($old['price_original_settlement']['key']??null)==='4a9f9b505c806336021666bd05e2fb9daa5c00cc4df3608ca572d19d70bd1d1d',
+                  'historic_scope_changed');
+              return $old;
+          }
+
+          function priceHistoricalLocks($journal,array $current,array &$locks):array {
+              requireRead($locks===[],'unexpected_scope');
+              $state=priceSettlement($journal);
+              requireRead(($current['price_original_settlement']??null)===$state['price_original_settlement']
+                  && isset($current['telegram_confirmed'][949],$current['telegram_confirmed'][64914]),'settlement_changed');
+              $bound=[];
+              foreach(json_decode('{"1255":"afe691fd1cf1574760ef0965e759738231234b25da18abd407ab94eb13808b48","949":"e506781c8972ea98e963dabca6413e66b0c85513cd6e071b62bede304dbe01fe","64914":"a050317db6ca28ecf826c42b93d1304715783d07e378c7ea2ac77ccb7b9dfdd8"}',true,4,JSON_THROW_ON_ERROR) as $tv=>$sha){
+                  $op=$tv===1255 ? array_values(array_filter(array_keys($state['telegram_abandoned']??[]),
+                      static fn($key)=>str_starts_with($key,'commercial-monitor-price-h1255-')
+                         && $state['telegram_abandoned'][$key]['journal_sha256']===$sha)) : ['commercial-monitor-price-h'.$tv.'-'.$state['telegram_confirmed'][$tv]['record_id']];
+                  requireRead(count($op)===1 && preg_match('/^commercial-monitor-price-h'.$tv.'-[a-f0-9]{64}$/D',$op[0]),'settled_child_missing');
+                  $path=OPS.'/'.$op[0].'/receipt.jsonl';
+                  $r=readJournalEnd($path,15000000,$locks);
+                  requireRead($r['read_sha256']===$sha && ($r['record']['operation']??null)===$op[0],'settled_child_changed');
+                  $bound[]=['path'=>$path,'sha'=>$sha];
+              }
+
+              foreach($bound as $item) {
+                  $op=basename(dirname($item['path']));
+                  requireRead(($current['telegram_pending'][949]['operation']??null)!==$op
+                      && ($current['telegram_pending'][1255]['operation']??null)!==$op
+                      && ($current['telegram_pending'][64914]['operation']??null)!==$op,'settlement_reopened');
+                  if(str_starts_with($op,'commercial-monitor-price-h1255-')){
+                      requireRead(($current['telegram_abandoned'][$op]??null)===$state['telegram_abandoned'][$op]
+                          && ($current['telegram_abandoned'][$op]['terminal']['state']??null)==='abandoned_before_write',
+                          'settlement_reopened');
+                  }
+              }
+              $markerSha=noonAbandoned($current,$current,$locks);
+              $bound[]=['path'=>OPS.'/commercial-monitor-price-h1512-59177b072fae923c69db2cfb59f9edbfc95b69e48cd20274441771dd3aaf221f/receipt.jsonl','sha'=>'4b26b2a28c66fa91830d10953e4ecfa395f64bf9ffbd1c97da61031e1566b7ba'];
+              $op=$current['telegram_abandoned']['commercial-monitor-price-h1512-bfd64a234cbaa4124b2889509fe68869883376a3ce064be8bf4d6b573be5b218'];
+              $bound[]=['path'=>OPS.'/'.$op['original']['operation'].'/receipt.jsonl','sha'=>$op['journal_sha256']];
+              $bound[]=['path'=>OPS.'/price-original-only-'.pending11Key().'.json','sha'=>$markerSha];
+              requireRead(count(array_unique(array_column($bound,'sha')))===6,'duplicate_child');
+              priceCheckOriginals($bound,$locks);
+              return $bound;
+          }
+
+          function priceCheckOriginals(array $files,array $locks):void {
+              requireRead(count($locks)===6 && count($files)===6,'lost_child_lock');
+              foreach($files as $i=>$entry){
+                  $path=$entry['path'];
+                  $fp=$locks[$i]??null;
+                  clearstatcache(true,$path);
+                  requireRead(is_resource($fp) && realpath($path)===$path && !is_link($path),'child_path_changed');
+                  $before=fstat($fp);
+                  requireRead($before && $before['size']>0 && $before['size']<=10000000 && rewind($fp),'child_stat_changed');
+                  $digest=hash_init('sha256');
+                  requireRead(hash_update_stream($digest,$fp,10000001)===$before['size']
+                      && hash_final($digest)===$entry['sha'],'child_bytes_changed');
+                  clearstatcache(true,$path);
+                  $after=fstat($fp);
+                  $named=lstat($path);
+                  foreach(['dev','ino','size','mtime','ctime'] as $field){
+                      requireRead($before[$field]===($after[$field]??null)
+                          && $before[$field]===($named[$field]??null),'child_replaced');
+                  }
+              }
+          }
+
+          function timer18Marks(array $s):array {
+              $time=static fn($v)=>is_string($v) && preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|\+00:00)$/D',$v)===1;
+              $mark=static function($row)use($time):?array {
+                  if(!is_array($row))return null;
+                  $out=[];
+                  $id=$row['record_id']??null;
+                  $amount=$row['price']??null;
+                  if(is_string($id) && preg_match('/^[a-f0-9]{64}$/D',$id)===1)$out['record_id']=$id;
+                  if((is_int($amount)||is_float($amount)) && $amount>0 && is_finite($amount))$out['price']=$amount;
+                  foreach(['observed_at','at'] as $k)if($time($row[$k]??null))$out[$k]=$row[$k];
+                  return $out?:null;
+              };
+              $checked=[];
+              foreach([23290,4078,4095,55721] as $tv){
+                  $v=$s['telegram_checked'][$tv]??null;
+                  $checked[$tv]=((is_int($v)&&$v>0)||$time($v))?$v:null;
+              }
+              return ['xml_confirmed'=>[23290=>$mark($s['xml_confirmed'][23290]??null)],
+                  'telegram_pending'=>[4078=>$mark($s['telegram_pending'][4078]['mark']??null)],
+                  'telegram_confirmed'=>[4095=>$mark($s['telegram_confirmed'][4095]??null),
+                      55721=>$mark($s['telegram_confirmed'][55721]??null)],'telegram_checked'=>$checked];
+          }
+
+          function guardHistory17($fp,array $state,array &$locks):array {
+              requireRead(fseek($fp,30804301077-4194304)===0,'history_seek');
+              $raw=fread($fp,4194304);
+              requireRead(strlen($raw)===4194304 && str_ends_with($raw,"\n"),'history_bytes');
+              $tail=substr($raw,strrpos($raw,"\n",-2)+1);
+              requireRead(hash('sha256',$tail)==='546f16109fca670f24cae4be647250d1d8c3cb1f12be20b521a6e1cb03a53a9a','old_tail');
+              $prev=json_decode($tail,true,64,JSON_THROW_ON_ERROR);
+              $doneMark=$prev['telegram_confirmed'][1512]??[];
+              requireRead(!isset($prev['telegram_pending'][1512])
+                  && ($doneMark['record_id']??null)==='59177b072fae923c69db2cfb59f9edbfc95b69e48cd20274441771dd3aaf221f'
+                  && ($doneMark['price']??null)===104138 && ($doneMark['observed_at']??null)==='2026-12-20T07:06:20Z',
+                  'confirmed_1512_changed');
+              requireRead(hash('sha256',json_encode(timer18Marks($prev),JSON_THROW_ON_ERROR))==='c2c7735d15707bf9c7f3713bbb4da92682aaa46588989f34bea5ac0a2b8069ce','old_marks_changed');
+
+              requireRead(fseek($fp,31830306993-4194304)===0,'history13_seek');
+              $raw=fread($fp,4194304);
+              requireRead(strlen($raw)===4194304 && str_ends_with($raw,"\n"),'history13_bytes');
+              $tail=substr($raw,strrpos($raw,"\n",-2)+1);
+              requireRead(hash('sha256',$tail)==='4a581dbaf985efdb7db2246c57c8b1856813eac6f3270e7f567b788d552d4bfb','old13_tail');
+              $mid=json_decode($tail,true,64,JSON_THROW_ON_ERROR);
+              $cohorts=[[$prev,36,'bf969524ba1118041c5e2468dd4e8bd134ff7449ab8d3d1f87378e1ac7bed1b4'],[$mid,32,'3c438a4ad59c2cc6c2ea42ed987d38c1d55cc1baa2bab5ee65dac8b1a82f5a17']];
+              foreach($cohorts as [$s,$n,$h]){
+                  $projection=[];$pending=$s['telegram_pending'];ksort($pending,SORT_NUMERIC);
+                  foreach($pending as $tv=>$v){
+                      if($v['receipt_sha256']!==$s['nightly_cycle']['native_receipt_sha256'])continue;
+                      $m=$v['mark'];$projection[]=[$tv,$m['record_id'],$m['observed_at'],$m['price'],$v['plan']['target']];
+                  }
+                  requireRead(count($projection)===$n && hash('sha256',json_encode($projection,JSON_THROW_ON_ERROR))===$h,'cohort_changed_'.$n);
+              }
+              foreach([163, 195, 250, 254, 432, 599, 817, 1065, 1530, 13853, 17423, 17480, 21477, 22791, 57536, 62515, 82212] as $tv)requireRead($prev['telegram_pending'][$tv]===$mid['telegram_pending'][$tv],'parent13_changed');
+              foreach([163, 165, 195, 250, 254, 287, 340, 341, 432, 468, 599, 703, 817, 825, 1065, 1151, 1257, 1439, 1456, 1507, 1530, 1702, 1971, 2435, 2457, 9260, 9434, 13853, 17423, 17480, 21477, 22791, 26043, 26844, 28159, 33310, 46672, 47025, 54605, 57536, 59563, 61611, 62515, 77515, 82212, 110289] as $tv)requireRead($mid['telegram_pending'][$tv]===$state['telegram_pending'][$tv],'parent15_changed');
+              requireRead($state['telegram_confirmed'][1512]===$mid['telegram_confirmed'][1512],'mark_1512_changed');
+              $m=$state['telegram_confirmed'][1512];
+              $op=read03Op(1512,$m);
+              $child=readJournalEnd(OPS.'/'.$op.'/receipt.jsonl',10000000,$locks);
+              $z=$child['record'];$post=array_values($z['posts'])[0];$r=$post['receipt'];
+              requireRead($z['operation']===$op && count($z['posts'])===1 && $z['complete']===true && $post['state']==='confirmed'
+                  && $r['existing_message_reused']===true && $r['body_photo_button_verified']===true
+                  && $r['platform']==='telegram' && $r['monitor_price']['record_id']===$m['record_id'],'current_child_1512');
+              return [hash('sha256',json_encode($m,JSON_THROW_ON_ERROR)),$child['read_sha256']];
+          }
+          const SLOT = 1797958800;
+          const HORIZON = 3480;
+          const DATA = '/var/www/anytoour/data/www/anytoour.ru/data';
+          const RECEIPTS = '/var/www/anytoour/data/hotel-price-monitor';
+
+          function emit(string $kind, array $fields): void {
+              echo $kind, ' ', json_encode($fields + ['read_at'=>gmdate('c')], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;
+              flush();
+          }
+
+          function verifyInstalledFiles(?string $observedPublisher = null): string {
+              $files = [
+                  'hotel-price-timer-v1.php' => ['911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33'],
+                  'top500-daily-collector-v1.php' => ['e5f2b05664e8e42ff0114a1e5ba4f50153afc6e39b04727a324a213ed9daace3'],
+                  'monitor-price-hook.php' => [BUNDLE_SHA],
+              ];
+              $digests = [];
+              foreach ($files as $name=>$expected) {
+                  $path = DATA.'/'.$name;
+                  clearstatcache(true,$path);
+                  if (realpath($path)!==$path || !is_file($path) || is_link($path))
+                      throw new RuntimeException('installed_file_changed_'.$name);
+                  $digest = hash_file('sha256',$path);
+                  if (!in_array($digest,$expected,true))
+                      throw new RuntimeException('installed_file_changed_'.$name);
+                  $digests[$name] = $digest;
+              }
+              $publisher = $digests['monitor-price-hook.php'];
+              if ($observedPublisher!==null && $publisher!==$observedPublisher)
+                  throw new RuntimeException('publisher_changed_during_observation');
+              return $publisher;
+          }
+
+          function readReceipt(string $name): array {
+              $path = RECEIPTS.'/'.$name.'.json';
+              clearstatcache(true,$path);
+              if (realpath($path)!==$path || !is_file($path) || is_link($path)) throw new RuntimeException('bad_receipt_path');
+              $raw = file_get_contents($path,false,null,0,262145);
+              if (!is_string($raw) || strlen($raw)>262144 || !str_ends_with($raw,"\n")) throw new RuntimeException('bad_receipt_bytes');
+              $row = json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+              if (!is_array($row) || !isset($row['started_at'],$row['finished_at'],$row['state'],$row['exit'])) throw new RuntimeException('bad_receipt_fields');
+              return [$row,hash('sha256',$raw)];
+          }
+
+          function utcStamp(string $stamp): int {
+              $value = strtotime($stamp);
+              if ($value===false || gmdate('c',$value)!==$stamp) throw new RuntimeException('bad_native_utc_stamp');
+              return $value;
+          }
+
+          function sqlBusy(PDO $db): bool {
+              $value = $db->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1') IS NOT NULL")->fetchColumn();
+              if (!in_array((string)$value,['0','1'],true)) throw new RuntimeException('missing_sql_lock_state');
+              return (string)$value==='1';
+          }
+
+          function checkCollection(array $row): array {
+              $keys = ['processed','logical_processed','observations_written','failed','partial'];
+              $counts = [];
+              foreach ($keys as $key) {
+                  $value = $row['result'][$key]??null;
+                  if (!is_int($value) || $value<0) throw new RuntimeException('invalid_collection_counts');
+                  $counts[$key] = $value;
+              }
+              if (!(($row['state']==='collected' && $row['exit']===0 && $counts['failed']===0) || ($row['state']==='partial' && $row['exit']===2 && $counts['failed']>0)))
+                  throw new RuntimeException('native_terminal_state_mismatch');
+              if ($counts['processed']>100 || $counts['partial']>$counts['processed'] || $counts['failed']>$counts['processed']) throw new RuntimeException('invalid_collection_counts');
+              return $counts;
+          }
+          function readTimer20():array {
+              requireRead(PHP_SAPI==='cli' && PHP_INT_SIZE===8 && time()>=SLOT+1860 && time()>=1797960660 && time()<SLOT+HORIZON,'audit_deadline');
+              $t=hrtime(true);
+              verifyInstalledFiles(BUNDLE_SHA);
+              checkReadSurface2197();
+                  foreach(['db-v1.php'=>'c1c841d38c62845bc36e559183da17e0411c1c5bdd909517ffc02b5fbb1e2f13',
+                      'hotel-offers-core-v1.php'=>'79b06bd6d2249f36e6219f0ff342ed3f4a27c3da3a7e570346a92d908ff4bddf',
+                      'hotel-offers-ids-v1.json'=>'5b84ee86e689d780af568b99b3ae4caa88af9f5346b37498c68d351b2adabae4',
+                      'hotel-offers-v1.php'=>'796515eaa05158cd2aea08152e0963335eef29c93be29d928e6eb8a9a8f62ced',
+                      'hotel-monitor-prices-v1.php'=>'d5d4734d997711ba0e98b530116aa8efee98efef8d9a21b963824f9f3702e9a9'] as $name=>$sha){
+                      $f=DATA.'/'.$name; requireRead(realpath($f)===$f && is_file($f) && hash_file('sha256',$f)===$sha,'reader_changed');
+                  }
+                  require_once DATA.'/db-v1.php';
+                  $db=v2_data_db();
+                  [$check,$ch]=readReceipt('last-check');
+                  [$c,$digest]=readReceipt('last-collection');
+                  $a=utcStamp($c['started_at']);$b=utcStamp($c['finished_at']);$z=utcStamp($check['started_at']);
+                  requireRead($a<$b&&$b<=time()&&$z>=$a&&$z<=time()&&($z!==$a||$ch===$digest),'ambiguous_timer');
+                  $counts=checkCollection($c);
+
+              requireRead($a>=SLOT && $a<SLOT+60 && !sqlBusy($db),'not_this_terminal');
+              requireRead(!in_array($digest,json_decode('["085b9df2f463bdc5c632d67e678a0e3f8fdf67f86bad8a9f309fe09a372f79ec","139701e57d4b17007bee99695c0978320b1a46c2872e503918b46f9ebf4a9ee1","2347475149c473d3710a98c9715fc27afdf0d0d247e894d57130d16c68e099ff","2de62960bb41124ad948459387b8db6b9727c51a2d753e332cd393a3b1283c15","32b4d9354c3e45da4a2cdf1be67b6876e23469358e1945cdc7bc1c2e4eb8d106","3657228908293f34b84464a4483c8b64bb61f99ae4ff4d89db241182bcceeb0b","3ba1a608b70cf65d676371cfbde62f2548e4f5e6075701cf7d47326ec0257236","3dab83c9d1d497dafb9a24c2971ab77c86386d8f77d2d075fca81f05a771db76","42358a76127578b192c360f0ecfcc511cb3756b2bca5e806b11c425aea24183c","4d60aac3c29243c31b8eb4ff0e08fbd03038354990d45a161b16c95742e16352","547d17d65a8f11e638b49fc74d0944b53ba271869965210edb4f777a91d3facc","56bf9357198ce571e166fb7a37aa8585c38ea2da9ad02d92835259ed3f54bd94","59dee2c3b149f45c6e55efd62e3bdf55911291e59d9310909bd4510bd7c59b47","5b8b2b16816c4b8eed3c9d7f9a89d90c192e813c62bf4767923a5bf002bbcd2f","61f008c92c1c74d82813fe1ee63be9e6a239f83bf89bcc3f387d3550fad2dfd9","62266a3c7767da29bfb20812b0b2b6481538a86d282cbd27d401b8730a952484","6a68ab4d348ff1a9ca01d91fce9845297fefebbdba8aded2f361cb6a085f034c","6e4b3094ffd3efe64dc28d7645cdd3272c2f7f42ff046e7363b369dfeccc1be7","70657abbdf75dbf58823dc5ff2bb0ce37046779d46c17d9fb99056891735c89f","7542f9317d08db8cf9b5bb9c13d650612ea1c9e197465c80b8da1b12e2d7bbc3","81ae28087f5227548d3846fe712efe353cfa951f5c64bcda04816bf0e7f425b1","82a1c5d11b063e7d679c4871665112ba802968d74c249172a828d2e5536ec880","8d0e4f0f3fe911ed59976327acfb80fee84dc8364fc5142450ca9f44cec1597f","9079e25d1d17008754d5e3afa96ee99561177a88e285adb84f004012de39dc88","95170abd0242b2571d25812e29ee6d9eb5d7e8ed2fc7e64df6088885575ef41d","a39bd931f81427c9bb94bf494a9cf0ed27bdfa1e4e8dbe1e855bcb4953561260","a519a5857845484f3c229581eb599f7694547d151c03754e874e7165480ea899","a7a4aef1c8001ac91d604ef159ee3482a1c4f631093c1fb9fc4da95378cdfd46","ab5d057e7a0371bc34ae1cb761165039da5a6da04309b2d2421161883918a3b8","c6640f44409aa41457c438f345f1cecf6e3a5af31a114f3d56c91350ac20b795","cb4ede83031e85e037a080ea77442d35c699b7a7237b655f0fbe0a90fdf2e5f2","e03cae921753ce8ad9f9120bfc84ebdd8c545a75fb40a494b6a2fedc47939e1f","e5b1b1d1839e9477f4386682e5873880f5e5e00d7ef77abb554eaccd1624a337","feef656d3b9f0ecb99c314eb0f9fc8ec1ca25e4f55fe968efc505a9624b9452b","ffb0f4c23f43d9dcbda003d613fc61a0aeab1784d56060174c95b315c18020e4"]',true,2,JSON_THROW_ON_ERROR),true) && $digest!==SOURCE,'old_receipt');
+              requireRead($b<$a+1500 && ($z===$a || $check['state']==='recent')
+                  && min($counts['processed'],$counts['logical_processed'],$counts['observations_written'])>0,'unusable_timer');
+
+              requireRead($digest!==SOURCE && $digest!=='66534a914c22c4b46d8d240c6ff702670b9ca2257e9c18ac2b488c7b845128c7' && $digest!=='5e52262e89ae2182e4b6d66aaca61d7abd8c9a23776f24b4854af8bff43151df' && $digest!=='edab018125b702f7f1f2c0e365537834452e4aedb31331b003011009cdf19ace','prior_cycle');
+              $begin=hrtime(true);
+              $proof=noonRead();
+              $journalUs=intdiv(hrtime(true)-$begin,1000);
+              requireRead($proof['server_writes']===0 && !$proof['installation_allowed'] && !$proof['publication_allowed']
+                  && $proof['pending']===123 && $proof['waiting_count']===216,'unexpected_population');
+          requireRead(readReceipt('last-collection')[1]===$digest && readReceipt('last-check')[1]===$ch,'timer_moved');
+          verifyInstalledFiles(BUNDLE_SHA);
+          checkReadSurface2197();
+          requireRead(readReceipt('last-collection')[1]===$digest && readReceipt('last-check')[1]===$ch,'timer_moved');
+          $busy=sqlBusy($db);$now=time();
+          requireRead(!$busy && $now>=$a+1800 && $now<SLOT+HORIZON,'source_unavailable');
+
+              return $proof+['slot'=>SLOT,'source_sha'=>$digest,'started'=>$c['started_at'],'finished'=>$c['finished_at'],
+                  'state'=>$c['state'],'exit'=>$c['exit'],'counts'=>$counts,'journal_check_us'=>$journalUs,
+                  'last_check'=>$check['state'],'sql_busy'=>$busy,'registered_observer'=>false];
+          }
+          if(PHP_SAPI!=='cli')exit(2);
+          try{
+              $result=readTimer20();
+              $raw=json_encode($result,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+              requireRead(strlen($raw)<2500,'output_limit');
+              echo 'PRICE_CHECKPOINT_ORIGINAL ',$raw,PHP_EOL;
+          }catch(Throwable $e){
+              $reason=$e instanceof RuntimeException && preg_match('/^[a-z][a-z0-9_]{1,90}$/D',$e->getMessage())?$e->getMessage():'evidence_unavailable';
+              echo 'PRICE_CHECKPOINT_STOP ',$reason,PHP_EOL;
+              exit(2);
+          }
+          EXACT_PHP
+          printf '%s  %s\n' 'a3d73668e99ec1316210cfb7e1ae4961076bfa139fce1a241f376f8c9ff2a40c' "$source_file" | sha256sum --check --status
+          php -l "$source_file" >/dev/null
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=2)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'exec timeout 60 /usr/bin/php -d display_errors=0 -d log_errors=0' < "$source_file"
+      - name: Remove runner-local connection material and source copy
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/price-dec11-original.php"
