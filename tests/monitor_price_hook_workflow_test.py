@@ -1587,7 +1587,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         head = {'ai':'6'*40, 'services':'7'*40}
         names = {'ai':['ManagerDraftClient.php','Other.php'],
                  'services':['GhostEventsQualityReader.php','ManagerAiDraftService.php',
-                             'ManagerAiDraftReferenceContext.php','ManagerGhostTriggerLatency.php',
+                             'ManagerAiDraftReferenceContext.php','ManagerGhostTriggerLatency.php','ManagerGhostReviewService.php',
                              'ManagerPreparedReplyService.php','ManagerRequestHotelFocus.php',
                              'ManagerRequestProfile.php','TourConsultationPolicy.php','ChannelPostRegistryService.php']}
         changed_root = [dict(v,sha=head.get(v['path'],v['sha'])) for v in rows]
