@@ -112,7 +112,7 @@ manager_php_inventory() {
   gh api "repos/$app/git/trees/$2" | jq -sce --arg area "$1" --arg tree "$2" '
     (if $area=="ai" then ["ManagerDraftClient.php"]
      else ["GhostEventsQualityReader.php","ManagerAiDraftService.php",
-       "ManagerAiDraftReferenceContext.php","ManagerGhostTriggerLatency.php","ManagerGhostReviewService.php",
+       "ManagerAiDraftReferenceContext.php","ManagerGhostTriggerLatency.php","ManagerGhostReviewService.php","MonthlyReplyQualityReadService.php",
        "ManagerPreparedReplyService.php","ManagerRequestHotelFocus.php",
        "ManagerRequestProfile.php","TourConsultationPolicy.php"] end) as $allowed
     | select(length==1) | .[0] | select(.sha==$tree and .truncated==false and (.tree|type=="array"))
