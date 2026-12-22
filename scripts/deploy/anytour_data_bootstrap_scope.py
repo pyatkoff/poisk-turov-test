@@ -92,6 +92,24 @@ PRICE_RELEASE = PRICE_FILES | {
 }
 
 
+COVERAGE_TOOLS = {
+    'scripts/deploy/switch_hotel_coverage.php',
+    'tests/hotel_coverage_release_test.py',
+    'tests/hotel-coverage-smoke.php',
+}
+COVERAGE_RELEASE = COVERAGE_TOOLS | {
+    '.github/workflows/bootstrap-anytour-data.yml',
+    '.github/workflows/price-native-observer-2115.yml',
+    '.github/workflows/collect-anytour-tours.yml',
+    'scripts/deploy/anytour_data_bootstrap_scope.py',
+    'scripts/deploy/deliver_hotel_offers.py',
+    'tests/hotel_monitor_release_test.py',
+    'tests/monitor_price_hook_workflow_test.py',
+    'v2/data/top500-daily-collector-v1.php',
+}
+COVERAGE_MODES = ('hotel-offers-coverage-update', 'hotel-offers-coverage-rollback')
+
+
 class ScopeError(ValueError):
     pass
 
@@ -140,6 +158,12 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
     deleted = checked_paths(deleted_paths)
     need(bool(changed), 'empty_change_set')
     need(deleted <= changed, 'inconsistent_deleted_paths')
+    if changed & COVERAGE_TOOLS or (
+        'v2/data/top500-daily-collector-v1.php' in changed and changed != PRICE_RELEASE
+    ):
+        need(changed == COVERAGE_RELEASE and not deleted, 'mixed_coverage_release')
+        return {'mode':'validate-only', 'reason':'coverage_requires_reviewed_dispatch',
+                'changed_paths':len(changed), 'deleted_paths':0}
     if changed & CORE_TOOLS:
         need(changed == CORE_RELEASE and not deleted, 'mixed_core_release')
         return {'mode':'validate-only', 'reason':'core_requires_reviewed_dispatch',
@@ -186,6 +210,11 @@ def inspect_scope(event_name, event, source_sha, repo=Path('.')):
         inputs = event.get('inputs', {}) if isinstance(event, dict) else None
         need(isinstance(inputs, dict), 'invalid_dispatch')
         action = inputs.get('operation','bootstrap')
+        if action in COVERAGE_MODES:
+            pin = inputs.get('core_sha256')
+            need(isinstance(pin, str) and re.fullmatch('[a-f0-9]{64}',pin)
+                 and checked_sha(inputs.get('reviewed_sha'))==source_sha, 'unreviewed_coverage_release')
+            return {'mode':action, 'reason':'operator_action','changed_paths':0,'deleted_paths':0}
         if action in CORE_MODES or (inputs.get('core_sha256') and action in ('hotel-offers-install','hotel-offers-disable')):
             pin = inputs.get('core_sha256')
             need(isinstance(pin, str) and re.fullmatch('[a-f0-9]{64}',pin)

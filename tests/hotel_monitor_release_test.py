@@ -62,6 +62,14 @@ class MonitorRelease(unittest.TestCase):
         for path in DATA.iterdir():
             if path.is_file() and path.name.encode()+b"'=>" in self.receiver:
                 shutil.copyfile(path,self.data/path.name)
+        # This historical activation required the pre-coverage collector.
+        # Keep the production receiver pinned to that dependency.
+        collector=self.data/delivery.COLLECTOR
+        original=delivery.PREVIOUS_COLLECTOR.encode()
+        self.assertIn(delivery.COLLECTOR.encode()+b"'=>"+b"'"+original+b"'",self.receiver)
+        fixture=b'<?php // historical monitor fixture, never invoke the collector'
+        self.receiver=self.receiver.replace(original,digest(fixture))
+        collector.write_bytes(fixture)
         self.receiver=self.receiver.replace(digest((DATA/'db-v1.php').read_bytes()),digest(FAKE_DB))
         (self.data/'db-v1.php').write_bytes(FAKE_DB)
         for name,old in zip(delivery.PLANNERS,('cd1c2af67e5dabb44568c2c53206d9e248fe05d30a49744d0ea5a795969be568',
@@ -127,6 +135,13 @@ class MonitorRelease(unittest.TestCase):
         self.db.execute('UPDATE catalog_departures SET is_active=0')
         self.db.commit()
         self.deliver(reason='incomplete_plan')
+
+    def test_changed_collector_stops_activation(self):
+        collector=self.data/delivery.COLLECTOR
+        current=(DATA/delivery.COLLECTOR).read_bytes()
+        collector.write_bytes(current)
+        self.deliver(reason='dependency_changed')
+        self.assertEqual(collector.read_bytes(),current)
 
     def test_foreign_file_preserved(self):
         path=self.data/delivery.PLANNERS[0]
