@@ -68,6 +68,7 @@ class FixedWindow(unittest.TestCase):
             with self.assertRaises(scope.ScopeError):
                 scope.inspect_scope('workflow_dispatch',{'inputs':dict(inputs,reviewed_sha='b'*40)},HEAD)
         raw=(TOOLS/'read_hotel_window.php').read_bytes()
+        self.assertIn(NEW.encode(),raw)
         with patch.object(delivery,'run',return_value=raw) as read:
             self.assertEqual(delivery.prepare('coverage-audit',HEAD),(sha(raw),raw))
             read.assert_called_once_with(['git','show',HEAD+':scripts/deploy/read_hotel_window.php'])
@@ -106,7 +107,7 @@ class FixedWindow(unittest.TestCase):
 class Authorization(unittest.TestCase):
     def test_exact_package_only_and_no_push_install(self):
         files = sorted(scope.COVERAGE_RELEASE)
-        self.assertEqual(len(files),9)
+        self.assertEqual(len(files),11)
         self.assertEqual(scope.choose_scope('push',files)['mode'],'validate-only')
         for path in files:
             with self.assertRaises(scope.ScopeError):
@@ -123,7 +124,7 @@ class Authorization(unittest.TestCase):
         self.assertEqual(sha((DATA/COLLECTOR).read_bytes()), NEW)
         self.assertNotEqual(OLD, NEW)
         self.assertEqual(set(scope.COVERAGE_MODES),set(delivery.COVERAGE_TARGETS))
-        self.assertEqual(delivery.COVERAGE_BASE_SHA,'1251f2f850e45087176b172f08485a0c61cb2821')
+        self.assertEqual(delivery.COVERAGE_BASE_SHA,'186d79e91c204929cc1e619ecd696e40a91cdb8d')
 
     def test_dependency_proof_only_never_installs(self):
         files=sorted(scope.COVERAGE_LOCAL_PINS)
