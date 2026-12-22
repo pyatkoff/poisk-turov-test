@@ -126,14 +126,36 @@ function top500_eligible_filter(int $count, bool $strict): string
     return $strict ? $where." AND TRIM(o.room_type)<>'' AND TRIM(o.tour_id)<>''" : $where;
 }
 
+/** Existence is enough. Never walk the full history of a priced hotel to deduplicate it.
+ * A full equality prefix lets MariaDB seek to the 36-hour range of each price segment. */
+function top500_price_presence_sql(int $count): string
+{
+    if ($count<1 || $count>24) throw new InvalidArgumentException('presence_batch');
+    $where=str_replace('o.nights BETWEEN 5 AND 14','o.nights IN (5,6,7,8,9,10,11,12,13,14)',
+        top500_eligible_filter(1,true),$found);
+    if ($found!==1) throw new RuntimeException('presence_contract');
+    $one="(SELECT o.hotel_id FROM tour_price_observations o FORCE INDEX (idx_price_segment) WHERE $where LIMIT 1)";
+    return implode(' UNION ALL ',array_fill(0,$count,$one));
+}
+
 function top500_missing_prices(PDO $pdo, array $byDeparture, array $plan, bool $active): array
 {
     $missing = [];
+    $presence = [];
     foreach ($byDeparture as $city=>$ids) {
-        foreach (array_chunk(array_keys($ids), 100) as $chunk) {
-            $where = top500_eligible_filter(count($chunk), $active && $city===1);
-            $query = $pdo->prepare("SELECT DISTINCT o.hotel_id FROM tour_price_observations o WHERE $where");
-            $query->execute([...$chunk, $city, $plan['date_from'], $plan['date_to']]);
+        $strict=$active && $city===1;
+        foreach (array_chunk(array_keys($ids), $strict ? 24 : 100) as $chunk) {
+            if ($strict) {
+                $size=count($chunk);
+                $query=$presence[$size]??=$pdo->prepare(top500_price_presence_sql($size));
+                $params=[];
+                foreach ($chunk as $id) array_push($params,$id,$city,$plan['date_from'],$plan['date_to']);
+            } else {
+                $where=v2_hmp_eligible_where(count($chunk));
+                $query=$pdo->prepare("SELECT DISTINCT o.hotel_id FROM tour_price_observations o WHERE $where");
+                $params=[...$chunk,$city,$plan['date_from'],$plan['date_to']];
+            }
+            $query->execute($params);
             foreach (array_diff($chunk, $query->fetchAll(PDO::FETCH_COLUMN)) as $id) $missing[$city][$id] = true;
         }
     }

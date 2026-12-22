@@ -2,7 +2,7 @@
 /** CLI-only extension of install_hotel_monitor.php. Only the pinned collector is exchanged. */
 const HCOV_FILE = 'top500-daily-collector-v1.php';
 const HCOV_OLD = '9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5';
-const HCOV_NEW = '6a500c4e958b54b38b95f673a3a08a7b38a7facb9cc1a999cb65e05f2ec06476';
+const HCOV_NEW = '6e5a727add866f285104294ab0f226ab0e6d71f07325bc150d6bc6caa01bc46e';
 const HCOV_DEPS = [
     'top500-monthly-plan-v1.php'=>'1846b44cf46fd9977566f665bb3b4f39cfa746f51f829c67e0107d713dc832f2',
     'published-hotels-monitor-v1.php'=>'9fd82f9f9243620404916b097c79eea6e2e2febb292984bab2d19cbbf334ebae',
@@ -72,6 +72,16 @@ PYTHON;
     hm_check(is_resource($process) && proc_close($process)===0,'inspect_exchange_before_retry');
 }
 
+const HCOV_REVIEW_SECONDS = 100;
+final class HcovReviewTimeout extends RuntimeException {}
+
+/** A warm-up may start at second 120..179 of a 900s slot and run for 100s.
+ * Leave at least 150s before the next tick for the probe, readback and recovery. */
+function hcov_idle_window(int $now): bool {
+    $offset=$now%900;
+    return $offset>=300 && $offset<750;
+}
+
 /** Include the installed library, never call the collector entry point. Keep the parent locks held. */
 function hcov_review(string $live): string {
     $code=<<<'CHECK'
@@ -87,13 +97,19 @@ try {
 }
 echo json_encode($row,JSON_THROW_ON_ERROR);
 CHECK;
-    $process=proc_open(['/usr/bin/timeout','-k','3','45','/usr/bin/php','-d','opcache.enable_cli=0',
+    $started=hrtime(true);
+    $process=proc_open(['/usr/bin/timeout','-k','3',(string)HCOV_REVIEW_SECONDS,'/usr/bin/php','-d','opcache.enable_cli=0',
         '-d','display_errors=0','-d','log_errors=0','-r',$code,$live,HCOV_NEW],
         [0=>['file','/dev/null','r'],1=>['pipe','w'],2=>['file','/dev/null','w']],$pipes);
     hm_check(is_resource($process),'review_start');
     $raw=stream_get_contents($pipes[1],1025);
     fclose($pipes[1]);
-    hm_check(proc_close($process)===0 && is_string($raw) && strlen($raw)<=1024,'review_execution');
+    $status=proc_close($process);
+    // Exit 124 alone can also come from the child. Never label an early failure a timeout.
+    if ($status===124 && hrtime(true)-$started>=HCOV_REVIEW_SECONDS*1_000_000_000) {
+        throw new HcovReviewTimeout();
+    }
+    hm_check($status===0 && is_string($raw) && strlen($raw)<=1024,'review_execution');
     $row=json_decode($raw,true,3,JSON_THROW_ON_ERROR);
     $metrics=['missing','covered','due','selected','retained','eligible','in_pass','with_history'];
     hm_check(is_array($row) && count($row)===count($metrics),'review_format');
@@ -130,8 +146,9 @@ function coverage_switch(string $mode, array $files): void {
     $source=hcov_file($live,$from,$uid);
     require_once $data.'/db-v1.php';
     $db=v2_data_db();
-    hm_check(time()%900<825,'tick_boundary');
+    hm_check(hcov_idle_window(time()),'tick_boundary');
     $timer=hm_lock(HM_HOME.'/hotel-price-monitor/timer.lock');
+    $warm=hm_lock(HM_HOME.'/hotel-price-monitor/journal-prepare.lock');
     hm_check((int)$db->query("SELECT GET_LOCK('anytour_top500_monthly_v1',0)")->fetchColumn()===1,'collector_busy');
     $journal=hm_lock(HM_HOME.'/channel-post-operations/monitor-price-after-collection-v1.jsonl');
     // Exchange leaves the exact original inode as a backup under the private 0700 directory.
@@ -143,11 +160,15 @@ function coverage_switch(string $mode, array $files): void {
     hcov_lint($stage);
     hcov_dependencies($data,$private,$uid);
     hm_check(hcov_file($live,$from,$uid)===$source,'concurrent_delivery');
+    hm_check(hcov_idle_window(time()),'tick_boundary');
     hcov_exchange($stage,$live,$from,$to,$source[1],$candidate[1]);
+    $reviewing=false;
     try {
         hm_check(hcov_file($stage,$from,$uid)===$source && hcov_file($live,$to,$uid)===$candidate,'readback');
         hcov_lint($live);
-        $summary=$mode==='coverage-update'?hcov_review($live):'restored=1';
+        $reviewing=$mode==='coverage-update';
+        $summary=$reviewing?hcov_review($live):'restored=1';
+        $reviewing=false;
         hcov_dependencies($data,$private,$uid);
         hm_check((int)$db->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1')=CONNECTION_ID()")->fetchColumn()===1,
             'lost_collector_lock');
@@ -155,7 +176,12 @@ function coverage_switch(string $mode, array $files): void {
     } catch (Throwable $e) {
         hcov_exchange($stage,$live,$to,$from,$candidate[1],$source[1]);
         hm_check(hcov_file($live,$from,$uid)===$source && hcov_file($stage,$to,$uid)===$candidate,'inspect_rollback');
-        throw new RuntimeException('stop_coverage_restored');
+        // Report only a fixed reason, after proving the original file is back in place.
+        throw new RuntimeException(match (true) {
+            !$reviewing              => 'stop_coverage_restored_other',
+            $e instanceof HcovReviewTimeout => 'stop_coverage_restored_review_timeout',
+            default                  => 'stop_coverage_restored_review_error',
+        });
     }
     echo "HOTEL_COVERAGE_OK $mode $from $to $summary\n";
 }

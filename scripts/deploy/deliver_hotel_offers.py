@@ -24,7 +24,7 @@ CORE_TARGETS = {'hotel-offers-core-update':REVIEWED_CORE, 'hotel-offers-core-rol
 COLLECTOR = 'top500-daily-collector-v1.php'
 COVERAGE_BASE_SHA = '1251f2f850e45087176b172f08485a0c61cb2821'
 PREVIOUS_COLLECTOR = '9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5'
-REVIEWED_COLLECTOR = '6a500c4e958b54b38b95f673a3a08a7b38a7facb9cc1a999cb65e05f2ec06476'
+REVIEWED_COLLECTOR = '6e5a727add866f285104294ab0f226ab0e6d71f07325bc150d6bc6caa01bc46e'
 COVERAGE_TARGETS = {'hotel-offers-coverage-update': REVIEWED_COLLECTOR,
                     'hotel-offers-coverage-rollback': PREVIOUS_COLLECTOR}
 PLANNERS = ('top500-monthly-plan-v1.php','published-hotels-monitor-v1.php')

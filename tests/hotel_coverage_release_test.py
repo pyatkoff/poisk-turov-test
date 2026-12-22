@@ -47,7 +47,7 @@ def source(mode):
 class Authorization(unittest.TestCase):
     def test_exact_package_only_and_no_push_install(self):
         files = sorted(scope.COVERAGE_RELEASE)
-        self.assertEqual(len(files),11)
+        self.assertEqual(len(files),9)
         self.assertEqual(scope.choose_scope('push',files)['mode'],'validate-only')
         for path in files:
             with self.assertRaises(scope.ScopeError):
@@ -205,8 +205,9 @@ class AtomicRelease(unittest.TestCase):
         self.data.mkdir(parents=True)
         self.timer = self.home/'hotel-price-monitor/timer.lock'
         self.journal = self.home/'channel-post-operations/monitor-price-after-collection-v1.jsonl'
-        for file in (self.timer,self.journal):
-            file.parent.mkdir()
+        self.warm = self.timer.with_name('journal-prepare.lock')
+        for file in (self.timer,self.warm,self.journal):
+            file.parent.mkdir(exist_ok=True)
             file.touch()
         self.private = self.home/'anytour-hotel-offers-v1'
         self.private.mkdir(mode=0o700)
@@ -249,7 +250,7 @@ class AtomicRelease(unittest.TestCase):
                 return after
             body = self.receivers[name]
             for src,dst in (('/var/www/anytoour/data',str(self.home)),('/usr/bin/php',shutil.which('php')),
-                            ('time()%900<825','true'),(OLD,sha(BEFORE)),(NEW,sha(after)),
+                            ('hcov_idle_window(time())','true'),(OLD,sha(BEFORE)),(NEW,sha(after)),
                             (self.database_pin,sha(DATABASE))):
                 body = body.replace(src.encode(),dst.encode())
             return body
@@ -301,7 +302,7 @@ class AtomicRelease(unittest.TestCase):
             path.write_bytes(original)
 
     def test_collisions_fail_closed(self):
-        for path in (self.timer,self.journal):
+        for path in (self.timer,self.warm,self.journal):
             with path.open('rb') as guard:
                 fcntl.flock(guard,fcntl.LOCK_EX | fcntl.LOCK_NB)
                 self.exercise(reason='busy')
@@ -310,13 +311,24 @@ class AtomicRelease(unittest.TestCase):
         self.exercise(reason='monitor_inactive')
         self.assertEqual(self.installed.read_bytes(),BEFORE)
 
+    def test_timeout_and_early_124_both_restore_with_distinct_reasons(self):
+        pin = b'HCOV_REVIEW_SECONDS = 100'
+        self.assertIn(pin,self.receivers[self.extension])
+        self.receivers[self.extension]=self.receivers[self.extension].replace(pin,b'HCOV_REVIEW_SECONDS = 1')
+        original = self.installed.stat().st_ino
+        for line,reason in ((b'exit(124);', 'review_error'),(b'sleep(3);', 'review_timeout')):
+            self.exercise(after=AFTER.replace(b'if (!$db->reading)',line+b' if (!$db->reading)'),
+                          reason='coverage_restored_'+reason)
+            self.assertEqual(self.installed.stat().st_ino,original)
+            self.assertEqual(self.installed.read_bytes(),BEFORE)
+
     def test_invalid_installed_measurement_restores_original_inode(self):
         original = self.installed.stat().st_ino
         for bad in (b"'covered'=>1088", b"'retained'=>101", b"'in_pass'=>201", b"'with_history'=>250"):
             name = bad.split(b'=>')[0]
             prev = next(v for v in (b"'covered'=>1091", b"'retained'=>3", b"'in_pass'=>160", b"'with_history'=>14")
                         if v.startswith(name))
-            self.exercise(after=AFTER.replace(prev,bad),reason='coverage_restored')
+            self.exercise(after=AFTER.replace(prev,bad),reason='coverage_restored_review_error')
             self.assertEqual(self.installed.stat().st_ino,original)
             self.assertEqual(self.installed.read_bytes(),BEFORE)
 
