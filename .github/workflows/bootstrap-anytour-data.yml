@@ -16,6 +16,7 @@ on:
       - 'tests/hotel_monitor_release_test.py'
       - 'v2/data/top500-daily-collector-v1.php'
       - 'scripts/deploy/switch_hotel_coverage.php'
+      - 'scripts/deploy/read_hotel_window.php'
       - 'tests/hotel_coverage_release_test.py'
       - 'tests/hotel-coverage-smoke.php'
       - 'scripts/deploy/install_hotel_offers.php'
@@ -34,12 +35,13 @@ on:
       - 'app/integrations/anex-search-mapping-registry.php'
       - '.github/workflows/bootstrap-anytour-data.yml'
       - 'scripts/deploy/anytour_data_bootstrap_scope.py'
+      - 'scripts/deploy/read_hotel_window.php'
   workflow_dispatch:
     inputs:
       operation:
         type: choice
         description: "Use hotel-offers-disable only for a verified installed release"
-        options: [bootstrap, hotel-offers-install, hotel-offers-disable, hotel-offers-monitor, hotel-offers-hold, hotel-offers-core-update, hotel-offers-core-rollback, hotel-offers-coverage-update, hotel-offers-coverage-rollback]
+        options: [bootstrap, hotel-offers-install, hotel-offers-disable, hotel-offers-monitor, hotel-offers-hold, hotel-offers-core-update, hotel-offers-core-rollback, hotel-offers-coverage-update, hotel-offers-coverage-rollback, hotel-offers-coverage-audit]
         default: bootstrap
       reviewed_sha:
         type: string
@@ -47,7 +49,7 @@ on:
         default: ''
       core_sha256:
         type: string
-        description: "Target SHA256 for core or collector update or rollback. For install/disable only, specify the previous SHA256 to restore/disable its exact release."
+        description: "Target SHA256 for core, collector or fixed read-only audit. For install/disable only, specify the previous SHA256 to restore/disable its exact release."
         default: ''
 
 jobs:

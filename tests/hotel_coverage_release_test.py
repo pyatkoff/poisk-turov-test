@@ -44,6 +44,65 @@ def source(mode):
                 CORE_SHA256=delivery.COVERAGE_TARGETS[mode], REVIEWED_SHA=HEAD)
 
 
+
+class FixedWindow(unittest.TestCase):
+    def test_scoped_read_only_and_exact_owner(self):
+        files=sorted(scope.WINDOW_RELEASE)
+        self.assertEqual(len(files),5)
+        self.assertEqual(scope.choose_scope('push',files)['mode'],'validate-only')
+        for bad in (files[1:],files+['v2/data/db-v1.php']):
+            with self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push',bad)
+        with self.assertRaises(scope.ScopeError):
+            scope.choose_scope('push',files,[files[-1]])
+        mode=scope.WINDOW_AUDIT
+        self.assertEqual(delivery.WINDOW_AUDIT,mode)
+        env=dict(source(UPDATE),CORE_SHA256=delivery.WINDOW_PIN)
+        delivery.require_event(env,mode)
+        for key in env:
+            with self.assertRaises(delivery.Stop):
+                delivery.require_event({**env,key:'push' if key=='GITHUB_EVENT_NAME' else 'unexpected'},mode)
+        with patch.object(scope,'git_read',return_value=HEAD.encode()):
+            inputs=dict(operation=mode,reviewed_sha=HEAD,core_sha256=delivery.WINDOW_PIN)
+            self.assertEqual(scope.inspect_scope('workflow_dispatch',{'inputs':inputs},HEAD)['mode'],mode)
+            with self.assertRaises(scope.ScopeError):
+                scope.inspect_scope('workflow_dispatch',{'inputs':dict(inputs,reviewed_sha='b'*40)},HEAD)
+        raw=(TOOLS/'read_hotel_window.php').read_bytes()
+        with patch.object(delivery,'run',return_value=raw) as read:
+            self.assertEqual(delivery.prepare('coverage-audit',HEAD),(sha(raw),raw))
+            read.assert_called_once_with(['git','show',HEAD+':scripts/deploy/read_hotel_window.php'])
+        with patch.object(delivery,'run',return_value=raw+b' '):
+            with self.assertRaises(delivery.Stop):
+                delivery.prepare('coverage-audit',HEAD)
+
+    def test_fixed_window_receipt_has_no_provider_identifiers_or_raw_errors(self):
+        code="""require 'scripts/deploy/read_hotel_window.php';
+        $row=['id'=>99,'criterion'=>'hotel_batch','target_key'=>HW_KEY,'departure_id'=>1,'country_id'=>16,
+              'region_id'=>null,'hotel_ids_json'=>'[103063,46569,68194,126101,68663,69130,82751,23723,66681,80225,80955,98713,104973,111414,4090,22785,22789,23721,82067,4076,4077,131884,70778,126417,52256,65253,15862,41494,74110,113553]','date_from'=>'2027-01-22','date_to'=>'2027-01-28',
+              'nights_from'=>5,'nights_to'=>14,'status'=>'failure','search_id'=>123987,'rows_received'=>0,
+              'observations_written'=>0,'error_text'=>'Tourvisor HTTP 404 after 1 attempt(s)',
+              'started_epoch'=>1800000001,'finished_epoch'=>1800003601,'now_epoch'=>1800004000];
+        $older=['id'=>97,'search_id'=>123986,'status'=>'empty','error_text'=>null,'started_epoch'=>1799990000,
+                'finished_epoch'=>1799990300]+$row;
+        echo hw_format([$row,$older]),PHP_EOL;
+        echo hw_format([['error_text'=>'sensitive error']+$row]),PHP_EOL;
+        foreach (['date_from'=>'2027-01-21','hotel_ids_json'=>'[1,2]','country_id'=>3,'target_key'=>'other',
+                  'nights_from'=>6,'status'=>'invalid'] as $name=>$value) {
+            try { hw_format([[$name=>$value]+$row]);exit(2); } catch (RuntimeException $expected) {}
+        }"""
+        lines=subprocess.check_output(['php','-r',code],cwd=ROOT,text=True).splitlines()
+        self.assertEqual(len(lines),2)
+        for line in lines:
+            delivery.window_receipt([line])
+            self.assertNotIn('12398',line)
+            self.assertNotIn('sensitive',line)
+        self.assertIn('http_404 previous=empty',lines[0])
+        self.assertIn('unknown previous=none',lines[1])
+        for bad in (lines,[],[lines[0]+' secret'],[lines[0].replace('http_404','sensitive')]):
+            with self.assertRaises(delivery.Stop):
+                delivery.window_receipt(bad)
+
+
 class Authorization(unittest.TestCase):
     def test_exact_package_only_and_no_push_install(self):
         files = sorted(scope.COVERAGE_RELEASE)
