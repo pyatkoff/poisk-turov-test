@@ -1,0 +1,157 @@
+<?php
+/** CLI-only extension of install_hotel_monitor.php. Only the pinned collector is exchanged. */
+const HCOV_FILE = 'top500-daily-collector-v1.php';
+const HCOV_OLD = '9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5';
+const HCOV_NEW = '6a500c4e958b54b38b95f673a3a08a7b38a7facb9cc1a999cb65e05f2ec06476';
+const HCOV_DEPS = [
+    'top500-monthly-plan-v1.php'=>'1846b44cf46fd9977566f665bb3b4f39cfa746f51f829c67e0107d713dc832f2',
+    'published-hotels-monitor-v1.php'=>'9fd82f9f9243620404916b097c79eea6e2e2febb292984bab2d19cbbf334ebae',
+    'hotel-offers-core-v1.php'=>'79b06bd6d2249f36e6219f0ff342ed3f4a27c3da3a7e570346a92d908ff4bddf',
+    'hotel-monitor-prices-v1.php'=>'d5d4734d997711ba0e98b530116aa8efee98efef8d9a21b963824f9f3702e9a9',
+    'price-observer-v1.php'=>'6477792595bd4fc42953f6f81d769cc299fc25ad9cc20c3cf1a203433c84590b',
+    'tourvisor-client-v1.php'=>'03764ec6732eb7a698b5090fee20675438db1fd43c5f26ae85b9c8c374d46167',
+];
+
+function hcov_dependencies(string $data, string $private, int $uid): void {
+    hm_check(HM_DEPS[HCOV_FILE]===HCOV_OLD,'collector_pin');
+    foreach (HM_DEPS+HCOV_DEPS as $name=>$digest) {
+        if ($name!==HCOV_FILE) hm_check(hm_hash($data.'/'.$name)===$digest,'dependency_changed');
+    }
+    hm_check(hm_hash(dirname($data).'/app/integrations/anex-search-mapping-registry.php')===HM_MATCH,'registry_changed');
+    $marker=$private.'/monitor-active-v1';
+    $active=hash('sha256',HCOV_DEPS['top500-monthly-plan-v1.php'].' '.HCOV_DEPS['published-hotels-monitor-v1.php']);
+    hm_check(hm_hash($marker)===hash('sha256',$active) && fileowner($marker)===$uid
+        && (fileperms($marker)&07777)===0600 && stat($marker)['nlink']===1,'monitor_inactive');
+}
+
+function hcov_file(string $path, string $pin, int $uid): array {
+    hm_check(hm_hash($path)===$pin,'collector_version');
+    $s=stat($path);
+    hm_check($s['uid']===$uid && $s['nlink']===1 && in_array($s['mode']&07777,[0600,0640,0644],true),'collector_owner');
+    return [$s['dev'],$s['ino'],$s['mode']&07777];
+}
+
+function hcov_lint(string $path): void {
+    exec('/usr/bin/php -l '.escapeshellarg($path).' 2>/dev/null',$out,$status);
+    hm_check($status===0,'collector_lint');
+}
+
+/** Match both inodes before the exchange. A concurrent change is never unlinked. */
+function hcov_exchange(string $stage, string $live, string $from, string $to, int $oldInode, int $newInode): void {
+    $program=<<<'PYTHON'
+import ctypes, hashlib, os, stat, sys
+stage,live,old,new,before,after=sys.argv[1:]
+def inspect(path,pin,inode):
+    info=os.lstat(path)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid() or info.st_nlink!=1 or info.st_ino!=int(inode):
+        raise ValueError()
+    with open(path,'rb') as handle:
+        if not os.path.samestat(info,os.fstat(handle.fileno())) or hashlib.sha256(handle.read()).hexdigest()!=pin:
+            raise ValueError()
+    return info
+def swap():
+    if ctypes.CDLL(None,use_errno=True).renameat2(-100,os.fsencode(stage),-100,os.fsencode(live),2):
+        raise OSError()
+a,b=inspect(stage,new,after),inspect(live,old,before)
+if a.st_mode!=b.st_mode or a.st_gid!=b.st_gid or a.st_dev!=b.st_dev: raise ValueError()
+swap()
+try:
+    inspect(stage,old,before)
+    inspect(live,new,after)
+except Exception:
+    if os.path.samestat(a,inspect(live,new,after)) and os.path.samestat(b,os.lstat(stage)):
+        swap()
+    raise
+PYTHON;
+    $process=proc_open(['/usr/bin/python3','-I','-B','-c',$program,$stage,$live,$from,$to,(string)$oldInode,(string)$newInode],
+        [0=>['file','/dev/null','r'],1=>['file','/dev/null','w'],2=>['file','/dev/null','w']],$pipes);
+    hm_check(is_resource($process) && proc_close($process)===0,'inspect_exchange_before_retry');
+}
+
+/** Include the installed library, never call the collector entry point. Keep the parent locks held. */
+function hcov_review(string $live): string {
+    $code=<<<'CHECK'
+if (realpath($argv[1])!==$argv[1] || hash_file('sha256',$argv[1])!==$argv[2]) exit(2);
+require $argv[1];
+require_once dirname($argv[1],2).'/app/integrations/anex-search-mapping-registry.php';
+$db=v2_data_db();
+$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
+try {
+    $row=top500_coverage_review($db);
+} finally {
+    $db->exec('ROLLBACK');
+}
+echo json_encode($row,JSON_THROW_ON_ERROR);
+CHECK;
+    $process=proc_open(['/usr/bin/timeout','-k','3','45','/usr/bin/php','-d','opcache.enable_cli=0',
+        '-d','display_errors=0','-d','log_errors=0','-r',$code,$live,HCOV_NEW],
+        [0=>['file','/dev/null','r'],1=>['pipe','w'],2=>['file','/dev/null','w']],$pipes);
+    hm_check(is_resource($process),'review_start');
+    $raw=stream_get_contents($pipes[1],1025);
+    fclose($pipes[1]);
+    hm_check(proc_close($process)===0 && is_string($raw) && strlen($raw)<=1024,'review_execution');
+    $row=json_decode($raw,true,3,JSON_THROW_ON_ERROR);
+    $metrics=['missing','covered','due','selected','retained','eligible','in_pass','with_history'];
+    hm_check(is_array($row) && count($row)===count($metrics),'review_format');
+    $fields=[];
+    foreach ($metrics as $name) {
+        hm_check(is_int($row[$name]??null) && $row[$name]>=0,'review_metric');
+        $fields[]=$name.'='.$row[$name];
+    }
+    hm_check($row['missing']+$row['covered']===1330 && $row['selected']<=100
+        && $row['retained']<=$row['selected'] && $row['selected']<=$row['due'] && $row['due']<=99999999
+        && $row['in_pass']<=$row['eligible'] && $row['eligible']<=$row['missing']
+        && $row['with_history']<=$row['eligible'],'review_bounds');
+    return implode(' ',$fields);
+}
+
+function coverage_switch(string $mode, array $files): void {
+    umask(0077);
+    hm_check(PHP_SAPI==='cli' && in_array($mode,['coverage-update','coverage-rollback'],true)
+        && array_keys($files)===[HCOV_FILE] && array_keys($files[HCOV_FILE])===[0,1],'scope');
+    [$from,$to]=$mode==='coverage-update'?[HCOV_OLD,HCOV_NEW]:[HCOV_NEW,HCOV_OLD];
+    [$pin,$encoded]=$files[HCOV_FILE];
+    $bytes=base64_decode($encoded,true);
+    hm_check($pin===$to && $bytes!==false && strlen($bytes)<=524288 && hash('sha256',$bytes)===$to,'payload');
+    $data=HM_HOME.'/www/anytoour.ru/data';
+    $private=HM_HOME.'/anytour-hotel-offers-v1';
+    $live=$data.'/'.HCOV_FILE;
+    hm_check(realpath($data)===$data && realpath($private)===$private && is_writable($data)
+        && is_dir($data) && !(fileperms($data)&0002) && is_dir($private) && (fileperms($private)&07777)===0700
+        && fileowner($private)===fileowner(dirname($data)) && stat($private)['dev']===stat($data)['dev'],'paths');
+    $uid=fileowner($private);
+    $guard=fopen($data,'rb');
+    hm_check($guard && flock($guard,LOCK_EX|LOCK_NB) && fstat($guard)['ino']===fileinode($data),'parallel_delivery');
+    hcov_dependencies($data,$private,$uid);
+    $source=hcov_file($live,$from,$uid);
+    require_once $data.'/db-v1.php';
+    $db=v2_data_db();
+    hm_check(time()%900<825,'tick_boundary');
+    $timer=hm_lock(HM_HOME.'/hotel-price-monitor/timer.lock');
+    hm_check((int)$db->query("SELECT GET_LOCK('anytour_top500_monthly_v1',0)")->fetchColumn()===1,'collector_busy');
+    $journal=hm_lock(HM_HOME.'/channel-post-operations/monitor-price-after-collection-v1.jsonl');
+    // Exchange leaves the exact original inode as a backup under the private 0700 directory.
+    $backup=$private.'/coverage-'.substr($from,0,12).'-'.bin2hex(random_bytes(12));
+    hm_check(mkdir($backup,0700),'backup_directory');
+    $stage=$backup.'/'.HCOV_FILE;
+    hm_check(file_put_contents($stage,$bytes)===strlen($bytes) && chmod($stage,$source[2]),'stage');
+    $candidate=hcov_file($stage,$to,$uid);
+    hcov_lint($stage);
+    hcov_dependencies($data,$private,$uid);
+    hm_check(hcov_file($live,$from,$uid)===$source,'concurrent_delivery');
+    hcov_exchange($stage,$live,$from,$to,$source[1],$candidate[1]);
+    try {
+        hm_check(hcov_file($stage,$from,$uid)===$source && hcov_file($live,$to,$uid)===$candidate,'readback');
+        hcov_lint($live);
+        $summary=$mode==='coverage-update'?hcov_review($live):'restored=1';
+        hcov_dependencies($data,$private,$uid);
+        hm_check((int)$db->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1')=CONNECTION_ID()")->fetchColumn()===1,
+            'lost_collector_lock');
+        hm_check(hcov_file($stage,$from,$uid)===$source && hcov_file($live,$to,$uid)===$candidate,'readback');
+    } catch (Throwable $e) {
+        hcov_exchange($stage,$live,$to,$from,$candidate[1],$source[1]);
+        hm_check(hcov_file($live,$from,$uid)===$source && hcov_file($stage,$to,$uid)===$candidate,'inspect_rollback');
+        throw new RuntimeException('stop_coverage_restored');
+    }
+    echo "HOTEL_COVERAGE_OK $mode $from $to $summary\n";
+}

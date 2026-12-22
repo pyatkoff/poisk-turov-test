@@ -14,6 +14,10 @@ on:
       - 'v2/data/published-hotels-monitor-v1.php'
       - 'scripts/deploy/install_hotel_monitor.php'
       - 'tests/hotel_monitor_release_test.py'
+      - 'v2/data/top500-daily-collector-v1.php'
+      - 'scripts/deploy/switch_hotel_coverage.php'
+      - 'tests/hotel_coverage_release_test.py'
+      - 'tests/hotel-coverage-smoke.php'
       - 'scripts/deploy/install_hotel_offers.php'
       - 'scripts/deploy/deliver_hotel_offers.py'
       - 'tests/hotel_offers_delivery_test.py'
@@ -35,7 +39,7 @@ on:
       operation:
         type: choice
         description: "Use hotel-offers-disable only for a verified installed release"
-        options: [bootstrap, hotel-offers-install, hotel-offers-disable, hotel-offers-monitor, hotel-offers-hold, hotel-offers-core-update, hotel-offers-core-rollback]
+        options: [bootstrap, hotel-offers-install, hotel-offers-disable, hotel-offers-monitor, hotel-offers-hold, hotel-offers-core-update, hotel-offers-core-rollback, hotel-offers-coverage-update, hotel-offers-coverage-rollback]
         default: bootstrap
       reviewed_sha:
         type: string
@@ -43,7 +47,7 @@ on:
         default: ''
       core_sha256:
         type: string
-        description: "Target SHA256 for core update or rollback. For install/disable only, specify the previous SHA256 to restore/disable its exact release."
+        description: "Target SHA256 for core or collector update or rollback. For install/disable only, specify the previous SHA256 to restore/disable its exact release."
         default: ''
 
 jobs:
@@ -79,6 +83,15 @@ jobs:
           python3 tests/hotel_monitor_release_test.py
           for task in tests/{published-*-monitor,top500-monthly-plan,top500-monthly-execution,hotel-price-timer}-smoke.php; do php "$task"; done
 
+      - name: Verify the single collector change offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l scripts/deploy/switch_hotel_coverage.php
+          php -l v2/data/top500-daily-collector-v1.php
+          php tests/hotel-coverage-smoke.php
+          python3 tests/hotel_coverage_release_test.py
+
   bootstrap-data:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     concurrency:
@@ -111,6 +124,7 @@ jobs:
         env:
           OFFERS_MODE: ${{ steps.scope.outputs.mode }}
           CORE_SHA256: ${{ inputs.core_sha256 }}
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
         run: |
           python3 -c 'import os,sys; sys.path.insert(0,"scripts/deploy"); import deliver_hotel_offers as d; d.require_event(os.environ,os.environ["OFFERS_MODE"])'
 
@@ -134,6 +148,18 @@ jobs:
         run: |
           set -euo pipefail
           php -l scripts/deploy/install_hotel_monitor.php
+          python3 tests/hotel_monitor_release_test.py
+          for task in tests/{published-*-monitor,top500-monthly-plan,top500-monthly-execution,hotel-price-timer}-smoke.php; do php "$task"; done
+
+      - name: Validate the collector without a timer or supplier request
+        if: steps.scope.outputs.mode == 'validate-only' || startsWith(steps.scope.outputs.mode, 'hotel-offers-coverage-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l scripts/deploy/switch_hotel_coverage.php
+          php -l v2/data/top500-daily-collector-v1.php
+          php tests/hotel-coverage-smoke.php
+          python3 tests/hotel_coverage_release_test.py
           python3 tests/hotel_monitor_release_test.py
           for task in tests/{published-*-monitor,top500-monthly-plan,top500-monthly-execution,hotel-price-timer}-smoke.php; do php "$task"; done
 
@@ -187,6 +213,7 @@ jobs:
           USER_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
           OFFERS_MODE: ${{ steps.scope.outputs.mode }}
           CORE_SHA256: ${{ inputs.core_sha256 }}
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
         run: python3 scripts/deploy/deliver_hotel_offers.py
 
       - name: Remove temporary hotel offers key

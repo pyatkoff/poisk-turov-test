@@ -1,0 +1,287 @@
+"""Offline release checks. No real SSH, provider calls, timers or publisher."""
+import base64
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOLS = ROOT/'scripts/deploy'
+DATA = ROOT/'v2/data'
+sys.path.insert(0,str(TOOLS))
+import anytour_data_bootstrap_scope as scope
+import deliver_hotel_offers as delivery
+
+HEAD = 'a'*40
+UPDATE = 'hotel-offers-coverage-update'
+ROLLBACK = 'hotel-offers-coverage-rollback'
+COLLECTOR = delivery.COLLECTOR
+OLD = delivery.PREVIOUS_COLLECTOR
+NEW = delivery.REVIEWED_COLLECTOR
+
+
+def sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def source(mode):
+    return dict(GITHUB_REPOSITORY='pyatkoff/poisk-turov-test', GITHUB_REF='refs/heads/main',
+                GITHUB_ACTOR='pyatkoff', GITHUB_ACTOR_ID='226193297', GITHUB_RUN_ATTEMPT='1',
+                GITHUB_SHA=HEAD, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_TRIGGERING_ACTOR='pyatkoff',
+                CORE_SHA256=delivery.COVERAGE_TARGETS[mode], REVIEWED_SHA=HEAD)
+
+
+class Authorization(unittest.TestCase):
+    def test_exact_package_only_and_no_push_install(self):
+        files = sorted(scope.COVERAGE_RELEASE)
+        self.assertEqual(len(files),11)
+        self.assertEqual(scope.choose_scope('push',files)['mode'],'validate-only')
+        for path in files:
+            with self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push',[f for f in files if f!=path])
+            with self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push',files,[path])
+        for extra in ('v2/data/hotel-price-timer-v1.php','v2/data/db-v1.php','v2/data/schema-v1.sql',
+                      'scripts/deploy/install_hotel_monitor.php','v2/data/hotel-offers-core-v1.php'):
+            with self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push',files+[extra])
+        for path in (*scope.COVERAGE_TOOLS,'v2/data/'+COLLECTOR):
+            with self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push',[path])
+        self.assertEqual(sha((DATA/COLLECTOR).read_bytes()), NEW)
+        self.assertNotEqual(OLD, NEW)
+        self.assertEqual(set(scope.COVERAGE_MODES),set(delivery.COVERAGE_TARGETS))
+        self.assertEqual(delivery.COVERAGE_BASE_SHA,'1251f2f850e45087176b172f08485a0c61cb2821')
+
+    def test_dispatch_requires_the_reviewed_target_and_owner(self):
+        for mode,expected in delivery.COVERAGE_TARGETS.items():
+            env = source(mode)
+            delivery.require_event(env,mode)
+            for key in env:
+                with self.assertRaises(delivery.Stop):
+                    delivery.require_event({**env,key:'push' if key=='GITHUB_EVENT_NAME' else 'unexpected'},mode)
+            for pin in ('',OLD if expected==NEW else NEW,delivery.REVIEWED_CORE):
+                with self.assertRaises(delivery.Stop):
+                    delivery.require_event(dict(env,CORE_SHA256=pin),mode)
+            with patch.object(scope,'git_read',return_value=HEAD.encode()):
+                inputs = dict(operation=mode,reviewed_sha=HEAD,core_sha256=expected)
+                def event(**kw):
+                    return scope.inspect_scope('workflow_dispatch',{'inputs':{**inputs,**kw}},HEAD)
+                self.assertEqual(event()['mode'],mode)
+                for bad in (dict(reviewed_sha='b'*40),dict(core_sha256=''),dict(core_sha256='g'*64),
+                            dict(operation='bootstrap'),dict(operation='hotel-offers-monitor')):
+                    with self.assertRaises(scope.ScopeError):
+                        event(**bad)
+
+    def test_receipt_requires_one_complete_exact_result(self):
+        check = delivery.coverage_receipt
+        update = f'HOTEL_COVERAGE_OK coverage-update {OLD} {NEW} '
+        rollback = f'HOTEL_COVERAGE_OK coverage-rollback {NEW} {OLD} '
+        evidence = 'missing=239 covered=1091 due=3122 selected=100 retained=3 eligible=200 in_pass=160 with_history=14'
+        check(UPDATE,NEW,[update+evidence])
+        check(ROLLBACK,OLD,[rollback+'restored=1'])
+        for bad in ([],[update+evidence]*2,[update+evidence,''],[update+'restored=1'],[rollback+evidence],
+                    [update+evidence.replace('1091','1090')],[update+evidence.replace('100','101')],
+                    [update+evidence.replace('3122','99')],[update+evidence.replace('=3','=101')],
+                    [update+evidence.replace('200','240')],[update+evidence.replace('160','201')],
+                    [update+evidence.replace('14','201')],[update+evidence.split(' eligible')[0]],
+                    [update+evidence.replace('239','-239')],[update+evidence+' extra']):
+            with self.assertRaises(delivery.Stop):
+                check(UPDATE,NEW,bad)
+        with self.assertRaises(delivery.Stop):
+            check(ROLLBACK,OLD,[rollback+'restored=0'])
+        with self.assertRaises(delivery.Stop):
+            check(ROLLBACK,NEW,[rollback+'restored=1'])
+
+    def test_stale_head_and_busy_delivery_stop_before_ssh(self):
+        with tempfile.TemporaryDirectory() as work:
+            for mode in delivery.COVERAGE_TARGETS:
+                env = dict(source(mode),HOST_VALUE='offline',USER_VALUE='offline',OFFERS_MODE=mode,
+                           GITHUB_RUN_ID='1', RUNNER_TEMP=work)
+                for busy in (True,False):
+                    reason = 'parallel_data_delivery' if busy else 'stale_main'
+                    def read(args,**kw):
+                        if args[0]=='ssh-keyscan':
+                            return b''
+                        self.assertEqual(args[:2],['gh','api'])
+                        if args[2].endswith('/git/ref/heads/main'):
+                            return b'b'*40
+                        self.assertIn('/actions/runs?status=',args[2])
+                        jobs = ([dict(id=2,event='schedule',path='.github/workflows/collect-anytour-tours.yml')]
+                                if busy else [])
+                        return json.dumps(dict(total_count=len(jobs),workflow_runs=jobs)).encode()
+                    with patch.dict(os.environ,env,clear=True),patch.object(delivery,'run',side_effect=read), \
+                         patch.object(delivery,'prepare',return_value=(env['CORE_SHA256'],b'offline')), \
+                         patch.object(delivery,'known_host',return_value='offline'),patch.object(subprocess,'run') as ssh:
+                        with self.assertRaisesRegex(delivery.Stop,reason):
+                            delivery.main()
+                        ssh.assert_not_called()
+
+    def test_refuse_source_or_receiver_drift(self):
+        def read(args):
+            if args[0]=='gh':
+                self.assertTrue(args[2].endswith('/'+COLLECTOR+'?ref='+delivery.COVERAGE_BASE_SHA))
+                return b'foreign'
+            self.assertEqual(args[:2],['git','show'])
+            self.assertTrue(args[2].startswith(HEAD+':'))
+            return (DATA/COLLECTOR).read_bytes() if args[2].endswith('/'+COLLECTOR) else b'<?php\n'
+        with patch.object(delivery,'run',side_effect=read):
+            for mode,reason in (('coverage-update','coverage_receiver_drift'),
+                                ('coverage-rollback','coverage_base_drift')):
+                with self.assertRaisesRegex(delivery.Stop,reason):
+                    delivery.prepare(mode,HEAD)
+        with patch.object(delivery,'run',return_value=b'foreign'):
+            for mode in ('coverage-update','coverage-rollback'):
+                with self.assertRaisesRegex(delivery.Stop,'coverage_source_drift'):
+                    delivery.prepare(mode,HEAD)
+
+
+# Exercise the exact PHP receiver on a private directory. Only the two lock
+# checks and the read-only review transaction are allowed by the stand-in.
+DATABASE = b"""<?php
+function v2_data_db() {
+    return new class {
+        public bool $reading=false;
+        function query(string $sql) {
+            if ($sql!=="SELECT GET_LOCK('anytour_top500_monthly_v1',0)"
+                && $sql!=="SELECT IS_USED_LOCK('anytour_top500_monthly_v1')=CONNECTION_ID()")
+                throw new Exception('unexpected query');
+            return $this;
+        }
+        function fetchColumn() {return 1;}
+        function exec(string $sql) {
+            if ($sql==='START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY') $this->reading=true;
+            elseif ($sql==='ROLLBACK' && $this->reading) $this->reading=false;
+            else throw new Exception('unexpected transaction');
+        }
+    };
+}
+"""
+BEFORE = b'<?php // previous collector fixture'
+AFTER = b"""<?php
+require_once __DIR__.'/db-v1.php';
+function top500_coverage_review($db) {
+    if (!$db->reading) throw new Exception('unguarded read');
+    return ['missing'=>239,'covered'=>1091,'due'=>3122,'selected'=>100,'retained'=>3,
+            'eligible'=>200,'in_pass'=>160,'with_history'=>14];
+}
+"""
+
+
+class AtomicRelease(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name).resolve()
+        self.site = self.home/'www/anytoour.ru'
+        self.data = self.site/'data'
+        self.data.mkdir(parents=True)
+        self.timer = self.home/'hotel-price-monitor/timer.lock'
+        self.journal = self.home/'channel-post-operations/monitor-price-after-collection-v1.jsonl'
+        for file in (self.timer,self.journal):
+            file.parent.mkdir()
+            file.touch()
+        self.private = self.home/'anytour-hotel-offers-v1'
+        self.private.mkdir(mode=0o700)
+        self.marker = self.private/'monitor-active-v1'
+        pins = ' '.join(sha((DATA/name).read_bytes()) for name in delivery.PLANNERS)
+        self.marker.write_text(sha(pins.encode()))
+        self.marker.chmod(0o600)
+        registry = Path('app/integrations/anex-search-mapping-registry.php')
+        (self.site/registry).parent.mkdir(parents=True)
+        shutil.copyfile(ROOT/registry,self.site/registry)
+        self.base = 'scripts/deploy/install_hotel_monitor.php'
+        self.extension = 'scripts/deploy/switch_hotel_coverage.php'
+        self.receivers = {name:(ROOT/name).read_bytes() for name in (self.base,self.extension)}
+        for path in DATA.iterdir():
+            if path.is_file() and any(path.name.encode()+b"'=>" in body for body in self.receivers.values()):
+                shutil.copyfile(path,self.data/path.name)
+        self.installed = self.data/COLLECTOR
+        self.installed.write_bytes(BEFORE)
+        self.installed.chmod(0o640)
+        (self.data/'db-v1.php').write_bytes(DATABASE)
+        self.database_pin = sha((DATA/'db-v1.php').read_bytes())
+
+    def exercise(self,mode=UPDATE,after=AFTER,reason=None):
+        def read(args):
+            if args[0]=='gh':
+                self.assertEqual(args,['gh','api','repos/pyatkoff/poisk-turov-test/contents/v2/data/'+COLLECTOR
+                                       +'?ref='+delivery.COVERAGE_BASE_SHA,'-H','Accept: application/vnd.github.raw+json'])
+                self.assertEqual(mode,ROLLBACK)
+                return BEFORE
+            self.assertEqual(args[:2],['git','show'])
+            self.assertTrue(args[2].startswith(HEAD+':'))
+            name = args[2].split(':',1)[1]
+            if name=='v2/data/'+COLLECTOR:
+                return after
+            body = self.receivers[name]
+            for src,dst in (('/var/www/anytoour/data',str(self.home)),('/usr/bin/php',shutil.which('php')),
+                            ('time()%900<825','true'),(OLD,sha(BEFORE)),(NEW,sha(after)),
+                            (self.database_pin,sha(DATABASE))):
+                body = body.replace(src.encode(),dst.encode())
+            return body
+
+        targets = {UPDATE:sha(after),ROLLBACK:sha(BEFORE)}
+        action = mode.removeprefix('hotel-offers-')
+        with patch.multiple(delivery,PREVIOUS_COLLECTOR=sha(BEFORE),REVIEWED_COLLECTOR=sha(after),
+                            COVERAGE_TARGETS=targets,run=read):
+            release,packet = delivery.prepare(action,HEAD)
+            self.assertEqual(release,targets[mode])
+            files = json.loads(packet.split(b"coverage_switch('"+action.encode()+b"',json_decode('")[1].split(b"'")[0])
+            self.assertEqual(files,{COLLECTOR:[release,base64.b64encode(after if mode==UPDATE else BEFORE).decode()]})
+            result = subprocess.run(['php'],input=packet,capture_output=True,timeout=12)
+            if reason:
+                self.assertNotEqual(result.returncode,0)
+                self.assertEqual(result.stdout.decode(),'stop_'+reason)
+            else:
+                self.assertEqual(result.returncode,0,(result.stdout,result.stderr))
+                delivery.coverage_receipt(mode,release,result.stdout.decode().splitlines())
+
+    def test_exact_exchange_and_rollback_preserve_mode_and_frozen_files(self):
+        original = self.installed.stat().st_ino
+        def snapshot():
+            return {f:sha(f.read_bytes()) for f in self.home.rglob('*') if f.is_file()
+                    and f!=self.installed and not f.parent.name.startswith('coverage-')}
+        initial = snapshot()
+        self.exercise()
+        self.assertEqual(self.installed.read_bytes(),AFTER)
+        self.assertEqual(self.installed.stat().st_mode & 0o7777,0o640)
+        backup, = self.private.glob('coverage-*/'+COLLECTOR)
+        self.assertEqual(backup.stat().st_ino,original)
+        self.assertEqual(backup.read_bytes(),BEFORE)
+        self.exercise(reason='collector_version')
+        self.exercise(ROLLBACK)
+        self.assertEqual(self.installed.read_bytes(),BEFORE)
+        self.assertEqual(self.installed.stat().st_mode & 0o7777,0o640)
+        self.assertEqual(snapshot(),initial)
+
+    def test_collisions_fail_closed(self):
+        for path in (self.timer,self.journal):
+            with path.open('rb') as guard:
+                fcntl.flock(guard,fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.exercise(reason='busy')
+            self.assertEqual(self.installed.read_bytes(),BEFORE)
+        self.marker.write_text('foreign')
+        self.exercise(reason='monitor_inactive')
+        self.assertEqual(self.installed.read_bytes(),BEFORE)
+
+    def test_invalid_installed_measurement_restores_original_inode(self):
+        original = self.installed.stat().st_ino
+        for bad in (b"'covered'=>1088", b"'retained'=>101", b"'in_pass'=>201", b"'with_history'=>250"):
+            name = bad.split(b'=>')[0]
+            prev = next(v for v in (b"'covered'=>1091", b"'retained'=>3", b"'in_pass'=>160", b"'with_history'=>14")
+                        if v.startswith(name))
+            self.exercise(after=AFTER.replace(prev,bad),reason='coverage_restored')
+            self.assertEqual(self.installed.stat().st_ino,original)
+            self.assertEqual(self.installed.read_bytes(),BEFORE)
+
+
+if __name__=='__main__':
+    unittest.main()

@@ -21,6 +21,12 @@ PREVIOUS_FILES = {
     NAMES[2]:'796515eaa05158cd2aea08152e0963335eef29c93be29d928e6eb8a9a8f62ced',
 }
 CORE_TARGETS = {'hotel-offers-core-update':REVIEWED_CORE, 'hotel-offers-core-rollback':PREVIOUS_CORE}
+COLLECTOR = 'top500-daily-collector-v1.php'
+COVERAGE_BASE_SHA = '1251f2f850e45087176b172f08485a0c61cb2821'
+PREVIOUS_COLLECTOR = '9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5'
+REVIEWED_COLLECTOR = '6a500c4e958b54b38b95f673a3a08a7b38a7facb9cc1a999cb65e05f2ec06476'
+COVERAGE_TARGETS = {'hotel-offers-coverage-update': REVIEWED_COLLECTOR,
+                    'hotel-offers-coverage-rollback': PREVIOUS_COLLECTOR}
 PLANNERS = ('top500-monthly-plan-v1.php','published-hotels-monitor-v1.php')
 PIN = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0'
 URL = 'https://anytoour.ru/data/hotel-offers-v1.php?ids=1589,143,228'
@@ -49,8 +55,12 @@ def require_event(env, mode):
          and ((env['GITHUB_EVENT_NAME']=='push' and mode=='hotel-offers-install')
               or (env['GITHUB_EVENT_NAME']=='workflow_dispatch'
                   and mode in ('hotel-offers-disable','hotel-offers-install','hotel-offers-monitor','hotel-offers-hold',
-                               *CORE_TARGETS))), 'wrong_source')
-    if mode in CORE_TARGETS:
+                               *CORE_TARGETS, *COVERAGE_TARGETS))), 'wrong_source')
+    if mode in COVERAGE_TARGETS:
+        need(env.get('CORE_SHA256')==COVERAGE_TARGETS[mode]
+             and env.get('REVIEWED_SHA')==env['GITHUB_SHA'] and env.get('GITHUB_TRIGGERING_ACTOR')=='pyatkoff',
+             'unreviewed_coverage_target')
+    elif mode in CORE_TARGETS:
         need(env.get('CORE_SHA256')==CORE_TARGETS[mode] and env.get('GITHUB_TRIGGERING_ACTOR')=='pyatkoff',
              'unreviewed_core_target')
     elif env.get('CORE_SHA256'):
@@ -94,9 +104,17 @@ def prepare(mode, sha, previous=False):
     files = {}
     monitor = mode in ('monitor','hold')
     core_mode = 'hotel-offers-'+mode in CORE_TARGETS
+    coverage_mode = 'hotel-offers-'+mode in COVERAGE_TARGETS
     need(not previous or mode in ('install','disable'), 'previous_scope')
-    for name in ((CORE,) if core_mode else PLANNERS if monitor else NAMES):
+    names = (COLLECTOR,) if coverage_mode else (CORE,) if core_mode else PLANNERS if monitor else NAMES
+    for name in names:
         body = blob('v2/data/'+name)
+        if coverage_mode:
+            need(hashlib.sha256(body).hexdigest()==REVIEWED_COLLECTOR, 'coverage_source_drift')
+            if mode=='coverage-rollback':
+                body = run(['gh','api','repos/pyatkoff/poisk-turov-test/contents/v2/data/'+COLLECTOR
+                            +'?ref='+COVERAGE_BASE_SHA, '-H','Accept: application/vnd.github.raw+json'])
+                need(hashlib.sha256(body).hexdigest()==PREVIOUS_COLLECTOR, 'coverage_base_drift')
         if name==CORE and (core_mode or previous):
             need(hashlib.sha256(body).hexdigest()==REVIEWED_CORE, 'core_source_drift')
             if previous and mode=='disable':
@@ -110,12 +128,19 @@ def prepare(mode, sha, previous=False):
                 need(hashlib.sha256(body).hexdigest()==PREVIOUS_CORE, 'core_base_drift')
         need(0<len(body)<=512*1024,'size')
         files[name] = [hashlib.sha256(body).hexdigest(),
-                       base64.b64encode(body).decode() if core_mode or mode in ('install','monitor') else '']
+                       base64.b64encode(body).decode() if coverage_mode or core_mode or mode in ('install','monitor') else '']
     if previous:
         need({name:row[0] for name,row in files.items()}==PREVIOUS_FILES, 'previous_release_drift')
     release = hashlib.sha256(' '.join(digest for digest,_ in files.values()).encode()).hexdigest()
-    code = blob('scripts/deploy/install_hotel_monitor.php' if monitor else 'scripts/deploy/install_hotel_offers.php')
+    code = blob('scripts/deploy/install_hotel_monitor.php' if monitor or coverage_mode else 'scripts/deploy/install_hotel_offers.php')
     receiver = 'monitor_install' if monitor else 'offers_install'
+    if coverage_mode:
+        extra = blob('scripts/deploy/switch_hotel_coverage.php')
+        need(extra.startswith(b'<?php\n') and PREVIOUS_COLLECTOR.encode() in extra
+             and REVIEWED_COLLECTOR.encode() in extra, 'coverage_receiver_drift')
+        code += b'\n'+extra[6:]
+        receiver = 'coverage_switch'
+        release = files[COLLECTOR][0]
     if core_mode:
         extra = blob('scripts/deploy/switch_hotel_offers.php')
         need(extra.startswith(b'<?php\n') and PREVIOUS_CORE.encode() in extra and REVIEWED_CORE.encode() in extra,
@@ -153,6 +178,26 @@ def probe(body):
              or (item['state']=='no_fresh_observation' and not offers)), 'public_item')
 
 
+def coverage_receipt(mode, release, lines):
+    action = mode.removeprefix('hotel-offers-')
+    rollback = action=='coverage-rollback'
+    old = REVIEWED_COLLECTOR if rollback else PREVIOUS_COLLECTOR
+    reason = 'coverage_receipt_verify_before_retry'
+    need(len(lines)==1 and release==COVERAGE_TARGETS[mode], reason)
+    prefix = f'HOTEL_COVERAGE_OK {action} {old} {release} '
+    if rollback:
+        need(lines==[prefix+'restored=1'], reason)
+        return
+    number = r'(0|[1-9][0-9]{0,7})'
+    fields = ' '.join(key+'='+number for key in ('missing','covered','due','selected','retained',
+                                               'eligible','in_pass','with_history'))
+    match = re.fullmatch(prefix+fields,lines[0])
+    need(match,reason)
+    missing,covered,due,selected,retained,eligible,in_pass,with_history = map(int,match.groups())
+    need(missing+covered==1330 and retained<=selected<=min(100,due)
+         and in_pass<=eligible<=missing and with_history<=eligible, reason)
+
+
 def main():
     env=os.environ
     mode=env['OFFERS_MODE']
@@ -161,7 +206,7 @@ def main():
     need(re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.:-]*',host)
          and re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_-]*',user), 'target')
     sha=env['GITHUB_SHA']
-    previous = mode not in CORE_TARGETS and env.get('CORE_SHA256')==PREVIOUS_CORE
+    previous = mode not in CORE_TARGETS and mode not in COVERAGE_TARGETS and env.get('CORE_SHA256')==PREVIOUS_CORE
     release,payload=prepare(mode.removeprefix('hotel-offers-'),sha,previous)
     known=known_host(run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],timeout=40),host)
     with tempfile.TemporaryDirectory(dir=env['RUNNER_TEMP']) as directory:
@@ -172,7 +217,7 @@ def main():
               '-o','UserKnownHostsFile='+str(pin),'-o','IdentitiesOnly=yes','-o','BatchMode=yes',
               '-o','ConnectTimeout=15','-o','ServerAliveInterval=20','-o','ServerAliveCountMax=5',
               user+'@'+host,'/usr/bin/php -d display_errors=0 -d log_errors=0']
-        if mode in ('hotel-offers-install','hotel-offers-monitor',*CORE_TARGETS):
+        if mode in ('hotel-offers-install','hotel-offers-monitor',*CORE_TARGETS,*COVERAGE_TARGETS):
             require_idle_delivery(env)
         need(run(['gh','api','repos/'+env['GITHUB_REPOSITORY']+'/git/ref/heads/main',
                   '--jq','.object.sha']).decode().strip()==sha,'stale_main')
@@ -185,7 +230,9 @@ def main():
             raise Stop(result.stdout.decode())
         need(result.returncode==0,'unknown_receipt_verify_before_retry')
         lines=result.stdout.decode().splitlines()
-    if mode in CORE_TARGETS:
+    if mode in COVERAGE_TARGETS:
+        coverage_receipt(mode,release,lines)
+    elif mode in CORE_TARGETS:
         previous = PREVIOUS_CORE if mode=='hotel-offers-core-update' else REVIEWED_CORE
         action = mode.removeprefix('hotel-offers-')
         need(lines==[f'HOTEL_OFFERS_CORE_OK {action} {previous} {release}'], 'core_receipt_verify_before_retry')
