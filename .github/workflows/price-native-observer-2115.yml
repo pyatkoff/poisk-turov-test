@@ -74,7 +74,7 @@ jobs:
           function verifyInstalledFiles(?string $observedPublisher = null): string {
               $files = [
                   'hotel-price-timer-v1.php' => ['911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33'],
-                  'top500-daily-collector-v1.php' => ['6e5a727add866f285104294ab0f226ab0e6d71f07325bc150d6bc6caa01bc46e'],
+                  'top500-daily-collector-v1.php' => ['099219eb694be5af1e5f39fa3c67cae690d7e701ae0baffea7767ede1f52f7b6'],
                   'monitor-price-hook.php' => [
                       '45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a',
                       '3e4f565d83660372236485ec628f8bdacd64517381eec6e9e5e5c26726df72e5',

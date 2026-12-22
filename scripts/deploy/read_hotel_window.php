@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 const HW_DATA = '/var/www/anytoour/data/www/anytoour.ru/data';
 const HW_DB = 'c1c841d38c62845bc36e559183da17e0411c1c5bdd909517ffc02b5fbb1e2f13';
-const HW_COLLECTOR = '6e5a727add866f285104294ab0f226ab0e6d71f07325bc150d6bc6caa01bc46e';
+const HW_COLLECTOR = '099219eb694be5af1e5f39fa3c67cae690d7e701ae0baffea7767ede1f52f7b6';
 const HW_KEY = 'monthly:2027-01:2027-01-22:2027-01-28:1:16:ffcbb596b089c7d4';
 const HW_GROUP = 'ffcbb596b089c7d4559d5be322ed62e66dd9bed6fe5a6c32063baa245d1f8478';
 

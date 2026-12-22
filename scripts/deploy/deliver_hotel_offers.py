@@ -22,11 +22,11 @@ PREVIOUS_FILES = {
 }
 CORE_TARGETS = {'hotel-offers-core-update':REVIEWED_CORE, 'hotel-offers-core-rollback':PREVIOUS_CORE}
 COLLECTOR = 'top500-daily-collector-v1.php'
-COVERAGE_BASE_SHA = '1251f2f850e45087176b172f08485a0c61cb2821'
-PREVIOUS_COLLECTOR = '9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5'
-REVIEWED_COLLECTOR = '6e5a727add866f285104294ab0f226ab0e6d71f07325bc150d6bc6caa01bc46e'
+COVERAGE_BASE_SHA = '186d79e91c204929cc1e619ecd696e40a91cdb8d'
+PREVIOUS_COLLECTOR = '6e5a727add866f285104294ab0f226ab0e6d71f07325bc150d6bc6caa01bc46e'
+REVIEWED_COLLECTOR = '099219eb694be5af1e5f39fa3c67cae690d7e701ae0baffea7767ede1f52f7b6'
 WINDOW_AUDIT = 'hotel-offers-coverage-audit'
-WINDOW_PIN = '35508c7803878dfce8b6427aa3b9625e3dcf8bd5b45152ceb3b3dec0e8b5473d'
+WINDOW_PIN = 'd4f723a9beb163d4b2134608205dcbbe2ca032719feeb859027f68009728fc35'
 COVERAGE_TARGETS = {'hotel-offers-coverage-update': REVIEWED_COLLECTOR,
                     'hotel-offers-coverage-rollback': PREVIOUS_COLLECTOR}
 PLANNERS = ('top500-monthly-plan-v1.php','published-hotels-monitor-v1.php')

@@ -1,8 +1,8 @@
 <?php
 /** CLI-only extension of install_hotel_monitor.php. Only the pinned collector is exchanged. */
 const HCOV_FILE = 'top500-daily-collector-v1.php';
-const HCOV_OLD = '9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5';
-const HCOV_NEW = '6e5a727add866f285104294ab0f226ab0e6d71f07325bc150d6bc6caa01bc46e';
+const HCOV_OLD = '6e5a727add866f285104294ab0f226ab0e6d71f07325bc150d6bc6caa01bc46e';
+const HCOV_NEW = '099219eb694be5af1e5f39fa3c67cae690d7e701ae0baffea7767ede1f52f7b6';
 const HCOV_DEPS = [
     'top500-monthly-plan-v1.php'=>'1846b44cf46fd9977566f665bb3b4f39cfa746f51f829c67e0107d713dc832f2',
     'published-hotels-monitor-v1.php'=>'9fd82f9f9243620404916b097c79eea6e2e2febb292984bab2d19cbbf334ebae',
@@ -17,7 +17,8 @@ const HCOV_DEPS = [
 ];
 
 function hcov_dependencies(string $data, string $private, int $uid): void {
-    hm_check(HM_DEPS[HCOV_FILE]===HCOV_OLD,'collector_pin');
+    // The original monitor manifest is immutable. The live predecessor is checked by hcov_file.
+    hm_check(HM_DEPS[HCOV_FILE]==='9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5','collector_pin');
     foreach (HM_DEPS+HCOV_DEPS as $name=>$digest) {
         if ($name!==HCOV_FILE) hm_check(hm_hash($data.'/'.$name)===$digest,'dependency_changed');
     }

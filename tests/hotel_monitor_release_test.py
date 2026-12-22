@@ -65,7 +65,7 @@ class MonitorRelease(unittest.TestCase):
         # This historical activation required the pre-coverage collector.
         # Keep the production receiver pinned to that dependency.
         collector=self.data/delivery.COLLECTOR
-        original=delivery.PREVIOUS_COLLECTOR.encode()
+        original=b'9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5'
         self.assertIn(delivery.COLLECTOR.encode()+b"'=>"+b"'"+original+b"'",self.receiver)
         fixture=b'<?php // historical monitor fixture, never invoke the collector'
         self.receiver=self.receiver.replace(original,digest(fixture))

@@ -2027,6 +2027,10 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         collector = hashlib.sha256((ROOT / 'v2/data/top500-daily-collector-v1.php').read_bytes()).hexdigest()
         previous_collector = '9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5'
         self.assertNotEqual(collector, previous_collector)
+        installed = '6e5a727add866f285104294ab0f226ab0e6d71f07325bc150d6bc6caa01bc46e'
+        self.assertNotEqual(collector, installed)
+        verify(True, recipe=source.replace(collector, installed))
+        verify(False, recipe=source.replace(collector, installed).replace(new_line, ''))
         # Rejected collector: the original was restored. Never treat the failed version as installed.
         verify(False, recipe=source.replace(collector, '6a500c4e958b54b38b95f673a3a08a7b38a7facb9cc1a999cb65e05f2ec06476'))
         self.assertEqual(source.count(collector), 1)

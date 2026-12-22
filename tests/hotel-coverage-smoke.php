@@ -55,6 +55,90 @@ $page=cohort(9,[]); $page['criterion']='month';
 $pass=top500_coverage_pass([$resume,...$targets],[$page],6,1,'',0,$missing,$hints);
 coverage_test($pass===[$page,$resume,$targets[6],$targets[7],$targets[0],$targets[1]],'independent page reserve and retained search');
 coverage_test(top500_coverage_pass([$resume],[],100,0,'',0,$missing,$hints)===[$resume],'resume only');
+
+// Vietnam, 22–28 January. One expired partial search, 30 hotels, 20 still missing.
+// The neighbouring week used to count as coverage for all 20 while the failed week waited.
+$vn=[103063,46569,68194,126101,68663,69130,82751,23723,66681,80225,80955,98713,104973,111414,4090,
+    22785,22789,23721,82067,4076,4077,131884,70778,126417,52256,65253,15862,41494,74110,113553];
+$gaps=array_fill_keys(array_diff($vn,[4076,4077,4090,65253,80225,82067,82751,98713,103063,104973]),true);
+$calendar=v2_top500_monthly_plan($vn,array_map(static fn($id)=>['id'=>$id,'country_id'=>16,'is_active'=>1],$vn),
+    [['country_id'=>16,'departure_id'=>1]],'2026-12-22',2);
+$weeks=array_column($calendar['targets'],null,'date_from');
+$expired=$weeks['2027-01-22'];
+$key=$expired['target_key'];
+coverage_test($key==='monthly:2027-01:2027-01-22:2027-01-28:1:16:ffcbb596b089c7d4'
+    && $expired['hotel_ids']===$vn && count($gaps)===20,'exact Vietnam logical group and week');
+$now=1800000000;
+$attempt=['id'=>17,'criterion'=>'hotel_batch','target_key'=>$key,'departure_id'=>1,'country_id'=>16,
+    'date_from'=>'2027-01-22','date_to'=>'2027-01-28','hotel_ids_json'=>json_encode($vn,JSON_THROW_ON_ERROR),
+    'status'=>'failure','search_id'=>12345678901,'observations_written'=>766,'rows_received'=>0,
+    'started_epoch'=>$now-4500,'finished_epoch'=>$now-900,'error_text'=>'Tourvisor HTTP 410 after 1 attempt(s)'];
+$competing=[];
+for ($i=0;$i<112;++$i) $competing[]=cohort(1000+$i,[300000+$i],'2027-02',0,1,100+$i);
+$prior=['id'=>1,'target_key'=>$weeks['2027-01-15']['target_key'],'status'=>'empty',
+    'started_epoch'=>$now-91000,'finished_epoch'=>$now-90000];
+$queue=v2_top500_monthly_queue([...$competing,$weeks['2027-01-15'],$expired],[$prior,$attempt],$now,24,$ids);
+$due=v2_top500_execution_targets($queue['targets']);
+$ordinary=top500_coverage_pass($due,[],100,0,'',0,$gaps,[]);
+coverage_test(count($due)===114 && $due[113]['target_key']===$key && $due[113]['resume_search_id']===null
+    && $due[113]['resume_attempt_id']===null && v2_top500_execution_targets($queue['targets'],true)===[],
+    'expired resource must never be polled again');
+coverage_test($ordinary[0]===$due[112] && count(top500_coverage_ids($ordinary,$gaps))===20
+    && !in_array($key,array_column($ordinary,'target_key'),true),'control reproduces wrong-week selection');
+$recovery=[$key=>true];
+$repaired=top500_coverage_pass($due,[],100,0,'',0,$gaps,[],$recovery);
+coverage_test($repaired===[$due[113],...array_slice($due,0,99)],'recover exact week once and keep ordinary order');
+coverage_test(top500_coverage_pass($due,[],100,0,'2027-02',0,$gaps,[],$recovery)===array_slice($due,0,100),
+    'recovery never escapes an explicit month filter');
+coverage_test(top500_coverage_pass([$resume,...$due],[$page],6,1,'',0,$gaps,[],$recovery)
+    ===[$page,$resume,$due[113],$due[0],$due[1],$due[2]],'page, retained ID, exact week, ordinary slots');
+
+// A packed request contains unrelated logical members. A sibling cannot lend its gap to the failed member.
+$packed=v2_top500_execution_targets([cohort(901,[22785],'2027-02',0),cohort(902,[4076]),cohort(903,[22785])]);
+$oneGap=[22785=>true];
+coverage_test(count($packed)===2 && count($packed[1]['_logical_targets'])===2,'packed sibling fixture');
+coverage_test(top500_coverage_pass($packed,[],2,0,'',0,$oneGap,[],['monthly:fixture:902'=>true])===$packed,
+    'no recovery if only the unrelated sibling lacks a price');
+coverage_test(top500_coverage_pass($packed,[],2,0,'',0,$oneGap,[],['monthly:fixture:903'=>true])===array_reverse($packed),
+    'recover a second logical member without splitting or changing the request');
+
+foreach (range(1,4) as $n) {
+    coverage_test(top500_expired_candidate(array_replace($attempt,['error_text'=>"Tourvisor HTTP 410 after $n attempt(s)"]),$now),
+        'canonical provider expiry after cooldown');
+}
+coverage_test(top500_expired_candidate($attempt,$now+85499),'inside the 24-hour recovery window');
+coverage_test(!top500_expired_candidate($attempt,$now+85500),'end of recovery window');
+foreach ([['finished_epoch'=>$now-899],['finished_epoch'=>$now+1],['finished_epoch'=>null],['status'=>'timeout'],
+    ['status'=>'success'],['search_id'=>0],['search_id'=>null],['observations_written'=>0],['departure_id'=>2],
+    ['criterion'=>'month'],['target_key'=>'page_gap:2027-01'],['error_text'=>null],
+    ['error_text'=>'Tourvisor HTTP 404 after 1 attempt(s)'],['error_text'=>'Tourvisor HTTP 503 after 4 attempt(s)'],
+    ['error_text'=>'Tourvisor HTTP 410 after 5 attempt(s)'],['error_text'=>"Tourvisor HTTP 410 after 1 attempt(s)\n"],
+    ['error_text'=>'response: Tourvisor HTTP 410 after 1 attempt(s)']] as $change) {
+    coverage_test(!top500_expired_candidate(array_replace($attempt,$change),$now),'reject non-qualifying recovery');
+}
+
+// Run the same failure-count query on an in-memory fixture, with an epoch column for the DB clock.
+$fixture=new PDO('sqlite::memory:');
+$fixture->sqliteCreateFunction('FROM_UNIXTIME',static fn($epoch)=>(int)$epoch,1);
+$fixture->exec('CREATE TABLE tour_matrix_collection_attempts(id INTEGER PRIMARY KEY, target_key TEXT, criterion TEXT, status TEXT, finished_at INTEGER)');
+$insert=$fixture->prepare("INSERT INTO tour_matrix_collection_attempts VALUES(?,?,'hotel_batch',?,?)");
+$insert->execute([17,$key,'failure',$now-900]);
+$insert->execute([16,$key,'success',$now-4000]);
+$insert->execute([15,$key,'failure',$now-86400]);
+coverage_test(top500_expired_windows($fixture,[$attempt],$now)===$recovery, 'only failed attempts within the last day matter');
+coverage_test(top500_expired_windows($fixture,[['id'=>18]+$attempt],$now)===[], 'attempt mismatch cannot promote');
+$insert->execute([14,$key,'failure',$now-86000]);
+coverage_test(top500_expired_windows($fixture,[$attempt],$now)===[], 'repeat failure does not consume another priority slot');
+$fixture=null;
+$times=[];
+for ($round=0;$round<20;++$round) {
+    $times[]=top500_poll_wait($round,2,true,100);
+    coverage_test(top500_poll_wait($round,3,false,100)===3,'explicit intervals unchanged');
+}
+coverage_test(array_slice($times,0,15)===array_fill(0,15,2) && array_slice($times,15)===[4,6,8,10,10],
+    'slow partial searches get extra time without extra polls');
+coverage_test(top500_poll_wait(19,2,true,11)===2,'no extended sleep near deadline');
+
 $allGaps=array_fill_keys($ids,true);
 $all=[];
 foreach (array_chunk($ids,30) as $i=>$batch) $all[]=cohort(100+$i,$batch);
