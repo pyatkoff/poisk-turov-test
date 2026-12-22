@@ -20,6 +20,12 @@ import anytour_data_bootstrap_scope as scope
 import deliver_hotel_offers as delivery
 
 HEAD = 'a'*40
+LOCAL = {
+    'price-observer-v1.php': '7112b84b7de1ddc901663f48bacc120c6f870b41ea7b39ba2b472e94a8564ae5',
+    'tourvisor-client-v1.php': 'f669434c2b0bf6af0a68684d02eea964173f2d3c0408e49b94db9606e8273a17',
+    'local-tv-catalog-v1.php': '9dc60eb39100126d97307b83083d6a1b190cfdf8f684a18af47d8edd87b1c3b5',
+    'hotel-details-v1.php': '137bbf53ef87fab50505ecd41a075cb5f571193480da7f0e3face51190c0f77f',
+}
 UPDATE = 'hotel-offers-coverage-update'
 ROLLBACK = 'hotel-offers-coverage-rollback'
 COLLECTOR = delivery.COLLECTOR
@@ -59,6 +65,20 @@ class Authorization(unittest.TestCase):
         self.assertNotEqual(OLD, NEW)
         self.assertEqual(set(scope.COVERAGE_MODES),set(delivery.COVERAGE_TARGETS))
         self.assertEqual(delivery.COVERAGE_BASE_SHA,'1251f2f850e45087176b172f08485a0c61cb2821')
+
+    def test_dependency_proof_only_never_installs(self):
+        files=sorted(scope.COVERAGE_LOCAL_PINS)
+        self.assertEqual(len(files),3)
+        self.assertEqual(scope.choose_scope('push',files)['mode'],'validate-only')
+        for path in files:
+            with self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push',files,[path])
+        for extra in ('v2/data/db-v1.php', 'v2/data/'+COLLECTOR, 'scripts/deploy/deliver_hotel_offers.py'):
+            with self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push',files+[extra])
+        for workflow in ('collect-anytour-tours.yml','collect-hotel-details.yml'):
+            self.assertIn('ref: 4473719a21b10633fcdc506fb007ad3496282f4b',
+                          (ROOT/'.github/workflows'/workflow).read_text())
 
     def test_dispatch_requires_the_reviewed_target_and_owner(self):
         for mode,expected in delivery.COVERAGE_TARGETS.items():
@@ -203,6 +223,12 @@ class AtomicRelease(unittest.TestCase):
         for path in DATA.iterdir():
             if path.is_file() and any(path.name.encode()+b"'=>" in body for body in self.receivers.values()):
                 shutil.copyfile(path,self.data/path.name)
+        for name,pin in LOCAL.items():
+            code=self.receivers[self.extension]
+            self.assertIn(f"'{name}'=>'{pin}'".encode(),code)
+            sample=b'<?php // offline LOCAL fixture '+name.encode()
+            (self.data/name).write_bytes(sample)
+            self.receivers[self.extension]=code.replace(pin.encode(),sha(sample).encode())
         self.installed = self.data/COLLECTOR
         self.installed.write_bytes(BEFORE)
         self.installed.chmod(0o640)
@@ -261,6 +287,18 @@ class AtomicRelease(unittest.TestCase):
         self.assertEqual(self.installed.read_bytes(),BEFORE)
         self.assertEqual(self.installed.stat().st_mode & 0o7777,0o640)
         self.assertEqual(snapshot(),initial)
+
+    def test_each_local_dependency_is_pinned_before_exchange(self):
+        inode=self.installed.stat().st_ino
+        for name in LOCAL:
+            path=self.data/name
+            original=path.read_bytes()
+            path.write_bytes(original+b'changed')
+            self.exercise(reason='dependency_changed')
+            self.assertEqual(self.installed.stat().st_ino,inode)
+            self.assertEqual(self.installed.read_bytes(),BEFORE)
+            self.assertEqual(path.read_bytes(),original+b'changed')
+            path.write_bytes(original)
 
     def test_collisions_fail_closed(self):
         for path in (self.timer,self.journal):
