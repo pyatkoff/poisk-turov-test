@@ -25,6 +25,8 @@ COLLECTOR = 'top500-daily-collector-v1.php'
 COVERAGE_BASE_SHA = '1251f2f850e45087176b172f08485a0c61cb2821'
 PREVIOUS_COLLECTOR = '9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5'
 REVIEWED_COLLECTOR = '6e5a727add866f285104294ab0f226ab0e6d71f07325bc150d6bc6caa01bc46e'
+WINDOW_AUDIT = 'hotel-offers-coverage-audit'
+WINDOW_PIN = '35508c7803878dfce8b6427aa3b9625e3dcf8bd5b45152ceb3b3dec0e8b5473d'
 COVERAGE_TARGETS = {'hotel-offers-coverage-update': REVIEWED_COLLECTOR,
                     'hotel-offers-coverage-rollback': PREVIOUS_COLLECTOR}
 PLANNERS = ('top500-monthly-plan-v1.php','published-hotels-monitor-v1.php')
@@ -55,8 +57,11 @@ def require_event(env, mode):
          and ((env['GITHUB_EVENT_NAME']=='push' and mode=='hotel-offers-install')
               or (env['GITHUB_EVENT_NAME']=='workflow_dispatch'
                   and mode in ('hotel-offers-disable','hotel-offers-install','hotel-offers-monitor','hotel-offers-hold',
-                               *CORE_TARGETS, *COVERAGE_TARGETS))), 'wrong_source')
-    if mode in COVERAGE_TARGETS:
+                               *CORE_TARGETS, *COVERAGE_TARGETS, WINDOW_AUDIT))), 'wrong_source')
+    if mode == WINDOW_AUDIT:
+        need(env.get('CORE_SHA256')==WINDOW_PIN and env.get('REVIEWED_SHA')==env['GITHUB_SHA']
+             and env.get('GITHUB_TRIGGERING_ACTOR')=='pyatkoff', 'unreviewed_window_reader')
+    elif mode in COVERAGE_TARGETS:
         need(env.get('CORE_SHA256')==COVERAGE_TARGETS[mode]
              and env.get('REVIEWED_SHA')==env['GITHUB_SHA'] and env.get('GITHUB_TRIGGERING_ACTOR')=='pyatkoff',
              'unreviewed_coverage_target')
@@ -101,6 +106,10 @@ def prepare(mode, sha, previous=False):
     # Read the tested commit directly. No working tree substitutions.
     def blob(path):
         return run(['git','show',sha+':'+path])
+    if 'hotel-offers-'+mode==WINDOW_AUDIT:
+        reader = blob('scripts/deploy/read_hotel_window.php')
+        need(not previous and hashlib.sha256(reader).hexdigest()==WINDOW_PIN, 'window_reader_drift')
+        return WINDOW_PIN,reader
     files = {}
     monitor = mode in ('monitor','hold')
     core_mode = 'hotel-offers-'+mode in CORE_TARGETS
@@ -198,6 +207,15 @@ def coverage_receipt(mode, release, lines):
          and in_pass<=eligible<=missing and with_history<=eligible, reason)
 
 
+def window_receipt(lines):
+    # Never forward raw output from SSH, including PHP/SQL diagnostics.
+    integer = r'(?:0|[1-9][0-9]{0,9})'
+    error = r'(?:none|timeout|http_[1-5][0-9]{2}|transport|bad_shape|storage|no_search|auth|unknown)'
+    row = ','.join([r'(?:started|success|empty|timeout|failure)',r'[1-9][0-9]{9}',integer,'[01]',integer,integer,error])
+    need(len(lines)==1 and re.fullmatch('HOTEL_WINDOW_OK current='+row+' previous=(?:none|'+row+') same=[01]',
+                                       lines[0]), 'invalid_window_receipt')
+
+
 def main():
     env=os.environ
     mode=env['OFFERS_MODE']
@@ -217,11 +235,19 @@ def main():
               '-o','UserKnownHostsFile='+str(pin),'-o','IdentitiesOnly=yes','-o','BatchMode=yes',
               '-o','ConnectTimeout=15','-o','ServerAliveInterval=20','-o','ServerAliveCountMax=5',
               user+'@'+host,'/usr/bin/php -d display_errors=0 -d log_errors=0']
-        if mode in ('hotel-offers-install','hotel-offers-monitor',*CORE_TARGETS,*COVERAGE_TARGETS):
+        if mode==WINDOW_AUDIT:
+            args[-1]+=' -d opcache.enable_cli=0'
+        if mode in ('hotel-offers-install','hotel-offers-monitor',*CORE_TARGETS,*COVERAGE_TARGETS,WINDOW_AUDIT):
             require_idle_delivery(env)
         need(run(['gh','api','repos/'+env['GITHUB_REPOSITORY']+'/git/ref/heads/main',
                   '--jq','.object.sha']).decode().strip()==sha,'stale_main')
-        result=subprocess.run(args,input=payload,capture_output=True,timeout=970)
+        result=subprocess.run(args,input=payload,capture_output=True,timeout=40 if mode==WINDOW_AUDIT else 970)
+        if mode==WINDOW_AUDIT:
+            need(result.returncode==0 and len(result.stdout)<=256, 'window_read_failed')
+            lines=result.stdout.decode('ascii').splitlines()
+            window_receipt(lines)
+            print(lines[0],'reader='+release,'source='+sha,sep='\n',flush=True)
+            return
         if mode=='hotel-offers-monitor' and b'\n' in result.stdout:
             plan, result.stdout = result.stdout.split(b'\n',1)
             need(re.fullmatch(rb'HOTEL_MONITOR_PLAN input=1330 appended=\d+ covered=\d+ inactive=\d+ windows=\d+',plan),'plan_receipt')

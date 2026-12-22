@@ -92,6 +92,14 @@ PRICE_RELEASE = PRICE_FILES | {
 }
 
 
+WINDOW_AUDIT = 'hotel-offers-coverage-audit'
+WINDOW_RELEASE = {
+    '.github/workflows/bootstrap-anytour-data.yml',
+    'scripts/deploy/anytour_data_bootstrap_scope.py',
+    'scripts/deploy/deliver_hotel_offers.py',
+    'scripts/deploy/read_hotel_window.php',
+    'tests/hotel_coverage_release_test.py',
+}
 COVERAGE_LOCAL_PINS = {
     'scripts/deploy/switch_hotel_coverage.php',
     'scripts/deploy/anytour_data_bootstrap_scope.py',
@@ -161,6 +169,10 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
     deleted = checked_paths(deleted_paths)
     need(bool(changed), 'empty_change_set')
     need(deleted <= changed, 'inconsistent_deleted_paths')
+    if 'scripts/deploy/read_hotel_window.php' in changed:
+        need(changed==WINDOW_RELEASE and not deleted, 'mixed_window_reader')
+        return {'mode':'validate-only', 'reason':'window_read_requires_reviewed_dispatch',
+                'changed_paths':len(changed), 'deleted_paths':0}
     if changed == COVERAGE_LOCAL_PINS and not deleted:
         return {'mode':'validate-only', 'reason':'review_installed_local_dependencies',
                 'changed_paths':len(changed), 'deleted_paths':0}
@@ -216,7 +228,7 @@ def inspect_scope(event_name, event, source_sha, repo=Path('.')):
         inputs = event.get('inputs', {}) if isinstance(event, dict) else None
         need(isinstance(inputs, dict), 'invalid_dispatch')
         action = inputs.get('operation','bootstrap')
-        if action in COVERAGE_MODES:
+        if action in COVERAGE_MODES or action == WINDOW_AUDIT:
             pin = inputs.get('core_sha256')
             need(isinstance(pin, str) and re.fullmatch('[a-f0-9]{64}',pin)
                  and checked_sha(inputs.get('reviewed_sha'))==source_sha, 'unreviewed_coverage_release')
