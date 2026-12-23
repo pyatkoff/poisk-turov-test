@@ -1,0 +1,133 @@
+name: Read PRICE channel editor identity and rights without editing
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-read-channel-ability-1878d429.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: price-channel-editor-read
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '1878d429e1b165a01318ba85bae1a88f0594dbfc'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Authenticate the exact observer and its terminal publisher
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'echo PRICE_AUTH_STOP $LINENO' ERR
+          gh api repos/pyatkoff/max-search-bot/git/ref/heads/main | jq -e '.object.sha=="409254fa44ce32b6aa77cccd914c1936768def78"' >/dev/null
+          gh api repos/pyatkoff/poisk-turov-test/git/ref/heads/main | jq -e '.object.sha=="8871bc2f0ab1aa6b6221c35685e2c62e1eaa0acf"' >/dev/null
+          gh api repos/pyatkoff/poisk-turov-test/git/ref/heads/ops/price-hook-reviewed-pass-20261117 | jq -e '.object.sha=="1878d429e1b165a01318ba85bae1a88f0594dbfc"' >/dev/null
+          gh api repos/$GITHUB_REPOSITORY/actions/runs/51456308815 | jq -e '.head_sha=="43108388950474bc3662046f5861e0fb8ae9f663" and .run_attempt==1 and .conclusion=="success" and .actor.id==226193297' >/dev/null
+          gh api repos/$GITHUB_REPOSITORY/actions/runs/51457110460 | jq -e '.head_sha=="1878d429e1b165a01318ba85bae1a88f0594dbfc" and .run_attempt==1 and .conclusion=="success" and .actor.id==226193297' >/dev/null
+          gh api repos/$GITHUB_REPOSITORY/actions/runs/51461973022 | jq -e '.head_sha=="8871bc2f0ab1aa6b6221c35685e2c62e1eaa0acf" and .run_attempt==1 and .conclusion=="success" and .actor.id==226193297' >/dev/null
+          gh api repos/pyatkoff/max-search-bot/issues/comments/6930365076 | jq -e '.body=="PR2248: установлено, выпуск свободен" and .user.id==226193297' >/dev/null
+      - name: Prepare unchanged server connection and host pin
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER'];assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35);matches=[]
+          for line in scan.stdout.splitlines():
+            f=line.split()
+            if len(f)<3 or f[0].startswith('#'):continue
+            try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+            except Exception:continue
+            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY
+
+      - name: Verify the existing publisher with read-only methods
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          source_file="$RUNNER_TEMP/price-dec11-original.php"
+          cat > "$source_file" <<'EXACT_PHP'
+          <?php
+          declare(strict_types=1);
+          // Verify exact signed-off bytes without invoking the publisher.
+          function ensurePrice(bool $ok, string $reason): void {
+              if (!$ok) throw new RuntimeException($reason);
+          }
+          function priceGit(string $app, array $args): string {
+              $cmd = array_merge(['git','-c','core.fsmonitor=false','-c','core.untrackedCache=false','-C',$app], $args);
+              exec('GIT_OPTIONAL_LOCKS=0 '.implode(' ', array_map('escapeshellarg',$cmd)).' 2>/dev/null', $lines, $code);
+              ensurePrice($code === 0, 'app_git_failed');
+              return implode("\n", $lines);
+          }
+          const PINS=['services/AnyTourPublisherBotConnection.php'=>'e9ae2a98502f1dbed299ec249dcb2fb21a2bfb0cffc859c669b2cceebad91437','services/ChannelPostRuntime.php'=>'7d6bcb504de4f854cde6f9caf66a927628e1d0034a05484514357ac9ea22e81a','services/ChannelPostAdminService.php'=>'29838a5621fa62b5da1b069220a76028ee13dd4652a5f69b58ac09b52e13a83a','services/ChannelPostButtonTransport.php'=>'a0174c29c9e1b074aca1a6eb66663e05a8fea889f8f97221da0da1cb629f0719','services/ChannelPostRegistryService.php'=>'a852a8b7df6331cf59a4210418e7754da101adcd1fa0154cbdb58c05773807b1','integrations/ChannelPostApiTransport.php'=>'3c2731cabf3b86f358dda5dd4b9f5361e32fe2801367c1011783ff442327e006'];
+          $stage='version';$result=['writes'=>0];$depth=ob_get_level();ob_start();
+          try{
+              $app='/var/www/anytoour/data/www/app.anytoour.ru';
+              ensurePrice(PHP_SAPI==='cli' && time()<1798074000 && realpath($app)===$app && chdir($app),'window');
+              ensurePrice(priceGit($app,['rev-parse','HEAD'])==='409254fa44ce32b6aa77cccd914c1936768def78','source');
+              foreach(PINS as $path=>$digest)ensurePrice(realpath($path)===$app.'/'.$path && hash_file('sha256',$path)===$digest,'source');
+              $stage='runtime';
+              require_once $app.'/config.php';
+              require_once $app.'/services/ChannelPostRuntime.php';
+              require_once $app.'/services/ChannelPostAdminService.php';
+              require_once $app.'/services/AnyTourPublisherBotConnection.php';
+              $stage='registry';
+              $db=ConversationDb::connection();
+              $registry=new ChannelPostRegistryService($db);
+              $channel=$registry->channel('anytour','telegram','anyru_bot','-1001845835645');
+              ensurePrice(is_array($channel)&& (int)$channel['id']===6,'registry');
+              $stage='acl';
+              $q=$db->prepare("SELECT DISTINCT m.id,m.login FROM managers m JOIN manager_projects mp ON mp.manager_id=m.id
+                  JOIN projects p ON p.id=mp.project_id WHERE m.login=? AND m.role='admin' AND m.is_active=1
+                  AND p.project_key='anytour' AND p.is_active=1 ORDER BY m.id LIMIT 2");
+              $q->execute(['manager']);$actors=$q->fetchAll(PDO::FETCH_ASSOC);$q->closeCursor();
+              ensurePrice(count($actors)===1 && $actors[0]['login']==='manager' && (int)$actors[0]['id']>0,'acl');
+              $actor=(int)$actors[0]['id'];
+              $stage='identity';
+              $connection=new AnyTourPublisherBotConnection();
+              $status=$connection->status($actor);
+              $result['configured']=$status['configured']===true;
+              ensurePrice($result['configured'] && $status['username']==='ANYTOURBOT_bot' && $status['version']>0,'not_configured');
+              $stage='rights';
+              $proof=$connection->withPublisher($actor,$status['version'],static function(array $binding,callable $request)use($channel):array{
+                  return (new ChannelPostButtonTransport($request))->verifyPublisher($channel,$binding);
+              },false);
+              ensurePrice($proof['receipt']['write_attempts']===0,'unexpected');
+              $result['checks']=$proof['receipt']['request_count'];
+              $result['ready']=$proof['state']==='ready';
+              if(!$result['ready'])throw new RuntimeException($proof['reason']);
+              $stage='ok';
+          }catch(Throwable $e){
+              $message=$e->getMessage();
+              $result['reason']=in_array($message,['window','source','registry','acl','not_configured','storage_unavailable','identity_unavailable','identity_mismatch','forbidden','publisher_not_configured','manual_channel_identity_mismatch','publisher_binding_invalid','publisher_bot_identity_mismatch','channel_type_mismatch','provider_read_failed','verification_failure','channel_permissions_missing','publisher_operation_forbidden'],true)?$message:'check_failed';
+          }
+          while(ob_get_level()>$depth)ob_end_clean();
+          $result['stage']=$stage;
+          echo 'PRICE_EDITOR_READ '.json_encode($result,JSON_THROW_ON_ERROR).PHP_EOL;
+          EXACT_PHP
+          printf '%s  %s\n' 'bba971cb7a984553124bd242372b1aff61ac16ca9cb1942c9ca1c101975a4135' "$source_file" | sha256sum --check --status
+          php -l "$source_file" >/dev/null
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=2)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'exec timeout 60 /usr/bin/php -d display_errors=0 -d log_errors=0' < "$source_file"
+      - name: Remove runner-local connection material and source copy
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/price-dec11-original.php"
