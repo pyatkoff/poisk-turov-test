@@ -12,9 +12,9 @@ import tempfile
 
 NAMES = ('hotel-offers-ids-v1.json', 'hotel-offers-core-v1.php', 'hotel-offers-v1.php')
 CORE = NAMES[1]
-BASE_SHA = '24f0caeab38d86c981498cfa6120705429e8512c'
-PREVIOUS_CORE = '923dd6fd5be0c56250d1998d9539b2e077cdafbb2a7f604389435fa5dcb685a8'
-REVIEWED_CORE = '79b06bd6d2249f36e6219f0ff342ed3f4a27c3da3a7e570346a92d908ff4bddf'
+BASE_SHA = 'a9cf17a959bbaed1311baf607e0d910f2fbfc4aa'
+PREVIOUS_CORE = '79b06bd6d2249f36e6219f0ff342ed3f4a27c3da3a7e570346a92d908ff4bddf'
+REVIEWED_CORE = '26db3ea3ba956265087877fdbd3595033dfdeea991908fc2002b491c8101a88e'
 PREVIOUS_FILES = {
     NAMES[0]:'5b84ee86e689d780af568b99b3ae4caa88af9f5346b37498c68d351b2adabae4',
     CORE:PREVIOUS_CORE,
@@ -22,11 +22,11 @@ PREVIOUS_FILES = {
 }
 CORE_TARGETS = {'hotel-offers-core-update':REVIEWED_CORE, 'hotel-offers-core-rollback':PREVIOUS_CORE}
 COLLECTOR = 'top500-daily-collector-v1.php'
-COVERAGE_BASE_SHA = '82688a18e98e49146e5cf8ee4c2df5ad48a1e81c'
-PREVIOUS_COLLECTOR = '099219eb694be5af1e5f39fa3c67cae690d7e701ae0baffea7767ede1f52f7b6'
-REVIEWED_COLLECTOR = 'e5f2b05664e8e42ff0114a1e5ba4f50153afc6e39b04727a324a213ed9daace3'
+COVERAGE_BASE_SHA = 'a9cf17a959bbaed1311baf607e0d910f2fbfc4aa'
+PREVIOUS_COLLECTOR = 'e5f2b05664e8e42ff0114a1e5ba4f50153afc6e39b04727a324a213ed9daace3'
+REVIEWED_COLLECTOR = '86ec5596b6d8335c8dd5e4071735651f8229bff28ce913683a737cf58a26e079'
 WINDOW_AUDIT = 'hotel-offers-coverage-audit'
-WINDOW_PIN = '9effe346285819cf79090fe9ad8c0200610ac08bdea92825982d1bfbc5156c6b'
+WINDOW_PIN = 'ff1c0221153ee12b5fdbde38ed89ac8e34a7c24e86c4a949432d40340ee7c5a9'
 COVERAGE_TARGETS = {'hotel-offers-coverage-update': REVIEWED_COLLECTOR,
                     'hotel-offers-coverage-rollback': PREVIOUS_COLLECTOR}
 PLANNERS = ('top500-monthly-plan-v1.php','published-hotels-monitor-v1.php')
@@ -203,7 +203,7 @@ def coverage_receipt(mode, release, lines):
     match = re.fullmatch(prefix+fields,lines[0])
     need(match,reason)
     missing,covered,due,selected,retained,eligible,in_pass,with_history = map(int,match.groups())
-    need(missing+covered==1330 and retained<=selected<=min(100,due)
+    need(missing+covered==1589 and retained<=selected<=min(100,due)
          and in_pass<=eligible<=missing and with_history<=eligible, reason)
 
 
@@ -226,7 +226,7 @@ def window_receipt(lines):
     success, empty, running, failed, timeout, ever, fresh = map(int,counts)
     other = success+empty+running+failed+timeout
     hotels = 239-statuses.count('N')+other
-    need(fresh<=ever<=other<=1091 and hotels<=int(attempts)<=20000
+    need(fresh<=ever<=other<=1350 and hotels<=int(attempts)<=20000
          and bool(hotels)==bool(int(attempts))
          and all(p=='0' for c,p in zip(statuses,prices) if c=='N'),reason)
 

@@ -18,6 +18,52 @@ function cohort(int $i, array $ids, string $month='2027-03', int $age=100, int $
 $ids=v2_offers_catalogue_monitor_ids();
 coverage_test(count($ids)===1330 && top500_priorities($ids)===$ids, 'verified catalogue');
 coverage_test(top500_priorities([])!==[] && count(top500_priorities([]))<1330,'inactive legacy path');
+$telegram=top500_offers_catalogue(1);
+coverage_test(count($telegram)===1589 && top500_priorities($telegram)===$telegram && top500_offers_catalogue(2)===[]
+    && hash('sha256',implode(',',$telegram))==='b05b6fdbbc37c365e8f2ea0d03d2036a5447130410b1a94cda9965c85cc63c99',
+    'exact Moscow catalogue on approved reader');
+$extra=hotel_offers_telegram_extra();
+coverage_test(array_values(array_diff($telegram,$ids))===$extra,'unchanged MAX scope plus 259 Telegram IDs');
+
+// Run the actual read-only calendar with one Telegram ID already present in TOP500.
+$fixture=new PDO('sqlite::memory:');
+$fixture->sqliteCreateFunction('CURDATE',static fn()=>'2026-12-23',0);
+$fixture->exec('CREATE TABLE catalog_hotels (id INTEGER PRIMARY KEY, country_id INT, country_name TEXT, is_active INT);
+    CREATE TABLE anex_hotel_search_mappings (anex_hotel_id INT, catalog_hotel_id INT, match_class TEXT, approval_policy TEXT, enabled INT, scope TEXT);
+    CREATE TABLE anex_hotel_decisions (anex_hotel_id INT, decision_status TEXT, catalog_hotel_id INT);
+    CREATE TABLE anex_review_pair_exclusions (anex_hotel_id INT, catalog_hotel_id INT);
+    CREATE TABLE catalog_departure_countries (departure_id INT, country_id INT, is_active INT);
+    CREATE TABLE catalog_departures (id INT, is_active INT);
+    CREATE TABLE catalog_countries (id INT, is_active INT);
+    INSERT INTO catalog_departure_countries VALUES(1,4,1),(2,4,1),(2,5,1);
+    INSERT INTO catalog_departures VALUES(1,1),(2,1);
+    INSERT INTO catalog_countries VALUES(4,1),(5,1)');
+$fixture->prepare("INSERT INTO anex_hotel_search_mappings VALUES(?,?,'exact_operator_key','owner_exact_operator_key_20260912_v2',1,'preview')")
+    ->execute([v2_top500_anex_ids()[0],$extra[0]]);
+$insert=$fixture->prepare("INSERT INTO catalog_hotels VALUES(?,4,'Test',1)");
+foreach ($telegram as $id) $insert->execute([$id]);
+[$expanded,$routes,$verified]=top500_calendar($fixture,2,1,true);
+$hotelRows=$fixture->query("SELECT * FROM catalog_hotels")->fetchAll(PDO::FETCH_ASSOC);
+$old=v2_top500_monthly_plan([$extra[0]],$hotelRows,$routes,'2026-12-23',2,1,true);
+$old=v2_append_published_hotel_monthly_plan($old,$hotelRows,$routes,'2026-12-23',2,1,true);
+coverage_test($telegram===$verified && array_slice($expanded['targets'],0,count($old['targets']))===$old['targets']
+    && $expanded['published_hotels']['cohorts']['hotel_offers_telegram_v1']['searchable']===258,'preserve prior keys, order, TOP500 overlap');
+$first=[];
+foreach ($expanded['targets'] as $target) {
+    if ($target['date_from']==='2026-12-24') array_push($first,...$target['hotel_ids']);
+}
+sort($first,SORT_NUMERIC);
+coverage_test($first===$telegram && $expanded['max_batch_size']<=30
+    && count(array_unique(array_column($expanded['targets'],'target_key')))===$expanded['batch_count'],'complete distinct Moscow targets');
+$fixture->exec("UPDATE catalog_hotels SET is_active=0 WHERE id={$extra[1]};
+    UPDATE catalog_hotels SET country_id=5 WHERE id={$extra[2]}");
+[$partial]=top500_calendar($fixture,2,1,true);
+coverage_test($partial['published_hotels']['cohorts']['hotel_offers_telegram_v1']['searchable']===256
+    && in_array($extra[1],$partial['missing_catalog_ids'],true)
+    && in_array($extra[2],array_column($partial['no_departure_hotels'],'hotel_id'),true),'no inactive mapping or fallback city');
+[$other,,$outOfScope]=top500_calendar($fixture,2,2,true);
+coverage_test($outOfScope===[] && !isset($other['published_hotels']['cohorts']['hotel_offers_telegram_v1']),'only Moscow expands');
+unset($fixture,$insert,$other,$partial,$old,$expanded);
 $strict=top500_eligible_filter(2,true);
 coverage_test(str_contains($strict,v2_hmp_eligible_where(2)) && str_contains($strict,"TRIM(o.room_type)<>''")
     && str_contains($strict,"TRIM(o.tour_id)<>''") && substr_count($strict,'?')===5, 'exact public terms');
@@ -139,19 +185,19 @@ coverage_test(array_slice($times,0,15)===array_fill(0,15,2) && array_slice($time
     'slow partial searches get extra time without extra polls');
 coverage_test(top500_poll_wait(19,2,true,11)===2,'no extended sleep near deadline');
 
-$allGaps=array_fill_keys($ids,true);
+$allGaps=array_fill_keys($telegram,true);
 $all=[];
-foreach (array_chunk($ids,30) as $i=>$batch) $all[]=cohort(100+$i,$batch);
+foreach (array_chunk($telegram,30) as $i=>$batch) $all[]=cohort(100+$i,$batch);
 $all=v2_top500_execution_targets($all);
 $pass=top500_coverage_pass($all,[],100,0,'',0,$allGaps,[]);
-coverage_test(count($pass)===count($all) && count(top500_coverage_ids($pass,$allGaps))===1330,'all catalogue IDs reachable');
+coverage_test(count($pass)===count($all) && count(top500_coverage_ids($pass,$allGaps))===1589,'all catalogue IDs reachable');
 $raw=file_get_contents(V2_OFFERS_CANDIDATE_DIR.'/top500-daily-collector-v1.php');
 coverage_test(str_contains($raw,'if (!$catalogue && !$resumeOnly') && str_contains($raw,'if ($catalogue && !$resumeOnly)'), 'active scheduled pass cannot open legacy feed');
 mt_srand(1330);
 for ($run=0;$run<180;++$run) {
     $q=[];$open=mt_rand(0,8);$budget=mt_rand(1,100);$count=mt_rand(10,130);
     for ($i=0;$i<$count;++$i) {
-        $row=cohort(200+$i,[$ids[mt_rand(0,1329)]],'2027-03',mt_rand(0,300));
+        $row=cohort(200+$i,[$telegram[mt_rand(0,1588)]],'2027-03',mt_rand(0,300));
         if ($i<$open) {
             $row['resume_search_id']=$i+1;
             $row['resume_attempt_id']=500+$i;
@@ -247,4 +293,4 @@ for ($hour=0;$hour<24;++$hour) {
     }
 }
 coverage_test(count($tried)===239 && count($history)===239,'full first pass without repeated empty windows');
-echo "HOTEL_COVERAGE_PLAN_OK checks=$checks catalogue=1330 supplier_requests=0 writes=0\n";
+echo "HOTEL_COVERAGE_PLAN_OK checks=$checks catalogue=1589 supplier_requests=0 writes=0\n";
