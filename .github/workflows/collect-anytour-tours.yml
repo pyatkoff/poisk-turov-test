@@ -384,6 +384,7 @@ jobs:
               '5f2784549c848af15567089a5ba45f84ba3e00dea17a4e400af9eb5babbc4b0a',
               'aeeab2318d2b5b01a45da3adbc86b00a2e4689c42e03f5142c55576783a67782',
               'ea1fd0535878eb2039391d0e2910f9b03ad5e00323aa6ced600827284464e17a',
+              'c31603f503ce66e82c0e495df464fb39d19b2ae96a4f04496a4f46ba5c167fcc',
           ):
               raise SystemExit('native_observer_recipe_changed')
           print(slot)
@@ -534,7 +535,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: 4295a13020ed1c1603d80e32e8a72f9c2ef116aa
+          ref: cf743a5214ccee0bb80ce18b8d8814e380658e7e
           path: hotel-price-publisher
           persist-credentials: false
       - name: Validate PRICE receipt, calculations and publisher
@@ -595,7 +596,7 @@ jobs:
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-expansion32.php
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 004ed6f55dd84ed69bc424cd83fd7db8d9cd9d0f9bfa3e4fbaddcc2ea316ef76
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = e10aa6fc46863ab0c1065cfa2f253488fde0c7f26a68b05246f7400fc05c8189
           python3 tests/monitor_price_hook_workflow_test.py
           echo ANYTOUR_PRICE_TOOLING_OK
 
@@ -748,7 +749,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: 4295a13020ed1c1603d80e32e8a72f9c2ef116aa
+          ref: cf743a5214ccee0bb80ce18b8d8814e380658e7e
           path: hotel-price-publisher
           sparse-checkout-cone-mode: false
           sparse-checkout: |
@@ -792,10 +793,10 @@ jobs:
           unset GH_TOKEN
           relay="$RUNNER_TEMP/price_publisher_relay.py"
           [[ -f "$relay" && ! -L "$relay" ]]
-          test "$(sha256sum "$relay" | cut -d' ' -f1)" = 454b0c46bf75b8cd96fa75274c1a6eeeb3a91479a49f75ee4b92136a050f838f
+          test "$(sha256sum "$relay" | cut -d' ' -f1)" = 361173e8caa0b8f0e69e3f237ab09c87e943e9813582985ac70690cdf43dd94d
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 004ed6f55dd84ed69bc424cd83fd7db8d9cd9d0f9bfa3e4fbaddcc2ea316ef76
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = e10aa6fc46863ab0c1065cfa2f253488fde0c7f26a68b05246f7400fc05c8189
 
       - name: Prepare unchanged server connection and host pin
         id: price_connection
@@ -841,7 +842,7 @@ jobs:
           set -euo pipefail
           worker="$RUNNER_TEMP/price_publication.sh"
           [[ -f "$worker" && ! -L "$worker" ]] || exit 65
-          [[ "$(sha256sum "$worker" | cut -d' ' -f1)" == 4df9983374a1e0ead51d4239901111d879f0352d81356c5bbc0a582622ba7c83 ]] || exit 65
+          [[ "$(sha256sum "$worker" | cut -d' ' -f1)" == 6f702e8dfca874e7a7ce75167e4e7fccb57a72584484e0876aa544aabeeb3a5f ]] || exit 65
           source "$worker"
       - name: Remove native recovery connection files
         if: always() && steps.price_receipt.outputs.sha256 != ''
