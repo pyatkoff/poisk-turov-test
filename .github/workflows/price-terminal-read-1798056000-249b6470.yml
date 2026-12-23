@@ -1,0 +1,569 @@
+name: Check terminal PRICE state and prior receipt coverage without writes
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-terminal-read-1798056000-249b6470.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: price-terminal-read-1798056000
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '249b64700204c5c7cb1951918fb382ded91da01b'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Authenticate the exact observer and its terminal publisher
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'echo PRICE_AUTH_STOP $LINENO' ERR
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157653837688" | jq -e '.id==157653837688 and .run_id==51060085378 and .head_sha=="e110e9391d9a06d53ce4803fbd30542f3d2b4563" and .conclusion=="failure" and .run_attempt==1 and .steps[1].conclusion=="failure" and .steps[2].conclusion=="skipped" and .steps[3].conclusion=="skipped"' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157656513119" | jq -e '.id==157656513119 and .run_id==51060861577 and .head_sha=="2b99e9fe7a8ba22dbe8bf079acb3cc8ab4bd38bc" and .conclusion=="failure" and .run_attempt==1 and .steps[1].conclusion=="failure" and .steps[2].conclusion=="skipped" and .steps[3].conclusion=="skipped"' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156337008061" | jq -e '.id==156337008061 and .run_id==50665300729 and .name=="read" and .head_sha=="e29e190afd5df1d6530b70c698871967a817c03a" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156319587943" | jq -e '.id==156319587943 and .run_id==50659728374 and .name=="read" and .head_sha=="20b0a82e9e4d88415834eef9277ebec1fcc61809" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156317142196" | jq -e '.id==156317142196 and .run_id==50658933916 and .name=="read" and .head_sha=="3f3ed4c13fe24ad79cbe009fd07f69b17738d0be" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156352267128" | jq -e '.id==156352267128 and .run_id==50670195680 and .name=="read" and .head_sha=="5e957a7daae9866698020059ca1e7257f4c7898b" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156353017008" | jq -e '.id==156353017008 and .run_id==50670434558 and .name=="native" and .head_sha=="859f6cb394eb9b0fc8c06b8cad69a36df5271045" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156368560876" | jq -e '.id==156368560876 and .run_id==50675321748 and .name=="collect-production" and .head_sha=="baa28ff4cef27a9c2d54dc89f8bd0733191ee14c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156381154292" | jq -e '.id==156381154292 and .run_id==50679352010 and .name=="read" and .head_sha=="60f51f85d9df276a7a9a5bf5e9582cd7f7bc7f88" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156398226321" | jq -e '.id==156398226321 and .run_id==50684769042 and .name=="read" and .head_sha=="597fd45c7511c62818b06871252b43beda34c292" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156413024531" | jq -e '.id==156413024531 and .run_id==50689436650 and .name=="read" and .head_sha=="578df6c43f69b0513cf0d6e184238fa50de92f28" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156433417165" | jq -e '.id==156433417165 and .run_id==50695876716 and .name=="read" and .head_sha=="5d502e73803a66358b7b20285e0746bdf3cdbec0" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156438007043" | jq -e '.id==156438007043 and .run_id==50697315480 and .name=="install" and .head_sha=="da4fb0ce5d051c6db2a439a32602701ae1e843cf" and .status=="completed" and .conclusion=="failure" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156451929791" | jq -e '.id==156451929791 and .run_id==50701724726 and .name=="read" and .head_sha=="03f1b8e31b2e7673387a56db22b2ce38ff382215" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156453878357" | jq -e '.id==156453878357 and .run_id==50702337685 and .name=="install" and .head_sha=="5699bb3818fe4d1e9eb575b4e5d204cdd745e55d" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156456904217" | jq -e '.id==156456904217 and .run_id==50703291640 and .name=="native" and .head_sha=="9dd90fe82413259948af20b0dd58eff654d67142" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156468778181" | jq -e '.id==156468778181 and .run_id==50707016235 and .name=="collect-production" and .head_sha=="199f5c4ce86ddb8f3ff2984899ae42f58d1c901d" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156479193981" | jq -e '.id==156479193981 and .run_id==50710341534 and .name=="read" and .head_sha=="d29613f27673cb548d4e3f3e839f514476e80afb" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156481924971" | jq -e '.id==156481924971 and .run_id==50711216884 and .name=="native" and .head_sha=="230852100fed3f3619edfac84e3e1df95926f3cf" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156488452554" | jq -e '.id==156488452554 and .run_id==50713258820 and .name=="collect-production" and .head_sha=="199f5c4ce86ddb8f3ff2984899ae42f58d1c901d" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156499900452" | jq -e '.id==156499900452 and .run_id==50716862208 and .name=="read" and .head_sha=="739f1abfa7381c21d9d95c5bc94da5d781da0906" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156516437539" | jq -e '.id==156516437539 and .run_id==50722081479 and .name=="read" and .head_sha=="2b219b3b6ceb8d641fea4f8c4b384ef496767fa3" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156518348143" | jq -e '.id==156518348143 and .run_id==50722687430 and .name=="install" and .head_sha=="35a984ab73c67133bd33e7ff4d9be7bf58a1f7d0" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156522378136" | jq -e '.id==156522378136 and .run_id==50723961075 and .name=="native" and .head_sha=="4f780c221103bf17cc9f1560fe53e32ba5c0481a" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156533922936" | jq -e '.id==156533922936 and .run_id==50727584233 and .name=="collect-production" and .head_sha=="0f806e4b10234497dbd33593c0b0c4342675a5ae" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156543763222" | jq -e '.id==156543763222 and .run_id==50730728667 and .name=="read" and .head_sha=="0ea3a326211158470b125ec72c7b81f9277c2936" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156547432980" | jq -e '.id==156547432980 and .run_id==50731870282 and .name=="native" and .head_sha=="47bdb9dfe8c3f63eb3538db9f14c82f8b68fd65b" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156556368566" | jq -e '.id==156556368566 and .run_id==50734696143 and .name=="collect-production" and .head_sha=="0f806e4b10234497dbd33593c0b0c4342675a5ae" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156567007539" | jq -e '.id==156567007539 and .run_id==50738157490 and .name=="read" and .head_sha=="fbe4b4aea32f690da927c48f64e4616c13b5e0f0" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156569410733" | jq -e '.id==156569410733 and .run_id==50738934219 and .name=="native" and .head_sha=="dc5b47d28de8e99d4165df06e9d89f49838c9cbe" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156579949467" | jq -e '.id==156579949467 and .run_id==50742220478 and .name=="collect-production" and .head_sha=="0f806e4b10234497dbd33593c0b0c4342675a5ae" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156589854183" | jq -e '.id==156589854183 and .run_id==50745373857 and .name=="read" and .head_sha=="226b576d9d8076aca506efe20000681a2db2023f" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156612256892" | jq -e '.id==156612256892 and .run_id==50752454521 and .name=="read" and .head_sha=="5c951ab84f4a1fff41d00ddd6244d4f493b10850" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156614708289" | jq -e '.id==156614708289 and .run_id==50753225586 and .name=="install" and .head_sha=="ec05fa6aba9308f173f4201ecdb1272634789a3b" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156619296080" | jq -e '.id==156619296080 and .run_id==50754659204 and .name=="native" and .head_sha=="5547fa5f54f1569aab3cc6891cf2174127809286" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156634781014" | jq -e '.id==156634781014 and .run_id==50759370646 and .name=="price-minima" and .head_sha=="cf24c366220c180ff8e9de1efcbb0f7116774c2f" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156639126919" | jq -e '.id==156639126919 and .run_id==50759370646 and .name=="collect-production" and .head_sha=="cf24c366220c180ff8e9de1efcbb0f7116774c2f" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156646064453" | jq -e '.id==156646064453 and .run_id==50762786177 and .name=="read" and .head_sha=="2806501b81287ad845cdf8a4e313c6334f681c18" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156651883830" | jq -e '.id==156651883830 and .run_id==50764538640 and .name=="native" and .head_sha=="ca4df36cb3694854f15387c1417ad4896421724d" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156666964560" | jq -e '.id==156666964560 and .run_id==50769033143 and .name=="price-minima" and .head_sha=="cf24c366220c180ff8e9de1efcbb0f7116774c2f" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156671407368" | jq -e '.id==156671407368 and .run_id==50769033143 and .name=="collect-production" and .head_sha=="cf24c366220c180ff8e9de1efcbb0f7116774c2f" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156677975640" | jq -e '.id==156677975640 and .run_id==50772370361 and .name=="read" and .head_sha=="8bc1e95e012f0b04f5ddd2bbda031d1625eb8018" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156716950450" | jq -e '.id==156716950450 and .run_id==50783894560 and .name=="read" and .head_sha=="f1d4e70167b5bda33d69098f511cf76778d2615c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156718651597" | jq -e '.id==156718651597 and .run_id==50784390268 and .name=="install" and .head_sha=="d259736ad4008edbe56b81b15278fc1f0a331e13" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156722408397" | jq -e '.id==156722408397 and .run_id==50785479281 and .name=="native" and .head_sha=="00f5249ce783483da3f64fdb6e7e8e19a526ef8b" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156736404700" | jq -e '.id==156736404700 and .run_id==50789571682 and .name=="price-minima" and .head_sha=="421f088a433d4146d51801be2ce403a171121e29" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156741437285" | jq -e '.id==156741437285 and .run_id==50789571682 and .name=="collect-production" and .head_sha=="421f088a433d4146d51801be2ce403a171121e29" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156748079485" | jq -e '.id==156748079485 and .run_id==50793108893 and .name=="read" and .head_sha=="f1ed623850e609e0ea31b240cab98ce0cfb7055b" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156860551821" | jq -e '.id==156860551821 and .run_id==50825984822 and .name=="read" and .head_sha=="283e7f8e685a8b81fdde03e4caf9f6fa48b7b4f6" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156862815690" | jq -e '.id==156862815690 and .run_id==50826632265 and .name=="install" and .head_sha=="1050bf88083780c363ce399a0b8d30ba65cf59ef" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156867031111" | jq -e '.id==156867031111 and .run_id==50827838201 and .name=="native" and .head_sha=="cb058c309712561040df2dad4683e96a5d43d01d" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156885027556" | jq -e '.id==156885027556 and .run_id==50833009292 and .name=="price-minima" and .head_sha=="b44e3a9fce326bcf8aba695e762462e0a41f83d2" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156891415152" | jq -e '.id==156891415152 and .run_id==50833009292 and .name=="collect-production" and .head_sha=="b44e3a9fce326bcf8aba695e762462e0a41f83d2" and .status=="completed" and .conclusion=="failure" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156906457438" | jq -e '.id==156906457438 and .run_id==50839175481 and .name=="read" and .head_sha=="af62cf93b9050086ab6d0125da746affd0fa9557" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156911672279" | jq -e '.id==156911672279 and .run_id==50840663651 and .name=="native" and .head_sha=="a1443da88143850230b4d13ef64fd3c17ee676a5" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156927175903" | jq -e '.id==156927175903 and .run_id==50845060984 and .name=="price-minima" and .head_sha=="b44e3a9fce326bcf8aba695e762462e0a41f83d2" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156933105254" | jq -e '.id==156933105254 and .run_id==50845060984 and .name=="collect-production" and .head_sha=="b44e3a9fce326bcf8aba695e762462e0a41f83d2" and .status=="completed" and .conclusion=="failure" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "80297430d97d21c49f0fbea0ea67c17baabf6232" ]]
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156211765144" | jq -e '.id==156211765144 and .run_id==50625282761 and .name=="read" and .head_sha=="3a71146f6467fb8928b66b726bec66a886ad56fb" and .status=="completed" and .conclusion=="failure" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156212567499" | jq -e '.id==156212567499 and .run_id==50625551352 and .name=="read" and .head_sha=="0b92654aa75a344c26431a5bf0e3699c7ecdbd6a" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156228712456" | jq -e '.id==156228712456 and .run_id==50630739761 and .name=="read" and .head_sha=="701d212d2021e4394783b3f1d3aba4fb41811908" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156232876557" | jq -e '.id==156232876557 and .run_id==50632059623 and .name=="native" and .head_sha=="9424f1b390afb9d0d99e6373459508991be2065b" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156247995727" | jq -e '.id==156247995727 and .run_id==50636860267 and .name=="collect-production" and .head_sha=="ff0956179ca1594b040329e10271404712af1fc7" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156256950822" | jq -e '.id==156256950822 and .run_id==50639717557 and .name=="read" and .head_sha=="dde4e3c2ff64745b880119b00074fd55cc9b80db" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156257888739" | jq -e '.id==156257888739 and .run_id==50640024410 and .name=="native" and .head_sha=="4d5ef0f54e35bb45537779c8f005bfea81633d43" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156268126874" | jq -e '.id==156268126874 and .run_id==50643260742 and .name=="collect-production" and .head_sha=="ff0956179ca1594b040329e10271404712af1fc7" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156278133998" | jq -e '.id==156278133998 and .run_id==50646482872 and .name=="read" and .head_sha=="908158d4fdc0460f21a21b25aecbc36b88ae5372" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156288662155" | jq -e '.id==156288662155 and .run_id==50649838204 and .name=="read" and .head_sha=="91ec8c2650d91bbf4f47f2b964ebceeedc353162" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156293688084" | jq -e '.id==156293688084 and .run_id==50651445588 and .name=="read" and .head_sha=="643c8510baf8715bec84b8bac342c0ab233b4d69" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156296043204" | jq -e '.id==156296043204 and .run_id==50652195551 and .name=="native" and .head_sha=="4f853bbc45b75b1c2c6398cd32ad04aa59153e7c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156306268994" | jq -e '.id==156306268994 and .run_id==50655437306 and .name=="collect-production" and .head_sha=="baa28ff4cef27a9c2d54dc89f8bd0733191ee14c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156949866709" | jq -e '.id==156949866709 and .run_id==50851616957 and .name=="read" and .head_sha=="2aa27ed6c1fb951cfade3d4d57a44ba6fa966dec" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156952565844" | jq -e '.id==156952565844 and .run_id==50852380781 and .name=="native" and .head_sha=="eec682b650594676e6aea0d81ebe93cf5cac4ba8" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156968092830" | jq -e '.id==156968092830 and .run_id==50856848629 and .name=="price-minima" and .head_sha=="b44e3a9fce326bcf8aba695e762462e0a41f83d2" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156972727613" | jq -e '.id==156972727613 and .run_id==50856848629 and .name=="collect-production" and .head_sha=="b44e3a9fce326bcf8aba695e762462e0a41f83d2" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157581916816" | jq -e '.id==157581916816 and .run_id==51038958110 and .name=="native" and .head_sha=="9b7dcc7bac966225bfc3e05482ea081538ffd8c9" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157598764655" | jq -e '.id==157598764655 and .run_id==51043881765 and .name=="price-minima" and .head_sha=="82688a18e98e49146e5cf8ee4c2df5ad48a1e81c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157603566944" | jq -e '.id==157603566944 and .run_id==51043881765 and .name=="collect-production" and .head_sha=="82688a18e98e49146e5cf8ee4c2df5ad48a1e81c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157207256430" | jq -e '.id==157207256430 and .run_id==50926322669 and .name=="read" and .head_sha=="3368a193f4935c8218fe753f5b3e694e98d8c10e" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157209241563" | jq -e '.id==157209241563 and .run_id==50926920162 and .name=="install" and .head_sha=="a6d619ffdc5b5383c16473848325e0a5c5d99099" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157657804382" | jq -e '.id==157657804382 and .run_id==51061237604 and .name=="read" and .head_sha=="41b144ecf5b61c3bbf7af594a15ea23c44cb3b2f" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157702187070" | jq -e '.id==157702187070 and .run_id==51074172442 and .name=="read" and .head_sha=="2c25974e356b558034b5338a1ca582fda69c4a44" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157787729198" | jq -e '.id==157787729198 and .run_id==51098696646 and .name=="read" and .head_sha=="d34a15fae079263c9c01ccde47c951a4a5a3c182" and .status=="completed" and .conclusion=="failure" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157659679801" | jq -e '.id==157659679801 and .run_id==51061781666 and .name=="native" and .head_sha=="c7b9124d445e9ad40d85f6d8a7f089f593e33883" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157676570285" | jq -e '.id==157676570285 and .run_id==51066664556 and .name=="price-minima" and .head_sha=="a9cf17a959bbaed1311baf607e0d910f2fbfc4aa" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157681686282" | jq -e '.id==157681686282 and .run_id==51066664556 and .name=="collect-production" and .head_sha=="a9cf17a959bbaed1311baf607e0d910f2fbfc4aa" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157792062082" | jq -e '.id==157792062082 and .run_id==51099928396 and .name=="read" and .head_sha=="adbcaf6170f96fe6a051df542f40148169aa6093" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157844841704" | jq -e '.id==157844841704 and .run_id==51114929580 and .name=="read" and .head_sha=="89d62d4d01fe10e307395422c88b526668e65816" and .status=="completed" and .conclusion=="failure" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157876997202" | jq -e '.id==157876997202 and .run_id==51124053291 and .name=="read" and .head_sha=="ec25bf7f950c150070f4926f0d3ee4ad0b9af80e" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157879165751" | jq -e '.id==157879165751 and .run_id==51124670581 and .name=="install" and .head_sha=="ed829488517eeefb2f38ae17a695bac09c60854f" and .status=="completed" and .conclusion=="failure" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157884036155" | jq -e '.id==157884036155 and .run_id==51126060195 and .name=="install" and .head_sha=="b6c2acc7101447d01b61fa2c2507c5ad222de7d7" and .status=="completed" and .conclusion=="failure" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157888690158" | jq -e '.id==157888690158 and .run_id==51127384542 and .name=="install" and .head_sha=="fb9fa7cb652d848c392e27c7212f3299cf741f71" and .status=="completed" and .conclusion=="failure" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157799749288" | jq -e '.id==157799749288 and .run_id==51102116652 and .name=="native" and .head_sha=="05083e895d4c995e7e160262d99600d9270910c5" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157817768027" | jq -e '.id==157817768027 and .run_id==51107128102 and .name=="price-minima" and .head_sha=="a9cf17a959bbaed1311baf607e0d910f2fbfc4aa" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157823558082" | jq -e '.id==157823558082 and .run_id==51107128102 and .name=="collect-production" and .head_sha=="a9cf17a959bbaed1311baf607e0d910f2fbfc4aa" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          repo=pyatkoff/poisk-turov-test
+          app=pyatkoff/max-search-bot
+          gh api "repos/$repo/actions/jobs/158507566993" | jq -e '[.steps[]|select(.conclusion=="failure")|.name]==["Inspect files and compare original exports under shared locks"]' >/dev/null
+          gh api "repos/$repo/commits/09408df9c186e670594f69ed632878c33e51a208" | jq -e '(.parents|map(.sha))==["6f2a53c878a8701eaa4b5646cb22ed457e13f61d"] and ([.files[].sha]==["af8ca9f518fe2c3b404993545a5ce4739e757441"])' >/dev/null
+          gh api "repos/$repo/pulls/5636" | jq -e '.number==5636 and .merged==true and .state=="closed" and .merged_by.id==226193297 and .head.sha=="c83d25768503b1a43c837e07227c70ef02e41ed1" and .base.ref=="main" and .base.sha=="7313394532f49e6201e0e0730cf02f45a7a9b46c" and .merge_commit_sha=="5056d93d6dfdf9e0860021609c53296d931eed9c"' >/dev/null
+          gh api "repos/$repo/git/commits/5056d93d6dfdf9e0860021609c53296d931eed9c" | jq -e '.sha=="5056d93d6dfdf9e0860021609c53296d931eed9c" and .tree.sha=="e42d2733bc5b9d942b7eb5a503bbe56ddfd66bdb" and (.parents|map(.sha))==["7313394532f49e6201e0e0730cf02f45a7a9b46c","c83d25768503b1a43c837e07227c70ef02e41ed1"] and .verification.verified==true' >/dev/null
+          for id in 51308687554 51308687528; do
+            gh api "repos/$repo/actions/runs/$id" | jq -e --argjson id "$id" '.id==$id and .head_sha=="5056d93d6dfdf9e0860021609c53296d931eed9c" and .event=="push" and .head_branch=="main" and .run_attempt==1 and .actor.id==226193297 and .status=="completed" and .conclusion=="success"' >/dev/null
+          done
+          gh api "repos/$repo/actions/runs/51308687528/attempts/1/jobs?per_page=100" | jq -e '.total_count==6 and (.jobs|length)==6 and all(.jobs[];.run_id==51308687528 and .run_attempt==1 and .head_sha=="5056d93d6dfdf9e0860021609c53296d931eed9c" and .status=="completed") and (.jobs|map({key:.name,value:.conclusion})|from_entries)=={"validate":"success","validate-tours":"success","price-minima":"skipped","price-calculation":"skipped","collect-production":"skipped","tour-maintenance":"skipped"}' >/dev/null
+          gh api "repos/$repo/actions/jobs/157923058414" | jq -e '.id==157923058414 and .run_id==51137195301 and .name=="read" and .head_sha=="fc5964daafc4555e4b637b66cb4d6a335350011d" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$repo/actions/jobs/157924427348" | jq -e '.id==157924427348 and .run_id==51137591362 and .name=="install" and .head_sha=="af69c8595fc8ff442d7cfa5afd58c877bf12b08c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$repo/actions/jobs/157928578544" | jq -e '.id==157928578544 and .run_id==51138771178 and .name=="native" and .head_sha=="37b7333ce85106e7842a6bc991582340f5d69fb7" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$repo/actions/jobs/157959346598" | jq -e '.id==157959346598 and .run_id==51147553586 and .name=="price-minima" and .head_sha=="a9cf17a959bbaed1311baf607e0d910f2fbfc4aa" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$repo/actions/jobs/157966137452" | jq -e '.id==157966137452 and .run_id==51147553586 and .name=="collect-production" and .head_sha=="a9cf17a959bbaed1311baf607e0d910f2fbfc4aa" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$repo/actions/jobs/158489848993" | jq -e '.id==158489848993 and .run_id==51305158560 and .name=="bootstrap-data" and .head_sha=="7313394532f49e6201e0e0730cf02f45a7a9b46c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$repo/actions/jobs/158485119931" | jq -e '.id==158485119931 and .run_id==51303751364 and .name=="native" and .head_sha=="6f2a53c878a8701eaa4b5646cb22ed457e13f61d" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$repo/actions/jobs/158500773344" | jq -e '.id==158500773344 and .run_id==51308362990 and .name=="validate" and .head_sha=="7313394532f49e6201e0e0730cf02f45a7a9b46c" and .status=="completed" and .conclusion=="failure" and .run_attempt==1' >/dev/null
+          gh api "repos/$repo/actions/jobs/158500776809" | jq -e '.id==158500776809 and .run_id==51308362990 and .name=="validate-tours" and .head_sha=="7313394532f49e6201e0e0730cf02f45a7a9b46c" and .status=="completed" and .conclusion=="skipped" and .run_attempt==1' >/dev/null
+          gh api "repos/$repo/actions/jobs/158500887019" | jq -e '.id==158500887019 and .run_id==51308362990 and .name=="price-calculation" and .head_sha=="7313394532f49e6201e0e0730cf02f45a7a9b46c" and .status=="completed" and .conclusion=="skipped" and .run_attempt==1' >/dev/null
+          gh api "repos/$repo/actions/jobs/158500887997" | jq -e '.id==158500887997 and .run_id==51308362990 and .name=="price-minima" and .head_sha=="7313394532f49e6201e0e0730cf02f45a7a9b46c" and .status=="completed" and .conclusion=="skipped" and .run_attempt==1' >/dev/null
+          gh api "repos/$repo/actions/jobs/158500888022" | jq -e '.id==158500888022 and .run_id==51308362990 and .name=="collect-production" and .head_sha=="7313394532f49e6201e0e0730cf02f45a7a9b46c" and .status=="completed" and .conclusion=="skipped" and .run_attempt==1' >/dev/null
+          gh api "repos/$repo/actions/jobs/158500889554" | jq -e '.id==158500889554 and .run_id==51308362990 and .name=="tour-maintenance" and .head_sha=="7313394532f49e6201e0e0730cf02f45a7a9b46c" and .status=="completed" and .conclusion=="skipped" and .run_attempt==1' >/dev/null
+          gh api "repos/$repo/actions/jobs/158493091524" | jq -e '.id==158493091524 and .run_id==51306111610 and .name=="bootstrap-data" and .head_sha=="7313394532f49e6201e0e0730cf02f45a7a9b46c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$repo/actions/jobs/158501380532" | jq -e '.id==158501380532 and .run_id==51308534687 and .name=="bootstrap-data" and .head_sha=="7313394532f49e6201e0e0730cf02f45a7a9b46c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$repo/actions/jobs/158501892813" | jq -e '.id==158501892813 and .run_id==51308687554 and .name=="guard" and .head_sha=="5056d93d6dfdf9e0860021609c53296d931eed9c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$repo/actions/jobs/158501892850" | jq -e '.id==158501892850 and .run_id==51308687528 and .name=="validate" and .head_sha=="5056d93d6dfdf9e0860021609c53296d931eed9c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$repo/actions/jobs/158501893410" | jq -e '.id==158501893410 and .run_id==51308687528 and .name=="validate-tours" and .head_sha=="5056d93d6dfdf9e0860021609c53296d931eed9c" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$repo/actions/jobs/158507566993" | jq -e '.id==158507566993 and .run_id==51310338068 and .name=="read" and .head_sha=="09408df9c186e670594f69ed632878c33e51a208" and .status=="completed" and .conclusion=="failure" and .run_attempt==1' >/dev/null
+          gh api "repos/$repo/actions/jobs/158500773344" | jq -e '[.steps[]|select(.conclusion=="failure")|.name]==["Verify original PRICE receipt before the collector lock"]' >/dev/null
+          gh api "repos/$repo/actions/runs/51308362990/attempts/1/jobs?per_page=100" | jq -e '.total_count==6 and (.jobs|length)==6 and all(.jobs[];.run_id==51308362990 and .run_attempt==1 and .head_sha=="7313394532f49e6201e0e0730cf02f45a7a9b46c" and .status=="completed") and (.jobs|map({key:.name,value:[.id,.conclusion]})|from_entries)=={"validate":[158500773344,"failure"],"validate-tours":[158500776809,"skipped"],"price-calculation":[158500887019,"skipped"],"price-minima":[158500887997,"skipped"],"collect-production":[158500888022,"skipped"],"tour-maintenance":[158500889554,"skipped"]}' >/dev/null
+          [[ "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" == '80297430d97d21c49f0fbea0ea67c17baabf6232' ]]
+          [[ "$(gh api "repos/$app/git/ref/heads/main" --jq .object.sha)" == '958426eff492d103ead48848656fa7ced90bdd34' ]]
+          [[ "$(gh api "repos/$repo/actions/workflows/441222060/runs?event=push&per_page=1" --jq '.workflow_runs[0].id')" = '51422765761' ]]
+          [[ "$(gh api "repos/$repo/actions/workflows/346454799/runs?event=workflow_run&per_page=1" --jq '.workflow_runs[0].id')" = '51429133003' ]]
+          gh api "repos/pyatkoff/max-search-bot/pulls/2237" | jq -e '.number==2237 and .merged==true and .merge_commit_sha=="58462b5d71329820c2ca34f47aaa11c06af98abc" and .merged_by.id==226193297 and .head.sha=="b07c8f90f0f4262c93f812a7d48fda479d034dbc" and .base.ref=="review/price-expiry-cutoff-20261221"' >/dev/null
+          gh api "repos/pyatkoff/max-search-bot/git/commits/58462b5d71329820c2ca34f47aaa11c06af98abc" | jq -e '.sha=="58462b5d71329820c2ca34f47aaa11c06af98abc" and .tree.sha=="2985918d9183c720e11ee39d56e7739f9e1d9d19" and (.parents|map(.sha))==["e54152b1e3267ae5db303006d6e69f4861579b58","b07c8f90f0f4262c93f812a7d48fda479d034dbc"]' >/dev/null
+          gh api "repos/pyatkoff/max-search-bot/pulls/2236" | jq -e '.number==2236 and .merged==true and .merge_commit_sha=="cc3a66854a93f9e7cbe2b9e2fb2acbb9acbab021" and .merged_by.id==226193297 and .head.sha=="b4ceb9594761c104b20e66e179660c93ab62726a" and .base.ref=="main"' >/dev/null
+          gh api "repos/pyatkoff/max-search-bot/git/commits/cc3a66854a93f9e7cbe2b9e2fb2acbb9acbab021" | jq -e '.sha=="cc3a66854a93f9e7cbe2b9e2fb2acbb9acbab021" and .tree.sha=="4b1d3cbcd2f4060de67a273666814bc3f87aa92c" and (.parents|map(.sha))==["ca1258435fc8dbcb647b36bec1120f7e983918c3","b4ceb9594761c104b20e66e179660c93ab62726a"]' >/dev/null
+          gh api "repos/pyatkoff/max-search-bot/pulls/2234" | jq -e '.number==2234 and .merged==true and .merge_commit_sha=="a21695dbe7449a5042a558f8f9c22fd4bbcd97b5" and .merged_by.id==226193297 and .head.sha=="3173ab941a1fb2ebd57911cf65a45bf4dec38950" and .base.ref=="main"' >/dev/null
+          gh api "repos/pyatkoff/max-search-bot/git/commits/a21695dbe7449a5042a558f8f9c22fd4bbcd97b5" | jq -e '.sha=="a21695dbe7449a5042a558f8f9c22fd4bbcd97b5" and .tree.sha=="e861cc3b0da5f95b646e00965b7f5cb4af9a5028" and (.parents|map(.sha))==["cc3a66854a93f9e7cbe2b9e2fb2acbb9acbab021","3173ab941a1fb2ebd57911cf65a45bf4dec38950"]' >/dev/null
+          gh api "repos/pyatkoff/max-search-bot/pulls/2242" | jq -e '.number==2242 and .merged==true and .merge_commit_sha=="55cbf78a48e5609b622bf61dd83b76ff486e411d" and .merged_by.id==226193297 and .head.sha=="20842fd22d88202e9165fb5630c7ebbdc482c45d" and .base.ref=="main"' >/dev/null
+          gh api "repos/pyatkoff/max-search-bot/git/commits/55cbf78a48e5609b622bf61dd83b76ff486e411d" | jq -e '.sha=="55cbf78a48e5609b622bf61dd83b76ff486e411d" and .tree.sha=="7f53deb37316606d920fe4113fece49e216f7f6f" and (.parents|map(.sha))==["374ccf1fc2073cef0b4cd1ce0a106a204f5ac47e","20842fd22d88202e9165fb5630c7ebbdc482c45d"]' >/dev/null
+          gh api "repos/pyatkoff/poisk-turov-test/pulls/5637" | jq -e '.number==5637 and .merged==true and .merge_commit_sha=="c90a352ccedfc0de474d8b893536534e5fc73a9a" and .merged_by.id==226193297 and .head.sha=="74d3200d12cf28efe463066c660dff484a7930c4" and .base.ref=="main"' >/dev/null
+          gh api "repos/pyatkoff/poisk-turov-test/git/commits/c90a352ccedfc0de474d8b893536534e5fc73a9a" | jq -e '.sha=="c90a352ccedfc0de474d8b893536534e5fc73a9a" and .tree.sha=="474366c9308127ac88b75fa44c063b1e55c1b384" and (.parents|map(.sha))==["5056d93d6dfdf9e0860021609c53296d931eed9c","74d3200d12cf28efe463066c660dff484a7930c4"]' >/dev/null
+          gh api "repos/pyatkoff/poisk-turov-test/pulls/5638" | jq -e '.number==5638 and .merged==true and .merge_commit_sha=="e3c1c57cf2f8f1be9c23bb5f05eb2bf86a953c27" and .merged_by.id==226193297 and .head.sha=="9f9b5a435440a58d7bccd45d911a0595398ab182" and .base.ref=="main"' >/dev/null
+          gh api "repos/pyatkoff/poisk-turov-test/git/commits/e3c1c57cf2f8f1be9c23bb5f05eb2bf86a953c27" | jq -e '.sha=="e3c1c57cf2f8f1be9c23bb5f05eb2bf86a953c27" and .tree.sha=="f3d869fee2dd9f5d4b80415dbe5eeb169741ddb0" and (.parents|map(.sha))==["c90a352ccedfc0de474d8b893536534e5fc73a9a","9f9b5a435440a58d7bccd45d911a0595398ab182"]' >/dev/null
+          reads=()
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51314006937" | jq -e '.id==51314006937 and .workflow_id==465299737 and .status=="completed" and .event=="push" and .head_sha=="eb7482985c8d9e044bae79a5933a58d287fc6625" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51314006937/attempts/1/jobs?per_page=100" | jq -e '.total_count==1 and (.jobs|length)==1 and all(.jobs[];.run_id==51314006937 and .head_sha=="eb7482985c8d9e044bae79a5933a58d287fc6625" and .run_attempt==1 and .status=="completed") and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158520191955":["install","success"]}' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51315121912" | jq -e '.id==51315121912 and .workflow_id==441222060 and .status=="completed" and .event=="push" and .head_sha=="77835b755358e5b29b662060d166bc8d3393c2a9" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51315121912/attempts/1/jobs?per_page=100" | jq -e '.total_count==1 and (.jobs|length)==1 and all(.jobs[];.run_id==51315121912 and .head_sha=="77835b755358e5b29b662060d166bc8d3393c2a9" and .run_attempt==1 and .status=="completed") and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158523988357":["native","success"]}' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51319815007" | jq -e '.id==51319815007 and .workflow_id==346454799 and .status=="completed" and .event=="workflow_run" and .head_sha=="5056d93d6dfdf9e0860021609c53296d931eed9c" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51319815007/attempts/1/jobs?per_page=100" | jq -e '.total_count==6 and (.jobs|length)==6 and all(.jobs[];.run_id==51319815007 and .head_sha=="5056d93d6dfdf9e0860021609c53296d931eed9c" and .run_attempt==1 and .status=="completed") and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158539873437":["validate","success"],"158539875470":["validate-tours","skipped"],"158540041265":["price-minima","success"],"158540043392":["price-calculation","skipped"],"158540046573":["tour-maintenance","skipped"],"158544740432":["collect-production","success"]}' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/max-search-bot/actions/runs/51376109032" | jq -e '.id==51376109032 and .workflow_id==340734782 and .status=="completed" and .event=="push" and .head_sha=="55cbf78a48e5609b622bf61dd83b76ff486e411d" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/max-search-bot/actions/runs/51376109032/attempts/1/jobs?per_page=100" | jq -e '.total_count==6 and (.jobs|length)==6 and all(.jobs[];.run_id==51376109032 and .head_sha=="55cbf78a48e5609b622bf61dd83b76ff486e411d" and .run_attempt==1 and .status=="completed") and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158733397797":["verify-syntax","success"],"158734354628":["verify-inventory","success"],"158734354639":["verify / application","success"],"158734355320":["verify / diagnostics","success"],"158740065332":["deploy","success"],"158742137818":["verify","success"]}' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/pyatkoff/max-search-bot/actions/runs/51378924425" | jq -e '.id==51378924425 and .workflow_id==404979772 and .status=="completed" and .event=="workflow_run" and .head_sha=="55cbf78a48e5609b622bf61dd83b76ff486e411d" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/max-search-bot/actions/runs/51378924425/attempts/1/jobs?per_page=100" | jq -e '.total_count==3 and (.jobs|length)==3 and all(.jobs[];.run_id==51378924425 and .head_sha=="55cbf78a48e5609b622bf61dd83b76ff486e411d" and .run_attempt==1 and .status=="completed") and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158743238526":["release-slot","success"],"158743240943":["configure","skipped"],"158743242317":["release-slot-recovery","skipped"]}' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51337899870" | jq -e '.id==51337899870 and .workflow_id==346454799 and .status=="completed" and .event=="pull_request" and .head_sha=="9f9b5a435440a58d7bccd45d911a0595398ab182" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51337899870/attempts/1/jobs?per_page=100" | jq -e '.total_count==7 and (.jobs|length)==7 and all(.jobs[];.run_id==51337899870 and .head_sha=="9f9b5a435440a58d7bccd45d911a0595398ab182" and .run_attempt==1 and .status=="completed") and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158601441746":["validate-tours","success"],"158601442180":["validate","success"],"158604626363":["price-minima","skipped"],"158604627022":["collect-production","skipped"],"158604627111":["price-calculation","skipped"],"158604627672":["tour-maintenance","skipped"],"158604630237":["telegram-verification","skipped"]}' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51337899749" | jq -e '.id==51337899749 and .workflow_id==343527001 and .status=="completed" and .event=="pull_request" and .head_sha=="9f9b5a435440a58d7bccd45d911a0595398ab182" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51337899749/attempts/1/jobs?per_page=100" | jq -e '.total_count==1 and (.jobs|length)==1 and all(.jobs[];.run_id==51337899749 and .head_sha=="9f9b5a435440a58d7bccd45d911a0595398ab182" and .run_attempt==1 and .status=="completed") and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158601440302":["guard","success"]}' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51349142951" | jq -e '.id==51349142951 and .workflow_id==343527001 and .status=="completed" and .event=="push" and .head_sha=="e3c1c57cf2f8f1be9c23bb5f05eb2bf86a953c27" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51349142951/attempts/1/jobs?per_page=100" | jq -e '.total_count==1 and (.jobs|length)==1 and all(.jobs[];.run_id==51349142951 and .head_sha=="e3c1c57cf2f8f1be9c23bb5f05eb2bf86a953c27" and .run_attempt==1 and .status=="completed") and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158639924561":["guard","success"]}' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51349142867" | jq -e '.id==51349142867 and .workflow_id==346454799 and .status=="completed" and .event=="push" and .head_sha=="e3c1c57cf2f8f1be9c23bb5f05eb2bf86a953c27" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51349142867/attempts/1/jobs?per_page=100" | jq -e '.total_count==7 and (.jobs|length)==7 and all(.jobs[];.run_id==51349142867 and .head_sha=="e3c1c57cf2f8f1be9c23bb5f05eb2bf86a953c27" and .run_attempt==1 and .status=="completed") and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158639924383":["validate-tours","success"],"158639925005":["validate","success"],"158642981218":["price-minima","skipped"],"158642981855":["tour-maintenance","skipped"],"158642982308":["price-calculation","skipped"],"158642982830":["collect-production","skipped"],"158642983927":["telegram-verification","skipped"]}' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/max-search-bot/actions/runs/51335685752" | jq -e '.id==51335685752 and .workflow_id==348353174 and .status=="completed" and .event=="push" and .head_sha=="b07c8f90f0f4262c93f812a7d48fda479d034dbc" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/max-search-bot/actions/runs/51335685752/attempts/1/jobs?per_page=100" | jq -e '.total_count==2 and (.jobs|length)==2 and all(.jobs[];.run_id==51335685752 and .head_sha=="b07c8f90f0f4262c93f812a7d48fda479d034dbc" and .run_attempt==1 and .status=="completed") and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158593867090":["guard","success"],"158593867525":["price-receipts","success"]}' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51334735887" | jq -e '.id==51334735887 and .workflow_id==441222060 and .status=="completed" and .event=="push" and .head_sha=="958a977bb2f025da9fe13cb62d9bc25e8a18e306" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51334735887/attempts/1/jobs?per_page=100" | jq -e '.total_count==1 and (.jobs|length)==1 and all(.jobs[];.run_id==51334735887 and .head_sha=="958a977bb2f025da9fe13cb62d9bc25e8a18e306" and .run_attempt==1 and .status=="completed") and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158590635357":["native","success"]}' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51342507127" | jq -e '.id==51342507127 and .workflow_id==346454799 and .status=="completed" and .event=="workflow_run" and .head_sha=="c90a352ccedfc0de474d8b893536534e5fc73a9a" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51342507127/attempts/1/jobs?per_page=100" | jq -e '.total_count==6 and (.jobs|length)==6 and all(.jobs[];.run_id==51342507127 and .head_sha=="c90a352ccedfc0de474d8b893536534e5fc73a9a" and .run_attempt==1 and .status=="completed") and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158617093603":["validate","success"],"158617097318":["validate-tours","skipped"],"158617245341":["price-minima","success"],"158617248557":["price-calculation","skipped"],"158617249321":["tour-maintenance","skipped"],"158622174091":["collect-production","success"]}' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51355760466" | jq -e '.id==51355760466 and .workflow_id==422671093 and .status=="completed" and .event=="push" and .head_sha=="22e45ccb6261b2ac6fee87d17c38e06d120388bf" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51355760466/attempts/1/jobs?per_page=100" | jq -e '.total_count==1 and (.jobs|length)==1 and all(.jobs[];.run_id==51355760466 and .head_sha=="22e45ccb6261b2ac6fee87d17c38e06d120388bf" and .run_attempt==1 and .status=="completed") and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158662741731":["native","success"]}' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51356835150" | jq -e '.id==51356835150 and .workflow_id==465560759 and .status=="completed" and .event=="push" and .head_sha=="ab105c4992e8c1d919a365dd371a5de07d10a322" and .conclusion=="failure" and .run_attempt==1 and .actor.id==226193297' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51356835150/attempts/1/jobs?per_page=100" | jq -e '.total_count==1 and (.jobs|length)==1 and all(.jobs[];.run_id==51356835150 and .head_sha=="ab105c4992e8c1d919a365dd371a5de07d10a322" and .run_attempt==1 and .status=="completed") and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158666470392":["read","failure"]}' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51357713568" | jq -e '.id==51357713568 and .workflow_id==465566195 and .status=="completed" and .event=="push" and .head_sha=="718e504039d27d110fb8c55f8e141ad51d237a90" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51357713568/attempts/1/jobs?per_page=100" | jq -e '.total_count==1 and (.jobs|length)==1 and all(.jobs[];.run_id==51357713568 and .head_sha=="718e504039d27d110fb8c55f8e141ad51d237a90" and .run_attempt==1 and .status=="completed") and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158669503355":["read","success"]}' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51359315754" | jq -e '.id==51359315754 and .workflow_id==465575699 and .status=="completed" and .event=="push" and .head_sha=="1ed08a7f4dea820672422c9122b0edd71bd28285" and .conclusion=="failure" and .run_attempt==1 and .actor.id==226193297' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51359315754/attempts/1/jobs?per_page=100" | jq -e '.total_count==1 and (.jobs|length)==1 and all(.jobs[];.run_id==51359315754 and .head_sha=="1ed08a7f4dea820672422c9122b0edd71bd28285" and .run_attempt==1 and .status=="completed") and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158675092842":["install","failure"]}' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51360928551" | jq -e '.id==51360928551 and .workflow_id==465585706 and .status=="completed" and .event=="push" and .head_sha=="a3642d07032cba833da4ad6184e308dbc95a4d42" and .conclusion=="failure" and .run_attempt==1 and .actor.id==226193297' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51360928551/attempts/1/jobs?per_page=100" | jq -e '.total_count==1 and (.jobs|length)==1 and all(.jobs[];.run_id==51360928551 and .head_sha=="a3642d07032cba833da4ad6184e308dbc95a4d42" and .run_attempt==1 and .status=="completed") and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158680700081":["install","failure"]}' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51362630449" | jq -e '.id==51362630449 and .workflow_id==441222060 and .status=="completed" and .event=="push" and .head_sha=="ae49cf1cbf6c4e754e2cce984ec991b8cb4abe78" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51362630449/attempts/1/jobs?per_page=100" | jq -e '.total_count==1 and (.jobs|length)==1 and all(.jobs[];.run_id==51362630449 and .head_sha=="ae49cf1cbf6c4e754e2cce984ec991b8cb4abe78" and .run_attempt==1 and .status=="completed") and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158686649357":["native","success"]}' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51367245877" | jq -e '.id==51367245877 and .workflow_id==346454799 and .status=="completed" and .event=="workflow_run" and .head_sha=="e3c1c57cf2f8f1be9c23bb5f05eb2bf86a953c27" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51367245877/attempts/1/jobs?per_page=100" | jq -e '.total_count==7 and (.jobs|length)==7 and all(.jobs[];.run_id==51367245877 and .head_sha=="e3c1c57cf2f8f1be9c23bb5f05eb2bf86a953c27" and .run_attempt==1 and .status=="completed") and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158702547408":["validate","success"],"158702550210":["validate-tours","skipped"],"158702731376":["price-minima","success"],"158702733272":["price-calculation","skipped"],"158702736393":["tour-maintenance","skipped"],"158707939280":["collect-production","success"],"158727287854":["telegram-verification","skipped"]}' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51381861827" | jq -e '.id==51381861827 and .workflow_id==346454799 and .status=="completed" and .event=="schedule" and .head_sha=="e3c1c57cf2f8f1be9c23bb5f05eb2bf86a953c27" and .conclusion=="failure" and .run_attempt==1 and .actor.id==226193297' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51381861827/attempts/1/jobs?per_page=100" | jq -e '.total_count==7 and (.jobs|length)==7 and all(.jobs[];.run_id==51381861827 and .head_sha=="e3c1c57cf2f8f1be9c23bb5f05eb2bf86a953c27" and .run_attempt==1 and .status=="completed") and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158753448756":["validate","success"],"158753449323":["validate-tours","success"],"158753598730":["price-calculation","success"],"158753602360":["price-minima","skipped"],"158753603334":["collect-production","skipped"],"158753604541":["telegram-verification","skipped"],"158753855533":["tour-maintenance","failure"]}' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51378207354" | jq -e '.id==51378207354 and .workflow_id==422671093 and .status=="completed" and .event=="push" and .head_sha=="08466de1d4e4ad3d14be45f1f4c064d9fc6e2fc4" and .conclusion=="success" and .run_attempt==1 and .actor.id==226193297' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51378207354/attempts/1/jobs?per_page=100" | jq -e '.total_count==1 and (.jobs|length)==1 and all(.jobs[];.run_id==51378207354 and .head_sha=="08466de1d4e4ad3d14be45f1f4c064d9fc6e2fc4" and .run_attempt==1 and .status=="completed") and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158740729142":["native","success"]}' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/max-search-bot/actions/runs/51400095496" | jq -e '.id==51400095496 and .workflow_id==340734782 and .actor.id==226193297 and .triggering_actor.id==226193297 and .run_attempt==1 and .head_sha=="958426eff492d103ead48848656fa7ced90bdd34" and .event=="push" and .conclusion=="success"' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/max-search-bot/actions/runs/51400095496/attempts/1/jobs?per_page=100" | jq -e '.total_count==6 and (.jobs|length)==6 and all(.jobs[];.run_id==51400095496 and .head_sha=="958426eff492d103ead48848656fa7ced90bdd34" and .run_attempt==1) and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158816882309":["verify-syntax","success"],"158817899294":["verify / diagnostics","success"],"158817899396":["verify-inventory","success"],"158817899447":["verify / application","success"],"158822826111":["deploy","success"],"158824731138":["verify","success"]}' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/pyatkoff/max-search-bot/actions/runs/51402817813" | jq -e '.id==51402817813 and .workflow_id==349298737 and .actor.id==226193297 and .triggering_actor.id==226193297 and .run_attempt==1 and .head_sha=="958426eff492d103ead48848656fa7ced90bdd34" and .event=="workflow_run" and .conclusion=="success"' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/max-search-bot/actions/runs/51402817813/attempts/1/jobs?per_page=100" | jq -e '.total_count==1 and (.jobs|length)==1 and all(.jobs[];.run_id==51402817813 and .head_sha=="958426eff492d103ead48848656fa7ced90bdd34" and .run_attempt==1) and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158826367496":["strict-tls-preflight","success"]}' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/max-search-bot/actions/runs/51385373750" | jq -e '.id==51385373750 and .workflow_id==348353174 and .actor.id==226193297 and .triggering_actor.id==226193297 and .run_attempt==1 and .head_sha=="1ac32375e31c6a4b778b8ec9e366230fad467c66" and .event=="push" and .conclusion=="success"' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/max-search-bot/actions/runs/51385373750/attempts/1/jobs?per_page=100" | jq -e '.total_count==2 and (.jobs|length)==2 and all(.jobs[];.run_id==51385373750 and .head_sha=="1ac32375e31c6a4b778b8ec9e366230fad467c66" and .run_attempt==1) and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158765668885":["price-receipts","success"],"158765669345":["guard","success"]}' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/pyatkoff/max-search-bot/actions/runs/51404803201" | jq -e '.id==51404803201 and .workflow_id==348353174 and .actor.id==226193297 and .triggering_actor.id==226193297 and .run_attempt==1 and .head_sha=="e6f2cea08be5ae8da22aa3d7ff6085355910a05f" and .event=="push" and .conclusion=="success"' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/max-search-bot/actions/runs/51404803201/attempts/1/jobs?per_page=100" | jq -e '.total_count==2 and (.jobs|length)==2 and all(.jobs[];.run_id==51404803201 and .head_sha=="e6f2cea08be5ae8da22aa3d7ff6085355910a05f" and .run_attempt==1) and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158833283177":["price-receipts","success"],"158833283743":["guard","success"]}' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51383341993" | jq -e '.id==51383341993 and .workflow_id==465714757 and .actor.id==226193297 and .triggering_actor.id==226193297 and .run_attempt==1 and .head_sha=="2ed3abbcac683dc136eea4f2bac7b7b23ee6b8d0" and .event=="push" and .conclusion=="success"' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51383341993/attempts/1/jobs?per_page=100" | jq -e '.total_count==1 and (.jobs|length)==1 and all(.jobs[];.run_id==51383341993 and .head_sha=="2ed3abbcac683dc136eea4f2bac7b7b23ee6b8d0" and .run_attempt==1) and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158758583600":["read","success"]}' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51383993848" | jq -e '.id==51383993848 and .workflow_id==465718918 and .actor.id==226193297 and .triggering_actor.id==226193297 and .run_attempt==1 and .head_sha=="1756be5540d690bf8e7ad5f861d3b1cde5e9aae0" and .event=="push" and .conclusion=="success"' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51383993848/attempts/1/jobs?per_page=100" | jq -e '.total_count==1 and (.jobs|length)==1 and all(.jobs[];.run_id==51383993848 and .head_sha=="1756be5540d690bf8e7ad5f861d3b1cde5e9aae0" and .run_attempt==1) and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158760854301":["install","success"]}' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51385644451" | jq -e '.id==51385644451 and .workflow_id==441222060 and .actor.id==226193297 and .triggering_actor.id==226193297 and .run_attempt==1 and .head_sha=="ce196d6ef1bb476a6774c5687435b0eaa57f4168" and .event=="push" and .conclusion=="success"' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51385644451/attempts/1/jobs?per_page=100" | jq -e '.total_count==1 and (.jobs|length)==1 and all(.jobs[];.run_id==51385644451 and .head_sha=="ce196d6ef1bb476a6774c5687435b0eaa57f4168" and .run_attempt==1) and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158766601003":["native","success"]}' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51392879803" | jq -e '.id==51392879803 and .workflow_id==346454799 and .actor.id==226193297 and .triggering_actor.id==226193297 and .run_attempt==1 and .head_sha=="e3c1c57cf2f8f1be9c23bb5f05eb2bf86a953c27" and .event=="workflow_run" and .conclusion=="success"' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51392879803/attempts/1/jobs?per_page=100" | jq -e '.total_count==7 and (.jobs|length)==7 and all(.jobs[];.run_id==51392879803 and .head_sha=="e3c1c57cf2f8f1be9c23bb5f05eb2bf86a953c27" and .run_attempt==1) and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158791839555":["validate","success"],"158791843533":["validate-tours","skipped"],"158791995909":["price-minima","success"],"158791999395":["price-calculation","skipped"],"158792000237":["tour-maintenance","skipped"],"158797208946":["collect-production","success"],"158812148733":["telegram-verification","success"]}' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51385668229" | jq -e '.id==51385668229 and .workflow_id==343527001 and .actor.id==226193297 and .triggering_actor.id==226193297 and .run_attempt==1 and .head_sha=="79efdd347c2093438754165bdf33aeac5a4c1de9" and .event=="pull_request" and .conclusion=="success"' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51385668229/attempts/1/jobs?per_page=100" | jq -e '.total_count==1 and (.jobs|length)==1 and all(.jobs[];.run_id==51385668229 and .head_sha=="79efdd347c2093438754165bdf33aeac5a4c1de9" and .run_attempt==1) and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158766685545":["guard","success"]}' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51385668129" | jq -e '.id==51385668129 and .workflow_id==346454799 and .actor.id==226193297 and .triggering_actor.id==226193297 and .run_attempt==1 and .head_sha=="79efdd347c2093438754165bdf33aeac5a4c1de9" and .event=="pull_request" and .conclusion=="success"' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51385668129/attempts/1/jobs?per_page=100" | jq -e '.total_count==7 and (.jobs|length)==7 and all(.jobs[];.run_id==51385668129 and .head_sha=="79efdd347c2093438754165bdf33aeac5a4c1de9" and .run_attempt==1) and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158766685286":["validate-tours","success"],"158766685913":["validate","success"],"158770473306":["price-minima","skipped"],"158770473646":["price-calculation","skipped"],"158770475330":["collect-production","skipped"],"158770476004":["tour-maintenance","skipped"],"158770478218":["telegram-verification","skipped"]}' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51400970204" | jq -e '.id==51400970204 and .workflow_id==441222060 and .actor.id==226193297 and .triggering_actor.id==226193297 and .run_attempt==1 and .head_sha=="70a35501beb47ad7a7367047dfe1b8c9abf7340e" and .event=="push" and .conclusion=="success"' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51400970204/attempts/1/jobs?per_page=100" | jq -e '.total_count==1 and (.jobs|length)==1 and all(.jobs[];.run_id==51400970204 and .head_sha=="70a35501beb47ad7a7367047dfe1b8c9abf7340e" and .run_attempt==1) and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158819947790":["native","success"]}' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51405195924" | jq -e '.id==51405195924 and .workflow_id==346454799 and .actor.id==226193297 and .triggering_actor.id==226193297 and .run_attempt==1 and .head_sha=="e3c1c57cf2f8f1be9c23bb5f05eb2bf86a953c27" and .event=="workflow_run" and .conclusion=="success"' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51405195924/attempts/1/jobs?per_page=100" | jq -e '.total_count==7 and (.jobs|length)==7 and all(.jobs[];.run_id==51405195924 and .head_sha=="e3c1c57cf2f8f1be9c23bb5f05eb2bf86a953c27" and .run_attempt==1) and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158834682025":["validate","success"],"158834685471":["validate-tours","skipped"],"158834851322":["price-minima","success"],"158834854915":["price-calculation","skipped"],"158834856666":["tour-maintenance","skipped"],"158840686818":["collect-production","success"],"158846539996":["telegram-verification","success"]}' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51410040764" | jq -e '.id==51410040764 and .workflow_id==343527001 and .actor.id==226193297 and .triggering_actor.id==226193297 and .run_attempt==1 and .head_sha=="80297430d97d21c49f0fbea0ea67c17baabf6232" and .event=="push" and .conclusion=="success"' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51410040764/attempts/1/jobs?per_page=100" | jq -e '.total_count==1 and (.jobs|length)==1 and all(.jobs[];.run_id==51410040764 and .head_sha=="80297430d97d21c49f0fbea0ea67c17baabf6232" and .run_attempt==1) and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158851521515":["guard","success"]}' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51410040613" | jq -e '.id==51410040613 and .workflow_id==346454799 and .actor.id==226193297 and .triggering_actor.id==226193297 and .run_attempt==1 and .head_sha=="80297430d97d21c49f0fbea0ea67c17baabf6232" and .event=="push" and .conclusion=="success"' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51410040613/attempts/1/jobs?per_page=100" | jq -e '.total_count==7 and (.jobs|length)==7 and all(.jobs[];.run_id==51410040613 and .head_sha=="80297430d97d21c49f0fbea0ea67c17baabf6232" and .run_attempt==1) and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158851520990":["validate-tours","success"],"158851521749":["validate","success"],"158854713069":["price-calculation","skipped"],"158854713984":["price-minima","skipped"],"158854714650":["tour-maintenance","skipped"],"158854715217":["collect-production","skipped"],"158854716393":["telegram-verification","skipped"]}' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51411132381" | jq -e '.id==51411132381 and .workflow_id==441222060 and .actor.id==226193297 and .triggering_actor.id==226193297 and .run_attempt==1 and .head_sha=="34acbe5daf7b4a4b41227924b4fc9d1f18d8087f" and .event=="push" and .conclusion=="success"' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51411132381/attempts/1/jobs?per_page=100" | jq -e '.total_count==1 and (.jobs|length)==1 and all(.jobs[];.run_id==51411132381 and .head_sha=="34acbe5daf7b4a4b41227924b4fc9d1f18d8087f" and .run_attempt==1) and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158855292950":["native","success"]}' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          reads=()
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51417417905" | jq -e '.id==51417417905 and .workflow_id==346454799 and .actor.id==226193297 and .triggering_actor.id==226193297 and .run_attempt==1 and .head_sha=="80297430d97d21c49f0fbea0ea67c17baabf6232" and .event=="workflow_run" and .conclusion=="success"' >/dev/null ) & reads+=("$!")
+          ( set -eo pipefail; gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51417417905/attempts/1/jobs?per_page=100" | jq -e '.total_count==7 and (.jobs|length)==7 and all(.jobs[];.run_id==51417417905 and .head_sha=="80297430d97d21c49f0fbea0ea67c17baabf6232" and .run_attempt==1) and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158876940434":["validate","success"],"158876943974":["validate-tours","skipped"],"158877341318":["price-minima","success"],"158877344762":["price-calculation","skipped"],"158877345477":["tour-maintenance","skipped"],"158882573766":["collect-production","success"],"158884463306":["telegram-verification","success"]}' >/dev/null ) & reads+=("$!")
+          failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
+          gh api "repos/$app/pulls/2239" | jq -e '.number==2239 and .merged==true and .merge_commit_sha=="e6f2cea08be5ae8da22aa3d7ff6085355910a05f" and .user.id==226193297 and .merged_by.id==226193297 and .head.sha=="1ac32375e31c6a4b778b8ec9e366230fad467c66" and .base.sha=="58462b5d71329820c2ca34f47aaa11c06af98abc"' >/dev/null
+          gh api "repos/$repo/pulls/5639" | jq -e '.number==5639 and .merged==true and .merge_commit_sha=="80297430d97d21c49f0fbea0ea67c17baabf6232" and .user.id==226193297 and .merged_by.id==226193297 and .head.sha=="79efdd347c2093438754165bdf33aeac5a4c1de9" and .base.sha=="e3c1c57cf2f8f1be9c23bb5f05eb2bf86a953c27"' >/dev/null
+          gh api "repos/$app/issues/comments/7336465222" | jq -ej '. | select(.updated_at=="2026-12-23T18:16:12Z" and .user.id==226193297) | .body' | sha256sum | grep -q '^7aec3e5eba2a102361ccf68acda316a04f8a7e7c4bc52253000dba132e66c033 '
+          gh api "repos/$app/issues/comments/7029866773" | jq -e '.user.id==226193297 and (.body|fromjson|.state=="FEED55_PERMIT_NONE")' >/dev/null
+          gh api "repos/$app/issues/comments/6930365076" | jq -e '.user.id==226193297 and .body=="PR2244: установлено, выпуск свободен"' >/dev/null
+          gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51420969697" | jq -e '.id==51420969697 and .workflow_id==465926267 and .actor.id==226193297 and .triggering_actor.id==226193297 and .run_attempt==1 and .head_sha=="34ec74691250d08f87dae026760e7b6ea1f28ce3" and .event=="push" and .conclusion=="success"' >/dev/null
+          gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51420969697/attempts/1/jobs?per_page=100" | jq -e '.total_count==1 and (.jobs|length)==1 and all(.jobs[];.run_id==51420969697 and .head_sha=="34ec74691250d08f87dae026760e7b6ea1f28ce3" and .run_attempt==1) and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158889174967":["read","success"]}' >/dev/null
+          gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51421461391" | jq -e '.id==51421461391 and .workflow_id==465928731 and .actor.id==226193297 and .triggering_actor.id==226193297 and .run_attempt==1 and .head_sha=="fc01669e841c8555cf01fad1468da335f54ab934" and .event=="push" and .conclusion=="success"' >/dev/null
+          gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51421461391/attempts/1/jobs?per_page=100" | jq -e '.total_count==1 and (.jobs|length)==1 and all(.jobs[];.run_id==51421461391 and .head_sha=="fc01669e841c8555cf01fad1468da335f54ab934" and .run_attempt==1) and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158890873785":["install","success"]}' >/dev/null
+          gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51422765761" | jq -e '.id==51422765761 and .workflow_id==441222060 and .actor.id==226193297 and .triggering_actor.id==226193297 and .run_attempt==1 and .head_sha=="249b64700204c5c7cb1951918fb382ded91da01b" and .event=="push" and .conclusion=="success"' >/dev/null
+          gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51422765761/attempts/1/jobs?per_page=100" | jq -e '.total_count==1 and (.jobs|length)==1 and all(.jobs[];.run_id==51422765761 and .head_sha=="249b64700204c5c7cb1951918fb382ded91da01b" and .run_attempt==1) and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158895316633":["native","success"]}' >/dev/null
+          gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51429133003" | jq -e '.id==51429133003 and .workflow_id==346454799 and .actor.id==226193297 and .triggering_actor.id==226193297 and .run_attempt==1 and .head_sha=="80297430d97d21c49f0fbea0ea67c17baabf6232" and .event=="workflow_run" and .conclusion=="success"' >/dev/null
+          gh api "repos/pyatkoff/poisk-turov-test/actions/runs/51429133003/attempts/1/jobs?per_page=100" | jq -e '.total_count==7 and (.jobs|length)==7 and all(.jobs[];.run_id==51429133003 and .head_sha=="80297430d97d21c49f0fbea0ea67c17baabf6232" and .run_attempt==1) and (.jobs|map({key:(.id|tostring),value:[.name,.conclusion]})|from_entries)=={"158917138477":["validate","success"],"158917141061":["validate-tours","skipped"],"158917300465":["price-minima","success"],"158917302880":["price-calculation","skipped"],"158917305204":["tour-maintenance","skipped"],"158921999638":["collect-production","success"],"158926497746":["telegram-verification","success"]}' >/dev/null
+          for status in in_progress queued waiting pending requested; do
+            for wf in 441222060 346454799 346154114; do
+              gh api "repos/$repo/actions/workflows/$wf/runs?status=$status&per_page=5" | jq -e '.total_count == 0' >/dev/null
+            done
+            gh api "repos/$app/actions/workflows/deploy.yml/runs?status=$status&per_page=5" | jq -e '.total_count == 0' >/dev/null
+          done
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)" == "$GITHUB_SHA" ]]
+      - name: Prepare unchanged server connection and host pin
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER'];assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35);matches=[]
+          for line in scan.stdout.splitlines():
+            f=line.split()
+            if len(f)<3 or f[0].startswith('#'):continue
+            try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+            except Exception:continue
+            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY
+
+      - name: Inspect files and compare original exports under shared locks
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          source_file="$RUNNER_TEMP/price-dec11-original.php"
+          cat > "$source_file" <<'EXACT_PHP'
+          <?php
+          declare(strict_types=1);
+          // Verify exact signed-off bytes without invoking the publisher.
+          function ensurePrice(bool $ok, string $reason): void {
+              if (!$ok) throw new RuntimeException($reason);
+          }
+          function priceGit(string $app, array $args): string {
+              $cmd = array_merge(['git','-c','core.fsmonitor=false','-c','core.untrackedCache=false','-C',$app], $args);
+              exec('GIT_OPTIONAL_LOCKS=0 '.implode(' ', array_map('escapeshellarg',$cmd)).' 2>/dev/null', $lines, $code);
+              ensurePrice($code === 0, 'app_git_failed');
+              return implode("\n", $lines);
+          }
+          const OPS='/var/www/anytoour/data/channel-post-operations';
+          function requireRead(bool $condition, string $reason): void
+          {
+              if (!$condition) {
+                  throw new RuntimeException($reason);
+              }
+          }
+
+          function readJournalEnd(string $path, int $bound, array &$locks, ?int $expectedBytes = null, bool $tailOnly = false): array
+          {
+              requireRead(realpath($path) === $path && !is_link($path) && is_file($path), 'journal_path_changed');
+              $file = fopen($path, 'rb');
+              requireRead(is_resource($file), 'journal_open_refused');
+              $locks[] = $file;
+              requireRead(flock($file, LOCK_SH | LOCK_NB), 'journal_busy');
+              $before = fstat($file);
+              $named = lstat($path);
+              requireRead(is_array($before) && is_array($named) && $before['size'] > 0, 'journal_stat_invalid');
+              requireRead($tailOnly || ($expectedBytes === null ? $before['size'] <= $bound : $before['size'] === $expectedBytes), 'journal_size_changed');
+              $offset = max(0, $before['size'] - $bound);
+              requireRead(fseek($file, $offset) === 0, 'journal_seek_failed');
+              $raw = stream_get_contents($file, $bound + 1);
+              requireRead(is_string($raw) && strlen($raw) === $before['size'] - $offset && str_ends_with($raw, "\n"), 'journal_read_incomplete');
+              clearstatcache(true, $path);
+              $after = fstat($file);
+              $namedAfter = lstat($path);
+              foreach (['dev', 'ino', 'size', 'mtime', 'ctime'] as $field) {
+                  requireRead(($after[$field] ?? null) === $before[$field] && ($named[$field] ?? null) === $before[$field]
+                      && ($namedAfter[$field] ?? null) === $before[$field], 'journal_identity_changed');
+              }
+              $withoutNewline = substr($raw, 0, -1);
+              $lastSeparator = strrpos($withoutNewline, "\n");
+              requireRead($offset === 0 || $lastSeparator !== false, 'journal_line_exceeds_bound');
+              $lastLine = substr($withoutNewline, $lastSeparator === false ? 0 : $lastSeparator + 1);
+              $state = json_decode($lastLine, true, 64, JSON_THROW_ON_ERROR);
+              requireRead(is_array($state), 'journal_record_invalid');
+              return ['record' => $state, 'tail_sha256' => hash('sha256', $lastLine . "\n"), 'read_sha256' => hash('sha256', $raw)];
+          }
+
+          function priceNamedFile(string $path): array {
+              clearstatcache(true, $path);
+              ensurePrice(is_file($path) && !is_link($path) && realpath($path) === $path, 'path_changed');
+              $stat = lstat($path);
+              ensurePrice(is_array($stat), 'stat_unavailable');
+              return array_intersect_key($stat,array_flip(['dev','ino','mode','uid','gid','size','mtime','ctime']));
+          }
+          function passiveFileIdentity(string $path, $handle, array $original): void {
+              clearstatcache(true,$path);
+              $named=lstat($path);
+              $open=fstat($handle);
+              requireRead(is_array($named)&&is_array($open)&&realpath($path)===$path&&!is_link($path)
+                  &&($named['mode']&0170000)===0100000&&$named['nlink']===1,'passive_file_path');
+              foreach(['dev','ino','size','mtime','ctime','mode','nlink'] as $k){
+                  requireRead($original[$k]===$open[$k]&&$open[$k]===$named[$k],'passive_file_changed');
+              }
+          }
+          function passiveFileLock(string $path,int $limit,array &$locks): void {
+              clearstatcache(true,$path);
+              requireRead(realpath($path)===$path&&is_file($path)&&!is_link($path),'passive_file_path');
+              $before=lstat($path);
+              requireRead(is_array($before)&&$before['size']>0&&$before['size']<=$limit
+                  &&$before['nlink']===1&&($before['mode']&0170000)===0100000,'passive_file_size');
+              $fp=fopen($path,'rb');
+              requireRead(is_resource($fp),'passive_file_open');
+              $locks[$path]=[$fp,$before];
+              requireRead(flock($fp,LOCK_SH|LOCK_NB),'passive_file_busy');
+              passiveFileIdentity($path,$fp,$before);
+          }
+          function passiveFileBytes(string $path,array $locks): string {
+              [$fp,$before]=$locks[$path];
+              passiveFileIdentity($path,$fp,$before);
+              requireRead(rewind($fp),'passive_file_seek');
+              $bytes=stream_get_contents($fp,$before['size']+1);
+              requireRead(is_string($bytes)&&strlen($bytes)===$before['size'],'passive_file_bytes');
+              passiveFileIdentity($path,$fp,$before);
+              return $bytes;
+          }
+          function readReceipt(string $name): array {
+              $path = RECEIPTS.'/'.$name.'.json';
+              clearstatcache(true,$path);
+              if (realpath($path)!==$path || !is_file($path) || is_link($path)) throw new RuntimeException('bad_receipt_path');
+              $raw = file_get_contents($path,false,null,0,262145);
+              if (!is_string($raw) || strlen($raw)>262144 || !str_ends_with($raw,"\n")) throw new RuntimeException('bad_receipt_bytes');
+              $row = json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+              if (!is_array($row) || !isset($row['started_at'],$row['finished_at'],$row['state'],$row['exit'])) throw new RuntimeException('bad_receipt_fields');
+              return [$row,hash('sha256',$raw)];
+          }
+
+          const FRESH_RUNTIME=['/var/www/anytoour/data/www/anytoour.ru/data/top500-daily-collector-v1.php'=>'86ec5596b6d8335c8dd5e4071735651f8229bff28ce913683a737cf58a26e079',
+          '/var/www/anytoour/data/www/anytoour.ru/data/hotel-offers-core-v1.php'=>'26db3ea3ba956265087877fdbd3595033dfdeea991908fc2002b491c8101a88e',
+          '/var/www/anytoour/data/www/anytoour.ru/data/hotel-offers-v1.php'=>'796515eaa05158cd2aea08152e0963335eef29c93be29d928e6eb8a9a8f62ced',
+          '/var/www/anytoour/data/www/anytoour.ru/data/hotel-offers-ids-v1.json'=>'5b84ee86e689d780af568b99b3ae4caa88af9f5346b37498c68d351b2adabae4',
+          '/var/www/anytoour/data/www/anytoour.ru/data/db-v1.php'=>'c1c841d38c62845bc36e559183da17e0411c1c5bdd909517ffc02b5fbb1e2f13',
+          '/var/www/anytoour/data/www/anytoour.ru/data/hotel-monitor-prices-v1.php'=>'d5d4734d997711ba0e98b530116aa8efee98efef8d9a21b963824f9f3702e9a9',
+          '/var/www/anytoour/data/www/anytoour.ru/data/hotel-price-timer-v1.php'=>'911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33',
+          '/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php'=>'9215fd2f79643e425e81c5101917c811ba6ee1f5518ede4b970c6dd95cbad8ff'];
+          const DATA='/var/www/anytoour/data/www/anytoour.ru/data';
+          const BUNDLE_SHA='9215fd2f79643e425e81c5101917c811ba6ee1f5518ede4b970c6dd95cbad8ff';
+          const FRESH_APP='958426eff492d103ead48848656fa7ced90bdd34';
+          const RECEIPTS='/var/www/anytoour/data/hotel-price-monitor';
+          function verifiedAd():array {
+              // Only the terminal row of the exact cycle, plus the single linked receipt.
+              $locks=[];$controls=[];
+              requireRead(PHP_SAPI==='cli' && PHP_INT_SIZE===8 && time()>=1798057801 && time()<1798059480,'window');
+              $app='/var/www/anytoour/data/www/app.anytoour.ru';
+              $journalPath=OPS.'/monitor-price-after-collection-v1.jsonl';
+              $read=readJournalEnd($journalPath,8388608,$locks,null,true);
+              requireRead(fstat($locks[0])['nlink']===1,'journal_identity');
+              foreach(['timer.lock','journal-prepare.lock'] as $name){
+                  $p=RECEIPTS.'/'.$name;$original=priceNamedFile($p);
+                  $lock=fopen($p,'rb');$locks[]=$lock;
+                  requireRead(is_resource($lock)&&flock($lock,LOCK_SH|LOCK_NB),'timer_active');
+                  $st=fstat($lock);requireRead($st['ino']===$original['ino']&&$st['dev']===$original['dev'],'timer_changed');
+              }
+              foreach(FRESH_RUNTIME as $path=>$digest){
+                  passiveFileLock($path,2000000,$controls);
+                  requireRead(hash('sha256',passiveFileBytes($path,$controls))===$digest,'runtime_changed');
+              }
+              requireRead(priceGit($app,['rev-parse','HEAD'])===FRESH_APP && priceGit($app,['status','--porcelain','--untracked-files=no'])==='','app_changed');
+              [$c,$digest]=readReceipt('last-collection');
+              requireRead($digest==='ad1ccee68c970dbaba4cb1ad48e9f8ff640d14d94aa42d26fd04ee133b77b212'
+                  && $c['started_at']==='2026-12-23T20:00:01+00:00' && $c['state']==='collected' && $c['exit']===0,'cycle');
+              $state=$read['record']; $n=$state['nightly_cycle']; $ads=$state['telegram_ads'];
+              requireRead($n['native_receipt_sha256']===$digest && $n['state']==='completed' && $n['verify_bundle']===BUNDLE_SHA
+                  &&$ads['scope']==='e165a2e76deab9c40d4661e67c6b07eb07607ff21626b5c843accf845daed41b'
+                  && array_keys($ads['pending'])===[8892] && count($ads['waiting'])===393,'wrong_scope');
+              $intent=$ads['pending'][8892];
+              requireRead($intent['tv']===8892 && $intent['url']==='https://t.me/anytour/1593' && $intent['receipt']===$digest && !isset($intent['registered']),'id');
+              $result=['tv'=>8892, 'receipt'=>$digest,'pending'=>1,'registered'=>false,'has_evidence'=>isset($intent['evidence']),
+                  'waiting'=>array_values($ads['waiting']),'held'=>array_map('intval',array_keys($ads['held'])),
+                  'server_writes'=>0,'provider_calls'=>0,'at'=>gmdate(DATE_ATOM)];
+              foreach($result['waiting'] as $tv)requireRead(is_int($tv)&&$tv>0&&$tv<10000000,'id');
+              if($result['has_evidence']){
+                  $expected=$intent['evidence'];unset($intent['evidence'],$intent['checked'],$intent['registered']);
+                  $path=OPS.'/price-telegram-'.hash('sha256',json_encode($intent,JSON_THROW_ON_ERROR)).'.json';
+                  passiveFileLock($path,262144,$controls);
+                  $raw=passiveFileBytes($path,$controls);
+                  requireRead(($controls[$path][1]['mode']&0777)===0600&&hash('sha256',$raw)===$expected,'receipt_hash');
+                  [$plan,$reply]=json_decode($raw,true,64,JSON_THROW_ON_ERROR);
+                  requireRead($plan['hash']===$intent['plan'] && $plan['tv']===8892 && $plan['mid']===1593,'plan');
+                  unset($plan['hash']); requireRead(hash('sha256',json_encode($plan,JSON_THROW_ON_ERROR))===$intent['plan'],'plan_hash');
+                  $result['http']=(int)($reply['http']??0);
+                  $result['transport_error']=!empty($reply['transport_error']);
+                  $result['error_code']=(int)($reply['data']['error_code']??0);
+                  $result['ok']=($reply['data']['ok']??null)===true;
+                  $m=$reply['data']['result']??[];
+                  $result['matches']=['id'=>($m['message_id']??null)===1593,'text'=>($m['caption']??null)===$plan['caption'],
+                    'photo'=>in_array($plan['media'],array_column($m['photo']??[],'file_unique_id'),true),
+                    'entities'=>($m['caption_entities']??[])==$plan['caption_entities'],'button'=>($m['reply_markup']??null)==$plan['reply_markup']];
+                  $result['reason']='unclassified';
+                  $text=strtolower((string)($reply['data']['description']??''));
+                  foreach(['message to edit not found','message is not modified','message can\'t be edited','message cannot be edited',
+                    'message caption is too long','caption is too long','can\'t parse entities','can\'t parse inline keyboard','button_url_invalid',
+                    'wrong http url','message_id_invalid','message identifier is not specified','not enough rights','chat not found',
+                    'forbidden','not a member','message author required','message edit time expired','entity','invalid message id',
+                    'reply markup','can\'t parse','empty','too long','caption','message','url']as $tag){
+                      if(str_contains($text,$tag)){$result['reason']=$tag;break;}
+                  }
+              }
+              requireRead(time()<1798059480,'window');
+              return $result;
+          }
+          try{echo 'PRICE_AD_AUDIT '.json_encode(verifiedAd(),JSON_THROW_ON_ERROR).PHP_EOL;}
+          catch(Throwable $e){echo 'PRICE_READ_STOP '.($e instanceof RuntimeException && preg_match('/^[a-z_]{1,45}$/D',$e->getMessage())?$e->getMessage():'unexpected').' line '.$e->getLine().PHP_EOL;exit(1);}
+          EXACT_PHP
+          printf '%s  %s\n' '1f60c6574c4e9115fe46519bcbebba153c5fb91cf5312fd0b3e02db12a6fa5d3' "$source_file" | sha256sum --check --status
+          php -l "$source_file" >/dev/null
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=2)
+          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'exec timeout 60 /usr/bin/php -d display_errors=0 -d log_errors=0' < "$source_file"
+      - name: Remove runner-local connection material and source copy
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/price-dec11-original.php"
