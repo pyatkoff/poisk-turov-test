@@ -304,7 +304,7 @@ jobs:
                 and .head_repository.full_name == "pyatkoff/poisk-turov-test"' <<< "$upstream" >/dev/null
               reader="$(gh api "repos/$repo/contents/$expected_path?ref=$GITHUB_SHA" |
                 jq -er 'select(.type=="file" and .encoding=="base64") | .content' | base64 --decode | sha256sum | cut -d' ' -f1)"
-              [[ "$reader" = 33849cb35bb08685b18dd55b8e59801f5756c5e94331f0f16a12ee6612df083a ]]
+              [[ "$reader" = 1df415b262e37a46be9b67f4a59ceb22834827a38f7847a9d4984084e59f3b64 ]]
               [[ "$(gh api "repos/$repo/contents/.github/workflows/build-anytour-hot.yml?ref=$GITHUB_SHA" --jq .sha)" = c5efaf7e334bfcd54d1ece0d02fd1de2ec32b1ca ]]
             else
             jq -e --argjson id "$upstream_id" --argjson workflow "$expected_workflow" --arg head "$expected_head" --arg path "$expected_path" '
@@ -405,7 +405,9 @@ jobs:
               'aeeab2318d2b5b01a45da3adbc86b00a2e4689c42e03f5142c55576783a67782',
               'ea1fd0535878eb2039391d0e2910f9b03ad5e00323aa6ced600827284464e17a',
               'c31603f503ce66e82c0e495df464fb39d19b2ae96a4f04496a4f46ba5c167fcc',
+              '888200592e616e5ddff656d367e2d531cbadd788ea27e6455294ba8a11d30caa',
               'd3ba8312b95d8c714835408162d0ff691a7cd18621f75aa8de246c93fba29daa',
+              '079e8e20846ecade1d1a580de6587c750498dd758775792a0064f0abd54646c9',
           ):
               raise SystemExit('native_observer_recipe_changed')
           print(slot)
@@ -584,7 +586,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: cf743a5214ccee0bb80ce18b8d8814e380658e7e
+          ref: b07c8f90f0f4262c93f812a7d48fda479d034dbc
           path: hotel-price-publisher
           persist-credentials: false
       - name: Validate PRICE receipt, calculations and publisher
@@ -645,12 +647,14 @@ jobs:
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-expansion32.php
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = e10aa6fc46863ab0c1065cfa2f253488fde0c7f26a68b05246f7400fc05c8189
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e
           python3 tests/monitor_price_hook_workflow_test.py
           echo ANYTOUR_PRICE_TOOLING_OK
 
   # Preserve the job ID for signed receipts and original job readers.
   collect-production:
+    outputs:
+      verify_receipt: ${{ steps.price_publish.outputs.verify_receipt }}
     if: >-
       !cancelled() && github.run_attempt == '1' && needs.validate.result == 'success' &&
       ((github.event_name == 'workflow_run' && needs.price-minima.result == 'success') ||
@@ -819,7 +823,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: cf743a5214ccee0bb80ce18b8d8814e380658e7e
+          ref: b07c8f90f0f4262c93f812a7d48fda479d034dbc
           path: hotel-price-publisher
           sparse-checkout-cone-mode: false
           sparse-checkout: |
@@ -863,10 +867,10 @@ jobs:
           unset GH_TOKEN
           relay="$RUNNER_TEMP/price_publisher_relay.py"
           [[ -f "$relay" && ! -L "$relay" ]]
-          test "$(sha256sum "$relay" | cut -d' ' -f1)" = 361173e8caa0b8f0e69e3f237ab09c87e943e9813582985ac70690cdf43dd94d
+          test "$(sha256sum "$relay" | cut -d' ' -f1)" = cb29cb7d9bc2da6f832fa440ac87a815b52bd4e2ec5d3c67a3c8d42436136bc0
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = e10aa6fc46863ab0c1065cfa2f253488fde0c7f26a68b05246f7400fc05c8189
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e
 
       - name: Prepare unchanged server connection and host pin
         id: price_connection
@@ -912,7 +916,7 @@ jobs:
           set -euo pipefail
           worker="$RUNNER_TEMP/price_publication.sh"
           [[ -f "$worker" && ! -L "$worker" ]] || exit 65
-          [[ "$(sha256sum "$worker" | cut -d' ' -f1)" == 6f702e8dfca874e7a7ce75167e4e7fccb57a72584484e0876aa544aabeeb3a5f ]] || exit 65
+          [[ "$(sha256sum "$worker" | cut -d' ' -f1)" == bd6c501e6b0db4f242162620188ebc77a9c22342fbdf8d13f691fff33c546622 ]] || exit 65
           source "$worker"
       - name: Remove native recovery connection files
         if: always() && steps.price_receipt.outputs.sha256 != ''
@@ -927,6 +931,79 @@ jobs:
   # Two separate jobs share the exact admission, release and transport checks.
   # GITHUB_JOB binds the read-only calculator to --prepare-minima. The writer
   # must obtain its own fresh grant and verify the snapshot before any edit.
+
+  telegram-verification:
+    needs: collect-production
+    if: >-
+      github.repository == 'pyatkoff/poisk-turov-test' && github.event_name == 'workflow_run' &&
+      github.run_attempt == '1' && needs.collect-production.result == 'success' &&
+      needs.collect-production.outputs.verify_receipt != ''
+    permissions:
+      contents: read
+    concurrency:
+      group: anytour-price-telegram-verification
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - name: Prepare pinned Telegram verification connection
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER'];assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35);matches=[]
+          for line in scan.stdout.splitlines():
+            f=line.split()
+            if len(f)<3 or f[0].startswith('#'):continue
+            try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+            except Exception:continue
+            if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY
+      - name: Verify existing Telegram receipts without an editor
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+          RECEIPT: ${{ needs.collect-production.outputs.verify_receipt }}
+        run: |
+          set -euo pipefail
+          [[ "$RECEIPT" =~ ^[0-9a-f]{64}$ ]]
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes
+            -o "UserKnownHostsFile=$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15)
+          hook=/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php
+          # Never wait while holding the journal. A later publisher invalidates the old receipt.
+          for delay in 0 330; do
+            sleep "$delay"
+            [[ "$(gh api repos/pyatkoff/poisk-turov-test/git/ref/heads/main --jq .object.sha)" == "$GITHUB_SHA" ]]
+            result="$(ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "test -f $hook && test ! -L $hook && test \"\$(sha256sum $hook | cut -d' ' -f1)\" = '262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e' && /usr/bin/php $hook --verify-telegram '$RECEIPT'" </dev/null)"
+            [[ "$result" == MONITOR_POST_FEED_RESULT=* && "$result" != *$'\n'* ]]
+            record="${result#MONITOR_POST_FEED_RESULT=}"
+            jq -e --arg receipt "$RECEIPT" '
+              .ok == true and .mode == "telegram_verification" and .receipt_sha256 == $receipt and
+              .new_posts == 0 and .supplier_calls == 0 and .site_writes == 0 and
+              (.telegram_verification.pending|type) == "number"' <<< "$record" >/dev/null
+            printf 'PRICE_TELEGRAM_VERIFIED %s\n' "$(jq -c '{receipt_sha256,telegram_verification}' <<< "$record")"
+            if [[ "$(jq .telegram_verification.pending <<< "$record")" == 0 ]]; then break; fi
+          done
+      - name: Remove verification connection files
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
+
   price-minima:
     needs: validate
     if: >-
