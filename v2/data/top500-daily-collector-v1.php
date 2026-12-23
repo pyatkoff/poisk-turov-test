@@ -87,6 +87,46 @@ function top500_daily_persist(PDO $pdo, array $hotels, callable $observe): array
 }
 
 
+/** A collector copied without the approved reader must keep the original schedule. */
+function top500_offers_catalogue(int $departureId): array
+{
+    if ($departureId!==1 || !function_exists('v2_offers_catalogue_monitor_ids')) return [];
+    $base=v2_offers_catalogue_monitor_ids();
+    $core=__DIR__.'/hotel-offers-core-v1.php';
+    if (!$base || !is_file($core) || is_link($core)
+        || hash_file('sha256',$core)!=='26db3ea3ba956265087877fdbd3595033dfdeea991908fc2002b491c8101a88e') {
+        return $base;
+    }
+    require_once $core;
+    return hotel_offers_telegram_catalogue($base);
+}
+
+/** Append only IDs absent from all earlier inputs, without re-keying older batches or attempts. */
+function top500_append_telegram(array $plan, array $additional, array $hotels, array $departures, string $today, int $months): array
+{
+    if (!$additional) return $plan;
+    $routes=array_filter($departures,static fn(array $route): bool => (int)($route['departure_id']??0)===1);
+    $extra=v2_top500_monthly_plan($additional,$hotels,$routes,$today,$months,1,true);
+    $plan['targets']=array_merge($plan['targets'],$extra['targets']);
+    foreach (['source_hotel_count','catalog_hotel_count','hotel_count','unavailable_count','missing_catalog_count','no_departure_count'] as $key) {
+        $plan[$key]+=$extra[$key];
+    }
+    foreach (['missing_catalog_ids','no_departure_hotels'] as $key) $plan[$key]=array_merge($plan[$key],$extra[$key]);
+    $plan['max_batch_size']=max($plan['max_batch_size'],$extra['max_batch_size']);
+    $plan['batch_count']=count($plan['targets']);
+    $summary=$plan['published_hotels']??['requested'=>0,'searchable'=>0,'hotel_ids'=>[],'cohorts'=>[]];
+    $summary['requested']+=count($additional);
+    $summary['searchable']+=$extra['hotel_count'];
+    $summary['hotel_ids']=array_merge($summary['hotel_ids'],$additional);
+    $state=static fn(int $size,int $active): string => !$active ? 'awaiting_catalog_or_route'
+        : ($size===$active ? 'included_in_existing_collector' : 'partially_awaiting_catalog_or_route');
+    $summary['cohorts']['hotel_offers_telegram_v1']=['requested'=>count($additional),'searchable'=>$extra['hotel_count'],
+        'state'=>$state(count($additional),$extra['hotel_count'])];
+    $summary['state']=$state($summary['requested'],$summary['searchable']);
+    $plan['published_hotels']=$summary;
+    return $plan;
+}
+
 /** The read-only installation check uses exactly the scheduled calendar and matching rules. */
 function top500_calendar(PDO $pdo, int $months, int $departureId, bool $preview = false): array
 {
@@ -97,13 +137,16 @@ function top500_calendar(PDO $pdo, int $months, int $departureId, bool $preview 
     // Keep the established published cohorts intact even when TOP500 maps to them.
     $topOnly=array_values(array_diff(v2_priority_hotel_ids($registry),v2_collection_priority_hotel_ids()));
     if(!$priorityIds)throw new RuntimeException('top500 priority list empty');
-    $csv=implode(',',array_map('intval',$priorityIds));
+    $catalogue=top500_offers_catalogue($departureId);
+    $additional=array_values(array_diff($catalogue,$priorityIds));
+    $csv=implode(',',array_map('intval',array_merge($priorityIds,$additional)));
     $hotelRows=$pdo->query("SELECT id,country_id,country_name,is_active FROM catalog_hotels WHERE id IN ($csv) ORDER BY id")->fetchAll(PDO::FETCH_ASSOC)?:[];
     $departureRows=$pdo->query("SELECT dc.departure_id,dc.country_id,dc.is_active FROM catalog_departure_countries dc JOIN catalog_departures d ON d.id=dc.departure_id AND d.is_active=1 JOIN catalog_countries c ON c.id=dc.country_id AND c.is_active=1 WHERE dc.is_active=1 ORDER BY dc.country_id,dc.departure_id")->fetchAll(PDO::FETCH_ASSOC)?:[];
     $today=(string)$pdo->query('SELECT CURDATE()')->fetchColumn();
     $plan=v2_top500_monthly_plan($topOnly,$hotelRows,$departureRows,$today,$months,$departureId,true);
     $plan=v2_append_published_hotel_monthly_plan($plan,$hotelRows,$departureRows,$today,$months,$departureId,true);
-    return [$plan, $departureRows];
+    $plan=top500_append_telegram($plan,$additional,$hotelRows,$departureRows,$today,$months);
+    return [$plan,$departureRows,$catalogue];
 }
 
 function top500_priorities(array $catalogue): array
@@ -420,9 +463,8 @@ function top500_single_rows(array $target, array $rows): array
 /** Called only under the installer's read-only transaction. No search client or persistence. */
 function top500_coverage_review(PDO $pdo): array
 {
-    $catalogue=v2_offers_catalogue_monitor_ids();
-    if (count($catalogue)!==1330) throw new RuntimeException('missing_catalogue');
-    [$plan]=top500_calendar($pdo,12,1,true);
+    [$plan,,$catalogue]=top500_calendar($pdo,12,1,true);
+    if (count($catalogue)!==1589) throw new RuntimeException('missing_catalogue');
     $active=[];
     foreach ($plan['targets'] as $target) if ($target['departure_id']===1) $active+=array_flip($target['hotel_ids']);
     if (array_diff_key(array_flip($catalogue),$active)) throw new RuntimeException('incomplete_coverage');
@@ -491,12 +533,10 @@ try {
             return;
         }
     }
-    [$plan,$departureRows]=top500_calendar($pdo,$months,$departureId);
+    [$plan,$departureRows,$catalogue]=top500_calendar($pdo,$months,$departureId);
     if(isset($plan['published_hotels']))echo 'PUBLISHED_HOTEL_MONITOR '.json_encode($plan['published_hotels'],JSON_UNESCAPED_SLASHES)."\n";
     if($onlyMonth!==''&&!in_array($onlyMonth,$plan['months'],true))throw new InvalidArgumentException('target month outside horizon');
     $attempts=top500_monthly_attempts($pdo);$now=(int)$pdo->query('SELECT UNIX_TIMESTAMP()')->fetchColumn();
-    $catalogue = $departureId===1 && function_exists('v2_offers_catalogue_monitor_ids')
-        ? v2_offers_catalogue_monitor_ids() : [];
     $publishedPriorityIds = top500_priorities($catalogue);
     $queue=v2_top500_monthly_queue($plan['targets'],$attempts,$now,$freshHours,$publishedPriorityIds);
     $gapTargets=[];$gapError=0;

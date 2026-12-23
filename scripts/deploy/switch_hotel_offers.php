@@ -1,8 +1,8 @@
 <?php
 /** CLI-only extension of install_hotel_offers.php. No warm-up or schema changes. */
 const HC_CORE = 'hotel-offers-core-v1.php';
-const HC_OLD = '923dd6fd5be0c56250d1998d9539b2e077cdafbb2a7f604389435fa5dcb685a8';
-const HC_NEW = '79b06bd6d2249f36e6219f0ff342ed3f4a27c3da3a7e570346a92d908ff4bddf';
+const HC_OLD = '79b06bd6d2249f36e6219f0ff342ed3f4a27c3da3a7e570346a92d908ff4bddf';
+const HC_NEW = '26db3ea3ba956265087877fdbd3595033dfdeea991908fc2002b491c8101a88e';
 const HC_IDS = '5b84ee86e689d780af568b99b3ae4caa88af9f5346b37498c68d351b2adabae4';
 const HC_API = '796515eaa05158cd2aea08152e0963335eef29c93be29d928e6eb8a9a8f62ced';
 
@@ -50,7 +50,7 @@ function hc_table(): void {
 }
 
 function hc_projection(string $cache, string $data, int $uid): void {
-    // The old reader ignores the optional SQL clock written by the new reader.
+    // The previous reader may leave either a base-only or an extended projection in place.
     $file=$cache.'/projection-v1';
     $s=hc_file($file,$uid,0600);
     offers_need($s['size']>64 && $s['size']<=16777216,'projection_size');
@@ -61,10 +61,10 @@ function hc_projection(string $cache, string $data, int $uid): void {
     $ids=json_decode(file_get_contents($data.'/'.OFFERS_FILES[0]),true,4,JSON_THROW_ON_ERROR);
     $keys=['after','clock','from','to','head','tail','rows','deadline','revision'];
     $names=array_keys($state);
-    offers_need(!array_diff($keys,$names) && !array_diff($names,[...$keys,'rankedUntil'])
+    offers_need(!array_diff($keys,$names) && !array_diff($names,[...$keys,'rankedUntil','telegram'])
         && is_int($state['after']) && is_int($state['head']) && $state['after']>=0 && $state['head']>=$state['after']
         && is_int($state['clock']) && is_int($state['deadline']) && is_array($state['tail'])
-        && count($ids)===1330 && array_keys($state['rows'])===$ids,'projection_format');
+        && count($ids)===1330 && is_array($state['rows']) && array_keys($state['rows'])===$ids,'projection_format');
     if (array_key_exists('rankedUntil',$state) && $state['rankedUntil']!==false) {
         $at=$state['rankedUntil'];
         $date=is_string($at)?DateTimeImmutable::createFromFormat('!Y-m-d H:i:s',$at):false;
@@ -75,11 +75,32 @@ function hc_projection(string $cache, string $data, int $uid): void {
     $deadline=$midnight->getTimestamp();
     offers_need($state['from']===$midnight->format('Y-m-d')
         && $state['to']===$today->modify('first day of this month')->modify('+12 months -1 day')->format('Y-m-d'),'projection_scope');
-    foreach ($state['tail'] as $k=>$id) {
-        offers_need(is_int($k) && $k>$state['after'] && $k<=$state['head'] && is_int($id) && isset($state['rows'][$id]),'projection_tail');
+    $keys=hc_projection_keys($state,$state,$deadline);
+    hc_projection_revision($state,$state,$keys,$deadline);
+    if (!array_key_exists('telegram',$state)) return;
+
+    $telegram=$state['telegram'];
+    offers_need(is_array($telegram) && array_keys($telegram)===['rows','tail','deadline','revision']
+        && is_array($telegram['rows']) && is_array($telegram['tail'])
+        && count($telegram['rows'])===259 && !array_intersect_key($state['rows'],$telegram['rows'])
+        && hash('sha256',implode(',',array_keys($telegram['rows'])))==='d8f9f28e627cfa798397afb0c5cfdbec550b8ffc27913d0bc8d0f81517dd7b6e',
+        'projection_telegram');
+    offers_need(!array_intersect_key($state['tail'],$telegram['tail']),'projection_tail');
+    // Keep the earlier deadline across both sections. The two revisions share one database clock.
+    $keys+=hc_projection_keys($state,$telegram,$deadline);
+    ksort($keys,SORT_NUMERIC);
+    offers_need(count($keys)===1589
+        && hash('sha256',implode(',',array_keys($keys)))==='b05b6fdbbc37c365e8f2ea0d03d2036a5447130410b1a94cda9965c85cc63c99',
+        'projection_telegram');
+    hc_projection_revision($state,$telegram,$keys,$deadline);
+}
+
+function hc_projection_keys(array $state, array $part, int &$deadline): array {
+    foreach ($part['tail'] as $k=>$id) {
+        offers_need(is_int($k) && $k>$state['after'] && $k<=$state['head'] && is_int($id) && isset($part['rows'][$id]),'projection_tail');
     }
     $keys=[];
-    foreach ($state['rows'] as $id=>$list) {
+    foreach ($part['rows'] as $id=>$list) {
         offers_need(is_array($list) && array_is_list($list) && count($list)<=3,'projection_rows');
         foreach ($list as $pair) {
             offers_need(is_array($pair) && array_keys($pair)===[0,1] && is_int($pair[0]) && is_array($pair[1]),'projection_pair');
@@ -92,10 +113,14 @@ function hc_projection(string $cache, string $data, int $uid): void {
                 && ($offer['price']??0)>0 && $record===hash('sha256',json_encode($offer,
                     JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)),'projection_offer');
         }
-        $keys[]=[$id,$list[0][1]['recordId']??null];
+        $keys[$id]=[$id,$list[0][1]['recordId']??null];
     }
-    offers_need($state['deadline']===$deadline && $state['revision']===hash('sha256',
-        json_encode([$state['from'],$state['to'],$keys],JSON_THROW_ON_ERROR)),'projection_revision');
+    return $keys;
+}
+
+function hc_projection_revision(array $state, array $part, array $keys, int $deadline): void {
+    offers_need($part['deadline']===$deadline && $part['revision']===hash('sha256',
+        json_encode([$state['from'],$state['to'],array_values($keys)],JSON_THROW_ON_ERROR)),'projection_revision');
 }
 
 /** Use the same Linux atomic exchange as monitor delivery. Retain any unrecognized bytes. */

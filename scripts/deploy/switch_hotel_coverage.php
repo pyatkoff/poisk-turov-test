@@ -1,12 +1,12 @@
 <?php
 /** CLI-only extension of install_hotel_monitor.php. Only the pinned collector is exchanged. */
 const HCOV_FILE = 'top500-daily-collector-v1.php';
-const HCOV_OLD = '099219eb694be5af1e5f39fa3c67cae690d7e701ae0baffea7767ede1f52f7b6';
-const HCOV_NEW = 'e5f2b05664e8e42ff0114a1e5ba4f50153afc6e39b04727a324a213ed9daace3';
+const HCOV_OLD = 'e5f2b05664e8e42ff0114a1e5ba4f50153afc6e39b04727a324a213ed9daace3';
+const HCOV_NEW = '86ec5596b6d8335c8dd5e4071735651f8229bff28ce913683a737cf58a26e079';
 const HCOV_DEPS = [
     'top500-monthly-plan-v1.php'=>'1846b44cf46fd9977566f665bb3b4f39cfa746f51f829c67e0107d713dc832f2',
     'published-hotels-monitor-v1.php'=>'9fd82f9f9243620404916b097c79eea6e2e2febb292984bab2d19cbbf334ebae',
-    'hotel-offers-core-v1.php'=>'79b06bd6d2249f36e6219f0ff342ed3f4a27c3da3a7e570346a92d908ff4bddf',
+    'hotel-offers-core-v1.php'=>'26db3ea3ba956265087877fdbd3595033dfdeea991908fc2002b491c8101a88e',
     'hotel-monitor-prices-v1.php'=>'d5d4734d997711ba0e98b530116aa8efee98efef8d9a21b963824f9f3702e9a9',
     // The production maintenance jobs install these four files from LOCAL
     // 4473719a21b10633fcdc506fb007ad3496282f4b, not from main. Do not mix builds.
@@ -119,7 +119,7 @@ CHECK;
         hm_check(is_int($row[$name]??null) && $row[$name]>=0,'review_metric');
         $fields[]=$name.'='.$row[$name];
     }
-    hm_check($row['missing']+$row['covered']===1330 && $row['selected']<=100
+    hm_check($row['missing']+$row['covered']===1589 && $row['selected']<=100
         && $row['retained']<=$row['selected'] && $row['selected']<=$row['due'] && $row['due']<=99999999
         && $row['in_pass']<=$row['eligible'] && $row['eligible']<=$row['missing']
         && $row['with_history']<=$row['eligible'],'review_bounds');

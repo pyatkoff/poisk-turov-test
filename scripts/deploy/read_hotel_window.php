@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 const HW_DATA = '/var/www/anytoour/data/www/anytoour.ru/data';
 const HW_DB = 'c1c841d38c62845bc36e559183da17e0411c1c5bdd909517ffc02b5fbb1e2f13';
-const HW_COLLECTOR = 'e5f2b05664e8e42ff0114a1e5ba4f50153afc6e39b04727a324a213ed9daace3';
+const HW_COLLECTOR = '86ec5596b6d8335c8dd5e4071735651f8229bff28ce913683a737cf58a26e079';
 const HW_KEY = 'monthly:2027-01:2027-01-22:2027-01-28:1:16:ffcbb596b089c7d4';
 const HW_GROUP = 'ffcbb596b089c7d4559d5be322ed62e66dd9bed6fe5a6c32063baa245d1f8478';
 
@@ -164,14 +164,14 @@ function hw_single_format(array $rows): string {
             $state[$id]=$code[$status];
         $proof[$id]=max($a['proof'],$proof[$id]??0);
     }
-    hw_check(count($state)<=1330);
+    hw_check(count($state)<=1589);
     $statuses=$prices='';
     foreach (HW_SINGLE_IDS as $id) {
         $statuses.=$state[$id]??'N';
         $prices.=$proof[$id]??0;
         unset($state[$id],$proof[$id]);
     }
-    hw_check(count($state)<=1091);
+    hw_check(count($state)<=1350);
     $counts=array_count_values($state);
     $other=[];
     foreach (['S','E','R','F','T'] as $letter) $other[]=$counts[$letter]??0;

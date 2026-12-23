@@ -119,6 +119,11 @@ COVERAGE_RELEASE = COVERAGE_TOOLS | {
     'tests/monitor_price_hook_workflow_test.py',
     'v2/data/top500-daily-collector-v1.php',
 }
+# Never promote a combined source/collector change on push. Two ordered,
+# SHA-bound switches keep the old collector usable during the transition.
+TELEGRAM_RELEASE = COVERAGE_RELEASE | (CORE_RELEASE - {
+    'scripts/deploy/install_hotel_offers.php', '.github/workflows/bootstrap-anytour-data.yml',
+})
 COVERAGE_MODES = ('hotel-offers-coverage-update', 'hotel-offers-coverage-rollback')
 
 
@@ -170,6 +175,9 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
     deleted = checked_paths(deleted_paths)
     need(bool(changed), 'empty_change_set')
     need(deleted <= changed, 'inconsistent_deleted_paths')
+    if changed == TELEGRAM_RELEASE and not deleted:
+        return {'mode':'validate-only', 'reason':'telegram_requires_two_reviewed_switches',
+                'changed_paths':len(changed), 'deleted_paths':0}
     if 'scripts/deploy/read_hotel_window.php' in changed and changed!=COVERAGE_RELEASE:
         need(changed==WINDOW_RELEASE and not deleted, 'mixed_window_reader')
         return {'mode':'validate-only', 'reason':'window_read_requires_reviewed_dispatch',

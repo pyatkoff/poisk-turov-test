@@ -92,7 +92,7 @@ class FixedWindow(unittest.TestCase):
         for bad in (summary+' secret', summary.replace('cohort=0','cohort=1'),
                     summary.replace('price=2010','price=2011'), summary.replace('price=201','price=901'),
                     summary.replace('status=SET','status=SE'), summary.replace('attempts=5','attempts=3'),
-                    summary.replace('other=1','other=1092'), summary[:-1]+'2', none.replace('attempts=0','attempts=1')):
+                    summary.replace('other=1','other=1351'), summary[:-1]+'2', none.replace('attempts=0','attempts=1')):
             with self.assertRaises(delivery.Stop):
                 delivery.window_receipt([window,bad])
         for bad in ([window],[window,summary,none],[window.replace('same=0','same=1'),summary]):
@@ -160,6 +160,18 @@ class FixedWindow(unittest.TestCase):
 
 class Authorization(unittest.TestCase):
     def test_exact_package_only_and_no_push_install(self):
+        combined = sorted(scope.TELEGRAM_RELEASE)
+        self.assertEqual(len(combined), 14)
+        self.assertEqual(scope.choose_scope('push',combined), {
+            'mode':'validate-only', 'reason':'telegram_requires_two_reviewed_switches',
+            'changed_paths':len(combined), 'deleted_paths':0})
+        for path in combined:
+            with self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push',combined,[path])
+            with self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push',[p for p in combined if p != path])
+        with self.assertRaises(scope.ScopeError):
+            scope.choose_scope('push',combined+['v2/data/db-v1.php'])
         files = sorted(scope.COVERAGE_RELEASE)
         self.assertEqual(len(files),10)
         self.assertEqual(scope.choose_scope('push',files)['mode'],'validate-only')
@@ -178,7 +190,7 @@ class Authorization(unittest.TestCase):
         self.assertEqual(sha((DATA/COLLECTOR).read_bytes()), NEW)
         self.assertNotEqual(OLD, NEW)
         self.assertEqual(set(scope.COVERAGE_MODES),set(delivery.COVERAGE_TARGETS))
-        self.assertEqual(delivery.COVERAGE_BASE_SHA,'82688a18e98e49146e5cf8ee4c2df5ad48a1e81c')
+        self.assertEqual(delivery.COVERAGE_BASE_SHA,'a9cf17a959bbaed1311baf607e0d910f2fbfc4aa')
 
     def test_dependency_proof_only_never_installs(self):
         files=sorted(scope.COVERAGE_LOCAL_PINS)
@@ -218,11 +230,11 @@ class Authorization(unittest.TestCase):
         check = delivery.coverage_receipt
         update = f'HOTEL_COVERAGE_OK coverage-update {OLD} {NEW} '
         rollback = f'HOTEL_COVERAGE_OK coverage-rollback {NEW} {OLD} '
-        evidence = 'missing=239 covered=1091 due=3122 selected=100 retained=3 eligible=200 in_pass=160 with_history=14'
+        evidence = 'missing=239 covered=1350 due=3122 selected=100 retained=3 eligible=200 in_pass=160 with_history=14'
         check(UPDATE,NEW,[update+evidence])
         check(ROLLBACK,OLD,[rollback+'restored=1'])
         for bad in ([],[update+evidence]*2,[update+evidence,''],[update+'restored=1'],[rollback+evidence],
-                    [update+evidence.replace('1091','1090')],[update+evidence.replace('100','101')],
+                    [update+evidence.replace('1350','1349')],[update+evidence.replace('100','101')],
                     [update+evidence.replace('3122','99')],[update+evidence.replace('=3','=101')],
                     [update+evidence.replace('200','240')],[update+evidence.replace('160','201')],
                     [update+evidence.replace('14','201')],[update+evidence.split(' eligible')[0]],
@@ -303,7 +315,7 @@ AFTER = b"""<?php
 require_once __DIR__.'/db-v1.php';
 function top500_coverage_review($db) {
     if (!$db->reading) throw new Exception('unguarded read');
-    return ['missing'=>239,'covered'=>1091,'due'=>3122,'selected'=>100,'retained'=>3,
+    return ['missing'=>239,'covered'=>1350,'due'=>3122,'selected'=>100,'retained'=>3,
             'eligible'=>200,'in_pass'=>160,'with_history'=>14];
 }
 """
@@ -440,7 +452,7 @@ class AtomicRelease(unittest.TestCase):
         original = self.installed.stat().st_ino
         for bad in (b"'covered'=>1088", b"'retained'=>101", b"'in_pass'=>201", b"'with_history'=>250"):
             name = bad.split(b'=>')[0]
-            prev = next(v for v in (b"'covered'=>1091", b"'retained'=>3", b"'in_pass'=>160", b"'with_history'=>14")
+            prev = next(v for v in (b"'covered'=>1350", b"'retained'=>3", b"'in_pass'=>160", b"'with_history'=>14")
                         if v.startswith(name))
             self.exercise(after=AFTER.replace(prev,bad),reason='coverage_restored_review_error')
             self.assertEqual(self.installed.stat().st_ino,original)

@@ -13,9 +13,44 @@ function hotel_offers_catalogue(): array
     return json_decode($bytes,true,4,JSON_THROW_ON_ERROR);
 }
 
+/** Additional Tourvisor IDs from the 23 Dec 2026 Telegram feed. The tg_ suffix is the
+ * monitor identity, never the independent Catalog ID parameter, name or post number. */
+function hotel_offers_telegram_extra(): array
+{
+    return [
+        229,560,562,571,590,622,651,671,680,731,734,738,740,783,793,810,1590,
+        1598,1635,1670,1675,1998,2032,2045,2063,2244,2412,2413,2414,2423,2434,2447,2484,2507,
+        2625,2634,2666,2672,2693,2805,2846,2856,2932,2981,2997,3027,3034,4056,4058,4272,4313,
+        4317,4369,4372,4394,4454,4514,4960,7470,7838,7871,7889,7988,7990,8005,8007,8017,8078,
+        8125,8162,8220,8876,8892,8934,8953,8978,9228,9401,11401,11748,11755,11758,11760,11761,11767,
+        11796,11829,12141,12143,12189,13841,15758,15788,15794,15859,15916,17368,17569,20963,20969,22619,22664,
+        22770,22771,23199,23253,23760,24925,26061,26062,28564,32213,32230,32354,32571,33306,33311,33324,34556,
+        35165,37931,37932,37936,37940,38299,39191,40860,40908,41150,42539,42552,43480,43513,43537,43657,43789,
+        44420,44432,44480,45152,45573,45674,45728,47026,47126,47461,47466,47496,49251,50644,50652,51001,52102,
+        52217,52872,54252,54732,55550,55569,56063,56471,57086,57326,57332,57631,57680,57721,58095,58474,58538,
+        58676,60132,61602,61633,62503,62816,62819,63684,63690,64066,64555,64582,64632,64753,65249,65251,66289,
+        66523,66525,66558,66561,66637,67096,67243,67402,68025,68217,68218,69077,69444,69846,70031,70572,71248,
+        71256,72203,74122,74123,74239,77986,78714,78860,78863,79076,79499,80074,80757,80894,81379,83124,83646,
+        100315,102203,103130,103222,103281,103396,104497,108039,109849,109852,110555,111420,111554,111709,112365,112751,113788,
+        115740,116719,116721,116764,116893,116979,118530,122902,125787,126102,126329,126441,126756,128156,128515,129510,132315,
+        132999,141972,142309,151010,
+    ];
+}
+
+function hotel_offers_telegram_catalogue(array $max): array
+{
+    $ids=array_merge($max,hotel_offers_telegram_extra());
+    sort($ids,SORT_NUMERIC);
+    if (count($ids)!==1589 || hash('sha256',implode(',',$ids))!=='b05b6fdbbc37c365e8f2ea0d03d2036a5447130410b1a94cda9965c85cc63c99') {
+        throw new RuntimeException('telegram_catalogue');
+    }
+    return $ids;
+}
+
 function hotel_offers_ids(string $value, array $catalogue): array
 {
     if ($value==='all') return $catalogue;
+    if ($value==='telegram') return hotel_offers_telegram_catalogue($catalogue);
     if (strlen($value)>999) throw new InvalidArgumentException('scope');
     $ids = array_map('v2_hmp_id',explode(',',$value));
     if (count($ids)>100 || count(array_unique($ids))!==count($ids) || array_diff($ids,$catalogue)) {
@@ -180,6 +215,9 @@ final class HotelOffersProjection
         if (!hash_equals(substr($raw,0,64),hash('sha256',$bytes))) throw new RuntimeException('checksum');
         $state = json_decode($bytes,true,12,JSON_THROW_ON_ERROR);
         if (array_keys($state['rows'])!==$this->catalogue) throw new RuntimeException('catalogue_changed');
+        if (isset($state['telegram']) && array_keys($state['telegram']['rows'])!==hotel_offers_telegram_extra()) {
+            throw new RuntimeException('telegram_catalogue_changed');
+        }
         return $state;
     }
 
@@ -247,19 +285,25 @@ final class HotelOffersProjection
         return $rows;
     }
 
-    private function refresh(?array $state, int $now, array $scope, bool $readOnlyHit): ?array
+    private function refresh(?array $state, int $now, array $scope, bool $readOnlyHit, bool $telegram): ?array
     {
         $head = $this->source->head();
         if ($state && ($state['head']>$head || $state['clock']>$now)) throw new RuntimeException('rewind');
         $rows = $state['rows'] ?? array_fill_keys($this->catalogue,[]);
         $full = !$state || $scope['dateTo']!==$state['to'];
-        $dirty = $full ? array_fill_keys($this->catalogue,true) : [];
+        // Keep the 1,330-row section compatible with the previous reader. Only the first
+        // Telegram read adds the other 259. Thereafter advance both in the same snapshot.
+        $combined = $telegram || isset($state['telegram']);
+        $expand = $combined && !isset($state['telegram']);
+        $extra = $combined ? ($state['telegram']['rows'] ?? array_fill_keys(hotel_offers_telegram_extra(),[])) : [];
+        $rows += $extra;
+        $dirty = $full ? array_fill_keys(array_keys($rows),true) : ($expand ? $extra : []);
         // The monitor can insert batches. Re-read the tail for overlapping commits
         // even at an unchanged MAX(id). Gaps caused by INSERT IGNORE are not observations.
         $until = max(0,$head-self::OVERLAP);
         $after = $state['after'] ?? $until;
         $retiring = !$state && $until>0 ? $this->source->warmCount($now,$until) : 0;
-        $tail = $added = [];
+        $tail = $extraTail = $added = [];
         $remaining = 65536;
         $previousMax = $state['rankedUntil']??null;
         $candidate = !$readOnlyHit && !$full && is_string($previousMax)
@@ -267,8 +311,15 @@ final class HotelOffersProjection
         foreach ($this->source->changes($after,$head,$candidate?$previousMax:null) as $key=>[$id,$recent]) {
             if ($key<=$until) $retiring++;
             if (!isset($rows[$id])) continue;
-            if ($key>$until) $tail[$key]=$id;
-            if (isset($state['tail'][$key])) continue;
+            if (isset($extra[$id])) {
+                if ($key>$until) $extraTail[$key]=$id;
+                // Older winners might be below the overlap. Always rank the full
+                // hotel on first inclusion, even when a new row arrived this tick.
+                if ($expand || isset($state['telegram']['tail'][$key])) continue;
+            } else {
+                if ($key>$until) $tail[$key]=$id;
+                if (isset($state['tail'][$key])) continue;
+            }
             $dirty[$id]=true;
             if (!$candidate || ($added[$id]??null)===false) continue;
             if (!$recent || $key<=$state['head'] || --$remaining<0
@@ -286,12 +337,27 @@ final class HotelOffersProjection
                 }
             }
         }
-        if (!$dirty && $head===$state['head'] && $state['from']===$scope['dateFrom'] && $state['tail']===$tail) {
+        if (!$dirty && $head===$state['head'] && $state['from']===$scope['dateFrom'] && $state['tail']===$tail
+            && ($state['telegram']['tail']??[])===$extraTail) {
             return $state;
         }
         if ($readOnlyHit) return null;
         $latest = !$full && $previousMax===false ? false : $this->source->latestObservation();
         $rows = $this->rerank($rows,$dirty,$latest===false?[]:$added,$scope);
+        $base=array_diff_key($rows,$extra);
+        $result=['after'=>$after, 'pending'=>[$after,$until,$retiring,$state ? null : $now], 'clock'=>$now,
+            'from'=>$scope['dateFrom'],'to'=>$scope['dateTo'],'head'=>$head,'rankedUntil'=>$latest,
+            'tail'=>$tail,'rows'=>$base] + self::version($scope,$base);
+        if ($combined) {
+            $additions=array_intersect_key($rows,$extra);
+            ksort($rows,SORT_NUMERIC);
+            $result['telegram']=['rows'=>$additions,'tail'=>$extraTail] + self::version($scope,$rows);
+        }
+        return $result;
+    }
+
+    private static function version(array $scope, array $rows): array
+    {
         $keys = [];
         $deadline = (new DateTimeImmutable($scope['dateFrom'],new DateTimeZone('Europe/Moscow')))->getTimestamp();
         foreach ($rows as $id=>$list) {
@@ -299,13 +365,13 @@ final class HotelOffersProjection
             foreach ($list as [$seen]) $deadline=min($deadline,$seen+self::WINDOW);
         }
         $revision = hash('sha256',json_encode([$scope['dateFrom'],$scope['dateTo'],$keys],JSON_THROW_ON_ERROR));
-        return ['after'=>$after, 'pending'=>[$after,$until,$retiring,$state ? null : $now], 'clock'=>$now,'from'=>$scope['dateFrom'],'to'=>$scope['dateTo'],'head'=>$head,
-            'rankedUntil'=>$latest,'tail'=>$tail,'rows'=>$rows,'deadline'=>$deadline,'revision'=>$revision];
+        return ['deadline'=>$deadline,'revision'=>$revision];
     }
 
     public function get(string $value, bool $warm=false): array
     {
         $ids = hotel_offers_ids($value,$this->catalogue);
+        $telegram = $value==='telegram';
         $lock = fopen($this->dir.'/refresh.lock','c');
         if (!$lock) throw new RuntimeException('lock');
         try {
@@ -323,9 +389,9 @@ final class HotelOffersProjection
                     clearstatcache();
                     if (!$warm) $state=$this->load();
                 }
-                $state = $this->source->read(function () use ($state,$ids,$exclusive) {
+                $state = $this->source->read(function () use ($state,$ids,$exclusive,$telegram) {
                     $now = $this->source->clock();
-                    return $this->refresh($state,$now,hotel_offers_scope($now,$ids),!$exclusive);
+                    return $this->refresh($state,$now,hotel_offers_scope($now,$ids),!$exclusive,$telegram);
                 });
                 if ($state===null) {
                     flock($lock,LOCK_UN);
@@ -344,37 +410,42 @@ final class HotelOffersProjection
                 $now = $this->source->clock();
                 // A coherent snapshot is sufficient even with continuous appends.
                 // Re-read once after a long CLI build to incorporate recent activity.
-                if ($now<$state['deadline'] && (!$warm || $i>0)) break;
+                $deadline = $telegram ? $state['telegram']['deadline'] : $state['deadline'];
+                if ($now<$deadline && (!$warm || $i>0)) break;
                 if (!$exclusive) {
                     flock($lock,LOCK_UN);
                     $state=null;
                     $exclusive=true;
                 }
             }
-            if ($state===null || $now>=$state['deadline']) throw new RuntimeException('expired_read');
+            if ($state===null || $now>=$deadline) throw new RuntimeException('expired_read');
         } finally {
             fclose($lock);
         }
 
         $items = [];
         $now = max($now,time());
-        if ($now>=$state['deadline']) throw new RuntimeException('expired');
+        if ($now>=$deadline) throw new RuntimeException('expired');
         $midnight = (new DateTimeImmutable($state['from'],new DateTimeZone('Europe/Moscow')))->getTimestamp();
         foreach ($ids as $id) {
             $offers = [];
-            foreach ($state['rows'][$id] as [$seen,$offer]) {
+            $list = $state['rows'][$id] ?? $state['telegram']['rows'][$id];
+            foreach ($list as [$seen,$offer]) {
                 if ($seen>$now) throw new RuntimeException('clock');
                 $offer['ageSecondsAtExport']=$now-$seen;
                 $offer['expiresAt']=gmdate('Y-m-d\TH:i:s\Z',min($now+900,$seen+self::WINDOW,$midnight));
                 $offers[]=$offer;
-                if ($value==='all') break;
+                if ($telegram || $value==='all') break;
             }
             $items[]=['tourvisorHotelId'=>$id,'state'=>$offers?'observed':'no_fresh_observation','offers'=>$offers];
         }
-        return ['ok'=>true,'format'=>'anytour-hotel-monitor-prices-v1','generatedAt'=>gmdate('Y-m-d\TH:i:s\Z',$now),
+        $response=['ok'=>true,'format'=>'anytour-hotel-monitor-prices-v1','generatedAt'=>gmdate('Y-m-d\TH:i:s\Z',$now),
             'scope'=>hotel_offers_scope($now,$ids),'identityNamespace'=>'tourvisor','source'=>'scheduled_monitor',
             'observationWindowHours'=>36,'timeBasis'=>'database-relative; stored observation timezone is not asserted',
             'supplierRequests'=>0,'writes'=>0,'items'=>$items,'missingSemantics'=>'unknown_not_no_tours',
-            'automaticDispatch'=>false,'catalogueVersion'=>'hotel-1330-v1','revision'=>$state['revision']];
+            'automaticDispatch'=>false,'catalogueVersion'=>$telegram?'hotel-1589-v1':'hotel-1330-v1',
+            'revision'=>$telegram?$state['telegram']['revision']:$state['revision']];
+        if ($telegram) $response['maxRevision']=$state['revision'];
+        return $response;
     }
 }

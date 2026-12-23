@@ -176,6 +176,84 @@ try {
     check_offer($readPrices()===[30.0,89.0,90.0] && $queries===$db->incrementalQueries && isset($snapshot()['rankedUntil']),'legacy cache upgrade');
     for ($i=0;$i<1000;$i++) $db->add(++$key,$id,50+$i,0,'bulk-'.$i,$day);
     check_offer($readPrices()===[30.0,50.0,51.0] && $queries===$db->incrementalQueries,'oversize hotel never split');
+
+    // Telegram adds exactly the 259 Tourvisor IDs missing from MAX, not XML Catalog ID values.
+    $extra=hotel_offers_telegram_extra();
+    $telegram=hotel_offers_ids('telegram',$ids);
+    check_offer(count($extra)===259 && !array_intersect($ids,$extra) && count(array_unique($telegram))===1589
+        && hash('sha256',implode(',',$telegram))==='b05b6fdbbc37c365e8f2ea0d03d2036a5447130410b1a94cda9965c85cc63c99',
+        'exact sorted Telegram roster');
+    foreach (['TELEGRAM','telegram,1589','telegram ',(string)$extra[0],'1589,'.$extra[0]] as $v) {
+        rejected_offer(fn()=>$service->get($v),'exclusive Telegram selector');
+    }
+    rejected_offer(fn()=>hotel_offers_telegram_catalogue(array_slice($ids,1)),'incomplete Telegram roster');
+    $revision=static function(array $doc): string {
+        $keys=[];
+        foreach ($doc['items'] as $row) {
+            check_offer(count($row['offers'])<=1,'one minimum in each full export');
+            $keys[]=[$row['tourvisorHotelId'],$row['offers'][0]['recordId']??null];
+        }
+        return hash('sha256',json_encode([$doc['scope']['dateFrom'],$doc['scope']['dateTo'],$keys],JSON_THROW_ON_ERROR));
+    };
+    $items=static fn(array $doc): array=>array_column($doc['items'],null,'tourvisorHotelId');
+    $db=new OfferFixture();
+    $service=new HotelOffersProjection(new HotelOffersSource($db),$dir);
+    $db->add(1,$ids[0],110,10,'base',$day);
+    $db->add(2,$extra[0],210,10,'earlier',$day);
+    $db->add(3,$extra[1],240,129598,'expiring',$day);
+    $db->add(4,$extra[1],290,10,'fallback',$day);
+    $db->add(5,$extra[2],399,10,'user',$day);
+    $db->exec("UPDATE tour_price_observations SET source='user_search' WHERE id=5");
+    $db->add(7001,$ids[1],120,10,'base2',$day);
+    $max=$service->get('all',true);
+    check_offer(!isset($snapshot()['telegram']) && !isset($max['maxRevision']),'pre-upgrade cache');
+    // Earlier cheaper 210 is below the overlap. A new 310 on first inclusion must not hide it.
+    $db->add(7002,$extra[0],310,0,'arrival',$day);
+    $baseRanks=$db->rankQueries;
+    $tg=$service->get('telegram');
+    $after=$items($tg);
+    check_offer(array_keys($after)===$tg['scope']['tourvisorHotelIds'] && array_keys($after)===$telegram
+        && $tg['catalogueVersion']==='hotel-1589-v1' && $tg['revision']===$revision($tg)
+        && $tg['maxRevision']===$max['revision'] && $tg['maxRevision']===$revision($max)
+        && $tg['supplierRequests']===0 && $tg['writes']===0 && !$tg['automaticDispatch'],'Telegram contract');
+    check_offer($db->rankQueries===$baseRanks+22 && $after[$extra[0]]['offers'][0]['price']===210.0
+        && $after[$extra[1]]['offers'][0]['price']===240.0 && $after[$extra[2]]['offers']===[]
+        && $after[$ids[0]]['offers'][0]['recordId']===$max['items'][0]['offers'][0]['recordId'],
+        'add only missing hotels under one transaction');
+    $state=$snapshot();
+    check_offer(array_keys($state['rows'])===$ids && array_keys($state['telegram']['rows'])===$extra
+        && $state['tail']===[7001=>$ids[1]] && $state['telegram']['tail']===[7002=>$extra[0]]
+        && $state['telegram']['deadline']<$state['deadline'],'legacy cache keys and expiry independent');
+    $ranked=$db->rankQueries;
+    check_offer($service->get('all')['revision']===$max['revision']
+        && $service->get('telegram')['revision']===$tg['revision'] && $db->rankQueries===$ranked,'common warm hit');
+    $db->now+=2;
+    $expired=$service->get('telegram');
+    check_offer($expired['revision']!==$tg['revision'] && $expired['maxRevision']===$max['revision']
+        && $items($expired)[$extra[1]]['offers'][0]['price']===290.0,'Telegram-only expiry');
+    $db->add(7004,$extra[2],70,0,'addition',$day);
+    $db->add(7005,$ids[0],85,0,'shared',$day);
+    $baseRanks=$db->rankQueries;
+    $regular=$service->get('all');
+    $changed=$service->get('telegram');
+    check_offer($db->rankQueries===$baseRanks+1 && $regular['revision']!==$max['revision']
+        && $changed['maxRevision']===$regular['revision'] && $changed['revision']===$revision($changed)
+        && $items($changed)[$ids[0]]['offers'][0]['price']==85.0
+        && $items($changed)[$extra[2]]['offers'][0]['price']==70.0,'one ranking for mixed arrivals');
+    $db->add(7003,$extra[2],55,0,'late',$day);
+    $late=$service->get('telegram');
+    check_offer($items($late)[$extra[2]]['offers'][0]['price']===55.0,'late Telegram commit');
+    $fresh=$service->get('telegram',true);
+    check_offer($late['revision']===$fresh['revision'] && $late['maxRevision']===$fresh['maxRevision'],
+        'full rebuild equals incremental');
+    $db->fail=true;
+    rejected_offer(fn()=>$service->get('telegram'),'Telegram must not replay on database outage');
+    $db->fail=false;
+    $damaged=$snapshot();
+    unset($damaged['telegram']['rows'][$extra[0]]);
+    $bytes=json_encode($damaged,JSON_THROW_ON_ERROR);
+    file_put_contents($cache,hash('sha256',$bytes).$bytes);
+    rejected_offer(fn()=>$service->get('telegram'),'wrong Telegram roster rejected');
     echo "HOTEL_OFFERS_SMOKE_OK total=1330\n";
 } finally {
     foreach (glob($dir.'/*') as $f) unlink($f);

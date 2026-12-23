@@ -138,9 +138,15 @@ class Switch(unittest.TestCase):
                 require 'tests/hotel-offers-smoke.php';
                 $db=new OfferFixture();
                 $db->add(1,1589,101.50,30,'a',gmdate('Y-m-d',time()+7*86400));
-                (new HotelOffersProjection(new HotelOffersSource($db),$argv[1]))->get('all',true);
+                $reader=new HotelOffersProjection(new HotelOffersSource($db),$argv[1]);
+                $base=$reader->get('all',true);
+                copy($argv[1].'/projection-v1',$argv[1].'/base');
+                $db->add(2,229,199.50,128000,'b',gmdate('Y-m-d',time()+7*86400));
+                $telegram=$reader->get('telegram');
+                if (count($telegram['items'])!==1589 || $telegram['maxRevision']!==$base['revision']) exit(2);
             """,work],cwd=ROOT,capture_output=True,check=True)
-            cls.projection=(Path(work)/'projection-v1').read_bytes()
+            cls.projection=(Path(work)/'base').read_bytes()
+            cls.expanded=(Path(work)/'projection-v1').read_bytes()
 
     def setUp(self):
         folder=tempfile.TemporaryDirectory()
@@ -171,7 +177,7 @@ class Switch(unittest.TestCase):
         raw=(ROOT/path).read_bytes()
         if path.startswith('scripts/'):
             for old,new in (('/var/www/anytoour/data',str(self.home)),('/usr/bin/php',shutil.which('php')),
-                            (sha((DATA/'db-v1.php').read_bytes()),sha(MOCK)),('923dd6fd5be0c56250d1998d9539b2e077cdafbb2a7f604389435fa5dcb685a8',sha(BEFORE))):
+                            (sha((DATA/'db-v1.php').read_bytes()),sha(MOCK)),('79b06bd6d2249f36e6219f0ff342ed3f4a27c3da3a7e570346a92d908ff4bddf',sha(BEFORE))):
                 raw=raw.replace(old.encode(),new.encode())
         return raw
 
@@ -209,6 +215,35 @@ class Switch(unittest.TestCase):
             self.execute('core-rollback')
             self.assertEqual(self.core.read_bytes(),BEFORE)
             self.execute('core-rollback','readback')
+
+    def test_rollback_with_extended_projection_then_reinstall(self):
+        self.execute()
+        self.state.write_bytes(self.expanded)
+        self.execute('core-rollback')
+        self.assertEqual(self.core.read_bytes(),BEFORE)
+        self.assertEqual(self.state.read_bytes(),self.expanded)
+        self.execute()
+        self.assertEqual(self.state.read_bytes(),self.expanded)
+
+    def test_both_revisions_and_scopes_must_match_before_rollback(self):
+        self.execute()
+        for change,reason in (
+            (lambda base,tg:base.update(revision='0'*64),'revision'),
+            (lambda base,tg:tg.update(revision=base['revision']),'revision'),
+            (lambda base,tg:tg.update(deadline=tg['deadline']+1),'revision'),
+            (lambda base,tg:tg['rows'].pop('229'),'telegram'),
+            (lambda base,tg:tg['rows'].update({'222':tg['rows'].pop('229')}),'telegram'),
+            (lambda base,tg:tg['rows']['229'][0][1].update(price=1),'offer'),
+            (lambda base,tg:tg['tail'].update({'1':229}),'tail'),
+            (lambda base,tg:tg['tail'].update({'2':1589}),'tail'),
+            (lambda base,tg:tg.update(extra=True),'telegram'),
+            (lambda base,tg:base.update(telegram=None),'telegram'),
+        ):
+            state=json.loads(self.expanded[64:])
+            change(state,state['telegram'])
+            raw=json.dumps(state,separators=(',',':')).encode()
+            self.state.write_bytes(sha(raw).encode()+raw)
+            self.execute('core-rollback','projection_'+reason)
 
     def test_previous_disable_and_restore_only_the_same_disabled_release(self):
         from hotel_offers_delivery_test import READY
