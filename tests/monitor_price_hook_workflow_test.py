@@ -88,7 +88,8 @@ class ExistingCollectorHook(unittest.TestCase):
                 (work / name).write_text('#!/bin/bash\n' + body + '\n')
                 (work / name).chmod(0o700)
             env = dict(os.environ, PATH=tmp + ':' + os.environ['PATH'], DEPLOY_HOST='host',
-                       DEPLOY_USER='user', RUNNER_TEMP=tmp, GITHUB_SHA='current', RECEIPT=digest)
+                       DEPLOY_USER='user', RUNNER_TEMP=tmp, GITHUB_SHA='current', RECEIPT=digest,
+                       VERIFY_BUNDLE=NativeWindowRouting.bundle)
             result = dict(ok=True, mode='telegram_verification', new_posts=0, supplier_calls=0,
                           site_writes=0, receipt_sha256=digest, telegram_verification=dict(pending=0))
             def run(**changes):
@@ -99,8 +100,10 @@ class ExistingCollectorHook(unittest.TestCase):
             self.assertNotEqual(run(), 0)
             env.update(GITHUB_SHA='current', RECEIPT='bad')
             self.assertNotEqual(run(), 0)
+            env.update(RECEIPT=digest, VERIFY_BUNDLE='e' * 64)
+            self.assertNotEqual(run(), 0)
             self.assertFalse((work / 'calls').exists())
-            env['RECEIPT'] = digest
+            env['VERIFY_BUNDLE'] = NativeWindowRouting.bundle
             self.assertNotEqual(run(receipt_sha256='3' * 64), 0)
             self.assertNotEqual(run(new_posts=1), 0)
             self.assertEqual(run(), 0)
@@ -108,6 +111,29 @@ class ExistingCollectorHook(unittest.TestCase):
             calls = (work / 'calls').read_text().splitlines()
             self.assertEqual(len(calls), 5)
             self.assertEqual((work / 'delays').read_text().splitlines()[-2:], ['0', '330'])
+            env['VERIFY_BUNDLE'] = '262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e'
+            self.assertEqual(run(), 0)
+            self.assertIn(env['VERIFY_BUNDLE'], (work / 'calls').read_text().splitlines()[-1])
+            env['VERIFY_BUNDLE'] = NativeWindowRouting.bundle
+            self.assertIn(env['VERIFY_BUNDLE'], calls[0])
+            for ads in [None, {}, dict(pending='0'), dict(pending=False)]:
+                self.assertNotEqual(run(telegram_ads=ads), 0)
+            for original, ads, delays in [(0, 0, ['0']), (0, 2, ['0', '330']), (2, 0, ['0', '330'])]:
+                response = dict(result, telegram_verification=dict(pending=original),
+                                telegram_ads=dict(pending=ads, confirmed=[123]))
+                (work / 'delays').write_text('')
+                verified = subprocess.run(['bash', '-c', script], cwd=tmp, timeout=5,
+                                          env=dict(env, RESPONSE=json.dumps(response)),
+                                          capture_output=True, check=True, text=True)
+                self.assertEqual((work / 'delays').read_text().splitlines(), delays)
+                lines = verified.stdout.splitlines()
+                self.assertEqual(len(lines), len(delays))
+                for line in lines:
+                    self.assertTrue(line.startswith('PRICE_TELEGRAM_VERIFIED '))
+                    payload = json.loads(line.split(' ', 1)[1])
+                    self.assertEqual(payload['telegram_ads'], response['telegram_ads'])
+                    self.assertEqual(payload['telegram_verification'], response['telegram_verification'])
+            calls = (work / 'calls').read_text().splitlines()
             for call in calls:
                 self.assertIn('StrictHostKeyChecking=yes', call)
                 self.assertIn('sha256sum ', call)
@@ -180,17 +206,25 @@ class ExistingCollectorHook(unittest.TestCase):
         checkout = checkout.split('\n      - ', 1)[0]
         self.assertIn('          sparse-checkout-cone-mode: false', checkout.splitlines())
         paths = re.findall(r'^            (/[^\n]+)$', checkout.split('sparse-checkout: |\n')[1], re.M)
-        self.assertEqual(len(paths), 23)
+        self.assertEqual(len(paths), 36)
         self.assertIn("/tools/direct_demand/operations/monitor-price-minima.php", paths)
         for unit in ('expiry', 'expiry-plan', 'expiry-transaction'):
             self.assertIn(f"/tools/direct_demand/operations/monitor-price-{unit}.php", paths)
             self.assertIn(f"php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-{unit}.php", validation)
         for unit in ('queue', 'queue-integration', 'telegram-preflight', 'live-xml'):
             self.assertIn(f"php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-{unit}.php", validation)
-        self.assertEqual(len(set(paths)), 23)
+        self.assertEqual(len(set(paths)), 36)
+        for name in ('monitor-price-minima', 'telegram-delivery-faults', 'telegram-delivery-max-only', 'monitor-price-fifo',
+                     'monitor-price-verify-batch', 'telegram-delivery-routes',
+                     'telegram-delivery-journal', 'telegram-delivery-race', 'telegram-delivery-adapter',
+                     'telegram-recovery14'):
+            self.assertIn(f"php hotel-price-publisher/tools/direct_demand/operations/test-{name}.php", validation)
         xml_inputs = {
             'monitor-price-hotel-xml-evidence.json': '93502a6b6e95d318737e5b06e5defc1bcfab173ae2fef34c621a8d3fcf77f305',
             'monitor-price-transferred-204-bindings.json': '945b36e562ece39385012f9fa2b1abc86d1c6ccf491ace73f03bdf2f1854adf2',
+            'telegram-538.json': 'd0b2e770fa646e8f4e96e042e3bd360c50c4ee7fd7a098b138527ffd9351f1fd',
+            'telegram-218.json': '7e71df459a0f768e40d765afa2307a51883b6120b84b8600b452c6267f8ccc1d',
+            'telegram-1589-routes.json': '0a65b3f998c90c2edfab188575af65ecf02f667979211cec356382d0b22c8eb5',
         }
         for name in xml_inputs:
             self.assertIn('/tools/direct_demand/operations/' + name, paths)
@@ -239,8 +273,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = '262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e'
-        self.assertEqual(source.count('ref: b07c8f90f0f4262c93f812a7d48fda479d034dbc'), 2)
+        expected = '9215fd2f79643e425e81c5101917c811ba6ee1f5518ede4b970c6dd95cbad8ff'
+        self.assertEqual(source.count('ref: 1ac32375e31c6a4b778b8ec9e366230fad467c66'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -294,6 +328,7 @@ class ExistingCollectorHook(unittest.TestCase):
             '004ed6f55dd84ed69bc424cd83fd7db8d9cd9d0f9bfa3e4fbaddcc2ea316ef76',
             'e10aa6fc46863ab0c1065cfa2f253488fde0c7f26a68b05246f7400fc05c8189',
             '262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e',
+            '9215fd2f79643e425e81c5101917c811ba6ee1f5518ede4b970c6dd95cbad8ff',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -1170,7 +1205,7 @@ class NativeWindowRouting(unittest.TestCase):
     def test_native_minima_are_bound_and_cannot_recollect_or_publish(self):
         now = int(datetime.now(timezone.utc).timestamp())
         sha, grant = 'c' * 64, 'd' * 64
-        earlier = 'e10aa6fc46863ab0c1065cfa2f253488fde0c7f26a68b05246f7400fc05c8189'
+        earlier = '262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e'
         doc = dict(workflow_sha=self.head, policy_sha256=grant, bundle_sha256=self.bundle,
                    receipt_sha256=self.receipt, snapshot_sha256=sha, records=1043,
                    offers=312, unread=10, calculation_ms=38909)
@@ -1243,6 +1278,21 @@ class NativeWindowRouting(unittest.TestCase):
         self.assertNotIn("|| test", cmd)
         self.assertTrue(cmd.endswith(f"--native-receipt '{self.receipt}' '{self.head}' '{grant}' '{sha}'"))
 
+        # The verifier must follow the exact snapshot, including during the publisher switch.
+        for token, bound, other in [(previous, earlier, self.bundle), (sha, self.bundle, earlier)]:
+            cycle = dict(state='completed', separate_verification=True, verify_bundle=bound,
+                         native_receipt_sha256=self.receipt)
+            for change, allowed in [({}, True), (dict(state='budget_exhausted'), True),
+                                    (dict(verify_bundle=other), False), (dict(state='in_progress'), False),
+                                    (dict(separate_verification=False), False),
+                                    (dict(native_receipt_sha256='0'*64), False)]:
+                row = dict(ok=True, nightly_cycle=dict(cycle, **change),
+                           native_receipt=dict(receipt_sha256=self.receipt))
+                result = 'MONITOR_POST_FEED_RESULT=' + json.dumps(row) + '\n'
+                status, _, out = invoke('collect-production', token=token, output=result)
+                expected = f'verify_receipt={self.receipt}\nverify_bundle={bound}\n' if allowed else ''
+                self.assertEqual((status, out), (0, expected))
+
     def test_slow_calculation_does_not_pass_expired_snapshot_to_writer(self):
         now = int(datetime.now(timezone.utc).timestamp())
         grant = 'a' * 64
@@ -1267,7 +1317,7 @@ class NativeWindowRouting(unittest.TestCase):
 
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = '262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e'
+    bundle = '9215fd2f79643e425e81c5101917c811ba6ee1f5518ede4b970c6dd95cbad8ff'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -2208,6 +2258,10 @@ ssh() {
         verify(False, recipe=source.replace(collector, '099219eb694be5af1e5f39fa3c67cae690d7e701ae0baffea7767ede1f52f7b6'))
         source = source.replace(new_line, '')
         verify(True, recipe=source)
+        new_line, = [line for line in source.splitlines(keepends=True) if '262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e' in line]
+        verify(False, recipe=source.replace(collector, '9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5'))
+        source = source.replace(new_line, '')
+        verify(True, recipe=source)
         new_line, = [line for line in source.splitlines(keepends=True) if 'e10aa6fc46863ab0c1065cfa2f253488fde0c7f26a68b05246f7400fc05c8189' in line]
         verify(False, recipe=source.replace(collector, '9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5'))
         source = source.replace(new_line, '')
@@ -2468,7 +2522,7 @@ ssh() {
             self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = 'e10aa6fc46863ab0c1065cfa2f253488fde0c7f26a68b05246f7400fc05c8189'
+        prior = '262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -2921,7 +2975,9 @@ ssh() {
         policy = self.standing()
         exact = 'PRICE_NATIVE_FEED55 178cbce4cabe82cc84a6d6b9ccf2f40882987193283d4667bae584ab1ef6b8e3'
         malformed = 'PRICE_NATIVE_FEED55 invalid'
-        for grants in ([exact], [exact, exact], [exact, malformed]):
+        telegram = 'PRICE_NATIVE_TELEGRAM ' + 'c' * 64
+        for grants in ([exact], [exact, exact], [exact, malformed], [exact, telegram],
+                       [telegram, exact, telegram], [exact, telegram, 'PRICE_NATIVE_TELEGRAM invalid']):
             with self.subTest(grants=grants):
                 status, _, actual, source = self.exercise_authority_protocol(
                     standing=True, final_permit='\n'.join([policy, *grants]))
@@ -2931,7 +2987,7 @@ ssh() {
     def test_legacy_relay_does_not_forward_standing_feed55_grants(self):
         window = self.window()
         status, _, actual, source = self.exercise_authority_protocol(
-            final_permit=window + '\nPRICE_NATIVE_FEED55 ' + 'a' * 64)
+            final_permit=window + '\nPRICE_NATIVE_FEED55 ' + 'a' * 64 + '\nPRICE_NATIVE_TELEGRAM ' + 'b' * 64)
         self.assertEqual(status, 0)
         self.assertEqual(actual[-1], dict(source['handoff'], body=window))
 

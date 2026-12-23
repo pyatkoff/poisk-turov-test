@@ -34,13 +34,13 @@ def read_record(name):
             data = json.loads(raw)
             value = {key: data[key] for key in keys}
             if name == 'handoff':
-                # Preserve the last permit and every standing FEED55 grant.
+                # Preserve the last permit and every standing FEED55 / Telegram grant.
                 # The publisher rejects malformed or duplicate grant lines.
                 lines = value['body'].split('\n')
                 permit_prefix = 'PRICE_NATIVE_POLICY ' if standing else 'PRICE_NATIVE_WINDOW '
                 permit = next((line for line in reversed(lines)
                                if line.startswith(permit_prefix)), '')
-                grants = [line for line in lines if line.startswith('PRICE_NATIVE_FEED55 ')] if standing else []
+                grants = [line for line in lines if line.startswith(('PRICE_NATIVE_FEED55 ', 'PRICE_NATIVE_TELEGRAM '))] if standing else []
                 value['body'] = '\n'.join([permit, *grants])
             cache[name] = response.headers.get('ETag'), value
             return value
@@ -146,8 +146,8 @@ def checked_minima(line, receipt, head, revision, current, previous):
     return ('prior-snapshot.' if row['bundle_sha256'] == previous else '') + row['snapshot_sha256']
 
 
-current = '262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e'
-previous = 'e10aa6fc46863ab0c1065cfa2f253488fde0c7f26a68b05246f7400fc05c8189'
+current = '9215fd2f79643e425e81c5101917c811ba6ee1f5518ede4b970c6dd95cbad8ff'
+previous = '262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e'
 
 def publication():
     env = os.environ
@@ -389,14 +389,17 @@ if output_lines == 1 and result_line is not None:
     if status == 0 and standing and os.environ.get('GITHUB_JOB') == 'collect-production':
         row = json.loads(result_line.split('=', 1)[1])
         cycle = row.get('nightly_cycle') or {}
+        # The writer was pinned by minima_command to exactly this snapshot's publisher.
+        verified_bundle = previous if os.environ['PRICE_MINIMA_SHA'].startswith('prior-snapshot.') else current
         if (row.get('ok') is True and cycle.get('separate_verification') is True
-                and cycle.get('verify_bundle') == current
+                and cycle.get('verify_bundle') == verified_bundle
                 and cycle.get('state') in ('completed', 'budget_exhausted')
                 and cycle.get('native_receipt_sha256') == os.environ['RECEIPT_SHA256']
                 and (row.get('native_receipt') or {}).get('receipt_sha256') == os.environ['RECEIPT_SHA256']
                 and re.fullmatch('[a-f0-9]{64}', os.environ['RECEIPT_SHA256'])):
             with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
                 print('verify_receipt=' + os.environ['RECEIPT_SHA256'], file=out)
+                print('verify_bundle=' + verified_bundle, file=out)
 if status == 2 and output_lines == 1 and needs_readback:
     print('PRICE_TV1582_DIAGNOSTIC_EXIT=' + str(read_original_operation(target, ssh_options, readback_sha)),
           flush=True)
