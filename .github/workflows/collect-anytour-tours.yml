@@ -304,7 +304,7 @@ jobs:
                 and .head_repository.full_name == "pyatkoff/poisk-turov-test"' <<< "$upstream" >/dev/null
               reader="$(gh api "repos/$repo/contents/$expected_path?ref=$GITHUB_SHA" |
                 jq -er 'select(.type=="file" and .encoding=="base64") | .content' | base64 --decode | sha256sum | cut -d' ' -f1)"
-              [[ "$reader" = 1df415b262e37a46be9b67f4a59ceb22834827a38f7847a9d4984084e59f3b64 ]]
+              [[ "$reader" = fcc5b6c8a131f31bc3cfbed92013e808fdd7026d0031bb4f26f0a8388a769b7c ]]
               [[ "$(gh api "repos/$repo/contents/.github/workflows/build-anytour-hot.yml?ref=$GITHUB_SHA" --jq .sha)" = c5efaf7e334bfcd54d1ece0d02fd1de2ec32b1ca ]]
             else
             jq -e --argjson id "$upstream_id" --argjson workflow "$expected_workflow" --arg head "$expected_head" --arg path "$expected_path" '
@@ -406,8 +406,10 @@ jobs:
               'ea1fd0535878eb2039391d0e2910f9b03ad5e00323aa6ced600827284464e17a',
               'c31603f503ce66e82c0e495df464fb39d19b2ae96a4f04496a4f46ba5c167fcc',
               '888200592e616e5ddff656d367e2d531cbadd788ea27e6455294ba8a11d30caa',
+              '4a3f5e5c6b7169c9ae2ce3224a26455f5740be2c672fcef92cf4e5a1086ed466',
               'd3ba8312b95d8c714835408162d0ff691a7cd18621f75aa8de246c93fba29daa',
               '079e8e20846ecade1d1a580de6587c750498dd758775792a0064f0abd54646c9',
+              '429ecd99b3fdd9fe39f8ae25eea9e6fbfb21daeeb83186afd8e2f8b4b60eb230',
           ):
               raise SystemExit('native_observer_recipe_changed')
           print(slot)
@@ -586,7 +588,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: b07c8f90f0f4262c93f812a7d48fda479d034dbc
+          ref: 1ac32375e31c6a4b778b8ec9e366230fad467c66
           path: hotel-price-publisher
           persist-credentials: false
       - name: Validate PRICE receipt, calculations and publisher
@@ -631,6 +633,16 @@ jobs:
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-nightly-policy.php
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-delivery.php
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-live-xml.php
+          php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-minima.php
+          php hotel-price-publisher/tools/direct_demand/operations/test-telegram-delivery-faults.php
+          php hotel-price-publisher/tools/direct_demand/operations/test-telegram-delivery-max-only.php
+          php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-fifo.php
+          php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-verify-batch.php
+          php hotel-price-publisher/tools/direct_demand/operations/test-telegram-delivery-routes.php
+          php hotel-price-publisher/tools/direct_demand/operations/test-telegram-delivery-journal.php
+          php hotel-price-publisher/tools/direct_demand/operations/test-telegram-delivery-race.php
+          php hotel-price-publisher/tools/direct_demand/operations/test-telegram-delivery-adapter.php
+          php hotel-price-publisher/tools/direct_demand/operations/test-telegram-recovery14.php
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-queue.php
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-queue-integration.php
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-telegram-preflight.php
@@ -647,7 +659,7 @@ jobs:
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-expansion32.php
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 9215fd2f79643e425e81c5101917c811ba6ee1f5518ede4b970c6dd95cbad8ff
           python3 tests/monitor_price_hook_workflow_test.py
           echo ANYTOUR_PRICE_TOOLING_OK
 
@@ -655,6 +667,7 @@ jobs:
   collect-production:
     outputs:
       verify_receipt: ${{ steps.price_publish.outputs.verify_receipt }}
+      verify_bundle: ${{ steps.price_publish.outputs.verify_bundle }}
     if: >-
       !cancelled() && github.run_attempt == '1' && needs.validate.result == 'success' &&
       ((github.event_name == 'workflow_run' && needs.price-minima.result == 'success') ||
@@ -823,12 +836,25 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: b07c8f90f0f4262c93f812a7d48fda479d034dbc
+          ref: 1ac32375e31c6a4b778b8ec9e366230fad467c66
           path: hotel-price-publisher
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /tools/direct_demand/operations/build-monitor-price-hook.py
             /tools/direct_demand/operations/monitor-price-delivery.php
+            /tools/direct_demand/operations/telegram-roster.php
+            /tools/direct_demand/operations/telegram-fastfill.php
+            /tools/direct_demand/operations/telegram-anytour.php
+            /tools/direct_demand/operations/telegram-copy.php
+            /tools/direct_demand/operations/telegram-price-history.php
+            /tools/direct_demand/operations/telegram-price-preview.php
+            /tools/direct_demand/operations/telegram-delivery-routes.php
+            /tools/direct_demand/operations/telegram-delivery-journal.php
+            /tools/direct_demand/operations/telegram-delivery-store.php
+            /tools/direct_demand/operations/telegram-delivery.php
+            /tools/direct_demand/operations/telegram-538.json
+            /tools/direct_demand/operations/telegram-218.json
+            /tools/direct_demand/operations/telegram-1589-routes.json
             /tools/direct_demand/operations/monitor-price-expiry.php
             /tools/direct_demand/operations/monitor-price-expiry-plan.php
             /tools/direct_demand/operations/monitor-price-expiry-transaction.php
@@ -867,10 +893,10 @@ jobs:
           unset GH_TOKEN
           relay="$RUNNER_TEMP/price_publisher_relay.py"
           [[ -f "$relay" && ! -L "$relay" ]]
-          test "$(sha256sum "$relay" | cut -d' ' -f1)" = cb29cb7d9bc2da6f832fa440ac87a815b52bd4e2ec5d3c67a3c8d42436136bc0
+          test "$(sha256sum "$relay" | cut -d' ' -f1)" = 2f8f02b64a61efc1bfcb8b2f67e27132a7ecedf0af50eb3ea180438e1e4573fc
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 9215fd2f79643e425e81c5101917c811ba6ee1f5518ede4b970c6dd95cbad8ff
 
       - name: Prepare unchanged server connection and host pin
         id: price_connection
@@ -916,7 +942,7 @@ jobs:
           set -euo pipefail
           worker="$RUNNER_TEMP/price_publication.sh"
           [[ -f "$worker" && ! -L "$worker" ]] || exit 65
-          [[ "$(sha256sum "$worker" | cut -d' ' -f1)" == bd6c501e6b0db4f242162620188ebc77a9c22342fbdf8d13f691fff33c546622 ]] || exit 65
+          [[ "$(sha256sum "$worker" | cut -d' ' -f1)" == cee474741262850e2ead4b30306d58a0f4bfee26de917712ffddb436666891cd ]] || exit 65
           source "$worker"
       - name: Remove native recovery connection files
         if: always() && steps.price_receipt.outputs.sha256 != ''
@@ -979,9 +1005,12 @@ jobs:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
           RECEIPT: ${{ needs.collect-production.outputs.verify_receipt }}
+          VERIFY_BUNDLE: ${{ needs.collect-production.outputs.verify_bundle }}
         run: |
           set -euo pipefail
           [[ "$RECEIPT" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$VERIFY_BUNDLE" = 9215fd2f79643e425e81c5101917c811ba6ee1f5518ede4b970c6dd95cbad8ff ||
+             "$VERIFY_BUNDLE" = 262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e ]]
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes
             -o "UserKnownHostsFile=$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15)
           hook=/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php
@@ -989,15 +1018,16 @@ jobs:
           for delay in 0 330; do
             sleep "$delay"
             [[ "$(gh api repos/pyatkoff/poisk-turov-test/git/ref/heads/main --jq .object.sha)" == "$GITHUB_SHA" ]]
-            result="$(ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "test -f $hook && test ! -L $hook && test \"\$(sha256sum $hook | cut -d' ' -f1)\" = '262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e' && /usr/bin/php $hook --verify-telegram '$RECEIPT'" </dev/null)"
+            result="$(ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "test -f $hook && test ! -L $hook && test \"\$(sha256sum $hook | cut -d' ' -f1)\" = '$VERIFY_BUNDLE' && /usr/bin/php $hook --verify-telegram '$RECEIPT'" </dev/null)"
             [[ "$result" == MONITOR_POST_FEED_RESULT=* && "$result" != *$'\n'* ]]
             record="${result#MONITOR_POST_FEED_RESULT=}"
             jq -e --arg receipt "$RECEIPT" '
               .ok == true and .mode == "telegram_verification" and .receipt_sha256 == $receipt and
               .new_posts == 0 and .supplier_calls == 0 and .site_writes == 0 and
-              (.telegram_verification.pending|type) == "number"' <<< "$record" >/dev/null
-            printf 'PRICE_TELEGRAM_VERIFIED %s\n' "$(jq -c '{receipt_sha256,telegram_verification}' <<< "$record")"
-            if [[ "$(jq .telegram_verification.pending <<< "$record")" == 0 ]]; then break; fi
+              (.telegram_verification.pending|type) == "number" and
+              (has("telegram_ads") == false or (.telegram_ads.pending|type) == "number")' <<< "$record" >/dev/null
+            printf 'PRICE_TELEGRAM_VERIFIED %s\n' "$(jq -c '{receipt_sha256,telegram_verification,telegram_ads}' <<< "$record")"
+            if jq -e '.telegram_verification.pending == 0 and (.telegram_ads.pending // 0) == 0' <<< "$record" >/dev/null; then break; fi
           done
       - name: Remove verification connection files
         if: always()
