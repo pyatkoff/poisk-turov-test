@@ -273,8 +273,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = 'f8e7dd7b2adc4032e35f5247bddb93fb64642076bab89520567d7d58c6c806eb'
-        self.assertEqual(source.count('ref: 07d6e8651c0cd8209b6a8e23afdea08f61b898ed'), 2)
+        expected = 'c24c91cab638634f7c352407bc8ed68d4f618c8591fb3e2f9da9ec1c3b6e776a'
+        self.assertEqual(source.count('ref: 3cc2b9895e152a0f1745571b8357517378845000'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -330,6 +330,7 @@ class ExistingCollectorHook(unittest.TestCase):
             '262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e',
             '9215fd2f79643e425e81c5101917c811ba6ee1f5518ede4b970c6dd95cbad8ff',
             'f8e7dd7b2adc4032e35f5247bddb93fb64642076bab89520567d7d58c6c806eb',
+            'c24c91cab638634f7c352407bc8ed68d4f618c8591fb3e2f9da9ec1c3b6e776a',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -1318,7 +1319,7 @@ class NativeWindowRouting(unittest.TestCase):
 
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = 'f8e7dd7b2adc4032e35f5247bddb93fb64642076bab89520567d7d58c6c806eb'
+    bundle = 'c24c91cab638634f7c352407bc8ed68d4f618c8591fb3e2f9da9ec1c3b6e776a'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -2257,6 +2258,10 @@ ssh() {
         # Admit the exact Telegram publisher transition. Prior collectors keep only their original recipes.
         verify(False, recipe=source.replace(collector, 'e5f2b05664e8e42ff0114a1e5ba4f50153afc6e39b04727a324a213ed9daace3'))
         verify(False, recipe=source.replace(collector, '099219eb694be5af1e5f39fa3c67cae690d7e701ae0baffea7767ede1f52f7b6'))
+        source = source.replace(new_line, '')
+        verify(True, recipe=source)
+        new_line, = [line for line in source.splitlines(keepends=True) if 'f8e7dd7b2adc4032e35f5247bddb93fb64642076bab89520567d7d58c6c806eb' in line]
+        verify(False, recipe=source.replace(collector, '9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5'))
         source = source.replace(new_line, '')
         verify(True, recipe=source)
         new_line, = [line for line in source.splitlines(keepends=True) if '9215fd2f79643e425e81c5101917c811ba6ee1f5518ede4b970c6dd95cbad8ff' in line]
