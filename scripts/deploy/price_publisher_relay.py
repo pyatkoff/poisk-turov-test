@@ -146,8 +146,8 @@ def checked_minima(line, receipt, head, revision, current, previous):
     return ('prior-snapshot.' if row['bundle_sha256'] == previous else '') + row['snapshot_sha256']
 
 
-current = 'e10aa6fc46863ab0c1065cfa2f253488fde0c7f26a68b05246f7400fc05c8189'
-previous = '004ed6f55dd84ed69bc424cd83fd7db8d9cd9d0f9bfa3e4fbaddcc2ea316ef76'
+current = '262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e'
+previous = 'e10aa6fc46863ab0c1065cfa2f253488fde0c7f26a68b05246f7400fc05c8189'
 
 def publication():
     env = os.environ
@@ -385,6 +385,18 @@ if preparing:
     raise SystemExit(0)
 if output_lines == 1 and result_line is not None:
     report_cycle(result_line)
+    # Pass a terminal identity, never a publisher permission, to the reader.
+    if status == 0 and standing and os.environ.get('GITHUB_JOB') == 'collect-production':
+        row = json.loads(result_line.split('=', 1)[1])
+        cycle = row.get('nightly_cycle') or {}
+        if (row.get('ok') is True and cycle.get('separate_verification') is True
+                and cycle.get('verify_bundle') == current
+                and cycle.get('state') in ('completed', 'budget_exhausted')
+                and cycle.get('native_receipt_sha256') == os.environ['RECEIPT_SHA256']
+                and (row.get('native_receipt') or {}).get('receipt_sha256') == os.environ['RECEIPT_SHA256']
+                and re.fullmatch('[a-f0-9]{64}', os.environ['RECEIPT_SHA256'])):
+            with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+                print('verify_receipt=' + os.environ['RECEIPT_SHA256'], file=out)
 if status == 2 and output_lines == 1 and needs_readback:
     print('PRICE_TV1582_DIAGNOSTIC_EXIT=' + str(read_original_operation(target, ssh_options, readback_sha)),
           flush=True)

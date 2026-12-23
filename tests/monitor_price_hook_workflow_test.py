@@ -75,6 +75,45 @@ def actual_shell(event, attempt):
     return step_shell('Collect due TOP500 months and refresh production aggregates').replace('${{ github.event_name }}', event).replace('${{ github.run_attempt }}', str(attempt)).replace('${{ github.run_id }}', '43205530035')
 
 class ExistingCollectorHook(unittest.TestCase):
+    def test_independent_telegram_reader(self):
+        script = step_shell('Verify existing Telegram receipts without an editor')
+        digest = '2' * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            for name, body in {
+                'gh': 'echo current',
+                'sleep': 'echo "$1" >> delays',
+                'ssh': 'echo "$*" >> calls; echo "MONITOR_POST_FEED_RESULT=$RESPONSE"',
+            }.items():
+                (work / name).write_text('#!/bin/bash\n' + body + '\n')
+                (work / name).chmod(0o700)
+            env = dict(os.environ, PATH=tmp + ':' + os.environ['PATH'], DEPLOY_HOST='host',
+                       DEPLOY_USER='user', RUNNER_TEMP=tmp, GITHUB_SHA='current', RECEIPT=digest)
+            result = dict(ok=True, mode='telegram_verification', new_posts=0, supplier_calls=0,
+                          site_writes=0, receipt_sha256=digest, telegram_verification=dict(pending=0))
+            def run(**changes):
+                return subprocess.run(['bash', '-c', script], cwd=tmp, timeout=5,
+                                      env=dict(env, RESPONSE=json.dumps(dict(result, **changes))),
+                                      capture_output=True).returncode
+            env['GITHUB_SHA'] = 'obsolete'
+            self.assertNotEqual(run(), 0)
+            env.update(GITHUB_SHA='current', RECEIPT='bad')
+            self.assertNotEqual(run(), 0)
+            self.assertFalse((work / 'calls').exists())
+            env['RECEIPT'] = digest
+            self.assertNotEqual(run(receipt_sha256='3' * 64), 0)
+            self.assertNotEqual(run(new_posts=1), 0)
+            self.assertEqual(run(), 0)
+            self.assertEqual(run(telegram_verification=dict(pending=1)), 0)
+            calls = (work / 'calls').read_text().splitlines()
+            self.assertEqual(len(calls), 5)
+            self.assertEqual((work / 'delays').read_text().splitlines()[-2:], ['0', '330'])
+            for call in calls:
+                self.assertIn('StrictHostKeyChecking=yes', call)
+                self.assertIn('sha256sum ', call)
+                self.assertTrue(call.endswith("--verify-telegram '" + digest + "'"))
+                self.assertNotIn('--native-receipt', call)
+
     def test_route_before_any_production_checkout(self):
         name = 'Verify PRICE publication route'
         production = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text().split('  collect-production:', 1)[1]
@@ -200,8 +239,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = 'e10aa6fc46863ab0c1065cfa2f253488fde0c7f26a68b05246f7400fc05c8189'
-        self.assertEqual(source.count('ref: cf743a5214ccee0bb80ce18b8d8814e380658e7e'), 2)
+        expected = '262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e'
+        self.assertEqual(source.count('ref: b07c8f90f0f4262c93f812a7d48fda479d034dbc'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -254,6 +293,7 @@ class ExistingCollectorHook(unittest.TestCase):
             '5945663087e91e56938a0638a1aededcc6095f221b977ae9f112ac3593d22858',
             '004ed6f55dd84ed69bc424cd83fd7db8d9cd9d0f9bfa3e4fbaddcc2ea316ef76',
             'e10aa6fc46863ab0c1065cfa2f253488fde0c7f26a68b05246f7400fc05c8189',
+            '262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -317,8 +357,12 @@ class ExistingCollectorHook(unittest.TestCase):
             "group: ${{ github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 == '' "
             "&& 'anytour-scheduled-tour-collector' || format('anytour-price-run-{0}', github.run_id) }}\n"
             "  cancel-in-progress: false\n  queue: max"))
-        self.assertEqual(source.count('\n    concurrency:'), 4)
-        self.assertEqual(source.count('      queue: max'), 4)
+        self.assertEqual(source.count('\n    concurrency:'), 5)
+        self.assertEqual(source.count('      queue: max'), 5)
+        reader = source.split('  telegram-verification:', 1)[1].split('  price-minima:', 1)[0]
+        self.assertIn('group: anytour-price-telegram-verification', reader)
+        self.assertIn('needs: collect-production', reader)
+        self.assertNotIn('price_publication.sh', reader)
         publisher, rest = production.split('\n  price-calculation:\n')
         calc, tours = rest.split('\n  tour-maintenance:\n')
         self.assertIn('group: anytour-price-publication\n      cancel-in-progress: false', publisher)
@@ -1126,7 +1170,7 @@ class NativeWindowRouting(unittest.TestCase):
     def test_native_minima_are_bound_and_cannot_recollect_or_publish(self):
         now = int(datetime.now(timezone.utc).timestamp())
         sha, grant = 'c' * 64, 'd' * 64
-        earlier = '004ed6f55dd84ed69bc424cd83fd7db8d9cd9d0f9bfa3e4fbaddcc2ea316ef76'
+        earlier = 'e10aa6fc46863ab0c1065cfa2f253488fde0c7f26a68b05246f7400fc05c8189'
         doc = dict(workflow_sha=self.head, policy_sha256=grant, bundle_sha256=self.bundle,
                    receipt_sha256=self.receipt, snapshot_sha256=sha, records=1043,
                    offers=312, unread=10, calculation_ms=38909)
@@ -1223,7 +1267,7 @@ class NativeWindowRouting(unittest.TestCase):
 
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = 'e10aa6fc46863ab0c1065cfa2f253488fde0c7f26a68b05246f7400fc05c8189'
+    bundle = '262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -2164,6 +2208,10 @@ ssh() {
         verify(False, recipe=source.replace(collector, '099219eb694be5af1e5f39fa3c67cae690d7e701ae0baffea7767ede1f52f7b6'))
         source = source.replace(new_line, '')
         verify(True, recipe=source)
+        new_line, = [line for line in source.splitlines(keepends=True) if 'e10aa6fc46863ab0c1065cfa2f253488fde0c7f26a68b05246f7400fc05c8189' in line]
+        verify(False, recipe=source.replace(collector, '9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5'))
+        source = source.replace(new_line, '')
+        verify(True, recipe=source)
         new_line, = [line for line in source.splitlines(keepends=True) if '004ed6f55dd84ed69bc424cd83fd7db8d9cd9d0f9bfa3e4fbaddcc2ea316ef76' in line]
         previous_collector = '9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5'
         self.assertNotEqual(collector, previous_collector)
@@ -2420,7 +2468,7 @@ ssh() {
             self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = '004ed6f55dd84ed69bc424cd83fd7db8d9cd9d0f9bfa3e4fbaddcc2ea316ef76'
+        prior = 'e10aa6fc46863ab0c1065cfa2f253488fde0c7f26a68b05246f7400fc05c8189'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)
