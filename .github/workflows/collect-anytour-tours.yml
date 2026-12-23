@@ -219,7 +219,9 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' &&
        (github.event.workflow_run.head_sha == '274c8401069f0c8297e2d0ce7d52be0896fbb926' ||
         (github.event.workflow_run.workflow_id == 441222060 &&
-         github.event.workflow_run.head_branch == 'ops/price-hook-reviewed-pass-20261117')))
+         (github.event.workflow_run.head_branch == 'ops/price-hook-reviewed-pass-20261117' ||
+          (github.event.workflow_run.event == 'workflow_run' && github.event.workflow_run.head_branch == 'main' &&
+           github.event.workflow_run.head_sha == github.sha)))))
     permissions:
       contents: read
       actions: read
@@ -287,6 +289,24 @@ jobs:
                 *) exit 1 ;;
               esac
             fi
+            origin=''
+            schedule_identity=''
+            if [[ "$(jq -er .event <<< "$upstream")" = workflow_run ]]; then
+              # This is the registered reader itself, never the HOT job or its artifacts.
+              [[ "$expected_head" = "$GITHUB_SHA" && "$observer_name" = 'Read TOP500 native receipt for PRICE' &&
+                 "$GITHUB_TRIGGERING_ACTOR" = pyatkoff ]]
+              jq -e --argjson id "$upstream_id" --arg head "$GITHUB_SHA" --arg path "$expected_path" '
+                .id == $id and .workflow_id == 441222060 and .path == $path
+                and .head_branch == "main" and .head_sha == $head
+                and .run_attempt == 1 and .status == "completed" and .conclusion == "success"
+                and .actor.login == "pyatkoff" and .triggering_actor.login == "pyatkoff"
+                and .repository.full_name == "pyatkoff/poisk-turov-test"
+                and .head_repository.full_name == "pyatkoff/poisk-turov-test"' <<< "$upstream" >/dev/null
+              reader="$(gh api "repos/$repo/contents/$expected_path?ref=$GITHUB_SHA" |
+                jq -er 'select(.type=="file" and .encoding=="base64") | .content' | base64 --decode | sha256sum | cut -d' ' -f1)"
+              [[ "$reader" = 33849cb35bb08685b18dd55b8e59801f5756c5e94331f0f16a12ee6612df083a ]]
+              [[ "$(gh api "repos/$repo/contents/.github/workflows/build-anytour-hot.yml?ref=$GITHUB_SHA" --jq .sha)" = c5efaf7e334bfcd54d1ece0d02fd1de2ec32b1ca ]]
+            else
             jq -e --argjson id "$upstream_id" --argjson workflow "$expected_workflow" --arg head "$expected_head" --arg path "$expected_path" '
               .id == $id and .workflow_id == $workflow
               and .path == $path and .event == "push"
@@ -385,11 +405,13 @@ jobs:
               'aeeab2318d2b5b01a45da3adbc86b00a2e4689c42e03f5142c55576783a67782',
               'ea1fd0535878eb2039391d0e2910f9b03ad5e00323aa6ced600827284464e17a',
               'c31603f503ce66e82c0e495df464fb39d19b2ae96a4f04496a4f46ba5c167fcc',
+              'd3ba8312b95d8c714835408162d0ff691a7cd18621f75aa8de246c93fba29daa',
           ):
               raise SystemExit('native_observer_recipe_changed')
           print(slot)
           PY
               )"
+            fi
             fi
             jobs="$(gh api "repos/$repo/actions/runs/$upstream_id/jobs?filter=latest&per_page=10")"
             native_job="$(jq -er --arg head "$expected_head" --argjson forecast_required "$require_forecast" '
@@ -406,6 +428,26 @@ jobs:
             # Actions logs contain ANSI step decorations. Keep raw bytes in a file
             # and accept only an exact terminal record, never replay the log to stdout.
             gh api "repos/$repo/actions/jobs/$native_job/logs" --allow-escape-sequences > "$log"
+            if [[ "$(jq -er .event <<< "$upstream")" = workflow_run ]]; then
+              marker="$(sed -nE 's/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z NATIVE_SCHEDULE (.*)$/\1/p' "$log")"
+              [[ "$marker" =~ ^([1-9][0-9]*)\ ([1-9][0-9]{9})$ ]]
+              origin=${BASH_REMATCH[1]}
+              first=${BASH_REMATCH[2]}
+              trigger="$(gh api "repos/$repo/actions/runs/$origin")"
+              finished="$(jq -er --argjson id "$origin" --arg head "$GITHUB_SHA" --arg repo "$repo" '
+                select(.id == $id and .workflow_id == 346423759 and .event == "schedule" and .run_attempt == 1
+                  and .status == "completed" and .conclusion == "success"
+                  and .name == "Build AnyTour hot inventory" and .path == ".github/workflows/build-anytour-hot.yml"
+                  and .head_branch == "main" and .head_sha == $head
+                  and .actor.login == "pyatkoff" and .triggering_actor.login == "pyatkoff"
+                  and .repository.full_name == $repo and .head_repository.full_name == $repo)
+                | .updated_at | fromdateiso8601' <<< "$trigger")"
+              created="$(jq -er '.created_at | fromdateiso8601' <<< "$upstream")"
+              (( finished <= created && created - finished <= 300 && created < first + 60 &&
+                 first == (finished / 900 + 1) * 900 ))
+              slot="scheduled:$first"
+              schedule_identity=" $origin:$(jq -cS . <<< "$trigger" | sha256sum | cut -d' ' -f1)"
+            fi
             terminal="$(python3 - "$log" "$slot" <<'PY'
           import hashlib, json, re, sys, time
           from datetime import datetime
@@ -462,20 +504,27 @@ jobs:
 
           with open(sys.argv[1], encoding='utf-8', errors='strict') as source:
               original = original_terminal(source)
-          print(*receipt_limits(original, int(sys.argv[2]), time.time()))
+          if sys.argv[2].startswith('scheduled:'):
+              first = int(sys.argv[2].split(':')[1])
+              slot = int(datetime.fromisoformat(original['started_at']).timestamp()) // 900 * 900
+              if slot not in range(first, first + 3600, 900):
+                  raise SystemExit('outside_scheduled_observation')
+          else:
+              slot = int(sys.argv[2])
+          print(*receipt_limits(original, slot, time.time()))
           PY
             )"
             read -r receipt cutoff writer_start_cutoff <<< "$terminal"
             [[ "$receipt" =~ ^[0-9a-f]{64}$ && "$cutoff" =~ ^[0-9]+$ && "$writer_start_cutoff" =~ ^[0-9]+$ ]]
             # Only completed run and job identities are portable. Never cache a grant.
-            identity="$(jq -csSe --arg proof "$receipt $cutoff $writer_start_cutoff $require_forecast" '
+            identity="$(jq -csSe --arg proof "$receipt $cutoff $writer_start_cutoff $require_forecast$schedule_identity" '
               if length != 2 then error("missing source") else
               [ $proof, (.[0] | {id,name,workflow_id,path,event,head_branch,head_sha,created_at,
                   run_attempt,status,conclusion,actor:.actor.login,trigger:.triggering_actor.login,
                   repo:.repository.full_name,source:.head_repository.full_name}),
                 .[1].total_count, (.[1].jobs | map({id,name,head_sha,run_attempt,status,conclusion}) | sort_by(.id)) ]
               end' <<< "$upstream $jobs" | sha256sum | cut -d' ' -f1)"
-            printf 'proof=%s %s %s %s %s\n' "$identity" "$receipt" "$cutoff" "$writer_start_cutoff" "$require_forecast" >> "$GITHUB_OUTPUT"
+            printf 'proof=%s %s %s %s %s\n' "$identity" "$receipt" "$cutoff" "$writer_start_cutoff" "$require_forecast${origin:+ $origin}" >> "$GITHUB_OUTPUT"
           fi
       - name: Read the original validation of this exact main revision
         id: native_main_validation
@@ -665,11 +714,29 @@ jobs:
             upstream_id="$(jq -er '.workflow_run.id' "$GITHUB_EVENT_PATH")"
             [[ "$upstream_id" =~ ^[1-9][0-9]*$ ]]
             upstream="$(gh api "repos/$repo/actions/runs/$upstream_id")"
-            [[ "$NATIVE_PROOF" =~ ^[0-9a-f]{64}\ [0-9a-f]{64}\ [0-9]{10}\ [0-9]{10}\ (true|false)$ ]]
-            read -r expected receipt cutoff writer_start_cutoff require_forecast <<< "$NATIVE_PROOF"
+            [[ "$NATIVE_PROOF" =~ ^[0-9a-f]{64}\ [0-9a-f]{64}\ [0-9]{10}\ [0-9]{10}\ (true|false)(\ [1-9][0-9]*)?$ ]]
+            read -r expected receipt cutoff writer_start_cutoff require_forecast origin <<< "$NATIVE_PROOF"
+            schedule_identity=''
+            if [[ -n "$origin" ]]; then
+              [[ "$(jq -er .event <<< "$upstream")" = workflow_run && "$require_forecast" = false &&
+                 "$GITHUB_TRIGGERING_ACTOR" = pyatkoff && "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA" ]]
+              trigger="$(gh api "repos/$repo/actions/runs/$origin")"
+              schedule_identity=" $origin:$(jq -cS . <<< "$trigger" | sha256sum | cut -d' ' -f1)"
+              # Decline any other observer that could own this tick. Shared minima
+              # and publication locks remain authoritative, including after this check.
+              slot=$(( (cutoff - 1500) / 900 * 900 ))
+              since="$(date -u -d "@$(( slot - 7500 ))" +%Y-%m-%dT%H:%M:%SZ)"
+              gh api "repos/$repo/actions/workflows/441222060/runs?created=%3E%3D$since&per_page=100" |
+                jq -e --argjson self "$upstream_id" --argjson slot "$slot" '
+                  .total_count == (.workflow_runs|length) and
+                  ([.workflow_runs[]|select(.id==$self)]|length)==1 and
+                  all(.workflow_runs[]; .workflow_id == 441222060 and
+                    (.id == $self or (.created_at|fromdateiso8601) >= $slot + 60 or
+                     (.status == "completed" and (.updated_at|fromdateiso8601) < $slot)))' >/dev/null
+            fi
             jobs="$(gh api "repos/$repo/actions/runs/$upstream_id/jobs?filter=latest&per_page=10")"
             # Only completed run and job identities are portable. Never cache a grant.
-            identity="$(jq -csSe --arg proof "$receipt $cutoff $writer_start_cutoff $require_forecast" '
+            identity="$(jq -csSe --arg proof "$receipt $cutoff $writer_start_cutoff $require_forecast$schedule_identity" '
               if length != 2 then error("missing source") else
               [ $proof, (.[0] | {id,name,workflow_id,path,event,head_branch,head_sha,created_at,
                   run_attempt,status,conclusion,actor:.actor.login,trigger:.triggering_actor.login,
@@ -694,7 +761,10 @@ jobs:
                     and ((.expires_at | fromdateiso8601) as $deadline |
                          $deadline > now and $deadline <= $cutoff and $deadline <= now + 600))
                 | .receipt_sha256' <<< "$handoff")"
-              if [[ "$bound" = "$receipt" ]]; then break; fi
+              if [[ "$bound" = "$receipt" ]]; then
+                [[ -z "$origin" ]] || exit 1
+                break
+              fi
               if [[ "$require_forecast" = false && "$(date -u +%s)" -lt "$writer_start_cutoff" ]]; then
                 policy="$(jq -r '
                   select(.user.login == "pyatkoff" and .user.id == 226193297) | .body | split("\n")
