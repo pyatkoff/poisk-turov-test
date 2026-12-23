@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   native:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '37b7333ce85106e7842a6bc991582340f5d69fb7'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'eb7482985c8d9e044bae79a5933a58d287fc6625'
     runs-on: ubuntu-latest
     timeout-minutes: 125
     steps:
@@ -15,7 +15,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          slot=1798020000
+          slot=1798023600
           while :; do
             now=$(date -u +%s)
             remaining=$((slot - now))
@@ -61,7 +61,7 @@ jobs:
           <?php
           declare(strict_types=1);
           
-          const SLOT = 1798020000;
+          const SLOT = 1798023600;
           const HORIZON = 1860;
           const DATA = '/var/www/anytoour/data/www/anytoour.ru/data';
           const RECEIPTS = '/var/www/anytoour/data/hotel-price-monitor';
@@ -74,7 +74,7 @@ jobs:
           function verifyInstalledFiles(?string $observedPublisher = null): string {
               $files = [
                   'hotel-price-timer-v1.php' => ['911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33'],
-                  'top500-daily-collector-v1.php' => ['e5f2b05664e8e42ff0114a1e5ba4f50153afc6e39b04727a324a213ed9daace3'],
+                  'top500-daily-collector-v1.php' => ['86ec5596b6d8335c8dd5e4071735651f8229bff28ce913683a737cf58a26e079'],
                   'monitor-price-hook.php' => [
                       '45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a',
                       '3e4f565d83660372236485ec628f8bdacd64517381eec6e9e5e5c26726df72e5',
@@ -116,6 +116,7 @@ jobs:
                       '8a37d136258c39e49a274d1530c2e3d2d4f0d12692e766ab88a8dab42a977c80',
                       '5945663087e91e56938a0638a1aededcc6095f221b977ae9f112ac3593d22858',
                       '004ed6f55dd84ed69bc424cd83fd7db8d9cd9d0f9bfa3e4fbaddcc2ea316ef76',
+                      'e10aa6fc46863ab0c1065cfa2f253488fde0c7f26a68b05246f7400fc05c8189',
                       'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
                       '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
                       '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
