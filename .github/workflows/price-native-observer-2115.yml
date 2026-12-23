@@ -3,19 +3,58 @@ on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
     paths: ['.github/workflows/price-native-observer-2115.yml']
+  # The existing HOT cron is independent of PRICE. A PRICE run can never trigger its own observer.
+  workflow_run:
+    workflows: ['Build AnyTour hot inventory']
+    branches: [main]
+    types: [completed]
 permissions:
   contents: read
 jobs:
   native:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'fd9cd6153fe1002def170801588fbadd02df32cc'
+    if: >-
+      (github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'fd9cd6153fe1002def170801588fbadd02df32cc') ||
+      (github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' &&
+       github.event_name == 'workflow_run' && github.run_attempt == 1 &&
+       github.event.workflow_run.workflow_id == 346423759 &&
+       github.event.workflow_run.event == 'schedule' && github.event.workflow_run.run_attempt == 1 &&
+       github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_sha == github.sha)
     runs-on: ubuntu-latest
     timeout-minutes: 125
     steps:
       - name: Wait for the specified minute before communicating with the server
+        id: timer
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           slot=1796499900
+          if [[ "$GITHUB_EVENT_NAME" = workflow_run ]]; then
+            repo=pyatkoff/poisk-turov-test
+            [[ "$GITHUB_REPOSITORY" = "$repo" && "$GITHUB_REF" = refs/heads/main &&
+               "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_RUN_ATTEMPT" = 1 &&
+               "$GITHUB_ACTOR" = pyatkoff && "$GITHUB_TRIGGERING_ACTOR" = pyatkoff ]]
+            # A manual, replayed or foreign run must stop before any credential is loaded.
+            read -r origin finished < <(jq -er --arg head "$GITHUB_SHA" --arg repo "$repo" '
+              select(.action == "completed") | .workflow_run
+              | select(.workflow_id == 346423759 and .event == "schedule" and .run_attempt == 1
+                  and .status == "completed" and .conclusion == "success"
+                  and .name == "Build AnyTour hot inventory" and .path == ".github/workflows/build-anytour-hot.yml"
+                  and .head_branch == "main" and .head_sha == $head
+                  and .actor.login == "pyatkoff" and .triggering_actor.login == "pyatkoff"
+                  and .repository.full_name == $repo and .head_repository.full_name == $repo)
+              | [.id, (.updated_at | fromdateiso8601)] | @tsv' "$GITHUB_EVENT_PATH")
+            [[ "$origin" =~ ^[1-9][0-9]*$ && "$finished" =~ ^[1-9][0-9]{9}$ ]]
+            now=$(date -u +%s)
+            (( finished <= now && now - finished <= 300 ))
+            [[ "$(gh api "repos/$repo/contents/.github/workflows/build-anytour-hot.yml?ref=$GITHUB_SHA" --jq .sha)" = c5efaf7e334bfcd54d1ece0d02fd1de2ec32b1ca ]]
+            slot=$(( (finished / 900 + 1) * 900 ))
+            (( now < slot + 60 ))
+            printf 'NATIVE_SCHEDULE %s %s\n' "$origin" "$slot"
+          fi
+          printf 'slot=%s\n' "$slot" >> "$GITHUB_OUTPUT"
           while :; do
             now=$(date -u +%s)
             remaining=$((slot - now))
@@ -24,6 +63,9 @@ jobs:
             sleep "$remaining"
           done
           (( now < slot + 1860 ))
+          if [[ "$GITHUB_EVENT_NAME" = workflow_run ]]; then
+            [[ "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA" ]]
+          fi
       - name: Prepare unchanged server connection and host pin
         env:
           KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
@@ -51,13 +93,16 @@ jobs:
           PY
       - name: Read the exact slot from the native timer files
         env:
+          FIRST_SLOT: ${{ steps.timer.outputs.slot }}
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
         shell: bash
         run: |
           set -euo pipefail
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
+          [[ "$FIRST_SLOT" =~ ^[1-9][0-9]{9}$ ]]
+          observe_slot() {
+          sed "s/^const SLOT = [0-9]\{10\};$/const SLOT = $1;/" <<'PHP' | ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0'
           <?php
           declare(strict_types=1);
           
@@ -252,6 +297,23 @@ jobs:
               exit(1);
           }
           PHP
+          }
+          if [[ "$GITHUB_EVENT_NAME" = push ]]; then observe_slot "$FIRST_SLOT"; exit; fi
+          # At most one collection in four quarter-hour ticks. Only a verified
+          # recent check can move us to the next tick. Never start a collector.
+          for offset in 0 900 1800 2700; do
+            due=$(( FIRST_SLOT + offset ))
+            now=$(date -u +%s)
+            if (( due > now )); then sleep "$(( due - now ))"; fi
+            (( $(date -u +%s) < due + 60 ))
+            result=$(observe_slot "$due")
+            printf '%s\n' "$result"
+            if grep -q '^NATIVE_SLOT_TERMINAL ' <<< "$result"; then exit 0; fi
+            [[ "$(grep -c '^NATIVE_SLOT_CHECK_ONLY ' <<< "$result")" = 1 ]]
+            sed -n 's/^NATIVE_SLOT_CHECK_ONLY //p' <<< "$result" |
+              jq -e '.state == "recent" and .exit == 0 and .sql_busy == false' >/dev/null
+          done
+          exit 1
       - name: Remove local connection files
         if: always()
         shell: bash

@@ -1950,6 +1950,70 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             with self.assertRaisesRegex(SystemExit, 'native_terminal_not_admissible'):
                 scope['receipt_limits'](row, slot, last)
 
+    def test_hot_schedule_is_only_a_clock_for_the_registered_reader(self):
+        reader = (ROOT / '.github/workflows/price-native-observer-2115.yml').read_text()
+        self.assertIn("workflows: ['Build AnyTour hot inventory']", reader)
+        self.assertNotIn('Collect AnyTour tour observations', reader)
+        self.assertNotIn('  schedule:', reader)
+        self.assertNotIn(': write', reader)
+        scheduled = reader.split('      - name: Wait for the specified minute',1)[1]
+        scheduled = textwrap.dedent(scheduled.split('        run: |\n',1)[1].split('      - name: ',1)[0])
+        repo = self.env['GITHUB_REPOSITORY']
+        path = '.github/workflows/build-anytour-hot.yml'
+        hot = (ROOT / path).read_bytes()
+        pin = hashlib.sha1(f'blob {len(hot)}\0'.encode() + hot).hexdigest()
+        self.assertIn(b"cron: '13 * * * *'", hot)
+        clock = dict(id=14, workflow_id=346423759, name='Build AnyTour hot inventory', path=path,
+                     head_sha=self.head, head_branch='main', event='schedule',run_attempt=1,
+                     status='completed',conclusion='success',actor=dict(login='pyatkoff'),
+                     triggering_actor=dict(login='pyatkoff'),repository=dict(full_name=repo),
+                     head_repository=dict(full_name=repo),updated_at='2027-01-01T00:14:59Z')
+        event = self.root / 'hot.json'
+        env = dict(self.env,GITHUB_EVENT_NAME='workflow_run',GITHUB_EVENT_PATH=str(event),GITHUB_TRIGGERING_ACTOR='pyatkoff')
+        def check(ok, expected=pin, current=self.head, **change):
+            self.gh_output.write_text('')
+            event.write_text(json.dumps(dict(action='completed', workflow_run=dict(clock,**change))))
+            self.records.write_text(json.dumps({f'repos/{repo}/contents/{path}?ref={self.head}':dict(sha=expected),
+                f'repos/{repo}/git/ref/heads/main':dict(object=dict(sha=current))}))
+            result = subprocess.run(['bash','-c','date() { echo 1798762500; }\n'+scheduled],
+                                    text=True,capture_output=True,timeout=5,cwd=self.root,env=env)
+            self.assertEqual(result.returncode == 0,ok,result.stderr)
+            if ok:
+                self.assertEqual(self.gh_output.read_text(),'slot=1798762500\n')
+                self.assertEqual(result.stdout,'NATIVE_SCHEDULE 14 1798762500\n')
+        check(True)
+        check(False, expected='a'*40)
+        check(False, current='c'*40)
+        for change in (dict(event='workflow_dispatch'),dict(event='workflow_run'),dict(event='push'),
+                       dict(workflow_id=346454799),dict(run_attempt=2),dict(triggering_actor=dict(login='other')),
+                       dict(updated_at='2026-12-31T23:59:59Z'),dict(head_branch='other'),dict(head_sha='f'*40)):
+            check(False,**change)
+
+    def test_registered_reader_skips_only_recent_ticks(self):
+        reader = (ROOT / '.github/workflows/price-native-observer-2115.yml').read_text()
+        run = reader.split('      - name: Read the exact slot',1)[1]
+        run = textwrap.dedent(run.split('        run: |\n',1)[1].split('      - name: ',1)[0])
+        shell = r"""
+date() { cat "$HOME/clock"; }
+sleep() { echo "$(( $(cat "$HOME/clock") + $1 ))" > "$HOME/clock"; }
+ssh() {
+  tick=$(sed -nE 's/^const SLOT = ([0-9]{10});$/\1/p')
+  [[ "$tick" = "$(cat "$HOME/clock")" ]] || return 7
+  echo "$tick" >> "$HOME/ticks"
+  if [[ "$tick" = 1798765200 && "$STATE" != "never" ]]; then echo 'NATIVE_SLOT_TERMINAL {}'; return; fi
+  if [[ "$STATE" = never ]]; then STATE=recent; fi
+  printf 'NATIVE_SLOT_CHECK_ONLY {"state":"%s","exit":0,"sql_busy":%s}\n' "$STATE" "$BUSY"
+}
+"""
+        for state,busy,code,count in (('recent','false',0,4),('never','false',1,4),('recent','true',1,1),
+                                      ('busy','false',1,1),('failed','false',1,1)):
+            (self.root/'clock').write_text('1798762500')
+            (self.root/'ticks').write_text('')
+            env = dict(self.env,GITHUB_EVENT_NAME='workflow_run',FIRST_SLOT='1798762500',STATE=state,BUSY=busy)
+            result = subprocess.run(['bash','-c',shell+run],cwd=self.root,env=env,capture_output=True,text=True,timeout=6)
+            self.assertEqual(result.returncode,code,result.stderr)
+            self.assertEqual((self.root/'ticks').read_text().splitlines(),[str(1798762500+900*n) for n in range(count)])
+
     def test_completed_observer_requires_matching_slot_recipe_and_bound_run(self):
         repository = 'pyatkoff/poisk-turov-test'
         repo = f'repos/{repository}'
@@ -1981,7 +2045,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         receipt['collector_run_id'] = 'native-top500:' + hashlib.sha256(receipt['started_at'].encode()).hexdigest()
 
         def verify(accepted, *, upstream=observer, recipe=source, terminal=receipt, owner=origin, duplicate=False,
-                   policy=None, standing=False, raw=None, change=None):
+                   policy=None, standing=False, raw=None, change=None, scheduled=False, offset=0, trigger=None):
             logs = f"{utc(now)} \x1b[36;1mPHP emit('NATIVE_SLOT_TERMINAL ', ...)\x1b[0m\n"
             row = f'{utc(now)} NATIVE_SLOT_TERMINAL {json.dumps(terminal)}\n'
             if raw is not None:
@@ -1998,14 +2062,38 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                 f'{repo}/actions/runs/{origin}/jobs?filter=latest&per_page=10': dict(total_count=1, jobs=[native]),
                 f'{repo}/actions/jobs/{job_id}/logs': logs,
             })
+            env = dict(self.env, GITHUB_EVENT_NAME='workflow_run', GITHUB_EVENT_PATH=str(event))
+            if scheduled:
+                first = slot - offset
+                upstream = dict(upstream, event='workflow_run', head_branch='main', created_at=utc(first - 60))
+                env.update(GITHUB_SHA=head, GITHUB_TRIGGERING_ACTOR='pyatkoff')
+                hot = dict(upstream, id=14, workflow_id=346423759, event='schedule',
+                           name='Build AnyTour hot inventory', path='.github/workflows/build-anytour-hot.yml',
+                           updated_at=utc(first - 70))
+                hot.update(trigger or {})
+                marker = f'{utc(first-60)} NATIVE_SCHEDULE 14 {first}\n'
+                after = utc(slot - 7500)
+                url = f'{repo}/actions/workflows/441222060/runs?created=%3E%3D{after}&per_page=100'
+                records.update({
+                    f'{repo}/git/ref/heads/main': {'object': {'sha': head}},
+                    f'{repo}/actions/runs/14': hot, f'{repo}/actions/runs/{origin}': upstream,
+                    f'{repo}/contents/.github/workflows/build-anytour-hot.yml?ref={head}':
+                        dict(sha='c5efaf7e334bfcd54d1ece0d02fd1de2ec32b1ca' if change!='hot' else '0'*40),
+                    f'{repo}/actions/jobs/{job_id}/logs': marker*(2 if change=='ambiguous' else 1)+logs,
+                    url: dict(total_count=1, workflow_runs=[upstream]),
+                })
+                records[f'{repo}/contents/{workflow}?ref={head}']['encoding']='base64'
+                if change=='overlap':
+                    records[url] = dict(total_count=2, workflow_runs=[upstream,dict(upstream,id=33,status='in_progress')])
             self.records.write_text(json.dumps(records))
             self.gh_output.write_text('')
-            env = dict(self.env, GITHUB_EVENT_NAME='workflow_run', GITHUB_EVENT_PATH=str(event))
             result = subprocess.run(['bash', '-c', step_shell('Verify original PRICE receipt before the collector lock')],
                                     cwd=self.root, text=True, capture_output=True, timeout=15, env=env)
             if result.returncode == 0:
                 proof = self.gh_output.read_text().strip().removeprefix('proof=')
                 self.gh_output.write_text('')
+                if change == 'parent-retry':
+                    records[f'{repo}/actions/runs/14']['run_attempt'] = 2
                 if change == 'retry':
                     records[f'{repo}/actions/runs/{origin}'] = dict(upstream, run_attempt=2)
                 if change == 'job':
@@ -2036,6 +2124,39 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         for change in ('retry', 'job', 'expired', 'missing', 'receipt'):
             verify(False, change=change, policy=self.standing())
         verify(False, recipe=source.replace(self.bundle, '0' * 64))
+        scheduled = dict(scheduled=True, policy=self.standing(), standing=True, recipe=registered)
+        for offset in (0, 900, 1800, 2700):
+            verify(True, offset=offset, **scheduled)
+        for change in ('hot','ambiguous','overlap','parent-retry','retry','job','missing'):
+            verify(False, change=change, **scheduled)
+        for override in (dict(event='workflow_dispatch'),dict(event='push'),dict(event='workflow_run'),
+                         dict(workflow_id=346454799),dict(run_attempt=2),dict(head_sha='f'*40),
+                         dict(actor=dict(login='other')),dict(conclusion='failure')):
+            verify(False, trigger=override, **scheduled)
+        verify(False, scheduled=True, recipe=registered)  # No one-shot windows via the timer.
+        verify(False, offset=3600, **scheduled)
+        verify(False, **dict(scheduled,recipe=source))
+        verify(False, **dict(scheduled,policy=self.standing(state='revoked')))
+        verify(False, **dict(scheduled,terminal=dict(receipt,sql_busy=True)))
+        verify(False, **dict(scheduled,terminal=dict(receipt,source_counts_usable=False)))
+
+        # Reconstruct the previously admitted push-only recipe for historical transition tests.
+        def remove(keep, resume):
+            nonlocal source
+            left, right = source.split(keep,1)
+            source = left + keep + resume + right.split(resume,1)[1]
+        remove(".github/workflows/price-native-observer-2115.yml']\n", 'permissions:')
+        source = re.sub(r'    if: >-\n      \((github.repository[^\n]+)\) \|\|[\s\S]*?    runs-on:', r'    if: \1\n    runs-on:', source)
+        remove('before communicating with the server\n', '        shell: bash')
+        remove('          slot='+str(slot)+'\n','          while :; do')
+        remove('          (( now < slot + 1860 ))\n','      - name: Prepare unchanged')
+        remove('        env:\n          FIRST_SLOT:', '          DEPLOY_HOST:')
+        source = source.replace('          FIRST_SLOT:          DEPLOY_HOST:', '          DEPLOY_HOST:')
+        remove('ServerAliveCountMax=3)\n','ssh "${opts[@]}"')
+        source = source.replace('\nssh "${opts[@]}"','\n          ssh "${opts[@]}"').replace(
+            "-d log_errors=0'\n", "-d log_errors=0' <<'PHP'\n")
+        remove('          PHP\n','      - name: Remove local connection files')
+        verify(True,recipe=source)
         new_line, = [line for line in source.splitlines(keepends=True) if self.bundle in line]
         collector = hashlib.sha256((ROOT / 'v2/data/top500-daily-collector-v1.php').read_bytes()).hexdigest()
         # Admit the exact Telegram publisher transition. Prior collectors keep only their original recipes.
