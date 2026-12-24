@@ -1,0 +1,151 @@
+name: Public Telegram price comparison for 1589 routes
+on:
+  push:
+    branches: ['review/price-tg-public-1589-20261224']
+    paths: ['.github/workflows/price-tg-public-1589-20261224.yml']
+permissions: {}
+jobs:
+  compare:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.run_attempt == 1 && github.event.before == 'eee126566a71566066e86873a2a90f5b71dd5cc8'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Compare live prices and public Telegram captions using anonymous GET only
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -B - <<'PY'
+          import json,re,time,sys,hashlib
+          import xml.etree.ElementTree as ET
+          from html.parser import HTMLParser
+          from urllib.request import build_opener,HTTPRedirectHandler,Request
+          from urllib.error import HTTPError
+          from datetime import datetime
+          from collections import Counter
+          from decimal import Decimal,InvalidOperation
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self,*args): return None
+          op=build_opener(NoRedirect())
+          hold={228,516,877,1554,1654,2077,3726,3737}
+          phase='setup'
+          def need(ok):
+              if not ok: raise ValueError()
+          def get(url):
+              with op.open(Request(url,headers={'User-Agent':'AnyTour public feed verification/1.0','Cache-Control':'no-cache'}),timeout=15) as f:
+                  data=f.read(4000001)
+                  need(f.status==200 and len(data)<=4000000)
+                  return data,f.headers.get('X-AnyTour-Telegram-Revision')
+          def clean(t):
+              return '\n'.join(' '.join(x.split()) for x in t.replace('\ufe0f','').splitlines()).strip()
+          price=re.compile(r'💰\s*От\s*([0-9][0-9 ,.]*?)\s*₽',re.I)
+          def amount(m):return Decimal(m[1].replace(' ','').replace(',','.'))
+          def feed(kind):
+              global phase
+              phase=kind+'_xml'
+              raw,h=get('https://app.anytoour.ru/feed/hotel-posts-'+kind+'.xml')
+              need(b'<!DOCTYPE' not in raw and b'<!ENTITY' not in raw)
+              root=ET.fromstring(raw); rows={}; routes={}
+              phase=kind+'_offers'
+              for o in root.iter('offer'):
+                  key=o.attrib['id']
+                  if kind=='all' and key.startswith('max_'):continue
+                  need(re.fullmatch(r'tg_[1-9]\d*',key) and key not in routes)
+                  tv=int(key[3:]);url=o.findtext('url');routes[key]=url
+                  m=re.fullmatch(r'https://t\.me/(anytour|any_toour)/([1-9]\d*)',url)
+                  need(m and len(o.findall('price'))<=1 and len(o.findall('url'))==1 and len(o.findall('description'))==1)
+                  d=clean(o.findtext('description'));p=o.findtext('price');block=''
+                  if p is not None:
+                      p=Decimal(p);need(p>0 and tv not in hold and o.findtext('currencyId')=='RUB')
+                      block='💰 '+d.split('\n\n💰 ',1)[1].split('\n\n',1)[0]
+                      need(block.count('\n')==5 and amount(price.match(block))==p)
+                  else:need('💰' not in d and '₽' not in d)
+                  rows[tv]=(m[1],int(m[2]),p,block)
+              phase=kind+'_routes'
+              canonical=''.join(k+'\t'+routes[k]+'\n' for k in sorted(routes))
+              need(len(rows)==1589 and hashlib.sha256(canonical.encode()).hexdigest()=='4885049294f053f92e7d29f9f0934d043a5bee65656bdc8dc0b3ba602bd2c473')
+              need(len(set(v[:2] for k,v in rows.items() if k not in hold))==1581)
+              return rows,h
+          def snapshot():
+              global phase
+              rows,rev=feed('telegram')
+              other,v2=feed('all')
+              phase='xml_parity';need(other==rows and rev==v2)
+              phase='source'
+              data=json.loads(get('https://anytoour.ru/data/hotel-offers-v1.php?ids=telegram')[0],parse_float=Decimal)
+              phase='revision'
+              need(data['ok'] is True and data['catalogueVersion']=='hotel-1589-v1' and data['observationWindowHours']==36)
+              need(-60<=time.time()-datetime.fromisoformat(data['generatedAt'].replace('Z','+00:00')).timestamp()<=120)
+              need(re.fullmatch('[a-f0-9]{64}',data['revision']) and rev==data['revision'])
+              phase='source_match'
+              items={e['tourvisorHotelId']:e for e in data['items']}
+              need(len(data['items'])==1589 and items.keys()==rows.keys())
+              for tv,(ch,n,p,b) in rows.items():
+                  if tv in hold:continue
+                  i=items[tv];offers=i['offers']
+                  if p is None:need(i['state']=='no_fresh_observation' and offers==[])
+                  else:need(i['state']=='observed' and len(offers)==1 and offers[0]['price']==p and offers[0]['tourvisorHotelId']==tv)
+              print('PRICE_FEED_PUBLIC',json.dumps(dict(rows=len(rows),priced=sum(v[2]!=None for v in rows.values()),conflicts=len(hold))),flush=True)
+              return rows
+          class Page(HTMLParser):
+              def __init__(self,ch):
+                  super().__init__();self.ch=ch; self.posts={}; self.d=0; self.r=None; self.cap=None
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs);cl=a.get('class','').split()
+                  if tag=='div':self.d+=1
+                  m=re.fullmatch(self.ch+r'/([1-9]\d*)',a.get('data-post',''))
+                  if m and tag=='div':
+                      n=int(m[1]); self.r=self.d; self.url='https://t.me/'+m[0];self.cap=None
+                      self.item=self.posts.setdefault(n,{'text':[],'date':[],'parts':0,'buttons':0})
+                  if self.r is None:return
+                  if tag=='div' and 'tgme_widget_message_text' in cl:self.cap=self.d;self.item['parts']+=1
+                  if tag=='br' and self.cap is not None:self.item['text'].append('\n')
+                  if tag=='a' and 'tgme_widget_message_date' in cl:self.item['date'].append(a.get('href')==self.url)
+                  if tag=='a' and 'tgme_widget_message_inline_button' in cl and re.fullmatch(r'https://t\.me/anyru_bot\?start=p_[A-Za-z0-9_-]+',a.get('href','')):self.item['buttons']+=1
+              def handle_endtag(self,tag):
+                  if tag!='div':return
+                  if self.cap==self.d:self.cap=None
+                  if self.r==self.d:self.r=None;self.cap=None
+                  self.d-=1
+              def handle_data(self,t):
+                  if self.cap is not None:self.item['text'].append(t)
+          def result(p,b,o):
+              if not o or o['date']!=[True] or o['parts']!=1:return 'not_verified'
+              t=clean(''.join(o['text']));prices=list(price.finditer(t))
+              if p is None:return 'no_fresh_but_price_shown' if '₽' in t or '💰' in t else 'no_fresh_blank'
+              if not prices:return 'unparsed_price' if '₽' in t or '💰' in t else 'priced_but_missing'
+              if len(prices)!=1 or t.count('₽')!=1:return 'ambiguous'
+              try:
+                  if amount(prices[0])!=p:return 'price_differs'
+              except InvalidOperation:return 'unparsed_price'
+              block='\n'.join(t[prices[0].start():].splitlines()[:6])
+              if block==b:return 'full_match'
+              if block.splitlines()[:5]==b.splitlines()[:5]:return 'same_trip_other_notice'
+              return 'same_amount_only'
+          def audit():
+              global phase
+              rows=snapshot();phase='public';posts={};requests=0;stopped='';started=time.monotonic()
+              for ch in ('anytour','any_toour'):
+                  left={n for tv,(c,n,p,b) in rows.items() if c==ch and tv not in hold}
+                  while left and not stopped:
+                      if requests>=250 or time.monotonic()-started>650:stopped='bounded';break
+                      time.sleep(1.25);requests+=1;top=max(left)
+                      try:
+                          body,_=get('https://t.me/s/'+ch+'?before='+str(top+1));page=Page(ch);page.feed(body.decode());page.close()
+                      except HTTPError as e:stopped='http_'+str(e.code);break
+                      except Exception:stopped='transport';break
+                      if not page.posts:stopped='no_widgets';break
+                      for n in left.intersection(page.posts):posts[ch,n]=page.posts[n];left.remove(n)
+                      left.discard(top)
+              end=snapshot();phase='summary';counts=Counter();channels={};missing_buttons=0
+              for tv,v in rows.items():
+                  c,n,p,b=v;o=posts.get((c,n))
+                  status='conflict' if tv in hold else 'source_changed' if v!=end[tv] else result(p,b,o)
+                  counts[status]+=1;channels.setdefault(c,Counter())[status]+=1
+                  if tv not in hold and o and o['buttons']!=1:missing_buttons+=1
+              need(sum(counts.values())==1589)
+              print('PRICE_PUBLIC_AUDIT',json.dumps(dict(total=1589,xml_priced_end=sum(v[2]!=None for v in end.values()),requests=requests,stop=stopped,results=counts,channels=channels,button_shape_unverified=missing_buttons),sort_keys=True))
+              return 2 if stopped or counts['not_verified'] or counts['source_changed'] else 0
+          try:sys.exit(audit())
+          except HTTPError as e:print('PRICE_PUBLIC_STOP',phase,e.code);sys.exit(1)
+          except Exception:print('PRICE_PUBLIC_STOP',phase);sys.exit(1)
+          PY
