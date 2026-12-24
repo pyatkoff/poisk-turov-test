@@ -1,0 +1,207 @@
+diff --git a/scripts/deploy/price_publisher_relay.py b/scripts/deploy/price_publisher_relay.py
+--- a/scripts/deploy/price_publisher_relay.py
++++ b/scripts/deploy/price_publisher_relay.py
+@@ -146,8 +146,8 @@
+     return ('prior-snapshot.' if row['bundle_sha256'] == previous else '') + row['snapshot_sha256']
+ 
+ 
+-current = '88fa1453c13f787a9aef6a5ddb98bb7d6cc4747de0ef619b1a02f55f538d55a6'
+-previous = 'c24c91cab638634f7c352407bc8ed68d4f618c8591fb3e2f9da9ec1c3b6e776a'
++current = '9aa376c25ac14076269d1bc759f72f33835cff3dae458f75694631ece484305d'
++previous = '88fa1453c13f787a9aef6a5ddb98bb7d6cc4747de0ef619b1a02f55f538d55a6'
+ 
+ def publication():
+     env = os.environ
+diff --git a/scripts/deploy/price_publication.sh b/scripts/deploy/price_publication.sh
+--- a/scripts/deploy/price_publication.sh
++++ b/scripts/deploy/price_publication.sh
+@@ -4,8 +4,8 @@
+ repo=pyatkoff/poisk-turov-test
+ app=pyatkoff/max-search-bot
+ test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+-bundle_sha=88fa1453c13f787a9aef6a5ddb98bb7d6cc4747de0ef619b1a02f55f538d55a6
+-previous_bundle_sha=c24c91cab638634f7c352407bc8ed68d4f618c8591fb3e2f9da9ec1c3b6e776a
++bundle_sha=9aa376c25ac14076269d1bc759f72f33835cff3dae458f75694631ece484305d
++previous_bundle_sha=88fa1453c13f787a9aef6a5ddb98bb7d6cc4747de0ef619b1a02f55f538d55a6
+ handoff="$(gh api "repos/$app/issues/comments/7336465222")"
+ standing="${PRICE_STANDING_SHA256:-}"
+ [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+@@ -585,5 +585,5 @@
+ (( expiry > now && expiry <= now + max_window ))
+ relay="$RUNNER_TEMP/price_publisher_relay.py"
+ [[ -f "$relay" && ! -L "$relay" ]]
+-test "$(sha256sum "$relay" | cut -d' ' -f1)" = 40441344092d040aacfcb3a59eb9f52d55c32fc5e9617d82c1136a438b87e635
++test "$(sha256sum "$relay" | cut -d' ' -f1)" = 904b797a4d8cd64fa05c537ed14de41b9200ab5f89dd3304e9b6ef613469157a
+ PRICE_STANDING_SHA256="$standing" python3 -I "$relay" "$expiry" "$authority_revision" "$bundle_sha" </dev/null
+diff --git a/tests/published-expansion32-monitor-smoke.php b/tests/published-expansion32-monitor-smoke.php
+--- a/tests/published-expansion32-monitor-smoke.php
++++ b/tests/published-expansion32-monitor-smoke.php
+@@ -63,6 +63,6 @@
+ $compactCollector=preg_replace('/\s+/','',$caller);
+ check32(str_contains($compactCollector,'array_merge(v2_sites_hotel_monitor_ids_20261111(),v2_published_expansion20_monitor_ids_20261116(),v2_published_expansion32_monitor_ids_20261116(),v2_published_expansion217_monitor_ids_20261117(),v2_published_expansion123_monitor_ids_20261118(),v2_published_expansion55_monitor_ids_20261121(),)') && str_contains($compactCollector,'$freshHours,$publishedPriorityIds);'),'actual_caller_missing32');
+ $workflow=file_get_contents(__DIR__.'/../.github/workflows/collect-anytour-tours.yml');
+-check32(substr_count($workflow,'ref: 4e6f45343e906379efe0ed57c88153b0465a0f9d')===2,'publisher_source_not_pinned_twice');
++check32(substr_count($workflow,'ref: 44c674d45ed433ea7d9cdb337f2493b748c1bf9d')===2,'publisher_source_not_pinned_twice');
+ check32(str_contains($workflow,"- cron: '7 * * * *'")&&str_contains($workflow,"MONTHLY_BUDGET_VALUE: $"."{{ inputs.monthly_budget || '64' }}"),'schedule_or_budget_changed');
+ echo 'PUBLISHED_EXPANSION32_OK checks='.$checks32.' exact_native_ids=32 old20_targets=preserved existing_search=resumed supplier_calls=0 writes=0',PHP_EOL;
+diff --git a/.github/workflows/price-native-observer-2115.yml b/.github/workflows/price-native-observer-2115.yml
+--- a/.github/workflows/price-native-observer-2115.yml
++++ b/.github/workflows/price-native-observer-2115.yml
+@@ -167,6 +167,7 @@
+                       'f8e7dd7b2adc4032e35f5247bddb93fb64642076bab89520567d7d58c6c806eb',
+                       'c24c91cab638634f7c352407bc8ed68d4f618c8591fb3e2f9da9ec1c3b6e776a',
+                       '88fa1453c13f787a9aef6a5ddb98bb7d6cc4747de0ef619b1a02f55f538d55a6',
++                      '9aa376c25ac14076269d1bc759f72f33835cff3dae458f75694631ece484305d',
+                       'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
+                       '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
+                       '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
+diff --git a/.github/workflows/collect-anytour-tours.yml b/.github/workflows/collect-anytour-tours.yml
+--- a/.github/workflows/collect-anytour-tours.yml
++++ b/.github/workflows/collect-anytour-tours.yml
+@@ -304,7 +304,7 @@
+                 and .head_repository.full_name == "pyatkoff/poisk-turov-test"' <<< "$upstream" >/dev/null
+               reader="$(gh api "repos/$repo/contents/$expected_path?ref=$GITHUB_SHA" |
+                 jq -er 'select(.type=="file" and .encoding=="base64") | .content' | base64 --decode | sha256sum | cut -d' ' -f1)"
+-              [[ "$reader" = 3e5efd25b935094d3ea11ddf71389aa7d67a2869d36ec20768f14ee44742a7bc ]]
++              [[ "$reader" = adfae01cb8dbe8eacd3748608d9269726503c89eeb67103857eadf03443fcc04 ]]
+               [[ "$(gh api "repos/$repo/contents/.github/workflows/build-anytour-hot.yml?ref=$GITHUB_SHA" --jq .sha)" = c5efaf7e334bfcd54d1ece0d02fd1de2ec32b1ca ]]
+             else
+             jq -e --argjson id "$upstream_id" --argjson workflow "$expected_workflow" --arg head "$expected_head" --arg path "$expected_path" '
+@@ -416,6 +416,8 @@
+               'fc70c7537e27c87530d8290e00b3ebd3f30afa6b3afa13f6d149acb61c5b5e42',
+               'd58838f845949b6aa4fc628152eb6e382b04eb73f5cebbc62ea7339de965abd4',
+               'a7bdb7dc9f8bbd440e305bc05774f8d106918e27b2bdee8a40102556c057f46f',
++              '1ee0acba18fd873d1f1235e1cb1e066551ab7cf2e2fafe50ceb1cac924d5e944',
++              'e42eeb856e92d2ac43c2e5fcb930807f11d187dfbcbc4f8e0696da06667698e2',
+           ):
+               raise SystemExit('native_observer_recipe_changed')
+           print(slot)
+@@ -594,7 +596,7 @@
+         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+         with:
+           repository: pyatkoff/max-search-bot
+-          ref: 4e6f45343e906379efe0ed57c88153b0465a0f9d
++          ref: 44c674d45ed433ea7d9cdb337f2493b748c1bf9d
+           path: hotel-price-publisher
+           persist-credentials: false
+       - name: Validate PRICE receipt, calculations and publisher
+@@ -665,7 +667,7 @@
+           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-expansion32.php
+           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
+           php -l "$RUNNER_TEMP/monitor-price-hook.php"
+-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 88fa1453c13f787a9aef6a5ddb98bb7d6cc4747de0ef619b1a02f55f538d55a6
++          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 9aa376c25ac14076269d1bc759f72f33835cff3dae458f75694631ece484305d
+           python3 tests/monitor_price_hook_workflow_test.py
+           echo ANYTOUR_PRICE_TOOLING_OK
+ 
+@@ -842,7 +844,7 @@
+         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+         with:
+           repository: pyatkoff/max-search-bot
+-          ref: 4e6f45343e906379efe0ed57c88153b0465a0f9d
++          ref: 44c674d45ed433ea7d9cdb337f2493b748c1bf9d
+           path: hotel-price-publisher
+           sparse-checkout-cone-mode: false
+           sparse-checkout: |
+@@ -899,10 +901,10 @@
+           unset GH_TOKEN
+           relay="$RUNNER_TEMP/price_publisher_relay.py"
+           [[ -f "$relay" && ! -L "$relay" ]]
+-          test "$(sha256sum "$relay" | cut -d' ' -f1)" = 40441344092d040aacfcb3a59eb9f52d55c32fc5e9617d82c1136a438b87e635
++          test "$(sha256sum "$relay" | cut -d' ' -f1)" = 904b797a4d8cd64fa05c537ed14de41b9200ab5f89dd3304e9b6ef613469157a
+           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
+           php -l "$RUNNER_TEMP/monitor-price-hook.php"
+-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 88fa1453c13f787a9aef6a5ddb98bb7d6cc4747de0ef619b1a02f55f538d55a6
++          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 9aa376c25ac14076269d1bc759f72f33835cff3dae458f75694631ece484305d
+ 
+       - name: Prepare unchanged server connection and host pin
+         id: price_connection
+@@ -948,7 +950,7 @@
+           set -euo pipefail
+           worker="$RUNNER_TEMP/price_publication.sh"
+           [[ -f "$worker" && ! -L "$worker" ]] || exit 65
+-          [[ "$(sha256sum "$worker" | cut -d' ' -f1)" == f54bdd68f93deae74e2e62ac3fa9e23de20c3426cd8dd8c12e13b8108da3b638 ]] || exit 65
++          [[ "$(sha256sum "$worker" | cut -d' ' -f1)" == 2981d43775acc7e68f7392c08eb39ea556c8a56e758174721777228f3c3fc692 ]] || exit 65
+           source "$worker"
+       - name: Remove native recovery connection files
+         if: always() && steps.price_receipt.outputs.sha256 != ''
+@@ -1015,8 +1017,8 @@
+         run: |
+           set -euo pipefail
+           [[ "$RECEIPT" =~ ^[0-9a-f]{64}$ ]]
+-          [[ "$VERIFY_BUNDLE" = 88fa1453c13f787a9aef6a5ddb98bb7d6cc4747de0ef619b1a02f55f538d55a6 ||
+-             "$VERIFY_BUNDLE" = c24c91cab638634f7c352407bc8ed68d4f618c8591fb3e2f9da9ec1c3b6e776a ]]
++          [[ "$VERIFY_BUNDLE" = 9aa376c25ac14076269d1bc759f72f33835cff3dae458f75694631ece484305d ||
++             "$VERIFY_BUNDLE" = 88fa1453c13f787a9aef6a5ddb98bb7d6cc4747de0ef619b1a02f55f538d55a6 ]]
+           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes
+             -o "UserKnownHostsFile=$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15)
+           hook=/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php
+diff --git a/tests/monitor_price_hook_workflow_test.py b/tests/monitor_price_hook_workflow_test.py
+--- a/tests/monitor_price_hook_workflow_test.py
++++ b/tests/monitor_price_hook_workflow_test.py
+@@ -111,7 +111,7 @@
+             calls = (work / 'calls').read_text().splitlines()
+             self.assertEqual(len(calls), 5)
+             self.assertEqual((work / 'delays').read_text().splitlines()[-2:], ['0', '330'])
+-            env['VERIFY_BUNDLE'] = 'c24c91cab638634f7c352407bc8ed68d4f618c8591fb3e2f9da9ec1c3b6e776a'
++            env['VERIFY_BUNDLE'] = '88fa1453c13f787a9aef6a5ddb98bb7d6cc4747de0ef619b1a02f55f538d55a6'
+             self.assertEqual(run(), 0)
+             self.assertIn(env['VERIFY_BUNDLE'], (work / 'calls').read_text().splitlines()[-1])
+             env['VERIFY_BUNDLE'] = NativeWindowRouting.bundle
+@@ -273,8 +273,8 @@
+ 
+     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
+         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
+-        expected = '88fa1453c13f787a9aef6a5ddb98bb7d6cc4747de0ef619b1a02f55f538d55a6'
+-        self.assertEqual(source.count('ref: 4e6f45343e906379efe0ed57c88153b0465a0f9d'), 2)
++        expected = '9aa376c25ac14076269d1bc759f72f33835cff3dae458f75694631ece484305d'
++        self.assertEqual(source.count('ref: 44c674d45ed433ea7d9cdb337f2493b748c1bf9d'), 2)
+         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
+         self.assertEqual(source.count(guard), 2)
+         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
+@@ -332,6 +332,7 @@
+             'f8e7dd7b2adc4032e35f5247bddb93fb64642076bab89520567d7d58c6c806eb',
+             'c24c91cab638634f7c352407bc8ed68d4f618c8591fb3e2f9da9ec1c3b6e776a',
+             '88fa1453c13f787a9aef6a5ddb98bb7d6cc4747de0ef619b1a02f55f538d55a6',
++            '9aa376c25ac14076269d1bc759f72f33835cff3dae458f75694631ece484305d',
+             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
+             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
+             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
+@@ -1208,7 +1209,7 @@
+     def test_native_minima_are_bound_and_cannot_recollect_or_publish(self):
+         now = int(datetime.now(timezone.utc).timestamp())
+         sha, grant = 'c' * 64, 'd' * 64
+-        earlier = 'c24c91cab638634f7c352407bc8ed68d4f618c8591fb3e2f9da9ec1c3b6e776a'
++        earlier = '88fa1453c13f787a9aef6a5ddb98bb7d6cc4747de0ef619b1a02f55f538d55a6'
+         doc = dict(workflow_sha=self.head, policy_sha256=grant, bundle_sha256=self.bundle,
+                    receipt_sha256=self.receipt, snapshot_sha256=sha, records=1043,
+                    offers=312, unread=10, calculation_ms=38909)
+@@ -1320,7 +1321,7 @@
+ 
+     receipt = 'a' * 64
+     head = 'b' * 40
+-    bundle = '88fa1453c13f787a9aef6a5ddb98bb7d6cc4747de0ef619b1a02f55f538d55a6'
++    bundle = '9aa376c25ac14076269d1bc759f72f33835cff3dae458f75694631ece484305d'
+     content_at = '2026-12-04T00:00:00Z'
+     handoff_at = '2026-12-04T00:00:05Z'
+ 
+@@ -2304,6 +2305,10 @@
+         verify(False, recipe=source.replace(collector, '099219eb694be5af1e5f39fa3c67cae690d7e701ae0baffea7767ede1f52f7b6'))
+         source = source.replace(new_line, '')
+         verify(True, recipe=source)
++        new_line, = [line for line in source.splitlines(keepends=True) if '88fa1453c13f787a9aef6a5ddb98bb7d6cc4747de0ef619b1a02f55f538d55a6' in line]
++        verify(False, recipe=source.replace(collector, '9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5'))
++        source = source.replace(new_line, '')
++        verify(True, recipe=source)
+         new_line, = [line for line in source.splitlines(keepends=True) if 'c24c91cab638634f7c352407bc8ed68d4f618c8591fb3e2f9da9ec1c3b6e776a' in line]
+         verify(False, recipe=source.replace(collector, '9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5'))
+         source = source.replace(new_line, '')
+@@ -2580,7 +2585,7 @@
+             self.assertFalse(self.ssh_log.exists())
+ 
+     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
+-        prior = 'c24c91cab638634f7c352407bc8ed68d4f618c8591fb3e2f9da9ec1c3b6e776a'
++        prior = '88fa1453c13f787a9aef6a5ddb98bb7d6cc4747de0ef619b1a02f55f538d55a6'
+         self.write_records(self.window(bundle_sha256=prior))
+         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
+         self.assertEqual(result.returncode, 0, result.stderr)
