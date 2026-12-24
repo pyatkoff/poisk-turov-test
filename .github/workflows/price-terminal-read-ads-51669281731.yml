@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '204cadeb6ed808a5f449bfe7b47c4bc621949118'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '37000a8541a8a8b03072de0843a0d41b90a2baf0'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -169,7 +169,7 @@ jobs:
           failed=0; for request in "${reads[@]}"; do wait "$request" || failed=1; done; test "$failed" = 0
           repo=pyatkoff/poisk-turov-test
           app=pyatkoff/max-search-bot
-          gh api "repos/$repo/actions/jobs/158507566993" | jq -e '[.steps[]|select(.conclusion=="failure")|.name]==["Check status and field equality only, under nonblocking shared locks"]' >/dev/null
+          gh api "repos/$repo/actions/jobs/158507566993" | jq -e '[.steps[]|select(.conclusion=="failure")|.name]==["Inspect files and compare original exports under shared locks"]' >/dev/null
           gh api "repos/$repo/commits/09408df9c186e670594f69ed632878c33e51a208" | jq -e '(.parents|map(.sha))==["6f2a53c878a8701eaa4b5646cb22ed457e13f61d"] and ([.files[].sha]==["af8ca9f518fe2c3b404993545a5ce4739e757441"])' >/dev/null
           gh api "repos/$repo/pulls/5636" | jq -e '.number==5636 and .merged==true and .state=="closed" and .merged_by.id==226193297 and .head.sha=="c83d25768503b1a43c837e07227c70ef02e41ed1" and .base.ref=="main" and .base.sha=="7313394532f49e6201e0e0730cf02f45a7a9b46c" and .merge_commit_sha=="5056d93d6dfdf9e0860021609c53296d931eed9c"' >/dev/null
           gh api "repos/$repo/git/commits/5056d93d6dfdf9e0860021609c53296d931eed9c" | jq -e '.sha=="5056d93d6dfdf9e0860021609c53296d931eed9c" and .tree.sha=="e42d2733bc5b9d942b7eb5a503bbe56ddfd66bdb" and (.parents|map(.sha))==["7313394532f49e6201e0e0730cf02f45a7a9b46c","c83d25768503b1a43c837e07227c70ef02e41ed1"] and .verification.verified==true' >/dev/null
@@ -470,6 +470,7 @@ jobs:
           verify_price_record $repo 51663183181 467307444 push c8c897090136f524cb30c894d9000d8b800f3f8f success 1 '{"159697179824":["install","success"]}' ops/price-hook-reviewed-pass-20261117
           verify_price_record $repo 51664016628 441222060 push 204cadeb6ed808a5f449bfe7b47c4bc621949118 success 1 '{"159699920223":["native","success"]}' ops/price-hook-reviewed-pass-20261117
           verify_price_record $repo 51669281731 346454799 workflow_run 237c1cca0a0a3c8a7afdc963e47ede1648948a2c success 7 '{"159717327547":["validate","success"],"159717329643":["validate-tours","skipped"],"159717446650":["price-minima","success"],"159717448854":["price-calculation","skipped"],"159717450393":["tour-maintenance","skipped"],"159721296801":["collect-production","success"],"159732855530":["telegram-verification","success"]}' main
+          verify_price_record $repo 51675158351 467374428 push 37000a8541a8a8b03072de0843a0d41b90a2baf0 failure 1 '{"159736806325":["read","failure"]}' ops/price-hook-reviewed-pass-20261117
       - name: Prepare unchanged server connection and host pin
         env:
           KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
@@ -496,7 +497,7 @@ jobs:
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
 
-      - name: Inspect files and compare original exports under shared locks
+      - name: Check status and field equality only, under nonblocking shared locks
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
