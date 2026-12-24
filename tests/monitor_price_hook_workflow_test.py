@@ -2086,7 +2086,34 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                        dict(updated_at='2026-12-31T23:59:59Z'),dict(head_branch='other'),dict(head_sha='f'*40)):
             check(False,**change)
 
-    def test_registered_reader_skips_only_recent_ticks(self):
+    @unittest.skipUnless(shutil.which('php'), 'requires PHP CLI')
+    def test_only_matching_receipts_spanning_the_tick_can_cover_it(self):
+        reader = (ROOT / '.github/workflows/price-native-observer-2115.yml').read_text()
+        block = reader.split('// A collection holding timer.lock',1)[1].split('\n',1)[1]
+        block = block.split('if ($checkStart>=SLOT+60',1)[0].replace('time()', '$now')
+        script = """
+        const SLOT = 1798762500;
+        function utcStamp($stamp) { return $stamp; }
+        function checkCollection($row) {}
+        function verifyInstalledFiles($publisher) {}
+        function sqlBusy($db) { return false; }
+        function emit($kind, $row) { echo $kind, ' ', $row['slot']; }
+        [$start,$finish,$now,$checkHash] = json_decode($argv[1],true);
+        $checkStart = $start;
+        $collection = ['finished_at'=>$finish];
+        $collectionHash = 'same';
+        $db = $publisher = null;
+        """ + block
+        slot = 1798762500
+        for start,end,now,digest,covered in ((-900,0,1,'same',True),(-841,12,12,'same',True),
+                (-840,12,12,'same',False),(-1800,12,12,'same',False),(-900,-1,12,'same',False),
+                (-900,13,12,'same',False),(-900,1,900,'same',False),(-900,1,12,'other',False)):
+            args = json.dumps([slot+start,slot+end,slot+now,digest])
+            result = subprocess.run([shutil.which('php'),'-n','-r',script,args],capture_output=True,text=True,timeout=5)
+            self.assertEqual(result.returncode,3 if covered else 0,result.stderr)
+            self.assertEqual(result.stdout,'NATIVE_SLOT_COVERED 1798762500' if covered else '')
+
+    def test_registered_reader_skips_only_recent_or_covered_ticks(self):
         reader = (ROOT / '.github/workflows/price-native-observer-2115.yml').read_text()
         run = reader.split('      - name: Read the exact slot',1)[1]
         run = textwrap.dedent(run.split('        run: |\n',1)[1].split('      - name: ',1)[0])
@@ -2098,18 +2125,32 @@ ssh() {
   [[ "$tick" = "$(cat "$HOME/clock")" ]] || return 7
   echo "$tick" >> "$HOME/ticks"
   if [[ "$tick" = 1798765200 && "$STATE" != "never" ]]; then echo 'NATIVE_SLOT_TERMINAL {}'; return; fi
-  if [[ "$STATE" = never ]]; then STATE=recent; fi
+  if [[ "$STATE" = error ]]; then echo 'NATIVE_SLOT_STOP {"reason":"native_read_failed"}'; return 7; fi
+  if [[ "$STATE" = covered* && "$tick" = 1798762500 ]]; then
+    case "$STATE" in
+      covered-wrong) tick=1798761600 ;;
+      covered-mixed) echo 'NATIVE_SLOT_TERMINAL {}' ;;
+      covered-empty) return 3 ;;
+    esac
+    printf 'NATIVE_SLOT_COVERED {"slot":%s,"sql_busy":%s}\n' "$tick" "$BUSY"
+    return 3
+  fi
+  if [[ "$STATE" = never || "$STATE" = covered* ]]; then STATE=recent; fi
   printf 'NATIVE_SLOT_CHECK_ONLY {"state":"%s","exit":0,"sql_busy":%s}\n' "$STATE" "$BUSY"
 }
 """
         for state,busy,code,count in (('recent','false',0,4),('never','false',1,4),('recent','true',1,1),
-                                      ('busy','false',1,1),('failed','false',1,1)):
+                                      ('busy','false',1,1),('failed','false',1,1),('error','false',7,1),
+                                      ('covered','false',0,4),('covered','true',1,1),('covered-wrong','false',1,1),
+                                      ('covered-empty','false',1,1),('covered-mixed','false',1,1)):
             (self.root/'clock').write_text('1798762500')
             (self.root/'ticks').write_text('')
             env = dict(self.env,GITHUB_EVENT_NAME='workflow_run',FIRST_SLOT='1798762500',STATE=state,BUSY=busy)
             result = subprocess.run(['bash','-c',shell+run],cwd=self.root,env=env,capture_output=True,text=True,timeout=6)
             self.assertEqual(result.returncode,code,result.stderr)
             self.assertEqual((self.root/'ticks').read_text().splitlines(),[str(1798762500+900*n) for n in range(count)])
+            if state == 'error':
+                self.assertIn('NATIVE_SLOT_STOP {"reason":"native_read_failed"}', result.stdout)
 
     def test_completed_observer_requires_matching_slot_recipe_and_bound_run(self):
         repository = 'pyatkoff/poisk-turov-test'
@@ -2252,6 +2293,8 @@ ssh() {
         remove('ServerAliveCountMax=3)\n','ssh "${opts[@]}"')
         source = source.replace('\nssh "${opts[@]}"','\n          ssh "${opts[@]}"').replace(
             "-d log_errors=0'\n", "-d log_errors=0' <<'PHP'\n")
+        remove("                      exit($check['state']==='failed' ? 1 : 0);\n                  }\n",
+               '                  if ($checkStart>=SLOT+60 || $start>=SLOT+60) {')
         remove('          PHP\n','      - name: Remove local connection files')
         verify(True,recipe=source)
         new_line, = [line for line in source.splitlines(keepends=True) if self.bundle in line]

@@ -281,6 +281,18 @@ jobs:
                           'state'=>$check['state'],'exit'=>$check['exit'],'check_sha256'=>$checkHash,'sql_busy'=>sqlBusy($db)]);
                       exit($check['state']==='failed' ? 1 : 0);
                   }
+                  // A collection holding timer.lock across this tick suppresses its check.
+                  // Never pass that earlier receipt to the writer as this slot's result.
+                  if ($start>=SLOT-900 && $start<SLOT-840 && $start===$checkStart
+                      && hash_equals($checkHash,$collectionHash) && time()<SLOT+900) {
+                      $finish = utcStamp($collection['finished_at']);
+                      if ($finish>=SLOT && $finish<=time()) {
+                          checkCollection($collection);
+                          verifyInstalledFiles($publisher);
+                          emit('NATIVE_SLOT_COVERED',['slot'=>SLOT,'sql_busy'=>sqlBusy($db)]);
+                          exit(3);
+                      }
+                  }
                   if ($checkStart>=SLOT+60 || $start>=SLOT+60) {
                       emit('NATIVE_SLOT_SUPERSEDED',['slot'=>gmdate('c',SLOT),'check_start'=>$check['started_at'],
                           'collection_start'=>$collection['started_at'],'sql_busy'=>sqlBusy($db)]);
@@ -304,15 +316,23 @@ jobs:
           PHP
           }
           if [[ "$GITHUB_EVENT_NAME" = push ]]; then observe_slot "$FIRST_SLOT"; exit; fi
-          # At most one collection in four quarter-hour ticks. Only a verified
-          # recent check can move us to the next tick. Never start a collector.
+          # Only a recent check or a verified overlap can advance the clock.
+          # Never start a collector or reuse a receipt from an earlier slot.
           for offset in 0 900 1800 2700; do
             due=$(( FIRST_SLOT + offset ))
             now=$(date -u +%s)
             if (( due > now )); then sleep "$(( due - now ))"; fi
             (( $(date -u +%s) < due + 60 ))
-            result=$(observe_slot "$due")
+            rc=0
+            result=$(observe_slot "$due") || rc=$?
             printf '%s\n' "$result"
+            if (( rc == 3 )); then
+              ! grep -qE '^NATIVE_SLOT_(TERMINAL|CHECK_ONLY) ' <<< "$result" || exit 1
+              sed -n 's/^NATIVE_SLOT_COVERED //p' <<< "$result" |
+                jq -se --argjson due "$due" 'length == 1 and .[0].slot == $due and .[0].sql_busy == false' >/dev/null
+              continue
+            fi
+            (( rc == 0 )) || exit "$rc"
             if grep -q '^NATIVE_SLOT_TERMINAL ' <<< "$result"; then exit 0; fi
             [[ "$(grep -c '^NATIVE_SLOT_CHECK_ONLY ' <<< "$result")" = 1 ]]
             sed -n 's/^NATIVE_SLOT_CHECK_ONLY //p' <<< "$result" |

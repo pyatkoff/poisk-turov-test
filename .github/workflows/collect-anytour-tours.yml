@@ -304,7 +304,7 @@ jobs:
                 and .head_repository.full_name == "pyatkoff/poisk-turov-test"' <<< "$upstream" >/dev/null
               reader="$(gh api "repos/$repo/contents/$expected_path?ref=$GITHUB_SHA" |
                 jq -er 'select(.type=="file" and .encoding=="base64") | .content' | base64 --decode | sha256sum | cut -d' ' -f1)"
-              [[ "$reader" = ad4e0d6141214504b723a917f9cb794d099a293c3534c4fd6db232b2644428fc ]]
+              [[ "$reader" = 3e5efd25b935094d3ea11ddf71389aa7d67a2869d36ec20768f14ee44742a7bc ]]
               [[ "$(gh api "repos/$repo/contents/.github/workflows/build-anytour-hot.yml?ref=$GITHUB_SHA" --jq .sha)" = c5efaf7e334bfcd54d1ece0d02fd1de2ec32b1ca ]]
             else
             jq -e --argjson id "$upstream_id" --argjson workflow "$expected_workflow" --arg head "$expected_head" --arg path "$expected_path" '
@@ -415,7 +415,7 @@ jobs:
               '429ecd99b3fdd9fe39f8ae25eea9e6fbfb21daeeb83186afd8e2f8b4b60eb230',
               'fc70c7537e27c87530d8290e00b3ebd3f30afa6b3afa13f6d149acb61c5b5e42',
               'd58838f845949b6aa4fc628152eb6e382b04eb73f5cebbc62ea7339de965abd4',
-              '53e2dcef360392620e3f31d895c1b48cf2005e35c93be1ad0f991c22671950f8',
+              'a7bdb7dc9f8bbd440e305bc05774f8d106918e27b2bdee8a40102556c057f46f',
           ):
               raise SystemExit('native_observer_recipe_changed')
           print(slot)
