@@ -6,7 +6,7 @@ on:
 permissions: {}
 jobs:
   compare:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.run_attempt == 1 && github.event.before == 'a7ad7fb9b7754051fdd711e2af15deca9062c830'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.run_attempt == 1 && github.event.before == 'f2a7c6535fa5140332daa8c855e13efacc72337b'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -31,6 +31,14 @@ jobs:
           def need(ok):
               if not ok: raise ValueError()
           def get(url):
+              for attempt in range(3):
+                  try:return single_get(url)
+                  except HTTPError as e:
+                      if attempt==2 or e.code not in (502,503,504):raise
+                  except (OSError, EOFError):
+                      if attempt==2:raise
+                  time.sleep(6*(attempt+1))
+          def single_get(url):
               with op.open(Request(url,headers={'User-Agent':'AnyTour public feed verification/1.0','Cache-Control':'no-cache'}),timeout=15) as f:
                   data=f.read(4000001)
                   need(f.status==200 and len(data)<=4000000)
@@ -155,7 +163,7 @@ jobs:
           def audit():
               global phase
               rows=snapshot();phase='public';posts={};requests=0;stopped='';started=time.monotonic()
-              for ch in ('anytour','any_toour'):
+              for ch in ('any_toour','anytour'):
                   left={n for tv,(c,n,p,b) in rows.items() if c==ch and tv not in hold}
                   while left and not stopped:
                       if requests>=250 or time.monotonic()-started>650:stopped='bounded';break
@@ -163,7 +171,7 @@ jobs:
                       try:
                           body,_=get('https://t.me/s/'+ch+'?before='+str(top+1));page=Page(ch);page.feed(body.decode());page.close()
                       except HTTPError as e:stopped='http_'+str(e.code);break
-                      except Exception:stopped='transport';break
+                      except Exception as e:stopped='transport_'+type(e).__name__;break
                       if not page.posts:stopped='no_widgets';break
                       for n in left.intersection(page.posts):posts[ch,n]=page.posts[n];left.remove(n)
                       left.discard(top)
