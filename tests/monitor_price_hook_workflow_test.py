@@ -348,7 +348,7 @@ class ExistingCollectorHook(unittest.TestCase):
             '78fed153c9aa23e43d7f0c2e66b47e0619d693526b56a2c3fd6dd9f2ce8a4464',
         ])
         self.assertIn("'bundle_sha256'=>$publisher", registered)
-        self.assertEqual(registered.count('verifyInstalledFiles($publisher);'), 2)
+        self.assertEqual(registered.count('verifyInstalledFiles($publisher);'), 3)
 
     def test_calculation_checkout_excludes_tour_and_publisher_workers(self):
         main = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
