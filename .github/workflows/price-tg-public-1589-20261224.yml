@@ -6,7 +6,7 @@ on:
 permissions: {}
 jobs:
   compare:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.run_attempt == 1 && github.event.before == '5dfce71f34fc1de9b65d3a764d43dbc0d7e813a8'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.run_attempt == 1 && github.event.before == 'a7ad7fb9b7754051fdd711e2af15deca9062c830'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -168,7 +168,7 @@ jobs:
                       for n in left.intersection(page.posts):posts[ch,n]=page.posts[n];left.remove(n)
                       left.discard(top)
               # Resolve gaps in channel pagination using the canonical public message view.
-              gaps=0;direct_ok=0;reasons=Counter()
+              gaps=0;direct_ok=0;reasons=Counter();unread_routes=[];widgets=Counter()
               for tv,(ch,n,p,b) in rows.items():
                   if tv in hold or result(p,b,posts.get((ch,n)))!='not_verified':continue
                   gaps+=1
@@ -178,7 +178,11 @@ jobs:
                       try:
                           raw,_=get(url);page=Page(ch);page.feed(raw.decode());page.close()
                           item=page.posts.get(n)
-                          if not item:reasons['widget_missing']+=1
+                          if not item:
+                              reasons['widget_missing']+=1
+                              if '?embed=' in url:
+                                  typ=('post_not_found' if b'post not found' in raw.lower() else 'other_widget' if page.posts else 'error_widget' if b'tgme_widget_message_error' in raw else 'no_target')
+                                  widgets[typ]+=1
                           elif item['date']!=[True]:reasons['address_unconfirmed']+=1
                           elif item['parts']!=1:reasons['caption_missing_or_multiple']+=1
                           if result(p,b,item)!='not_verified':
@@ -187,9 +191,17 @@ jobs:
                           reasons['http_'+str(e.code)]+=1
                           if e.code in (403,429):stopped='http_'+str(e.code);break
                       except Exception:continue
-              print('PRICE_PUBLIC_DIRECT',json.dumps(dict(gaps=gaps,recovered=direct_ok,read_errors=reasons)),flush=True)
+                  if gaps<=30 and result(p,b,posts.get((ch,n)))=='not_verified':
+                      unread_routes.append(list(links).index(tv))
+              print('PRICE_PUBLIC_DIRECT',json.dumps(dict(gaps=gaps,recovered=direct_ok,read_errors=reasons,embed=widgets,public_row_indexes=unread_routes)),flush=True)
               end=snapshot();phase='summary';counts=Counter();channels={};missing_buttons=0;unread=Counter()
               original_pair=Counter()
+              changed=Counter();last=Counter()
+              for tv,(c,n,p,b) in end.items():
+                  key='conflict' if tv in hold else result(p,b,posts.get((c,n)))
+                  last[key]+=1
+                  if rows[tv]!=end[tv]:changed[key]+=1
+              print('PRICE_PUBLIC_AT_CLOSE',json.dumps(dict(results=last,changed=changed),sort_keys=True),flush=True)
               groups={k:{list(links)[i] for i in v} for k,v in {"verified":[9,12,29,37,100,109,113,142,166,194,195,201,214,229,235,242,247,274,277,282,291,297,298,308,309,314,323,326,362,399,403,422,423,441,447,451,460,461,479,480,494,495,500,503,538,546,547,553,556,562,579,604,608,609,619,647,695,696,708,710,719,721,743,760,783,788,793,801,805,806,814,824,829,838,866,868,877,888,943,949,965,982,985,1011,1024,1027,1062,1082,1089,1112,1124,1133,1148,1151,1165,1168,1208,1233,1250,1267,1275,1308,1317,1318,1320,1325,1362,1376,1395,1410,1415,1418,1422,1433,1450,1451,1464,1491,1514,1525,1535,1553],"registered":[15,35,69,85,103,140,159,177,178,191,384,425,426,427,439,444,449,455,456,473,487,596,686,688,698,794,813,856,1097,1099,1102,1105,1109,1111,1118,1138,1143,1146,1147,1150,1152,1161,1167,1169,1173,1182,1192,1206,1213,1215,1218,1219,1231,1258,1272,1273,1274,1276,1285,1288,1292,1302,1303,1307,1310,1313,1316,1328,1330,1331,1341,1342,1343,1350,1353,1358,1365,1381,1383,1384,1389,1393,1439,1452,1459,1478,1479,1488,1495,1498,1521,1528,1529,1542,1549,1557,1561,1565,1575,1576,1577,1583,1587,1588],"unresolved":[1137],"waiting":[1,5,11,13,18,20,25,32,34,38,44,45,47,48,49,58,63,68,71,73,76,77,78,80,81,86,89,91,97,99,101,102,104,107,110,112,114,116,117,118,119,120,122,126,132,133,143,145,146,150,154,158,162,163,164,172,173,174,176,185,190,193,197,198,199,200,204,207,208,213,216,219,222,224,225,227,228,231,232,236,237,239,243,245,246,248,249,251,252,254,255,258,259,260,261,262,263,264,265,266,267,269,270,271,272,273,275,276,279,280,283,284,285,286,289,292,293,294,299,300,301,302,304,305,307,310,311,312,313,315,316,318,320,321,324,325,328,330,331,333,335,336,338,339,340,341,342,343,348,350,353,354,358,359,360,361,372,374,383,386,391,392,394,407,410,412,413,414,418,429,432,433,435,436,438,440,442,443,446,448,453,459,462,463,464,465,466,467,469,472,475,481,482,483,488,491,493,496,511,512,514,530,535,541,544,545,548,549,550,554,555,558,559,561,564,568,572,578,581,585,590,591,599,614,625,638,639,643,645,649,653,655,657,658,664,675,684,697,699,701,703,704,705,707,711,712,722,724,727,728,729,730,734,736,738,739,741,751,753,754,757,759,762,763,765,768,769,770,774,776,777,778,784,786,789,798,804,815,823,826,828,830,833,834,839,843,845,847,850,858,859,861,863,869,873,874,876,878,880,883,884,886,895,897,898,899,900,904,905,907,909,919,926,929,935,936,938,939,946,951,955,961,969,978,979,983,995,997,998,1006,1007,1008,1010,1012,1015,1019,1035,1036,1039,1041,1042,1047,1048,1055,1056,1065,1067,1068,1069,1070,1072,1080,1081,1084,1085,1088,1091,1096,1098,1110,1116,1117,1120,1126,1128,1130,1134,1135,1136,1141,1158,1159,1160,1164,1166,1170,1171,1172,1174,1175,1178,1180,1181,1183,1184,1185,1186,1187,1188,1189,1196,1199,1200,1203,1217,1225,1228,1235,1239,1240,1241,1246,1248,1249,1252,1253,1257,1262,1265,1266,1270,1289,1290,1295,1299,1300,1301,1309,1312,1314,1321,1322,1324,1326,1329,1339,1340,1345,1348,1359,1361,1363,1364,1367,1373,1377,1378,1379,1385,1387,1392,1398,1400,1405,1407,1411,1412,1414,1416,1419,1442,1455,1457,1458,1465,1466,1471,1473,1476,1477,1490,1494,1499,1502,1503,1515,1517,1523,1531,1532,1534,1545,1556,1558,1570,1571,1572,1585],"verifying":[187,347,726,1390]}.items()}
               outcomes={k:Counter() for k in groups}
               for tv,v in rows.items():
