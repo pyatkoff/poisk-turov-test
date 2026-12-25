@@ -1,4 +1,4 @@
-name: Read PRICE server timer after hourly release 5578
+name: Read last complete PRICE collection for exact recent timer receipt
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   native:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '6b4a0dc765ad01cfd9c2b341ca0871ca97555138'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '347d09fe41379f29ec67904d17659c43e2899b9a'
     runs-on: ubuntu-latest
     timeout-minutes: 125
     steps:
@@ -204,7 +204,7 @@ jobs:
                   [$collection,$collectionHash] = readReceipt('last-collection');
                   $checkStart = utcStamp($check['started_at']);
                   $start = utcStamp($collection['started_at']);
-                  if ($start>=SLOT && $start<SLOT+60) {
+                  if ($checkStart>=SLOT && $checkStart<SLOT+60 && $checkHash==='27af910591163a6afe589a3ec09d98d6369482ae5ddd3cff09b537b3f8d5b205' && $check['state']==='recent' && $check['exit']===0 && $start>=SLOT-7200 && $start+1800<=time() && $start<$checkStart) {
                       $finish = utcStamp($collection['finished_at']);
                       // The timer atomically replaces last-check first, then last-collection.
                       // A replacement can occur between our two file reads.
