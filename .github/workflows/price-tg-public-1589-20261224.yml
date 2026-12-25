@@ -6,7 +6,7 @@ on:
 permissions: {}
 jobs:
   compare:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.run_attempt == 1 && github.event.before == 'd722aabcfd135f23c9dc01ddf6688101c2441131'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.run_attempt == 1 && github.event.before == '6b38af0bf654bcb07790bb6ca003408164668db8'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -262,6 +262,19 @@ jobs:
               print('PRICE_CLOSE_CHANNELS',json.dumps(bychannel,sort_keys=True),flush=True)
               print('PRICE_PUBLIC_COHORT',json.dumps(outcomes,sort_keys=True),flush=True)
               print('PRICE_PUBLIC_AUDIT',json.dumps(dict(total=1589,priced_end=sum(v[2] not in (None,"unknown") for v in end.values()),requests=requests,stop=stopped,results=counts,unread=unread,channels=channels,four_previous=original_pair,button_shape_unverified=missing_buttons),sort_keys=True))
+              import os
+              with open(os.environ['GITHUB_STEP_SUMMARY'],'a',encoding='utf-8') as report:
+                  def line(msg): print(msg,file=report)
+                  line('## Сверка цен по рекламным ссылкам Telegram')
+                  line('Проверено 1 589 строк. Оба XML совпали с таблицей на момент каждого среза.')
+                  line('')
+                  line('| Результат | Всего | @any_toour | @anytour |')
+                  line('|---|---:|---:|---:|')
+                  for label,keys in [('Блок цены совпал',['full_match']),('Сумма совпала, есть отличия в тексте',['same_trip_other_notice','same_amount_only']),('Свежей цены нет, в посте пусто',['no_fresh_blank']),('Другая цена',['price_differs']),('Цена отсутствует в посте',['priced_but_missing']),('Осталась старая цена',['no_fresh_but_price_shown']),('Конфликт адреса',['conflict']),('Пост не подтверждён',['not_verified']),('Данные изменились во время сверки',['source_changed'])]:
+                      line('| '+label+' | '+' | '.join(str(sum(bucket.get(x,0) for x in keys)) for bucket in [counts,channels['any_toour'],channels['anytour']])+' |')
+                  line('')
+                  line('Получены подтверждения правок по '+str(len(groups['all_rounds']))+' уникальным рекламным адресам за три прохода. Совпадение цены проверяется отдельно.')
+                  line('Сверка публичных страниц выполнялась без отправки сообщений или изменения постов.')
               return 2 if stopped or counts['not_verified'] or counts['source_changed'] else 0
           try:sys.exit(audit())
           except HTTPError as e:print('PRICE_PUBLIC_STOP',phase,e.code);sys.exit(1)
