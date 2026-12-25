@@ -119,3 +119,16 @@ p21check(str_contains($dry,'WITH CONSISTENT SNAPSHOT, READ ONLY')&&str_contains(
     && !preg_match('/top500_daily_(?:get|attempt_start|attempt_finish)\s*\(/',$dry),'read-only diagnostic has no supplier/attempt entry point');
 p21check(str_contains($dry,'tour_price_daily_exact FORCE INDEX (idx_price_daily_exact_hotel_departure)')&&str_contains($dry,'nights=7')&&str_contains($dry,'departure_date BETWEEN ? AND ?'),'near ranking uses comparable exact-date history and standard duration');
 echo "PRICE21_DRY_RUN_BOUNDARY_OK\n";
+$patternBegin=strpos($dry,'function top500_price21_pattern_summary(');$patternEnd=strpos($dry,'function top500_price21_summary(',$patternBegin);
+p21check($patternBegin!==false&&$patternEnd!==false,'pattern helper exists');
+eval(substr($dry,$patternBegin,$patternEnd-$patternBegin));
+$sample=[1=>[
+    1=>['2026-12-26'=>100,'2026-12-27'=>200,'2026-12-28'=>300,'2026-12-29'=>5],
+    2=>['2026-12-26'=>1000,'2026-12-27'=>2000,'2026-12-28'=>3000],
+    3=>['2026-12-26'=>50,'2026-12-27'=>100,'2026-12-28'=>150],
+]];
+$patterns=top500_price21_pattern_summary($sample,$legacy);
+$p=array_values(array_filter($patterns,fn($row)=>$row['country_id']===4))[0];
+p21check($p['baseline_hotels']===3&&$p['lowest_periods'][0]['period']==='2026-12-26','relative cheapest by comparable hotels');
+p21check(!in_array('2026-12-29',array_column($p['lowest_periods'],'period'),true),'one very low isolated observation is not cheap direction evidence');
+echo "PRICE21_DATE_PATTERN_OK normalized_hotel_baseline=1 sparse_exclusion=1\n";

@@ -19,7 +19,7 @@ function top500_price21_read_limit(PDO $pdo):string
     throw new RuntimeException('unsupported_db_read_timeout');
 }
 
-function top500_price21_history_read(PDO $pdo,array $plan,float $deadline):array
+function top500_price21_history_read(PDO $pdo,array $plan,float $deadline,bool $sevenNights=false):array
 {
     // Use the existing compact monthly-segment daily rollup as a comparative
     // seasonal ranking only. This table is not a live quote or exact-day price
@@ -34,7 +34,7 @@ function top500_price21_history_read(PDO $pdo,array $plan,float $deadline):array
         if($target['criterion']!=='hotel_batch') continue;
         foreach($target['hotel_ids'] as $id) $routes[(int)$target['departure_id']][(int)$target['country_id']][(int)$id]=true;
     }
-    $monthRows=0;
+    $monthRows=0;$nights=$sevenNights?'nights=7':'nights BETWEEN 5 AND 14';
     foreach($routes as $city=>$countries)foreach($countries as $country=>$ids)
         foreach(array_chunk(array_keys($ids),25) as $chunk) {
         if($deadline-microtime(true)<7)throw new RuntimeException('price21_history_deadline');
@@ -45,7 +45,7 @@ function top500_price21_history_read(PDO $pdo,array $plan,float $deadline):array
             WHERE hotel_id IN ($marks) AND departure_id=? AND country_id=?
               AND price_date>=DATE_SUB(CURDATE(),INTERVAL 14 DAY) AND price_date<=CURDATE()
               AND calculated_at<=NOW() AND departure_year*100+departure_month BETWEEN ? AND ?
-              AND nights BETWEEN 5 AND 14 AND adults=2 AND children_count=0
+              AND $nights AND adults=2 AND children_count=0
               AND child_ages_signature='' AND currency='RUB' AND meal_id IN (2,3,4,5,7,9)
               AND min_price>0 AND observation_count>0
             GROUP BY hotel_id,departure_year,departure_month");
@@ -99,6 +99,50 @@ function top500_price21_near_history_read(PDO $pdo,array $plan,float $deadline):
     $known=0;foreach($result as $ids)$known+=count($ids);
     return ['history'=>$result,'queries'=>$queries,'query_seconds'=>round($sqlSeconds,3),
         'route_hotels_with_history'=>$known,'exact_hotel_days'=>$rows,'source'=>'tour_price_daily_exact_7n_14d'];
+}
+
+/** Price index per route/date: compare each hotel's own prices to its median,
+ * rather than comparing absolute prices of different hotel mixes. A small or
+ * unobserved sample is never labelled cheap. Values use observed minima on
+ * comparable seven-night packages, not guaranteed like-for-like products. */
+function top500_price21_pattern_summary(array $history,array $plan,bool $monthly=false):array
+{
+    $median=static function(array $v):float {
+        sort($v,SORT_NUMERIC);$n=count($v);
+        return $n%2?(float)$v[intdiv($n,2)]:((float)$v[$n/2-1]+(float)$v[$n/2])/2;
+    };
+    $routes=[];
+    foreach($plan['targets'] as $t)if($t['criterion']==='hotel_batch')
+        foreach($t['hotel_ids'] as $id)$routes[(int)$t['departure_id']][(int)$t['country_id']][(int)$id]=true;
+    $out=[];
+    foreach($routes as $city=>$countries)foreach($countries as $country=>$ids){
+        $indices=[];$prices=[];$baselineHotels=0;
+        foreach($ids as $id=>$_) {
+            $observed=[];
+            foreach($history[$city][$id]??[] as $d=>$p){
+                if(!is_numeric($p)||!is_finite((float)$p)||(float)$p<=0)continue;
+                $key=$monthly?substr($d,0,7):$d;
+                $observed[$key]=min($observed[$key]??INF,(float)$p);
+            }
+            if(count($observed)<3)continue;
+            $base=$median(array_values($observed));++$baselineHotels;
+            foreach($observed as $d=>$p){$indices[$d][]=$p/$base;$prices[$d][]=$p;}
+        }
+        // Conservative floor: at least three comparable hotels and 15% of
+        // the route's comparable baseline population. Never rank empty data.
+        $minSample=max(3,(int)ceil($baselineHotels*0.15));$ranked=[];$covered=0;
+        foreach($indices as $date=>$v){
+            if(count($v)<$minSample)continue;
+            ++$covered;
+            $ranked[]=['period'=>$date,'relative_index'=>round($median($v),4),
+                'median_minimum_rub'=>round($median($prices[$date]),0),'comparable_hotels'=>count($v)];
+        }
+        usort($ranked,static fn($a,$b)=>[$a['relative_index'],-$a['comparable_hotels'],$a['period']]<=>[$b['relative_index'],-$b['comparable_hotels'],$b['period']]);
+        $out[]=['departure_id'=>$city,'country_id'=>$country,'catalogue_hotels'=>count($ids),
+            'baseline_hotels'=>$baselineHotels,'indexed_periods'=>$covered,'min_sample'=>$minSample,
+            'lowest_periods'=>array_slice($ranked,0,$monthly?4:7)];
+    }
+    return $out;
 }
 
 function top500_price21_summary(array $queue,array $execution,array $selected):array
