@@ -141,15 +141,17 @@ function v2_top500_price21_plan(array $legacy, array $attempts, array $history, 
         for ($offset=0;$offset<$length;$offset+=21) {
             $limit=min($length,$offset+21);$window=intdiv($offset,21);$runs=[];
             foreach ($ids as $id=>$row) {
-                $prices=[];
-                for ($i=$offset;$i<$limit;++$i) {
-                    $price=$history[$city][$id][$dates[$i]]??null;
-                    if (is_numeric($price)&&is_finite((float)$price)&&(float)$price>0) $prices[]=(float)$price;
-                }
-                $price=$prices?min($prices):null;
                 for ($i=$offset;$i<$limit;) {
                     if ($row[$i]!=='0') {++$i;continue;}
                     $j=$i;while ($j+1<$limit&&$row[$j+1]==='0') ++$j;
+                    // Rank on the identical remaining departure span, not
+                    // a cheap date outside the physical request's scope.
+                    $prices=[];
+                    for($k=$i;$k<=$j;++$k){
+                        $value=$history[$city][$id][$dates[$k]]??null;
+                        if(is_numeric($value)&&is_finite((float)$value)&&(float)$value>0)$prices[]=(float)$value;
+                    }
+                    $price=$prices?min($prices):null;
                     $type=$price===null?'unknown':'known';
                     $runs[$i.':'.$j.':'.$type][]=['id'=>$id,'price'=>$price,'age'=>$age[$scope][$id][$window]??0];
                     $i=$j+1;

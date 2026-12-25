@@ -57,6 +57,13 @@ $q=v2_top500_price21_plan($legacy,[$done],$history,$now);
 $remaining=p21cells($q['targets']);$all=p21cells($legacy['targets']);$finished=p21cells([$done]);
 p21check($q['fresh_cells']===count($finished),'empty means completed coverage, not price');
 p21check($remaining===array_diff_key($all,$finished),'old weekly completed cells excluded, only uncovered remainder planned');
+// The cheapest historical quote on an already searched date may not rank
+// a remaining date span with no comparable history.
+$onlyDateHistory=[1=>[$done['hotel_ids'][0]=>['2026-12-27'=>10000]]];
+$span=v2_top500_price21_plan($legacy,[$done],$onlyDateHistory,$now);
+$remainingForId=array_values(array_filter($span['targets'],fn($t)=>in_array($done['hotel_ids'][0],$t['hotel_ids'],true)&&$t['date_from']==='2026-12-29'));
+p21check($remainingForId!==[]&&!$remainingForId[0]['_price21_known'],'outside remaining request span never used as comparable price');
+echo "PRICE21_EXACT_SPAN_RANK_OK\n";
 $pending=p21attempt($target,2,'timeout',$now,90210);
 $shift=v2_top500_monthly_plan($ids,$hotels,$routes,'2026-12-26',3);
 $changedHistory=$history;$changedHistory[1][61]['2027-01-02']=999999;
