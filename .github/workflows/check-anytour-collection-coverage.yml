@@ -7,7 +7,7 @@ on:
       - 'v2/data/collection-coverage-v1.php'
       - '.github/workflows/check-anytour-collection-coverage.yml'
   push:
-    branches: [main]
+    branches: [main, review/price21-collector-pilot-20261225]
     paths:
       - 'v2/data/collection-coverage-v1.php'
       - '.github/workflows/check-anytour-collection-coverage.yml'
@@ -22,7 +22,7 @@ on:
         type: string
 
 concurrency:
-  group: anytour-collection-coverage
+  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/review/price21-collector-pilot-20261225' && 'anytour-price21-live-once-20261225' || 'anytour-collection-coverage' }}
   cancel-in-progress: false
 
 jobs:
@@ -46,7 +46,7 @@ jobs:
           echo ANYTOUR_COLLECTION_COVERAGE_TOOLING_OK
 
   production-coverage:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !(github.event_name == 'push' && github.ref == 'refs/heads/review/price21-collector-pilot-20261225')
     needs: syntax
     runs-on: ubuntu-latest
     steps:
@@ -83,3 +83,282 @@ jobs:
           remote_file='~/www/anytoour.ru/data/collection-coverage-v1.php'
           scp "${opts[@]}" v2/data/collection-coverage-v1.php "$remote:$remote_file"
           ssh "${opts[@]}" "$remote" "php \"\$HOME/www/anytoour.ru/data/collection-coverage-v1.php\" --limit='$LIMIT_VALUE'"
+
+  # One-off read-only stored price pattern analysis. No production installation or schedule
+  # are admitted by this branch. First transition only, no workflow replay.
+  price21-original-journal-digests:
+    if: >-
+      github.repository == 'pyatkoff/poisk-turov-test' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/review/price21-collector-pilot-20261225' &&
+      github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' &&
+      github.run_attempt == 1 &&
+      github.event.before == '7897e2279f726cb6290d006b6a29544157cb2522' &&
+      github.event.after == github.sha
+    needs: syntax
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate exact approved pilot payload and offline fixtures before loading credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]]
+          [[ "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/review/price21-collector-pilot-20261225' --jq .object.sha)" = "$GITHUB_SHA" ]]
+          test "$(git hash-object v2/data/top500-price21-plan-v1.php)" = 7151f9a99f011d3f5c6939637853d058f3e26620
+          test "$(git hash-object v2/data/top500-price21-dry-run-v1.php)" = e9242c8323327ed54266214234b194915d950aad
+          test "$(git hash-object v2/data/top500-price21-live-pilot-v1.php)" = 5681da7c3e00d5e2ec7465671c8da9f0b066bace
+          test "$(git hash-object tests/top500-price21-live-pilot-smoke.php)" = e130543cedfc9640384d025a23e0a0010fb202b9
+          test "$(git hash-object scripts/diagnostics/price21-live-pilot-once.php)" = af8194e827bcb9b3ee35846362ae7c8337148a91
+          php -l v2/data/top500-price21-live-pilot-v1.php
+          php -l scripts/diagnostics/price21-live-pilot-once.php
+          php tests/top500-price21-plan-smoke.php
+          php tests/top500-price21-live-pilot-smoke.php
+          test "$(git hash-object v2/data/top500-price-adaptive-v1.php)" = 1cfe26841640a184bac8be5b5da8ac125cd88993
+          test "$(git hash-object tests/top500-price-adaptive-smoke.php)" = f0d2893e4b09f1f3de74bd77690e3e35c7b2f73a
+          test "$(git hash-object v2/data/price-opportunity-events-v1.php)" = 030423cc0f45e16620c4223c6717e085d5328185
+          test "$(git hash-object tests/price-opportunity-events-smoke.php)" = afc179ff9cdd8cd436adbbb4119690dbbf90eb48
+          php tests/top500-price-adaptive-smoke.php
+          php tests/price-opportunity-events-smoke.php
+          python3 - <<'PY_PAYLOAD'
+          from pathlib import Path
+          import os
+          root = Path('v2/data')
+          def strip(source, exact):
+              assert source.count(exact) == 1, exact
+              return source.replace(exact, '', 1)
+          def php_body(source):
+              assert source.startswith('<?php\n')
+              return strip(strip(source,'<?php\n'),'declare(strict_types=1);')
+          plan=php_body((root/'top500-price21-plan-v1.php').read_text())
+          plan=strip(plan,"require_once __DIR__.'/top500-monthly-plan-v1.php';")
+          diag=php_body((root/'top500-price21-dry-run-v1.php').read_text())
+          diag=strip(strip(diag,"require_once __DIR__.'/top500-daily-collector-v1.php';"),
+                     "require_once __DIR__.'/top500-price21-plan-v1.php';")
+          marker="if(realpath($_SERVER['SCRIPT_FILENAME']??'')!==__FILE__)return;"
+          assert diag.count(marker)==1
+          diag=diag.split(marker)[0]
+          live=php_body((root/'top500-price21-live-pilot-v1.php').read_text())
+          wrapper=php_body(Path('scripts/diagnostics/price21-live-pilot-once.php').read_text())
+          adaptive=strip(php_body((root/'top500-price-adaptive-v1.php').read_text()),"require_once __DIR__.'/top500-price21-plan-v1.php';")
+          events=php_body((root/'price-opportunity-events-v1.php').read_text())
+          prelude=r'''<?php
+          declare(strict_types=1);
+          const PRICE21_DATA='/var/www/anytoour/data/www/anytoour.ru/data';
+          function price21_stop(string $reason):never {
+              echo 'TOP500_PRICE21_PILOT_STOP ',json_encode(['reason'=>$reason,'at'=>gmdate('c')],JSON_THROW_ON_ERROR),"\n";
+              exit(2);
+          }
+          if(PHP_SAPI!=='cli'||realpath(PRICE21_DATA)!==PRICE21_DATA)price21_stop('unexpected_runtime');
+          foreach([
+              'top500-daily-collector-v1.php'=>'86ec5596b6d8335c8dd5e4071735651f8229bff28ce913683a737cf58a26e079',
+              'top500-monthly-plan-v1.php'=>'1846b44cf46fd9977566f665bb3b4f39cfa746f51f829c67e0107d713dc832f2',
+              'hotel-price-timer-v1.php'=>'911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33'
+          ] as $name=>$digest){
+              $path=PRICE21_DATA.'/'.$name;
+              if(realpath($path)!==$path||!is_file($path))price21_stop('installed_source_unavailable');
+              $bytes=file_get_contents($path);
+              if(!is_string($bytes)||hash('sha256',$bytes)!==$digest)
+                  price21_stop('installed_source_changed_'.$name);
+          }
+          $_SERVER['SCRIPT_FILENAME']='__price21_live_once_stdin__';
+          require_once PRICE21_DATA.'/top500-daily-collector-v1.php';
+          require_once PRICE21_DATA.'/hotel-price-timer-v1.php';
+          '''
+          tail=r'''
+          function price21_pattern_same_meal(PDO $pdo,array $legacy,bool $month,float $deadline):array {
+              $routes=[];$names=[];$idsAll=[];
+              foreach($legacy['targets'] as $t)if($t['criterion']==='hotel_batch' && (int)$t['departure_id']===1)
+                  foreach($t['hotel_ids'] as $id){$routes[(int)$t['country_id']][(int)$id]=true;$idsAll[(int)$id]=true;}
+              foreach(array_chunk(array_keys($idsAll),100) as $ids){
+                  $q=$pdo->prepare('SELECT country_id,country_name FROM catalog_hotels WHERE id IN ('.implode(',',array_fill(0,count($ids),'?')).')');
+                  $q->execute($ids);while($r=$q->fetch(PDO::FETCH_ASSOC))$names[(int)$r['country_id']]=(string)$r['country_name'];
+              }
+              $median=static function(array $v):float{sort($v,SORT_NUMERIC);$n=count($v);return $n%2?(float)$v[intdiv($n,2)]:((float)$v[$n/2-1]+(float)$v[$n/2])/2;};
+              $first=new DateTimeImmutable($legacy['date_from']);$last=new DateTimeImmutable($legacy['date_to']);
+              if(!$month)$last=min($first->modify('+41 days'),$last);
+              $table=$month?'tour_price_daily':'tour_price_daily_exact';
+              $index=$month?'idx_price_daily_hotel':'idx_price_daily_exact_hotel_departure';
+              $period=$month?'departure_year*100+departure_month':'departure_date';
+              $from=$month?(int)$first->format('Ym'):$first->format('Y-m-d');$to=$month?(int)$last->format('Ym'):$last->format('Y-m-d');
+              $out=[];$rows=0;$queryCount=0;$sqlSeconds=0.0;
+              foreach($routes as $country=>$ids){
+                  $data=[];
+                  foreach(array_chunk(array_keys($ids),25) as $chunk){
+                      if($deadline-microtime(true)<7)throw new RuntimeException('pattern_deadline');
+                      $marks=implode(',',array_fill(0,count($chunk),'?'));$start=microtime(true);
+                      $q=$pdo->prepare("SELECT hotel_id,meal_id,$period AS period,MIN(min_price) AS p
+                          FROM $table FORCE INDEX ($index) WHERE hotel_id IN ($marks) AND departure_id=1 AND country_id=?
+                          AND $period BETWEEN ? AND ? AND price_date>=DATE_SUB(CURDATE(),INTERVAL 14 DAY) AND price_date<=CURDATE()
+                          AND calculated_at<=NOW() AND nights=7 AND adults=2 AND children_count=0
+                          AND child_ages_signature='' AND currency='RUB' AND meal_id IN (2,3,4,5,7,9)
+                          AND min_price>0 AND observation_count>0 GROUP BY hotel_id,meal_id,$period");
+                      $q->execute([...$chunk,$country,$from,$to]);
+                      while($r=$q->fetch(PDO::FETCH_ASSOC)) {
+                          $id=(int)$r['hotel_id'];$p=(float)$r['p'];$key=(string)$r['period'];
+                          if(!isset($ids[$id])||!is_finite($p)||$p<=0)continue;
+                          if($month)$key=substr($key,0,4).'-'.substr($key,4,2);
+                          $data[$id][(int)$r['meal_id']][$key]=$p;++$rows;
+                      }
+                      ++$queryCount;$sqlSeconds+=microtime(true)-$start;
+                  }
+                  $indices=[];$baseHotels=0;$baseMeals=0;
+                  foreach($data as $id=>$meals){$byDate=[];
+                      foreach($meals as $meal=>$periods){
+                          if(count($periods)<3)continue;
+                          ++$baseMeals;$base=$median(array_values($periods));
+                          foreach($periods as $date=>$p)$byDate[$date][]=$p/$base;
+                      }
+                      if(!$byDate)continue;++$baseHotels;
+                      foreach($byDate as $date=>$ratios)$indices[$date][]=$median($ratios);
+                  }
+                  $minSample=max(5,(int)ceil($baseHotels*0.15));$ranked=[];
+                  foreach($indices as $date=>$values){
+                      if(count($values)<$minSample)continue;
+                      $ranked[]=['period'=>$date,'relative_index'=>round($median($values),4),'hotels'=>count($values),
+                          'below_own_median'=>count(array_filter($values,static fn($v)=>$v<1.0))];
+                  }
+                  usort($ranked,static fn($a,$b)=>[$a['relative_index'],-$a['hotels'],$a['period']]<=>[$b['relative_index'],-$b['hotels'],$b['period']]);
+                  $out[]=['country_id'=>$country,'country'=>$names[$country]??null,'catalogue'=>count($ids),'observed_hotels'=>count($data),
+                      'comparable_hotels'=>$baseHotels,'comparable_hotel_meals'=>$baseMeals,'min_sample'=>$minSample,
+                      'indexed_periods'=>count($ranked),'periods'=>$ranked];
+              }
+              return ['mode'=>$month?'monthly_forward':'exact_42','first'=>$first->format('Y-m-d'),'last'=>$last->format('Y-m-d'),
+                  'query_rows'=>$rows,'query_count'=>$queryCount,'query_seconds'=>round($sqlSeconds,3),'routes'=>$out];
+          }
+          function price21_scope_metrics(array $pass,array $signal,array $history):array{
+              $ids=[];$cells=0;$near=0;$cheap=0;$unknown=0;$knownCells=0;$byLane=[];
+              foreach($pass as $t){
+                  $lane=$t['_adaptive_lane']??'ordinary';$byLane[$lane]=($byLane[$lane]??0)+1;
+                  $route=$t['departure_id'].':'.$t['country_id'];
+                  foreach($t['hotel_ids'] as $id){
+                      $ids[$t['departure_id'].':'.$id]=true;
+                      for($d=new DateTimeImmutable($t['date_from']);$d->format('Y-m-d')<=$t['date_to'];$d=$d->modify('+1 day')){
+                          $day=$d->format('Y-m-d');++$cells;
+                          if($day<='2027-02-05')++$near;
+                          if(isset($history[$t['departure_id']][$id][$day]))++$knownCells;
+                          else ++$unknown;
+                          $s=$signal[$route][$day]??[];
+                          if(($s['relative_index']??1)<=.95&&($s['hotels']??0)>=max(20,(int)ceil(($s['comparable_hotels']??0)*.25)))++$cheap;
+                      }
+                  }
+              }
+              return ['targets'=>count($pass),'unique_route_hotels'=>count($ids),'requested_hotel_days'=>$cells,
+                  'near_hotel_days'=>$near,'other_hotel_days'=>$cells-$near,'cheap_evidence_hotel_days'=>$cheap,'known_observed_cells'=>$knownCells,
+                  'without_exact_observation_cells'=>$unknown,'lanes'=>$byLane];
+          }
+          $stage='journal_identity';
+          try {
+              $dir=rtrim((string)getenv('HOME'),'/').'/.anytour-price-result';
+              $marker=$dir.'/publication-pending';$journal=$dir.'/publication.json';
+              if(!is_file($marker)||is_link($marker)||hash_file('sha256',$marker)!=='9d8c89a78e3dd8fde9b79538719ce258f9176ed7b712b7e8bd6997213d332046')throw new RuntimeException('original_marker_changed');
+              if(!is_file($journal)||is_link($journal)||hash_file('sha256',$journal)!=='428c42c04b05fec712b79fa3deba5420fdded3277ac26dbb6cc842560a047de6')throw new RuntimeException('local_journal_changed');
+              $release=trim((string)file_get_contents($dir.'/active-release'));
+              if($release!=='83f83d59bf8a1a4db69b3f3bde92c1e79b23f380')throw new RuntimeException('active_release_changed');
+              $digest=$dir.'/releases/'.$release.'/rolling-digest.php';
+              if(!is_file($digest)||is_link($digest))throw new RuntimeException('digest_unavailable');
+              $bytes=file_get_contents($digest);
+              if(sha1('blob '.strlen($bytes)."\x00".$bytes)!=='41c3b9868fce6f036b24be5170ec9e3173388dc5')throw new RuntimeException('digest_source_changed');
+              $record=json_decode(file_get_contents($journal),true,JSON_THROW_ON_ERROR);
+              $remote=json_decode('{"2026-12-20":{"exact":{"sha256":"c8c08b463a4375b802454ff6b41f95dc6fd9448dbda9e0b544b3640c842fed82","groups":107763,"observations":124856},"coarse":{"sha256":"064f0249fc985a342f6f37345251dc24ca1545d25d2641fa0e4b8949c1337640","groups":11266,"observations":124856},"generated_at":"2026-12-20T00:56:40+00:00","source_upper_id":"30627877","source_observations":124856},"2026-12-19":{"exact":{"sha256":"4d1ddb1fb2f9d3189e9db5f740934d8b4ad888dc0317d51a2fa9728fdd2cea97","groups":929706,"observations":1083814},"coarse":{"sha256":"d0de61c3b8386b0bc67d2c5b3c2ce25d1e3b018c3b34073a058eb9e4f71381a3","groups":43846,"observations":1083814},"generated_at":"2026-12-19T21:03:42+00:00","source_upper_id":"30503021","source_observations":1083814},"2026-12-18":{"exact":{"sha256":"7db4ae1a97ee55d8272779e2faed9905ec2120edad96137bdd7ca67f17a9aba6","groups":923899,"observations":1079219},"coarse":{"sha256":"70c1ccbd7c9d6ec74035a716f1080a50e219f221a3085cad950be893350cab46","groups":44898,"observations":1079219},"generated_at":"2026-12-18T20:38:54+00:00","source_upper_id":"29419207","source_observations":1079219},"2026-12-17":{"exact":{"sha256":"e37bc0b7505bb9a10f31c36dfb1cf60b3244c200d99b0cd296049169ee341197","groups":972626,"observations":1135639},"coarse":{"sha256":"712f48509f722ad5a0246fa07feb3413f05c00bc8389e7f49a25a467a3b65227","groups":45084,"observations":1135639},"generated_at":"2026-12-18T13:31:03+00:00","source_upper_id":"28339988","source_observations":1135639},"2026-12-16":{"exact":{"sha256":"ee6542a222d8bce033b8721b12f208b7050b9f254fccfc5cd5cbfb8ba1949074","groups":870139,"observations":1009254},"coarse":{"sha256":"93338cf5f999abb06a4864c9edb4bf1aff5d01fe6b6e94799d21de898f9109d8","groups":44062,"observations":1009254},"generated_at":"2026-12-18T13:57:10+00:00","source_upper_id":"27204349","source_observations":1009254},"2026-12-15":{"exact":{"sha256":"611f3848dfbc6fefec3435421ee74f2dc76033b4a144a7095957fb815750d9ab","groups":559238,"observations":658641},"coarse":{"sha256":"2d24c8b89714fb0887d0b4f9965242045c1105a1bfbe0a076b0444c60d184445","groups":31086,"observations":658641},"generated_at":"2026-12-18T14:23:49+00:00","source_upper_id":"26195095","source_observations":658641},"2026-12-14":{"exact":{"sha256":"ca792614d8db7bd094ecccbf6bac88336c672c4adff04946400703d581f4e86f","groups":687238,"observations":792136},"coarse":{"sha256":"3b727a248f9fe4d976571a9f162fbd407c18b6c41e44a68a4e65be61f30d1004","groups":39567,"observations":792136},"generated_at":"2026-12-18T14:45:45+00:00","source_upper_id":"25536454","source_observations":792136},"2026-12-13":{"exact":{"sha256":"009c3dab634554d34e467d4b00eea355ee71c4378cc7923cb2f06e109f770bbc","groups":645286,"observations":752509},"coarse":{"sha256":"2ffbf5a89353b414ef1375918fe8a1a10ca42fccd72a5a134e80f1341457bea9","groups":34580,"observations":752509},"generated_at":"2026-12-18T15:09:19+00:00","source_upper_id":"24744318","source_observations":752509},"2026-12-12":{"exact":{"sha256":"a1ed58af40cd48558a1e0d3eebaea2cc88feed0ec0c2b5791109b673115db8e6","groups":666450,"observations":766969},"coarse":{"sha256":"c6b2521b47ea6f7c4a1c0da90d84a9ad117561bb5b22dcfb4591dda329a97f71","groups":39090,"observations":766969},"generated_at":"2026-12-18T15:29:14+00:00","source_upper_id":"23991809","source_observations":766969},"2026-12-11":{"exact":{"sha256":"1fe59f621d03eecb1fe0d012a552dd28c16064c17cc08564d8ba878b06562795","groups":612760,"observations":715418},"coarse":{"sha256":"44589c76489e6e4e4012e4269c8f298b6bf9b5d95ec87dc709e8f2cd3d7bb13d","groups":33629,"observations":715418},"generated_at":"2026-12-18T15:58:32+00:00","source_upper_id":"23224840","source_observations":715418},"2026-12-10":{"exact":{"sha256":"3e1be741b2bf4e9334abfde47550201c43eed143c657155d4a22e8738691334d","groups":692272,"observations":797472},"coarse":{"sha256":"444849ad107616cab0f430de24282a9822db6a33b18dae46c7dad031abec75d9","groups":38341,"observations":797472},"generated_at":"2026-12-10T21:26:30+00:00","source_upper_id":"22509422","source_observations":797472},"2026-12-09":{"exact":{"sha256":"91d4f510da58fc54eeb70e93dbf1c74dee68f6c80f8c06ca5154b57f9ce877fe","groups":606967,"observations":711564},"coarse":{"sha256":"914d12480f43a52748016d7acc1e25a5c04e568a1e5595e17c183e21e2aa82bc","groups":33036,"observations":711564},"generated_at":"2026-12-09T21:15:35+00:00","source_upper_id":"21711950","source_observations":711564},"2026-12-08":{"exact":{"sha256":"741a54cefea4340134087972ac29e3dd0dd0d6d5c218104480c628b2630850a8","groups":651399,"observations":751903},"coarse":{"sha256":"f28019eb6c2003420d812678d2eef43b6c31c07f2cb46213ce5c6e3795f30fdc","groups":35360,"observations":751903},"generated_at":"2026-12-08T21:00:44+00:00","source_upper_id":"21000386","source_observations":751903},"2026-12-07":{"exact":{"sha256":"d118e71a67b99664f6788bcd817ec1ff50949a25f8d8fec538254455684172a3","groups":662241,"observations":770347},"coarse":{"sha256":"e07f7e6ae4fbd23feafa69896f5d48df1072d2767483e2ca7e472c24febad920","groups":33630,"observations":770347},"generated_at":"2026-12-07T20:25:36+00:00","source_upper_id":"20248483","source_observations":770347},"2026-12-06":{"exact":{"sha256":"272a433f55ab9aec6d128ea1800214353b3d5ce4e62c2daede991ccbb8120eb6","groups":655210,"observations":753439},"coarse":{"sha256":"fdb5608a2f84ff7a50424b59680f5801a78384e472ef42084db8b1e9ec687946","groups":35693,"observations":753439},"generated_at":"2026-12-06T20:25:14+00:00","source_upper_id":"19478136","source_observations":753439},"2026-12-05":{"exact":{"sha256":"7ecddf66451596ba53a16f512ccda022985704b5c2ef7991a7e33d54198f0740","groups":686529,"observations":797319},"coarse":{"sha256":"4dab2c110c01d76dfe86da04786d6c9ccc7290d83610c167f54a3f54d19acbd8","groups":34205,"observations":797319},"generated_at":"2026-12-05T20:30:45+00:00","source_upper_id":"18724697","source_observations":797319},"2026-12-04":{"exact":{"sha256":"d0582f42c00d268f133457e552d8617dd094c24f2992cb25df7fb7a5d9405365","groups":663868,"observations":761563},"coarse":{"sha256":"b1f098eb305ca1022e5cc4d091ce5cd47440c51394ced10dee7b3b61f96f9310","groups":34665,"observations":761563},"generated_at":"2026-12-04T20:15:21+00:00","source_upper_id":"17927378","source_observations":761563},"2026-12-03":{"exact":{"sha256":"b55ca89ee761f4e8a01e4660333a4ba4c905fbee322e685f5d4b67886e11fa5c","groups":646484,"observations":749794},"coarse":{"sha256":"12fefc0613ed92f581dd52e16190f3ba9955848f2b4b87bdc3131393d35c1072","groups":33185,"observations":749794},"generated_at":"2026-12-03T20:19:53+00:00","source_upper_id":"17165815","source_observations":749794},"2026-12-02":{"exact":{"sha256":"fd85f5902e7f734c33982105332b13a7f8b083e20517eea7526ad025a295cf51","groups":651551,"observations":746210},"coarse":{"sha256":"072f8e2e48522253d11cccc89b27962510f72de0192ddc16c8b14c976086268e","groups":34050,"observations":746210},"generated_at":"2026-12-02T21:09:58+00:00","source_upper_id":"16416021","source_observations":746210},"2026-12-01":{"exact":{"sha256":"10e71cb82e5fbeb4e147189c430f197f496766e86e85a304cafbd963459d7fff","groups":662136,"observations":777778},"coarse":{"sha256":"297c47f88ac46e293ab1798c0315b273169c399e91894787056f97cb4331e6c4","groups":32918,"observations":777778},"generated_at":"2026-12-01T21:15:10+00:00","source_upper_id":"15669811","source_observations":777778},"2026-11-30":{"exact":{"sha256":"7ffb31b0bee09c6c90adbc1a7bdbabe69deb5f0fac1e34f7ddcc9e7318a9c0ba","groups":633150,"observations":698140},"coarse":{"sha256":"4b693232b54f2c255d339c956eb2cf1a05aae9738b1d3df6425cb2ee2ecc7da5","groups":32652,"observations":698140},"generated_at":"2026-11-30T20:14:47+00:00","source_upper_id":"14891643","source_observations":698140},"2026-11-29":{"exact":{"sha256":"a8feb01bb207a5a00e6f03e634e41a9e9b4b14143bdacadefd86acba469d7e17","groups":785166,"observations":856602},"coarse":{"sha256":"508501f9ff5aadd33c6f55f336656788309580b3a4939bd29f270ccbb7565f8e","groups":38656,"observations":856602},"generated_at":"2026-11-29T21:36:20+00:00","source_upper_id":"14181462","source_observations":856602},"2026-11-28":{"exact":{"sha256":"998294ae67fa28bea38c6d20d57f3030a8dc0085e004aedf76205eeca22195ed","groups":677482,"observations":740963},"coarse":{"sha256":"4c80a2cc630e76c76c862803b13c5ccf292ef9ec02c16458bd715be62bab177f","groups":37490,"observations":740963},"generated_at":"2026-11-28T21:15:08+00:00","source_upper_id":"13324860","source_observations":740963},"2026-11-27":{"exact":{"sha256":"e0fc8799f6cbd3e4939c46363236a96089335e84c7a716041d0f5dd31141663f","groups":786942,"observations":863269},"coarse":{"sha256":"a9b0c3295fe7c522935d67bd3ad1369a301e0fbf0e84376eb5b5fd62afa51d21","groups":39306,"observations":863269},"generated_at":"2026-11-28T08:12:51+00:00","source_upper_id":"12583897","source_observations":863269},"2026-11-26":{"exact":{"sha256":"ffead7fd573b2a3c9a530b1a31c3bde06efc34f94954b360a9fb7111e9493c9b","groups":638682,"observations":699238},"coarse":{"sha256":"730bad3220ceed129cfa056432e54b6bd32db5b7ba49267603f9444eca06e1d2","groups":36200,"observations":699238},"generated_at":"2026-11-28T08:24:33+00:00","source_upper_id":"11720628","source_observations":699238},"2026-11-25":{"exact":{"sha256":"354b2a247ee7a1648564d8a6bcbf84cdb8336a167fdaa912313bc19ec745f5d9","groups":783809,"observations":855376},"coarse":{"sha256":"ff784770a8c4d6c6d182ae7cc1be3d25947988cc32fdd7fa7f05fdf7bbe75b4f","groups":39653,"observations":855376},"generated_at":"2026-11-28T08:52:00+00:00","source_upper_id":"11021390","source_observations":855376}}',true,JSON_THROW_ON_ERROR);
+              $normalize=static fn($r)=>['sha256'=>$r['sha256']??null,'groups'=>$r['groups']??null,'observations'=>$r['observations']??null];
+              $remoteIdentity=[];foreach($remote as $day=>$r)$remoteIdentity[$day]=['exact'=>$normalize($r['exact']),'coarse'=>$normalize($r['coarse'])];
+              $sameManifest=[];$changedManifest=[];
+              foreach($remoteIdentity as $day=>$r)if(isset($record['dates'][$day])){
+                  $prior=['exact'=>$normalize($record['dates'][$day]['exact']),'coarse'=>$normalize($record['dates'][$day]['coarse'])];
+                  if($prior===$r)$sameManifest[]=$day;else $changedManifest[]=$day;
+              }
+              echo 'TOP500_PRICE_JOURNAL_MANIFEST_COMPARE ',json_encode(['same_remote_and_journal'=>$sameManifest,'different_remote_and_journal'=>$changedManifest,
+                  'no_journal_date'=>array_values(array_diff(array_keys($remote),array_keys($record['dates'])))],JSON_THROW_ON_ERROR),"\n";
+              $pdo=v2_data_db();$until=time()+60;
+              while(time()%900>600||(int)$pdo->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1') IS NOT NULL")->fetchColumn()===1){
+                  if(time()>=$until)throw new RuntimeException('no_idle_digest_window');sleep(5);
+              }
+              $started=microtime(true);$dates=array_keys($remote);
+              usort($dates,static fn($a,$b)=>[!($a>='2026-12-10'),$a]<=>[!($b>='2026-12-10'),$b]);
+              $done=[];$fail=[];
+              foreach($dates as $day){
+                  if(microtime(true)-$started>150||time()%900>720)break;
+                  $stage='local_digest_'.$day;
+                  $cmd=['/usr/bin/timeout','15','/usr/bin/php',$digest,PRICE21_DATA.'/db-v1.php',$day];
+                  $proc=proc_open($cmd,[0=>['file','/dev/null','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+                  if(!is_resource($proc))throw new RuntimeException('digest_process_unavailable');
+                  $stdout=stream_get_contents($pipes[1],8192);fclose($pipes[1]);$stderr=stream_get_contents($pipes[2],8192);fclose($pipes[2]);$exit=proc_close($proc);
+                  if($exit!==0){$fail[]=['date'=>$day,'exit'=>$exit,'failure'=>preg_match('/PRICE_ROLLING_DIGEST_FAILED ([A-Z0-9_]+)/',$stderr,$m)?$m[1]:'timeout_or_dependency'];continue;}
+                  $m=json_decode($stdout,true,JSON_THROW_ON_ERROR);
+                  if(($m['date']??null)!==$day)throw new RuntimeException('digest_date_mismatch');
+                  $actual=['exact'=>$normalize($m),'coarse'=>$normalize($m['coarse'])];
+                  $prior=isset($record['dates'][$day])?['exact'=>$normalize($record['dates'][$day]['exact']),'coarse'=>$normalize($record['dates'][$day]['coarse'])]:null;
+                  $result=['date'=>$day,'matches_journal'=>$prior===null?null:$actual===$prior,
+                      'matches_remote'=>$actual===$remoteIdentity[$day],
+                      'local_exact_groups'=>$actual['exact']['groups'],'local_coarse_groups'=>$actual['coarse']['groups'],
+                      'remote_exact_groups'=>$remoteIdentity[$day]['exact']['groups'],'remote_coarse_groups'=>$remoteIdentity[$day]['coarse']['groups']];
+                  $done[]=$result;echo 'TOP500_PRICE_LOCAL_DIGEST_DAY ',json_encode($result,JSON_THROW_ON_ERROR),"\n";
+              }
+              echo 'TOP500_PRICE_LOCAL_DIGEST_DONE ',json_encode(['window_ready_dates'=>count($dates),'checked'=>count($done),'unread'=>array_values(array_diff($dates,array_column($done,'date'),array_column($fail,'date'))),
+                  'failed'=>$fail,'elapsed_seconds'=>round(microtime(true)-$started,3),'writes'=>0,'pending_preserved'=>true],JSON_THROW_ON_ERROR),"\n";
+          }catch(Throwable $e){echo 'TOP500_PRICE_LOCAL_DIGEST_STOP ',json_encode(['stage'=>$stage,'type'=>get_class($e),'code'=>(string)$e->getCode(),'reason'=>preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'diagnostic_failed'],JSON_THROW_ON_ERROR),"\n";exit(2);}
+          '''
+          Path(os.environ['RUNNER_TEMP']+'/price21-live.php').write_text(prelude+plan+diag+live+wrapper+adaptive+events+tail)
+          PY_PAYLOAD
+          php -l "$RUNNER_TEMP/price21-live.php"
+      - name: Wait for natural collection to finish before read-only audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          not_before=$(date -u -d '2026-12-25 21:28:00 UTC' +%s)
+          now=$(date -u +%s)
+          if (( now < not_before )); then sleep $((not_before-now)); fi
+      - name: Prepare unchanged pinned server connection
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price21_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price21_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price21_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price21_key" >/dev/null
+          python3 - <<'PY_PIN'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER']
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35)
+          matches=[]
+          for line in scan.stdout.splitlines():
+              f=line.split()
+              if len(f)<3 or f[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/price21_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY_PIN
+      - name: Compare original journal and ready VPS manifests against local stored digests read-only
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/review/price21-collector-pilot-20261225' --jq .object.sha)" = "$GITHUB_SHA" ]]
+          opts=(-i "$RUNNER_TEMP/price21_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/price21_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
+          # Only the read-only pattern analysis runs. No scp, install, DB price writes,
+          # post/feed writes, or cron change. No locks or provider calls.
+          timeout 430 ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/anytoour/data/www/anytoour.ru/data && /usr/bin/timeout 400 /usr/bin/php -d display_errors=0 -d log_errors=0 -d memory_limit=256M' < "$RUNNER_TEMP/price21-live.php"
+      - name: Remove local transient files
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/price21_key" "$RUNNER_TEMP/price21_known_hosts" "$RUNNER_TEMP/price21-live.php"
