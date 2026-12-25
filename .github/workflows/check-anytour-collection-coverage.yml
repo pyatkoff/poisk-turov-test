@@ -22,7 +22,7 @@ on:
         type: string
 
 concurrency:
-  group: anytour-collection-coverage
+  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/review/price21-collector-pilot-20261225' && 'anytour-price21-once-20261225' || 'anytour-collection-coverage' }}
   cancel-in-progress: false
 
 jobs:
@@ -93,7 +93,7 @@ jobs:
       github.ref == 'refs/heads/review/price21-collector-pilot-20261225' &&
       github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' &&
       github.run_attempt == 1 &&
-      github.event.before == '761aede3eb23544cacb3af5233d2dfdff7aa28e0' &&
+      github.event.before == '6a00477c9ede4053f4f644ec55e65a4106e2243a' &&
       github.event.after == github.sha
     needs: syntax
     runs-on: ubuntu-latest
