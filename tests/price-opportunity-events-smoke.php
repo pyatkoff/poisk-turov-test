@@ -18,3 +18,27 @@ pecheck(v2_price_event_route([.7,.8,.82,1,1,1])===null,'control prevents weak cl
 pecheck(v2_price_event_hotel([.7,.8,.82],[4])['cause']==='ambiguous_single_operator','one operator not verified hotel promotion');
 pecheck(v2_price_event_hotel([.7,.8,.82],[4,7])['publishable_cause']===false,'even cross-operator candidate not proven promotion');
 echo "PRICE_OPPORTUNITY_FIXTURE_OK historical median, stale/current guards, operator/date and hotel hypotheses only\n";
+
+$now=200000;$fp=str_repeat('a',64);
+$event=['segment_fingerprint'=>$fp,'confirm_candidate'=>true,'baseline'=>140000,'price_basis'=>'raw_package_price'];
+$quote=['segment_fingerprint'=>$fp,'checked_epoch'=>$now-120,'valid_until_epoch'=>$now+300,'total_rub'=>117000,
+    'available'=>true,'total_verified'=>true,'receipt_id'=>'source-receipt','price_basis'=>'verified_total_rub'];
+$gate=v2_price_event_review_gate($event,$quote,$now);
+pecheck($gate['state']==='review_ready'&&!$gate['discount_claim']&&!$gate['publish']&&!$gate['send'],'valid total for review only, different price basis no crossed-out claim');
+pecheck(v2_price_event_review_gate(array_replace($event,['price_basis'=>'verified_total_rub']),$quote,$now)['discount_claim'],'exact comparable total verified discount');
+pecheck(v2_price_event_review_gate($event,array_replace($quote,['segment_fingerprint'=>str_repeat('b',64)]),$now)['state']==='watch_only','mismatched product never reviewed');
+pecheck(v2_price_event_review_gate($event,array_replace($quote,['checked_epoch'=>$now-1201]),$now)['state']==='watch_only','stale quote never reviewed');
+pecheck(v2_price_event_review_gate($event,array_replace($quote,['available'=>false]),$now)['state']==='watch_only','availability required');
+pecheck(v2_price_event_review_gate(array_replace($event,['confirm_candidate'=>false]),$quote,$now)['state']==='watch_only','one search remains watch');
+$offer=['hotel_id'=>954,'departure_id'=>1,'adults'=>2,'children_count'=>0,'child_ages_signature'=>'','meal_id'=>7,'departure_date'=>'2027-02-03','nights'=>7];
+$request=['active'=>true,'conversation_id'=>'active-private-case','hotel_id'=>954,'departure_id'=>1,'adults'=>2,'children_count'=>0,'child_ages_signature'=>'','meal_id'=>7,'date_from'=>'2027-02-01','date_to'=>'2027-02-07','nights_from'=>7,'nights_to'=>9,'budget_rub'=>120000];
+pecheck(v2_price_event_manager_match($gate,$offer,$request,$now),'active exact customer request within budget');
+pecheck(!v2_price_event_manager_match($gate,$offer,array_replace($request,['hotel_id'=>955]),$now),'unrelated hotel not manager idea');
+pecheck(!v2_price_event_manager_match($gate,$offer,array_replace($request,['adults'=>3]),$now),'party must match');
+pecheck(!v2_price_event_manager_match($gate,$offer,array_replace($request,['date_to'=>'2027-02-02']),$now),'dates must match');
+pecheck(!v2_price_event_manager_match($gate,$offer,array_replace($request,['budget_rub'=>110000]),$now),'budget cap preserved');
+pecheck(!v2_price_event_manager_match($gate,$offer,array_replace($request,['active'=>false]),$now),'no stale customer outreach');
+pecheck(v2_price_event_review_due($gate,null,$now),'first episode due');
+pecheck(!v2_price_event_review_due(array_replace($gate,['receipt_id'=>'other-receipt']),$gate,$now),'receipt replay does not spam');
+pecheck(v2_price_event_review_due(array_replace($gate,['checked_total_rub'=>100000]),$gate,$now),'further material drop permits review');
+echo "PRICE_REVIEW_CONTRACT_OK exact fresh total, no unproved crossed-out amount, customer match, dedupe, no send\n";
