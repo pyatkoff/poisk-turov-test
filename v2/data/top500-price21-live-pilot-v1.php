@@ -9,7 +9,8 @@ function price21_pilot_segments(array $target):array {
         throw new InvalidArgumentException('pilot_scope');
     $parts=[];
     for($d=$from;$d<=$to;$d=$end->modify('+1 day')){
-        $end=min($d->modify('+6 days'),$d->modify('last day of this month'),$to);
+        $remaining=6-(((int)$d->format('j')-1)%7);
+        $end=min($d->modify('+'.$remaining.' days'),$d->modify('last day of this month'),$to);
         $parts[]=array_replace($target,['date_from'=>$d->format('Y-m-d'),'date_to'=>$end->format('Y-m-d')]);
     }
     return $parts;
