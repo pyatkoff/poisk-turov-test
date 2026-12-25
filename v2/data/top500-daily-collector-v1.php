@@ -205,29 +205,6 @@ function top500_missing_prices(PDO $pdo, array $byDeparture, array $plan, bool $
     return $missing;
 }
 
-/** Historic amounts only for grouping; never a source of published prices.
- * Fetch the comparable party/product from stored observations by exact route/date.
- * Time and query errors abort the opt-in pilot BEFORE any provider call. */
-function top500_price21_history(PDO $pdo,array $plan,float $deadline): array
-{
-    $routes=[];$result=[];
-    foreach ($plan['targets'] as $target) {
-        if ($target['criterion']!=='hotel_batch') continue;
-        $city=(int)$target['departure_id'];
-        foreach ($target['hotel_ids'] as $id) $routes[$city][(int)$id]=true;
-    }
-    foreach ($routes as $city=>$ids) foreach (array_chunk(array_keys($ids),100) as $chunk) {
-        if (microtime(true)>=$deadline) throw new RuntimeException('price21_history_deadline');
-        $where=str_replace('INTERVAL 36 HOUR','INTERVAL 30 DAY',top500_eligible_filter(count($chunk),true),$count);
-        if ($count!==1) throw new RuntimeException('price21_history_contract');
-        $q=$pdo->prepare("SELECT o.hotel_id,o.departure_date,MIN(o.price) historical_min
-            FROM tour_price_observations o WHERE $where GROUP BY o.hotel_id,o.departure_date");
-        $q->execute([...$chunk,$city,$plan['date_from'],$plan['date_to']]);
-        while ($row=$q->fetch(PDO::FETCH_ASSOC)) $result[$city][(int)$row['hotel_id']][$row['departure_date']]=(float)$row['historical_min'];
-    }
-    return $result;
-}
-
 /** Previously productive departures guide scheduling only. Never return an amount or write a row.
  * Bound this optional lookup to the missing IDs, the coming calendar and 30 days of history. */
 function top500_departure_hints(PDO $pdo, array $missing, array $plan): array
@@ -523,11 +500,6 @@ if (top500_daily_arg($argv, 'resume-only') !== null) {
     throw new InvalidArgumentException('use --resume-only without a value');
 }
 $resumeOnly = in_array('--resume-only', $argv, true);
-$price21Pilot=in_array('--price21-pilot',$argv,true);
-if ($price21Pilot) require_once __DIR__.'/top500-price21-plan-v1.php';
-$price21DryRun=in_array('--price21-dry-run',$argv,true);
-if ($price21DryRun && !$price21Pilot) throw new InvalidArgumentException('price21 dry run requires pilot flag');
-
 $months=top500_daily_int($argv,'months',12,1,18);
 $budget=top500_daily_int($argv,'budget',64,1,100);
 $gapReserve=$resumeOnly ? 0 : top500_daily_int($argv,'page-gap-reserve',8,0,8);
@@ -539,8 +511,6 @@ $departureId=top500_daily_int($argv,'preferred-departure-id',1,1,1000000);
 $onlyMonth=(string)top500_daily_arg($argv,'only-month','');
 $onlyCountry=top500_daily_int($argv,'only-country',0,0,1000000);
 $idleMinutes=top500_daily_int($argv,'if-idle-minutes',0,0,120);
-if ($price21Pilot && ($onlyCountry || $onlyMonth!=='' || $resumeOnly || $gapReserve!==0))
-    throw new InvalidArgumentException('price21 pilot requires unfiltered monitor scope and --page-gap-reserve=0');
 if($onlyMonth!==''&&!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/D',$onlyMonth))throw new InvalidArgumentException('invalid target month');
 
 $pdo=v2_data_db();
@@ -563,14 +533,12 @@ try {
             return;
         }
     }
-    [$plan,$departureRows,$catalogue]=top500_calendar($pdo,$months,$departureId,$price21DryRun);
+    [$plan,$departureRows,$catalogue]=top500_calendar($pdo,$months,$departureId);
     if(isset($plan['published_hotels']))echo 'PUBLISHED_HOTEL_MONITOR '.json_encode($plan['published_hotels'],JSON_UNESCAPED_SLASHES)."\n";
     if($onlyMonth!==''&&!in_array($onlyMonth,$plan['months'],true))throw new InvalidArgumentException('target month outside horizon');
     $attempts=top500_monthly_attempts($pdo);$now=(int)$pdo->query('SELECT UNIX_TIMESTAMP()')->fetchColumn();
     $publishedPriorityIds = top500_priorities($catalogue);
-    $history=$price21Pilot ? top500_price21_history($pdo,$plan,min($deadline,microtime(true)+120)) : [];
-    $queue=$price21Pilot ? v2_top500_price21_plan($plan,$attempts,$history,$now,$freshHours)
-        : v2_top500_monthly_queue($plan['targets'],$attempts,$now,$freshHours,$publishedPriorityIds);
+    $queue=v2_top500_monthly_queue($plan['targets'],$attempts,$now,$freshHours,$publishedPriorityIds);
     $gapTargets=[];$gapError=0;
     if($gapReserve>0){
         try{
@@ -629,11 +597,10 @@ try {
             $recovery = [];
             fwrite(STDERR,"TOP500_RECOVERY_UNAVAILABLE\n");
         }
-        $passTargets = $price21Pilot ? array_slice($executionTargets,0,$budget)
-            : top500_coverage_pass($executionTargets, $packedGaps, $budget, $gapReserve,
-                $onlyMonth, $onlyCountry, $catalogueGaps, $signals, $recovery);
+        $passTargets = top500_coverage_pass($executionTargets, $packedGaps, $budget, $gapReserve,
+            $onlyMonth, $onlyCountry, $catalogueGaps, $signals, $recovery);
     } else {
-        $passTargets = $price21Pilot ? array_slice($executionTargets,0,$budget) : v2_seasonal_gap_pass_targets(
+        $passTargets = v2_seasonal_gap_pass_targets(
             $executionTargets, $packedGaps, $budget, $gapReserve,
             $onlyMonth, $onlyCountry, $missingPrices, $publicationPriority, $feedGaps ? [1 => $feedGaps] : [],
         );
@@ -659,15 +626,8 @@ try {
         'catalogue_hotels_in_pass'=>$catalogue ? count(top500_coverage_ids($passTargets,$catalogueGaps)) : null,
         'published_feed_hotels_without_price'=>$feedGaps === null ? null : count($feedGaps),
         'published_feed_hotels_in_pass'=>$feedGaps === null ? null : count($selectedFeedGaps)],JSON_THROW_ON_ERROR)."\n";
-    echo 'TOP500_MONTHLY_PLAN '.json_encode(['source_hotels'=>$plan['source_hotel_count'],'searchable_hotels'=>$plan['hotel_count'],'missing_catalog'=>$plan['missing_catalog_ids'],'no_departure'=>$plan['no_departure_hotels'],'months'=>$plan['months'],'window_days'=>$price21Pilot?21:7,'total_targets'=>$price21Pilot?count($queue['targets']):$plan['batch_count'],'fresh'=>$queue['fresh'],'pending'=>$queue['pending'],'budget'=>$budget],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)."\n";
+    echo 'TOP500_MONTHLY_PLAN '.json_encode(['source_hotels'=>$plan['source_hotel_count'],'searchable_hotels'=>$plan['hotel_count'],'missing_catalog'=>$plan['missing_catalog_ids'],'no_departure'=>$plan['no_departure_hotels'],'months'=>$plan['months'],'window_days'=>7,'total_targets'=>$plan['batch_count'],'fresh'=>$queue['fresh'],'pending'=>$queue['pending'],'budget'=>$budget],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)."\n";
     echo 'TOP500_EXECUTION_PLAN '.json_encode(['logical_due'=>count($queue['targets']),'physical_due'=>count($executionTargets),'pass_requests'=>count($passTargets),'hotel_cap'=>30,'request_budget'=>$budget],JSON_UNESCAPED_SLASHES)."\n";
-    if ($price21Pilot) {
-        echo 'TOP500_PRICE21_PLAN '.json_encode(['retained'=>$queue['retained'],'new_targets'=>$queue['new_targets'],
-            'fresh_cells'=>$queue['fresh_cells'],'protected_cells'=>$queue['protected_cells'],
-            'physical_due'=>count($executionTargets),'selected'=>count($passTargets),'dry_run'=>$price21DryRun],JSON_THROW_ON_ERROR)."\n";
-        if ($price21DryRun) return;
-        if (microtime(true)>=$deadline) throw new RuntimeException('price21_pilot_deadline');
-    }
     if ($resumeOnly) {
         echo 'TOP500_RESUME_ONLY stored_searches='.count($passTargets)."\n";
     }
@@ -735,10 +695,6 @@ try {
         }
     }
     $after=v2_top500_monthly_queue($plan['targets'],top500_monthly_attempts($pdo),(int)$pdo->query('SELECT UNIX_TIMESTAMP()')->fetchColumn(),$freshHours,v2_sites_hotel_monitor_ids_20261111());
-    if ($price21Pilot) {
-        $pilotAfter=v2_top500_price21_plan($plan,top500_monthly_attempts($pdo),$history,(int)$pdo->query('SELECT UNIX_TIMESTAMP()')->fetchColumn(),$freshHours);
-        echo 'TOP500_PRICE21_AFTER '.json_encode(['fresh_cells'=>$pilotAfter['fresh_cells'],'protected_cells'=>$pilotAfter['protected_cells'],'pending'=>$pilotAfter['pending']],JSON_THROW_ON_ERROR)."\n";
-    }
     echo 'TOP500_MONTHLY_DONE '.json_encode(['processed'=>$processed,'logical_processed'=>$logicalProcessed,'page_gap_processed'=>$gapProcessed,'failed'=>$failed,'partial'=>$partial,'observations_written'=>$writtenTotal,'fresh_targets'=>$after['fresh'],'pending_targets'=>$after['pending'],'complete'=>$after['pending']===0,'months'=>$after['months']],JSON_UNESCAPED_SLASHES)."\n";
 }finally{$pdo->query("SELECT RELEASE_LOCK('anytour_top500_monthly_v1')");}
 if($failed>0)exit(2);
