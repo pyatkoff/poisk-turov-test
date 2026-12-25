@@ -93,7 +93,7 @@ jobs:
       github.ref == 'refs/heads/review/price21-collector-pilot-20261225' &&
       github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' &&
       github.run_attempt == 1 &&
-      github.event.before == '05600be1629e65faadd0b84caf65fefcd66015a5' &&
+      github.event.before == '761aede3eb23544cacb3af5233d2dfdff7aa28e0' &&
       github.event.after == github.sha
     needs: syntax
     runs-on: ubuntu-latest
@@ -115,7 +115,7 @@ jobs:
           [[ "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/review/price21-collector-pilot-20261225' --jq .object.sha)" = "$GITHUB_SHA" ]]
           printf '%s\n' \
             '45e1e93bf37921a0dc174b982b194ce61ba2b2c39bb2cdf5a147e15f92e29431  v2/data/top500-price21-plan-v1.php' \
-            '2f4dad1c288720700504dc8fb2f18de2ef3e9357dcc55d37ddf8435013c00e16  v2/data/top500-price21-dry-run-v1.php' \
+            'a72cba3c1aed3d0ca16a9f7388513bd5b0c1f28664d6ec8db005d388fd41a605  v2/data/top500-price21-dry-run-v1.php' \
             | sha256sum --check --strict -
           php -l v2/data/top500-price21-dry-run-v1.php
           php tests/top500-price21-plan-smoke.php
@@ -143,8 +143,8 @@ jobs:
           prelude=r'''<?php
           declare(strict_types=1);
           const PRICE21_DATA='/var/www/anytoour/data/www/anytoour.ru/data';
-          function price21_stop(string $reason):never {
-              echo 'TOP500_PRICE21_STOP ',json_encode(['reason'=>$reason,'at'=>gmdate('c')],JSON_THROW_ON_ERROR),"\n";
+          function price21_stop(string $reason,array $context=[]):never {
+              echo 'TOP500_PRICE21_STOP ',json_encode(['reason'=>$reason,'at'=>gmdate('c')]+$context,JSON_THROW_ON_ERROR),"\n";
               exit(2);
           }
           if(PHP_SAPI!=='cli'||realpath(PRICE21_DATA)!==PRICE21_DATA)price21_stop('unexpected_runtime');
@@ -165,9 +165,11 @@ jobs:
               if(!in_array((string)$v,['0','1'],true))price21_stop('collector_lock_unreadable');
               return (string)$v==='1';
           }
+          $stage='connect';$dialect='unknown';
           try {
               $pdo=v2_data_db();
-              $pdo->exec('SET SESSION max_statement_time=6');
+              $stage='timeout';$dialect=top500_price21_read_limit($pdo);
+              $stage='idle';
               // No advisory lock is acquired. Wait briefly for the current collector
               // and require at least 150s to the next normal timer boundary.
               $until=time()+45;
@@ -175,17 +177,23 @@ jobs:
                   if(time()>=$until)price21_stop('no_idle_read_window');
                   sleep(3);
               }
-              $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+              $stage='snapshot';
+              $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
               $pdo->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
               try {
-                  $result=top500_price21_compare($pdo);
+                  if(!$pdo->inTransaction())throw new RuntimeException('read_only_transaction_missing');
+                  $result=top500_price21_compare($pdo,100,$stage);
+                  $stage='final_idle';
                   if(price21_busy($pdo))throw new RuntimeException('collector_became_active');
               } finally {$pdo->exec('ROLLBACK');}
               echo 'TOP500_PRICE21_DRY_RUN ',json_encode($result,JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),"\n";
           }catch(Throwable $e){
               $label=$e->getMessage();
               if(!preg_match('/\A[a-z][a-z0-9_]{0,80}\z/D',$label))$label='read_only_query_failed';
-              price21_stop($label);
+              $sqlstate=$e instanceof PDOException?(string)($e->errorInfo[0]??$e->getCode()):'';
+              $native=$e instanceof PDOException?(int)($e->errorInfo[1]??0):0;
+              if(!preg_match('/\A[A-Z0-9]{5}\z/D',$sqlstate))$sqlstate='';
+              price21_stop($label,['stage'=>$stage,'dialect'=>$dialect,'sqlstate'=>$sqlstate,'native_code'=>$native]);
           }
           '''
           Path(os.environ['RUNNER_TEMP']+'/price21-readonly.php').write_text(prelude+plan+diag+tail)
