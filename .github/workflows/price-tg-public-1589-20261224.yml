@@ -6,7 +6,7 @@ on:
 permissions: {}
 jobs:
   compare:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.run_attempt == 1 && github.event.before == '18d578851d96129610f7ba8e1e78d2a34fdfb0ac'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.run_attempt == 1 && github.event.before == 'b025694c06a8af0f8587fcd0a5cf907df4234790'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
