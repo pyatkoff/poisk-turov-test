@@ -199,3 +199,6 @@ monthly_check(v2_published_feed_price_gaps(str_repeat(' ', V2_PUBLISHED_FEED_MAX
 monthly_check(v2_published_feed_price_gaps($feed, [20=>true]) === [20=>true],
     'both channels with no price fields are recognized when otherwise eligible');
 echo "TOP500_MONTHLY_PLAN_OK full_calendar=1 leap_tail=1 resume=1 http404_terminal=1 http410_terminal=1 no_starvation=1 many_countries=40 explicit_missing=1\n";
+
+// The opt-in PRICE planner is part of the existing monthly regression gate.
+require_once __DIR__."/top500-price21-plan-smoke.php";
