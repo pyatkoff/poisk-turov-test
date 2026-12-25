@@ -20,7 +20,7 @@ function price21_pilot_segments(array $target):array {
  * exact 21-day horizon in both arms. Restrict upcoming pilot to the two
  * priority windows; alternate route/window/band buckets, no distant leakage.
  * No resumed or overlapping route/hotels. */
-function price21_pilot_select(array $targets,int $budget=100,int $maxWindow=1):array {
+function price21_pilot_select(array $targets,int $budget=100,int $maxWindow=1,array $missingByWindow=[]):array {
     if($budget<4||$budget>100||$maxWindow<0||$maxWindow>1)throw new InvalidArgumentException('pilot_budget_or_horizon');
     $buckets=[];
     foreach($targets as $t){
@@ -31,8 +31,13 @@ function price21_pilot_select(array $targets,int $budget=100,int $maxWindow=1):a
         if($to<$from||$from->diff($to)->days!==20)continue;
         $band=!$t['_price21_known']?'unknown':((int)$t['_price21_rank']===0?'known_low':'known_higher');
         $key=$t['_price21_window'].':'.$t['departure_id'].':'.$t['country_id'].':'.$band;
-        $buckets[$key][]=$t+['_pilot_band'=>$band];
+        $baseline=$missingByWindow[$t['_price21_window']]??[];
+        $buckets[$key][]=$t+['_pilot_band'=>$band,'_pilot_missing'=>count(array_intersect_key(array_fill_keys($t['hotel_ids'],true),$baseline))];
     }
+    foreach($buckets as &$rows)usort($rows,static fn($a,$b)=>[-$a['_pilot_missing'],$a['_price21_rank'],($a['target_key']??'')]<=>[-$b['_pilot_missing'],$b['_price21_rank'],($b['target_key']??'')]);unset($rows);
+    // Buckets containing a baseline gap get early consideration, not a mixed
+    // price cohort. Retain the distinct route/window/band round-robin.
+    uasort($buckets,static fn($a,$b)=>$b[0]['_pilot_missing']<=>$a[0]['_pilot_missing']);
     $used=[];$out=[];$cost=0;$cursor=array_fill_keys(array_keys($buckets),0);
     do {
         $added=false;
@@ -152,13 +157,14 @@ function price21_pilot_compare_live(array $plan,array $missing,float $deadline):
             $discarded++;break; // no retry and no more starts after an uncertain block
         }
         $c=price21_pilot_merge($candidate);$w=price21_pilot_merge($weekly);
-        $cMissing=count(array_intersect_key($c['minima'],$missing));$wMissing=count(array_intersect_key($w['minima'],$missing));
+        $baseline=$missing[$b['candidate']['_price21_window']]??[];
+        $cMissing=count(array_intersect_key($c['minima'],$baseline));$wMissing=count(array_intersect_key($w['minima'],$baseline));
         $shared=array_intersect_key($c['minima'],$w['minima']);$priceCmp=['candidate_lower'=>0,'weekly_lower'=>0,'equal'=>0];
         foreach($shared as $id=>$p){$q=$w['minima'][$id];++$priceCmp[$p<$q?'candidate_lower':($p>$q?'weekly_lower':'equal')];}
         $r=['block'=>$i,'country'=>$b['candidate']['country_id'],'band'=>$b['band'],
             'date_from'=>$b['candidate']['date_from'],'date_to'=>$b['candidate']['date_to'],
             'hotel_count'=>count($b['candidate']['hotel_ids']),'window'=>$b['candidate']['_price21_window'],
-            'baseline_missing_hotels'=>count(array_intersect_key(array_fill_keys($b['candidate']['hotel_ids'],true),$missing)),'seconds'=>round(microtime(true)-$started,3),
+            'baseline_missing_hotels'=>count(array_intersect_key(array_fill_keys($b['candidate']['hotel_ids'],true),$baseline)),'seconds'=>round(microtime(true)-$started,3),
             'candidate'=>['starts'=>1,'complete'=>$c['complete'],'returned'=>count($c['returned']),'usable_hotels'=>count($c['minima']),'usable_hotel_days'=>count($c['days']),'missing_filled'=>$cMissing,'products'=>$c['products']],
             'weekly'=>['starts'=>count($weekly),'complete'=>$w['complete'],'returned'=>count($w['returned']),'usable_hotels'=>count($w['minima']),'usable_hotel_days'=>count($w['days']),'missing_filled'=>$wMissing,'products'=>$w['products']],
             'common_price_comparison'=>$priceCmp];

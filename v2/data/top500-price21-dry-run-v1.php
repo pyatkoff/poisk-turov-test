@@ -64,6 +64,43 @@ function top500_price21_history_read(PDO $pdo,array $plan,float $deadline):array
         'route_hotels_with_history'=>$known,'season_month_rows'=>$monthRows,'source'=>'tour_price_daily_monthly_segment_14d'];
 }
 
+/** Comparable departure-date history for the authorized near-term pilot:
+ * the exact daily rollup is indexed by hotel/departure date/observation date.
+ * Standardize to seven nights and two adults; unknown is not assigned a
+ * seasonal proxy. This is a ranking signal, not a current supplier quote. */
+function top500_price21_near_history_read(PDO $pdo,array $plan,float $deadline):array
+{
+    $first=new DateTimeImmutable($plan['date_from']);
+    $last=min($first->modify('+41 days'),new DateTimeImmutable($plan['date_to']));
+    $routes=[];$result=[];$queries=0;$sqlSeconds=0.0;$rows=0;
+    foreach($plan['targets'] as $t)if($t['criterion']==='hotel_batch')
+        foreach($t['hotel_ids'] as $id)$routes[(int)$t['departure_id']][(int)$t['country_id']][(int)$id]=true;
+    foreach($routes as $city=>$countries)foreach($countries as $country=>$ids)
+        foreach(array_chunk(array_keys($ids),25) as $chunk){
+        if($deadline-microtime(true)<7)throw new RuntimeException('near_history_deadline');
+        $marks=implode(',',array_fill(0,count($chunk),'?'));$start=microtime(true);
+        $q=$pdo->prepare("SELECT hotel_id,departure_date,MIN(min_price) historical_min
+            FROM tour_price_daily_exact FORCE INDEX (idx_price_daily_exact_hotel_departure)
+            WHERE hotel_id IN ($marks) AND departure_id=? AND country_id=?
+              AND departure_date BETWEEN ? AND ?
+              AND price_date>=DATE_SUB(CURDATE(),INTERVAL 14 DAY) AND price_date<=CURDATE()
+              AND calculated_at<=NOW() AND nights=7 AND adults=2 AND children_count=0
+              AND child_ages_signature='' AND currency='RUB' AND meal_id IN (2,3,4,5,7,9)
+              AND min_price>0 AND observation_count>0
+            GROUP BY hotel_id,departure_date");
+        $q->execute([...$chunk,$city,$country,$first->format('Y-m-d'),$last->format('Y-m-d')]);
+        while($row=$q->fetch(PDO::FETCH_ASSOC)){
+            $id=(int)$row['hotel_id'];$d=(string)$row['departure_date'];$price=(float)$row['historical_min'];
+            if(!isset($ids[$id])||$d<$first->format('Y-m-d')||$d>$last->format('Y-m-d')||!is_finite($price)||$price<=0)continue;
+            $result[$city][$id][$d]=$price;++$rows;
+        }
+        ++$queries;$sqlSeconds+=microtime(true)-$start;
+    }
+    $known=0;foreach($result as $ids)$known+=count($ids);
+    return ['history'=>$result,'queries'=>$queries,'query_seconds'=>round($sqlSeconds,3),
+        'route_hotels_with_history'=>$known,'exact_hotel_days'=>$rows,'source'=>'tour_price_daily_exact_7n_14d'];
+}
+
 function top500_price21_summary(array $queue,array $execution,array $selected):array
 {
     $ids=[];$unknown=[];$retained=0;$cells=0;

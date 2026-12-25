@@ -117,4 +117,5 @@ echo "PRICE21_NARROW_FALLBACK_OK 2/2\n";
 $dry=file_get_contents(__DIR__.'/../v2/data/top500-price21-dry-run-v1.php');
 p21check(str_contains($dry,'WITH CONSISTENT SNAPSHOT, READ ONLY')&&str_contains($dry,'max_statement_time')
     && !preg_match('/top500_daily_(?:get|attempt_start|attempt_finish)\s*\(/',$dry),'read-only diagnostic has no supplier/attempt entry point');
+p21check(str_contains($dry,'tour_price_daily_exact FORCE INDEX (idx_price_daily_exact_hotel_departure)')&&str_contains($dry,'nights=7')&&str_contains($dry,'departure_date BETWEEN ? AND ?'),'near ranking uses comparable exact-date history and standard duration');
 echo "PRICE21_DRY_RUN_BOUNDARY_OK\n";

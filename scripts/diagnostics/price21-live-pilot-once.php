@@ -30,14 +30,27 @@ function price21_pilot_snapshot(PDO $pdo):array {
         if(count($catalogue)<1||array_diff_key(array_flip($catalogue),$active))throw new RuntimeException('catalogue_scope_changed');
         $attempts=top500_monthly_attempts($pdo);
         $now=(int)$pdo->query('SELECT UNIX_TIMESTAMP()')->fetchColumn();
-        $history=top500_price21_history_read($pdo,$legacy,$started+120);
-        $candidate=v2_top500_price21_plan($legacy,$attempts,$history['history'],$now);
-        $selected=price21_pilot_select($candidate['targets'],100);
-        $missing=top500_missing_prices($pdo,[1=>array_fill_keys($catalogue,true)],$legacy,true)[1]??[];
-        if($selected['start_cost']<4||$selected['start_cost']>100||microtime(true)-$started>120)
+        $history=top500_price21_near_history_read($pdo,$legacy,$started+120);
+        if($history['route_hotels_with_history']<1)throw new RuntimeException('no_comparable_exact_date_history');
+        // Controlled comparison may re-observe completed scopes, but must
+        // preserve unfinished / uncertain scopes rather than restart them.
+        $unfinished=array_values(array_filter($attempts,static fn($a)=>!in_array($a['status']??null,['success','empty'],true)));
+        $candidate=v2_top500_price21_plan($legacy,$unfinished,$history['history'],$now);
+        $missing=[];$first=new DateTimeImmutable($legacy['date_from']);
+        for($w=0;$w<2;++$w){
+            $range=array_replace($legacy,['date_from'=>$first->modify('+'.($w*21).' days')->format('Y-m-d'),
+                'date_to'=>$first->modify('+'.($w*21+20).' days')->format('Y-m-d')]);
+            $missing[$w]=top500_missing_prices($pdo,[1=>array_fill_keys($catalogue,true)],$range,true)[1]??[];
+        }
+        $selected=price21_pilot_select($candidate['targets'],100,1,$missing);
+        $windows=array_values(array_unique(array_map(static fn($b)=>$b['candidate']['_price21_window'],$selected['blocks'])));
+        sort($windows,SORT_NUMERIC);
+        if($selected['start_cost']<4||$selected['start_cost']>100||$windows!==[0,1]||microtime(true)-$started>120)
             throw new RuntimeException('pilot_plan_unavailable');
-        return [$selected,$missing,['catalogue'=>count($catalogue),'season_history'=>$history['route_hotels_with_history'],
-            'plan_seconds'=>round(microtime(true)-$started,3),'calendar_from'=>$legacy['date_from'],'calendar_to'=>$legacy['date_to']]];
+        return [$selected,$missing,['catalogue'=>count($catalogue),'exact_history'=>$history['route_hotels_with_history'],
+            'exact_hotel_days'=>$history['exact_hotel_days'],'history_source'=>$history['source'],'history_seconds'=>$history['query_seconds'],
+            'baseline_missing_by_window'=>array_map('count',$missing),'sample_windows'=>$windows,
+            'plan_seconds'=>round(microtime(true)-$started,3),'calendar_from'=>$legacy['date_from'],'calendar_to'=>$first->modify('+41 days')->format('Y-m-d')]];
     } finally { $pdo->exec('ROLLBACK'); }
 }
 function price21_live_once(string $data):void {
@@ -54,6 +67,10 @@ function price21_live_once(string $data):void {
         while(time()<$until){
             $now=time();$next=(intdiv($now,900)+1)*900;
             [$last,$fingerprint]=price21_last_native($dir);
+            // Do not consume a second slot before the previous normal collector
+            // demonstrably resumed after the first experiment.
+            if(strtotime((string)($last['started_at']??''))<strtotime('2026-12-25T18:15:00Z')
+                ||(int)($last['result']['processed']??0)<1){sleep(10);continue;}
             if($next-$now>15||!hotel_price_timer_due($last,$next)){sleep(min(10,max(1,$next-$now-12)));continue;}
             if(!flock($lock,LOCK_EX|LOCK_NB)){sleep(2);continue;}
             [$fresh,$current]=price21_last_native($dir);
