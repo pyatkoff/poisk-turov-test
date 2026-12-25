@@ -146,8 +146,8 @@ def checked_minima(line, receipt, head, revision, current, previous):
     return ('prior-snapshot.' if row['bundle_sha256'] == previous else '') + row['snapshot_sha256']
 
 
-current = '9aa376c25ac14076269d1bc759f72f33835cff3dae458f75694631ece484305d'
-previous = '88fa1453c13f787a9aef6a5ddb98bb7d6cc4747de0ef619b1a02f55f538d55a6'
+current = 'c42e4b83f416320e997134d6d73d23810e64666a6e56784231f948a11bcb6717'
+previous = '9aa376c25ac14076269d1bc759f72f33835cff3dae458f75694631ece484305d'
 
 def publication():
     env = os.environ
