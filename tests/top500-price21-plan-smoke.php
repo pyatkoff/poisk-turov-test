@@ -29,7 +29,7 @@ p21check(p21cells($plan['targets'])===p21cells($legacy['targets']),'full horizon
 $first=array_values(array_filter($plan['targets'],fn($t)=>$t['country_id']===4&&$t['date_from']==='2026-12-26'));
 p21check(count($first)===4 && array_map(fn($t)=>count($t['hotel_ids']),$first)===[30,30,1,1],'known cohorts plus separate unknown');
 p21check($first[0]['hotel_ids']===range(61,32)&&$first[1]['hotel_ids']===range(31,2)&&$first[2]['hotel_ids']===[1]&&$first[3]['hotel_ids']===[62],'cheapest 30 first, deterministic tie break and missing isolated');
-p21check(count(v2_top500_execution_targets($first))===4,'packer cannot recombine unknown and known cohorts');
+p21check(count(v2_top500_price21_execution_targets($first))===4,'packer cannot recombine unknown and known cohorts');
 p21check($first[0]['date_to']==='2027-01-15','exact +1..21 across month');
 $next=array_values(array_filter($plan['targets'],fn($t)=>$t['date_from']==='2027-01-16'));
 p21check($next!==[]&&$next[0]['date_to']==='2027-02-05','exact rolling +22..42');
@@ -70,3 +70,39 @@ p21check($q['fresh_cells']===0,'partial never turns complete');
 $pNew=v2_top500_price21_plan($shift,[],$history,$now);
 p21check(p21cells($pNew['targets'])===p21cells($shift['targets']),'days shift without holes');
 echo 'PRICE21_OK hotel_days='.count($all).' legacy_groups='.count($legacy['targets']).' candidate_groups='.count($plan['targets'])."\n";
+// Going back to the original weekly calendar must not reissue completed pilot
+// dates or replace active pilot search IDs, including across a date roll.
+$pilotBatch=$plan['targets'][0];
+$pilotDone=p21attempt($pilotBatch,80,'success',$now);
+$pilotPending=p21attempt($plan['targets'][1],81,'timeout',$now,8800);
+$r=v2_top500_price21_plan($shift,[$pilotDone,$pilotPending],[],$now,24,true);
+p21check($r['window_days']===7&&$r['retained']===1,'rollback resumes pilot before new weekly requests');
+p21check($r['targets'][0]['target_key']===$pilotPending['target_key']&&$r['targets'][0]['resume_search_id']===8800,'rollback preserves pilot exact ID');
+$expected=p21cells($shift['targets']);
+$excluded=array_intersect_key(p21cells([$pilotDone,$pilotPending]),$expected);
+p21check(p21cells(array_slice($r['targets'],1))===array_diff_key($expected,$excluded),'rollback plans only uncovered days including shifted horizon tail');
+foreach(array_slice($r['targets'],1) as $t) {
+    p21check((new DateTimeImmutable($t['date_from']))->diff(new DateTimeImmutable($t['date_to']))->days<=6,'rollback new requests use true weekly bound');
+    p21check(substr($t['date_from'],0,7)===substr($t['date_to'],0,7),'rollback weekly requests do not cross month');
+}
+$r=v2_top500_price21_plan($legacy,[],[],$now,24,true);
+p21check(p21cells($r['targets'])===p21cells($legacy['targets']),'empty rollback equals original calendar');
+$oldKeys=array_column($legacy['targets'],'target_key');$returned=array_column($r['targets'],'target_key');sort($oldKeys);sort($returned);
+p21check($oldKeys===$returned,'unchanged weekly scopes preserve old keys');
+echo "PRICE21_ROLLBACK_OK active_scope_and_fresh_cells=1 original_keys=1\n";
+// Preserve the actual legacy fallback for the two confirmed omitted Radissons.
+$collector=file_get_contents(__DIR__.'/../v2/data/top500-daily-collector-v1.php');
+$begin=strpos($collector,'function top500_single_targets(');
+$end=strpos($collector,'function top500_with_singles(',$begin);
+p21check($begin!==false&&$end!==false,'exact single fallback implementation located');
+if(!function_exists('top500_single_targets')) eval(substr($collector,$begin,$end-$begin));
+$radIds=[80955,126417];
+$rad=v2_top500_monthly_plan($radIds,p21scope($radIds,16),[['departure_id'=>1,'country_id'=>16]],'2026-12-25',3);
+$singles=top500_single_targets($rad,$radIds,array_fill_keys($radIds,true),[],[],[],200000,100);
+p21check(count($singles)===2&&array_unique(array_column($singles,'date_from'))===['2027-01-22']
+    &&array_unique(array_column($singles,'date_to'))===['2027-01-28'],'both actual omitted Radisson candidates preserve exact original week');
+echo "PRICE21_NARROW_FALLBACK_OK 2/2\n";
+$dry=file_get_contents(__DIR__.'/../v2/data/top500-price21-dry-run-v1.php');
+p21check(str_contains($dry,'WITH CONSISTENT SNAPSHOT, READ ONLY')&&str_contains($dry,'max_statement_time')
+    && !preg_match('/top500_daily_(?:get|attempt_start|attempt_finish)\s*\(/',$dry),'read-only diagnostic has no supplier/attempt entry point');
+echo "PRICE21_DRY_RUN_BOUNDARY_OK\n";
