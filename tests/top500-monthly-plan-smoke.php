@@ -204,4 +204,7 @@ echo "TOP500_MONTHLY_PLAN_OK full_calendar=1 leap_tail=1 resume=1 http404_termin
 require_once __DIR__."/top500-price21-plan-smoke.php";
 
 // Paired supplier pilot fixtures are offline; no supplier or persistence calls.
-require_once __DIR__."/top500-price21-live-pilot-smoke.php";
+// Run in a clean PHP process because the execution fixture declares a fake
+// observation writer with the same function name as the real pure parser.
+passthru(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/top500-price21-live-pilot-smoke.php'),$pilotFixtureExit);
+monthly_check($pilotFixtureExit===0,'paired live pilot offline fixture');
