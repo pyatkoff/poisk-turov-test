@@ -93,13 +93,15 @@ function price21_live_once(string $data):void {
             'cron_changed'=>false,'comparison'=>'matched_candidate_vs_month_anchored_weekly_same_hotel_scope'],
             JSON_THROW_ON_ERROR),"\n";
     } finally {
-        if($sql){$pdo->query("SELECT RELEASE_LOCK('anytour_top500_monthly_v1')");$sql=false;}
+        if($sql){try{$pdo->query("SELECT RELEASE_LOCK('anytour_top500_monthly_v1')");}catch(Throwable){echo "TOP500_PRICE21_PILOT_SQL_RELEASE_UNKNOWN\n";} $sql=false;}
         // No late native catch-up in the consumed slot, including :45.
         if($reserved){
             while(time()<$slot+2710)sleep(min(20,max(1,$slot+2710-time())));
         }
+        $unchanged=false;
+        if($reserved){try{[, $endFingerprint]=price21_last_native($dir);$unchanged=hash_equals($fingerprint,$endFingerprint);}catch(Throwable){}}
         flock($lock,LOCK_UN);fclose($lock);
         if($reserved)echo 'TOP500_PRICE21_PILOT_SLOT_RELEASED ',json_encode(['slot'=>gmdate('c',$slot),'at'=>gmdate('c'),
-            'expected_next_regular_slot'=>gmdate('c',$slot+3600),'native_receipt_unchanged'=>true]),"\n";
+            'expected_next_regular_slot'=>gmdate('c',$slot+3600),'native_receipt_unchanged'=>$unchanged]),"\n";
     }
 }
