@@ -23,10 +23,15 @@ function v2_price_event_segment(array $series,string $asOf):?array{
     $ref=v2_price_event_median(array_values($prior));$now=(float)$latest['min_price'];
     if(!$ref)return null;
     $ratio=$now/$ref;$delta=$ref-$now;
+    // Count only distinct actual search minima that independently cross BOTH
+    // thresholds. A second search at the ordinary price cannot confirm a drop.
+    $lowSearches=0;$searchMinima=$latest['search_min_prices']??[];
+    if(is_array($searchMinima))foreach($searchMinima as $id=>$p)
+        if((int)$id>0&&is_numeric($p)&&is_finite((float)$p)&&(float)$p>0&&(float)$p/$ref<=.90&&$ref-(float)$p>=5000)++$lowSearches;
     return ['current_observed'=>$now,'baseline'=>$ref,'relative_index'=>$ratio,'drop_rub'=>$delta,
         'drop_flag'=>$ratio<=.90&&$delta>=5000,'observed_day'=>$asOf,'prior_days'=>count($prior),
         'independent_current_searches'=>(int)$latest['independent_search_count'],
-        'confirm_candidate'=>(int)$latest['independent_search_count']>=2,
+        'low_independent_searches'=>$lowSearches,'confirm_candidate'=>$lowSearches>=2&&$lowSearches<=(int)$latest['independent_search_count'],
         'cause'=>'unconfirmed','cached_price_is_final'=>false];
 }
 /** Input: normalized votes per distinct hotel for a route/operator/date.
