@@ -1,0 +1,144 @@
+<?php
+/** Opt-in PRICE experiment. Pure planning; no provider, publication or DB writes. */
+declare(strict_types=1);
+require_once __DIR__.'/top500-monthly-plan-v1.php';
+
+/** Dates and route membership are inherited from the verified legacy roster.
+ * Coverage is tracked by exact hotel, departure, country and day, not the
+ * mutable group key. A completed empty search is coverage, not an offer. */
+function v2_top500_price21_plan(array $legacy, array $attempts, array $history, int $now, int $freshHours=24): array
+{
+    if ($freshHours<1 || $freshHours>72) throw new InvalidArgumentException('invalid price21 freshness');
+    $begin=new DateTimeImmutable($legacy['date_from']);
+    $end=new DateTimeImmutable($legacy['date_to']);
+    $days=[]; $dates=[];
+    for ($d=$begin;$d<=$end;$d=$d->modify('+1 day')) {
+        $date=$d->format('Y-m-d'); $days[$date]=count($dates); $dates[]=$date;
+    }
+    if (!$dates || count($dates)>550) throw new InvalidArgumentException('invalid price21 horizon');
+    $length=count($dates); $roster=[]; $mask=[]; $age=[];
+    foreach ($legacy['targets'] as $target) {
+        if ($target['criterion']!=='hotel_batch') continue;
+        $city=(int)$target['departure_id']; $country=(int)$target['country_id'];
+        $scope="$city:$country";
+        foreach ($target['hotel_ids'] as $id) {
+            $id=(int)$id;
+            $roster[$scope][$id]=true;
+        }
+    }
+    foreach ($roster as $scope=>$ids) {
+        foreach ($ids as $id=>$_) $mask[$scope][$id]=str_repeat('0',$length);
+    }
+
+    $latest=[];
+    foreach ($attempts as $a) {
+        $key=(string)($a['target_key']??'');
+        if (!str_starts_with($key,'monthly:') || ($a['criterion']??'')!=='hotel_batch'
+            || (int)($a['nights_from']??0)!==5 || (int)($a['nights_to']??0)!==14) continue;
+        if ((int)($a['id']??0)>(int)($latest[$key]['id']??0)) $latest[$key]=$a;
+    }
+    $retained=[]; $blocked=0;
+    foreach ($latest as $key=>$a) {
+        $city=(int)$a['departure_id']; $country=(int)$a['country_id']; $scope="$city:$country";
+        if (!isset($roster[$scope])) continue;
+        $rawIds=json_decode((string)($a['hotel_ids_json']??''),true);
+        if (!is_array($rawIds) || !$rawIds) continue;
+        // Never reconstruct a changed physical search scope from untrusted data.
+        $ids=array_values(array_unique(array_filter($rawIds,static fn($id)=>is_int($id)&&$id>0)));
+        if (count($ids)!==count($rawIds) || count($ids)>30) continue;
+        $from=(string)($a['date_from']??'');$to=(string)($a['date_to']??'');
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/D',$from) || !preg_match('/^\d{4}-\d{2}-\d{2}$/D',$to)) continue;
+        $df=DateTimeImmutable::createFromFormat('!Y-m-d',$from);
+        $dt=DateTimeImmutable::createFromFormat('!Y-m-d',$to);
+        if (!$df || !$dt || $df->format('Y-m-d')!==$from || $dt->format('Y-m-d')!==$to || $to<$from || $df->diff($dt)->days>20) continue;
+        $f=max($from,$legacy['date_from']);$t=min($to,$legacy['date_to']);
+        if ($f>$t || !isset($days[$f],$days[$t])) continue;
+        $lo=$days[$f];$hi=$days[$t]; $status=(string)$a['status'];
+        $started=(int)($a['started_epoch']??0);$finished=(int)($a['finished_epoch']??0);
+        if ($started>$now || $finished>$now) continue;
+        $covered=in_array($status,['success','empty'],true)&&$finished>0&&$finished>=$now-$freshHours*3600;
+        $gone=$status==='failure'&&is_string($a['error_text']??null)&&preg_match('/\ATourvisor HTTP (?:404|410) after [1-4] attempt\(s\)\z/D',$a['error_text'])===1;
+        $knownId=(int)($a['search_id']??0);
+        $resume=!$gone && $knownId>0 && $started>0 && $started>=$now-21600 && in_array($status,['started','timeout','failure'],true);
+        $cooldown=($status==='failure'&&$finished>$now-900)||($status==='started'&&$knownId<=0&&$started>$now-3600);
+        // Keep the entire persisted original key, hotel set and exact dates for a
+        // retained request. If roster changed, protect its overlapping cells but
+        // do not resume an unapproved hotel set.
+        if ($resume && !$cooldown && !array_diff_key(array_fill_keys($ids,true),$roster[$scope])) {
+            $retained[]=['criterion'=>'hotel_batch','target_key'=>$key,'month'=>substr($from,0,7),
+                'departure_id'=>$city,'country_id'=>$country,'region_id'=>null,'hotel_ids'=>$ids,
+                'date_from'=>$from,'date_to'=>$to,'resume_search_id'=>$knownId,'resume_attempt_id'=>(int)$a['id'],
+                '_age'=>$started,'_order'=>count($retained),'_published'=>true,'priority'=>true];
+        }
+        foreach ($ids as $id) {
+            if (!isset($mask[$scope][$id])) continue;
+            for ($w=intdiv($lo,21);$w<=intdiv($hi,21);++$w) {
+                $age[$scope][$id][$w]=max($age[$scope][$id][$w]??0,$started);
+            }
+            if ($covered || $resume || $cooldown) {
+                // Coverage / in-flight protection is idempotent and only affects
+                // the observed intersecting dates; it never suppresses a new tail.
+                for ($i=$lo;$i<=$hi;++$i) {
+                    if ($covered) $mask[$scope][$id][$i]='1';
+                    elseif ($mask[$scope][$id][$i]==='0') $mask[$scope][$id][$i]='2';
+                }
+            }
+        }
+        if ($cooldown || ($resume && array_diff_key(array_fill_keys($ids,true),$roster[$scope]))) ++$blocked;
+    }
+
+    usort($retained,static fn($a,$b)=>[$a['_age'],$a['resume_attempt_id']]<=>[$b['_age'],$b['resume_attempt_id']]);
+    // Create contiguous *uncovered* runs within each nominal 21-day window.
+    // Known price cohorts and missing-history cohorts must never be repacked.
+    $targets=[];$coveredCells=0;$protectedCells=0;
+    foreach ($mask as $scope=>$ids) {
+        [$city,$country]=array_map('intval',explode(':',$scope));
+        foreach ($ids as $id=>$row) { $coveredCells+=substr_count($row,'1');$protectedCells+=substr_count($row,'2'); }
+        for ($offset=0;$offset<$length;$offset+=21) {
+            $limit=min($length,$offset+21);$window=intdiv($offset,21);$runs=[];
+            foreach ($ids as $id=>$row) {
+                $prices=[];
+                for ($i=$offset;$i<$limit;++$i) {
+                    $price=$history[$city][$id][$dates[$i]]??null;
+                    if (is_numeric($price)&&is_finite((float)$price)&&(float)$price>0) $prices[]=(float)$price;
+                }
+                $price=$prices?min($prices):null;
+                for ($i=$offset;$i<$limit;) {
+                    if ($row[$i]!=='0') {++$i;continue;}
+                    $j=$i;while ($j+1<$limit&&$row[$j+1]==='0') ++$j;
+                    $type=$price===null?'unknown':'known';
+                    $runs[$i.':'.$j.':'.$type][]=['id'=>$id,'price'=>$price,'age'=>$age[$scope][$id][$window]??0];
+                    $i=$j+1;
+                }
+            }
+            foreach ($runs as $key=>$members) {
+                [$i,$j,$type]=explode(':',$key);$i=(int)$i;$j=(int)$j;
+                usort($members,static fn($a,$b)=>[$a['price']??0,$a['id']]<=>[$b['price']??0,$b['id']]);
+                foreach (array_chunk($members,30) as $index=>$group) {
+                    $hotelIds=array_column($group,'id');
+                    $sorted=$hotelIds; sort($sorted,SORT_NUMERIC);
+                    $digest=substr(hash('sha256',implode(',',$sorted)),0,16);
+                    $from=$dates[$i];$to=$dates[$j];
+                    $targetKey="monthly:price21:$from:$to:$city:$country:$digest";
+                    $targets[]=['criterion'=>'hotel_batch','target_key'=>$targetKey,'month'=>substr($from,0,7),
+                        'departure_id'=>$city,'country_id'=>$country,'region_id'=>null,'hotel_ids'=>$hotelIds,
+                        'date_from'=>$from,'date_to'=>$to,'resume_search_id'=>null,'resume_attempt_id'=>null,
+                        '_age'=>min(array_column($group,'age')),'_order'=>0,'_published'=>true,'priority'=>true,
+                        '_price21_band'=>$type.':'.$index,'_price21_window'=>$window,'_price21_rank'=>$index,
+                        '_price21_known'=>$type==='known'];
+                }
+            }
+        }
+    }
+    // Never-attempted / least-recent windows precede retry-heavy cohorts; ties
+    // are chronological, then country and price group. Old results do not renew
+    // age just because the date anchor or price order changed.
+    usort($targets,static fn($a,$b)=>[$a['_age'],$a['_price21_window'],$a['country_id'],$a['departure_id'],$a['date_from'],$a['date_to'],!$a['_price21_known'],$a['_price21_rank'],$a['target_key']]
+        <=>[$b['_age'],$b['_price21_window'],$b['country_id'],$b['departure_id'],$b['date_from'],$b['date_to'],!$b['_price21_known'],$b['_price21_rank'],$b['target_key']]);
+    $all=array_merge($retained,$targets);
+    foreach ($all as $i=>&$target) $target['_order']=$i;
+    unset($target);
+    return ['targets'=>$all,'fresh_cells'=>$coveredCells,'protected_cells'=>$protectedCells,
+        'fresh'=>null,'pending'=>count($all)+$blocked,'deferred'=>$blocked,'months'=>[],
+        'retained'=>count($retained),'new_targets'=>count($targets),'window_days'=>21];
+}
