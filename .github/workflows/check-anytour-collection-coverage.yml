@@ -7,7 +7,7 @@ on:
       - 'v2/data/collection-coverage-v1.php'
       - '.github/workflows/check-anytour-collection-coverage.yml'
   push:
-    branches: [main, review/price21-collector-pilot-20261225]
+    branches: [main]
     paths:
       - 'v2/data/collection-coverage-v1.php'
       - '.github/workflows/check-anytour-collection-coverage.yml'
@@ -22,7 +22,7 @@ on:
         type: string
 
 concurrency:
-  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/review/price21-collector-pilot-20261225' && 'anytour-price21-live-once-20261225' || 'anytour-collection-coverage' }}
+  group: anytour-collection-coverage
   cancel-in-progress: false
 
 jobs:
@@ -46,7 +46,7 @@ jobs:
           echo ANYTOUR_COLLECTION_COVERAGE_TOOLING_OK
 
   production-coverage:
-    if: github.event_name != 'pull_request' && !(github.event_name == 'push' && github.ref == 'refs/heads/review/price21-collector-pilot-20261225')
+    if: github.event_name != 'pull_request'
     needs: syntax
     runs-on: ubuntu-latest
     steps:
@@ -83,46 +83,3 @@ jobs:
           remote_file='~/www/anytoour.ru/data/collection-coverage-v1.php'
           scp "${opts[@]}" v2/data/collection-coverage-v1.php "$remote:$remote_file"
           ssh "${opts[@]}" "$remote" "php \"\$HOME/www/anytoour.ru/data/collection-coverage-v1.php\" --limit='$LIMIT_VALUE'"
-
-  # No credentials or remote commands; network reachability and public identity only.
-  price21-vps-network-audit:
-    if: >-
-      github.repository == 'pyatkoff/poisk-turov-test' &&
-      github.event_name == 'push' &&
-      github.ref == 'refs/heads/review/price21-collector-pilot-20261225' &&
-      github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' &&
-      github.run_attempt == 1 &&
-      github.event.before == 'a1728654cf3affc6ad6b5720e2322dfa40c9c72f' &&
-      github.event.after == github.sha
-    needs: syntax
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    permissions:
-      contents: read
-    steps:
-      - name: Check public VPS port and trusted host identity without authentication
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY_PORT'
-          import socket,json
-          host='45.67.128.147'
-          for port in (22,8888):
-              try:
-                  with socket.create_connection((host,port),timeout=7) as s:
-                      print('PRICE_VPS_NETWORK '+json.dumps({'port':port,'reachable':True}))
-              except OSError as e:
-                  print('PRICE_VPS_NETWORK '+json.dumps({'port':port,'reachable':False,'error':type(e).__name__}))
-          PY_PORT
-          if timeout 8 ssh-keyscan -T 5 -t ed25519 45.67.128.147 > "$RUNNER_TEMP/price-vps-host.pub" 2>/dev/null && [[ -s "$RUNNER_TEMP/price-vps-host.pub" ]]; then
-             fingerprint=$(ssh-keygen -lf "$RUNNER_TEMP/price-vps-host.pub" | awk 'NR==1 {print $2}')
-             if [[ "$fingerprint" = 'SHA256:HezAiS4Oj59Jmbfo7x1UJGFBPMC3jd8HgpMYW7a37A0' ]]; then
-                echo PRICE_VPS_PUBLIC_HOST_IDENTITY_MATCH
-             else
-                echo PRICE_VPS_PUBLIC_HOST_IDENTITY_MISMATCH
-             fi
-          else
-             echo PRICE_VPS_PUBLIC_HOST_IDENTITY_UNAVAILABLE
-          fi
-          timeout 12 openssl s_client -connect 45.67.128.147:8888 -servername sc7104296.one.solutions -showcerts </dev/null 2>/dev/null | openssl x509 -noout -subject -issuer -ext subjectAltName -dates 2>/dev/null || echo PRICE_FASTPANEL_TLS_IDENTITY_UNAVAILABLE
-          rm -f -- "$RUNNER_TEMP/price-vps-host.pub"
