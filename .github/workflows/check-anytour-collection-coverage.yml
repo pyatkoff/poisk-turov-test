@@ -7,7 +7,7 @@ on:
       - 'v2/data/collection-coverage-v1.php'
       - '.github/workflows/check-anytour-collection-coverage.yml'
   push:
-    branches: [main]
+    branches: [main, review/price21-collector-pilot-20261225]
     paths:
       - 'v2/data/collection-coverage-v1.php'
       - '.github/workflows/check-anytour-collection-coverage.yml'
@@ -22,7 +22,7 @@ on:
         type: string
 
 concurrency:
-  group: anytour-collection-coverage
+  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/review/price21-collector-pilot-20261225' && 'anytour-price21-live-once-20261225' || 'anytour-collection-coverage' }}
   cancel-in-progress: false
 
 jobs:
@@ -46,7 +46,7 @@ jobs:
           echo ANYTOUR_COLLECTION_COVERAGE_TOOLING_OK
 
   production-coverage:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !(github.event_name == 'push' && github.ref == 'refs/heads/review/price21-collector-pilot-20261225')
     needs: syntax
     runs-on: ubuntu-latest
     steps:
@@ -83,3 +83,313 @@ jobs:
           remote_file='~/www/anytoour.ru/data/collection-coverage-v1.php'
           scp "${opts[@]}" v2/data/collection-coverage-v1.php "$remote:$remote_file"
           ssh "${opts[@]}" "$remote" "php \"\$HOME/www/anytoour.ru/data/collection-coverage-v1.php\" --limit='$LIMIT_VALUE'"
+
+  # One-off read-only stored price pattern analysis. No production installation or schedule
+  # are admitted by this branch. First transition only, no workflow replay.
+  price21-source-fields-audit:
+    if: >-
+      github.repository == 'pyatkoff/poisk-turov-test' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/review/price21-collector-pilot-20261225' &&
+      github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' &&
+      github.run_attempt == 1 &&
+      github.event.before == '68fc40fbe0e668af19721e3eb3e53ffa535af044' &&
+      github.event.after == github.sha
+    needs: syntax
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate exact approved pilot payload and offline fixtures before loading credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]]
+          [[ "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/review/price21-collector-pilot-20261225' --jq .object.sha)" = "$GITHUB_SHA" ]]
+          test "$(git hash-object v2/data/top500-price21-plan-v1.php)" = 7151f9a99f011d3f5c6939637853d058f3e26620
+          test "$(git hash-object v2/data/top500-price21-dry-run-v1.php)" = e9242c8323327ed54266214234b194915d950aad
+          test "$(git hash-object v2/data/top500-price21-live-pilot-v1.php)" = 5681da7c3e00d5e2ec7465671c8da9f0b066bace
+          test "$(git hash-object tests/top500-price21-live-pilot-smoke.php)" = e130543cedfc9640384d025a23e0a0010fb202b9
+          test "$(git hash-object scripts/diagnostics/price21-live-pilot-once.php)" = af8194e827bcb9b3ee35846362ae7c8337148a91
+          php -l v2/data/top500-price21-live-pilot-v1.php
+          php -l scripts/diagnostics/price21-live-pilot-once.php
+          php tests/top500-price21-plan-smoke.php
+          php tests/top500-price21-live-pilot-smoke.php
+          test "$(git hash-object v2/data/top500-price-adaptive-v1.php)" = 1cfe26841640a184bac8be5b5da8ac125cd88993
+          test "$(git hash-object tests/top500-price-adaptive-smoke.php)" = f0d2893e4b09f1f3de74bd77690e3e35c7b2f73a
+          test "$(git hash-object v2/data/price-opportunity-events-v1.php)" = adf008e4fd3904b636f7005e690bbf349564f402
+          test "$(git hash-object tests/price-opportunity-events-smoke.php)" = 2bd9ea31e167f138a292409001b86c1b97ee093c
+          php tests/top500-price-adaptive-smoke.php
+          php tests/price-opportunity-events-smoke.php
+          python3 - <<'PY_PAYLOAD'
+          from pathlib import Path
+          import os
+          root = Path('v2/data')
+          def strip(source, exact):
+              assert source.count(exact) == 1, exact
+              return source.replace(exact, '', 1)
+          def php_body(source):
+              assert source.startswith('<?php\n')
+              return strip(strip(source,'<?php\n'),'declare(strict_types=1);')
+          plan=php_body((root/'top500-price21-plan-v1.php').read_text())
+          plan=strip(plan,"require_once __DIR__.'/top500-monthly-plan-v1.php';")
+          diag=php_body((root/'top500-price21-dry-run-v1.php').read_text())
+          diag=strip(strip(diag,"require_once __DIR__.'/top500-daily-collector-v1.php';"),
+                     "require_once __DIR__.'/top500-price21-plan-v1.php';")
+          marker="if(realpath($_SERVER['SCRIPT_FILENAME']??'')!==__FILE__)return;"
+          assert diag.count(marker)==1
+          diag=diag.split(marker)[0]
+          live=php_body((root/'top500-price21-live-pilot-v1.php').read_text())
+          wrapper=php_body(Path('scripts/diagnostics/price21-live-pilot-once.php').read_text())
+          adaptive=strip(php_body((root/'top500-price-adaptive-v1.php').read_text()),"require_once __DIR__.'/top500-price21-plan-v1.php';")
+          events=php_body((root/'price-opportunity-events-v1.php').read_text())
+          prelude=r'''<?php
+          declare(strict_types=1);
+          const PRICE21_DATA='/var/www/anytoour/data/www/anytoour.ru/data';
+          function price21_stop(string $reason):never {
+              echo 'TOP500_PRICE21_PILOT_STOP ',json_encode(['reason'=>$reason,'at'=>gmdate('c')],JSON_THROW_ON_ERROR),"\n";
+              exit(2);
+          }
+          if(PHP_SAPI!=='cli'||realpath(PRICE21_DATA)!==PRICE21_DATA)price21_stop('unexpected_runtime');
+          foreach([
+              'top500-daily-collector-v1.php'=>'86ec5596b6d8335c8dd5e4071735651f8229bff28ce913683a737cf58a26e079',
+              'top500-monthly-plan-v1.php'=>'1846b44cf46fd9977566f665bb3b4f39cfa746f51f829c67e0107d713dc832f2',
+              'hotel-price-timer-v1.php'=>'911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33'
+          ] as $name=>$digest){
+              $path=PRICE21_DATA.'/'.$name;
+              if(realpath($path)!==$path||!is_file($path))price21_stop('installed_source_unavailable');
+              $bytes=file_get_contents($path);
+              if(!is_string($bytes)||hash('sha256',$bytes)!==$digest)
+                  price21_stop('installed_source_changed_'.$name);
+          }
+          $_SERVER['SCRIPT_FILENAME']='__price21_live_once_stdin__';
+          require_once PRICE21_DATA.'/top500-daily-collector-v1.php';
+          require_once PRICE21_DATA.'/hotel-price-timer-v1.php';
+          '''
+          tail=r'''
+          function price21_pattern_same_meal(PDO $pdo,array $legacy,bool $month,float $deadline):array {
+              $routes=[];$names=[];$idsAll=[];
+              foreach($legacy['targets'] as $t)if($t['criterion']==='hotel_batch' && (int)$t['departure_id']===1)
+                  foreach($t['hotel_ids'] as $id){$routes[(int)$t['country_id']][(int)$id]=true;$idsAll[(int)$id]=true;}
+              foreach(array_chunk(array_keys($idsAll),100) as $ids){
+                  $q=$pdo->prepare('SELECT country_id,country_name FROM catalog_hotels WHERE id IN ('.implode(',',array_fill(0,count($ids),'?')).')');
+                  $q->execute($ids);while($r=$q->fetch(PDO::FETCH_ASSOC))$names[(int)$r['country_id']]=(string)$r['country_name'];
+              }
+              $median=static function(array $v):float{sort($v,SORT_NUMERIC);$n=count($v);return $n%2?(float)$v[intdiv($n,2)]:((float)$v[$n/2-1]+(float)$v[$n/2])/2;};
+              $first=new DateTimeImmutable($legacy['date_from']);$last=new DateTimeImmutable($legacy['date_to']);
+              if(!$month)$last=min($first->modify('+41 days'),$last);
+              $table=$month?'tour_price_daily':'tour_price_daily_exact';
+              $index=$month?'idx_price_daily_hotel':'idx_price_daily_exact_hotel_departure';
+              $period=$month?'departure_year*100+departure_month':'departure_date';
+              $from=$month?(int)$first->format('Ym'):$first->format('Y-m-d');$to=$month?(int)$last->format('Ym'):$last->format('Y-m-d');
+              $out=[];$rows=0;$queryCount=0;$sqlSeconds=0.0;
+              foreach($routes as $country=>$ids){
+                  $data=[];
+                  foreach(array_chunk(array_keys($ids),25) as $chunk){
+                      if($deadline-microtime(true)<7)throw new RuntimeException('pattern_deadline');
+                      $marks=implode(',',array_fill(0,count($chunk),'?'));$start=microtime(true);
+                      $q=$pdo->prepare("SELECT hotel_id,meal_id,$period AS period,MIN(min_price) AS p
+                          FROM $table FORCE INDEX ($index) WHERE hotel_id IN ($marks) AND departure_id=1 AND country_id=?
+                          AND $period BETWEEN ? AND ? AND price_date>=DATE_SUB(CURDATE(),INTERVAL 14 DAY) AND price_date<=CURDATE()
+                          AND calculated_at<=NOW() AND nights=7 AND adults=2 AND children_count=0
+                          AND child_ages_signature='' AND currency='RUB' AND meal_id IN (2,3,4,5,7,9)
+                          AND min_price>0 AND observation_count>0 GROUP BY hotel_id,meal_id,$period");
+                      $q->execute([...$chunk,$country,$from,$to]);
+                      while($r=$q->fetch(PDO::FETCH_ASSOC)) {
+                          $id=(int)$r['hotel_id'];$p=(float)$r['p'];$key=(string)$r['period'];
+                          if(!isset($ids[$id])||!is_finite($p)||$p<=0)continue;
+                          if($month)$key=substr($key,0,4).'-'.substr($key,4,2);
+                          $data[$id][(int)$r['meal_id']][$key]=$p;++$rows;
+                      }
+                      ++$queryCount;$sqlSeconds+=microtime(true)-$start;
+                  }
+                  $indices=[];$baseHotels=0;$baseMeals=0;
+                  foreach($data as $id=>$meals){$byDate=[];
+                      foreach($meals as $meal=>$periods){
+                          if(count($periods)<3)continue;
+                          ++$baseMeals;$base=$median(array_values($periods));
+                          foreach($periods as $date=>$p)$byDate[$date][]=$p/$base;
+                      }
+                      if(!$byDate)continue;++$baseHotels;
+                      foreach($byDate as $date=>$ratios)$indices[$date][]=$median($ratios);
+                  }
+                  $minSample=max(5,(int)ceil($baseHotels*0.15));$ranked=[];
+                  foreach($indices as $date=>$values){
+                      if(count($values)<$minSample)continue;
+                      $ranked[]=['period'=>$date,'relative_index'=>round($median($values),4),'hotels'=>count($values),
+                          'below_own_median'=>count(array_filter($values,static fn($v)=>$v<1.0))];
+                  }
+                  usort($ranked,static fn($a,$b)=>[$a['relative_index'],-$a['hotels'],$a['period']]<=>[$b['relative_index'],-$b['hotels'],$b['period']]);
+                  $out[]=['country_id'=>$country,'country'=>$names[$country]??null,'catalogue'=>count($ids),'observed_hotels'=>count($data),
+                      'comparable_hotels'=>$baseHotels,'comparable_hotel_meals'=>$baseMeals,'min_sample'=>$minSample,
+                      'indexed_periods'=>count($ranked),'periods'=>$ranked];
+              }
+              return ['mode'=>$month?'monthly_forward':'exact_42','first'=>$first->format('Y-m-d'),'last'=>$last->format('Y-m-d'),
+                  'query_rows'=>$rows,'query_count'=>$queryCount,'query_seconds'=>round($sqlSeconds,3),'routes'=>$out];
+          }
+          function price21_scope_metrics(array $pass,array $signal,array $history):array{
+              $ids=[];$cells=0;$near=0;$cheap=0;$unknown=0;$knownCells=0;$byLane=[];
+              foreach($pass as $t){
+                  $lane=$t['_adaptive_lane']??'ordinary';$byLane[$lane]=($byLane[$lane]??0)+1;
+                  $route=$t['departure_id'].':'.$t['country_id'];
+                  foreach($t['hotel_ids'] as $id){
+                      $ids[$t['departure_id'].':'.$id]=true;
+                      for($d=new DateTimeImmutable($t['date_from']);$d->format('Y-m-d')<=$t['date_to'];$d=$d->modify('+1 day')){
+                          $day=$d->format('Y-m-d');++$cells;
+                          if($day<='2027-02-05')++$near;
+                          if(isset($history[$t['departure_id']][$id][$day]))++$knownCells;
+                          else ++$unknown;
+                          $s=$signal[$route][$day]??[];
+                          if(($s['relative_index']??1)<=.95&&($s['hotels']??0)>=max(20,(int)ceil(($s['comparable_hotels']??0)*.25)))++$cheap;
+                      }
+                  }
+              }
+              return ['targets'=>count($pass),'unique_route_hotels'=>count($ids),'requested_hotel_days'=>$cells,
+                  'near_hotel_days'=>$near,'other_hotel_days'=>$cells-$near,'cheap_evidence_hotel_days'=>$cheap,'known_observed_cells'=>$knownCells,
+                  'without_exact_observation_cells'=>$unknown,'lanes'=>$byLane];
+          }
+          $stage='native';
+          try {
+              $dir=dirname(PRICE21_DATA,3).'/hotel-price-monitor';[$last,$fingerprint]=price21_last_native($dir);$n=$last['result']??[];
+              echo 'TOP500_PRICE21_NATIVE_READBACK ',json_encode(['started_at'=>$last['started_at']??null,'finished_at'=>$last['finished_at']??null,
+                  'state'=>$last['state']??null,'processed'=>$n['processed']??null,'failed'=>$n['failed']??null,'partial'=>$n['partial']??null,
+                  'observations_written'=>$n['observations_written']??null,'receipt'=>$fingerprint],JSON_THROW_ON_ERROR),"\n";
+              $pdo=v2_data_db();top500_price21_read_limit($pdo);
+              $until=time()+60;
+              while(time()%900>660||(int)$pdo->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1') IS NOT NULL")->fetchColumn()===1){
+                  if(time()>=$until)throw new RuntimeException('no_idle_source_window');sleep(5);
+              }
+              $started=microtime(true);$pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+              $pdo->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
+              try {
+                  $stage='calendar';[$legacy,,$catalogue]=top500_calendar($pdo,12,1,true);
+                  $first=$legacy['date_from'];$lastDate=(new DateTimeImmutable($first))->modify('+41 days')->format('Y-m-d');$routes=[];
+                  foreach($legacy['targets'] as $t)if($t['criterion']==='hotel_batch'&&(int)$t['departure_id']===1)
+                      foreach($t['hotel_ids'] as $id)$routes[(int)$t['country_id']][(int)$id]=true;
+                  $stage='exact_history';$history=top500_price21_near_history_read($pdo,$legacy,$started+120);
+                  $totals=[];$sample=[];$coverage=[];$failures=[];
+                  foreach($routes as $country=>$ids){
+                      $stage='exact_country_'.$country;
+                      // Same index and 14-day filter as the accepted near audit,
+                      // reduced to 10 hotels per query; all rows summarized by day.
+                      foreach(array_chunk(array_keys($ids),10) as $chunk){
+                          if($started+90-microtime(true)<8)throw new RuntimeException('exact_diagnostic_deadline');
+                          $marks=implode(',',array_fill(0,count($chunk),'?'));
+                          try {
+                              $q=$pdo->prepare("SELECT price_date,COUNT(*) n,SUM(operator_id>0) op,SUM(room_id>0 OR room_type<>'') room_present,
+                                  SUM(operator_id>0 AND (room_id>0 OR room_type<>'')) both_present,SUM(independent_search_count>0) independent_present,
+                                  SUM(operator_id>0 AND (room_id>0 OR room_type<>'') AND independent_search_count>0) strict_present,
+                                  MAX(calculated_at) latest_calculated FROM tour_price_daily_exact FORCE INDEX(idx_price_daily_exact_hotel_departure)
+                                  WHERE hotel_id IN ($marks) AND departure_id=1 AND country_id=? AND departure_date BETWEEN ? AND ?
+                                  AND price_date>=DATE_SUB(CURDATE(),INTERVAL 14 DAY) AND price_date<=CURDATE() AND calculated_at<=NOW()
+                                  AND nights=7 AND adults=2 AND children_count=0 AND child_ages_signature='' AND currency='RUB'
+                                  AND meal_id IN (2,3,4,5,7,9) AND min_price>0 GROUP BY price_date");
+                              $q->execute([...$chunk,$country,$first,$lastDate]);
+                              while($r=$q->fetch(PDO::FETCH_ASSOC)){
+                                  $d=$r['price_date'];foreach(['n','op','room_present','both_present','independent_present','strict_present'] as $k)$totals[$d][$k]=($totals[$d][$k]??0)+(int)$r[$k];
+                                  $totals[$d]['latest_calculated']=max($totals[$d]['latest_calculated']??'',(string)$r['latest_calculated']);
+                              }
+                              $coverage[$country]=($coverage[$country]??0)+count($chunk);
+                          }catch(PDOException $e){$failures[]=['stage'=>$stage,'code'=>(string)$e->getCode(),'driver'=>(int)($e->errorInfo[1]??0),'hotel_count'=>count($chunk)];break;}
+                      }
+                      $known=[];$unknown=[];foreach(array_keys($ids) as $id){
+                          if(isset($history['history'][1][$id]))$known[]=$id;else $unknown[]=$id;
+                      }
+                      sort($known,SORT_NUMERIC);sort($unknown,SORT_NUMERIC);
+                      $sample[$country]=array_merge(array_slice($known,0,3),array_slice($unknown,0,1));
+                  }
+                  krsort($totals);echo 'TOP500_PRICE_EXACT_FIELDS ',json_encode(['days'=>$totals,'country_scope_counts'=>$coverage,'failures'=>$failures,'known_history_hotels'=>$history['route_hotels_with_history']],JSON_THROW_ON_ERROR),"\n";
+                  $raw=[];$sampleCounts=[];$rawFailures=[];$capHits=0;
+                  foreach($sample as $country=>$ids)foreach($ids as $id){
+                      $stage='raw_country_'.$country;
+                      if($started+150-microtime(true)<8)throw new RuntimeException('raw_diagnostic_deadline');
+                      try {
+                          // Bounded raw rows, not a population percentage; no
+                          // group/sort on the huge observation table.
+                          $q=$pdo->prepare("SELECT source,observed_at,operator_id,room_id,room_type,search_id,tour_id
+                              FROM tour_price_observations FORCE INDEX(idx_price_segment)
+                              WHERE departure_id=1 AND hotel_id=? AND country_id=? AND nights=7 AND adults=2 AND children_count=0
+                              AND meal_id IN (2,3,4,5,7,9) AND observed_at>=DATE_SUB(NOW(),INTERVAL 72 HOUR) AND observed_at<=NOW()
+                              AND departure_date BETWEEN ? AND ? AND child_ages_signature='' AND currency='RUB' AND price>0 LIMIT 201");
+                          $q->execute([$id,$country,$first,$lastDate]);$seen=0;
+                          while($r=$q->fetch(PDO::FETCH_ASSOC)){
+                              if(++$seen>200){++$capHits;break;}
+                              $key=$r['source'].':'.substr($r['observed_at'],0,10);
+                              $op=(int)($r['operator_id']??0)>0;$room=(int)($r['room_id']??0)>0||trim((string)($r['room_type']??''))!=='';
+                              $raw[$key]['n']=($raw[$key]['n']??0)+1;
+                              foreach(['op'=>$op,'room_present'=>$room,'both_present'=>$op&&$room,'search_present'=>(int)($r['search_id']??0)>0,'tour_present'=>trim((string)($r['tour_id']??''))!==''] as $k=>$ok)
+                                  $raw[$key][$k]=($raw[$key][$k]??0)+(int)$ok;
+                              $raw[$key]['latest_observed']=max($raw[$key]['latest_observed']??'',(string)$r['observed_at']);
+                          }
+                          $sampleCounts[$country]=($sampleCounts[$country]??0)+1;
+                      }catch(PDOException $e){$rawFailures[]=['stage'=>$stage,'code'=>(string)$e->getCode(),'driver'=>(int)($e->errorInfo[1]??0)];}
+                  }
+                  ksort($raw);echo 'TOP500_PRICE_RAW_FIELDS ',json_encode(['rows_by_source_day'=>$raw,'sample_route_hotels'=>array_sum($sampleCounts),
+                      'sample_counts'=>$sampleCounts,'capped_hotels'=>$capHits,'failures'=>$rawFailures,'sample_not_population'=>true],JSON_THROW_ON_ERROR),"\n";
+                  echo 'TOP500_PRICE_SOURCE_FIELDS_DONE ',json_encode(['elapsed_seconds'=>round(microtime(true)-$started,3),'supplier_calls'=>0,'observation_writes'=>0,'post_writes'=>0,'feed_writes'=>0,'cron_changed'=>false],JSON_THROW_ON_ERROR),"\n";
+              } finally {$pdo->exec('ROLLBACK');}
+          }catch(Throwable $e){echo 'TOP500_PRICE_SOURCE_FIELDS_STOP ',json_encode(['stage'=>$stage,'type'=>get_class($e),'code'=>(string)$e->getCode(),
+              'driver'=>$e instanceof PDOException?(int)($e->errorInfo[1]??0):null],JSON_THROW_ON_ERROR),"\n";exit(2);}
+          '''
+          Path(os.environ['RUNNER_TEMP']+'/price21-live.php').write_text(prelude+plan+diag+live+wrapper+adaptive+events+tail)
+          PY_PAYLOAD
+          php -l "$RUNNER_TEMP/price21-live.php"
+      - name: Wait for natural collection to finish before read-only audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          not_before=$(date -u -d '2026-12-25 20:48:00 UTC' +%s)
+          now=$(date -u +%s)
+          if (( now < not_before )); then sleep $((not_before-now)); fi
+      - name: Prepare unchanged pinned server connection
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price21_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price21_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price21_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price21_key" >/dev/null
+          python3 - <<'PY_PIN'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER']
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35)
+          matches=[]
+          for line in scan.stdout.splitlines():
+              f=line.split()
+              if len(f)<3 or f[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/price21_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY_PIN
+      - name: Isolate exact rollup and bounded raw field completeness separately
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/review/price21-collector-pilot-20261225' --jq .object.sha)" = "$GITHUB_SHA" ]]
+          opts=(-i "$RUNNER_TEMP/price21_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/price21_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
+          # Only the read-only pattern analysis runs. No scp, install, DB price writes,
+          # post/feed writes, or cron change. No locks or provider calls.
+          timeout 430 ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/anytoour/data/www/anytoour.ru/data && /usr/bin/timeout 400 /usr/bin/php -d display_errors=0 -d log_errors=0 -d memory_limit=256M' < "$RUNNER_TEMP/price21-live.php"
+      - name: Remove local transient files
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/price21_key" "$RUNNER_TEMP/price21_known_hosts" "$RUNNER_TEMP/price21-live.php"
