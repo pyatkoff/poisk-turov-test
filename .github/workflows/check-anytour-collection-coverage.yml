@@ -93,11 +93,11 @@ jobs:
       github.ref == 'refs/heads/review/price21-collector-pilot-20261225' &&
       github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' &&
       github.run_attempt == 1 &&
-      github.event.before == '6a00477c9ede4053f4f644ec55e65a4106e2243a' &&
+      github.event.before == 'e23a3925e51469aa678046296aceb4f52ceee7d1' &&
       github.event.after == github.sha
     needs: syntax
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 16
     permissions:
       contents: read
     steps:
@@ -170,12 +170,12 @@ jobs:
               $pdo=v2_data_db();
               $stage='timeout';$dialect=top500_price21_read_limit($pdo);
               $stage='idle';
-              // No advisory lock is acquired. Wait briefly for the current collector
+              // No advisory lock is acquired. Wait at most ten minutes for the current collector
               // and require at least 150s to the next normal timer boundary.
-              $until=time()+45;
+              $until=time()+600;
               while(price21_busy($pdo)||time()%900>750){
                   if(time()>=$until)price21_stop('no_idle_read_window');
-                  sleep(3);
+                  sleep(10);
               }
               $stage='snapshot';
               $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
@@ -239,7 +239,7 @@ jobs:
           opts=(-i "$RUNNER_TEMP/price21_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/price21_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
           # Only approved PHP bytes are sent to stdin. No scp, no install,
           # no provider requests, no post/price writes and no cron change.
-          timeout 205 ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/anytoour/data/www/anytoour.ru/data && /usr/bin/timeout 185 /usr/bin/php -d display_errors=0 -d log_errors=0 -d memory_limit=256M' < "$RUNNER_TEMP/price21-readonly.php"
+          timeout 775 ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/anytoour/data/www/anytoour.ru/data && /usr/bin/timeout 750 /usr/bin/php -d display_errors=0 -d log_errors=0 -d memory_limit=256M' < "$RUNNER_TEMP/price21-readonly.php"
       - name: Remove local transient files
         if: always()
         shell: bash
