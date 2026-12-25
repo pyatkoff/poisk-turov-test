@@ -7,7 +7,7 @@ on:
       - 'v2/data/collection-coverage-v1.php'
       - '.github/workflows/check-anytour-collection-coverage.yml'
   push:
-    branches: [main]
+    branches: [main, review/price21-collector-pilot-20261225]
     paths:
       - 'v2/data/collection-coverage-v1.php'
       - '.github/workflows/check-anytour-collection-coverage.yml'
@@ -22,7 +22,7 @@ on:
         type: string
 
 concurrency:
-  group: anytour-collection-coverage
+  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/review/price21-collector-pilot-20261225' && 'anytour-price21-live-once-20261225' || 'anytour-collection-coverage' }}
   cancel-in-progress: false
 
 jobs:
@@ -46,7 +46,7 @@ jobs:
           echo ANYTOUR_COLLECTION_COVERAGE_TOOLING_OK
 
   production-coverage:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !(github.event_name == 'push' && github.ref == 'refs/heads/review/price21-collector-pilot-20261225')
     needs: syntax
     runs-on: ubuntu-latest
     steps:
@@ -83,3 +83,287 @@ jobs:
           remote_file='~/www/anytoour.ru/data/collection-coverage-v1.php'
           scp "${opts[@]}" v2/data/collection-coverage-v1.php "$remote:$remote_file"
           ssh "${opts[@]}" "$remote" "php \"\$HOME/www/anytoour.ru/data/collection-coverage-v1.php\" --limit='$LIMIT_VALUE'"
+
+  # One-off read-only stored price pattern analysis. No production installation or schedule
+  # are admitted by this branch. First transition only, no workflow replay.
+  price21-vps-recovery-window:
+    if: >-
+      github.repository == 'pyatkoff/poisk-turov-test' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/review/price21-collector-pilot-20261225' &&
+      github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' &&
+      github.run_attempt == 1 &&
+      github.event.before == '9270e3d97437ecc7a7272b9f7b4b2ddaa8e518fc' &&
+      github.event.after == github.sha
+    needs: syntax
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate exact approved pilot payload and offline fixtures before loading credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]]
+          [[ "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/review/price21-collector-pilot-20261225' --jq .object.sha)" = "$GITHUB_SHA" ]]
+          test "$(git hash-object v2/data/top500-price21-plan-v1.php)" = 7151f9a99f011d3f5c6939637853d058f3e26620
+          test "$(git hash-object v2/data/top500-price21-dry-run-v1.php)" = e9242c8323327ed54266214234b194915d950aad
+          test "$(git hash-object v2/data/top500-price21-live-pilot-v1.php)" = 5681da7c3e00d5e2ec7465671c8da9f0b066bace
+          test "$(git hash-object tests/top500-price21-live-pilot-smoke.php)" = e130543cedfc9640384d025a23e0a0010fb202b9
+          test "$(git hash-object scripts/diagnostics/price21-live-pilot-once.php)" = af8194e827bcb9b3ee35846362ae7c8337148a91
+          php -l v2/data/top500-price21-live-pilot-v1.php
+          php -l scripts/diagnostics/price21-live-pilot-once.php
+          php tests/top500-price21-plan-smoke.php
+          php tests/top500-price21-live-pilot-smoke.php
+          test "$(git hash-object v2/data/top500-price-adaptive-v1.php)" = 1cfe26841640a184bac8be5b5da8ac125cd88993
+          test "$(git hash-object tests/top500-price-adaptive-smoke.php)" = f0d2893e4b09f1f3de74bd77690e3e35c7b2f73a
+          test "$(git hash-object v2/data/price-opportunity-events-v1.php)" = 030423cc0f45e16620c4223c6717e085d5328185
+          test "$(git hash-object tests/price-opportunity-events-smoke.php)" = afc179ff9cdd8cd436adbbb4119690dbbf90eb48
+          php tests/top500-price-adaptive-smoke.php
+          php tests/price-opportunity-events-smoke.php
+          python3 - <<'PY_PAYLOAD'
+          from pathlib import Path
+          import os
+          root = Path('v2/data')
+          def strip(source, exact):
+              assert source.count(exact) == 1, exact
+              return source.replace(exact, '', 1)
+          def php_body(source):
+              assert source.startswith('<?php\n')
+              return strip(strip(source,'<?php\n'),'declare(strict_types=1);')
+          plan=php_body((root/'top500-price21-plan-v1.php').read_text())
+          plan=strip(plan,"require_once __DIR__.'/top500-monthly-plan-v1.php';")
+          diag=php_body((root/'top500-price21-dry-run-v1.php').read_text())
+          diag=strip(strip(diag,"require_once __DIR__.'/top500-daily-collector-v1.php';"),
+                     "require_once __DIR__.'/top500-price21-plan-v1.php';")
+          marker="if(realpath($_SERVER['SCRIPT_FILENAME']??'')!==__FILE__)return;"
+          assert diag.count(marker)==1
+          diag=diag.split(marker)[0]
+          live=php_body((root/'top500-price21-live-pilot-v1.php').read_text())
+          wrapper=php_body(Path('scripts/diagnostics/price21-live-pilot-once.php').read_text())
+          adaptive=strip(php_body((root/'top500-price-adaptive-v1.php').read_text()),"require_once __DIR__.'/top500-price21-plan-v1.php';")
+          events=php_body((root/'price-opportunity-events-v1.php').read_text())
+          prelude=r'''<?php
+          declare(strict_types=1);
+          const PRICE21_DATA='/var/www/anytoour/data/www/anytoour.ru/data';
+          function price21_stop(string $reason):never {
+              echo 'TOP500_PRICE21_PILOT_STOP ',json_encode(['reason'=>$reason,'at'=>gmdate('c')],JSON_THROW_ON_ERROR),"\n";
+              exit(2);
+          }
+          if(PHP_SAPI!=='cli'||realpath(PRICE21_DATA)!==PRICE21_DATA)price21_stop('unexpected_runtime');
+          foreach([
+              'top500-daily-collector-v1.php'=>'86ec5596b6d8335c8dd5e4071735651f8229bff28ce913683a737cf58a26e079',
+              'top500-monthly-plan-v1.php'=>'1846b44cf46fd9977566f665bb3b4f39cfa746f51f829c67e0107d713dc832f2',
+              'hotel-price-timer-v1.php'=>'911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33'
+          ] as $name=>$digest){
+              $path=PRICE21_DATA.'/'.$name;
+              if(realpath($path)!==$path||!is_file($path))price21_stop('installed_source_unavailable');
+              $bytes=file_get_contents($path);
+              if(!is_string($bytes)||hash('sha256',$bytes)!==$digest)
+                  price21_stop('installed_source_changed_'.$name);
+          }
+          $_SERVER['SCRIPT_FILENAME']='__price21_live_once_stdin__';
+          require_once PRICE21_DATA.'/top500-daily-collector-v1.php';
+          require_once PRICE21_DATA.'/hotel-price-timer-v1.php';
+          '''
+          tail=r'''
+          function price21_pattern_same_meal(PDO $pdo,array $legacy,bool $month,float $deadline):array {
+              $routes=[];$names=[];$idsAll=[];
+              foreach($legacy['targets'] as $t)if($t['criterion']==='hotel_batch' && (int)$t['departure_id']===1)
+                  foreach($t['hotel_ids'] as $id){$routes[(int)$t['country_id']][(int)$id]=true;$idsAll[(int)$id]=true;}
+              foreach(array_chunk(array_keys($idsAll),100) as $ids){
+                  $q=$pdo->prepare('SELECT country_id,country_name FROM catalog_hotels WHERE id IN ('.implode(',',array_fill(0,count($ids),'?')).')');
+                  $q->execute($ids);while($r=$q->fetch(PDO::FETCH_ASSOC))$names[(int)$r['country_id']]=(string)$r['country_name'];
+              }
+              $median=static function(array $v):float{sort($v,SORT_NUMERIC);$n=count($v);return $n%2?(float)$v[intdiv($n,2)]:((float)$v[$n/2-1]+(float)$v[$n/2])/2;};
+              $first=new DateTimeImmutable($legacy['date_from']);$last=new DateTimeImmutable($legacy['date_to']);
+              if(!$month)$last=min($first->modify('+41 days'),$last);
+              $table=$month?'tour_price_daily':'tour_price_daily_exact';
+              $index=$month?'idx_price_daily_hotel':'idx_price_daily_exact_hotel_departure';
+              $period=$month?'departure_year*100+departure_month':'departure_date';
+              $from=$month?(int)$first->format('Ym'):$first->format('Y-m-d');$to=$month?(int)$last->format('Ym'):$last->format('Y-m-d');
+              $out=[];$rows=0;$queryCount=0;$sqlSeconds=0.0;
+              foreach($routes as $country=>$ids){
+                  $data=[];
+                  foreach(array_chunk(array_keys($ids),25) as $chunk){
+                      if($deadline-microtime(true)<7)throw new RuntimeException('pattern_deadline');
+                      $marks=implode(',',array_fill(0,count($chunk),'?'));$start=microtime(true);
+                      $q=$pdo->prepare("SELECT hotel_id,meal_id,$period AS period,MIN(min_price) AS p
+                          FROM $table FORCE INDEX ($index) WHERE hotel_id IN ($marks) AND departure_id=1 AND country_id=?
+                          AND $period BETWEEN ? AND ? AND price_date>=DATE_SUB(CURDATE(),INTERVAL 14 DAY) AND price_date<=CURDATE()
+                          AND calculated_at<=NOW() AND nights=7 AND adults=2 AND children_count=0
+                          AND child_ages_signature='' AND currency='RUB' AND meal_id IN (2,3,4,5,7,9)
+                          AND min_price>0 AND observation_count>0 GROUP BY hotel_id,meal_id,$period");
+                      $q->execute([...$chunk,$country,$from,$to]);
+                      while($r=$q->fetch(PDO::FETCH_ASSOC)) {
+                          $id=(int)$r['hotel_id'];$p=(float)$r['p'];$key=(string)$r['period'];
+                          if(!isset($ids[$id])||!is_finite($p)||$p<=0)continue;
+                          if($month)$key=substr($key,0,4).'-'.substr($key,4,2);
+                          $data[$id][(int)$r['meal_id']][$key]=$p;++$rows;
+                      }
+                      ++$queryCount;$sqlSeconds+=microtime(true)-$start;
+                  }
+                  $indices=[];$baseHotels=0;$baseMeals=0;
+                  foreach($data as $id=>$meals){$byDate=[];
+                      foreach($meals as $meal=>$periods){
+                          if(count($periods)<3)continue;
+                          ++$baseMeals;$base=$median(array_values($periods));
+                          foreach($periods as $date=>$p)$byDate[$date][]=$p/$base;
+                      }
+                      if(!$byDate)continue;++$baseHotels;
+                      foreach($byDate as $date=>$ratios)$indices[$date][]=$median($ratios);
+                  }
+                  $minSample=max(5,(int)ceil($baseHotels*0.15));$ranked=[];
+                  foreach($indices as $date=>$values){
+                      if(count($values)<$minSample)continue;
+                      $ranked[]=['period'=>$date,'relative_index'=>round($median($values),4),'hotels'=>count($values),
+                          'below_own_median'=>count(array_filter($values,static fn($v)=>$v<1.0))];
+                  }
+                  usort($ranked,static fn($a,$b)=>[$a['relative_index'],-$a['hotels'],$a['period']]<=>[$b['relative_index'],-$b['hotels'],$b['period']]);
+                  $out[]=['country_id'=>$country,'country'=>$names[$country]??null,'catalogue'=>count($ids),'observed_hotels'=>count($data),
+                      'comparable_hotels'=>$baseHotels,'comparable_hotel_meals'=>$baseMeals,'min_sample'=>$minSample,
+                      'indexed_periods'=>count($ranked),'periods'=>$ranked];
+              }
+              return ['mode'=>$month?'monthly_forward':'exact_42','first'=>$first->format('Y-m-d'),'last'=>$last->format('Y-m-d'),
+                  'query_rows'=>$rows,'query_count'=>$queryCount,'query_seconds'=>round($sqlSeconds,3),'routes'=>$out];
+          }
+          function price21_scope_metrics(array $pass,array $signal,array $history):array{
+              $ids=[];$cells=0;$near=0;$cheap=0;$unknown=0;$knownCells=0;$byLane=[];
+              foreach($pass as $t){
+                  $lane=$t['_adaptive_lane']??'ordinary';$byLane[$lane]=($byLane[$lane]??0)+1;
+                  $route=$t['departure_id'].':'.$t['country_id'];
+                  foreach($t['hotel_ids'] as $id){
+                      $ids[$t['departure_id'].':'.$id]=true;
+                      for($d=new DateTimeImmutable($t['date_from']);$d->format('Y-m-d')<=$t['date_to'];$d=$d->modify('+1 day')){
+                          $day=$d->format('Y-m-d');++$cells;
+                          if($day<='2027-02-05')++$near;
+                          if(isset($history[$t['departure_id']][$id][$day]))++$knownCells;
+                          else ++$unknown;
+                          $s=$signal[$route][$day]??[];
+                          if(($s['relative_index']??1)<=.95&&($s['hotels']??0)>=max(20,(int)ceil(($s['comparable_hotels']??0)*.25)))++$cheap;
+                      }
+                  }
+              }
+              return ['targets'=>count($pass),'unique_route_hotels'=>count($ids),'requested_hotel_days'=>$cells,
+                  'near_hotel_days'=>$near,'other_hotel_days'=>$cells-$near,'cheap_evidence_hotel_days'=>$cheap,'known_observed_cells'=>$knownCells,
+                  'without_exact_observation_cells'=>$unknown,'lanes'=>$byLane];
+          }
+          function price21_read_manifest_probe():array {
+              $dir=rtrim((string)getenv('HOME'),'/').'/.anytour-price-result';
+              $release=trim((string)file_get_contents($dir.'/active-release'));
+              if($release!=='83f83d59bf8a1a4db69b3f3bde92c1e79b23f380')throw new RuntimeException('unexpected_release');
+              $marker=$dir.'/publication-pending';
+              $markerState=['present'=>is_file($marker),'symlink'=>is_link($marker),'sha256'=>is_file($marker)&&!is_link($marker)?hash_file('sha256',$marker):null];
+              echo 'TOP500_PRICE_PENDING_STATUS ',json_encode($markerState,JSON_THROW_ON_ERROR),"\n";
+              $key=$dir.'/return_ed25519';$public=$dir.'/releases/'.$release.'/return-vps-host-key.pub';
+              if(!is_file($key)||is_link($key)||!is_file($public)||is_link($public))throw new RuntimeException('existing_identity_unavailable');
+              $pinned='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJlDSLISgwyCJ10lw7ELc1W0uUKjOJrBXMKL61kfgpFt';
+              if(trim((string)file_get_contents($public))!==$pinned)throw new RuntimeException('existing_host_pin_changed');
+              $known=tempnam(sys_get_temp_dir(),'price-manifest-');if($known===false)throw new RuntimeException('temp_file_failed');
+              $results=[];
+              try{
+                  chmod($known,0600);file_put_contents($known,'45.67.128.147 '.$pinned."\n");
+                  $requests=['probe'];for($offset=0;$offset<=30;++$offset)$requests[]=gmdate('Y-m-d',time()-86400*$offset);
+                  foreach($requests as $date){
+                      $cmd=['/usr/bin/timeout','20','ssh','-4','-n','-T','-F','/dev/null','-i',$key,
+                          '-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','ConnectTimeout=8','-o','ServerAliveInterval=10',
+                          '-o','ServerAliveCountMax=2','-o','HostKeyAlgorithms=ssh-ed25519','-o','StrictHostKeyChecking=yes',
+                          '-o','UserKnownHostsFile='.$known,'-o','GlobalKnownHostsFile=/dev/null','fastuser@45.67.128.147',$date==='probe'?'probe':'manifest '.$date];
+                      $proc=proc_open($cmd,[0=>['file','/dev/null','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+                      if(!is_resource($proc))throw new RuntimeException('manifest_process_unavailable');
+                      $stdout=stream_get_contents($pipes[1],16385);fclose($pipes[1]);$stderr=stream_get_contents($pipes[2],8192);fclose($pipes[2]);$exit=proc_close($proc);
+                      if($exit!==0){
+                          $err=strtolower($stderr);$kind=str_contains($stderr,'PRICE_RESULT_NOT_READY')?'manifest_not_ready':'other_dependency_failure';
+                          foreach(['permission denied'=>'authentication_denied','host key verification failed'=>'host_key_verification_failed','connection refused'=>'connection_refused','connection timed out'=>'connection_timeout','no route to host'=>'no_route','connection closed'=>'connection_closed','connection reset'=>'connection_reset'] as $needle=>$label)
+                              if(str_contains($err,$needle)){$kind=$label;break;}
+                          $results[]=['date'=>$date,'exit'=>$exit,'classification'=>$kind];
+                          // One transport failure is enough; do not retry an
+                          // unavailable dependency or trigger its apply code.
+                          if($exit===3&&$kind==='manifest_not_ready')continue;
+                          break;
+                      }
+                      $m=json_decode($stdout,true);
+                      if($date==='probe'){ $results[]=['date'=>'probe','exit'=>0,'service_ok'=>($m['service']??null)==='anytour-price-result-read'&&($m['version']??null)===1];continue; }
+                      if(!is_array($m)||($m['date']??null)!==$date||($m['contract']??null)!==1)throw new RuntimeException('unexpected_manifest_contract');
+                      $result=['date'=>$date,'exit'=>0,'generated_at'=>$m['generated_at']??null,'source_upper_id'=>$m['source']['upper_id']??null,'source_observations'=>$m['source']['observations']??null];
+                      foreach(['exact'=>$m,'coarse'=>$m['coarse']??[]] as $kind=>$ds){
+                          if(!preg_match('/\A[0-9a-f]{64}\z/D',(string)($ds['sha256']??'')))throw new RuntimeException('invalid_manifest_digest');
+                          $result[$kind]=['sha256'=>$ds['sha256'],'groups'=>$ds['groups']??null,'observations'=>$ds['observations']??null];
+                      }
+                      $results[]=$result;
+                  }
+              }finally{unlink($known);}
+              return ['manifest_read_only'=>true,'results'=>$results,'pending_marker_unchanged_by_probe'=>true,'provider_calls'=>0];
+          }
+          $stage='manifest_probe';
+          try {
+              try{echo 'TOP500_PRICE_VPS_MANIFEST_PROBE ',json_encode(price21_read_manifest_probe(),JSON_THROW_ON_ERROR),"\n";}
+              catch(Throwable $e){echo 'TOP500_PRICE_VPS_MANIFEST_STOP ',json_encode(['type'=>get_class($e),'code'=>(string)$e->getCode(),'reason'=>preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'probe_failed'],JSON_THROW_ON_ERROR),"\n";}
+              $stage='native_receipt';
+              $dir=dirname(PRICE21_DATA,3).'/hotel-price-monitor';[$last,$fingerprint]=price21_last_native($dir);$n=$last['result']??[];
+              echo 'TOP500_PRICE21_NATIVE_READBACK ',json_encode(['started_at'=>$last['started_at']??null,'finished_at'=>$last['finished_at']??null,'state'=>$last['state']??null,
+                  'processed'=>$n['processed']??null,'failed'=>$n['failed']??null,'partial'=>$n['partial']??null,'observations_written'=>$n['observations_written']??null,'receipt'=>$fingerprint],JSON_THROW_ON_ERROR),"\n";
+          }catch(Throwable $e){echo 'TOP500_PRICE_CHECK_STOP ',json_encode(['stage'=>$stage,'type'=>get_class($e),'code'=>(string)$e->getCode()],JSON_THROW_ON_ERROR),"\n";exit(2);}
+          '''
+          Path(os.environ['RUNNER_TEMP']+'/price21-live.php').write_text(prelude+plan+diag+live+wrapper+adaptive+events+tail)
+          PY_PAYLOAD
+          php -l "$RUNNER_TEMP/price21-live.php"
+      - name: Wait for natural collection to finish before read-only audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          not_before=$(date -u -d '2026-12-25 21:28:00 UTC' +%s)
+          now=$(date -u +%s)
+          if (( now < not_before )); then sleep $((not_before-now)); fi
+      - name: Prepare unchanged pinned server connection
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price21_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price21_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price21_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price21_key" >/dev/null
+          python3 - <<'PY_PIN'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER']
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35)
+          matches=[]
+          for line in scan.stdout.splitlines():
+              f=line.split()
+              if len(f)<3 or f[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/price21_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY_PIN
+      - name: Verify all 31 manifests after generator resumed
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/review/price21-collector-pilot-20261225' --jq .object.sha)" = "$GITHUB_SHA" ]]
+          opts=(-i "$RUNNER_TEMP/price21_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/price21_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
+          # Only the read-only pattern analysis runs. No scp, install, DB price writes,
+          # post/feed writes, or cron change. No locks or provider calls.
+          timeout 430 ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/anytoour/data/www/anytoour.ru/data && /usr/bin/timeout 400 /usr/bin/php -d display_errors=0 -d log_errors=0 -d memory_limit=256M' < "$RUNNER_TEMP/price21-live.php"
+      - name: Remove local transient files
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/price21_key" "$RUNNER_TEMP/price21_known_hosts" "$RUNNER_TEMP/price21-live.php"
