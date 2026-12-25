@@ -93,7 +93,7 @@ jobs:
       github.ref == 'refs/heads/review/price21-collector-pilot-20261225' &&
       github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' &&
       github.run_attempt == 1 &&
-      github.event.before == 'bb2ae2672ed366168782fcd5d438c756d20477b9' &&
+      github.event.before == '18827947b05b1c7708d854cc73e34f6db38bb7d1' &&
       github.event.after == github.sha
     needs: syntax
     runs-on: ubuntu-latest
@@ -113,10 +113,10 @@ jobs:
           set -euo pipefail
           [[ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]]
           [[ "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/review/price21-collector-pilot-20261225' --jq .object.sha)" = "$GITHUB_SHA" ]]
-          test "$(git hash-object v2/data/top500-price21-plan-v1.php)" = 648e2d4c49c5445aba357c2ea3ce789ed831e4d5
+          test "$(git hash-object v2/data/top500-price21-plan-v1.php)" = 7151f9a99f011d3f5c6939637853d058f3e26620
           test "$(git hash-object v2/data/top500-price21-dry-run-v1.php)" = e9242c8323327ed54266214234b194915d950aad
-          test "$(git hash-object v2/data/top500-price21-live-pilot-v1.php)" = 294f6855a0406d2ef0ed4fe0b7e5f59b0b9d2036
-          test "$(git hash-object tests/top500-price21-live-pilot-smoke.php)" = 4407c1d23dc4c37371c50a491e8e670fa7896074
+          test "$(git hash-object v2/data/top500-price21-live-pilot-v1.php)" = 5681da7c3e00d5e2ec7465671c8da9f0b066bace
+          test "$(git hash-object tests/top500-price21-live-pilot-smoke.php)" = e130543cedfc9640384d025a23e0a0010fb202b9
           test "$(git hash-object scripts/diagnostics/price21-live-pilot-once.php)" = af8194e827bcb9b3ee35846362ae7c8337148a91
           php -l v2/data/top500-price21-live-pilot-v1.php
           php -l scripts/diagnostics/price21-live-pilot-once.php
@@ -208,7 +208,7 @@ jobs:
                       $scope=implode(':',[$t['departure_id'],$t['country_id'],$t['date_from'],$t['date_to']]);
                       if($t['_price21_known']){
                           ++$known;$sorted=$prices;sort($sorted,SORT_NUMERIC);
-                          if(count($prices)!==count($t['hotel_ids'])||$sorted!==$prices||count($t['hotel_ids'])>30||isset($ranks[$scope])&&$ranks[$scope]>min($prices))$violations[]=$scope;
+                          if(count($prices)!==count($t['hotel_ids'])||$sorted!==$prices||count($t['hotel_ids'])>30||($prices&&max($prices)>min($prices)*1.5)||isset($ranks[$scope])&&$ranks[$scope]>min($prices))$violations[]=$scope;
                           if($prices)$ranks[$scope]=max($prices);
                       }else{++$unknown;if($prices)$violations[]=$scope;}
                       if(count($samples)<12)$samples[]=['country'=>$t['country_id'],'departure'=>$t['departure_id'],'from'=>$t['date_from'],'to'=>$t['date_to'],'band'=>$t['_price21_band'],'count'=>count($t['hotel_ids']),'min'=>$prices?min($prices):null,'max'=>$prices?max($prices):null];
@@ -222,7 +222,7 @@ jobs:
                       'rank_violations'=>count($violations),'samples'=>$samples,'baseline_missing_by_window'=>array_map('count',$missing),
                       'pilot_blocks'=>count($selected['blocks']),'pilot_starts'=>$selected['start_cost'],'pilot_windows'=>$byWindow,'pilot_bands'=>$byBand,'pilot_sample_missing'=>$sampleMissing,
                       'elapsed_seconds'=>round(microtime(true)-$started,3)],JSON_THROW_ON_ERROR),"\n";
-                  if($windows!==$ordered||$violations||count($byWindow)!==2||$known<1)throw new RuntimeException('near_sort_not_accepted');
+                  if($windows!==$ordered||$violations||count($byWindow)!==2||$known<1||count($byBand)!==3)throw new RuntimeException('near_sort_not_accepted');
               } finally {$pdo->exec('ROLLBACK');}
           }catch(Throwable $e){$label=$e->getMessage();if(!preg_match('/\A[a-z][a-z0-9_]{0,80}\z/D',$label))$label='sort_preflight_failed';price21_stop($label);}
           '''
