@@ -21,27 +21,47 @@ function top500_price21_read_limit(PDO $pdo):string
 
 function top500_price21_history_read(PDO $pdo,array $plan,float $deadline):array
 {
-    $routes=[];$result=[];$queries=0;$sqlSeconds=0.0;
+    // Use the existing compact monthly-segment daily rollup as a comparative
+    // seasonal ranking only. This table is not a live quote or exact-day price
+    // source. Avoid rescanning the much larger tour_price_observations table.
+    $routes=[];$result=[];$queries=0;$sqlSeconds=0.0;$months=[];
+    $first=new DateTimeImmutable($plan['date_from']);
+    $last=new DateTimeImmutable($plan['date_to']);
+    for($d=$first;$d<=$last;$d=$d->modify('+1 day')){
+        $months[$d->format('Ym')][]=$d->format('Y-m-d');
+    }
     foreach($plan['targets'] as $target) {
         if($target['criterion']!=='hotel_batch') continue;
-        foreach($target['hotel_ids'] as $id) $routes[(int)$target['departure_id']][(int)$id]=true;
+        foreach($target['hotel_ids'] as $id) $routes[(int)$target['departure_id']][(int)$target['country_id']][(int)$id]=true;
     }
-    foreach($routes as $city=>$ids)foreach(array_chunk(array_keys($ids),100) as $chunk) {
-        $remaining=(int)floor($deadline-microtime(true));
-        if($remaining<7)throw new RuntimeException('price21_history_deadline');
-        $where=str_replace('INTERVAL 36 HOUR','INTERVAL 30 DAY',top500_eligible_filter(count($chunk),true),$count);
-        if($count!==1)throw new RuntimeException('price21_history_contract');
-        // Session caps all reads; plain prepared SELECT works in both
-        // supported DB dialects. No unbounded fallback.
+    $monthRows=0;
+    foreach($routes as $city=>$countries)foreach($countries as $country=>$ids)
+        foreach(array_chunk(array_keys($ids),25) as $chunk) {
+        if($deadline-microtime(true)<7)throw new RuntimeException('price21_history_deadline');
+        $marks=implode(',',array_fill(0,count($chunk),'?'));
         $started=microtime(true);
-        $q=$pdo->prepare("SELECT
-            o.hotel_id,o.departure_date,MIN(o.price) historical_min
-            FROM tour_price_observations o WHERE $where GROUP BY o.hotel_id,o.departure_date");
-        $q->execute([...$chunk,$city,$plan['date_from'],$plan['date_to']]);
-        while($row=$q->fetch(PDO::FETCH_ASSOC)) $result[$city][(int)$row['hotel_id']][$row['departure_date']]=(float)$row['historical_min'];
+        $q=$pdo->prepare("SELECT hotel_id,departure_year,departure_month,MIN(min_price) historical_min
+            FROM tour_price_daily FORCE INDEX (idx_price_daily_hotel)
+            WHERE hotel_id IN ($marks) AND departure_id=? AND country_id=?
+              AND price_date>=DATE_SUB(CURDATE(),INTERVAL 14 DAY) AND price_date<=CURDATE()
+              AND calculated_at<=NOW() AND departure_year*100+departure_month BETWEEN ? AND ?
+              AND nights BETWEEN 5 AND 14 AND adults=2 AND children_count=0
+              AND child_ages_signature='' AND currency='RUB' AND meal_id IN (2,3,4,5,7,9)
+              AND min_price>0 AND observation_count>0
+            GROUP BY hotel_id,departure_year,departure_month");
+        $q->execute([...$chunk,$city,$country,(int)$first->format('Ym'),(int)$last->format('Ym')]);
+        while($row=$q->fetch(PDO::FETCH_ASSOC)){
+            $month=sprintf('%04d%02d',(int)$row['departure_year'],(int)$row['departure_month']);
+            $price=(float)$row['historical_min'];$id=(int)$row['hotel_id'];
+            if(!isset($ids[$id])||!isset($months[$month])||!is_finite($price)||$price<=0)continue;
+            ++$monthRows;
+            foreach($months[$month] as $date)$result[$city][$id][$date]=$price;
+        }
         ++$queries;$sqlSeconds+=microtime(true)-$started;
     }
-    return ['history'=>$result,'queries'=>$queries,'query_seconds'=>round($sqlSeconds,3)];
+    $known=0;foreach($result as $ids)$known+=count($ids);
+    return ['history'=>$result,'queries'=>$queries,'query_seconds'=>round($sqlSeconds,3),
+        'route_hotels_with_history'=>$known,'season_month_rows'=>$monthRows,'source'=>'tour_price_daily_monthly_segment_14d'];
 }
 
 function top500_price21_summary(array $queue,array $execution,array $selected):array
@@ -99,7 +119,7 @@ function top500_price21_compare(PDO $pdo,int $budget=100,?string &$stage=null):a
     if(microtime(true)>=$deadline)throw new RuntimeException('price21_compare_deadline');
     return ['mode'=>'read_only_planning_not_supplier_result','budget'=>$budget,'catalogue'=>count($catalogue),
         'calendar_from'=>$legacy['date_from'],'calendar_to'=>$legacy['date_to'],'history_sql_queries'=>$history['queries'],
-        'history_sql_seconds'=>$history['query_seconds'],'legacy'=>top500_price21_summary($ordinary,$oldExecution,$oldPass),
+        'history_sql_seconds'=>$history['query_seconds'],'history_source'=>$history['source'],'history_route_hotels'=>$history['route_hotels_with_history'],'history_season_month_rows'=>$history['season_month_rows'],'legacy'=>top500_price21_summary($ordinary,$oldExecution,$oldPass),
         'candidate'=>top500_price21_summary($candidate,$candidateExecution,$candidatePass),'weekly_compatible'=>top500_price21_summary($rollback,$rollbackExecution,$rollbackPass)];
 }
 
