@@ -134,14 +134,14 @@ function v2_top500_execution_targets(array $targets, bool $resumeOnly = false): 
         }
         $signature=$scopeKey.':'.($resume===null?'new':'resume:'.$resume);
         $slot=null;
-        if($hotelBatch)foreach($bins[$signature]??[] as $index){
+        if($hotelBatch && !isset($target['_price21_band']))foreach($bins[$signature]??[] as $index){
             $ids=$result[$index]['hotel_ids'];
             if(count($ids)+count($params['hotelIds'])<=30&&!array_intersect($ids,$params['hotelIds'])){$slot=$index;break;}
         }
         if($slot===null){
             $target['_logical_targets']=[$target];
             $result[]=$target;$slot=count($result)-1;
-            if($hotelBatch){$result[$slot]['hotel_ids']=$params['hotelIds'];$bins[$signature][]=$slot;}
+            if($hotelBatch){$result[$slot]['hotel_ids']=$params['hotelIds'];if(!isset($target['_price21_band']))$bins[$signature][]=$slot;}
         }else{
             $result[$slot]['hotel_ids']=array_merge($result[$slot]['hotel_ids'],$params['hotelIds']);
             $result[$slot]['_logical_targets'][]=$target;
