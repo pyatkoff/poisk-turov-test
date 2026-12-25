@@ -40,3 +40,27 @@ $missingHistory=v2_top500_adaptive_select($targets,$signal,[],100);
 apcheck($missingHistory['lanes']['depth']===0,'no deep prices inferred outside evidence');
 apcheck(v2_top500_adaptive_select($targets,$signal,$history,1)['lanes']['retained']===1,'retained only small budget');
 echo "PRICE_ADAPTIVE_FIXTURE_OK 100 budget, retained exact, depth rank/spread, no duplicate cell, no sparse priority, monitor reserved\n";
+
+$ids=range(1,30);
+$hotels=array_map(fn($id)=>['id'=>$id,'country_id'=>1,'is_active'=>1],$ids);
+$legacy=v2_top500_monthly_plan($ids,$hotels,[['departure_id'=>1,'country_id'=>1]],'2026-12-25',3);
+$todayHistory=[1=>[]];foreach($ids as $id)$todayHistory[1][$id]=['2027-01-02'=>100000+$id*100];
+$now=200000;
+$initial=v2_top500_price21_plan($legacy,[],$todayHistory,$now);
+$parent=$initial['targets'][0];
+$attempt=static fn($t,$id,$status,$search=0)=>array_replace($t,['id'=>$id,'status'=>$status,'hotel_ids_json'=>json_encode($t['hotel_ids']),
+    'nights_from'=>5,'nights_to'=>14,'started_epoch'=>$now-1000,'finished_epoch'=>$now-900,'search_id'=>$search]);
+$broadDone=$attempt($parent,1,'success');
+$dual=v2_top500_adaptive_dual_plan($legacy,[$broadDone],$todayHistory,$signal,$now,20);
+$depth=array_values(array_filter($dual['targets'],fn($t)=>$t['_adaptive_lane']==='depth'));
+apcheck(count($depth)===1&&$depth[0]['date_from']<='2027-01-02'&&$depth[0]['date_to']>='2027-01-02','broad success does not block independent cheap-date depth');
+$depthDone=$attempt($depth[0],2,'success');
+$recheck=v2_top500_adaptive_dual_plan($legacy,[$broadDone,$depthDone],$todayHistory,$signal,$now,20);
+apcheck($recheck['lanes']['depth']===0&&$recheck['depth_fresh_cells']>0,'fresh depth itself suppresses repeat');
+$active=$attempt($parent,3,'started',7654);
+$protected=v2_top500_adaptive_dual_plan($legacy,[$active],$todayHistory,$signal,$now,20);
+apcheck($protected['lanes']['retained']===1&&$protected['lanes']['depth']===0&&$protected['depth_protected_cells']>0,'active broad protects depth and preserved ID');
+$activeDepth=$attempt($depth[0],4,'started',8877);
+$protectedDepth=v2_top500_adaptive_dual_plan($legacy,[$activeDepth],$todayHistory,$signal,$now,20);
+apcheck($protectedDepth['lanes']['retained']===1&&$protectedDepth['lanes']['depth']===0&&$protectedDepth['breadth_protected_cells']>0,'active depth protects breadth');
+echo "PRICE_ADAPTIVE_DUAL_MASK_OK broad fresh not deep fresh, depth refresh idempotent, both in-flight scopes protected\n";
