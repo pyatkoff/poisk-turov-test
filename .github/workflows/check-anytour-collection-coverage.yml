@@ -93,7 +93,7 @@ jobs:
       github.ref == 'refs/heads/review/price21-collector-pilot-20261225' &&
       github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' &&
       github.run_attempt == 1 &&
-      github.event.before == 'e23a3925e51469aa678046296aceb4f52ceee7d1' &&
+      github.event.before == 'a6a56ae744714abe361b1dcf2895adaecffc1980' &&
       github.event.after == github.sha
     needs: syntax
     runs-on: ubuntu-latest
@@ -115,7 +115,7 @@ jobs:
           [[ "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/review/price21-collector-pilot-20261225' --jq .object.sha)" = "$GITHUB_SHA" ]]
           printf '%s\n' \
             '45e1e93bf37921a0dc174b982b194ce61ba2b2c39bb2cdf5a147e15f92e29431  v2/data/top500-price21-plan-v1.php' \
-            'a72cba3c1aed3d0ca16a9f7388513bd5b0c1f28664d6ec8db005d388fd41a605  v2/data/top500-price21-dry-run-v1.php' \
+            '8ee1a3cc4f9ba116da6278e4efe0f7371645249f2a3cb8202128e3ba7a6f7bb4  v2/data/top500-price21-dry-run-v1.php' \
             | sha256sum --check --strict -
           php -l v2/data/top500-price21-dry-run-v1.php
           php tests/top500-price21-plan-smoke.php
