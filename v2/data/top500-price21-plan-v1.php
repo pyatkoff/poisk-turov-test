@@ -6,7 +6,7 @@ require_once __DIR__.'/top500-monthly-plan-v1.php';
 /** Dates and route membership are inherited from the verified legacy roster.
  * Coverage is tracked by exact hotel, departure, country and day, not the
  * mutable group key. A completed empty search is coverage, not an offer. */
-function v2_top500_price21_plan(array $legacy, array $attempts, array $history, int $now, int $freshHours=24): array
+function v2_top500_price21_plan(array $legacy, array $attempts, array $history, int $now, int $freshHours=24,bool $legacyRollback=false): array
 {
     if ($freshHours<1 || $freshHours>72) throw new InvalidArgumentException('invalid price21 freshness');
     $begin=new DateTimeImmutable($legacy['date_from']);
@@ -88,6 +88,50 @@ function v2_top500_price21_plan(array $legacy, array $attempts, array $history, 
     }
 
     usort($retained,static fn($a,$b)=>[$a['_age'],$a['resume_attempt_id']]<=>[$b['_age'],$b['resume_attempt_id']]);
+    if ($legacyRollback) {
+        // Return to the *actual* month-bounded weekly targets. A full due target
+        // keeps the original key; only an uncovered subset gets a distinct key.
+        // Old and pilot receipts remain authoritative at the same cell granularity.
+        $weekly=[];$seen=[];
+        foreach ($legacy['targets'] as $target) {
+            if ($target['criterion']!=='hotel_batch') continue;
+            $scope=$target['departure_id'].':'.$target['country_id'];
+            $lo=$days[$target['date_from']];$hi=$days[$target['date_to']];
+            $runs=[];
+            foreach ($target['hotel_ids'] as $id) {
+                for ($i=$lo;$i<=$hi;) {
+                    if ($mask[$scope][$id][$i]!=='0') {++$i;continue;}
+                    $j=$i;while($j<$hi&&$mask[$scope][$id][$j+1]==='0') ++$j;
+                    $runs[$i.':'.$j][]=$id;
+                    for($cell=$i;$cell<=$j;++$cell) {
+                        if(!isset($seen[$scope][$id])) $seen[$scope][$id]=str_repeat('0',$length);
+                        if($seen[$scope][$id][$cell]!=='0') throw new RuntimeException('overlapping_legacy_cell');
+                        $seen[$scope][$id][$cell]='1';
+                    }
+                    $i=$j+1;
+                }
+            }
+            foreach($runs as $key=>$ids) {
+                [$i,$j]=array_map('intval',explode(':',$key));
+                $from=$dates[$i];$to=$dates[$j];$sorted=$ids;sort($sorted,SORT_NUMERIC);
+                $full=$i===$lo&&$j===$hi&&$ids===$target['hotel_ids'];
+                $digest=substr(hash('sha256',implode(',',$sorted)),0,16);
+                $weekly[]=array_replace($target,['target_key'=>$full?$target['target_key']:
+                    "monthly:rollback7:$from:$to:$scope:$digest",
+                    'hotel_ids'=>$ids,'date_from'=>$from,'date_to'=>$to,
+                    'resume_search_id'=>null,'resume_attempt_id'=>null,
+                    '_age'=>min(array_map(fn($id)=>$age[$scope][$id][intdiv($i,21)]??0,$ids)),
+                    '_order'=>count($weekly),'_published'=>true,'_price21_band'=>'rollback']);
+            }
+        }
+        usort($weekly,static fn($a,$b)=>[$a['_age'],$a['_order']]<=>[$b['_age'],$b['_order']]);
+        $covered=0;$protected=0;
+        foreach($mask as $ids)foreach($ids as $row){$covered+=substr_count($row,'1');$protected+=substr_count($row,'2');}
+        return ['targets'=>array_merge($retained,$weekly),'fresh_cells'=>$covered,'protected_cells'=>$protected,
+            'fresh'=>null,'pending'=>count($retained)+count($weekly)+$blocked,'deferred'=>$blocked,'months'=>[],
+            'retained'=>count($retained),'new_targets'=>count($weekly),'window_days'=>7];
+    }
+
     // Create contiguous *uncovered* runs within each nominal 21-day window.
     // Known price cohorts and missing-history cohorts must never be repacked.
     $targets=[];$coveredCells=0;$protectedCells=0;
@@ -141,4 +185,23 @@ function v2_top500_price21_plan(array $legacy, array $attempts, array $history, 
     return ['targets'=>$all,'fresh_cells'=>$coveredCells,'protected_cells'=>$protectedCells,
         'fresh'=>null,'pending'=>count($all)+$blocked,'deferred'=>$blocked,'months'=>[],
         'retained'=>count($retained),'new_targets'=>count($targets),'window_days'=>21];
+}
+
+
+/** Retained searches use the existing exact-scope packer. New price/rollback
+ * cohorts are already physically sized and never repacked across boundaries. */
+function v2_top500_price21_execution_targets(array $targets): array
+{
+    $retained=[];$new=[];$seen=[];
+    foreach($targets as $target) {
+        $key=$target['target_key'];
+        if(isset($seen[$key])) throw new InvalidArgumentException('duplicate price21 target');
+        $seen[$key]=true;
+        if($target['resume_search_id']!==null) $retained[]=$target;
+        else {
+            v2_top500_target_search_params($target);
+            $new[]=array_replace($target,['_logical_targets'=>[$target]]);
+        }
+    }
+    return array_merge(v2_top500_execution_targets($retained),$new);
 }
