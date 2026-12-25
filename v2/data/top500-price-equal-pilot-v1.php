@@ -39,9 +39,8 @@ function price21_equal_snapshot(PDO $pdo,int $budget=50):array {
         $old=top500_coverage_pass($due,[],$budget,0,'',0,$missing,$hints,$recovery);
         $adaptive=v2_top500_adaptive_dual_plan($legacy,$attempts,$rank['history'],$rank['signal'],$now,$budget);
         $new=v2_top500_price21_execution_targets($adaptive['targets']);
-        foreach(['ordinary'=>&$old,'adaptive'=>&$new] as &$groups)
-            $groups=top500_with_singles($groups,top500_single_targets($legacy,$catalogue,$missing,$hints,$attempts,$groups,$now,$budget),$budget);
-        unset($groups);
+        $old=top500_with_singles($old,top500_single_targets($legacy,$catalogue,$missing,$hints,$attempts,$old,$now,$budget),$budget);
+        $new=top500_with_singles($new,top500_single_targets($legacy,$catalogue,$missing,$hints,$attempts,$new,$now,$budget),$budget);
         if(microtime(true)>=$deadline)throw new RuntimeException('pilot_plan_deadline');
         foreach([$old,$new] as $arm){
             if(count($arm)!==$budget)throw new RuntimeException('pilot_budget_not_full');
