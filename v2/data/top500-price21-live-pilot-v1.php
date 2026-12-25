@@ -38,10 +38,20 @@ function price21_pilot_select(array $targets,int $budget=100,int $maxWindow=1,ar
     // Buckets containing a baseline gap get early consideration, not a mixed
     // price cohort. Retain the distinct route/window/band round-robin.
     uasort($buckets,static fn($a,$b)=>$b[0]['_pilot_missing']<=>$a[0]['_pilot_missing']);
-    $used=[];$out=[];$cost=0;$cursor=array_fill_keys(array_keys($buckets),0);
+    // One turn per window/price stratum, then rotate routes inside. Without
+    // this, a missing-first route order can exhaust the entire budget on
+    // unknown history, leaving sorted price cohorts untested.
+    $bandIndex=['known_low'=>0,'known_higher'=>1,'unknown'=>2];$strata=[];
+    foreach($buckets as $rows){$t=$rows[0];$key=(int)$t['_price21_window']*3+$bandIndex[$t['_pilot_band']];$strata[$key][]=$rows;}
+    ksort($strata,SORT_NUMERIC);$queue=[];
+    foreach($strata as $key=>$groups){
+        $m=max(array_map('count',$groups));
+        for($i=0;$i<$m;++$i)foreach($groups as $rows)if(isset($rows[$i]))$queue[$key][]=$rows[$i];
+    }
+    $used=[];$out=[];$cost=0;$cursor=array_fill_keys(array_keys($queue),0);
     do {
         $added=false;
-        foreach($buckets as $key=>$rows){
+        foreach($queue as $key=>$rows){
             for($i=$cursor[$key];$i<count($rows);$i++){
                 $cursor[$key]=$i+1;$t=$rows[$i];
                 $scope=(int)$t['departure_id'].':';

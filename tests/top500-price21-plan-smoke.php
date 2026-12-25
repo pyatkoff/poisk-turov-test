@@ -50,6 +50,15 @@ p21check($nearSame[0]['hotel_ids']===range(61,32)&&$nearSame[1]['hotel_ids']===r
 p21check($ordered['targets'][0]['country_id']!==$ordered['targets'][1]['country_id'],'route round-robin before second price cohort');
 p21check(p21cells($ordered['targets'])===p21cells($legacy['targets']),'chronological ordering keeps complete calendar without duplicates');
 echo "PRICE21_NEAREST_FIRST_OK price_rank=1 country_round_robin=1\n";
+// Price sorting alone is insufficient if 30 include extreme outliers.
+$rangeHotels=[1,2,3,4,5];
+$rangeLegacy=v2_top500_monthly_plan($rangeHotels,p21scope($rangeHotels),[['departure_id'=>1,'country_id'=>4]],$today,3);
+$rangeHistory=[1=>[1=>['2027-01-02'=>100000],2=>['2027-01-02'=>120000],3=>['2027-01-02'=>160000],4=>['2027-01-02'=>800000]]];
+$rangePlan=v2_top500_price21_plan($rangeLegacy,[],$rangeHistory,$now);
+$rangeFirst=array_values(array_filter($rangePlan['targets'],fn($t)=>$t['date_from']==='2026-12-26'));
+p21check(array_column($rangeFirst,'hotel_ids')===[[1,2],[3],[4],[5]],'price spread splits extreme known bands, unknown separate');
+p21check(p21cells($rangePlan['targets'])===p21cells($rangeLegacy['targets']),'price spread does not drop cells');
+echo "PRICE21_PRICE_SPREAD_OK cap=30 ratio=1.5\n";
 $target=$legacy['targets'][0];
 $done=p21attempt($target,1,'empty',$now);
 $done['date_from']='2026-12-26';$done['date_to']='2026-12-28';

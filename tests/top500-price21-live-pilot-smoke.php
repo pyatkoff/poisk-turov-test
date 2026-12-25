@@ -26,7 +26,8 @@ check_pilot(count($plan['blocks'])===$plan['unique_route_hotels'],'disjoint hote
 check_pilot(count(array_unique(array_column($plan['blocks'],'band')))===3,'price bands');
 $windows=array_unique(array_map(fn($b)=>$b['candidate']['_price21_window'],$plan['blocks']));sort($windows);
 check_pilot($windows===[0,1],'two priority windows represented, distant window excluded');
-check_pilot($plan['blocks'][0]['candidate']['_pilot_missing']===1,'baseline missing group moves forward without merging price bands');
+check_pilot(count(array_filter($plan['blocks'],fn($b)=>$b['candidate']['_pilot_missing']===1))>0,'baseline missing represented without merging price bands');
+foreach([0,1] as $w){$bands=array_unique(array_map(fn($b)=>$b['band'],array_filter($plan['blocks'],fn($b)=>$b['candidate']['_price21_window']===$w)));check_pilot(count($bands)===3,'both windows compare low, higher, unknown');}
 $bad=['id'=>'x','date'=>'2027-01-02','nights'=>7,'price'=>10000,'meal'=>7,'currency'=>'RUB','roomType'=>'Room'];
 $good=$bad;$outside=array_replace($good,['date'=>'2027-02-01']);$other=array_replace($good,['meal'=>99]);
 $missing=array_replace($good,['roomType'=>'']);$wrongCurrency=array_replace($good,['currency'=>'USD']);

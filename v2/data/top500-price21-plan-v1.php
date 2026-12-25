@@ -160,7 +160,20 @@ function v2_top500_price21_plan(array $legacy, array $attempts, array $history, 
             foreach ($runs as $key=>$members) {
                 [$i,$j,$type]=explode(':',$key);$i=(int)$i;$j=(int)$j;
                 usort($members,static fn($a,$b)=>[$a['price']??0,$a['id']]<=>[$b['price']??0,$b['id']]);
-                foreach (array_chunk($members,30) as $index=>$group) {
+                // A fixed count alone can mix a budget hotel with a luxury
+                // outlier, which biases supplier result limits. Keep sorted
+                // known bands within a conservative 1.5x price spread and
+                // at most 30; no-history members retain independent chunks.
+                $cohorts=[];$current=[];$floor=null;
+                foreach($members as $member){
+                    if($current&&(count($current)>=30||($type==='known'&&$member['price']>$floor*1.5))){
+                        $cohorts[]=$current;$current=[];$floor=null;
+                    }
+                    if(!$current)$floor=$member['price'];
+                    $current[]=$member;
+                }
+                if($current)$cohorts[]=$current;
+                foreach ($cohorts as $index=>$group) {
                     $hotelIds=array_column($group,'id');
                     $sorted=$hotelIds; sort($sorted,SORT_NUMERIC);
                     $digest=substr(hash('sha256',implode(',',$sorted)),0,16);
