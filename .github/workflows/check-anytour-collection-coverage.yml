@@ -7,7 +7,7 @@ on:
       - 'v2/data/collection-coverage-v1.php'
       - '.github/workflows/check-anytour-collection-coverage.yml'
   push:
-    branches: [main]
+    branches: [main, review/price21-collector-pilot-20261225]
     paths:
       - 'v2/data/collection-coverage-v1.php'
       - '.github/workflows/check-anytour-collection-coverage.yml'
@@ -22,7 +22,7 @@ on:
         type: string
 
 concurrency:
-  group: anytour-collection-coverage
+  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/review/price21-collector-pilot-20261225' && 'anytour-price21-live-once-20261225' || 'anytour-collection-coverage' }}
   cancel-in-progress: false
 
 jobs:
@@ -46,7 +46,7 @@ jobs:
           echo ANYTOUR_COLLECTION_COVERAGE_TOOLING_OK
 
   production-coverage:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !(github.event_name == 'push' && github.ref == 'refs/heads/review/price21-collector-pilot-20261225')
     needs: syntax
     runs-on: ubuntu-latest
     steps:
@@ -83,3 +83,36 @@ jobs:
           remote_file='~/www/anytoour.ru/data/collection-coverage-v1.php'
           scp "${opts[@]}" v2/data/collection-coverage-v1.php "$remote:$remote_file"
           ssh "${opts[@]}" "$remote" "php \"\$HOME/www/anytoour.ru/data/collection-coverage-v1.php\" --limit='$LIMIT_VALUE'"
+
+  # Draft fixtures only: no server connection, secrets, or production operations.
+  price21-review-contract-fixtures:
+    if: >-
+      github.repository == 'pyatkoff/poisk-turov-test' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/review/price21-collector-pilot-20261225' &&
+      github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' &&
+      github.run_attempt == 1 &&
+      github.event.before == 'cf1c08a20e0f627e945d9e0e1596549175c001b3' &&
+      github.event.after == github.sha
+    needs: syntax
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Test date planner, observed low prices, review gate and safe reconciliation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object v2/data/price-opportunity-events-v1.php)" = 030423cc0f45e16620c4223c6717e085d5328185
+          test "$(git hash-object tests/price-opportunity-events-smoke.php)" = afc179ff9cdd8cd436adbbb4119690dbbf90eb48
+          test "$(git hash-object scripts/diagnostics/price_day_reconciliation.py)" = f61c4a54a3d65c89a714b0a8bd79c54e5cd64633
+          test "$(git hash-object tests/price_day_reconciliation_test.py)" = 93417b8d2fbffe93593d7b62803e9a28e79d4959
+          php tests/top500-price-adaptive-smoke.php
+          php tests/price-opportunity-events-smoke.php
+          python3 tests/price_day_reconciliation_test.py
+          echo PRICE_REVIEW_FIXTURES_ALL_PASS
