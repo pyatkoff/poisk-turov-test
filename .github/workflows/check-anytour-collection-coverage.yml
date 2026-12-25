@@ -22,7 +22,7 @@ on:
         type: string
 
 concurrency:
-  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/review/price21-collector-pilot-20261225' && 'anytour-price21-live-once-20261225' || 'anytour-collection-coverage' }}
+  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/review/price21-collector-pilot-20261225' && 'anytour-price21-near-live-once-20261225' || 'anytour-collection-coverage' }}
   cancel-in-progress: false
 
 jobs:
@@ -86,18 +86,18 @@ jobs:
 
   # One-off owner-approved 25 Dec supplier pilot. No production installation or schedule
   # are admitted by this branch. First transition only, no workflow replay.
-  price21-sort-audit:
+  price21-live-pilot:
     if: >-
       github.repository == 'pyatkoff/poisk-turov-test' &&
       github.event_name == 'push' &&
       github.ref == 'refs/heads/review/price21-collector-pilot-20261225' &&
       github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' &&
       github.run_attempt == 1 &&
-      github.event.before == '18827947b05b1c7708d854cc73e34f6db38bb7d1' &&
+      github.event.before == 'a108d966ecac09597e6e27af3330f47cf4aafb25' &&
       github.event.after == github.sha
     needs: syntax
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 135
     permissions:
       contents: read
     steps:
@@ -166,65 +166,12 @@ jobs:
           require_once PRICE21_DATA.'/hotel-price-timer-v1.php';
           '''
           tail=r'''
-          try {
-              $dir=dirname(PRICE21_DATA,3).'/hotel-price-monitor';
-              [$last,$fingerprint]=price21_last_native($dir);
-              $n=$last['result']??[];
-              echo 'TOP500_PRICE21_NATIVE_READBACK ',json_encode(['started_at'=>$last['started_at']??null,'finished_at'=>$last['finished_at']??null,
-                  'state'=>$last['state']??null,'processed'=>$n['processed']??null,'failed'=>$n['failed']??null,'partial'=>$n['partial']??null,
-                  'observations_written'=>$n['observations_written']??null,'receipt'=>$fingerprint],JSON_THROW_ON_ERROR),"\n";
-              $pdo=v2_data_db();top500_price21_read_limit($pdo);
-              $until=time()+60;
-              while(time()%900>660||(int)$pdo->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1') IS NOT NULL")->fetchColumn()===1){
-                  if(time()>=$until)throw new RuntimeException('no_idle_sort_window');sleep(5);
-              }
-              $started=microtime(true);$pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-              $pdo->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
-              try {
-                  [$legacy,,$catalogue]=top500_calendar($pdo,12,1,true);
-                  $attempts=top500_monthly_attempts($pdo);$now=(int)$pdo->query('SELECT UNIX_TIMESTAMP()')->fetchColumn();
-                  $history=top500_price21_near_history_read($pdo,$legacy,$started+120);
-                  $candidate=v2_top500_price21_plan($legacy,$attempts,$history['history'],$now);
-                  $unfinished=array_values(array_filter($attempts,static fn($a)=>!in_array($a['status']??null,['success','empty'],true)));
-                  $trial=v2_top500_price21_plan($legacy,$unfinished,$history['history'],$now);
-                  $first=new DateTimeImmutable($legacy['date_from']);$missing=[];
-                  for($w=0;$w<2;++$w){
-                      $range=array_replace($legacy,['date_from'=>$first->modify('+'.($w*21).' days')->format('Y-m-d'),
-                          'date_to'=>$first->modify('+'.($w*21+20).' days')->format('Y-m-d')]);
-                      $missing[$w]=top500_missing_prices($pdo,[1=>array_fill_keys($catalogue,true)],$range,true)[1]??[];
-                  }
-                  $selected=price21_pilot_select($trial['targets'],100,1,$missing);
-                  $windows=[];$ranks=[];$violations=[];$near=0;$known=0;$unknown=0;$samples=[];
-                  foreach($candidate['targets'] as $t){
-                      if(($t['resume_search_id']??null)!==null)continue;
-                      $windows[]=$t['_price21_window'];
-                      if($t['_price21_window']>1)continue;
-                      ++$near;$prices=[];
-                      foreach($t['hotel_ids'] as $id){
-                          $valid=[];
-                          foreach($history['history'][$t['departure_id']][$id]??[] as $d=>$p)if($d>=$t['date_from']&&$d<=$t['date_to'])$valid[]=$p;
-                          if($valid)$prices[]=min($valid);
-                      }
-                      $scope=implode(':',[$t['departure_id'],$t['country_id'],$t['date_from'],$t['date_to']]);
-                      if($t['_price21_known']){
-                          ++$known;$sorted=$prices;sort($sorted,SORT_NUMERIC);
-                          if(count($prices)!==count($t['hotel_ids'])||$sorted!==$prices||count($t['hotel_ids'])>30||($prices&&max($prices)>min($prices)*1.5)||isset($ranks[$scope])&&$ranks[$scope]>min($prices))$violations[]=$scope;
-                          if($prices)$ranks[$scope]=max($prices);
-                      }else{++$unknown;if($prices)$violations[]=$scope;}
-                      if(count($samples)<12)$samples[]=['country'=>$t['country_id'],'departure'=>$t['departure_id'],'from'=>$t['date_from'],'to'=>$t['date_to'],'band'=>$t['_price21_band'],'count'=>count($t['hotel_ids']),'min'=>$prices?min($prices):null,'max'=>$prices?max($prices):null];
-                  }
-                  $ordered=$windows;sort($ordered,SORT_NUMERIC);
-                  $byWindow=[];$byBand=[];$sampleMissing=[];
-                  foreach($selected['blocks'] as $b){$t=$b['candidate'];$w=$t['_price21_window'];$byWindow[$w]=($byWindow[$w]??0)+1;$byBand[$b['band']]=($byBand[$b['band']]??0)+1;$sampleMissing[$w]=($sampleMissing[$w]??0)+count(array_intersect_key(array_fill_keys($t['hotel_ids'],true),$missing[$w]));}
-                  echo 'TOP500_PRICE21_SORT_AUDIT ',json_encode(['catalogue'=>count($catalogue),'history_source'=>$history['source'],
-                      'history_hotels'=>$history['route_hotels_with_history'],'exact_hotel_days'=>$history['exact_hotel_days'],'history_sql_seconds'=>$history['query_seconds'],
-                      'near_groups'=>$near,'known_groups'=>$known,'unknown_groups'=>$unknown,'near_first'=>$windows===$ordered,
-                      'rank_violations'=>count($violations),'samples'=>$samples,'baseline_missing_by_window'=>array_map('count',$missing),
-                      'pilot_blocks'=>count($selected['blocks']),'pilot_starts'=>$selected['start_cost'],'pilot_windows'=>$byWindow,'pilot_bands'=>$byBand,'pilot_sample_missing'=>$sampleMissing,
-                      'elapsed_seconds'=>round(microtime(true)-$started,3)],JSON_THROW_ON_ERROR),"\n";
-                  if($windows!==$ordered||$violations||count($byWindow)!==2||$known<1||count($byBand)!==3)throw new RuntimeException('near_sort_not_accepted');
-              } finally {$pdo->exec('ROLLBACK');}
-          }catch(Throwable $e){$label=$e->getMessage();if(!preg_match('/\A[a-z][a-z0-9_]{0,80}\z/D',$label))$label='sort_preflight_failed';price21_stop($label);}
+          try {price21_live_once(PRICE21_DATA);}
+          catch(Throwable $e){
+              $label=$e->getMessage();
+              if(!preg_match('/\A[a-z][a-z0-9_]{0,80}\z/D',$label))$label='pilot_runtime_failed';
+              price21_stop($label);
+          }
           '''
           Path(os.environ['RUNNER_TEMP']+'/price21-live.php').write_text(prelude+plan+diag+live+wrapper+tail)
           PY_PAYLOAD
@@ -257,7 +204,7 @@ jobs:
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP'
           pathlib.Path(os.environ['RUNNER_TEMP']+'/price21_known_hosts').write_text('\n'.join(matches)+'\n')
           PY_PIN
-      - name: Inspect the native receipt and verify exact-date sorting read-only
+      - name: Run once on server in one reserved native quota slot, no file installation
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -268,8 +215,8 @@ jobs:
           [[ "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/review/price21-collector-pilot-20261225' --jq .object.sha)" = "$GITHUB_SHA" ]]
           opts=(-i "$RUNNER_TEMP/price21_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/price21_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
           # Only the approved matched pilot runs. No scp, install, DB price writes,
-          # post/feed writes, or cron change. No locks or provider calls.
-          timeout 430 ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/anytoour/data/www/anytoour.ru/data && /usr/bin/timeout 400 /usr/bin/php -d display_errors=0 -d log_errors=0 -d memory_limit=256M' < "$RUNNER_TEMP/price21-live.php"
+          # post/feed writes, or cron change. A single native slot is reserved.
+          timeout 8100 ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/anytoour/data/www/anytoour.ru/data && /usr/bin/timeout 8000 /usr/bin/php -d display_errors=0 -d log_errors=0 -d memory_limit=256M' < "$RUNNER_TEMP/price21-live.php"
       - name: Remove local transient files
         if: always()
         shell: bash
