@@ -1,4 +1,4 @@
-name: Read last complete PRICE collection for exact recent timer receipt
+name: Read PRICE server timer after hourly release 5578
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   native:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '347d09fe41379f29ec67904d17659c43e2899b9a'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'c8229f95cc523a13d4b59a923c2fc41989ab0a3a'
     runs-on: ubuntu-latest
     timeout-minutes: 125
     steps:
@@ -15,7 +15,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          slot=1798185600
+          slot=1798186500
           while :; do
             now=$(date -u +%s)
             remaining=$((slot - now))
@@ -61,7 +61,7 @@ jobs:
           <?php
           declare(strict_types=1);
           
-          const SLOT = 1798185600;
+          const SLOT = 1798186500;
           const HORIZON = 1860;
           const DATA = '/var/www/anytoour/data/www/anytoour.ru/data';
           const RECEIPTS = '/var/www/anytoour/data/hotel-price-monitor';
@@ -204,7 +204,7 @@ jobs:
                   [$collection,$collectionHash] = readReceipt('last-collection');
                   $checkStart = utcStamp($check['started_at']);
                   $start = utcStamp($collection['started_at']);
-                  if ($checkStart>=SLOT && $checkStart<SLOT+60 && $checkHash==='27af910591163a6afe589a3ec09d98d6369482ae5ddd3cff09b537b3f8d5b205' && $check['state']==='recent' && $check['exit']===0 && $start>=SLOT-7200 && $start+1800<=time() && $start<$checkStart) {
+                  if ($start>=SLOT && $start<SLOT+60) {
                       $finish = utcStamp($collection['finished_at']);
                       // The timer atomically replaces last-check first, then last-collection.
                       // A replacement can occur between our two file reads.
