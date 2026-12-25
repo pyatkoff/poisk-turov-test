@@ -529,8 +529,8 @@ while :; do
           and all(.jobs[]; .run_id == $id and .head_sha == $sha and .run_attempt == 1)
           and (.jobs|length) == ([.jobs[].name]|unique|length)
           and any(.jobs[]; .name == "validate" or .name == "collect-production")
-          and all(.jobs[]; (.name | IN("validate","validate-tours","collect-production","tour-maintenance","price-calculation","price-minima"))
-              and (.name != "price-minima" or (.status == "completed" and .conclusion == "skipped"))
+          and all(.jobs[]; (.name | IN("validate","validate-tours","collect-production","tour-maintenance","price-calculation","price-minima","telegram-verification"))
+              and ((.name != "price-minima" and .name != "telegram-verification") or (.status == "completed" and .conclusion == "skipped"))
               and (.status | IN("queued","waiting","pending","requested","in_progress","completed"))
               and (.name != "collect-production" or
                   (.status != "in_progress" and (.status != "completed" or (.conclusion | IN("success","skipped"))))))' >/dev/null || exit 1
