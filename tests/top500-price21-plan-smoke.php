@@ -38,6 +38,18 @@ foreach($plan['targets'] as $t){
     p21check((new DateTimeImmutable($t['date_from']))->diff(new DateTimeImmutable($t['date_to']))->days<=20,'21 calendar days max');
     p21check(($t['country_id']===4&&$t['departure_id']===1)||($t['country_id']===8&&$t['departure_id']===3),'one country and valid departure');
 }
+// A once-searched but stale cheap near group used to be pushed behind fresh
+// November groups because age was the first global sort key.
+$staleNear=p21attempt($first[0],95,'success',$now);
+$staleNear['started_epoch']=$now-93000;$staleNear['finished_epoch']=$now-92900;
+$ordered=v2_top500_price21_plan($legacy,[$staleNear],$history,$now);
+$windows=array_column($ordered['targets'],'_price21_window');$sortedWindows=$windows;sort($sortedWindows,SORT_NUMERIC);
+p21check($windows===$sortedWindows&&$windows[0]===0,'near windows before all later due groups regardless of history age');
+$nearSame=array_values(array_filter($ordered['targets'],fn($t)=>$t['country_id']===4&&$t['date_from']==='2026-12-26'&&$t['date_to']==='2027-01-15'));
+p21check($nearSame[0]['hotel_ids']===range(61,32)&&$nearSame[1]['hotel_ids']===range(31,2),'age cannot invert cheapest price cohort');
+p21check($ordered['targets'][0]['country_id']!==$ordered['targets'][1]['country_id'],'route round-robin before second price cohort');
+p21check(p21cells($ordered['targets'])===p21cells($legacy['targets']),'chronological ordering keeps complete calendar without duplicates');
+echo "PRICE21_NEAREST_FIRST_OK price_rank=1 country_round_robin=1\n";
 $target=$legacy['targets'][0];
 $done=p21attempt($target,1,'empty',$now);
 $done['date_from']='2026-12-26';$done['date_to']='2026-12-28';

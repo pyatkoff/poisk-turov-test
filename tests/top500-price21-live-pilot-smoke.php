@@ -7,7 +7,7 @@ function check_pilot(bool $ok,string $label):void {if(!$ok)throw new RuntimeExce
 function pilot_target(int $id,int $country=1,bool $known=true,int $rank=0):array {
     return ['criterion'=>'hotel_batch','hotel_ids'=>[$id],'departure_id'=>1,'country_id'=>$country,
         'date_from'=>'2026-12-26','date_to'=>'2027-01-15','resume_search_id'=>null,
-        '_price21_known'=>$known,'_price21_rank'=>$rank];
+        '_price21_known'=>$known,'_price21_rank'=>$rank,'_price21_window'=>0];
 }
 $t=pilot_target(1);
 $parts=price21_pilot_segments($t);
@@ -18,10 +18,14 @@ check_pilot($days===21,'exact shared horizon');
 $targets=[];for($i=1;$i<=100;$i++)$targets[]=pilot_target($i,($i%3)+1,$i%3!==0,$i%2);
 $targets[]=array_replace(pilot_target(1000),['resume_search_id'=>7]);
 $targets[]=pilot_target(1,2);
+for($i=101;$i<=130;$i++)$targets[]=array_replace(pilot_target($i,($i%3)+1,$i%3!==0,$i%2),['_price21_window'=>1,'date_from'=>'2027-01-16','date_to'=>'2027-02-05']);
+$targets[]=array_replace(pilot_target(1001),['_price21_window'=>2,'date_from'=>'2027-02-06','date_to'=>'2027-02-26']);
 $plan=price21_pilot_select($targets,100);
 check_pilot($plan['start_cost']<=100&&$plan['start_cost']>90,'shared budget');
 check_pilot(count($plan['blocks'])===$plan['unique_route_hotels'],'disjoint hotel sample');
 check_pilot(count(array_unique(array_column($plan['blocks'],'band')))===3,'price bands');
+$windows=array_unique(array_map(fn($b)=>$b['candidate']['_price21_window'],$plan['blocks']));sort($windows);
+check_pilot($windows===[0,1],'two priority windows represented, distant window excluded');
 $bad=['id'=>'x','date'=>'2027-01-02','nights'=>7,'price'=>10000,'meal'=>7,'currency'=>'RUB','roomType'=>'Room'];
 $good=$bad;$outside=array_replace($good,['date'=>'2027-02-01']);$other=array_replace($good,['meal'=>99]);
 $missing=array_replace($good,['roomType'=>'']);$wrongCurrency=array_replace($good,['currency'=>'USD']);

@@ -174,11 +174,22 @@ function v2_top500_price21_plan(array $legacy, array $attempts, array $history, 
             }
         }
     }
-    // Never-attempted / least-recent windows precede retry-heavy cohorts; ties
-    // are chronological, then country and price group. Old results do not renew
-    // age just because the date anchor or price order changed.
-    usort($targets,static fn($a,$b)=>[$a['_age'],$a['_price21_window'],$a['country_id'],$a['departure_id'],$a['date_from'],$a['date_to'],!$a['_price21_known'],$a['_price21_rank'],$a['target_key']]
-        <=>[$b['_age'],$b['_price21_window'],$b['country_id'],$b['departure_id'],$b['date_from'],$b['date_to'],!$b['_price21_known'],$b['_price21_rank'],$b['target_key']]);
+    // A prior attempt must not push the priority +1..21 / +22..42 windows
+    // behind unvisited distant months. Within each window interleave countries
+    // (one group per route per round); a route retains chronological runs and
+    // ascending price cohorts for the identical uncovered span. Unknown stays
+    // separate. Age is a tiebreaker, never a reason to invert price rank.
+    $byWindow=[];
+    foreach($targets as $t)$byWindow[$t['_price21_window']][$t['country_id'].':'.$t['departure_id']][]=$t;
+    ksort($byWindow,SORT_NUMERIC);$targets=[];
+    foreach($byWindow as $routeGroups){
+        uksort($routeGroups,static fn($a,$b)=>array_map('intval',explode(':',$a))<=>array_map('intval',explode(':',$b)));
+        foreach($routeGroups as &$group)usort($group,static fn($a,$b)=>[$a['date_from'],$a['date_to'],!$a['_price21_known'],$a['_price21_rank'],$a['_age'],$a['target_key']]
+            <=>[$b['date_from'],$b['date_to'],!$b['_price21_known'],$b['_price21_rank'],$b['_age'],$b['target_key']]);
+        unset($group);
+        $max=max(array_map('count',$routeGroups));
+        for($i=0;$i<$max;++$i)foreach($routeGroups as $group)if(isset($group[$i]))$targets[]=$group[$i];
+    }
     $all=array_merge($retained,$targets);
     foreach ($all as $i=>&$target) $target['_order']=$i;
     unset($target);

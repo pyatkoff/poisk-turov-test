@@ -202,3 +202,6 @@ echo "TOP500_MONTHLY_PLAN_OK full_calendar=1 leap_tail=1 resume=1 http404_termin
 
 // The opt-in PRICE planner is part of the existing monthly regression gate.
 require_once __DIR__."/top500-price21-plan-smoke.php";
+
+// Paired supplier pilot fixtures are offline; no supplier or persistence calls.
+require_once __DIR__."/top500-price21-live-pilot-smoke.php";

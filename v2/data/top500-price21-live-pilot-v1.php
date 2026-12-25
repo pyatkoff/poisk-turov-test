@@ -17,17 +17,20 @@ function price21_pilot_segments(array $target):array {
 }
 
 /** Round-robin route/band groups from the real candidate. Same hotel set and
- * exact 21-day horizon in both arms. No resumed or overlapping route/hotels. */
-function price21_pilot_select(array $targets,int $budget=100):array {
-    if($budget<4||$budget>100)throw new InvalidArgumentException('pilot_budget');
+ * exact 21-day horizon in both arms. Restrict upcoming pilot to the two
+ * priority windows; alternate route/window/band buckets, no distant leakage.
+ * No resumed or overlapping route/hotels. */
+function price21_pilot_select(array $targets,int $budget=100,int $maxWindow=1):array {
+    if($budget<4||$budget>100||$maxWindow<0||$maxWindow>1)throw new InvalidArgumentException('pilot_budget_or_horizon');
     $buckets=[];
     foreach($targets as $t){
         if(($t['criterion']??null)!=='hotel_batch'||($t['resume_search_id']??null)!==null
-            ||!array_key_exists('_price21_known',$t)||count($t['hotel_ids']??[])<1)continue;
+            ||!array_key_exists('_price21_known',$t)||!isset($t['_price21_window'])
+            ||$t['_price21_window']<0||$t['_price21_window']>$maxWindow||count($t['hotel_ids']??[])<1)continue;
         $from=new DateTimeImmutable($t['date_from']);$to=new DateTimeImmutable($t['date_to']);
         if($to<$from||$from->diff($to)->days!==20)continue;
         $band=!$t['_price21_known']?'unknown':((int)$t['_price21_rank']===0?'known_low':'known_higher');
-        $key=$t['departure_id'].':'.$t['country_id'].':'.$band;
+        $key=$t['_price21_window'].':'.$t['departure_id'].':'.$t['country_id'].':'.$band;
         $buckets[$key][]=$t+['_pilot_band'=>$band];
     }
     $used=[];$out=[];$cost=0;$cursor=array_fill_keys(array_keys($buckets),0);
@@ -154,7 +157,8 @@ function price21_pilot_compare_live(array $plan,array $missing,float $deadline):
         foreach($shared as $id=>$p){$q=$w['minima'][$id];++$priceCmp[$p<$q?'candidate_lower':($p>$q?'weekly_lower':'equal')];}
         $r=['block'=>$i,'country'=>$b['candidate']['country_id'],'band'=>$b['band'],
             'date_from'=>$b['candidate']['date_from'],'date_to'=>$b['candidate']['date_to'],
-            'hotel_count'=>count($b['candidate']['hotel_ids']),'seconds'=>round(microtime(true)-$started,3),
+            'hotel_count'=>count($b['candidate']['hotel_ids']),'window'=>$b['candidate']['_price21_window'],
+            'baseline_missing_hotels'=>count(array_intersect_key(array_fill_keys($b['candidate']['hotel_ids'],true),$missing)),'seconds'=>round(microtime(true)-$started,3),
             'candidate'=>['starts'=>1,'complete'=>$c['complete'],'returned'=>count($c['returned']),'usable_hotels'=>count($c['minima']),'usable_hotel_days'=>count($c['days']),'missing_filled'=>$cMissing,'products'=>$c['products']],
             'weekly'=>['starts'=>count($weekly),'complete'=>$w['complete'],'returned'=>count($w['returned']),'usable_hotels'=>count($w['minima']),'usable_hotel_days'=>count($w['days']),'missing_filled'=>$wMissing,'products'=>$w['products']],
             'common_price_comparison'=>$priceCmp];
