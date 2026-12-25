@@ -6,7 +6,7 @@ on:
 permissions: {}
 jobs:
   compare:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.run_attempt == 1 && github.event.before == '56eea3e82c24b4c8be774996e84f460064badc7b'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.run_attempt == 1 && github.event.before == 'da9ea5ccc1e4ba5a2c1bcb60309c479aa226f7b0'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -216,7 +216,23 @@ jobs:
                   return 'x' if name not in codes else str(format(codes.index(name),'x'))
               print('PRICE_PUBLIC_INDEX',json.dumps(dict(codes=codes,rows=''.join(status_code(tv) for tv in links))),flush=True)
               print('PRICE_PUBLIC_AT_CLOSE',json.dumps(dict(results=last,changed=changed),sort_keys=True),flush=True)
-              groups={k:{list(links)[i] for i in v} for k,v in {"prior":[1137,1140,1155,1197]}.items()}
+              groups={k:{list(links)[i] for i in v} for k,v in {"verified":[1,5,10,63,78,116,117,118,154,163,172,185,224,259,263,264,266,267,271,279,284,286,294,301,302,304,310,311,313,318,333,335,372,407,412,432,438,440,442,446,448,463,465,496,500,535,548,556,559,561,568,572,585,614,625,639,651,655,675,724,734,754,763,765,815,826,863,869,876,880,895,897,898,900,919,929,946,950,955,983,998,1012,1015,1019,1070,1080,1081,1085,1088,1096,1110,1120,1134,1160,1166,1172,1185,1187,1188,1199,1200,1203,1217,1225,1240,1248,1249,1253,1257,1262,1275,1289,1299,1300,1324,1326,1378,1379,1387,1392,1442,1502,1503,1515,1517,1532,1545,1556,1585],"additional":[40,70,82,90,129,135,156,165,167,211,226,233,234,240,241,278,290,319,337,344,345,367,368,378,409,411,417,458,468,470,471,476,477,478,486,492,501,507,510,532,539,540,551,573,583,588,592,593,606,622,624,629,641,648,668,669,670,673,681,682,685,691,693,698,713,720,732,737,771,772,796,812,832,842,853,856,875,918,941,947,952,984,1137,1140,1155,1161,1197,1198,1205,1212,1214,1221,1223,1224,1234,1245,1247,1260,1263,1323,1334,1337,1349,1372,1380,1406,1409,1467,1468,1509,1510,1516,1530,1546,1559,1574,1575,1579,1584],"native":[40,70,90,1137,1140,1155,1197,1212,1214,1221,1223,1224,1234,1245,1247,1260,1263,1323,1334,1337,1349,1372,1380,1406,1409,1467,1468,1509,1510,1516,1530,1546,1559,1574,1579,1584],"prior":[1137,1140,1155,1197],"unsettled":[106,274]}.items()}
+              # Verification consumes the signed publisher's original roster. Join on both hotel and message, independent of the delivery flag.
+              import gzip
+              phase='approved_address_pairs'
+              def original_rows(name,size,blob,packed=False):
+                  data,_=get('https://raw.githubusercontent.com/pyatkoff/max-search-bot/06c6b7093b489a64cb1111fbfc75ac29f3001d21/tools/direct_demand/operations/'+name)
+                  need(len(data)==size and hashlib.sha1(b'blob '+str(size).encode()+b'\0'+data).hexdigest()==blob)
+                  return json.loads(gzip.decompress(data) if packed else data)['rows']
+              roster=original_rows('monitor-price-expanded-roster-20261111.json.gz',392680,'e4081d6c52a3135d3da1bacb33636e2f8f71e2fa',True)
+              roster+=original_rows('monitor-price-feed55-approved-20261208.json',140176,'a364a18dbd2d41508aadf45aefeb79f958bfbb23')
+              originals={r['tourvisor_hotel_id']:r['posts']['telegram'] for r in roster}
+              need(len(roster)==len(originals)==1043 and groups['verified']<=originals.keys())
+              groups['direct']={tv for tv in groups['verified'] if tv not in hold and originals[tv]=='https://t.me/'+rows[tv][0]+'/'+str(rows[tv][1])}
+              groups['non_ad_original']=groups['verified']-groups['direct']
+              need(not groups['direct'].intersection(groups['additional']) and groups['native']<=groups['additional'])
+              groups['ad_receipts']=groups['direct']|groups['additional']
+              print('PRICE_VERIFIED_ROUTES',json.dumps({k:len(v) for k,v in groups.items()},sort_keys=True),flush=True)
               outcomes={k:Counter() for k in groups}
               for tv,v in rows.items():
                   c,n,p,b=v;o=posts.get((c,n))
