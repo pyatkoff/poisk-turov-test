@@ -7,7 +7,7 @@ on:
       - 'v2/data/collection-coverage-v1.php'
       - '.github/workflows/check-anytour-collection-coverage.yml'
   push:
-    branches: [main]
+    branches: [main, review/price21-collector-pilot-20261225]
     paths:
       - 'v2/data/collection-coverage-v1.php'
       - '.github/workflows/check-anytour-collection-coverage.yml'
@@ -46,7 +46,7 @@ jobs:
           echo ANYTOUR_COLLECTION_COVERAGE_TOOLING_OK
 
   production-coverage:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !(github.event_name == 'push' && github.ref == 'refs/heads/review/price21-collector-pilot-20261225')
     needs: syntax
     runs-on: ubuntu-latest
     steps:
@@ -83,3 +83,156 @@ jobs:
           remote_file='~/www/anytoour.ru/data/collection-coverage-v1.php'
           scp "${opts[@]}" v2/data/collection-coverage-v1.php "$remote:$remote_file"
           ssh "${opts[@]}" "$remote" "php \"\$HOME/www/anytoour.ru/data/collection-coverage-v1.php\" --limit='$LIMIT_VALUE'"
+
+  # One-off owner-approved 25 Dec dry-run. No production tasks or schedule
+  # are admitted by this branch. First transition only, no workflow replay.
+  price21-readonly:
+    if: >-
+      github.repository == 'pyatkoff/poisk-turov-test' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/review/price21-collector-pilot-20261225' &&
+      github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' &&
+      github.run_attempt == 1 &&
+      github.event.before == '05600be1629e65faadd0b84caf65fefcd66015a5' &&
+      github.event.after == github.sha
+    needs: syntax
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate exact read-only payload before loading credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]]
+          [[ "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/review/price21-collector-pilot-20261225' --jq .object.sha)" = "$GITHUB_SHA" ]]
+          printf '%s\n' \
+            '45e1e93bf37921a0dc174b982b194ce61ba2b2c39bb2cdf5a147e15f92e29431  v2/data/top500-price21-plan-v1.php' \
+            '2f4dad1c288720700504dc8fb2f18de2ef3e9357dcc55d37ddf8435013c00e16  v2/data/top500-price21-dry-run-v1.php' \
+            | sha256sum --check --strict -
+          php -l v2/data/top500-price21-dry-run-v1.php
+          php tests/top500-price21-plan-smoke.php
+          python3 - <<'PY_PAYLOAD'
+          from pathlib import Path
+          import os
+          root = Path('v2/data')
+          def strip(source, exact):
+              assert source.count(exact) == 1, exact
+              return source.replace(exact, '', 1)
+          plan = (root/'top500-price21-plan-v1.php').read_text()
+          diag = (root/'top500-price21-dry-run-v1.php').read_text()
+          for text in (plan,diag):
+              assert text.startswith('<?php\n')
+          plan=strip(strip(plan,'<?php\n'),'declare(strict_types=1);')
+          plan=strip(plan,"require_once __DIR__.'/top500-monthly-plan-v1.php';")
+          diag=strip(strip(diag,'<?php\n'),'declare(strict_types=1);')
+          diag=strip(strip(diag,"require_once __DIR__.'/top500-daily-collector-v1.php';"),
+                     "require_once __DIR__.'/top500-price21-plan-v1.php';")
+          # Execute the reviewed functions only; replace the file CLI entry
+          # with stdin-safe, bounded read-only transaction and terminal receipt.
+          marker="if(realpath($_SERVER['SCRIPT_FILENAME']??'')!==__FILE__)return;"
+          assert diag.count(marker)==1
+          diag=diag.split(marker)[0]
+          prelude=r'''<?php
+          declare(strict_types=1);
+          const PRICE21_DATA='/var/www/anytoour/data/www/anytoour.ru/data';
+          function price21_stop(string $reason):never {
+              echo 'TOP500_PRICE21_STOP ',json_encode(['reason'=>$reason,'at'=>gmdate('c')],JSON_THROW_ON_ERROR),"\n";
+              exit(2);
+          }
+          if(PHP_SAPI!=='cli'||realpath(PRICE21_DATA)!==PRICE21_DATA)price21_stop('unexpected_runtime');
+          foreach([
+              'top500-daily-collector-v1.php'=>'86ec5596b6d8335c8dd5e4071735651f8229bff28ce913683a737cf58a26e079',
+              'top500-monthly-plan-v1.php'=>'1846b44cf46fd9977566f665bb3b4f39cfa746f51f829c67e0107d713dc832f2'
+          ] as $name=>$digest){
+              $path=PRICE21_DATA.'/'.$name;
+              if(realpath($path)!==$path||!is_file($path)||hash_file('sha256',$path)!==$digest)
+                  price21_stop('installed_source_changed_'.$name);
+          }
+          $_SERVER['SCRIPT_FILENAME']='__price21_read_only_stdin__';
+          require_once PRICE21_DATA.'/top500-daily-collector-v1.php';
+          '''
+          tail=r'''
+          function price21_busy(PDO $pdo):bool {
+              $v=$pdo->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1') IS NOT NULL")->fetchColumn();
+              if(!in_array((string)$v,['0','1'],true))price21_stop('collector_lock_unreadable');
+              return (string)$v==='1';
+          }
+          try {
+              $pdo=v2_data_db();
+              $pdo->exec('SET SESSION max_statement_time=6');
+              // No advisory lock is acquired. Wait briefly for the current collector
+              // and require at least 150s to the next normal timer boundary.
+              $until=time()+45;
+              while(price21_busy($pdo)||time()%900>750){
+                  if(time()>=$until)price21_stop('no_idle_read_window');
+                  sleep(3);
+              }
+              $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+              $pdo->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
+              try {
+                  $result=top500_price21_compare($pdo);
+                  if(price21_busy($pdo))throw new RuntimeException('collector_became_active');
+              } finally {$pdo->exec('ROLLBACK');}
+              echo 'TOP500_PRICE21_DRY_RUN ',json_encode($result,JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),"\n";
+          }catch(Throwable $e){
+              $label=$e->getMessage();
+              if(!preg_match('/\A[a-z][a-z0-9_]{0,80}\z/D',$label))$label='read_only_query_failed';
+              price21_stop($label);
+          }
+          '''
+          Path(os.environ['RUNNER_TEMP']+'/price21-readonly.php').write_text(prelude+plan+diag+tail)
+          PY_PAYLOAD
+          php -l "$RUNNER_TEMP/price21-readonly.php"
+      - name: Prepare unchanged pinned server connection
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price21_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price21_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price21_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price21_key" >/dev/null
+          python3 - <<'PY_PIN'
+          import os,re,subprocess,base64,hashlib,pathlib
+          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER']
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35)
+          matches=[]
+          for line in scan.stdout.splitlines():
+              f=line.split()
+              if len(f)<3 or f[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
+          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/price21_known_hosts').write_text('\n'.join(matches)+'\n')
+          PY_PIN
+      - name: Run once on server via stdin, no file installation
+        env:
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/review/price21-collector-pilot-20261225' --jq .object.sha)" = "$GITHUB_SHA" ]]
+          opts=(-i "$RUNNER_TEMP/price21_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/price21_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
+          # Only approved PHP bytes are sent to stdin. No scp, no install,
+          # no provider requests, no post/price writes and no cron change.
+          timeout 205 ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/anytoour/data/www/anytoour.ru/data && /usr/bin/timeout 185 /usr/bin/php -d display_errors=0 -d log_errors=0 -d memory_limit=256M' < "$RUNNER_TEMP/price21-readonly.php"
+      - name: Remove local transient files
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/price21_key" "$RUNNER_TEMP/price21_known_hosts" "$RUNNER_TEMP/price21-readonly.php"
