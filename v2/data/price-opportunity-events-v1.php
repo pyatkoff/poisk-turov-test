@@ -54,3 +54,55 @@ function v2_price_event_hotel(array $dates,array $operators):?array{
     return ['kind'=>'hotel_multi_date_cluster','dates'=>$n,'dropping_dates'=>$drops,'operators'=>count($operators),
         'relative_index'=>$median,'cause'=>count($operators)>=2?'possible_hotel_pricing':'ambiguous_single_operator','publishable_cause'=>false];
 }
+
+
+/** Pure outbound-content gate. Historical observations remain internal watch
+ * signals. Only an independently checked exact, unexpired total quote can
+ * enter a review queue; this function NEVER sends/posts/books anything. */
+function v2_price_event_review_gate(array $event,array $quote,int $now):array {
+    $out=['state'=>'watch_only','publish'=>false,'send'=>false,'discount_claim'=>false];
+    $fp=(string)($event['segment_fingerprint']??'');
+    if(!preg_match('/\A[0-9a-f]{64}\z/D',$fp)||($quote['segment_fingerprint']??null)!==$fp)return $out+['reason'=>'segment_unconfirmed'];
+    if(($event['confirm_candidate']??false)!==true)return $out+['reason'=>'needs_two_low_searches'];
+    $checked=(int)($quote['checked_epoch']??0);$valid=(int)($quote['valid_until_epoch']??0);
+    $p=(float)($quote['total_rub']??0);$ref=(float)($event['baseline']??0);
+    if(($quote['available']??false)!==true||($quote['total_verified']??false)!==true
+        ||$checked<=0||$checked>$now||$now-$checked>1200||$valid<=$now
+        ||trim((string)($quote['receipt_id']??''))===''||!is_finite($p)||$p<=0)
+        return $out+['reason'=>'fresh_exact_total_required'];
+    // A package base price may not include fuel/taxes; never cross out a
+    // raw base-price historical minimum as if it were the same final total.
+    $basis=(string)($event['price_basis']??'');
+    $comparableTotal=$basis==='verified_total_rub'&&($quote['price_basis']??null)===$basis;
+    $material=$comparableTotal&&$ref>0&&$p/$ref<=.90&&$ref-$p>=5000;
+    $stableKey=hash('sha256','price-review-v1|'.$fp);
+    return ['state'=>'review_ready','publish'=>false,'send'=>false,'discount_claim'=>$material,
+        'reason'=>$material?'verified_total_drop':'verified_current_offer_no_historical_total_claim',
+        'subject_key'=>$stableKey,'checked_total_rub'=>$p,'receipt_id'=>$quote['receipt_id'],
+        'valid_until_epoch'=>min($valid,$checked+1200),'cause_proven'=>false];
+}
+
+/** No synthetic lead; no match unless customer has an active, explicit
+ * request for this hotel and comparable trip conditions. */
+function v2_price_event_manager_match(array $gate,array $offer,array $request,int $now):bool {
+    if(($gate['state']??'')!=='review_ready'||($gate['valid_until_epoch']??0)<=$now
+        ||($request['active']??false)!==true||trim((string)($request['conversation_id']??''))==='')return false;
+    foreach(['hotel_id','departure_id','adults','children_count','child_ages_signature','meal_id'] as $field)
+        if(!array_key_exists($field,$offer)||!array_key_exists($field,$request)||$offer[$field]!==$request[$field])return false;
+    $date=(string)($offer['departure_date']??'');
+    if(!preg_match('/\A\d{4}-\d{2}-\d{2}\z/D',$date)||!isset($request['date_from'],$request['date_to'])||$date<$request['date_from']||$date>$request['date_to'])return false;
+    $nights=(int)($offer['nights']??0);
+    if($nights<=0||$nights<(int)($request['nights_from']??0)||$nights>(int)($request['nights_to']??0))return false;
+    $budget=(float)($request['budget_rub']??0);
+    return $budget>0&&(float)$gate['checked_total_rub']<=$budget;
+}
+
+/** One event per active episode; a distinct receipt alone never re-notifies.
+ * A subsequent material drop or closed episode permits another review. */
+function v2_price_event_review_due(array $gate,?array $previous,int $now):bool {
+    if(($gate['state']??'')!=='review_ready'||($gate['valid_until_epoch']??0)<=$now)return false;
+    if(!$previous||($previous['subject_key']??null)!==($gate['subject_key']??null))return true;
+    if(($previous['state']??null)==='closed')return true;
+    $was=(float)($previous['checked_total_rub']??0);$nowPrice=(float)$gate['checked_total_rub'];
+    return $was>0&&$nowPrice<=$was*.95&&$was-$nowPrice>=5000;
+}
