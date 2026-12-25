@@ -44,7 +44,7 @@ function price21_live_once(string $data):void {
     if(PHP_SAPI!=='cli'||realpath($data)!==$data)throw new RuntimeException('unexpected_runtime');
     $dir=dirname($data,3).'/hotel-price-monitor';
     if(realpath($dir)!==$dir||!is_dir($dir)||(fileperms($dir)&077)!==0)throw new RuntimeException('timer_directory_unavailable');
-    $pdo=v2_data_db();top500_price21_read_limit($pdo);
+    $pdo=null;
     $lock=price21_existing_lock($dir.'/timer.lock');$slot=0;$sql=false;$reserved=false;
     $until=time()+4500;$authorizedAt=gmdate('c');
     echo 'TOP500_PRICE21_PILOT_WAIT ',json_encode(['at'=>$authorizedAt,'wait_max_seconds'=>4500,'max_starts'=>100]),"\n";
@@ -67,8 +67,9 @@ function price21_live_once(string $data):void {
                 if($journal)fclose($journal);flock($lock,LOCK_UN);sleep(2);continue;
             }
             fclose($journal);
+            $pdo=v2_data_db();top500_price21_read_limit($pdo);
             $sql=(int)$pdo->query("SELECT GET_LOCK('anytour_top500_monthly_v1',0)")->fetchColumn()===1;
-            if(!$sql){flock($lock,LOCK_UN);sleep(2);continue;}
+            if(!$sql)throw new RuntimeException('collector_busy_at_reserved_slot');
             $slot=$next;break;
         }
         if(!$slot||!$sql)throw new RuntimeException('no_native_slot_available');
