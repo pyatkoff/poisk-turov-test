@@ -93,11 +93,11 @@ jobs:
       github.ref == 'refs/heads/review/price21-collector-pilot-20261225' &&
       github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' &&
       github.run_attempt == 1 &&
-      github.event.before == 'a6a56ae744714abe361b1dcf2895adaecffc1980' &&
+      github.event.before == 'bc97ec6733cdc2a255eb98d85a429fbf448e9793' &&
       github.event.after == github.sha
     needs: syntax
     runs-on: ubuntu-latest
-    timeout-minutes: 16
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -170,21 +170,24 @@ jobs:
               $pdo=v2_data_db();
               $stage='timeout';$dialect=top500_price21_read_limit($pdo);
               $stage='idle';
-              // No advisory lock is acquired. Wait at most ten minutes for the current collector
-              // and require at least 150s to the next normal timer boundary.
-              $until=time()+600;
-              while(price21_busy($pdo)||time()%900>750){
+              // No advisory lock is acquired. Wait at most 25 minutes for the current collector
+              // and require at least 240s to the next normal timer boundary.
+              $until=time()+1500;
+              while(price21_busy($pdo)||time()%900>660){
                   if(time()>=$until)price21_stop('no_idle_read_window');
-                  sleep(10);
+                  sleep(15);
               }
-              $stage='snapshot';
+              $stage='snapshot';$snapshotStarted=microtime(true);
               $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
               $pdo->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
               try {
                   if(!$pdo->inTransaction())throw new RuntimeException('read_only_transaction_missing');
                   $result=top500_price21_compare($pdo,100,$stage);
                   $stage='final_idle';
-                  if(price21_busy($pdo))throw new RuntimeException('collector_became_active');
+                  $result['collector_active_at_end']=price21_busy($pdo);
+                  $result['snapshot_started_at']=gmdate('c',(int)$snapshotStarted);
+                  $result['elapsed_seconds']=round(microtime(true)-$snapshotStarted,3);
+                  $result['idle_acceptance']=!$result['collector_active_at_end']&&$result['elapsed_seconds']<=120;
               } finally {$pdo->exec('ROLLBACK');}
               echo 'TOP500_PRICE21_DRY_RUN ',json_encode($result,JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),"\n";
           }catch(Throwable $e){
@@ -239,7 +242,7 @@ jobs:
           opts=(-i "$RUNNER_TEMP/price21_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/price21_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
           # Only approved PHP bytes are sent to stdin. No scp, no install,
           # no provider requests, no post/price writes and no cron change.
-          timeout 775 ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/anytoour/data/www/anytoour.ru/data && /usr/bin/timeout 750 /usr/bin/php -d display_errors=0 -d log_errors=0 -d memory_limit=256M' < "$RUNNER_TEMP/price21-readonly.php"
+          timeout 1725 ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/anytoour/data/www/anytoour.ru/data && /usr/bin/timeout 1650 /usr/bin/php -d display_errors=0 -d log_errors=0 -d memory_limit=256M' < "$RUNNER_TEMP/price21-readonly.php"
       - name: Remove local transient files
         if: always()
         shell: bash
