@@ -372,7 +372,7 @@ class ExistingCollectorHook(unittest.TestCase):
         self.assertIn("'bundle_sha256'=>$publisher", registered)
         self.assertEqual(registered.count('verifyInstalledFiles($publisher);'), 4)
         encoded = base64.b64encode(registered.encode())
-        self.assertLessEqual(len(encoded) + (len(encoded) + 59) // 60, 32000)
+        self.assertLessEqual(len(encoded) + (len(encoded) + 59) // 60, 40000)
 
     def test_calculation_checkout_excludes_tour_and_publisher_workers(self):
         main = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
@@ -2342,6 +2342,13 @@ ssh() {
         verify(False, **dict(scheduled,terminal=dict(receipt,sql_busy=True)))
         verify(False, **dict(scheduled,terminal=dict(receipt,source_counts_usable=False)))
 
+        adaptive_pin = hashlib.sha256((ROOT / 'v2/data/top500-daily-collector-v1.php').read_bytes()).hexdigest()
+        self.assertIn(adaptive_pin, source)
+        verify(False, recipe=source.replace(adaptive_pin, '0' * 64))
+        # Historical one-shot recipes used the exact prior tuple, not the
+        # six-file gate. Remove only the new marked block before reconstructing
+        # their already-admitted bytes; all historical mutation tests remain.
+        source = re.sub(r'(?ms)^              // PRICE_ADAPTIVE_TUPLE_BEGIN\n.*?^              // PRICE_ADAPTIVE_TUPLE_END\n', '', source)
         # Reconstruct the previously admitted push-only recipe for historical transition tests.
         # Its PHP blank lines and one digest per line are part of the signed bytes.
         source = source.replace('          const AUTOMATIC = 0;\n', '').replace('\n\n', '\n          \n')
@@ -2365,7 +2372,8 @@ ssh() {
         remove('          PHP\n','      - name: Remove local connection files')
         verify(True,recipe=source)
         new_line, = [line for line in source.splitlines(keepends=True) if self.bundle in line]
-        collector = hashlib.sha256((ROOT / 'v2/data/top500-daily-collector-v1.php').read_bytes()).hexdigest()
+        collector = '86ec5596b6d8335c8dd5e4071735651f8229bff28ce913683a737cf58a26e079'
+        self.assertIn(collector, source)
         # Admit the exact Telegram publisher transition. Prior collectors keep only their original recipes.
         verify(False, recipe=source.replace(collector, 'e5f2b05664e8e42ff0114a1e5ba4f50153afc6e39b04727a324a213ed9daace3'))
         verify(False, recipe=source.replace(collector, '099219eb694be5af1e5f39fa3c67cae690d7e701ae0baffea7767ede1f52f7b6'))

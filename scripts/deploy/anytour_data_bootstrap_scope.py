@@ -127,6 +127,45 @@ TELEGRAM_RELEASE = COVERAGE_RELEASE | (CORE_RELEASE - {
 COVERAGE_MODES = ('hotel-offers-coverage-update', 'hotel-offers-coverage-rollback')
 
 
+ADAPTIVE_MODES = ('hotel-offers-adaptive-install', 'hotel-offers-adaptive-rollback')
+ADAPTIVE_BUNDLE = '54e200a3edb6a8efc9c8f532ef573c63dd649d0a52c12852093e5963c549f78f'
+ADAPTIVE_RELEASE = {
+    'v2/data/top500-price21-plan-v1.php',
+    'v2/data/top500-price-adaptive-v1.php',
+    'v2/data/top500-price-raw-rank-v1.php',
+    'v2/data/top500-price-runtime-v1.php',
+    'v2/data/top500-monthly-plan-v1.php',
+    'v2/data/top500-daily-collector-v1.php',
+    'tests/top500-monthly-execution-smoke.php',
+    'tests/top500-monthly-plan-smoke.php',
+    'tests/top500-price-adaptive-smoke.php',
+    'tests/top500-price-raw-rank-smoke.php',
+    'tests/top500-price-runtime-smoke.php',
+    'tests/top500-price21-plan-smoke.php',
+    'scripts/deploy/switch_price_adaptive.php',
+    'tests/price_adaptive_delivery_test.py',
+    'tests/hotel-coverage-smoke.php',
+    'tests/fixtures/price-coverage-legacy/top500-daily-collector-v1.php.txt',
+    'tests/fixtures/price-coverage-legacy/top500-monthly-plan-v1.php.txt',
+    'tests/hotel_coverage_release_test.py',
+    '.github/workflows/bootstrap-anytour-data.yml',
+    '.github/workflows/price-native-observer-2115.yml',
+    '.github/workflows/collect-anytour-tours.yml',
+    'scripts/deploy/anytour_data_bootstrap_scope.py',
+    'scripts/deploy/deliver_hotel_offers.py',
+    'tests/anytour_data_bootstrap_delivery_test.py',
+    'tests/monitor_price_hook_workflow_test.py',
+}
+ADAPTIVE_UNIQUE = {
+    'v2/data/top500-price21-plan-v1.php',
+    'v2/data/top500-price-adaptive-v1.php',
+    'v2/data/top500-price-raw-rank-v1.php',
+    'v2/data/top500-price-runtime-v1.php',
+    'scripts/deploy/switch_price_adaptive.php',
+    'tests/price_adaptive_delivery_test.py',
+}
+
+
 class ScopeError(ValueError):
     pass
 
@@ -175,6 +214,10 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
     deleted = checked_paths(deleted_paths)
     need(bool(changed), 'empty_change_set')
     need(deleted <= changed, 'inconsistent_deleted_paths')
+    if changed & ADAPTIVE_UNIQUE:
+        need(changed==ADAPTIVE_RELEASE and not deleted, 'mixed_adaptive_release')
+        return {'mode':'validate-only','reason':'adaptive_requires_exact_reviewed_dispatch',
+                'changed_paths':len(changed),'deleted_paths':0}
     if changed == TELEGRAM_RELEASE and not deleted:
         return {'mode':'validate-only', 'reason':'telegram_requires_two_reviewed_switches',
                 'changed_paths':len(changed), 'deleted_paths':0}
@@ -237,6 +280,10 @@ def inspect_scope(event_name, event, source_sha, repo=Path('.')):
         inputs = event.get('inputs', {}) if isinstance(event, dict) else None
         need(isinstance(inputs, dict), 'invalid_dispatch')
         action = inputs.get('operation','bootstrap')
+        if action in ADAPTIVE_MODES:
+            need(inputs.get('core_sha256')==ADAPTIVE_BUNDLE
+                 and checked_sha(inputs.get('reviewed_sha'))==source_sha, 'unreviewed_adaptive_release')
+            return {'mode':action,'reason':'operator_action','changed_paths':0,'deleted_paths':0}
         if action in COVERAGE_MODES or action == WINDOW_AUDIT:
             pin = inputs.get('core_sha256')
             need(isinstance(pin, str) and re.fullmatch('[a-f0-9]{64}',pin)
