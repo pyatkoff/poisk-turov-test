@@ -13,7 +13,7 @@ permissions:
 jobs:
   native:
     if: >-
-      (github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '0ec83c14fea45161a30ce396a9926c59e7641e84') ||
+      (github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '19fffb2c1f20b00e486846ca721a742ea85e3f27') ||
       (github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' &&
        github.event_name == 'workflow_run' && github.run_attempt == 1 &&
        github.event.workflow_run.workflow_id == 346423759 &&
@@ -30,7 +30,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          slot=1798308900
+          slot=1798316100
           if [[ "$GITHUB_EVENT_NAME" = workflow_run ]]; then
             repo=pyatkoff/poisk-turov-test
             [[ "$GITHUB_REPOSITORY" = "$repo" && "$GITHUB_REF" = refs/heads/main &&
@@ -108,7 +108,7 @@ jobs:
           <?php
           declare(strict_types=1);
 
-          const SLOT = 1798308900;
+          const SLOT = 1798316100;
           const AUTOMATIC = 0;
           const HORIZON = 1860;
           const DATA = '/var/www/anytoour/data/www/anytoour.ru/data';
@@ -142,6 +142,7 @@ jobs:
                       '88fa1453c13f787a9aef6a5ddb98bb7d6cc4747de0ef619b1a02f55f538d55a6', '9aa376c25ac14076269d1bc759f72f33835cff3dae458f75694631ece484305d', 'c42e4b83f416320e997134d6d73d23810e64666a6e56784231f948a11bcb6717',
                       '4317501de9d6ec7f99397beec1482671e832cf75530cef34a079ad07b67dee4a', '925829465c37d2d2dbb11e93b9b3073b4cfaf8389cb9913896f66bfcc587b403', '92b4f142e4d06f82928cd5c9e2357c2df74a32132fa70453fb5b6eb3d873cbac',
                       '7f5704d1598755a962438b26d8a03f475673770177e520290ec60f9d127553b2',
+                      'd445e9431b2e898caa479b92c839e6487063f8925d1427bbaf8cad30658b69fc',
                       'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5', '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226', '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
                       '7d2cfb9817073e29fd6fe6df2db1d30eab8704338659c9fbef88d3b837cd56e5', '6524f98cc24e10124dd59abc45e49cd6aa8bd543dfc5846f0010b39d82e376cd', '1110931e399e137a6dca721d6812811ad19245492a730599199cb58151edd80d',
                       '0e6e88cb74051888fa82e64939e7ab7c921c5664c637e6d2e31e2618700fcfbe', '11c828a299511ae5c7eed277485f5ccb7dbf5e701a574869c11c91c90471fd29', 'dc55e0ab63a097756d30822209691e0a5801f8bc38ecd631dacad907265f9c8d',
