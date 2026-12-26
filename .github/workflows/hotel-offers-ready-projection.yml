@@ -1,0 +1,29 @@
+name: Hotel offer READY projection
+on:
+  pull_request:
+    paths:
+      - 'v2/data/hotel-offers-ready-v2.php'
+      - 'v2/data/hotel-offers-v1.php'
+      - 'tests/hotel_offers_ready_projection_test.php'
+      - '.github/workflows/hotel-offers-ready-projection.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'v2/data/hotel-offers-ready-v2.php'
+      - 'v2/data/hotel-offers-v1.php'
+      - 'tests/hotel_offers_ready_projection_test.php'
+      - '.github/workflows/hotel-offers-ready-projection.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Validate isolated READY projection
+        run: |
+          php -l v2/data/hotel-offers-ready-v2.php
+          php -l v2/data/hotel-offers-v1.php
+          php tests/hotel_offers_ready_projection_test.php
