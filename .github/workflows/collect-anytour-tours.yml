@@ -1053,19 +1053,47 @@ jobs:
             -o "UserKnownHostsFile=$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15)
           hook=/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php
           # Never wait while holding the journal. A later publisher invalidates the old receipt.
+          # Only the delayed check of an already accepted receipt may cross one
+          # fast-forward or merge on main. Keep all execution jobs byte-identical.
+          repo=pyatkoff/poisk-turov-test
+          main_tip() { gh api "repos/$repo/git/ref/heads/main" --jq .object.sha; }
+          verification_context() {
+            gh api -H 'Accept: application/vnd.github.raw+json' "repos/$repo/contents/.github/workflows/collect-anytour-tours.yml?ref=$1" |
+              python3 -I -B -c '
+          import hashlib,re,sys
+          data=sys.stdin.buffer.read(200001)
+          if not data or len(data)>200000: sys.exit(1)
+          head,rest=data.split(b"\n  validate:\n")
+          validation,execution=rest.split(b"\n  collect-production:\n")
+          if (not head.startswith(b"name: Collect AnyTour tour observations\n")
+              or re.search(rb"(?m)^[^ \n#]|^  [^ \n#]",validation)
+              or execution.count(b"\n  telegram-verification:\n")!=1): sys.exit(1)
+          print(hashlib.sha256(head).hexdigest()+hashlib.sha256(execution).hexdigest())'
+          }
+          verified_once=false
           for delay in 0 330; do
             sleep "$delay"
-            [[ "$(gh api repos/pyatkoff/poisk-turov-test/git/ref/heads/main --jq .object.sha)" == "$GITHUB_SHA" ]]
+            tip="$(main_tip)"
+            if [[ "$tip" != "$GITHUB_SHA" ]]; then
+              [[ "$delay" == 330 && "$verified_once" == true && "$tip" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+              gh api "repos/$repo/git/commits/$tip" | jq -e --arg old "$GITHUB_SHA" --arg tip "$tip" '
+                .sha==$tip and .parents[0].sha==$old and ((.parents|length)==1 or (.parents|length)==2)' >/dev/null
+              initial="$(verification_context "$GITHUB_SHA")"
+              latest="$(verification_context "$tip")"
+              [[ "$initial" =~ ^[0-9a-f]{128}$ && "$initial" == "$latest" ]]
+              [[ "$(main_tip)" == "$tip" ]]
+            fi
             result="$(ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "test -f $hook && test ! -L $hook && test \"\$(sha256sum $hook | cut -d' ' -f1)\" = '$VERIFY_BUNDLE' && /usr/bin/php $hook --verify-telegram '$RECEIPT'" </dev/null)"
             [[ "$result" == MONITOR_POST_FEED_RESULT=* && "$result" != *$'\n'* ]]
             record="${result#MONITOR_POST_FEED_RESULT=}"
             jq -e --arg receipt "$RECEIPT" '
               .ok == true and .mode == "telegram_verification" and .receipt_sha256 == $receipt and
               .new_posts == 0 and .supplier_calls == 0 and .site_writes == 0 and
-              (.telegram_verification.pending|type) == "number" and
-              (has("telegram_ads") == false or (.telegram_ads.pending|type) == "number")' <<< "$record" >/dev/null
+              (.telegram_verification.pending | type=="number" and .>=0 and .<=1043 and .==floor) and
+              (has("telegram_ads") == false or (.telegram_ads.pending | type=="number" and .>=0 and .<=756 and .==floor))' <<< "$record" >/dev/null
             printf 'PRICE_TELEGRAM_VERIFIED %s\n' "$(jq -c '{receipt_sha256,telegram_verification,telegram_ads}' <<< "$record")"
             if jq -e '.telegram_verification.pending == 0 and (.telegram_ads.pending // 0) == 0' <<< "$record" >/dev/null; then break; fi
+            verified_once=true
           done
       - name: Remove verification connection files
         if: always()
