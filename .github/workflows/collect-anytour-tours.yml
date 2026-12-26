@@ -610,7 +610,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: 1a37b62f3ff1e1372467f479d83edc6116ab4f0d
+          ref: d5c1e0202c317301efa8b1f7397319258e330c5f
           path: hotel-price-publisher
           persist-credentials: false
       - name: Validate PRICE receipt, calculations and publisher
@@ -859,7 +859,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: 1a37b62f3ff1e1372467f479d83edc6116ab4f0d
+          ref: d5c1e0202c317301efa8b1f7397319258e330c5f
           path: hotel-price-publisher
           sparse-checkout-cone-mode: false
           sparse-checkout: |
