@@ -399,6 +399,8 @@ class BootstrapScopeTest(unittest.TestCase):
             inputs={'operation':'price-vitrine-shadow-install','reviewed_sha':head,'core_sha256':'a'*64}
             self.assertEqual(scope.inspect_scope('workflow_dispatch',{'inputs':inputs},head,repo)['mode'],'price-vitrine-shadow-install')
             self.assertEqual(scope.inspect_scope('workflow_dispatch',{'inputs':dict(inputs,operation='price-vitrine-shadow-update')},head,repo)['mode'],'price-vitrine-shadow-update')
+            self.assertEqual(scope.inspect_scope('workflow_dispatch',{'inputs':dict(inputs,operation='price-vitrine-shadow-schedule')},head,repo)['mode'],'price-vitrine-shadow-schedule')
+            self.assertEqual(scope.inspect_scope('workflow_dispatch',{'inputs':dict(inputs,operation='price-vitrine-shadow-expand')},head,repo)['mode'],'price-vitrine-shadow-expand')
             for invalid in [dict(inputs,reviewed_sha='f'*40),dict(inputs,core_sha256='bad'),dict(inputs,core_sha256='')]:
                 with self.assertRaises(scope.ScopeError):
                     scope.inspect_scope('workflow_dispatch',{'inputs':invalid},head,repo)

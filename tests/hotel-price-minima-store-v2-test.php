@@ -20,5 +20,7 @@ $wrong=$entry;$wrong['minimum']['price']=1;bad(fn()=>hpm2_rows($ids,[106=>$wrong
 $manifest=realpath(__DIR__.'/../v2/data/hotel-price-minima-roster-v2.json');
 yes(count(hpm2_scoped_roster($manifest,'base'))===1000);
 yes(count(hpm2_scoped_roster($manifest,'base+feed55'))===1043);
-bad(fn()=>hpm2_scoped_roster($manifest,'all'));
-echo "13 materialized-vitrine row and roster checks passed\n";
+yes(count(hpm2_scoped_roster($manifest,'all'))===1589);
+yes(!array_diff(hpm2_scoped_roster($manifest,'base+feed55'),hpm2_scoped_roster($manifest,'all')));
+bad(fn()=>hpm2_scoped_roster($manifest,'other'));
+echo "15 materialized-vitrine row and roster checks passed\n";

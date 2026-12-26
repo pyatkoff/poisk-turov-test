@@ -308,7 +308,7 @@ def inspect_scope(event_name, event, source_sha, repo=Path('.')):
         inputs = event.get('inputs', {}) if isinstance(event, dict) else None
         need(isinstance(inputs, dict), 'invalid_dispatch')
         action = inputs.get('operation','bootstrap')
-        if action in ('price-vitrine-shadow-install','price-vitrine-shadow-update'):
+        if action in ('price-vitrine-shadow-install','price-vitrine-shadow-update','price-vitrine-shadow-schedule','price-vitrine-shadow-expand'):
             pin=inputs.get('core_sha256')
             need(isinstance(pin,str) and re.fullmatch('[a-f0-9]{64}',pin)
                  and checked_sha(inputs.get('reviewed_sha'))==source_sha, 'unreviewed_vitrine_release')
