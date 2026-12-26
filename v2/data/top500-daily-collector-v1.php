@@ -617,7 +617,8 @@ try {
             $recovery = [];
             fwrite(STDERR,"TOP500_RECOVERY_UNAVAILABLE\n");
         }
-        $passTargets=$runtimePrice!==null&&$runtimePrice['mode']==='adaptive'?$runtimePrice['selected']:
+        $passTargets=$runtimePrice!==null&&$runtimePrice['mode']==='adaptive'?
+            v2_top500_adaptive_coverage_pass($runtimePrice['selected'],$executionTargets,$budget,$catalogueGaps,$signals,$recovery,$attempts):
             top500_coverage_pass($executionTargets,$packedGaps,$budget,$gapReserve,$onlyMonth,$onlyCountry,$catalogueGaps,$signals,$recovery);
     } else {
         $passTargets = v2_seasonal_gap_pass_targets(
@@ -662,7 +663,8 @@ try {
         $lane=null;
         if($measureLanes){
             $lane=str_starts_with($target['target_key'],'single:')?'single':
-                ($searchId!==null?'retained':($target['_adaptive_lane']??($runtimePrice['mode']==='rollback'?'rollback':'other')));
+                ($searchId!==null?'retained':(($target['_adaptive_lane']??null)==='monitor'?'monitor_'.($target['_adaptive_monitor']??'unclassified'):
+                 ($target['_adaptive_lane']??($runtimePrice['mode']==='rollback'?'rollback':'other'))));
             $laneActual[$lane]??=['requests'=>0,'new_start_attempts'=>0,'resumes'=>0,'complete'=>0,'partial'=>0,'failed'=>0,'returned_hotel_rows'=>0,'observations_written'=>0];
             ++$laneActual[$lane]['requests'];
             if($searchId!==null)++$laneActual[$lane]['resumes'];

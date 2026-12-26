@@ -64,3 +64,68 @@ $activeDepth=$attempt($depth[0],4,'started',8877);
 $protectedDepth=v2_top500_adaptive_dual_plan($legacy,[$activeDepth],$todayHistory,$signal,$now,20);
 apcheck($protectedDepth['lanes']['retained']===1&&$protectedDepth['lanes']['depth']===0&&$protectedDepth['breadth_protected_cells']>0,'active depth protects breadth');
 echo "PRICE_ADAPTIVE_DUAL_MASK_OK broad fresh not deep fresh, depth refresh idempotent, both in-flight scopes protected\n";
+
+/* Regression: a permanent stream of unknown near dates must not consume
+ * the complete far reserve. Shift the horizon, keep age, add new near scopes. */
+$seenFar=[];$farAges=[];
+for($cycle=0;$cycle<4;++$cycle){
+    $rotation=[];
+    for($i=0;$i<140;$i++){
+        $g=apt($i+1000+$cycle*200,1+($i%3),0,false);
+        $g['_age']=0;$rotation[]=$g;
+    }
+    for($i=0;$i<40;$i++){
+        $g=apt($i+3000,1+($i%3),3+($i%6),true);
+        $g['_age']=$farAges[$i]??1000;
+        foreach(['date_from','date_to'] as $field)$g[$field]=(new DateTimeImmutable($g[$field]))->modify("+$cycle day")->format('Y-m-d');
+        $rotation[]=$g;
+    }
+    $p=v2_top500_adaptive_select($rotation,[],[],100,null,3600*(100+$cycle));
+    $actualFar=count(array_filter($p['targets'],fn($g)=>($g['_adaptive_lane']??'')==='monitor'&&($g['_price21_window']??0)>1));
+    apcheck($actualFar>=7,'independent far reserve with permanent unknown-near stream');
+    apcheck($p['monitor_far']===$actualFar,'far plan counter separate from unknown near');
+    foreach($p['targets'] as $g)if(($g['_adaptive_monitor']??'')==='far'){
+        $i=(int)substr($g['target_key'],strlen('monthly:fixture:'))-3000;
+        $farAges[$i]=3600*(100+$cycle);$seenFar[$i]=true;
+    }
+}
+apcheck(count($seenFar)>=24,'far windows rotate across multiple shifted horizons');
+echo "PRICE_ADAPTIVE_FAR_ROTATION_OK\n";
+
+/* Regression through the actual final single insertion. Older failed group
+ * has a different key; matching hotel and route/date—not its sibling—win. */
+$fixture=[];
+for($i=0;$i<145;$i++)$fixture[]=apt($i+5000,1,$i<120?0:4,true);
+$fixture[0]['resume_search_id']=99;$fixture[0]['resume_attempt_id']=7;
+$base=v2_top500_adaptive_select($fixture,[],[],100);
+$selected=v2_top500_price21_execution_targets($base['targets']);
+$due=v2_top500_price21_execution_targets($fixture);
+$recoveryTarget=$fixture[110];$hintTarget=$fixture[111];$missing=[];
+foreach(array_merge($recoveryTarget['hotel_ids'],$hintTarget['hotel_ids']) as $id)$missing[$id]=true;
+$expiredKey='monthly:old-group';
+$expired=[['target_key'=>$expiredKey,'departure_id'=>1,'country_id'=>1,'hotel_ids_json'=>json_encode([$recoveryTarget['hotel_ids'][0]]),
+    'date_from'=>$recoveryTarget['date_from'],'date_to'=>$recoveryTarget['date_to']]];
+$hints=[];foreach($hintTarget['hotel_ids'] as $id)$hints[$id]=[$hintTarget['date_from']=>'2026-12-24'];
+$next=v2_top500_adaptive_coverage_pass($selected,$due,100,$missing,$hints,[$expiredKey=>true],$expired);
+apcheck($next[0]['resume_search_id']===99,'coverage retains pending physical search first');
+apcheck($next[1]['target_key']===$recoveryTarget['target_key']&&$next[1]['_adaptive_lane']==='recovery','rekeyed expired group prioritized by exact overlapping prior scope');
+apcheck($next[2]['target_key']===$hintTarget['target_key'],'historically productive dates prioritized');
+apcheck(count($next)===100,'no extra provider starts');
+$keys=array_fill_keys(array_column($next,'target_key'),true);
+foreach($selected as $g)if(($g['_adaptive_lane']??'')!=='breadth')apcheck(isset($keys[$g['target_key']]),'all retained/depth/monitor preserved');
+apcheck(count($keys)===count($next),'no duplicate physical targets in group recovery');
+apcheck(v2_top500_adaptive_coverage_pass($selected,$due,100,[],[],[],[])===$selected,'unchanged plan when gaps absent');
+$collectorSource=file_get_contents(__DIR__.'/../v2/data/top500-daily-collector-v1.php');
+$singleStart=strpos($collectorSource,'function top500_with_singles(');$singleEnd=strpos($collectorSource,'function top500_single_rows(',$singleStart);
+apcheck($singleStart!==false&&$singleEnd!==false,'actual final single insertion entrypoint');
+eval(substr($collectorSource,$singleStart,$singleEnd-$singleStart));
+$singles=[];for($i=0;$i<10;$i++)$singles[]=array_replace(apt($i+9000),['target_key'=>'single:fixture:'.$i]);
+$final=top500_with_singles($next,$singles,100);
+apcheck(count($final)===100&&$final[0]['resume_search_id']===99,'single insertion respects total and retained');
+apcheck(count(array_filter($final,fn($g)=>($g['_adaptive_lane']??'')==='recovery'))===2,'known grouped recovery survives ten singles');
+apcheck(count(array_filter($final,fn($g)=>($g['_adaptive_monitor']??'')==='far'))>0,'far reserve survives final single allocation');
+apcheck(str_contains($collectorSource,'v2_top500_adaptive_coverage_pass($runtimePrice'), 'real collector calls new coverage pass');
+$wrong=$expired;$wrong[0]['country_id']=2;
+$negative=v2_top500_adaptive_coverage_pass($selected,$due,100,$missing,$hints,[$expiredKey=>true],$wrong);
+apcheck($negative[1]['target_key']===$hintTarget['target_key'],'unrelated route cannot confer expired boost');
+echo "PRICE_ADAPTIVE_GROUP_RECOVERY_OK\n";

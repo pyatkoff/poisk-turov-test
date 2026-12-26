@@ -88,22 +88,39 @@ function v2_top500_adaptive_select(array $targets,array $signal,array $history,i
             $used[$t['_adaptive_parent']]=true;$selected[]=$t;++$count;
         }
     }
-    // Reserve monitoring against far/unknown starvation. Oldest first,
-    // preferring unknown and later windows on ties; a subsequent due pass
-    // rotates because exact target attempts advance age independently.
-    $monitor=array_values(array_filter($due,fn($t)=>!isset($used[$t['target_key']])&&(($t['_price21_window']??0)>1||!($t['_price21_known']??false))));
-    // Deterministic rotating tie-break among never-searched/equally stale scopes.
+    // Two independently protected monitor pools: unknown near dates cannot
+    // consume the entire far-calendar reserve. Oldest first, route round-robin.
+    $monitorFar=$monitorNear=[];
+    foreach($due as $t){
+        if(isset($used[$t['target_key']]))continue;
+        if(($t['_price21_window']??0)>1)$monitorFar[]=$t;
+        elseif(!($t['_price21_known']??false))$monitorNear[]=$t;
+    }
     $tie=static fn($t)=>$rotationEpoch?hash('sha256',intdiv($rotationEpoch,3600).':'.$t['target_key']):sprintf('%06d:%010d',999-($t['_price21_window']??0),$t['_order']);
-    usort($monitor,static fn($a,$b)=>[$a['_age'],($a['_price21_known']??false),$tie($a)]
-        <=>[$b['_age'],($b['_price21_known']??false),$tie($b)]);
-    $monitorRoutes=[];
-    foreach($monitor as $t)$monitorRoutes[$t['departure_id'].':'.$t['country_id']][]=$t;
-    $monitor=[];$rounds=$monitorRoutes?max(array_map('count',$monitorRoutes)):0;
-    for($i=0;$i<$rounds;++$i)foreach($monitorRoutes as $route)if(isset($route[$i]))$monitor[]=$route[$i];
-    $count=0;
-    foreach($monitor as $t){if($count>=$quota['monitor'])break;
-        if(!v2_top500_adaptive_reserve($reserved,$t))continue;
-        $used[$t['target_key']]=true;$selected[]=array_replace($t,['_adaptive_lane'=>'monitor','_adaptive_parent'=>$t['target_key']]);++$count;}
+    $interleave=static function(array $pool)use($tie):array{
+        usort($pool,static fn($a,$b)=>[$a['_age'],$tie($a)]<=>[$b['_age'],$tie($b)]);
+        $routes=[];foreach($pool as $t)$routes[$t['departure_id'].':'.$t['country_id']][]=$t;
+        $out=[];$rounds=$routes?max(array_map('count',$routes)):0;
+        for($i=0;$i<$rounds;++$i)foreach($routes as $route)if(isset($route[$i]))$out[]=$route[$i];
+        return $out;
+    };
+    $monitorFar=$interleave($monitorFar);$monitorNear=$interleave($monitorNear);
+    $monitorCount=0;$farCount=0;
+    $takeMonitor=static function(array $pool,int $limit,string $kind)use(&$monitorCount,&$farCount,&$selected,&$used,&$reserved):void{
+        $n=0;
+        foreach($pool as $t){
+            if($n>=$limit)break;
+            if(isset($used[$t['target_key']])||!v2_top500_adaptive_reserve($reserved,$t))continue;
+            $used[$t['target_key']]=true;$selected[]=array_replace($t,['_adaptive_lane'=>'monitor',
+                '_adaptive_parent'=>$t['target_key'],'_adaptive_monitor'=>$kind]);++$n;++$monitorCount;
+            if($kind==='far')++$farCount;
+        }
+    };
+    $farQuota=(int)ceil($quota['monitor']/2);
+    $takeMonitor($monitorFar,$farQuota,'far');
+    $takeMonitor($monitorNear,$quota['monitor']-$farQuota,'near_unknown');
+    $takeMonitor($monitorFar,$quota['monitor']-$monitorCount,'far');
+    $takeMonitor($monitorNear,$quota['monitor']-$monitorCount,'near_unknown');
     // Breadth inherits the chronological/price-cohort/route ordering; unused
     // allocations are borrowed rather than wasting quota.
     foreach($due as $key=>$t){if(count($selected)>=$budget)break;if(isset($used[$key])||!v2_top500_adaptive_reserve($reserved,$t))continue;
@@ -111,7 +128,7 @@ function v2_top500_adaptive_select(array $targets,array $signal,array $history,i
     $lanes=['retained'=>0,'depth'=>0,'monitor'=>0,'breadth'=>0];$cells=0;
     foreach($selected as $t){++$lanes[$t['_adaptive_lane']];$cells+=count($t['hotel_ids'])*((new DateTimeImmutable($t['date_from']))->diff(new DateTimeImmutable($t['date_to']))->days+1);}
     return ['targets'=>$selected,'lanes'=>$lanes,'quota'=>$quota,'requested_cells'=>$cells,'budget'=>$budget,
-        'unselected_parents'=>count($due)-count(array_intersect_key($due,$used)),'policy'=>$independentDepth===null?'adaptive_60_25_15_candidate':'adaptive_dual_mask_candidate'];
+        'monitor_far'=>$farCount,'unselected_parents'=>count($due)-count(array_intersect_key($due,$used)),'policy'=>$independentDepth===null?'adaptive_60_25_15_candidate':'adaptive_dual_mask_candidate'];
 }
 
 
@@ -132,4 +149,75 @@ function v2_top500_adaptive_dual_plan(array $legacy,array $attempts,array $histo
     return $result+['breadth_fresh_cells'=>$broad['fresh_cells'],'breadth_protected_cells'=>$broad['protected_cells'],
         'depth_fresh_cells'=>$depth['fresh_cells'],'depth_protected_cells'=>$depth['protected_cells'],
         'depth_hours'=>$depthHours];
+}
+
+/** Allocate up to 20 breadth starts (at most one quarter of unretained
+ * budget) to known missing-price hotels. Use the already-admitted exact
+ * physical scope, without replacing retained, cheap-date or monitor work.
+ * An expired prior group may have acquired a different key after regrouping:
+ * recover only matching hotel, route and overlapping originally searched days. */
+function v2_top500_adaptive_coverage_pass(array $selected,array $due,int $budget,array $missing,array $hints,array $recovery,array $attempts):array{
+    if(!$missing||$budget<2)return $selected;
+    $fixed=[];$breadth=[];$reserved=[];$retained=0;
+    foreach($selected as $t){
+        if(($t['_adaptive_lane']??'')==='breadth'&&$t['resume_search_id']===null){$breadth[]=$t;continue;}
+        $fixed[]=$t;v2_top500_adaptive_reserve($reserved,$t,true);
+        if($t['resume_search_id']!==null)++$retained;
+        if($t['resume_search_id']!==null&&$t['departure_id']===1)$missing=array_diff_key($missing,array_flip($t['hotel_ids']));
+    }
+    $limit=min(20,intdiv(max(0,$budget-$retained),4),count($breadth));
+    if(!$missing||!$limit)return $selected;
+    $expired=[];
+    foreach($attempts as $a){
+        if(!isset($recovery[$a['target_key']??''])||(int)($a['departure_id']??0)!==1)continue;
+        $ids=json_decode((string)($a['hotel_ids_json']??''),true);
+        $from=(string)($a['date_from']??'');$to=(string)($a['date_to']??'');
+        if(!is_array($ids)||!preg_match('/^\d{4}-\d{2}-\d{2}$/D',$from)||!preg_match('/^\d{4}-\d{2}-\d{2}$/D',$to)||$from>$to)continue;
+        foreach($ids as $id)if(is_int($id)&&isset($missing[$id]))$expired[(int)$a['country_id']][$id][]=[$from,$to];
+    }
+    $pool=[];$matches=[];$history=[];$recover=[];
+    foreach($due as $t){
+        if($t['resume_search_id']!==null||$t['criterion']!=='hotel_batch'||$t['departure_id']!==1)continue;
+        $ids=array_intersect_key(array_flip($t['hotel_ids']),$missing);
+        if(!$ids)continue;
+        // Never introduce a cell overlapping a retained, narrowed or monitor target.
+        $overlap=false;
+        foreach($t['hotel_ids'] as $id)foreach($reserved[$t['departure_id'].':'.$t['country_id']][$id]??[] as $span)
+            if($t['date_from']<=$span[1]&&$span[0]<=$t['date_to']){$overlap=true;break 2;}
+        if($overlap)continue;
+        $key=$t['target_key'];$pool[$key]=$t;$matches[$key]=$ids;
+        foreach($ids as $id=>$_){
+            foreach($hints[$id]??[] as $date=>$at)if($date>=$t['date_from']&&$date<=$t['date_to'])
+                $history[$key][$id]=max($history[$key][$id]??'', $at);
+            foreach($expired[$t['country_id']][$id]??[] as [$from,$to])if($t['date_from']<=$to&&$from<=$t['date_to'])
+                $recover[$key][$id]=true;
+        }
+    }
+    $gaps=[];$picked=[];
+    while($limit--&&$missing&&$matches){
+        $best=null;$score=null;
+        foreach($matches as $key=>$ids){
+            $gain=array_intersect_key($ids,$missing);
+            if(!$gain){unset($matches[$key]);continue;}
+            $dates=array_intersect_key($history[$key]??[],$gain);
+            $retry=array_intersect_key($recover[$key]??[],$gain);
+            $rank=[(int)(bool)$retry,count($dates),count($gain),$dates?max($dates):'',-$pool[$key]['_age'],-$pool[$key]['_order']];
+            if($score===null||$rank>$score){$best=$key;$score=$rank;}
+        }
+        if($best===null)break;
+        $t=$pool[$best];
+        if(v2_top500_adaptive_reserve($reserved,$t)){
+            $gaps[]=array_replace($t,['_adaptive_lane'=>'recovery','_adaptive_parent'=>$best]);$picked[$best]=true;
+            $missing=array_diff_key($missing,$matches[$best]);
+        }
+        unset($matches[$best]);
+    }
+    if(!$gaps)return $selected;
+    $retainedTargets=array_values(array_filter($fixed,static fn($t)=>$t['resume_search_id']!==null));
+    $otherFixed=array_values(array_filter($fixed,static fn($t)=>$t['resume_search_id']===null));
+    $rest=[];
+    foreach($breadth as $t)if(!isset($picked[$t['target_key']])&&v2_top500_adaptive_reserve($reserved,$t))$rest[]=$t;
+    // Keep recovery and the reserved lanes before the breadth tail that
+    // existing single-search insertion may truncate.
+    return array_slice(array_merge($retainedTargets,$gaps,$otherFixed,$rest),0,count($selected));
 }

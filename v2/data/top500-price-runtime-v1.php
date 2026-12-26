@@ -84,7 +84,7 @@ function v2_top500_price_runtime_admit(array $legacy,array $latest,array $comple
         return ['mode'=>'adaptive','reason'=>'complete_raw','queue'=>$q,
             'execution'=>v2_top500_price21_execution_targets($q['targets']),
             'selected'=>v2_top500_price21_execution_targets($a['targets']),
-            'lanes'=>$a['lanes'],'depth_fresh_cells'=>$a['depth_fresh_cells']];
+            'lanes'=>$a['lanes'],'monitor_far_planned'=>$a['monitor_far'],'depth_fresh_cells'=>$a['depth_fresh_cells']];
     }
     // Safe rollback retains exact started IDs, uses completed cells independent
     // of grouping and a conservative mask for any uncertain receipt lookup.
