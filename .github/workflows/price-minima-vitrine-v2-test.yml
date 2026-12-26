@@ -1,0 +1,40 @@
+name: PRICE isolated minima-vitrine proof
+on:
+  pull_request:
+    paths:
+      - 'v2/data/hotel-price-minima-*-v2.*'
+      - 'v2/data/hotel-monitor-prices-v1.php'
+      - 'tests/hotel-price-minima-*'
+      - '.github/workflows/price-minima-vitrine-v2-test.yml'
+permissions:
+  contents: read
+jobs:
+  disposable-db:
+    if: github.repository == 'pyatkoff/poisk-turov-test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: price-ci-only
+          MYSQL_DATABASE: price_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -pprice-ci-only"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Validate isolated materialization and real SQL
+        env:
+          PRICE_MINIMA_DISPOSABLE_CI: '1'
+        run: |
+          set -euo pipefail
+          php -l v2/data/hotel-monitor-prices-v1.php
+          php -l v2/data/hotel-price-minima-store-v2.php
+          php tests/hotel-price-minima-store-v2-test.php
+          python3 tests/hotel-price-minima-receipt-bound-test.py
+          php tests/hotel-price-minima-mysql-v2-test.php

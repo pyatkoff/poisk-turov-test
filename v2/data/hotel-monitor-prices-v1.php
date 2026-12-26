@@ -36,7 +36,7 @@ function v2_hmp_request(array $query, string $today): array
 }
 
 /** The collector and publisher use identical eligibility when deciding whether a hotel has a price. */
-function v2_hmp_eligible_where(int $count): string
+function v2_hmp_eligible_where(int $count, bool $receiptBound = false): string
 {
     if ($count < 1 || $count > 100) throw new InvalidArgumentException('Invalid hotel bound');
     $marks = implode(',', array_fill(0, $count, '?'));
@@ -46,14 +46,16 @@ function v2_hmp_eligible_where(int $count): string
             AND o.source='scheduled_monitor' AND o.currency='RUB' AND o.price>0
             AND o.meal_id IN (2,3,4,5,7,9)
             AND o.tour_id IS NOT NULL AND o.tour_id<>''
-            AND o.observed_at>DATE_SUB(NOW(),INTERVAL 36 HOUR) AND o.observed_at<=NOW()";
+            AND ".($receiptBound
+                ? "o.observed_at>DATE_SUB(FROM_UNIXTIME(?),INTERVAL 36 HOUR) AND o.observed_at<=FROM_UNIXTIME(?) AND o.id<=?"
+                : "o.observed_at>DATE_SUB(NOW(),INTERVAL 36 HOUR) AND o.observed_at<=NOW()");
 }
 
 /** Keep every actual room/operator/tour product with known meal terms before taking each hotel's cheapest observations. */
-function v2_hmp_offer_sql(int $count): string
+function v2_hmp_offer_sql(int $count, bool $receiptBound = false): string
 {
     // Rank only the keys and ordering fields. Fetch the full winners in this same statement.
-    $where = v2_hmp_eligible_where($count);
+    $where = v2_hmp_eligible_where($count, $receiptBound);
     return "WITH exact_rows AS (
         SELECT o.id,o.hotel_id,o.price,o.observed_at, ROW_NUMBER() OVER (
             PARTITION BY o.departure_id,o.hotel_id,o.departure_date,o.nights,o.adults,o.children_count,
@@ -68,6 +70,19 @@ function v2_hmp_offer_sql(int $count): string
         UNIX_TIMESTAMP() price_statement_epoch
         FROM hotel_rows h JOIN tour_price_observations o ON o.id=h.id
         WHERE h.hotel_rank<=3 ORDER BY h.hotel_id,h.hotel_rank";
+}
+
+/** Only a verified native source receipt may supply these private query bounds.
+ * Keep the public live query and supplier eligibility identical. The bound is
+ * an integer UTC epoch plus committed scheduled-monitor high-water row ID.
+ * No HTTP input or default NOW substitute can select receipt-bound mode.
+ */
+function v2_hmp_receipt_offer_args(array $scope,int $finishedEpoch,int $highWater): array
+{
+    if ($finishedEpoch<1 || $highWater<1 || $finishedEpoch>time())
+        throw new InvalidArgumentException('Invalid native receipt observation cutoff');
+    return [...$scope['tourvisorHotelIds'],$scope['departureId'],$scope['dateFrom'],$scope['dateTo'],
+        $finishedEpoch,$finishedEpoch,$highWater];
 }
 
 /** Diagnostic counts only: same stored rows, no supplier request and no price fallback.
