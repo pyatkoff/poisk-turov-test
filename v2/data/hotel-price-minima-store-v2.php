@@ -138,7 +138,7 @@ function hpm2_read_ready(PDO $db,string $receipt,array $ids):array {
  * no old price or no_fresh state is fabricated. No publication or journal read.
  */
 function hpm2_build_entries(PDO $db,array $ids,int $epoch,int $highest):array {
-    require_once __DIR__.'/hotel-monitor-prices-v1.php';
+    require_once __DIR__.'/hotel-price-minima-query-v2.php';
     $ids=hpm2_roster($ids);
     hpm2_need($epoch>0&&$epoch<=time()&&$highest>0,'bad_source_bounds');
     $dbNow=(string)$db->query('SELECT NOW()')->fetchColumn();
@@ -151,8 +151,8 @@ function hpm2_build_entries(PDO $db,array $ids,int $epoch,int $highest):array {
         try {
             $query=['tourvisorHotelIds'=>$group,'departureId'=>1,'dateFrom'=>$from,'dateTo'=>$to];
             $scope=v2_hmp_request($query,$day);
-            $stmt=$db->prepare(v2_hmp_offer_sql(count($group),true));
-            $stmt->execute(v2_hmp_receipt_offer_args($scope,$epoch,$highest));
+            $stmt=$db->prepare(hpm2_receipt_offer_sql(count($group)));
+            $stmt->execute(hpm2_receipt_offer_args($scope,$epoch,$highest));
             $rows=$stmt->fetchAll(PDO::FETCH_ASSOC);
             $payload=v2_hmp_payload($scope,$rows,[],$dbNow,gmdate('Y-m-d\TH:i:s\Z'),true);
             $byHotel=[];
