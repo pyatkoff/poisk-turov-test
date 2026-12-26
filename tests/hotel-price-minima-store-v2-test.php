@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-require __DIR__.'/../v2/data/hotel-price-minima-store-v2.php';
+require __DIR__.'/../v2/data/hotel-price-minima-shadow-v2.php';
 function yes(bool $ok):void{if(!$ok)throw new RuntimeException('check failed');}
 function bad(callable $fn):void{try{$fn();}catch(RuntimeException $e){return;}throw new RuntimeException('expected rejection');}
 $id=106;$digest=str_repeat('a',64);
@@ -17,4 +17,8 @@ bad(fn()=>hpm2_rows($ids,[106=>$entry,109=>['state'=>'unknown']],100));
 bad(fn()=>hpm2_rows($ids,[106=>$entry,109=>['state'=>'no_fresh_observation']],89));
 $two=$entry;$two['snapshot']['item']['offers'][]=$offer;bad(fn()=>hpm2_rows($ids,[106=>$two,109=>['state'=>'no_fresh_observation']],100));
 $wrong=$entry;$wrong['minimum']['price']=1;bad(fn()=>hpm2_rows($ids,[106=>$wrong,109=>['state'=>'no_fresh_observation']],100));
-echo "10 materialized-vitrine row checks passed\n";
+$manifest=realpath(__DIR__.'/../v2/data/hotel-price-minima-roster-v2.json');
+yes(count(hpm2_scoped_roster($manifest,'base'))===1000);
+yes(count(hpm2_scoped_roster($manifest,'base+feed55'))===1043);
+bad(fn()=>hpm2_scoped_roster($manifest,'all'));
+echo "13 materialized-vitrine row and roster checks passed\n";
