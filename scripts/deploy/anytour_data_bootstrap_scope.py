@@ -183,6 +183,8 @@ VITRINE_FILES = {
 }
 VITRINE_RELEASE = VITRINE_FILES | {
     '.github/workflows/bootstrap-anytour-data.yml',
+    '.github/workflows/collect-anytour-tours.yml',
+    'tests/monitor_price_hook_workflow_test.py',
     'scripts/deploy/anytour_data_bootstrap_scope.py',
     'tests/anytour_data_bootstrap_delivery_test.py',
 }
