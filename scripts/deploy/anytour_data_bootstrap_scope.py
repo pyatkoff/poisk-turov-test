@@ -179,8 +179,10 @@ VITRINE_FILES = {
     'tests/hotel-price-minima-mysql-v2-test.php',
     'tests/hotel-price-minima-db-proof.py',
     '.github/workflows/price-minima-vitrine-v2-test.yml',
+    'scripts/deploy/install_price_minima_vitrine.php',
 }
 VITRINE_RELEASE = VITRINE_FILES | {
+    '.github/workflows/bootstrap-anytour-data.yml',
     'scripts/deploy/anytour_data_bootstrap_scope.py',
     'tests/anytour_data_bootstrap_delivery_test.py',
 }
@@ -304,6 +306,11 @@ def inspect_scope(event_name, event, source_sha, repo=Path('.')):
         inputs = event.get('inputs', {}) if isinstance(event, dict) else None
         need(isinstance(inputs, dict), 'invalid_dispatch')
         action = inputs.get('operation','bootstrap')
+        if action == 'price-vitrine-shadow-install':
+            pin=inputs.get('core_sha256')
+            need(isinstance(pin,str) and re.fullmatch('[a-f0-9]{64}',pin)
+                 and checked_sha(inputs.get('reviewed_sha'))==source_sha, 'unreviewed_vitrine_release')
+            return {'mode':action,'reason':'operator_action','changed_paths':0,'deleted_paths':0}
         if action in ADAPTIVE_MODES:
             need(inputs.get('core_sha256')==ADAPTIVE_BUNDLE
                  and checked_sha(inputs.get('reviewed_sha'))==source_sha, 'unreviewed_adaptive_release')
