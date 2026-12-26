@@ -415,6 +415,8 @@ class BootstrapScopeTest(unittest.TestCase):
                 scope.choose_scope('push',sorted(paths),[sorted(paths)[0]])
         result=scope.choose_scope('push',sorted(scope.READY_FEED_FILES | scope.READY_FEED_CONTROL))
         self.assertEqual(result['mode'],'validate-only')
+        result=scope.choose_scope('push',sorted(scope.READY_FEED_CONTROL | {'scripts/deploy/install_hotel_monitor.php','tests/hotel_monitor_release_test.py'}))
+        self.assertEqual(result['mode'],'validate-only')
 
     def test_price_release_requires_exact_scope(self):
         paths = sorted(scope.PRICE_RELEASE)

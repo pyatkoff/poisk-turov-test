@@ -260,6 +260,9 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
     deleted = checked_paths(deleted_paths)
     need(bool(changed), 'empty_change_set')
     need(deleted <= changed, 'inconsistent_deleted_paths')
+    if changed == READY_FEED_CONTROL | {'scripts/deploy/install_hotel_monitor.php','tests/hotel_monitor_release_test.py'} and not deleted:
+        return {'mode':'validate-only','reason':'reviewed_timer_dependency_compatibility',
+                'changed_paths':len(changed),'deleted_paths':0}
     if changed == INDEPENDENT_TIMER_RELEASE and not deleted:
         return {'mode':'validate-only','reason':'independent_timer_requires_reviewed_install',
                 'changed_paths':len(changed),'deleted_paths':0}
