@@ -1,0 +1,90 @@
+name: PRICE count Telegram route groups without edits
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-telegram-reconciliation-counts-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '91d55d60dfd1953e0db027b7cc2bdcab5d0c67b6'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Aggregate existing Telegram eligibility groups without identifiers or content
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
+          <?php
+          declare(strict_types=1);
+          function priceCheck(bool $ok):void{if(!$ok)throw new RuntimeException('check');}
+          function priceGroups(array $state):array{
+              priceCheck(in_array($state['nightly_cycle']['state']??null,['budget_exhausted','completed'],true));
+              $holds=$state['holds']??null;$ads=$state['telegram_ads']??null;
+              priceCheck(is_array($holds)&&count($holds)<=1043&&is_array($ads)&&is_array($ads['held']??null)&&count($ads['held'])<=756);
+              $counts=['unchanged'=>0,'uncertain'=>0,'abandoned'=>0,'other'=>0];
+              foreach($holds as $tv=>$h){
+                  if(in_array($tv,[630,1582,66860,68661],true))continue;
+                  $key=match($h['reason']??null){
+                      'unconfirmed_provider_attempt_unchanged'=>'unchanged','partial_write_or_readback_unavailable'=>'uncertain',
+                      'abandoned_before_write'=>'abandoned',default=>'other'};
+                  ++$counts[$key];
+              }
+              $groups=['native_holds'=>0,'temporary'=>0,'other'=>0];
+              foreach($ads['held'] as $r){
+                  $key=match($r){'native_holds'=>'native_holds','native_telegram_pending','native_telegram_verify','registry_unavailable','ads_pending'=>'temporary',default=>'other'};
+                  ++$groups[$key];
+              }
+              // Published legacy copy pairs from the reviewed reader and its six-row legacy group.
+              $pairs=[174=>[67,1792],12111=>[24,23],37668=>[66,402],64895=>[49,993],74503=>[146,474],82606=>[248,48]];
+              $legacy=['matched'=>0,'pin'=>0,'held'=>0,'pending'=>0,'without_pending_or_hold'=>0];
+              foreach($pairs as $tv=>[$from,$to]){
+                  $h=$holds[$tv]??[];$b=$h['readback']['binding']??[];$url='https://t.me/anytour/'.$to;
+                  $r=$ads['confirmed'][$tv]??$ads['previous'][$tv]??[];
+                  $matched=($h['reason']??null)==='unconfirmed_provider_attempt_unchanged'
+                      && ($b['tourvisor_hotel_id']??null)===$tv && ($b['posts']['telegram']??null)==='https://t.me/any_toour/'.$from
+                      && ($b['destinations']['telegram']??null)===$url && ($b['offer_ids']['telegram']??null)==='tg_'.$tv;
+                  $pin=($r['state']??null)==='verified' && ($r['platform']??null)==='telegram' && ($r['url']??null)===$url && is_int($r['new_version']??null);
+                  $held=array_key_exists($tv,$ads['held']);$pending=isset($ads['pending'][$tv])||isset($state['telegram_pending'][$tv])||isset($state['telegram_verify'][$tv]);
+                  $legacy['matched']+=(int)$matched;$legacy['pin']+=(int)$pin;$legacy['held']+=(int)$held;
+                  $legacy['pending']+=(int)$pending;$legacy['without_pending_or_hold']+=(int)($pin&&$matched&&!$held&&!$pending);
+              }
+              return ['primary'=>$counts,'secondary'=>$groups,'legacy'=>$legacy,'writes'=>0,'supplier_calls'=>0];
+          }
+          function priceReadGroups():array{
+              $file='/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl';
+              priceCheck(realpath($file)===$file&&!is_link($file)&&is_file($file));
+              $f=fopen($file,'rb');priceCheck(is_resource($f));
+              try{
+                  priceCheck(flock($f,LOCK_SH|LOCK_NB));$s=fstat($f);$p=lstat($file);
+                  priceCheck($s['dev']===$p['dev']&&$s['ino']===$p['ino']&&$s['nlink']===1);
+                  $size=$s['size'];$start=max(0,$size-4194304);priceCheck(fseek($f,$start)===0);
+                  $raw=stream_get_contents($f,4194304);priceCheck(is_string($raw)&&strlen($raw)===$size-$start&&str_ends_with($raw,"\n"));
+                  $i=strrpos(substr($raw,0,-1),"\n");priceCheck($i!==false||$start===0);
+                  return priceGroups(json_decode(substr($raw,$i===false?0:$i+1),true,64,JSON_THROW_ON_ERROR));
+              }finally{fclose($f);}
+          }
+          try{echo 'PRICE_TG_GROUPS '.json_encode(priceReadGroups(),JSON_THROW_ON_ERROR)."\n";}catch(Throwable){exit(2);}
+          PHP
