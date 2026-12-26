@@ -57,9 +57,8 @@ function v2_top500_price21_plan(array $legacy, array $attempts, array $history, 
         $started=(int)($a['started_epoch']??0);$finished=(int)($a['finished_epoch']??0);
         if ($started>$now || $finished>$now) continue;
         $covered=in_array($status,['success','empty'],true)&&$finished>0&&$finished>=$now-$freshHours*3600;
-        $gone=$status==='failure'&&is_string($a['error_text']??null)&&preg_match('/\ATourvisor HTTP (?:404|410) after [1-4] attempt\(s\)\z/D',$a['error_text'])===1;
         $knownId=(int)($a['search_id']??0);
-        $resume=!$gone && $knownId>0 && $started>0 && $started>=$now-21600 && in_array($status,['started','timeout','failure'],true);
+        $resume=v2_top500_search_can_resume($a,$now);
         $cooldown=($status==='failure'&&$finished>$now-900)||($status==='started'&&$knownId<=0&&$started>$now-3600);
         // Keep the entire persisted original key, hotel set and exact dates for a
         // retained request. If roster changed, protect its overlapping cells but
@@ -87,6 +86,25 @@ function v2_top500_price21_plan(array $legacy, array $attempts, array $history, 
         if ($cooldown || ($resume && array_diff_key(array_fill_keys($ids,true),$roster[$scope]))) ++$blocked;
     }
 
+
+    // Preserve the established weekly target counters for downstream timer
+    // consumers, but measure completion using the exact cell mask regardless
+    // of the physical grouping that produced a receipt.
+    $legacyFresh=0;$legacyPending=0;$legacyMonths=[];
+    foreach($legacy['targets'] as $target){
+        if($target['criterion']!=='hotel_batch')continue;
+        $scope=$target['departure_id'].':'.$target['country_id'];
+        $lo=$days[$target['date_from']];$hi=$days[$target['date_to']];$len=$hi-$lo+1;
+        $period=$target['month'];$full=true;
+        $legacyMonths[$period]??=['total'=>0,'fresh'=>0,'pending'=>0];
+        ++$legacyMonths[$period]['total'];
+        foreach($target['hotel_ids'] as $id){
+            if(strspn($mask[$scope][$id],'1',$lo,$len)!==$len){$full=false;break;}
+        }
+        if($full){++$legacyFresh;++$legacyMonths[$period]['fresh'];}
+        else{++$legacyPending;++$legacyMonths[$period]['pending'];}
+    }
+    $legacySummary=['legacy_fresh'=>$legacyFresh,'legacy_pending'=>$legacyPending,'legacy_months'=>$legacyMonths];
     usort($retained,static fn($a,$b)=>[$a['_age'],$a['resume_attempt_id']]<=>[$b['_age'],$b['resume_attempt_id']]);
     if ($legacyRollback) {
         // Return to the *actual* month-bounded weekly targets. A full due target
@@ -129,7 +147,7 @@ function v2_top500_price21_plan(array $legacy, array $attempts, array $history, 
         foreach($mask as $ids)foreach($ids as $row){$covered+=substr_count($row,'1');$protected+=substr_count($row,'2');}
         return ['targets'=>array_merge($retained,$weekly),'fresh_cells'=>$covered,'protected_cells'=>$protected,
             'fresh'=>null,'pending'=>count($retained)+count($weekly)+$blocked,'deferred'=>$blocked,'months'=>[],
-            'retained'=>count($retained),'new_targets'=>count($weekly),'window_days'=>7];
+            'retained'=>count($retained),'new_targets'=>count($weekly),'window_days'=>7]+$legacySummary;
     }
 
     // Create contiguous *uncovered* runs within each nominal 21-day window.
@@ -210,7 +228,7 @@ function v2_top500_price21_plan(array $legacy, array $attempts, array $history, 
     unset($target);
     return ['targets'=>$all,'fresh_cells'=>$coveredCells,'protected_cells'=>$protectedCells,
         'fresh'=>null,'pending'=>count($all)+$blocked,'deferred'=>$blocked,'months'=>[],
-        'retained'=>count($retained),'new_targets'=>count($targets),'window_days'=>21];
+        'retained'=>count($retained),'new_targets'=>count($targets),'window_days'=>21]+$legacySummary;
 }
 
 
