@@ -377,6 +377,17 @@ class BootstrapScopeTest(unittest.TestCase):
             self.assertEqual(list(data), files)
             self.assertEqual([item[0] for item in data.values()], hashes)
 
+    def test_price_vitrine_push_never_invokes_generic_schema(self):
+        for changed in (sorted(scope.VITRINE_RELEASE),sorted(scope.VITRINE_FILES),['v2/data/hotel-price-minima-store-v2.php']):
+            result=scope.choose_scope('push',changed)
+            self.assertEqual(result['mode'],'validate-only')
+            self.assertEqual(result['reason'],'vitrine_requires_reviewed_shadow_install')
+        for mixed in (['v2/data/schema-v1.sql'],['v2/data/hotel-price-timer-v1.php'],[scope.READER]):
+            with self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push',sorted(scope.VITRINE_FILES)+mixed)
+        with self.assertRaises(scope.ScopeError):
+            scope.choose_scope('push',sorted(scope.VITRINE_FILES),['v2/data/hotel-price-minima-store-v2.php'])
+
     def test_price_release_requires_exact_scope(self):
         paths = sorted(scope.PRICE_RELEASE)
         self.assertEqual(scope.choose_scope('push', paths)['mode'], 'price-collector')
