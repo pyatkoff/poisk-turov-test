@@ -35,7 +35,7 @@ bad(fn()=>hpm2_commit($db,$b,$epoch+1,110,$ids,[106=>$mark(106,101,1),109=>$mark
 bad(fn()=>hpm2_commit($db,$c,$epoch+2,110,$ids,[106=>$mark(106,101,1)]));
 yes(hpm2_commit($db,$a,$epoch,100,$ids,$one)['state']==='superseded','old cannot replace');
 yes($db->query('SELECT receipt_sha256 FROM hotel_price_minima_head_v2')->fetchColumn()===$b,'failed version left head intact');
-$db->exec("CREATE TEMPORARY TABLE tour_price_observations (
+$db->exec("CREATE TABLE tour_price_observations (
 id BIGINT PRIMARY KEY, hotel_id BIGINT,departure_id INT, departure_date DATE,nights INT,adults INT,children_count INT,child_ages_signature VARCHAR(32),meal_id INT,room_id INT,room_type VARCHAR(32),operator_id INT,currency CHAR(3),tour_id VARCHAR(32),source VARCHAR(32),price DECIMAL(14,2),observed_at DATETIME)");
 $cut=time()-10;$high=100;$stmt=$db->prepare("INSERT INTO tour_price_observations VALUES(?,106,1,'2027-01-03',7,2,0,'',2,?,'standard',1,'RUB',?,'scheduled_monitor',?,FROM_UNIXTIME(?))");
 foreach([[1,1,'t',100000,$cut-100],[2,1,'t',120000,$cut-30],[3,2,'r2',110000,$cut-50],[5,3,'future',1,$cut+1],[101,4,'late_commit',2,$cut-1]] as $r)$stmt->execute($r);
