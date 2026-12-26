@@ -101,12 +101,15 @@ jobs:
           set -euo pipefail
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
           [[ "$FIRST_SLOT" =~ ^[1-9][0-9]{9}$ ]]
+          automatic=0
+          if [[ "$GITHUB_EVENT_NAME" = workflow_run ]]; then automatic=1; fi
           observe_slot() {
-          sed "s/^const SLOT = [0-9]\{10\};$/const SLOT = $1;/" <<'PHP' | ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0'
+          sed "s/^const SLOT = [0-9]\{10\};$/const SLOT = $1;/;s/^const AUTOMATIC = 0;$/const AUTOMATIC = $automatic;/" <<'PHP' | ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0'
           <?php
           declare(strict_types=1);
           
           const SLOT = 1796499900;
+          const AUTOMATIC = 0;
           const HORIZON = 1860;
           const DATA = '/var/www/anytoour/data/www/anytoour.ru/data';
           const RECEIPTS = '/var/www/anytoour/data/hotel-price-monitor';
@@ -286,6 +289,25 @@ jobs:
                           'state'=>$check['state'],'exit'=>$check['exit'],'check_sha256'=>$checkHash,'sql_busy'=>sqlBusy($db)]);
                       exit($check['state']==='failed' ? 1 : 0);
                   }
+                  // A missing check cannot turn an ineligible quarter into a collection.
+                  // The pinned timer requires four ticks from the previous start.
+                  // Only the scheduled observer may wait for a later tick, never publish this row.
+                  if (AUTOMATIC && time()>=SLOT+60 && time()<SLOT+900
+                      && $start>=SLOT-2700 && $start<SLOT && $start%900<60
+                      && $checkStart>=$start && $checkStart<SLOT && $checkStart%900<60) {
+                      $finish = utcStamp($collection['finished_at']);
+                      $checked = utcStamp($check['finished_at']);
+                      $same = $checkStart===$start && hash_equals($checkHash,$collectionHash);
+                      $recent = $checkStart>$start && $checkStart>=$finish && !isset($check['result'])
+                          && $check['state']==='recent' && $check['exit']===0;
+                      if (($same || $recent) && $start<=$finish && $finish<SLOT
+                          && $checkStart<=$checked && $checked<SLOT) {
+                          checkCollection($collection);
+                          verifyInstalledFiles($publisher);
+                          emit('NATIVE_SLOT_COVERED',['slot'=>SLOT,'sql_busy'=>sqlBusy($db),'reason'=>'hourly_spacing']);
+                          exit(3);
+                      }
+                  }
                   // A collection holding timer.lock across this tick suppresses its check.
                   // Never pass that earlier receipt to the writer as this slot's result.
                   if ($start>=SLOT-900 && $start<SLOT-840 && $start===$checkStart
@@ -321,7 +343,7 @@ jobs:
           PHP
           }
           if [[ "$GITHUB_EVENT_NAME" = push ]]; then observe_slot "$FIRST_SLOT"; exit; fi
-          # Only a recent check or a verified overlap can advance the clock.
+          # Only a recent check or verified timer coverage can advance the clock.
           # Never start a collector or reuse a receipt from an earlier slot.
           for offset in 0 900 1800 2700; do
             due=$(( FIRST_SLOT + offset ))
