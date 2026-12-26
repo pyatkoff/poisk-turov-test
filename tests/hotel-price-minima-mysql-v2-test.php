@@ -2,7 +2,7 @@
 /** Disposable CI MySQL database only. Refuse non-loopback, non-test schema. */
 declare(strict_types=1);
 require __DIR__.'/../v2/data/hotel-price-minima-store-v2.php';
-require __DIR__.'/../v2/data/hotel-monitor-prices-v1.php';
+require __DIR__.'/../v2/data/hotel-price-minima-query-v2.php';
 function yes(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
 function bad(callable $fn):void{try{$fn();}catch(RuntimeException $e){return;}throw new RuntimeException('expected rejection');}
 $dsn='mysql:host=127.0.0.1;port=3306;dbname=price_test;charset=utf8mb4';
@@ -39,6 +39,6 @@ $db->exec("CREATE TEMPORARY TABLE tour_price_observations (
 id BIGINT PRIMARY KEY, hotel_id BIGINT,departure_id INT, departure_date DATE,nights INT,adults INT,children_count INT,child_ages_signature VARCHAR(32),meal_id INT,room_id INT,room_type VARCHAR(32),operator_id INT,currency CHAR(3),tour_id VARCHAR(32),source VARCHAR(32),price DECIMAL(14,2),observed_at DATETIME)");
 $cut=time()-10;$high=100;$stmt=$db->prepare("INSERT INTO tour_price_observations VALUES(?,106,1,'2027-01-03',7,2,0,'',2,?,'standard',1,'RUB',?,'scheduled_monitor',?,FROM_UNIXTIME(?))");
 foreach([[1,1,'t',100000,$cut-100],[2,1,'t',120000,$cut-30],[3,2,'r2',110000,$cut-50],[5,3,'future',1,$cut+1],[101,4,'late_commit',2,$cut-1]] as $r)$stmt->execute($r);
-$q=$db->prepare(v2_hmp_offer_sql(1,true));$q->execute([106,1,'2027-01-01','2027-01-31',$cut,$cut,$high]);
+$q=$db->prepare(hpm2_receipt_offer_sql(1));$q->execute([106,1,'2027-01-01','2027-01-31',$cut,$cut,$high]);
 yes(array_map('intval',array_column($q->fetchAll(PDO::FETCH_ASSOC),'id'))===[3,2],'actual MySQL rank and cutoff');
 echo "PRICE_MINIMA_MYSQL_SHADOW_OK 12 checks, independent ready head and actual cutoff SQL\n";
