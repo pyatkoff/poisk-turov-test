@@ -24,3 +24,8 @@ readyReject(fn()=>hotel_ready_projection('telegram',$max,array_slice($all,0,1588
 readyReject(fn()=>hotel_ready_projection('telegram',$max,$all,array_replace($head,['roster_sha256'=>str_repeat('0',64)]),$rows,$now));
 readyReject(fn()=>hotel_ready_projection('106',$max,$all,$head,$rows,$now));
 echo "READY projection: 1589/1330 routes, shared revision, unread isolation, stable record, retained expiry, stale generation and changed roster rejected\n";
+
+readyAssert(hotel_ready_request(['ids'=>'all'])==='all'&&hotel_ready_request(['ids'=>'telegram'])==='telegram');
+foreach([[],['ids'=>'1'],['ids'=>['all']],['ids'=>'all','other'=>'yes']] as $bad){
+  try{hotel_ready_request($bad);throw new LogicException('invalid_feed_scope');}catch(InvalidArgumentException){}
+}
