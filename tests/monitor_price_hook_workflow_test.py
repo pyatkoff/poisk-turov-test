@@ -2182,6 +2182,11 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             check(False,**change)
 
     @unittest.skipUnless(shutil.which('php'), 'requires PHP CLI')
+    def test_collector_timer_does_not_wait_for_publisher_journal(self):
+        subprocess.run(['php', str(ROOT / 'tests/price_timer_independence.php'),
+                        str(ROOT / 'v2/data/hotel-price-timer-v1.php')], check=True)
+
+    @unittest.skipUnless(shutil.which('php'), 'requires PHP CLI')
     def test_missing_check_does_not_consume_the_next_hourly_collection(self):
         reader = (ROOT / '.github/workflows/price-native-observer-2115.yml').read_text()
         self.assertIn('911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33', reader)
@@ -2529,6 +2534,15 @@ ssh() {
         self.assertIn(adaptive_pin, source)
         verify(False, recipe=source.replace(adaptive_pin, '0' * 64))
         verify(False, recipe=source.replace('offset < 2700', 'offset < 3600'))
+        independent_timer = hashlib.sha256((ROOT / 'v2/data/hotel-price-timer-v1.php').read_bytes()).hexdigest()
+        self.assertEqual(independent_timer, '0c37ae4ef5bc816923b9a09f4cbf990118427c1c3ec62d18f7e6a0689dd55e3a')
+        self.assertEqual(source.count(independent_timer), 2)
+        verify(False, recipe=source.replace(independent_timer, '0' * 64))
+        source = source.replace(f"'911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33', '{independent_timer}'", f"'911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33'")
+        source = source.replace("              $timer = hash_file('sha256',DATA.'/hotel-price-timer-v1.php');\n", '')
+        source = source.replace(f"              if(!in_array($timer,['911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33','{independent_timer}'],true)) throw new RuntimeException('timer_changed_during_observation');\n", '')
+        source = source.replace("'timer_sha256'=>$timer", f"'timer_sha256'=>'911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33'")
+        verify(True, recipe=source)
         new_line, = [line for line in source.splitlines(keepends=True) if self.bundle in line]
         source = source.replace(new_line, '')
         verify(True, recipe=source)
@@ -2707,7 +2721,7 @@ ssh() {
         new_line, = [line for line in source.splitlines(keepends=True) if 'b473763c75b64f5b3da94162888055f979d1a32765f884b1d67300d8605cd3e7' in line]
         source = source.replace(new_line, '')
         verify(True, recipe=source)
-        timer = hashlib.sha256((ROOT / 'v2/data/hotel-price-timer-v1.php').read_bytes()).hexdigest()
+        timer = '911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33'
         self.assertEqual(source.count(timer), 2)
         self.assertEqual(source.count(previous_collector), 1)
         verify(False, recipe=source.replace(previous_collector, '0' * 64))
