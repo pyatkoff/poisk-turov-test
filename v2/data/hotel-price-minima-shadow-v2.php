@@ -3,7 +3,6 @@
 declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 require_once __DIR__.'/hotel-price-minima-store-v2.php';
-require_once __DIR__.'/hotel-price-minima-receipt-v2.php';
 function hpm2_scoped_roster(string $path,string $scope):array{
     hpm2_need(in_array($scope,['base','base+feed55'],true)
         &&realpath($path)===$path&&!is_link($path)&&is_file($path),'invalid_roster_scope');
@@ -19,14 +18,13 @@ function hpm2_scoped_roster(string $path,string $scope):array{
 function hpm2_shadow_main(array $argv):int{
     $root='/var/www/anytoour/data/www/anytoour.ru/data';
     hpm2_need(__DIR__===$root&&realpath(__FILE__)===$root.'/hotel-price-minima-shadow-v2.php','unexpected_shadow_location');
-    hpm2_need(count($argv)===4&&$argv[1]==='--shadow'
-        &&hpm2_digest($argv[2])&&in_array($argv[3],['base','base+feed55'],true),'shadow_args');
+    hpm2_need(count($argv)===3&&$argv[1]==='--shadow'
+        &&in_array($argv[2],['base','base+feed55'],true),'shadow_args');
     // No implicit migration, cron, provider request or publisher invocation.
-    // The operator must explicitly authorize the private schema and exact scope.
-    $ids=hpm2_scoped_roster($root.'/hotel-price-minima-roster-v2.json',$argv[3]);
-    $raw=monitor_price_read_archived_receipt('/var/www/anytoour/data/hotel-price-monitor',$argv[2]);
+    $ids=hpm2_scoped_roster($root.'/hotel-price-minima-roster-v2.json',$argv[2]);
     require_once $root.'/db-v1.php';
-    $result=hpm2_materialize_verified(v2_data_db(),$argv[2],$raw,$ids,time());
+    $data=v2_data_db();
+    $result=hpm2_materialize_current($data,$data,$ids);
     echo 'PRICE_MINIMA_VITRINE_SHADOW '.json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),"\n";
     return 0;
 }
