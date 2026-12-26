@@ -101,91 +101,51 @@ jobs:
           set -euo pipefail
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
           [[ "$FIRST_SLOT" =~ ^[1-9][0-9]{9}$ ]]
+          automatic=0
+          if [[ "$GITHUB_EVENT_NAME" = workflow_run ]]; then automatic=1; fi
           observe_slot() {
-          sed "s/^const SLOT = [0-9]\{10\};$/const SLOT = $1;/" <<'PHP' | ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0'
+          sed "s/^const SLOT = [0-9]\{10\};$/const SLOT = $1;/;s/^const AUTOMATIC = 0;$/const AUTOMATIC = $automatic;/" <<'PHP' | ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0'
           <?php
           declare(strict_types=1);
-          
+
           const SLOT = 1796499900;
+          const AUTOMATIC = 0;
           const HORIZON = 1860;
           const DATA = '/var/www/anytoour/data/www/anytoour.ru/data';
           const RECEIPTS = '/var/www/anytoour/data/hotel-price-monitor';
-          
+
           function emit(string $kind, array $fields): void {
               echo $kind, ' ', json_encode($fields + ['read_at'=>gmdate('c')], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;
               flush();
           }
-          
+
           function verifyInstalledFiles(?string $observedPublisher = null): string {
               $files = [
                   'hotel-price-timer-v1.php' => ['911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33'],
                   'top500-daily-collector-v1.php' => ['86ec5596b6d8335c8dd5e4071735651f8229bff28ce913683a737cf58a26e079'],
                   'monitor-price-hook.php' => [
-                      '45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a',
-                      '3e4f565d83660372236485ec628f8bdacd64517381eec6e9e5e5c26726df72e5',
-                      'effa88e89d10dc032d5590ec36665e8eafd11dfc009f490812c16b30bfff400c',
-                      '5f36af7994f125a0484827d54a9f79e3315de5aae5879887805f16227758cff5',
-                      '928ac44999ae000de17df4f23c6ebd8307ad3e9898097247c70bc4ea08f6ac12',
-                      '7ef9ab94482470655f3ef1a0d1ac3c99bc83ae3b862ba1646af91bda16ed32d5',
-                      'add77da5702a16c16227a50f5c49e28a40b382d0a0d579192675bb1eaf516adf',
-                      '39d76213927ea7f8dab0dd92106c19bdc2af7d53f4b0f79558fa3b823afb9200',
-                      '9d30a93c276578942748ff4975e0986f3f56f67de6e9670a956bd11648607f3e',
-                      '5da1fb87b4794641ef829ccce956bdac3d6250bbac0359456a66c4b6ce9a2111',
-                      'e5c2024eee2dc5045526d7370e588b5087dd21acae00c6c774741ce3572656c9',
-                      'dd4b2c4d152016490284530d95a7e23762cd5b4af92650a370e128ae81e58a39',
-                      'a53a482d3f1b50f64e92eae337814ac0c23a2f41f4f7a8c2a261605b507923a8',
-                      'be7ea6fe9ea8f797372df0b75e4fc9924c08cc2ba5447d0ac15c7580d908ea21',
-                      '162dfe820e30293378f73bdefe85cdaf54db9587a7179a57cdf4a66ef8f389f2',
-                      '7cf430de4f90b2ae67a98b2cd953956fab711da3609b2bd9976373ccb37f9ceb',
-                      'e44da931d3c37d6f3bac2c78c96bf7d1418129e635f908b30241b3d5e8869319',
-                      'e335c1079055dee6760583797b98f5049fec4ae121fcf3e74766fde9de420ac2',
-                      'b98edd14b56400415dc2e621c8cdfc90614ce35a87f0dd7a16597fd6cae8a75a',
-                      '714404ad63931be0453a2de47bda157c4b1f3a766e7bc3274e8b62f0e81e377e',
-                      'f4b7cb63bd791da549d2d37469f7c8aec34c57311f726dd2f09ca66ef1979845',
-                      '3ac289ebbfc7a37b5e8ed46ea8d9463b04f607c8d6e7e4ca14571a22f3e69554',
-                      '7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9',
-                      'bed2899fc4443f226d335c257fb1ee9cd9a48f0cbc7576b4758dbcda390e8935',
-                      'b473763c75b64f5b3da94162888055f979d1a32765f884b1d67300d8605cd3e7',
-                      'dcd2f232a81bee5d05c9ee4a32dcb939a9f7ae039c3ac5acc24daf1622c174a0',
-                      'b2f99d000bb98cd6baa26885bfac7acea46c96020accb0be0a5bf2b76c6ce09c',
-                      '80e273d701768dc9014621114787ac2ac6b659fa289cc5bbd8a4c89f59c8f48a',
-                      'b0e82f75df43ec0d8a024dcb9f5b3216d6d16bcb80b7ddc2d53ae88ca14fdc84',
-                      'fec952eb4f402018001ba7108783c978569a62b3561bb0d6fee37afbb3c7d51a',
-                      'd5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564',
-                      '6ad9892c40ce82d6d30248c5225018a538dc91641c5484279ca88580b5580ac2',
-                      'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e',
-                      '382f95bde9dfbb4a93f8054fec92f0cdbea680a69a9ca4179fec7554044352d9',
-                      '97e86296658756fd2f2b38f3616c1d4c4dd3e019bca3c9f318657c4c7716f444',
-                      '7a5d6b34efe6f8a2ba12ccc6bfb472dcb5acdd742aa08922578f5af4ca8b372e',
-                      '4ddc6b868551a992dfefcb9a14e04ab8d0d254e4f0862de2338a482b2ea4a6ea',
-                      '8a37d136258c39e49a274d1530c2e3d2d4f0d12692e766ab88a8dab42a977c80',
-                      '5945663087e91e56938a0638a1aededcc6095f221b977ae9f112ac3593d22858',
-                      '004ed6f55dd84ed69bc424cd83fd7db8d9cd9d0f9bfa3e4fbaddcc2ea316ef76',
-                      'e10aa6fc46863ab0c1065cfa2f253488fde0c7f26a68b05246f7400fc05c8189',
-                      '262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e',
-                      '9215fd2f79643e425e81c5101917c811ba6ee1f5518ede4b970c6dd95cbad8ff',
-                      'f8e7dd7b2adc4032e35f5247bddb93fb64642076bab89520567d7d58c6c806eb',
-                      'c24c91cab638634f7c352407bc8ed68d4f618c8591fb3e2f9da9ec1c3b6e776a',
-                      '88fa1453c13f787a9aef6a5ddb98bb7d6cc4747de0ef619b1a02f55f538d55a6',
-                      '9aa376c25ac14076269d1bc759f72f33835cff3dae458f75694631ece484305d',
-                      'c42e4b83f416320e997134d6d73d23810e64666a6e56784231f948a11bcb6717',
-                      '4317501de9d6ec7f99397beec1482671e832cf75530cef34a079ad07b67dee4a',
-                      '925829465c37d2d2dbb11e93b9b3073b4cfaf8389cb9913896f66bfcc587b403',
-                      '92b4f142e4d06f82928cd5c9e2357c2df74a32132fa70453fb5b6eb3d873cbac',
-                      'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
-                      '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
-                      '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
-                      '7d2cfb9817073e29fd6fe6df2db1d30eab8704338659c9fbef88d3b837cd56e5',
-                      '6524f98cc24e10124dd59abc45e49cd6aa8bd543dfc5846f0010b39d82e376cd',
-                      '1110931e399e137a6dca721d6812811ad19245492a730599199cb58151edd80d',
-                      '0e6e88cb74051888fa82e64939e7ab7c921c5664c637e6d2e31e2618700fcfbe',
-                      '11c828a299511ae5c7eed277485f5ccb7dbf5e701a574869c11c91c90471fd29',
-                      'dc55e0ab63a097756d30822209691e0a5801f8bc38ecd631dacad907265f9c8d',
-                      'f09f90c34084762c7bbfcca96ed07792b77b9a9ed9dac1d47d521073d46840d8',
-                      'bd7afeb00aeadf74695f2a58f6a8d747e5cfc35aa0388ebe4af798e4f4229cec',
-                      '4ea956d1f470d12db18a8e38b36cdd8f5d8096949544b44dc9716b8e9f4e7dbe',
-                      'bcb2223598a41277faddb814b8db7f8fb3da93ebbf0fe7879736be3ededeca70',
-                      '78fed153c9aa23e43d7f0c2e66b47e0619d693526b56a2c3fd6dd9f2ce8a4464',
+                      '45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a', '3e4f565d83660372236485ec628f8bdacd64517381eec6e9e5e5c26726df72e5', 'effa88e89d10dc032d5590ec36665e8eafd11dfc009f490812c16b30bfff400c',
+                      '5f36af7994f125a0484827d54a9f79e3315de5aae5879887805f16227758cff5', '928ac44999ae000de17df4f23c6ebd8307ad3e9898097247c70bc4ea08f6ac12', '7ef9ab94482470655f3ef1a0d1ac3c99bc83ae3b862ba1646af91bda16ed32d5',
+                      'add77da5702a16c16227a50f5c49e28a40b382d0a0d579192675bb1eaf516adf', '39d76213927ea7f8dab0dd92106c19bdc2af7d53f4b0f79558fa3b823afb9200', '9d30a93c276578942748ff4975e0986f3f56f67de6e9670a956bd11648607f3e',
+                      '5da1fb87b4794641ef829ccce956bdac3d6250bbac0359456a66c4b6ce9a2111', 'e5c2024eee2dc5045526d7370e588b5087dd21acae00c6c774741ce3572656c9', 'dd4b2c4d152016490284530d95a7e23762cd5b4af92650a370e128ae81e58a39',
+                      'a53a482d3f1b50f64e92eae337814ac0c23a2f41f4f7a8c2a261605b507923a8', 'be7ea6fe9ea8f797372df0b75e4fc9924c08cc2ba5447d0ac15c7580d908ea21', '162dfe820e30293378f73bdefe85cdaf54db9587a7179a57cdf4a66ef8f389f2',
+                      '7cf430de4f90b2ae67a98b2cd953956fab711da3609b2bd9976373ccb37f9ceb', 'e44da931d3c37d6f3bac2c78c96bf7d1418129e635f908b30241b3d5e8869319', 'e335c1079055dee6760583797b98f5049fec4ae121fcf3e74766fde9de420ac2',
+                      'b98edd14b56400415dc2e621c8cdfc90614ce35a87f0dd7a16597fd6cae8a75a', '714404ad63931be0453a2de47bda157c4b1f3a766e7bc3274e8b62f0e81e377e', 'f4b7cb63bd791da549d2d37469f7c8aec34c57311f726dd2f09ca66ef1979845',
+                      '3ac289ebbfc7a37b5e8ed46ea8d9463b04f607c8d6e7e4ca14571a22f3e69554', '7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9', 'bed2899fc4443f226d335c257fb1ee9cd9a48f0cbc7576b4758dbcda390e8935',
+                      'b473763c75b64f5b3da94162888055f979d1a32765f884b1d67300d8605cd3e7', 'dcd2f232a81bee5d05c9ee4a32dcb939a9f7ae039c3ac5acc24daf1622c174a0', 'b2f99d000bb98cd6baa26885bfac7acea46c96020accb0be0a5bf2b76c6ce09c',
+                      '80e273d701768dc9014621114787ac2ac6b659fa289cc5bbd8a4c89f59c8f48a', 'b0e82f75df43ec0d8a024dcb9f5b3216d6d16bcb80b7ddc2d53ae88ca14fdc84', 'fec952eb4f402018001ba7108783c978569a62b3561bb0d6fee37afbb3c7d51a',
+                      'd5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564', '6ad9892c40ce82d6d30248c5225018a538dc91641c5484279ca88580b5580ac2', 'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e',
+                      '382f95bde9dfbb4a93f8054fec92f0cdbea680a69a9ca4179fec7554044352d9', '97e86296658756fd2f2b38f3616c1d4c4dd3e019bca3c9f318657c4c7716f444', '7a5d6b34efe6f8a2ba12ccc6bfb472dcb5acdd742aa08922578f5af4ca8b372e',
+                      '4ddc6b868551a992dfefcb9a14e04ab8d0d254e4f0862de2338a482b2ea4a6ea', '8a37d136258c39e49a274d1530c2e3d2d4f0d12692e766ab88a8dab42a977c80', '5945663087e91e56938a0638a1aededcc6095f221b977ae9f112ac3593d22858',
+                      '004ed6f55dd84ed69bc424cd83fd7db8d9cd9d0f9bfa3e4fbaddcc2ea316ef76', 'e10aa6fc46863ab0c1065cfa2f253488fde0c7f26a68b05246f7400fc05c8189', '262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e',
+                      '9215fd2f79643e425e81c5101917c811ba6ee1f5518ede4b970c6dd95cbad8ff', 'f8e7dd7b2adc4032e35f5247bddb93fb64642076bab89520567d7d58c6c806eb', 'c24c91cab638634f7c352407bc8ed68d4f618c8591fb3e2f9da9ec1c3b6e776a',
+                      '88fa1453c13f787a9aef6a5ddb98bb7d6cc4747de0ef619b1a02f55f538d55a6', '9aa376c25ac14076269d1bc759f72f33835cff3dae458f75694631ece484305d', 'c42e4b83f416320e997134d6d73d23810e64666a6e56784231f948a11bcb6717',
+                      '4317501de9d6ec7f99397beec1482671e832cf75530cef34a079ad07b67dee4a', '925829465c37d2d2dbb11e93b9b3073b4cfaf8389cb9913896f66bfcc587b403', '92b4f142e4d06f82928cd5c9e2357c2df74a32132fa70453fb5b6eb3d873cbac',
+                      'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5', '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226', '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
+                      '7d2cfb9817073e29fd6fe6df2db1d30eab8704338659c9fbef88d3b837cd56e5', '6524f98cc24e10124dd59abc45e49cd6aa8bd543dfc5846f0010b39d82e376cd', '1110931e399e137a6dca721d6812811ad19245492a730599199cb58151edd80d',
+                      '0e6e88cb74051888fa82e64939e7ab7c921c5664c637e6d2e31e2618700fcfbe', '11c828a299511ae5c7eed277485f5ccb7dbf5e701a574869c11c91c90471fd29', 'dc55e0ab63a097756d30822209691e0a5801f8bc38ecd631dacad907265f9c8d',
+                      'f09f90c34084762c7bbfcca96ed07792b77b9a9ed9dac1d47d521073d46840d8', 'bd7afeb00aeadf74695f2a58f6a8d747e5cfc35aa0388ebe4af798e4f4229cec', '4ea956d1f470d12db18a8e38b36cdd8f5d8096949544b44dc9716b8e9f4e7dbe',
+                      'bcb2223598a41277faddb814b8db7f8fb3da93ebbf0fe7879736be3ededeca70', '78fed153c9aa23e43d7f0c2e66b47e0619d693526b56a2c3fd6dd9f2ce8a4464',
                   ],
               ];
               $digests = [];
@@ -204,7 +164,7 @@ jobs:
                   throw new RuntimeException('publisher_changed_during_observation');
               return $publisher;
           }
-          
+
           function readReceipt(string $name): array {
               $path = RECEIPTS.'/'.$name.'.json';
               clearstatcache(true,$path);
@@ -215,19 +175,19 @@ jobs:
               if (!is_array($row) || !isset($row['started_at'],$row['finished_at'],$row['state'],$row['exit'])) throw new RuntimeException('bad_receipt_fields');
               return [$row,hash('sha256',$raw)];
           }
-          
+
           function utcStamp(string $stamp): int {
               $value = strtotime($stamp);
               if ($value===false || gmdate('c',$value)!==$stamp) throw new RuntimeException('bad_native_utc_stamp');
               return $value;
           }
-          
+
           function sqlBusy(PDO $db): bool {
               $value = $db->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1') IS NOT NULL")->fetchColumn();
               if (!in_array((string)$value,['0','1'],true)) throw new RuntimeException('missing_sql_lock_state');
               return (string)$value==='1';
           }
-          
+
           function checkCollection(array $row): array {
               $keys = ['processed','logical_processed','observations_written','failed','partial'];
               $counts = [];
@@ -241,7 +201,7 @@ jobs:
               if ($counts['processed']>100 || $counts['partial']>$counts['processed'] || $counts['failed']>$counts['processed']) throw new RuntimeException('invalid_collection_counts');
               return $counts;
           }
-          
+
           try {
               if (time()<SLOT || time()>=SLOT+HORIZON) throw new RuntimeException('outside_observation_period');
               $publisher = verifyInstalledFiles();
@@ -286,6 +246,23 @@ jobs:
                           'state'=>$check['state'],'exit'=>$check['exit'],'check_sha256'=>$checkHash,'sql_busy'=>sqlBusy($db)]);
                       exit($check['state']==='failed' ? 1 : 0);
                   }
+                  // The pinned timer cannot collect on the first three ticks after a start, even with no check.
+                  if (AUTOMATIC && time()>=SLOT+60 && time()<SLOT+900
+                      && $start>=SLOT-2700 && $start<SLOT && $start%900<60
+                      && $checkStart>=$start && $checkStart<SLOT && $checkStart%900<60) {
+                      $finish = utcStamp($collection['finished_at']);
+                      $checked = utcStamp($check['finished_at']);
+                      $same = $checkStart===$start && hash_equals($checkHash,$collectionHash);
+                      $recent = $checkStart>$start && $checkStart>=$finish && !isset($check['result'])
+                          && $check['state']==='recent' && $check['exit']===0;
+                      if (($same || $recent) && $start<=$finish && $finish<SLOT
+                          && $checkStart<=$checked && $checked<SLOT) {
+                          checkCollection($collection);
+                          verifyInstalledFiles($publisher);
+                          emit('NATIVE_SLOT_COVERED',['slot'=>SLOT,'sql_busy'=>sqlBusy($db),'reason'=>'hourly_spacing']);
+                          exit(3);
+                      }
+                  }
                   // A collection holding timer.lock across this tick suppresses its check.
                   // Never pass that earlier receipt to the writer as this slot's result.
                   if ($start>=SLOT-900 && $start<SLOT-840 && $start===$checkStart
@@ -321,7 +298,7 @@ jobs:
           PHP
           }
           if [[ "$GITHUB_EVENT_NAME" = push ]]; then observe_slot "$FIRST_SLOT"; exit; fi
-          # Only a recent check or a verified overlap can advance the clock.
+          # Only a recent check or verified timer coverage can advance the clock.
           # Never start a collector or reuse a receipt from an earlier slot.
           for offset in 0 900 1800 2700; do
             due=$(( FIRST_SLOT + offset ))

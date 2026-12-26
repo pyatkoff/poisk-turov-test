@@ -370,7 +370,9 @@ class ExistingCollectorHook(unittest.TestCase):
             '78fed153c9aa23e43d7f0c2e66b47e0619d693526b56a2c3fd6dd9f2ce8a4464',
         ])
         self.assertIn("'bundle_sha256'=>$publisher", registered)
-        self.assertEqual(registered.count('verifyInstalledFiles($publisher);'), 3)
+        self.assertEqual(registered.count('verifyInstalledFiles($publisher);'), 4)
+        encoded = base64.b64encode(registered.encode())
+        self.assertLessEqual(len(encoded) + (len(encoded) + 59) // 60, 32000)
 
     def test_calculation_checkout_excludes_tour_and_publisher_workers(self):
         main = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
@@ -2109,6 +2111,44 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             check(False,**change)
 
     @unittest.skipUnless(shutil.which('php'), 'requires PHP CLI')
+    def test_missing_check_does_not_consume_the_next_hourly_collection(self):
+        reader = (ROOT / '.github/workflows/price-native-observer-2115.yml').read_text()
+        self.assertIn('911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33', reader)
+        block = reader.split('// The pinned timer cannot collect',1)[1].split('\n',1)[1]
+        block = block.split('// A collection holding timer.lock',1)[0].replace('time()', '$now')
+        script = """
+        const SLOT = 1798762500;
+        function utcStamp($stamp) { return $stamp; }
+        function checkCollection($row) { echo 'checked '; }
+        function verifyInstalledFiles($publisher) { echo 'pinned '; }
+        function sqlBusy($db) { return false; }
+        function emit($kind, $row) { echo $kind, ' ', $row['reason']; }
+        [$start,$finish,$checkStart,$state,$now,$auto] = json_decode($argv[1],true);
+        define('AUTOMATIC', $auto);
+        $check = ['finished_at'=>$start===$checkStart?$finish:$checkStart,'state'=>$state,'exit'=>0];
+        $collection = ['finished_at'=>$finish];
+        $checkHash = $state;
+        $collectionHash = 'same';
+        $db = $publisher = null;
+        """ + block
+        slot = 1798762500
+        # The 17:45 and 23:00 observers must still be free to see a fresh :15 start.
+        cases = [
+            (-1799,-550,-1799,'same',60,1,True), (-2699,-1420,-2699,'same',899,1,True),
+            (-2699,-1420,-899,'recent',66,1,True), (-899,-1,-899,'same',65,1,True),
+            (-3599,-2350,-3599,'same',61,1,False), (-2699,-1420,-899,'busy',62,1,False),
+            (-2699,-1420,-899,'failed',62,1,False), (-2699,-1420,-2699,'other',62,1,False),
+            (-2699,-1420,-2699,'same',62,0,False), (-2699,-1420,-2699,'same',59,1,False),
+            (-2699,-1420,-2699,'same',900,1,False), (-2699,-1420,-1799,'recent',62,1,False),
+            (-2699,-1420,0,'recent',62,1,False), (-2699,-2700,-2699,'same',62,1,False),
+            (-2640,-1420,-2640,'same',62,1,False), (-899,1,-899,'same',62,1,False)]
+        for start,end,check,state,now,auto,covered in cases:
+            args = json.dumps([slot+start,slot+end,slot+check,state,slot+now,auto])
+            result = subprocess.run([shutil.which('php'),'-n','-r',script,args],capture_output=True,text=True,timeout=5)
+            self.assertEqual(result.returncode,3 if covered else 0,(args,result.stderr))
+            self.assertEqual(result.stdout,'checked pinned NATIVE_SLOT_COVERED hourly_spacing' if covered else '')
+
+    @unittest.skipUnless(shutil.which('php'), 'requires PHP CLI')
     def test_only_matching_receipts_spanning_the_tick_can_cover_it(self):
         reader = (ROOT / '.github/workflows/price-native-observer-2115.yml').read_text()
         block = reader.split('// A collection holding timer.lock',1)[1].split('\n',1)[1]
@@ -2143,7 +2183,9 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
 date() { cat "$HOME/clock"; }
 sleep() { echo "$(( $(cat "$HOME/clock") + $1 ))" > "$HOME/clock"; }
 ssh() {
-  tick=$(sed -nE 's/^const SLOT = ([0-9]{10});$/\1/p')
+  raw=$(cat)
+  grep -qx 'const AUTOMATIC = 1;' <<< "$raw" || return 7
+  tick=$(sed -nE 's/^const SLOT = ([0-9]{10});$/\1/p' <<< "$raw")
   [[ "$tick" = "$(cat "$HOME/clock")" ]] || return 7
   echo "$tick" >> "$HOME/ticks"
   if [[ "$tick" = 1798765200 && "$STATE" != "never" ]]; then echo 'NATIVE_SLOT_TERMINAL {}'; return; fi
@@ -2301,6 +2343,9 @@ ssh() {
         verify(False, **dict(scheduled,terminal=dict(receipt,source_counts_usable=False)))
 
         # Reconstruct the previously admitted push-only recipe for historical transition tests.
+        # Its PHP blank lines and one digest per line are part of the signed bytes.
+        source = source.replace('          const AUTOMATIC = 0;\n', '').replace('\n\n', '\n          \n')
+        source = re.sub(r", '(?=[0-9a-f]{64}',)", ",\n                      '", source)
         def remove(keep, resume):
             nonlocal source
             left, right = source.split(keep,1)
