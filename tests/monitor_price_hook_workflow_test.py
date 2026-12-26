@@ -358,8 +358,8 @@ esac
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = 'b29a28d51b511bf3d869420561aac81a289409ce365270a37fb2f91274863708'
-        self.assertEqual(source.count('ref: 7b9b488692c9c14b72897e6adffd5735c213ef6d'), 2)
+        expected = 'a00b679ec1ce4870bcaf80a1a72181b2d8493ed9d40f436869227e6356c3ac57'
+        self.assertEqual(source.count('ref: 1fb2fd77e79ba0d45f649d4ff964419bc6ced4c5'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -425,7 +425,7 @@ esac
             '7f5704d1598755a962438b26d8a03f475673770177e520290ec60f9d127553b2',
             'd445e9431b2e898caa479b92c839e6487063f8925d1427bbaf8cad30658b69fc',
             '995a2f682c54027627f981499f5471b6d7614246c02c3ce0fb19b4838820fb3c',
-            'b29a28d51b511bf3d869420561aac81a289409ce365270a37fb2f91274863708',
+            'a00b679ec1ce4870bcaf80a1a72181b2d8493ed9d40f436869227e6356c3ac57',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -1416,7 +1416,7 @@ class NativeWindowRouting(unittest.TestCase):
 
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = 'b29a28d51b511bf3d869420561aac81a289409ce365270a37fb2f91274863708'
+    bundle = 'a00b679ec1ce4870bcaf80a1a72181b2d8493ed9d40f436869227e6356c3ac57'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
