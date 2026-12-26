@@ -320,7 +320,7 @@ jobs:
                 and .head_repository.full_name == "pyatkoff/poisk-turov-test"' <<< "$upstream" >/dev/null
               reader="$(gh api "repos/$repo/contents/$expected_path?ref=$expected_head" |
                 jq -er 'select(.type=="file" and .encoding=="base64") | .content' | base64 --decode | sha256sum | cut -d' ' -f1)"
-              [[ "$reader" = cbc3d8a59a71cbf01c7c152797fa53497e11e9871ffc7486eb7dfc8788593caf || "$reader" = b06e9ef95872bd297eefdcd423c609c4065d31932f2c769588deca59515af0b5 || "$reader" = d03fad21f6f646bdba100503908ba7ebb08b3dc8c43da1ba391ef881da54e968 || "$reader" = 597cc99e2a984f93057ac2fd8822786b54b8d11fb44336ae30d8284d013b0351 || "$reader" = ea1e3fb449e4ba9fa8e9b459798ba8cf7b4d8fa45a35870da890d1938571375f ]]
+              [[ "$reader" = cbc3d8a59a71cbf01c7c152797fa53497e11e9871ffc7486eb7dfc8788593caf || "$reader" = b06e9ef95872bd297eefdcd423c609c4065d31932f2c769588deca59515af0b5 || "$reader" = d03fad21f6f646bdba100503908ba7ebb08b3dc8c43da1ba391ef881da54e968 || "$reader" = 597cc99e2a984f93057ac2fd8822786b54b8d11fb44336ae30d8284d013b0351 || "$reader" = ea1e3fb449e4ba9fa8e9b459798ba8cf7b4d8fa45a35870da890d1938571375f || "$reader" = 4d43b30978b25751aefc60585fc295b60922f08ee6d28fb70bc2c4e8193b1dfb ]]
               [[ "$(gh api "repos/$repo/contents/.github/workflows/build-anytour-hot.yml?ref=$GITHUB_SHA" --jq .sha)" = c5efaf7e334bfcd54d1ece0d02fd1de2ec32b1ca ]]
             else
             jq -e --argjson id "$upstream_id" --argjson workflow "$expected_workflow" --arg head "$expected_head" --arg path "$expected_path" '
@@ -362,6 +362,7 @@ jobs:
           normalized = re.sub(rb'(?m)^( +(?:slot=|const SLOT = ))[0-9]{10}(;?)$', rb'\1<slot>\2', normalized)
           normalized = re.sub(rb"(github\.event\.before == )'[0-9a-f]{40}'", rb"\1'<parent>'", normalized)
           if hashlib.sha256(normalized).hexdigest() not in (
+              '8b8b28d7829eabad9abef6f28fea3ce3791c87d282a001e038a52b230ea99e2d',
               'fb384d81738337633fa1c3995200bfffd8f0ef191b076965ec519d1541703eae',
               '96d0c5d1b053b13315d65cf5697adaf9b411dffe0302759c8bc14552f7bd932d',
               '82bc6c777e400c4b4cbbdda4791342a59c9d044c92acaf87be39c43707cdd3a8',

@@ -121,7 +121,7 @@ jobs:
 
           function verifyInstalledFiles(?string $observedPublisher = null): string {
               $files = [
-                  'hotel-price-timer-v1.php' => ['911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33'],
+                  'hotel-price-timer-v1.php' => ['911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33', '0c37ae4ef5bc816923b9a09f4cbf990118427c1c3ec62d18f7e6a0689dd55e3a'],
                   'top500-daily-collector-v1.php' => ['86ec5596b6d8335c8dd5e4071735651f8229bff28ce913683a737cf58a26e079'],
                   'monitor-price-hook.php' => [
                       '45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a', '3e4f565d83660372236485ec628f8bdacd64517381eec6e9e5e5c26726df72e5', 'effa88e89d10dc032d5590ec36665e8eafd11dfc009f490812c16b30bfff400c',
@@ -240,8 +240,10 @@ jobs:
               require_once DATA.'/db-v1.php';
               $db = v2_data_db();
               $busy = sqlBusy($db);
+              $timer = hash_file('sha256',DATA.'/hotel-price-timer-v1.php');
+              if(!in_array($timer,['911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33','0c37ae4ef5bc816923b9a09f4cbf990118427c1c3ec62d18f7e6a0689dd55e3a'],true)) throw new RuntimeException('timer_changed_during_observation');
               emit('NATIVE_SLOT_BEGIN',['slot'=>gmdate('c',SLOT),'stop_at'=>gmdate('c',SLOT+HORIZON),
-                  'timer_sha256'=>'911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33','bundle_sha256'=>$publisher,'sql_busy'=>$busy]);
+                  'timer_sha256'=>$timer,'bundle_sha256'=>$publisher,'sql_busy'=>$busy]);
               while (time()<SLOT+HORIZON) {
                   [$check,$checkHash] = readReceipt('last-check');
                   [$collection,$collectionHash] = readReceipt('last-collection');
