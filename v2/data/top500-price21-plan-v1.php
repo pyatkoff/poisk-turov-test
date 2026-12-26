@@ -6,7 +6,7 @@ require_once __DIR__.'/top500-monthly-plan-v1.php';
 /** Dates and route membership are inherited from the verified legacy roster.
  * Coverage is tracked by exact hotel, departure, country and day, not the
  * mutable group key. A completed empty search is coverage, not an offer. */
-function v2_top500_price21_plan(array $legacy, array $attempts, array $history, int $now, int $freshHours=24,bool $legacyRollback=false): array
+function v2_top500_price21_plan(array $legacy, array $attempts, array $history, int $now, int $freshHours=24,bool $legacyRollback=false,bool $receiptReadUncertain=false): array
 {
     if ($freshHours<1 || $freshHours>72) throw new InvalidArgumentException('invalid price21 freshness');
     $begin=new DateTimeImmutable($legacy['date_from']);
@@ -67,6 +67,11 @@ function v2_top500_price21_plan(array $legacy, array $attempts, array $history, 
         $knownId=(int)($a['search_id']??0);
         $resume=v2_top500_search_can_resume($a,$now);
         $cooldown=($status==='failure'&&$finished>$now-900)||($status==='started'&&$knownId<=0&&$started>$now-3600);
+        // If a prior completed-receipt lookup failed, don't repeat a possibly
+        // fresh exact scope after a later failed/expired refresh. Other cells
+        // remain available and no uncertain scope is labelled complete.
+        if($receiptReadUncertain&&!$covered&&!$resume&&in_array($status,['failure','timeout','started'],true)
+            &&max($started,$finished)>$now-$freshHours*3600)$cooldown=true;
         // Keep the entire persisted original key, hotel set and exact dates for a
         // retained request. If roster changed, protect its overlapping cells but
         // do not resume an unapproved hotel set.
