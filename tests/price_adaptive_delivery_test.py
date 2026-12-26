@@ -20,7 +20,7 @@ def sha(raw): return hashlib.sha256(raw).hexdigest()
 
 class AdaptiveRelease(unittest.TestCase):
     def test_exact_scope_and_operator_admission(self):
-        self.assertEqual(len(scope.ADAPTIVE_RELEASE),21)
+        self.assertEqual(len(scope.ADAPTIVE_RELEASE),22)
         paths=sorted(scope.ADAPTIVE_RELEASE)
         self.assertEqual(scope.choose_scope('push',paths)['mode'],'validate-only')
         for other in (paths[:-1],paths+['v2/data/db-v1.php']):

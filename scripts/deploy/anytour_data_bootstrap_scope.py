@@ -144,6 +144,7 @@ ADAPTIVE_RELEASE = {
     'tests/top500-price21-plan-smoke.php',
     'scripts/deploy/switch_price_adaptive.php',
     'tests/price_adaptive_delivery_test.py',
+    'tests/hotel-coverage-smoke.php',
     '.github/workflows/bootstrap-anytour-data.yml',
     '.github/workflows/price-native-observer-2115.yml',
     '.github/workflows/collect-anytour-tours.yml',
