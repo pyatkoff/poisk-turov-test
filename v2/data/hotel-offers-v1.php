@@ -15,20 +15,10 @@ if (!$cli) {
     }
 }
 try {
-    if ($cli && !in_array(array_slice($argv,1),[['--warm'],['--ready-shadow']],true)) exit(2);
+    if ($cli && array_slice($argv,1)!==['--warm']) exit(2);
     $base = $cli ? '/var/www/anytoour/data/www/anytoour.ru/data' : __DIR__;
     require_once $base.'/hotel-offers-core-v1.php';
     require_once $base.'/db-v1.php';
-    if ($cli && array_slice($argv,1)===['--ready-shadow']) {
-        require_once $base.'/hotel-offers-ready-v2.php';
-        $result=hotel_ready_db(v2_data_db(),'telegram',time());
-        $counts=['observed'=>0,'no_fresh_observation'=>0,'unread'=>0];
-        foreach($result['items'] as $item)++$counts[$item['state']];
-        echo 'HOTEL_OFFERS_READY_SHADOW '.json_encode(['generation'=>$result['readyGeneration'],'revision'=>$result['revision'],
-            'maxRevision'=>$result['maxRevision'],'hotels'=>count($result['items']),'counts'=>$counts,
-            'supplierRequests'=>0,'writes'=>0],JSON_THROW_ON_ERROR)."\n";
-        exit(0);
-    }
     if (!$cli) {
         try {
             if (array_keys($_GET)!==['ids'] || !is_string($_GET['ids'])) throw new InvalidArgumentException();

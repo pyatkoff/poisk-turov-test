@@ -3,14 +3,14 @@ on:
   pull_request:
     paths:
       - 'v2/data/hotel-offers-ready-v2.php'
-      - 'v2/data/hotel-offers-v1.php'
+      - 'scripts/deploy/hotel-offers-ready-shadow.php'
       - 'tests/hotel_offers_ready_projection_test.php'
       - '.github/workflows/hotel-offers-ready-projection.yml'
   push:
     branches: [main]
     paths:
       - 'v2/data/hotel-offers-ready-v2.php'
-      - 'v2/data/hotel-offers-v1.php'
+      - 'scripts/deploy/hotel-offers-ready-shadow.php'
       - 'tests/hotel_offers_ready_projection_test.php'
       - '.github/workflows/hotel-offers-ready-projection.yml'
 permissions:
@@ -25,5 +25,5 @@ jobs:
       - name: Validate isolated READY projection
         run: |
           php -l v2/data/hotel-offers-ready-v2.php
-          php -l v2/data/hotel-offers-v1.php
+          php -l scripts/deploy/hotel-offers-ready-shadow.php
           php tests/hotel_offers_ready_projection_test.php
