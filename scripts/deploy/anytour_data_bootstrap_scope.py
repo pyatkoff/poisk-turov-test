@@ -190,6 +190,28 @@ VITRINE_RELEASE = VITRINE_FILES | {
 }
 
 
+
+# These paths are separate reviewed read-only/timer releases. A push can
+# validate them, never invoke schema bootstrap or the legacy broad installer.
+INDEPENDENT_TIMER_RELEASE = {
+    'v2/data/hotel-price-timer-v1.php',
+    '.github/workflows/price-native-observer-2115.yml',
+    '.github/workflows/collect-anytour-tours.yml',
+    'tests/monitor_price_hook_workflow_test.py',
+    'tests/price_timer_independence.php',
+}
+READY_FEED_FILES = {
+    'v2/data/hotel-offers-ready-v2.php',
+    'v2/data/hotel-offers-ready-v2-read.php',
+    'scripts/deploy/hotel-offers-ready-shadow.php',
+    'tests/hotel_offers_ready_projection_test.php',
+    '.github/workflows/hotel-offers-ready-projection.yml',
+}
+READY_FEED_CONTROL = {
+    'scripts/deploy/anytour_data_bootstrap_scope.py',
+    'tests/anytour_data_bootstrap_delivery_test.py',
+}
+
 class ScopeError(ValueError):
     pass
 
@@ -238,6 +260,14 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
     deleted = checked_paths(deleted_paths)
     need(bool(changed), 'empty_change_set')
     need(deleted <= changed, 'inconsistent_deleted_paths')
+    if changed == INDEPENDENT_TIMER_RELEASE and not deleted:
+        return {'mode':'validate-only','reason':'independent_timer_requires_reviewed_install',
+                'changed_paths':len(changed),'deleted_paths':0}
+    if changed & READY_FEED_FILES:
+        need(changed <= READY_FEED_FILES | READY_FEED_CONTROL and READY_FEED_FILES <= changed
+             and not deleted, 'mixed_ready_feed_release')
+        return {'mode':'validate-only','reason':'ready_feed_requires_reviewed_install',
+                'changed_paths':len(changed),'deleted_paths':0}
     if changed & VITRINE_FILES:
         need(changed <= VITRINE_RELEASE and not deleted, 'mixed_vitrine_release')
         return {'mode':'validate-only','reason':'vitrine_requires_reviewed_shadow_install',
