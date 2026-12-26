@@ -154,7 +154,7 @@ function hpm2_build_entries(PDO $db,array $ids,int $epoch,int $highest,?array &$
     $from=$d->modify('+1 day')->format('Y-m-d');
     $to=$d->modify('first day of this month')->modify('+12 months')->modify('-1 day')->format('Y-m-d');
     $entries=[];$telemetry=['groups'=>0,'group_failures'=>[],'max_group_ms'=>0,'total_group_ms'=>0];
-    foreach(array_chunk($ids,25) as $group){
+    foreach(array_chunk($ids,100) as $group){
         $clock=hrtime(true);$telemetry['groups']++;
         try {
             $query=['tourvisorHotelIds'=>$group,'departureId'=>1,'dateFrom'=>$from,'dateTo'=>$to];

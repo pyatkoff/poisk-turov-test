@@ -121,3 +121,109 @@ function hpmUpdate(array $files,string $bundle):void{
         echo 'PRICE_MINIMA_VITRINE_UPDATED '.$bundle."\n";
     }finally{foreach([$new,$backup,$newMarker] as $tmp)if(is_file($tmp))unlink($tmp);}
 }
+
+/** Exact second transition: expand only the non-publishing roster and reader
+ * to all 1,589 observed hotels. The source schema and eligibility query cannot change. */
+function hpmExpand(array $files,string $bundle):void{
+    $root='/var/www/anytoour/data/hotel-price-minima-v2';$marker=$root.'/.installed.json';
+    $prior='68577e7e84282707266441bf3e18eb942b4b34cf5d9c54707472de92304a0923';
+    $change=['hotel-price-minima-roster-v2.json','hotel-price-minima-shadow-v2.php','hotel-price-minima-store-v2.php'];
+    hpmInstallNeed(PHP_SAPI==='cli'&&realpath($root)===$root&&!is_link($root)&&(fileperms($root)&077)===0
+        &&realpath($marker)===$marker&&!is_link($marker)&&is_file($marker)&&(fileperms($marker)&077)===0,'expand_root');
+    $raw=file_get_contents($marker,false,null,0,4097);hpmInstallNeed(is_string($raw)&&strlen($raw)<=4096,'expand_marker');
+    $meta=json_decode($raw,true,8,JSON_THROW_ON_ERROR);ksort($files,SORT_STRING);
+    hpmInstallNeed(($meta['state']??null)==='installed_shadow_only'&&($meta['bundle']??null)===$prior
+        &&count($files)===5&&array_keys($files)===array_keys($meta['files']??[])
+        &&hash_equals($prior,hash('sha256',implode(' ',array_values($meta['files'])))),'expand_predecessor');
+    $hashes=$new=$old=[];
+    foreach($files as $name=>$item){
+        hpmInstallNeed(is_array($item)&&count($item)===2,'expand_manifest');
+        [$sha,$encoded]=$item;$path=$root.'/'.$name;$bytes=base64_decode($encoded,true);
+        hpmInstallNeed(is_string($bytes)&&strlen($bytes)<=262144&&hash_equals($sha,hash('sha256',$bytes))
+            &&realpath($path)===$path&&!is_link($path)&&is_file($path)&&(fileperms($path)&077)===0
+            &&hash_file('sha256',$path)===$meta['files'][$name],'expand_payload');
+        $hashes[$name]=$sha;
+        if(in_array($name,$change,true)){
+            hpmInstallNeed($sha!==$meta['files'][$name],'expand_expected_change');$new[$name]=$bytes;
+            $old[$name]=file_get_contents($path);hpmInstallNeed(is_string($old[$name])&&hash('sha256',$old[$name])===$meta['files'][$name],'expand_old_changed');
+        }else hpmInstallNeed($sha===$meta['files'][$name],'expand_extra_change');
+    }
+    hpmInstallNeed(count($new)===3&&hash_equals($bundle,hash('sha256',implode(' ',array_values($hashes)))),'expand_bundle');
+    $make=static function(string $bytes)use($root):string{
+        $tmp=tempnam($root,'.expand-');hpmInstallNeed(is_string($tmp)&&dirname($tmp)===$root,'expand_stage');
+        hpmInstallNeed(file_put_contents($tmp,$bytes)===strlen($bytes)&&chmod($tmp,0600)&&hash_file('sha256',$tmp)===hash('sha256',$bytes),'expand_stage_write');return $tmp;
+    };
+    $staged=$backups=$replaced=[];$markTmp=null;
+    try{
+        foreach($new as $name=>$bytes){$staged[$name]=$make($bytes);$backups[$name]=$make($old[$name]);
+            if(str_ends_with($name,'.php')){exec('/usr/bin/php -l '.escapeshellarg($staged[$name]).' 2>/dev/null',$out,$rc);hpmInstallNeed($rc===0,'expand_syntax');}}
+        $markTmp=$make(json_encode(['bundle'=>$bundle,'files'=>$hashes,'state'=>'installed_shadow_only'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n");
+        hpmInstallNeed(file_get_contents($marker)===$raw,'expand_marker_changed');
+        foreach($meta['files'] as $name=>$sha)hpmInstallNeed(hash_file('sha256',$root.'/'.$name)===$sha,'expand_source_changed');
+        try{
+            foreach($staged as $name=>$tmp){hpmInstallNeed(rename($tmp,$root.'/'.$name),'expand_replace');$replaced[]=$name;}
+            hpmInstallNeed(rename($markTmp,$marker),'expand_marker_replace');
+        }catch(Throwable $e){foreach(array_reverse($replaced) as $name)hpmInstallNeed(rename($backups[$name],$root.'/'.$name),'expand_rollback_failed');throw $e;}
+        foreach($hashes as $name=>$sha)hpmInstallNeed(hash_file('sha256',$root.'/'.$name)===$sha,'expand_readback');
+        echo 'PRICE_MINIMA_VITRINE_EXPANDED '.$bundle."\n";
+    }finally{foreach(array_merge($staged,$backups,[$markTmp]) as $tmp)if(is_string($tmp)&&is_file($tmp))unlink($tmp);}
+}
+
+/** An independent minima timer, never a collector, publisher or verifier cron.
+ * Preserve every existing crontab byte; reject duplicate/conflicting entries. */
+function hpmSchedulePlan(string $before,string $entry):string{
+    hpmInstallNeed(strlen($before)<=1048576&&!str_contains($before,"\r")&&!str_contains($before,"\0"),'schedule_invalid_crontab');
+    $seen=0;
+    foreach(explode("\n",$before) as $line){
+        if(!str_contains($line,'hotel-price-minima-v2'))continue;
+        hpmInstallNeed($line===$entry,'schedule_conflicting_vitrine_entry');$seen++;
+    }
+    hpmInstallNeed($seen<=1,'schedule_duplicate_entry');
+    if($seen===1)return $before;
+    return $before.($before!==''&&!str_ends_with($before,"\n")?"\n":'').$entry."\n";
+}
+function hpmCronRead():string{
+    $p=proc_open(['/usr/bin/env','LC_ALL=C','crontab','-l'],[['file','/dev/null','r'],['pipe','w'],['pipe','w']],$pipes);
+    hpmInstallNeed(is_resource($p),'schedule_cron_read');
+    $out=stream_get_contents($pipes[1],1048577);$err=stream_get_contents($pipes[2],10000);
+    fclose($pipes[1]);fclose($pipes[2]);$code=proc_close($p);
+    if($code===1&&is_string($err)&&preg_match('/\Ano crontab for [^\r\n]+\s*\z/D',$err)===1)return '';
+    hpmInstallNeed($code===0&&is_string($out)&&strlen($out)<=1048576,'schedule_cron_read');return $out;
+}
+function hpmSchedule(array $files,string $bundle):void{
+    $root='/var/www/anytoour/data/hotel-price-minima-v2';$marker=$root.'/.installed.json';
+    hpmInstallNeed(PHP_SAPI==='cli'&&realpath($root)===$root&&!is_link($root)&&(fileperms($root)&077)===0
+        &&realpath($marker)===$marker&&!is_link($marker)&&is_file($marker)&&(fileperms($marker)&077)===0,'schedule_root');
+    $meta=json_decode(file_get_contents($marker),true,8,JSON_THROW_ON_ERROR);
+    ksort($files,SORT_STRING);
+    hpmInstallNeed(($meta['state']??null)==='installed_shadow_only'&&($meta['bundle']??null)===$bundle
+        &&array_keys($meta['files']??[])===array_keys($files)&&count($files)===5
+        &&hash_equals($bundle,hash('sha256',implode(' ',array_values($meta['files'])))),'schedule_package');
+    foreach($files as $name=>$item){
+        hpmInstallNeed(is_array($item)&&count($item)===2&&$item[0]===$meta['files'][$name],'schedule_manifest');
+        $file=$root.'/'.$name;
+        hpmInstallNeed(realpath($file)===$file&&!is_link($file)&&is_file($file)&&(fileperms($file)&077)===0
+            &&hash_file('sha256',$file)===$item[0],'schedule_installed_file');
+    }
+    $roster=json_decode(file_get_contents($root.'/hotel-price-minima-roster-v2.json'),true,8,JSON_THROW_ON_ERROR);
+    hpmInstallNeed(count($roster['all']??[])===1589&&count(array_unique($roster['all']))===1589,'schedule_full_roster_required');
+    $dbFile='/var/www/anytoour/data/www/anytoour.ru/data/db-v1.php';
+    hpmInstallNeed(realpath($dbFile)===$dbFile&&!is_link($dbFile)&&is_file($dbFile),'schedule_db_path');require_once $dbFile;
+    $db=v2_data_db();$ready=$db->query("SELECT v.expected_hotels,v.offered,v.state FROM hotel_price_minima_head_v2 h JOIN hotel_price_minima_versions_v2 v ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1")->fetch(PDO::FETCH_ASSOC);
+    hpmInstallNeed(is_array($ready)&&$ready['state']==='ready'&&(int)$ready['expected_hotels']===1589&&(int)$ready['offered']>0
+        &&(int)$db->query('SELECT COUNT(*) FROM hotel_price_minima_current_v2')->fetchColumn()===1589,'schedule_full_shadow_required');
+    foreach(['/usr/bin/flock','/usr/bin/timeout','/usr/bin/php','/bin/sh'] as $exe)hpmInstallNeed(is_executable($exe),'schedule_executable');
+    // Never call a second heavy calculation while a previous one runs. Redirect
+    // only inside the lock, so a busy tick cannot erase the last receipt.
+    $entry="*/5 * * * * umask 077; /usr/bin/flock -n -E 0 $root/.refresh.lock /bin/sh -c 'exec /usr/bin/timeout --kill-after=5 600 /usr/bin/php $root/hotel-price-minima-shadow-v2.php --shadow all >> $root/refresh.log 2>&1'";
+    $before=hpmCronRead();$after=hpmSchedulePlan($before,$entry);
+    if($before!==$after){
+        umask(0077);$tmp=tempnam($root,'.cron-');hpmInstallNeed(is_string($tmp)&&dirname($tmp)===$root,'schedule_stage');
+        try{
+            hpmInstallNeed(file_put_contents($tmp,$after)===strlen($after)&&chmod($tmp,0600)&&hpmCronRead()===$before,'schedule_cron_changed');
+            $process=proc_open(['crontab',$tmp],[['file','/dev/null','r'],['file','/dev/null','w'],['file','/dev/null','w']],$pipes);
+            hpmInstallNeed(is_resource($process)&&proc_close($process)===0&&hpmCronRead()===$after,'schedule_install_unverified');
+        }finally{if(is_file($tmp))unlink($tmp);}
+    }
+    echo 'PRICE_MINIMA_VITRINE_SCHEDULED '.$bundle."\n";
+}

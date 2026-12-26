@@ -58,4 +58,21 @@ bad(fn()=>v2_hmp_payload($scope,$slow,[],gmdate('Y-m-d H:i:s'),gmdate('Y-m-d\TH:
 $slowPayload=hpm2_statement_payload($scope,$slow,gmdate('Y-m-d H:i:s'),$statement-1,time());
 yes(count($slowPayload['items'][0]['offers'])===3,'slow direct source is still readable');
 yes(strtotime($slowPayload['items'][0]['offers'][0]['expiresAt'])<=$statement-1+900,'original expiry not renewed');
-echo "PRICE_MINIMA_MYSQL_SHADOW_OK 18 checks, independent snapshot, ready head, actual cutoff SQL\n";
+// The exact query partitions by hotel, so 100-ID groups must return the
+// same records/prices as the old four 25-ID groups at an equal source cutoff.
+$db->exec("INSERT INTO tour_price_observations SELECT 301,180,departure_id,departure_date,nights,adults,children_count,child_ages_signature,meal_id,room_id,room_type,operator_id,currency,tour_id,source,price,observed_at,search_id,country_id,fuel_charge FROM tour_price_observations WHERE id=2");
+$scopeIds=range(106,205);$asOf=time();$bound=301;
+$readGroup=static function(array $group)use($db,$from,$to,$asOf,$bound):array{
+    $q=$db->prepare(hpm2_receipt_offer_sql(count($group)));$q->execute([...$group,1,$from,$to,$asOf,$asOf,$bound]);
+    return array_map(static fn($r)=>[(int)$r['hotel_id'],(int)$r['id'],(string)$r['price']],$q->fetchAll(PDO::FETCH_ASSOC));
+};
+$wide=$readGroup($scopeIds);$narrow=[];foreach(array_chunk($scopeIds,25) as $group)array_push($narrow,...$readGroup($group));
+yes($wide===$narrow&&count($wide)===4,'100 versus 25 group exact row parity');
+require __DIR__.'/../scripts/deploy/install_price_minima_vitrine.php';
+$priorCron="*/15 * * * * collect\n2,17,32,47 * * * * warm\n";
+$cronEntry="*/5 * * * * /usr/bin/flock -n /tmp/hotel-price-minima-v2/refresh.lock php shadow";
+yes(hpmSchedulePlan($priorCron,$cronEntry)===$priorCron.$cronEntry."\n",'existing cron unmodified');
+yes(hpmSchedulePlan($priorCron.$cronEntry."\n",$cronEntry)===$priorCron.$cronEntry."\n",'idempotent cron schedule');
+bad(fn()=>hpmSchedulePlan($priorCron."*/1 * * * * hotel-price-minima-v2 invalid\n",$cronEntry));
+bad(fn()=>hpmSchedulePlan($priorCron.$cronEntry."\n".$cronEntry."\n",$cronEntry));
+echo "PRICE_MINIMA_MYSQL_SHADOW_OK 23 checks, independent snapshot, ready head, actual cutoff SQL\n";
