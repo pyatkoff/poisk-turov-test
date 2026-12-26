@@ -44,7 +44,7 @@ on:
       operation:
         type: choice
         description: "Use hotel-offers-disable only for a verified installed release"
-        options: [bootstrap, hotel-offers-install, hotel-offers-disable, hotel-offers-monitor, hotel-offers-hold, hotel-offers-core-update, hotel-offers-core-rollback, hotel-offers-coverage-update, hotel-offers-coverage-rollback, hotel-offers-coverage-audit, hotel-offers-adaptive-install, hotel-offers-adaptive-rollback]
+        options: [bootstrap, hotel-offers-install, hotel-offers-disable, hotel-offers-monitor, hotel-offers-hold, hotel-offers-core-update, hotel-offers-core-rollback, hotel-offers-coverage-update, hotel-offers-coverage-rollback, hotel-offers-coverage-audit, hotel-offers-adaptive-install, hotel-offers-adaptive-rollback, price-vitrine-shadow-install]
         default: bootstrap
       reviewed_sha:
         type: string
@@ -186,7 +186,7 @@ jobs:
           php tests/top500-monthly-execution-smoke.php
 
       - name: Validate data tooling
-        if: steps.scope.outputs.mode != 'validate-only' && !startsWith(steps.scope.outputs.mode, 'hotel-offers-')
+        if: steps.scope.outputs.mode != 'validate-only' && steps.scope.outputs.mode != 'price-vitrine-shadow-install' && !startsWith(steps.scope.outputs.mode, 'hotel-offers-')
         env:
           BOOTSTRAP_MODE: ${{ steps.scope.outputs.mode }}
         shell: bash
@@ -226,6 +226,79 @@ jobs:
           chmod 600 "$key"
           ssh-keygen -y -f "$key" >/dev/null
 
+      - name: Verify the exact private minima shadow release
+        if: steps.scope.outputs.mode == 'price-vitrine-shadow-install'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+          EXPECTED_BUNDLE: ${{ inputs.core_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" = pyatkoff/poisk-turov-test && "$GITHUB_REF" = refs/heads/main &&
+             "$GITHUB_ACTOR" = pyatkoff && "$GITHUB_ACTOR_ID" = 226193297 &&
+             "$GITHUB_EVENT_NAME" = workflow_dispatch && "$GITHUB_RUN_ATTEMPT" = 1 &&
+             "$REVIEWED_SHA" = "$GITHUB_SHA" && "$EXPECTED_BUNDLE" =~ ^[0-9a-f]{64}$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          run_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/price-minima-vitrine-v2-test.yml/runs?event=push&head_sha=$GITHUB_SHA&per_page=5" |
+            jq -er --arg sha "$GITHUB_SHA" 'select(.total_count==1 and (.workflow_runs|length)==1) | .workflow_runs[0] |
+              select(.head_sha==$sha and .head_branch=="main" and .event=="push" and .run_attempt==1 and .status=="completed" and .conclusion=="success") | .id')"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/attempts/1/jobs?per_page=10" |
+            jq -e --arg sha "$GITHUB_SHA" 'select(.total_count==1 and (.jobs|length)==1) | .jobs[0] |
+              .name=="disposable-db" and .head_sha==$sha and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
+          php -l scripts/deploy/install_price_minima_vitrine.php
+          python3 - <<'PY' > "$RUNNER_TEMP/price-vitrine.payload"
+          import base64,hashlib,json,os,pathlib
+          names=sorted(['hotel-price-minima-query-v2.php','hotel-price-minima-schema-v2.sql','hotel-price-minima-shadow-v2.php','hotel-price-minima-store-v2.php','hotel-price-minima-roster-v2.json'])
+          files={}
+          for name in names:
+              data=(pathlib.Path('v2/data')/name).read_bytes()
+              if len(data)>262144: raise SystemExit('vitrine payload too large')
+              files[name]=[hashlib.sha256(data).hexdigest(),base64.b64encode(data).decode()]
+          bundle=hashlib.sha256(' '.join(v[0] for v in files.values()).encode()).hexdigest()
+          if bundle!=os.environ['EXPECTED_BUNDLE']: raise SystemExit('vitrine manifest changed')
+          print(pathlib.Path('scripts/deploy/install_price_minima_vitrine.php').read_text())
+          print("hpmInstall(json_decode('"+json.dumps(files)+"',true,8,JSON_THROW_ON_ERROR),'"+bundle+"');")
+          PY
+
+      - name: Install only the private minima shadow package and schema
+        if: steps.scope.outputs.mode == 'price-vitrine-shadow-install'
+        timeout-minutes: 14
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOST_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+          EXPECTED_BUNDLE: ${{ inputs.core_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$HOST_VALUE" =~ ^[A-Za-z0-9_.:-]+$ && "$HOST_VALUE" != -* && "$USER_VALUE" =~ ^[A-Za-z0-9_-]+$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          scan="$RUNNER_TEMP/price-vitrine-host"
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST_VALUE" > "$scan" 2>/dev/null
+          python3 - "$scan" "$RUNNER_TEMP/price-vitrine-known-hosts" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              parts=line.split()
+              if len(parts)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(parts[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          opts=(-i "$RUNNER_TEMP/anytoour_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price-vitrine-known-hosts" -o ConnectTimeout=15)
+          remote="$USER_VALUE@$HOST_VALUE"
+          result="$(ssh "${opts[@]}" "$remote" '/usr/bin/php' < "$RUNNER_TEMP/price-vitrine.payload")"
+          [[ "$result" = "PRICE_MINIMA_VITRINE_INSTALLED $EXPECTED_BUNDLE" ]]
+          printf '%s\n' "$result"
+          # The calculation writes only the new private tables, never posts or supplier.
+          ssh "${opts[@]}" "$remote" '/usr/bin/timeout --kill-after=5 600 /usr/bin/php /var/www/anytoour/data/hotel-price-minima-v2/hotel-price-minima-shadow-v2.php --shadow base+feed55' < /dev/null
+
+      - name: Clean private minima installer runner files
+        if: always() && steps.scope.outputs.mode == 'price-vitrine-shadow-install'
+        run: rm -f -- "$RUNNER_TEMP/anytoour_key" "$RUNNER_TEMP/price-vitrine.payload" "$RUNNER_TEMP/price-vitrine-host" "$RUNNER_TEMP/price-vitrine-known-hosts"
+
       - name: Deliver the selected hotel offers scope
         if: startsWith(steps.scope.outputs.mode, 'hotel-offers-')
         timeout-minutes: 18
@@ -243,7 +316,7 @@ jobs:
         run: rm -f -- "$RUNNER_TEMP/anytoour_key"
 
       - name: Copy data tooling and verify installed files
-        if: steps.scope.outputs.mode != 'validate-only' && !startsWith(steps.scope.outputs.mode, 'hotel-offers-')
+        if: steps.scope.outputs.mode != 'validate-only' && steps.scope.outputs.mode != 'price-vitrine-shadow-install' && !startsWith(steps.scope.outputs.mode, 'hotel-offers-')
         env:
           HOST_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -286,7 +359,7 @@ jobs:
           data_files=()
           for entry in v2/data/*; do
             # This release has a separate hash guard and a private warm-up.
-            case "$entry" in v2/data/hotel-offers*) continue ;; esac
+            case "$entry" in v2/data/hotel-offers*|v2/data/hotel-price-minima-*) continue ;; esac
             if [[ "$entry" != v2/data/hotel-monitor-prices-v1.php ]]; then data_files+=("$entry"); fi
           done
           (( ${#data_files[@]} > 0 ))
