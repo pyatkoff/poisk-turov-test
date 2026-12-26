@@ -68,9 +68,9 @@ function v2_data_observe_search_results(array $rows,array $context):array{
 }
 function execution_run(string $loop,array $passTargets,array $rows,bool $complete=true,array $options=[]):array{
     $GLOBALS['execution_io']=['starts'=>[],'bindings'=>[],'finishes'=>[],'requests'=>[],'result_reads'=>[],'observations'=>[],'rows'=>$rows,'complete'=>$complete]+$options;
-    $resumeOnly=false;$pdo=new ExecutionFakeDb;$budget=64;$deadline=microtime(true)+10;$gapError=0;$pollAttempts=1;$pollSeconds=0;
+    $runtimePrice=$options['runtimePrice']??null;$resumeOnly=false;$pdo=new ExecutionFakeDb;$budget=64;$deadline=microtime(true)+10;$gapError=0;$pollAttempts=1;$pollSeconds=0;
     ob_start();try{eval($loop);}finally{ob_end_clean();}
-    return $GLOBALS['execution_io']+compact('processed','logicalProcessed','writtenTotal','failed','partial');
+    return $GLOBALS['execution_io']+compact('processed','logicalProcessed','writtenTotal','failed','partial','laneActual');
 }
 $sample=[['id'=>1,'country'=>4,'tours'=>[['price'=>100],['price'=>110]]],['id'=>2,'country'=>4,'tours'=>[['price'=>80]]]];
 $io=execution_run($loop,$packed,$sample);
@@ -88,4 +88,11 @@ execution_check(count($GLOBALS['execution_io']['finishes'])===1&&$GLOBALS['execu
 $large=$sample;$large[0]['tours']=array_fill(0,50000,['price'=>100]);
 $io=execution_run($loop,$packed,$large);
 execution_check($io['writtenTotal']===50000&&count($io['observations'])===1,'shared request retains total 50k observer cap');
+$group=$packed[0];$group['_adaptive_lane']='breadth';
+$io=execution_run($loop,[$group],$sample,true,['runtimePrice'=>['mode'=>'adaptive']]);
+execution_check($io['laneActual']['breadth']===['requests'=>1,'new_start_attempts'=>1,'resumes'=>0,'complete'=>1,'partial'=>0,'failed'=>0,'returned_hotel_rows'=>2,'observations_written'=>3],'actual breadth yield and unchanged source request accounting');
+$io=execution_run($loop,[$resumed[0]],$sample,false,['runtimePrice'=>['mode'=>'adaptive']]);
+execution_check($io['laneActual']['retained']['requests']===1&&$io['laneActual']['retained']['resumes']===1&&$io['laneActual']['retained']['new_start_attempts']===0&&$io['laneActual']['retained']['partial']===1,'retained partial lane never counts new start');
+$io=execution_run($loop,[$group],[],true,['runtimePrice'=>['mode'=>'adaptive'],'fail_fetch'=>true]);
+execution_check($io['laneActual']['breadth']['failed']===1&&$io['laneActual']['breadth']['new_start_attempts']===1&&$io['laneActual']['breadth']['observations_written']===0,'failed start counted but no false yield');
 echo "TOP500_EXECUTION_OK sparse12_to1=1 cap30=1 logical_receipts=1 resume_once=1 partial_empty_failure=1 observer_cap=1\n";
