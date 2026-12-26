@@ -217,18 +217,10 @@ function hotel_price_timer_main(array $args): int
     if (!hotel_price_timer_due($last, strtotime($started))) {
         $receipt = ['started_at'=>$started,'finished_at'=>gmdate('c'),'state'=>'recent','exit'=>0];
     } else {
-        $path = dirname($dir).'/channel-post-operations/monitor-price-after-collection-v1.jsonl';
-        if (realpath($path) !== $path || !is_file($path)) throw new RuntimeException('missing_price_journal');
-        $journal = fopen($path,'rb');
-        if (!$journal || !flock($journal, LOCK_SH | LOCK_NB)) {
-            $receipt = ['started_at'=>$started,'finished_at'=>gmdate('c'),'state'=>'busy','exit'=>0];
-        } else {
-            // Do not hold the journal during supplier calls. The previous
-            // admission deadline has already passed, SQL still owns collection.
-            fclose($journal);
-            [$code,$log]=hotel_price_timer_command(hotel_price_timer_collector_command($data));
-            $receipt=['started_at'=>$started,'finished_at'=>gmdate('c')]+hotel_price_timer_result($code,$log);
-        }
+        // Collector admission is independent of the publisher journal. Its own
+        // timer lock and existing collector SQL lock still prevent duplicate searches.
+        [$code,$log]=hotel_price_timer_command(hotel_price_timer_collector_command($data));
+        $receipt=['started_at'=>$started,'finished_at'=>gmdate('c')]+hotel_price_timer_result($code,$log);
     }
     hotel_price_timer_save($dir.'/last-check.json',$receipt);
     if (isset($receipt['result'])) hotel_price_timer_save($dir.'/last-collection.json',$receipt);

@@ -358,8 +358,8 @@ esac
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = '2c0e7349225ba088f5fba56fed5998047e89a6afe22808d1d6017fe18f303317'
-        self.assertEqual(source.count('ref: 02e4af5f8d9c03f8c5358eea2a86f0a9e738a3cd'), 2)
+        expected = '11129c3128a1f6e3f87a6581007ae90618c3221d67c2a934998c419081d9caa1'
+        self.assertEqual(source.count('ref: c15d711c0e461da9919d274143a4371505de5542'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -425,7 +425,7 @@ esac
             '7f5704d1598755a962438b26d8a03f475673770177e520290ec60f9d127553b2',
             'd445e9431b2e898caa479b92c839e6487063f8925d1427bbaf8cad30658b69fc',
             '995a2f682c54027627f981499f5471b6d7614246c02c3ce0fb19b4838820fb3c',
-            '2c0e7349225ba088f5fba56fed5998047e89a6afe22808d1d6017fe18f303317',
+            '11129c3128a1f6e3f87a6581007ae90618c3221d67c2a934998c419081d9caa1',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -1416,7 +1416,7 @@ class NativeWindowRouting(unittest.TestCase):
 
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = '2c0e7349225ba088f5fba56fed5998047e89a6afe22808d1d6017fe18f303317'
+    bundle = '11129c3128a1f6e3f87a6581007ae90618c3221d67c2a934998c419081d9caa1'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -2143,6 +2143,22 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             with self.assertRaisesRegex(SystemExit, 'native_terminal_not_admissible'):
                 scope['receipt_limits'](row, slot, last)
 
+    def test_registered_price_reader_is_pinned_for_both_triggers(self):
+        reader = (ROOT / '.github/workflows/price-native-observer-2115.yml').read_bytes()
+        proof = step_shell('Verify original PRICE receipt before the collector lock')
+        automatic = proof.split('if [[ "$expected_head" != "$GITHUB_SHA" ]]', 1)[1]
+        automatic = automatic.split('if [[ "$require_forecast" = false ]]', 1)[0]
+        self.assertEqual(re.findall(r'"\$reader" = ([0-9a-f]{64})', automatic).count(
+            hashlib.sha256(reader).hexdigest()), 1)
+        normalized = re.sub(rb'(?m)^name: .*$', b'name: <observer>', reader)
+        normalized = re.sub(rb'(?m)^( +(?:slot=|const SLOT = ))[0-9]{10}(;?)$', rb'\1<slot>\2', normalized)
+        normalized = re.sub(rb"(github\.event\.before == )'[0-9a-f]{40}'", rb"\1'<parent>'", normalized)
+        manual = proof.split('if hashlib.sha256(normalized).hexdigest() not in (', 1)[1].split('):', 1)[0]
+        self.assertEqual(re.findall("'([0-9a-f]{64})'", manual).count(
+            hashlib.sha256(normalized).hexdigest()), 1)
+        size = len(base64.b64encode(reader))
+        self.assertLessEqual(size + (size + 59) // 60, 40000)
+
     def test_hot_schedule_is_only_a_clock_for_the_registered_reader(self):
         reader = (ROOT / '.github/workflows/price-native-observer-2115.yml').read_text()
         self.assertIn("workflows: ['Build AnyTour hot inventory']", reader)
@@ -2181,6 +2197,11 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
                        dict(workflow_id=346454799),dict(run_attempt=2),dict(triggering_actor=dict(login='other')),
                        dict(updated_at='2026-12-31T23:59:59Z'),dict(head_branch='other'),dict(head_sha='f'*40)):
             check(False,**change)
+
+    @unittest.skipUnless(shutil.which('php'), 'requires PHP CLI')
+    def test_collector_timer_does_not_wait_for_publisher_journal(self):
+        subprocess.run(['php', str(ROOT / 'tests/price_timer_independence.php'),
+                        str(ROOT / 'v2/data/hotel-price-timer-v1.php')], check=True)
 
     @unittest.skipUnless(shutil.which('php'), 'requires PHP CLI')
     def test_missing_check_does_not_consume_the_next_hourly_collection(self):
@@ -2533,6 +2554,15 @@ ssh() {
         new_line, = [line for line in source.splitlines(keepends=True) if self.bundle in line]
         source = source.replace(new_line, '')
         verify(True, recipe=source)
+        independent_timer = hashlib.sha256((ROOT / 'v2/data/hotel-price-timer-v1.php').read_bytes()).hexdigest()
+        self.assertEqual(independent_timer, '0c37ae4ef5bc816923b9a09f4cbf990118427c1c3ec62d18f7e6a0689dd55e3a')
+        self.assertEqual(source.count(independent_timer), 2)
+        verify(False, recipe=source.replace(independent_timer, '0' * 64))
+        source = source.replace(f"'911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33', '{independent_timer}'", f"'911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33'")
+        source = source.replace("              $timer = hash_file('sha256',DATA.'/hotel-price-timer-v1.php');\n", '')
+        source = source.replace(f"              if(!in_array($timer,['911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33','{independent_timer}'],true)) throw new RuntimeException('timer_changed_during_observation');\n", '')
+        source = source.replace("'timer_sha256'=>$timer", f"'timer_sha256'=>'911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33'")
+        verify(True, recipe=source)
         new_line, = [line for line in source.splitlines(keepends=True) if '995a2f682c54027627f981499f5471b6d7614246c02c3ce0fb19b4838820fb3c' in line]
         source = source.replace(new_line, '')
         verify(True, recipe=source)
@@ -2711,7 +2741,7 @@ ssh() {
         new_line, = [line for line in source.splitlines(keepends=True) if 'b473763c75b64f5b3da94162888055f979d1a32765f884b1d67300d8605cd3e7' in line]
         source = source.replace(new_line, '')
         verify(True, recipe=source)
-        timer = hashlib.sha256((ROOT / 'v2/data/hotel-price-timer-v1.php').read_bytes()).hexdigest()
+        timer = '911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33'
         self.assertEqual(source.count(timer), 2)
         self.assertEqual(source.count(previous_collector), 1)
         verify(False, recipe=source.replace(previous_collector, '0' * 64))
