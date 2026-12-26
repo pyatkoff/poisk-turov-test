@@ -3,19 +3,58 @@ on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
     paths: ['.github/workflows/price-native-observer-2115.yml']
+  # The existing HOT cron is independent of PRICE. A PRICE run can never trigger its own observer.
+  workflow_run:
+    workflows: ['Build AnyTour hot inventory']
+    branches: [main]
+    types: [completed]
 permissions:
   contents: read
 jobs:
   native:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '72759c65786fc5f0eb2c8d90c13a21c6736a1a3d'
+    if: >-
+      (github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'c7a151d38dc5022c37320ecb91a0723eb0e4eb7f') ||
+      (github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' &&
+       github.event_name == 'workflow_run' && github.run_attempt == 1 &&
+       github.event.workflow_run.workflow_id == 346423759 &&
+       github.event.workflow_run.event == 'schedule' && github.event.workflow_run.run_attempt == 1 &&
+       github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_sha == github.sha)
     runs-on: ubuntu-latest
     timeout-minutes: 125
     steps:
       - name: Wait for the specified minute before communicating with the server
+        id: timer
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          slot=1798294500
+          slot=1798298100
+          if [[ "$GITHUB_EVENT_NAME" = workflow_run ]]; then
+            repo=pyatkoff/poisk-turov-test
+            [[ "$GITHUB_REPOSITORY" = "$repo" && "$GITHUB_REF" = refs/heads/main &&
+               "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_RUN_ATTEMPT" = 1 &&
+               "$GITHUB_ACTOR" = pyatkoff && "$GITHUB_TRIGGERING_ACTOR" = pyatkoff ]]
+            # A manual, replayed or foreign run must stop before any credential is loaded.
+            read -r origin finished < <(jq -er --arg head "$GITHUB_SHA" --arg repo "$repo" '
+              select(.action == "completed") | .workflow_run
+              | select(.workflow_id == 346423759 and .event == "schedule" and .run_attempt == 1
+                  and .status == "completed" and .conclusion == "success"
+                  and .name == "Build AnyTour hot inventory" and .path == ".github/workflows/build-anytour-hot.yml"
+                  and .head_branch == "main" and .head_sha == $head
+                  and .actor.login == "pyatkoff" and .triggering_actor.login == "pyatkoff"
+                  and .repository.full_name == $repo and .head_repository.full_name == $repo)
+              | [.id, (.updated_at | fromdateiso8601)] | @tsv' "$GITHUB_EVENT_PATH")
+            [[ "$origin" =~ ^[1-9][0-9]*$ && "$finished" =~ ^[1-9][0-9]{9}$ ]]
+            now=$(date -u +%s)
+            (( finished <= now && now - finished <= 300 ))
+            [[ "$(gh api "repos/$repo/contents/.github/workflows/build-anytour-hot.yml?ref=$GITHUB_SHA" --jq .sha)" = c5efaf7e334bfcd54d1ece0d02fd1de2ec32b1ca ]]
+            slot=$(( (finished / 900 + 1) * 900 ))
+            (( now < slot + 60 ))
+            printf 'NATIVE_SCHEDULE %s %s\n' "$origin" "$slot"
+          fi
+          printf 'slot=%s\n' "$slot" >> "$GITHUB_OUTPUT"
           while :; do
             now=$(date -u +%s)
             remaining=$((slot - now))
@@ -24,6 +63,9 @@ jobs:
             sleep "$remaining"
           done
           (( now < slot + 1860 ))
+          if [[ "$GITHUB_EVENT_NAME" = workflow_run ]]; then
+            [[ "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA" ]]
+          fi
       - name: Prepare unchanged server connection and host pin
         env:
           KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
@@ -51,99 +93,91 @@ jobs:
           PY
       - name: Read the exact slot from the native timer files
         env:
+          FIRST_SLOT: ${{ steps.timer.outputs.slot }}
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
         shell: bash
         run: |
           set -euo pipefail
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
-          ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
+          [[ "$FIRST_SLOT" =~ ^[1-9][0-9]{9}$ ]]
+          automatic=0
+          if [[ "$GITHUB_EVENT_NAME" = workflow_run ]]; then automatic=1; fi
+          observe_slot() {
+          sed "s/^const SLOT = [0-9]\{10\};$/const SLOT = $1;/;s/^const AUTOMATIC = 0;$/const AUTOMATIC = $automatic;/" <<'PHP' | ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0'
           <?php
           declare(strict_types=1);
-          
-          const SLOT = 1798294500;
+
+          const SLOT = 1798298100;
+          const AUTOMATIC = 0;
           const HORIZON = 1860;
           const DATA = '/var/www/anytoour/data/www/anytoour.ru/data';
           const RECEIPTS = '/var/www/anytoour/data/hotel-price-monitor';
-          
+
           function emit(string $kind, array $fields): void {
               echo $kind, ' ', json_encode($fields + ['read_at'=>gmdate('c')], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;
               flush();
           }
-          
+
           function verifyInstalledFiles(?string $observedPublisher = null): string {
               $files = [
                   'hotel-price-timer-v1.php' => ['911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33'],
                   'top500-daily-collector-v1.php' => ['86ec5596b6d8335c8dd5e4071735651f8229bff28ce913683a737cf58a26e079'],
                   'monitor-price-hook.php' => [
-                      '45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a',
-                      '3e4f565d83660372236485ec628f8bdacd64517381eec6e9e5e5c26726df72e5',
-                      'effa88e89d10dc032d5590ec36665e8eafd11dfc009f490812c16b30bfff400c',
-                      '5f36af7994f125a0484827d54a9f79e3315de5aae5879887805f16227758cff5',
-                      '928ac44999ae000de17df4f23c6ebd8307ad3e9898097247c70bc4ea08f6ac12',
-                      '7ef9ab94482470655f3ef1a0d1ac3c99bc83ae3b862ba1646af91bda16ed32d5',
-                      'add77da5702a16c16227a50f5c49e28a40b382d0a0d579192675bb1eaf516adf',
-                      '39d76213927ea7f8dab0dd92106c19bdc2af7d53f4b0f79558fa3b823afb9200',
-                      '9d30a93c276578942748ff4975e0986f3f56f67de6e9670a956bd11648607f3e',
-                      '5da1fb87b4794641ef829ccce956bdac3d6250bbac0359456a66c4b6ce9a2111',
-                      'e5c2024eee2dc5045526d7370e588b5087dd21acae00c6c774741ce3572656c9',
-                      'dd4b2c4d152016490284530d95a7e23762cd5b4af92650a370e128ae81e58a39',
-                      'a53a482d3f1b50f64e92eae337814ac0c23a2f41f4f7a8c2a261605b507923a8',
-                      'be7ea6fe9ea8f797372df0b75e4fc9924c08cc2ba5447d0ac15c7580d908ea21',
-                      '162dfe820e30293378f73bdefe85cdaf54db9587a7179a57cdf4a66ef8f389f2',
-                      '7cf430de4f90b2ae67a98b2cd953956fab711da3609b2bd9976373ccb37f9ceb',
-                      'e44da931d3c37d6f3bac2c78c96bf7d1418129e635f908b30241b3d5e8869319',
-                      'e335c1079055dee6760583797b98f5049fec4ae121fcf3e74766fde9de420ac2',
-                      'b98edd14b56400415dc2e621c8cdfc90614ce35a87f0dd7a16597fd6cae8a75a',
-                      '714404ad63931be0453a2de47bda157c4b1f3a766e7bc3274e8b62f0e81e377e',
-                      'f4b7cb63bd791da549d2d37469f7c8aec34c57311f726dd2f09ca66ef1979845',
-                      '3ac289ebbfc7a37b5e8ed46ea8d9463b04f607c8d6e7e4ca14571a22f3e69554',
-                      '7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9',
-                      'bed2899fc4443f226d335c257fb1ee9cd9a48f0cbc7576b4758dbcda390e8935',
-                      'b473763c75b64f5b3da94162888055f979d1a32765f884b1d67300d8605cd3e7',
-                      'dcd2f232a81bee5d05c9ee4a32dcb939a9f7ae039c3ac5acc24daf1622c174a0',
-                      'b2f99d000bb98cd6baa26885bfac7acea46c96020accb0be0a5bf2b76c6ce09c',
-                      '80e273d701768dc9014621114787ac2ac6b659fa289cc5bbd8a4c89f59c8f48a',
-                      'b0e82f75df43ec0d8a024dcb9f5b3216d6d16bcb80b7ddc2d53ae88ca14fdc84',
-                      'fec952eb4f402018001ba7108783c978569a62b3561bb0d6fee37afbb3c7d51a',
-                      'd5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564',
-                      '6ad9892c40ce82d6d30248c5225018a538dc91641c5484279ca88580b5580ac2',
-                      'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e',
-                      '382f95bde9dfbb4a93f8054fec92f0cdbea680a69a9ca4179fec7554044352d9',
-                      '97e86296658756fd2f2b38f3616c1d4c4dd3e019bca3c9f318657c4c7716f444',
-                      '7a5d6b34efe6f8a2ba12ccc6bfb472dcb5acdd742aa08922578f5af4ca8b372e',
-                      '4ddc6b868551a992dfefcb9a14e04ab8d0d254e4f0862de2338a482b2ea4a6ea',
-                      '8a37d136258c39e49a274d1530c2e3d2d4f0d12692e766ab88a8dab42a977c80',
-                      '5945663087e91e56938a0638a1aededcc6095f221b977ae9f112ac3593d22858',
-                      '004ed6f55dd84ed69bc424cd83fd7db8d9cd9d0f9bfa3e4fbaddcc2ea316ef76',
-                      'e10aa6fc46863ab0c1065cfa2f253488fde0c7f26a68b05246f7400fc05c8189',
-                      '262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e',
-                      '9215fd2f79643e425e81c5101917c811ba6ee1f5518ede4b970c6dd95cbad8ff',
-                      'f8e7dd7b2adc4032e35f5247bddb93fb64642076bab89520567d7d58c6c806eb',
-                      'c24c91cab638634f7c352407bc8ed68d4f618c8591fb3e2f9da9ec1c3b6e776a',
-                      '88fa1453c13f787a9aef6a5ddb98bb7d6cc4747de0ef619b1a02f55f538d55a6',
-                      '9aa376c25ac14076269d1bc759f72f33835cff3dae458f75694631ece484305d',
-                      'c42e4b83f416320e997134d6d73d23810e64666a6e56784231f948a11bcb6717',
-                      '4317501de9d6ec7f99397beec1482671e832cf75530cef34a079ad07b67dee4a',
-                      '925829465c37d2d2dbb11e93b9b3073b4cfaf8389cb9913896f66bfcc587b403',
-                      '92b4f142e4d06f82928cd5c9e2357c2df74a32132fa70453fb5b6eb3d873cbac',
+                      '45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a', '3e4f565d83660372236485ec628f8bdacd64517381eec6e9e5e5c26726df72e5', 'effa88e89d10dc032d5590ec36665e8eafd11dfc009f490812c16b30bfff400c',
+                      '5f36af7994f125a0484827d54a9f79e3315de5aae5879887805f16227758cff5', '928ac44999ae000de17df4f23c6ebd8307ad3e9898097247c70bc4ea08f6ac12', '7ef9ab94482470655f3ef1a0d1ac3c99bc83ae3b862ba1646af91bda16ed32d5',
+                      'add77da5702a16c16227a50f5c49e28a40b382d0a0d579192675bb1eaf516adf', '39d76213927ea7f8dab0dd92106c19bdc2af7d53f4b0f79558fa3b823afb9200', '9d30a93c276578942748ff4975e0986f3f56f67de6e9670a956bd11648607f3e',
+                      '5da1fb87b4794641ef829ccce956bdac3d6250bbac0359456a66c4b6ce9a2111', 'e5c2024eee2dc5045526d7370e588b5087dd21acae00c6c774741ce3572656c9', 'dd4b2c4d152016490284530d95a7e23762cd5b4af92650a370e128ae81e58a39',
+                      'a53a482d3f1b50f64e92eae337814ac0c23a2f41f4f7a8c2a261605b507923a8', 'be7ea6fe9ea8f797372df0b75e4fc9924c08cc2ba5447d0ac15c7580d908ea21', '162dfe820e30293378f73bdefe85cdaf54db9587a7179a57cdf4a66ef8f389f2',
+                      '7cf430de4f90b2ae67a98b2cd953956fab711da3609b2bd9976373ccb37f9ceb', 'e44da931d3c37d6f3bac2c78c96bf7d1418129e635f908b30241b3d5e8869319', 'e335c1079055dee6760583797b98f5049fec4ae121fcf3e74766fde9de420ac2',
+                      'b98edd14b56400415dc2e621c8cdfc90614ce35a87f0dd7a16597fd6cae8a75a', '714404ad63931be0453a2de47bda157c4b1f3a766e7bc3274e8b62f0e81e377e', 'f4b7cb63bd791da549d2d37469f7c8aec34c57311f726dd2f09ca66ef1979845',
+                      '3ac289ebbfc7a37b5e8ed46ea8d9463b04f607c8d6e7e4ca14571a22f3e69554', '7e33199388c6b4ce0ea15c841238f98e66da7cdff7707f371543f6790613f6f9', 'bed2899fc4443f226d335c257fb1ee9cd9a48f0cbc7576b4758dbcda390e8935',
+                      'b473763c75b64f5b3da94162888055f979d1a32765f884b1d67300d8605cd3e7', 'dcd2f232a81bee5d05c9ee4a32dcb939a9f7ae039c3ac5acc24daf1622c174a0', 'b2f99d000bb98cd6baa26885bfac7acea46c96020accb0be0a5bf2b76c6ce09c',
+                      '80e273d701768dc9014621114787ac2ac6b659fa289cc5bbd8a4c89f59c8f48a', 'b0e82f75df43ec0d8a024dcb9f5b3216d6d16bcb80b7ddc2d53ae88ca14fdc84', 'fec952eb4f402018001ba7108783c978569a62b3561bb0d6fee37afbb3c7d51a',
+                      'd5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564', '6ad9892c40ce82d6d30248c5225018a538dc91641c5484279ca88580b5580ac2', 'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e',
+                      '382f95bde9dfbb4a93f8054fec92f0cdbea680a69a9ca4179fec7554044352d9', '97e86296658756fd2f2b38f3616c1d4c4dd3e019bca3c9f318657c4c7716f444', '7a5d6b34efe6f8a2ba12ccc6bfb472dcb5acdd742aa08922578f5af4ca8b372e',
+                      '4ddc6b868551a992dfefcb9a14e04ab8d0d254e4f0862de2338a482b2ea4a6ea', '8a37d136258c39e49a274d1530c2e3d2d4f0d12692e766ab88a8dab42a977c80', '5945663087e91e56938a0638a1aededcc6095f221b977ae9f112ac3593d22858',
+                      '004ed6f55dd84ed69bc424cd83fd7db8d9cd9d0f9bfa3e4fbaddcc2ea316ef76', 'e10aa6fc46863ab0c1065cfa2f253488fde0c7f26a68b05246f7400fc05c8189', '262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e',
+                      '9215fd2f79643e425e81c5101917c811ba6ee1f5518ede4b970c6dd95cbad8ff', 'f8e7dd7b2adc4032e35f5247bddb93fb64642076bab89520567d7d58c6c806eb', 'c24c91cab638634f7c352407bc8ed68d4f618c8591fb3e2f9da9ec1c3b6e776a',
+                      '88fa1453c13f787a9aef6a5ddb98bb7d6cc4747de0ef619b1a02f55f538d55a6', '9aa376c25ac14076269d1bc759f72f33835cff3dae458f75694631ece484305d', 'c42e4b83f416320e997134d6d73d23810e64666a6e56784231f948a11bcb6717',
+                      '4317501de9d6ec7f99397beec1482671e832cf75530cef34a079ad07b67dee4a', '925829465c37d2d2dbb11e93b9b3073b4cfaf8389cb9913896f66bfcc587b403', '92b4f142e4d06f82928cd5c9e2357c2df74a32132fa70453fb5b6eb3d873cbac',
                       '7f5704d1598755a962438b26d8a03f475673770177e520290ec60f9d127553b2',
-                      'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
-                      '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
-                      '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
-                      '7d2cfb9817073e29fd6fe6df2db1d30eab8704338659c9fbef88d3b837cd56e5',
-                      '6524f98cc24e10124dd59abc45e49cd6aa8bd543dfc5846f0010b39d82e376cd',
-                      '1110931e399e137a6dca721d6812811ad19245492a730599199cb58151edd80d',
-                      '0e6e88cb74051888fa82e64939e7ab7c921c5664c637e6d2e31e2618700fcfbe',
-                      '11c828a299511ae5c7eed277485f5ccb7dbf5e701a574869c11c91c90471fd29',
-                      'dc55e0ab63a097756d30822209691e0a5801f8bc38ecd631dacad907265f9c8d',
-                      'f09f90c34084762c7bbfcca96ed07792b77b9a9ed9dac1d47d521073d46840d8',
-                      'bd7afeb00aeadf74695f2a58f6a8d747e5cfc35aa0388ebe4af798e4f4229cec',
-                      '4ea956d1f470d12db18a8e38b36cdd8f5d8096949544b44dc9716b8e9f4e7dbe',
-                      'bcb2223598a41277faddb814b8db7f8fb3da93ebbf0fe7879736be3ededeca70',
-                      '78fed153c9aa23e43d7f0c2e66b47e0619d693526b56a2c3fd6dd9f2ce8a4464',
+                      'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5', '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226', '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
+                      '7d2cfb9817073e29fd6fe6df2db1d30eab8704338659c9fbef88d3b837cd56e5', '6524f98cc24e10124dd59abc45e49cd6aa8bd543dfc5846f0010b39d82e376cd', '1110931e399e137a6dca721d6812811ad19245492a730599199cb58151edd80d',
+                      '0e6e88cb74051888fa82e64939e7ab7c921c5664c637e6d2e31e2618700fcfbe', '11c828a299511ae5c7eed277485f5ccb7dbf5e701a574869c11c91c90471fd29', 'dc55e0ab63a097756d30822209691e0a5801f8bc38ecd631dacad907265f9c8d',
+                      'f09f90c34084762c7bbfcca96ed07792b77b9a9ed9dac1d47d521073d46840d8', 'bd7afeb00aeadf74695f2a58f6a8d747e5cfc35aa0388ebe4af798e4f4229cec', '4ea956d1f470d12db18a8e38b36cdd8f5d8096949544b44dc9716b8e9f4e7dbe',
+                      'bcb2223598a41277faddb814b8db7f8fb3da93ebbf0fe7879736be3ededeca70', '78fed153c9aa23e43d7f0c2e66b47e0619d693526b56a2c3fd6dd9f2ce8a4464',
                   ],
               ];
+              // PRICE_ADAPTIVE_TUPLE_BEGIN
+              $adaptive = [
+                  'top500-price21-plan-v1.php'=>'72f2926587a7b66f7946b95e72a0528f231814ec7eb9f40220bc7055ae177b4b',
+                  'top500-price-adaptive-v1.php'=>'468f5a81d524f420665e6ee0f3d0fb23f20605af4c8d25452f2808a7b2e5e96f',
+                  'top500-price-raw-rank-v1.php'=>'3f6531dde2c070a795c252d03446c86397f0ebd1c250e2c0426c11bb01ad32f4',
+                  'top500-price-runtime-v1.php'=>'679fde7759bf18dbd25b7ae5286dd39adca0c8b7a9effc7c27af0ed7cfcbe262',
+                  'top500-monthly-plan-v1.php'=>'bf58f13d2ba4ad550aece58e45925fe8d012eb41f22ef3d629dc1322a87387c1',
+                  'top500-daily-collector-v1.php'=>'a08ed7ac0f2ecdd0de6d0dab5beff799bba7dbdd712da75f638056c8c093fc2e',
+              ];
+              $collectorPath = DATA.'/top500-daily-collector-v1.php';
+              clearstatcache(true,$collectorPath);
+              $collector = is_file($collectorPath) && realpath($collectorPath)===$collectorPath ? hash_file('sha256',$collectorPath) : null;
+              $old = '86ec5596b6d8335c8dd5e4071735651f8229bff28ce913683a737cf58a26e079';
+              if ($collector!==$old && $collector!==$adaptive['top500-daily-collector-v1.php']) throw new RuntimeException('adaptive_collector_unknown');
+              foreach ($adaptive as $name=>$pin) {
+                  $path=DATA.'/'.$name;clearstatcache(true,$path);
+                  if ($collector===$old && !in_array($name,['top500-daily-collector-v1.php','top500-monthly-plan-v1.php'],true)) {
+                      if (file_exists($path)||is_link($path)) throw new RuntimeException('adaptive_mixed_tuple');
+                      continue;
+                  }
+                  $expected=$collector===$old && $name==='top500-monthly-plan-v1.php'?'1846b44cf46fd9977566f665bb3b4f39cfa746f51f829c67e0107d713dc832f2':($collector===$old?$old:$pin);
+                  if (realpath($path)!==$path || !is_file($path) || is_link($path) || hash_file('sha256',$path)!==$expected)
+                      throw new RuntimeException('adaptive_mixed_tuple');
+              }
+              static $boundCollector=null;
+              if ($boundCollector!==null && $boundCollector!==$collector) throw new RuntimeException('collector_changed_during_observation');
+              $boundCollector=$collector;
+              $files['top500-daily-collector-v1.php'][]=$adaptive['top500-daily-collector-v1.php'];
+              // PRICE_ADAPTIVE_TUPLE_END
               $digests = [];
               foreach ($files as $name=>$expected) {
                   $path = DATA.'/'.$name;
@@ -160,7 +194,7 @@ jobs:
                   throw new RuntimeException('publisher_changed_during_observation');
               return $publisher;
           }
-          
+
           function readReceipt(string $name): array {
               $path = RECEIPTS.'/'.$name.'.json';
               clearstatcache(true,$path);
@@ -171,19 +205,19 @@ jobs:
               if (!is_array($row) || !isset($row['started_at'],$row['finished_at'],$row['state'],$row['exit'])) throw new RuntimeException('bad_receipt_fields');
               return [$row,hash('sha256',$raw)];
           }
-          
+
           function utcStamp(string $stamp): int {
               $value = strtotime($stamp);
               if ($value===false || gmdate('c',$value)!==$stamp) throw new RuntimeException('bad_native_utc_stamp');
               return $value;
           }
-          
+
           function sqlBusy(PDO $db): bool {
               $value = $db->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1') IS NOT NULL")->fetchColumn();
               if (!in_array((string)$value,['0','1'],true)) throw new RuntimeException('missing_sql_lock_state');
               return (string)$value==='1';
           }
-          
+
           function checkCollection(array $row): array {
               $keys = ['processed','logical_processed','observations_written','failed','partial'];
               $counts = [];
@@ -197,7 +231,7 @@ jobs:
               if ($counts['processed']>100 || $counts['partial']>$counts['processed'] || $counts['failed']>$counts['processed']) throw new RuntimeException('invalid_collection_counts');
               return $counts;
           }
-          
+
           try {
               if (time()<SLOT || time()>=SLOT+HORIZON) throw new RuntimeException('outside_observation_period');
               $publisher = verifyInstalledFiles();
@@ -242,6 +276,35 @@ jobs:
                           'state'=>$check['state'],'exit'=>$check['exit'],'check_sha256'=>$checkHash,'sql_busy'=>sqlBusy($db)]);
                       exit($check['state']==='failed' ? 1 : 0);
                   }
+                  // The pinned timer cannot collect on the first three ticks after a start, even with no check.
+                  if (AUTOMATIC && time()>=SLOT+60 && time()<SLOT+900
+                      && $start>=SLOT-2700 && $start<SLOT && $start%900<60
+                      && $checkStart>=$start && $checkStart<SLOT && $checkStart%900<60) {
+                      $finish = utcStamp($collection['finished_at']);
+                      $checked = utcStamp($check['finished_at']);
+                      $same = $checkStart===$start && hash_equals($checkHash,$collectionHash);
+                      $recent = $checkStart>$start && $checkStart>=$finish && !isset($check['result'])
+                          && $check['state']==='recent' && $check['exit']===0;
+                      if (($same || $recent) && $start<=$finish && $finish<SLOT
+                          && $checkStart<=$checked && $checked<SLOT) {
+                          checkCollection($collection);
+                          verifyInstalledFiles($publisher);
+                          emit('NATIVE_SLOT_COVERED',['slot'=>SLOT,'sql_busy'=>sqlBusy($db),'reason'=>'hourly_spacing']);
+                          exit(3);
+                      }
+                  }
+                  // A collection holding timer.lock across this tick suppresses its check.
+                  // Never pass that earlier receipt to the writer as this slot's result.
+                  if ($start>=SLOT-900 && $start<SLOT-840 && $start===$checkStart
+                      && hash_equals($checkHash,$collectionHash) && time()<SLOT+900) {
+                      $finish = utcStamp($collection['finished_at']);
+                      if ($finish>=SLOT && $finish<=time()) {
+                          checkCollection($collection);
+                          verifyInstalledFiles($publisher);
+                          emit('NATIVE_SLOT_COVERED',['slot'=>SLOT,'sql_busy'=>sqlBusy($db)]);
+                          exit(3);
+                      }
+                  }
                   if ($checkStart>=SLOT+60 || $start>=SLOT+60) {
                       emit('NATIVE_SLOT_SUPERSEDED',['slot'=>gmdate('c',SLOT),'check_start'=>$check['started_at'],
                           'collection_start'=>$collection['started_at'],'sql_busy'=>sqlBusy($db)]);
@@ -263,6 +326,31 @@ jobs:
               exit(1);
           }
           PHP
+          }
+          if [[ "$GITHUB_EVENT_NAME" = push ]]; then observe_slot "$FIRST_SLOT"; exit; fi
+          # Only a recent check or verified timer coverage can advance the clock.
+          # Never start a collector or reuse a receipt from an earlier slot.
+          for offset in 0 900 1800 2700; do
+            due=$(( FIRST_SLOT + offset ))
+            now=$(date -u +%s)
+            if (( due > now )); then sleep "$(( due - now ))"; fi
+            (( $(date -u +%s) < due + 60 ))
+            rc=0
+            result=$(observe_slot "$due") || rc=$?
+            printf '%s\n' "$result"
+            if (( rc == 3 )); then
+              ! grep -qE '^NATIVE_SLOT_(TERMINAL|CHECK_ONLY) ' <<< "$result" || exit 1
+              sed -n 's/^NATIVE_SLOT_COVERED //p' <<< "$result" |
+                jq -se --argjson due "$due" 'length == 1 and .[0].slot == $due and .[0].sql_busy == false' >/dev/null
+              continue
+            fi
+            (( rc == 0 )) || exit "$rc"
+            if grep -q '^NATIVE_SLOT_TERMINAL ' <<< "$result"; then exit 0; fi
+            [[ "$(grep -c '^NATIVE_SLOT_CHECK_ONLY ' <<< "$result")" = 1 ]]
+            sed -n 's/^NATIVE_SLOT_CHECK_ONLY //p' <<< "$result" |
+              jq -e '.state == "recent" and .exit == 0 and .sql_busy == false' >/dev/null
+          done
+          exit 1
       - name: Remove local connection files
         if: always()
         shell: bash
