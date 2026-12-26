@@ -37,6 +37,20 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
+# The previous single-file carrier must remain pinned to its predecessor.
+# Its regression uses immutable exact pre-adaptive bytes, never the new
+# working-tree collector/monthly files as if they were the old release.
+LEGACY = ROOT/'tests/fixtures/price-coverage-legacy'
+def legacy_bytes(name):
+    pins={COLLECTOR:NEW,'top500-monthly-plan-v1.php':'1846b44cf46fd9977566f665bb3b4f39cfa746f51f829c67e0107d713dc832f2'}
+    if name not in pins:
+        return (DATA/name).read_bytes()
+    path=LEGACY/(name+'.txt')
+    body=path.read_bytes() if path.exists() else (DATA/name).read_bytes()
+    if sha(body)!=pins[name]:raise AssertionError('legacy fixture changed: '+name)
+    return body
+
+
 def source(mode):
     return dict(GITHUB_REPOSITORY='pyatkoff/poisk-turov-test', GITHUB_REF='refs/heads/main',
                 GITHUB_ACTOR='pyatkoff', GITHUB_ACTOR_ID='226193297', GITHUB_RUN_ATTEMPT='1',
@@ -187,7 +201,7 @@ class Authorization(unittest.TestCase):
         for path in (*scope.COVERAGE_TOOLS,'v2/data/'+COLLECTOR):
             with self.assertRaises(scope.ScopeError):
                 scope.choose_scope('push',[path])
-        self.assertEqual(sha((DATA/COLLECTOR).read_bytes()), NEW)
+        self.assertEqual(sha(legacy_bytes(COLLECTOR)), NEW)
         self.assertNotEqual(OLD, NEW)
         self.assertEqual(set(scope.COVERAGE_MODES),set(delivery.COVERAGE_TARGETS))
         self.assertEqual(delivery.COVERAGE_BASE_SHA,'a9cf17a959bbaed1311baf607e0d910f2fbfc4aa')
@@ -277,7 +291,7 @@ class Authorization(unittest.TestCase):
                 return b'foreign'
             self.assertEqual(args[:2],['git','show'])
             self.assertTrue(args[2].startswith(HEAD+':'))
-            return (DATA/COLLECTOR).read_bytes() if args[2].endswith('/'+COLLECTOR) else b'<?php\n'
+            return legacy_bytes(COLLECTOR) if args[2].endswith('/'+COLLECTOR) else b'<?php\n'
         with patch.object(delivery,'run',side_effect=read):
             for mode,reason in (('coverage-update','coverage_receiver_drift'),
                                 ('coverage-rollback','coverage_base_drift')):
@@ -338,7 +352,7 @@ class AtomicRelease(unittest.TestCase):
         self.private = self.home/'anytour-hotel-offers-v1'
         self.private.mkdir(mode=0o700)
         self.marker = self.private/'monitor-active-v1'
-        pins = ' '.join(sha((DATA/name).read_bytes()) for name in delivery.PLANNERS)
+        pins = ' '.join(sha(legacy_bytes(name)) for name in delivery.PLANNERS)
         self.marker.write_text(sha(pins.encode()))
         self.marker.chmod(0o600)
         registry = Path('app/integrations/anex-search-mapping-registry.php')
@@ -349,7 +363,7 @@ class AtomicRelease(unittest.TestCase):
         self.receivers = {name:(ROOT/name).read_bytes() for name in (self.base,self.extension)}
         for path in DATA.iterdir():
             if path.is_file() and any(path.name.encode()+b"'=>" in body for body in self.receivers.values()):
-                shutil.copyfile(path,self.data/path.name)
+                (self.data/path.name).write_bytes(legacy_bytes(path.name))
         for name,pin in LOCAL.items():
             code=self.receivers[self.extension]
             self.assertIn(f"'{name}'=>'{pin}'".encode(),code)
