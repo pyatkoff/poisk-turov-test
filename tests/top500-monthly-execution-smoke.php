@@ -38,7 +38,7 @@ execution_check(array_unique(array_column(v2_top500_execution_outcomes($packed[0
 // Execute the actual collector loop with deterministic fake storage/provider I/O.
 // No production test switch or alternative implementation is used.
 $source=file_get_contents(__DIR__.'/../v2/data/top500-daily-collector-v1.php');
-$begin=strpos($source,'    $processed=0;');$end=strpos($source,'    $after=v2_top500_monthly_queue(', $begin);
+$begin=strpos($source,'    $processed=0;');$end=strpos($source,'    $afterAttempts=top500_monthly_attempts(', $begin);
 execution_check($begin!==false&&$end!==false,'actual loop boundaries');$loop=substr($source,$begin,$end-$begin);
 $persistStart=strpos($source,'function top500_daily_persist(');
 $persistEnd=strpos($source,'if (realpath(',$persistStart);
