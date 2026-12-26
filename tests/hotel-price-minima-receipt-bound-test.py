@@ -3,9 +3,9 @@ import sqlite3,subprocess,sys,os
 here=Path(__file__).resolve().parent
 root=here.parent
 php=os.environ.get("PHP_BIN","php")
-source=root/"v2/data/hotel-monitor-prices-v1.php"
+source=root/"v2/data/hotel-price-minima-query-v2.php"
 def source_sql(bound):
-    code='require $argv[1];echo v2_hmp_offer_sql(1, $argv[2]===\"true\");'
+    code='require $argv[1];echo $argv[2]===\"true\" ? hpm2_receipt_offer_sql(1) : v2_hmp_offer_sql(1);'
     return subprocess.check_output([php,"-r",code,str(source),str(bound).lower()],text=True)
 raw_bound=source_sql(True);raw_live=source_sql(False)
 db=sqlite3.connect(':memory:')
