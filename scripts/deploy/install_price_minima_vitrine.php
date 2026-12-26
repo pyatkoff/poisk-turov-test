@@ -1,0 +1,71 @@
+<?php
+/** CLI-only first install for the isolated private PRICE minima shadow.
+ * No general bootstrap, old files, supplier call, writer, cron, or rollback.
+ * Any existing/partial schema is a stop, never an invitation to replay DDL.
+ */
+declare(strict_types=1);
+function hpmInstallNeed(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+function hpmInstall(array $files,string $bundle):void{
+    $base='/var/www/anytoour/data';
+    $data=$base.'/www/anytoour.ru/data';
+    $target=$base.'/hotel-price-minima-v2';
+    $expected=['hotel-price-minima-query-v2.php','hotel-price-minima-schema-v2.sql','hotel-price-minima-shadow-v2.php','hotel-price-minima-store-v2.php','hotel-price-minima-roster-v2.json'];
+    sort($expected,SORT_STRING);ksort($files,SORT_STRING);
+    hpmInstallNeed(PHP_SAPI==='cli'&&array_keys($files)===$expected&&preg_match('/\A[a-f0-9]{64}\z/D',$bundle)===1,'scope');
+    hpmInstallNeed(realpath($base)===$base&&realpath($data)===$data&&!is_link($target),'private_root');
+    hpmInstallNeed(!file_exists($target),'existing_or_partial_vitrine_stop');
+    $hashes=[];$decoded=[];
+    foreach($files as $name=>$value){
+        hpmInstallNeed(is_array($value)&&count($value)===2,'manifest');
+        [$sha,$encoded]=$value;
+        $bytes=base64_decode($encoded,true);
+        hpmInstallNeed(is_string($bytes)&&strlen($bytes)<=262144&&hash_equals($sha,hash('sha256',$bytes)),'payload');
+        $hashes[]=$sha;$decoded[$name]=$bytes;
+    }
+    hpmInstallNeed(hash_equals($bundle,hash('sha256',implode(' ',$hashes))),'bundle');
+    $legacy=$data.'/hotel-monitor-prices-v1.php';$dbFile=$data.'/db-v1.php';
+    hpmInstallNeed(realpath($legacy)===$legacy&&!is_link($legacy)&&is_file($legacy)
+        &&hash_file('sha256',$legacy)==='d5d4734d997711ba0e98b530116aa8efee98efef8d9a21b963824f9f3702e9a9'
+        &&realpath($dbFile)===$dbFile&&!is_link($dbFile)&&is_file($dbFile),'dependency');
+    require_once $dbFile;
+    $db=v2_data_db();
+    hpmInstallNeed(is_string($db->query('SELECT DATABASE()')->fetchColumn()),'database');
+    $engine=$db->query("SELECT ENGINE FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='tour_price_observations'")->fetchColumn();
+    hpmInstallNeed($engine==='InnoDB','source_table');
+    $names=['hotel_price_minima_versions_v2','hotel_price_minima_items_v2','hotel_price_minima_head_v2','hotel_price_minima_current_v2'];
+    $query=$db->prepare("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN (?,?,?,?)");
+    $query->execute($names);
+    hpmInstallNeed((int)$query->fetchColumn()===0,'existing_or_partial_schema_stop');
+    umask(0077);
+    hpmInstallNeed(mkdir($target,0700)&&realpath($target)===$target&&!is_link($target)&&(fileperms($target)&077)===0,'mkdir');
+    $staged=[];
+    try{
+        foreach($decoded as $name=>$bytes){
+            $tmp=tempnam($target,'.stage-');
+            hpmInstallNeed(is_string($tmp)&&dirname($tmp)===$target,'stage');
+            $staged[$name]=$tmp;
+            hpmInstallNeed(file_put_contents($tmp,$bytes)===strlen($bytes)&&chmod($tmp,0600)&&hash_file('sha256',$tmp)===hash('sha256',$bytes),'stage_hash');
+            if(str_ends_with($name,'.php')){
+                exec('/usr/bin/php -l '.escapeshellarg($tmp).' 2>/dev/null',$out,$rc);
+                hpmInstallNeed($rc===0,'syntax');
+            }
+        }
+        foreach($staged as $name=>$tmp){
+            $dest=$target.'/'.$name;
+            hpmInstallNeed(link($tmp,$dest)&&!is_link($dest)&&realpath($dest)===$dest&&hash_file('sha256',$dest)===hash('sha256',$decoded[$name]),'publish');
+        }
+        // Exactly the approved additive DDL; it never touches source tables.
+        $schema=$decoded['hotel-price-minima-schema-v2.sql'];
+        $statements=array_values(array_filter(array_map('trim',explode(';',$schema))));
+        hpmInstallNeed(count($statements)===5,'schema_statement_count');
+        foreach($statements as $statement)$db->exec($statement);
+        $query->execute($names);hpmInstallNeed((int)$query->fetchColumn()===4,'schema_not_complete');
+        $meta=['bundle'=>$bundle,'files'=>array_combine(array_keys($files),$hashes),'state'=>'installed_shadow_only'];
+        $marker=$target.'/.installed.json';
+        $fp=fopen($marker,'x');
+        hpmInstallNeed(is_resource($fp),'marker');
+        $raw=json_encode($meta,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";
+        hpmInstallNeed(fwrite($fp,$raw)===strlen($raw)&&fflush($fp),'marker_write');fclose($fp);
+        echo 'PRICE_MINIMA_VITRINE_INSTALLED '.$bundle."\n";
+    }finally{foreach($staged as $tmp)if(is_file($tmp))unlink($tmp);}
+}
