@@ -653,10 +653,19 @@ try {
     $spreadPolls=$catalogue && !$resumeOnly && top500_daily_arg($argv,'poll-attempts')===null
         && top500_daily_arg($argv,'poll-seconds')===null;
     $processed=0; $logicalProcessed=0; $failed=$gapError; $partial=0; $writtenTotal=0;$gapProcessed=0;
+    $laneActual=[];$measureLanes=isset($runtimePrice)&&$runtimePrice!==null;
     foreach($passTargets as $target){
         if($processed>=$budget||microtime(true)>=$deadline)break;
         $processed++;if(isset($target['page_key']))$gapProcessed++;
         $searchId=$target['resume_search_id'];
+        $lane=null;
+        if($measureLanes){
+            $lane=str_starts_with($target['target_key'],'single:')?'single':
+                ($searchId!==null?'retained':($target['_adaptive_lane']??($runtimePrice['mode']==='rollback'?'rollback':'other')));
+            $laneActual[$lane]??=['requests'=>0,'new_start_attempts'=>0,'resumes'=>0,'complete'=>0,'partial'=>0,'failed'=>0,'returned_hotel_rows'=>0,'observations_written'=>0];
+            ++$laneActual[$lane]['requests'];
+            if($searchId!==null)++$laneActual[$lane]['resumes'];
+        }
         if ($resumeOnly && $searchId === null) {
             throw new LogicException('resume-only target has no stored search ID');
         }
@@ -669,6 +678,7 @@ try {
         echo 'TOP500_MONTHLY_START key='.$target['target_key'].' resume='.($searchId??0).' logical_targets='.count($attemptIds).' hotels='.count($target['hotel_ids'])."\n";
         try {
             if($searchId===null){
+                if($lane!==null)++$laneActual[$lane]['new_start_attempts'];
                 $searchId=top500_daily_search_id(top500_daily_get('/tours/search',v2_top500_target_search_params($target)));
                 if($searchId===null)throw new RuntimeException('no searchId');
                 $bind=$pdo->prepare('UPDATE tour_matrix_collection_attempts SET search_id=:search_id WHERE id=:id');
@@ -702,10 +712,14 @@ try {
         }catch(Throwable $e){
             foreach($attemptIds as $key=>$attemptId)top500_daily_attempt_finish($pdo,$attemptId,'failure',$searchId,$memberRows[$key],$memberWritten[$key],$e->getMessage());
             $failed++;
+            if($lane!==null){++$laneActual[$lane]['failed'];$laneActual[$lane]['returned_hotel_rows']+=array_sum($memberRows);
+                $laneActual[$lane]['observations_written']+=array_sum($memberWritten);}
             fwrite(STDERR,'TOP500_MONTHLY_ERROR key='.$target['target_key'].' '.str_replace(["\r","\n"],' ',mb_substr($e->getMessage(),0,800))."\n");
             continue;
         }
         // A completion write failure stops the pass; do not repeat uncertain writes.
+        if($lane!==null){++$laneActual[$lane][$complete?'complete':'partial'];
+            $laneActual[$lane]['returned_hotel_rows']+=array_sum($memberRows);$laneActual[$lane]['observations_written']+=array_sum($memberWritten);}
         foreach($outcomes as $outcome){
             $member=$outcome['target'];$key=$member['target_key'];$status=$outcome['status'];
             top500_daily_attempt_finish($pdo,$attemptIds[$key],$status,$searchId,$memberRows[$key],$memberWritten[$key],$complete?null:'partial results saved; resume existing search');
@@ -722,7 +736,8 @@ try {
         $exact=v2_top500_price21_plan($plan,array_merge($afterAttempts,$settled),[],$afterNow,$freshHours,true,$uncertain);
         $after['fresh']=$exact['legacy_fresh'];$after['pending']=$exact['legacy_pending'];$after['months']=$exact['legacy_months'];
         echo 'TOP500_PRICE_RUNTIME_DONE '.json_encode(['mode'=>$priceMode,'fresh_cells'=>$exact['fresh_cells'],'protected_cells'=>$exact['protected_cells'],
-            'due_physical_requests'=>count($exact['targets']),'receipt_read_uncertain'=>$uncertain],JSON_THROW_ON_ERROR)."\n";
+            'due_physical_requests'=>count($exact['targets']),'receipt_read_uncertain'=>$uncertain,
+            'lanes_actual'=>$laneActual],JSON_THROW_ON_ERROR)."\n";
     }
     echo 'TOP500_MONTHLY_DONE '.json_encode(['processed'=>$processed,'logical_processed'=>$logicalProcessed,'page_gap_processed'=>$gapProcessed,'failed'=>$failed,'partial'=>$partial,'observations_written'=>$writtenTotal,'fresh_targets'=>$after['fresh'],'pending_targets'=>$after['pending'],'complete'=>$after['pending']===0,'months'=>$after['months']],JSON_UNESCAPED_SLASHES)."\n";
 }finally{$pdo->query("SELECT RELEASE_LOCK('anytour_top500_monthly_v1')");}
