@@ -6,7 +6,7 @@ on:
 permissions: {}
 jobs:
   compare:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.run_attempt == 1 && github.event.before == 'e2654248419e8f6801204abcba0ac49f5edd51e1'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.run_attempt == 1 && github.event.before == '857b93bc928bf7762a128fc2182bf2b842944d8d'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -227,7 +227,15 @@ jobs:
               import gzip
               phase='approved_address_pairs'
               def original_rows(name,size,blob,packed=False):
-                  data,_=get('https://raw.githubusercontent.com/pyatkoff/max-search-bot/c674e06538408ef44ecf1dbcc73d9ceebb48f32c/tools/direct_demand/operations/'+name)
+                  try:
+                      data,_=get('https://raw.githubusercontent.com/pyatkoff/max-search-bot/c674e06538408ef44ecf1dbcc73d9ceebb48f32c/tools/direct_demand/operations/'+name)
+                  except HTTPError as error:
+                      if error.code not in (502,503,504):raise
+                      import base64
+                      raw,_=get('https://api.github.com/repos/pyatkoff/max-search-bot/git/blobs/'+blob)
+                      item=json.loads(raw)
+                      need(item['sha']==blob and item['encoding']=='base64' and item['size']==size)
+                      data=base64.b64decode(item['content'])
                   need(len(data)==size and hashlib.sha1(b'blob '+str(size).encode()+b'\0'+data).hexdigest()==blob)
                   return json.loads(gzip.decompress(data) if packed else data)['rows']
               roster=original_rows('monitor-price-expanded-roster-20261111.json.gz',392680,'e4081d6c52a3135d3da1bacb33636e2f8f71e2fa',True)
