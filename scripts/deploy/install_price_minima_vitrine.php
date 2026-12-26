@@ -69,3 +69,55 @@ function hpmInstall(array $files,string $bundle):void{
         echo 'PRICE_MINIMA_VITRINE_INSTALLED '.$bundle."\n";
     }finally{foreach($staged as $tmp)if(is_file($tmp))unlink($tmp);}
 }
+
+/** Repair exactly the existing, proven shadow release. No DDL, no other file
+ * replacement, no publisher or schedule. First install operation stays strict. */
+function hpmUpdate(array $files,string $bundle):void{
+    $root='/var/www/anytoour/data/hotel-price-minima-v2';
+    $marker=$root.'/.installed.json';$store='hotel-price-minima-store-v2.php';
+    $prior='a8771abb23434d30369353a4937dd993dc3177434269eea39c0ab542268a2e70';
+    $priorStore='c976a053d1ba18f80783660c23e8c484f28c5e94044797ec4e1784aeb7f886ed';
+    hpmInstallNeed(PHP_SAPI==='cli'&&realpath($root)===$root&&!is_link($root)&&(fileperms($root)&077)===0
+        &&realpath($marker)===$marker&&!is_link($marker)&&is_file($marker)&&(fileperms($marker)&077)===0,'repair_root');
+    $raw=file_get_contents($marker,false,null,0,4097);
+    hpmInstallNeed(is_string($raw)&&strlen($raw)<=4096,'repair_marker_read');
+    $meta=json_decode($raw,true,8,JSON_THROW_ON_ERROR);
+    $names=['hotel-price-minima-query-v2.php','hotel-price-minima-roster-v2.json','hotel-price-minima-schema-v2.sql','hotel-price-minima-shadow-v2.php',$store];
+    ksort($files,SORT_STRING);
+    hpmInstallNeed(($meta['state']??null)==='installed_shadow_only'&&($meta['bundle']??null)===$prior
+        &&array_keys($meta['files']??[])===$names&&array_keys($files)===$names&&($meta['files'][$store]??null)===$priorStore
+        &&hash_equals($prior,hash('sha256',implode(' ',array_values($meta['files'])))),'repair_predecessor');
+    $hashes=[];$newStore=null;
+    foreach($files as $name=>$item){
+        hpmInstallNeed(is_array($item)&&count($item)===2,'repair_manifest');
+        [$sha,$encoded]=$item;$path=$root.'/'.$name;$bytes=base64_decode($encoded,true);
+        hpmInstallNeed(is_string($bytes)&&strlen($bytes)<=262144&&hash_equals($sha,hash('sha256',$bytes))
+            &&realpath($path)===$path&&!is_link($path)&&is_file($path)&&(fileperms($path)&077)===0
+            &&hash_file('sha256',$path)===$meta['files'][$name],'repair_payload');
+        if($name===$store){hpmInstallNeed($sha!==$priorStore,'repair_no_change');$newStore=$bytes;}
+        else hpmInstallNeed($sha===$meta['files'][$name],'repair_extra_change');
+        $hashes[$name]=$sha;
+    }
+    hpmInstallNeed(hash_equals($bundle,hash('sha256',implode(' ',array_values($hashes)))),'repair_bundle');
+    $path=$root.'/'.$store;$old=file_get_contents($path);
+    hpmInstallNeed(is_string($old)&&hash_equals($priorStore,hash('sha256',$old))&&is_string($newStore),'repair_store_read');
+    $make=static function(string $bytes)use($root):string{
+        $tmp=tempnam($root,'.repair-');
+        hpmInstallNeed(is_string($tmp)&&dirname($tmp)===$root,'repair_stage');
+        hpmInstallNeed(file_put_contents($tmp,$bytes)===strlen($bytes)&&chmod($tmp,0600)&&hash_file('sha256',$tmp)===hash('sha256',$bytes),'repair_stage_write');
+        return $tmp;
+    };
+    $new=$make($newStore);$backup=$make($old);
+    $newMarker=$make(json_encode(['bundle'=>$bundle,'files'=>$hashes,'state'=>'installed_shadow_only'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n");
+    try{
+        exec('/usr/bin/php -l '.escapeshellarg($new).' 2>/dev/null',$out,$rc);
+        hpmInstallNeed($rc===0&&hash_file('sha256',$path)===$priorStore&&file_get_contents($marker)===$raw,'repair_preflight');
+        hpmInstallNeed(rename($new,$path),'repair_store_replace');
+        if(!rename($newMarker,$marker)){
+            hpmInstallNeed(rename($backup,$path),'repair_rollback_failed');
+            throw new RuntimeException('repair_marker_replace');
+        }
+        hpmInstallNeed(hash_file('sha256',$path)===$hashes[$store]&&json_decode(file_get_contents($marker),true,8,JSON_THROW_ON_ERROR)['bundle']===$bundle,'repair_readback');
+        echo 'PRICE_MINIMA_VITRINE_UPDATED '.$bundle."\n";
+    }finally{foreach([$new,$backup,$newMarker] as $tmp)if(is_file($tmp))unlink($tmp);}
+}
