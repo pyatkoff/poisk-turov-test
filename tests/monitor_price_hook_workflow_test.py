@@ -2340,7 +2340,7 @@ ssh() {
         receipt['collector_run_id'] = 'native-top500:' + hashlib.sha256(receipt['started_at'].encode()).hexdigest()
 
         def verify(accepted, *, upstream=observer, recipe=source, terminal=receipt, owner=origin, duplicate=False,
-                   policy=None, standing=False, raw=None, change=None, scheduled=False, offset=0, trigger=None):
+                   policy=None, standing=False, raw=None, change=None, scheduled=False, offset=0, trigger=None, publisher_head=None):
             logs = f"{utc(now)} \x1b[36;1mPHP emit('NATIVE_SLOT_TERMINAL ', ...)\x1b[0m\n"
             row = f'{utc(now)} NATIVE_SLOT_TERMINAL {json.dumps(terminal)}\n'
             if raw is not None:
@@ -2361,7 +2361,7 @@ ssh() {
             if scheduled:
                 first = slot - offset
                 upstream = dict(upstream, event='workflow_run', head_branch='main', created_at=utc(first - 60))
-                env.update(GITHUB_SHA=head, GITHUB_TRIGGERING_ACTOR='pyatkoff')
+                env.update(GITHUB_SHA=publisher_head or head, GITHUB_TRIGGERING_ACTOR='pyatkoff')
                 hot = dict(upstream, id=14, workflow_id=346423759, event='schedule',
                            name='Build AnyTour hot inventory', path='.github/workflows/build-anytour-hot.yml',
                            updated_at=utc(first - 70))
@@ -2370,7 +2370,7 @@ ssh() {
                 after = utc(slot - 7500)
                 url = f'{repo}/actions/workflows/441222060/runs?created=%3E%3D{after}&per_page=100'
                 records.update({
-                    f'{repo}/git/ref/heads/main': {'object': {'sha': head}},
+                    f'{repo}/git/ref/heads/main': {'object': {'sha': publisher_head or head}},
                     f'{repo}/actions/runs/14': hot, f'{repo}/actions/runs/{origin}': upstream,
                     f'{repo}/contents/.github/workflows/build-anytour-hot.yml?ref={head}':
                         dict(sha='c5efaf7e334bfcd54d1ece0d02fd1de2ec32b1ca' if change!='hot' else '0'*40),
@@ -2378,6 +2378,21 @@ ssh() {
                     url: dict(total_count=1, workflow_runs=[upstream]),
                 })
                 records[f'{repo}/contents/{workflow}?ref={head}']['encoding']='base64'
+                if publisher_head and publisher_head!=head:
+                    old_reader=records[f'{repo}/contents/{workflow}?ref={head}']
+                    old_reader['sha']='b'*40
+                    records[f'{repo}/contents/{workflow}?ref={publisher_head}']=dict(old_reader)
+                    records[f'{repo}/contents/.github/workflows/build-anytour-hot.yml?ref={publisher_head}']=dict(
+                        records[f'{repo}/contents/.github/workflows/build-anytour-hot.yml?ref={head}'])
+                    records[f'{repo}/compare/{head}...{publisher_head}']=dict(base_commit={'sha':head},
+                        merge_base_commit={'sha':head},status='ahead',behind_by=0,ahead_by=1,total_commits=1)
+                    if change=='reader_changed':
+                        records[f'{repo}/contents/{workflow}?ref={publisher_head}']['sha']='c'*40
+                    if change=='clock_changed':
+                        records[f'{repo}/contents/.github/workflows/build-anytour-hot.yml?ref={publisher_head}']['sha']='d'*40
+                    if change=='unrelated':
+                        records[f'{repo}/compare/{head}...{publisher_head}']['merge_base_commit']['sha']='e'*40
+
                 if change=='overlap':
                     records[url] = dict(total_count=2, workflow_runs=[upstream,dict(upstream,id=33,status='in_progress')])
             self.records.write_text(json.dumps(records))
@@ -2422,6 +2437,12 @@ ssh() {
         scheduled = dict(scheduled=True, policy=self.standing(), standing=True, recipe=registered)
         for offset in (0, 900, 1800, 2700):
             verify(True, offset=offset, **scheduled)
+        # A reviewed unrelated release changes main, not the already-running source reader.
+        successor='e'*40
+        verify(True, publisher_head=successor, **scheduled)
+        for change in ('reader_changed','clock_changed','unrelated','parent-retry','retry','job','missing'):
+            verify(False,publisher_head=successor,change=change,**scheduled)
+
         for change in ('hot','ambiguous','overlap','parent-retry','retry','job','missing'):
             verify(False, change=change, **scheduled)
         for override in (dict(event='workflow_dispatch'),dict(event='push'),dict(event='workflow_run'),
