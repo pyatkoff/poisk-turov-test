@@ -3185,12 +3185,25 @@ ssh() {
                    status='completed',conclusion='success')
         tail = dict(job,name='tour-maintenance',status='queued',conclusion=None)
         checks = dict(tail,name='validate-tours',status='in_progress')
+        # Simultaneous schedule 51859152588: both publication stages and verification skipped.
+        verification = dict(job,name='telegram-verification',conclusion='skipped')
+        scheduled = [dict(job,name='validate'),dict(job,name='validate-tours'),
+                     dict(checks,name='price-calculation'),dict(job,name='price-minima',conclusion='skipped'),
+                     dict(job,conclusion='skipped')]
         for sha, jobs, ok in [('0'*40,[job,tail],False),(self.head,[tail],False),
                               (self.head,[job,dict(tail,status='in_progress')],True),
                               (self.head,[dict(job,conclusion='skipped'),tail],True),
                               (self.head,[dict(job,name='validate'),tail],True),
                               (self.head,[dict(job,status='queued',conclusion=None)],True),
                               (self.head,[dict(job,status='in_progress',conclusion=None)],False),
+                              (self.head,scheduled+[verification],True),
+                              (self.head,scheduled+[dict(verification,status='queued',conclusion=None)],False),
+                              (self.head,scheduled+[dict(verification,status='in_progress',conclusion=None)],False),
+                              (self.head,scheduled+[dict(verification,conclusion='success')],False),
+                              (self.head,scheduled+[dict(verification,conclusion='failure')],False),
+                              (self.head,scheduled+[verification,verification],False),
+                              (self.head,scheduled+[dict(verification,run_attempt=2)],False),
+                              (self.head,scheduled+[dict(verification,head_sha='0'*40)],False),
                               (self.head,[job,dict(checks,name='unknown')],False),
                               (self.head,[job,dict(checks,run_attempt=2)],False),
                               (self.head,[job,dict(checks,name='price-calculation')],True),
