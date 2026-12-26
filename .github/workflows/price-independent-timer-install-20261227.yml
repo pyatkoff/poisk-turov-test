@@ -1,0 +1,117 @@
+name: Install independent native PRICE collector timer
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-independent-timer-install-20261227.yml']
+permissions:
+  contents: read
+  issues: read
+  actions: read
+concurrency:
+  group: anytour-price-publication
+  cancel-in-progress: false
+  queue: max
+jobs:
+  install:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'a1c7f6c9b46934865247dd2998a13f2c5e4d65e0'
+    concurrency:
+      group: anytour-scheduled-tour-collector
+      queue: max
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch exact reviewed collector timer
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/poisk-turov-test
+          ref: 5cbd80c27e9eb66d3846334fd786d4bbafb209a4
+          persist-credentials: false
+      - name: Check approved merged revision and completed current native cycle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=pyatkoff/poisk-turov-test
+          main=510c1d63f7b30f63604512108f74e6995a9253b0
+          test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$main"
+          gh api "repos/$repo/pulls/5665" | jq -e --arg sha "$main" '.merged==true and .merge_commit_sha==$sha and .head.sha=="5cbd80c27e9eb66d3846334fd786d4bbafb209a4"' >/dev/null
+          gh api "repos/$repo/actions/runs/52027577216" | jq -e --arg sha "$main" '.head_sha==$sha and .event=="push" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$repo/actions/runs/52027577257" | jq -e --arg sha "$main" '.head_sha==$sha and .conclusion=="success"' >/dev/null
+          gh api "repos/$repo/actions/jobs/160851819294" | jq -e '.head_sha=="fed0fcc3935b412b6497d4b37a33dc7e4ae07cc5" and .run_id==52023111301 and .name=="native" and .conclusion=="success"' >/dev/null
+          gh api "repos/$repo/actions/jobs/160860028670" | jq -e '.run_id==52025595001 and .name=="collect-production" and .status=="completed" and .conclusion=="success"' >/dev/null
+      - name: Stage and lint exact candidate installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          timer=v2/data/hotel-price-timer-v1.php
+          test "$(sha256sum "$timer" | cut -d' ' -f1)" = 0c37ae4ef5bc816923b9a09f4cbf990118427c1c3ec62d18f7e6a0689dd55e3a
+          php -l "$timer"
+          cat > "$RUNNER_TEMP/price-timer-install-body.php" <<'INSTALL_BODY'
+          <?php
+          declare(strict_types=1);
+          function tiNeed(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function tiStat(string $p):array{clearstatcache(true,$p);$s=lstat($p);tiNeed(realpath($p)===$p&&!is_link($p)&&is_file($p)&&is_array($s),'file_identity');return $s;}
+          function tiHash(string $p):string{tiStat($p);$h=hash_file('sha256',$p);tiNeed(is_string($h),'hash_unavailable');return $h;}
+          function tiLock(string $p){$s=tiStat($p);$f=fopen($p,'rb');tiNeed(is_resource($f)&&flock($f,LOCK_EX|LOCK_NB),'release_busy');$o=fstat($f);tiNeed($o['ino']===$s['ino']&&$o['dev']===$s['dev'],'lock_changed');return $f;}
+          function tiCron():string{$p=proc_open(['/usr/bin/env','LC_ALL=C','crontab','-l'],[0=>['file','/dev/null','r'],1=>['pipe','w'],2=>['file','/dev/null','a']],$fds);tiNeed(is_resource($p),'cron_unavailable');$out=stream_get_contents($fds[1]);fclose($fds[1]);tiNeed(proc_close($p)===0&&is_string($out),'cron_unavailable');return $out;}
+          function tiInstall(string $encoded,string $receiptSha):void{
+              $home='/var/www/anytoour/data';$data=$home.'/www/anytoour.ru/data';$dir=$home.'/hotel-price-monitor';$timerPath=$data.'/hotel-price-timer-v1.php';$old='911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33';$new='0c37ae4ef5bc816923b9a09f4cbf990118427c1c3ec62d18f7e6a0689dd55e3a';$publisher='995a2f682c54027627f981499f5471b6d7614246c02c3ce0fb19b4838820fb3c';
+              $candidate=base64_decode($encoded,true);tiNeed(is_string($candidate)&&strlen($candidate)<32000&&hash('sha256',$candidate)===$new,'candidate_invalid');
+              $lock=tiLock($dir.'/timer.lock');$warm=tiLock($dir.'/journal-prepare.lock');$db=null;$sql=false;$stage=null;
+              try{
+                  $s=tiStat($timerPath);$before=file_get_contents($timerPath);tiNeed(is_string($before)&&hash('sha256',$before)===$old,'timer_changed');
+                  tiNeed(tiHash($data.'/top500-daily-collector-v1.php')==='86ec5596b6d8335c8dd5e4071735651f8229bff28ce913683a737cf58a26e079','collector_changed');
+                  tiNeed(tiHash($data.'/monitor-price-hook.php')===$publisher,'publisher_changed');
+                  tiNeed(tiHash($data.'/db-v1.php')==='c1c841d38c62845bc36e559183da17e0411c1c5bdd909517ffc02b5fbb1e2f13','db_changed');
+                  require_once $data.'/db-v1.php';$db=v2_data_db();$sql=(int)$db->query("SELECT GET_LOCK('anytour_top500_monthly_v1',0)")->fetchColumn()===1;tiNeed($sql,'collector_busy');
+                  $receiptPath=$dir.'/last-collection.json';tiNeed(preg_match('/\A[a-f0-9]{64}\z/D',$receiptSha)===1&&tiHash($receiptPath)===$receiptSha,'receipt_changed');
+                  $receipt=json_decode(file_get_contents($receiptPath),true,32,JSON_THROW_ON_ERROR);$finish=strtotime($receipt['finished_at']??'');tiNeed($finish!==false&&time()-$finish>=0&&time()-$finish<3600&&in_array($receipt['state']??null,['collected','partial'],true),'receipt_not_terminal');
+                  $cron=tiCron();$lines=explode("\n",$cron);$expected=['*/15 * * * * /usr/bin/php '.$timerPath.' --tick','2,17,32,47 * * * * /usr/bin/php '.$timerPath.' --warm'];foreach($expected as $line)tiNeed(count(array_keys($lines,$line,true))===1,'timer_cron_changed');
+                  $backup=$dir.'/before-independent-timer-'.$new;tiNeed(!file_exists($backup)&&mkdir($backup,0700),'release_already_attempted');$prev=$backup.'/hotel-price-timer-v1.php';tiNeed(file_put_contents($prev,$before)===strlen($before)&&chmod($prev,0600)&&tiHash($prev)===$old,'backup_failed');
+                  $stage=tempnam($data,'.price-timer-');tiNeed(is_string($stage)&&dirname($stage)===$data&&file_put_contents($stage,$candidate)===strlen($candidate)&&chmod($stage,$s['mode']&0777)&&tiHash($stage)===$new,'stage_failed');$st=tiStat($stage);tiNeed($st['uid']===$s['uid']&&$st['gid']===$s['gid'],'ownership_changed');
+                  exec('/usr/bin/php -l '.escapeshellarg($stage).' 2>/dev/null',$lint,$code);tiNeed($code===0,'candidate_syntax');
+                  tiNeed(tiHash($timerPath)===$old&&tiHash($data.'/monitor-price-hook.php')===$publisher&&tiHash($receiptPath)===$receiptSha&&tiCron()===$cron,'activation_drift');
+                  tiNeed(rename($stage,$timerPath)&&tiHash($timerPath)===$new,'timer_install_failed');$stage=null;
+                  tiNeed(tiCron()===$cron&&tiHash($receiptPath)===$receiptSha&&tiHash($data.'/monitor-price-hook.php')===$publisher,'post_install_drift');
+                  echo 'PRICE_TIMER_INSTALL '.json_encode(['old'=>$old,'new'=>$new,'collector_receipt'=>$receiptSha,'publisher'=>$publisher,'cron_changed'=>false,'supplier_calls'=>0,'post_writes'=>0,'feed_writes'=>0,'journal_reads'=>0],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";
+              }finally{if(is_string($stage)&&is_file($stage))unlink($stage);if($sql)$db->query("SELECT RELEASE_LOCK('anytour_top500_monthly_v1')");flock($warm,LOCK_UN);fclose($warm);flock($lock,LOCK_UN);fclose($lock);}
+          }
+          INSTALL_BODY
+          python3 - "$timer" "$RUNNER_TEMP/price-timer-install-body.php" > "$RUNNER_TEMP/price-timer-install.php" <<'PY'
+          import base64,hashlib,pathlib,sys
+          candidate=pathlib.Path(sys.argv[1]).read_bytes()
+          assert hashlib.sha256(candidate).hexdigest()=='0c37ae4ef5bc816923b9a09f4cbf990118427c1c3ec62d18f7e6a0689dd55e3a'
+          out=sys.stdout.buffer;out.write(pathlib.Path(sys.argv[2]).read_bytes());out.write(("\ntry{tiInstall('"+base64.b64encode(candidate).decode()+"','38f80c2c156531af8464149dd55c16dd27538023a0dc7f48fbc1435c8491bd7a');}catch(Throwable $e){fwrite(STDERR,\"PRICE_TIMER_INSTALL_REFUSED \".(preg_match('/\\A[a-z_]{1,64}\\z/D',$e->getMessage())===1?$e->getMessage():'release_refused').\"\\n\");exit(2);}\n").encode())
+          PY
+          php -l "$RUNNER_TEMP/price-timer-install.php"
+      - name: Prepare verified host and perform one atomic timer-only transition
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" "$RUNNER_TEMP/price-timer-install.php" "$RUNNER_TEMP/price-timer-install-body.php"' EXIT
+          test "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/main' --jq .object.sha)" = 510c1d63f7b30f63604512108f74e6995a9253b0
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/price-timer-install.php"
