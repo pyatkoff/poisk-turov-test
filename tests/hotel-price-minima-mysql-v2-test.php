@@ -47,4 +47,15 @@ yes(($current['state']??null)==='ready'&&$current['offered']===1,'actual indepen
 $chosen=hpm2_read_ready($db,$current['generation'],$ids);
 yes($chosen[106][3]==='1.00'&&$chosen[109][0]==='no_fresh_observation','actual table cheapest row and absence');
 yes(hpm2_read_ready($reader,$b,$ids)[106][3]==='110000.00','old pinned version survives independent query');
-echo "PRICE_MINIMA_MYSQL_SHADOW_OK 15 checks, independent snapshot, ready head, actual cutoff SQL\n";
+// A direct SQL read may exceed the old 12-second child transport. Explicit
+// DB statement metadata preserves the original expiry without dropping a group.
+$q=$db->prepare(hpm2_receipt_offer_sql(1));$q->execute([106,1,$from,$to,time(),time(),201]);
+$slow=$q->fetchAll(PDO::FETCH_ASSOC);$statement=time()-20;
+foreach($slow as &$row)$row['price_statement_epoch']=$statement;
+unset($row);
+$scope=v2_hmp_request(['tourvisorHotelIds'=>[106],'departureId'=>1,'dateFrom'=>$from,'dateTo'=>$to],gmdate('Y-m-d'));
+bad(fn()=>v2_hmp_payload($scope,$slow,[],gmdate('Y-m-d H:i:s'),gmdate('Y-m-d\TH:i:s\Z'),true));
+$slowPayload=hpm2_statement_payload($scope,$slow,gmdate('Y-m-d H:i:s'),$statement-1,time());
+yes(count($slowPayload['items'][0]['offers'])===3,'slow direct source is still readable');
+yes(strtotime($slowPayload['items'][0]['offers'][0]['expiresAt'])<=$statement-1+900,'original expiry not renewed');
+echo "PRICE_MINIMA_MYSQL_SHADOW_OK 18 checks, independent snapshot, ready head, actual cutoff SQL\n";

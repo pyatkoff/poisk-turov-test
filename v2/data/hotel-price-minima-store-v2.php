@@ -137,7 +137,14 @@ function hpm2_read_ready(PDO $db,string $receipt,array $ids):array {
  * are the current source contract. Errors isolate only the affected group;
  * no old price or no_fresh state is fabricated. No publication or journal read.
  */
-function hpm2_build_entries(PDO $db,array $ids,int $epoch,int $highest):array {
+function hpm2_statement_payload(array $scope,array $rows,string $dbNow,int $started,int $finished):array {
+    // The old payload's implicit 12-second cap covers a subprocess transport.
+    // Here the SQL statement is local, with explicit start, finish, and DB clock.
+    // Do not renew the observation or extend its original export expiry.
+    $generated=v2_hmp_statement_time($rows,$started,$finished);
+    return v2_hmp_payload($scope,$rows,[],$dbNow,$generated,true);
+}
+function hpm2_build_entries(PDO $db,array $ids,int $epoch,int $highest,?array &$telemetry=null):array {
     require_once __DIR__.'/hotel-price-minima-query-v2.php';
     $ids=hpm2_roster($ids);
     hpm2_need($epoch>0&&$epoch<=time()&&$highest>0,'bad_source_bounds');
@@ -146,15 +153,17 @@ function hpm2_build_entries(PDO $db,array $ids,int $epoch,int $highest):array {
     $d=new DateTimeImmutable($day,new DateTimeZone('UTC'));
     $from=$d->modify('+1 day')->format('Y-m-d');
     $to=$d->modify('first day of this month')->modify('+12 months')->modify('-1 day')->format('Y-m-d');
-    $entries=[];
+    $entries=[];$telemetry=['groups'=>0,'group_failures'=>[],'max_group_ms'=>0,'total_group_ms'=>0];
     foreach(array_chunk($ids,25) as $group){
+        $clock=hrtime(true);$telemetry['groups']++;
         try {
             $query=['tourvisorHotelIds'=>$group,'departureId'=>1,'dateFrom'=>$from,'dateTo'=>$to];
             $scope=v2_hmp_request($query,$day);
+            $started=time();
             $stmt=$db->prepare(hpm2_receipt_offer_sql(count($group)));
             $stmt->execute(hpm2_receipt_offer_args($scope,$epoch,$highest));
             $rows=$stmt->fetchAll(PDO::FETCH_ASSOC);
-            $payload=v2_hmp_payload($scope,$rows,[],$dbNow,gmdate('Y-m-d\TH:i:s\Z'),true);
+            $payload=hpm2_statement_payload($scope,$rows,$dbNow,$started,time());
             $byHotel=[];
             foreach($payload['items'] as $item){$id=$item['tourvisorHotelId'];hpm2_need(!isset($byHotel[$id]),'duplicate_source_hotel');$byHotel[$id]=$item;}
             unset($payload['items'],$payload['ok']);
@@ -176,7 +185,15 @@ function hpm2_build_entries(PDO $db,array $ids,int $epoch,int $highest):array {
                 $entries[$id]=['snapshot'=>$payload+['item'=>$item],
                     'minimum'=>['tourvisor_hotel_id'=>$id,'record_id'=>$offer['recordId'],'price'=>$offer['price']]];
             }
-        }catch(Throwable $e){foreach($group as $id)$entries[$id]=['state'=>'unread'];}
+        }catch(Throwable $e){
+            foreach($group as $id)$entries[$id]=['state'=>'unread'];
+            $reason=in_array($e->getMessage(),['price_statement_clock_outside_read','price_statement_clock_mismatch','source_hotel_missing','duplicate_source_hotel'],true)?$e->getMessage():($e instanceof PDOException?'database_read_failed':'source_payload_failed');
+            $telemetry['group_failures'][$reason]=($telemetry['group_failures'][$reason]??0)+1;
+        }finally{
+            $ms=(int)round((hrtime(true)-$clock)/1000000);
+            $telemetry['max_group_ms']=max($telemetry['max_group_ms'],$ms);
+            $telemetry['total_group_ms']+=$ms;
+        }
     }
     return $entries;
 }
@@ -194,11 +211,12 @@ function hpm2_materialize_current(PDO $reader,PDO $writer,array $ids):array {
         $bounds=$reader->query('SELECT UNIX_TIMESTAMP() AS epoch,COALESCE(MAX(id),0) AS high_water FROM tour_price_observations')->fetch(PDO::FETCH_ASSOC);
         hpm2_need(is_array($bounds)&&(int)$bounds['epoch']>0&&(int)$bounds['high_water']>0,'source_snapshot_bound_missing');
         $epoch=(int)$bounds['epoch'];$highest=(int)$bounds['high_water'];
-        $entries=hpm2_build_entries($reader,$ids,$epoch,$highest);
+        $metrics=[];
+        $entries=hpm2_build_entries($reader,$ids,$epoch,$highest,$metrics);
         $reader->commit();
     }catch(Throwable $e){if($reader->inTransaction())$reader->rollBack();throw $e;}
     $rows=hpm2_rows($ids,$entries,$highest);
     $generation=hash('sha256',json_encode(['contract'=>'hotel-price-minima-v2','epoch'=>$epoch,'high_water'=>$highest,
         'roster'=>$ids,'rows'=>$rows],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
-    return hpm2_commit($writer,$generation,$epoch,$highest,$ids,$entries);
+    return hpm2_commit($writer,$generation,$epoch,$highest,$ids,$entries)+['read_metrics'=>$metrics];
 }

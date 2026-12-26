@@ -44,7 +44,7 @@ on:
       operation:
         type: choice
         description: "Use hotel-offers-disable only for a verified installed release"
-        options: [bootstrap, hotel-offers-install, hotel-offers-disable, hotel-offers-monitor, hotel-offers-hold, hotel-offers-core-update, hotel-offers-core-rollback, hotel-offers-coverage-update, hotel-offers-coverage-rollback, hotel-offers-coverage-audit, hotel-offers-adaptive-install, hotel-offers-adaptive-rollback, price-vitrine-shadow-install]
+        options: [bootstrap, hotel-offers-install, hotel-offers-disable, hotel-offers-monitor, hotel-offers-hold, hotel-offers-core-update, hotel-offers-core-rollback, hotel-offers-coverage-update, hotel-offers-coverage-rollback, hotel-offers-coverage-audit, hotel-offers-adaptive-install, hotel-offers-adaptive-rollback, price-vitrine-shadow-install, price-vitrine-shadow-update]
         default: bootstrap
       reviewed_sha:
         type: string
@@ -186,7 +186,7 @@ jobs:
           php tests/top500-monthly-execution-smoke.php
 
       - name: Validate data tooling
-        if: steps.scope.outputs.mode != 'validate-only' && !startsWith(steps.scope.outputs.mode, 'hotel-offers-') && steps.scope.outputs.mode != 'price-vitrine-shadow-install'
+        if: steps.scope.outputs.mode != 'validate-only' && !startsWith(steps.scope.outputs.mode, 'hotel-offers-') && !startsWith(steps.scope.outputs.mode, 'price-vitrine-shadow-')
         env:
           BOOTSTRAP_MODE: ${{ steps.scope.outputs.mode }}
         shell: bash
@@ -227,11 +227,12 @@ jobs:
           ssh-keygen -y -f "$key" >/dev/null
 
       - name: Verify the exact private minima shadow release
-        if: steps.scope.outputs.mode == 'price-vitrine-shadow-install'
+        if: startsWith(steps.scope.outputs.mode, 'price-vitrine-shadow-')
         env:
           GH_TOKEN: ${{ github.token }}
           REVIEWED_SHA: ${{ inputs.reviewed_sha }}
           EXPECTED_BUNDLE: ${{ inputs.core_sha256 }}
+          VITRINE_ACTION: ${{ steps.scope.outputs.mode }}
         shell: bash
         run: |
           set -euo pipefail
@@ -258,17 +259,20 @@ jobs:
           bundle=hashlib.sha256(' '.join(v[0] for v in files.values()).encode()).hexdigest()
           if bundle!=os.environ['EXPECTED_BUNDLE']: raise SystemExit('vitrine manifest changed')
           print(pathlib.Path('scripts/deploy/install_price_minima_vitrine.php').read_text())
-          print("hpmInstall(json_decode('"+json.dumps(files)+"',true,8,JSON_THROW_ON_ERROR),'"+bundle+"');")
+          action={'price-vitrine-shadow-install':'hpmInstall','price-vitrine-shadow-update':'hpmUpdate'}.get(os.environ['VITRINE_ACTION'])
+          if action is None: raise SystemExit('vitrine action refused')
+          print(action+"(json_decode('"+json.dumps(files)+"',true,8,JSON_THROW_ON_ERROR),'"+bundle+"');")
           PY
 
       - name: Install only the private minima shadow package and schema
-        if: steps.scope.outputs.mode == 'price-vitrine-shadow-install'
+        if: startsWith(steps.scope.outputs.mode, 'price-vitrine-shadow-')
         timeout-minutes: 14
         env:
           GH_TOKEN: ${{ github.token }}
           HOST_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
           EXPECTED_BUNDLE: ${{ inputs.core_sha256 }}
+          VITRINE_ACTION: ${{ steps.scope.outputs.mode }}
         shell: bash
         run: |
           set -euo pipefail
@@ -290,13 +294,17 @@ jobs:
           opts=(-i "$RUNNER_TEMP/anytoour_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price-vitrine-known-hosts" -o ConnectTimeout=15)
           remote="$USER_VALUE@$HOST_VALUE"
           result="$(ssh "${opts[@]}" "$remote" '/usr/bin/php' < "$RUNNER_TEMP/price-vitrine.payload")"
-          [[ "$result" = "PRICE_MINIMA_VITRINE_INSTALLED $EXPECTED_BUNDLE" ]]
+          if [[ "$VITRINE_ACTION" = price-vitrine-shadow-update ]]; then
+            [[ "$result" = "PRICE_MINIMA_VITRINE_UPDATED $EXPECTED_BUNDLE" ]]
+          else
+            [[ "$result" = "PRICE_MINIMA_VITRINE_INSTALLED $EXPECTED_BUNDLE" ]]
+          fi
           printf '%s\n' "$result"
           # The calculation writes only the new private tables, never posts or supplier.
           ssh "${opts[@]}" "$remote" '/usr/bin/timeout --kill-after=5 600 /usr/bin/php /var/www/anytoour/data/hotel-price-minima-v2/hotel-price-minima-shadow-v2.php --shadow base+feed55' < /dev/null
 
       - name: Clean private minima installer runner files
-        if: always() && steps.scope.outputs.mode == 'price-vitrine-shadow-install'
+        if: always() && startsWith(steps.scope.outputs.mode, 'price-vitrine-shadow-')
         run: rm -f -- "$RUNNER_TEMP/anytoour_key" "$RUNNER_TEMP/price-vitrine.payload" "$RUNNER_TEMP/price-vitrine-host" "$RUNNER_TEMP/price-vitrine-known-hosts"
 
       - name: Deliver the selected hotel offers scope
@@ -316,7 +324,7 @@ jobs:
         run: rm -f -- "$RUNNER_TEMP/anytoour_key"
 
       - name: Copy data tooling and verify installed files
-        if: steps.scope.outputs.mode != 'validate-only' && !startsWith(steps.scope.outputs.mode, 'hotel-offers-') && steps.scope.outputs.mode != 'price-vitrine-shadow-install'
+        if: steps.scope.outputs.mode != 'validate-only' && !startsWith(steps.scope.outputs.mode, 'hotel-offers-') && !startsWith(steps.scope.outputs.mode, 'price-vitrine-shadow-')
         env:
           HOST_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
