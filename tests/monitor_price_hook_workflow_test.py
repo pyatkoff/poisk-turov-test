@@ -128,7 +128,7 @@ class ExistingCollectorHook(unittest.TestCase):
             calls = (work / 'calls').read_text().splitlines()
             self.assertEqual(len(calls), 5)
             self.assertEqual((work / 'delays').read_text().splitlines()[-2:], ['0', '330'])
-            env['VERIFY_BUNDLE'] = '92b4f142e4d06f82928cd5c9e2357c2df74a32132fa70453fb5b6eb3d873cbac'
+            env['VERIFY_BUNDLE'] = '7f5704d1598755a962438b26d8a03f475673770177e520290ec60f9d127553b2'
             self.assertEqual(run(), 0)
             self.assertIn(env['VERIFY_BUNDLE'], (work / 'calls').read_text().splitlines()[-1])
             env['VERIFY_BUNDLE'] = NativeWindowRouting.bundle
@@ -290,8 +290,8 @@ class ExistingCollectorHook(unittest.TestCase):
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = '7f5704d1598755a962438b26d8a03f475673770177e520290ec60f9d127553b2'
-        self.assertEqual(source.count('ref: 1420475428459a5c839f14d3c18d4a465efdcd9b'), 2)
+        expected = 'd445e9431b2e898caa479b92c839e6487063f8925d1427bbaf8cad30658b69fc'
+        self.assertEqual(source.count('ref: e68a4d62db1f4f1ae842b9e0978cde71f10e7279'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -355,6 +355,7 @@ class ExistingCollectorHook(unittest.TestCase):
             '925829465c37d2d2dbb11e93b9b3073b4cfaf8389cb9913896f66bfcc587b403',
             '92b4f142e4d06f82928cd5c9e2357c2df74a32132fa70453fb5b6eb3d873cbac',
             '7f5704d1598755a962438b26d8a03f475673770177e520290ec60f9d127553b2',
+            'd445e9431b2e898caa479b92c839e6487063f8925d1427bbaf8cad30658b69fc',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -1233,7 +1234,7 @@ class NativeWindowRouting(unittest.TestCase):
     def test_native_minima_are_bound_and_cannot_recollect_or_publish(self):
         now = int(datetime.now(timezone.utc).timestamp())
         sha, grant = 'c' * 64, 'd' * 64
-        earlier = '92b4f142e4d06f82928cd5c9e2357c2df74a32132fa70453fb5b6eb3d873cbac'
+        earlier = '7f5704d1598755a962438b26d8a03f475673770177e520290ec60f9d127553b2'
         doc = dict(workflow_sha=self.head, policy_sha256=grant, bundle_sha256=self.bundle,
                    receipt_sha256=self.receipt, snapshot_sha256=sha, records=1043,
                    offers=312, unread=10, calculation_ms=38909)
@@ -1345,7 +1346,7 @@ class NativeWindowRouting(unittest.TestCase):
 
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = '7f5704d1598755a962438b26d8a03f475673770177e520290ec60f9d127553b2'
+    bundle = 'd445e9431b2e898caa479b92c839e6487063f8925d1427bbaf8cad30658b69fc'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -2176,6 +2177,93 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
             self.assertEqual(result.returncode,3 if covered else 0,result.stderr)
             self.assertEqual(result.stdout,'NATIVE_SLOT_COVERED 1798762500' if covered else '')
 
+    @unittest.skipUnless(shutil.which('php'), 'requires PHP CLI')
+    def test_wait_is_only_evidence_of_a_fresh_busy_automatic_check(self):
+        reader = (ROOT / '.github/workflows/price-native-observer-2115.yml').read_text()
+        block = reader.split("if ($checkStart>=SLOT && $checkStart<SLOT+60 && !isset($check['result'])) {",1)[1]
+        block = block.split("emit('NATIVE_SLOT_CHECK_ONLY'",1)[0].replace('time()', '$now')
+        script = """
+        const SLOT = 1798762500;
+        [$auto,$state,$rc,$busySQL,$change,$age] = json_decode($argv[1],true);
+        define('AUTOMATIC',$auto);
+        $checkStart=SLOT+1; $start=SLOT-1799; $now=SLOT+$age; $db=$publisher=null;
+        $check=['state'=>$state,'exit'=>$rc,'finished_at'=>SLOT+1];
+        $checkHash='last-check'; $collectionHash='last-collection';
+        function utcStamp($stamp){return $stamp;}
+        function readReceipt($name){return [[], $GLOBALS['change']===$name?'other':$name];}
+        function sqlBusy($db){return $GLOBALS['busySQL'];}
+        function verifyInstalledFiles($publisher){}
+        function emit($kind,$row){echo $kind,' ',json_encode($row);}
+        try {
+        """ + block + """
+            echo 'ordinary';
+        } catch (RuntimeException $e) { exit(1); }
+        """
+        for auto,state,rc,busy,change,age,code in [
+            (1,'recent',0,True,'',2,4), (0,'recent',0,True,'',2,0), (1,'recent',0,False,'',2,0),
+            (1,'recent',0,True,'last-check',2,1), (1,'recent',0,True,'last-collection',2,1),
+            (1,'recent',1,True,'',2,1), (1,'busy',0,True,'',2,1), (1,'unknown',0,True,'',2,1),
+            (1,'recent',0,True,'',60,1), (1,'recent',0,True,'',0,1)]:
+            args=json.dumps([auto,state,rc,busy,change,age])
+            run=subprocess.run([shutil.which('php'),'-n','-r',script,args],capture_output=True,text=True,timeout=3)
+            self.assertEqual(run.returncode,code,(args,run.stderr))
+            if code==4:
+                kind,record=run.stdout.split(' ',1)
+                self.assertEqual(kind,'NATIVE_SLOT_WAIT')
+                self.assertEqual(json.loads(record),dict(slot=1798762500,start=1798762501,finish=1798762501,
+                                                      state='recent',exit=0,sql_busy=True))
+            else:
+                self.assertEqual(run.stdout,'ordinary' if code==0 else '')
+
+    def test_busy_slots_never_authorize_delivery_or_extend_the_schedule(self):
+        reader=(ROOT / '.github/workflows/price-native-observer-2115.yml').read_text()
+        step=reader.split('      - name: Read the exact slot',1)[1]
+        run=textwrap.dedent(step.split('        run: |\n',1)[1].split('      - name: ',1)[0])
+        shell=r"""
+date() { cat "$HOME/clock"; }
+sleep() { echo "$(( $(cat "$HOME/clock") + $1 ))" > "$HOME/clock"; }
+ssh() {
+  raw=$(cat)
+  grep -qx 'const AUTOMATIC = 1;' <<< "$raw" || return 7
+  tick=$(sed -nE 's/^const SLOT = ([0-9]{10});$/\1/p' <<< "$raw")
+  [[ "$tick" = "$(cat "$HOME/clock")" ]] || return 7
+  echo "$tick" >> "$HOME/ticks"
+  if [[ "$tick" = 1798762500 ]]; then
+    echo 'NATIVE_SLOT_COVERED {"slot":1798762500,"sql_busy":false}'
+    return 3
+  fi
+  if [[ "$tick" = 1798765200 && "$STATE" != "all-busy" ]]; then
+    busy=false; [[ "$STATE" != busy-terminal ]] || busy=true
+    [[ "$STATE" != wrong-terminal ]] || tick=$((tick-900))
+    stamp=$(command date -u -d "@$tick" +%FT%T+00:00)
+    printf 'NATIVE_SLOT_TERMINAL {"started_at":"%s","state":"collected","exit":0,"source_counts_usable":true,"sql_busy":%s}\n' "$stamp" "$busy"
+    return 0
+  fi
+  state=recent; start=$tick; finish=$tick; code=4
+  case "$STATE" in
+    stale) start=$((tick-900)) ;;
+    future) finish=$((tick+1)) ;;
+    unknown) state=unknown ;;
+    bad-code) code=0 ;;
+    mixed) echo 'NATIVE_SLOT_TERMINAL {}' ;;
+    wrong-slot) tick=$((tick+900)) ;;
+  esac
+  printf 'NATIVE_SLOT_WAIT {"slot":%s,"start":%s,"finish":%s,"state":"%s","exit":0,"sql_busy":true}\n' "$tick" "$start" "$finish" "$state"
+  return "$code"
+}
+"""
+        for state,count in [('ok',4),('all-busy',4),('busy-terminal',4),('wrong-terminal',4),
+                            ('unknown',2),('stale',2),('future',2),('mixed',2),('wrong-slot',2),('bad-code',2)]:
+            (self.root/'clock').write_text('1798762500')
+            (self.root/'ticks').write_text('')
+            env=dict(self.env,GITHUB_EVENT_NAME='workflow_run',FIRST_SLOT='1798762500',STATE=state)
+            result=subprocess.run(['bash','-c',shell+run],cwd=self.root,env=env,capture_output=True,text=True,timeout=6)
+            self.assertEqual(result.returncode==0,state=='ok',(state,result.stderr))
+            self.assertEqual((self.root/'ticks').read_text().splitlines(),[str(1798762500+900*n) for n in range(count)])
+            if state=='ok':
+                self.assertEqual([x.split()[0] for x in result.stdout.splitlines()],
+                                 ['NATIVE_SLOT_COVERED','NATIVE_SLOT_WAIT','NATIVE_SLOT_WAIT','NATIVE_SLOT_TERMINAL'])
+
     def test_registered_reader_skips_only_recent_or_covered_ticks(self):
         reader = (ROOT / '.github/workflows/price-native-observer-2115.yml').read_text()
         run = reader.split('      - name: Read the exact slot',1)[1]
@@ -2189,7 +2277,11 @@ ssh() {
   tick=$(sed -nE 's/^const SLOT = ([0-9]{10});$/\1/p' <<< "$raw")
   [[ "$tick" = "$(cat "$HOME/clock")" ]] || return 7
   echo "$tick" >> "$HOME/ticks"
-  if [[ "$tick" = 1798765200 && "$STATE" != "never" ]]; then echo 'NATIVE_SLOT_TERMINAL {}'; return; fi
+  if [[ "$tick" = 1798765200 && "$STATE" != "never" ]]; then
+    stamp=$(command date -u -d "@$tick" +%FT%T+00:00)
+    printf 'NATIVE_SLOT_TERMINAL {"started_at":"%s","state":"collected","exit":0,"source_counts_usable":true,"sql_busy":false}\n' "$stamp"
+    return 0
+  fi
   if [[ "$STATE" = error ]]; then echo 'NATIVE_SLOT_STOP {"reason":"native_read_failed"}'; return 7; fi
   if [[ "$STATE" = covered* && "$tick" = 1798762500 ]]; then
     case "$STATE" in
@@ -2346,6 +2438,14 @@ ssh() {
         adaptive_pin = hashlib.sha256((ROOT / 'v2/data/top500-daily-collector-v1.php').read_bytes()).hexdigest()
         self.assertIn(adaptive_pin, source)
         verify(False, recipe=source.replace(adaptive_pin, '0' * 64))
+        verify(False, recipe=source.replace('offset < 2700', 'offset < 3600'))
+        source = re.sub(r'(?ms)^ +(?://|#) PRICE_SLOT_WAIT_BEGIN\n.*?^ +(?://|#) PRICE_SLOT_WAIT_END\n', '', source)
+        source = source.replace("'check_sha256'=>$checkHash,'sql_busy'=>$busy",
+                                "'check_sha256'=>$checkHash,'sql_busy'=>sqlBusy($db)")
+        verify(True, recipe=source)
+        new_line, = [line for line in source.splitlines(keepends=True) if self.bundle in line]
+        source = source.replace(new_line, '')
+        verify(True, recipe=source)
         # Historical one-shot recipes used the exact prior tuple, not the
         # six-file gate. Remove only the new marked block before reconstructing
         # their already-admitted bytes; all historical mutation tests remain.
@@ -2372,7 +2472,7 @@ ssh() {
                '                  if ($checkStart>=SLOT+60 || $start>=SLOT+60) {')
         remove('          PHP\n','      - name: Remove local connection files')
         verify(True,recipe=source)
-        new_line, = [line for line in source.splitlines(keepends=True) if self.bundle in line]
+        new_line, = [line for line in source.splitlines(keepends=True) if '7f5704d1598755a962438b26d8a03f475673770177e520290ec60f9d127553b2' in line]
         collector = '86ec5596b6d8335c8dd5e4071735651f8229bff28ce913683a737cf58a26e079'
         self.assertIn(collector, source)
         # Admit the exact Telegram publisher transition. Prior collectors keep only their original recipes.
@@ -2673,14 +2773,14 @@ ssh() {
         self.assertFalse(self.ssh_log.exists())
 
     def test_retired_publisher_cannot_consume_a_new_window(self):
-        for retired in ('925829465c37d2d2dbb11e93b9b3073b4cfaf8389cb9913896f66bfcc587b403', '8a37d136258c39e49a274d1530c2e3d2d4f0d12692e766ab88a8dab42a977c80', '7a5d6b34efe6f8a2ba12ccc6bfb472dcb5acdd742aa08922578f5af4ca8b372e', '97e86296658756fd2f2b38f3616c1d4c4dd3e019bca3c9f318657c4c7716f444', '382f95bde9dfbb4a93f8054fec92f0cdbea680a69a9ca4179fec7554044352d9', 'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e', 'd5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564', '0' * 64):
+        for retired in ('92b4f142e4d06f82928cd5c9e2357c2df74a32132fa70453fb5b6eb3d873cbac', '925829465c37d2d2dbb11e93b9b3073b4cfaf8389cb9913896f66bfcc587b403', '8a37d136258c39e49a274d1530c2e3d2d4f0d12692e766ab88a8dab42a977c80', '7a5d6b34efe6f8a2ba12ccc6bfb472dcb5acdd742aa08922578f5af4ca8b372e', '97e86296658756fd2f2b38f3616c1d4c4dd3e019bca3c9f318657c4c7716f444', '382f95bde9dfbb4a93f8054fec92f0cdbea680a69a9ca4179fec7554044352d9', 'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e', 'd5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564', '0' * 64):
             self.write_records(self.window(bundle_sha256=retired))
             result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = '92b4f142e4d06f82928cd5c9e2357c2df74a32132fa70453fb5b6eb3d873cbac'
+        prior = '7f5704d1598755a962438b26d8a03f475673770177e520290ec60f9d127553b2'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)
