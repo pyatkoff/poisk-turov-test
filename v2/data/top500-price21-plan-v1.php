@@ -66,7 +66,7 @@ function v2_top500_price21_plan(array $legacy, array $attempts, array $history, 
         $covered=in_array($status,['success','empty'],true)&&$finished>0&&$finished>=$now-$freshHours*3600;
         $knownId=(int)($a['search_id']??0);
         $resume=v2_top500_search_can_resume($a,$now);
-        $cooldown=($status==='failure'&&$finished>$now-900)||($status==='started'&&$knownId<=0&&$started>$now-3600);
+        $cooldown=v2_top500_search_in_cooldown($a,$now);
         // If a prior completed-receipt lookup failed, don't repeat a possibly
         // fresh exact scope after a later failed/expired refresh. Other cells
         // remain available and no uncertain scope is labelled complete.
