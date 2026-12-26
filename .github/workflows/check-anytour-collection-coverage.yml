@@ -7,7 +7,7 @@ on:
       - 'v2/data/collection-coverage-v1.php'
       - '.github/workflows/check-anytour-collection-coverage.yml'
   push:
-    branches: [main, review/price21-collector-pilot-20261225]
+    branches: [main]
     paths:
       - 'v2/data/collection-coverage-v1.php'
       - '.github/workflows/check-anytour-collection-coverage.yml'
@@ -22,7 +22,7 @@ on:
         type: string
 
 concurrency:
-  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/review/price21-collector-pilot-20261225' && 'anytour-price-native-return-read' || 'anytour-collection-coverage' }}
+  group: anytour-collection-coverage
   cancel-in-progress: false
 
 jobs:
@@ -46,7 +46,7 @@ jobs:
           echo ANYTOUR_COLLECTION_COVERAGE_TOOLING_OK
 
   production-coverage:
-    if: github.event_name != 'pull_request' && !(github.event_name == 'push' && github.ref == 'refs/heads/review/price21-collector-pilot-20261225')
+    if: github.event_name != 'pull_request'
     needs: syntax
     runs-on: ubuntu-latest
     steps:
@@ -83,106 +83,3 @@ jobs:
           remote_file='~/www/anytoour.ru/data/collection-coverage-v1.php'
           scp "${opts[@]}" v2/data/collection-coverage-v1.php "$remote:$remote_file"
           ssh "${opts[@]}" "$remote" "php \"\$HOME/www/anytoour.ru/data/collection-coverage-v1.php\" --limit='$LIMIT_VALUE'"
-
-  native-return-read:
-    if: >-
-      github.repository == 'pyatkoff/poisk-turov-test' &&
-      github.event_name == 'push' && github.ref == 'refs/heads/review/price21-collector-pilot-20261225' &&
-      github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' &&
-      github.run_attempt == 1 && github.event.before == '480545ae3bc372da20595ac68212025444d1b27c' && github.event.after == github.sha
-    needs: syntax
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Validate native receipt read-only request
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]]
-          [[ "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/review/price21-collector-pilot-20261225' --jq .object.sha)" = "$GITHUB_SHA" ]]
-          cat > "$RUNNER_TEMP/price21-live.php" <<'PHP_FIXED_MANIFEST'
-          <?php
-          declare(strict_types=1);
-          const DATA='/var/www/anytoour/data/www/anytoour.ru/data';
-          if(PHP_SAPI!=='cli'||realpath(DATA)!==DATA)exit(2);
-          foreach([
-              'top500-daily-collector-v1.php'=>'86ec5596b6d8335c8dd5e4071735651f8229bff28ce913683a737cf58a26e079',
-              'top500-monthly-plan-v1.php'=>'1846b44cf46fd9977566f665bb3b4f39cfa746f51f829c67e0107d713dc832f2',
-              'hotel-price-timer-v1.php'=>'911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33'
-          ] as $name=>$digest){
-              $path=DATA.'/'.$name;
-              if(realpath($path)!==$path||!is_file($path)||hash_file('sha256',$path)!==$digest)exit(3);
-          }
-          try {
-              $out=[];$dir=dirname(DATA,3).'/hotel-price-monitor';
-              foreach(['last-check','last-collection'] as $name){
-                  $p=$dir.'/'.$name.'.json';
-                  if(realpath($p)!==$p||is_link($p)||!is_file($p))throw new RuntimeException('receipt_unavailable');
-                  $raw=file_get_contents($p,false,null,0,262145);
-                  if(!is_string($raw)||strlen($raw)>262144||!str_ends_with($raw,"\n"))throw new RuntimeException('receipt_invalid');
-                  $last=json_decode($raw,true,32,JSON_THROW_ON_ERROR);$n=$last['result']??[];
-                  $out[$name]=['started_at'=>$last['started_at']??null,'finished_at'=>$last['finished_at']??null,'state'=>$last['state']??null,'exit'=>$last['exit']??null,
-                      'processed'=>$n['processed']??null,'logical_processed'=>$n['logical_processed']??null,'failed'=>$n['failed']??null,
-                      'partial'=>$n['partial']??null,'observations_written'=>$n['observations_written']??null,'receipt'=>hash('sha256',$raw)];
-              }
-              $busy=null;
-              if(strtotime((string)$out['last-collection']['started_at'])<strtotime('2026-12-26T01:15:00Z')){
-                  require_once DATA.'/db-v1.php';
-                  $db=v2_data_db();
-                  $busy=(int)$db->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1') IS NOT NULL")->fetchColumn()===1;
-              }
-              echo 'TOP500_NATIVE_RETURN ',json_encode(['at'=>gmdate('c'),'receipts'=>$out,'sql_busy_if_old'=>$busy,'provider_calls'=>0,'writes'=>0],JSON_THROW_ON_ERROR),"\n";
-          }catch(Throwable $e){echo 'TOP500_NATIVE_RETURN_STOP ',json_encode(['reason'=>preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'read_failed'],JSON_THROW_ON_ERROR),"\n";exit(2);}
-          PHP_FIXED_MANIFEST
-          php -l "$RUNNER_TEMP/price21-live.php"
-      - name: Prepare unchanged pinned server connection
-        env:
-          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
-          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
-            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price21_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price21_key"; fi
-          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price21_key"; fi
-          ssh-keygen -y -f "$RUNNER_TEMP/price21_key" >/dev/null
-          python3 - <<'PY_PIN'
-          import os,re,subprocess,base64,hashlib,pathlib
-          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER']
-          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
-          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35)
-          matches=[]
-          for line in scan.stdout.splitlines():
-              f=line.split()
-              if len(f)<3 or f[0].startswith('#'):continue
-              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
-              except Exception:continue
-              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
-          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP'
-          pathlib.Path(os.environ['RUNNER_TEMP']+'/price21_known_hosts').write_text('\n'.join(matches)+'\n')
-          PY_PIN
-      - name: Read only the normal collector terminal receipt
-        env:
-          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/review/price21-collector-pilot-20261225' --jq .object.sha)" = "$GITHUB_SHA" ]]
-          opts=(-i "$RUNNER_TEMP/price21_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/price21_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
-          timeout 110 ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/anytoour/data/www/anytoour.ru/data && /usr/bin/timeout 100 /usr/bin/php -d display_errors=0 -d log_errors=0 -d memory_limit=64M' < "$RUNNER_TEMP/price21-live.php"
-      - name: Remove local transient files
-        if: always()
-        shell: bash
-        run: rm -f -- "$RUNNER_TEMP/price21_key" "$RUNNER_TEMP/price21_known_hosts" "$RUNNER_TEMP/price21-live.php"
