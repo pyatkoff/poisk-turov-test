@@ -374,7 +374,10 @@ function top500_single_targets(array $plan, array $catalogue, array $missing, ar
             $pending=$prior && !in_array($prior['status'],['success','empty'],true);
             if ($resumeOnly && !$pending) continue;
             if ($prior && !$pending && (int)$prior['finished_epoch']>=$now-86400) continue;
-            if ($pending && (int)$prior['started_epoch']>=$now-21600 && $prior['target_key']!==$key) continue;
+            $priorProtected=$pending&&(v2_top500_search_can_resume($prior,$now)
+                ||($prior['status']==='started'&&(int)$prior['search_id']<=0&&(int)$prior['started_epoch']>$now-3600)
+                ||($prior['status']==='failure'&&(int)$prior['finished_epoch']>$now-900));
+            if($priorProtected&&$prior['target_key']!==$key)continue;
             if (isset($standalone[$id][$from]) && !$pending) continue;
             // First reproduce the two confirmed omissions from the 22 Dec paired search.
             // No saved quotes. A new search is still required, only in the live calendar.
