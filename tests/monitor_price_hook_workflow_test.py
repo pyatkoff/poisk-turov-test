@@ -370,7 +370,9 @@ class ExistingCollectorHook(unittest.TestCase):
             '78fed153c9aa23e43d7f0c2e66b47e0619d693526b56a2c3fd6dd9f2ce8a4464',
         ])
         self.assertIn("'bundle_sha256'=>$publisher", registered)
-        self.assertEqual(registered.count('verifyInstalledFiles($publisher);'), 3)
+        self.assertEqual(registered.count('verifyInstalledFiles($publisher);'), 4)
+        encoded = base64.b64encode(registered.encode())
+        self.assertLessEqual(len(encoded) + (len(encoded) + 59) // 60, 32000)
 
     def test_calculation_checkout_excludes_tour_and_publisher_workers(self):
         main = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
@@ -2112,7 +2114,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
     def test_missing_check_does_not_consume_the_next_hourly_collection(self):
         reader = (ROOT / '.github/workflows/price-native-observer-2115.yml').read_text()
         self.assertIn('911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33', reader)
-        block = reader.split('// A missing check',1)[1].split('\n',1)[1]
+        block = reader.split('// The pinned timer cannot collect',1)[1].split('\n',1)[1]
         block = block.split('// A collection holding timer.lock',1)[0].replace('time()', '$now')
         script = """
         const SLOT = 1798762500;
