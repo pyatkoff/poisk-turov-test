@@ -359,7 +359,8 @@ jobs:
           data_files=()
           for entry in v2/data/*; do
             # This release has a separate hash guard and a private warm-up.
-            case "$entry" in v2/data/hotel-offers*|v2/data/hotel-price-minima-*) continue ;; esac
+            case "$entry" in v2/data/hotel-offers*) continue ;; esac
+            case "$entry" in v2/data/hotel-price-minima-*) continue ;; esac
             if [[ "$entry" != v2/data/hotel-monitor-prices-v1.php ]]; then data_files+=("$entry"); fi
           done
           (( ${#data_files[@]} > 0 ))
