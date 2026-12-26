@@ -388,6 +388,20 @@ class BootstrapScopeTest(unittest.TestCase):
         with self.assertRaises(scope.ScopeError):
             scope.choose_scope('push',sorted(scope.VITRINE_FILES),['v2/data/hotel-price-minima-store-v2.php'])
 
+    def test_vitrine_manual_dispatch_requires_exact_review(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo=Path(tmp)
+            subprocess.run(['git','init','-q'],cwd=repo,check=True)
+            (repo/'a').write_text('x')
+            subprocess.run(['git','add','a'],cwd=repo,check=True)
+            subprocess.run(['git','-c','user.name=fixture','-c','user.email=fixture@example.invalid','commit','-qm','fixture'],cwd=repo,check=True)
+            head=subprocess.check_output(['git','rev-parse','HEAD'],cwd=repo,text=True).strip()
+            inputs={'operation':'price-vitrine-shadow-install','reviewed_sha':head,'core_sha256':'a'*64}
+            self.assertEqual(scope.inspect_scope('workflow_dispatch',{'inputs':inputs},head,repo)['mode'],'price-vitrine-shadow-install')
+            for invalid in [dict(inputs,reviewed_sha='f'*40),dict(inputs,core_sha256='bad'),dict(inputs,core_sha256='')]:
+                with self.assertRaises(scope.ScopeError):
+                    scope.inspect_scope('workflow_dispatch',{'inputs':invalid},head,repo)
+
     def test_price_release_requires_exact_scope(self):
         paths = sorted(scope.PRICE_RELEASE)
         self.assertEqual(scope.choose_scope('push', paths)['mode'], 'price-collector')
