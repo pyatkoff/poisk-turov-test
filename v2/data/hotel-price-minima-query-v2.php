@@ -1,6 +1,14 @@
 <?php
 declare(strict_types=1);
-require_once __DIR__.'/hotel-monitor-prices-v1.php';
+$hpmSource=__DIR__.'/hotel-monitor-prices-v1.php';
+if(__DIR__==='/var/www/anytoour/data/hotel-price-minima-v2'){
+    $hpmSource='/var/www/anytoour/data/www/anytoour.ru/data/hotel-monitor-prices-v1.php';
+    if(realpath($hpmSource)!==$hpmSource||is_link($hpmSource)||!is_file($hpmSource)
+        ||hash_file('sha256',$hpmSource)!=='d5d4734d997711ba0e98b530116aa8efee98efef8d9a21b963824f9f3702e9a9')
+        throw new RuntimeException('receipt_query_dependency_changed');
+}
+require_once $hpmSource;
+unset($hpmSource);
 /** Independent private calculation query. Preserve the existing reader bytes
  * and its publication/offer-cache consumers. Add only a strict receipt cutoff
  * to the exact established eligibility expression, fail closed on drift.
