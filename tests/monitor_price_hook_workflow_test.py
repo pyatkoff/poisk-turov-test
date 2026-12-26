@@ -157,6 +157,73 @@ class ExistingCollectorHook(unittest.TestCase):
                 self.assertTrue(call.endswith("--verify-telegram '" + digest + "'"))
                 self.assertNotIn('--native-receipt', call)
 
+    def test_second_check_preserves_the_original_receipt_across_one_merge(self):
+        script = step_shell('Verify existing Telegram receipts without an editor')
+        workflow = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
+        old, tip, other = 'a' * 40, 'b' * 40, 'c' * 40
+        check = workflow.replace('\n  validate:\n', '\n  validate:\n    # only validation changed\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            for name, body in {
+                'sleep': 'echo "$1" >> delays',
+                'ssh': 'echo "$*" >> calls; echo "MONITOR_POST_FEED_RESULT=$RESPONSE"',
+                'gh': """
+set -eu
+case "$*" in
+  "api repos/pyatkoff/poisk-turov-test/git/ref/heads/main --jq .object.sha")
+    head -1 heads; sed -i 1d heads ;;
+  "api repos/pyatkoff/poisk-turov-test/git/commits/$TIP") cat commit ;;
+  *"collect-anytour-tours.yml?ref=$GITHUB_SHA") cat old ;;
+  *"collect-anytour-tours.yml?ref=$TIP") cat new ;;
+  *) exit 99 ;;
+esac
+""",
+            }.items():
+                (work / name).write_text('#!/bin/bash\n' + body + '\n')
+                (work / name).chmod(0o700)
+            result = dict(ok=True, mode='telegram_verification', new_posts=0, supplier_calls=0,
+                          site_writes=0, receipt_sha256='2'*64, telegram_verification=dict(pending=1))
+            env = dict(os.environ, PATH=tmp + ':' + os.environ['PATH'], DEPLOY_HOST='host',
+                       DEPLOY_USER='user', RUNNER_TEMP=tmp, GITHUB_SHA=old, RECEIPT='2'*64,
+                       VERIFY_BUNDLE=NativeWindowRouting.bundle, TIP=tip)
+            def run(ok, calls=1, parents=(old, other), sha=tip, heads=(old, tip, tip),
+                    before=workflow, after=check, **changes):
+                (work/'heads').write_text(''.join(i+'\n' for i in heads))
+                (work/'commit').write_text(json.dumps(dict(sha=sha,parents=[dict(sha=i) for i in parents])))
+                for k,v in [('calls',''),('delays',''),('old',before),('new',after)]:
+                    (work/k).write_text(v)
+                r = subprocess.run(['bash','-c',script],cwd=tmp,timeout=8,capture_output=True,
+                                   env=dict(env,RESPONSE=json.dumps(dict(result,**changes))))
+                self.assertEqual(r.returncode == 0,ok,r.stderr[-300:])
+                sent=(work/'calls').read_text().splitlines()
+                self.assertEqual(len(sent),calls)
+                if sent:
+                    self.assertEqual(len(set(sent)),1)
+                    self.assertTrue(sent[0].endswith("--verify-telegram '"+'2'*64+"'"))
+            run(True,2)
+            run(True,2,parents=(old,),after=workflow)
+            run(True,2,telegram_verification=dict(pending=0),telegram_ads=dict(pending=2))
+            run(True,telegram_verification=dict(pending=0))
+            run(False,0,heads=(tip,tip))
+            run(False,heads=(old,tip,other))
+            run(False,heads=(old,tip,''))
+            run(False,parents=(other,old))
+            run(False,parents=())
+            run(False,sha=other)
+            run(False,before='',after='')
+            run(False,after=workflow.replace('  telegram-verification:', '  disabled:'))
+            run(False,after=workflow.replace('  collect-production:', '  another:'))
+            run(False,after=workflow.replace('  validate:', '  validate:\n  another:'))
+            run(False,after=workflow.replace('  validate:', '  validate:\n  validate:'))
+            run(False,after=workflow.replace('contents: read','contents: none'))
+            run(False,after=workflow.replace(NativeWindowRouting.bundle, '3'*64))
+            run(False,after=workflow.replace('  telegram-verification:', '  telegram-verification:\n    # updated'))
+            run(False,after=workflow.replace('  collect-production:', '  collect-production:\n    # updated'))
+            run(False,receipt_sha256='1'*64)
+            run(False,telegram_verification=dict(pending=-1))
+            run(False,telegram_ads=dict(pending=0.5))
+            run(False,new_posts=1)
+
     def test_route_before_any_production_checkout(self):
         name = 'Verify PRICE publication route'
         production = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text().split('  collect-production:', 1)[1]
