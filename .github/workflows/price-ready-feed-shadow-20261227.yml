@@ -1,0 +1,110 @@
+name: PRICE unified READY source server shadow
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-ready-feed-shadow-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '68e90a29f51c6410ed1212a687351bcc9cf9a29b'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify actual READY source for both feeds without activation
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          /** Read-only public-feed projection from one immutable READY table generation.
+           * No raw observation ranking, cache rebuilding, publisher calls, supplier calls,
+           * or extension of the stored offer lifetime. Existing per-hotel search is separate. */
+          function hotel_ready_need(bool $valid,string $reason):void{if(!$valid)throw new RuntimeException('hotel_ready_'.$reason);}
+          function hotel_ready_epoch(mixed $value):int{
+              hotel_ready_need(is_string($value)&&strlen($value)===20,'timestamp');
+              $t=strtotime($value);hotel_ready_need($t!==false&&gmdate('Y-m-d\TH:i:s\Z',$t)===$value,'timestamp');return $t;
+          }
+          function hotel_ready_items(array $ids,array $rows,array $scope,int $now):array{
+              $items=[];$unread=[];$keys=[];
+              foreach($ids as $id){
+                  hotel_ready_need(is_int($id)&&$id>0&&isset($rows[$id])&&!isset($items[$id]),'roster');
+                  $r=$rows[$id];hotel_ready_need(is_array($r)&&count($r)===5,'row');
+                  $state=$r[0];$offers=[];
+                  if(in_array($state,['unread','no_fresh_observation'],true))hotel_ready_need(array_slice($r,1)===[null,null,null,null],'absence_payload');
+                  else{
+                      hotel_ready_need($state==='offer'&&is_string($r[4]),'state');
+                      // Corrupt/expired single rows are explicitly unknown, never fabricated empty.
+                      try{
+                          $snapshot=json_decode($r[4],true,64,JSON_THROW_ON_ERROR);$o=$snapshot['item']['offers'][0]??null;
+                          hotel_ready_need(is_array($o)&&($snapshot['item']['tourvisorHotelId']??null)===$id&&count($snapshot['item']['offers'])===1,'offer');
+                          $generated=hotel_ready_epoch($snapshot['generatedAt']??null);$expires=hotel_ready_epoch($o['expiresAt']??null);$age=$o['ageSecondsAtExport']??null;
+                          hotel_ready_need(is_int($age)&&$age>=0&&$age<129600&&$generated<=$now&&$expires>$now&&$expires-$generated<=min(900,129600-$age),'expired');
+                          $age+=$now-$generated;hotel_ready_need($age<129600,'expired');
+                          $identity=[];foreach(['tourvisorHotelId','tourId','searchId','observationId','departureId','countryId','departureDate','nights','adults','childrenCount','mealId','roomId','roomType','operatorId','price','fuelCharge','currency','observedAtRaw','source','priceKind'] as $field){hotel_ready_need(array_key_exists($field,$o),'identity');$identity[$field]=$o[$field];}
+                          hotel_ready_need(hash('sha256',json_encode($identity,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR))===($o['recordId']??null)&&$o['recordId']===$r[2]&&$o['observationId']===$r[1]&&number_format((float)$o['price'],2,'.','')===$r[3],'identity');
+                          foreach(['tourvisorHotelId'=>$id,'departureId'=>1,'adults'=>2,'childrenCount'=>0,'currency'=>'RUB','source'=>'scheduled_monitor','priceKind'=>'listing_observation','currentPriceVerified'=>false,'fullPackagePriceVerified'=>false,'fuelIncluded'=>null,'availabilityVerified'=>false] as $k=>$v)hotel_ready_need(array_key_exists($k,$o)&&$o[$k]===$v,'scope');
+                          hotel_ready_need(is_string($o['departureDate'])&&$o['departureDate']>=$scope['dateFrom']&&$o['departureDate']<=$scope['dateTo']&&is_int($o['nights'])&&$o['nights']>=5&&$o['nights']<=14&&in_array($o['mealId'],[2,3,4,5,7,9],true)&&is_string($o['roomType'])&&trim($o['roomType'])!==''&&is_string($o['tourId'])&&trim($o['tourId'])!=='','conditions');
+                          $o['ageSecondsAtExport']=$age;
+                          // Keep original absolute expiry, including the original source read cap.
+                          hotel_ready_need($expires-$now<=min(900,129600-$age),'expiry_changed');$offers=[$o];$state='observed';
+                      }catch(RuntimeException|JsonException|TypeError $e){$state='unread';}
+                  }
+                  if($state==='unread')$unread[]=$id;
+                  $items[$id]=['tourvisorHotelId'=>$id,'state'=>$state,'offers'=>$offers];
+                  $keys[]=[$id,$offers[0]['recordId']??null];
+              }
+              return ['items'=>array_values($items),'unreadIds'=>$unread,'revision'=>hash('sha256',json_encode([$scope['dateFrom'],$scope['dateTo'],$keys],JSON_THROW_ON_ERROR))];
+          }
+          function hotel_ready_projection(string $value,array $catalogue,array $readyIds,array $head,array $rows,int $now):array{
+              hotel_ready_need(in_array($value,['all','telegram'],true),'scope');
+              $max=$catalogue;$all=hotel_offers_telegram_catalogue($max);
+              $sorted=$readyIds;sort($sorted,SORT_NUMERIC);hotel_ready_need($sorted===$all&&count($rows)===1589&&count(array_unique($readyIds))===1589,'catalogue');
+              $id=$head['generation_sha256']??null;$epoch=(int)($head['source_epoch']??0);
+              hotel_ready_need(($head['state']??null)==='ready'&&is_string($id)&&preg_match('/\A[a-f0-9]{64}\z/D',$id)===1&&(int)($head['expected_hotels']??0)===1589&&$epoch<=$now&&$epoch>$now-900&&hash_equals(hash('sha256',json_encode($sorted,JSON_THROW_ON_ERROR)),(string)($head['roster_sha256']??'')),'head');
+              $ids=$value==='telegram'?$all:$max;$scope=hotel_offers_scope($now,$ids);$projection=hotel_ready_items($ids,$rows,$scope,$now);
+              $result=['ok'=>true,'format'=>'anytour-hotel-monitor-prices-v1','generatedAt'=>gmdate('Y-m-d\TH:i:s\Z',$now),'scope'=>$scope,'identityNamespace'=>'tourvisor','source'=>'scheduled_monitor','observationWindowHours'=>36,'timeBasis'=>'database-relative; stored observation timezone is not asserted','supplierRequests'=>0,'writes'=>0,'items'=>$projection['items'],'missingSemantics'=>'unknown_not_no_tours','automaticDispatch'=>false,'catalogueVersion'=>$value==='telegram'?'hotel-1589-v1':'hotel-1330-v1','revision'=>$projection['revision'],'readyGeneration'=>$id,'unreadIds'=>$projection['unreadIds']];
+              if($value==='telegram')$result['maxRevision']=hotel_ready_items($max,$rows,hotel_offers_scope($now,$max),$now)['revision'];
+              return $result;
+          }
+          function hotel_ready_db(PDO $db,string $value,int $now):array{
+              $root='/var/www/anytoour/data/hotel-price-minima-v2';$store=$root.'/hotel-price-minima-store-v2.php';$roster=$root.'/hotel-price-minima-roster-v2.json';
+              foreach([$store=>'a94357b588825d2fd1f2dab7c6ae34dcdf837a45992f8c81ae8e2fdc7b9473e3',$roster=>'62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a'] as $file=>$sha)hotel_ready_need(realpath($file)===$file&&!is_link($file)&&is_file($file)&&hash_file('sha256',$file)===$sha,'private_source');
+              require_once $store;$ids=json_decode(file_get_contents($roster),true,8,JSON_THROW_ON_ERROR)['all'];
+              // Pin exactly once; a later commit of head cannot mix generations.
+              $head=$db->query('SELECT v.generation_sha256,v.source_epoch,v.roster_sha256,v.expected_hotels,v.state FROM hotel_price_minima_head_v2 h JOIN hotel_price_minima_versions_v2 v ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1')->fetch(PDO::FETCH_ASSOC);
+              hotel_ready_need(is_array($head),'unavailable');$rows=hpm2_read_ready($db,$head['generation_sha256'],$ids);
+              return hotel_ready_projection($value,hotel_offers_catalogue(),$ids,$head,$rows,$now);
+          }
+          
+          try{
+           $home='/var/www/anytoour/data';$data=$home.'/www/anytoour.ru/data';$root=$home.'/hotel-price-minima-v2';
+           foreach([$data.'/hotel-offers-core-v1.php'=>'26db3ea3ba956265087877fdbd3595033dfdeea991908fc2002b491c8101a88e',$data.'/db-v1.php'=>'c1c841d38c62845bc36e559183da17e0411c1c5bdd909517ffc02b5fbb1e2f13',$root.'/hotel-price-minima-store-v2.php'=>'a94357b588825d2fd1f2dab7c6ae34dcdf837a45992f8c81ae8e2fdc7b9473e3',$root.'/hotel-price-minima-roster-v2.json'=>'62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a'] as $file=>$sha)hotel_ready_need(realpath($file)===$file&&!is_link($file)&&hash_file('sha256',$file)===$sha,'source_pin');
+           require_once $data.'/hotel-offers-core-v1.php';require_once $data.'/db-v1.php';require_once $root.'/hotel-price-minima-store-v2.php';$db=v2_data_db();$ids=json_decode(file_get_contents($root.'/hotel-price-minima-roster-v2.json'),true,8,JSON_THROW_ON_ERROR)['all'];$now=time();$start=hrtime(true);
+           $head=$db->query('SELECT v.generation_sha256,v.source_epoch,v.roster_sha256,v.expected_hotels,v.state FROM hotel_price_minima_head_v2 h JOIN hotel_price_minima_versions_v2 v ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1')->fetch(PDO::FETCH_ASSOC);hotel_ready_need(is_array($head),'unavailable');$rows=hpm2_read_ready($db,$head['generation_sha256'],$ids);$maxIds=hotel_offers_catalogue();$tg=hotel_ready_projection('telegram',$maxIds,$ids,$head,$rows,$now);$mx=hotel_ready_projection('all',$maxIds,$ids,$head,$rows,$now);hotel_ready_need($tg['maxRevision']===$mx['revision'],'revision');
+           $counts=static function(array $d):array{$c=['observed'=>0,'no_fresh_observation'=>0,'unread'=>0];foreach($d['items'] as $item)++$c[$item['state']];return $c;};
+           echo 'PRICE_READY_FEED_SHADOW '.json_encode(['generation'=>$head['generation_sha256'],'source_epoch'=>$head['source_epoch'],'telegram'=>$counts($tg),'max'=>$counts($mx),'telegram_revision'=>$tg['revision'],'max_revision'=>$mx['revision'],'duration_ms'=>intdiv(hrtime(true)-$start,1000000),'supplier_calls'=>0,'post_writes'=>0,'feed_writes'=>0],JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_READY_FEED_SHADOW_REFUSED ".(preg_match('/\A[a-z_]{1,64}\z/D',$e->getMessage())===1?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
