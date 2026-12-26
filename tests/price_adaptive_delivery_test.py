@@ -1,0 +1,129 @@
+"""Offline exact package and transaction proof; no network, SQL or cron."""
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'scripts/deploy'))
+import deliver_hotel_offers as delivery
+import anytour_data_bootstrap_scope as scope
+
+def sha(raw): return hashlib.sha256(raw).hexdigest()
+
+class AdaptiveRelease(unittest.TestCase):
+    def test_exact_scope_and_operator_admission(self):
+        self.assertEqual(len(scope.ADAPTIVE_RELEASE),21)
+        paths=sorted(scope.ADAPTIVE_RELEASE)
+        self.assertEqual(scope.choose_scope('push',paths)['mode'],'validate-only')
+        for other in (paths[:-1],paths+['v2/data/db-v1.php']):
+            with self.assertRaises(scope.ScopeError):scope.choose_scope('push',other)
+        with self.assertRaises(scope.ScopeError):scope.choose_scope('push',paths,[paths[0]])
+        for mode in delivery.ADAPTIVE_TARGETS:
+            env=dict(GITHUB_REPOSITORY='pyatkoff/poisk-turov-test',GITHUB_REF='refs/heads/main',
+                     GITHUB_ACTOR='pyatkoff',GITHUB_ACTOR_ID='226193297',GITHUB_RUN_ATTEMPT='1',
+                     GITHUB_SHA='a'*40,GITHUB_EVENT_NAME='workflow_dispatch',GITHUB_TRIGGERING_ACTOR='pyatkoff',
+                     REVIEWED_SHA='a'*40,CORE_SHA256=delivery.ADAPTIVE_BUNDLE)
+            delivery.require_event(env,mode)
+            for key,value in [('GITHUB_EVENT_NAME','push'),('GITHUB_RUN_ATTEMPT','2'),('CORE_SHA256','0'*64),
+                              ('GITHUB_REF','refs/heads/other'),('REVIEWED_SHA','b'*40),('GITHUB_TRIGGERING_ACTOR','other')]:
+                with self.assertRaises(delivery.Stop):delivery.require_event(dict(env,**{key:value}),mode)
+            action=mode.removeprefix('hotel-offers-'); state='adaptive' if action=='adaptive-install' else 'rollback'
+            row=f'HOTEL_PRICE_ADAPTIVE_OK {action} {delivery.ADAPTIVE_BUNDLE} mode={state}'
+            delivery.adaptive_receipt(mode,delivery.ADAPTIVE_BUNDLE,[row])
+            for bad in ([],[row+' extra'],[row,row],[row.replace(state,'other')]):
+                with self.assertRaises(delivery.Stop):delivery.adaptive_receipt(mode,delivery.ADAPTIVE_BUNDLE,bad)
+
+    def test_immutable_payload_and_no_pair_admission(self):
+        self.assertEqual(scope.ADAPTIVE_BUNDLE,delivery.ADAPTIVE_BUNDLE)
+        self.assertEqual({name:sha((ROOT/'v2/data'/name).read_bytes()) for name in delivery.ADAPTIVE_PINS},delivery.ADAPTIVE_PINS)
+        self.assertEqual(sha(' '.join(delivery.ADAPTIVE_PINS.values()).encode()),delivery.ADAPTIVE_BUNDLE)
+        def local(args,**kw):
+            self.assertEqual(args[:2],['git','show'])
+            return (ROOT/args[2].split(':',1)[1]).read_bytes()
+        with patch.object(delivery,'run',side_effect=local):
+            for mode in ('adaptive-install','adaptive-rollback'):
+                digest,packet=delivery.prepare(mode,'a'*40)
+                self.assertEqual(digest,delivery.ADAPTIVE_BUNDLE)
+                data=json.loads(packet.decode().split(f"adaptive_switch('{mode}',json_decode('",1)[1].split("'",1)[0])
+                if mode=='adaptive-install':
+                    self.assertEqual(list(data),list(delivery.ADAPTIVE_PINS))
+                    for name,(pin,body) in data.items():self.assertEqual(sha(base64.b64decode(body)),pin)
+                else:self.assertEqual(data,[])
+                with tempfile.NamedTemporaryFile(suffix='.php') as f:
+                    f.write(packet);f.flush();subprocess.run(['php','-l',f.name],check=True,capture_output=True)
+            with self.assertRaises(delivery.Stop):delivery.prepare('coverage-update','a'*40)
+        def tamper(args,**kw):
+            body=local(args,**kw)
+            return body+b'x' if args[2].endswith('top500-price-raw-rank-v1.php') else body
+        with patch.object(delivery,'run',side_effect=tamper):
+            for mode in ('adaptive-install','adaptive-rollback'):
+                with self.assertRaisesRegex(delivery.Stop,'adaptive_source_drift'):delivery.prepare(mode,'a'*40)
+
+    def test_transaction_real_inode_exchange_and_rollback(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp); (path/'data').mkdir(); (path/'backup').mkdir(mode=0o700)
+            live=path/'data'/'old.php';live.write_text('<?php // old\n');live.chmod(0o640)
+            inode=live.stat().st_ino; initial=live.read_bytes()
+            new=path/'data'/'new.php'
+            php="""<?php
+require $argv[1].'/scripts/deploy/install_hotel_monitor.php';
+require $argv[1].'/scripts/deploy/switch_hotel_coverage.php';
+require $argv[1].'/scripts/deploy/switch_price_adaptive.php';
+$root=$argv[2];$old=$root.'/data/old.php';$new=$root.'/data/new.php';
+$entry=static fn($live,$before,$body)=>['live'=>$live,'before'=>$before,'after'=>hash('sha256',$body),'bytes'=>$body,'mode'=>0640,'lint'=>true];
+$entries=['new.php'=>$entry($new,null,"<?php // new dependency\n"),'old.php'=>$entry($old,hash_file('sha256',$old),"<?php // replacement\n")];
+try{
+    hpa_transaction($entries,$root.'/backup',fileowner($old),static function(){},static function()use($argv){
+        if($argv[3]==='fail')throw new RuntimeException('fixture_failure');
+    });
+    if($argv[3]!=='success')exit(5);
+}catch(Throwable $e){if($argv[3]==='success')throw $e;echo $e->getMessage();}
+"""
+            script=path/'fixture.php';script.write_text(php)
+            result=subprocess.run(['php',str(script),str(ROOT),temp,'fail'],capture_output=True,check=True)
+            self.assertEqual(result.stdout,b'stop_adaptive_restored')
+            self.assertEqual(live.read_bytes(),initial);self.assertEqual(live.stat().st_ino,inode);self.assertFalse(new.exists())
+            (path/'backup2').mkdir();(path/'backup').rename(path/'failed-backup');(path/'backup2').rename(path/'backup')
+            subprocess.run(['php',str(script),str(ROOT),temp,'success'],check=True,capture_output=True)
+            self.assertEqual((path/'backup'/'old.php').stat().st_ino,inode)
+            self.assertEqual(new.read_text(),'<?php // new dependency\n')
+            self.assertEqual(live.read_text(),'<?php // replacement\n')
+
+    def test_observer_exact_tuple(self):
+        text=(ROOT/'.github/workflows/price-native-observer-2115.yml').read_text()
+        start=text.index('          function verifyInstalledFiles(')
+        end=text.index('          function readReceipt(',start)
+        source=text[start:end]
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp); data=path/'data'; data.mkdir()
+            old={'top500-daily-collector-v1.php':delivery.REVIEWED_COLLECTOR,
+                 'top500-monthly-plan-v1.php':'1846b44cf46fd9977566f665bb3b4f39cfa746f51f829c67e0107d713dc832f2'}
+            timer='911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33'
+            publisher=re.search(r"'monitor-price-hook.php' => \[\s+'([0-9a-f]{64})'",source).group(1)
+            fixed={'hotel-price-timer-v1.php':timer,'monitor-price-hook.php':publisher}
+            for name,pin in fixed.items():
+                b=('fixed:'+name).encode();(data/name).write_bytes(b);source=source.replace(pin,sha(b))
+            for name,pin in old.items():source=source.replace(pin,sha(('old:'+name).encode()))
+            for name,pin in delivery.ADAPTIVE_PINS.items():source=source.replace(pin,sha(('new:'+name).encode()))
+            script=path/'observer.php';script.write_text("<?php\nconst DATA = "+repr(str(data))+";\n"+source+"\nverifyInstalledFiles();\n")
+            def verify(ok):
+                result=subprocess.run(['php',str(script)],capture_output=True)
+                self.assertEqual(result.returncode==0,ok,result.stderr)
+            for name in old:(data/name).write_text('old:'+name)
+            verify(True)
+            for name in delivery.ADAPTIVE_PINS:(data/name).write_text('new:'+name)
+            verify(True)
+            for name in delivery.ADAPTIVE_PINS:
+                (data/name).write_text('drift');verify(False);(data/name).write_text('new:'+name)
+            (data/'top500-daily-collector-v1.php').write_text('old:top500-daily-collector-v1.php')
+            verify(False)
+
+if __name__=='__main__':unittest.main()
