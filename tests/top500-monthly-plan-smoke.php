@@ -29,7 +29,7 @@ monthly_check(in_array('2026-11',array_column(array_slice($plan['targets'],0,12)
 $now=200000; $targets=array_slice($plan['targets'],0,6); $attempts=[];
 foreach ([['success',$now-1,1],['empty',$now-1,2],['failure',$now-1000,3],['timeout',$now-5,4],['started',0,5]] as $i=>[$status,$finished,$id]) $attempts[]=['id'=>$id,'target_key'=>$targets[$i]['target_key'],'status'=>$status,'started_epoch'=>$now-2000,'finished_epoch'=>$finished,'search_id'=>$status==='started'?0:100+$id,'error_text'=>$status==='timeout'?'partial results saved; resume existing search':null];
 $q=v2_top500_monthly_queue($targets,$attempts,$now);
-monthly_check($q['fresh']===2 && $q['pending']===4 && $q['deferred']===1,'honest states');
+monthly_check($q['fresh']===2 && $q['pending']===4 && $q['deferred']===2,'honest states and ambiguity cooldown');
 monthly_check(in_array(104,array_column($q['targets'],'resume_search_id'),true),'timeout resumes known search');
 monthly_check(!in_array(103,array_column($q['targets'],'resume_search_id'),true),'expired failure cannot resume after cooldown');
 // A retained provider search may disappear within its twenty-minute resume window.
@@ -94,7 +94,8 @@ monthly_check(!v2_top500_search_can_resume($ttl,$now),'confirmed continuation ex
 $ttl['finished_epoch']=$now-10;$ttl['status']='failure';
 monthly_check(!v2_top500_search_can_resume($ttl,$now),'failed contact does not renew');
 $ttl['status']='timeout';$ttl['error_text']='unknown transport outcome';
-monthly_check(!v2_top500_search_can_resume($ttl,$now),'unverified partial does not renew');
+monthly_check(!v2_top500_search_can_resume($ttl,$now)&&v2_top500_search_in_cooldown($ttl,$now),'unverified partial cannot renew but must not duplicate');
+$ttl['finished_epoch']=$now-1200;monthly_check(!v2_top500_search_in_cooldown($ttl,$now),'ambiguous full lifetime boundary releases scope');
 $ttl['finished_epoch']=$now+1;
 monthly_check(!v2_top500_search_can_resume($ttl,$now),'future timestamp cannot renew');
 // Published cohorts must outrank never-visited nonpublished targets without
