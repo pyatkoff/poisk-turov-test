@@ -222,8 +222,9 @@ echo "TOP500_MONTHLY_PLAN_OK full_calendar=1 leap_tail=1 resume=1 http404_termin
 // The opt-in PRICE planner is part of the existing monthly regression gate.
 require_once __DIR__."/top500-price21-plan-smoke.php";
 
-// Paired supplier pilot fixtures are offline; no supplier or persistence calls.
-// Run in a clean PHP process because the execution fixture declares a fake
-// observation writer with the same function name as the real pure parser.
-passthru(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/top500-price21-live-pilot-smoke.php'),$pilotFixtureExit);
-monthly_check($pilotFixtureExit===0,'paired live pilot offline fixture');
+// The runtime release ships only these three pure collector dependencies.
+// Keep each fixture in a clean process; the diagnostic pilot has its own gate.
+foreach(['top500-price-raw-rank-smoke.php','top500-price-adaptive-smoke.php','top500-price-runtime-smoke.php'] as $fixture){
+    passthru(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/'.$fixture),$runtimeFixtureExit);
+    monthly_check($runtimeFixtureExit===0,'runtime fixture '.$fixture);
+}
