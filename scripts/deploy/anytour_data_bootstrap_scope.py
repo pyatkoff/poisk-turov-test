@@ -166,6 +166,30 @@ ADAPTIVE_UNIQUE = {
 }
 
 
+# The separate minima vitrine never piggybacks on a broad data bootstrap.
+# Push validates only; a reviewed shadow installer must be admitted explicitly.
+VITRINE_FILES = {
+    'v2/data/hotel-price-minima-query-v2.php',
+    'v2/data/hotel-price-minima-schema-v2.sql',
+    'v2/data/hotel-price-minima-store-v2.php',
+    'v2/data/hotel-price-minima-roster-v2.json',
+    'v2/data/hotel-price-minima-shadow-v2.php',
+    'tests/hotel-price-minima-store-v2-test.php',
+    'tests/hotel-price-minima-receipt-bound-test.py',
+    'tests/hotel-price-minima-mysql-v2-test.php',
+    'tests/hotel-price-minima-db-proof.py',
+    '.github/workflows/price-minima-vitrine-v2-test.yml',
+    'scripts/deploy/install_price_minima_vitrine.php',
+}
+VITRINE_RELEASE = VITRINE_FILES | {
+    '.github/workflows/bootstrap-anytour-data.yml',
+    '.github/workflows/collect-anytour-tours.yml',
+    'tests/monitor_price_hook_workflow_test.py',
+    'scripts/deploy/anytour_data_bootstrap_scope.py',
+    'tests/anytour_data_bootstrap_delivery_test.py',
+}
+
+
 class ScopeError(ValueError):
     pass
 
@@ -214,6 +238,10 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
     deleted = checked_paths(deleted_paths)
     need(bool(changed), 'empty_change_set')
     need(deleted <= changed, 'inconsistent_deleted_paths')
+    if changed & VITRINE_FILES:
+        need(changed <= VITRINE_RELEASE and not deleted, 'mixed_vitrine_release')
+        return {'mode':'validate-only','reason':'vitrine_requires_reviewed_shadow_install',
+                'changed_paths':len(changed),'deleted_paths':0}
     if changed & ADAPTIVE_UNIQUE:
         need(changed==ADAPTIVE_RELEASE and not deleted, 'mixed_adaptive_release')
         return {'mode':'validate-only','reason':'adaptive_requires_exact_reviewed_dispatch',
@@ -280,6 +308,11 @@ def inspect_scope(event_name, event, source_sha, repo=Path('.')):
         inputs = event.get('inputs', {}) if isinstance(event, dict) else None
         need(isinstance(inputs, dict), 'invalid_dispatch')
         action = inputs.get('operation','bootstrap')
+        if action == 'price-vitrine-shadow-install':
+            pin=inputs.get('core_sha256')
+            need(isinstance(pin,str) and re.fullmatch('[a-f0-9]{64}',pin)
+                 and checked_sha(inputs.get('reviewed_sha'))==source_sha, 'unreviewed_vitrine_release')
+            return {'mode':action,'reason':'operator_action','changed_paths':0,'deleted_paths':0}
         if action in ADAPTIVE_MODES:
             need(inputs.get('core_sha256')==ADAPTIVE_BUNDLE
                  and checked_sha(inputs.get('reviewed_sha'))==source_sha, 'unreviewed_adaptive_release')
