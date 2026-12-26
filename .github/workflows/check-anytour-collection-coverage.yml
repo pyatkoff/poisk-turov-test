@@ -7,7 +7,7 @@ on:
       - 'v2/data/collection-coverage-v1.php'
       - '.github/workflows/check-anytour-collection-coverage.yml'
   push:
-    branches: [main, review/price21-collector-pilot-20261225]
+    branches: [main]
     paths:
       - 'v2/data/collection-coverage-v1.php'
       - '.github/workflows/check-anytour-collection-coverage.yml'
@@ -22,7 +22,7 @@ on:
         type: string
 
 concurrency:
-  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/review/price21-collector-pilot-20261225' && 'anytour-price-fixed-manifest-read' || 'anytour-collection-coverage' }}
+  group: anytour-collection-coverage
   cancel-in-progress: false
 
 jobs:
@@ -46,7 +46,7 @@ jobs:
           echo ANYTOUR_COLLECTION_COVERAGE_TOOLING_OK
 
   production-coverage:
-    if: github.event_name != 'pull_request' && !(github.event_name == 'push' && github.ref == 'refs/heads/review/price21-collector-pilot-20261225')
+    if: github.event_name != 'pull_request'
     needs: syntax
     runs-on: ubuntu-latest
     steps:
@@ -83,146 +83,3 @@ jobs:
           remote_file='~/www/anytoour.ru/data/collection-coverage-v1.php'
           scp "${opts[@]}" v2/data/collection-coverage-v1.php "$remote:$remote_file"
           ssh "${opts[@]}" "$remote" "php \"\$HOME/www/anytoour.ru/data/collection-coverage-v1.php\" --limit='$LIMIT_VALUE'"
-
-  fixed-manifest-read:
-    if: >-
-      github.repository == 'pyatkoff/poisk-turov-test' &&
-      github.event_name == 'push' && github.ref == 'refs/heads/review/price21-collector-pilot-20261225' &&
-      github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' &&
-      github.run_attempt == 1 && github.event.before == 'd451ccadb957102517e5fc4e1eed45c3589b1a66' && github.event.after == github.sha
-    needs: syntax
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Validate fixed read-only manifest request
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]]
-          [[ "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/review/price21-collector-pilot-20261225' --jq .object.sha)" = "$GITHUB_SHA" ]]
-          cat > "$RUNNER_TEMP/price21-live.php" <<'PHP_FIXED_MANIFEST'
-          <?php
-          declare(strict_types=1);
-          const PRICE21_DATA='/var/www/anytoour/data/www/anytoour.ru/data';
-          if(PHP_SAPI!=='cli'||realpath(PRICE21_DATA)!==PRICE21_DATA)exit(2);
-          foreach([
-              'top500-daily-collector-v1.php'=>'86ec5596b6d8335c8dd5e4071735651f8229bff28ce913683a737cf58a26e079',
-              'top500-monthly-plan-v1.php'=>'1846b44cf46fd9977566f665bb3b4f39cfa746f51f829c67e0107d713dc832f2',
-              'hotel-price-timer-v1.php'=>'911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33'
-          ] as $name=>$digest){
-              $path=PRICE21_DATA.'/'.$name;
-              if(realpath($path)!==$path||!is_file($path)||hash_file('sha256',$path)!==$digest)exit(3);
-          }
-          function price21_read_manifest_probe():array {
-              $dir=rtrim((string)getenv('HOME'),'/').'/.anytour-price-result';
-              $release=trim((string)file_get_contents($dir.'/active-release'));
-              if($release!=='83f83d59bf8a1a4db69b3f3bde92c1e79b23f380')throw new RuntimeException('unexpected_release');
-              $marker=$dir.'/publication-pending';
-              $markerState=['present'=>is_file($marker),'symlink'=>is_link($marker),'sha256'=>is_file($marker)&&!is_link($marker)?hash_file('sha256',$marker):null];
-              echo 'TOP500_PRICE_PENDING_STATUS ',json_encode($markerState,JSON_THROW_ON_ERROR),"\n";
-              $key=$dir.'/return_ed25519';$public=$dir.'/releases/'.$release.'/return-vps-host-key.pub';
-              if(!is_file($key)||is_link($key)||!is_file($public)||is_link($public))throw new RuntimeException('existing_identity_unavailable');
-              $pinned='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJlDSLISgwyCJ10lw7ELc1W0uUKjOJrBXMKL61kfgpFt';
-              if(trim((string)file_get_contents($public))!==$pinned)throw new RuntimeException('existing_host_pin_changed');
-              $known=tempnam(sys_get_temp_dir(),'price-manifest-');if($known===false)throw new RuntimeException('temp_file_failed');
-              $results=[];
-              try{
-                  chmod($known,0600);file_put_contents($known,'45.67.128.147 '.$pinned."\n");
-                  $requests=['probe','2026-12-20','2026-12-21','2026-12-22'];
-                  foreach($requests as $date){
-                      $cmd=['/usr/bin/timeout','20','ssh','-4','-n','-T','-F','/dev/null','-i',$key,
-                          '-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','ConnectTimeout=8','-o','ServerAliveInterval=10',
-                          '-o','ServerAliveCountMax=2','-o','HostKeyAlgorithms=ssh-ed25519','-o','StrictHostKeyChecking=yes',
-                          '-o','UserKnownHostsFile='.$known,'-o','GlobalKnownHostsFile=/dev/null','fastuser@45.67.128.147',$date==='probe'?'probe':'manifest '.$date];
-                      $proc=proc_open($cmd,[0=>['file','/dev/null','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
-                      if(!is_resource($proc))throw new RuntimeException('manifest_process_unavailable');
-                      $stdout=stream_get_contents($pipes[1],16385);fclose($pipes[1]);$stderr=stream_get_contents($pipes[2],8192);fclose($pipes[2]);$exit=proc_close($proc);
-                      if($exit!==0){
-                          $err=strtolower($stderr);$kind=str_contains($stderr,'PRICE_RESULT_NOT_READY')?'manifest_not_ready':'other_dependency_failure';
-                          foreach(['permission denied'=>'authentication_denied','host key verification failed'=>'host_key_verification_failed','connection refused'=>'connection_refused','connection timed out'=>'connection_timeout','no route to host'=>'no_route','connection closed'=>'connection_closed','connection reset'=>'connection_reset'] as $needle=>$label)
-                              if(str_contains($err,$needle)){$kind=$label;break;}
-                          $results[]=['date'=>$date,'exit'=>$exit,'classification'=>$kind];
-                          // One transport failure is enough; do not retry an
-                          // unavailable dependency or trigger its apply code.
-                          if($exit===3&&$kind==='manifest_not_ready')continue;
-                          break;
-                      }
-                      $m=json_decode($stdout,true);
-                      if($date==='probe'){ $results[]=['date'=>'probe','exit'=>0,'service_ok'=>($m['service']??null)==='anytour-price-result-read'&&($m['version']??null)===1];continue; }
-                      if(!is_array($m)||($m['date']??null)!==$date||($m['contract']??null)!==1)throw new RuntimeException('unexpected_manifest_contract');
-                      $result=['date'=>$date,'exit'=>0,'generated_at'=>$m['generated_at']??null,'source_upper_id'=>$m['source']['upper_id']??null,'source_observations'=>$m['source']['observations']??null];
-                      foreach(['exact'=>$m,'coarse'=>$m['coarse']??[]] as $kind=>$ds){
-                          if(!preg_match('/\A[0-9a-f]{64}\z/D',(string)($ds['sha256']??'')))throw new RuntimeException('invalid_manifest_digest');
-                          $result[$kind]=['sha256'=>$ds['sha256'],'groups'=>$ds['groups']??null,'observations'=>$ds['observations']??null];
-                      }
-                      $results[]=$result;
-                  }
-              }finally{unlink($known);}
-              return ['manifest_read_only'=>true,'results'=>$results,'pending_marker_unchanged_by_probe'=>true,'provider_calls'=>0];
-          }
-          
-          try {
-              $probe=price21_read_manifest_probe();
-              $marker=rtrim((string)getenv('HOME'),'/').'/.anytour-price-result/publication-pending';
-              echo 'TOP500_PRICE_PENDING_READBACK ',json_encode(['present'=>is_file($marker),'symlink'=>is_link($marker),'sha256'=>is_file($marker)&&!is_link($marker)?hash_file('sha256',$marker):null],JSON_THROW_ON_ERROR),"\n";
-              echo 'TOP500_PRICE_VPS_MANIFEST_PROBE ',json_encode($probe,JSON_THROW_ON_ERROR),"\n";
-              $p=dirname(PRICE21_DATA,3).'/hotel-price-monitor/last-collection.json';
-              if(realpath($p)!==$p||is_link($p)||!is_file($p))throw new RuntimeException('receipt_unavailable');
-              $raw=file_get_contents($p,false,null,0,262145);
-              if(!is_string($raw)||strlen($raw)>262144||!str_ends_with($raw,"\n"))throw new RuntimeException('receipt_invalid');
-              $last=json_decode($raw,true,32,JSON_THROW_ON_ERROR);$n=$last['result']??[];
-              echo 'TOP500_PRICE21_NATIVE_READBACK ',json_encode(['started_at'=>$last['started_at']??null,'finished_at'=>$last['finished_at']??null,'state'=>$last['state']??null,'processed'=>$n['processed']??null,'logical_processed'=>$n['logical_processed']??null,'failed'=>$n['failed']??null,'partial'=>$n['partial']??null,'observations_written'=>$n['observations_written']??null,'receipt'=>hash('sha256',$raw)],JSON_THROW_ON_ERROR),"\n";
-          }catch(Throwable $e){echo 'PRICE_FIXED_MANIFEST_READ_STOP ',json_encode(['reason'=>preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'read_failed'],JSON_THROW_ON_ERROR),"\n";exit(2);}
-          PHP_FIXED_MANIFEST
-          php -l "$RUNNER_TEMP/price21-live.php"
-      - name: Prepare unchanged pinned server connection
-        env:
-          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
-          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
-            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price21_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price21_key"; fi
-          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price21_key"; fi
-          ssh-keygen -y -f "$RUNNER_TEMP/price21_key" >/dev/null
-          python3 - <<'PY_PIN'
-          import os,re,subprocess,base64,hashlib,pathlib
-          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER']
-          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
-          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35)
-          matches=[]
-          for line in scan.stdout.splitlines():
-              f=line.split()
-              if len(f)<3 or f[0].startswith('#'):continue
-              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
-              except Exception:continue
-              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
-          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP'
-          pathlib.Path(os.environ['RUNNER_TEMP']+'/price21_known_hosts').write_text('\n'.join(matches)+'\n')
-          PY_PIN
-      - name: Read only the three outstanding manifests and native receipt
-        env:
-          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/review/price21-collector-pilot-20261225' --jq .object.sha)" = "$GITHUB_SHA" ]]
-          opts=(-i "$RUNNER_TEMP/price21_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/price21_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
-          timeout 110 ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/anytoour/data/www/anytoour.ru/data && /usr/bin/timeout 100 /usr/bin/php -d display_errors=0 -d log_errors=0 -d memory_limit=64M' < "$RUNNER_TEMP/price21-live.php"
-      - name: Remove local transient files
-        if: always()
-        shell: bash
-        run: rm -f -- "$RUNNER_TEMP/price21_key" "$RUNNER_TEMP/price21_known_hosts" "$RUNNER_TEMP/price21-live.php"
