@@ -13,7 +13,7 @@ permissions:
 jobs:
   native:
     if: >-
-      (github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e12feb763a4d5b113aebc55132d0daf7e54da8c4') ||
+      (github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '0ec83c14fea45161a30ce396a9926c59e7641e84') ||
       (github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' &&
        github.event_name == 'workflow_run' && github.run_attempt == 1 &&
        github.event.workflow_run.workflow_id == 346423759 &&
@@ -30,7 +30,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          slot=1798305300
+          slot=1798308900
           if [[ "$GITHUB_EVENT_NAME" = workflow_run ]]; then
             repo=pyatkoff/poisk-turov-test
             [[ "$GITHUB_REPOSITORY" = "$repo" && "$GITHUB_REF" = refs/heads/main &&
@@ -108,7 +108,7 @@ jobs:
           <?php
           declare(strict_types=1);
 
-          const SLOT = 1798305300;
+          const SLOT = 1798308900;
           const AUTOMATIC = 0;
           const HORIZON = 1860;
           const DATA = '/var/www/anytoour/data/www/anytoour.ru/data';
