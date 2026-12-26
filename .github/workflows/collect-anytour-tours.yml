@@ -304,7 +304,7 @@ jobs:
                 and .head_repository.full_name == "pyatkoff/poisk-turov-test"' <<< "$upstream" >/dev/null
               reader="$(gh api "repos/$repo/contents/$expected_path?ref=$GITHUB_SHA" |
                 jq -er 'select(.type=="file" and .encoding=="base64") | .content' | base64 --decode | sha256sum | cut -d' ' -f1)"
-              [[ "$reader" = 4cb3a3be22f6f0a26a95a8136b685f153b2a60ed6e1ca3c0e9ac2218591ef59a ]]
+              [[ "$reader" = cbc3d8a59a71cbf01c7c152797fa53497e11e9871ffc7486eb7dfc8788593caf || "$reader" = b06e9ef95872bd297eefdcd423c609c4065d31932f2c769588deca59515af0b5 || "$reader" = d03fad21f6f646bdba100503908ba7ebb08b3dc8c43da1ba391ef881da54e968 ]]
               [[ "$(gh api "repos/$repo/contents/.github/workflows/build-anytour-hot.yml?ref=$GITHUB_SHA" --jq .sha)" = c5efaf7e334bfcd54d1ece0d02fd1de2ec32b1ca ]]
             else
             jq -e --argjson id "$upstream_id" --argjson workflow "$expected_workflow" --arg head "$expected_head" --arg path "$expected_path" '
@@ -325,7 +325,7 @@ jobs:
               parent="$(jq -er 'select((.parents | length) == 1) | .parents[0].sha' <<< "$commit")"
               created="$(jq -er '.created_at' <<< "$upstream")"
               template="$RUNNER_TEMP/native-price-observer.yml"
-              jq -er '.content | select(type == "string" and length <= 32000)' <<< "$source" | base64 --decode > "$template"
+              jq -er '.content | select(type == "string" and length <= 40000)' <<< "$source" | base64 --decode > "$template"
               # Only the display name, timer minute, and previous branch tip can vary.
               slot="$(python3 - "$template" "$observer_name" "$parent" "$created" <<'PY'
           import hashlib, pathlib, re, sys
@@ -427,8 +427,9 @@ jobs:
               '3ceee060a9cedd027729382c71fae88271155fe3a12ddcf4ebabf413140b2b06',
               'c90add8d5d28144b48e2bb2319f2477b68aae38fc090ecf07d2e1b29e11cfaa2',
               '646ba65073dff93d969cc19f9502b5cf83d5eee61c74cf2bde17671996f28f2d',
+              '3d3a893441ed4635b05d0f00162faaefde192a07adbc9e3c572f3e87db6c229d',
               '77754137573edaafec808625cf295ba63503af992f4adf1c1b9f9aa00ecb726a',
-              '3dfeeacbb668092f00d73375ad15983d3f64fb7d75631ec2ac4df7ca69ce9f53',
+              '9f4396cdc3bb4daafeecdac830bef8b328006a43d075b8da498c157a0c7cc7c6',
           ):
               raise SystemExit('native_observer_recipe_changed')
           print(slot)

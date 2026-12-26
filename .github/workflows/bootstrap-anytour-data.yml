@@ -16,6 +16,9 @@ on:
       - 'tests/hotel_monitor_release_test.py'
       - 'v2/data/top500-daily-collector-v1.php'
       - 'scripts/deploy/switch_hotel_coverage.php'
+      - 'scripts/deploy/switch_price_adaptive.php'
+      - 'tests/price_adaptive_delivery_test.py'
+      - 'v2/data/top500-price*.php'
       - 'scripts/deploy/read_hotel_window.php'
       - 'tests/hotel_coverage_release_test.py'
       - 'tests/hotel-coverage-smoke.php'
@@ -41,7 +44,7 @@ on:
       operation:
         type: choice
         description: "Use hotel-offers-disable only for a verified installed release"
-        options: [bootstrap, hotel-offers-install, hotel-offers-disable, hotel-offers-monitor, hotel-offers-hold, hotel-offers-core-update, hotel-offers-core-rollback, hotel-offers-coverage-update, hotel-offers-coverage-rollback, hotel-offers-coverage-audit]
+        options: [bootstrap, hotel-offers-install, hotel-offers-disable, hotel-offers-monitor, hotel-offers-hold, hotel-offers-core-update, hotel-offers-core-rollback, hotel-offers-coverage-update, hotel-offers-coverage-rollback, hotel-offers-coverage-audit, hotel-offers-adaptive-install, hotel-offers-adaptive-rollback]
         default: bootstrap
       reviewed_sha:
         type: string
@@ -93,6 +96,13 @@ jobs:
           php -l v2/data/top500-daily-collector-v1.php
           php tests/hotel-coverage-smoke.php
           python3 tests/hotel_coverage_release_test.py
+
+      - name: Verify the exact adaptive package offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l scripts/deploy/switch_price_adaptive.php
+          python3 tests/price_adaptive_delivery_test.py
 
   bootstrap-data:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
@@ -164,6 +174,16 @@ jobs:
           python3 tests/hotel_coverage_release_test.py
           python3 tests/hotel_monitor_release_test.py
           for task in tests/{published-*-monitor,top500-monthly-plan,top500-monthly-execution,hotel-price-timer}-smoke.php; do php "$task"; done
+
+      - name: Validate exact adaptive package before dispatch
+        if: steps.scope.outputs.mode == 'validate-only' || startsWith(steps.scope.outputs.mode, 'hotel-offers-adaptive-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l scripts/deploy/switch_price_adaptive.php
+          python3 tests/price_adaptive_delivery_test.py
+          php tests/top500-monthly-plan-smoke.php
+          php tests/top500-monthly-execution-smoke.php
 
       - name: Validate data tooling
         if: steps.scope.outputs.mode != 'validate-only' && !startsWith(steps.scope.outputs.mode, 'hotel-offers-')
@@ -237,7 +257,7 @@ jobs:
           remote="$USER_VALUE@$HOST_VALUE"
           if [[ "$BOOTSTRAP_MODE" == price-collector ]]; then
             # Send the two reviewed files over stdin. Never copy the general data tree.
-            python3 - <<'PY' | ssh "${opts[@]}" "$remote" '/usr/bin/php' > "$RUNNER_TEMP/price-install.out"
+            python3 - <<'PY' > "$RUNNER_TEMP/price-install.payload"
           import base64, hashlib, json, pathlib
           files = {}
           reader = pathlib.Path('.github/workflows/price-native-observer-2115.yml').read_text()
@@ -250,6 +270,7 @@ jobs:
           print(pathlib.Path('scripts/deploy/install_price_collector.php').read_text())
           print("price_install(json_decode('" + json.dumps(files) + "',true,8,JSON_THROW_ON_ERROR));")
           PY
+            ssh "${opts[@]}" "$remote" '/usr/bin/php' < "$RUNNER_TEMP/price-install.payload" > "$RUNNER_TEMP/price-install.out"
             expected="PRICE_COLLECTOR_INSTALLED $(sha256sum v2/data/top500-daily-collector-v1.php | cut -d' ' -f1) $(sha256sum v2/data/hotel-price-timer-v1.php | cut -d' ' -f1)"
             test "$(cat "$RUNNER_TEMP/price-install.out")" = "$expected"
             echo "$expected"

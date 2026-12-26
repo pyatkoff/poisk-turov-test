@@ -242,7 +242,8 @@ coverage_test(top500_single_targets($calendar,$batch,$gaps,[],[],[],$clock,100,t
 coverage_test(top500_single_targets($calendar,$batch,$gaps,[],[],[],$clock,9)===[],'small budget');
 $match=$byId[80955];
 $attempt=['target_key'=>$match['target_key'],'status'=>'timeout','search_id'=>431,'id'=>111,
-    'started_epoch'=>$clock-1800,'finished_epoch'=>$clock-120,'observations_written'=>0];
+    'started_epoch'=>$clock-1800,'finished_epoch'=>$clock-120,'observations_written'=>0,
+    'error_text'=>'partial results saved; resume existing search'];
 $one=static fn(array $attempts, bool $resumeOnly=false, array $groups=[], array $gap=[80955=>true])=>
     top500_single_targets($calendar,[80955],$gap,[],$attempts,$groups,$clock,100,$resumeOnly);
 foreach ([true,false] as $resumeOnly) {
@@ -250,6 +251,7 @@ foreach ([true,false] as $resumeOnly) {
     coverage_test(count($again)===1 && $again[0]['resume_search_id']===431 && $again[0]['resume_attempt_id']===111,
         'keep pending search even if a partial has a price');
 }
+coverage_test(!$one([array_replace($attempt,['error_text'=>null])]),'expired search without confirmed continuation is held, not restarted');
 coverage_test(!$one([['status'=>'started','search_id'=>null]+$attempt]),'uncertain start cooldown');
 coverage_test(!$one([['status'=>'failure']+$attempt]),'failure cooldown');
 coverage_test(!$one([['status'=>'empty']+$attempt]),'do not retry a fresh miss');

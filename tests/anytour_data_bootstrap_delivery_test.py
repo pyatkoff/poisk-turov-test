@@ -359,12 +359,18 @@ class BootstrapScopeTest(unittest.TestCase):
             files = ['top500-daily-collector-v1.php', 'hotel-price-timer-v1.php']
             hashes = [hashlib.sha256((ROOT/'v2/data'/f).read_bytes()).hexdigest() for f in files]
             receipt = 'PRICE_COLLECTOR_INSTALLED ' + ' '.join(hashes)
+            adaptive = (ROOT/'v2/data/top500-price-runtime-v1.php').exists()
             for reply in ('', receipt + ' extra', receipt):
                 env = dict(os.environ, PATH=work+':'+os.environ['PATH'], HOST_VALUE='offline',
                            USER_VALUE='test', BOOTSTRAP_MODE='price-collector',
                            RUNNER_TEMP=work, REPLY_TEXT=reply)
                 result = subprocess.run(['bash','-c',block],cwd=ROOT,env=env,capture_output=True)
-                self.assertEqual(result.returncode == 0, reply == receipt, result.stderr)
+                self.assertEqual(result.returncode == 0, not adaptive and reply == receipt, result.stderr)
+                if adaptive:
+                    self.assertIn(b'unregistered_price_file', result.stderr)
+                    self.assertFalse((folder/'payload').exists(), 'new six-file release cannot use the old pair sender')
+            if adaptive:
+                return
             payload = folder/'payload'
             subprocess.run(['php','-l',str(payload)],check=True,capture_output=True)
             data = json.loads(payload.read_text().split("price_install(json_decode('")[1].split("'")[0])

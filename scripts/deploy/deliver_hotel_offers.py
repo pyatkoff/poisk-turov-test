@@ -29,6 +29,16 @@ WINDOW_AUDIT = 'hotel-offers-coverage-audit'
 WINDOW_PIN = 'ff1c0221153ee12b5fdbde38ed89ac8e34a7c24e86c4a949432d40340ee7c5a9'
 COVERAGE_TARGETS = {'hotel-offers-coverage-update': REVIEWED_COLLECTOR,
                     'hotel-offers-coverage-rollback': PREVIOUS_COLLECTOR}
+ADAPTIVE_PINS = {
+    "top500-price21-plan-v1.php": "72f2926587a7b66f7946b95e72a0528f231814ec7eb9f40220bc7055ae177b4b",
+    "top500-price-adaptive-v1.php": "468f5a81d524f420665e6ee0f3d0fb23f20605af4c8d25452f2808a7b2e5e96f",
+    "top500-price-raw-rank-v1.php": "3f6531dde2c070a795c252d03446c86397f0ebd1c250e2c0426c11bb01ad32f4",
+    "top500-price-runtime-v1.php": "679fde7759bf18dbd25b7ae5286dd39adca0c8b7a9effc7c27af0ed7cfcbe262",
+    "top500-monthly-plan-v1.php": "bf58f13d2ba4ad550aece58e45925fe8d012eb41f22ef3d629dc1322a87387c1",
+    "top500-daily-collector-v1.php": "a08ed7ac0f2ecdd0de6d0dab5beff799bba7dbdd712da75f638056c8c093fc2e"
+}
+ADAPTIVE_BUNDLE = '54e200a3edb6a8efc9c8f532ef573c63dd649d0a52c12852093e5963c549f78f'
+ADAPTIVE_TARGETS = ('hotel-offers-adaptive-install', 'hotel-offers-adaptive-rollback')
 PLANNERS = ('top500-monthly-plan-v1.php','published-hotels-monitor-v1.php')
 PIN = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0'
 URL = 'https://anytoour.ru/data/hotel-offers-v1.php?ids=1589,143,228'
@@ -57,10 +67,13 @@ def require_event(env, mode):
          and ((env['GITHUB_EVENT_NAME']=='push' and mode=='hotel-offers-install')
               or (env['GITHUB_EVENT_NAME']=='workflow_dispatch'
                   and mode in ('hotel-offers-disable','hotel-offers-install','hotel-offers-monitor','hotel-offers-hold',
-                               *CORE_TARGETS, *COVERAGE_TARGETS, WINDOW_AUDIT))), 'wrong_source')
+                               *CORE_TARGETS, *COVERAGE_TARGETS, *ADAPTIVE_TARGETS, WINDOW_AUDIT))), 'wrong_source')
     if mode == WINDOW_AUDIT:
         need(env.get('CORE_SHA256')==WINDOW_PIN and env.get('REVIEWED_SHA')==env['GITHUB_SHA']
              and env.get('GITHUB_TRIGGERING_ACTOR')=='pyatkoff', 'unreviewed_window_reader')
+    elif mode in ADAPTIVE_TARGETS:
+        need(env.get('CORE_SHA256')==ADAPTIVE_BUNDLE and env.get('REVIEWED_SHA')==env['GITHUB_SHA']
+             and env.get('GITHUB_TRIGGERING_ACTOR')=='pyatkoff', 'unreviewed_adaptive_target')
     elif mode in COVERAGE_TARGETS:
         need(env.get('CORE_SHA256')==COVERAGE_TARGETS[mode]
              and env.get('REVIEWED_SHA')==env['GITHUB_SHA'] and env.get('GITHUB_TRIGGERING_ACTOR')=='pyatkoff',
@@ -110,6 +123,34 @@ def prepare(mode, sha, previous=False):
         reader = blob('scripts/deploy/read_hotel_window.php')
         need(not previous and hashlib.sha256(reader).hexdigest()==WINDOW_PIN, 'window_reader_drift')
         return WINDOW_PIN,reader
+    if 'hotel-offers-'+mode in ADAPTIVE_TARGETS:
+        need(not previous, 'adaptive_previous_scope')
+        verified = {}
+        # Check the immutable FULL tuple even on a rollback-mode marker change.
+        for name, pin in ADAPTIVE_PINS.items():
+            body = blob('v2/data/'+name)
+            need(0<len(body)<=512*1024 and hashlib.sha256(body).hexdigest()==pin, 'adaptive_source_drift')
+            if mode=='adaptive-install':
+                verified[name]=[pin,base64.b64encode(body).decode()]
+        need(hashlib.sha256(' '.join(ADAPTIVE_PINS.values()).encode()).hexdigest()==ADAPTIVE_BUNDLE, 'adaptive_bundle')
+        code=blob('scripts/deploy/install_hotel_monitor.php')
+        for path in ('scripts/deploy/switch_hotel_coverage.php','scripts/deploy/switch_price_adaptive.php'):
+            extra=blob(path)
+            need(extra.startswith(b'<?php\n'), 'adaptive_receiver_drift')
+            code+=b'\n'+extra[6:]
+        need(ADAPTIVE_BUNDLE.encode() in code and all(pin.encode() in code for pin in ADAPTIVE_PINS.values()),'adaptive_receiver_pins')
+        args=json.dumps(verified if mode=='adaptive-install' else [],separators=(',',':'))
+        payload=code+f"""\nini_set('display_errors','0');
+ini_set('log_errors','0');
+try {{
+    adaptive_switch('{mode}',json_decode('{args}',true,8,JSON_THROW_ON_ERROR));
+}} catch (Throwable $e) {{
+    $reason=$e->getMessage();
+    echo preg_match('/^stop_[a-z_]+$/D',$reason) ? $reason : 'stop_preflight_or_install';
+    exit(1);
+}}
+""".encode()
+        return ADAPTIVE_BUNDLE,payload
     files = {}
     monitor = mode in ('monitor','hold')
     core_mode = 'hotel-offers-'+mode in CORE_TARGETS
@@ -207,6 +248,13 @@ def coverage_receipt(mode, release, lines):
          and in_pass<=eligible<=missing and with_history<=eligible, reason)
 
 
+def adaptive_receipt(mode,release,lines):
+    need(mode in ADAPTIVE_TARGETS and release==ADAPTIVE_BUNDLE,'adaptive_receipt_verify_before_retry')
+    action=mode.removeprefix('hotel-offers-')
+    state='adaptive' if action=='adaptive-install' else 'rollback'
+    need(lines==[f'HOTEL_PRICE_ADAPTIVE_OK {action} {ADAPTIVE_BUNDLE} mode={state}'], 'adaptive_receipt_verify_before_retry')
+
+
 def window_receipt(lines):
     # The first line is the original fixed window. A seven-day expiry has
     # exactly one spelling. Never forward diagnostics received over SSH.
@@ -239,7 +287,7 @@ def main():
     need(re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.:-]*',host)
          and re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_-]*',user), 'target')
     sha=env['GITHUB_SHA']
-    previous = mode not in CORE_TARGETS and mode not in COVERAGE_TARGETS and env.get('CORE_SHA256')==PREVIOUS_CORE
+    previous = mode not in CORE_TARGETS and mode not in COVERAGE_TARGETS and mode not in ADAPTIVE_TARGETS and env.get('CORE_SHA256')==PREVIOUS_CORE
     release,payload=prepare(mode.removeprefix('hotel-offers-'),sha,previous)
     known=known_host(run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],timeout=40),host)
     with tempfile.TemporaryDirectory(dir=env['RUNNER_TEMP']) as directory:
@@ -252,7 +300,7 @@ def main():
               user+'@'+host,'/usr/bin/php -d display_errors=0 -d log_errors=0']
         if mode==WINDOW_AUDIT:
             args[-1]+=' -d opcache.enable_cli=0'
-        if mode in ('hotel-offers-install','hotel-offers-monitor',*CORE_TARGETS,*COVERAGE_TARGETS,WINDOW_AUDIT):
+        if mode in ('hotel-offers-install','hotel-offers-monitor',*CORE_TARGETS,*COVERAGE_TARGETS,*ADAPTIVE_TARGETS,WINDOW_AUDIT):
             require_idle_delivery(env)
         need(run(['gh','api','repos/'+env['GITHUB_REPOSITORY']+'/git/ref/heads/main',
                   '--jq','.object.sha']).decode().strip()==sha,'stale_main')
@@ -273,7 +321,9 @@ def main():
             raise Stop(result.stdout.decode())
         need(result.returncode==0,'unknown_receipt_verify_before_retry')
         lines=result.stdout.decode().splitlines()
-    if mode in COVERAGE_TARGETS:
+    if mode in ADAPTIVE_TARGETS:
+        adaptive_receipt(mode,release,lines)
+    elif mode in COVERAGE_TARGETS:
         coverage_receipt(mode,release,lines)
     elif mode in CORE_TARGETS:
         previous = PREVIOUS_CORE if mode=='hotel-offers-core-update' else REVIEWED_CORE

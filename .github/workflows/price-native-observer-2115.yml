@@ -149,6 +149,35 @@ jobs:
                       'bcb2223598a41277faddb814b8db7f8fb3da93ebbf0fe7879736be3ededeca70', '78fed153c9aa23e43d7f0c2e66b47e0619d693526b56a2c3fd6dd9f2ce8a4464',
                   ],
               ];
+              // PRICE_ADAPTIVE_TUPLE_BEGIN
+              $adaptive = [
+                  'top500-price21-plan-v1.php'=>'72f2926587a7b66f7946b95e72a0528f231814ec7eb9f40220bc7055ae177b4b',
+                  'top500-price-adaptive-v1.php'=>'468f5a81d524f420665e6ee0f3d0fb23f20605af4c8d25452f2808a7b2e5e96f',
+                  'top500-price-raw-rank-v1.php'=>'3f6531dde2c070a795c252d03446c86397f0ebd1c250e2c0426c11bb01ad32f4',
+                  'top500-price-runtime-v1.php'=>'679fde7759bf18dbd25b7ae5286dd39adca0c8b7a9effc7c27af0ed7cfcbe262',
+                  'top500-monthly-plan-v1.php'=>'bf58f13d2ba4ad550aece58e45925fe8d012eb41f22ef3d629dc1322a87387c1',
+                  'top500-daily-collector-v1.php'=>'a08ed7ac0f2ecdd0de6d0dab5beff799bba7dbdd712da75f638056c8c093fc2e',
+              ];
+              $collectorPath = DATA.'/top500-daily-collector-v1.php';
+              clearstatcache(true,$collectorPath);
+              $collector = is_file($collectorPath) && realpath($collectorPath)===$collectorPath ? hash_file('sha256',$collectorPath) : null;
+              $old = '86ec5596b6d8335c8dd5e4071735651f8229bff28ce913683a737cf58a26e079';
+              if ($collector!==$old && $collector!==$adaptive['top500-daily-collector-v1.php']) throw new RuntimeException('adaptive_collector_unknown');
+              foreach ($adaptive as $name=>$pin) {
+                  $path=DATA.'/'.$name;clearstatcache(true,$path);
+                  if ($collector===$old && !in_array($name,['top500-daily-collector-v1.php','top500-monthly-plan-v1.php'],true)) {
+                      if (file_exists($path)||is_link($path)) throw new RuntimeException('adaptive_mixed_tuple');
+                      continue;
+                  }
+                  $expected=$collector===$old && $name==='top500-monthly-plan-v1.php'?'1846b44cf46fd9977566f665bb3b4f39cfa746f51f829c67e0107d713dc832f2':($collector===$old?$old:$pin);
+                  if (realpath($path)!==$path || !is_file($path) || is_link($path) || hash_file('sha256',$path)!==$expected)
+                      throw new RuntimeException('adaptive_mixed_tuple');
+              }
+              static $boundCollector=null;
+              if ($boundCollector!==null && $boundCollector!==$collector) throw new RuntimeException('collector_changed_during_observation');
+              $boundCollector=$collector;
+              $files['top500-daily-collector-v1.php'][]=$adaptive['top500-daily-collector-v1.php'];
+              // PRICE_ADAPTIVE_TUPLE_END
               $digests = [];
               foreach ($files as $name=>$expected) {
                   $path = DATA.'/'.$name;
