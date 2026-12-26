@@ -62,40 +62,40 @@ function hpm2_commit(PDO $db,string $receipt,int $epoch,int $highest,array $ids,
     $payload=hash('sha256',json_encode($rows,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
     $db->beginTransaction();
     try {
-        $head=$db->query('SELECT receipt_sha256 FROM hotel_price_minima_head_v2 WHERE singleton=1 FOR UPDATE')->fetch(PDO::FETCH_ASSOC);
+        $head=$db->query('SELECT generation_sha256 FROM hotel_price_minima_head_v2 WHERE singleton=1 FOR UPDATE')->fetch(PDO::FETCH_ASSOC);
         hpm2_need(is_array($head),'missing_head');
-        $q=$db->prepare('SELECT source_epoch,source_high_water FROM hotel_price_minima_versions_v2 WHERE receipt_sha256=?');
-        if($head['receipt_sha256']!==null){
-            $q->execute([$head['receipt_sha256']]);$old=$q->fetch(PDO::FETCH_ASSOC);
+        $q=$db->prepare('SELECT source_epoch,source_high_water FROM hotel_price_minima_versions_v2 WHERE generation_sha256=?');
+        if($head['generation_sha256']!==null){
+            $q->execute([$head['generation_sha256']]);$old=$q->fetch(PDO::FETCH_ASSOC);
             hpm2_need(is_array($old),'bad_head');
             if((int)$old['source_epoch']===$epoch && (int)$old['source_high_water']===$highest)
-                hpm2_need($head['receipt_sha256']===$receipt,'same_bound_different_receipt');
+                hpm2_need($head['generation_sha256']===$receipt,'same_bound_different_generation');
             if((int)$old['source_epoch']>$epoch || (int)$old['source_high_water']>$highest){
                 $db->rollBack();return ['state'=>'superseded'];
             }
         }
-        $q=$db->prepare('SELECT state,roster_sha256,source_epoch,source_high_water,payload_sha256 FROM hotel_price_minima_versions_v2 WHERE receipt_sha256=?');
+        $q=$db->prepare('SELECT state,roster_sha256,source_epoch,source_high_water,payload_sha256 FROM hotel_price_minima_versions_v2 WHERE generation_sha256=?');
         $q->execute([$receipt]);$existing=$q->fetch(PDO::FETCH_ASSOC);
         if($existing){
             hpm2_need($existing['state']==='ready'&&$existing['roster_sha256']===$roster
                 &&(int)$existing['source_epoch']===$epoch&&(int)$existing['source_high_water']===$highest
                 &&$existing['payload_sha256']===$payload,
-                'receipt_reuse_changed');
+                'generation_reuse_changed');
             $db->rollBack();return ['state'=>'already_ready'];
         }
-        $insert=$db->prepare("INSERT INTO hotel_price_minima_versions_v2(receipt_sha256,source_epoch,source_high_water,roster_sha256,expected_hotels,payload_sha256,state) VALUES(?,?,?,?,?,?,'building')");
+        $insert=$db->prepare("INSERT INTO hotel_price_minima_versions_v2(generation_sha256,source_epoch,source_high_water,roster_sha256,expected_hotels,payload_sha256,state) VALUES(?,?,?,?,?,?,'building')");
         $insert->execute([$receipt,$epoch,$highest,$roster,count($ids),$payload]);
-        $item=$db->prepare('INSERT INTO hotel_price_minima_items_v2(receipt_sha256,tourvisor_hotel_id,state,observation_id,record_id,price,snapshot_json) VALUES(?,?,?,?,?,?,?)');
+        $item=$db->prepare('INSERT INTO hotel_price_minima_items_v2(generation_sha256,tourvisor_hotel_id,state,observation_id,record_id,price,snapshot_json) VALUES(?,?,?,?,?,?,?)');
         foreach($rows as $id=>$row)$item->execute([$receipt,$id,...$row]);
-        $q=$db->prepare('SELECT COUNT(*) FROM hotel_price_minima_items_v2 WHERE receipt_sha256=?');
+        $q=$db->prepare('SELECT COUNT(*) FROM hotel_price_minima_items_v2 WHERE generation_sha256=?');
         $q->execute([$receipt]);hpm2_need((int)$q->fetchColumn()===count($ids),'incomplete_version');
-        $ready=$db->prepare("UPDATE hotel_price_minima_versions_v2 SET state='ready',offered=?,no_fresh=?,unread=? WHERE receipt_sha256=? AND state='building'");
+        $ready=$db->prepare("UPDATE hotel_price_minima_versions_v2 SET state='ready',offered=?,no_fresh=?,unread=? WHERE generation_sha256=? AND state='building'");
         $ready->execute([$offered,count($ids)-$offered-$unread,$unread,$receipt]);
         hpm2_need($ready->rowCount()===1,'ready_state_refused');
-        $switch=$db->prepare('UPDATE hotel_price_minima_head_v2 SET receipt_sha256=? WHERE singleton=1');
+        $switch=$db->prepare('UPDATE hotel_price_minima_head_v2 SET generation_sha256=? WHERE singleton=1');
         $switch->execute([$receipt]);hpm2_need($switch->rowCount()===1,'head_switch_refused');
         $db->commit();
-        return ['state'=>'ready','receipt'=>$receipt,'hotels'=>count($ids),'offered'=>$offered,'no_fresh'=>count($ids)-$offered-$unread,'unread'=>$unread];
+        return ['state'=>'ready','generation'=>$receipt,'hotels'=>count($ids),'offered'=>$offered,'no_fresh'=>count($ids)-$offered-$unread,'unread'=>$unread];
     }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
 }
 
@@ -106,13 +106,13 @@ function hpm2_commit(PDO $db,string $receipt,int $epoch,int $highest,array $ids,
 function hpm2_read_ready(PDO $db,string $receipt,array $ids):array {
     hpm2_need(hpm2_digest($receipt),'bad_receipt_identity');
     $ids=hpm2_roster($ids);
-    $q=$db->prepare('SELECT source_epoch,source_high_water,roster_sha256,payload_sha256,expected_hotels,state FROM hotel_price_minima_versions_v2 WHERE receipt_sha256=?');
+    $q=$db->prepare('SELECT source_epoch,source_high_water,roster_sha256,payload_sha256,expected_hotels,state FROM hotel_price_minima_versions_v2 WHERE generation_sha256=?');
     $q->execute([$receipt]);$version=$q->fetch(PDO::FETCH_ASSOC);
     hpm2_need(is_array($version)&&$version['state']==='ready'
         &&(int)$version['expected_hotels']===count($ids)
         &&hash_equals($version['roster_sha256'],hash('sha256',json_encode($ids,JSON_THROW_ON_ERROR))),
         'minima_version_not_ready');
-    $q=$db->prepare('SELECT tourvisor_hotel_id,state,observation_id,record_id,price,snapshot_json FROM hotel_price_minima_items_v2 WHERE receipt_sha256=? ORDER BY tourvisor_hotel_id');
+    $q=$db->prepare('SELECT tourvisor_hotel_id,state,observation_id,record_id,price,snapshot_json FROM hotel_price_minima_items_v2 WHERE generation_sha256=? ORDER BY tourvisor_hotel_id');
     $q->execute([$receipt]);$rows=[];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
         $id=(int)$row['tourvisor_hotel_id'];hpm2_need(!isset($rows[$id]),'duplicate_hotel');
@@ -181,34 +181,24 @@ function hpm2_build_entries(PDO $db,array $ids,int $epoch,int $highest):array {
     return $entries;
 }
 
-/** Integrate with the existing calculation worker only after approved shadow test.
- * $raw must be the byte-exact receipt obtained by the authenticated native reader;
- * $ids is the already-authorized published-hotel roster, not command-line input.
+/** Calculate from one read-only InnoDB snapshot independently of the collector.
+ * No collector receipt, publisher journal or shared advisory lock is needed.
+ * New supplier writes after the snapshot begin cannot change this generation.
  */
-function hpm2_materialize_verified(PDO $db,string $receipt,string $raw,array $ids,int $now):array {
-    hpm2_need(hpm2_digest($receipt)&&strlen($raw)<=262144&&str_ends_with($raw,"\n")
-        &&hash_equals($receipt,hash('sha256',$raw)),'source_receipt_changed');
-    $r=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
-    hpm2_need(is_array($r)&&array_keys($r)===['started_at','finished_at','state','result','price_gaps','exit']
-        &&is_array($r['result'])&&in_array([$r['state'],$r['exit']],[['collected',0],['partial',2]],true),
-        'source_receipt_bad_shape');
-    $start=strtotime($r['started_at']);$finish=strtotime($r['finished_at']);
-    hpm2_need($start!==false&&$finish!==false&&gmdate('c',$start)===$r['started_at']
-        &&gmdate('c',$finish)===$r['finished_at']&&$start<=$finish&&$finish<=$now
-        &&$now<$finish+600,'source_receipt_expired');
-    $result=$r['result'];
-    foreach(['processed','logical_processed','failed','partial','observations_written'] as $name)
-        hpm2_need(is_int($result[$name]??null)&&$result[$name]>=0,'source_counts_invalid');
-    hpm2_need($result['processed']>=1&&$result['processed']<=100&&$result['logical_processed']>0
-        &&$result['observations_written']>0&&$result['failed']<=$result['processed']&&$result['partial']<=$result['processed']
-        &&(($r['state']==='collected'&&$result['failed']===0)||($r['state']==='partial'&&$result['failed']>0)),
-        'source_counts_invalid');
-    $bounds=$result['receipt_snapshot']??null;
-    hpm2_need(is_array($bounds)&&array_keys($bounds)===['epoch','high_water']
-        &&is_int($bounds['epoch'])&&$bounds['epoch']>=$start&&$bounds['epoch']<=$finish
-        &&is_int($bounds['high_water'])&&$bounds['high_water']>0,'source_snapshot_bound_missing');
+function hpm2_materialize_current(PDO $reader,PDO $writer,array $ids):array {
+    hpm2_need(!$reader->inTransaction()&&!$writer->inTransaction(),'nested_transaction_refused');
     $ids=hpm2_roster($ids);
-    $entries=hpm2_build_entries($db,$ids,$bounds['epoch'],$bounds['high_water']);
-    hpm2_need(time()<$finish+600,'source_receipt_expired');
-    return hpm2_commit($db,$receipt,$bounds['epoch'],$bounds['high_water'],$ids,$entries);
+    $reader->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+    $reader->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
+    try {
+        $bounds=$reader->query('SELECT UNIX_TIMESTAMP() AS epoch,COALESCE(MAX(id),0) AS high_water FROM tour_price_observations')->fetch(PDO::FETCH_ASSOC);
+        hpm2_need(is_array($bounds)&&(int)$bounds['epoch']>0&&(int)$bounds['high_water']>0,'source_snapshot_bound_missing');
+        $epoch=(int)$bounds['epoch'];$highest=(int)$bounds['high_water'];
+        $entries=hpm2_build_entries($reader,$ids,$epoch,$highest);
+        $reader->commit();
+    }catch(Throwable $e){if($reader->inTransaction())$reader->rollBack();throw $e;}
+    $rows=hpm2_rows($ids,$entries,$highest);
+    $generation=hash('sha256',json_encode(['contract'=>'hotel-price-minima-v2','epoch'=>$epoch,'high_water'=>$highest,
+        'roster'=>$ids,'rows'=>$rows],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
+    return hpm2_commit($writer,$generation,$epoch,$highest,$ids,$entries);
 }
