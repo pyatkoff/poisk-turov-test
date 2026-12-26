@@ -186,7 +186,7 @@ jobs:
           php tests/top500-monthly-execution-smoke.php
 
       - name: Validate data tooling
-        if: steps.scope.outputs.mode != 'validate-only' && steps.scope.outputs.mode != 'price-vitrine-shadow-install' && !startsWith(steps.scope.outputs.mode, 'hotel-offers-')
+        if: steps.scope.outputs.mode != 'validate-only' && !startsWith(steps.scope.outputs.mode, 'hotel-offers-') && steps.scope.outputs.mode != 'price-vitrine-shadow-install'
         env:
           BOOTSTRAP_MODE: ${{ steps.scope.outputs.mode }}
         shell: bash
@@ -316,7 +316,7 @@ jobs:
         run: rm -f -- "$RUNNER_TEMP/anytoour_key"
 
       - name: Copy data tooling and verify installed files
-        if: steps.scope.outputs.mode != 'validate-only' && steps.scope.outputs.mode != 'price-vitrine-shadow-install' && !startsWith(steps.scope.outputs.mode, 'hotel-offers-')
+        if: steps.scope.outputs.mode != 'validate-only' && !startsWith(steps.scope.outputs.mode, 'hotel-offers-') && steps.scope.outputs.mode != 'price-vitrine-shadow-install'
         env:
           HOST_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
