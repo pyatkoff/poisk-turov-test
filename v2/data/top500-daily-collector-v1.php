@@ -374,7 +374,8 @@ function top500_single_targets(array $plan, array $catalogue, array $missing, ar
             $pending=$prior && !in_array($prior['status'],['success','empty'],true);
             if ($resumeOnly && !$pending) continue;
             if ($prior && !$pending && (int)$prior['finished_epoch']>=$now-86400) continue;
-            if ($pending && (int)$prior['started_epoch']>=$now-21600 && $prior['target_key']!==$key) continue;
+            $priorProtected=$pending&&(v2_top500_search_can_resume($prior,$now)||v2_top500_search_in_cooldown($prior,$now));
+            if($priorProtected&&$prior['target_key']!==$key)continue;
             if (isset($standalone[$id][$from]) && !$pending) continue;
             // First reproduce the two confirmed omissions from the 22 Dec paired search.
             // No saved quotes. A new search is still required, only in the live calendar.
@@ -496,6 +497,7 @@ function top500_coverage_review(PDO $pdo): array
 
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')!==__FILE__) return;
 
+require_once __DIR__.'/top500-price-runtime-v1.php';
 if (top500_daily_arg($argv, 'resume-only') !== null) {
     throw new InvalidArgumentException('use --resume-only without a value');
 }
@@ -511,6 +513,8 @@ $departureId=top500_daily_int($argv,'preferred-departure-id',1,1,1000000);
 $onlyMonth=(string)top500_daily_arg($argv,'only-month','');
 $onlyCountry=top500_daily_int($argv,'only-country',0,0,1000000);
 $idleMinutes=top500_daily_int($argv,'if-idle-minutes',0,0,120);
+$requestedPriceMode=(string)top500_daily_arg($argv,'price-plan','legacy');
+if(!in_array($requestedPriceMode,['legacy','adaptive','rollback'],true))throw new InvalidArgumentException('invalid price plan mode');
 if($onlyMonth!==''&&!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/D',$onlyMonth))throw new InvalidArgumentException('invalid target month');
 
 $pdo=v2_data_db();
@@ -539,6 +543,20 @@ try {
     $attempts=top500_monthly_attempts($pdo);$now=(int)$pdo->query('SELECT UNIX_TIMESTAMP()')->fetchColumn();
     $publishedPriorityIds = top500_priorities($catalogue);
     $queue=v2_top500_monthly_queue($plan['targets'],$attempts,$now,$freshHours,$publishedPriorityIds);
+    $canonicalPrice=$catalogue&&$months===12&&$departureId===1&&!$onlyCountry&&$onlyMonth===''&&!$gapReserve&&!$resumeOnly;
+    $priceMode=v2_top500_price_runtime_mode($requestedPriceMode,$attempts,(bool)$canonicalPrice);
+    $runtimePrice=null;
+    if($priceMode!=='legacy'){
+        $runtimePrice=v2_top500_price_runtime_prepare($pdo,$plan,$attempts,$now,$freshHours,$budget,$priceMode,$deadline);
+        $queue=$runtimePrice['queue'];
+        // Keep the existing published weekly-target counters honest even
+        // when the physical queue now consists of rolling 21-day searches.
+        $queue['fresh']=$queue['legacy_fresh'];$queue['pending']=$queue['legacy_pending'];$queue['months']=$queue['legacy_months'];
+        $priceMode=$runtimePrice['mode'];
+        echo 'TOP500_PRICE_RUNTIME '.json_encode(array_diff_key($runtimePrice,array_flip(['queue','execution','selected']))+
+            ['fresh_cells'=>$queue['fresh_cells'],'protected_cells'=>$queue['protected_cells'],
+             'physical_due'=>count($runtimePrice['execution']),'requested_mode'=>$requestedPriceMode],JSON_THROW_ON_ERROR)."\n";
+    }
     $gapTargets=[];$gapError=0;
     if($gapReserve>0){
         try{
@@ -552,7 +570,8 @@ try {
             echo 'SEO_PAGE_GAP_PLAN '.json_encode(['published_paths'=>count($paths),'empty_pages'=>count(array_unique(array_column($gapPlan,'page_key'))),'due_windows'=>count($gapTargets),'reserve'=>$gapReserve],JSON_UNESCAPED_SLASHES)."\n";
         }catch(Throwable $e){$gapError=1;fwrite(STDERR,'SEO_PAGE_GAP_PLAN_FAILED code='.$e->getCode().' '.mb_substr($e->getMessage(),0,300)."\n");}
     }
-    $executionTargets=v2_top500_execution_targets($queue['targets'], $resumeOnly);
+    $executionTargets=$runtimePrice===null?v2_top500_execution_targets($queue['targets'],$resumeOnly):$runtimePrice['execution'];
+    if($runtimePrice!==null&&$resumeOnly)$executionTargets=array_values(array_filter($executionTargets,static fn($t)=>$t['resume_search_id']!==null));
     $idsByDeparture = [];
     foreach ($executionTargets as $target) {
         if ($target['criterion'] !== 'hotel_batch') continue;
@@ -597,8 +616,8 @@ try {
             $recovery = [];
             fwrite(STDERR,"TOP500_RECOVERY_UNAVAILABLE\n");
         }
-        $passTargets = top500_coverage_pass($executionTargets, $packedGaps, $budget, $gapReserve,
-            $onlyMonth, $onlyCountry, $catalogueGaps, $signals, $recovery);
+        $passTargets=$runtimePrice!==null&&$runtimePrice['mode']==='adaptive'?$runtimePrice['selected']:
+            top500_coverage_pass($executionTargets,$packedGaps,$budget,$gapReserve,$onlyMonth,$onlyCountry,$catalogueGaps,$signals,$recovery);
     } else {
         $passTargets = v2_seasonal_gap_pass_targets(
             $executionTargets, $packedGaps, $budget, $gapReserve,
@@ -626,7 +645,7 @@ try {
         'catalogue_hotels_in_pass'=>$catalogue ? count(top500_coverage_ids($passTargets,$catalogueGaps)) : null,
         'published_feed_hotels_without_price'=>$feedGaps === null ? null : count($feedGaps),
         'published_feed_hotels_in_pass'=>$feedGaps === null ? null : count($selectedFeedGaps)],JSON_THROW_ON_ERROR)."\n";
-    echo 'TOP500_MONTHLY_PLAN '.json_encode(['source_hotels'=>$plan['source_hotel_count'],'searchable_hotels'=>$plan['hotel_count'],'missing_catalog'=>$plan['missing_catalog_ids'],'no_departure'=>$plan['no_departure_hotels'],'months'=>$plan['months'],'window_days'=>7,'total_targets'=>$plan['batch_count'],'fresh'=>$queue['fresh'],'pending'=>$queue['pending'],'budget'=>$budget],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)."\n";
+    echo 'TOP500_MONTHLY_PLAN '.json_encode(['source_hotels'=>$plan['source_hotel_count'],'searchable_hotels'=>$plan['hotel_count'],'missing_catalog'=>$plan['missing_catalog_ids'],'no_departure'=>$plan['no_departure_hotels'],'months'=>$plan['months'],'window_days'=>$runtimePrice===null?7:($priceMode==='adaptive'?21:7),'total_targets'=>$plan['batch_count'],'fresh'=>$queue['fresh'],'pending'=>$queue['pending'],'budget'=>$budget],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)."\n";
     echo 'TOP500_EXECUTION_PLAN '.json_encode(['logical_due'=>count($queue['targets']),'physical_due'=>count($executionTargets),'pass_requests'=>count($passTargets),'hotel_cap'=>30,'request_budget'=>$budget],JSON_UNESCAPED_SLASHES)."\n";
     if ($resumeOnly) {
         echo 'TOP500_RESUME_ONLY stored_searches='.count($passTargets)."\n";
@@ -634,10 +653,19 @@ try {
     $spreadPolls=$catalogue && !$resumeOnly && top500_daily_arg($argv,'poll-attempts')===null
         && top500_daily_arg($argv,'poll-seconds')===null;
     $processed=0; $logicalProcessed=0; $failed=$gapError; $partial=0; $writtenTotal=0;$gapProcessed=0;
+    $laneActual=[];$measureLanes=isset($runtimePrice)&&$runtimePrice!==null;
     foreach($passTargets as $target){
         if($processed>=$budget||microtime(true)>=$deadline)break;
         $processed++;if(isset($target['page_key']))$gapProcessed++;
         $searchId=$target['resume_search_id'];
+        $lane=null;
+        if($measureLanes){
+            $lane=str_starts_with($target['target_key'],'single:')?'single':
+                ($searchId!==null?'retained':($target['_adaptive_lane']??($runtimePrice['mode']==='rollback'?'rollback':'other')));
+            $laneActual[$lane]??=['requests'=>0,'new_start_attempts'=>0,'resumes'=>0,'complete'=>0,'partial'=>0,'failed'=>0,'returned_hotel_rows'=>0,'observations_written'=>0];
+            ++$laneActual[$lane]['requests'];
+            if($searchId!==null)++$laneActual[$lane]['resumes'];
+        }
         if ($resumeOnly && $searchId === null) {
             throw new LogicException('resume-only target has no stored search ID');
         }
@@ -650,6 +678,7 @@ try {
         echo 'TOP500_MONTHLY_START key='.$target['target_key'].' resume='.($searchId??0).' logical_targets='.count($attemptIds).' hotels='.count($target['hotel_ids'])."\n";
         try {
             if($searchId===null){
+                if($lane!==null)++$laneActual[$lane]['new_start_attempts'];
                 $searchId=top500_daily_search_id(top500_daily_get('/tours/search',v2_top500_target_search_params($target)));
                 if($searchId===null)throw new RuntimeException('no searchId');
                 $bind=$pdo->prepare('UPDATE tour_matrix_collection_attempts SET search_id=:search_id WHERE id=:id');
@@ -683,10 +712,14 @@ try {
         }catch(Throwable $e){
             foreach($attemptIds as $key=>$attemptId)top500_daily_attempt_finish($pdo,$attemptId,'failure',$searchId,$memberRows[$key],$memberWritten[$key],$e->getMessage());
             $failed++;
+            if($lane!==null){++$laneActual[$lane]['failed'];$laneActual[$lane]['returned_hotel_rows']+=array_sum($memberRows);
+                $laneActual[$lane]['observations_written']+=array_sum($memberWritten);}
             fwrite(STDERR,'TOP500_MONTHLY_ERROR key='.$target['target_key'].' '.str_replace(["\r","\n"],' ',mb_substr($e->getMessage(),0,800))."\n");
             continue;
         }
         // A completion write failure stops the pass; do not repeat uncertain writes.
+        if($lane!==null){++$laneActual[$lane][$complete?'complete':'partial'];
+            $laneActual[$lane]['returned_hotel_rows']+=array_sum($memberRows);$laneActual[$lane]['observations_written']+=array_sum($memberWritten);}
         foreach($outcomes as $outcome){
             $member=$outcome['target'];$key=$member['target_key'];$status=$outcome['status'];
             top500_daily_attempt_finish($pdo,$attemptIds[$key],$status,$searchId,$memberRows[$key],$memberWritten[$key],$complete?null:'partial results saved; resume existing search');
@@ -694,7 +727,18 @@ try {
             if(isset($member['page_key']))echo 'SEO_PAGE_GAP_RESULT '.json_encode(['page_key'=>$member['page_key'],'path'=>$member['page_path'],'search_id'=>$searchId,'from'=>$member['date_from'],'to'=>$member['date_to'],'status'=>$status,'returned_hotels'=>$memberRows[$key],'written'=>$memberWritten[$key]],JSON_UNESCAPED_SLASHES)."\n";
         }
     }
-    $after=v2_top500_monthly_queue($plan['targets'],top500_monthly_attempts($pdo),(int)$pdo->query('SELECT UNIX_TIMESTAMP()')->fetchColumn(),$freshHours,v2_sites_hotel_monitor_ids_20261111());
+    $afterAttempts=top500_monthly_attempts($pdo);$afterNow=(int)$pdo->query('SELECT UNIX_TIMESTAMP()')->fetchColumn();
+    $after=v2_top500_monthly_queue($plan['targets'],$afterAttempts,$afterNow,$freshHours,v2_sites_hotel_monitor_ids_20261111());
+    if($runtimePrice!==null){
+        $settled=[];$uncertain=false;
+        try{$settled=v2_top500_price_bounded_read($pdo,fn()=>v2_top500_price_completed($pdo));}
+        catch(Throwable $e){$uncertain=true;}
+        $exact=v2_top500_price21_plan($plan,array_merge($afterAttempts,$settled),[],$afterNow,$freshHours,true,$uncertain);
+        $after['fresh']=$exact['legacy_fresh'];$after['pending']=$exact['legacy_pending'];$after['months']=$exact['legacy_months'];
+        echo 'TOP500_PRICE_RUNTIME_DONE '.json_encode(['mode'=>$priceMode,'fresh_cells'=>$exact['fresh_cells'],'protected_cells'=>$exact['protected_cells'],
+            'due_physical_requests'=>count($exact['targets']),'receipt_read_uncertain'=>$uncertain,
+            'lanes_actual'=>$laneActual],JSON_THROW_ON_ERROR)."\n";
+    }
     echo 'TOP500_MONTHLY_DONE '.json_encode(['processed'=>$processed,'logical_processed'=>$logicalProcessed,'page_gap_processed'=>$gapProcessed,'failed'=>$failed,'partial'=>$partial,'observations_written'=>$writtenTotal,'fresh_targets'=>$after['fresh'],'pending_targets'=>$after['pending'],'complete'=>$after['pending']===0,'months'=>$after['months']],JSON_UNESCAPED_SLASHES)."\n";
 }finally{$pdo->query("SELECT RELEASE_LOCK('anytour_top500_monthly_v1')");}
 if($failed>0)exit(2);

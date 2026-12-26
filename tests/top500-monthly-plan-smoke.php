@@ -27,16 +27,16 @@ foreach (['2026-09-09','2026-12-31','2027-01-31','2028-02-01'] as $today) {
 $plan=v2_top500_monthly_plan($ids,$hotels,$departures,'2026-09-09');
 monthly_check(in_array('2026-11',array_column(array_slice($plan['targets'],0,12),'month'),true),'November not starved');
 $now=200000; $targets=array_slice($plan['targets'],0,6); $attempts=[];
-foreach ([['success',$now-1,1],['empty',$now-1,2],['failure',$now-1000,3],['timeout',$now-5,4],['started',0,5]] as $i=>[$status,$finished,$id]) $attempts[]=['id'=>$id,'target_key'=>$targets[$i]['target_key'],'status'=>$status,'started_epoch'=>$now-2000,'finished_epoch'=>$finished,'search_id'=>$status==='started'?0:100+$id];
+foreach ([['success',$now-1,1],['empty',$now-1,2],['failure',$now-1000,3],['timeout',$now-5,4],['started',0,5]] as $i=>[$status,$finished,$id]) $attempts[]=['id'=>$id,'target_key'=>$targets[$i]['target_key'],'status'=>$status,'started_epoch'=>$now-2000,'finished_epoch'=>$finished,'search_id'=>$status==='started'?0:100+$id,'error_text'=>$status==='timeout'?'partial results saved; resume existing search':null];
 $q=v2_top500_monthly_queue($targets,$attempts,$now);
-monthly_check($q['fresh']===2 && $q['pending']===4 && $q['deferred']===1,'honest states');
+monthly_check($q['fresh']===2 && $q['pending']===4 && $q['deferred']===2,'honest states and ambiguity cooldown');
 monthly_check(in_array(104,array_column($q['targets'],'resume_search_id'),true),'timeout resumes known search');
-monthly_check(in_array(103,array_column($q['targets'],'resume_search_id'),true),'failed known search resumes after cooldown');
-// A retained provider search may disappear before our six-hour resume window.
+monthly_check(!in_array(103,array_column($q['targets'],'resume_search_id'),true),'expired failure cannot resume after cooldown');
+// A retained provider search may disappear within its twenty-minute resume window.
 // Only the exact LOCAL client formatter is terminal; never infer it from a body.
 $goneTarget=$targets[2];
 $goneAttempt=['id'=>42,'target_key'=>$goneTarget['target_key'],'status'=>'failure',
-    'started_epoch'=>$now-2000,'finished_epoch'=>$now-901,'search_id'=>14162884988];
+    'started_epoch'=>$now-1100,'finished_epoch'=>$now-901,'search_id'=>14162884988];
 foreach([404,410] as $httpStatus){
     foreach(range(1,4) as $httpAttempt){
         $a=$goneAttempt+['error_text'=>'Tourvisor HTTP '.$httpStatus.' after '.$httpAttempt.' attempt(s)'];$saved=$a;
@@ -79,6 +79,25 @@ foreach(['timeout','started'] as $status){
     $retry=v2_top500_monthly_queue([$goneTarget],[$a],$now);
     monthly_check($retry['targets'][0]['resume_search_id']===14162884988&&$retry['targets'][0]['resume_attempt_id']===42&&$a===$saved,'ordinary incomplete search still resumes');
 }
+
+// 20-min lifetime is anchored to creation or a confirmed partial result read,
+// never to a failed transport attempt or a fabricated later receipt.
+$ttl=['id'=>555,'target_key'=>$goneTarget['target_key'],'status'=>'started','started_epoch'=>$now-1199,'finished_epoch'=>0,'search_id'=>100012];
+monthly_check(v2_top500_search_can_resume($ttl,$now),'19m59s retained');
+$ttl['started_epoch']=$now-1200;
+monthly_check(!v2_top500_search_can_resume($ttl,$now),'exact 20m expiry');
+$ttl['status']='timeout';$ttl['started_epoch']=$now-5000;$ttl['finished_epoch']=$now-1199;
+$ttl['error_text']='partial results saved; resume existing search';
+monthly_check(v2_top500_search_can_resume($ttl,$now),'confirmed partial read renews lifetime');
+$ttl['finished_epoch']=$now-1200;
+monthly_check(!v2_top500_search_can_resume($ttl,$now),'confirmed continuation expires exactly');
+$ttl['finished_epoch']=$now-10;$ttl['status']='failure';
+monthly_check(!v2_top500_search_can_resume($ttl,$now),'failed contact does not renew');
+$ttl['status']='timeout';$ttl['error_text']='unknown transport outcome';
+monthly_check(!v2_top500_search_can_resume($ttl,$now)&&v2_top500_search_in_cooldown($ttl,$now),'unverified partial cannot renew but must not duplicate');
+$ttl['finished_epoch']=$now-1200;monthly_check(!v2_top500_search_in_cooldown($ttl,$now),'ambiguous full lifetime boundary releases scope');
+$ttl['finished_epoch']=$now+1;
+monthly_check(!v2_top500_search_can_resume($ttl,$now),'future timestamp cannot renew');
 // Published cohorts must outrank never-visited nonpublished targets without
 // changing logical identities, cooldowns, or retained search resumes.
 $priorityTargets=array_slice($plan['targets'],0,4);
@@ -199,3 +218,12 @@ monthly_check(v2_published_feed_price_gaps(str_repeat(' ', V2_PUBLISHED_FEED_MAX
 monthly_check(v2_published_feed_price_gaps($feed, [20=>true]) === [20=>true],
     'both channels with no price fields are recognized when otherwise eligible');
 echo "TOP500_MONTHLY_PLAN_OK full_calendar=1 leap_tail=1 resume=1 http404_terminal=1 http410_terminal=1 no_starvation=1 many_countries=40 explicit_missing=1\n";
+
+// The opt-in PRICE planner is part of the existing monthly regression gate.
+require_once __DIR__."/top500-price21-plan-smoke.php";
+
+// Paired supplier pilot fixtures are offline; no supplier or persistence calls.
+// Run in a clean PHP process because the execution fixture declares a fake
+// observation writer with the same function name as the real pure parser.
+passthru(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/top500-price21-live-pilot-smoke.php'),$pilotFixtureExit);
+monthly_check($pilotFixtureExit===0,'paired live pilot offline fixture');
