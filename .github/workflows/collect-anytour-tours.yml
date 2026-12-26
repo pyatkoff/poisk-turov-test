@@ -304,7 +304,7 @@ jobs:
                 and .head_repository.full_name == "pyatkoff/poisk-turov-test"' <<< "$upstream" >/dev/null
               reader="$(gh api "repos/$repo/contents/$expected_path?ref=$GITHUB_SHA" |
                 jq -er 'select(.type=="file" and .encoding=="base64") | .content' | base64 --decode | sha256sum | cut -d' ' -f1)"
-              [[ "$reader" = cbc3d8a59a71cbf01c7c152797fa53497e11e9871ffc7486eb7dfc8788593caf || "$reader" = b06e9ef95872bd297eefdcd423c609c4065d31932f2c769588deca59515af0b5 || "$reader" = d03fad21f6f646bdba100503908ba7ebb08b3dc8c43da1ba391ef881da54e968 ]]
+              [[ "$reader" = cbc3d8a59a71cbf01c7c152797fa53497e11e9871ffc7486eb7dfc8788593caf || "$reader" = b06e9ef95872bd297eefdcd423c609c4065d31932f2c769588deca59515af0b5 || "$reader" = d03fad21f6f646bdba100503908ba7ebb08b3dc8c43da1ba391ef881da54e968 || "$reader" = 924737bc5e4907aed462e0f7328481904f405007363264738611343a5c7d298f ]]
               [[ "$(gh api "repos/$repo/contents/.github/workflows/build-anytour-hot.yml?ref=$GITHUB_SHA" --jq .sha)" = c5efaf7e334bfcd54d1ece0d02fd1de2ec32b1ca ]]
             else
             jq -e --argjson id "$upstream_id" --argjson workflow "$expected_workflow" --arg head "$expected_head" --arg path "$expected_path" '
@@ -429,7 +429,9 @@ jobs:
               '646ba65073dff93d969cc19f9502b5cf83d5eee61c74cf2bde17671996f28f2d',
               '3d3a893441ed4635b05d0f00162faaefde192a07adbc9e3c572f3e87db6c229d',
               '77754137573edaafec808625cf295ba63503af992f4adf1c1b9f9aa00ecb726a',
+              '9b6e532f3f61d2289db665c4a6da712aa5df66c4834112765ff46cf60c9d2b4e',
               '9f4396cdc3bb4daafeecdac830bef8b328006a43d075b8da498c157a0c7cc7c6',
+              'e1824f7a3d639e79d95d06607149ff0ffb67d775f7683844d3998231c2ccf158',
           ):
               raise SystemExit('native_observer_recipe_changed')
           print(slot)
@@ -608,7 +610,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: 1420475428459a5c839f14d3c18d4a465efdcd9b
+          ref: d5c1e0202c317301efa8b1f7397319258e330c5f
           path: hotel-price-publisher
           persist-credentials: false
       - name: Validate PRICE receipt, calculations and publisher
@@ -652,6 +654,7 @@ jobs:
           python3 hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-expansion1000.py
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-nightly-policy.php
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-delivery.php
+          python3 hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-hold-gate-diagnostic.py
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-live-xml.php
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-minima.php
           php hotel-price-publisher/tools/direct_demand/operations/test-telegram-delivery-faults.php
@@ -679,7 +682,7 @@ jobs:
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-expansion32.php
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 7f5704d1598755a962438b26d8a03f475673770177e520290ec60f9d127553b2
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 693d11adf38bbdeeac471455ab80fd41e6ea4fc30b60ccd47961e319bb0fdf34
           python3 tests/monitor_price_hook_workflow_test.py
           echo ANYTOUR_PRICE_TOOLING_OK
 
@@ -856,7 +859,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: 1420475428459a5c839f14d3c18d4a465efdcd9b
+          ref: d5c1e0202c317301efa8b1f7397319258e330c5f
           path: hotel-price-publisher
           sparse-checkout-cone-mode: false
           sparse-checkout: |
@@ -913,10 +916,10 @@ jobs:
           unset GH_TOKEN
           relay="$RUNNER_TEMP/price_publisher_relay.py"
           [[ -f "$relay" && ! -L "$relay" ]]
-          test "$(sha256sum "$relay" | cut -d' ' -f1)" = 36f594ff33ec409bc144e8573073f8cd9c2e958a968839e8db22af2410004d93
+          test "$(sha256sum "$relay" | cut -d' ' -f1)" = f14666ad09ef50d3fbcb1ee8827f5c651d08a397f8488739070592075a180a20
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 7f5704d1598755a962438b26d8a03f475673770177e520290ec60f9d127553b2
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 693d11adf38bbdeeac471455ab80fd41e6ea4fc30b60ccd47961e319bb0fdf34
 
       - name: Prepare unchanged server connection and host pin
         id: price_connection
@@ -962,7 +965,7 @@ jobs:
           set -euo pipefail
           worker="$RUNNER_TEMP/price_publication.sh"
           [[ -f "$worker" && ! -L "$worker" ]] || exit 65
-          [[ "$(sha256sum "$worker" | cut -d' ' -f1)" == 763794f2a0c8df285ca5c98587361006abc0a025f4fde5622c9e80fe116d90d9 ]] || exit 65
+          [[ "$(sha256sum "$worker" | cut -d' ' -f1)" == f069335fcf06df216a6ee76c26e53500dfca8bd9d45f89381a8c8bf676d5906d ]] || exit 65
           source "$worker"
       - name: Remove native recovery connection files
         if: always() && steps.price_receipt.outputs.sha256 != ''
@@ -1029,8 +1032,8 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$RECEIPT" =~ ^[0-9a-f]{64}$ ]]
-          [[ "$VERIFY_BUNDLE" = 7f5704d1598755a962438b26d8a03f475673770177e520290ec60f9d127553b2 ||
-             "$VERIFY_BUNDLE" = 92b4f142e4d06f82928cd5c9e2357c2df74a32132fa70453fb5b6eb3d873cbac ]]
+          [[ "$VERIFY_BUNDLE" = 693d11adf38bbdeeac471455ab80fd41e6ea4fc30b60ccd47961e319bb0fdf34 ||
+             "$VERIFY_BUNDLE" = 7f5704d1598755a962438b26d8a03f475673770177e520290ec60f9d127553b2 ]]
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes
             -o "UserKnownHostsFile=$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15)
           hook=/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php
