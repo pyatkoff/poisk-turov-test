@@ -13,7 +13,7 @@ permissions:
 jobs:
   native:
     if: >-
-      (github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '19fffb2c1f20b00e486846ca721a742ea85e3f27') ||
+      (github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '7c9d5c63b0a4a37925855281ef62a01ddbabb1eb') ||
       (github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' &&
        github.event_name == 'workflow_run' && github.run_attempt == 1 &&
        github.event.workflow_run.workflow_id == 346423759 &&
@@ -30,7 +30,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          slot=1798316100
+          slot=1798326900
           if [[ "$GITHUB_EVENT_NAME" = workflow_run ]]; then
             repo=pyatkoff/poisk-turov-test
             [[ "$GITHUB_REPOSITORY" = "$repo" && "$GITHUB_REF" = refs/heads/main &&
@@ -108,7 +108,7 @@ jobs:
           <?php
           declare(strict_types=1);
 
-          const SLOT = 1798316100;
+          const SLOT = 1798326900;
           const AUTOMATIC = 0;
           const HORIZON = 1860;
           const DATA = '/var/www/anytoour/data/www/anytoour.ru/data';
@@ -143,6 +143,7 @@ jobs:
                       '4317501de9d6ec7f99397beec1482671e832cf75530cef34a079ad07b67dee4a', '925829465c37d2d2dbb11e93b9b3073b4cfaf8389cb9913896f66bfcc587b403', '92b4f142e4d06f82928cd5c9e2357c2df74a32132fa70453fb5b6eb3d873cbac',
                       '7f5704d1598755a962438b26d8a03f475673770177e520290ec60f9d127553b2',
                       'd445e9431b2e898caa479b92c839e6487063f8925d1427bbaf8cad30658b69fc',
+                      '995a2f682c54027627f981499f5471b6d7614246c02c3ce0fb19b4838820fb3c',
                       'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5', '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226', '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
                       '7d2cfb9817073e29fd6fe6df2db1d30eab8704338659c9fbef88d3b837cd56e5', '6524f98cc24e10124dd59abc45e49cd6aa8bd543dfc5846f0010b39d82e376cd', '1110931e399e137a6dca721d6812811ad19245492a730599199cb58151edd80d',
                       '0e6e88cb74051888fa82e64939e7ab7c921c5664c637e6d2e31e2618700fcfbe', '11c828a299511ae5c7eed277485f5ccb7dbf5e701a574869c11c91c90471fd29', 'dc55e0ab63a097756d30822209691e0a5801f8bc38ecd631dacad907265f9c8d',
@@ -259,6 +260,9 @@ jobs:
                       $counts = checkCollection($collection);
                       verifyInstalledFiles($publisher);
                       $busy = sqlBusy($db);
+                      // PRICE_SLOT_WAIT_BEGIN
+                      if (AUTOMATIC && $busy) throw new RuntimeException('terminal_sql_busy');
+                      // PRICE_SLOT_WAIT_END
                       $remaining = $start+1500-time();
                       emit('NATIVE_SLOT_TERMINAL',['started_at'=>$collection['started_at'],'finished_at'=>$collection['finished_at'],
                           'state'=>$collection['state'],'exit'=>$collection['exit'],'duration_seconds'=>$finish-$start,'original_sha256'=>$collectionHash,
@@ -273,8 +277,21 @@ jobs:
                       if ($finish<$checkStart || $finish>time() || !in_array($check['state'],['recent','busy','failed'],true))
                           throw new RuntimeException('unexpected_timer_state');
                       verifyInstalledFiles($publisher);
+                      // PRICE_SLOT_WAIT_BEGIN
+                      $busy = sqlBusy($db);
+                      if (AUTOMATIC && $busy) {
+                          if ($check['state']!=='recent' || $check['exit']!==0 || array_key_exists('result',$check)
+                              || $start>=SLOT || time()>=SLOT+60
+                              || !hash_equals($checkHash,readReceipt('last-check')[1])
+                              || !hash_equals($collectionHash,readReceipt('last-collection')[1]))
+                              throw new RuntimeException('check_busy_unconfirmed');
+                          emit('NATIVE_SLOT_WAIT',['slot'=>SLOT,'start'=>$checkStart,'finish'=>$finish,
+                              'state'=>'recent','exit'=>0,'sql_busy'=>true]);
+                          exit(4);
+                      }
+                      // PRICE_SLOT_WAIT_END
                       emit('NATIVE_SLOT_CHECK_ONLY',['started_at'=>$check['started_at'],'finished_at'=>$check['finished_at'],
-                          'state'=>$check['state'],'exit'=>$check['exit'],'check_sha256'=>$checkHash,'sql_busy'=>sqlBusy($db)]);
+                          'state'=>$check['state'],'exit'=>$check['exit'],'check_sha256'=>$checkHash,'sql_busy'=>$busy]);
                       exit($check['state']==='failed' ? 1 : 0);
                   }
                   // The pinned timer cannot collect on the first three ticks after a start, even with no check.
@@ -339,6 +356,29 @@ jobs:
             rc=0
             result=$(observe_slot "$due") || rc=$?
             printf '%s\n' "$result"
+            # PRICE_SLOT_WAIT_BEGIN
+            # A busy automatic tick can only consume its own turn, never a receipt.
+            if (( rc == 4 )); then
+              (( offset < 2700 ))
+              ! grep -qEv '^NATIVE_SLOT_(BEGIN|LOCK|WAIT) ' <<< "$result" || exit 1
+              sed -n 's/^NATIVE_SLOT_WAIT //p' <<< "$result" |
+                jq -se --argjson due "$due" --argjson now "$(date -u +%s)" '
+                  length == 1 and (.[0] | .slot == $due and .state == "recent" and .exit == 0 and .sql_busy == true
+                    and (.start|type) == "number" and (.finish|type) == "number"
+                    and .start == (.start|floor) and .finish == (.finish|floor)
+                    and $due <= .start and .start <= .finish and .finish <= $now and $now < $due+60)' >/dev/null
+              continue
+            fi
+            ! grep -q '^NATIVE_SLOT_WAIT ' <<< "$result" || exit 1
+            if (( rc == 0 )) && grep -q '^NATIVE_SLOT_TERMINAL ' <<< "$result"; then
+              ! grep -qEv '^NATIVE_SLOT_(BEGIN|LOCK|TERMINAL) ' <<< "$result" || exit 1
+              sed -n 's/^NATIVE_SLOT_TERMINAL //p' <<< "$result" |
+                jq -se --argjson due "$due" '
+                  length == 1 and (.[0] | .sql_busy == false and .source_counts_usable == true
+                    and ((.state == "collected" and .exit == 0) or (.state == "partial" and .exit == 2))
+                    and ((.started_at | sub("[+]00:00$";"Z") | fromdateiso8601) as $t | $due <= $t and $t < $due+60))' >/dev/null
+            fi
+            # PRICE_SLOT_WAIT_END
             if (( rc == 3 )); then
               ! grep -qE '^NATIVE_SLOT_(TERMINAL|CHECK_ONLY) ' <<< "$result" || exit 1
               sed -n 's/^NATIVE_SLOT_COVERED //p' <<< "$result" |
