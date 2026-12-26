@@ -128,31 +128,59 @@ function v2_hmp_diagnostic(array $row): array
 /** Completed window coverage is separate from availability, full price and whole-market coverage. */
 function v2_hmp_coverage(array $attempts, array $scope, int $hotelId, string $dbNow, bool $truncated): array
 {
+    $scope['tourvisorHotelIds'] = [$hotelId];
+    return v2_hmp_coverage_batch($attempts, $scope, $dbNow, $truncated)[$hotelId];
+}
+
+function v2_hmp_coverage_batch(array $attempts, array $scope, string $dbNow, bool $truncated): array
+{
+    // Resolve replacements globally before matching hotels. The latest attempt
+    // may omit a hotel that was included by the previous attempt for that key.
     $latest = [];
     foreach ($attempts as $a) {
         $key = (string)$a['target_key'];
         if (!isset($latest[$key]) || (int)$a['id'] > (int)$latest[$key]['id']) $latest[$key] = $a;
     }
-    $days = []; $counts = ['success'=>0,'empty'=>0,'timeout'=>0,'failure'=>0,'started'=>0];
+    $days = array_fill_keys($scope['tourvisorHotelIds'], []);
+    $counts = array_fill_keys($scope['tourvisorHotelIds'], ['success'=>0,'empty'=>0,'timeout'=>0,'failure'=>0,'started'=>0]);
     $cutoff = (new DateTimeImmutable($dbNow))->modify('-24 hours')->format('Y-m-d H:i:s');
+    $single = count($days) === 1 ? array_key_first($days) : null;
     foreach ($latest as $a) {
         $ids = json_decode((string)($a['hotel_ids_json'] ?? ''), true);
-        if (!is_array($ids) || !in_array($hotelId, $ids, true) || (int)$a['departure_id'] !== $scope['departureId']) continue;
+        if (!is_array($ids) || ($single !== null && !in_array($single, $ids, true))) continue;
+        if ((int)$a['departure_id'] !== $scope['departureId']) continue;
         if ((int)$a['nights_from'] !== 5 || (int)$a['nights_to'] !== 14) continue;
         $status = (string)$a['status'];
-        if (!isset($counts[$status])) continue;
-        $counts[$status]++;
+        if ($single !== null) {
+            if (!isset($counts[$single][$status])) continue;
+            $matched = [$single => true];
+        } else {
+            $matched = [];
+            foreach ($ids as $id) {
+                if (is_int($id) && isset($counts[$id][$status])) $matched[$id] = true;
+            }
+            if (!$matched) continue;
+        }
+        foreach ($matched as $id => $_) $counts[$id][$status]++;
         $finished = (string)($a['finished_at'] ?? '');
         if (!in_array($status, ['success','empty'], true) || $finished < $cutoff || $finished > $dbNow) continue;
         $from = max($scope['dateFrom'], v2_hmp_date($a['date_from']));
         $to = min($scope['dateTo'], v2_hmp_date($a['date_to']));
-        for ($d = new DateTimeImmutable($from); $d->format('Y-m-d') <= $to; $d = $d->modify('+1 day')) $days[$d->format('Y-m-d')] = true;
+        for ($d = new DateTimeImmutable($from); $d->format('Y-m-d') <= $to; $d = $d->modify('+1 day')) {
+            $day = $d->format('Y-m-d');
+            foreach ($matched as $id => $_) $days[$id][$day] = true;
+        }
     }
     $requested = (new DateTimeImmutable($scope['dateFrom']))->diff(new DateTimeImmutable($scope['dateTo']))->days + 1;
-    return ['requestedDays'=>$requested, 'completedWindowDays'=>count($days), 'unknownDays'=>$requested-count($days),
-        'searchWindowsComplete'=>!$truncated && count($days)===$requested, 'attemptReadTruncated'=>$truncated,
-        'attemptStates'=>$counts, 'marketCoverageComplete'=>false,
-        'meaning'=>'completed search windows; not all supplier rates or current availability'];
+    $result = [];
+    foreach ($days as $id => $covered) {
+        $completed = count($covered);
+        $result[$id] = ['requestedDays'=>$requested, 'completedWindowDays'=>$completed, 'unknownDays'=>$requested-$completed,
+            'searchWindowsComplete'=>!$truncated && $completed===$requested, 'attemptReadTruncated'=>$truncated,
+            'attemptStates'=>$counts[$id], 'marketCoverageComplete'=>false,
+            'meaning'=>'completed search windows; not all supplier rates or current availability'];
+    }
+    return $result;
 }
 
 function v2_hmp_offer(array $r, string $generatedAt): array
@@ -193,11 +221,12 @@ function v2_hmp_payload(array $scope, array $rows, array $attempts, string $dbNo
     }
     $byHotel = [];
     foreach ($rows as $r) $byHotel[(int)$r['hotel_id']][] = v2_hmp_offer($r,$generatedAt);
+    $coverage = v2_hmp_coverage_batch($attempts, $scope, $dbNow, $truncated);
     $items = [];
     foreach ($scope['tourvisorHotelIds'] as $id) {
         $offers = $byHotel[$id] ?? [];
         $items[] = ['tourvisorHotelId'=>$id, 'state'=>$offers?'observed':'no_fresh_observation', 'offers'=>$offers,
-            'coverage'=>v2_hmp_coverage($attempts,$scope,$id,$dbNow,$truncated),
+            'coverage'=>$coverage[$id],
             'diagnostic'=>v2_hmp_diagnostic($diagnostics[$id]??[])];
     }
     return ['ok'=>true, 'format'=>'anytour-hotel-monitor-prices-v1', 'generatedAt'=>$generatedAt, 'scope'=>$scope,
