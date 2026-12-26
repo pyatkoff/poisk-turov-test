@@ -7,7 +7,7 @@ on:
       - 'v2/data/collection-coverage-v1.php'
       - '.github/workflows/check-anytour-collection-coverage.yml'
   push:
-    branches: [main, review/price21-collector-pilot-20261225]
+    branches: [main]
     paths:
       - 'v2/data/collection-coverage-v1.php'
       - '.github/workflows/check-anytour-collection-coverage.yml'
@@ -22,7 +22,7 @@ on:
         type: string
 
 concurrency:
-  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/review/price21-collector-pilot-20261225' && 'anytour-price21-equal-live-once-20261226' || 'anytour-collection-coverage' }}
+  group: anytour-collection-coverage
   cancel-in-progress: false
 
 jobs:
@@ -46,7 +46,7 @@ jobs:
           echo ANYTOUR_COLLECTION_COVERAGE_TOOLING_OK
 
   production-coverage:
-    if: github.event_name != 'pull_request' && !(github.event_name == 'push' && github.ref == 'refs/heads/review/price21-collector-pilot-20261225')
+    if: github.event_name != 'pull_request'
     needs: syntax
     runs-on: ubuntu-latest
     steps:
@@ -83,161 +83,3 @@ jobs:
           remote_file='~/www/anytoour.ru/data/collection-coverage-v1.php'
           scp "${opts[@]}" v2/data/collection-coverage-v1.php "$remote:$remote_file"
           ssh "${opts[@]}" "$remote" "php \"\$HOME/www/anytoour.ru/data/collection-coverage-v1.php\" --limit='$LIMIT_VALUE'"
-
-  # One-off owner-approved 26 Dec equal-budget supplier pilot. No production installation or schedule
-  # are admitted by this branch. First transition only, no workflow replay.
-  price21-equal-live-pilot:
-    if: >-
-      github.repository == 'pyatkoff/poisk-turov-test' &&
-      github.event_name == 'push' &&
-      github.ref == 'refs/heads/review/price21-collector-pilot-20261225' &&
-      github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' &&
-      github.run_attempt == 1 &&
-      github.event.before == 'ea5a66d1c29a0c10d61fee2d6bf155df4686b3ae' &&
-      github.event.after == github.sha
-    needs: syntax
-    runs-on: ubuntu-latest
-    timeout-minutes: 135
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Validate exact approved pilot payload and offline fixtures before loading credentials
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]]
-          [[ "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/review/price21-collector-pilot-20261225' --jq .object.sha)" = "$GITHUB_SHA" ]]
-          test "$(git hash-object v2/data/top500-price21-plan-v1.php)" = 7151f9a99f011d3f5c6939637853d058f3e26620
-          test "$(git hash-object v2/data/top500-price21-dry-run-v1.php)" = e9242c8323327ed54266214234b194915d950aad
-          test "$(git hash-object v2/data/top500-price21-live-pilot-v1.php)" = 5681da7c3e00d5e2ec7465671c8da9f0b066bace
-          test "$(git hash-object v2/data/top500-price-raw-rank-v1.php)" = e741d9f204f68eee516724fcfb45a9806c892f4e
-          test "$(git hash-object v2/data/top500-price-adaptive-v1.php)" = 1cfe26841640a184bac8be5b5da8ac125cd88993
-          test "$(git hash-object v2/data/top500-price-equal-pilot-v1.php)" = d17c907d8179335cbab1df28d738590447298ca6
-          test "$(git hash-object tests/top500-price21-live-pilot-smoke.php)" = e130543cedfc9640384d025a23e0a0010fb202b9
-          test "$(git hash-object tests/top500-price-raw-rank-smoke.php)" = 40177a511db0bd29ad2de88477e800dd2be48f45
-          test "$(git hash-object tests/top500-price-adaptive-smoke.php)" = f0d2893e4b09f1f3de74bd77690e3e35c7b2f73a
-          test "$(git hash-object tests/top500-price-equal-pilot-smoke.php)" = dd5618bcdd3ae2705f2016c86ad0d24f016d9c59
-          test "$(git hash-object tests/top500-price21-plan-smoke.php)" = 77f71d53ce86cd358d8aff0d467103c854c73568
-          test "$(git hash-object scripts/diagnostics/price21-live-pilot-once.php)" = af8194e827bcb9b3ee35846362ae7c8337148a91
-          test "$(git hash-object scripts/diagnostics/price21-equal-live-once.php)" = 5b8e381e1b98a64c8050389c68d52988ff444e5a
-          php -l v2/data/top500-price-equal-pilot-v1.php
-          php -l scripts/diagnostics/price21-equal-live-once.php
-          php tests/top500-price21-plan-smoke.php
-          php tests/top500-price21-live-pilot-smoke.php
-          php tests/top500-price-raw-rank-smoke.php
-          php tests/top500-price-adaptive-smoke.php
-          php tests/top500-price-equal-pilot-smoke.php
-          python3 - <<'PY_PAYLOAD'
-          from pathlib import Path
-          import os
-          root = Path('v2/data')
-          def strip(source, exact):
-              assert source.count(exact) == 1, exact
-              return source.replace(exact, '', 1)
-          def php_body(source):
-              assert source.startswith('<?php\n')
-              return strip(strip(source,'<?php\n'),'declare(strict_types=1);')
-          plan=php_body((root/'top500-price21-plan-v1.php').read_text())
-          plan=strip(plan,"require_once __DIR__.'/top500-monthly-plan-v1.php';")
-          diag=php_body((root/'top500-price21-dry-run-v1.php').read_text())
-          diag=strip(strip(diag,"require_once __DIR__.'/top500-daily-collector-v1.php';"),
-                     "require_once __DIR__.'/top500-price21-plan-v1.php';")
-          marker="if(realpath($_SERVER['SCRIPT_FILENAME']??'')!==__FILE__)return;"
-          assert diag.count(marker)==1
-          diag=diag.split(marker)[0]
-          live=php_body((root/'top500-price21-live-pilot-v1.php').read_text())
-          wrapper=php_body(Path('scripts/diagnostics/price21-live-pilot-once.php').read_text())
-          raw=php_body((root/'top500-price-raw-rank-v1.php').read_text())
-          adaptive=strip(php_body((root/'top500-price-adaptive-v1.php').read_text()),"require_once __DIR__.'/top500-price21-plan-v1.php';")
-          equal=php_body((root/'top500-price-equal-pilot-v1.php').read_text())
-          for name in ['top500-price-raw-rank-v1.php','top500-price-adaptive-v1.php','top500-price21-live-pilot-v1.php']:
-              equal=strip(equal,"require_once __DIR__.'/"+name+"';")
-          equal_wrapper=php_body(Path('scripts/diagnostics/price21-equal-live-once.php').read_text())
-          for line in ["require_once __DIR__.'/price21-live-pilot-once.php';","require_once __DIR__.'/../../v2/data/top500-price-equal-pilot-v1.php';"]:
-              equal_wrapper=strip(equal_wrapper,line)
-          # Only the current approved equal-budget entry is reachable.
-          prelude=r'''<?php
-          declare(strict_types=1);
-          const PRICE21_DATA='/var/www/anytoour/data/www/anytoour.ru/data';
-          function price21_stop(string $reason):never {
-              echo 'PRICE21_EQUAL_PILOT_STOP ',json_encode(['reason'=>$reason,'at'=>gmdate('c')],JSON_THROW_ON_ERROR),"\n";
-              exit(2);
-          }
-          if(PHP_SAPI!=='cli'||realpath(PRICE21_DATA)!==PRICE21_DATA)price21_stop('unexpected_runtime');
-          foreach([
-              'top500-daily-collector-v1.php'=>'86ec5596b6d8335c8dd5e4071735651f8229bff28ce913683a737cf58a26e079',
-              'top500-monthly-plan-v1.php'=>'1846b44cf46fd9977566f665bb3b4f39cfa746f51f829c67e0107d713dc832f2',
-              'hotel-price-timer-v1.php'=>'911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33'
-          ] as $name=>$digest){
-              $path=PRICE21_DATA.'/'.$name;
-              if(realpath($path)!==$path||!is_file($path))price21_stop('installed_source_unavailable');
-              $bytes=file_get_contents($path);
-              if(!is_string($bytes)||hash('sha256',$bytes)!==$digest)
-                  price21_stop('installed_source_changed_'.$name);
-          }
-          $_SERVER['SCRIPT_FILENAME']='__price21_live_once_stdin__';
-          require_once PRICE21_DATA.'/top500-daily-collector-v1.php';
-          require_once PRICE21_DATA.'/hotel-price-timer-v1.php';
-          '''
-          tail=r'''
-          try {price21_equal_live_once(PRICE21_DATA);}
-          catch(Throwable $e){
-              $label=$e->getMessage();
-              if(!preg_match('/\A[a-z][a-z0-9_]{0,80}\z/D',$label))$label='pilot_runtime_failed';
-              price21_stop($label);
-          }
-          '''
-          Path(os.environ['RUNNER_TEMP']+'/price21-live.php').write_text(prelude+plan+diag+live+wrapper+raw+adaptive+equal+equal_wrapper+tail)
-          PY_PAYLOAD
-          php -l "$RUNNER_TEMP/price21-live.php"
-      - name: Prepare unchanged pinned server connection
-        env:
-          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
-          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
-            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price21_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price21_key"; fi
-          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price21_key"; fi
-          ssh-keygen -y -f "$RUNNER_TEMP/price21_key" >/dev/null
-          python3 - <<'PY_PIN'
-          import os,re,subprocess,base64,hashlib,pathlib
-          host=os.environ['DEPLOY_HOST'];user=os.environ['DEPLOY_USER']
-          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',host) and not host.startswith('-') and re.fullmatch(r'[A-Za-z0-9_-]+',user)
-          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],capture_output=True,text=True,timeout=35)
-          matches=[]
-          for line in scan.stdout.splitlines():
-              f=line.split()
-              if len(f)<3 or f[0].startswith('#'):continue
-              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2])).digest()).decode().rstrip('=')
-              except Exception:continue
-              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
-          assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP'
-          pathlib.Path(os.environ['RUNNER_TEMP']+'/price21_known_hosts').write_text('\n'.join(matches)+'\n')
-          PY_PIN
-      - name: Run once on server in one reserved native quota slot, no file installation
-        env:
-          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/review/price21-collector-pilot-20261225' --jq .object.sha)" = "$GITHUB_SHA" ]]
-          opts=(-i "$RUNNER_TEMP/price21_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/price21_known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
-          # Only the approved equal-budget 50/50 pilot runs. No scp, install, DB price writes,
-          # post/feed writes, or cron change. A single native slot is reserved.
-          timeout 8100 ssh "${opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/anytoour/data/www/anytoour.ru/data && /usr/bin/timeout 8000 /usr/bin/php -d display_errors=0 -d log_errors=0 -d memory_limit=256M' < "$RUNNER_TEMP/price21-live.php"
-      - name: Remove local transient files
-        if: always()
-        shell: bash
-        run: rm -f -- "$RUNNER_TEMP/price21_key" "$RUNNER_TEMP/price21_known_hosts" "$RUNNER_TEMP/price21-live.php"
