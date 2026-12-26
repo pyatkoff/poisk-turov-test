@@ -30,15 +30,22 @@ function v2_top500_price21_plan(array $legacy, array $attempts, array $history, 
         foreach ($ids as $id=>$_) $mask[$scope][$id]=str_repeat('0',$length);
     }
 
-    $latest=[];
+    $latest=[];$completed=[];
     foreach ($attempts as $a) {
         $key=(string)($a['target_key']??'');
         if (!str_starts_with($key,'monthly:') || ($a['criterion']??'')!=='hotel_batch'
             || (int)($a['nights_from']??0)!==5 || (int)($a['nights_to']??0)!==14) continue;
         if ((int)($a['id']??0)>(int)($latest[$key]['id']??0)) $latest[$key]=$a;
+        if(in_array($a['status']??'',['success','empty'],true)&&(int)($a['id']??0)>(int)($completed[$key]['id']??0))$completed[$key]=$a;
+    }
+    // Keep an earlier successful exact receipt even when the latest refresh
+    // failed or is incomplete. Only the latest row can resume a provider ID.
+    $records=[];foreach($latest as $key=>$a){
+        $records[]=[$key,$a];
+        if(isset($completed[$key])&&(int)$completed[$key]['id']!==(int)$a['id'])$records[]=[$key,$completed[$key]];
     }
     $retained=[]; $blocked=0;
-    foreach ($latest as $key=>$a) {
+    foreach ($records as [$key,$a]) {
         $city=(int)$a['departure_id']; $country=(int)$a['country_id']; $scope="$city:$country";
         if (!isset($roster[$scope])) continue;
         $rawIds=json_decode((string)($a['hotel_ids_json']??''),true);
