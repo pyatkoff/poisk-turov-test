@@ -7,15 +7,15 @@ permissions:
   contents: read
 jobs:
   native:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ee0530dae6465331ad726412986434894a743774'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '641a6422ebb2e3a479c63af44d738e152987c745'
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 125
     steps:
       - name: Wait for the specified minute before communicating with the server
         shell: bash
         run: |
           set -euo pipefail
-          slot=1798246003
+          slot=1798283700
           while :; do
             now=$(date -u +%s)
             remaining=$((slot - now))
@@ -49,7 +49,7 @@ jobs:
             if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':matches.append(line)
           assert matches,'HOST_CONTINUITY_PIN_MISMATCH_STOP';pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(matches)+'\n')
           PY
-      - name: Check the timing of the latest collection without starting a collector
+      - name: Read the exact slot from the native timer files
         env:
           DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
@@ -61,8 +61,8 @@ jobs:
           <?php
           declare(strict_types=1);
           
-          const SLOT = 1798246003;
-          const HORIZON = 250;
+          const SLOT = 1798283700;
+          const HORIZON = 1860;
           const DATA = '/var/www/anytoour/data/www/anytoour.ru/data';
           const RECEIPTS = '/var/www/anytoour/data/hotel-price-monitor';
           
@@ -117,6 +117,9 @@ jobs:
                       '5945663087e91e56938a0638a1aededcc6095f221b977ae9f112ac3593d22858',
                       '004ed6f55dd84ed69bc424cd83fd7db8d9cd9d0f9bfa3e4fbaddcc2ea316ef76',
                       'e10aa6fc46863ab0c1065cfa2f253488fde0c7f26a68b05246f7400fc05c8189',
+                      '262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e',
+                      '9215fd2f79643e425e81c5101917c811ba6ee1f5518ede4b970c6dd95cbad8ff',
+                      'f8e7dd7b2adc4032e35f5247bddb93fb64642076bab89520567d7d58c6c806eb',
                       'c24c91cab638634f7c352407bc8ed68d4f618c8591fb3e2f9da9ec1c3b6e776a',
                       '88fa1453c13f787a9aef6a5ddb98bb7d6cc4747de0ef619b1a02f55f538d55a6',
                       '9aa376c25ac14076269d1bc759f72f33835cff3dae458f75694631ece484305d',
@@ -197,22 +200,61 @@ jobs:
           try {
               if (time()<SLOT || time()>=SLOT+HORIZON) throw new RuntimeException('outside_observation_period');
               $publisher = verifyInstalledFiles();
-              if ($publisher!=='92b4f142e4d06f82928cd5c9e2357c2df74a32132fa70453fb5b6eb3d873cbac') throw new RuntimeException('unexpected_publisher');
-              [$check,$ch]=readReceipt('last-check');
-              [$last,$lh]=readReceipt('last-collection');
-              checkCollection($last);
-              $result=[];
-              foreach (['last'=>$last,'check'=>$check] as $key=>$row) {
-                  $a=utcStamp($row['started_at']); $b=utcStamp($row['finished_at']);
-                  if ($b<$a || $b>time() || !is_int($row['exit'])
-                      || !in_array($row['state'],['collected','partial','recent','busy','failed'],true))
-                      throw new RuntimeException('invalid_timer_record');
-                  $result[$key]=[gmdate('c',$a),gmdate('c',$b),$row['state'],$row['exit']];
+              require_once DATA.'/db-v1.php';
+              $db = v2_data_db();
+              $busy = sqlBusy($db);
+              emit('NATIVE_SLOT_BEGIN',['slot'=>gmdate('c',SLOT),'stop_at'=>gmdate('c',SLOT+HORIZON),
+                  'timer_sha256'=>'911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33','bundle_sha256'=>$publisher,'sql_busy'=>$busy]);
+              while (time()<SLOT+HORIZON) {
+                  [$check,$checkHash] = readReceipt('last-check');
+                  [$collection,$collectionHash] = readReceipt('last-collection');
+                  $checkStart = utcStamp($check['started_at']);
+                  $start = utcStamp($collection['started_at']);
+                  if ($start>=SLOT && $start<SLOT+60) {
+                      $finish = utcStamp($collection['finished_at']);
+                      // The timer atomically replaces last-check first, then last-collection.
+                      // A replacement can occur between our two file reads.
+                      if ($checkStart<$start) {
+                          [$check,$checkHash] = readReceipt('last-check');
+                          $checkStart = utcStamp($check['started_at']);
+                      }
+                      if ($finish<$start || $finish>time() || $checkStart<$start || ($checkStart===$start && !hash_equals($checkHash,$collectionHash)))
+                          throw new RuntimeException('native_terminal_evidence_mismatch');
+                      $counts = checkCollection($collection);
+                      verifyInstalledFiles($publisher);
+                      $busy = sqlBusy($db);
+                      $remaining = $start+1500-time();
+                      emit('NATIVE_SLOT_TERMINAL',['started_at'=>$collection['started_at'],'finished_at'=>$collection['finished_at'],
+                          'state'=>$collection['state'],'exit'=>$collection['exit'],'duration_seconds'=>$finish-$start,'original_sha256'=>$collectionHash,
+                          'collector_run_id'=>'native-top500:'.hash('sha256',$collection['started_at']),'counts'=>$counts,
+                          'strict_admission_cutoff'=>gmdate('c',$start+1500),'cycle_deadline'=>gmdate('c',$start+1800),
+                          'seconds_to_cutoff_when_finished'=>$start+1500-$finish,'seconds_to_cutoff_now'=>$remaining,'sql_busy'=>$busy,
+                          'source_counts_usable'=>$counts['processed']>0 && $counts['logical_processed']>0 && $counts['observations_written']>0]);
+                      exit(0);
+                  }
+                  if ($checkStart>=SLOT && $checkStart<SLOT+60 && !isset($check['result'])) {
+                      $finish = utcStamp($check['finished_at']);
+                      if ($finish<$checkStart || $finish>time() || !in_array($check['state'],['recent','busy','failed'],true))
+                          throw new RuntimeException('unexpected_timer_state');
+                      verifyInstalledFiles($publisher);
+                      emit('NATIVE_SLOT_CHECK_ONLY',['started_at'=>$check['started_at'],'finished_at'=>$check['finished_at'],
+                          'state'=>$check['state'],'exit'=>$check['exit'],'check_sha256'=>$checkHash,'sql_busy'=>sqlBusy($db)]);
+                      exit($check['state']==='failed' ? 1 : 0);
+                  }
+                  if ($checkStart>=SLOT+60 || $start>=SLOT+60) {
+                      emit('NATIVE_SLOT_SUPERSEDED',['slot'=>gmdate('c',SLOT),'check_start'=>$check['started_at'],
+                          'collection_start'=>$collection['started_at'],'sql_busy'=>sqlBusy($db)]);
+                      exit(1);
+                  }
+                  $currentBusy = sqlBusy($db);
+                  if ($currentBusy!==$busy) {
+                      $busy=$currentBusy;
+                      emit('NATIVE_SLOT_LOCK',['slot'=>gmdate('c',SLOT),'sql_busy'=>$busy]);
+                  }
+                  sleep(min(6,max(0,SLOT+HORIZON-time())));
               }
-              if (readReceipt('last-collection')[1]!==$lh || readReceipt('last-check')[1]!==$ch)
-                  throw new RuntimeException('timer_moved');
-              verifyInstalledFiles($publisher);
-              emit('PRICE_TIMER_METADATA',$result+['same'=>$lh===$ch]);
+              emit('NATIVE_SLOT_NOT_OBSERVED',['slot'=>gmdate('c',SLOT),'sql_busy'=>sqlBusy($db)]);
+              exit(1);
           } catch (Throwable $error) {
               $label=$error->getMessage();
               if (!preg_match('/\A[a-z][a-z0-9_.-]{0,90}\z/D',$label)) $label='native_read_failed';
