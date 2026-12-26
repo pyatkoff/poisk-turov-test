@@ -221,7 +221,7 @@ jobs:
         (github.event.workflow_run.workflow_id == 441222060 &&
          (github.event.workflow_run.head_branch == 'ops/price-hook-reviewed-pass-20261117' ||
           (github.event.workflow_run.event == 'workflow_run' && github.event.workflow_run.head_branch == 'main' &&
-           github.event.workflow_run.head_sha == github.sha)))))
+           github.event.workflow_run.head_sha != '')))))
     permissions:
       contents: read
       actions: read
@@ -293,16 +293,32 @@ jobs:
             schedule_identity=''
             if [[ "$(jq -er .event <<< "$upstream")" = workflow_run ]]; then
               # This is the registered reader itself, never the HOT job or its artifacts.
-              [[ "$expected_head" = "$GITHUB_SHA" && "$observer_name" = 'Read TOP500 native receipt for PRICE' &&
-                 "$GITHUB_TRIGGERING_ACTOR" = pyatkoff ]]
-              jq -e --argjson id "$upstream_id" --arg head "$GITHUB_SHA" --arg path "$expected_path" '
+              [[ "$observer_name" = 'Read TOP500 native receipt for PRICE' &&
+                 "$GITHUB_TRIGGERING_ACTOR" = pyatkoff && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+              # The source reader can finish during an unrelated main release.
+              # Accept only an ancestor with byte-identical registered reader
+              # and HOT clock, never an arbitrary older revision or changed recipe.
+              if [[ "$expected_head" != "$GITHUB_SHA" ]]; then
+                gh api "repos/$repo/compare/$expected_head...$GITHUB_SHA" |
+                  jq -e --arg old "$expected_head" '
+                    .base_commit.sha==$old and .merge_base_commit.sha==$old
+                    and .status=="ahead" and .behind_by==0
+                    and (.ahead_by|type)=="number" and .ahead_by>0 and .ahead_by<=40
+                    and .total_commits==.ahead_by' >/dev/null
+                for path in "$expected_path" .github/workflows/build-anytour-hot.yml; do
+                  origin_blob="$(gh api "repos/$repo/contents/$path?ref=$expected_head" --jq .sha)"
+                  current_blob="$(gh api "repos/$repo/contents/$path?ref=$GITHUB_SHA" --jq .sha)"
+                  [[ "$origin_blob" =~ ^[0-9a-f]{40}$ && "$origin_blob" != 0000000000000000000000000000000000000000 && "$current_blob" = "$origin_blob" ]]
+                done
+              fi
+              jq -e --argjson id "$upstream_id" --arg head "$expected_head" --arg path "$expected_path" '
                 .id == $id and .workflow_id == 441222060 and .path == $path
                 and .head_branch == "main" and .head_sha == $head
                 and .run_attempt == 1 and .status == "completed" and .conclusion == "success"
                 and .actor.login == "pyatkoff" and .triggering_actor.login == "pyatkoff"
                 and .repository.full_name == "pyatkoff/poisk-turov-test"
                 and .head_repository.full_name == "pyatkoff/poisk-turov-test"' <<< "$upstream" >/dev/null
-              reader="$(gh api "repos/$repo/contents/$expected_path?ref=$GITHUB_SHA" |
+              reader="$(gh api "repos/$repo/contents/$expected_path?ref=$expected_head" |
                 jq -er 'select(.type=="file" and .encoding=="base64") | .content' | base64 --decode | sha256sum | cut -d' ' -f1)"
               [[ "$reader" = cbc3d8a59a71cbf01c7c152797fa53497e11e9871ffc7486eb7dfc8788593caf || "$reader" = b06e9ef95872bd297eefdcd423c609c4065d31932f2c769588deca59515af0b5 || "$reader" = d03fad21f6f646bdba100503908ba7ebb08b3dc8c43da1ba391ef881da54e968 || "$reader" = 597cc99e2a984f93057ac2fd8822786b54b8d11fb44336ae30d8284d013b0351 ]]
               [[ "$(gh api "repos/$repo/contents/.github/workflows/build-anytour-hot.yml?ref=$GITHUB_SHA" --jq .sha)" = c5efaf7e334bfcd54d1ece0d02fd1de2ec32b1ca ]]
@@ -460,7 +476,7 @@ jobs:
               origin=${BASH_REMATCH[1]}
               first=${BASH_REMATCH[2]}
               trigger="$(gh api "repos/$repo/actions/runs/$origin")"
-              finished="$(jq -er --argjson id "$origin" --arg head "$GITHUB_SHA" --arg repo "$repo" '
+              finished="$(jq -er --argjson id "$origin" --arg head "$expected_head" --arg repo "$repo" '
                 select(.id == $id and .workflow_id == 346423759 and .event == "schedule" and .run_attempt == 1
                   and .status == "completed" and .conclusion == "success"
                   and .name == "Build AnyTour hot inventory" and .path == ".github/workflows/build-anytour-hot.yml"
