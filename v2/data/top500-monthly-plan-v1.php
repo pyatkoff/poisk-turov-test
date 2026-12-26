@@ -73,6 +73,20 @@ function v2_top500_search_can_resume(array $a,int $now):bool
     return $witness>$now-1200;
 }
 
+/** Unknown last contact is not permission to start a second search. Canonical
+ * gone errors keep the old 15-minute retry cooldown; ambiguous known IDs
+ * that cannot be resumed are protected until 20 minutes from last contact. */
+function v2_top500_search_in_cooldown(array $a,int $now):bool{
+    $status=(string)($a['status']??'');$id=(int)($a['search_id']??0);
+    $started=(int)($a['started_epoch']??0);$finished=(int)($a['finished_epoch']??0);
+    if($status==='started'&&$id<=0&&$started>$now-3600)return true;
+    if($status==='failure'&&$finished>$now-900)return true;
+    $gone=$status==='failure'&&is_string($a['error_text']??null)
+        &&preg_match('/\ATourvisor HTTP (?:404|410) after [1-4] attempt\(s\)\z/D',$a['error_text'])===1;
+    return $id>0&&!$gone&&in_array($status,['failure','timeout'],true)
+        &&!v2_top500_search_can_resume($a,$now)&&$finished>$now-1200;
+}
+
 /** Latest attempt per stable batch key; empty != failed != never requested. */
 function v2_top500_monthly_queue(array $targets, array $attempts, int $now, int $freshHours = 24, array $publishedHotelIds = []): array
 {
@@ -96,7 +110,7 @@ function v2_top500_monthly_queue(array $targets, array $attempts, int $now, int 
         }
         $months[$period]['pending']++;
         $searchId = (int)($a['search_id'] ?? 0);
-        if (($status === 'started' && $searchId <= 0 && $started > $now - 3600) || ($status === 'failure' && $finished > $now - 900)) {
+        if (v2_top500_search_in_cooldown($a,$now)) {
             $deferred++; continue;
         }
         $resume=v2_top500_search_can_resume($a,$now);
