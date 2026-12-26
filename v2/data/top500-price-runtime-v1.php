@@ -5,6 +5,31 @@ declare(strict_types=1);
 require_once __DIR__.'/top500-price-adaptive-v1.php';
 require_once __DIR__.'/top500-price-raw-rank-v1.php';
 
+
+// Only the existing normal timer invocation may read a reviewed private
+// activation marker. Explicit operator arguments take precedence; other
+// callers and an absent/untrusted marker remain on the safe default.
+function v2_top500_price_native_request(array $args,?string $explicit,string $marker='/var/www/anytoour/data/hotel-price-monitor/price-plan-mode-v1'):string{
+    if($explicit!==null){
+        if(!in_array($explicit,['legacy','adaptive','rollback'],true))throw new InvalidArgumentException('invalid price plan mode');
+        return $explicit;
+    }
+    if($args!==['--if-idle-minutes=35','--preferred-departure-id=1','--months=12','--budget=100','--max-seconds=1320','--page-gap-reserve=0'])return 'legacy';
+    $dir=dirname($marker);
+    clearstatcache(true,$marker);
+    $d=@lstat($dir);$s=@lstat($marker);
+    if(!$d||!$s||realpath($dir)!==$dir||realpath($marker)!==$marker||($d['mode']&0177777)!==0040700
+        ||($s['mode']&0177777)!==0100600||$s['uid']!==$d['uid']||$s['nlink']!==1||$s['size']>9)return 'legacy';
+    $f=@fopen($marker,'rb');
+    if(!$f)return 'legacy';
+    try{
+        $t=fstat($f);
+        if(!$t||$t['dev']!==$s['dev']||$t['ino']!==$s['ino']||$t['uid']!==$s['uid']||$t['mode']!==$s['mode']||$t['nlink']!==1)return 'legacy';
+        $body=stream_get_contents($f,10);
+        return match($body){"adaptive\n"=>'adaptive',"rollback\n"=>'rollback',"legacy\n"=>'legacy',default=>'legacy'};
+    }finally{fclose($f);}
+}
+
 function v2_top500_price_has_transition(array $attempts):bool{
     foreach($attempts as $a)if(preg_match('/\Amonthly:(?:price21|adaptive7|rollback7):/D',(string)($a['target_key']??'')))return true;
     return false;

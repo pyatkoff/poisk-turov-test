@@ -37,8 +37,22 @@ rtcheck($adaptive['lanes']['depth']>0,'known cheap dates receive deep search');
 $rank['queried_route_hotels']=59;$rank['failures']=[['reason'=>'deadline']];
 $partial=v2_top500_price_runtime_admit($legacy,[],[],$rank,$now,24,20,'adaptive');
 rtcheck($partial['mode']==='rollback'&&$partial['selected']===null,'partial rank never promoted');
+$native=['--if-idle-minutes=35','--preferred-departure-id=1','--months=12','--budget=100','--max-seconds=1320','--page-gap-reserve=0'];
+$dir=sys_get_temp_dir().'/price-runtime-marker-'.bin2hex(random_bytes(6));mkdir($dir,0700);$marker=$dir.'/mode';
+try{
+    rtcheck(v2_top500_price_native_request($native,null,$marker)==='legacy','absent marker legacy');
+    file_put_contents($marker,"adaptive\n");chmod($marker,0600);
+    rtcheck(v2_top500_price_native_request($native,null,$marker)==='adaptive','exact stock timer can opt in');
+    rtcheck(v2_top500_price_native_request($native,'legacy',$marker)==='legacy','operator explicit override');
+    rtcheck(v2_top500_price_native_request(array_slice($native,0,-1),null,$marker)==='legacy','noncanonical invocation cannot opt in');
+    chmod($marker,0644);rtcheck(v2_top500_price_native_request($native,null,$marker)==='legacy','unsafe permissions rejected');
+    chmod($marker,0600);file_put_contents($marker,"rollback\n");rtcheck(v2_top500_price_native_request($native,null,$marker)==='rollback','safe disable retains receipts');
+    file_put_contents($marker,"invalid\n");rtcheck(v2_top500_price_native_request($native,null,$marker)==='legacy','invalid marker rejected');
+    unlink($marker);symlink('/dev/null',$marker);
+    rtcheck(v2_top500_price_native_request($native,null,$marker)==='legacy','symlink rejected');
+}finally{if(is_link($marker)||is_file($marker))unlink($marker);rmdir($dir);}
 $collector=file_get_contents(__DIR__.'/../v2/data/top500-daily-collector-v1.php');
 $timer=file_get_contents(__DIR__.'/../v2/data/hotel-price-timer-v1.php');
-rtcheck(str_contains($collector,"top500_daily_arg(\$argv,'price-plan','legacy')")&&str_contains($collector,'v2_top500_price_runtime_prepare'),'collector has explicit opt-in');
-rtcheck(!str_contains($timer,'--price-plan=adaptive'),'native timer untouched until production acceptance');
-echo "PRICE_RUNTIME_FIXTURE_OK opt_in, rollback, exact receipts, raw fail-open, unknown scopes, bounded budget\n";
+rtcheck(str_contains($collector,"top500_daily_arg(\$argv,'price-plan')")&&str_contains($collector,'v2_top500_price_native_request')&&str_contains($collector,'v2_top500_price_runtime_prepare'),'collector has explicit opt-in');
+rtcheck(!str_contains($timer,'--price-plan=adaptive'),'native timer untouched');
+echo "PRICE_RUNTIME_FIXTURE_OK opt_in, private native marker, rollback, exact receipts, raw fail-open, unknown scopes, bounded budget\n";

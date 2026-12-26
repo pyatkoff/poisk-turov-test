@@ -513,8 +513,8 @@ $departureId=top500_daily_int($argv,'preferred-departure-id',1,1,1000000);
 $onlyMonth=(string)top500_daily_arg($argv,'only-month','');
 $onlyCountry=top500_daily_int($argv,'only-country',0,0,1000000);
 $idleMinutes=top500_daily_int($argv,'if-idle-minutes',0,0,120);
-$requestedPriceMode=(string)top500_daily_arg($argv,'price-plan','legacy');
-if(!in_array($requestedPriceMode,['legacy','adaptive','rollback'],true))throw new InvalidArgumentException('invalid price plan mode');
+$explicitPriceMode=top500_daily_arg($argv,'price-plan');
+if($explicitPriceMode!==null&&!in_array($explicitPriceMode,['legacy','adaptive','rollback'],true))throw new InvalidArgumentException('invalid price plan mode');
 if($onlyMonth!==''&&!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/D',$onlyMonth))throw new InvalidArgumentException('invalid target month');
 
 $pdo=v2_data_db();
@@ -523,6 +523,7 @@ $pdo=v2_data_db();
 if((int)$pdo->query("SELECT GET_LOCK('anytour_top500_monthly_v1',0)")->fetchColumn()!==1){echo "TOP500_MONTHLY_BUSY\n";exit;}
 $deadline=microtime(true)+$maxSeconds;
 try {
+    $requestedPriceMode=v2_top500_price_native_request(array_slice($argv,1),$explicitPriceMode);
     // A server catch-up may fill a missed scheduled pass. Decide while holding the
     // same advisory lock as every supplier run, before creating any attempt.
     if ($idleMinutes > 0) {
