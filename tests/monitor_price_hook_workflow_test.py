@@ -2343,6 +2343,9 @@ ssh() {
         verify(False, **dict(scheduled,terminal=dict(receipt,source_counts_usable=False)))
 
         # Reconstruct the previously admitted push-only recipe for historical transition tests.
+        # Its PHP blank lines and one digest per line are part of the signed bytes.
+        source = source.replace('          const AUTOMATIC = 0;\n', '').replace('\n\n', '\n          \n')
+        source = re.sub(r", '(?=[0-9a-f]{64}',)", ",\n                      '", source)
         def remove(keep, resume):
             nonlocal source
             left, right = source.split(keep,1)
