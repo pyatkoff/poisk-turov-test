@@ -3887,6 +3887,13 @@ function anexPairOverview(legs,showCodes=false){
   return `<span class="anex-route-brief"><span><strong>${i?'Обратно':'Туда'}</strong> <b>${esc(first[2])} → ${esc(last[3])}</b></span><span>${esc(first[4])} → ${esc(last[5])}</span>${via}${codes}</span>`;
  }).join('');
 }
+function anexPairBriefs(choices){
+ if(choices.length<=3)return [];
+ const times=choices.map(c=>anexPairOverview(c.legs));
+ const briefs=times.map((label,i)=>label&&times.indexOf(label)!==times.lastIndexOf(label)?anexPairOverview(choices[i].legs,true):label);
+ // Matching flight numbers can still hide different connection times.
+ return briefs.map((label,i)=>label&&briefs.some((other,j)=>other===label&&choices[i].legs.some((leg,n)=>leg.label!==choices[j].legs[n].label))?'':label);
+}
 function anexPairRowHTML(c,i,{brief,expanded,checked,disabled,priceHTML}){
  const route=c.legs.map((leg,n)=>`<span class="anex-package-leg"><strong>${n?'Обратно':'Туда'}</strong><small class="flight-option-leg">${anexLegHTML(leg.label)}</small></span>`).join('');
  const heading=`<input type="radio" name="anex-package-choice" value="${esc(c.choiceRef)}" ${checked?'checked':''} ${disabled?'disabled':''}><span><span class="flight-option-caption"><strong>Вариант ${i+1}</strong><em class="flight-option-selected">Выбрано</em></span>${brief?`<span class="anex-route-overview">${brief}</span>`:route}<small class="flight-option-price">${priceHTML}</small></span>`;
@@ -3925,18 +3932,26 @@ function openAnexPackageQuote(o,result,error='',pending=false){
  const price=verified?Number(result.finalPrice.amount):null,status=verified?'Подтверждённая цена':pending?'Уточняем полную цену тура…':'Цена требует подтверждения';
  const canCalculate=choices.length&&(repricing||!error)&&!view?.sealed;
  const recoverToResults=error&&!verified&&!canCalculate;
+ const remaining=repricing?result.anexChecksExhausted?0:result.repricing.remaining_pairs:null;
+ const exhausted=remaining===0;
+ let priceHint=verified?'Цена выбранного варианта подтверждена. Можно выбрать другие рейсы.':'Выберите перелёт для расчёта полной цены тура.';
+ if(repricing&&choices.length>1){
+  const limit=remaining===1?' Осталась 1 проверка.':remaining>1?` Осталось ${remaining} проверки.`:'';
+  priceHint=exhausted?'Проверки закончились.'+(knownPrices.length?' Выберите вариант с ценой.':'')
+   :(verified?'Цена подтверждена. ':'')+'При смене варианта сразу уточним цену тура.'+limit;
+ }
  const expandedRoutes=new Set(samePicker?Array.from(body.querySelectorAll('.anex-route-details[open]'),el=>el.closest('.anex-pair-option').querySelector('input').value):[]);
- const briefs=choices.length>3?choices.map(c=>anexPairOverview(c.legs)):[];
+ const briefs=anexPairBriefs(choices);
  const rows=choices.map((c,i)=>anexPairRowHTML(c,i,{
-  brief:briefs[i]&&briefs.indexOf(briefs[i])!==briefs.lastIndexOf(briefs[i])?anexPairOverview(c.legs,true):briefs[i],
+  brief:briefs[i],
   expanded:expandedRoutes.has(c.choiceRef),checked:c.choiceRef===choice,
   disabled:view?.sealed||!repricing&&(pending||error),
-  priceHTML:knownPrices.some(row=>row.choiceRef===c.choiceRef)?`<strong>${money(Number(knownPrices.find(row=>row.choiceRef===c.choiceRef).finalPrice.amount))}</strong> Весь тур за всех`:verified&&c.choiceRef===choice?`<strong>${money(price)}</strong> Весь тур за всех`:pending&&c.choiceRef===choice?'Уточняем цену тура с этими рейсами…':'Цена тура с этими рейсами требует расчёта'
+  priceHTML:knownPrices.some(row=>row.choiceRef===c.choiceRef)?`<strong>${money(Number(knownPrices.find(row=>row.choiceRef===c.choiceRef).finalPrice.amount))}</strong> Весь тур за всех`:verified&&c.choiceRef===choice?`<strong>${money(price)}</strong> Весь тур за всех`:pending&&c.choiceRef===choice?'Уточняем цену тура с этими рейсами…':exhausted?'Цена тура не проверена':'Цена тура с этими рейсами требует расчёта'
  }));
  const additional=rows.length>3?`<details class="anex-more-options" ${moreOpen||choices.findIndex(c=>c.choiceRef===choice)>=3?'open':''}><summary>Другие варианты · ${rows.length-3}</summary>${rows.slice(3).join('')}</details>`:'';
  const flightStatus=`<p id="anex-package-status" class="${error?'error-text':''}" role="${error?'alert':'status'}">${esc(error||(pending?choices.length?'Уточняем полную цену тура с выбранным перелётом…':'ANEX проверяет выбранный тур…':''))}</p>`;
  const flights=(recoverToResults?flightStatus:'')+(verified&&!view?.editing?result.choice.legs.map((leg,i)=>`<p><strong>${i?'Обратно':'Туда'}</strong><br>${anexLegHTML(leg.label)}</p>`).join('')
-   :choices.length?`${pending||recoverToResults?'':`<p id="anex-flight-price-status">${repricing&&choices.length>1?(verified?'Цена подтверждена. ':'')+'При смене варианта сразу уточним цену тура.':verified?'Цена выбранного варианта подтверждена. Можно выбрать другие рейсы.':'Выберите перелёт для расчёта полной цены тура.'}</p>`}<fieldset class="flight-options anex-package-options"><legend>Перелёт туда и обратно</legend>${rows.slice(0,3).join('')}${additional}</fieldset>`:'')
+   :choices.length?`${pending||error?'':`<p id="anex-flight-price-status">${esc(priceHint)}</p>`}<fieldset class="flight-options anex-package-options"><legend>Перелёт туда и обратно</legend>${rows.slice(0,3).join('')}${additional}</fieldset>`:'')
    +(recoverToResults?'':flightStatus);
  const content=providerTourBodyHTML(o,h,flights,price,choices.length>0,anexBudgetWarningHTML(price));
  showModal('anex-quote',verified?'Цена тура подтверждена':'Перелёт и цена тура','ANEX · АКТУАЛИЗАЦИЯ',content,true);
@@ -3947,7 +3962,7 @@ function openAnexPackageQuote(o,result,error='',pending=false){
    ?offerDetailFooterHTML({total:null,pricePending:true},returnAction,status)
    :`<div class="footer-total"><span>Цена из поиска за всех</span><strong>${money(o.total)}</strong><small>Не удалось подтвердить полную цену тура.</small></div>${returnAction}`;
  }else{
-  footer.innerHTML=offerDetailFooterHTML({total:price,pricePending:price===null},verified?(repricing&&!view?.editing&&result.choices?.length>1?'<button class="secondary" data-action="edit-anex-flights">Изменить рейсы</button>':'')+`<button class="primary" data-action="anex-application-preview">${contactActionLabel(messengerAvailable(anexApplicationDraft)?'Продолжить':'К заявке')}</button>`:canCalculate?`<button class="primary" data-action="anex-package-calculate" ${pending?'disabled':''}>Уточнить цену с этими рейсами</button>`:`<button class="secondary" data-action="all-offers" data-id="${h.id}">К вариантам</button>`,status);
+  footer.innerHTML=offerDetailFooterHTML({total:price,pricePending:price===null},verified?(repricing&&!view?.editing&&result.choices?.length>1?'<button class="secondary" data-action="edit-anex-flights">Изменить рейсы</button>':'')+`<button class="primary" data-action="anex-application-preview">${contactActionLabel(messengerAvailable(anexApplicationDraft)?'Продолжить':'К заявке')}</button>`:canCalculate&&!exhausted?`<button class="primary" data-action="anex-package-calculate" ${pending?'disabled':''}>Уточнить цену с этими рейсами</button>`:`<button class="secondary" data-action="all-offers" data-id="${h.id}">К вариантам</button>`,status);
  }
  if(choices.length){$('#modal').classList.add('tour-flight-editing');syncDestinationViewport();}
  if(samePicker&&(repricing?view?.editing:pending||error)){
@@ -3990,6 +4005,8 @@ async function loadAnexPackageQuote(calculate=false,{fromOffer=false}={}){
     return;
    }
    if(current.choice!==choice)return;
+   // A late supplier lock can supersede the limit on the last successful quote.
+   if(error.code==='quote_pair_budget_exhausted'&&old)old={...old,anexChecksExhausted:true};
   }
   rememberProviderView(o,'anex-quote',old,error.message);
   if($('#modal').open&&selectedOffer?.raw===o.raw&&modalType==='anex-quote')openAnexPackageQuote(o,old,error.message);

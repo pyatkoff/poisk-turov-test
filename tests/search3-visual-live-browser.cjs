@@ -331,7 +331,7 @@ const boundedRepriceJourney=async(browser,origin,base,evidence)=>{
     if(known.includes(index+1)){assert.equal(fact.price.replace(/[^0-9]/g,''),String(100000+(index+1)*1000),'known exact pair retains only its own whole-party amount');assert.match(fact.price,/Весь тур за всех/);}
     else{assert.doesNotMatch(fact.price.replace(/\s/g,''),/101000|102000|103000/,'unknown or pending pair never inherits another amount');assert.match(fact.price,/цен[ау] тура/i);if(!fact.checked)assert.match(fact.price,/требует расчёта/);}
    }
-   if(verified){assert.equal(await page.locator('#modal-title').textContent(),'Цена тура подтверждена');assert.match(await selected.locator('.flight-option-price').textContent(),/Весь тур за всех/);assert((await selected.locator('.flight-option-price').textContent()).replace(/\s/g,'').includes(String(100000+n*1000)));assert.match(await page.locator('.flight-summary').textContent(),/Цена выбранного варианта подтверждена\. Можно выбрать другие рейсы\./);}
+   if(verified){assert.equal(await page.locator('#modal-title').textContent(),'Цена тура подтверждена');assert.match(await selected.locator('.flight-option-price').textContent(),/Весь тур за всех/);assert((await selected.locator('.flight-option-price').textContent()).replace(/\s/g,'').includes(String(100000+n*1000)));assert.equal(await page.locator('#anex-flight-price-status').textContent(),'Цена подтверждена. При смене варианта сразу уточним цену тура. '+(known.length===1?'Осталось 2 проверки.':'Осталась 1 проверка.'));}
    else assert.match(await selected.locator('.flight-option-price').textContent(),/Уточняем цену тура с этими рейсами/);
    return facts;
   };

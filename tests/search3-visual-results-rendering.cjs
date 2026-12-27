@@ -16,7 +16,7 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  const out='AJet · VF 278 · 06:00 · 10:25 · Внуково · Сабиха Гёкчен / AJet · VF 255 · 23:55 · 01:35+1 · Сабиха Гёкчен · Шарм-эль-Шейх';
  const back='AJet · VF 256 · 05:10 · 09:00 · Шарм-эль-Шейх · Сабиха Гёкчен / AJet · VF 275 · 18:05 · 21:35 · Сабиха Гёкчен · Внуково';
  const choices=Array.from({length:40},(_,i)=>({choiceRef:'pair-'+i,legs:[{label:out.replace('06:00',i?'02:50':'06:00').replace('VF 278','VF '+(278+i))},{label:back}]}));
- const offer={raw:{},total:100751},view={choice:'pair-0',editing:true},result={state:'quote_choices',choices,repricing:{enabled:true}};
+ const offer={raw:{},total:100751},view={choice:'pair-0',editing:true},result={state:'quote_choices',choices,repricing:{enabled:true,remaining_pairs:2}};
  const context={document,$,$$,esc,modalType:'anex-quote',selectedOffer:offer,selectedTourHotel:()=>({}),retainedProviderView:()=>view,
   rememberProviderView:(_,type,res)=>{view.result=res;},data:{anexPackagePrices:()=>[{choiceRef:'pair-0',finalPrice:{amount:100140}}]},
   providerTourBodyHTML:(_,hotel,flights)=>flights,showModal:(_,title,tag,content)=>{$('#modal-body').innerHTML=content;},
@@ -29,7 +29,7 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  assert.equal($$('.anex-package-options>.anex-pair-option').length,3);
  assert.equal($$('.anex-more-options>.anex-pair-option').length,37);
  assert.deepEqual($$('[name="anex-package-choice"]').map(el=>el.value),choices.map(c=>c.choiceRef));
- assert.match($('#anex-flight-price-status').textContent,/При смене варианта/);
+ assert.match($('#anex-flight-price-status').textContent,/При смене варианта.*Осталось 2 проверки/);
  const first=$('.anex-pair-option');
  assert.match(first.querySelector('.anex-route-overview').textContent,/06:00 → 01:35\+1.*Пересадка · Сабиха Гёкчен.*05:10 → 21:35/);
  assert.equal(first.querySelector('.flight-option-price strong').textContent,'100140 ₽');
@@ -56,6 +56,21 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  assert(!overview([{label:out}]));
  assert(!overview([{label:out.split(' / ')[0]},{label:back.split(' / ')[0]}]));
  assert(overview([{label:out.replace('Внуково','<Внуково>')},{label:back}]).includes('&lt;Внуково&gt;'));
+ const differentStop={choiceRef:'changed-stop',legs:[{label:out.replace('23:55','22:40')},{label:back}]};
+ render(offer,{...result,choices:[choices[0],differentStop,...choices.slice(2)]});
+ assert.equal($$('.anex-route-details').length,38,'if flight numbers also match, expose the differing stop times');
+ assert.match($$('.anex-pair-option')[1].textContent,/22:40/);
+ render(offer,{...result,repricing:{enabled:true,remaining_pairs:1}});
+ assert.match($('#anex-flight-price-status').textContent,/Осталась 1 проверка/);
+ for(const limited of [{...result,repricing:{enabled:true,remaining_pairs:0}},{...result,anexChecksExhausted:true}]){
+  render(offer,limited);
+  assert.match($('#anex-flight-price-status').textContent,/Проверки закончились.*Выберите вариант с ценой/);
+  assert.equal($('.flight-option-price strong').textContent,'100140 ₽');
+  assert.equal($$('.flight-option-price').at(-1).textContent,'Цена тура не проверена');
+  assert(!$('#modal-footer [data-action="anex-package-calculate"]'));
+  render(offer,limited,'Проверены три варианта перелёта. Выберите один из них.');
+  assert(!$('#anex-flight-price-status'));assert(!$('#modal-footer [data-action="anex-package-calculate"]'));
+ }
  render(offer,{...result,choices:choices.slice(0,3),repricing:{enabled:false}});
  assert(!$('.anex-route-details'));assert.equal($$('.anex-segment').length,12);
  assert.doesNotMatch($('#anex-flight-price-status').textContent,/При смене варианта/);
