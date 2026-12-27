@@ -1,0 +1,128 @@
+name: Install separate server-native READY receipt verifier
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-ready-native-verifier-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  install:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '77a4743e7a668bfd5176888bfd57b9883339596b'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Install exact only-verification clock after fixture checks
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          cat > "$RUNNER_TEMP/verify-clock.php" <<'CLOCK_FILE'
+          <?php
+          declare(strict_types=1);
+          // Server-native verifier; no writer arguments or GitHub credentials.
+          function readyVerifyReceipt(string $stdout,int $exit,string $start,string $finish,string $pin):array {
+              $prefix='MONITOR_POST_FEED_RESULT=';$lines=array_values(array_filter(explode("\n",$stdout),static fn($l)=>str_starts_with($l,$prefix)));
+              $out=['schema'=>1,'started_at'=>$start,'finished_at'=>$finish,'bundle'=>$pin,'exit_code'=>$exit,'state'=>'invalid_result','supplier_calls'=>0,'post_writes'=>0,'site_writes'=>0];
+              if(count($lines)!==1)return $out;
+              try{$x=json_decode(substr($lines[0],strlen($prefix)),true,64,JSON_THROW_ON_ERROR);}catch(Throwable){return $out;}
+              if(!is_array($x)||($x['mode']??null)!=='telegram_ready_verification'||($x['native_receipt_read']??null)!==false||($x['supplier_calls']??null)!==0||($x['new_posts']??null)!==0||($x['site_writes']??null)!==0||($x['updated_pairs']??null)!==0||($x['scanned_pairs']??null)!==0)return $out;
+              if(($x['ok']??null)!==true||$exit!==0){$out['state']=($x['error']??null)==='hook_already_running'?'publisher_busy':'failed';return $out;}
+              if(($x['ready_verification_only']??null)!==true)return $out;
+              $v=$x['telegram_verification']??[];$a=$x['telegram_ads']??[];
+              $ids=array_unique(array_merge(array_keys($v['verified']??[]),$a['confirmed']??[]));
+              if(array_filter($ids,static fn($id)=>!is_int($id)||$id<1)||!is_int($v['pending']??null)||$v['pending']<0||!is_int($v['checked']??null)||$v['checked']<0)return $out;
+              $out['state']='verified';$out['verified_count']=count($ids);$out['primary_pending']=$v['pending'];$out['additional_pending']=$a['pending']??null;$out['checked']=$v['checked'];return $out;
+          }
+          function readyVerifyClock(string $pin):int {
+              $dir='/var/www/anytoour/data/hotel-price-monitor';$hook='/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php';
+              if(realpath($dir)!==$dir||realpath($hook)!==$hook||is_link($hook)||!is_file($hook)||hash_file('sha256',$hook)!==$pin)return 2;
+              umask(0077);$lockpath=$dir.'/ready-verifier-clock.lock';if(is_link($lockpath))return 2;$lock=fopen($lockpath,'c+b');if(!is_resource($lock))return 2;
+              try{if(!flock($lock,LOCK_EX|LOCK_NB))return 0;$ls=lstat($lockpath);$fs=fstat($lock);if(!is_array($ls)||$ls['ino']!==$fs['ino']||$ls['dev']!==$fs['dev'])return 2;
+                  $start=gmdate('c');$output=tmpfile();if(!is_resource($output))return 2;
+                  $d=[0=>['file','/dev/null','r'],1=>$output,2=>['file','/dev/null','a']];
+                  $p=proc_open(['/usr/bin/env','-u','ANYTOUR_MONITOR_COLLECTION_STARTED_AT','-u','ANYTOUR_MONITOR_COLLECTOR_RUN_ID','/usr/bin/php',$hook,'--verify-ready'],$d,$pipes);
+                  if(!is_resource($p)){fclose($output);return 2;}$code=proc_close($p);rewind($output);$stdout=stream_get_contents($output,2097153);fclose($output);
+                  $result=readyVerifyReceipt(is_string($stdout)&&strlen($stdout)<=2097152?$stdout:'',$code,$start,gmdate('c'),$pin);
+                  $raw=json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";$dst=$dir.'/ready-verifier-clock-last.json';
+                  if(is_link($dst))return 2;$tmp=tempnam($dir,'.ready-verify-');if(!is_string($tmp)||dirname($tmp)!==$dir)return 2;
+                  try{if(file_put_contents($tmp,$raw)!==strlen($raw)||!chmod($tmp,0600)||!rename($tmp,$dst))return 2;}finally{if(is_file($tmp))unlink($tmp);}
+                  return in_array($result['state'],['verified','publisher_busy'],true)?0:2;
+              }finally{flock($lock,LOCK_UN);fclose($lock);}
+          }
+          if(realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__){exit(readyVerifyClock('96b271c3d932f2ab2fe3cfad2cfb76aa3df5cb7672c553fbab98347635e15ddf'));}
+          CLOCK_FILE
+          cat > "$RUNNER_TEMP/test-verify-clock.php" <<'CLOCK_FILE'
+          <?php
+          require __DIR__.'/verify-clock.php';
+          function chk(bool $v):void{if(!$v)throw new RuntimeException('contract');}
+          $p=str_repeat('a',64);$s='2026-12-27T02:25:00Z';$f='2026-12-27T02:25:01Z';$base=['ok'=>true,'mode'=>'telegram_ready_verification','native_receipt_read'=>false,'supplier_calls'=>0,'new_posts'=>0,'site_writes'=>0,'updated_pairs'=>0,'scanned_pairs'=>0,'ready_verification_only'=>true,'telegram_verification'=>['verified'=>[5=>[]],'checked'=>1,'pending'=>0],'telegram_ads'=>['confirmed'=>[5,7],'pending'=>0]];
+          $format=fn($r)=>'MONITOR_POST_FEED_RESULT='.json_encode($r)."\n";
+          $valid=readyVerifyReceipt($format($base),0,$s,$f,$p);chk($valid['state']==='verified'&&$valid['verified_count']===2&&$valid['primary_pending']===0);
+          foreach(['supplier_calls'=>1,'site_writes'=>1,'new_posts'=>1,'updated_pairs'=>1,'mode'=>'independent_ready_publication','native_receipt_read'=>true] as $k=>$v){$bad=$base;$bad[$k]=$v;chk(readyVerifyReceipt($format($bad),0,$s,$f,$p)['state']==='invalid_result');}
+          $bad=$base;$bad['ok']=false;$bad['error']='hook_already_running';chk(readyVerifyReceipt($format($bad),2,$s,$f,$p)['state']==='publisher_busy');
+          chk(readyVerifyReceipt($format($base).$format($base),0,$s,$f,$p)['state']==='invalid_result');
+          echo "NATIVE READY verifier receipts: 10 assertions passed\n";
+          CLOCK_FILE
+          cat > "$RUNNER_TEMP/installer.php" <<'CLOCK_FILE'
+          <?php
+          declare(strict_types=1);
+          function cvneed(bool $v,string $why):void{if(!$v)throw new RuntimeException($why);}
+          function cvcron(?string $new=null):string {
+              $args=$new===null?['/usr/bin/env','LC_ALL=C','crontab','-l']:['/usr/bin/env','LC_ALL=C','crontab','-'];
+              $p=proc_open($args,[0=>$new===null?['file','/dev/null','r']:['pipe','r'],1=>['pipe','w'],2=>['file','/dev/null','a']],$fds);
+              cvneed(is_resource($p),'cron_unavailable');if($new!==null){$n=fwrite($fds[0],$new);fclose($fds[0]);cvneed($n===strlen($new),'cron_input');}
+              $out=stream_get_contents($fds[1]);fclose($fds[1]);cvneed(proc_close($p)===0&&is_string($out),'cron_failed');return $out;
+          }
+          function cvinstall(string $code):void{
+              $base='/var/www/anytoour/data';$dir=$base.'/hotel-price-monitor';$data=$base.'/www/anytoour.ru/data';$hook=$data.'/monitor-price-hook.php';$timer=$data.'/hotel-price-timer-v1.php';$dst=$dir.'/ready-verifier-clock.php';
+              $hookpin='96b271c3d932f2ab2fe3cfad2cfb76aa3df5cb7672c553fbab98347635e15ddf';$timerpin='0c37ae4ef5bc816923b9a09f4cbf990118427c1c3ec62d18f7e6a0689dd55e3a';$scriptpin='0b19913813c350518db274f8b7b3b2bccde934a2c54d983021be3104afb3ef92';$cronpin='e6328f6793a37c58a322b650c0b273b061556893ef704b6ae22676a16245d9d7';
+              cvneed(strlen($code)<10000&&hash('sha256',$code)===$scriptpin,'script_pin');cvneed(realpath($dir)===$dir&&realpath($hook)===$hook&&realpath($timer)===$timer&&hash_file('sha256',$hook)===$hookpin&&hash_file('sha256',$timer)===$timerpin,'runtime_pin');
+              umask(0077);$lpath=$dir.'/ready-verifier-clock-install.lock';cvneed(!is_link($lpath),'lock_path');$lock=fopen($lpath,'c+b');cvneed(is_resource($lock)&&flock($lock,LOCK_EX|LOCK_NB),'install_busy');
+              $staged=null;$installed=false;$cronInstalled=false;$before=null;$new=null;$backup=null;
+              try{
+                  cvneed(!file_exists($dst)&&!is_link($dst),'already_installed');$before=cvcron();cvneed(str_ends_with($before,"\n")&&hash('sha256',$before)===$cronpin,'cron_preflight_changed');
+                  $lines=explode("\n",rtrim($before,"\n"));cvneed(count($lines)===20,'cron_count');
+                  foreach(['*/15 * * * * /usr/bin/php '.$timer.' --tick','2,17,32,47 * * * * /usr/bin/php '.$timer.' --warm'] as $required)cvneed(count(array_keys($lines,$required,true))===1,'native_cron_changed');
+                  foreach($lines as $l)cvneed(!str_contains($l,'ready-verifier-clock.php')&&!str_contains($l,'--verify-ready')&&!str_contains($l,'--ready-write'),'duplicate_ready_cron');
+                  $schedule='4,9,14,19,24,29,34,39,44,49,54,59 * * * * /usr/bin/php '.$dst;$new=$before.$schedule."\n";
+                  $backup=$dir.'/ready-verifier-clock-before-'.$cronpin.'.cron';cvneed(!file_exists($backup)&&!is_link($backup),'backup_exists');$bf=fopen($backup,'xb');cvneed(is_resource($bf),'backup_create');$written=fwrite($bf,$before);fclose($bf);cvneed($written===strlen($before)&&chmod($backup,0600)&&hash_file('sha256',$backup)===$cronpin,'backup_pin');
+                  $staged=tempnam($dir,'.ready-verify-install-');cvneed(is_string($staged)&&dirname($staged)===$dir&&file_put_contents($staged,$code)===strlen($code)&&chmod($staged,0700)&&hash_file('sha256',$staged)===$scriptpin,'stage_pin');
+                  exec('/usr/bin/php -l '.escapeshellarg($staged).' 2>/dev/null',$lint,$exit);cvneed($exit===0,'syntax');
+                  cvneed(cvcron()===$before&&hash_file('sha256',$hook)===$hookpin&&hash_file('sha256',$timer)===$timerpin&&!file_exists($dst),'activation_drift');
+                  cvneed(rename($staged,$dst),'install_script');$staged=null;$installed=true;cvneed(hash_file('sha256',$dst)===$scriptpin,'script_installed_pin');
+                  cvneed(cvcron()===$before,'cron_drift');cvcron($new);$cronInstalled=true;cvneed(cvcron()===$new,'cron_readback');
+                  cvneed(hash_file('sha256',$hook)===$hookpin&&hash_file('sha256',$timer)===$timerpin,'runtime_drift');
+                  echo 'NATIVE_READY_VERIFY_INSTALL '.json_encode(['at'=>gmdate('c'),'old_cron_sha256'=>$cronpin,'new_cron_sha256'=>hash('sha256',$new),'old_lines'=>20,'new_lines'=>21,'script_sha256'=>$scriptpin,'hook_sha256'=>$hookpin,'raw_timer_sha256'=>$timerpin,'supplier_calls'=>0,'post_writes'=>0,'feed_writes'=>0,'journal_reads'=>0,'manual_invocations'=>0],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";
+              }catch(Throwable $e){
+                  // Restore only our own exact new cron; never overwrite another actor's changes.
+                  if($cronInstalled && cvcron()===$new)cvcron($before);
+                  if($installed && cvcron()===$before && hash_file('sha256',$dst)===$scriptpin)unlink($dst);
+                  throw $e;
+              }finally{if(is_string($staged)&&is_file($staged))unlink($staged);flock($lock,LOCK_UN);fclose($lock);}
+          }
+          try{cvinstall(base64_decode('PD9waHAKZGVjbGFyZShzdHJpY3RfdHlwZXM9MSk7Ci8vIFNlcnZlci1uYXRpdmUgdmVyaWZpZXI7IG5vIHdyaXRlciBhcmd1bWVudHMgb3IgR2l0SHViIGNyZWRlbnRpYWxzLgpmdW5jdGlvbiByZWFkeVZlcmlmeVJlY2VpcHQoc3RyaW5nICRzdGRvdXQsaW50ICRleGl0LHN0cmluZyAkc3RhcnQsc3RyaW5nICRmaW5pc2gsc3RyaW5nICRwaW4pOmFycmF5IHsKICAgICRwcmVmaXg9J01PTklUT1JfUE9TVF9GRUVEX1JFU1VMVD0nOyRsaW5lcz1hcnJheV92YWx1ZXMoYXJyYXlfZmlsdGVyKGV4cGxvZGUoIlxuIiwkc3Rkb3V0KSxzdGF0aWMgZm4oJGwpPT5zdHJfc3RhcnRzX3dpdGgoJGwsJHByZWZpeCkpKTsKICAgICRvdXQ9WydzY2hlbWEnPT4xLCdzdGFydGVkX2F0Jz0+JHN0YXJ0LCdmaW5pc2hlZF9hdCc9PiRmaW5pc2gsJ2J1bmRsZSc9PiRwaW4sJ2V4aXRfY29kZSc9PiRleGl0LCdzdGF0ZSc9PidpbnZhbGlkX3Jlc3VsdCcsJ3N1cHBsaWVyX2NhbGxzJz0+MCwncG9zdF93cml0ZXMnPT4wLCdzaXRlX3dyaXRlcyc9PjBdOwogICAgaWYoY291bnQoJGxpbmVzKSE9PTEpcmV0dXJuICRvdXQ7CiAgICB0cnl7JHg9anNvbl9kZWNvZGUoc3Vic3RyKCRsaW5lc1swXSxzdHJsZW4oJHByZWZpeCkpLHRydWUsNjQsSlNPTl9USFJPV19PTl9FUlJPUik7fWNhdGNoKFRocm93YWJsZSl7cmV0dXJuICRvdXQ7fQogICAgaWYoIWlzX2FycmF5KCR4KXx8KCR4Wydtb2RlJ10/P251bGwpIT09J3RlbGVncmFtX3JlYWR5X3ZlcmlmaWNhdGlvbid8fCgkeFsnbmF0aXZlX3JlY2VpcHRfcmVhZCddPz9udWxsKSE9PWZhbHNlfHwoJHhbJ3N1cHBsaWVyX2NhbGxzJ10/P251bGwpIT09MHx8KCR4WyduZXdfcG9zdHMnXT8/bnVsbCkhPT0wfHwoJHhbJ3NpdGVfd3JpdGVzJ10/P251bGwpIT09MHx8KCR4Wyd1cGRhdGVkX3BhaXJzJ10/P251bGwpIT09MHx8KCR4WydzY2FubmVkX3BhaXJzJ10/P251bGwpIT09MClyZXR1cm4gJG91dDsKICAgIGlmKCgkeFsnb2snXT8/bnVsbCkhPT10cnVlfHwkZXhpdCE9PTApeyRvdXRbJ3N0YXRlJ109KCR4WydlcnJvciddPz9udWxsKT09PSdob29rX2FscmVhZHlfcnVubmluZyc/J3B1Ymxpc2hlcl9idXN5JzonZmFpbGVkJztyZXR1cm4gJG91dDt9CiAgICBpZigoJHhbJ3JlYWR5X3ZlcmlmaWNhdGlvbl9vbmx5J10/P251bGwpIT09dHJ1ZSlyZXR1cm4gJG91dDsKICAgICR2PSR4Wyd0ZWxlZ3JhbV92ZXJpZmljYXRpb24nXT8/W107JGE9JHhbJ3RlbGVncmFtX2FkcyddPz9bXTsKICAgICRpZHM9YXJyYXlfdW5pcXVlKGFycmF5X21lcmdlKGFycmF5X2tleXMoJHZbJ3ZlcmlmaWVkJ10/P1tdKSwkYVsnY29uZmlybWVkJ10/P1tdKSk7CiAgICBpZihhcnJheV9maWx0ZXIoJGlkcyxzdGF0aWMgZm4oJGlkKT0+IWlzX2ludCgkaWQpfHwkaWQ8MSl8fCFpc19pbnQoJHZbJ3BlbmRpbmcnXT8/bnVsbCl8fCR2WydwZW5kaW5nJ108MHx8IWlzX2ludCgkdlsnY2hlY2tlZCddPz9udWxsKXx8JHZbJ2NoZWNrZWQnXTwwKXJldHVybiAkb3V0OwogICAgJG91dFsnc3RhdGUnXT0ndmVyaWZpZWQnOyRvdXRbJ3ZlcmlmaWVkX2NvdW50J109Y291bnQoJGlkcyk7JG91dFsncHJpbWFyeV9wZW5kaW5nJ109JHZbJ3BlbmRpbmcnXTskb3V0WydhZGRpdGlvbmFsX3BlbmRpbmcnXT0kYVsncGVuZGluZyddPz9udWxsOyRvdXRbJ2NoZWNrZWQnXT0kdlsnY2hlY2tlZCddO3JldHVybiAkb3V0Owp9CmZ1bmN0aW9uIHJlYWR5VmVyaWZ5Q2xvY2soc3RyaW5nICRwaW4pOmludCB7CiAgICAkZGlyPScvdmFyL3d3dy9hbnl0b291ci9kYXRhL2hvdGVsLXByaWNlLW1vbml0b3InOyRob29rPScvdmFyL3d3dy9hbnl0b291ci9kYXRhL3d3dy9hbnl0b291ci5ydS9kYXRhL21vbml0b3ItcHJpY2UtaG9vay5waHAnOwogICAgaWYocmVhbHBhdGgoJGRpcikhPT0kZGlyfHxyZWFscGF0aCgkaG9vaykhPT0kaG9va3x8aXNfbGluaygkaG9vayl8fCFpc19maWxlKCRob29rKXx8aGFzaF9maWxlKCdzaGEyNTYnLCRob29rKSE9PSRwaW4pcmV0dXJuIDI7CiAgICB1bWFzaygwMDc3KTskbG9ja3BhdGg9JGRpci4nL3JlYWR5LXZlcmlmaWVyLWNsb2NrLmxvY2snO2lmKGlzX2xpbmsoJGxvY2twYXRoKSlyZXR1cm4gMjskbG9jaz1mb3BlbigkbG9ja3BhdGgsJ2MrYicpO2lmKCFpc19yZXNvdXJjZSgkbG9jaykpcmV0dXJuIDI7CiAgICB0cnl7aWYoIWZsb2NrKCRsb2NrLExPQ0tfRVh8TE9DS19OQikpcmV0dXJuIDA7JGxzPWxzdGF0KCRsb2NrcGF0aCk7JGZzPWZzdGF0KCRsb2NrKTtpZighaXNfYXJyYXkoJGxzKXx8JGxzWydpbm8nXSE9PSRmc1snaW5vJ118fCRsc1snZGV2J10hPT0kZnNbJ2RldiddKXJldHVybiAyOwogICAgICAgICRzdGFydD1nbWRhdGUoJ2MnKTskb3V0cHV0PXRtcGZpbGUoKTtpZighaXNfcmVzb3VyY2UoJG91dHB1dCkpcmV0dXJuIDI7CiAgICAgICAgJGQ9WzA9PlsnZmlsZScsJy9kZXYvbnVsbCcsJ3InXSwxPT4kb3V0cHV0LDI9PlsnZmlsZScsJy9kZXYvbnVsbCcsJ2EnXV07CiAgICAgICAgJHA9cHJvY19vcGVuKFsnL3Vzci9iaW4vZW52JywnLXUnLCdBTllUT1VSX01PTklUT1JfQ09MTEVDVElPTl9TVEFSVEVEX0FUJywnLXUnLCdBTllUT1VSX01PTklUT1JfQ09MTEVDVE9SX1JVTl9JRCcsJy91c3IvYmluL3BocCcsJGhvb2ssJy0tdmVyaWZ5LXJlYWR5J10sJGQsJHBpcGVzKTsKICAgICAgICBpZighaXNfcmVzb3VyY2UoJHApKXtmY2xvc2UoJG91dHB1dCk7cmV0dXJuIDI7fSRjb2RlPXByb2NfY2xvc2UoJHApO3Jld2luZCgkb3V0cHV0KTskc3Rkb3V0PXN0cmVhbV9nZXRfY29udGVudHMoJG91dHB1dCwyMDk3MTUzKTtmY2xvc2UoJG91dHB1dCk7CiAgICAgICAgJHJlc3VsdD1yZWFkeVZlcmlmeVJlY2VpcHQoaXNfc3RyaW5nKCRzdGRvdXQpJiZzdHJsZW4oJHN0ZG91dCk8PTIwOTcxNTI/JHN0ZG91dDonJywkY29kZSwkc3RhcnQsZ21kYXRlKCdjJyksJHBpbik7CiAgICAgICAgJHJhdz1qc29uX2VuY29kZSgkcmVzdWx0LEpTT05fVEhST1dfT05fRVJST1J8SlNPTl9VTkVTQ0FQRURfU0xBU0hFUykuIlxuIjskZHN0PSRkaXIuJy9yZWFkeS12ZXJpZmllci1jbG9jay1sYXN0Lmpzb24nOwogICAgICAgIGlmKGlzX2xpbmsoJGRzdCkpcmV0dXJuIDI7JHRtcD10ZW1wbmFtKCRkaXIsJy5yZWFkeS12ZXJpZnktJyk7aWYoIWlzX3N0cmluZygkdG1wKXx8ZGlybmFtZSgkdG1wKSE9PSRkaXIpcmV0dXJuIDI7CiAgICAgICAgdHJ5e2lmKGZpbGVfcHV0X2NvbnRlbnRzKCR0bXAsJHJhdykhPT1zdHJsZW4oJHJhdyl8fCFjaG1vZCgkdG1wLDA2MDApfHwhcmVuYW1lKCR0bXAsJGRzdCkpcmV0dXJuIDI7fWZpbmFsbHl7aWYoaXNfZmlsZSgkdG1wKSl1bmxpbmsoJHRtcCk7fQogICAgICAgIHJldHVybiBpbl9hcnJheSgkcmVzdWx0WydzdGF0ZSddLFsndmVyaWZpZWQnLCdwdWJsaXNoZXJfYnVzeSddLHRydWUpPzA6MjsKICAgIH1maW5hbGx5e2Zsb2NrKCRsb2NrLExPQ0tfVU4pO2ZjbG9zZSgkbG9jayk7fQp9CmlmKHJlYWxwYXRoKCRfU0VSVkVSWydTQ1JJUFRfRklMRU5BTUUnXT8/JycpPT09X19GSUxFX18pe2V4aXQocmVhZHlWZXJpZnlDbG9jaygnOTZiMjcxYzNkOTMyZjJhYjJmZTNjZmFkMmNmYjc2YWEzZGY1Y2I3NjcyYzU1M2ZiYWI5ODM0NzYzNWUxNWRkZicpKTt9Cg==',true));}catch(Throwable $e){fwrite(STDERR,'NATIVE_READY_VERIFY_INSTALL_STOP '.(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          CLOCK_FILE
+          php -l "$RUNNER_TEMP/verify-clock.php"
+          php "$RUNNER_TEMP/test-verify-clock.php"
+          php -l "$RUNNER_TEMP/installer.php"
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/installer.php"
