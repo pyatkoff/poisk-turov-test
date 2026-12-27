@@ -2542,6 +2542,13 @@ ssh() {
         self.assertIn(adaptive_pin, source)
         verify(False, recipe=source.replace(adaptive_pin, '0' * 64))
         verify(False, recipe=source.replace('offset < 2700', 'offset < 3600'))
+        verify(False, recipe=source.replace('eb081816522131ecf5622537640bd349b29f3c1779091163a793f5ae250a8796', '0' * 64))
+        source = source.replace("              if($collector==='eb081816522131ecf5622537640bd349b29f3c1779091163a793f5ae250a8796')$rank['top500-daily-collector-v1.php']=$collector;\n", '')
+        source = source.replace('  # Independent clocks.\n', '  # HOT and PRICE cron are independent; no observer self-trigger.\n')
+        source = source.replace('            # Reject unapproved runs.\n', '            # A manual, replayed or foreign run must stop before any credential is loaded.\n')
+        source = source.replace('          # Verified ticks only.\n', '          # Only a recent check or verified timer coverage can advance the clock.\n')
+        source = source.replace('          # No collector start or replay.\n', '          # Never start a collector or reuse a receipt from an earlier slot.\n')
+        verify(True, recipe=source)
         verify(False, recipe=source.replace('b95fbd11fa3ff12ebc6d148a0695bf02e29ff9c9904606c0cceeed3d6f4d7064', '0' * 64))
         source = source.replace("'b95fbd11fa3ff12ebc6d148a0695bf02e29ff9c9904606c0cceeed3d6f4d7064',", '')
         # Reconstruct the exact predecessor bytes, including the comment shortened for transport.
