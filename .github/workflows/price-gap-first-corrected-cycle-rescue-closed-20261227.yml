@@ -1,0 +1,66 @@
+name: PRICE verify actual gap rescue in READY after wide individual cycle
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-gap-first-corrected-cycle-rescue-closed-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '01494960533f654c7ace4fb94c52ee77339fb34f'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read immutable eligible observations and completed attempted coverage
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          try{
+           $base='/var/www/anytoour/data';$dir=$base.'/hotel-price-minima-v2';$roster=$dir.'/hotel-price-minima-roster-v2.json';
+           need(realpath($roster)===$roster&&!is_link($roster)&&hash_file('sha256',$roster)==='62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a','roster');
+           $ids=json_decode(file_get_contents($roster),true,8,JSON_THROW_ON_ERROR)['all'];need(count($ids)===1589,'scope');
+           $root=$base.'/hotel-price-monitor';$c=$root.'/last-collection.json';need(realpath($c)===$c&&!is_link($c)&&is_file($c),'receipt');$receiptRaw=file_get_contents($c,false,null,0,524289);need(strlen($receiptRaw)<=524288,'receipt_size');$receipt=json_decode($receiptRaw,true,64,JSON_THROW_ON_ERROR);
+           $start=strtotime($receipt['started_at']??'');$finish=strtotime($receipt['finished_at']??'');need($start>=strtotime('2026-12-27T18:15:00Z')&&$finish>=$start&&$receipt['state']==='collected'&&$receipt['exit']===0,'not_terminal');
+           $telemetry=$receipt['result']['gap_attempt_evidence']??null;need(is_array($telemetry)&&count($telemetry)<=100,'gap_telemetry');
+           $bySearch=[];$scope=[];foreach($telemetry as $t){need(is_array($t['requested_gap_ids']??null)&&count($t['requested_gap_ids'])<=30&&is_numeric($t['search_id']??null),'gap_scope');$set=array_fill_keys($t['requested_gap_ids'],true);$sid=(string)$t['search_id'];$bySearch[$sid]=($bySearch[$sid]??[])+$set;$scope+=$set;}
+           require_once $base.'/www/anytoour.ru/data/db-v1.php';$db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'4':'4000'));
+           $q=$db->prepare("SELECT generation_sha256,source_epoch,source_high_water,expected_hotels,offered,no_fresh,unread FROM hotel_price_minima_versions_v2 WHERE generation_sha256=? AND state='ready'");$q->execute(['d249c3d8762156be2ad776da3b2c6e40d0dda7e0e155a9e8ee9c69f3af1c70ef']);$original=$q->fetch(PDO::FETCH_ASSOC);
+           $q=$db->prepare("SELECT generation_sha256,source_epoch,source_high_water,expected_hotels,offered,no_fresh,unread FROM hotel_price_minima_versions_v2 WHERE state='ready' AND source_epoch BETWEEN ? AND ? ORDER BY source_epoch DESC LIMIT 1");
+           $q->execute([$start-600,$start-1]);$prior=$q->fetch(PDO::FETCH_ASSOC);$q->execute([$finish,min(time(),$finish+1800)]);$after=$q->fetch(PDO::FETCH_ASSOC);
+           if(!is_array($prior)||!is_array($after)||(int)$prior['expected_hotels']!==1589||(int)$after['expected_hotels']!==1589){$q=$db->prepare("SELECT generation_sha256,source_epoch,source_high_water,expected_hotels,offered,no_fresh,unread FROM hotel_price_minima_versions_v2 WHERE state='ready' AND source_epoch BETWEEN ? AND ? ORDER BY source_epoch DESC LIMIT 20");$q->execute([$start-1800,time()]);$versions=$q->fetchAll(PDO::FETCH_ASSOC);$db->rollBack();echo 'PRICE_GAP_WIDE_RESCUE_NOT_READY '.json_encode(['at'=>gmdate('c'),'start'=>gmdate('c',$start),'finish'=>gmdate('c',$finish),'prior'=>$prior?:null,'after'=>$after?:null,'versions'=>$versions,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";exit(0);}
+           $get=static function(PDO $db,array $v,array $ids):array{$q=$db->prepare("SELECT tourvisor_hotel_id,state,observation_id,record_id,price FROM hotel_price_minima_items_v2 WHERE generation_sha256=?");$q->execute([$v['generation_sha256']]);$out=[];foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$out[(int)$r['tourvisor_hotel_id']]=$r;need(count($out)===count($ids)&&!array_diff_key(array_fill_keys($ids,true),$out),'version_scope');return $out;};
+           $old=$get($db,$prior,$ids);$new=$get($db,$after,$ids);$orig=is_array($original)?$get($db,$original,$ids):null;
+           $rescued=[];$expired=[];$origFresh=[];$originScope=[];$winnerIds=[];
+           foreach($ids as $id){$o=$old[$id];$n=$new[$id];if($o['state']==='no_fresh_observation'&&$n['state']==='offer'){$rescued[$id]=$n;if($n['observation_id'])$winnerIds[(int)$n['observation_id']]=$id;}if($o['state']==='offer'&&$n['state']==='no_fresh_observation')$expired[$id]=true;if($orig!==null&&$orig[$id]['state']==='no_fresh_observation'){$originScope[$id]=true;if($n['state']==='offer')$origFresh[$id]=true;}}
+           $exact=[];$newObserved=[];$samples=[];
+           foreach(array_chunk(array_keys($winnerIds),50) as $chunk){$p=implode(',',array_fill(0,count($chunk),'?'));$q=$db->prepare("SELECT id,hotel_id,country_id,search_id,departure_date,price,UNIX_TIMESTAMP(observed_at) observed FROM tour_price_observations WHERE id IN ($p)");$q->execute($chunk);foreach($q->fetchAll(PDO::FETCH_ASSOC) as $w){$hotel=(int)$w['hotel_id'];need(($winnerIds[(int)$w['id']]??null)===$hotel,'winning_identity');$sid=(string)$w['search_id'];$obs=(int)$w['observed'];if($obs>=$start&&$obs<=$finish){$newObserved[$hotel]=true;if(isset($bySearch[$sid][$hotel]))$exact[$hotel]=true;}
+            if(count($samples)<25)$samples[]=['hotel_id'=>$hotel,'country_id'=>(int)$w['country_id'],'price'=>(float)$w['price'],'departure_date'=>$w['departure_date'],'observed_at'=>gmdate('c',$obs),'search_id'=>$sid,'record_id'=>$new[$hotel]['record_id'],'exact_gap_search_winner'=>isset($exact[$hotel])];}}
+           $db->rollBack();echo 'PRICE_GAP_WIDE_RESCUE '.json_encode(['at'=>gmdate('c'),'native_receipt_sha256'=>hash('sha256',$receiptRaw),'before'=>$prior,'after'=>$after,'original'=>$original?:null,'original_gap_count'=>$orig===null?null:count($originScope),'original_gaps_now_fresh'=>$orig===null?null:count($origFresh),'fresh_newly_recovered_vs_pre_cycle'=>count($rescued),'new_expiries_vs_pre_cycle'=>count($expired),'new_rescued_with_current_cycle_observation'=>count($newObserved),'exact_gap_request_winning_minima'=>count($exact),'gap_scope_distinct'=>count($scope),'pre_cycle_gaps_requested'=>count(array_intersect_key($scope,array_filter($old,static fn($r)=>$r['state']==='no_fresh_observation'))),'samples'=>$samples,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_GAP_WIDE_RESCUE_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
+
