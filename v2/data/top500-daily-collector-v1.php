@@ -895,6 +895,7 @@ try {
             $onlyMonth, $onlyCountry, $missingPrices, $publicationPriority, $feedGaps ? [1 => $feedGaps] : [],
         );
     }
+    $focusAllocation=null;
     $singles=[];
     if ($singleMode) {
         $adaptiveSingles=$runtimePrice!==null&&$priceMode==='adaptive';
@@ -907,13 +908,13 @@ try {
         $scoutCount=count(array_filter($passTargets,static fn($t)=>top500_scout_key((string)$t['target_key'])));
         if($scoutCount)echo 'TOP500_SCOUT_PILOT '.json_encode(['starts'=>$scoutCount,'budget'=>$budget,'nights'=>7],JSON_THROW_ON_ERROR)."\n";
         if(!$scoutCount&&($cfg=top500_reference_read())!==null){
-            $focusModule='/var/www/anytoour/data/hotel-price-monitor/top500-price-annual-focus-v1.php';
-            if(realpath($focusModule)===$focusModule&&!is_link($focusModule)&&is_file($focusModule)&&hash_file('sha256',$focusModule)==='dc2692038155327e37df164edce8471e3bf18769dd5941db0de29fcaa4e91f7d'){
+            $focusModule='/var/www/anytoour/data/hotel-price-monitor/top500-price-annual-focus-shadow-v1.php';
+            if(realpath($focusModule)===$focusModule&&!is_link($focusModule)&&is_file($focusModule)&&hash_file('sha256',$focusModule)==='eedaea38455af6c9af262253536a6b722fed0538a42ef1c400d78a0654799efb'){
                 try{require_once $focusModule;$cfg=annual_optional_calendar($cfg,annual_optional_read('/var/www/anytoour/data/hotel-price-monitor/annual-reference-calendar-v1.json',8192),$now);}catch(Throwable $e){fwrite(STDERR,"TOP500_CALENDAR_HINT_UNAVAILABLE\n");}
             }
             try{[$passTargets,$referenceMeta]=top500_reference_insert($passTargets,$plan,$catalogue,top500_reference_attempts($pdo),$cfg,$now,$budget);echo 'TOP500_REFERENCE '.json_encode($referenceMeta,JSON_THROW_ON_ERROR)."\n";}catch(Throwable $e){fwrite(STDERR,"TOP500_REFERENCE_UNAVAILABLE\n");}
             if(function_exists('annual_focus_collector')){
-                try{$focus=v2_top500_price_bounded_read($pdo,fn()=>annual_focus_collector($pdo,$passTargets,$plan,$catalogue,$executionTargets,$catalogueGaps,$cfg,$now,$budget));$passTargets=$focus['targets'];unset($focus['targets']);echo 'TOP500_ANNUAL_FOCUS '.json_encode($focus,JSON_THROW_ON_ERROR)."\n";}catch(Throwable $e){fwrite(STDERR,"TOP500_ANNUAL_FOCUS_UNAVAILABLE\n");}
+                try{$focus=v2_top500_price_bounded_read($pdo,fn()=>annual_focus_collector($pdo,$passTargets,$plan,$catalogue,$executionTargets,$catalogueGaps,$cfg,$now,$budget));$passTargets=$focus['targets'];$focusAllocation=$focus['allocation']??null;unset($focus['targets']);echo 'TOP500_ANNUAL_FOCUS '.json_encode($focus,JSON_THROW_ON_ERROR)."\n";}catch(Throwable $e){fwrite(STDERR,"TOP500_ANNUAL_FOCUS_UNAVAILABLE\n");}
             }
         }
     }
@@ -1033,6 +1034,6 @@ try {
             'due_physical_requests'=>count($exact['targets']),'receipt_read_uncertain'=>$uncertain,
             'lanes_actual'=>$laneActual],JSON_THROW_ON_ERROR)."\n";
     }
-    echo 'TOP500_MONTHLY_DONE '.json_encode(['processed'=>$processed,'logical_processed'=>$logicalProcessed,'page_gap_processed'=>$gapProcessed,'failed'=>$failed,'partial'=>$partial,'observations_written'=>$writtenTotal,'fresh_targets'=>$after['fresh'],'pending_targets'=>$after['pending'],'complete'=>$after['pending']===0,'months'=>$after['months']],JSON_UNESCAPED_SLASHES)."\n";
+    echo 'TOP500_MONTHLY_DONE '.json_encode(['processed'=>$processed,'logical_processed'=>$logicalProcessed,'page_gap_processed'=>$gapProcessed,'failed'=>$failed,'partial'=>$partial,'observations_written'=>$writtenTotal,'fresh_targets'=>$after['fresh'],'pending_targets'=>$after['pending'],'complete'=>$after['pending']===0,'months'=>$after['months'],'focus_allocation'=>$focusAllocation],JSON_UNESCAPED_SLASHES)."\n";
 }finally{$pdo->query("SELECT RELEASE_LOCK('anytour_top500_monthly_v1')");}
 if($failed>0)exit(2);
