@@ -32,6 +32,9 @@ on:
       - 'tests/price_focus_delivery_test.py'
       - 'scripts/deploy/switch_price_focus_shadow.php'
       - 'tests/price_focus_shadow_delivery_test.py'
+      - 'scripts/deploy/switch_price_gap_hint.php'
+      - 'tests/price_gap_hint_delivery_test.py'
+      - 'tests/top500-gap-hint-priority-smoke.php'
       - 'v2/data/top500-price-annual-focus-shadow-v1.php'
       - 'v2/data/top500-price-annual-focus-v1.php'
       - 'scripts/deploy/price-reference-cohorts-20261227.json'
@@ -141,7 +144,11 @@ jobs:
           git cat-file -e 9ed9f15ac313c3e946c22b4d251425e18fa0d491^{commit} 2>/dev/null || git fetch --no-tags --depth=1 origin 9ed9f15ac313c3e946c22b4d251425e18fa0d491
           python3 tests/price_focus_delivery_test.py
           php -l scripts/deploy/switch_price_focus_shadow.php
+          git cat-file -e 3d8ee57220570be65c5ae6aa625d787acaa9c210^{commit} 2>/dev/null || git fetch --no-tags --depth=1 origin 3d8ee57220570be65c5ae6aa625d787acaa9c210
           python3 tests/price_focus_shadow_delivery_test.py
+          php -l scripts/deploy/switch_price_gap_hint.php
+          python3 tests/price_gap_hint_delivery_test.py
+          php tests/top500-gap-hint-priority-smoke.php
           php tests/top500-focus-admission-shadow-smoke.php
           php tests/top500-annual-focus-smoke.php
 
@@ -243,7 +250,11 @@ jobs:
           git cat-file -e 9ed9f15ac313c3e946c22b4d251425e18fa0d491^{commit} 2>/dev/null || git fetch --no-tags --depth=1 origin 9ed9f15ac313c3e946c22b4d251425e18fa0d491
           python3 tests/price_focus_delivery_test.py
           php -l scripts/deploy/switch_price_focus_shadow.php
+          git cat-file -e 3d8ee57220570be65c5ae6aa625d787acaa9c210^{commit} 2>/dev/null || git fetch --no-tags --depth=1 origin 3d8ee57220570be65c5ae6aa625d787acaa9c210
           python3 tests/price_focus_shadow_delivery_test.py
+          php -l scripts/deploy/switch_price_gap_hint.php
+          python3 tests/price_gap_hint_delivery_test.py
+          php tests/top500-gap-hint-priority-smoke.php
           php tests/top500-focus-admission-shadow-smoke.php
           php tests/top500-annual-focus-smoke.php
           php tests/top500-monthly-plan-smoke.php
