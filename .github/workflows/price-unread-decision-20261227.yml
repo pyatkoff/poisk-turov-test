@@ -1,0 +1,62 @@
+name: PRICE audit two unread minima at original snapshot cutoff
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-unread-decision-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '8ec6d649b2e56019dc9072a82ae908f33f4d9475'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read original two hotel ranks and fresh alternatives at decision time
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $b,string $label):void{if(!$b)throw new RuntimeException($label);}
+          try{
+           $base='/var/www/anytoour/data';$root=$base.'/hotel-price-minima-v2';$web=$base.'/www/anytoour.ru/data';
+           need(hash_file('sha256',$root.'/.installed.json')==='a25a7d966b219a7721edb6eb5d11b24bf9691a985e9bef300e7507ec94c9dbaa'&&hash_file('sha256',$root.'/hotel-price-minima-store-v2.php')==='2647657c56ecb9c61b9a23a9825fa1de11a5117557a08211651dfb4d3e7a04fc','producer_pin');
+           require_once $web.'/db-v1.php';require_once $root.'/hotel-price-minima-query-v2.php';
+           $db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'8':'8000'));
+           $gen='93db433e1ed644eeadb088d456fdd9091a49167b563401c375858b863ae9c93e';$q=$db->prepare("SELECT source_epoch,source_high_water,UNIX_TIMESTAMP(built_at) decision_epoch,unread FROM hotel_price_minima_versions_v2 WHERE generation_sha256=? AND state='ready'");$q->execute([$gen]);$h=$q->fetch(PDO::FETCH_ASSOC);need(is_array($h)&&(int)$h['unread']===2,'generation');
+           $q=$db->prepare("SELECT tourvisor_hotel_id,state FROM hotel_price_minima_items_v2 WHERE generation_sha256=? AND state='unread' ORDER BY tourvisor_hotel_id LIMIT 3");$q->execute([$gen]);$ids=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));need($ids===[1715,2549],'ids');
+           $epoch=(int)$h['source_epoch'];$decision=(int)$h['decision_epoch'];$hi=(int)$h['source_high_water'];need($decision>=$epoch&&$decision-$epoch<900,'clock_bounds');
+           $q=$db->prepare("SELECT DATE(FROM_UNIXTIME(?))");$q->execute([$epoch]);$day=$q->fetchColumn();$d=new DateTimeImmutable($day,new DateTimeZone('UTC'));$from=$d->modify('+1 day')->format('Y-m-d');$to=$d->modify('first day of this month')->modify('+12 months')->modify('-1 day')->format('Y-m-d');
+           $result=[];
+           foreach($ids as $id){$scope=v2_hmp_request(['tourvisorHotelIds'=>[$id],'departureId'=>1,'dateFrom'=>$from,'dateTo'=>$to],$day);$sql=hpm2_receipt_offer_sql(1);$args=hpm2_receipt_offer_args($scope,$epoch,$hi);$q=$db->prepare($sql);$q->execute($args);$top=$q->fetchAll(PDO::FETCH_ASSOC);
+           $ranked=[];foreach($top as $r){$remaining=129600-(int)$r['observation_age_seconds'];$expiry=(int)$r['price_statement_epoch']+$remaining;$ranked[]=['rank'=>(int)$r['hotel_rank'],'price'=>(float)$r['price'],'obs_id'=>(string)$r['id'],'age_at_decision_seconds'=>129600-($expiry-$decision),'fresh_at_decision'=>$expiry>$decision,'room_present'=>trim((string)($r['room_type']??''))!==''];}
+           // Same original immutable source upper bound and high-water, but prospective
+           // cutoff at actual decision. No newer observation or renewal is allowed.
+           $args=hpm2_receipt_offer_args($scope,$epoch,$hi);$args[4]=$decision;
+           $q=$db->prepare($sql);$q->execute($args);$fresh=$q->fetchAll(PDO::FETCH_ASSOC);$fallback=[];foreach($fresh as $r)$fallback[]=['price'=>(float)$r['price'],'obs_id'=>(string)$r['id'],'room_present'=>trim((string)($r['room_type']??''))!==''];
+           $result[]=['hotel'=>$id,'original_top3'=>$ranked,'still_fresh_at_decision'=>$fallback];}
+           $db->rollBack();echo 'PRICE_UNREAD_DECISION_AUDIT '.json_encode(['at'=>gmdate('c'),'generation'=>$gen,'source_epoch'=>$epoch,'decision_epoch'=>$decision,'decision_delay_s'=>$decision-$epoch,'hotels'=>$result,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_UNREAD_AUDIT_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
