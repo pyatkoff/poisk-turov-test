@@ -1,0 +1,57 @@
+name: PRICE verify source scope for two recovered offers
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-gap-two-source-scope-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '5ba4b0dc2124d47382b197f9a68531c5405c9540'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read exact already-completed search and winning observation identities
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          try{
+           $base='/var/www/anytoour/data';$root=$base.'/hotel-price-monitor';$data=$base.'/www/anytoour.ru/data';
+           $raw=file_get_contents($root.'/last-collection.json',false,null,0,524289);need(strlen($raw)<=524288&&hash('sha256',$raw)==='80b5768173558453a00305e1884d2d72871a408c6fd5b6fadc663e4723ab3966','old_native_receipt_changed');
+           $r=json_decode($raw,true,32,JSON_THROW_ON_ERROR);$start=strtotime($r['started_at']??'');$finish=strtotime($r['finished_at']??'');need($start===strtotime('2026-12-27T17:15:01Z')&&$finish===strtotime('2026-12-27T17:33:09Z')&&$r['state']==='collected'&&$r['exit']===0,'old_terminal');
+           $sid='14522062697';$ids=[64079,118996];$exact=[];
+           foreach($r['result']['gap_attempt_evidence'] as $x)if((string)$x['search_id']===$sid){
+            $wanted=array_map('intval',$x['requested_gap_ids']);$returned=array_map('intval',$x['raw_returned_gap_ids']);$trusted=array_map('intval',$x['trusted_gap_ids']);need(!array_diff($ids,$wanted)&&!array_diff($ids,$returned)&&!array_diff($ids,$trusted),'raw_gap_join');
+            $exact[]=['target_key'=>$x['key'],'date_from'=>$x['from'],'date_to'=>$x['to'],'requested_gap_count'=>count($wanted),'returned_gap_count'=>count($returned),'trusted_gap_count'=>count($trusted),'persisted_observations'=>$x['persisted_observations_total'],'complete'=>$x['complete']];
+           }need(count($exact)===1,'gap_evidence_identity');
+           require_once $data.'/db-v1.php';$db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'4':'4000'));
+           $q=$db->prepare("SELECT target_key,criterion,departure_id,country_id,region_id,date_from,date_to,nights_from,nights_to,hotel_ids_json,search_id,status,rows_received,observations_written,UNIX_TIMESTAMP(started_at) started,UNIX_TIMESTAMP(finished_at) finished FROM tour_matrix_collection_attempts WHERE search_id=? AND started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) ORDER BY id LIMIT 41");$q->execute([$sid,$start,$finish]);$attempts=$q->fetchAll(PDO::FETCH_ASSOC);need(count($attempts)>0&&count($attempts)<=40,'attempt_bound');
+           $out=[];foreach($attempts as $a){$wanted=array_map('intval',json_decode($a['hotel_ids_json'],true,16,JSON_THROW_ON_ERROR));$a['hotel_count']=count($wanted);$a['contains_recovered_ids']=array_values(array_intersect($ids,$wanted));unset($a['hotel_ids_json']);$out[]=$a;}
+           $db->rollBack();echo 'PRICE_TWO_RECOVERED_SOURCE '.json_encode(['at'=>gmdate('c'),'old_receipt_sha256'=>hash('sha256',$raw),'search_id'=>$sid,'exact_raw'=>$exact,'logical_attempts'=>$out,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_TWO_RECOVERED_SOURCE_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
