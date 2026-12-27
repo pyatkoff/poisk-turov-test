@@ -320,7 +320,7 @@ jobs:
                 and .head_repository.full_name == "pyatkoff/poisk-turov-test"' <<< "$upstream" >/dev/null
               reader="$(gh api "repos/$repo/contents/$expected_path?ref=$expected_head" |
                 jq -er 'select(.type=="file" and .encoding=="base64") | .content' | base64 --decode | sha256sum | cut -d' ' -f1)"
-              [[ "$reader" = cbc3d8a59a71cbf01c7c152797fa53497e11e9871ffc7486eb7dfc8788593caf || "$reader" = b06e9ef95872bd297eefdcd423c609c4065d31932f2c769588deca59515af0b5 || "$reader" = d03fad21f6f646bdba100503908ba7ebb08b3dc8c43da1ba391ef881da54e968 || "$reader" = 597cc99e2a984f93057ac2fd8822786b54b8d11fb44336ae30d8284d013b0351 || "$reader" = ea1e3fb449e4ba9fa8e9b459798ba8cf7b4d8fa45a35870da890d1938571375f || "$reader" = 4d43b30978b25751aefc60585fc295b60922f08ee6d28fb70bc2c4e8193b1dfb || "$reader" = 20b2cf8082b5c79ffa00849a79037a044b25a62431fd038d39decb7d428c4a37 || "$reader" = 0b71e3fd50a9b9d38d21b4a749378f23400303226f06f04f2c5f8d274447f91d || "$reader" = 53982af418a187128f94e7f9f14097208df5df0a7dbf0c044a45e6f4453a3c3f || "$reader" = d2ab4c4e80757b774887d28f11eac97ea804af677d27d0c245fff3fbfd1bd2f9 || "$reader" = 1c86ff61aa92e176d5d4ec1271afb918001fa08c6daf9ebd0c560a8e7a512240 ]]
+              [[ "$reader" = cbc3d8a59a71cbf01c7c152797fa53497e11e9871ffc7486eb7dfc8788593caf || "$reader" = b06e9ef95872bd297eefdcd423c609c4065d31932f2c769588deca59515af0b5 || "$reader" = d03fad21f6f646bdba100503908ba7ebb08b3dc8c43da1ba391ef881da54e968 || "$reader" = 597cc99e2a984f93057ac2fd8822786b54b8d11fb44336ae30d8284d013b0351 || "$reader" = ea1e3fb449e4ba9fa8e9b459798ba8cf7b4d8fa45a35870da890d1938571375f || "$reader" = 4d43b30978b25751aefc60585fc295b60922f08ee6d28fb70bc2c4e8193b1dfb || "$reader" = 20b2cf8082b5c79ffa00849a79037a044b25a62431fd038d39decb7d428c4a37 || "$reader" = 0b71e3fd50a9b9d38d21b4a749378f23400303226f06f04f2c5f8d274447f91d || "$reader" = 53982af418a187128f94e7f9f14097208df5df0a7dbf0c044a45e6f4453a3c3f || "$reader" = d2ab4c4e80757b774887d28f11eac97ea804af677d27d0c245fff3fbfd1bd2f9 || "$reader" = 3e3404fdcf0a849d50a433c6d1c8c03f0ccbbde85eb607dfb337ddb33f6f0eb7 ]]
               [[ "$(gh api "repos/$repo/contents/.github/workflows/build-anytour-hot.yml?ref=$GITHUB_SHA" --jq .sha)" = c5efaf7e334bfcd54d1ece0d02fd1de2ec32b1ca ]]
             else
             jq -e --argjson id "$upstream_id" --argjson workflow "$expected_workflow" --arg head "$expected_head" --arg path "$expected_path" '
@@ -455,7 +455,7 @@ jobs:
               'cff8d59d71196c68c419803b17b244af39575e8911a93060c9ee3452144e3164',
               '5265eb49f78a670d273f97a7fcab3d4981ce08c2ae6bccbdb704b296fb232cb9',
               'e1d33fc1e5f685396d1993c79308d41deadfd35873125bb878c7eb349e791667',
-              'd9de36004417fd7377fe9e11f81dafceb8e18079d92ffeabba95a60d21001966',
+              '1fbdab0eab061442b817d611458ee3baaa3958f5f60ca9c4dc7556701fad054b',
           ):
               raise SystemExit('native_observer_recipe_changed')
           print(slot)
