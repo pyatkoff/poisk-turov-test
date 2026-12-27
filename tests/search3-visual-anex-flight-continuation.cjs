@@ -62,6 +62,28 @@ function loadFixtureScripts(w){
  w.V2_CONFIG.andromedaQuoteApi='/_preview/search3-anex-candidate/api-andromeda-quote-preview.php';
 }
 
+// Exercise the real listing projection (selectionEnabled:false) and passive return,
+// without supplying a synthetic selectedOffer or reading private quote state.
+function returnedSelection(q,provider,amount){
+ assert.equal(q('#modal').open,false);
+ const card=q('.current-card-selection'),prefix=provider+'%3A';
+ assert(card?.dataset.selectedKey.startsWith(prefix),provider+' selected tour remains in the results');
+ const button=card.querySelector('[data-card-selection="true"]');
+ assert.equal(button?.dataset.key,card.dataset.selectedKey);
+ const price=card.querySelector('.card-selection-price'),flight=card.querySelector('.card-selection-flight').textContent;
+ if(amount===null){
+  assert(!card.hasAttribute('data-price-expires'),'no active confirmation deadline on an unverified card');
+  assert.doesNotMatch(flight,/Рейсы в расчёте|Рейсы выбраны/);
+  assert.doesNotMatch(price.textContent.replace(/\s/g,''),/101000|102000|135678,9|125500/,'no previous verified amount while pending, failed, sealed or expired');
+ }else{
+  assert.equal(Number(price.querySelector('strong').textContent.replace(/[\s₽]/g,'').replace(',','.')),amount,provider+' shows the confirmed total for the selected pair');
+  assert.match(flight,/Рейсы в расчёте/);
+  assert.match(price.textContent,/Цена с перелётом|Подтверждённая цена/);
+  assert(Number(card.dataset.priceExpires)>Date.now()/1000,'receipt has a live expiry');
+ }
+ return card;
+}
+
 async function ordinaryRegularScenario(mode='fresh'){
  const transport=fixture(),errors=[],vc=new VirtualConsole();vc.on('jsdomError',e=>errors.push(e.message));
  transport.state.anexQuoteFailure=mode==='failed';
@@ -72,10 +94,12 @@ async function ordinaryRegularScenario(mode='fresh'){
  w.matchMedia=()=>({matches:true,addEventListener(){},removeEventListener(){}});w.IntersectionObserver=class{observe(){}unobserve(){}disconnect(){}};
  w.HTMLElement.prototype.scrollIntoView=function(){};w.scrollTo=()=>{};
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true};w.HTMLDialogElement.prototype.close=function(){this.open=false};
+ let expiresAt;
  w.fetch=async(url,options={})=>{
   const action=options.body&&JSON.parse(options.body).action;
   assert.notEqual(action,'additional_prices','ordinary regular package actualization must not depend on static APD');
   const value=await transport.json(url,options);
+  if(action==='quote_calculate')expiresAt=value.data.expires_at;
   if(action==='expand')for(const hotel of value.data.hotels||[])for(const tour of hotel.tours||[])tour.flight_type='regular';
   return new Response(JSON.stringify(value),{status:200,headers:{'Content-Type':'application/json'}});
  };
@@ -96,7 +120,9 @@ async function ordinaryRegularScenario(mode='fresh'){
   assert.equal(count('offer'),1,'fresh and retained current ordinary entries each consume current context only once');
   assert.equal(count('quote_start'),1);assert.equal(count('quote_calculate'),0);assert.equal(count('additional_prices'),0);
   assert.equal(q('[data-action="anex-application-preview"]'),null,'uncalculated package choices grant no price authority');
-  const before=transport.calls.length;click('[data-action="close-modal"]');await settle();await selectRoom();await wait(()=>q('[name="anex-package-choice"]'));
+  const before=transport.calls.length;click('[data-action="close-modal"]');await settle();
+  returnedSelection(q,'anex',null);
+  await selectRoom();await wait(()=>q('[name="anex-package-choice"]'));
   assert.equal(transport.calls.length,before,'ordinary return restores the same package choices without replay');
   const choices=[...d.querySelectorAll('[name="anex-package-choice"]')];assert.equal(choices.length,2);choices[1].click();click('[data-action="anex-package-calculate"]');
   if(mode==='failed'){
@@ -107,7 +133,45 @@ async function ordinaryRegularScenario(mode='fresh'){
    assert.match(q('#modal-footer').textContent.replace(/\s/g,''),/135678,9/,'only the full package calculation authorizes its gross price');
    assert.match(q('#modal-body').textContent,/TEST ANEX PACKAGE 2 OUT/);
   }
-  const after=transport.calls.length;click('[data-action="close-modal"]');await settle();await selectRoom();await settle();
+  const after=transport.calls.length;click('[data-action="close-modal"]');await settle();
+  const card=returnedSelection(q,'anex',mode==='failed'?null:135678.90);
+  if(mode!=='failed'){
+   assert.equal(Number(card.dataset.priceExpires),expiresAt,'return preserves the supplier deadline');
+   card.querySelector('[data-card-selection="true"]').click();await wait(()=>q('[data-action="anex-application-preview"]'));
+   assert.match(q('#modal-footer').textContent.replace(/\s/g,''),/135678,9/);
+   assert.match(q('#modal-body').textContent,/TEST ANEX PACKAGE 2 OUT/);
+   assert.match(q('#modal-body').textContent,/TEST ANEX PACKAGE 2 BACK/);
+   click('[data-action="close-modal"]');await settle();
+   if(mode==='fresh'){
+    click('[data-action="all-offers"][data-id="501"]');
+    await wait(()=>q('#all-offers-list .is-selected'));
+    const row=q('#all-offers-list .is-selected');
+    assert.equal(row.dataset.offerKey,card.dataset.selectedKey);
+    assert.match(row.querySelector('.offer-price strong').textContent.replace(/\s/g,''),/135678,9/);
+    click('[data-action="close-modal"]');await settle();
+   }
+  }
+  await selectRoom();await settle();
+  if(mode!=='failed'){
+   await wait(()=>q('[data-action="anex-application-preview"]'));
+   if(mode==='fresh'){
+    click('#modal-back');await wait(()=>q('#hotel-detail-min'));
+    assert.match(q('#hotel-detail-min').textContent.replace(/\s/g,''),/135678,9/);
+    assert.match(q('.room-offer-choice.selected').textContent.replace(/\s/g,''),/135678,9/);
+   }
+   // Advance only this window's clock. Cover the idle timer and tab-resume
+   // separately, both at the original receipt deadline with the dialog closed.
+   if(mode==='fresh')w.Date.now=()=>expiresAt*1000-750;
+   click('[data-action="close-modal"]');await settle();
+   const active=returnedSelection(q,'anex',135678.90);
+   const resume=active.querySelector('[data-card-selection="true"]');resume.focus();
+   w.Date.now=()=>expiresAt*1000;
+   if(mode==='retained-current')d.dispatchEvent(new w.Event('visibilitychange'));
+   await wait(()=>!q('.current-card-selection[data-price-expires]'));
+   const expired=returnedSelection(q,'anex',null);
+   assert.match(expired.querySelector('.card-selection-price').textContent,/Срок.*истёк/i);
+   assert.equal(d.activeElement,resume,'passive expiry keeps the continue action focused');
+  }
   assert.equal(transport.calls.length,after,'successful and failed quote returns cannot acquire another mutable operation');
   assert.equal(count('quote_start'),1);assert.equal(count('quote_calculate'),1);assert.equal(count('additional_prices'),0);assert.deepEqual(errors,[]);
  }finally{dom.window.close();}
@@ -368,6 +432,11 @@ async function soleSamoPriceScenario(mode){
    const before=transport.calls.length;click('[data-action="andromeda-application-preview"]');assert(q('#prototype-lead-form'));assert(q('.application-layout'));
    assert.match(q('.application-choice').textContent,/SAMO STANDARD/);assert.match(q('#modal-footer').textContent.replace(/\s/g,''),/125500/);
    assert.equal(q('[name="consent"]').checked,false);click('#modal-back');await settle();assert.equal(transport.calls.length,before,'application Back retains the confirmed receipt');
+   click('[data-action="close-modal"]');await settle();
+   returnedSelection(q,'andromeda',125500).querySelector('[data-card-selection="true"]').click();
+   await wait(()=>q('[data-action="andromeda-application-preview"]'));
+   assert.match(q('#modal-footer').textContent.replace(/\s/g,''),/125500/);
+   assert.equal(transport.calls.length,before,'card return reuses the same Andromeda receipt');
   }
   assert.equal(count('quote'),1);assert.equal(count('quote_select_flights'),1);assert.deepEqual(errors,[]);
  }finally{releaseStart?.();releaseCalc?.();await settle();dom.window.close();}
@@ -479,14 +548,18 @@ async function boundedRepriceScenario(provider,mode,width=390){
       const before=transport.calls.length;click('#modal-footer [data-action="all-offers"]');await wait(()=>q('#all-offers-list'));await settle();
       assert.equal(q('#offer-room').value,retainedList.room);assert.equal(q('#offer-sort').value,retainedList.sort);assert.equal(q('.offer-filter-disclosure').open,true);assert.equal(q('#modal-body').scrollTop,retainedList.scroll);
       assert.equal(q('#modal-back').hidden,true,'passive exit removes the sealed picker frames');assert.equal(transport.calls.length,before);
-      w.history.back();await settle();assert.equal(q('#modal').open,false,'browser Back does not reopen the sealed picker');w.history.forward();await wait(()=>q('#modal').open&&q('#all-offers-list'));
+      w.history.back();await wait(()=>!q('#modal').open);await settle();
+      assert.equal(q('#modal').open,false,'browser Back does not reopen the sealed picker');w.history.forward();await wait(()=>q('#modal').open&&q('#all-offers-list'));
       click('#modal-body [data-action="offer"][data-key^="andromeda%3A"]');await wait(()=>q('#modal-body').firstElementChild?.id==='andromeda-quote-error');
       assert.equal(q('[data-action="'+app+'"]'),null);assert.equal(q('[data-action="apply-andromeda-flights"]'),null);assert.equal(transport.calls.length,before,'explicit passive return and sealed reopen spend no HTTP');
      }
      if(!q('#modal-back').hidden){click('#modal-back');await settle();assert(!q('[data-action="'+app+'"]'));assert.doesNotMatch(q('#modal-footer').textContent.replace(/\s/g,''),/101000|102000/);}
-     const before=transport.calls.length;click('[data-action="close-modal"]');await settle();w.history.forward();await settle();assert.equal(transport.calls.length,before,'UNKNOWN history is passive and sealed');
+     const before=transport.calls.length;click('[data-action="close-modal"]');await settle();
+     returnedSelection(q,provider,null);
+     w.history.forward();await settle();assert.equal(transport.calls.length,before,'UNKNOWN history is passive and sealed');
     }else{
-     click('[data-action="close-modal"]');await settle();click('[data-action="all-offers"][data-id="501"]');await wait(()=>q('#all-offers-list'));click('[data-action="offer"][data-key="tourvisor%3Avisual-tv-101"]');
+     click('[data-action="close-modal"]');await settle();returnedSelection(q,provider,null);
+     click('[data-action="all-offers"][data-id="501"]');await wait(()=>q('#all-offers-list'));click('[data-action="offer"][data-key="tourvisor%3Avisual-tv-101"]');
      const body=q('#modal-body').innerHTML;release();await settle();assert.equal(q('#modal-body').innerHTML,body,'late pair total cannot replace another tour');
      click('[data-action="close-modal"]');await settle();await reopen();
      if(mode==='late-unknown'){await wait(()=>!q('[data-action="'+app+'"]')&&q(provider==='anex'?'#anex-package-status':'#andromeda-quote-error')?.textContent.length>0);assert.doesNotMatch(q('#modal-footer').textContent.replace(/\s/g,''),/101000|102000/);const before=transport.calls.length;click('[data-action="close-modal"]');await settle();w.history.forward();await settle();assert.equal(transport.calls.length,before);assert(!q('[data-action="'+app+'"]'));}
@@ -500,7 +573,9 @@ async function boundedRepriceScenario(provider,mode,width=390){
     click(radio(2));await wait(()=>q('[data-action="'+app+'"]'));price(2);comparison([1,2]);assert.equal(count(),2,'cached B2→2');
     click(radio(1));await wait(()=>q('[data-action="'+app+'"]'));price(1);comparison([1,2]);assert.equal(transport.calls.length,beforeComparison,'comparison and cached pair changes issue no request');
     click('[data-action="'+app+'"]');assert(q('#prototype-lead-form'));price(1);assert.match(q('#modal-body').textContent,new RegExp(provider==='anex'?'TEST ANEX PACKAGE 1 OUT':'TEST SAMO 1'));
-    const before=transport.calls.length;click('[data-action="close-modal"]');await settle();w.history.forward();await wait(()=>q('#modal').open&&q('#prototype-lead-form'));
+    const before=transport.calls.length;click('[data-action="close-modal"]');await settle();
+    returnedSelection(q,provider,101000);
+    w.history.forward();await wait(()=>q('#modal').open&&q('#prototype-lead-form'));
     assert.equal(transport.calls.length,before,'fresh-cap application Forward reuses the current cached receipt');price(1);
     click('#modal-back');await settle();assert.equal(transport.calls.length,before,'application Back reuses selected receipt');price(1);comparison([1,2]);
     click(radio(3));await wait(()=>q('[data-action="'+app+'"]'));price(3);assert.equal(count(),3);

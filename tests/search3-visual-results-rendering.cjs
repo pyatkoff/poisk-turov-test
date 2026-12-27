@@ -357,6 +357,7 @@ let oldCold=(cold.slice(0,groupStart)+oldGrouping+cold.slice(groupEnd))
 // Runtime filtering/grouping still keeps these exact raw values; the current
 // owner changes only the labels shown for the confirmed On Request sentinel.
 oldCold=oldCold
+ .replace("$('.offer-list-context p').textContent=`", "$('.offer-list-context p').textContent=`${inventory.h.name} · ")
  .replace("function offerRefinementLabel(field,value){return field==='departure'?dateText(value):field==='flight'?flightLabel({flight:value}):field==='meal'?displayMealLabel({meal:value}):field==='room'?roomLabel({room:value}):value;}","function offerRefinementLabel(field,value){return field==='departure'?dateText(value):field==='flight'?flightLabel({flight:value}):field==='meal'?value:value;}")
  .replaceAll('displayMealLabel(o)','mealLabel(o)').replaceAll('roomLabel(o)','o.room')
  .replace("offerView.room?roomLabel({room:offerView.room}):''","offerView.room")
@@ -397,6 +398,19 @@ assert.equal(baselineDigest,'c0e286c389ad802506a675500cfd7ce6f684de941c9674309ab
 const headingNodes=new Set(['#compact-route','#compact-details','#compact-search .secondary[data-action="top"]','#route-label','#results-title','#results-summary','.sort-label','.mobile-sort']);
 function stableObservations(rows){return rows.map((row,index)=>{
  const r=copy(row.result),scenario=scenarios[index];
+ if(scenario.kind==='offers'){
+  // The dialog title owns the hotel name. Only the historical context line
+  // repeated it. Check the exact prefix before comparing the full remaining text.
+  const selector='.offer-list-context p',prefix='Hotel<& · ';
+  const context=r.dom.find(([key])=>key===selector)[1];
+  const write=r.trace.find(c=>c[0]==='write'&&c[1]===selector&&c[2]==='textContent');
+  assert.equal(write[3],context.textContent);
+  assert.equal(context.textContent.includes('Hotel<&'),rows===baseline);
+  if(rows===baseline){
+   assert.ok(context.textContent.startsWith(prefix));
+   write[3]=context.textContent=context.textContent.slice(prefix.length);
+  }
+ }
  if(scenario.kind==='results'&&!scenario.draft){
   const begin=r.trace.findIndex(c=>c[0]==='classToggle'&&c[1]==='#results'&&c[2]==='results-pristine'),end=r.trace.findIndex(c=>c[0]==='write'&&c[1]==='.mobile-sort'&&c[2]==='hidden');
   assert(begin>=0&&end>begin,'isolated presentation heading boundary');
@@ -561,6 +575,10 @@ const {JSDOM}=require('jsdom');
  // Reverse only the display changes for the byte pin. Both render paths below
  // use the current presentation, including its shared-date marker and status.
  const pinnedCard=previousCard
+  .replace(" const price=current&&retainedSelectionPrice(listing);\n","")
+  .replace("${price?.expiresAt?` data-price-expires=\"${price.expiresAt}\"`:''}","")
+  .replace("cardFlightStatus(current,price)","cardFlightStatus(current)")
+  .replace("  <div class=\"card-selection-price\"><span>${currentNeedsCheck&&!price?'Цена из поиска':'За всех туристов'}</span><strong>${price?.expired?'Требует проверки':current.loading||current.pricePending?'Уточняется':money(price?.total??current.total)}</strong><small>${esc(price?.note||selectedPriceStatus(current,true,true))}</small></div>","  <div class=\"card-selection-price\"><span>${currentNeedsCheck?'Цена и условия требуют проверки':'За всех туристов'}</span><strong>${current.loading||current.pricePending?'Уточняется':money(current.total)}</strong><small>${esc(selectedPriceStatus(current,true,true))}</small></div>")
   .replace("<span class=\"listing-dates\">","")
   .replace(" · </span>${esc(mealLabel(o))}"," · ${esc(mealLabel(o))}")
   .replace(" const first=offers[0],sharedDates=current&&first&&current.day===first.day&&current.returnDay===first.returnDay&&current.nights===first.nights;"," const currentLegs=current?savedFlightLegs(current):[],currentFlight=currentLegs.length?currentLegs.map((leg,i)=>(i?'Обратно':'Туда')+' '+flightDateText(leg.departureDate)+' '+leg.times).join(' · '):current?savedFlightTextPlain(current):'';")
@@ -611,7 +629,7 @@ const {JSDOM}=require('jsdom');
   },close:()=>dom.window.close()};
  }
  const selected={...items[0].offers[1],total:187700,quoteListingTotal:items[0].offers[1].total},filtered=items.map(item=>({...item,offers:[item.offers[0]]}));
- const cases=[['none',null,0],['selected',selected,1],['repeat',selected,1],['flight legs',{...selected,flightChoiceId:0,variants:[{forward:[{}],backward:[{}]}],fixtureLegs:[{departureDate:'2026-11-10',times:'10:00–14:00'},{departureDate:'2026-11-17',times:'15:00–19:00'}]},1],
+ const cases=[['none',null,0],['selected',selected,1],['repeat',selected,1],['flight legs',{...selected,flightChoiceId:0,variants:[validPair()],fixtureLegs:[{departureDate:'2026-11-10',times:'10:00–14:00'},{departureDate:'2026-11-17',times:'15:00–19:00'}]},1],
   ...['loading','flightsLoading','pricePending','quoteError','stale'].map(flag=>[flag,{...selected,[flag]:true},1]),
   ...['anex','andromeda'].map(provider=>[provider,{...selected,provider},1]),
   ['zero listing fallback',{...selected,quoteListingTotal:0},1],['missing listing fallback',{...selected,quoteListingTotal:undefined},1],
@@ -620,22 +638,51 @@ const {JSDOM}=require('jsdom');
  const status=cardRatingOwner(source).context;
  status.data={variantPrice:()=>selected.total};
  vm.runInContext(source.match(/^const flightPairFor=[^\n]+/m)[0]+'\n'+section(source,'function withFlightPair(','function legHTML(')+section(source,'function anexQuoteExpired(','// Reflect the retained receipt'),status);
- const variant={forward:[{}],backward:[{}]},offer={...selected,variants:[variant]};
+ function validPair(){
+  const segment=(number,from,to)=>({number,departure:{time:from},arrival:{time:to}});
+  return {forward:[segment('SU 123','00:00','04:05')],backward:[segment('SU 124','20:00','00:00')]};
+ }
+ const variant=validPair(),offer={...selected,variants:[variant]};
  const auto=status.withFlightPair(offer,0,true),manual=status.withFlightPair(auto,0);
  assert.equal(status.cardFlightStatus(auto),'Рейсы в расчёте');
  assert.equal(status.cardFlightStatus(manual),'Рейсы выбраны');
+ assert.equal(status.flightSelectionHeading(manual,variant),'Перелёт выбран');
+ const midnight={...variant.forward[0],arrival:{time:'00:00'}},placeholder={...midnight,number:'SU000'};
+ assert.equal(status.cardFlightStatus({...manual,variants:[{...variant,forward:[midnight]}]}),'Рейсы выбраны');
+ for(const change of [{forward:[placeholder]},{backward:[{...placeholder,number:'SU 000'}]},{forward:[...variant.forward,placeholder]},
+  {forward:[null]},{forward:[{}]},{backward:[{...midnight,number:''}]},{forward:[{...midnight,departure:{}}]},
+  {backward:[{...midnight,arrival:{time:'25:00'}}]},{backward:[]}]){
+  const pair={...variant,...change};
+  for(const current of [auto,manual]){
+   assert.equal(status.cardFlightStatus({...current,variants:[pair]}),'Перелёт уточняется');
+   assert.equal(status.flightSelectionHeading(current,pair),'Перелёт уточняется');
+  }
+ }
  assert.equal(status.cardFlightStatus({...selected,savedFlightText:'Рейс уточнит менеджер'}),'Рейс уточнит менеджер');
  for(const patch of [{cached:true},{flightsLoading:true},{priceAcceptancePending:true},{quoteError:true},{tour:{expiresAt:1}},{flightChoiceId:null},{variants:[{...variant,backward:[]}]}]){
   assert.equal(status.cardFlightStatus({...manual,...patch,savedFlightText:'10:00–14:00'}),'Перелёт уточняется');
  }
- const direct={...selected,provider:'anex'},result={state:'quote_verified',expiresAt:Date.now()/1000+3600,finalPriceVerified:true,finalPrice:{amount:selected.total,currency:'RUB'},choice:{choiceRef:'pair',legs:[{},{}]}};
- const quote={type:'anex-quote',choice:'pair',result};
+ // Direct provider listings intentionally disable the Tourvisor selection path.
+ const direct={...selected,total:121000,quoteListingTotal:121000,provider:'anex',raw:{anexKind:'concrete',anexSessionCurrent:true,selectionEnabled:false}};
+ const result={state:'quote_verified',expiresAt:Math.floor(Date.now()/1000)+3600,finalPriceVerified:true,finalPrice:{amount:'135678.90',currency:'RUB'},choice:{choiceRef:'pair',legs:[{},{}]}};
+ const quote={type:'anex-quote',offer:direct,choice:'pair',result};
+ status.selectedOffer=direct;status.state.search=search;status.sameSelectedTourConditions=(a,b)=>a.key===b.key;
  status.retainedProviderView=()=>quote;
- assert.equal(status.cardFlightStatus(direct),'Рейсы в расчёте');
- assert.equal(status.cardFlightStatus({...direct,total:selected.total+1}),'Перелёт уточняется');
- for(const patch of [{choice:'other'},{sealed:true},{pending:true},{priceExpired:true},{result:{...result,expiresAt:1}}]){
+ const price=status.retainedSelectionPrice(direct);
+ assert.equal(price.total,135678.9);
+ assert.equal(status.cardFlightStatus(direct,price),'Рейсы в расчёте');
+ assert.equal(status.retainedSelectionPrice({...direct,total:direct.total+1}),null);
+ assert.equal(status.retainedSelectionPrice({...direct,raw:{...direct.raw}}),null);
+ for(const patch of [{choice:'other'},{sealed:true},{pending:true},{editing:true,choice:'new'},{error:'retry'},{result:{...result,expiresAt:null}},
+  {result:{...result,finalPriceVerified:false}},{result:{...result,choice:{...result.choice,legs:[{}]}}},
+  {result:{...result,finalPrice:{amount:'135678.90',currency:'EUR'}}},{result:{...result,repricing:{enabled:true}}}]){
   status.retainedProviderView=()=>({...quote,...patch});
-  assert.equal(status.cardFlightStatus(direct),'Перелёт уточняется');
+  assert.equal(status.retainedSelectionPrice(direct),null);
+ }
+ for(const patch of [{priceExpired:true},{result:{...result,expiresAt:1}}]){
+  status.retainedProviderView=()=>({...quote,...patch});
+  const expired=status.retainedSelectionPrice(direct);
+  assert(expired.expired);assert.equal(status.cardFlightStatus(direct,expired),'Перелёт уточняется');
  }
  const current=selectionDOM(source),reference=selectionDOM(previous),initial=JSON.stringify(items);
  try{

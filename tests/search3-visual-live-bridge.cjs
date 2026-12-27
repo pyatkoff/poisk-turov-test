@@ -75,7 +75,7 @@ function modalViewportRegressions(){
 }
 function approvedPriceOriginRegressions(){
  const app=source('visual-search/app.js'),a=app.indexOf('function quotePriceChangeHTML('),b=app.indexOf('function chosenStayHTML(',a);
- assert(a>0&&b>a);const code=app.slice(a,b),box=new JSDOM('',{runScripts:'outside-only'}),win=box.window;
+ assert(a>0&&b>a);const code=app.slice(app.indexOf('function tourvisorFlightUncertain('),app.indexOf('function cardFlightStatus('))+app.slice(a,b),box=new JSDOM('',{runScripts:'outside-only'}),win=box.window;
  win.eval(`const data={amount:v=>typeof v==='number'&&Number.isFinite(v)&&v>0?v:null};const money=v=>String(v);const flightPairFor=o=>o.flightChoiceId===0?o.variants?.[0]:null;${code}\nwindow.priceOrigin=quotePriceChangeHTML;window.applicationBreakdown=applicationPriceBreakdownHTML;window.estimateBreakdown=anexEstimateBreakdownHTML;`);
  const offer={quoteListingTotal:186400,tour:{price:195400},total:196700,flightChoiceId:0,variants:[{}]},render=(extra={},checked)=>checked===undefined?win.priceOrigin({...offer,...extra}):win.priceOrigin({...offer,...extra},false,checked);
  const both=render();for(const n of [186400,195400,196700])assert(both.includes(n));assert.match(both,/Цена с выбранным перелётом/);

@@ -334,6 +334,41 @@ const server=http.createServer((req,res)=>{
     }
     await rooms.first().evaluate(room=>room.scrollIntoView({block:'start',behavior:'instant'}));
     await shot('snapshot-balcony-room-comparison');
+    // Same visible room, stay, operator and meals. The archive has no tariff
+    // details, so the exact price gap must not be attributed to a flight or fee.
+    snapshot.search='scenario=snapshot&searched=1&hotels=937';
+    await page.goto(snapshot.href);
+    await page.locator('#hotel-937 [data-action="all-offers"]').click();
+    const offers=page.locator('#all-offers-list .grouped-offer');
+    await offers.nth(2).waitFor();
+    assert.equal(await offers.count(),3);
+    assert.equal(await page.locator('#modal-title').innerText(),'MANASPARK DELUXE HOTEL');
+    assert.doesNotMatch(await page.locator('.offer-list-context').innerText(),/MANASPARK/);
+    assert(await page.locator('#offer-filter-summary').evaluate(el=>el.getBoundingClientRect().height<=1),'the filter label no longer floats below its disclosure');
+    const exactKeys=await offers.evaluateAll(rows=>rows.map(el=>el.dataset.offerKey));
+    assert.equal(new Set(exactKeys).size,3);
+    const prices=async()=>offers.locator('.offer-price > strong').evaluateAll(nodes=>nodes.map(el=>Number(el.textContent.replace(/\D/g,''))));
+    assert.deepEqual(await prices(),[179990,202218,222533]);
+    const difference=offers.locator('.offer-price-difference');
+    assert.equal(await difference.count(),1);
+    assert.match(await offers.nth(2).locator('.offer-price-difference').innerText(),/На 20\s315 ₽ дороже варианта за 202\s218 ₽\.\s*Причина разницы не указана\./);
+    await shot('snapshot-same-stay-offers');
+    await page.locator('.offer-filter-disclosure>summary').click();
+    await page.locator('#offer-room').selectOption('STANDARD ROOM');
+    assert.deepEqual(await prices(),[202218,222533]);
+    assert.equal(await difference.count(),1);
+    for(const [index,price] of [202218,222533].entries()){
+     const row=offers.nth(index);
+     assert.equal(await row.getAttribute('data-offer-key'),exactKeys[index+1]);
+     await row.getByRole('button',{name:/Смотреть тур/}).click();
+     assert.equal(Number((await page.locator('#detail-total').innerText()).replace(/\D/g,'')),price);
+     assert.equal(await page.locator('#modal').getAttribute('data-offer-key'),exactKeys[index+1]);
+     await page.locator('#modal-back').click();
+     await page.locator('#all-offers-list .is-selected').waitFor();
+     assert.equal(await page.locator('#all-offers-list .is-selected').getAttribute('data-offer-key'),exactKeys[index+1]);
+     assert.deepEqual(await prices(),[202218,222533]);
+     assert.equal(await difference.count(),1);
+    }
    }
    // Verify the real retained long-name corpus separately from the mixed demo journey.
    await page.goto(`http://127.0.0.1:${server.address().port}${base}visual-search/?scenario=snapshot&searched=1`);await page.waitForFunction(()=>document.querySelector('#results-summary')?.textContent.includes('1047'));await page.evaluate(()=>document.fonts.ready);

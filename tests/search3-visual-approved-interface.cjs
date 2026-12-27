@@ -84,7 +84,11 @@ async function run(width,monthRange=null){
  // Exact offers are independent, sorted cards, and return retains the same choice.
  click('#cards [data-action="all-offers"][data-id="3678"]');
  const rows=[...d.querySelectorAll('#all-offers-list .grouped-offer')];assert.equal(rows.length,2);
- assert.equal(d.querySelector('#all-offers-list [data-action="offer-group"]'),null);assert.equal(rows[0].querySelector('.primary').textContent.trim(),'Выбрать тур');assert.match($('#modal-body .offer-list-context').textContent,/RIA SUITES HOTEL/);
+ assert.equal(d.querySelector('#all-offers-list [data-action="offer-group"]'),null);
+ assert.equal(rows[0].querySelector('.primary').textContent.trim(),'Смотреть тур','the offline archive cannot book a tour');
+ assert.equal($('#modal-title').textContent,'RIA SUITES HOTEL');
+ assert.doesNotMatch($('#modal-body .offer-list-context').textContent,/RIA SUITES HOTEL/);
+ assert.match($('#modal-body .offer-list-context').textContent,/Период вылета.*1 окт.*7 окт.*7 ночей.*2 взр/);
  for(const row of rows){assert.match(row.textContent,/Завтраки/);assert.match(row.textContent,/Standard/);assert.equal(row.hidden,false);}
  const chosen=rows.find(row=>row.getAttribute('aria-label').includes('FUN&SUN')),key=chosen.dataset.offerKey;
  const assertChosenTotal=()=>{

@@ -200,7 +200,7 @@ function roomOfferChoiceHTML(o,{common={},sharedDemoNote='',minimum=null,priceIn
   <div class="hotel-room-price" ${selected?'hidden':''}>
    <strong>${price}</strong>${common.party?'':`<small class="room-offer-party">${esc(guestsText(o))}</small>`}
    <button type="button" class="${selected?'secondary':'primary'}" data-action="select-hotel-offer" data-key="${key}" aria-pressed="${selected}" aria-label="Проверить цену: ${description}">${selected?'✓ Ваш выбранный тур':'Проверить цену'}</button>
-   ${roomPriceDifferenceHTML(priceInfo.total,minimum)}
+   ${roomPriceDifferenceHTML(priceInfo.total,minimum,priceInfo.comparison)}
    ${note&&note!==sharedDemoNote?`<small class="room-offer-price-status">${esc(note)}</small>`:''}
   </div></div>`;
 }
@@ -215,22 +215,27 @@ function roomOfferPrice(listing){
   (current.quoteListingTotal||current.total)!==listing.total)return price;
  if(current.pricePending)return {...price,pending:true,basis:null};
  if(current.loading||current.flightsLoading||current.quoteError)return {...price,basis:null};
- if(['anex','andromeda'].includes(current.provider))return {...price,basis:null};
+ if(['anex','andromeda'].includes(current.provider)){
+  const retained=context.retainedSelectionPrice(listing);
+  return {...price,...retained,basis:null,pending:!!retained?.expired};
+ }
  const note=selectedPriceStatus(current);
  // A recorded or demonstration amount stays on the same basis after choosing its flight.
  const offline=current.provider==='recorded'||current.provider==='fixture'&&!current.raw?.prototypeConditions;
  const basis=offline||!current.tour?price.basis:note;
  return {total:current.total,note,basis:current.priceAcceptancePending?null:basis};
 }
-function roomPriceDifference(total,minimum){
+function roomPriceDifference(total,minimum,comparison){
+ if(comparison?.difference>0)return `На ${money(comparison.difference)} дороже варианта за ${money(comparison.minimum)}. Причина разницы не указана.`;
  return minimum!=null&&total>minimum?`На ${money(total-minimum)} выше минимума`:'';
 }
-function roomPriceDifferenceHTML(total,minimum){
- const text=roomPriceDifference(total,minimum);
+function roomPriceDifferenceHTML(total,minimum,comparison){
+ const text=roomPriceDifference(total,minimum,comparison);
  return text?`<small class="room-price-difference">${text}</small>`:'';
 }
 function roomPriceComparison(offers){
- const prices=new Map(offers.map(o=>[o.key,{...roomOfferPrice(o),offer:o}]));
+ const comparisons=context.offerPriceComparisons(offers);
+ const prices=new Map(offers.map(o=>[o.key,{...roomOfferPrice(o),offer:o,comparison:comparisons.get(o.key)}]));
  const first=offers[0],partyAges=JSON.stringify(first?.ages),basis=prices.get(first?.key)?.basis;
  const comparable=offers.length>1&&basis!=null&&offers.every(o=>{
   const price=prices.get(o.key);
@@ -271,7 +276,7 @@ function syncRoomPriceComparison(cards,offers,comparison=roomPriceComparison(off
    if(details.getAttribute('aria-label')!=='Подробности тура: '+description)details.setAttribute('aria-label','Подробности тура: '+description);
    if(choose.getAttribute('aria-label')!=='Проверить цену: '+description)choose.setAttribute('aria-label','Проверить цену: '+description);
    updatePriceNote(panel,'room-offer-price-status',price.note===sharedDemoNote?'':price.note);
-   updatePriceNote(panel,'room-price-difference',roomPriceDifference(price.total,minimum),panel.querySelector('.room-offer-price-status'));
+   updatePriceNote(panel,'room-price-difference',roomPriceDifference(price.total,minimum,price.comparison),panel.querySelector('.room-offer-price-status'));
   }
   const group=card.querySelector('.room-overview-bottom');
   if(group){
@@ -380,8 +385,7 @@ function openHotelDetails(id,roomState={}){
  const offers=hotelOffers(h),meals=[...new Set(offers.map(o=>o.meal))];
  mountedProfile=hotelProfileHTML(h);
  $('#modal-body').innerHTML=`${mountedProfile}
- <section class="hotel-room-section" aria-labelledby="hotel-rooms-heading"><h3 id="hotel-rooms-heading" class="detail-section-title hotel-section-anchor" tabindex="-1">Номера и питание</h3><p class="hotel-room-context">${departureScopeText()} · ${durationText()} · ${guestsText()}</p>
- ${offers.length&&window.V2_CONFIG?.search3ContactMode==='messenger-only'?'<p class="hotel-room-context">После проверки цены можно выбрать способ связи. Заявка автоматически не отправляется.</p>':''}
+ <section class="hotel-room-section" aria-labelledby="hotel-rooms-heading"><h3 id="hotel-rooms-heading" class="detail-section-title hotel-section-anchor" tabindex="-1">Номера и питание</h3><p class="hotel-room-context">${departureScopeText()} · ${durationText()} · ${guestsText()}</p>${offers.length&&window.V2_CONFIG?.search3ContactMode==='messenger-only'?'<p class="hotel-room-context">После проверки цены можно выбрать способ связи. Заявка автоматически не отправляется.</p>':''}
  ${meals.length>1&&offers.length>2?`<label class="hotel-room-meal-filter">Питание в туре<select id="hotel-room-meal" data-id="${h.id}"><option value="">Любое питание</option>${meals.map(meal=>`<option value="${esc(meal)}">${esc(displayMealLabel({meal}))}</option>`).join('')}</select></label>`:''}
  <p id="hotel-room-count" class="hotel-room-count" role="status" aria-live="polite"></p>${typeof data?.readRoomLayouts==='function'?'<div class="room-layout-controls" hidden><button class="secondary" type="button">Показать планировки</button><span role="status" tabindex="-1" hidden></span></div>':''}<div class="hotel-room-cards"></div></section>`;
  const layoutControl=$('.room-layout-controls button');

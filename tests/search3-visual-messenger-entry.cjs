@@ -36,6 +36,14 @@ function setup(route,{tv=false,manager=false,publicMode=false,review=false}={}){
   return {ctx,window,data,input,calls,navigation,expiryDeadlines,observation:()=>observation,buttons,submit,phoneInput,nodes,scope,modal,body,retained,test:ctx.test,settled:()=>spin(()=>buttons.every(b=>!b.disabled))};
 }
 const tests=[];const test=(name,fn)=>tests.push({name,fn});
+test('The final step keeps the contact label throughout search, price and contact screens',()=>{
+  const steps=app.slice(app.indexOf('function selectionStepsHTML('),app.indexOf('const startDay=data.clockStart'));
+  for(const [config,label] of [[{},'Заявка'],[{search3ContactMode:'messenger-only'},'Связь'],[{search3MessengerEnabled:true},'Связь']]){
+    const render=vm.runInNewContext(steps+';selectionStepsHTML',{window:{V2_CONFIG:config},esc:String});
+    for(const i of [0,1,2])assert.ok(render(i).endsWith('</span>'+label+'</li></ol>'));
+    assert.ok(render(2,{flightDeferred:true}).includes('Перелёт позже'));
+  }
+});
 test('Actual config enables only the explicitly marked original NEXT live entry',async()=>{
   const config=fs.readFileSync(path.resolve(__dirname,'../v2/prototype-search/config.js'),'utf8');
   const index=fs.readFileSync(path.resolve(__dirname,'../v2/visual-search/entry-v1.php'),'utf8');
@@ -68,7 +76,8 @@ test('Contact recap distinguishes the unchanged tour quote, fuel status and the 
   data.amount=value=>value||null;
   data.fuel=tour=>tour?.fuelCharge??null;
   ctx.money=value=>value+' ₽';
-  vm.runInContext(app.slice(app.indexOf('function fuelAmount('),app.indexOf('function fuelText('))+
+  vm.runInContext(app.slice(app.indexOf('function tourvisorFlightUncertain('),app.indexOf('function cardFlightStatus('))+
+    app.slice(app.indexOf('function fuelAmount('),app.indexOf('function fuelText('))+
     app.slice(app.indexOf('function applicationCostHTML('),app.indexOf('function anexEstimateBreakdownHTML(')),ctx);
   const offer={provider:'tourvisor',quoteListingTotal:120000,total:120000,tour:{price:120000,fuelCharge:0},flightChoiceId:null};
   const render=patch=>ctx.applicationPriceBreakdownHTML({...offer,...patch});
@@ -80,7 +89,14 @@ test('Contact recap distinguishes the unchanged tour quote, fuel status and the 
   assert.match(render({tour:{price:120000,fuelCharge:4000}}),/Топливный сбор включён/);
   assert.match(render({tour:{price:120000,fuelCharge:130000}}),/Неизвестно, входит ли топливный сбор/);
   assert.match(render({quoteListingTotal:118000}),/Цена изменилась после проверки/);
-  assert.match(render({flightChoiceId:'0',variants:[{price:120000}]}),/Цена с выбранным перелётом/);
+  const leg={number:'SU123',departure:{time:'00:00'},arrival:{time:'04:05'}};
+  const pair={price:120000,forward:[leg],backward:[{...leg,number:'SU124'}]};
+  assert.match(render({flightChoiceId:'0',variants:[pair]}),/Цена с выбранным перелётом/);
+  for(const forward of [[],[{...leg,number:'SU000',arrival:{time:'00:00'}}]]){
+    const pending=render({flightChoiceId:'0',total:133500.5,variants:[{...pair,forward,price:133500.5}]});
+    assert.match(pending,/Перелёт уточняется/);assert.doesNotMatch(pending,/выбран/i);
+    assert.match(pending,/\+13500\.5 ₽/);assert.match(pending,/133500\.5 ₽/);
+  }
   for(const patch of [{cached:true},{provider:'recorded'},{pricePending:true},{quoteError:'failed'},{quoteListingTotal:null},{total:119000},{tour:{price:120000,currency:'USD'}}]){
     assert.equal(render(patch),'');
   }
@@ -280,6 +296,7 @@ function contactFlightSetup(){
  vm.runInContext(app.split('\n').filter(line=>line.startsWith('const searchKey=')||line.startsWith('function sameSelectedTourConditions(')).join('\n')+'\n'+
   part('function hotelOfferCheckActive(', 'async function quoteSelectedOffer(')+
   part('async function loadRealFlights(', 'async function openLeadWithQuote(')+
+  part('function tourvisorFlightUncertain(', 'function cardFlightStatus(')+
   part('function contactFlightSummaryHTML(', 'function openLeadPreview('),x.ctx);
  return {...x,gate,opened,painted,overview,listing,flightCalls:()=>flightCalls,removeOverview:()=>overviewPresent=false};
 }

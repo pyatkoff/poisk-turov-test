@@ -112,7 +112,8 @@ console.log(`PASS offer rendering: ${actual.length} states, approved presentatio
 // The real transport is never called; stale replies must not replace a new tour.
 async function flightRecovery(){
  const checkSource=process.env.SEARCH3_FLIGHT_RECOVERY_SOURCE?fs.readFileSync(process.env.SEARCH3_FLIGHT_RECOVERY_SOURCE,'utf8'):source;
- const summary=checkSource.slice(checkSource.indexOf('function flightSummaryHTML('),checkSource.indexOf('async function quoteSelectedOffer('));
+ const summary=checkSource.slice(checkSource.indexOf('function tourvisorFlightUncertain('),checkSource.indexOf('function cardFlightStatus('))+
+  checkSource.slice(checkSource.indexOf('function flightSummaryHTML('),checkSource.indexOf('async function quoteSelectedOffer('));
  const loading=checkSource.slice(checkSource.indexOf('async function openOffer('),checkSource.indexOf('function leadReadyOffer('));
  function setup(){
   let resolve,reject;const response=new Promise((a,b)=>{resolve=a;reject=b;}),events=[],modal={open:true};
