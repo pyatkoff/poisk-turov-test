@@ -568,13 +568,19 @@ esac
     def test_production_keeps_its_event_and_successful_validation_gate(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
         production = source.split('\n  collect-production:\n', 1)[1].split('\n    steps:\n', 1)[0]
-        self.assertIn("github.event_name == 'schedule' && needs.validate.outputs.schedule_window == 'true'",production)
+        self.assertNotIn("github.event_name == 'schedule'",production)
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 != ''",production)
-        self.assertIn("github.event_name == 'workflow_run'",production)
+        self.assertNotIn("github.event_name == 'workflow_run'",production)
         self.assertIn("github.run_attempt == '1'",production)
         self.assertIn('\n    needs: [validate, price-minima]\n', production)
         self.assertIn("needs.validate.result == 'success'", production)
-        self.assertIn("github.event_name == 'workflow_run' && needs.price-minima.result == 'success'", production)
+        self.assertNotIn("github.event_name == 'workflow_run' && needs.price-minima.result == 'success'", production)
+        top = source.split("\njobs:\n", 1)[0]
+        self.assertNotIn("\n  workflow_run:", top)
+        self.assertIn("    - cron: '7 * * * *'", top)
+        self.assertIn("  workflow_dispatch:", top)
+        hint=workflow_step('Check scheduled PRICE window before joining the publisher queue')
+        self.assertIn("if: ${{ false }}", hint)
         self.assertIn("needs.price-minima.outputs.snapshot", production)
         calculator = source.split('\n  price-minima:\n',1)[1].split('\n  price-calculation:\n',1)[0]
         self.assertIn('group: anytour-price-minima', calculator)
@@ -650,14 +656,9 @@ esac
         self.assertNotIn('top500-daily-collector-v1.php', fallback)
         self.assertNotIn('scp ', fallback)
 
-    def test_exact_native_observer_can_enter_the_existing_writer_without_a_second_collection(self):
+    def test_native_observer_remains_read_only_and_historical_parser_is_retained(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        trigger = source.split('\n  workflow_run:\n', 1)[1].split('\n  workflow_dispatch:\n', 1)[0]
-        self.assertIn('      - Read TOP500 due time and the next native receipt for PRICE', trigger)
-        self.assertIn('      - Read TOP500 native receipt at 21:15 MSK for PRICE', trigger)
-        self.assertIn('      - Read TOP500 native receipt at 22:45 MSK for PRICE', trigger)
-        self.assertIn('      - Read TOP500 native receipt for PRICE', trigger)
-        self.assertIn('    types: [completed]', trigger)
+        self.assertNotIn('\n  workflow_run:\n', source.split('\njobs:\n', 1)[0])
         registered = (ROOT / '.github/workflows/price-native-observer-2115.yml').read_text()
         self.assertIn('name: Read TOP500 native receipt for PRICE\n', registered)
         self.assertIn("  push:\n    branches: ['ops/price-hook-reviewed-pass-20261117']", registered)
