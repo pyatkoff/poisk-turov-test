@@ -10,8 +10,8 @@ YIELD={'top500-daily-collector-v1.php':'fb3643a57bef78dfc921900abf2267646f62c064
 SCOUT={'top500-daily-collector-v1.php':'f4b72414a7d7026417f10b7b4ef739706a81e1610d168efc4868abf99fe7dcfa'}
 REFERENCE={'top500-daily-collector-v1.php':'51ae3aff4350fc8dfaf955b96d9fe31281586775122ffc855c8d0d40fafc97c6'}
 FOCUS={'top500-daily-collector-v1.php':'82a1cadeacc18aacfd8bba39b2f09dfbcec08a4c68f18d59295d0891bdb15f1a'}
-NEW={'top500-daily-collector-v1.php':'2aadaf16c0b88a2c0328045601f31dd42440a171bd53f70d1c913b5dc16a92ac'}
-BUNDLE='61a2d523e772635e0f1551b776f0106fd0686a4bb1d64ad1678fa11f55b3cb61'
+NEW={'top500-daily-collector-v1.php':'9f1753ba4d8a98e055d1cdb6e59fb0d1925224f7004b8e38704083430d069a4b'}
+BUNDLE='1d4693b2615ec227416c35489b02a0abca2d42ebd20126140aa915e0cd7f5ff7'
 sha=lambda x:hashlib.sha256(x).hexdigest()
 class FocusShadow(unittest.TestCase):
  def test_exact_one_file(self):
