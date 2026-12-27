@@ -1,0 +1,172 @@
+name: Install independent READY writer and separate verification CLI
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-independent-ready-publisher-install-20261227.yml']
+permissions:
+  contents: read
+  issues: read
+  actions: read
+concurrency:
+  group: anytour-price-publication
+  cancel-in-progress: false
+  queue: max
+jobs:
+  install:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'dd6db86a2dd44f4b084cf8f24e9c0a14773c1925'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Fetch exact merged PRICE source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: f162b550f8f4447fd188e7163ba16cf45ccd85dd
+          persist-credentials: false
+      - name: Check exact accepted primary and PRICE source, successful CI and natural READY proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=pyatkoff/poisk-turov-test; max=pyatkoff/max-search-bot
+          main=9923b0c03bdc5817bab0e03d54c4a5a5eed41775
+          test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$main"
+          gh api "repos/$repo/pulls/5671" | jq -e --arg sha "$main" '.merged==true and .merge_commit_sha==$sha and .head.sha=="f87398a25295e7d9d443aa56b7065fdc9272c93e"' >/dev/null
+          gh api "repos/$max/pulls/2280" | jq -e '.merged==true and .merge_commit_sha=="8820ac759253b7bda402a6556196be7118aa3916" and .head.sha=="f162b550f8f4447fd188e7163ba16cf45ccd85dd" and .base.ref=="review/price-expiry-cutoff-20261221"' >/dev/null
+          test "$(git rev-parse HEAD)" = f162b550f8f4447fd188e7163ba16cf45ccd85dd
+          gh api "repos/$repo/actions/runs/52040983079" | jq -e --arg sha "$main" '.head_sha==$sha and .head_branch=="main" and .event=="push" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
+          gh api "repos/$repo/actions/jobs/160909391877" | jq -e --arg sha "$main" '.head_sha==$sha and .run_id==52040983079 and .name=="validate" and .run_attempt==1 and .conclusion=="success"' >/dev/null
+          gh api "repos/$repo/actions/runs/52040983107" | jq -e --arg sha "$main" '.head_sha==$sha and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "repos/$repo/actions/jobs/160909625512" | jq -e '.head_sha=="dd6db86a2dd44f4b084cf8f24e9c0a14773c1925" and .run_id==52041055687 and .name=="read" and .run_attempt==1 and .conclusion=="success"' >/dev/null
+          test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$main"
+      - name: Stage and lint the exact reviewed publisher and the existing cursor-reader prefix
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          bundle="$RUNNER_TEMP/monitor-price-hook.php"
+          python3 tools/direct_demand/operations/build-monitor-price-hook.py "$bundle"
+          php -l "$bundle"
+          test "$(sha256sum "$bundle" | cut -d' ' -f1)" = 96b271c3d932f2ab2fe3cfad2cfb76aa3df5cb7672c553fbab98347635e15ddf
+          cat > "$RUNNER_TEMP/price-vitrine-install-body.php" <<'INSTALL_BODY'
+          <?php
+          declare(strict_types=1);
+          // Appended to the exact approved exact identical verified history validator prefix.
+          function priceInstallNeed(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function priceInstallNamed(string $path):array{
+              clearstatcache(true,$path);$s=lstat($path);priceInstallNeed(realpath($path)===$path&&!is_link($path)&&is_file($path)&&is_array($s),'file_identity');return $s;
+          }
+          function priceInstallLock(string $path,int $mode=LOCK_EX){$s=priceInstallNamed($path);$f=fopen($path,'rb');priceInstallNeed(is_resource($f)&&flock($f,$mode|LOCK_NB),'release_busy');$o=fstat($f);priceInstallNeed($s['ino']===$o['ino']&&$s['dev']===$o['dev'],'lock_identity');return $f;}
+          function priceInstallGit(array $args):string{$out=[];$code=0;exec('GIT_OPTIONAL_LOCKS=0 git -c core.fsmonitor=false -c core.untrackedCache=false '.implode(' ',array_map('escapeshellarg',$args)).' 2>/dev/null',$out,$code);priceInstallNeed($code===0,'app_git');return implode("\n",$out);}
+          function priceInstallRuntime(string $app,array $extra):string{
+              priceInstallNeed(realpath($app)===$app&&chdir($app),'app_path');$head=priceInstallGit(['rev-parse','HEAD']);
+              priceInstallNeed(preg_match('/\A[a-f0-9]{40}\z/D',$head)===1&&priceInstallGit(['status','--porcelain','--untracked-files=no'])==='','app_changed');
+              priceInstallGit(['merge-base','--is-ancestor',HOOK_ACCEPTED_BASE,'HEAD']);
+              $pins=json_decode(base64_decode(HOOK_RUNTIME_PINS_B64,true),true,32,JSON_THROW_ON_ERROR);priceInstallNeed(count($pins)===23,'pin_count');
+              $hashes=explode("\n",priceInstallGit(array_merge(['hash-object','--'],array_keys($pins))));priceInstallNeed(count($hashes)===23,'pin_count');
+              foreach(array_keys($pins) as $i=>$name)priceInstallNeed(monitor_price_surface_blob(true,$name,$pins[$name],$hashes[$i]),'app_pin_changed');
+              $promoted=['services/PromotedHotelPriceWriter.php'=>'3f0eab4a96af1396bf45b4df6174c9514f9d4537','tools/prepare_promoted_hotel_prices.py'=>'15c9e8fd248d46ffe1c84a5bb28d0ef4c2e331ea','config/promoted_hotel_price_targets.json'=>'f8872646c7304d74ebf0fe6bcf4fe5f9698ee093'];
+              foreach($promoted as $name=>$pin)priceInstallNeed(priceInstallGit(['hash-object','--',$name])===$pin,'promoted_pin_changed');
+              foreach($extra as $name=>[$pin,$sha,$size]){$path=$app.'/'.$name;priceInstallNamed($path);priceInstallNeed(filesize($path)===$size&&hash_file('sha256',$path)===$sha&&priceInstallGit(['hash-object','--',$name])===$pin,'publisher_pin_changed');}
+              return $head;
+          }
+          function priceInstallVitrine(string $encoded,array $extra):void{
+              $base='/var/www/anytoour/data';$data=$base.'/www/anytoour.ru/data';$app=$base.'/www/app.anytoour.ru';$path=$data.'/monitor-price-hook.php';$ops=$base.'/channel-post-operations';$journalPath=$ops.'/monitor-price-after-collection-v1.jsonl';
+              $old='9f657b58bff7381068003a830997b404d7bc543d63cc3eb1bfcdea44ef51492b';$new='96b271c3d932f2ab2fe3cfad2cfb76aa3df5cb7672c553fbab98347635e15ddf';$prefix='9815b0799b1e4890ec7dc8563440d0f2baeff1e14b9f839c58a270ca65825407';
+              $bundle=base64_decode($encoded,true);priceInstallNeed(is_string($bundle)&&strlen($bundle)<=2000000&&hash('sha256',$bundle)===$new,'candidate_invalid');
+              priceInstallNeed(strpos($bundle,'function monitor_hook_prepare_history(')===958581&&hash('sha256',substr($bundle,0,958581))==='9815b0799b1e4890ec7dc8563440d0f2baeff1e14b9f839c58a270ca65825407','new_reader_changed');
+              $oldStat=priceInstallNamed($path);$oldBundle=file_get_contents($path,false,null,0,2000001);priceInstallNeed(is_string($oldBundle)&&hash('sha256',$oldBundle)===$old&&strpos($oldBundle,'function monitor_hook_prepare_history(')===958581&&hash('sha256',substr($oldBundle,0,958581))===$prefix,'installed_reader_changed');
+              priceInstallNeed(hash_file('sha256',$data.'/hotel-price-timer-v1.php')==='0c37ae4ef5bc816923b9a09f4cbf990118427c1c3ec62d18f7e6a0689dd55e3a','timer_changed');
+              $beforeApp=priceInstallRuntime($app,$extra);
+              // This is a publisher code-only release. The collector's timer
+              // and SQL lock are intentionally not acquired or interpreted.
+              $warm=priceInstallLock($base.'/hotel-price-monitor/journal-prepare.lock');
+              $dbFile=$data.'/db-v1.php';priceInstallNamed($dbFile);require_once $dbFile;$db=v2_data_db();
+              $journal=null;$feedLocks=[];$feedHashes=[];$stage=null;$cacheBackup=null;$cacheChanged=false;$installed=false;
+              try{
+                  $journal=priceInstallLock($journalPath);$s=fstat($journal);priceInstallNeed($s['size']===72742278194,'journal_changed');
+                  $start=max(0,$s['size']-4194304);fseek($journal,$start);$raw=stream_get_contents($journal,4194304);
+                  priceInstallNeed(is_string($raw)&&strlen($raw)===$s['size']-$start&&str_ends_with($raw,"\n"),'journal_tail');$prev=strrpos(substr($raw,0,-1),"\n");priceInstallNeed($prev!==false,'journal_tail');$last=substr($raw,$prev+1);
+                  priceInstallNeed(hash('sha256',$last)==='2a690eaeda8a8e4b630a94a43a31761e704523ccbd1d2e751f1d6d7a2082d5c4','journal_preflight_changed');
+                  $state=json_decode($last,true,64,JSON_THROW_ON_ERROR);$cycle=$state['nightly_cycle']??[];
+                  priceInstallNeed(($cycle['state']??null)==='completed'&&($cycle['native_receipt_sha256']??null)==='7233868e74273fafcd36c8b5c1aa612f8482386fd7ae1d7d75a860668eccee7b'
+                      &&($state['pending']??null)===null&&!isset($state['feed_batch'])&&!isset($state['xml_pending'])&&count($state['telegram_pending']??[])===7&&count($state['telegram_verify']??[])===0,'journal_terminal_changed');
+                  // Prove the existing fully validated cursor under exactly the old hash.
+                  // The exact old/new complete history-validator prefixes are byte-identical; no replay.
+                  $generation=monitor_hook_journal_generation($journal,$journalPath);priceInstallNeed(is_string($generation),'journal_generation');
+                  $history=monitor_hook_prepared_history($journal,$journalPath,$old,$cursor);
+                  priceInstallNeed(is_array($history)&&is_array($cursor)&&($history['state']??null)===$state&&($history['pin']['bytes']??null)===$s['size']&&($history['trailing_blank_lines']??null)===0,'old_cursor_not_ready');
+                  foreach(['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'] as $name){$file=$app.'/feed/'.$name;$feedLocks[$name]=priceInstallLock($file,LOCK_SH);$feedHashes[$name]=hash_file('sha256',$file);}
+                  $v=$db->query('SELECT v.generation_sha256,v.source_epoch,v.expected_hotels,v.offered,v.unread,v.state FROM hotel_price_minima_versions_v2 v JOIN hotel_price_minima_head_v2 h ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1')->fetch(PDO::FETCH_ASSOC);
+                  priceInstallNeed(is_array($v)&&$v['state']==='ready'&&(int)$v['expected_hotels']===1589&&(int)$v['offered']>0&&(int)$v['source_epoch']>=1798329602&&time()-(int)$v['source_epoch']<900,'vitrine_not_ready');
+                  $vroot=$base.'/hotel-price-minima-v2';$marker=$vroot.'/.installed.json';priceInstallNamed($marker);$meta=json_decode(file_get_contents($marker),true,8,JSON_THROW_ON_ERROR);
+                  priceInstallNeed(($meta['bundle']??null)==='780264935c9bc40735f2b8e6fe76a70d49346c8805c15f950f1a43c5b6b9521e'&&($meta['files']['hotel-price-minima-store-v2.php']??null)==='a94357b588825d2fd1f2dab7c6ae34dcdf837a45992f8c81ae8e2fdc7b9473e3','vitrine_package_changed');
+                  foreach($meta['files'] as $name=>$hash){priceInstallNamed($vroot.'/'.$name);priceInstallNeed(hash_file('sha256',$vroot.'/'.$name)===$hash,'vitrine_file_changed');}
+                  priceInstallNeed(priceInstallRuntime($app,$extra)===$beforeApp&&monitor_hook_journal_generation($journal,$journalPath)===$generation,'release_context_changed');
+                  // Both prior artifacts retained privately before replacing either.
+                  $cache=$journalPath.'.prepared-v1.json';$cacheStat=priceInstallNamed($cache);$cacheRaw=file_get_contents($cache,false,null,0,16000001);priceInstallNeed(is_string($cacheRaw)&&strlen($cacheRaw)===$cacheStat['size']&&strlen($cacheRaw)<=16000000,'cache_unreadable');
+                  $backup=$ops.'/before-vitrine-publisher-'.$new;priceInstallNeed(!file_exists($backup)&&mkdir($backup,0700),'release_already_attempted');
+                  $oldPath=$backup.'/monitor-price-hook.php';$cacheBackup=$backup.'/prepared-v1.json';
+                  priceInstallNeed(file_put_contents($oldPath,$oldBundle)===strlen($oldBundle)&&chmod($oldPath,0600)&&hash_file('sha256',$oldPath)===$old
+                      &&file_put_contents($cacheBackup,$cacheRaw)===strlen($cacheRaw)&&chmod($cacheBackup,0600)&&hash_file('sha256',$cacheBackup)===hash('sha256',$cacheRaw),'backup_failed');
+                  $stage=tempnam($data,'.price-vitrine-');priceInstallNeed(is_string($stage)&&dirname($stage)===$data&&file_put_contents($stage,$bundle)===strlen($bundle)&&chmod($stage,$oldStat['mode']&0777)&&hash_file('sha256',$stage)===$new,'stage_failed');
+                  exec('/usr/bin/php -l '.escapeshellarg($stage).' 2>/dev/null',$lint,$code);priceInstallNeed($code===0,'candidate_syntax');
+                  priceInstallNeed(monitor_hook_journal_generation($journal,$journalPath)===$generation&&priceInstallRuntime($app,$extra)===$beforeApp&&hash_file('sha256',$path)===$old,'activation_drift');
+                  $cacheChanged=monitor_save_cursor($journal,$journalPath,$new,$generation,$cursor)==='prepared';priceInstallNeed($cacheChanged,'cursor_transfer_failed');
+                  priceInstallNeed(monitor_hook_prepared_history($journal,$journalPath,$new)===$history,'cursor_transfer_mismatch');
+                  priceInstallNeed(rename($stage,$path)&&hash_file('sha256',$path)===$new,'publisher_install_failed');$installed=true;
+                  priceInstallNeed(monitor_hook_journal_generation($journal,$journalPath)===$generation&&priceInstallRuntime($app,$extra)===$beforeApp,'post_install_drift');
+                  priceInstallNeed(hash_file('sha256',$data.'/hotel-price-timer-v1.php')==='0c37ae4ef5bc816923b9a09f4cbf990118427c1c3ec62d18f7e6a0689dd55e3a','timer_changed');
+                  foreach($feedHashes as $name=>$hash)priceInstallNeed(hash_file('sha256',$app.'/feed/'.$name)===$hash,'feed_changed');
+                  echo 'PRICE_CODE_INSTALL '.json_encode(['old'=>$old,'new'=>$new,'vitrine_generation'=>$v['generation_sha256'],'journal_bytes'=>$s['size'],'cursor_pin'=>$history['pin'],'pending_telegram'=>7,'verify_telegram'=>0,'supplier_calls'=>0,'post_writes'=>0,'feed_writes'=>0,'timer_changed'=>false,'collector_lock_acquired'=>false,'collector_receipt_read'=>false],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";
+              }catch(Throwable $e){
+                  // A failure before switching code restores the previous validated cursor
+                  // only if the cache migration was performed, under the same journal lock.
+                  if($cacheChanged&&!$installed&&hash_file('sha256',$path)===$old&&is_string($cacheBackup)){
+                      $tmp=tempnam($ops,'.price-restore-');priceInstallNeed(is_string($tmp)&&copy($cacheBackup,$tmp)&&chmod($tmp,0600)&&rename($tmp,$journalPath.'.prepared-v1.json'),'cursor_rollback_failed');
+                  }
+                  throw $e;
+              }finally{if(is_string($stage)&&is_file($stage))unlink($stage);foreach($feedLocks as $f){flock($f,LOCK_UN);fclose($f);}if(is_resource($journal)){flock($journal,LOCK_UN);fclose($journal);}flock($warm,LOCK_UN);fclose($warm);}
+          }
+          INSTALL_BODY
+          cat > "$RUNNER_TEMP/publisher-pins.json" <<'PUBLISHER_PINS'
+          {"config/TelegramPriceCaption.php":["8c1ba37abbbb1a541ffced693ed840c52cda27c6","0d25a580db86ca778a9cfc2ac0c3766cf74d7483e2cb16f54264e0e838ced3cb",3671],"config/telegram_price_caption_pins.json":["11810a02c9d514d9da1dddf7f016b370414c1173","642da71b70b0056796f6ecc763b1e55af3f97eff1ea7d2bbf1eda396fe21434d",68773],"integrations/TelegramPriceCaptionTransport.php":["50e54848fecf56ad8c4c1dc5c42f49cee7853ce2","a19d02b2d5b409ff824d9c43ceef11723ded1e5d9222c567fd712a2a4ffefbd7",2801],"services/AnyTourPublisherBotConnection.php":["cab3663b484a4572c105420348a14bbf008762a0","e9ae2a98502f1dbed299ec249dcb2fb21a2bfb0cffc859c669b2cceebad91437",34366]}
+          PUBLISHER_PINS
+          python3 - "$bundle" "$RUNNER_TEMP/price-vitrine-install-body.php" "$RUNNER_TEMP/publisher-pins.json" > "$RUNNER_TEMP/price-vitrine-install.php" <<'PY'
+          import base64,hashlib,pathlib,sys,json
+          bundle=pathlib.Path(sys.argv[1]).read_bytes();prefix=b'function monitor_hook_prepare_history('
+          assert bundle.index(prefix)==958581 and hashlib.sha256(bundle[:958581]).hexdigest()=='9815b0799b1e4890ec7dc8563440d0f2baeff1e14b9f839c58a270ca65825407'
+          code=pathlib.Path(sys.argv[2]).read_bytes();head=b'<?php\ndeclare(strict_types=1);\n';assert code.startswith(head)
+          pins=json.loads(pathlib.Path(sys.argv[3]).read_text());assert len(pins)==4
+          out=sys.stdout.buffer;out.write(bundle[:958581]);out.write(code[len(head):]);out.write(("\ntry{priceInstallVitrine('"+base64.b64encode(bundle).decode()+"',json_decode('"+json.dumps(pins,separators=(',',':'))+"',true,8,JSON_THROW_ON_ERROR));}catch(Throwable $e){fwrite(STDERR,\"PRICE_CODE_INSTALL_REFUSED \".(preg_match('/\\A[a-z_]{1,64}\\z/D',$e->getMessage())===1?$e->getMessage():'release_refused').\"\\n\");exit(2);}\n").encode())
+          PY
+          php -l "$RUNNER_TEMP/price-vitrine-install.php"
+      - name: Prepare verified host and perform one atomic protected code-only transition
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" "$RUNNER_TEMP/price-vitrine-install.php" "$RUNNER_TEMP/price-vitrine-install-body.php" "$RUNNER_TEMP/publisher-pins.json" "$RUNNER_TEMP/monitor-price-hook.php"' EXIT
+          test "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/main' --jq .object.sha)" = 9923b0c03bdc5817bab0e03d54c4a5a5eed41775
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/price-vitrine-install.php"
