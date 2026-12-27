@@ -1,0 +1,120 @@
+name: Install reviewed additive single READY price source
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-ready-single-endpoint-install-2340-20261227.yml']
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  install:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '0053b0270dd1aa99f3469f18d3e666be49927cf2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify merged endpoint source and exact accepted CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=pyatkoff/poisk-turov-test
+          [[ "$(gh api "repos/$repo/commits/main" --jq .sha)" = 096f926daf41eb9ef1c34c88a128034b8b229d7d ]]
+          [[ "$(gh api "repos/$repo/pulls/5705" --jq .merged)" = true ]]
+          [[ "$(gh api "repos/$repo/actions/runs/52186629293" --jq '.head_sha+" "+.conclusion')" = "096f926daf41eb9ef1c34c88a128034b8b229d7d success" ]]
+          [[ "$(gh api "repos/$repo/contents/v2/data/hotel-offers-ready-single-v1.php?ref=096f926daf41eb9ef1c34c88a128034b8b229d7d" --jq .sha)" = 02064ddc3be3eb908cb2dc71d79e2d9e97123cd4 ]]
+          [[ "$(gh api "repos/$repo/contents/v2/data/hotel-offers-ready-single-read-v1.php?ref=096f926daf41eb9ef1c34c88a128034b8b229d7d" --jq .sha)" = d43b07a997c75164ee1cc44a7e63181096c61ab5 ]]
+          [[ "$(gh api "repos/$repo/actions/runs/52186629278" --jq '.head_sha+" "+.conclusion')" = "096f926daf41eb9ef1c34c88a128034b8b229d7d success" ]]
+          [[ "$(gh api "repos/$repo/actions/runs/52186629351" --jq '.head_sha+" "+.conclusion')" = "096f926daf41eb9ef1c34c88a128034b8b229d7d success" ]]
+      - name: Install only two exact additive single READY reader files and compare public samples
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php declare(strict_types=1);
+          function sn(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function sp(string $path,string $sha):void{clearstatcache(true,$path);sn(realpath($path)===$path&&!is_link($path)&&is_file($path)&&hash_file('sha256',$path)===$sha,'dependency_changed');}
+          function sr(string $path,string $ids,int $limit,int $status=200):array{
+            $raw='';$h=curl_init('https://anytoour.ru/data/'.$path.'?ids='.rawurlencode($ids));sn($h!==false,'curl_unavailable');
+            curl_setopt_array($h,[CURLOPT_RETURNTRANSFER=>false,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>18,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_WRITEFUNCTION=>static function($h,$data)use(&$raw,$limit){if(strlen($raw)+strlen($data)>$limit)return 0;$raw.=$data;return strlen($data);}]);
+            $ok=curl_exec($h);$code=curl_getinfo($h,CURLINFO_RESPONSE_CODE);curl_close($h);sn($ok===true&&$code===$status,'public_read_status');
+            $data=json_decode($raw,true,32,JSON_THROW_ON_ERROR);sn(is_array($data),'public_read_json');return $data;
+          }
+          function sy():array{
+            $mass=sr('hotel-offers-ready-v2-read.php','telegram',4000000);
+            sn(($mass['ok']??null)===true&&($mass['writes']??null)===0&&($mass['supplierRequests']??null)===0&&($mass['catalogueVersion']??null)==='hotel-1589-v1'&&count($mass['items']??[])===1589&&preg_match('/\A[a-f0-9]{64}\z/D',(string)($mass['readyGeneration']??''))===1,'mass_contract');
+            return $mass;
+          }
+          function sq(array $mass,array $newIds):?array{
+            $items=[];foreach($mass['items'] as $x){$id=$x['tourvisorHotelId']??0;sn(is_int($id)&&$id>0&&!isset($items[$id]),'mass_identity');$items[$id]=$x;}
+            $roster=hotel_ready_single_roster();sn(count($roster['active'])===1348&&count(array_intersect($newIds,$roster['active']))===190,'active_roster');
+            $old=null;$new=null;$empty=null;
+            foreach($roster['active'] as $id){$x=$items[$id]??null;sn(is_array($x),'mass_missing');$state=$x['state']??null;$offers=$x['offers']??null;
+              if($state==='observed'&&is_array($offers)&&count($offers)===1&&strtotime($offers[0]['expiresAt']??'')>time()+60){if(in_array($id,$newIds,true))$new??=$id;else $old??=$id;}
+              if($state==='no_fresh_observation'&&$offers===[])$empty??=$id;
+            }
+            sn($old!==null&&$new!==null,'observed_sample_unavailable');
+            $samples=['existing'=>$old,'new190'=>$new];if($empty!==null)$samples['no_fresh']=$empty;
+            $out=[];
+            foreach($samples as $group=>$id){
+              $s=sr('hotel-offers-ready-single-read-v1.php',(string)$id,65536);
+              if(($s['readyGeneration']??null)!==$mass['readyGeneration'])return null;
+              sn(($s['ok']??null)===true&&($s['catalogueVersion']??null)==='hotel-active-1348-v1'&&($s['writes']??null)===0&&($s['supplierRequests']??null)===0&&($s['scope']['tourvisorHotelIds']??null)===[$id]&&count($s['items']??[])===1&&($s['items'][0]['tourvisorHotelId']??null)===$id,'single_contract');
+              $a=$items[$id];$b=$s['items'][0];sn($a['state']===$b['state']&&count($a['offers'])===count($b['offers']),'state_mismatch');
+              if($a['offers']){
+                $aa=$a['offers'][0];$bb=$b['offers'][0];$ma=strtotime($mass['generatedAt']);$si=strtotime($s['generatedAt']);
+                sn(($aa['ageSecondsAtExport']-$bb['ageSecondsAtExport'])===($ma-$si),'age_mismatch');
+                unset($aa['ageSecondsAtExport'],$bb['ageSecondsAtExport']);sn($aa===$bb,'offer_mismatch');
+                $out[$group]=['tvid'=>$id,'state'=>$b['state'],'price'=>$bb['price'],'record_id'=>$bb['recordId'],'expires'=>$bb['expiresAt']];
+              }else{$out[$group]=['tvid'=>$id,'state'=>$b['state']];}
+            }
+            return ['generation'=>$mass['readyGeneration'],'samples'=>$out,'active'=>count($roster['active'])];
+          }
+          function install(array $files,array $newIds):void{
+            $root='/var/www/anytoour/data/www/anytoour.ru/data';sn(realpath($root)===$root,'directory');
+            $deps=['hotel-offers-core-v1.php'=>'26db3ea3ba956265087877fdbd3595033dfdeea991908fc2002b491c8101a88e','db-v1.php'=>'c1c841d38c62845bc36e559183da17e0411c1c5bdd909517ffc02b5fbb1e2f13','hotel-offers-ready-v2.php'=>'463670f2005a71a02db6f37712f734ddd46249c7e47c4ad35c62ab9771a4be29','hotel-offers-ready-v2-read.php'=>'97e898e3a27f3cd1fe6f0a360f912c03992d75013bb354ce74b15821b157a629'];
+            foreach($deps as $name=>$sha)sp($root.'/'.$name,$sha);
+            $legacy=$root.'/hotel-offers-v1.php';sn(realpath($legacy)===$legacy&&!is_link($legacy)&&is_file($legacy),'legacy_endpoint');$legacySha=hash_file('sha256',$legacy);
+            sn(count($newIds)===190&&count(array_unique($newIds))===190&&hash('sha256',json_encode($newIds,JSON_THROW_ON_ERROR))==='af0ea73efc0f485fbb57beac579a760c0f20731f57bf0f6d20a9ece2524b1544','supplement_scope');
+            sn(array_keys($files)===['hotel-offers-ready-single-v1.php','hotel-offers-ready-single-read-v1.php'],'candidate_set');
+            $mass=sy();$stage=[];$created=[];
+            try{
+              foreach($files as $name=>[$sha,$encoded]){
+                $bytes=base64_decode($encoded,true);sn(is_string($bytes)&&hash('sha256',$bytes)===$sha&&strlen($bytes)<32000,'candidate_bytes');$path=$root.'/'.$name;
+                if(file_exists($path)||is_link($path)){sp($path,$sha);continue;}
+                $f=tempnam($root,'.ready-single-');sn(is_string($f)&&dirname($f)===$root,'stage');$stage[$name]=$f;
+                sn(file_put_contents($f,$bytes)===strlen($bytes)&&chmod($f,0644)&&hash_file('sha256',$f)===$sha,'stage_bytes');exec('/usr/bin/php -l '.escapeshellarg($f).' 2>/dev/null',$lint,$exit);sn($exit===0,'syntax');
+              }
+              foreach($stage as $name=>$f){$path=$root.'/'.$name;sn(!file_exists($path)&&!is_link($path)&&link($f,$path),'concurrent_change');$created[$name]=$files[$name][0];unlink($f);unset($stage[$name]);sp($path,$files[$name][0]);}
+              require_once $root.'/hotel-offers-ready-single-v1.php';
+              $out=sq($mass,$newIds);if($out===null)$out=sq(sy(),$newIds);sn($out!==null,'generation_changed_twice');
+              foreach(['all','0',(string)hotel_ready_single_exclusions()[0]] as $bad)sn((sr('hotel-offers-ready-single-read-v1.php',$bad,1024,400)['ok']??null)===false,'bad_scope_admitted');
+              foreach($deps as $name=>$sha)sp($root.'/'.$name,$sha);sp($legacy,$legacySha);
+              echo 'PRICE_READY_SINGLE_INSTALL '.json_encode($out+['files'=>array_map(fn($x)=>$x[0],$files),'legacy_unchanged'=>true,'supplier_calls'=>0,'post_writes'=>0,'feed_writes'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+            }catch(Throwable $e){foreach(array_reverse($created,true) as $name=>$sha){$path=$root.'/'.$name;sp($path,$sha);unlink($path);}throw $e;}
+            finally{foreach($stage as $f)if(is_file($f))unlink($f);}
+          }
+          try{install(['hotel-offers-ready-single-v1.php'=>['3cd545b2b010203f4cca76c59797c7bf12286d58470fdb62ba15e398f4b331de','PD9waHAKZGVjbGFyZShzdHJpY3RfdHlwZXM9MSk7Ci8qKiBTaW5nbGUtY2FyZCByZWFkIG9mIHRoZSBleGlzdGluZyBpbW11dGFibGUgUkVBRFkgZ2VuZXJhdGlvbi4gTm8gcmFua2luZywKICogcHJvdmlkZXIgc2VhcmNoLCB3cml0ZXMsIHB1YmxpYy1mZWVkIG9yIHB1Ymxpc2hlciBkZXBlbmRlbmN5LiBNYXNzIHJlYWRlcnMKICogcmV0YWluIHRoZWlyIGZ1bGwtZ2VuZXJhdGlvbiBwYXlsb2FkIHZlcmlmaWNhdGlvbiB1bmNoYW5nZWQuICovCnJlcXVpcmVfb25jZSBfX0RJUl9fLicvaG90ZWwtb2ZmZXJzLWNvcmUtdjEucGhwJzsKcmVxdWlyZV9vbmNlIF9fRElSX18uJy9ob3RlbC1vZmZlcnMtcmVhZHktdjIucGhwJzsKCmZ1bmN0aW9uIGhvdGVsX3JlYWR5X3NpbmdsZV9leGNsdXNpb25zKCk6YXJyYXl7CiAgICAkaWRzPVsyNjksMzAyLDMzMCw1NDEsNTQ4LDU2MCw2MjIsNjcxLDczMSw3ODMsNzk2LDc5Nyw5NjgsMTY3MiwxOTk4LDIwMjYsMjA0NSwyMDYxLDIwNzcsMjQxMywyNDc4LDI2OTMsMjcyMSwyODIyLDI5NjgsMjk4MCwyOTgxLDI5ODYsMjk5MCwzMDA2LDMwMTgsMzAyMSwzMDIyLDMwMjcsMzAzNCwzNzI2LDM3MzcsNDI2Miw0MjcyLDQyODMsNDMzOSw0NDAzLDc0NDksNzQ1OCw3NDcwLDc4NTYsNzg3MSw3ODg5LDc5MzUsODAxNyw4MDE5LDgwMjAsODAzMyw4MDk0LDgxMDUsODE2OSw5Mzk1LDk0MDEsMTE0MDEsMTIxMTcsMTIxNDEsMTIyMDEsMTM5MzUsMTU3OTksMTU4NTIsMTU4NTcsMTU4NTksMTU4NjIsMTc2ODMsMjA5NjMsMjI3MTgsMjI3ODUsMjI3ODksMjMyNTMsMjMyNjQsMjM3MjMsMjM3MzgsMjM3NTUsMjM3NTYsMjM3NjAsMjQ5MjUsMjg1MDUsMjg2NjIsMzIyMTMsMzIyMjYsMzI0MTIsMzMzMDYsMzUwMzYsMzY0NDksMzcxNzIsMzc0NzAsMzg2NDAsNDA4NjAsNDA4ODAsNDA4OTUsNDA4OTcsNDA5MDgsNDA5MTMsNDE0OTQsNDI1MzQsNDI1NTIsNDM3NDMsNDQ0MjAsNDQ5ODQsNDUyMzIsNDUyODcsNDU1NDQsNDU3MzMsNDY1NjksNDcxODUsNDcyMTMsNDc0NjAsNDc0NjEsNDkxNzYsNDkyNTEsNDkyODcsNTA1MzMsNTA1NDYsNTA2NTIsNTE5MzEsNTIxMDIsNTIyNTYsNTM3MDYsNTQ3MDksNTU1NTAsNTU1NjksNTU1NzAsNTY0NzEsNTczMjYsNTczMzIsNTc0NjYsNTc2MzEsNTg1MzgsNTg2NzYsNjAxMzIsNjAxNjMsNjA1ODksNjA3ODcsNjA3ODgsNjE2MDIsNjE2MTUsNjE2MzMsNjI1MDMsNjI1MDUsNjI4MTYsNjI4MTksNjM2ODksNjM5MDEsNjQ1MjgsNjQ1NTUsNjQ2MjQsNjQ2MzIsNjQ3NzUsNjUyNTEsNjYzNzEsNjYzNzUsNjY0NTAsNjY2MTEsNjY2NjYsNjcwNDgsNjgxOTQsNjg2NjMsNjk0NDQsNzAwNTAsNzA1NzIsNzA3NzgsNzEyNTYsNzI5MTAsNzQwMTksNzQxMTAsNzQxMTQsNzQxMjIsNzQxMjMsNzQyMzksNzQ1MDksNzU2NTgsNzU4MDAsNzYyMDgsNzc4MTAsNzg0NTYsNzg4MzQsNzk5NzQsODAwNTcsODAwNzQsODA2NTYsODA3NDgsODA3NTcsODA4NTYsODE0NDksODI0MjIsODI1NDUsODI2MzEsODI2NzYsODMwNTksOTcwMDEsOTkzMTksOTk2MDgsMTAwODkzLDEwMjAzMSwxMDIxOTEsMTAyMzIxLDEwMjUyNywxMDI3NzQsMTAzMDIxLDEwMzEyNCwxMDMyNzIsMTAzMjczLDEwMzM5NiwxMDM3NDUsMTA0MDM1LDEwNDA0OCwxMDQ2MjYsMTA4MDM5LDEwOTE0OSwxMDk4ODksMTEwOTQwLDExMTQ4OCwxMTE0ODksMTEyMTA5LDExMjM2NSwxMTI3NzIsMTEzMDk2LDExMzU1MywxMTU4MTIsMTE1OTA1LDExNjQ1MSwxMTY3NjQsMTE2ODkzLDEyMTY5OSwxMjU3ODcsMTI2MDEzLDEyNjEwMSwxMjYzMjksMTI3MDA5LDEyNzk4OCwxMjg4MzAsMTI5NTEwLDEzMDc3NCwxMzE4ODQsMTMyMzE1LDE1ODQxN107CiAgICBob3RlbF9yZWFkeV9uZWVkKGNvdW50KCRpZHMpPT09MjQxJiZjb3VudChhcnJheV91bmlxdWUoJGlkcykpPT09MjQxCiAgICAgICAgJiZoYXNoKCdzaGEyNTYnLGpzb25fZW5jb2RlKCRpZHMsSlNPTl9USFJPV19PTl9FUlJPUikpPT09JzQyYmZhYjY2N2EzYzc3NjQ0ZmMzZTk0YWJlYTI1M2U3YjgzMzVhMmE3ZjUzZGQ0Y2NiNjY2YzBmODZlYzRmNzAnLCdhY3RpdmVfc2NvcGUnKTsKICAgIHJldHVybiAkaWRzOwp9CmZ1bmN0aW9uIGhvdGVsX3JlYWR5X3NpbmdsZV9yb3N0ZXIoKTphcnJheXsKICAgIHN0YXRpYyAkcmVzdWx0PW51bGw7CiAgICBpZigkcmVzdWx0IT09bnVsbClyZXR1cm4gJHJlc3VsdDsKICAgICRhbGw9aG90ZWxfb2ZmZXJzX3RlbGVncmFtX2NhdGFsb2d1ZShob3RlbF9vZmZlcnNfY2F0YWxvZ3VlKCkpOwogICAgJGV4Y2x1ZGU9aG90ZWxfcmVhZHlfc2luZ2xlX2V4Y2x1c2lvbnMoKTsKICAgIGhvdGVsX3JlYWR5X25lZWQoY291bnQoJGFsbCk9PT0xNTg5JiYhYXJyYXlfZGlmZigkZXhjbHVkZSwkYWxsKSwnYXJjaGl2ZV9yb3N0ZXInKTsKICAgICRhY3RpdmU9YXJyYXlfdmFsdWVzKGFycmF5X2RpZmYoJGFsbCwkZXhjbHVkZSkpOwogICAgaG90ZWxfcmVhZHlfbmVlZChjb3VudCgkYWN0aXZlKT09PTEzNDgsJ2FjdGl2ZV9yb3N0ZXInKTsKICAgIHJldHVybiAkcmVzdWx0PVsnYXJjaGl2ZSc9PiRhbGwsJ2FjdGl2ZSc9PiRhY3RpdmVdOwp9CmZ1bmN0aW9uIGhvdGVsX3JlYWR5X3NpbmdsZV9yZXF1ZXN0KGFycmF5ICRxdWVyeSk6aW50ewogICAgaWYoYXJyYXlfa2V5cygkcXVlcnkpIT09WydpZHMnXXx8IWlzX3N0cmluZygkcXVlcnlbJ2lkcyddKXx8IXByZWdfbWF0Y2goJy9cQVsxLTldWzAtOV17MCw4fVx6L0QnLCRxdWVyeVsnaWRzJ10pKQogICAgICAgIHRocm93IG5ldyBJbnZhbGlkQXJndW1lbnRFeGNlcHRpb24oJ3Njb3BlJyk7CiAgICAkaWQ9KGludCkkcXVlcnlbJ2lkcyddOwogICAgaWYoIWluX2FycmF5KCRpZCxob3RlbF9yZWFkeV9zaW5nbGVfcm9zdGVyKClbJ2FjdGl2ZSddLHRydWUpKXRocm93IG5ldyBJbnZhbGlkQXJndW1lbnRFeGNlcHRpb24oJ3Njb3BlJyk7CiAgICByZXR1cm4gJGlkOwp9CmZ1bmN0aW9uIGhvdGVsX3JlYWR5X3NpbmdsZV9oZWFkKGFycmF5ICRoZWFkLGFycmF5ICRhcmNoaXZlLGludCAkbm93KTp2b2lkewogICAgJGdlbmVyYXRpb249JGhlYWRbJ2dlbmVyYXRpb25fc2hhMjU2J10/P251bGw7JGVwb2NoPShpbnQpKCRoZWFkWydzb3VyY2VfZXBvY2gnXT8/MCk7CiAgICBob3RlbF9yZWFkeV9uZWVkKCgkaGVhZFsnc3RhdGUnXT8/bnVsbCk9PT0ncmVhZHknJiZpc19zdHJpbmcoJGdlbmVyYXRpb24pJiZwcmVnX21hdGNoKCcvXEFbYS1mMC05XXs2NH1cei9EJywkZ2VuZXJhdGlvbik9PT0xCiAgICAgICAgJiYoaW50KSgkaGVhZFsnZXhwZWN0ZWRfaG90ZWxzJ10/PzApPT09MTU4OSYmY291bnQoJGFyY2hpdmUpPT09MTU4OSYmJGVwb2NoPD0kbm93JiYkZXBvY2g+JG5vdy05MDAKICAgICAgICAmJmlzX3N0cmluZygkaGVhZFsncGF5bG9hZF9zaGEyNTYnXT8/bnVsbCkmJnByZWdfbWF0Y2goJy9cQVthLWYwLTldezY0fVx6L0QnLCRoZWFkWydwYXlsb2FkX3NoYTI1NiddKT09PTEKICAgICAgICAmJmhhc2hfZXF1YWxzKGhhc2goJ3NoYTI1NicsanNvbl9lbmNvZGUoJGFyY2hpdmUsSlNPTl9USFJPV19PTl9FUlJPUikpLChzdHJpbmcpKCRoZWFkWydyb3N0ZXJfc2hhMjU2J10/PycnKSksJ3NpbmdsZV9oZWFkJyk7Cn0KZnVuY3Rpb24gaG90ZWxfcmVhZHlfc2luZ2xlX3JvdyhQRE8gJGRiLGFycmF5ICRoZWFkLGludCAkaWQpOmFycmF5ewogICAgJHE9JGRiLT5wcmVwYXJlKCdTRUxFQ1QgdG91cnZpc29yX2hvdGVsX2lkLHN0YXRlLG9ic2VydmF0aW9uX2lkLHJlY29yZF9pZCxwcmljZSxzbmFwc2hvdF9qc29uIEZST00gaG90ZWxfcHJpY2VfbWluaW1hX2l0ZW1zX3YyIFdIRVJFIGdlbmVyYXRpb25fc2hhMjU2PT8gQU5EIHRvdXJ2aXNvcl9ob3RlbF9pZD0/IExJTUlUIDInKTsKICAgICRxLT5leGVjdXRlKFskaGVhZFsnZ2VuZXJhdGlvbl9zaGEyNTYnXSwkaWRdKTskcm93cz0kcS0+ZmV0Y2hBbGwoUERPOjpGRVRDSF9BU1NPQyk7CiAgICBob3RlbF9yZWFkeV9uZWVkKGNvdW50KCRyb3dzKT09PTEmJihpbnQpJHJvd3NbMF1bJ3RvdXJ2aXNvcl9ob3RlbF9pZCddPT09JGlkLCdzaW5nbGVfcm93Jyk7CiAgICAkcj0kcm93c1swXTskc3RhdGU9JHJbJ3N0YXRlJ107CiAgICBpZihpbl9hcnJheSgkc3RhdGUsWyd1bnJlYWQnLCdub19mcmVzaF9vYnNlcnZhdGlvbiddLHRydWUpKXsKICAgICAgICBob3RlbF9yZWFkeV9uZWVkKCRyWydvYnNlcnZhdGlvbl9pZCddPT09bnVsbCYmJHJbJ3JlY29yZF9pZCddPT09bnVsbCYmJHJbJ3ByaWNlJ109PT1udWxsJiYkclsnc25hcHNob3RfanNvbiddPT09bnVsbCwnc2luZ2xlX2Fic2VuY2UnKTsKICAgICAgICByZXR1cm4gWyRzdGF0ZSxudWxsLG51bGwsbnVsbCxudWxsXTsKICAgIH0KICAgIGhvdGVsX3JlYWR5X25lZWQoJHN0YXRlPT09J29mZmVyJyYmaXNfbnVtZXJpYygkclsnb2JzZXJ2YXRpb25faWQnXSkmJihpbnQpJHJbJ29ic2VydmF0aW9uX2lkJ10+MAogICAgICAgICYmKGludCkkclsnb2JzZXJ2YXRpb25faWQnXTw9KGludCkkaGVhZFsnc291cmNlX2hpZ2hfd2F0ZXInXSYmaXNfc3RyaW5nKCRyWydyZWNvcmRfaWQnXSkmJnByZWdfbWF0Y2goJy9cQVthLWYwLTldezY0fVx6L0QnLCRyWydyZWNvcmRfaWQnXSk9PT0xCiAgICAgICAgJiZpc19udW1lcmljKCRyWydwcmljZSddKSYmaXNfc3RyaW5nKCRyWydzbmFwc2hvdF9qc29uJ10pLCdzaW5nbGVfbWluaW11bScpOwogICAgcmV0dXJuIFsnb2ZmZXInLChzdHJpbmcpJHJbJ29ic2VydmF0aW9uX2lkJ10sJHJbJ3JlY29yZF9pZCddLG51bWJlcl9mb3JtYXQoKGZsb2F0KSRyWydwcmljZSddLDIsJy4nLCcnKSwkclsnc25hcHNob3RfanNvbiddXTsKfQpmdW5jdGlvbiBob3RlbF9yZWFkeV9zaW5nbGVfcHJvamVjdGlvbihpbnQgJGlkLGFycmF5ICRoZWFkLGFycmF5ICRyb3csaW50ICRub3cpOmFycmF5ewogICAgJHJvc3Rlcj1ob3RlbF9yZWFkeV9zaW5nbGVfcm9zdGVyKCk7CiAgICBob3RlbF9yZWFkeV9uZWVkKGluX2FycmF5KCRpZCwkcm9zdGVyWydhY3RpdmUnXSx0cnVlKSwnc2luZ2xlX3Njb3BlJyk7CiAgICBob3RlbF9yZWFkeV9zaW5nbGVfaGVhZCgkaGVhZCwkcm9zdGVyWydhcmNoaXZlJ10sJG5vdyk7CiAgICAvLyBSZXVzZSB0aGUgc2FtZSBvZmZlciBpZGVudGl0eSBhbmQgZXhwaXJ5IGNoZWNrZXIgYXMgdGhlIG1hc3MgZmVlZHMuIFRoaXMKICAgIC8vIHZlcmlmaWVzIHRoZSBzZWxlY3RlZCByb3csIG5vdCB0aGUgYWdncmVnYXRlIHBheWxvYWQgb2YgYWxsIG90aGVyIHJvd3MuCiAgICAkc2NvcGU9aG90ZWxfb2ZmZXJzX3Njb3BlKCRub3csWyRpZF0pOyRwPWhvdGVsX3JlYWR5X2l0ZW1zKFskaWRdLFskaWQ9PiRyb3ddLCRzY29wZSwkbm93KTsKICAgIHJldHVybiBbJ29rJz0+dHJ1ZSwnZm9ybWF0Jz0+J2FueXRvdXItaG90ZWwtbW9uaXRvci1wcmljZXMtdjEnLCdnZW5lcmF0ZWRBdCc9PmdtZGF0ZSgnWS1tLWRcVEg6aTpzXFonLCRub3cpLAogICAgICAgICdzY29wZSc9PiRzY29wZSwnaWRlbnRpdHlOYW1lc3BhY2UnPT4ndG91cnZpc29yJywnc291cmNlJz0+J3NjaGVkdWxlZF9tb25pdG9yJywnb2JzZXJ2YXRpb25XaW5kb3dIb3Vycyc9PjM2LAogICAgICAgICd0aW1lQmFzaXMnPT4nZGF0YWJhc2UtcmVsYXRpdmU7IHN0b3JlZCBvYnNlcnZhdGlvbiB0aW1lem9uZSBpcyBub3QgYXNzZXJ0ZWQnLCdzdXBwbGllclJlcXVlc3RzJz0+MCwnd3JpdGVzJz0+MCwKICAgICAgICAnaXRlbXMnPT4kcFsnaXRlbXMnXSwnbWlzc2luZ1NlbWFudGljcyc9Pid1bmtub3duX25vdF9ub190b3VycycsJ2F1dG9tYXRpY0Rpc3BhdGNoJz0+ZmFsc2UsCiAgICAgICAgJ2NhdGFsb2d1ZVZlcnNpb24nPT4naG90ZWwtYWN0aXZlLTEzNDgtdjEnLCdyZXZpc2lvbic9PiRwWydyZXZpc2lvbiddLCdyZWFkeUdlbmVyYXRpb24nPT4kaGVhZFsnZ2VuZXJhdGlvbl9zaGEyNTYnXSwndW5yZWFkSWRzJz0+JHBbJ3VucmVhZElkcyddXTsKfQpmdW5jdGlvbiBob3RlbF9yZWFkeV9zaW5nbGVfZGIoUERPICRkYixpbnQgJGlkLGludCAkbm93KTphcnJheXsKICAgICRyb3N0ZXI9aG90ZWxfcmVhZHlfc2luZ2xlX3Jvc3RlcigpO2hvdGVsX3JlYWR5X25lZWQoaW5fYXJyYXkoJGlkLCRyb3N0ZXJbJ2FjdGl2ZSddLHRydWUpLCdzaW5nbGVfc2NvcGUnKTsKICAgIC8vIFJlYWQgdGhlIGNvbW1pdHRlZCBoZWFkIGV4YWN0bHkgb25jZSB0aGVuIG9uZSBpbmRleGVkIGl0ZW0gb2YgdGhhdCBpbW11dGFibGUgZ2VuZXJhdGlvbi4KICAgICRoZWFkPSRkYi0+cXVlcnkoJ1NFTEVDVCB2LmdlbmVyYXRpb25fc2hhMjU2LHYuc291cmNlX2Vwb2NoLHYuc291cmNlX2hpZ2hfd2F0ZXIsdi5yb3N0ZXJfc2hhMjU2LHYucGF5bG9hZF9zaGEyNTYsdi5leHBlY3RlZF9ob3RlbHMsdi5zdGF0ZSBGUk9NIGhvdGVsX3ByaWNlX21pbmltYV92ZXJzaW9uc192MiB2IEpPSU4gaG90ZWxfcHJpY2VfbWluaW1hX2hlYWRfdjIgaCBPTiBoLmdlbmVyYXRpb25fc2hhMjU2PXYuZ2VuZXJhdGlvbl9zaGEyNTYgV0hFUkUgaC5zaW5nbGV0b249MScpLT5mZXRjaChQRE86OkZFVENIX0FTU09DKTsKICAgIGhvdGVsX3JlYWR5X25lZWQoaXNfYXJyYXkoJGhlYWQpLCd1bmF2YWlsYWJsZScpO2hvdGVsX3JlYWR5X3NpbmdsZV9oZWFkKCRoZWFkLCRyb3N0ZXJbJ2FyY2hpdmUnXSwkbm93KTsKICAgIHJldHVybiBob3RlbF9yZWFkeV9zaW5nbGVfcHJvamVjdGlvbigkaWQsJGhlYWQsaG90ZWxfcmVhZHlfc2luZ2xlX3JvdygkZGIsJGhlYWQsJGlkKSwkbm93KTsKfQo='],'hotel-offers-ready-single-read-v1.php'=>['43efe1bab85bbdcb4ebfb25ddf8c98cbe3c05b432205df2f162d19c24283fd39','PD9waHAKZGVjbGFyZShzdHJpY3RfdHlwZXM9MSk7Ci8vIEZpeGVkIG9uZS1hY3RpdmUtaG90ZWwgcmVhZGVyOyBHRVQgb25seS4gVGhlIGV4aXN0aW5nIGFsbCBhbmQgVGVsZWdyYW0gZW5kcG9pbnRzIHN0YXkgdW5jaGFuZ2VkLgppbmlfc2V0KCdkaXNwbGF5X2Vycm9ycycsJzAnKTt1bWFzaygwMDc3KTsKaWYoUEhQX1NBUEk9PT0nY2xpJyl7aHR0cF9yZXNwb25zZV9jb2RlKDQwNCk7ZXhpdDt9CmhlYWRlcignQ2FjaGUtQ29udHJvbDogcHJpdmF0ZSwgbm8tc3RvcmUsIG1heC1hZ2U9MCcpOwpoZWFkZXIoJ0NvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vanNvbjsgY2hhcnNldD11dGYtOCcpOwpoZWFkZXIoJ1gtQ29udGVudC1UeXBlLU9wdGlvbnM6IG5vc25pZmYnKTsKaWYoKCRfU0VSVkVSWydSRVFVRVNUX01FVEhPRCddPz8nJykhPT0nR0VUJyl7aGVhZGVyKCdBbGxvdzogR0VUJyk7aHR0cF9yZXNwb25zZV9jb2RlKDQwNSk7ZXhpdCgneyJvayI6ZmFsc2V9Jyk7fQp0cnl7CiAgICByZXF1aXJlX29uY2UgX19ESVJfXy4nL2hvdGVsLW9mZmVycy1yZWFkeS1zaW5nbGUtdjEucGhwJzsKICAgIHRyeXskaWQ9aG90ZWxfcmVhZHlfc2luZ2xlX3JlcXVlc3QoJF9HRVQpO31jYXRjaChJbnZhbGlkQXJndW1lbnRFeGNlcHRpb24pe2h0dHBfcmVzcG9uc2VfY29kZSg0MDApO2V4aXQoJ3sib2siOmZhbHNlfScpO30KICAgIHJlcXVpcmVfb25jZSBfX0RJUl9fLicvZGItdjEucGhwJzsKICAgIGVjaG8ganNvbl9lbmNvZGUoaG90ZWxfcmVhZHlfc2luZ2xlX2RiKHYyX2RhdGFfZGIoKSwkaWQsdGltZSgpKSxKU09OX1RIUk9XX09OX0VSUk9SfEpTT05fVU5FU0NBUEVEX1VOSUNPREV8SlNPTl9VTkVTQ0FQRURfU0xBU0hFUyk7Cn1jYXRjaChUaHJvd2FibGUpe2h0dHBfcmVzcG9uc2VfY29kZSg1MDMpO2hlYWRlcignUmV0cnktQWZ0ZXI6IDInKTtlY2hvICd7Im9rIjpmYWxzZX0nO30K']],[229,562,571,590,651,680,734,738,740,793,810,1590,1598,1635,1670,1675,2032,2063,2244,2412,2414,2423,2434,2447,2484,2507,2625,2634,2666,2672,2805,2846,2856,2932,2997,4056,4058,4313,4317,4369,4372,4394,4454,4514,4960,7838,7988,7990,8005,8007,8078,8125,8162,8220,8876,8892,8934,8953,8978,9228,11748,11755,11758,11760,11761,11767,11796,11829,12143,12189,13841,15758,15788,15794,15916,17368,17569,20969,22619,22664,22770,22771,23199,26061,26062,28564,32230,32354,32571,33311,33324,34556,35165,37931,37932,37936,37940,38299,39191,41150,42539,43480,43513,43537,43657,43789,44432,44480,45152,45573,45674,45728,47026,47126,47466,47496,50644,51001,52217,52872,54252,54732,56063,57086,57680,57721,58095,58474,63684,63690,64066,64582,64753,65249,66289,66523,66525,66558,66561,66637,67096,67243,67402,68025,68217,68218,69077,69846,70031,71248,72203,77986,78714,78860,78863,79076,79499,80894,81379,83124,83646,100315,102203,103130,103222,103281,104497,109849,109852,110555,111420,111554,111709,112751,113788,115740,116719,116721,116979,118530,122902,126102,126441,126756,128156,128515,132999,141972,142309,151010]);}catch(Throwable $e){fwrite(STDERR,'PRICE_READY_SINGLE_REFUSED '.(preg_match('/\A[a-z_]{1,64}\z/D',$e->getMessage())===1?$e->getMessage():'release_refused')."\n");exit(2);}
+          AUDIT_PHP
