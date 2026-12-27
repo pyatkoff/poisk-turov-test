@@ -1,0 +1,102 @@
+name: Build complete 190 MAX card and public cover candidate
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-max-190-final-pack-20261227.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ea2ca215e6f41f59ae1168f4ceec6096f0c12792'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: max190-card-input-20261227
+          run-id: 52189683798
+          repository: pyatkoff/poisk-turov-test
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/max190-card-input
+      - uses: actions/download-artifact@v4
+        with:
+          name: max190-card-build-20261227
+          run-id: 52190405490
+          repository: pyatkoff/poisk-turov-test
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/max190-card-build
+      - uses: actions/download-artifact@v4
+        with:
+          name: max190-source-pack-20261227
+          run-id: 52188269615
+          repository: pyatkoff/poisk-turov-test
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/max190-source-pack
+      - name: Complete 19 reviewed rows, build independent cover asset and visual sheets
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check --quiet --only-binary=:all: Pillow==13.0.0
+          python3 - "$RUNNER_TEMP/max190-card-input" "$RUNNER_TEMP/max190-card-build" "$RUNNER_TEMP/max190-source-pack" "$RUNNER_TEMP/max190-final-pack" <<'PY'
+          import hashlib,json,pathlib,re,sys,io,base64,PIL
+          from PIL import Image,ImageDraw
+          inp,prior,media,out=map(pathlib.Path,sys.argv[1:]);out.mkdir(mode=0o700)
+          data=(inp/'card-input.json').read_bytes();old=(prior/'extra-cards-v190.json').read_bytes()
+          if hashlib.sha256(data).hexdigest()!='258b5bdf138533219f8a22974d51e0bbef9f3aa433629e4941e73df5735f6ee2' or hashlib.sha256(old).hexdigest()!='fa1de2579e542e412171ce4f01525166fcb3c2f533885e7cb64c2bbc9ec71e0b':raise SystemExit('input pin')
+          raw=json.loads(data);cards=json.loads(old)
+          overrides=json.loads('{"680":["Три открытых бассейна, детские бассейны и игровая площадка.","Пляж Ката в 500 м через дорогу; шаттл ходит по расписанию.","Для семейного отпуска.","Взимается депозит. Оборудованных номеров для гостей с ограниченной мобильностью нет."],"793":["Зелёная территория, два открытых бассейна и спа.","","Для отдыха рядом с вечерней жизнью Паттайи.","Это оживлённый городской район, а не уединённый пляжный курорт."],"1670":["Собственный участок пляжа примерно в 30 м через дорогу, открытый бассейн и фитнес-зал.","До центра Мармариса около 2 км. Отель ранее назывался Kayamaris.","Для отдыха вдвоём и прогулок по побережью.","Бассейн без подогрева; хаммам, сауна и спа оплачиваются отдельно."],"2063":["Открытый бассейн, фитнес-зал и детский бассейн.","","Для отдыха на Кароне.","При заезде взимается депозит; размещение гостей с ограниченными возможностями не предусмотрено."],"26061":["Пляжные виллы с выходом на песок или водные виллы над лагуной, снорклинг и дайвинг.","До острова добираются гидросамолётом. Джакузи только в соответствующей двухспальной категории.","Для отдыха у рифа.","Для детей 8 лет и младше в водной вилле требуется письменное согласие родителей."],"28564":["Два открытых бассейна, ресторан Big Fish и бар Skybar Summer Club.","","Для отдыха вдвоём с городскими развлечениями.","При заселении взимается депозит."],"39191":["Открытый бассейн, фитнес-зал и спа.","Днём можно отдыхать у моря, вечером гулять по Ичмелеру.","Для спокойного отдыха парами.","Отель принимает гостей от 14 лет."],"43513":["Бассейн на четвёртом этаже, тренажёрный зал и семейные номера.","До городской туристической зоны — 350 м.","Для отпуска с морем и городскими прогулками.",""],"47496":["Бассейн с солёной водой, спа и тренажёрный зал.","До песчаного пляжа около 25 м.","Для отдыха вдвоём на пляже Кхук-Кхак.","Отель принимает гостей строго старше 12 лет. При заселении требуется депозит."],"54252":["Семейные варианты с отдельной спальней, открытые бассейны и три бесплатные горки по расписанию.","До пляжа 600 м, ходит шаттл. Relax Pool подогревается в начале и конце сезона, не все бассейны.","Для семьи, которой нужны просторные номера и водные развлечения.","Клуб для детей 4–11 лет, не работает в апреле, октябре и по воскресеньям."],"56063":["Большой бассейн, ресторан и тренажёрный зал; до пляжа около 150 м.","Корпуса двухэтажные, без лифтов.","Для отдыха вдвоём.","Отель принимает гостей старше 12 лет. При заселении взимается депозит."],"58474":["Два бассейна, ресторан и тренажёрный зал. Бело-голубые корпуса и спа.","До пляжа около 600 м.","Для отдыха вдвоём в Дананге.","Дополнительную кровать можно поставить только в Junior Suite или Two Bedroom Duplex Suite."],"63690":["Бассейн Ocean Terrace на 17-м этаже, спа и панорамный бар Uranus.","","Для отдыха вдвоём рядом с Микхе.","Есть категории без балкона."],"72203":["У каждой виллы собственный бассейн и выход к пляжу или океану.","Есть дайвинг, теннис и детский клуб 4–12 лет.","Для отдыха с личным пространством.","Семьям с детьми младше 12 лет рекомендуют береговые виллы; для надводных нужно отдельное согласие родителей."],"77986":["Бассейны с горками и «ленивая река», детский клуб и игровые зоны для подростков.","","Для семейного отпуска с водными развлечениями.","При заселении может взиматься депозит."],"83124":["Открытый бассейн, бар Sky Lounge и тренажёрный зал.","До общественного песчаного пляжа — 250 м через дорогу; зонтики и шезлонги отель не предоставляет.","Для отдыха с прогулками по Нячангу.","При заселении нужен депозит. Оборудованных номеров для гостей с ограниченной мобильностью нет."],"111554":["Открытый бассейн, спа-центр и тренажёрный зал.","","Для сочетания пляжа и городских прогулок.","При заселении взимается депозит."],"115740":["Инфинити-бассейн, итальянский ресторан и детский клуб.","","Для отдыха вдвоём или с детьми.","При заселении требуется депозит."],"132999":["Бассейн и бар на крыше, ресторан Salam и тренажёрный зал.","Интерьеры вдохновлены архитектурой тямов.","Для пары, которая хочет жить в центре Нячанга.",""]}');recovered=dict(json.loads('[[793,"0c7d5f0d70c741a65eff7e6525d29ed6ffbfd7c85c12126a8493da42a1b8a756"],[2063,"2a274f4eb9f3091b0b1050e5a19fd50d53bf60076b2a838c78694c01b0ada978"],[28564,"ce236e64603ff25b8c9b4589c5705fc28d281e40a3eb0b0e574f27d8f67a6912"],[39191,"aa18fba9f875d87d81a7c57d84e78f43bb8bf31b32238a1c6a555b442d82dc6f"],[43513,"560956826e0101683486091873ef7dd974b2b5af30e9108a7bbc0a0e685dcf9f"],[63690,"ee00d44cd30a2a93053884be04cfa27772d501f737d0be05338aa0274e474ec0"],[77986,"723df05a9e15acd57d1657f6f7a3b11861edd7d84f6593d9e6cea2a3a2b63f4c"],[111554,"18f49d5320266f61100e073e24d8fe05ef25cab7e7d5f1c65ea7e86bee844577"],[115740,"45c390026f5cf091612913ff49df1b4a22cb1248fda3e8e964922ace9020f32f"],[132999,"9d15117e8364d0fe3e374ee45b779e8dfc916909cf51063294505c6f3c91f7f7"]]'))
+          if raw['scope']!=190 or len(raw['rows'])!=190 or len(cards)!=180 or len(overrides)!=19 or len(recovered)!=10:raise SystemExit('scope')
+          def safe(x,lim):return isinstance(x,str) and len(x)<=lim and x==x.strip() and not re.search(r'[<>@\x00-\x1f₽]|https?://|(?:p_|m2h_)[\w-]{24}',x)
+          index={};proof=[];images=[];seen=set();pubs=set()
+          with (out/'covers-v190.bin').open('wb') as bundle:
+            for r in sorted(raw['rows'],key=lambda x:x['tvid']):
+              id=r['tvid'];pub=str(r['publication_id']);slug=r['public_post'].rsplit('/',1)[1]
+              if id in seen or pub in pubs or not re.fullmatch(r'[\w-]{11}',slug,re.ASCII):raise SystemExit('identity')
+              seen.add(id);pubs.add(pub)
+              if str(id) in overrides:
+                if id in recovered and r['snapshot_sha256']!=recovered[id]:raise SystemExit('recovered source pin')
+                titleLine=next(x for x in r['source_text'] if re.search(r'Туры в\s+',x,re.I));placeLine=next(x for x in r['source_text'] if '📍' in x)
+                title=re.split(r'Туры в\s+',titleLine,maxsplit=1,flags=re.I)[1].strip()
+                place=placeLine.split('📍',1)[1].strip().rstrip('.')
+                cards[slug]=[str(id),pub,title,place,*overrides[str(id)]]
+              row=cards[slug];phrases=[x for x in row[4:] if x]
+              if len(row)!=8 or row[:2]!=[str(id),pub] or not row[2] or not row[3] or not row[4] or len(phrases)<2 or len(set(phrases))!=len(phrases) or any(not x[0].isupper() or not x.endswith('.') for x in phrases):raise SystemExit('card contract')
+              if not all(safe(x,lim) for x,lim in zip(row[2:],[100,85,140,110,100,130])):raise SystemExit('card bounds')
+              m=r['media'];p=media/m['file'];source=p.read_bytes()
+              if p.parent!=media or p.is_symlink() or hashlib.sha256(source).hexdigest()!=m['sha256'] or len(source)!=m['bytes']:raise SystemExit('media pin')
+              with Image.open(io.BytesIO(source)) as im:
+                im=im.convert('RGB');im.thumbnail((1050,1050));quality=82
+                while True:
+                  b=io.BytesIO();im.save(b,format='WEBP',quality=quality,method=6,exact=True);blob=b.getvalue()
+                  if 32<=len(blob)<=131070 and len(blob)%2==0:break
+                  quality-=7
+                  if quality<50:
+                    im.thumbnail((int(im.width*0.85),int(im.height*0.85)));quality=78
+                    if min(im.size)<240:raise SystemExit('cover bound')
+                if blob[:4]!=b'RIFF' or blob[8:12]!=b'WEBP':raise SystemExit('webp')
+                sha=hashlib.sha256(blob).hexdigest();index[str(id)]=[bundle.tell(),len(blob),m['sha256'],sha,im.width,im.height];bundle.write(blob)
+                images.append((id,blob))
+              proof.append({'tvid':id,'publication_id':int(pub),'slug':slug,'snapshot_sha256':r['snapshot_sha256'],'source_photo_sha256':m['sha256'],'cover_sha256':sha,'copy_sha256':hashlib.sha256(json.dumps(row,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()})
+          if len(cards)!=190 or len(index)!=190 or len(proof)!=190:raise SystemExit('final scope')
+          def canonical(x):return json.dumps(x,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()
+          (out/'extra-cards-v190.json').write_bytes(canonical(cards));(out/'covers-v190-index.json').write_bytes(canonical(index))
+          (out/'manifest.json').write_bytes(canonical({'count':190,'source_manifest':raw['source_manifest_sha256'],'card_input':hashlib.sha256(data).hexdigest(),'pillow':PIL.__version__,'rows':proof}))
+          for i in range(0,len(images),30):
+            group=images[i:i+30];sheet=Image.new('RGB',(720,((len(group)+5)//6)*120),'white');draw=ImageDraw.Draw(sheet)
+            for k,(id,blob) in enumerate(group):
+              with Image.open(io.BytesIO(blob)) as im:
+                im.thumbnail((116,104));x=(k%6)*120+(120-im.width)//2;y=(k//6)*120;sheet.paste(im.convert('RGB'),(x,y));draw.text(((k%6)*120+2,y+105),str(id),fill='black')
+            dest=out/f'sheet-{i//30}.jpg';sheet.save(dest,quality=48,optimize=True);blob=dest.read_bytes()
+            if len(blob)>135000:raise SystemExit('sheet bound')
+            print('MAX190_FINAL_SHEET '+str(i//30)+' '+base64.b64encode(blob).decode())
+          hashes={x:{'sha256':hashlib.sha256((out/x).read_bytes()).hexdigest(),'bytes':(out/x).stat().st_size} for x in ['extra-cards-v190.json','covers-v190.bin','covers-v190-index.json','manifest.json']}
+          print('MAX190_FINAL_PACK '+json.dumps({'cards':len(cards),'covers':len(index),'reviewed_rows':len(overrides),'files':hashes,'writes':0,'supplier_calls':0},separators=(',',':')))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: max190-final-pack-20261227
+          path: ${{ runner.temp }}/max190-final-pack
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 1
