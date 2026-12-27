@@ -1,0 +1,62 @@
+name: PRICE read-only residual and native timer audit
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-ready-residual-audit-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '131b6ffc192c1563c166e5d9ce77cb542afca5e6'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read exact residual journal children and native cron identity
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          cat > "$RUNNER_TEMP/ready-residual.php" <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $ok,string $why):void {if(!$ok)throw new RuntimeException($why);}
+          function last(string $p,int $max):array {
+           need(realpath($p)===$p&&!is_link($p)&&is_file($p),'missing');$f=fopen($p,'rb');need(is_resource($f),'read');
+           try{need(flock($f,LOCK_SH|LOCK_NB),'busy');$s=fstat($f);$n=lstat($p);need($n['ino']===$s['ino']&&$n['dev']===$s['dev'],'identity');fseek($f,max(0,$s['size']-$max));$b=stream_get_contents($f,$max);need(is_string($b)&&str_ends_with($b,"\n"),'tail');$i=strrpos(substr($b,0,-1),"\n");need($i!==false||$s['size']<=$max,'tail_incomplete');return json_decode(substr($b,$i===false?0:$i+1),true,64,JSON_THROW_ON_ERROR);}finally{flock($f,LOCK_UN);fclose($f);}
+          }
+          function safe(mixed $v):?string{return is_string($v)&&preg_match('/\A[a-zA-Z0-9_ -]{1,60}\z/D',$v)?$v:null;}
+          function child(string $d,int $id,?array $p):array {
+           $op=$p['operation']??null;if(!is_string($op)||preg_match('/\Acommercial-monitor-price-h'.$id.'-[a-f0-9]{64}\z/D',$op)!==1)return ['result'=>'no_operation'];
+           try{$j=last($d.'/'.$op.'/receipt.jsonl',10000000);need(($j['operation']??null)===$op,'identity');$posts=[];foreach($j['posts']??[] as $x){$r=$x['receipt']??[];$plan=$x['plan']??[];$response=$x['provider_response']??[];$posts[]=['platform'=>safe($r['platform']??$plan['platform']??$x['platform']??null),'state'=>safe($x['state']??null),'writes'=>$x['provider_write_attempts']??null,'http'=>is_int($response['http']??null)?$response['http']:null,'error_code'=>is_int($response['data']['error_code']??null)?$response['data']['error_code']:null,'confirmed'=>($r['body_photo_button_verified']??false)===true,'existing_message'=>($r['existing_message_reused']??false)===true,'returned_version'=>is_int($r['version_id']??null),'max_ack'=>isset($x['max_edit_ack'])];}return ['result'=>'read','complete'=>($j['complete']??false)===true,'terminal'=>safe($j['terminal']['state']??null),'manifest_match'=>isset($p['manifest_hash'])&&($j['manifest_hash']??null)===$p['manifest_hash'],'posts'=>$posts];}catch(Throwable $e){return ['result'=>'unread','code'=>safe($e->getMessage())];}
+          }
+          try{
+           $base='/var/www/anytoour/data';$dir=$base.'/channel-post-operations';$data=$base.'/www/anytoour.ru/data';$hook=$data.'/monitor-price-hook.php';$timer=$data.'/hotel-price-timer-v1.php';need(hash_file('sha256',$hook)==='96b271c3d932f2ab2fe3cfad2cfb76aa3df5cb7672c553fbab98347635e15ddf','hook_changed');
+           $s=last($dir.'/monitor-price-after-collection-v1.jsonl',4194304);$ids=[82212,13853,1530,817,547,2335,538,241,268,310,381,386,630,1582,1647,1649,1684,1690,1712,1716,2436,2591,28327,28704,66860,68661,69179];$rows=[];
+           foreach($ids as $id){$p=$s['telegram_pending'][$id]??null;$hold=$s['holds'][$id]??null;$rows[$id]=['pending'=>is_array($p),'verify'=>isset($s['telegram_verify'][$id]),'confirmed'=>isset($s['telegram_confirmed'][$id]),'hold_reason'=>safe($hold['reason']??null),'pending_child'=>child($dir,$id,$p),'hold_child'=>child($dir,$id,$hold),'pending_at'=>safe($p['mark']['at']??null)];}
+           $cron=[];$code=0;exec('LC_ALL=C crontab -l 2>/dev/null',$cron,$code);need($code===0,'cron_read');$lines=implode("\n",$cron)."\n";$expected=['*/15 * * * * /usr/bin/php '.$timer.' --tick','2,17,32,47 * * * * /usr/bin/php '.$timer.' --warm'];foreach($expected as $line)need(count(array_keys($cron,$line,true))===1,'native_cron_changed');
+           $raw=$base.'/hotel-price-monitor/last-collection.json';$receipt=json_decode(file_get_contents($raw,false,null,0,524288),true,64,JSON_THROW_ON_ERROR);$summary=['state'=>safe($receipt['state']??null),'finished_at'=>$receipt['finished_at']??null,'started_at'=>$receipt['started_at']??null];
+           echo 'READY_RESIDUAL_AUDIT '.json_encode(['at'=>gmdate('c'),'ready_cycle'=>$s['ready_cycle']['state']??null,'ready_receipt'=>$s['ready_cycle']['receipt']['receipt_sha256']??null,'pending'=>count($s['telegram_pending']??[]),'rows'=>$rows,'native_cron_hash'=>hash('sha256',$lines),'native_cron_lines'=>count($cron),'ready_existing_cron'=>count(array_filter($cron,fn($l)=>str_contains($l,'--verify-ready')||str_contains($l,'--ready-write'))),'raw_timer_hash'=>hash_file('sha256',$timer),'last_collection'=>$summary,'writes'=>0,'supplier_calls'=>0],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";
+          }catch(Throwable $e){fwrite(STDERR,'RESIDUAL_AUDIT_STOP '.(safe($e->getMessage())??'refused')."\n");exit(2);}
+          AUDIT_PHP
+          php -l "$RUNNER_TEMP/ready-residual.php"
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/ready-residual.php"
