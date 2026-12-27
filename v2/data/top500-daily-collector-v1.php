@@ -574,6 +574,56 @@ function top500_with_singles(array $groups, array $singles, int $budget,bool $ad
     return array_slice($groups,0,$budget);
 }
 
+/** Reclaim redundant adjacent tiny optional focus slots without changing the
+ * already pinned focus planner, ordinary due keys or any physical date range.
+ * Optional telemetry cannot prevent the underlying collected pass. */
+function top500_focus_adjacent_restore(array $before,array $focus,int $budget):array{
+ $alloc=$focus['allocation']??null;$after=$focus['targets']??null;
+ if($budget!==100||!is_array($alloc)||!is_array($after)||count($before)>$budget||count($after)>$budget
+    ||($alloc['schema']??null)!==1||($alloc['mode']??null)!=='shadow_only'||!is_array($alloc['actual']??null)||count($alloc['actual'])>8
+    ||!is_array($alloc['displaced_ordinary']??null)||count($alloc['displaced_ordinary'])>8)return $focus;
+ $old=array_column($before,null,'target_key');$new=array_column($after,null,'target_key');
+ if(count($old)!==count($before)||count($new)!==count($after))return $focus;
+ $insert=array_diff_key($new,$old);$dropped=array_diff_key($old,$new);
+ if(count($insert)!==count($alloc['actual'])||count($dropped)!==count($alloc['displaced_ordinary']))return $focus;
+ foreach(array_intersect_key($old,$new) as $key=>$target)if($new[$key]!==$target)return $focus;
+ $removedKeys=array_column($alloc['displaced_ordinary'],'key');if(count(array_unique($removedKeys))!==count($dropped)||array_diff($removedKeys,array_keys($dropped)))return $focus;
+ foreach($dropped as $target)if(($target['_adaptive_lane']??null)!=='breadth'||($target['resume_search_id']??null)!==null)return $focus;
+ $seen=[];$deferred=[];$wanted=[];$actual=[];
+ foreach($alloc['actual'] as $row){
+  $key=$row['key']??null;if(!is_string($key))return $focus;$target=$insert[$key]??null;
+  if(!is_string($key)||!is_array($target)||isset($wanted[$key])||isset($deferred[$key])||($target['_adaptive_lane']??null)!=='annual_focus'
+     ||($target['resume_search_id']??null)!==null||($target['criterion']??null)!=='hotel_batch'||($target['departure_id']??null)!==1
+     ||($target['date_from']??null)!==($row['from']??null)||($target['date_to']??null)!==($row['to']??null)
+     ||($target['hotel_ids']??null)!==($row['ids']??null)||($target['country_id']??null)!==($row['country']??null)
+     ||($target['region_id']??null)!==($row['region']??null))return $focus;
+  $date=$row['from'];$ids=$row['ids'];$country=$row['country'];$region=$row['region'];
+  if(is_string($date)&&$date===$row['to']&&is_array($ids)&&count($ids)>=1&&count($ids)<5
+     &&is_int($country)&&is_int($region)&&is_int($row['missing_fresh']??null)&&$row['missing_fresh']>0
+     &&($row['heldout']??null)===false){
+   $day=DateTimeImmutable::createFromFormat('!Y-m-d',$date);if(!$day||$day->format('Y-m-d')!==$date)return $focus;
+   $sorted=$ids;sort($sorted,SORT_NUMERIC);$scope=$country.':'.$region.':'.implode(',',$sorted);
+   foreach([$day->modify('-1 day')->format('Y-m-d'),$day->modify('+1 day')->format('Y-m-d')] as $adjacent)
+    if(isset($seen[$scope][$adjacent])){$deferred[$key]=['key'=>$key,'kept'=>$seen[$scope][$adjacent]];continue 2;}
+   $seen[$scope][$date]=$key;
+  }
+  $wanted[$key]=$target;$actual[]=$row;
+ }
+ if(!$deferred)return $focus;
+ // Rebuild strictly from the originally selected ordinary targets. The
+ // focus planner already excluded every cell in these original targets.
+ $drop=max(0,count($before)+count($wanted)-$budget);
+ if($drop>count($removedKeys))return $focus;
+ $remaining=array_fill_keys(array_slice($removedKeys,0,$drop),true);
+ $result=[];$restored=[];foreach($before as $target){$key=$target['target_key'];if(isset($remaining[$key]))continue;$result[]=$target;if(isset($dropped[$key]))$restored[]=$key;}
+ $offset=0;foreach($result as $i=>$target)if(($target['resume_search_id']??null)!==null||($target['_adaptive_lane']??null)!=='breadth')$offset=$i+1;
+ array_splice($result,$offset,0,array_values($wanted));
+ if(count($result)>$budget||count(array_unique(array_column($result,'target_key')))!==count($result))return $focus;
+ $alloc['actual']=$actual;$alloc['displaced_ordinary']=array_slice($alloc['displaced_ordinary'],0,$drop);
+ $alloc['adjacent_deferred']=array_values($deferred);$alloc['restored_ordinary']=$restored;
+ return array_replace($focus,['targets'=>$result,'admitted'=>count($wanted),'allocation'=>$alloc]);
+}
+
 /** Optional first-rejection counters describe actual returned data, not market availability.
  * Exact selection is unchanged; never emit payloads, price rows or supplier tokens. */
 function top500_single_rows(array $target, array $rows, ?array &$audit=null): array
@@ -988,7 +1038,7 @@ try {
             }
             try{[$passTargets,$referenceMeta]=top500_reference_insert($passTargets,$plan,$catalogue,top500_reference_attempts($pdo),$cfg,$now,$budget);echo 'TOP500_REFERENCE '.json_encode($referenceMeta,JSON_THROW_ON_ERROR)."\n";}catch(Throwable $e){fwrite(STDERR,"TOP500_REFERENCE_UNAVAILABLE\n");}
             if(function_exists('annual_focus_collector')){
-                try{$focus=v2_top500_price_bounded_read($pdo,fn()=>annual_focus_collector($pdo,$passTargets,$plan,$catalogue,$executionTargets,$catalogueGaps,$cfg,$now,$budget));$passTargets=$focus['targets'];$focusAllocation=$focus['allocation']??null;unset($focus['targets']);echo 'TOP500_ANNUAL_FOCUS '.json_encode($focus,JSON_THROW_ON_ERROR)."\n";}catch(Throwable $e){fwrite(STDERR,"TOP500_ANNUAL_FOCUS_UNAVAILABLE\n");}
+                try{$focus=v2_top500_price_bounded_read($pdo,fn()=>annual_focus_collector($pdo,$passTargets,$plan,$catalogue,$executionTargets,$catalogueGaps,$cfg,$now,$budget));$focus=top500_focus_adjacent_restore($passTargets,$focus,$budget);$passTargets=$focus['targets'];$focusAllocation=$focus['allocation']??null;unset($focus['targets']);echo 'TOP500_ANNUAL_FOCUS '.json_encode($focus,JSON_THROW_ON_ERROR)."\n";}catch(Throwable $e){fwrite(STDERR,"TOP500_ANNUAL_FOCUS_UNAVAILABLE\n");}
             }
         }
     }
