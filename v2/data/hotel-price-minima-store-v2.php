@@ -144,6 +144,27 @@ function hpm2_statement_payload(array $scope,array $rows,string $dbNow,int $star
     $generated=v2_hmp_statement_time($rows,$started,$finished);
     return v2_hmp_payload($scope,$rows,[],$dbNow,$generated,true);
 }
+/** Ranked snapshot is complete for the prefix returned by the source. Pick
+ * the cheapest still-fresh member; skip only a proven expiry, never malformed
+ * records or a price whose original expiry would have to be extended. */
+function hpm2_select_unexpired_minimum(array $offers,int $hotelId,int $now):?array {
+    if(!array_is_list($offers)||count($offers)>3)return null;
+    $lastPrice=0.0;
+    foreach($offers as $offer){
+        if(!is_array($offer)||($offer['tourvisorHotelId']??null)!==$hotelId
+            || !is_string($offer['roomType']??null)||trim($offer['roomType'])===''
+            || !is_numeric($offer['price']??null)||!is_finite((float)$offer['price'])
+            || (float)$offer['price']<=0.0||(float)$offer['price']<$lastPrice
+            || !is_string($offer['recordId']??null)||!hpm2_digest($offer['recordId'])
+            || !is_string($offer['observationId']??null)||preg_match('/\\A[1-9][0-9]{0,18}\\z/D',$offer['observationId'])!==1
+            || !is_string($offer['expiresAt']??null)||preg_match('/\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z/D',$offer['expiresAt'])!==1)return null;
+        $expires=strtotime($offer['expiresAt']);
+        if($expires===false||gmdate('Y-m-d\\TH:i:s\\Z',$expires)!==$offer['expiresAt'])return null;
+        $lastPrice=(float)$offer['price'];
+        if($expires>$now)return $offer;
+    }
+    return null;
+}
 function hpm2_build_entries(PDO $db,array $ids,int $epoch,int $highest,?array &$telemetry=null):array {
     require_once __DIR__.'/hotel-price-minima-query-v2.php';
     $ids=hpm2_roster($ids);
@@ -153,7 +174,7 @@ function hpm2_build_entries(PDO $db,array $ids,int $epoch,int $highest,?array &$
     $d=new DateTimeImmutable($day,new DateTimeZone('UTC'));
     $from=$d->modify('+1 day')->format('Y-m-d');
     $to=$d->modify('first day of this month')->modify('+12 months')->modify('-1 day')->format('Y-m-d');
-    $entries=[];$telemetry=['groups'=>0,'group_failures'=>[],'max_group_ms'=>0,'total_group_ms'=>0];
+    $entries=[];$ranked=[];$telemetry=['groups'=>0,'group_failures'=>[],'max_group_ms'=>0,'total_group_ms'=>0,'expired_rank1_recovered'=>0];
     foreach(array_chunk($ids,100) as $group){
         $clock=hrtime(true);$telemetry['groups']++;
         try {
@@ -174,19 +195,11 @@ function hpm2_build_entries(PDO $db,array $ids,int $epoch,int $highest,?array &$
                 if($item['state']==='no_fresh_observation'){
                     $entries[$id]=['state'=>'no_fresh_observation'];continue;
                 }
-                $offer=$item['offers'][0]??null;
-                // Keep one cheapest saved offer, never substitute a stale runner-up.
-                if(!is_array($offer)||trim((string)($offer['roomType']??''))===''
-                    || !isset($offer['price'],$offer['recordId'],$offer['expiresAt'])
-                    || strtotime($offer['expiresAt'])<=time()){
-                    $entries[$id]=['state'=>'unread'];continue;
-                }
-                $item['offers']=[$offer];unset($item['coverage'],$item['diagnostic']);
-                $entries[$id]=['snapshot'=>$payload+['item'=>$item],
-                    'minimum'=>['tourvisor_hotel_id'=>$id,'record_id'=>$offer['recordId'],'price'=>$offer['price']]];
+                unset($item['coverage'],$item['diagnostic']);
+                $ranked[$id]=['payload'=>$payload,'item'=>$item];
             }
         }catch(Throwable $e){
-            foreach($group as $id)$entries[$id]=['state'=>'unread'];
+            foreach($group as $id){unset($ranked[$id]);$entries[$id]=['state'=>'unread'];}
             $reason=in_array($e->getMessage(),['price_statement_clock_outside_read','price_statement_clock_mismatch','source_hotel_missing','duplicate_source_hotel'],true)?$e->getMessage():($e instanceof PDOException?'database_read_failed':'source_payload_failed');
             $telemetry['group_failures'][$reason]=($telemetry['group_failures'][$reason]??0)+1;
         }finally{
@@ -194,6 +207,20 @@ function hpm2_build_entries(PDO $db,array $ids,int $epoch,int $highest,?array &$
             $telemetry['max_group_ms']=max($telemetry['max_group_ms'],$ms);
             $telemetry['total_group_ms']+=$ms;
         }
+    }
+    // Select at one final clock after all bounded reads, not at their separate
+    // finish times. A 36-hour expiry crossing during the build may invalidate a
+    // rank-1 record without invalidating the next saved, ranked observation.
+    // The exported snapshot still contains exactly one original record.
+    $decisionTime=time();
+    foreach($ranked as $id=>$row){
+        $item=$row['item'];$offers=$item['offers']??null;
+        $offer=is_array($offers)?hpm2_select_unexpired_minimum($offers,$id,$decisionTime):null;
+        if($offer===null){$entries[$id]=['state'=>'unread'];continue;}
+        if($offer['recordId']!==($offers[0]['recordId']??null))$telemetry['expired_rank1_recovered']++;
+        $item['offers']=[$offer];
+        $entries[$id]=['snapshot'=>$row['payload']+['item'=>$item],
+            'minimum'=>['tourvisor_hotel_id'=>$id,'record_id'=>$offer['recordId'],'price'=>$offer['price']]];
     }
     return $entries;
 }
