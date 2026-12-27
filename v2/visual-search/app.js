@@ -1436,6 +1436,7 @@ function cardHTML({hotel:h,offers,rating=ratingValue(h)},priorityPhoto=false){
 
 function refreshOpenHotelRooms(){
  if(modalType!=='hotel-details')return;
+ hotelDetailsView?.syncPhotos?.(hotels.find(h=>h.id===hotelDetailsView.id));
  const body=$('#modal-body'),nav=body.querySelector('.hotel-section-nav'),id=Number(nav?.dataset.hotelId);if(!id)return;
  const focused=document.activeElement,focus=focusReference(focused,body),scroll=body.scrollTop;
  const openRooms=[...body.querySelectorAll('.room-overview[open],article.hotel-room-card')].map(room=>room.dataset.room);
@@ -1670,8 +1671,9 @@ function openHotelDetails(id,restored=null){
 function renderHotelDetails(pendingOwner=null){
  const view=hotelDetailsView,request=++hotelDetailsRequest;
  const localRefresh=window.V2_CONFIG?.localTvCatalogEnabled===true&&typeof data.refreshHotelContent==='function';
- const current=()=>hotelDetailsView===view&&request===hotelDetailsRequest&&modalType==='hotel-details'&&$('#modal').open;
- let mountedOwner=null,entryScroll=null;
+ const sameView=()=>hotelDetailsView===view&&request===hotelDetailsRequest&&$('#modal').open;
+ const current=()=>modalType==='hotel-details'&&sameView();
+ let mountedOwner=null,entryScroll=null,profile=null,profilePending=false;
  const render=()=>{
   if(!current())return;
   const hotel=hotels.find(h=>h.id===view.id);if(!hotel)return;
@@ -1679,6 +1681,14 @@ function renderHotelDetails(pendingOwner=null){
   const restored=view.restored;
   const roomState={meal:restored?.meal,rooms:Array.isArray(restored?.rooms)?restored.rooms:null,expandedMore:Array.isArray(restored?.more)?restored.more:[],preferredOfferKey:restored?.entryOfferKey};
   const initialOffers=mountedOwner.openHotelDetails(view.id,roomState);
+  profile=hotel;
+  view.syncPhotos=h=>{
+   if(!current()||h?.id!==view.id||!h.photos)return;
+   const before=profile.photos;
+   if(!profilePending&&before?.length===h.photos.length&&before.slice(0,3).every((src,i)=>src===h.photos[i]))return;
+   profile={...profile,photos:h.photos};profilePending=false;
+   mountedOwner.refreshHotelProfile(profile,entryScroll);
+  };
   view.roomInventory=captureOfferInventory(hotel,initialOffers);
   view.restored=null;
   if(restored){
@@ -1706,13 +1716,15 @@ function renderHotelDetails(pendingOwner=null){
  const refreshContent=async()=>{
   let target,source;
   try{
-   if(!await data.refreshHotelContent([view.id])||!current())return;
+   if(!await data.refreshHotelContent([view.id])||!sameView())return;
+   if(!current()&&!(modalType==='gallery'&&gallery.id===view.id&&modalHistory.at(-1)?.type==='hotel-details'))return;
    target=hotels.find(h=>h.id===view.id);source=target&&data.hotelPresentation?.(target.raw,state.search);
   }catch{return;}
   if(!source||source.id!==view.id)return;
   const offers=target.offers;Object.assign(target,source);target.offers=offers;
   view.roomInventory=null;
-  mountedOwner?.refreshHotelProfile(target,entryScroll);
+  profile=target;profilePending=!current();
+  if(profilePending)renderGallery();else mountedOwner?.refreshHotelProfile(target,entryScroll);
   renderResults({keepFilters:true,keepCalendar:true});
  };
  if(window.AnyTourHotelDetails?.create)render();
@@ -1771,6 +1783,23 @@ function renderResultHeadings(items,total,pristine){
 // Once a real photo has appeared, keep the full frame stable while browsing
 // other photos, even if a later one fails. Replaced cards start independently.
 const loadedCardImages=new WeakSet();
+// An image load or error is local UI state. Keep it across identical batches,
+// while preserving earlier edits from other owners for the normal repaint.
+function updateCardPhotoState(image,update){
+ const binding=generatedRootBindings.get(image.closest('#cards'));
+ if(!binding){update();return;}
+ binding.mark(binding.observer.takeRecords());
+ try{update();}finally{binding.observer.takeRecords();}
+}
+function setCardThumbState(img,failed){
+ updateCardPhotoState(img,()=>{
+  const button=img.parentElement;
+  if(img.hidden===failed)return;
+  const label=button.getAttribute('aria-label').replace(/ · Фото не загрузилось$/,'');
+  button.setAttribute('aria-label',label+(failed?' · Фото не загрузилось':''));
+  img.hidden=failed;
+ });
+}
 function showCardPhoto(image){
  loadedCardImages.add(image);
  releaseFirstCardThumbnails(image);
@@ -2219,6 +2248,13 @@ function restoreModalStepSnapshot(previous){
 }
 function restoreHotelDetailStep(previous){
   const id=Number($('.hotel-section-nav')?.dataset.hotelId),h=hotels.find(h=>h.id===id);
+  hotelDetailsView?.syncPhotos?.(h);
+  const trigger=previous.focus?.element;
+  if(trigger?.dataset?.action==='hotel-gallery'){
+   const src=trigger.querySelector('img')?.getAttribute('src');
+   const tile=src&&$$('.hotel-profile-photo').find(button=>button.querySelector('img')?.getAttribute('src')===src);
+   previous.focus={...previous.focus,element:tile||$('.hotel-all-photos'),selector:''};
+  }
   const inventory=hotelOffers(h),meal=$('#hotel-room-meal')?.value||'';
   const openRooms=previous.roomDisclosure?.openRooms??$$('.room-overview[open],article.hotel-room-card').map(room=>room.dataset.room);
   const expandedMore=previous.roomDisclosure?.expandedMore??$$('.hotel-room-more[open]').map(more=>more.closest('[data-room]').dataset.room);
@@ -2674,7 +2710,7 @@ function renderGallery(retry=false){
  if(previous&&changed){const selected=h.photos.indexOf(previous[gallery.index]);if(selected>=0)gallery.index=selected;}
  gallery.index=Number.isInteger(gallery.index)?Math.max(0,Math.min(gallery.index,h.photos.length-1)):0;
  if(!stage||stage.dataset.hotelId!==String(h.id)){
-  body.innerHTML=`<div class="gallery-stage" data-hotel-id="${h.id}"><img id="gallery-image" draggable="false"><div class="gallery-state"><p role="status" aria-live="polite"></p><button class="secondary" data-action="gallery-retry" hidden>Повторить загрузку фото</button></div><button class="icon-button gallery-arrow prev" data-action="gallery-prev" aria-label="Предыдущее фото">${icon('back')}</button><button class="icon-button gallery-arrow next" data-action="gallery-next" aria-label="Следующее фото">${icon('arrow')}</button></div><div class="gallery-caption"><span>${esc(h.name)}</span><span data-gallery-count></span></div><div class="gallery-thumbs" role="group" aria-label="Выбор фотографии"></div>`;
+  body.innerHTML=`<div class="gallery-stage" data-hotel-id="${h.id}"><img id="gallery-image" draggable="false"><div class="gallery-state"><p role="status" aria-live="polite"></p><button class="secondary" data-action="gallery-retry" hidden>Повторить загрузку фото</button></div><button class="icon-button gallery-arrow prev" data-action="gallery-prev" aria-label="Предыдущее фото">${icon('back')}</button><button class="icon-button gallery-arrow next" data-action="gallery-next" aria-label="Следующее фото">${icon('arrow')}</button><span data-gallery-count></span></div><div class="gallery-thumbs" role="group" aria-label="Выбор фотографии"></div>`;
   stage=$('.gallery-stage');
  }
  const strip=$('.gallery-thumbs'),count=$('[data-gallery-count]'),multiple=h.photos.length>1;
@@ -2683,8 +2719,26 @@ function renderGallery(retry=false){
   if(!multiple&&(restoreThumbFocus||stage.contains(focused)&&focused.matches('.gallery-arrow')))$('#modal-title').focus({preventScroll:true});
   for(const arrow of stage.querySelectorAll('.gallery-arrow'))arrow.hidden=!multiple;
   count.hidden=!multiple;strip.hidden=!multiple;
-  strip.innerHTML=multiple?h.photos.map((p,i)=>`<button data-action="gallery-index" data-value="${i}" aria-label="Фото ${i+1}"><span class="gallery-thumb-placeholder" aria-hidden="true">${icon('image')}</span><img src="${esc(p)}" alt="" loading="lazy"></button>`).join(''):'';
-  for(const thumb of $$('.gallery-thumbs img')){const button=thumb.parentElement,label=`Фото ${Number(button.dataset.value)+1}`;thumb.onload=()=>{thumb.hidden=false;button.setAttribute('aria-label',label);};thumb.onerror=()=>{thumb.hidden=true;button.setAttribute('aria-label',label+' пока не загрузилось');};}
+  // Match thumbnails by source. A late photo batch can append or reorder
+  // pictures while the selected image or a thumbnail is still loading.
+  const buttons=new Map([...strip.children].map(button=>[button.querySelector('img').getAttribute('src'),button]));
+  const sources=multiple?h.photos:[];
+  sources.forEach((src,i)=>{
+   let button=buttons.get(src);
+   if(!button){
+    button=document.createElement('button');button.dataset.action='gallery-index';
+    button.innerHTML=`<span class="gallery-thumb-placeholder" aria-hidden="true">${icon('image')}</span><img alt="" loading="lazy">`;
+   }
+   const thumb=button.querySelector('img'),label=`Фото ${i+1}`;
+   button.dataset.value=String(i);
+   const describe=()=>button.setAttribute('aria-label',label+(thumb.hidden?' пока не загрузилось':''));
+   thumb.onload=()=>{thumb.hidden=false;describe();};
+   thumb.onerror=()=>{thumb.hidden=true;describe();};
+   describe();
+   if(!buttons.delete(src))thumb.setAttribute('src',src);
+   if(strip.children[i]!==button)strip.insertBefore(button,strip.children[i]||null);
+  });
+  while(strip.children.length>sources.length)strip.lastElementChild.remove();
   galleryPhotoSources.set(stage,[...h.photos]);
  }
  const img=$('#gallery-image'),status=stage.querySelector('[role="status"]'),retryButton=stage.querySelector('[data-action="gallery-retry"]');
@@ -2695,9 +2749,10 @@ function renderGallery(retry=false){
  img.onerror=()=>{if(!current())return;stage.setAttribute('aria-busy','false');stage.classList.add('photo-failed');status.textContent=failure;retryButton.hidden=false;};
  const src=photoUrl(h,gallery.index),index=String(gallery.index);
  img.alt=multiple?`Фото ${gallery.index+1} из ${h.photos.length} отеля ${h.name}`:`Фото отеля ${h.name}`;
- if(retry||img.dataset.photoIndex!==index||img.getAttribute('src')!==src){
+ img.dataset.photoIndex=index;
+ if(retry||img.getAttribute('src')!==src){
   if(document.activeElement===retryButton)(multiple?stage.querySelector('.gallery-arrow.next'):$('#modal-title')).focus({preventScroll:true});
-  stage.setAttribute('aria-busy','true');stage.classList.remove('photo-failed');status.textContent='Загружаем фото…';retryButton.hidden=true;img.hidden=false;img.dataset.photoIndex=index;
+  stage.setAttribute('aria-busy','true');stage.classList.remove('photo-failed');status.textContent='Загружаем фото…';retryButton.hidden=true;img.hidden=false;
   if(retry){img.removeAttribute('src');const thumb=$(`.gallery-thumbs [data-value="${gallery.index}"] img`);if(thumb?.hidden){thumb.loading='eager';thumb.removeAttribute('src');thumb.setAttribute('src',src);}}img.setAttribute('src',src);if(img.complete&&img.naturalWidth)img.onload();
  }
  count.textContent=multiple?`${gallery.index+1} / ${h.photos.length}`:'';
@@ -4190,7 +4245,7 @@ function terminalizeSearchForVerification(reason='verification'){
  // Freeze the UI snapshot; an in-flight provider publish must not replace expanded offers.
  searchLifecycle.invalidate?.();
  if(searchResponse.providers)for(const key of Object.keys(searchResponse.providers))if(searchResponse.providers[key]==='loading')searchResponse.providers[key]='cancelled';
- searchResponse.pending=false;searchResponse.hotelProfiles=undefined;searchResponse.canContinue=false;searchResponse.retryRead=false;searchResponse.phase='cancelled';searchResponse.stopReason=reason;
+ searchResponse.pending=false;searchResponse.hotelProfiles=undefined;delete searchResponse.excludedOfferCount;searchResponse.canContinue=false;searchResponse.retryRead=false;searchResponse.phase='cancelled';searchResponse.stopReason=reason;
 }
 function stopSearch(){clearSearchTimers();terminalizeSearchForVerification('user');renderResults({keepFilters:true});}
 function renderSearchStatus(items,total){
@@ -4214,19 +4269,22 @@ function renderSearchStatus(items,total){
  if(node.hidden)return;
  node.dataset.state=failed||providerFailure?'error':hasNotice?'partial':'loading';
  const retained=r.phase==='cancelled'&&r.stopReason==='verification',continueAction=!r.pending&&!providerPending&&r.canContinue?`<button class="secondary" data-action="continue-search">${r.retryRead?'Проверить результат':'Продолжить поиск'}</button>`:'';
- const title=r.coverageGap?'Условия стали шире поиска':failed?'Туры не загрузились':noCurrent?'Актуальные варианты пока не найдены':r.pending?(r.continued?'Продолжаем поиск':'Ищем туры'):providerPending?(items.length?'Туры найдены, поиск продолжается':'Ищем туры'):fallback?'Показаны сохранённые туры':retained?'Найденные туры сохранены':r.phase==='cancelled'?'Поиск остановлен':partialError?'Получены не все предложения':partialDelivery?'Получена часть предложений':profileUnavailable?'Данные части отелей недоступны':unconfirmed?'Статус поиска требует проверки':'Поиск не завершён';
+ // Counts refer to the full completed search, before any local filters.
+ const excluded=profileUnavailable&&r.phase==='complete'&&!searching&&!partialError&&!partialDelivery&&!unconfirmed&&!r.coverageGap&&!r.exactRefresh
+  &&Number.isSafeInteger(r.excludedOfferCount)&&r.excludedOfferCount>0?r.excludedOfferCount:0;
+ const title=r.coverageGap?'Условия стали шире поиска':failed?'Туры не загрузились':noCurrent?'Актуальные варианты пока не найдены':r.pending?(r.continued?'Продолжаем поиск':'Ищем туры'):providerPending?(items.length?'Туры найдены, поиск продолжается':'Ищем туры'):fallback?'Показаны сохранённые туры':retained?'Найденные туры сохранены':r.phase==='cancelled'?'Поиск остановлен':partialError?'Получены не все предложения':partialDelivery?'Получена часть предложений':excluded?offerCountText(excluded)+(excluded%10===1&&excluded%100!==11?' не показан':' не показаны'):profileUnavailable?'Данные части отелей недоступны':unconfirmed?'Статус поиска требует проверки':'Поиск не завершён';
  const available=items.length?'Уже найденные туры доступны для выбора.':receivedToursOutsideFilters
   ?'В полученной части нет туров с выбранными фильтрами.':'Отсутствие результатов пока не означает, что подходящих туров нет.';
- const message=r.coverageGap?r.message:failed?'Даты, туристы и фильтры сохранены. '+(r.canContinue?(r.retryRead?'Можно проверить результат предыдущего запроса.':'Можно продолжить поиск.'):'Попробуйте ещё раз.'):noCurrent?'Тот же тур — город вылета, отель, дата, ночи, состав туристов, номер, размещение, питание, туроператор и тип перелёта — пока не найден. Другие предложения ниже показаны только как альтернативы и не заменяют сохранённый выбор.':r.pending?(r.message?.startsWith('Получаем предложения · ')?'Предложения добавляются по мере получения.':r.message||'Предложения добавляются по мере получения.'):providerPending?(items.length?'Часть предложений ещё загружается. Уже найденные туры доступны ниже.':'Предложения добавляются по мере получения.'):fallback?(r.message||'База сейчас не отвечает. Ниже показаны сохранённые предложения; цену и наличие нужно проверить.'):retained?'Вы открыли условия тура. Найденные предложения и фильтры сохранены — можно продолжить выбор.':r.phase==='cancelled'?'Полученные предложения сохранены. Новый запрос начнётся только по нажатию «Повторить поиск».':partialError?'Часть предложений сейчас недоступна. '+available+(r.canContinue?' Можно продолжить поиск.':' Можно повторить поиск.'):partialDelivery?(r.canContinue?(r.retryRead?'Чтобы проверить результат предыдущего запроса, нажмите «Проверить результат». ':'Чтобы запросить ещё варианты, нажмите «Продолжить поиск». '):'Получена только часть предложений. ')+available:profileUnavailable?'Показаны туры по отелям с доступными данными.':unconfirmed?'Не удалось подтвердить полноту выдачи. '+available:r.message||'Поиск можно повторить с выбранными условиями.';
+ const message=r.coverageGap?r.message:failed?'Даты, туристы и фильтры сохранены. '+(r.canContinue?(r.retryRead?'Можно проверить результат предыдущего запроса.':'Можно продолжить поиск.'):'Попробуйте ещё раз.'):noCurrent?'Тот же тур — город вылета, отель, дата, ночи, состав туристов, номер, размещение, питание, туроператор и тип перелёта — пока не найден. Другие предложения ниже показаны только как альтернативы и не заменяют сохранённый выбор.':r.pending?(r.message?.startsWith('Получаем предложения · ')?'Предложения добавляются по мере получения.':r.message||'Предложения добавляются по мере получения.'):providerPending?(items.length?'Часть предложений ещё загружается. Уже найденные туры доступны ниже.':'Предложения добавляются по мере получения.'):fallback?(r.message||'База сейчас не отвечает. Ниже показаны сохранённые предложения; цену и наличие нужно проверить.'):retained?'Вы открыли условия тура. Найденные предложения и фильтры сохранены — можно продолжить выбор.':r.phase==='cancelled'?'Полученные предложения сохранены. Новый запрос начнётся только по нажатию «Повторить поиск».':partialError?'Часть предложений сейчас недоступна. '+available+(r.canContinue?' Можно продолжить поиск.':' Можно повторить поиск.'):partialDelivery?(r.canContinue?(r.retryRead?'Чтобы проверить результат предыдущего запроса, нажмите «Проверить результат». ':'Чтобы запросить ещё варианты, нажмите «Продолжить поиск». '):'Получена только часть предложений. ')+available:excluded?(excluded===1?'Для этого тура недоступна карточка отеля.':'Для этих туров недоступны карточки отелей.')+' Остальные предложения можно выбирать.':profileUnavailable?'Показаны туры по отелям с доступными данными.':unconfirmed?'Не удалось подтвердить полноту выдачи. '+available:r.message||'Поиск можно повторить с выбранными условиями.';
  if(node.classList.contains('search-status-compact')){
   const compact=details||document.createElement('details');
   if(!details){compact.open=!!focusedAction;node.replaceChildren(compact);}
   const action=progressive?'<button class="text-button" data-action="stop-search">Остановить поиск</button>':continueAction||'<button class="text-button" data-action="retry-search">Повторить поиск</button>';
   const entries=[
-   {id:'',markup:`<summary>${icon('info')}<strong>${progressive?'Туры найдены, поиск продолжается':esc(title)}</strong><span>Подробнее</span></summary>`},
+   {id:'',markup:`<summary>${icon('info')}<strong>${progressive?'Туры найдены, поиск продолжается':esc(title)}</strong><span>${excluded?'Почему?':'Подробнее'}</span></summary>`},
    {id:'',markup:`<p>${esc(message)}</p>`}
   ];
-  entries.push({id:'',markup:`<div class="search-status-actions">${action}<button class="text-button" data-action="edit-search">Изменить поиск</button></div>`});
+  if(!excluded||continueAction)entries.push({id:'',markup:`<div class="search-status-actions">${action}<button class="text-button" data-action="edit-search">Изменить поиск</button></div>`});
   paintGeneratedRoots(compact,entries);
   if(document.activeElement===focused)return;
   if(summaryFocused)compact.querySelector('summary').focus({preventScroll:true});
@@ -4324,7 +4382,11 @@ const searchLifecycle=window.AnyTourPrototypeSearchLifecycleV1.create({
   const pendingStatus=response.pending&&(event?.type==='provider'||event?.type==='progress');
   const receivedResults=event?.type==='results';
   const profileChanged=receivedResults&&response.hotelProfiles!==event.hotelProfiles;
-  if(receivedResults){response.currentInventory=true;response.hotelProfiles=event.hotelProfiles;}
+  if(receivedResults){
+   response.currentInventory=true;response.hotelProfiles=event.hotelProfiles;
+   if(event.hotelProfiles==='unavailable'&&Number.isSafeInteger(event.excludedOfferCount)&&event.excludedOfferCount>0)response.excludedOfferCount=event.excludedOfferCount;
+   else delete response.excludedOfferCount;
+  }
   const ordinaryResults=!response.exactRefresh&&!selectedOffer&&!filterDraft&&!modalType&&!inlineSearchPicker;
   // A provider can return tours before their canonical hotel profiles arrive.
   // While both inventories are empty, the current loading view still applies.
@@ -4566,7 +4628,12 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');
  case 'hotel-details':openHotelDetails(id,b.dataset.target||'');break;
  case 'accept-selected-price':acceptSelectedOfferPrice(b.dataset.key);break;
  case 'change-room':{const previous=modalHistory.at(-1);if(['hotel-details','all-offers'].includes(previous?.type))modalBack();else if(selectedOffer)openAllOffers(selectedOffer.hotelId);break;}
- case 'hotel-gallery':openGallery(id,+b.dataset.value);break;
+ case 'hotel-gallery':{
+  const src=b.querySelector('img')?.getAttribute('src');
+  const index=src?hotels.find(h=>h.id===id)?.photos.indexOf(src):0;
+  if(index>=0)openGallery(id,index);else toast('Это фото больше недоступно.');
+  break;
+ }
  case 'hotel-room-offers':openAllOffers(id);offerView.room=b.dataset.room;offerView.meal=b.dataset.meal||'';renderOfferList(true);break;
  case 'hotel-detail-offers':openAllOffers(id);offerView.meal=b.dataset.meal||'';renderOfferList(true);break;
  case 'hotel-section':{
@@ -4804,8 +4871,8 @@ function setHotelProfilePhotoState(image,state){
  tile.setAttribute('aria-label',state==='failed'?label+failure:label.replace(/ · Фото не загрузилось$/,''));
  tile.querySelector('.hotel-profile-photo-status span').textContent=state==='failed'?'Фото не загрузилось':'Загружаем фото';
 }
-document.addEventListener('load',event=>{const img=event.target;if(img.tagName!=='IMG'||!img.isConnected||img.naturalWidth<=0)return;setHotelProfilePhotoState(img,'ready');if(img.classList.contains('hotel-image'))showCardPhoto(img);if(img.parentElement?.classList.contains('tour-hero')&&img.hidden){const fallback=img.nextElementSibling;if(fallback?.classList.contains('tour-photo-missing')){img.hidden=false;fallback.hidden=true;}}if(img.parentElement?.classList.contains('card-thumb')){img.hidden=false;img.parentElement.setAttribute('aria-label',img.parentElement.getAttribute('aria-label').replace(/ · Фото не загрузилось$/,''));}},true);
-document.addEventListener('error',event=>{const img=event.target;if(img.tagName==='IMG'&&img.isConnected)setHotelProfilePhotoState(img,'failed');if(img.tagName==='IMG'&&img.isConnected&&img.parentElement?.classList.contains('tour-hero')){const fallback=img.nextElementSibling;if(fallback?.classList.contains('tour-photo-missing')){img.hidden=true;fallback.hidden=false;}return;}if(img.tagName==='IMG'&&img.classList.contains('destination-hotel-image')){img.hidden=true;return;}if(img.tagName==='IMG'&&img.classList.contains('hotel-image')&&img.isConnected)failCardPhoto(img);if(img.tagName==='IMG'&&img.parentElement?.classList.contains('card-thumb')){if(!img.hidden)img.parentElement.setAttribute('aria-label',img.parentElement.getAttribute('aria-label')+' · Фото не загрузилось');img.hidden=true;}},true);
+document.addEventListener('load',event=>{const img=event.target;if(img.tagName!=='IMG'||!img.isConnected||img.naturalWidth<=0)return;setHotelProfilePhotoState(img,'ready');if(img.classList.contains('hotel-image'))updateCardPhotoState(img,()=>showCardPhoto(img));if(img.parentElement?.classList.contains('tour-hero')&&img.hidden){const fallback=img.nextElementSibling;if(fallback?.classList.contains('tour-photo-missing')){img.hidden=false;fallback.hidden=true;}}if(img.parentElement?.classList.contains('card-thumb'))setCardThumbState(img,false);},true);
+document.addEventListener('error',event=>{const img=event.target;if(img.tagName==='IMG'&&img.isConnected)setHotelProfilePhotoState(img,'failed');if(img.tagName==='IMG'&&img.isConnected&&img.parentElement?.classList.contains('tour-hero')){const fallback=img.nextElementSibling;if(fallback?.classList.contains('tour-photo-missing')){img.hidden=true;fallback.hidden=false;}return;}if(img.tagName==='IMG'&&img.classList.contains('destination-hotel-image')){img.hidden=true;return;}if(img.tagName==='IMG'&&img.classList.contains('hotel-image')&&img.isConnected)updateCardPhotoState(img,()=>failCardPhoto(img));if(img.tagName==='IMG'&&img.isConnected&&img.parentElement?.classList.contains('card-thumb'))setCardThumbState(img,true);},true);
 
 async function switchFixture(value){
  if(window.AnyTourPublicBootstrapV1?.selected)return;

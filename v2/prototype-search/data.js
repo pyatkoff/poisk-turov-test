@@ -838,9 +838,13 @@
   }
   function publish(){
     if(!owner||!context||!activeSearch||!current(activeSearch))return;
-    const rows=project(owner.read(raw,{}),context),availability=owner.availability?.(),event={type:'results',hotels:rows};
+    const rows=project(owner.read(raw,{}),context),availability=owner.availability?.({counts:true}),event={type:'results',hotels:rows};
     if(availability?.loading)event.hotelProfiles='loading';
-    else if(availability?.error||availability?.excluded)event.hotelProfiles='unavailable';
+    else if(availability?.error||availability?.excluded){
+      event.hotelProfiles='unavailable';
+      const count=availability.excludedOfferCount;
+      if(!availability.error&&Number.isSafeInteger(count)&&count>0)event.excludedOfferCount=count;
+    }
     notify(event);queueHotelContent(rows);
   }
   function current(run){return activeSearch===run&&run.generation===generation;}

@@ -18,7 +18,7 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
   sameSelectedTourConditions:()=>false,needsRefresh:()=>false,icon:()=>'',esc,
   clearSearchTimers(){this.stops=(this.stops||0)+1;},searchLifecycle:{invalidate(){}},renderResults(){}};
  vm.createContext(context);
- vm.runInContext(section(app,'const generatedRootBindings=','function appendGeneratedRoots(')+section(app,'function terminalizeSearchForVerification(','function prepareSearchRun('),context);
+ vm.runInContext(section(app,'const offerCountText=','const offerSearchContext=')+section(app,'const generatedRootBindings=','function appendGeneratedRoots(')+section(app,'function terminalizeSearchForVerification(','function prepareSearchRun('),context);
  const render=(items=[{}])=>context.renderSearchStatus(items,3),notice=()=>d.querySelector('#search-status');
  const plain=()=>assert.doesNotMatch(notice().textContent,/Tourvisor|ANEX|SAMO|Вариантов до фильтров/i);
  let providerReads=0;
@@ -28,6 +28,18 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  render();
  assert(notice().hidden);
  assert.equal(providerReads,0,'a hidden completed status does not read any offer providers');
+ context.searchResponse.hotelProfiles='unavailable';
+ for(const [count,title] of [[1,'1 тур не показан'],[2,'2 тура не показаны'],[11,'11 туров не показаны'],[21,'21 тур не показан']]){
+  context.searchResponse.excludedOfferCount=count;render();
+  assert.equal(notice().querySelector('summary strong').textContent,title);
+  assert.match(notice().querySelector('p').textContent,/карточк/);
+  assert.equal(notice().querySelector('[data-action="retry-search"]'),null);
+ }
+ context.searchResponse.excludedOfferCount=undefined;render();
+ assert.ok(notice().querySelector('[data-action="retry-search"]'),'failed profile reads remain recoverable');
+ context.searchResponse.excludedOfferCount=1;context.searchResponse.providers.anex='error';render();
+ assert.match(notice().textContent,/Получены не все предложения/);
+ assert.ok(notice().querySelector('[data-action="retry-search"]'));
  context.searchResponse={phase:'loading',pending:true,currentInventory:true,providers:{}};
  render();
  assert(!notice().hidden);

@@ -4,7 +4,7 @@ const path='/_preview/search3-local-candidate/',endpoint=path+'data/hotel-detail
 let activeOwner=null;
 function id(value){const s=String(value??'');return (typeof value==='string'||typeof value==='number')&&/^[1-9][0-9]*$/.test(s)&&Number.isSafeInteger(Number(s))?s:'';}
 function legacyId(h){const key=id(h&&h.id),provider=String(h&&h.provider||'tourvisor').toLowerCase();if(!key||!['tourvisor','anex','andromeda'].includes(provider))return'';if(h.mappingStatus!==undefined&&h.mappingStatus!=='resolved')return'';return provider==='tourvisor'||h.mappingStatus==='resolved'?key:'';}
-function offerIdentity(t){const provider=String(t&&t.provider||'').toLowerCase(),token=String(t&&(t.offerIdentityDigest||t.offerRef||t.id)||'');return provider&&token?provider+':'+token:'';}
+function offerIdentity(t,defaultProvider=''){const provider=String(t&&t.provider||defaultProvider).toLowerCase(),token=String(t&&(t.offerIdentityDigest||t.offerRef||t.id)||'');return provider&&token?provider+':'+token:'';}
 function profile(raw){
  if(!raw||raw.catalog!=='anytour'||!id(raw.id)||!Number.isSafeInteger(raw.revision)||raw.revision<1||typeof raw.name!=='string'||!raw.name.trim())throw new Error('Invalid own profile');
  const info=raw.hotelInformation&&typeof raw.hotelInformation==='object'?raw.hotelInformation:{};
@@ -153,13 +153,42 @@ function create(refresh){
    if(!read.started){read.started=true;fetchProfile(key).then(read.resolve,read.reject);}
   }
  }
- function availability(){
+ function missingProfile(key){return missing.has(key)&&!links.has(key);}
+ function excludedOffers(){
+  const excluded=new Set();
+  for(const [key,bucket] of legacyOffers)if(missingProfile(key))for(const identity of bucket.keys())excluded.add(identity);
+  for(const h of raw){
+   if(!missingProfile(legacyId(h)))continue;
+   if(!Array.isArray(h.tours))return 0;
+   for(const tour of h.tours){
+    // Native Tourvisor results omit both provider fields.
+    const identity=offerIdentity(tour,h.provider||'tourvisor');
+    if(!identity)return 0;
+    excluded.add(identity);
+   }
+  }
+  if(!excluded.size)return 0;
+  // A second source can already expose the same offer through a valid profile.
+  for(const h of raw)if(links.has(legacyId(h))&&Array.isArray(h.tours)){
+   for(const tour of h.tours)excluded.delete(offerIdentity(tour,h.provider||'tourvisor'));
+  }
+  for(const [key,bucket] of legacyOffers)if(links.has(key))for(const identity of bucket.keys())excluded.delete(identity);
+  for(const bucket of storedOffers.values())for(const identity of bucket.keys())excluded.delete(identity);
+  return excluded.size;
+ }
+ function availability({counts=false}={}){
   const ids=wantedLegacyIds();
-  return {
+  const unresolved=raw.some(h=>!legacyId(h));
+  const state={
    loading:ids.some(key=>!links.has(key)&&!missing.has(key)&&!failed.has(key)),
    error:ids.some(key=>failed.has(key)),
-   excluded:ids.length>0&&(raw.some(h=>!legacyId(h)||missing.has(legacyId(h)))||ids.some(key=>missing.has(key)))
+   excluded:ids.length>0&&(unresolved||ids.some(missingProfile))
   };
+  if(counts&&!state.loading&&!state.error&&state.excluded&&!unresolved){
+   const count=excludedOffers();
+   if(count)state.excludedOfferCount=count;
+  }
+  return state;
  }
  function status(results){
   const {loading,error,excluded}=availability();

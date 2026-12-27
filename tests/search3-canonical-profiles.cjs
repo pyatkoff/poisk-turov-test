@@ -40,6 +40,24 @@ async function reply(ctx,index,value,status=200){ctx.calls[index].resolve({ok:st
  await reply(ctx,0,response([210,212],{210:21},[212]));
  assert.deepEqual(plain(ctx.owner.availability()),{loading:false,error:false,excluded:true},'Missing profiles do not keep a spinner');
  assert.equal(ctx.owner.read([h(210),h(212)],{}).length,1,'Missing profiles do not hide the valid result');
+ const counted=()=>plain(ctx.owner.availability({counts:true}));
+ assert.deepEqual(counted(),{loading:false,error:false,excluded:true,excludedOfferCount:1});
+ const native={id:212,tours:[{id:'one'},{id:'one'},{id:'two'}]},known={id:210,tours:[{id:'two'}]};
+ ctx.owner.upsertLegacyOffer(212,{id:'one',provider:'tourvisor'},{source:'cache'});
+ ctx.owner.upsertLegacyOffer(212,{id:'one',provider:'anex'},{source:'direct-anex'});
+ ctx.owner.read([known,native],{});
+ assert.equal(counted().excludedOfferCount,2,'count distinct provider offers not already visible');
+ ctx.owner.read([known],{});assert.equal(counted().excludedOfferCount,2);
+ ctx.owner.clearOffers('cache');ctx.owner.clearOffers('direct-anex');
+ assert.deepEqual(counted(),{loading:false,error:false,excluded:false});
+ for(const rows of [[native,{...h(213),mappingStatus:'pending'}],[{id:212,tours:[{id:'one'},{}]}]]){
+  ctx.owner.read(rows,{});
+  assert.deepEqual(counted(),{loading:false,error:false,excluded:true},'withhold counts with incomplete identities');
+ }
+ ctx.owner.read([known,native],{});
+ ctx.owner.upsertOffer(21,{id:'direct',provider:'anex'},{legacyHotelId:212,source:'direct-anex'});
+ assert.deepEqual(counted(),{loading:false,error:false,excluded:false});
+ assert.equal(ctx.calls.length,1);
  ctx.owner.reset();
  assert.deepEqual(plain(ctx.owner.availability()),{loading:false,error:false,excluded:false},'Reset clears prior profile state');
  let abortProfile;
@@ -53,6 +71,12 @@ async function reply(ctx,index,value,status=200){ctx.calls[index].resolve({ok:st
  stalled.owner.reset();
  const bad=[{...h(1),mappingStatus:'pending'}, {...h(2,'andromeda'),mappingStatus:'conflict'}, {...h(3,'anex'),mappingStatus:undefined}, {...h(4),id:'04'}, {...h(5),id:0}, {...h(6),id:Number.MAX_SAFE_INTEGER+1}, {...h(7),provider:'unknown'}];
  check(ctx.owner.read(bad,{}).length===0,'Unconfirmed identities withheld');await tick();check(ctx.calls.length===1,'No requests for unresolved supplier IDs');
+ ctx=setup();ctx.owner.read([native],{});await tick();await reply(ctx,0,response([212],{},[212]));
+ ctx.owner.read([native,h(211)],{});await tick();
+ assert.deepEqual(counted(),{loading:true,error:false,excluded:true});
+ await reply(ctx,1,{},503);
+ assert.deepEqual(counted(),{loading:false,error:true,excluded:true});
+ ctx.owner.reset();
  ctx=setup();ctx.owner.read([h(102)],{});await tick();ctx.events['v2:search-reset']();ctx.owner.read([h(106)],{});await tick();
  await reply(ctx,0,response([102],{102:1}));check(ctx.changes===0&&ctx.calls[0].options.signal.aborted,'Stale reply cannot refresh');
  await reply(ctx,1,response([106],{106:2}));check(ctx.owner.read([h(106)],{})[0].anytourHotelId===2,'Current generation resolves');ctx.owner.reset();
