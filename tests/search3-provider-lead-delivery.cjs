@@ -37,7 +37,7 @@ function visualOwner(){
  const meals=source.indexOf('const requestPlaceholder='),endMeals=source.indexOf('const roomLabel=',meals);
  assert(meals>=0&&endMeals>meals,'actual meal field formatter for expired package conditions');
  vm.runInContext(source.slice(meals,endMeals),context);
- for(const name of ['andromedaQuoteCurrent','andromedaApplicationReceipt','anexApplicationReceipt','anexBudgetWarningHTML','messengerAvailable','messengerContactOnly','contactActionLabel','openExpiredAnexPackage','anexLegHTML','openAnexPackageQuote']){
+ for(const name of ['andromedaQuoteCurrent','andromedaApplicationReceipt','anexApplicationReceipt','anexBudgetWarningHTML','messengerAvailable','messengerContactOnly','contactActionLabel','openExpiredAnexPackage','anexLegHTML','anexSegments','anexConnection','anexRouteComparable','anexPairOverview','anexPairRowHTML','openAnexPackageQuote']){
   const marker='function '+name+'(',start=source.indexOf(marker);
   assert(start>=0&&source.indexOf(marker,start+marker.length)===-1,'one real visual owner for '+name);
   const next=source.slice(start+marker.length).search(/^\s*(?:async )?function /m);
@@ -81,6 +81,9 @@ async function visualHandoff(){
   if(offer.provider==='anex')assert.equal(p.providerChoiceRef,anexQuote.choice.choiceRef);
   const pv=fixture(true),pm=pv.mount(r);await pm.fire('submit');assert.equal(pm.form.dataset.checked,'1');assert.equal(pv.requests.length,0);
  }
+ const route=['Test · TT 101 · 02:50 · 07:15 · KZN · IST / Test · TT 102 · 11:00 · 12:15 · IST · AYT','Test · TT 201 · 06:10 · 09:10 · AYT · KZN'];
+ ui.openAnexPackageQuote(anexOffer,{...anexQuote,choice:{...anexQuote.choice,legs:route.map(label=>({label}))}});
+ assert.deepEqual(Array.from(ui.anexApplicationDraft.flights,flight=>flight.name),route,'ANEX receipt keeps every segment, including the connection');
  // The selected receipt is a snapshot, not an alias of the result/quote arrays.
  selected.ages[0]=15;quote.flights[0].name='OTHER FLIGHT';quote.flights[0].departure.town='Другой город';
  assert.equal(samo.ages[0],6);assert.equal(samo.flights[0].name,'SELECTED OUT');assert.equal(samo.flights[0].departure.town,'Казань');

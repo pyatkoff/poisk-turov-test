@@ -154,6 +154,13 @@ jobs:
           NODE_PATH: ${{ runner.temp }}/visual-tools/node_modules
           SEARCH3_VISUAL_ASSET_ROOT: ${{ runner.temp }}/visual-compiled
         run: node tests/search3-visual-terminal-offer-browser.cjs
+      - name: Retain the mobile and desktop ANEX component comparison
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: search3-anex-pairs-${{ github.event.pull_request.head.sha }}
+          path: visual-live-evidence/terminal-offers/anex-pair-*.png
+          retention-days: 7
+          if-no-files-found: error
   browser-performance:
     # Keep latency samples isolated from the functional browser workloads.
     if: ${{ github.event.action == 'ready_for_review' && !github.event.pull_request.draft }}

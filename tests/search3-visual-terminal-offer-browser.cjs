@@ -11,6 +11,49 @@ const server=http.createServer((req,res)=>{
  if(file.endsWith('.php')){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(execFileSync('php',['-r','$_SERVER["SCRIPT_NAME"]="/_preview/search3-next-candidate/visual-search/index.php"; $_GET["scenario"]=$argv[2]; include $argv[1];',file,url.searchParams.get('scenario')||'mixed']));return;}
  res.setHeader('Content-Type',file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':'application/octet-stream');res.end(fs.readFileSync(file));
 });
+// Isolate the same pair in its full and compact presentation, under the
+// compiled page styles. This is a component comparison, not a supplier run.
+async function compareAnexPair(page,width){
+ const app=fs.readFileSync(path.join(__dirname,'../v2/visual-search/app.js'),'utf8');
+ const start=app.indexOf('function anexLegHTML('),end=app.indexOf('function openAnexPackageQuote(',start);
+ assert(start>=0&&end>start);
+ const {row,overview}=require('node:vm').runInNewContext(app.slice(start,end)+';({row:anexPairRowHTML,overview:anexPairOverview})',{esc:String});
+ const pair={choiceRef:'example',legs:[
+  {label:'AJet · VF 278 · 06:00 · 10:25 · Внуково · Сабиха Гёкчен / AJet · VF 255 · 23:55 · 01:35+1 · Сабиха Гёкчен · Шарм-эль-Шейх'},
+  {label:'AJet · VF 256 · 05:10 · 09:00 · Шарм-эль-Шейх · Сабиха Гёкчен / AJet · VF 275 · 18:05 · 21:35 · Сабиха Гёкчен · Внуково'}
+ ]};
+ const css=await page.evaluate(()=>[...document.styleSheets].filter(sheet=>!sheet.href||new URL(sheet.href).origin===location.origin)
+  .flatMap(sheet=>[...sheet.cssRules].map(rule=>rule.cssText)).join('\n'));
+ assert(css.includes('.anex-route-brief'));
+ const view=await page.context().newPage();
+ try{
+  await view.route('**/*',route=>route.abort());
+  await view.setViewportSize({width,height:1600});
+  await view.setContent('<!doctype html><html lang="ru"><body><dialog open id="modal" class="tour-dialog tour-flight-editing"><div id="modal-body"><div class="tour-layout"><section class="tour-section flight-summary"><fieldset class="flight-options anex-package-options"><legend>Перелёт туда и обратно</legend></fieldset></section></div></div></dialog></body></html>');
+  await view.addStyleTag({content:css});
+  const field=view.locator('.anex-package-options'),card=field.locator('.anex-pair-option'),measurements={};
+  for(const mode of ['full','compact','expanded']){
+   if(mode==='expanded'){
+    await card.locator('summary').click();
+    assert.equal(await card.locator('input').isChecked(),false,'inspecting a route does not select it');
+    assert.equal(await card.locator('.anex-segment:visible').count(),4);
+   }else{
+    const html=row(pair,0,{brief:mode==='full'?'':overview(pair.legs),priceHTML:'Цена тура с этими рейсами требует расчёта'});
+    await field.evaluate((el,markup)=>{el.querySelector('.anex-pair-option')?.remove();el.insertAdjacentHTML('beforeend',markup);},html);
+   }
+   const box=await card.evaluate(el=>{
+    const rect=el.getBoundingClientRect(),body=document.querySelector('#modal-body');
+    return {height:Math.round(rect.height),width:Math.round(rect.width),overflow:rect.left<0||rect.right>innerWidth+1||el.scrollWidth>el.clientWidth+1||body.scrollWidth>body.clientWidth+1};
+   });
+   assert(!box.overflow&&box.width>200&&box.height>100,mode+' card fits '+width+'px');
+   measurements[mode]=box;
+   await field.screenshot({path:path.join(evidence,`anex-pair-${width}-${mode}.png`)});
+  }
+  assert(measurements.compact.height<measurements.full.height,'the brief is shorter than the full route');
+  await card.locator('.anex-route-brief b').first().click();assert(await card.locator('input').isChecked());
+  console.log('PASS ANEX pair layout',width,JSON.stringify(measurements));
+ }finally{await view.close();}
+}
 (async()=>{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));let browser;const receipts=[];
  try{browser=await chromium.launch({headless:true});for(const width of [390,1280])for(const scenario of ['expired','unavailable','flight-error','flights']){
@@ -40,6 +83,7 @@ const server=http.createServer((req,res)=>{
     await page.screenshot({path:path.join(evidence,`${scenario}-${width}.png`)});await page.locator('#modal-footer [data-action="close-modal"]').click();await page.waitForFunction(()=>!document.querySelector('#modal').open);assert(await page.locator('.hotel-card').first().isVisible(),'terminal tour returns to results');
    }
    assert.deepEqual(errors,[]);assert.deepEqual(external,[]);assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'no horizontal overflow');receipts.push({width,scenario,terminal_flights_removed:['expired','unavailable'].includes(scenario),available_application_retained:scenario==='flight-error',retry_opens_picker:scenario==='flights',supplier_requests:0,lead_requests:0});
+   if(scenario==='flights')await compareAnexPair(page,width);
   }finally{await context.close();}
  }}finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
  fs.writeFileSync(path.join(evidence,'receipt.json'),JSON.stringify(receipts,null,2)+'\n');console.log('PASS compiled terminal offer browser',JSON.stringify(receipts));
