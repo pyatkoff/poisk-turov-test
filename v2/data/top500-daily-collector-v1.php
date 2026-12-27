@@ -888,6 +888,81 @@ function top500_coverage_review(PDO $pdo): array
         'in_pass'=>count(top500_coverage_ids($pass,$eligible)),'with_history'=>count($hints)];
 }
 
+/** Pure optional ranking witness. Only existing due ordinary breadth; no provider calls. */
+function top500_preexpiry_scope_covers(array $target,int $hotel,string $date):bool{
+ return ($target['departure_id']??null)===1 && ($target['criterion']??null)==='hotel_batch'
+  && in_array($hotel,$target['hotel_ids']??[],true) && is_string($target['date_from']??null)
+  && is_string($target['date_to']??null) && $target['date_from']<=$date && $target['date_to']>=$date;
+}
+function top500_preexpiry_scope_overlap(array $a,array $b):bool{
+ if(($a['departure_id']??null)!==($b['departure_id']??null)||($a['country_id']??null)!==($b['country_id']??null))return false;
+ if(($a['date_to']??'')<($b['date_from']??'')||($a['date_from']??'')>($b['date_to']??''))return false;
+ $ah=$a['hotel_ids']??[];$bh=$b['hotel_ids']??[];
+ return !$ah||!$bh||array_intersect($ah,$bh)!==[];
+}
+
+/** Post-allocation priority. Exact physical due scopes are already admitted by the planner. */
+function top500_preexpiry_final_rank(array $selected,array $due,array $risk,array $protectedKeys,array $gaps,int $budget,int $now):array {
+    $before=$selected;$changes=[];$inserted=[];
+    if(count($selected)>$budget||$budget!==100||count($risk)>30||count(array_unique(array_column($selected,'target_key')))!==count($selected))return ['targets'=>$before,'changes'=>[]];
+    $protected=array_fill_keys($protectedKeys,true);
+    $risk=array_values(array_filter($risk,static function($r)use($now){return is_array($r)&&is_int($r['hotel']??null)&&$r['hotel']>0&&is_string($r['date']??null)&&preg_match('/\A\d{4}-\d{2}-\d{2}\z/D',$r['date'])&&is_int($r['expires']??null)&&$r['expires']>$now&&$r['expires']<=$now+21600&&is_int($r['snapshot']??null)&&$r['snapshot']<=$now&&$r['snapshot']>=$now-900;}));
+    usort($risk,static fn($a,$b)=>[$a['expires'],$a['hotel']]<=>[$b['expires'],$b['hotel']]);
+    $risk=array_slice($risk,0,5);
+    // Distinguish the execution queue, which is not yet lane-tagged, from selected breadth.
+    $isBreadth=static fn($t)=>($t['_adaptive_lane']??null)==='breadth'&&array_key_exists('resume_search_id',$t)&&$t['resume_search_id']===null&&str_starts_with((string)($t['target_key']??''),'monthly:price21:');
+    $isDue=static fn($t)=>array_key_exists('resume_search_id',$t)&&$t['resume_search_id']===null&&($t['_adaptive_lane']??'breadth')==='breadth'&&str_starts_with((string)($t['target_key']??''),'monthly:price21:');
+    foreach($risk as $r){
+        if(count($changes)>=2)break;$id=$r['hotel'];$date=$r['date'];
+        if(isset($gaps[$id]))continue;
+        foreach($selected as $t)if(top500_preexpiry_scope_covers($t,$id,$date))continue 2;
+        $keys=array_fill_keys(array_column($selected,'target_key'),true);
+        foreach($due as $t){
+            $key=$t['target_key']??null;if(!$isDue($t)||isset($keys[$key])||isset($protected[$key])||!top500_preexpiry_scope_covers($t,$id,$date))continue;
+            foreach($selected as $s)if(top500_preexpiry_scope_overlap($t,$s))continue 2;
+            $drop=null;
+            for($i=count($selected)-1;$i>=0;--$i){$s=$selected[$i];if(!$isBreadth($s)||isset($protected[$s['target_key']])||array_intersect_key(array_flip($s['hotel_ids']),$gaps))continue;$drop=$i;break;}
+            if($drop===null)continue;
+            $old=$selected[$drop]['target_key'];array_splice($selected,$drop,1);
+            $offset=count($selected);foreach($selected as $i=>$s)if($isBreadth($s)&&!isset($inserted[$s['target_key']])){$offset=$i;break;}
+            $t=array_replace($t,['_adaptive_lane'=>'breadth','_adaptive_parent'=>$key]);
+            array_splice($selected,$offset,0,[$t]);$protected[$key]=true;$inserted[$key]=true;
+            $changes[]=['hotel'=>$id,'date'=>$date,'key'=>$key,'replaced'=>$old];break;
+        }
+    }
+    if(count($selected)!==count($before)||count(array_unique(array_column($selected,'target_key')))!==count($selected))return ['targets'=>$before,'changes'=>[]];
+    return ['targets'=>$selected,'changes'=>$changes];
+}
+
+/** Optional advisory: latest eligible observation, not age of cheapest winner.
+ * Never a prerequisite for collection. Same eligibility as the publication source.
+ * A stale/missing/incomplete minima snapshot disables only this optional ranking. */
+function top500_preexpiry_risk(PDO $pdo,array $catalogue,int $now,float $deadline):?array {
+    if(count($catalogue)!==1589||$deadline-microtime(true)<15)return null;
+    $until=min($deadline-8,microtime(true)+10);$known=array_fill_keys($catalogue,true);
+    $head=$pdo->query("SELECT v.generation_sha256,v.source_epoch,v.expected_hotels,v.offered,v.unread FROM hotel_price_minima_versions_v2 v JOIN hotel_price_minima_head_v2 h ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1 AND v.state='ready'")->fetch(PDO::FETCH_ASSOC);
+    if(!is_array($head)||(int)$head['expected_hotels']!==1589||(int)$head['unread']!==0||(int)$head['source_epoch']>$now||(int)$head['source_epoch']<$now-900)return null;
+    $q=$pdo->prepare("SELECT i.tourvisor_hotel_id,o.departure_date FROM hotel_price_minima_items_v2 i JOIN tour_price_observations o ON o.id=i.observation_id AND o.hotel_id=i.tourvisor_hotel_id WHERE i.generation_sha256=? AND i.state='offer' AND o.observed_at>FROM_UNIXTIME(?) AND o.observed_at<=FROM_UNIXTIME(?) LIMIT 241");
+    $q->execute([$head['generation_sha256'],$now-129600,$now-108000]);$old=[];
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $x){$id=(int)$x['tourvisor_hotel_id'];if(!isset($known[$id])||isset($old[$id]))return null;$old[$id]=$x['departure_date'];}
+    if(count($old)>240)return null;if(!$old)return [];
+    $day=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0);
+    $from=$day->modify('+1 day')->format('Y-m-d');$to=$day->modify('first day of this month')->modify('+17 months')->modify('last day of this month')->format('Y-m-d');
+    $remaining=$old;
+    foreach(array_chunk(array_keys($old),24) as $chunk){
+        if(microtime(true)>$until)return null;
+        $where=str_replace(['INTERVAL 36 HOUR','o.nights BETWEEN 5 AND 14'],['INTERVAL 30 HOUR','o.nights IN (5,6,7,8,9,10,11,12,13,14)'],v2_hmp_eligible_where(1),$n);
+        if($n!==2)return null;
+        $one="(SELECT o.hotel_id FROM tour_price_observations o FORCE INDEX (idx_price_segment) WHERE $where LIMIT 1)";
+        $q=$pdo->prepare(implode(' UNION ALL ',array_fill(0,count($chunk),$one)));$params=[];foreach($chunk as $id)array_push($params,$id,1,$from,$to);$q->execute($params);
+        foreach($q->fetchAll(PDO::FETCH_COLUMN) as $id)unset($remaining[(int)$id]);
+    }
+    if(count($remaining)>30)return null;
+    $where=v2_hmp_eligible_where(1);$q=$pdo->prepare("SELECT MAX(UNIX_TIMESTAMP(o.observed_at)) FROM tour_price_observations o FORCE INDEX (idx_price_segment) WHERE $where");$risk=[];
+    foreach($remaining as $id=>$date){if(microtime(true)>$until)return null;$q->execute([$id,1,$from,$to]);$last=$q->fetchColumn();if($last===null||$last===false)continue;$last=(int)$last;if($last>$now-108000||$last<=$now-129600)continue;$risk[]=['hotel'=>$id,'date'=>$date,'expires'=>$last+129600,'snapshot'=>$now];}
+    return $risk;
+}
+
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')!==__FILE__) return;
 
 require_once __DIR__.'/top500-price-runtime-v1.php';
@@ -1042,6 +1117,16 @@ try {
             }
         }
     }
+    $preexpiry=[];
+    if($canonicalPrice&&$priceMode==='adaptive'&&array_slice($argv,1)===['--if-idle-minutes=35','--preferred-departure-id=1','--months=12','--budget=100','--max-seconds=1320','--page-gap-reserve=0']){
+        try{
+            $risk=v2_top500_price_bounded_read($pdo,fn()=>top500_preexpiry_risk($pdo,$catalogue,$now,$deadline));
+            $protected=[];foreach(['displaced_ordinary','restored_ordinary'] as $k)foreach($focusAllocation[$k]??[] as $x){if(is_array($x)&&is_string($x['key']??null))$protected[]=$x['key'];elseif(is_string($x))$protected[]=$x;}
+            $ranked=top500_preexpiry_final_rank($passTargets,$executionTargets,$risk??[],$protected,$catalogueGaps,$budget,$now);
+            $passTargets=$ranked['targets'];$preexpiry=$ranked['changes'];
+            echo 'TOP500_PREEXPIRY '.json_encode(['candidates'=>$risk===null?null:count($risk),'selected'=>$preexpiry,'budget'=>$budget],JSON_THROW_ON_ERROR)."\n";
+        }catch(Throwable $e){if($e->getMessage()==='price_rank_read_timeout_restore_failed')throw $e;fwrite(STDERR,"TOP500_PREEXPIRY_UNAVAILABLE\n");}
+    }
     $selectedFeedGaps = [];
     if ($feedGaps) {
         foreach ($passTargets as $target) {
@@ -1167,6 +1252,6 @@ try {
             'due_physical_requests'=>count($exact['targets']),'receipt_read_uncertain'=>$uncertain,
             'lanes_actual'=>$laneActual],JSON_THROW_ON_ERROR)."\n";
     }
-    echo 'TOP500_MONTHLY_DONE '.json_encode(['processed'=>$processed,'logical_processed'=>$logicalProcessed,'page_gap_processed'=>$gapProcessed,'failed'=>$failed,'partial'=>$partial,'observations_written'=>$writtenTotal,'fresh_targets'=>$after['fresh'],'pending_targets'=>$after['pending'],'complete'=>$after['pending']===0,'months'=>$after['months'],'focus_allocation'=>$focusAllocation,'gap_attempt_evidence'=>$gapAttemptEvidence],JSON_UNESCAPED_SLASHES)."\n";
+    echo 'TOP500_MONTHLY_DONE '.json_encode(['processed'=>$processed,'logical_processed'=>$logicalProcessed,'page_gap_processed'=>$gapProcessed,'failed'=>$failed,'partial'=>$partial,'observations_written'=>$writtenTotal,'fresh_targets'=>$after['fresh'],'pending_targets'=>$after['pending'],'complete'=>$after['pending']===0,'months'=>$after['months'],'focus_allocation'=>$focusAllocation,'preexpiry_allocation'=>$preexpiry,'gap_attempt_evidence'=>$gapAttemptEvidence],JSON_UNESCAPED_SLASHES)."\n";
 }finally{$pdo->query("SELECT RELEASE_LOCK('anytour_top500_monthly_v1')");}
 if($failed>0)exit(2);
