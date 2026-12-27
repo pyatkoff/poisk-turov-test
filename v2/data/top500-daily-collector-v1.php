@@ -618,7 +618,7 @@ try {
             fwrite(STDERR,"TOP500_RECOVERY_UNAVAILABLE\n");
         }
         $passTargets=$runtimePrice!==null&&$runtimePrice['mode']==='adaptive'?
-            v2_top500_adaptive_coverage_pass($runtimePrice['selected'],$executionTargets,$budget,$catalogueGaps,$signals,$recovery,$attempts):
+            v2_top500_adaptive_coverage_pass($runtimePrice['selected'],$executionTargets,$budget,$catalogueGaps,$signals,$recovery,$attempts,$now):
             top500_coverage_pass($executionTargets,$packedGaps,$budget,$gapReserve,$onlyMonth,$onlyCountry,$catalogueGaps,$signals,$recovery);
     } else {
         $passTargets = v2_seasonal_gap_pass_targets(
