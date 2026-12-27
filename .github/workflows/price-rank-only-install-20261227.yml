@@ -1,0 +1,92 @@
+name: PRICE install two-file rank-only adaptive successor
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-rank-only-install-20261227.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  install:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '0d610e0934d4a2ee4b80ea3671c59be37a64f5eb'
+    concurrency:
+      group: anytour-scheduled-tour-collector
+      queue: max
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Checkout exact merged and reviewed rank revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/poisk-turov-test
+          ref: fcf0c0ed3c9aa09b456df55e4e4754e091afe37a
+          persist-credentials: false
+      - name: Verify exact merge and successful main checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=pyatkoff/poisk-turov-test
+          main=fcf0c0ed3c9aa09b456df55e4e4754e091afe37a
+          test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$main"
+          gh api "repos/$repo/pulls/5672" | jq -e --arg sha "$main" '.merged==true and .merge_commit_sha=="1adf8d9082c4c5f0b6f4517e2542a158a8844da5" and .head.sha=="ccc39a5887f899f1d2abbd83389c33261c4a7224"' >/dev/null
+          for run in 52049256319 52049256398; do
+            gh api "repos/$repo/actions/runs/$run" | jq -e --arg sha "$main" '.head_sha==$sha and .event=="push" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          done
+          for run in 52048590706 52048590698 52048590702; do
+            gh api "repos/$repo/actions/runs/$run" | jq -e '.head_sha=="1adf8d9082c4c5f0b6f4517e2542a158a8844da5" and .event=="push" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          done
+      - name: Compose exact two-file receiver and lint
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - > "$RUNNER_TEMP/price-rank-install.php" <<'PYTHON'
+          import base64,hashlib,pathlib,json,sys
+          root=pathlib.Path('.')
+          pins={'top500-price-adaptive-v1.php':'bb241fd793d1dcf676eef41ac7b2028b2924c112f7079641cf6d98679f96839f','top500-daily-collector-v1.php':'429ac708d5ae697965564d5eb2862fed46ecdfc84709832695577b552cb3060d'}
+          files={}
+          for n,d in pins.items():
+              raw=(root/'v2/data'/n).read_bytes()
+              assert hashlib.sha256(raw).hexdigest()==d
+              files[n]=[d,base64.b64encode(raw).decode()]
+          paths=['install_hotel_monitor.php','switch_hotel_coverage.php','switch_price_adaptive.php','switch_price_rank_successor.php']
+          for i,n in enumerate(paths):
+              raw=(root/'scripts/deploy'/n).read_bytes()
+              assert raw.startswith(b'<?php\n')
+              sys.stdout.buffer.write(raw if i==0 else raw[6:])
+              sys.stdout.buffer.write(b'\n')
+          encoded=base64.b64encode(json.dumps(files,separators=(',',':')).encode()).decode()
+          sys.stdout.buffer.write(("try{rank_successor_switch('rank-install',json_decode(base64_decode('"+encoded+"',true),true,64,JSON_THROW_ON_ERROR));}catch(Throwable $e){fwrite(STDERR,'RANK_INSTALL_REFUSED '.(preg_match('/^[a-z_]{1,64}$/D',$e->getMessage())?$e->getMessage():'refused').PHP_EOL);exit(2);}\n").encode())
+          PYTHON
+          php -l "$RUNNER_TEMP/price-rank-install.php"
+      - name: Prepare verified host and perform one atomic two-file rank transition
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" "$RUNNER_TEMP/price-rank-install.php"' EXIT
+          test "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/main' --jq .object.sha)" = fcf0c0ed3c9aa09b456df55e4e4754e091afe37a
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/price-rank-install.php"
