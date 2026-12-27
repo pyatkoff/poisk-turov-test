@@ -456,6 +456,10 @@ class BootstrapScopeTest(unittest.TestCase):
             with self.assertRaises(scope.ScopeError):scope.choose_scope('push',other)
         with self.assertRaises(scope.ScopeError):scope.choose_scope('push',paths,paths[:1])
 
+    def test_owner_exclusion_publisher_pin_is_validation_only(self):
+        paths=sorted(scope.SCOPED_PUBLISHER_PIN_RELEASE)
+        self.assertEqual(scope.choose_scope('push',paths)['reason'],'scoped_publisher_requires_exact_atomic_install')
+
     def test_owner_exclusion_requires_exact_validation_only_scope(self):
         paths=sorted(scope.OWNER_EXCLUSION_RELEASE)
         self.assertEqual(scope.choose_scope('push',paths)['mode'],'validate-only')
