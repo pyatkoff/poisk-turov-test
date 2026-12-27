@@ -1,0 +1,60 @@
+name: PRICE read current annual focus and reference attempts
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-gap-wide-live-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e3e9bc3566ee49ee304780f05d926cc528be4db7'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read native collector lock and exact seven-night attempts
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function require_ok(bool $ok,string $why):void { if(!$ok) throw new RuntimeException($why); }
+          function med(array $v):?float { if(!$v)return null;sort($v,SORT_NUMERIC);$n=count($v);return $n%2?(float)$v[intdiv($n,2)]:((float)$v[$n/2-1]+(float)$v[$n/2])/2; }
+          try {
+           $base='/var/www/anytoour/data';$dir=$base.'/hotel-price-monitor';$data=$base.'/www/anytoour.ru/data';
+           $pins=['top500-price21-plan-v1.php'=>'72f2926587a7b66f7946b95e72a0528f231814ec7eb9f40220bc7055ae177b4b','top500-price-adaptive-v1.php'=>'bb241fd793d1dcf676eef41ac7b2028b2924c112f7079641cf6d98679f96839f','top500-price-raw-rank-v1.php'=>'3f6531dde2c070a795c252d03446c86397f0ebd1c250e2c0426c11bb01ad32f4','top500-price-runtime-v1.php'=>'679fde7759bf18dbd25b7ae5286dd39adca0c8b7a9effc7c27af0ed7cfcbe262','top500-monthly-plan-v1.php'=>'bf58f13d2ba4ad550aece58e45925fe8d012eb41f22ef3d629dc1322a87387c1','top500-daily-collector-v1.php'=>'6c74bdc869ceb3187abb33fdf0dc14f370a138123049b1573a8e86290478d01f'];
+           foreach($pins as $name=>$hash){$path=$data.'/'.$name;require_ok(realpath($path)===$path&&!is_link($path)&&hash_file('sha256',$path)===$hash,'rank_tuple_changed');}
+           $plan=$dir.'/annual-reference-cohorts-v1.json';require_ok(realpath($plan)===$plan&&!is_link($plan)&&hash_file('sha256',$plan)==='0112631aa1b0438a0294122ea8a44e319be843d781faf7bb574d7835ff791585','plan_pin');$cfg=json_decode(file_get_contents($plan),true,16,JSON_THROW_ON_ERROR);
+          
+           $p=$dir.'/last-collection.json';require_ok(realpath($p)===$p&&!is_link($p)&&is_file($p),'collector_receipt_missing');$raw=file_get_contents($p,false,null,0,524289);require_ok(strlen($raw)<=524288,'receipt_size');$receipt=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+           require_once $data.'/db-v1.php';$db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');
+           $version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'4':'4000'));
+           $busy=$db->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1')")->fetchColumn()!==null;
+           $q=$db->prepare("SELECT target_key,status,search_id,nights_from,nights_to,rows_received,observations_written FROM tour_matrix_collection_attempts WHERE started_at>=FROM_UNIXTIME(?) AND started_at<=NOW() AND (target_key LIKE ? OR target_key LIKE ?) ORDER BY id LIMIT 27");
+           $q->execute([strtotime('2026-12-27T16:15:00Z'),'monthly:scout7:annual-reference-20261227-v1:%','focus:annual-20261227-v1:%']);$attempts=$q->fetchAll(PDO::FETCH_ASSOC);require_ok(count($attempts)<=26,'attempt_bound');
+           foreach($attempts as $a){$focus=str_starts_with($a['target_key'],'focus:');require_ok((int)$a['nights_from']===($focus?5:7)&&(int)$a['nights_to']===($focus?14:7),'wrong_scope');}
+           $db->rollBack();echo 'PRICE_ANNUAL_FOCUS_LIVE '.json_encode(['at'=>gmdate('c'),'installed_tuple'=>hash('sha256',implode(' ',$pins)),'collector_busy'=>$busy,'previous_receipt'=>array_intersect_key($receipt,array_flip(['started_at','finished_at','state','exit'])),'attempts'=>$attempts,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"REFERENCE_LIVE_REFUSED\n");exit(2);}
+          AUDIT_PHP
+
