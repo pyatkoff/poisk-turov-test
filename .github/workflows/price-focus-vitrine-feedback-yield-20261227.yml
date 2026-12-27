@@ -1,0 +1,70 @@
+name: PRICE compare focus winners in READY snapshots
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-focus-vitrine-feedback-yield-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'dabfb15682678bc36d135d884f7978f682a16ff0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read actual ordinary focus starts, overlap and saved observations
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          try{
+           $base='/var/www/anytoour/data';$dir=$base.'/hotel-price-minima-v2';$roster=$dir.'/hotel-price-minima-roster-v2.json';
+           need(realpath($roster)===$roster&&!is_link($roster)&&hash_file('sha256',$roster)==='62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a','roster');
+           $ids=json_decode(file_get_contents($roster),true,8,JSON_THROW_ON_ERROR)['all'];need(count($ids)===1589,'scope');
+           require_once $base.'/www/anytoour.ru/data/db-v1.php';$db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'4':'4000'));
+           $start=strtotime('2026-12-27T15:15:01Z');$finish=strtotime('2026-12-27T15:34:04Z');
+           $q=$db->prepare("SELECT generation_sha256,source_epoch,source_high_water,expected_hotels,offered,no_fresh,unread FROM hotel_price_minima_versions_v2 WHERE state='ready' AND source_epoch BETWEEN ? AND ? ORDER BY source_epoch DESC LIMIT 1");
+           $q->execute([$start-600,$start-1]);$prior=$q->fetch(PDO::FETCH_ASSOC);$q->execute([$finish,strtotime('2026-12-27T15:45:01Z')]);$after=$q->fetch(PDO::FETCH_ASSOC);
+           need(is_array($prior)&&is_array($after)&&(int)$prior['expected_hotels']===1589&&(int)$after['expected_hotels']===1589,'history_not_retained');
+           $q=$db->prepare("SELECT tourvisor_hotel_id,state,observation_id,price FROM hotel_price_minima_items_v2 WHERE generation_sha256=?");$q->execute([$prior['generation_sha256']]);$old=[];foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$old[(int)$r['tourvisor_hotel_id']]=$r;$q->execute([$after['generation_sha256']]);$new=[];foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$new[(int)$r['tourvisor_hotel_id']]=$r;
+           need(count($old)===1589&&count($new)===1589&&!array_diff_key(array_fill_keys($ids,true),$old)&&!array_diff_key(array_fill_keys($ids,true),$new),'historical_scope');
+           $attempts=['14521106729'=>[2,'2027-01-18'],'14521109624'=>[1,'2027-01-22'],'14521110479'=>[2,'2027-01-19'],'14521111910'=>[1,'2027-01-18']];
+           $q=$db->prepare("SELECT search_id,country_id,date_from,date_to,nights_from,nights_to,status,hotel_ids_json FROM tour_matrix_collection_attempts WHERE search_id=? AND target_key LIKE 'focus:annual-20261227-v1:%' AND started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) LIMIT 2");$groups=[];$focusIds=[];$allWon=[];
+           foreach($attempts as $sid=>[$country,$date]){
+             $q->execute([$sid,$start,$finish]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);need(count($rows)===1,'attempt_identity');$a=$rows[0];need((int)$a['country_id']===$country&&$a['date_from']===$date&&$a['date_to']===$date&&(int)$a['nights_from']===5&&(int)$a['nights_to']===14&&$a['status']==='success','attempt_scope');
+             $h=array_map('intval',json_decode($a['hotel_ids_json'],true,16,JSON_THROW_ON_ERROR));need(count($h)<=30&&count($h)>0&&!array_diff_key(array_fill_keys($h,true),$old),'hotel_scope');
+             $priorGap=[];$newFresh=[];$winners=[];$newlyWon=[];$newPriceLower=[];
+             foreach($h as $hotel){$focusIds[$hotel]=true;$o=$old[$hotel];$n=$new[$hotel];if($o['state']==='no_fresh_observation')$priorGap[$hotel]=true;if($o['state']==='no_fresh_observation'&&$n['state']==='offer')$newFresh[$hotel]=true;}
+             // Match only the exact persisted observation ID that won the READY minimum.
+             $winnerIds=[];foreach($h as $hotel)if($new[$hotel]['state']==='offer'&&$new[$hotel]['observation_id'])$winnerIds[(int)$new[$hotel]['observation_id']]=$hotel;
+             if($winnerIds){$ph=implode(',',array_fill(0,count($winnerIds),'?'));$z=$db->prepare("SELECT id,hotel_id,search_id FROM tour_price_observations WHERE id IN ($ph) AND search_id=?");$z->execute([...array_keys($winnerIds),$sid]);foreach($z->fetchAll(PDO::FETCH_ASSOC) as $w){$hotel=(int)$w['hotel_id'];need(($winnerIds[(int)$w['id']]??null)===$hotel,'winning_identity');$winners[$hotel]=true;$allWon[$hotel]=true;if(isset($priorGap[$hotel]))$newlyWon[$hotel]=true;if($old[$hotel]['state']==='offer'&&(float)$new[$hotel]['price']<.95*(float)$old[$hotel]['price'])$newPriceLower[$hotel]=true;}}
+             $groups[]=['country_id'=>$country,'date'=>$date,'requested_hotels'=>count($h),'prior_no_fresh'=>count($priorGap),'now_fresh_any_source'=>count($newFresh),'focus_exact_winners'=>count($winners),'focus_won_prior_no_fresh'=>count($newlyWon),'focus_won_5pct_lower_vitrine_minimum'=>count($newPriceLower)];
+           }
+           $priorGap=0;$nowFresh=0;$wonGap=0;foreach(array_keys($focusIds) as $hotel){if($old[$hotel]['state']==='no_fresh_observation'){++$priorGap;if($new[$hotel]['state']==='offer')++$nowFresh;if(isset($allWon[$hotel]))++$wonGap;}}
+           $db->rollBack();echo 'PRICE_FOCUS_VITRINE_YIELD '.json_encode(['at'=>gmdate('c'),'before'=>$prior,'after'=>$after,'focus_scope'=>count($focusIds),'prior_no_fresh'=>$priorGap,'now_fresh_any_source'=>$nowFresh,'focus_exact_winners'=>count($allWon),'focus_won_prior_no_fresh'=>$wonGap,'groups'=>$groups,'note'=>'Observed snapshots, not counterfactual or comparable exact terms for changed minima','writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_FOCUS_VITRINE_YIELD_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
+
