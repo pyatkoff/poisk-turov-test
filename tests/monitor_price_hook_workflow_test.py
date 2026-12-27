@@ -128,7 +128,7 @@ class ExistingCollectorHook(unittest.TestCase):
             calls = (work / 'calls').read_text().splitlines()
             self.assertEqual(len(calls), 5)
             self.assertEqual((work / 'delays').read_text().splitlines()[-2:], ['0', '330'])
-            env['VERIFY_BUNDLE'] = 'ebac0ef69f6ae3b97cb340548751280d6476b6d3f100eef52a4be97d2032bc8e'
+            env['VERIFY_BUNDLE'] = '5fb0e2006aace883125f23b53592cab6a0375a60acf9fff33db325c1e852c778'
             self.assertEqual(run(), 0)
             self.assertIn(env['VERIFY_BUNDLE'], (work / 'calls').read_text().splitlines()[-1])
             env['VERIFY_BUNDLE'] = NativeWindowRouting.bundle
@@ -359,8 +359,8 @@ esac
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = '5fb0e2006aace883125f23b53592cab6a0375a60acf9fff33db325c1e852c778'
-        self.assertEqual(source.count('ref: 97753ada3f90d08bece31f23e577402a8706de5c'), 2)
+        expected = 'c602a92508bf1ffc21b85be1a7720edeb2aa555f64d236d3a1859b6e627cedba'
+        self.assertEqual(source.count('ref: e4111370b9c39af2710064de1bbd21ba6e6f64ab'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -436,6 +436,7 @@ esac
             'ff52cd2f9e111674f2597c8c570df7a47788af252320304f996951032ad37ccc',
             'ebac0ef69f6ae3b97cb340548751280d6476b6d3f100eef52a4be97d2032bc8e',
             '5fb0e2006aace883125f23b53592cab6a0375a60acf9fff33db325c1e852c778',
+            'c602a92508bf1ffc21b85be1a7720edeb2aa555f64d236d3a1859b6e627cedba',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -1315,7 +1316,7 @@ class NativeWindowRouting(unittest.TestCase):
     def test_native_minima_are_bound_and_cannot_recollect_or_publish(self):
         now = int(datetime.now(timezone.utc).timestamp())
         sha, grant = 'c' * 64, 'd' * 64
-        earlier = 'ebac0ef69f6ae3b97cb340548751280d6476b6d3f100eef52a4be97d2032bc8e'
+        earlier = '5fb0e2006aace883125f23b53592cab6a0375a60acf9fff33db325c1e852c778'
         doc = dict(workflow_sha=self.head, policy_sha256=grant, bundle_sha256=self.bundle,
                    receipt_sha256=self.receipt, snapshot_sha256=sha, records=1043,
                    offers=312, unread=10, calculation_ms=38909)
@@ -1427,7 +1428,7 @@ class NativeWindowRouting(unittest.TestCase):
 
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = '5fb0e2006aace883125f23b53592cab6a0375a60acf9fff33db325c1e852c778'
+    bundle = 'c602a92508bf1ffc21b85be1a7720edeb2aa555f64d236d3a1859b6e627cedba'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -2546,6 +2547,11 @@ ssh() {
         self.assertIn(adaptive_pin, source)
         verify(False, recipe=source.replace(adaptive_pin, '0' * 64))
         verify(False, recipe=source.replace('offset < 2700', 'offset < 3600'))
+        verify(False, recipe=source.replace('c602a92508bf1ffc21b85be1a7720edeb2aa555f64d236d3a1859b6e627cedba', '0' * 64))
+        source = source.replace("'c602a92508bf1ffc21b85be1a7720edeb2aa555f64d236d3a1859b6e627cedba',", '')
+        source = source.replace('- name: Wait for the specified minute\n', '- name: Wait for the specified minute before communicating with the server\n')
+        source = source.replace('- name: Read the exact slot\n', '- name: Read the exact slot from the native timer files\n')
+        verify(True, recipe=source)
         verify(False, recipe=source.replace('d0c7acab5c07e03f6aa824465d00c65eef7f6711ca8c5c20dc03234895557ad4', '0' * 64))
         source = source.replace("              ]);\n          if(in_array($collector,['eb081816522131ecf5622537640bd349b29f3c1779091163a793f5ae250a8796','fb3643a57bef78dfc921900abf2267646f62c0640f2dd3f1c23f8b29ce689573','f4b72414a7d7026417f10b7b4ef739706a81e1610d168efc4868abf99fe7dcfa','51ae3aff4350fc8dfaf955b96d9fe31281586775122ffc855c8d0d40fafc97c6','82a1cadeacc18aacfd8bba39b2f09dfbcec08a4c68f18d59295d0891bdb15f1a','6c74bdc869ceb3187abb33fdf0dc14f370a138123049b1573a8e86290478d01f','9e253d65b3a0185128f773dd7545d2bf18de850b9aef976319bd02660d32725b','ea70217177c93a002c6f2c9d0bb42dca60d3fdc4a60171eef6c274e9a3eb77d3','c570423d7b2523fac6c5964a16f2038f717f548dcc20dc639df1ef7171f50394','d0c7acab5c07e03f6aa824465d00c65eef7f6711ca8c5c20dc03234895557ad4'],true))$rank['top500-daily-collector-v1.php']=$collector;\n              if($collector===$rank['top500-daily-collector-v1.php'])$adaptive=$rank;\n", "              ]);\n          if(in_array($collector,['eb081816522131ecf5622537640bd349b29f3c1779091163a793f5ae250a8796','fb3643a57bef78dfc921900abf2267646f62c0640f2dd3f1c23f8b29ce689573','f4b72414a7d7026417f10b7b4ef739706a81e1610d168efc4868abf99fe7dcfa','51ae3aff4350fc8dfaf955b96d9fe31281586775122ffc855c8d0d40fafc97c6','82a1cadeacc18aacfd8bba39b2f09dfbcec08a4c68f18d59295d0891bdb15f1a','6c74bdc869ceb3187abb33fdf0dc14f370a138123049b1573a8e86290478d01f','9e253d65b3a0185128f773dd7545d2bf18de850b9aef976319bd02660d32725b','ea70217177c93a002c6f2c9d0bb42dca60d3fdc4a60171eef6c274e9a3eb77d3','c570423d7b2523fac6c5964a16f2038f717f548dcc20dc639df1ef7171f50394'],true))$rank['top500-daily-collector-v1.php']=$collector;\n              if($collector===$rank['top500-daily-collector-v1.php'])$adaptive=$rank;\n")
         source = source.replace("              // PRICE_ADAPTIVE_TUPLE_END\n          $digests = [];\n          foreach ($files as $name=>$expected) {\n              $path = DATA.'/'.$name;\n              clearstatcache(true,$path);\n              if (realpath($path)!==$path || !is_file($path) || is_link($path))\n                  throw new RuntimeException('installed_file_changed_'.$name);\n              $digest = hash_file('sha256',$path);\n              if (!in_array($digest,$expected,true))\n                  throw new RuntimeException('installed_file_changed_'.$name);\n              $digests[$name] = $digest;\n          }\n          $publisher = $digests['monitor-price-hook.php'];\n          if ($observedPublisher!==null && $publisher!==$observedPublisher)\n              throw new RuntimeException('publisher_changed_during_observation');\n          return $publisher;\n          }\n", "              // PRICE_ADAPTIVE_TUPLE_END\n              $digests = [];\n              foreach ($files as $name=>$expected) {\n                  $path = DATA.'/'.$name;\n                  clearstatcache(true,$path);\n                  if (realpath($path)!==$path || !is_file($path) || is_link($path))\n                      throw new RuntimeException('installed_file_changed_'.$name);\n                  $digest = hash_file('sha256',$path);\n                  if (!in_array($digest,$expected,true))\n                      throw new RuntimeException('installed_file_changed_'.$name);\n                  $digests[$name] = $digest;\n              }\n              $publisher = $digests['monitor-price-hook.php'];\n              if ($observedPublisher!==null && $publisher!==$observedPublisher)\n                  throw new RuntimeException('publisher_changed_during_observation');\n              return $publisher;\n          }\n")
@@ -2994,7 +3000,7 @@ ssh() {
             self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = 'ebac0ef69f6ae3b97cb340548751280d6476b6d3f100eef52a4be97d2032bc8e'
+        prior = '5fb0e2006aace883125f23b53592cab6a0375a60acf9fff33db325c1e852c778'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)
