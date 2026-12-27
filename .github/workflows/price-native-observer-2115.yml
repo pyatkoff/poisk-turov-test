@@ -13,7 +13,7 @@ permissions:
 jobs:
   native:
     if: >-
-      (github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '7c9d5c63b0a4a37925855281ef62a01ddbabb1eb') ||
+      (github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '5692e55d30df82718ab714d84be31cc79f461873') ||
       (github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' &&
        github.event_name == 'workflow_run' && github.run_attempt == 1 &&
        github.event.workflow_run.workflow_id == 346423759 &&
@@ -30,7 +30,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          slot=1798326900
+          slot=1798330500
           if [[ "$GITHUB_EVENT_NAME" = workflow_run ]]; then
             repo=pyatkoff/poisk-turov-test
             [[ "$GITHUB_REPOSITORY" = "$repo" && "$GITHUB_REF" = refs/heads/main &&
@@ -108,7 +108,7 @@ jobs:
           <?php
           declare(strict_types=1);
 
-          const SLOT = 1798326900;
+          const SLOT = 1798330500;
           const AUTOMATIC = 0;
           const HORIZON = 1860;
           const DATA = '/var/www/anytoour/data/www/anytoour.ru/data';
@@ -121,7 +121,7 @@ jobs:
 
           function verifyInstalledFiles(?string $observedPublisher = null): string {
               $files = [
-                  'hotel-price-timer-v1.php' => ['911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33'],
+                  'hotel-price-timer-v1.php' => ['911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33', '0c37ae4ef5bc816923b9a09f4cbf990118427c1c3ec62d18f7e6a0689dd55e3a'],
                   'top500-daily-collector-v1.php' => ['86ec5596b6d8335c8dd5e4071735651f8229bff28ce913683a737cf58a26e079'],
                   'monitor-price-hook.php' => [
                       '45e6ef6fdad1f53f8ae1fb5b2779cabe17f24e842e80eda88e972e950085b41a', '3e4f565d83660372236485ec628f8bdacd64517381eec6e9e5e5c26726df72e5', 'effa88e89d10dc032d5590ec36665e8eafd11dfc009f490812c16b30bfff400c',
@@ -144,6 +144,7 @@ jobs:
                       '7f5704d1598755a962438b26d8a03f475673770177e520290ec60f9d127553b2',
                       'd445e9431b2e898caa479b92c839e6487063f8925d1427bbaf8cad30658b69fc',
                       '995a2f682c54027627f981499f5471b6d7614246c02c3ce0fb19b4838820fb3c',
+                      'a00b679ec1ce4870bcaf80a1a72181b2d8493ed9d40f436869227e6356c3ac57',
                       'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5', '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226', '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
                       '7d2cfb9817073e29fd6fe6df2db1d30eab8704338659c9fbef88d3b837cd56e5', '6524f98cc24e10124dd59abc45e49cd6aa8bd543dfc5846f0010b39d82e376cd', '1110931e399e137a6dca721d6812811ad19245492a730599199cb58151edd80d',
                       '0e6e88cb74051888fa82e64939e7ab7c921c5664c637e6d2e31e2618700fcfbe', '11c828a299511ae5c7eed277485f5ccb7dbf5e701a574869c11c91c90471fd29', 'dc55e0ab63a097756d30822209691e0a5801f8bc38ecd631dacad907265f9c8d',
@@ -240,8 +241,10 @@ jobs:
               require_once DATA.'/db-v1.php';
               $db = v2_data_db();
               $busy = sqlBusy($db);
+              $timer = hash_file('sha256',DATA.'/hotel-price-timer-v1.php');
+              if(!in_array($timer,['911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33','0c37ae4ef5bc816923b9a09f4cbf990118427c1c3ec62d18f7e6a0689dd55e3a'],true)) throw new RuntimeException('timer_changed_during_observation');
               emit('NATIVE_SLOT_BEGIN',['slot'=>gmdate('c',SLOT),'stop_at'=>gmdate('c',SLOT+HORIZON),
-                  'timer_sha256'=>'911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33','bundle_sha256'=>$publisher,'sql_busy'=>$busy]);
+                  'timer_sha256'=>$timer,'bundle_sha256'=>$publisher,'sql_busy'=>$busy]);
               while (time()<SLOT+HORIZON) {
                   [$check,$checkHash] = readReceipt('last-check');
                   [$collection,$collectionHash] = readReceipt('last-collection');
