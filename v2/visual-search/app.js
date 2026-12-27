@@ -3849,16 +3849,49 @@ function openExpiredAnexPackage(o,h){
 const anexFlightViews=new WeakMap();
 // Only lay out the complete, unambiguous ANEX label. Opaque labels are kept verbatim.
 function anexLegHTML(label){
- const segments=String(label||'').split(' / ').map(row=>row.split(' · '));
- const time=/^(?:[01]\d|2[0-3]):[0-5]\d(?:\+\d+)?$/;
- if(!segments.every(fields=>fields.length===6&&fields.every(Boolean)&&time.test(fields[2])&&time.test(fields[3])))return esc(label);
- const flightCode=value=>value.replace(/\s+/g,'').toUpperCase();
+ const segments=anexSegments(label);
+ if(!segments)return esc(label);
  return segments.map(([carrier,number,from,to,origin,destination],index)=>{
-  const previous=segments[index-1];
-  const transfer=previous&&previous[5]===origin&&/[1-9]/.test(previous[1])&&/[1-9]/.test(number)&&flightCode(previous[1])!==flightCode(number);
+  const transfer=anexConnection(segments,index);
   const overnight=to.endsWith('+1')&&!from.includes('+');
   return `<span class="anex-segment">${transfer?'<span class="anex-leg-note">Пересадка</span>':''}<span class="anex-schedule"><b>${esc(from)} → ${esc(to)}</b> <span>${esc(carrier)} · ${esc(number)}</span></span><span>${esc(origin)} → ${esc(destination)}</span>${overnight?'<span class="anex-leg-note">Прилёт на следующий день</span>':''}</span>`;
  }).join('');
+}
+function anexSegments(label){
+ const segments=String(label||'').split(' / ').map(row=>row.split(' · '));
+ const time=/^(?:[01]\d|2[0-3]):[0-5]\d(?:\+\d+)?$/;
+ return segments.every(fields=>fields.length===6&&fields.every(Boolean)&&time.test(fields[2])&&time.test(fields[3]))?segments:null;
+}
+function anexConnection(segments,index){
+ const previous=segments[index-1],next=segments[index],code=value=>value.replace(/\s+/g,'').toUpperCase();
+ return previous&&previous[5]===next[4]&&/[1-9]/.test(previous[1])&&/[1-9]/.test(next[1])&&code(previous[1])!==code(next[1]);
+}
+function anexRouteComparable(route){
+ if(!route||route.length>2)return false;
+ return route.every((segment,i)=>{
+  const [,number,from,to]=segment;
+  if(!/[1-9]/.test(number)||from.startsWith('00:00')||to.startsWith('00:00'))return false;
+  // A change of day is explicit only on the last arrival.
+  if(from.includes('+')||to.includes('+')&&!(i===route.length-1&&to.endsWith('+1')))return false;
+  return !i||anexConnection(route,i)&&route[i-1][3]<from;
+ });
+}
+function anexPairOverview(legs,showCodes=false){
+ if(legs.length!==2)return '';
+ const routes=legs.map(leg=>anexSegments(leg.label));
+ if(!routes.every(anexRouteComparable)||!routes.some(route=>route.length===2))return '';
+ return routes.map((route,i)=>{
+  const first=route[0],last=route[route.length-1];
+  const via=route.length===2?`<span>Пересадка · ${esc(first[5])}</span>`:'';
+  const codes=showCodes?`<span>${route.map(segment=>esc(segment[1])).join(' · ')}</span>`:'';
+  return `<span class="anex-route-brief"><span><strong>${i?'Обратно':'Туда'}</strong> <b>${esc(first[2])} → ${esc(last[3])}</b></span><span>${esc(first[4])} → ${esc(last[5])}</span>${via}${codes}</span>`;
+ }).join('');
+}
+function anexPairRowHTML(c,i,{brief,expanded,checked,disabled,priceHTML}){
+ const route=c.legs.map((leg,n)=>`<span class="anex-package-leg"><strong>${n?'Обратно':'Туда'}</strong><small class="flight-option-leg">${anexLegHTML(leg.label)}</small></span>`).join('');
+ const heading=`<input type="radio" name="anex-package-choice" value="${esc(c.choiceRef)}" ${checked?'checked':''} ${disabled?'disabled':''}><span><span class="flight-option-caption"><strong>Вариант ${i+1}</strong><em class="flight-option-selected">Выбрано</em></span>${brief?`<span class="anex-route-overview">${brief}</span>`:route}<small class="flight-option-price">${priceHTML}</small></span>`;
+ if(!brief)return `<label class="flight-option anex-pair-option"><div class="flight-option-heading">${heading}</div></label>`;
+ return `<div class="flight-option anex-pair-option anex-comparison"><label class="flight-option-heading">${heading}</label><details class="anex-route-details" ${expanded?'open':''}><summary>Все рейсы маршрута</summary>${route}</details></div>`;
 }
 function openAnexPackageQuote(o,result,error='',pending=false){
  const h=selectedTourHotel(o);if(!h)return;
@@ -3892,11 +3925,18 @@ function openAnexPackageQuote(o,result,error='',pending=false){
  const price=verified?Number(result.finalPrice.amount):null,status=verified?'Подтверждённая цена':pending?'Уточняем полную цену тура…':'Цена требует подтверждения';
  const canCalculate=choices.length&&(repricing||!error)&&!view?.sealed;
  const recoverToResults=error&&!verified&&!canCalculate;
- const rows=choices.map((c,i)=>`<label class="flight-option anex-pair-option"><div class="flight-option-heading"><input type="radio" name="anex-package-choice" value="${esc(c.choiceRef)}" ${c.choiceRef===choice?'checked':''} ${view?.sealed||!repricing&&(pending||error)?'disabled':''}><span><span class="flight-option-caption"><strong>Вариант ${i+1}</strong><em class="flight-option-selected">Выбрано</em></span>${c.legs.map((leg,n)=>`<span class="anex-package-leg"><strong>${n?'Обратно':'Туда'}</strong><small class="flight-option-leg">${anexLegHTML(leg.label)}</small></span>`).join('')}<small class="flight-option-price">${knownPrices.some(row=>row.choiceRef===c.choiceRef)?`<strong>${money(Number(knownPrices.find(row=>row.choiceRef===c.choiceRef).finalPrice.amount))}</strong> Весь тур за всех`:verified&&c.choiceRef===choice?`<strong>${money(price)}</strong> Весь тур за всех`:pending&&c.choiceRef===choice?'Уточняем цену тура с этими рейсами…':'Цена тура с этими рейсами требует расчёта'}</small></span></div></label>`);
+ const expandedRoutes=new Set(samePicker?Array.from(body.querySelectorAll('.anex-route-details[open]'),el=>el.closest('.anex-pair-option').querySelector('input').value):[]);
+ const briefs=choices.length>3?choices.map(c=>anexPairOverview(c.legs)):[];
+ const rows=choices.map((c,i)=>anexPairRowHTML(c,i,{
+  brief:briefs[i]&&briefs.indexOf(briefs[i])!==briefs.lastIndexOf(briefs[i])?anexPairOverview(c.legs,true):briefs[i],
+  expanded:expandedRoutes.has(c.choiceRef),checked:c.choiceRef===choice,
+  disabled:view?.sealed||!repricing&&(pending||error),
+  priceHTML:knownPrices.some(row=>row.choiceRef===c.choiceRef)?`<strong>${money(Number(knownPrices.find(row=>row.choiceRef===c.choiceRef).finalPrice.amount))}</strong> Весь тур за всех`:verified&&c.choiceRef===choice?`<strong>${money(price)}</strong> Весь тур за всех`:pending&&c.choiceRef===choice?'Уточняем цену тура с этими рейсами…':'Цена тура с этими рейсами требует расчёта'
+ }));
  const additional=rows.length>3?`<details class="anex-more-options" ${moreOpen||choices.findIndex(c=>c.choiceRef===choice)>=3?'open':''}><summary>Другие варианты · ${rows.length-3}</summary>${rows.slice(3).join('')}</details>`:'';
  const flightStatus=`<p id="anex-package-status" class="${error?'error-text':''}" role="${error?'alert':'status'}">${esc(error||(pending?choices.length?'Уточняем полную цену тура с выбранным перелётом…':'ANEX проверяет выбранный тур…':''))}</p>`;
  const flights=(recoverToResults?flightStatus:'')+(verified&&!view?.editing?result.choice.legs.map((leg,i)=>`<p><strong>${i?'Обратно':'Туда'}</strong><br>${anexLegHTML(leg.label)}</p>`).join('')
-   :choices.length?`${pending||recoverToResults?'':`<p id="anex-flight-price-status">${verified?'Цена выбранного варианта подтверждена. Можно выбрать другие рейсы.':'Выберите перелёт для расчёта полной цены тура.'}</p>`}<fieldset class="flight-options anex-package-options"><legend>Перелёт туда и обратно</legend>${rows.slice(0,3).join('')}${additional}</fieldset>`:'')
+   :choices.length?`${pending||recoverToResults?'':`<p id="anex-flight-price-status">${repricing&&choices.length>1?(verified?'Цена подтверждена. ':'')+'При смене варианта сразу уточним цену тура.':verified?'Цена выбранного варианта подтверждена. Можно выбрать другие рейсы.':'Выберите перелёт для расчёта полной цены тура.'}</p>`}<fieldset class="flight-options anex-package-options"><legend>Перелёт туда и обратно</legend>${rows.slice(0,3).join('')}${additional}</fieldset>`:'')
    +(recoverToResults?'':flightStatus);
  const content=providerTourBodyHTML(o,h,flights,price,choices.length>0,anexBudgetWarningHTML(price));
  showModal('anex-quote',verified?'Цена тура подтверждена':'Перелёт и цена тура','ANEX · АКТУАЛИЗАЦИЯ',content,true);

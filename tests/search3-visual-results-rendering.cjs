@@ -9,6 +9,59 @@ const source=app+'\n'+section(cold,'function offerListInventory(','function moun
 const copy=x=>JSON.parse(JSON.stringify(x));
 const esc=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function section(source,first,last){const a=source.indexOf(first),b=source.indexOf(last,a);assert(a>=0&&b>a,'actual owner boundaries');return source.slice(a,b);}
+// Compare long ANEX itineraries without selecting a new quote.
+{
+ const {JSDOM}=require('jsdom'),dom=new JSDOM('<div id="modal"><div id="modal-body"></div><div id="modal-footer"></div></div>');
+ const document=dom.window.document,$=selector=>document.querySelector(selector),$$=selector=>[...document.querySelectorAll(selector)];
+ const out='AJet · VF 278 · 06:00 · 10:25 · Внуково · Сабиха Гёкчен / AJet · VF 255 · 23:55 · 01:35+1 · Сабиха Гёкчен · Шарм-эль-Шейх';
+ const back='AJet · VF 256 · 05:10 · 09:00 · Шарм-эль-Шейх · Сабиха Гёкчен / AJet · VF 275 · 18:05 · 21:35 · Сабиха Гёкчен · Внуково';
+ const choices=Array.from({length:40},(_,i)=>({choiceRef:'pair-'+i,legs:[{label:out.replace('06:00',i?'02:50':'06:00').replace('VF 278','VF '+(278+i))},{label:back}]}));
+ const offer={raw:{},total:100751},view={choice:'pair-0',editing:true},result={state:'quote_choices',choices,repricing:{enabled:true}};
+ const context={document,$,$$,esc,modalType:'anex-quote',selectedOffer:offer,selectedTourHotel:()=>({}),retainedProviderView:()=>view,
+  rememberProviderView:(_,type,res)=>{view.result=res;},data:{anexPackagePrices:()=>[{choiceRef:'pair-0',finalPrice:{amount:100140}}]},
+  providerTourBodyHTML:(_,hotel,flights)=>flights,showModal:(_,title,tag,content)=>{$('#modal-body').innerHTML=content;},
+  anexBudgetWarningHTML:()=>'',offerDetailFooterHTML:(_,actions)=>actions,money:n=>n+' ₽',syncDestinationViewport:()=>{}};
+ const {render,overview}=vm.runInNewContext(section(app,'function anexLegHTML(','async function loadAnexPackageQuote(')+';({render:openAnexPackageQuote,overview:anexPairOverview})',context);
+ const selected=()=>$('[name="anex-package-choice"]:checked').value;
+ let changes=0;
+ document.addEventListener('change',()=>changes++);
+ render(offer,result);
+ assert.equal($$('.anex-package-options>.anex-pair-option').length,3);
+ assert.equal($$('.anex-more-options>.anex-pair-option').length,37);
+ assert.deepEqual($$('[name="anex-package-choice"]').map(el=>el.value),choices.map(c=>c.choiceRef));
+ assert.match($('#anex-flight-price-status').textContent,/При смене варианта/);
+ const first=$('.anex-pair-option');
+ assert.match(first.querySelector('.anex-route-overview').textContent,/06:00 → 01:35\+1.*Пересадка · Сабиха Гёкчен.*05:10 → 21:35/);
+ assert.equal(first.querySelector('.flight-option-price strong').textContent,'100140 ₽');
+ $('.anex-more-options>summary').click();
+ const last=$$('.anex-route-details').at(-1);
+ assert(!last.closest('label'));
+ assert.match(last.closest('.flight-option').querySelector('.anex-route-overview').textContent,/VF 317 · VF 255/);
+ assert.doesNotMatch(first.querySelector('.anex-route-overview').textContent,/VF 278/);
+ last.querySelector('summary').click();
+ assert(last.open);assert.equal(changes,0);assert.equal(selected(),'pair-0');
+ assert.equal(last.querySelectorAll('.anex-segment').length,4);
+ assert.match(last.textContent,/VF 317.*VF 255.*Прилёт на следующий день/);
+ assert(!last.closest('.flight-option').querySelector('.flight-option-price strong'));
+ $('#modal-body').scrollTop=850;
+ render(offer,result,'',true);
+ assert.equal($('#modal-body').scrollTop,850);
+ assert.equal($('.anex-route-details[open]').closest('.flight-option').querySelector('input').value,'pair-39');
+ assert($('.anex-more-options').open);assert.equal(selected(),'pair-0');
+ $$('.anex-route-brief b').at(-1).click();
+ assert.equal(changes,1);assert.equal(selected(),'pair-39');
+ for(const label of [out.replace('06:00','00:00'),out.replace('VF 278','VF 000'),out.replace('23:55','09:20'),out.replace('10:25','10:25+1'),out.replace('01:35+1','01:35+2'),out.replace('VF 255','VF278'),out.replace('Сабиха Гёкчен /','Другой аэропорт /'),'Время уточняется']){
+  assert.equal(overview([{label},{label:back}]),'');
+ }
+ assert(!overview([{label:out}]));
+ assert(!overview([{label:out.split(' / ')[0]},{label:back.split(' / ')[0]}]));
+ assert(overview([{label:out.replace('Внуково','<Внуково>')},{label:back}]).includes('&lt;Внуково&gt;'));
+ render(offer,{...result,choices:choices.slice(0,3),repricing:{enabled:false}});
+ assert(!$('.anex-route-details'));assert.equal($$('.anex-segment').length,12);
+ assert.doesNotMatch($('#anex-flight-price-status').textContent,/При смене варианта/);
+ dom.window.close();
+ console.log('PASS ANEX comparison: 40 ordered pairs, independent detail disclosure, retained selection and safe fallback');
+}
 // The search status uses current delivery state without rendering source receipts.
 // Execute the real presentation owner without HTTP.
 {
