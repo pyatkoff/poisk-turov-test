@@ -8,8 +8,8 @@ RANK={'top500-price-adaptive-v1.php':'bb241fd793d1dcf676eef41ac7b2028b2924c112f7
 SINGLE={'top500-daily-collector-v1.php':'eb081816522131ecf5622537640bd349b29f3c1779091163a793f5ae250a8796'}
 YIELD={'top500-daily-collector-v1.php':'fb3643a57bef78dfc921900abf2267646f62c0640f2dd3f1c23f8b29ce689573'}
 SCOUT={'top500-daily-collector-v1.php':'f4b72414a7d7026417f10b7b4ef739706a81e1610d168efc4868abf99fe7dcfa'}
-NEW={'top500-daily-collector-v1.php':'5b453a6becd887b7e2e1bbef5cd068fff050d5dd0f30d5a2f1fd6e91be6620e6'}
-BUNDLE='a59dc622eb2f69c2904357cd226a44199fb61bbbfa3c378b52df6134ea3db82e'
+NEW={'top500-daily-collector-v1.php':'5e1c1eeceaea3535701fe7711a9d0033d795c3562e4a3028aac167386c9d2544'}
+BUNDLE='791f43849f62aed7ca1f9a6568cc8840593b19319ad2d7ae64ab0bbf5647fe2e'
 sha=lambda x:hashlib.sha256(x).hexdigest()
 class ReferenceSweep(unittest.TestCase):
  def test_exact_one_file(self):
