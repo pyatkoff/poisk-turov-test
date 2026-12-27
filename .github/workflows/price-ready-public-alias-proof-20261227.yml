@@ -1,0 +1,46 @@
+name: PRICE public alias and canonical row proof
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-ready-public-alias-proof-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'db9d1e263c51d21ca60448119013a9c3b64fb519'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read existing public XML only
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import urllib.request,xml.etree.ElementTree as ET,json,datetime
+          from urllib.parse import urlsplit
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs):raise RuntimeError('unexpected redirect')
+          opener=urllib.request.build_opener(NoRedirect())
+          def read(name):
+              url='https://app.anytoour.ru/feed/hotel-posts-'+name+'.xml'
+              with opener.open(urllib.request.Request(url,headers={'Accept':'application/xml','Cache-Control':'no-cache'}),timeout=15) as r:
+                  if r.status!=200 or r.geturl()!=url:raise RuntimeError('unexpected status or destination')
+                  raw=r.read(4000001)
+              if len(raw)>4000000 or b'<!DOCTYPE' in raw.upper() or b'<!ENTITY' in raw.upper():raise RuntimeError('xml')
+              offers=ET.fromstring(raw).findall('./shop/offers/offer'); indexed={o.attrib['id']:o for o in offers}
+              if len(indexed)!=len(offers):raise RuntimeError('duplicate ids')
+              return indexed
+          alias={228:498,516:1146,877:1981,1554:9374,1654:12111,2077:28666,3726:109900,3737:111045}
+          files={n:read(n) for n in ('telegram','max','all')}
+          def row(o):
+              if o is None:return None
+              url=urlsplit(o.findtext('url') or '')
+              return {'name':o.findtext('name'),'price_present':o.find('price') is not None,'path':url.netloc+url.path}
+          out={}
+          for old,canonical in alias.items():
+              a='tg_'+str(old);c='tg_'+str(canonical);m='max_'+str(old)
+              out[old]={'canonical':canonical,'tg_alias':row(files['telegram'].get(a)),'tg_canonical':row(files['telegram'].get(c)),
+                        'max_same_numeric_id':row(files['max'].get(m)),'all_alias_matches':row(files['all'].get(a))==row(files['telegram'].get(a)),
+                        'all_canonical_matches':row(files['all'].get(c))==row(files['telegram'].get(c))}
+          print('PRICE_PUBLIC_ALIAS_PROOF '+json.dumps({'at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'counts':{n:len(f) for n,f in files.items()},'rows':out,'writes':0,'supplier_calls':0},ensure_ascii=False))
+          PY
