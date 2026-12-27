@@ -381,6 +381,7 @@ function openHotelDetails(id,roomState={}){
  mountedProfile=hotelProfileHTML(h);
  $('#modal-body').innerHTML=`${mountedProfile}
  <section class="hotel-room-section" aria-labelledby="hotel-rooms-heading"><h3 id="hotel-rooms-heading" class="detail-section-title hotel-section-anchor" tabindex="-1">Номера и питание</h3><p class="hotel-room-context">${departureScopeText()} · ${durationText()} · ${guestsText()}</p>
+ ${offers.length&&window.V2_CONFIG?.search3ContactMode==='messenger-only'?'<p class="hotel-room-context">После проверки цены можно выбрать способ связи. Заявка автоматически не отправляется.</p>':''}
  ${meals.length>1&&offers.length>2?`<label class="hotel-room-meal-filter">Питание в туре<select id="hotel-room-meal" data-id="${h.id}"><option value="">Любое питание</option>${meals.map(meal=>`<option value="${esc(meal)}">${esc(displayMealLabel({meal}))}</option>`).join('')}</select></label>`:''}
  <p id="hotel-room-count" class="hotel-room-count" role="status" aria-live="polite"></p>${typeof data?.readRoomLayouts==='function'?'<div class="room-layout-controls" hidden><button class="secondary" type="button">Показать планировки</button><span role="status" tabindex="-1" hidden></span></div>':''}<div class="hotel-room-cards"></div></section>`;
  const layoutControl=$('.room-layout-controls button');

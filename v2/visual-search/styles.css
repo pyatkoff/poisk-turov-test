@@ -562,7 +562,8 @@ dialog.tour-comparison-dialog{width:min(1100px,calc(100% - 40px))}
 .room-flight-preview .flight-summary{margin:0;padding-top:12px}
 .room-flight-preview .flight-summary>h3{font-size:1rem;margin:0 0 8px}
 .application-summary{min-width:0}
-.application-flight-overview{min-width:0;margin-top:12px}
+.application-flight-overview{min-width:0;margin-top:6px}
+.application-flight-overview>p{font-size:.875rem;line-height:1.4;color:var(--muted)}
 .application-flight-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .application-flight-heading>h3{font-size:1rem;margin:0}
 .flight-option-compact[hidden]{display:none!important}.flight-choice-row{padding:12px;gap:12px;grid-template-columns:20px minmax(0,1fr) 150px}
@@ -2179,6 +2180,18 @@ dialog.hotel-details-dialog:has(.hotel-section-nav [data-target="hotel-rooms-hea
 .flight-comparison>[data-flight-difference]{font-weight:650}
 .flight-comparison>[data-flight-difference]:empty{display:none}
 .flight-comparison>span:not(:empty)+span::before{content:"·";margin-right:8px;color:var(--muted)}
+/* Compare two fares without scrolling the second one behind the fixed total. */
+@media(min-width:1050px){
+ html:not(.quality-text-200) .tour-flight-editing .flight-options-compact:has(.flight-option:not([hidden]) ~ .flight-option:not([hidden])){
+  grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:14px
+ }
+ .tour-flight-editing .flight-option-compact .flight-choice-row{grid-template-columns:18px minmax(0,1fr) minmax(0,1.25fr)}
+ .tour-flight-editing .flight-choice-row .flight-compact-routes{grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px}
+ .tour-flight-editing .flight-option-compact details{padding-inline:12px}
+ .tour-flight-editing .flight-comparison{flex-direction:column;align-items:flex-end;text-align:right}
+ .tour-flight-editing .flight-comparison>span+span::before{content:none}
+ .tour-flight-editing .flight-option-compact .flight-price strong{white-space:normal;overflow-wrap:anywhere}
+}
 @media(max-width:760px){
  .flight-option-compact .flight-choice-row{grid-template-columns:18px minmax(0,1fr);gap:5px 9px}
  .flight-choice-row .flight-comparison{grid-column:2;grid-row:2;justify-content:flex-start}
@@ -2190,6 +2203,7 @@ dialog.hotel-details-dialog:has(.hotel-section-nav [data-target="hotel-rooms-hea
 }
 @media(max-width:480px){
  .flight-choice-row .flight-route-stops{flex-basis:100%;margin-inline-start:0}
+ .flight-option-compact details summary .flight-allowances{font-size:.8125rem;column-gap:8px}
 }
 
 @media(max-width:760px){
@@ -2542,7 +2556,9 @@ html.quality-text-200 .application-layout{grid-template-areas:"recap" "contact" 
 
 .application-review>summary:focus-visible{outline:2px solid var(--brand);outline-offset:4px;border-radius:4px}
 
-.application-review-heading{display:grid;flex:1 1 11em;max-width:100%;gap:5px;min-width:0;overflow-wrap:anywhere}
+.application-review-heading{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;flex:1 1 11em;max-width:100%;min-width:0;overflow-wrap:anywhere}
+.application-review-heading>:is(strong,.application-route,.application-review-stay){flex-basis:100%}
+.application-review-heading>small{padding-inline-start:10px;border-inline-start:1px solid var(--line)}
 
 .application-review-heading>strong{font-size:1.125rem;line-height:1.4}
 
@@ -2555,18 +2571,21 @@ html.quality-text-200 .application-layout{grid-template-areas:"recap" "contact" 
 .application-recap,.application-more{min-width:0;padding:18px;border:1px solid var(--line);background:#f7f9fd}
 .application-recap{padding-bottom:0;border-bottom:0;border-radius:14px 14px 0 0}
 .application-more{padding-top:0;border-top:0;border-radius:0 0 14px 14px}
-.application-more>.application-review{padding:0;margin:12px 0;border:0;border-radius:0;background:transparent}
+.application-more>.application-review{padding:0;margin:6px 0;border:0;border-radius:0;background:transparent}
 .application-more>.application-review .saved-stay-summary{margin-top:12px}
 .application-review-card .application-review-stay{color:var(--ink);font-weight:600}
-.application-dialog .application-cost{display:block;margin:12px 0;padding:10px 12px;background:#fff;border-color:var(--line);color:var(--ink)}
+.application-dialog .application-cost{display:block;margin:10px 0 0;padding:10px 12px;background:#fff;border-color:var(--line);color:var(--ink)}
 .application-cost>strong{font-size:.875rem}
+.application-quote-total{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px}
+.application-quote-total strong{font-size:.875rem;font-variant-numeric:tabular-nums}
+.application-quote-note{margin:4px 0 0;color:var(--muted);font-size:.8125rem;line-height:1.4}
 .application-price-breakdown{display:grid;gap:4px;margin:6px 0 0;font-size:.8125rem;line-height:1.4}
 .application-price-breakdown>div{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 12px}
 .application-price-breakdown dt{color:var(--muted)}
 .application-price-breakdown dd{margin:0 0 0 auto;font-variant-numeric:tabular-nums}
 .application-price-breakdown [data-price-part="total"]{border-top:1px solid var(--line);padding-top:5px;margin-top:2px;font-weight:700}
 .application-price-breakdown [data-price-part="total"] dt{color:inherit}
-.application-change-actions{margin-top:12px}
+.application-change-actions{margin-top:6px}
 
 details.application-review .chosen-trip{display:none}
 
@@ -2690,12 +2709,9 @@ details.application-review .chosen-trip{display:none}
 
 .application-layout{grid-template-columns:minmax(0,1fr);grid-template-areas:"recap" "contact" "more";gap:16px}
 .application-recap{padding:12px 14px;border:1px solid var(--line);border-radius:12px}
-.application-recap>.application-review-heading{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
-.application-recap>.application-review-heading>:is(strong,.application-route,.application-review-stay){flex-basis:100%}
-.application-recap>.application-review-heading>small{padding-inline-start:10px;border-inline-start:1px solid var(--line)}
-.application-recap>.application-cost{margin:10px 0 0}
 .application-more{padding:8px 0 0;border:0;border-top:1px solid var(--line);border-radius:0;background:transparent}
 .application-more>.application-review{margin:0}
+.application-more .text-button{min-height:44px}
 
 
  .tour-price-details{position:static;padding-top:16px;border-top:1px solid var(--line)}
@@ -2843,7 +2859,7 @@ details.application-review .chosen-trip{display:none}
 
 .card-selection-copy>strong>svg {width:16px;height:16px;flex:none}
 
-.card-selection-hotel {color:var(--ink);overflow-wrap:anywhere}
+.card-selection-hotel {flex-basis:100%;color:var(--ink);overflow-wrap:anywhere}
 
 .card-selection-copy p {margin:3px 0 0;font-size:.875rem;line-height:1.5;overflow-wrap:anywhere}
 
@@ -2854,12 +2870,20 @@ details.application-review .chosen-trip{display:none}
 .card-selection-trip {grid-column:1/-1;border-top:1px solid #dce3f2;padding-top:7px}
 .card-selection-trip p {margin:0}
 
-.card-selection-price {min-width:0;max-width:220px}
+.card-selection-price {min-width:0;max-width:232px}
 
-.card-selection-price>strong {display:block;font-size:1.375rem;line-height:1.35;font-variant-numeric:tabular-nums;color:var(--ink);overflow-wrap:anywhere}
+.card-selection-price>strong {display:block;font-size:1.875rem;line-height:1.3;letter-spacing:-.025em;font-variant-numeric:tabular-nums;color:var(--ink);overflow-wrap:anywhere}
 
-.current-card-selection>.secondary {min-height:48px;white-space:normal;max-width:180px;line-height:1.4;color:#fff;background:var(--brand);border-color:var(--brand)}
-.current-card-selection>.secondary:hover {background:#2038aa;border-color:#2038aa}
+.current-card-selection>.secondary {min-height:48px;white-space:normal;max-width:180px;line-height:1.4;color:#fff;background:var(--accent);border-color:var(--accent)}
+.current-card-selection>.secondary:hover {background:var(--accent-dark);border-color:var(--accent-dark)}
+
+/* Returning from a tour only replaces the selection strip. The listing stays in the same card. */
+#cards .hotel-price .starting-price>.listing-price-label {display:none}
+#cards .hotel-card>.current-card-selection ~ .hotel-price .starting-price>span:has(+.listing-price-label) {display:none}
+#cards .hotel-card>.current-card-selection ~ .hotel-price .listing-price-label {display:block}
+#cards .hotel-card>.current-card-selection ~ .hotel-price .starting-price>strong {font-size:1.25rem;color:var(--text);white-space:normal;overflow-wrap:anywhere}
+#cards .hotel-card>.current-card-selection ~ .hotel-price>.primary {background:white;color:var(--brand);border:1px solid #bdcaff}
+#cards .hotel-card>.current-card-selection ~ .hotel-price>.primary:hover {background:#eef2ff;border-color:var(--brand)}
 
 
 .compact-search {position:fixed;z-index:25;top:0;left:0;right:0;background:#fffffff8;backdrop-filter:blur(14px);border-bottom:1px solid var(--line);box-shadow:0 3px 15px #172a8608}
@@ -2897,12 +2921,13 @@ html:not(.quality-text-200) .hotel-card:has(.hotel-match-facts) .hotel-price{gri
 }
 @media(max-width:760px) {
  .hotel-card {display:flex;flex-direction:column;border-radius:14px}
-.current-card-selection {order:-1;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;padding:14px 16px}
+.current-card-selection {order:-1;grid-template-columns:minmax(0,1fr) minmax(112px,42%);gap:10px 12px;padding:14px 16px}
 .card-selection-copy {grid-column:1/-1}
 
 .card-selection-price {max-width:none}
+.card-selection-price>strong {font-size:clamp(1.25rem,6.2vw,1.6875rem)}
 
-.current-card-selection>.secondary {width:100%;max-width:none;justify-content:center}
+.current-card-selection>.secondary {width:100%;max-width:none;justify-content:center;padding-inline:8px;gap:4px}
 
  .hotel-info-top {order:1;padding:10px 16px 6px;gap:3px 8px}
 .hotel-info-top>div:first-child {display:contents}
@@ -2925,6 +2950,7 @@ html:not(.quality-text-200) .hotel-card:has(.hotel-match-facts) .hotel-price{gri
  .hotel-stars {font-size:.8125rem;margin-bottom:2px}
  .hotel-photos {order:0;padding:0;gap:0}
  .hotel-image-wrap {width:100%;height:auto;min-height:0;aspect-ratio:1.8;flex:none;border-radius:0}
+ #cards .current-card-selection + .hotel-photos:not(.photo-unavailable) .hotel-image-wrap {max-height:clamp(150px,18svh,200px)}
  .hotel-card .card-thumbs {display:none}
  .hotel-photos.photo-unavailable .hotel-image-wrap {min-height:64px;justify-content:flex-start;padding:10px 16px}
  .hotel-facts {order:5;padding:4px 16px 0}
@@ -2976,7 +3002,8 @@ html:not(.quality-text-200) .hotel-card:has(.hotel-match-facts) .hotel-price{gri
  body:not(.mobile-results) .footer {padding:18px 0 max(18px,env(safe-area-inset-bottom))}
  body.results-pristine-active {display:flex;flex-direction:column;min-height:100svh}
  body.results-pristine-active>main {flex:1 0 auto}
-body.mobile-bottom-suspended .mobile-bottom {visibility:hidden;pointer-events:none;transform:translateY(100%)}
+body.mobile-results .mobile-bottom>[data-action="top"] {display:none}
+body.mobile-bottom-suspended .mobile-bottom:not(:focus-within) {visibility:hidden;pointer-events:none;transform:translateY(100%)}
 
 }
 @media(max-width:374px) {
@@ -2992,6 +3019,7 @@ body.mobile-bottom-suspended .mobile-bottom {visibility:hidden;pointer-events:no
 .messenger-recovery-actions>.text-button{min-height:44px;max-width:100%;white-space:normal;text-align:left}
 
 /* The desktop date summary leaves the first offer in view for a one-day search. */
+#price-calendar.saved-minimum .calendar-minimum,#price-calendar .date-price.calendar-saved-price:not(.selected){color:var(--muted)}
 .result-calendar-single-summary,.result-calendar-single-price,.result-calendar-single-action{display:none}
 @media(min-width:761px){
  #price-calendar.calendar-single-day{padding:0}
@@ -3005,6 +3033,7 @@ body.mobile-bottom-suspended .mobile-bottom {visibility:hidden;pointer-events:no
  :is(#result-calendar-compact-note,#result-calendar-compact-day){font-size:12px;line-height:1.35}
  #result-calendar-compact-note{color:var(--muted)}
  #price-calendar.calendar-single-day .result-calendar-single-price{padding:4px 9px;border:1px solid #bfe3ca;border-radius:7px;background:#eef8f1;color:#216444}
+ #price-calendar.calendar-single-day.saved-minimum .result-calendar-single-price{border-color:var(--line);background:var(--bg);color:var(--muted)}
  #price-calendar.calendar-single-day .result-calendar-single-action{display:flex;align-items:center;gap:5px;color:var(--brand,#2743cb);font-weight:650}
  .result-calendar-disclosure[aria-expanded="true"] .result-calendar-single-action>span[aria-hidden]{transform:rotate(180deg)}
  #price-calendar.calendar-single-day.calendar-expanded .result-date-heading{border-top:1px solid #e1e7f0}

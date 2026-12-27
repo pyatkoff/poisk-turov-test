@@ -257,6 +257,8 @@ async function sample(browser,server,paths,profile,entry,output){
    const dates=page.locator('#price-strip .date-price');
    assert.equal(await dates.count(),7);
    assert.match(await dates.nth(1).getAttribute('aria-label'),/сохранённая цена, уточняется/);
+   assert(await dates.nth(1).evaluate(day=>day.matches('.calendar-saved-price:not(.best)')),'saved price is not promoted as a current best offer');
+   assert(await legend.evaluate(node=>!!node.closest('.saved-minimum')));
    assert.match(await page.locator('#hotel-900001 .starting-price strong').innerText(),/186\s400 ₽/);
    const historyShot='canonical-next-calendar-price-source-'+profile.width+'-saved.png';
    await page.screenshot({path:path.join(output,historyShot),animations:'disabled'});

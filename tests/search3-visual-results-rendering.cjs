@@ -558,7 +558,9 @@ const {JSDOM}=require('jsdom');
   .replace(' const hotelName=esc(h.name),priceText=money(o.total);\n const departureText=dateText(o.day),stayText=nightsText(o.nights),mealText=esc(mealLabel(o));\n','')
   .replace(/\$\{(hotelName|priceText|departureText|stayText|mealText)\}/g,(_,label)=>'${'+labels[label]+'}');
  const previousCard=expandedCard.replace(",ratingLabel=rating===null?'—':ratingFormatter.format(rating);",",ratingLabel=rating===null?'—':ratingFormatter.format(rating),listing=h.offers.find(row=>row.key===selectedOffer?.key);").replace(' const currentHTML=currentCardSelectionHTML(h,offers);',selectedBody);
- assert.equal(crypto.createHash('sha256').update(previousCard).digest('hex'),'af3569cc4e438663810f0dc8804b8b8ebb25c710960d343d34d73ea2b881d0dc','exact predecessor full-card bytes, including selection predicates and markup');
+ // Undo only the two presentation changes when checking the original byte pin.
+ const pinnedCard=previousCard.replace('${unconfirmedInfant?\'\':\'<span class="listing-price-label">Цена в поиске</span>\'}','').replace('<span class="card-selection-hotel">${esc(h.name)}</span>','<span class="card-selection-hotel">· ${esc(h.name)}</span>');
+ assert.equal(crypto.createHash('sha256').update(pinnedCard).digest('hex'),'af3569cc4e438663810f0dc8804b8b8ebb25c710960d343d34d73ea2b881d0dc','exact predecessor full-card bytes, including selection predicates and markup');
  const previousSelection=` if(selectionOnly){
   for(const card of $$('#cards .hotel-card')){
    const item=items.find(row=>row.hotel.id===Number(card.dataset.hotelId));if(!item)continue;
@@ -611,7 +613,7 @@ const {JSDOM}=require('jsdom');
    assert.deepEqual(expected.work,{cards:rows.length,templates:rows.length},name+' old path rebuilds and parses every matching card');assert.deepEqual(actual.work,{cards:0,templates},name+' new path builds only nonempty selected strips');
    assert.equal(JSON.stringify(choice),before,name+' selected offer untouched');assert.equal(JSON.stringify(items),initial,name+' raw hotels and offers untouched');
    const strip=current.cards.querySelector('.current-card-selection');
-   if(name==='selected'){assert.equal(strip.dataset.selectedKey,selected.key);assert.equal(strip.parentElement.firstElementChild,strip);assert.equal(strip.querySelector('.card-selection-price strong').textContent,'187700 ₽');assert.equal(current.cards.querySelector('.starting-price strong').textContent,'160000 ₽');}
+   if(name==='selected'){assert.equal(strip.dataset.selectedKey,selected.key);assert.equal(strip.parentElement.querySelector('.listing-price-label').textContent,'Цена в поиске');assert(!strip.querySelector('.card-selection-hotel').textContent.startsWith('·'));assert.equal(strip.parentElement.firstElementChild,strip);assert.equal(strip.querySelector('.card-selection-price strong').textContent,'187700 ₽');assert.equal(current.cards.querySelector('.starting-price strong').textContent,'160000 ₽');}
    if(name==='outside filtered offers')assert.match(strip.textContent,/Не входит в текущие фильтры/);
    if(name==='missing inventory row')assert.equal(strip.querySelector('.card-selection-price strong').textContent,'187700 ₽','missing item preserves the prior strip through the existing continue guard');
   }

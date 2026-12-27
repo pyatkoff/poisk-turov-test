@@ -63,6 +63,29 @@ test('Activation defaults off and unsupported receipts retain the existing phone
   const x=setup();delete x.window.V2_CONFIG.search3MessengerEnabled;assert.equal(x.test.available(x.input.application),false);assert.equal(x.test.markup(x.input.application),x.window.AnyTourPrototypeLead.markup());
   x.window.V2_CONFIG.search3MessengerEnabled=true;assert.equal(x.test.available({...x.input.application,finalPriceVerified:false}),false);assert.equal(x.calls.length,0);
 });
+test('Contact recap distinguishes the unchanged tour quote, fuel status and the applied flight price',()=>{
+  const {ctx,data,calls}=setup(null,{tv:true,manager:true,publicMode:true});
+  data.amount=value=>value||null;
+  data.fuel=tour=>tour?.fuelCharge??null;
+  ctx.money=value=>value+' ₽';
+  vm.runInContext(app.slice(app.indexOf('function fuelAmount('),app.indexOf('function fuelText('))+
+    app.slice(app.indexOf('function applicationCostHTML('),app.indexOf('function anexEstimateBreakdownHTML(')),ctx);
+  const offer={provider:'tourvisor',quoteListingTotal:120000,total:120000,tour:{price:120000,fuelCharge:0},flightChoiceId:null};
+  const render=patch=>ctx.applicationPriceBreakdownHTML({...offer,...patch});
+  const same=render({});
+  assert.match(same,/Цена как в поиске/);assert.match(same,/120000 ₽ за всех/);
+  assert.match(same,/Без топливной доплаты/);assert.match(same,/Выбор рейса может изменить цену/);
+  assert.doesNotMatch(same,/подтверждена|окончательная/i);
+  assert.match(render({tour:{price:120000}}),/Топливный сбор уточняется/);
+  assert.match(render({tour:{price:120000,fuelCharge:4000}}),/Топливный сбор включён/);
+  assert.match(render({tour:{price:120000,fuelCharge:130000}}),/Неизвестно, входит ли топливный сбор/);
+  assert.match(render({quoteListingTotal:118000}),/Цена изменилась после проверки/);
+  assert.match(render({flightChoiceId:'0',variants:[{price:120000}]}),/Цена с выбранным перелётом/);
+  for(const patch of [{cached:true},{provider:'recorded'},{pricePending:true},{quoteError:'failed'},{quoteListingTotal:null},{total:119000},{tour:{price:120000,currency:'USD'}}]){
+    assert.equal(render(patch),'');
+  }
+  assert.equal(calls.length,0);
+});
 test('Contact entry only freezes; three method buttons precede the hidden phone form',async()=>{
   const x=setup(),html=x.test.markup(x.input.application);assert.match(html,/Telegram/);assert.match(html,/>MAX</);assert.match(html,/По телефону/);
   assert.ok(html.indexOf('data-action="messenger-phone"')<html.indexOf('<form'));assert.match(html,/<div id="messenger-phone" hidden>/);

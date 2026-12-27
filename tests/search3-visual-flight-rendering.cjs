@@ -117,6 +117,35 @@ function collect(code) {
 }
 const output = collect(source);
 {
+  const window = {};
+  vm.runInNewContext(source, {window});
+  const variant = (out, back, total, extra = {}) => pair([segment({number:out,...extra})], [segment({number:back})], total);
+  const first = variant('EX 101','EX 102',120000), second = variant('EX 201','EX 202',133500.5);
+  const compare = (...variants) => {
+    let prices=0;
+    const html = window.AnyTourFlightPickerV18.render(freeze({tour:{price:120000},variants}),null,{
+      esc,text,money:n=>n+' ₽',price:(_,v)=>{prices++;return v.testTotal;},legHTML:()=>'',fuelText:()=>''
+    });
+    assert.equal(prices,variants.length,'grouping visible facts makes no extra price calls');
+    assert.doesNotMatch(html,/<script>|<img/i);
+    return Array.from(html.matchAll(/<div class="flight-comparison">(.+?)<\/div>/g), m=>m[1]);
+  };
+  const labels = compare(first,second);
+  assert.match(labels[0],/Без доплаты.*EX 101 \/ EX 102/);
+  assert.match(labels[1],/\+13500\.5 ₽ к туру.*EX 201 \/ EX 202/);
+  assert.doesNotMatch(labels.join(''),/Вылет 09:10|Условия тарифа/);
+  for (const [out,back] of [['EX 101','EX102'],['',''],[null,null],['<img src=x>','<script>'],['EX000','EX000']]) {
+    const comparisons = compare(variant(out,back,120000),variant(out,back,130000));
+    for (const label of comparisons) assert.match(label,/Условия тарифа уточняются/);
+  }
+  assert.match(compare(first,variant('EX101','EX102',125000))[0],/Условия тарифа уточняются/);
+  assert.match(compare(first,variant('EX 101','EX 102',125000),second)[0],/EX 101 \/ EX 102.*Условия тарифа уточняются/);
+  for (const extra of [{departure:{time:'07:10'}},{company:'Other Air'},{baggage:15},{carryOn:'10 кг'}]) {
+    assert.match(compare(first,variant('EX 201','EX 202',130000,extra))[0],/Вылет 09:10.*Багаж 20 кг/);
+  }
+  assert.match(compare(first,variant('EX 201','EX 202',null))[0],/Вылет 09:10/);
+}
+{
   const app = fs.readFileSync(path.resolve(__dirname, '../v2/visual-search/app.js'), 'utf8');
   const start = app.indexOf('function contactFlightAllowance('), end = app.indexOf('function finalFlightDetailsHTML(', start);
   assert.ok(start >= 0 && end > start);

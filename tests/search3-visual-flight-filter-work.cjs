@@ -81,14 +81,25 @@ function domRecords(code,{legacyCopy=false,legacyResetFocus=false}={}){
   const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   host.innerHTML=api.render({tour:{id:'fixture'},variants},'23',{esc,text:String,money:n=>n+' ₽',price:(_,v)=>v.total,legHTML:()=>'',fuelText:()=>''});api.bind(host,n=>n+' ₽');
   const list=host.querySelector('.flight-options'),rows=[...list.querySelectorAll('.flight-option')],query=host.querySelector('[data-flight-query]'),sort=host.querySelector('[data-flight-sort]');
-  // Assert the declared presentation change on the actual DOM, then normalize
-  // only those two labels on clones. State, attributes and unknown nodes remain
+  // Assert the declared presentation changes, then normalize only the labels
+  // on clones. State, attributes and unknown nodes remain
   // in the original pinned oracle, including BODY when it initially has focus.
   const snapshotNode=node=>{
    const copy=node.cloneNode(true);
    for(const [selector,current,original] of copyLabels){
     const labels=[...(copy.matches?.(selector)?[copy]:[]),...copy.querySelectorAll(selector)];
     for(const label of labels){assert.equal(label.innerHTML,legacyCopy?original:current,'only declared plain flight-price copy may differ');label.textContent=original;}
+   }
+   // This inventory intentionally has identical routes and baggage. Anchor
+   // the expected numbers to the route, since the test mutates IDs and prices.
+   if(!legacyCopy)for(const row of copy.querySelectorAll('.flight-option')){
+    const [,code]=row.dataset.flightSearch.match(/^ЁЖ AIR (\d+) AAA BBB ЁЖ AIR \1 AAA BBB$/);
+    const comparison=row.querySelector('.flight-comparison'),allowances=row.querySelector('.flight-allowances');
+    const expected=code==='0'?'Условия тарифа уточняются':`<span class="sr-only">Рейсы туда и обратно: </span>${code} / ${code}`;
+    assert.equal(comparison.children[1].outerHTML,`<span>${expected}</span>`,'distinguish matching routes without inferring fare conditions');
+    assert.equal(allowances.firstElementChild.outerHTML,'<span>Багаж 20 кг</span>','checked bags remain visible next to carry-on');
+    comparison.children[1].textContent='Вылет 10:00';
+    comparison.append(allowances.firstElementChild);
    }
    return copy;
   };

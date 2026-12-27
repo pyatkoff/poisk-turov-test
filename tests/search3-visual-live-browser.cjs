@@ -1211,6 +1211,29 @@ const settledHotelScroll=page=>page.locator('#modal-body').evaluate(async el=>{
  }
  throw new Error('Hotel layout did not settle: '+JSON.stringify(samples.slice(-10)));
 });
+async function assertRoomSectionBoundary(page){
+ const body=page.locator('#modal-body'),active=page.locator('.hotel-section-nav [aria-current="location"]');
+ const jump=page.locator('#hotel-detail-offers[data-action="hotel-section"]');
+ const start=await settledHotelScroll(page);
+ for(const [offset,section] of [[0,'rooms'],[-35,'rooms'],[-130,'services'],[0,'rooms']]){
+  await body.evaluate((el,top)=>el.scrollTo({top,behavior:'instant'}),start.scroll+offset);
+  const layout=await settledHotelScroll(page);
+  assert.equal(layout.scroll,start.scroll+offset,'section changes preserve the requested scroll position');
+  assert.equal(await active.getAttribute('data-target'),'hotel-'+section+'-heading','current section at offset '+offset);
+  assert.equal(await jump.isVisible(),section==='services','room shortcut follows the visible section at offset '+offset);
+ }
+ await page.locator('.hotel-section-nav [data-target="hotel-photos-heading"]').click();
+ await page.locator('.hotel-section-nav [data-target="hotel-photos-heading"][aria-current="location"]').waitFor();
+ await settledHotelScroll(page);
+ assert(await body.evaluate(el=>{
+  const photo=el.querySelector('.hotel-photo-section').getBoundingClientRect();
+  return photo.top>=el.querySelector('.hotel-section-nav').getBoundingClientRect().bottom&&photo.top<el.getBoundingClientRect().bottom;
+ }),'the photo tab reveals the gallery from the room list');
+ await jump.click();
+ await page.locator('.hotel-section-nav [data-target="hotel-rooms-heading"][aria-current="location"]').waitFor();
+ await settledHotelScroll(page);
+ assert.equal(await jump.isVisible(),false,'the room shortcut returns to the list and hides');
+}
 async function assertHotelFooterScrollRange(page,width){
  const body=page.locator('#modal-body'),footer=page.locator('#modal-footer'),roomsTab=page.locator('.hotel-section-nav [data-target="hotel-rooms-heading"]');
  const overview=async()=>{
@@ -1977,7 +2000,11 @@ const inlineContactFlightReturn=async(browser,origin,base,evidence)=>{
     await offer.waitFor();
     const offerKey=await offer.getAttribute('data-key');
     if(width===430){
-     const edit=page.locator('.mobile-bottom').getByRole('button',{name:'Изменить поиск'});
+     const edit=page.locator('#compact-search').getByRole('button',{name:'Изменить поиск'});
+     await page.locator('.drawer-trigger').scrollIntoViewIfNeeded();
+     await page.locator('.mobile-bottom').waitFor({state:'hidden'});
+     assert(await page.locator('.drawer-trigger').isVisible(),'inline filters remain available');
+     assert(await edit.isVisible(),'one search edit action stays visible');
      await edit.click();
      await page.locator('#search-return:visible').click();
      assert.equal(await offer.getAttribute('data-key'),offerKey,'editing and cancelling preserves the offered tour');
@@ -2041,6 +2068,11 @@ const inlineContactFlightReturn=async(browser,origin,base,evidence)=>{
    await page.locator('[name="phone"]').fill('70000001234');await page.locator('[name="consent"]').check();
    const phone=await page.locator('[name="phone"]').inputValue();
    await page.locator('[data-action="contact-flights"]').click();await page.locator('#tour-flight-options [name="flight-pair"]').first().waitFor();
+   if(width===1280){
+    const cards=await page.locator('#tour-flight-options .flight-option:visible').evaluateAll(rows=>rows.slice(0,2).map(row=>row.getBoundingClientRect().toJSON()));
+    assert.equal(cards.length,2);
+    assert(cards[0].right<=cards[1].left&&Math.abs(cards[0].top-cards[1].top)<1,'both fares can be compared side by side');
+   }
    await page.screenshot({path:path.join(evidence,'site215-editor-'+tag+'.png')});
    await page.locator('[name="flight-pair"][value="2"]').check();await page.locator('#modal-footer [data-action="modal-back"]').click();
    await page.locator('#prototype-lead-form').waitFor();assert.equal(await amount(),checked);assert.equal(await page.locator('[name="phone"]').inputValue(),phone);assert.equal(await page.locator('[name="consent"]').isChecked(),true);
@@ -2107,6 +2139,7 @@ const tvCardRoomsJourney=async(browser,origin,base,evidence)=>{
    assert.equal(await page.locator('#hotel-detail-offers').getAttribute('data-key'),null);assert.equal(await row().evaluate(el=>el.closest('[data-room]').dataset.room),'STANDARD SEA VIEW');assert.match(await row().locator('.room-offer-price-status').textContent(),/Цена.*провер/);assert.equal(await row().locator('.hotel-room-price').isVisible(),true);assert.equal(await row().locator('.room-choice-selected').isVisible(),false);assert(await row().locator('[data-action="select-hotel-offer"]').evaluate(el=>el.getBoundingClientRect().height>=43.5),'room choice retains a usable pointer target');
    assert.equal(quoteCalls(),0,'room entry does not fetch or verify a price');assert.equal(flightCalls(),0,'room entry does not request flights');
    const selected=await capture('rooms');
+   if(width===430||height===720)await assertRoomSectionBoundary(page);
    await row().locator('[data-action="select-hotel-offer"]').click();await page.locator('#modal[open] #prototype-lead-form').waitFor();
    assert.equal(quoteCalls(),1);assert.equal(flightCalls(),0,'ordinary continuation leaves flight choice to manager');assert.match(await amount(),/90\s*000/);assert.match(await page.locator('#modal-body').textContent(),/Рейс уточнит менеджер|Перелёт уточнит менеджер/);
    await page.locator('[name="phone"]').fill('70000001234');await page.locator('[name="comment"]').fill('Fictional retained card draft');await page.locator('[name="consent"]').click();
@@ -2119,7 +2152,15 @@ const tvCardRoomsJourney=async(browser,origin,base,evidence)=>{
    await page.locator('#hotel-detail-offers').click();await page.locator('#modal[open] #prototype-lead-form').waitFor();
    assert.match(await amount(),/133\s*500/);assert.equal(await page.locator('[name="phone"]').inputValue(),'70000001234');assert.equal(await page.locator('[name="comment"]').inputValue(),'Fictional retained card draft');assert.equal(await page.locator('[name="consent"]').isChecked(),false,'changed exact pair resets consent');
    const pairContact=await capture('pair-contact'),afterPair=transport.calls.length;
-   await page.locator('#modal-back').click();await row().waitFor({state:'visible'});await page.locator('[data-action="close-modal"]').click();await card.click();await row().waitFor({state:'visible'});
+   await page.locator('#modal-back').click();await row().waitFor({state:'visible'});await page.locator('[data-action="close-modal"]').click();
+   const selection=hotelCard.locator('.current-card-selection');
+   await selection.waitFor();
+   const chosen=selection.locator('.card-selection-price strong'),starting=hotelCard.locator('.starting-price strong');
+   assert.match(await chosen.textContent(),/133\s*500/);assert.match(await starting.textContent(),/90\s*000/);
+   assert(await hotelCard.locator('.listing-price-label').isVisible(),'a separate label identifies the original search price');
+   const fontSize=el=>el.evaluate(n=>parseFloat(getComputedStyle(n).fontSize));
+   assert(await fontSize(chosen)>await fontSize(starting),'selected price has visual priority over search price');
+   await card.click();await row().waitFor({state:'visible'});
    assert.match(await page.locator('#hotel-detail-min').textContent(),/133\s*500/);await page.locator('#hotel-detail-offers').click();await page.locator('#modal[open] #prototype-lead-form').waitFor();
    assert.equal(await page.locator('[name="phone"]').inputValue(),'70000001234');
    const reopenCalls=transport.calls.slice(afterPair).map(c=>({url:c.url,action:c.action??null,body:c.body,query:c.query}));
