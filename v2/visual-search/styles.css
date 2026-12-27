@@ -2867,8 +2867,12 @@ details.application-review .chosen-trip{display:none}
 
 .card-selection-filter-note {display:block;margin-top:4px;color:#79521d;font-size:.8125rem;font-weight:600;line-height:1.45}
 
-.card-selection-trip {grid-column:1/-1;border-top:1px solid #dce3f2;padding-top:7px}
-.card-selection-trip p {margin:0}
+.card-selection-flight {margin-inline-start:auto;color:var(--text);font-size:.8125rem;font-weight:550;overflow-wrap:anywhere}
+.card-selection-copy .card-selection-trip {font-size:.8125rem;line-height:1.45;text-wrap:pretty}
+
+/* Keep other stay dates visible when the listing differs from the selected tour. */
+#cards .hotel-card>.current-card-selection[data-shared-dates] ~ .card-minimum-offer>strong,
+#cards .hotel-card>.current-card-selection[data-shared-dates] ~ .hotel-price .listing-dates {display:none}
 
 .card-selection-price {min-width:0;max-width:232px}
 
@@ -2928,6 +2932,7 @@ html:not(.quality-text-200) .hotel-card:has(.hotel-match-facts) .hotel-price{gri
 .card-selection-price>strong {font-size:clamp(1.25rem,6.2vw,1.6875rem)}
 
 .current-card-selection>.secondary {width:100%;max-width:none;justify-content:center;padding-inline:8px;gap:4px}
+@media(max-width:389px){.current-card-selection>.secondary>svg{display:none}}
 
  .hotel-info-top {order:1;padding:10px 16px 6px;gap:3px 8px}
 .hotel-info-top>div:first-child {display:contents}

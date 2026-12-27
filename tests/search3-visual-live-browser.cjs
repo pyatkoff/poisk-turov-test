@@ -2166,6 +2166,11 @@ const tvCardRoomsJourney=async(browser,origin,base,evidence)=>{
    await page.locator('#modal-back').click();await row().waitFor({state:'visible'});await page.locator('[data-action="close-modal"]').click();
    const selection=hotelCard.locator('.current-card-selection');
    await selection.waitFor();
+   assert.equal(await selection.locator('.card-selection-flight').innerText(),'Рейсы выбраны');
+   assert.doesNotMatch(await selection.innerText(),/\d{1,2}:\d{2}/,'departure times belong in the itinerary');
+   assert(await selection.locator('.card-selection-trip').isVisible());
+   assert(await selection.evaluate(node=>node.hasAttribute('data-shared-dates')));
+   assert.equal(await hotelCard.locator('.price-trip-summary .listing-dates:visible, .card-minimum-offer>strong:visible').count(),0,'matching dates appear only once');
    const chosen=selection.locator('.card-selection-price strong'),starting=hotelCard.locator('.starting-price strong');
    assert.match(await chosen.textContent(),/133\s*500/);assert.match(await starting.textContent(),/90\s*000/);
    assert(await hotelCard.locator('.listing-price-label').isVisible(),'a separate label identifies the original search price');

@@ -385,7 +385,9 @@ module.exports = async function wholeSearch({browser,origin,base,evidence}) {
    await page.locator('[data-action="contact-flights"]').click();
    await page.locator('[name="flight-pair"][value="1"]').check();
    if(width===430)await checkPhoneFlightOptions(script=>page.evaluate(script));
-   assert.match(await sum(page.locator('[data-flight-index="1"] .flight-comparison')),/1\s?300.*06:05.*20\s?кг/);
+   assert.match(await sum(page.locator('[data-flight-index="1"] .flight-comparison')),/1\s?300.*DEMO 102 \/ DEMO 102/);
+   assert.match(await sum(page.locator('[data-flight-index="1"]')),/06:05/);
+   assert.match(await sum(page.locator('[data-flight-index="1"] .flight-allowances')),/20\s?кг/);
    assert.match(await sum(page.locator('#flight-price-change')),/1 300 ₽.*20 кг.*Шереметьево.*06:05/);
    await frame('Выбор перелёта');
    await page.locator('[data-action="apply-flight"]').click();

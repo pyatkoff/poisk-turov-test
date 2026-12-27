@@ -227,7 +227,9 @@ module.exports = async function firefoxJourney({driver, origin, base, evidence, 
   await driver.wait(pair);
   await driver.click(pair);
   await driver.wait(pair + ':checked');
-  assert.match(await text('[data-flight-index="1"] .flight-comparison'), /1\s?300.*06:05.*20\s?кг/);
+  assert.match(await text('[data-flight-index="1"] .flight-comparison'), /1\s?300.*DEMO 102 \/ DEMO 102/);
+  assert.match(await text('[data-flight-index="1"]'), /06:05/);
+  assert.match(await text('[data-flight-index="1"] .flight-allowances'), /20\s?кг/);
   assert.match(await text('#flight-price-change'), /1 300 ₽.*20 кг.*Шереметьево.*06:05/);
   await align('[data-flight-index="1"]', 'center');
   await frame('04-flights');
@@ -269,11 +271,13 @@ module.exports = async function firefoxJourney({driver, origin, base, evidence, 
   assert.equal(await text(card + ' .starting-price strong'), '154 800 ₽');
   assert.equal(await text(selected + ' .card-selection-price strong'), '170 800 ₽');
   assert.match(await text(selected), /Семейный номер.*Всё включено/);
-  assert.match(await text(selected), /06:05/);
+  assert.equal(await text(selected + ' .card-selection-flight'), 'Рейсы выбраны');
+  assert.doesNotMatch(await text(selected), /\d{1,2}:\d{2}/);
   await driver.click(selected + ' [data-card-selection]');
   await driver.wait('#detail-total');
   assert.equal(await text('#detail-total'), '170 800 ₽');
   assert.match(await text('#modal-footer .tour-price-history'), /Этот тур в поиске 169 500 ₽/i);
+  assert.match(await text('.tour-overview .chosen-flight-pair'), /06:05/);
   await frame('06-return');
   await driver.click('#modal-footer [data-action="confirm-tour"]');
   await driver.wait(contact);
