@@ -551,12 +551,16 @@
     return operatorAliases[key]||label;
   }
   function assertTourvisorRecalculationSupported(...values){
-    const blocked=new Set(['CORAL','CORAL TRAVEL','КОРАЛ','КОРАЛ ТРЕВЕЛ','КОРАЛ ТРЭВЕЛ','SUNMAR','SUNMAR TOUR','САНМАР']);
+    if(tourvisorRecalculationUnavailable(...values))
+      throw Object.assign(new Error('Актуализация и рейсы Coral Travel и Sunmar через Tourvisor недоступны.'),{code:'tourvisor_operator_unsupported',retryable:false});
+  }
+  const unsupportedTourvisorOperators=new Set(['CORAL','CORAL TRAVEL','КОРАЛ','КОРАЛ ТРЕВЕЛ','КОРАЛ ТРЭВЕЛ','SUNMAR','SUNMAR TOUR','САНМАР']);
+  function tourvisorRecalculationUnavailable(...values){
     for(const value of values){
       const labels=value&&typeof value==='object'?[value.name,value.russianName]:[value];
-      if(labels.some(label=>typeof label==='string'&&blocked.has(label.trim().toLocaleUpperCase('ru-RU').replace(/[._-]+/g,' ').replace(/\s+/g,' ').trim())))
-        throw Object.assign(new Error('Актуализация и рейсы Coral Travel и Sunmar через Tourvisor недоступны.'),{code:'tourvisor_operator_unsupported',retryable:false});
+      if(labels.some(label=>typeof label==='string'&&unsupportedTourvisorOperators.has(label.trim().toLocaleUpperCase('ru-RU').replace(/[._-]+/g,' ').replace(/\s+/g,' ').trim())))return true;
     }
+    return false;
   }
   const image = value => { const raw=typeof value === 'object' && value ? value.url || value.src : value; if(typeof raw!=='string'||!raw.trim())return ''; try { const url = new URL(raw, root.location.href); return ['https:', 'http:'].includes(url.protocol) ? url.href : ''; } catch { return ''; } };
   async function destinationCatalog(action,params={},signal){
@@ -791,6 +795,7 @@
     const displayMeal=indexedMeal(t.meal,indexes)||rawMeal,localMeal=localStayName(t,h,'meal'),localRoom=localStayName(t,h,'room');
     return {key:encodeURIComponent(`${provider}:${String(t.id)}`),hotelId:h.id,day,nights,variant:index,total:price,returnDay:returnDay(day,nights),room:localRoom||text(t.roomType)||'Номер уточняется',placement:text(t.placement),adults:s.adults,ages:[...s.ages],origin:s.origin,
       mealPlanId:plan?.id??null,mealPlanCode:plan?.code||'',mealFacet:plan?.nameRu||'',meal:localMeal||plan?.nameRu||displayMeal||'Питание уточняется',mealRaw:rawMeal,
+      ...(provider==='tourvisor'&&t.cachedListing!==true&&tourvisorRecalculationUnavailable(t.operator,t.operatorName)?{onlineCheckUnavailable:true}:{}),
       operator:operator(t.operator)||'Туроператор уточняется',flight:t.isCharter===true?'charter':t.isCharter===false?'regular':'unknown',cached:t.cachedListing===true,provider,raw:t,search:copySearch(),fuel:t.fuelCharge??null,flightChoiceId:null};
   }
   function project(list,s) {

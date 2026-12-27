@@ -23,9 +23,22 @@ function model(code,{width=1280,count=24,selected=0,sort='default',uniform=false
  const snapshot=()=>JSON.parse(JSON.stringify({order:list.children.map(r=>r.key),rows:rows.map(r=>[r.key,r.hidden,r.dataset.flightMatch,r.input.checked,r.difference.textContent]),controls:[...controls].map(([k,v])=>[k,v.value,v.checked,v.hidden,v.textContent,v['aria-label'],v.children.map(c=>c.text??c.textContent)]),trace}));
  return {context,rows,controls,container,list,work,fire,snapshot};
 }
-function records(code){
+// Restore the old suffix only on the detached snapshot of a final page.
+// Count matching hidden rows independently of the button's own caption.
+function bindSnapshot(m,width,legacyCopy){
+ const snapshot=m.snapshot(),pageSize=width<=760?4:6;
+ const remaining=snapshot.rows.filter(([,hidden,matched])=>hidden&&matched==='true').length;
+ if(remaining>0&&remaining<=pageSize){
+  const more=snapshot.controls.find(([key])=>key==='[data-flight-load-more]');
+  assert.equal(more[3],false,'the final batch is still available');
+  assert.equal(more[4],'Показать ещё '+remaining+(legacyCopy?' · останется 0':''),'only the final zero remainder may disappear');
+  if(!legacyCopy)more[4]+=' · останется 0';
+ }
+ return snapshot;
+}
+function records(code,{legacyCopy=false}={}){
  const out=[];for(const width of [390,1280])for(const count of [0,1,24])for(const sort of ['default','price'])for(const query of ['', '  ЕЖ  air  ', 'AIR RETURN','еж nope','BBB 23']){
-  const m=model(code,{width,count,sort,selected:count-1}),take=()=>out.push(m.snapshot());take();
+  const m=model(code,{width,count,sort,selected:count-1}),take=()=>out.push(bindSnapshot(m,width,legacyCopy));take();
   m.controls.get('[data-flight-query]').value=query;m.fire('[data-flight-query]','input');take();
   m.controls.get('[data-flight-filter="baggage"]').checked=true;m.fire('[data-flight-filter="baggage"]');take();
   m.controls.get('[data-flight-filter="direct"]').checked=true;m.controls.get('[data-flight-filter="baggage"]').checked=true;m.controls.get('[data-flight-time=forward]').value='morning';m.fire('[data-flight-time=forward]');take();
@@ -38,9 +51,9 @@ function records(code){
 }
 // These inputs characterize the original owner, including cache invalidation,
 // stable ties from the bind inventory and repair of all actual child nodes.
-function changedRecords(code){
+function changedRecords(code,{legacyCopy=false}={}){
  const out=[];for(const width of [390,1280])for(const count of [0,1,24])for(const sort of ['default','price']){
-  const m=model(code,{width,count,sort,selected:count-1}),take=()=>out.push(m.snapshot()),refresh=()=>{m.fire('[data-flight-query]','input');take();};
+  const m=model(code,{width,count,sort,selected:count-1}),take=()=>out.push(bindSnapshot(m,width,legacyCopy)),refresh=()=>{m.fire('[data-flight-query]','input');take();};
   take();m.list.children.unshift({key:'legend'});refresh();
   m.rows.forEach((r,j)=>r.dataset.flightPrice=String(j+1));refresh();
   m.rows.forEach((r,j)=>r.dataset.flightIndex=String(count-j));refresh();
@@ -161,10 +174,38 @@ function domRecords(code,{legacyCopy=false,legacyResetFocus=false}={}){
  assert.deepEqual([...host.querySelectorAll('[data-flight-difference]')].map(e=>e.textContent),['','']);
  dom.window.close();
 }
+// Exercise the real control before any snapshot normalization, including the
+// desktop 6/7 case and a full final page after a mobile batch.
+for(const [width,count,pageSize] of [[1280,7,6],[390,12,4]]){
+ const {JSDOM}=require('jsdom'),dom=new JSDOM('<main></main>',{runScripts:'outside-only'});
+ const w=dom.window,host=w.document.querySelector('main');
+ w.matchMedia=q=>({matches:q.includes('max-width')&&width<=760});
+ w.HTMLElement.prototype.scrollIntoView=()=>{};
+ w.eval(source);
+ const api=w.AnyTourFlightPickerV18,variants=Array.from({length:count},(_,i)=>({forward:[],backward:[],price:120000+i}));
+ host.innerHTML=api.render({tour:{price:120000},variants},'0',{esc:String,text:String,money:String,price:(_,v)=>v.price,legHTML:()=>'',fuelText:()=>''});
+ api.bind(host,String);
+ const more=host.querySelector('[data-flight-load-more]'),visible=()=>host.querySelectorAll('.flight-option:not([hidden])').length;
+ assert.equal(visible(),pageSize);
+ if(width===390){
+  assert.equal(more.textContent,'Показать ещё 4 · останется 4');
+  more.click();
+ }
+ const shown=width===1280?6:8;
+ assert.equal(visible(),shown);
+ assert.equal(host.querySelector('.flight-filter-state').textContent,'Показано '+shown+' из '+count);
+ assert.equal(more.hidden,false);
+ assert.equal(more.textContent,width===1280?'Показать ещё 1':'Показать ещё 4');
+ more.click();
+ assert.equal(visible(),count);assert.equal(more.hidden,true);assert.equal(more.textContent,'');
+ assert.equal(w.document.activeElement,host.querySelectorAll('.flight-option input')[shown]);
+ assert.equal(host.querySelector('[name="flight-pair"]:checked').value,'0');
+ dom.window.close();
+}
 const hash=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const actual=records(source),digest=hash(actual),i=process.argv.indexOf('--compare'),baseline=i>=0?fs.readFileSync(process.argv[i+1],'utf8'):null;
 assert.equal(digest,'cce0ebb624018ad312c58418e380350e967630801ae91454c82eb0ba68de718c','pinned original bind behavior');
-if(baseline)assert.deepEqual(actual,records(baseline),'actual bind visible state, order, selection, price differences and focus');
+if(baseline)assert.deepEqual(actual,records(baseline,{legacyCopy:true}),'actual bind visible state, order, selection, price differences and focus');
 assert(JSON.stringify(actual)!==JSON.stringify(records(source.replace("(!baggage||row.dataset.flightBaggage==='true')",'true'))),'baggage mutation detected');
 const work=model(source,{count:1000,uniform:true});work.context.normalizations=0;work.controls.get('[data-flight-query]').value='еж air aaa return';work.fire('[data-flight-query]','input');assert.equal(work.context.normalizations,1001,'one query and one normalization per row');
 const changed=changedRecords(source),dom=domRecords(source);
@@ -178,7 +219,7 @@ comparison.container.handlers.change({target:comparison.rows[1].input});
 assert.equal(comparison.rows[1].difference.textContent,originalDelta,'choosing a pair retains its delta from the committed tour');
 if(process.argv.includes('--capture'))console.log('CAPTURE original changed/DOM digests',hash(changed),hash(dom));
 else{assert.equal(hash(changed),'6d255be2935c046bb0e3b069ab0bbf94cfc8544aad2211f7c7717b6774fdaf4a','original dynamic-data and child-node repair states');assert.equal(hash(dom),'3a28b67bf589b49ddf11f0098ef18cda4d1ee26e15750aaed6b9eb8085f2fac5','comparison row DOM, selection, focus and scroll states');}
-if(baseline){assert.deepEqual(changed,changedRecords(baseline));assert.deepEqual(dom,domRecords(baseline,{legacyCopy:true,legacyResetFocus:true}));}
+if(baseline){assert.deepEqual(changed,changedRecords(baseline,{legacyCopy:true}));assert.deepEqual(dom,domRecords(baseline,{legacyCopy:true,legacyResetFocus:true}));}
 for(const [before,after] of [
  ['Пары рейсов туда и обратно. Цена всего тура за всех туристов.','Пары рейсов туда и обратно. Цена билета.'],
  ['<small>весь тур за всех</small>','<small>цена за одного</small>'],

@@ -13,7 +13,7 @@ function renderOfferRefinements(all){
  host.hidden=!offerRefinementFields.some(field=>offerView[field]);
  host.innerHTML=offerRefinementFields.filter(field=>offerView[field]).map(field=>{
   const label=offerRefinementLabels[field],value=offerRefinementLabel(field,offerView[field]);
-  const text=separator=>esc(value===label+' уточняется'?value:label+separator+value);
+  const text=separator=>esc(value===label+' уточняется'||field==='room'&&namesRoom(value)?value:label+separator+value);
   return `<button type="button" class="active-filter" data-action="remove-offer-filter" data-field="${field}" aria-label="Убрать условие: ${text(' — ')}"><span>${text(': ')}</span>${icon('x')}</button>`;
  }).join('');
  const visibleFields=[];
@@ -80,7 +80,7 @@ function offerGroupScope(offers){
  return `${nights.join(' / ')} · ${sameDay?dateText(firstDay):'Вылеты '+rangeText(earliest,latest)}`;
 }
 function offerRowEntry(listing,commonNote){
- const active=selectedOffer?.key===listing.key;
+ const active=!listing.onlineCheckUnavailable&&selectedOffer?.key===listing.key;
  const retained=active?retainedSelectionPrice(listing):null;
  const chosen=!!retained||(active&&listing.raw===selectedOffer.raw&&(listing.cached||!['anex','andromeda'].includes(listing.provider))
   &&sameSelectedTourConditions(listing,selectedOffer)&&(selectedOffer.quoteListingTotal||selectedOffer.total)===listing.total
@@ -97,9 +97,9 @@ function offerRowEntry(listing,commonNote){
   return flight||badge||note?`<div class="offer-flight-details">${flight}${badge}${note?`<small>${esc(note)}</small>`:''}</div>`:'';
  };
  const priceText=()=>retained?.expired?'Требует проверки':money(total);
- return {offerKey:o.key,markup:`<article class="offer grouped-offer${chosen?' is-selected':''}" data-offer-key="${esc(o.key)}" aria-label="${operator?esc(operator)+', ':''}${esc(roomText)}, ${dateText(o.day)}${chosen?', выбранный тур':''}"><div class="offer-departure"><strong>${dateText(o.day)} → ${dateText(o.returnDay)} · ${nightsText(o.nights)}</strong>${chosen?`<span class="offer-selected" role="status">✓ Выбран${status}</span>`:''}</div><div class="offer-conditions"><p>${icon('food')}${esc(displayMealLabel(o))}</p><p><span class="card-room-label">Номер</span> ${esc(roomValue)}</p></div>${flightDetails()}<div class="offer-price"><strong aria-label="${esc(priceText())}${retained?.expired?'':unknownInfantCharge(o)?' · доплата за младенца уточняется':' за всех туристов'}">${priceText()}</strong><button class="primary" data-action="offer" data-key="${esc(o.key)}" aria-label="${actionLabel}: ${esc(roomText)}, ${esc(displayMealLabel(o))}, ${dateText(o.day)}, ${operator?esc(operator)+', ':''}${priceText()}">${actionLabel} ${icon('arrow')}</button></div></article>`};
+ return {offerKey:o.key,markup:`<article class="offer grouped-offer${chosen?' is-selected':''}" data-offer-key="${esc(o.key)}" aria-label="${operator?esc(operator)+', ':''}${esc(roomText)}, ${dateText(o.day)}${chosen?', выбранный тур':''}"><div class="offer-departure"><strong>${dateText(o.day)} → ${dateText(o.returnDay)} · ${nightsText(o.nights)}</strong>${chosen?`<span class="offer-selected" role="status">✓ Выбран${status}</span>`:''}</div><div class="offer-conditions"><p>${icon('food')}${esc(displayMealLabel(o))}</p><p>${namesRoom(roomValue)?'':'<span class="card-room-label">Номер</span> '}${esc(roomValue)}</p></div>${flightDetails()}<div class="offer-price"><strong aria-label="${esc(priceText())}${retained?.expired?'':unknownInfantCharge(o)?' · доплата за младенца уточняется':' за всех туристов'}">${priceText()}</strong><button class="${o.onlineCheckUnavailable?'secondary':'primary'}" data-action="offer" data-key="${esc(o.key)}" aria-label="${actionLabel}: ${esc(roomText)}, ${esc(displayMealLabel(o))}, ${dateText(o.day)}, ${operator?esc(operator)+', ':''}${priceText()}">${actionLabel} ${icon('arrow')}</button></div></article>`};
 }
-function offerMoreEntry(key,total,limit){return total>limit?{offerKey:'',markup:`<button class="text-button group-more" data-action="group-more" data-value="${key}">Ещё варианты (${total-limit}) ${icon('arrow')}</button>`}:null;}
+function namesRoom(label){return /(?:^|\s)номер(?=$|[\s,.(])/iu.test(label);}
 function renderOfferList(reset=false,inventory=offerListInventory(),reuseRows=false){
  const {all,filtered,groups,sorted}=inventory;
  currentInventory=inventory;
@@ -122,19 +122,26 @@ function renderOfferList(reset=false,inventory=offerListInventory(),reuseRows=fa
  }
  const commonNote=reuseRows?currentCommonNote:groups.length?sharedOfferNote(all):'';
  currentCommonNote=commonNote;
- const visibleKeys=new Set(groups.flatMap(({key,offers})=>offers.slice(0,offerView.limits[key]||4).map(o=>o.key)));
- const entries=sorted.filter(o=>visibleKeys.has(o.key)).map(o=>{let entry=currentRowEntries.get(o.key);if(!entry){entry=offerRowEntry(o,commonNote);currentRowEntries.set(o.key,entry);}return entry;});
- for(const group of groups){const limit=offerView.limits[group.key]||4;if(group.offers.length>limit)entries.push({offerKey:'more-'+group.key,markup:`<button class="text-button group-more" data-action="group-more" data-value="${esc(group.key)}">Ещё варианты: ${esc(roomLabel(group.offers[0]))}, ${esc(displayMealLabel(group.offers[0]))} (${group.offers.length-limit}) ${icon('arrow')}</button>`});}
+ // Keep the existing per-group history keys and initial page size. Each
+ // expansion extends the sorted list, never inserting cheaper rows above it.
+ let visible=0,nextGroup;
+ for(const {key,offers} of groups){
+  const limit=offerView.limits[key]||4;
+  visible+=Math.min(4,offers.length)+Math.max(0,limit-4);
+  if(!nextGroup&&offers.length>limit)nextGroup=key;
+ }
+ const entries=sorted.slice(0,visible).map(o=>{let entry=currentRowEntries.get(o.key);if(!entry){entry=offerRowEntry(o,commonNote);currentRowEntries.set(o.key,entry);}return entry;});
+ if(visible<sorted.length&&nextGroup)entries.push({offerKey:'more-'+nextGroup,markup:`<button class="text-button group-more" data-action="group-more" data-value="${esc(nextGroup)}">Показать ещё ${offerCountText(Math.min(8,sorted.length-visible))} ${icon('arrow')}</button>`});
  const host=$('#all-offers-list');if(entries.length)paintGeneratedRoots(host,entries,true,'offerKey');else host.innerHTML=`<div class="destination-empty offer-recovery-empty"><h3>Нет такого сочетания</h3>${offerRefinementRecovery(all)}<button class="text-button" data-action="reset-offer-filters">Сбросить все условия выбора тура</button></div>`;
 }
 function renderMoreGroup(key,shown,remove){const group=currentInventory?.groups.find(group=>group.key===key);if(!group||shown<0||shown>group.offers.length)return false;renderOfferList(false,currentInventory,true);rememberUIRoute();return true;}
 function renderOfferGroup(){return false;}
 function mountOfferList({all}){
- $('#modal-body').innerHTML=`${all.some(o=>!needsRefresh(o))?selectionStepsHTML(0):''}<div class="offer-list-context"><p></p><span>${icon('info')} <span id="offer-price-note"></span></span></div><details class="offer-filter-disclosure"><summary><span>Уточнить варианты <span id="offer-local-filter-count"></span></span><small class="sr-only" id="offer-filter-summary"></small></summary><div class="offer-controls"><label class="offer-departure-filter">Дата вылета<select id="offer-departure"><option value="">Все даты</option></select></label><label>Перелёт<select id="offer-flight"><option value="">Любой</option></select></label><label>Номер<select id="offer-room"><option value="">Любой</option></select></label><label>Питание<select id="offer-meal"><option value="">Любое</option></select></label></div></details><div id="offer-local-selected" class="offer-local-selected" aria-label="Условия выбора тура" hidden></div><div class="offer-list-toolbar"><span id="offer-count" aria-live="polite" tabindex="-1"></span><label id="offer-sort-label"><span class="sr-only">Сортировать туры</span><select id="offer-sort"><option value="price">Сначала дешевле</option><option value="date">По дате вылета</option></select></label></div><button class="text-button offer-reset" data-action="reset-offer-filters" hidden>Сбросить фильтры туров</button><div id="all-offers-list"></div>`;
+ $('#modal-body').innerHTML=`${all.some(o=>!o.onlineCheckUnavailable&&!needsRefresh(o))?selectionStepsHTML(0):''}<div class="offer-list-context"><p></p><span>${icon('info')} <span id="offer-price-note"></span></span></div><details class="offer-filter-disclosure"><summary><span>Уточнить варианты <span id="offer-local-filter-count"></span></span><small class="sr-only" id="offer-filter-summary"></small></summary><div class="offer-controls"><label class="offer-departure-filter">Дата вылета<select id="offer-departure"><option value="">Все даты</option></select></label><label>Перелёт<select id="offer-flight"><option value="">Любой</option></select></label><label>Номер<select id="offer-room"><option value="">Любой</option></select></label><label>Питание<select id="offer-meal"><option value="">Любое</option></select></label></div></details><div id="offer-local-selected" class="offer-local-selected" aria-label="Условия выбора тура" hidden></div><div class="offer-list-toolbar"><span id="offer-count" aria-live="polite" tabindex="-1"></span><label id="offer-sort-label"><span class="sr-only">Сортировать туры</span><select id="offer-sort"><option value="price">Сначала дешевле</option><option value="date">По дате вылета</option></select></label></div><button class="text-button offer-reset" data-action="reset-offer-filters" hidden>Сбросить фильтры туров</button><div id="all-offers-list"></div>`;
 }
  return {renderOfferList:(reset,precomputed)=>{const inventory=offerListInventory(precomputed);
   if(!$('#offer-count'))mountOfferList(inventory);renderOfferList(reset,inventory);
-  $('#offer-price-note').textContent=currentCommonNote||(inventory.all.every(needsRefresh)?'Цены и наличие требуют проверки':'Сборы уточняются при выборе');
+  $('#offer-price-note').textContent=currentCommonNote||(inventory.all.some(o=>o.onlineCheckUnavailable)?'Цены за весь тур для всех туристов':inventory.all.every(needsRefresh)?'Цены и наличие требуют проверки':'Сборы уточняются при выборе');
   return {hotel:inventory.h,offers:inventory.all};
  },renderMoreGroup,renderOfferGroup};
 }

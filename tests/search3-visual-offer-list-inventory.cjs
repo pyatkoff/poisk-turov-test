@@ -216,6 +216,7 @@ function render(code,all,view,shortlist=false,reset=false,mount=false,precompute
  const api=sandbox.window.AnyTourOfferList.create(context);api.renderOfferList(reset,precomputed);
  const snapshot=()=>JSON.parse(JSON.stringify({dom:[...dom].map(([k,n])=>[k,n.snapshot()]),events,view:context.offerView}));
  return {snapshot:snapshot(),noteCalls,noteVisits,keyCalls,hotelCalls,rowMarkupCalls,currentSnapshot:snapshot,
+  more:groupKey=>{const shown=context.offerView.limits[groupKey]||4;context.offerView.limits[groupKey]=shown+8;assert(api.renderMoreGroup(groupKey,shown,{}));return snapshot();},
   paginate:(groupKey,count,incremental=true)=>{const before={hotelCalls,rowMarkupCalls},renderPage=shown=>incremental&&api.renderMoreGroup?api.renderMoreGroup(groupKey,shown,{}):api.renderOfferList(false);let shown=4;for(let limit=12;limit<count;limit+=8){context.offerView.limits[groupKey]=Math.min(count,limit);renderPage(shown);shown=limit;}if(count>4){context.offerView.limits[groupKey]=count;renderPage(shown);}return {hotelCalls:hotelCalls-before.hotelCalls,rowMarkupCalls:rowMarkupCalls-before.rowMarkupCalls};},
   toggle:(groupKey,incremental=true)=>{const before={hotelCalls,rowMarkupCalls,appendCalls};context.offerView.open=context.offerView.open.includes(groupKey)?context.offerView.open.filter(key=>key!==groupKey):[...context.offerView.open,groupKey];if(!incremental||api.renderOfferGroup?.(groupKey)!==true)api.renderOfferList(false);return {hotelCalls:hotelCalls-before.hotelCalls,rowMarkupCalls:rowMarkupCalls-before.rowMarkupCalls,appendCalls:appendCalls-before.appendCalls};},
   rerender:(nextRows,changes={})=>{currentRows=nextRows;Object.assign(context.offerView,changes);const previousCalls=hotelCalls;api.renderOfferList(false);return {snapshot:snapshot(),hotelCalls:hotelCalls-previousCalls};}};
@@ -383,6 +384,39 @@ for(const all of [[],rows.slice(0,1),rows.slice(0,2),rows]){
  invocationCases+=2;
 }
 console.log(`PASS cold list invocation: ${invocationCases} actual mount/refinement/fresh-result states; mount hotelOffers calls 2→1; raw current rows and updated prices retained`);
+// A mixed hotel has many cheap options in the same room and more expensive
+// alternatives. Expanding the flat list must append the next sorted offers.
+{
+ const standard={...offer(0),day:'2027-01-20',room:'standard room garden view',meal:'Ультра всё включено'};
+ const prices=[78088,82119,82363,82421,83812,83870,83960];
+ const variants=prices.map((total,i)=>({...standard,key:'standard-'+i,total,nights:[5,6,5,6,5,6,7][i]}));
+ const russian=['стандартный номер','номер делюкс','КЛУБНЫЙ НОМЕР'].map((room,i)=>({...standard,key:'other-'+i,room,total:89656+i}));
+ const all=[...russian,...variants].reverse(),page=render(source,all,baseView());
+ const shown=snapshot=>[...recoveryHTML(snapshot).matchAll(/data-offer-key="([^"]+)"/g)].map(m=>m[1]);
+ assert.deepEqual(shown(page.snapshot),variants.map(o=>o.key),'the first seven rows include the cheaper seven-night option');
+ const expanded=page.more(key(standard));
+ assert.deepEqual(shown(expanded),[...variants,...russian].map(o=>o.key));
+ assert.deepEqual(shown(render(source,all,expanded.view).snapshot),shown(expanded),'restored limits give the same visible rows');
+ for(const {room} of russian){
+  assert(recoveryHTML(expanded).includes('<p>'+room+'</p>'));
+  const refined=render(source,all,{...baseView(),room}).snapshot;
+  assert.equal(shown(refined).length,1);
+  assert(!new Map(refined.dom).get('#offer-local-selected').html.includes('Номер: '+room));
+ }
+ assert(recoveryHTML(expanded).includes('<span class="card-room-label">Номер</span> '+standard.room));
+ const dense=Array.from({length:34},(_,i)=>({...standard,key:'dense-'+i,total:80000+i,day:i%2?'2027-01-21':'2027-01-20',room:i<17?'A':'B'})).reverse();
+ for(const sort of ['price','date']){
+  const ordered=[...dense].sort((a,b)=>(sort==='date'?a.day.localeCompare(b.day):0)||a.total-b.total).map(o=>o.key);
+  const list=render(source,dense,{...baseView(),sort});let snapshot=list.snapshot;
+  for(let size=8;size<dense.length;size+=8){
+   assert.deepEqual(shown(snapshot),ordered.slice(0,size));
+   const controls=[...recoveryHTML(snapshot).matchAll(/data-action="group-more" data-value="([^"]+)"/g)];
+   assert.equal(controls.length,1);snapshot=list.more(controls[0][1]);
+   assert.deepEqual(shown(render(source,dense,snapshot.view).snapshot),shown(snapshot));
+  }
+  assert.deepEqual(shown(snapshot),ordered);assert.doesNotMatch(recoveryHTML(snapshot),/group-more/);
+ }
+}
 const paginationRows=Array.from({length:500},(_,i)=>({...offer(20000+i),room:'one-room',meal:'AI'}));
 const paginationView=baseView(),paginationKey=key(paginationRows[0]),fullPagination=render(source,paginationRows,paginationView,false,false,true),incrementalPagination=render(source,paginationRows,paginationView,false,false,true);
 const fullPaginationWork=fullPagination.paginate(paginationKey,500,false),incrementalPaginationWork=incrementalPagination.paginate(paginationKey,500,true);

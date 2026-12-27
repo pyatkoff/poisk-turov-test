@@ -28,10 +28,11 @@ function observe(source,s){
   loading:!!(s.flags&1),flightsLoading:!!(s.flags&2),quoteError:s.flags&4?'Ошибка<&':'',pricePending:!!(s.flags&8),
   tour:s.flags&16?{price:133500.5}:null,variants:s.flags&32?[{id:'pair'}]:[],flightChoiceId:s.flags&32?'0':'',
   quoteErrorTerminal:!!(s.flags&64),quoteErrorCode:s.flags&128?'offer_expired':'',flightsError:s.flags&256?'flight error':'',raw:{anexKind:s.group?'group_minimum':'concrete',...(s.session?{anexSessionCurrent:true}:{})}};
+ if(s.viewOnly)o.onlineCheckUnavailable=true;
  const hotel={id:7,name:'Hotel<&"',resort:'Resort<&',country:'4',photos:s.noPhoto?[]:['photo<&']};
  const call=(name,fn)=>(...args)=>{calls.push([name,...args.map(x=>x===o?'OFFER':x===hotel?'HOTEL':x)]);return fn?fn(...args):'['+name+']';};
  const node=key=>{if(!dom.has(key))dom.set(key,{innerHTML:'initial',hidden:true,dataset:{},classList:{add:name=>calls.push(['classAdd',key,name])}});return dom.get(key);};
- const ctx={Math,Number,String,Array,JSON,selectedOffer:s.noOffer?null:o,countryNames:{'4':'Турция<&'},$:node,esc,
+ const ctx={modalHistory:s.back?[{type:'all-offers'}]:[],hotelOffers:()=>s.other?[o,{key:'other'}]:[o],Math,Number,String,Array,JSON,selectedOffer:s.noOffer?null:o,countryNames:{'4':'Турция<&'},$:node,esc,
   data:{live:s.live,amount:call('amount',v=>Number(v)||null)},
   selectedTourHotel:call('selectedTourHotel',()=>s.noHotel?null:hotel),needsRefresh:call('needsRefresh',()=>s.unavailable),
   retainedProviderView:()=>null,rememberProviderView:call('rememberProviderView',()=>undefined),
@@ -117,6 +118,26 @@ for(const flags of [0,1]){
 }
 const loading=observe(source,{provider:'tourvisor',live:true,unavailable:false,flags:17});
 assert(!loading.calls.some(c=>c[0]==='rememberProviderView'));
+// A known restriction is a passive listing, not a failed/expired quote.
+for(const [other,back,action] of [[false,false,'close-modal'],[true,false,'all-offers'],[true,true,'modal-back']]){
+ const record=observe(source,{provider:'tourvisor',live:true,viewOnly:true,other,back,flags:0});
+ const footer=record.dom.find(([key])=>key==='#modal-footer')[1].html;
+ assert(footer.includes('data-action="'+action+'"'));
+ assert.doesNotMatch(footer,/start-lead|refresh-hotel|confirm-tour|start-tour-flights/);
+ assert(!record.calls.some(([name])=>['flightSummaryHTML','rememberProviderView','selectionStepsHTML'].includes(name)));
+ assert.equal(record.selectedOffer.total,133500.5);
+}
+{
+ const start=source.indexOf('function anexLegHTML('),end=source.indexOf('function openAnexPackageQuote(',start);
+ assert(start>=0&&end>start);
+ const leg=vm.runInNewContext(source.slice(start,end)+';anexLegHTML',{esc});
+ const via='AJet · VF 276 · 02:50 · 07:15 · Москва A · Стамбул / AJet · VF 255 · 23:55 · 01:35+1 · Стамбул · Шарм-эль-Шейх';
+ const html=leg(via);
+ assert.equal((html.match(/class="anex-segment"/g)||[]).length,2);
+ for(const fact of via.split(/ · | \/ /))assert(html.includes(fact));
+ for(const label of ['Рейс уточняется <&>',via.replace('02:50','—'),via.replace('02:50','28:10')])assert.equal(leg(label),esc(label));
+ assert(leg(via.replace('Москва A','<Москва>')).includes('&lt;Москва&gt;'));
+}
 const terminal=observe(source,{provider:'anex',live:true,unavailable:true,flags:64});
 assert(terminal.dom.find(([key])=>key==='#modal-footer')[1].html.includes('data-action="all-offers"'));
 assert(!terminal.calls.some(c=>c[0]==='flightSummaryHTML'));

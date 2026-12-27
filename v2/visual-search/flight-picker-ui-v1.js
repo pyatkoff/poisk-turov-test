@@ -162,7 +162,7 @@ function bind(container, money = value => value.toLocaleString('ru-RU') + ' ₽'
       status.replaceChildren(document.createTextNode(matching.length?`Показано ${shown} из ${matching.length}`:'Нет вариантов с такими условиями'));
       if(hiddenSelection)status.append(document.createTextNode(' · Выбранный перелёт скрыт фильтрами.'));
       else if(selectedBeyondLimit)status.append(document.createTextNode(' · Выбранный перелёт ниже в списке.'));
-      loadMore.hidden=!remaining;loadMore.textContent=remaining?`Показать ещё ${Math.min(pageSize,remaining)} · останется ${Math.max(0,remaining-pageSize)}`:'';
+      loadMore.hidden=!remaining;loadMore.textContent=remaining?`Показать ещё ${Math.min(pageSize,remaining)}${remaining>pageSize?' · останется '+(remaining-pageSize):''}`:'';
       const selectedRow=list.querySelector('input:checked')?.closest('.flight-option');
       const selectedTotal=selectedRow?.querySelector('[data-flight-difference]').dataset?.flightDifference==='unknown'?null:Number(selectedRow?.dataset.flightPrice);
       const tourPrice=Number(list.dataset?.tourPrice);

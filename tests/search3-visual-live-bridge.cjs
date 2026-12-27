@@ -313,7 +313,15 @@ async function terminalAnexExpansionRegressions(){
   win.fetch=async(url,options={})=>{assert(!/lead|booking/.test(String(url)),'no real lead transport');const value=await t.json(url,options);return new Response(JSON.stringify(value),{status:value.ok===false?502:200,headers:{'Content-Type':'application/json'}});};
   for(const file of scripts){let code=source(file);if(file==='visual-search/app.js'){const marker='async function restoreURLHotel(){';assert.equal(code.split(marker).length,2);code=code.replace(marker,'window.__expansion=()=>({offer:selectedOffer,type:modalType});\n'+marker);}win.eval(code);}
   const until=async fn=>{for(let i=0;i<100;i++){if(fn())return;await new Promise(resolve=>setTimeout(resolve,30));}throw Error('ANEX expansion timeout '+outcome+'/'+width);};
-  let key;const open=()=>{tap('[data-action="all-offers"][data-id="501"]');const button=get('#modal-body [data-action="offer"][data-key^="anex%3A"]');assert(button);key=button.dataset.key;button.click();};
+  let key;const open=()=>{
+   tap('[data-action="all-offers"][data-id="501"]');
+   // The nine cheaper TV rows now precede the ANEX minimum, even across pages.
+   const selector='#modal-body [data-action="offer"][data-key^="anex%3A"]';
+   assert.equal(get(selector),null);const before=t.calls.length;
+   tap('#modal-body [data-action="group-more"]');
+   assert.equal(t.calls.length,before,'revealing the next prices is local');
+   const button=get(selector);assert(button);key=button.dataset.key;button.click();
+  };
   const expansions=()=>t.calls.filter(c=>c.action==='expand').length;
   try{
    await until(()=>!get('.search-submit').disabled);tap('.search-submit');await until(()=>get('[data-action="all-offers"][data-id="501"]')&&get('#search-status').hidden);open();

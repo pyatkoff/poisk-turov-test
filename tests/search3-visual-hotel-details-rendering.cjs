@@ -138,6 +138,18 @@ function records(code,baseline=false,requestPlaceholder=false){const output=[],c
      }
     }
    }
+   for(const [durations,expectedHint] of [
+    [[6,6,5,5,6,6,5,5,7,7],' · 5 / 6 / 7 ночей'],
+    [[5,6,7],' · 7 ночей'],
+    [[5,6,6,5],'']
+   ]){
+    offers=durations.map((nights,i)=>({...standard,key:'period-'+i,total:68663+i,nights,returnDay:'2027-01-'+(20+nights),day:'2027-01-20'}));
+    owner.renderHotelRooms(1);
+    checkAmounts(offers.map(o=>[o.key,o.total+' ₽']));
+    const more=cards.querySelector('.hotel-room-more');
+    assert.equal(more.querySelector('.room-more-closed').textContent,'Ещё '+ctx.offerCountText(offers.length-2)+expectedHint);
+    assert.deepEqual([...more.querySelectorAll('.room-offer-choice')].map(e=>e.dataset.offerKey),offers.slice(2).map(o=>o.key));
+   }
    const base={...standard,provider:'fixture',total:154800,raw:{}};
    const inclusive={...base,key:'inclusive',meal:'BB',total:161600,raw:{}};
    const family={...inclusive,key:'family',room:'Family',total:169500,raw:{}};
