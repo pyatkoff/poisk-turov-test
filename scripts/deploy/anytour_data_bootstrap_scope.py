@@ -156,6 +156,20 @@ ADAPTIVE_RELEASE = {
     'tests/anytour_data_bootstrap_delivery_test.py',
     'tests/monitor_price_hook_workflow_test.py',
 }
+PREEXPIRY_REFRESH_RELEASE = {
+    'v2/data/top500-daily-collector-v1.php',
+    'tests/top500-preexpiry-refresh-smoke.php',
+    'tests/price_adaptive_delivery_test.py',
+    'tests/price_preexpiry_delivery_test.py',
+    '.github/workflows/price-native-observer-2115.yml',
+    '.github/workflows/collect-anytour-tours.yml',
+    'tests/monitor_price_hook_workflow_test.py',
+    'scripts/deploy/anytour_data_bootstrap_scope.py',
+    'tests/anytour_data_bootstrap_delivery_test.py',
+    '.github/workflows/bootstrap-anytour-data.yml',
+    'scripts/deploy/switch_price_preexpiry_refresh.php',
+    'tests/price_preexpiry_refresh_delivery_test.py',
+}
 PREEXPIRY_RELEASE = {
     'v2/data/top500-daily-collector-v1.php',
     'tests/top500-preexpiry-rank-smoke.php',
@@ -454,6 +468,10 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
     if changed == INDEPENDENT_TIMER_RELEASE and not deleted:
         return {'mode':'validate-only','reason':'independent_timer_requires_reviewed_install',
                 'changed_paths':len(changed),'deleted_paths':0}
+    if changed == PREEXPIRY_REFRESH_RELEASE and not deleted:
+        return {'mode':'validate-only','reason':'preexpiry_refresh_requires_exact_reviewed_install','changed_paths':len(changed),'deleted_paths':0}
+    if changed & {'scripts/deploy/switch_price_preexpiry_refresh.php','tests/price_preexpiry_refresh_delivery_test.py','tests/top500-preexpiry-refresh-smoke.php'}:
+        raise ScopeError('mixed_preexpiry_refresh_release')
     if changed == PREEXPIRY_RELEASE and not deleted:
         return {'mode':'validate-only','reason':'preexpiry_requires_exact_reviewed_install','changed_paths':len(changed),'deleted_paths':0}
     if changed & {'scripts/deploy/switch_price_preexpiry.php','tests/price_preexpiry_delivery_test.py','tests/top500-preexpiry-rank-smoke.php'}:
