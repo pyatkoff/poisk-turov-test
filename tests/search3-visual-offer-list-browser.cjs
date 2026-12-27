@@ -314,7 +314,9 @@ const server=http.createServer((req,res)=>{
     snapshot.search='scenario=snapshot&searched=1&hotels=4496';
     await page.goto(snapshot.href);
     await page.locator('#hotel-4496').waitFor();
-    await page.locator('#hotel-4496').evaluate(node=>node.scrollIntoView({block:'center',behavior:'instant'}));
+    // A centred short card can leave the search header in view (89.7px at 1280).
+    // Scroll past the search form to exercise the sticky itinerary itself.
+    await page.locator('#search').evaluate(node=>scrollBy({top:Math.ceil(node.getBoundingClientRect().bottom),behavior:'instant'}));
     await page.locator('#compact-details').waitFor();
     const compact=await page.locator('#compact-details').evaluate(node=>({
      full:document.documentElement.scrollWidth,viewport:document.documentElement.clientWidth,right:node.getBoundingClientRect().right
