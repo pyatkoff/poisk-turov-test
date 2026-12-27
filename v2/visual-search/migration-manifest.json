@@ -55,7 +55,7 @@
   "acceptanceSupplierRequests": 0,
   "publicationStatus": "implementation-candidate-not-published",
   "adaptedFiles": {
-    "app.js": "8e42c89149c2251620b1dd931a76f4793ff3c77b315144a607c04ac5970c247f",
+    "app.js": "206a260bb2b345a5a7955d217d08de82f50aec7badaa078b43754d37bc18fc72",
     "fixture-data.js": "e6bad8df0799a2dc70918c496805a606b730007e7e45b28ce264782724ec4007",
     "index.html": "96091fb0fed9e6c097fb4f91855e840249b91461e7a4eb791b7efed6111cc996",
     "styles.css": "5a2090a3a398dac4d60fb640cd8241800b745a3b02f027f9340be004708373a4",

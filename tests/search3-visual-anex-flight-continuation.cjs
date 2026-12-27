@@ -395,7 +395,11 @@ async function solePackagePriceScenario(mode,direct=false){
    return;
   }
   if(mode==='late-start'){
-   await wait(()=>releaseStart);click('[data-action="close-modal"]');await settle();await reopen();
+   await wait(()=>releaseStart);
+   assert(q('#anex-package-status[role="status"] progress'),'one progress indicator while waiting for the first flight inventory');
+   assert.equal(q('#modal-footer .footer-total'),null,'no repeated pending price or amount before flights arrive');
+   assert(q('#modal-footer [data-action="all-offers"]'));
+   click('[data-action="close-modal"]');await settle();await reopen();
    releaseStart();await wait(()=>q('[name="anex-package-choice"]'));
    assert.equal(count('quote_calculate'),0,'passive reopen cannot turn a late inventory response into a calculation');
    click('[data-action="anex-package-calculate"]');
