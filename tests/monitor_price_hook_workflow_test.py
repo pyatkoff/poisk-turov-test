@@ -2544,6 +2544,8 @@ ssh() {
         verify(False, recipe=source.replace('offset < 2700', 'offset < 3600'))
         verify(False, recipe=source.replace('b95fbd11fa3ff12ebc6d148a0695bf02e29ff9c9904606c0cceeed3d6f4d7064', '0' * 64))
         source = source.replace("'b95fbd11fa3ff12ebc6d148a0695bf02e29ff9c9904606c0cceeed3d6f4d7064',", '')
+        # Reconstruct the exact predecessor bytes, including the comment shortened for transport.
+        source = source.replace("  # HOT and PRICE cron are independent; no observer self-trigger.\n", "  # The existing HOT cron is independent of PRICE. A PRICE run can never trigger its own observer.\n")
         verify(True, recipe=source)
         verify(False, recipe=source.replace('209146cf0bc69bdaaa9efa1799e33712a0b5a29097b30f04ea71e89b30f9799e', '0' * 64))
         source = source.replace("'209146cf0bc69bdaaa9efa1799e33712a0b5a29097b30f04ea71e89b30f9799e',", '')
