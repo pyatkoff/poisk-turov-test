@@ -1,0 +1,87 @@
+name: PRICE compare natural focus against equivalent stored offers
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-annual-feedback-comparable-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e1b0537bdbeaa931480124d706906602f887e24a'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Compare saved ordinary focus offers with prior same terms
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $b,string $label):void{if(!$b)throw new RuntimeException($label);}
+          function median(array $v):?float{if(!$v)return null;sort($v,SORT_NUMERIC);$n=count($v);return $n%2?(float)$v[intdiv($n,2)]:((float)$v[$n/2-1]+(float)$v[$n/2])/2;}
+          function terms(array $r):string{return json_encode([(int)$r['hotel_id'],(int)$r['nights'],(int)$r['meal_id'],(int)$r['operator_id'],(int)$r['room_id'],$r['room_type']],JSON_THROW_ON_ERROR);}
+          function compareFocus(PDO $db,array $h,int $country,string $date,string $sid,int $start,int $finish):array{
+           $i=implode(',',array_fill(0,count($h),'?'));
+           $fields='hotel_id,departure_date,nights,meal_id,operator_id,room_id,room_type';
+           $where="hotel_id IN ($i) AND country_id=? AND departure_id=1 AND observed_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND departure_date BETWEEN ? AND ? AND nights BETWEEN 5 AND 14 AND adults=2 AND children_count=0 AND COALESCE(child_ages_signature,'')='' AND currency='RUB' AND price>0 AND source='scheduled_monitor' AND meal_id IN (2,3,4,5,7,9) AND operator_id IS NOT NULL AND room_type<>'' AND tour_id IS NOT NULL AND tour_id<>''";
+           $q=$db->prepare("SELECT $fields,MIN(price) AS p FROM tour_price_observations FORCE INDEX(idx_price_segment) WHERE $where AND search_id=? GROUP BY $fields LIMIT 12001");
+           $q->execute([...$h,$country,$start,$finish,$date,$date,$sid]);$current=$q->fetchAll(PDO::FETCH_ASSOC);need(count($current)<=12000,'current_bound');
+           $lo=(new DateTimeImmutable($date))->modify('-10 days')->format('Y-m-d');$hi=(new DateTimeImmutable($date))->modify('+10 days')->format('Y-m-d');
+           $q=$db->prepare("SELECT $fields,MIN(price) AS p FROM tour_price_observations FORCE INDEX(idx_price_segment) WHERE $where GROUP BY $fields LIMIT 24001");
+           $q->execute([...$h,$country,$start-259200,$start-1,$lo,$hi]);$before=$q->fetchAll(PDO::FETCH_ASSOC);need(count($before)<=24000,'history_bound');
+           $historic=[];foreach($before as $r)$historic[terms($r)][$r['departure_date']]=(float)$r['p'];
+           $same=[];$near=[];$new=[];$match=[];$any=[];
+           foreach($current as $r){$id=(int)$r['hotel_id'];$any[$id]=true;$k=terms($r);$p=(float)$r['p'];$old=$historic[$k]??[];if(isset($old[$date])&&$old[$date]>0){$same[$id][]=$p/$old[$date];$match[$id]=true;}else $new[$id]=true;
+             unset($old[$date]);if(count($old)>=3){$m=median(array_values($old));if($m>0)$near[$id][]=$p/$m;}
+           }
+           $summ=static function(array $v):array{$per=array_map('median',$v);$n=count($per);return ['hotels'=>$n,'median_index'=>$n?round(median(array_values($per)),4):null,'hotels_median_lower_by_5pct'=>count(array_filter($per,static fn($r)=>$r<=.95))];};
+           return ['exact_same_date'=>$summ($same),'nearby_21day_relative'=>$summ($near),'hotels_with_matching_date'=>count($match),'hotels_with_no_exact_prior_terms'=>count(array_diff_key($new,$match)),'returned_hotels'=>count($any),'current_groups'=>count($current),'prior_groups'=>count($before),'comparison'=>'observed 72h baseline; not a controlled test or independent confirmation'];
+          }
+          try{
+           $base='/var/www/anytoour/data';$dir=$base.'/hotel-price-monitor';$data=$base.'/www/anytoour.ru/data';
+           $pins=['top500-price21-plan-v1.php'=>'72f2926587a7b66f7946b95e72a0528f231814ec7eb9f40220bc7055ae177b4b','top500-price-adaptive-v1.php'=>'bb241fd793d1dcf676eef41ac7b2028b2924c112f7079641cf6d98679f96839f','top500-price-raw-rank-v1.php'=>'3f6531dde2c070a795c252d03446c86397f0ebd1c250e2c0426c11bb01ad32f4','top500-price-runtime-v1.php'=>'679fde7759bf18dbd25b7ae5286dd39adca0c8b7a9effc7c27af0ed7cfcbe262','top500-monthly-plan-v1.php'=>'bf58f13d2ba4ad550aece58e45925fe8d012eb41f22ef3d629dc1322a87387c1','top500-daily-collector-v1.php'=>'82a1cadeacc18aacfd8bba39b2f09dfbcec08a4c68f18d59295d0891bdb15f1a'];
+           foreach($pins as $name=>$hash){$path=$data.'/'.$name;need(realpath($path)===$path&&!is_link($path)&&hash_file('sha256',$path)===$hash,'rank_tuple_changed');}
+           $module=$dir.'/top500-price-annual-focus-v1.php';need(realpath($module)===$module&&!is_link($module)&&hash_file('sha256',$module)==='dc2692038155327e37df164edce8471e3bf18769dd5941db0de29fcaa4e91f7d','module_pin');
+           $plan=$dir.'/annual-reference-cohorts-v1.json';need(realpath($plan)===$plan&&!is_link($plan)&&hash_file('sha256',$plan)==='0112631aa1b0438a0294122ea8a44e319be843d781faf7bb574d7835ff791585','plan_pin');$cfg=json_decode(file_get_contents($plan),true,16,JSON_THROW_ON_ERROR);
+           $p=$dir.'/last-collection.json';need(realpath($p)===$p&&!is_link($p)&&is_file($p),'receipt');$raw=file_get_contents($p,false,null,0,524289);need(strlen($raw)<=524288,'receipt_size');$receipt=json_decode($raw,true,32,JSON_THROW_ON_ERROR);$start=strtotime($receipt['started_at']??'');$finish=strtotime($receipt['finished_at']??'');need($start>=strtotime('2026-12-27T15:15:00Z')&&$finish>=$start&&$receipt['state']==='collected'&&$receipt['exit']===0,'not_terminal');$counts=array_intersect_key($receipt['result']??[],array_flip(['processed','logical_processed','failed','partial','observations_written']));need(isset($counts['processed'])&&$counts['processed']<=100,'budget');
+           $rpath=$base.'/hotel-price-minima-v2/hotel-price-minima-roster-v2.json';need(realpath($rpath)===$rpath&&!is_link($rpath)&&hash_file('sha256',$rpath)==='62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a','roster_pin');$ids=json_decode(file_get_contents($rpath),true,8,JSON_THROW_ON_ERROR)['all'];need(count($ids)===1589,'scope');
+           require_once $data.'/db-v1.php';$db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'4':'4000'));
+           $map=[];foreach(array_chunk($ids,100) as $chunk){$q=$db->prepare('SELECT id,country_id,region_id FROM catalog_hotels WHERE is_active=1 AND id IN ('.implode(',',array_fill(0,count($chunk),'?')).')');$q->execute($chunk);foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$map[(int)$r['country_id']][(int)$r['id']]=(int)$r['region_id'];}need(array_sum(array_map('count',$map))===1589,'active_scope');$refs=[];foreach($cfg['countries'] as $g)$refs[$g['id']]=array_fill_keys($g['reference_ids']?:array_keys($map[$g['id']]),true);
+           $q=$db->prepare("SELECT target_key,criterion,departure_id,country_id,region_id,date_from,date_to,nights_from,nights_to,hotel_ids_json,search_id,status,rows_received,observations_written FROM tour_matrix_collection_attempts WHERE started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) ORDER BY id LIMIT 601");$q->execute([$start,$finish]);$attempts=$q->fetchAll(PDO::FETCH_ASSOC);need(count($attempts)<=600,'attempt_bound');$focus=[];$ordinary=[];$refsCount=0;$sids=[];
+           foreach($attempts as $a){$k=$a['target_key'];if(str_starts_with($k,'focus:annual-20261227-v1:'))$focus[]=$a;elseif(str_starts_with($k,'monthly:scout7:annual-reference-20261227-v1:'))++$refsCount;elseif(!str_starts_with($k,'monthly:scout7:'))$ordinary[]=$a;}
+           need(count($focus)<=8&&$refsCount<=18,'lane_budget');$out=[];$allIds=[];$allDates=[];$scopes=[];$errors=0;
+           foreach($focus as $a){$country=(int)$a['country_id'];$h=array_map('intval',json_decode($a['hotel_ids_json'],true,16,JSON_THROW_ON_ERROR));sort($h,SORT_NUMERIC);$scope=array_fill_keys($h,true);$date=$a['date_from'];$key='focus:annual-20261227-v1:'.$country.':'.$date.':'.substr(hash('sha256',implode(',',$h)),0,16);
+           need($a['target_key']===$key&&$a['criterion']==='hotel_batch'&&(int)$a['departure_id']===1&&(int)$a['nights_from']===5&&(int)$a['nights_to']===14&&$date===$a['date_to']&&count($h)>0&&count($h)<=30&&count($scope)===count($h)&&!array_diff_key($scope,$map[$country]??[])&&!array_intersect_key($scope,$refs[$country]??[]),'focus_scope');
+           if($a['region_id']!==null)foreach($h as $id)need($map[$country][$id]===(int)$a['region_id'],'region_scope');
+           foreach($h as $id){$cell=$id.'|'.$date;need(!isset($scopes[$cell]),'duplicate_focus_cell');$scopes[$cell]=true;}
+           $overlap=0;foreach($ordinary as $o)if((int)$o['country_id']===$country&&$o['date_from']<=$date&&$o['date_to']>=$date&&(int)$o['departure_id']===1){$other=json_decode($o['hotel_ids_json'],true,16);if(is_array($other))$overlap+=count(array_intersect($h,array_map('intval',$other)));}need($overlap===0,'ordinary_overlap');
+           $sid=(string)$a['search_id'];if($sid!==''){need(ctype_digit($sid)&&!isset($sids[$sid]),'duplicate_search_id');$sids[$sid]=true;}$found=[];$eligible=0;
+           if($sid!==''&&in_array($a['status'],['success','partial','timeout'],true)){try{$i=implode(',',array_fill(0,count($h),'?'));$q=$db->prepare("SELECT hotel_id,departure_date,COUNT(*) n FROM tour_price_observations FORCE INDEX(idx_price_segment) WHERE hotel_id IN ($i) AND search_id=? AND country_id=? AND departure_id=1 AND observed_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND departure_date=? AND nights BETWEEN 5 AND 14 AND adults=2 AND children_count=0 AND COALESCE(child_ages_signature,'')='' AND currency='RUB' AND price>0 AND source='scheduled_monitor' AND meal_id IN (2,3,4,5,7,9) AND tour_id IS NOT NULL AND tour_id<>'' GROUP BY hotel_id,departure_date");$q->execute([...$h,$sid,$country,$start,$finish,$date]);foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){$found[(int)$r['hotel_id']]=true;$allIds[(int)$r['hotel_id']]=true;$allDates[$r['hotel_id'].'|'.$r['departure_date']]=true;$eligible+=(int)$r['n'];}}catch(Throwable $e){++$errors;}}
+           $cmp=null;if($sid!==''&&$eligible>0){try{$cmp=compareFocus($db,$h,$country,$date,$sid,$start,$finish);}catch(Throwable $e){++$errors;}}
+           $out[]=['comparison'=>$cmp,'country_id'=>$country,'region_id'=>$a['region_id'],'date'=>$date,'requested_hotels'=>count($h),'returned_monitored_hotels'=>count($found),'eligible_observations'=>$eligible,'status'=>$a['status'],'search_id'=>$sid,'ordinary_overlap'=>$overlap];}
+           $db->rollBack();echo 'PRICE_ANNUAL_FOCUS_COMPARABLE '.json_encode(['at'=>gmdate('c'),'receipt_sha256'=>hash('sha256',$raw),'raw_start'=>gmdate('c',$start),'raw_finish'=>gmdate('c',$finish),'totals'=>$counts,'focus_attempts'=>count($focus),'reference_attempts'=>$refsCount,'requested_distinct_hotel_dates'=>count($scopes),'returned_distinct_hotels'=>count($allIds),'returned_hotel_dates'=>count($allDates),'groups'=>$out,'read_errors'=>$errors,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_FOCUS_AUDIT_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
+
