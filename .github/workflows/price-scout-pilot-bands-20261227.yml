@@ -1,0 +1,64 @@
+name: PRICE comparable scout pilot country price bands
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-scout-pilot-bands-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '738e98965491f6a75315bf4d36dc7484b14476bc'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Derive pilot price thresholds from exact historical roster and sample windows
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function median(array $xs):?float{if(!$xs)return null;sort($xs,SORT_NUMERIC);$n=count($xs);return $n%2?(float)$xs[intdiv($n,2)]:((float)$xs[$n/2-1]+(float)$xs[$n/2])/2;}
+          try{
+           $base='/var/www/anytoour/data';$roster=$base.'/hotel-price-minima-v2/hotel-price-minima-roster-v2.json';need(realpath($roster)===$roster&&!is_link($roster)&&hash_file('sha256',$roster)==='62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a','roster_pin');
+           $ids=json_decode(file_get_contents($roster),true,8,JSON_THROW_ON_ERROR)['all'];need(count($ids)===1589,'scope');
+           require_once $base.'/www/anytoour.ru/data/db-v1.php';$db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');
+           $version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'4':'4000'));
+           $samples=json_decode('[{"country_id":1,"country":"Египет","active":252,"from":"2027-01-18","to":"2027-02-07","window_number":2,"scout_ids":[502,501,380,1972,288,462,206,140,26530,352,20288,325,473,129161,1959,240,71147,1983,1960,381,516,512,13869,106,1981,124,443,229,475,235],"history_observed":30,"history_pairs":423},{"country_id":2,"country":"Таиланд","active":303,"from":"2027-09-06","to":"2027-09-26","window_number":13,"scout_ids":[22836,122902,34556,78385,51001,8005,68984,13124,22664,651,112266,102203,28564,100315,24898,630,43480,33324,681,126428,2063,78200,44661,632,68025,8125,77358,56063,680,67243],"history_observed":22,"history_pairs":345},{"country_id":4,"country":"Турция","active":371,"from":"2027-06-14","to":"2027-07-04","window_number":9,"scout_ids":[1228,1493,1134,1469,1236,16794,111129,1126,983,990,46672,1246,1486,1255,1586,1154,17368,45496,54252,59114,15917,2222,70233,21817,9354,17669,1585,981,1067,1145],"history_observed":30,"history_pairs":394},{"country_id":8,"country":"Мальдивы","active":105,"from":"2027-03-22","to":"2027-04-11","window_number":5,"scout_ids":[60233,2434,2490,2447,78002,60232,65938,2433,2469,2414,82538,2489,2460,2484,43569,72939,2483,2429,76318,56078,52409,2466,101694,67299,2477,12126,2470,76458,66547,2423],"history_observed":18,"history_pairs":163},{"country_id":9,"country":"ОАЭ","active":170,"from":"2027-09-27","to":"2027-10-17","window_number":14,"scout_ids":[23290,8953,43060,46724,77515,4499,67402,8892,4518,13996,23283,68939,73055,74644,13853,44669,54605,2651,61159,42662,32230,2536,45152,4522,8923,27478,128515,2559,2601,2507],"history_observed":20,"history_pairs":284},{"country_id":12,"country":"Шри-Ланка","active":44,"from":"2027-01-18","to":"2027-02-07","window_number":2,"scout_ids":[43657,64066,2805,12143,5389,2856,2791,43236,43701,12140,24492,2835,51240,24462,51238,50869,77625,43676,2820,5399,45674,83646,2810,64753,2794,57802,2826,43675,2846,43238],"history_observed":29,"history_pairs":234},{"country_id":16,"country":"Вьетнам","active":279,"from":"2027-01-18","to":"2027-02-07","window_number":2,"scout_ids":[36453,128508,45516,66637,4095,4078,16750,13941,55721,83189,57650,23766,117935,79992,65266,36451,70033,80605,61583,57082,37931,4056,47470,67901,43513,64670,46770,4053,54732,66564],"history_observed":28,"history_pairs":180},{"country_id":27,"country":"Маврикий","active":32,"from":"2027-12-20","to":"2027-12-27","window_number":18,"scout_ids":[11796,26844,11792,64110,15788,15794,35165,11749,11760,11761,11775,64582,11758,11767,11770,11788,11755,11791,11802,11772,11742,11751,64360,11744,11753,11794,11743,11773,11786],"history_observed":0,"history_pairs":0}]',true,32,JSON_THROW_ON_ERROR);$map=[];$out=[];$deadline=microtime(true)+120;$failed=[];
+           foreach(array_chunk($ids,100) as $chunk){$q=$db->prepare('SELECT id,country_id FROM catalog_hotels WHERE is_active=1 AND id IN ('.implode(',',array_fill(0,count($chunk),'?')).')');$q->execute($chunk);foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$map[(int)$r['country_id']][(int)$r['id']]=true;}
+           $today=new DateTimeImmutable((string)$db->query('SELECT CURDATE()')->fetchColumn());$yearFrom=$today->modify('+1 day')->format('Y-m-d');$yearTo=$today->modify('+365 days')->format('Y-m-d');
+           $read=function(int $country,array $hotelIds,string $from,string $to)use($db,$deadline,&$failed):array{$prices=[];foreach(array_chunk($hotelIds,20) as $chunk){
+             if(microtime(true)>$deadline){$failed[]=['country'=>$country,'from'=>$from,'reason'=>'deadline'];break;}
+             try{$q=$db->prepare("SELECT hotel_id,MIN(price) p FROM tour_price_observations FORCE INDEX(idx_price_segment) WHERE hotel_id IN (".implode(',',array_fill(0,count($chunk),'?')).") AND country_id=? AND departure_id=1 AND observed_at>=DATE_SUB(NOW(),INTERVAL 72 HOUR) AND observed_at<=NOW() AND departure_date BETWEEN ? AND ? AND nights=7 AND adults=2 AND children_count=0 AND child_ages_signature='' AND currency='RUB' AND price>0 AND source='scheduled_monitor' AND meal_id IN (2,3,4,5,7,9) GROUP BY hotel_id");$q->execute([...$chunk,$country,$from,$to]);foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$prices[(int)$r['hotel_id']]=(float)$r['p'];}
+             catch(Throwable $e){$failed[]=['country'=>$country,'from'=>$from,'reason'=>'query_failed'];}
+           }return $prices;};
+           foreach($samples as $x){$country=$x['country_id'];$eligible=$map[$country]??[];need(count($x['scout_ids'])<=30&&count($x['scout_ids'])===count(array_unique($x['scout_ids']))&&!array_diff_key(array_fill_keys($x['scout_ids'],true),$eligible),'scout_scope');
+             $p=$read($country,array_keys($eligible),$x['from'],$x['to']);$count=count($p);$kind='same_window_72h';if($count<5){$p=$read($country,array_keys($eligible),$yearFrom,$yearTo);$kind='whole_year_72h_exploratory';}
+             $m=median(array_values($p));$x['same_window_priced']=$count;$x['cutoff_kind']=$kind;$x['cutoff_support']=count($p);$x['price_from']=$m===null?null:(int)(5000*ceil($m/5000));$out[]=$x;
+           }
+           $broad=$db->query("SELECT criterion,country_id,COUNT(*) n,COALESCE(SUM(rows_received),0) returned_rows,COALESCE(SUM(observations_written),0) observations FROM tour_matrix_collection_attempts WHERE criterion IN ('month','resort') AND started_at>=DATE_SUB(NOW(),INTERVAL 30 DAY) AND status IN ('success','empty','timeout') GROUP BY criterion,country_id ORDER BY criterion,country_id")->fetchAll(PDO::FETCH_ASSOC);
+           echo 'PRICE_SCOUT_PILOT_BANDS '.json_encode(['at'=>gmdate('c'),'sample_count'=>count($out),'max_starts'=>count($out)*3,'same_nights'=>7,'groups'=>$out,'historic_broad_attempt_summary'=>$broad,'failures'=>$failed,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";$db->exec('ROLLBACK');
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_SCOUT_PILOT_BANDS_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
