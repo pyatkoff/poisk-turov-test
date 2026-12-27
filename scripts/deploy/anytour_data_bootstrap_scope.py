@@ -156,6 +156,21 @@ ADAPTIVE_RELEASE = {
     'tests/anytour_data_bootstrap_delivery_test.py',
     'tests/monitor_price_hook_workflow_test.py',
 }
+SCOUT_PILOT_RELEASE = {
+    'v2/data/top500-daily-collector-v1.php',
+    'tests/top500-price-adaptive-smoke.php',
+    'tests/price_adaptive_delivery_test.py',
+    'tests/price_single_yield_delivery_test.py',
+    '.github/workflows/price-native-observer-2115.yml',
+    '.github/workflows/collect-anytour-tours.yml',
+    'tests/monitor_price_hook_workflow_test.py',
+    'scripts/deploy/anytour_data_bootstrap_scope.py',
+    'tests/anytour_data_bootstrap_delivery_test.py',
+    '.github/workflows/bootstrap-anytour-data.yml',
+    'scripts/deploy/switch_price_scout_pilot.php',
+    'tests/price_scout_pilot_delivery_test.py',
+    'scripts/deploy/price-scout-pilot-plan-20261227.json',
+}
 SINGLE_YIELD_RELEASE = {
     'v2/data/top500-daily-collector-v1.php',
     'tests/top500-price-adaptive-smoke.php',
@@ -317,6 +332,10 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
         need(changed <= VITRINE_RELEASE and not deleted, 'mixed_vitrine_release')
         return {'mode':'validate-only','reason':'vitrine_requires_reviewed_shadow_install',
                 'changed_paths':len(changed),'deleted_paths':0}
+    if changed == SCOUT_PILOT_RELEASE and not deleted:
+        return {'mode':'validate-only','reason':'scout_pilot_requires_exact_reviewed_install','changed_paths':len(changed),'deleted_paths':0}
+    if changed & {'scripts/deploy/switch_price_scout_pilot.php','tests/price_scout_pilot_delivery_test.py','scripts/deploy/price-scout-pilot-plan-20261227.json'}:
+        raise ScopeError('mixed_scout_pilot_release')
     if changed == SINGLE_YIELD_RELEASE and not deleted:
         return {'mode':'validate-only','reason':'single_yield_requires_exact_reviewed_one_file_install','changed_paths':len(changed),'deleted_paths':0}
     if changed & {'scripts/deploy/switch_price_single_yield.php','tests/price_single_yield_delivery_test.py'}:
