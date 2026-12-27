@@ -68,6 +68,25 @@ $readGroup=static function(array $group)use($db,$from,$to,$asOf,$bound):array{
 };
 $wide=$readGroup($scopeIds);$narrow=[];foreach(array_chunk($scopeIds,25) as $group)array_push($narrow,...$readGroup($group));
 yes($wide===$narrow&&count($wide)===4,'100 versus 25 group exact row parity');
+
+ // Exact source-snapshot regression: oldest cheapest saved row expires between
+ // the snapshot cutoff and the common decision clock. Lower-priority fresh row
+ // must win without changing record identity or extending its original expiry.
+$takeAt=time();$oldCut=$takeAt-120;
+$near=$db->prepare("INSERT INTO tour_price_observations SELECT ?,107,departure_id,departure_date,nights,adults,children_count,child_ages_signature,meal_id,?,room_type,operator_id,currency,?,source,?,FROM_UNIXTIME(?),search_id,country_id,fuel_charge FROM tour_price_observations WHERE id=2");
+$near->execute([401,10,'expired',195788,$takeAt-129603]);
+$near->execute([402,11,'expired2',197453,$takeAt-129603]);
+$near->execute([403,12,'fresh',200258,$takeAt-115200]);
+$q=$db->prepare(hpm2_receipt_offer_sql(1));$q->execute([107,1,$from,$to,$oldCut,$oldCut,403]);$rr=$q->fetchAll(PDO::FETCH_ASSOC);
+yes(array_map('intval',array_column($rr,'id'))===[401,402,403],'historical cheapest prefix includes expires during snapshot');
+$window=v2_hmp_request(['tourvisorHotelIds'=>[107],'departureId'=>1,'dateFrom'=>$from,'dateTo'=>$to],gmdate('Y-m-d'));
+$rankedPayload=hpm2_statement_payload($window,$rr,gmdate('Y-m-d H:i:s'),$takeAt,time());
+$entriesAtDecision=$rankedPayload['items'][0]['offers'];
+yes(strtotime($entriesAtDecision[0]['expiresAt'])<=time()&&strtotime($entriesAtDecision[1]['expiresAt'])<=time(),'two old winners actually expired');
+yes(hpm2_select_unexpired_minimum($entriesAtDecision,107,time())===$entriesAtDecision[2]&&$entriesAtDecision[2]['observationId']==='403','fresh lowest saved winner identity and original expiry preserved');
+$expiryMetrics=[];$finalEntries=hpm2_build_entries($db,[107],$oldCut,403,$expiryMetrics);
+$finalRows=hpm2_rows([107],$finalEntries,403);
+yes($finalRows[107][0]==='offer'&&$finalRows[107][1]==='403'&&$finalRows[107][3]==='200258.00'&&$expiryMetrics['expired_rank1_recovered']===1,'materializer retains one valid minimum at final clock');
 require __DIR__.'/../scripts/deploy/install_price_minima_vitrine.php';
 $priorCron="*/15 * * * * collect\n2,17,32,47 * * * * warm\n";
 $cronEntry="*/5 * * * * /usr/bin/flock -n /tmp/hotel-price-minima-v2/refresh.lock php shadow";
@@ -75,4 +94,4 @@ yes(hpmSchedulePlan($priorCron,$cronEntry)===$priorCron.$cronEntry."\n",'existin
 yes(hpmSchedulePlan($priorCron.$cronEntry."\n",$cronEntry)===$priorCron.$cronEntry."\n",'idempotent cron schedule');
 bad(fn()=>hpmSchedulePlan($priorCron."*/1 * * * * hotel-price-minima-v2 invalid\n",$cronEntry));
 bad(fn()=>hpmSchedulePlan($priorCron.$cronEntry."\n".$cronEntry."\n",$cronEntry));
-echo "PRICE_MINIMA_MYSQL_SHADOW_OK 23 checks, independent snapshot, ready head, actual cutoff SQL\n";
+echo "PRICE_MINIMA_MYSQL_SHADOW_OK 27 checks, independent snapshot, ready head, actual cutoff SQL\n";
