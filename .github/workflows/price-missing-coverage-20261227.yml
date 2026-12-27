@@ -1,0 +1,88 @@
+name: PRICE diagnose missing prices against saved 42-day coverage
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-missing-coverage-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '74148b73aa52bbcd903cb4604d97aa4fe9de69ef'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read-only classify missing fresh prices from exact stored scope and completed search windows
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function qNeed(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function qPin(string $path,string $sha):void{qNeed(realpath($path)===$path&&!is_link($path)&&is_file($path)&&hash_file('sha256',$path)===$sha,'dependency');}
+          try{
+           $base='/var/www/anytoour/data';$data=$base.'/www/anytoour.ru/data';$root=$base.'/hotel-price-minima-v2';
+           qPin($data.'/db-v1.php','c1c841d38c62845bc36e559183da17e0411c1c5bdd909517ffc02b5fbb1e2f13');
+           qPin($data.'/hotel-monitor-prices-v1.php','d5d4734d997711ba0e98b530116aa8efee98efef8d9a21b963824f9f3702e9a9');
+           qPin($root.'/hotel-price-minima-store-v2.php','a94357b588825d2fd1f2dab7c6ae34dcdf837a45992f8c81ae8e2fdc7b9473e3');
+           qPin($root.'/hotel-price-minima-roster-v2.json','62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a');
+           require_once $data.'/db-v1.php';require_once $data.'/hotel-monitor-prices-v1.php';require_once $root.'/hotel-price-minima-store-v2.php';
+           $db=v2_data_db();qNeed($db->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1')")->fetchColumn()===null,'collector_busy');$db->exec('SET TRANSACTION READ ONLY');$db->beginTransaction();
+           try {
+            $ids=json_decode(file_get_contents($root.'/hotel-price-minima-roster-v2.json'),true,8,JSON_THROW_ON_ERROR)['all'];sort($ids,SORT_NUMERIC);qNeed(count($ids)===1589,'scope');
+            $head=$db->query('SELECT v.generation_sha256,v.source_epoch,v.state FROM hotel_price_minima_head_v2 h JOIN hotel_price_minima_versions_v2 v ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1')->fetch(PDO::FETCH_ASSOC);
+            qNeed(is_array($head)&&$head['state']==='ready','source');$rows=hpm2_read_ready($db,$head['generation_sha256'],$ids);
+            $missing=[];$scope=null;foreach($rows as $id=>$row){
+                if($row[0]==='no_fresh_observation')$missing[]=(int)$id;
+                elseif($row[0]==='offer'&&$scope===null)$scope=json_decode($row[4],true,64,JSON_THROW_ON_ERROR)['scope'];
+            }
+            qNeed(is_array($scope)&&count($missing)<=600,'missing_scope');$dbNow=(string)$db->query('SELECT NOW()')->fetchColumn();
+            $nearest=['departureId'=>1,'dateFrom'=>(new DateTimeImmutable(substr($dbNow,0,10)))->modify('+1 day')->format('Y-m-d'),
+             'dateTo'=>(new DateTimeImmutable(substr($dbNow,0,10)))->modify('+42 days')->format('Y-m-d')];
+            $q=$db->prepare("SELECT id,target_key,departure_id,hotel_ids_json,date_from,date_to,nights_from,nights_to,status,finished_at FROM tour_matrix_collection_attempts
+             WHERE target_key LIKE 'monthly:%' AND criterion='hotel_batch' AND departure_id=1 AND date_to>=? AND date_from<=?
+             AND started_at>=DATE_SUB(NOW(),INTERVAL 48 HOUR) ORDER BY id DESC LIMIT 10001");
+            $q->execute([$nearest['dateFrom'],$nearest['dateTo']]);$attempts=$q->fetchAll(PDO::FETCH_ASSOC);$truncated=count($attempts)>10000;$attempts=array_slice($attempts,0,10000);
+            $stages=[];$coverage=['zero'=>0,'1_to_20'=>0,'21_to_41'=>0,'all_42'=>0];$priority=[];$diag=[];
+            foreach(array_chunk($missing,25) as $group){
+              $sql=v2_hmp_diagnostic_sql(count($group));
+              // Explicit 72-hour bounded raw diagnostic, not an all-history scan.
+              $sql=str_replace('AND o.departure_date BETWEEN ? AND ?','AND o.departure_date BETWEEN ? AND ? AND o.observed_at>=DATE_SUB(NOW(),INTERVAL 72 HOUR)',$sql);
+              $query=$db->prepare($sql);$query->execute([...$group,1,$scope['dateFrom'],$scope['dateTo']]);
+              foreach($query->fetchAll(PDO::FETCH_ASSOC) as $r)$diag[(int)$r['hotel_id']]=$r;
+            }
+            foreach($missing as $id){
+              $d=v2_hmp_diagnostic($diag[$id]??[]);$stage=$d['stage'];$stages[$stage]=($stages[$stage]??0)+1;
+              $c=v2_hmp_coverage($attempts,$nearest,$id,$dbNow,$truncated);$days=$c['completedWindowDays'];
+              $bucket=$days===0?'zero':($days<=20?'1_to_20':($days<42?'21_to_41':'all_42'));
+              $coverage[$bucket]++;if($days<42)$priority[]=['tv'=>$id,'known_days'=>$days,'stage'=>$stage];
+            }
+            usort($priority,fn($a,$b)=>$a['known_days']<=>$b['known_days']);$db->commit();
+            echo 'PRICE_MISSING_COVERAGE '.json_encode(['generation'=>$head['generation_sha256'],'source_epoch'=>(int)$head['source_epoch'],'missing'=>count($missing),
+              'scope_dates'=>[$scope['dateFrom'],$scope['dateTo']],'nearest_42'=>$nearest,'raw_72h_stages'=>$stages,'completed_24h_coverage'=>$coverage,
+              'attempt_records'=>count($attempts),'truncated'=>$truncated,'priority_total'=>count($priority),'first_20'=>array_slice($priority,0,20),
+              'supplier_calls'=>0,'post_writes'=>0,'feed_writes'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+           }finally{if($db->inTransaction())$db->rollBack();}
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_MISSING_COVERAGE_REFUSED ".(preg_match('/\A[a-z_]{1,64}\z/D',$e->getMessage())===1?$e->getMessage():'read_only_failed')."\n");exit(2);}
+          AUDIT_PHP
