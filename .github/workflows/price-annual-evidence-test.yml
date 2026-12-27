@@ -1,0 +1,26 @@
+name: PRICE isolated annual evidence and calendar proof
+on:
+  pull_request:
+    paths: ['scripts/price-annual/**', '.github/workflows/price-annual-evidence-test.yml']
+  push:
+    branches: ['main']
+    paths: ['scripts/price-annual/**', '.github/workflows/price-annual-evidence-test.yml']
+permissions:
+  contents: read
+jobs:
+  pure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Validate pure date ranking, cache identity, route metadata and atomic hints
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd scripts/price-annual
+          for f in *.php; do php -l "$f"; done
+          php test-annual-signal-core.php
+          php test-annual-signal-cache.php
+          php test-calendar-refresh.php
