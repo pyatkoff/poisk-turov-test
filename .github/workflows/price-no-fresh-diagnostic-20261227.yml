@@ -1,0 +1,102 @@
+name: PRICE diagnose exact current unpriced hotel cohorts
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-no-fresh-diagnostic-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ffd139762903c4c2f680df8c67863168b0aaf7f1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read immutable eligible observations and completed attempted coverage
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          try{
+           $base='/var/www/anytoour/data';$dir=$base.'/hotel-price-minima-v2';$roster=$dir.'/hotel-price-minima-roster-v2.json';
+           need(realpath($roster)===$roster&&!is_link($roster)&&hash_file('sha256',$roster)==='62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a','roster');
+           $ids=json_decode(file_get_contents($roster),true,8,JSON_THROW_ON_ERROR)['all'];need(count($ids)===1589,'scope');
+           require_once $base.'/www/anytoour.ru/data/db-v1.php';$db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'4':'4000'));
+           $head=$db->query("SELECT v.generation_sha256,v.source_epoch,v.source_high_water,v.expected_hotels,v.offered,v.no_fresh,v.unread,v.roster_sha256 FROM hotel_price_minima_versions_v2 v JOIN hotel_price_minima_head_v2 h ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1 AND v.state='ready'")->fetch(PDO::FETCH_ASSOC);
+           need(is_array($head)&&(int)$head['expected_hotels']===1589,'head');
+           $q=$db->prepare("SELECT i.tourvisor_hotel_id,h.country_id,h.region_id,h.is_active FROM hotel_price_minima_items_v2 i LEFT JOIN catalog_hotels h ON h.id=i.tourvisor_hotel_id WHERE i.generation_sha256=? AND i.state='no_fresh_observation'");$q->execute([$head['generation_sha256']]);$gaps=$q->fetchAll(PDO::FETCH_ASSOC);need(count($gaps)===(int)$head['no_fresh']&&count($gaps)<=400,'gap_scope');
+           $set=[];$countries=[];foreach($gaps as $r){$id=(int)$r['tourvisor_hotel_id'];need(in_array($id,$ids,true),'gap_id');$set[$id]=['country'=>(int)$r['country_id'],'region'=>(int)$r['region_id'],'active'=>(int)$r['is_active']===1];$countries[(int)$r['country_id']]=($countries[(int)$r['country_id']]??0)+1;}
+           arsort($countries);
+           $epoch=(int)$head['source_epoch'];$high=(int)$head['source_high_water'];$now=(int)$db->query('SELECT UNIX_TIMESTAMP()')->fetchColumn();$today=(string)$db->query('SELECT CURDATE()')->fetchColumn();$d=new DateTimeImmutable($today);$from=$d->modify('+1 day')->format('Y-m-d');$to=$d->modify('first day of this month')->modify('+12 months')->modify('-1 day')->format('Y-m-d');
+           $stages=[];$errs=[];$obs=[];$deadline=microtime(true)+75;
+           foreach(array_chunk(array_keys($set),20) as $group){if(microtime(true)>$deadline){array_push($errs,...$group);continue;}$m=implode(',',array_fill(0,count($group),'?'));
+            // Exact immutable READY bounds; recent 7-day evidence only. No claim
+            // of provider inventory from missing/empty stored rows.
+            $fresh="o.observed_at>FROM_UNIXTIME(".($epoch-129600).")";$sched="o.source='scheduled_monitor'";$party="o.nights BETWEEN 5 AND 14 AND o.adults=2 AND o.children_count=0 AND COALESCE(o.child_ages_signature,'')='' AND o.currency='RUB' AND o.price>0";$meal="o.meal_id IN (2,3,4,5,7,9)";$tour="o.tour_id IS NOT NULL AND o.tour_id<>''";$room="TRIM(o.room_type)<>''";
+            $query="SELECT o.hotel_id,COUNT(*) stored7,
+              SUM($sched) scheduled7,SUM($sched AND $party AND $meal AND $tour AND $room) eligible7,
+              SUM($fresh) fresh_any,SUM($fresh AND $sched) fresh_scheduled,
+              SUM($fresh AND $sched AND $party) party_ok,
+              SUM($fresh AND $sched AND $party AND $meal) meal_ok,
+              SUM($fresh AND $sched AND $party AND $meal AND $tour) tour_ok,
+              SUM($fresh AND $sched AND $party AND $meal AND $tour AND $room) room_ok,
+              MAX(CASE WHEN $sched AND $party AND $meal AND $tour AND $room THEN UNIX_TIMESTAMP(o.observed_at) END) last_eligible,
+              MAX(CASE WHEN $sched THEN UNIX_TIMESTAMP(o.observed_at) END) last_sched
+              FROM tour_price_observations o FORCE INDEX(idx_price_segment) WHERE o.hotel_id IN ($m) AND o.departure_id=1 AND o.departure_date BETWEEN ? AND ? AND o.observed_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND o.id<=? GROUP BY o.hotel_id";
+            try{$q=$db->prepare($query);$q->execute([...$group,$from,$to,$epoch-604800,$epoch,$high]);$r=$q->fetchAll(PDO::FETCH_ASSOC);foreach($r as $x)$obs[(int)$x['hotel_id']]=$x;}catch(Throwable $e){array_push($errs,...$group);}
+           }
+           $bad=array_fill_keys($errs,true);
+           foreach($set as $id=>$x){$r=$obs[$id]??[];$s='no_stored_row_7d';
+           if(isset($bad[$id]))$s='read_unknown';
+           elseif((int)($r['room_ok']??0)>0)$s='eligible_at_bound_but_not_exported';
+           elseif((int)($r['tour_ok']??0)>0)$s='room_missing';
+           elseif((int)($r['meal_ok']??0)>0)$s='tour_identity_missing';
+           elseif((int)($r['party_ok']??0)>0)$s='meal_not_supported';
+           elseif((int)($r['fresh_scheduled']??0)>0)$s='party_duration_currency_mismatch';
+           elseif((int)($r['eligible7']??0)>0)$s='eligible_price_expired_36h';
+           elseif((int)($r['scheduled7']??0)>0)$s='scheduled_history_no_eligible_7d';
+           elseif((int)($r['stored7']??0)>0)$s='other_source_only_7d';
+           $set[$id]['stage']=$s;$set[$id]['last_eligible']=isset($r['last_eligible'])?(int)$r['last_eligible']:null;$set[$id]['fresh_other_only']=(int)($r['fresh_any']??0)>0&&(int)($r['fresh_scheduled']??0)===0;$stages[$s]=($stages[$s]??0)+1;}
+           // Actual explicit physical attempts in the same 36h (completed before the
+           // immutable snapshot). Country-wide coverage is a hint, never a proof for an individual.
+           $attemptError=false;$attemptRows=0;$explicit=[];$broad=[];$statusCounts=[];
+           try{
+            $q=$db->prepare("SELECT target_key,criterion,country_id,region_id,hotel_ids_json,date_from,date_to,nights_from,nights_to,status,search_id,rows_received,observations_written,UNIX_TIMESTAMP(started_at) started,UNIX_TIMESTAMP(finished_at) finished FROM tour_matrix_collection_attempts WHERE departure_id=1 AND started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) ORDER BY id DESC LIMIT 6001");
+            $q->execute([$epoch-129600,$epoch]);$attemptRows=0;
+            while($a=$q->fetch(PDO::FETCH_ASSOC)){++$attemptRows;need($attemptRows<=6000,'attempt_bound');if(!is_string($a['date_from'])||$a['date_to']<$from||$a['date_from']>$to)continue;$h=json_decode($a['hotel_ids_json']??'[]',true);$finish=(int)$a['finished'];$status=$finish>0&&$finish<=$epoch?$a['status']:'started_or_unfinished';$isReference=str_starts_with($a['target_key'],'monthly:scout7:');if(!is_array($h)||!$h){$broad[(int)$a['country_id']]=($broad[(int)$a['country_id']]??0)+1;continue;}
+             foreach($h as $hotel){$id=(int)$hotel;if(!isset($set[$id]))continue;$kind=$isReference?'reference':'ordinary';$e=&$explicit[$id][$kind];$e['starts']=($e['starts']??0)+1;$e['status'][$status]=($e['status'][$status]??0)+1;if(!isset($e['latest']))$e['latest']=['status'=>$status,'started'=>(int)$a['started'],'from'=>$a['date_from'],'to'=>$a['date_to']];unset($e);}
+            }
+           }catch(Throwable $e){$attemptError=true;}
+           $coverage=[];$matrix=[];$countryMatrix=[];$samples=[];
+           foreach($set as $id=>$r){$a=$explicit[$id]['ordinary']??null;$ref=$explicit[$id]['reference']??null;$bucket=$attemptError?'attempt_unknown':(!$a?($ref?'reference_only_36h':'no_explicit_attempt_36h'):(!empty($a['status']['success'])?'ordinary_success_some_rows':(!empty($a['status']['empty'])?'ordinary_empty':(!empty($a['status']['partial'])?'ordinary_partial':(!empty($a['status']['started_or_unfinished'])?'ordinary_incomplete':'ordinary_failure_timeout')))));
+            $coverage[$bucket]=($coverage[$bucket]??0)+1;$matrix[$r['stage']][$bucket]=($matrix[$r['stage']][$bucket]??0)+1;$countryMatrix[$r['country']][$bucket]=($countryMatrix[$r['country']][$bucket]??0)+1;
+            if(count($samples[$bucket]??[])<5)$samples[$bucket][]=['hotel_id'=>$id,'country_id'=>$r['country'],'stage'=>$r['stage'],'last_eligible'=>$r['last_eligible']?gmdate('c',$r['last_eligible']):null,'ordinary_starts'=>$a['starts']??0,'ordinary_status'=>$a['status']??[],'reference_starts'=>$ref['starts']??0];
+           }
+           $db->rollBack();arsort($stages);arsort($coverage);
+           echo 'PRICE_NO_FRESH_DIAGNOSTIC '.json_encode(['at'=>gmdate('c'),'head'=>$head,'snapshot_cutoff'=>gmdate('c',$epoch),'date_window'=>[$from,$to],'gap_count'=>count($set),'country_counts'=>$countries,'observation_stages'=>$stages,'explicit_attempt_coverage'=>$coverage,'cross_matrix'=>$matrix,'country_coverage'=>$countryMatrix,'fresh_other_source_only'=>count(array_filter($set,static fn($r)=>$r['fresh_other_only'])),'inactive_or_unknown_catalogue'=>count(array_filter($set,static fn($r)=>!$r['active'])),'attempt_rows_read'=>$attemptRows,'attempt_read_error'=>$attemptError,'observation_read_errors'=>count($errs),'broad_attempts_by_country_hint'=>$broad,'samples'=>$samples,'semantics'=>'Explicit attempt success means returned some hotels, not every requested hotel; empty/absent does not prove market absence. Bound recent 7d, no supplier calls.','writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_NO_FRESH_DIAGNOSTIC_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
+
