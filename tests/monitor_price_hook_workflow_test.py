@@ -2199,7 +2199,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
     def test_missing_check_does_not_consume_the_next_hourly_collection(self):
         reader = (ROOT / '.github/workflows/price-native-observer-2115.yml').read_text()
         self.assertIn('911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33', reader)
-        block = reader.split('// The pinned timer cannot collect',1)[1].split('\n',1)[1]
+        block = reader.split('// First three ticks cannot collect.',1)[1].split('\n',1)[1]
         block = block.split('// A collection holding timer.lock',1)[0].replace('time()', '$now')
         script = """
         const SLOT = 1798762500;
