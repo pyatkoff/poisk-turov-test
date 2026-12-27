@@ -2083,9 +2083,11 @@ test('accepted LOCAL stay labels survive actual tour selection without changing 
   esc:value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),
   rangeText:(a,b)=>a+' → '+b,nightsText:n=>n+' ночей',guestsText:()=> '2 взрослых',icon:()=>'',
   offerQuoteFailure:(o,error)=>{throw error;}});
- vm.runInContext(block('const mealLabel=','const matchesMeal=')+block('function chosenStayHTML(','function offerSelectionHint(')
+ vm.runInContext(block('const mealLabel=','const matchesMeal=')+block('function operatorLabel(','function operatorBadge(')+block('function chosenStayHTML(','function offerSelectionHint(')
   +block('async function quoteSelectedOffer(','async function openOffer('),ctx);
  const before=ctx.chosenStayHTML(initial),calls=h.calls.length;
+ for(const operator of ['Туроператор уточняется',' On Request ',''])assert.doesNotMatch(ctx.chosenStayHTML({...initial,operator}),/<dt>Оператор<\/dt>/);
+ assert.match(ctx.chosenStayHTML({...initial,operator:'Компания & партнёры'}),/<dt>Оператор<\/dt><dd>Компания &amp; партнёры<\/dd>/);
  await ctx.quoteSelectedOffer(initial,1);
  assert.equal(h.calls.length,calls+1,'one fictional quote only, no extra source reads');
  assert.equal(rendered,1);assert.equal(contact,ctx.selectedOffer,'the actual ordinary contact path consumes the same selected object');
