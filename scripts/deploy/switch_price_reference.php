@@ -1,7 +1,7 @@
 <?php
 /** Exact annual reference successor; ordinary collector coverage unchanged. */
-const HPRF_NEW=['top500-daily-collector-v1.php'=>'5b453a6becd887b7e2e1bbef5cd068fff050d5dd0f30d5a2f1fd6e91be6620e6'];
-const HPRF_BUNDLE='a59dc622eb2f69c2904357cd226a44199fb61bbbfa3c378b52df6134ea3db82e';
+const HPRF_NEW=['top500-daily-collector-v1.php'=>'5e1c1eeceaea3535701fe7711a9d0033d795c3562e4a3028aac167386c9d2544'];
+const HPRF_BUNDLE='791f43849f62aed7ca1f9a6568cc8840593b19319ad2d7ae64ab0bbf5647fe2e';
 function hprf_tuple(bool $successor):array{return $successor?array_replace(hpsc_tuple(true),HPRF_NEW):hpsc_tuple(true);}
 function hprf_dependencies(string $data,string $private,int $uid,bool $successor):void{
  foreach(HM_DEPS+HCOV_DEPS as $name=>$digest){if(isset(HPA_OLD[$name]))continue;hm_check(hm_dependency_matches($name,$digest,hm_hash($data.'/'.$name)),'rank_dependency_changed');}
