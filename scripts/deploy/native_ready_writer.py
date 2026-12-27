@@ -59,14 +59,34 @@ def run_pass(token, reader=relay.read_record, check=check_main_source, spawn=sub
         all(result.get(k)==0 for k in ('new_posts','supplier_calls','site_writes')),'NATIVE_RESULT_SCOPE')
     if status==2 and result.get('error')=='hook_already_running':return {'state':'writer_or_verifier_busy'}
     require(status==0 and result.get('ok') is True and result.get('channel_delivery',{}).get('max',{}).get('post_writes')==0,'NATIVE_RESULT_UNVERIFIED')
-    return {'state':'published','receipt':result['ready_receipt']['receipt_sha256'],'generation':result['ready_receipt']['generation'],
-        'scanned_pairs':result['scanned_pairs'],'offered':result['plan_offers'],'held':result['held_pairs'],'unread':result['plan_unread'],
-        'result_status':result.get('result_status'),'record_marks_sha256':result['ready_receipt'].get('record_marks_sha256'),
-        'primary_waiting':len(result['channel_delivery'].get('telegram_waiting_ids',[])),
-        'additional_waiting':result['telegram_ads'].get('waiting',0),
-        'xml_exact':len(result['channel_delivery']['xml']['confirmed']),'telegram_existing':len(result['channel_delivery']['telegram']['existing']),
-        'telegram_same_terms':len(result['channel_delivery']['telegram']['unchanged_terms']),'telegram_new_pending':sum(v=='telegram_readback_pending' for v in result['channel_delivery']['telegram']['held'].values()),
-        'additional_registered':len(result['telegram_ads']['registered']),'supplier_calls':0,'new_posts':0,'max_post_writes':0,'site_writes':0}
+    return summarize_result(result)
+
+def count_result(value):
+    # PHP encodes empty associative arrays as [] and populated maps as {}.
+    # A missing optional metric is unknown, never silently zero.
+    if isinstance(value,(list,dict)):return len(value)
+    if type(value) is int and value>=0:return value
+    return None
+
+def summarize_result(result):
+    receipt=result.get('ready_receipt');require(isinstance(receipt,dict),'NATIVE_RECEIPT_SHAPE')
+    for key in ('receipt_sha256','generation'):
+        require(isinstance(receipt.get(key),str) and re.fullmatch(r'[a-f0-9]{64}',receipt[key]),'NATIVE_RECEIPT_IDENTITY')
+    delivery=result.get('channel_delivery');require(isinstance(delivery,dict),'NATIVE_DELIVERY_SHAPE')
+    tg=delivery.get('telegram');xml=delivery.get('xml');ads=result.get('telegram_ads')
+    require(isinstance(tg,dict) and isinstance(xml,dict) and isinstance(ads,dict),'NATIVE_COUNTER_SHAPE')
+    held=tg.get('held');values=held.values() if isinstance(held,dict) else held if isinstance(held,list) else None
+    pending=sum(v=='telegram_readback_pending' for v in values) if values is not None else None
+    counts={'primary_waiting':count_result(delivery.get('telegram_waiting_ids')),'additional_waiting':count_result(ads.get('waiting')),
+        'xml_exact':count_result(xml.get('confirmed')),'telegram_existing':count_result(tg.get('existing')),
+        'telegram_same_terms':count_result(tg.get('unchanged_terms')),'telegram_new_pending':pending,
+        'additional_registered':count_result(ads.get('registered'))}
+    return {'state':'published' if all(x is not None for x in counts.values()) else 'published_report_incomplete',
+        'receipt':receipt['receipt_sha256'],'generation':receipt['generation'],'scanned_pairs':result.get('scanned_pairs'),
+        'offered':result.get('plan_offers'),'held':result.get('held_pairs'),'unread':result.get('plan_unread'),
+        'result_status':result.get('result_status'),'record_marks_sha256':receipt.get('record_marks_sha256'),**counts,
+        'supplier_calls':0,'new_posts':0,'max_post_writes':0,'site_writes':0}
+
 
 def write_heartbeat(value):
     dst=HOME/'ready-writer-clock-last.json';require(not dst.is_symlink(),'NATIVE_HEARTBEAT_PATH')
@@ -87,7 +107,7 @@ def main():
         try:state=run_pass(load_app_token(HOME/'ready-authority'));code=0
         except Exception as e:
             # Never include arbitrary API errors, response bytes or secrets.
-            why=str(e);state={'state':'refused','reason':why if re.fullmatch(r'(APP|NATIVE|READY)_[A-Z_]{1,60}',why) else 'NATIVE_READY_REFUSED'};code=2
+            why=str(e);state={'state':'refused','reason':why if re.fullmatch(r'(APP|NATIVE|READY)_[A-Z_]{1,60}',why) else 'NATIVE_READY_REFUSED','error_class':type(e).__name__ if re.fullmatch(r'[A-Za-z_]{1,60}',type(e).__name__) else 'UnknownError'};code=2
         write_heartbeat({'schema':1,'started_at':start,'finished_at':datetime.now().astimezone().isoformat(),'bundle':BUNDLE,**state});return code
     finally:os.close(fd)
 
