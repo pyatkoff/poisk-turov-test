@@ -395,6 +395,27 @@ function top500_adaptive_single_limit(int $budget,array $groups,array $repeat):i
     $target=count($repeat)>=2*$base?max($base,min(20,intdiv($budget,5))):$base;
     return min($target,$capacity);
 }
+/** New missing-price singles use the provider-supported 21-day calendar.
+ * Physical started work and cooldowns stay with the original exact key. */
+function top500_gap_wide_window(string $from,string $to,array $history,array $hints,int $now,array $reserved=[]):?array{
+ $start=DateTimeImmutable::createFromFormat('!Y-m-d',$from);$end=DateTimeImmutable::createFromFormat('!Y-m-d',$to);
+ if(!$start||!$end||$start->format('Y-m-d')!==$from||$end->format('Y-m-d')!==$to||$end<$start||$start->diff($end)->days>366)return null;
+ $seen=[];$recent=[];
+ foreach($history as $a){$finish=(int)($a['finished_epoch']??0);if(!in_array($a['status']??null,['success','empty'],true)||$finish<$now-7*86400||$finish>$now||!isset($a['date_from'],$a['date_to'])||(int)($a['search_id']??0)<1)continue;
+  $lo=DateTimeImmutable::createFromFormat('!Y-m-d',$a['date_from']);$hi=DateTimeImmutable::createFromFormat('!Y-m-d',$a['date_to']);if(!$lo||!$hi||$lo->format('Y-m-d')!==$a['date_from']||$hi->format('Y-m-d')!==$a['date_to']||$hi<$lo||$lo->diff($hi)->days>20)continue;
+  for($d=max($lo,$start);$d<=min($hi,$end);$d=$d->modify('+1 day')){$k=$d->format('Y-m-d');$seen[$k]=true;if($finish>=$now-129600)$recent[$k]=true;}
+ }
+ $best=null;$rank=null;$ordinal=0;
+ for($d=$start;$d<=$end;$d=$d->modify('+21 days'),++$ordinal){
+  $last=min($end,$d->modify('+20 days'));$unseen=0;$hintCount=0;
+  foreach($reserved as $a=>$b)if(is_string($a)&&is_string($b)&&$a<=$last->format('Y-m-d')&&$b>=$d->format('Y-m-d'))continue 2;
+  for($cursor=$d;$cursor<=$last;$cursor=$cursor->modify('+1 day')){$k=$cursor->format('Y-m-d');if(!isset($seen[$k]))++$unseen;if(!isset($recent[$k])&&isset($hints[$k])&&is_string($hints[$k])&&$hints[$k]!=='')++$hintCount;}
+  if(!$unseen&&!$hintCount)continue;
+  $score=[($hintCount>0),$ordinal<2,($unseen>0),$hintCount,$unseen,-$ordinal];
+  if($rank===null||$score>$rank){$rank=$score;$best=['from'=>$d->format('Y-m-d'),'to'=>$last->format('Y-m-d'),'unseen_days'=>$unseen,'hint_dates'=>$hintCount,'ordinal'=>$ordinal];}
+ }
+ return $best;
+}
 function top500_single_targets(array $plan, array $catalogue, array $missing, array $hints,
     array $attempts, array $groups, int $now, int $budget, bool $resumeOnly=false,bool $adaptive=false): array
 {
@@ -404,19 +425,19 @@ function top500_single_targets(array $plan, array $catalogue, array $missing, ar
     $limit=$adaptive&&!$resumeOnly?top500_adaptive_single_limit($budget,$groups,$highYield):intdiv($budget,10);
     if (!$limit || !$catalogue) return [];
     $allowed=array_flip($catalogue);
-    $last=$seen=$productive=$standalone=[];
+    $last=$seen=$productive=$standalone=$singleHistory=[];
     foreach ($attempts as $a) {
         $key=$a['target_key'];
         if (str_starts_with($key,'monthly:') && $a['status']==='success') $productive[$key]=true;
         if (!str_starts_with($key,'single:')) continue;
         $id=(int)explode(':',$key)[1];
         if (!isset($allowed[$id])) continue;
-        $seen[$key]=$a;
+        $seen[$key]=$a;$singleHistory[$id][]=$a;
         if ((int)$a['id']>(int)($last[$id]['id']??0)) $last[$id]=$a;
     }
     foreach (array_slice($groups,0,$budget) as $group) {
         if (count($group['hotel_ids'])===1 && $group['departure_id']===1) {
-            $standalone[$group['hotel_ids'][0]][$group['date_from']]=true;
+            $standalone[$group['hotel_ids'][0]][$group['date_from']]=$group['date_to'];
         }
     }
     $best=$ranks=[];
@@ -457,6 +478,17 @@ function top500_single_targets(array $plan, array $catalogue, array $missing, ar
             if (isset($ranks[$id]) && $ranks[$id]>=$rank) continue;
             $ranks[$id]=$rank;
             $best[$id]=array_replace($group,['target_key'=>$key,'hotel_ids'=>[$id]]);
+        }
+    }
+    if($adaptive&&!$resumeOnly){
+        foreach($best as $id=>$target){
+            if(!isset($missing[$id])||($ranks[$id][0]??false))continue; // exact paired pilot unchanged
+            $prior=$last[$id]??null;
+            if($prior&&!in_array($prior['status']??null,['success','empty'],true))continue; // preserve pending/unknown exact key
+            $wide=top500_gap_wide_window($plan['date_from'],$plan['date_to'],$singleHistory[$id]??[],$hints[$id]??[],$now,$standalone[$id]??[]);
+            if($wide===null)continue; // no new scope; legacy queue remains authoritative
+            $from=$wide['from'];$to=$wide['to'];$country=$target['country_id'];
+            $best[$id]=array_replace($target,['target_key'=>"single:$id:1:$country:$from:$to",'date_from'=>$from,'date_to'=>$to,'month'=>substr($from,0,7)]);
         }
     }
     $queue=v2_top500_monthly_queue(array_values($best),array_values($seen),$now);
@@ -510,28 +542,38 @@ function top500_with_singles(array $groups, array $singles, int $budget,bool $ad
     return array_slice($groups,0,$budget);
 }
 
-function top500_single_rows(array $target, array $rows): array
+/** Optional first-rejection counters describe actual returned data, not market availability.
+ * Exact selection is unchanged; never emit payloads, price rows or supplier tokens. */
+function top500_single_rows(array $target, array $rows, ?array &$audit=null): array
 {
-    $result=[];
+    $result=[];$count=static function(string $key)use(&$audit):void{if($audit!==null)$audit[$key]=($audit[$key]??0)+1;};
     foreach ($rows as $hotel) {
-        if (!is_array($hotel) || !v2_top500_target_accepts_hotel($target,$hotel)) continue;
-        $tours=[];
-        foreach (is_array($hotel['tours']??null) ? $hotel['tours'] : [] as $tour) {
-            if (!is_array($tour)) continue;
+        if (!is_array($hotel)) {$count('invalid_hotel_row');continue;}
+        if (!v2_top500_target_accepts_hotel($target,$hotel)) {$count('hotel_scope_mismatch');continue;}
+        $count('matching_hotel_rows');$tours=[];
+        $rawTours=is_array($hotel['tours']??null)?$hotel['tours']:[];
+        if(!$rawTours)$count('hotel_without_tours');
+        foreach ($rawTours as $tour) {
+            $count('raw_tours');
+            if (!is_array($tour)) {$count('invalid_tour_row');continue;}
             $date=v2_price_observer_date($tour['date']??null)?->format('Y-m-d');
             $nights=filter_var($tour['nights']??null,FILTER_VALIDATE_INT);
-            if (!$date || $date<$target['date_from'] || $date>$target['date_to'] || $nights<5 || $nights>14
-                || filter_var($tour['adults']??2,FILTER_VALIDATE_INT)!==2
-                || !in_array($tour['childs']??0,[0,'0',[]],true)
-                || ($tour['currency']??'RUB')!=='RUB' || !is_numeric($tour['price']??null) || $tour['price']<=0
-                || !in_array(v2_price_observer_id($tour['meal']??null),[2,3,4,5,7,9],true)
-                || trim((string)($tour['id']??$tour['tourId']??''))===''
-                || trim((string)($tour['roomType']??''))==='') continue;
-            $tours[]=$tour;
+            if (!$date || $date<$target['date_from'] || $date>$target['date_to']) {$count('date_outside');continue;}
+            if ($nights<5 || $nights>14) {$count('duration');continue;}
+            if (filter_var($tour['adults']??2,FILTER_VALIDATE_INT)!==2 || !in_array($tour['childs']??0,[0,'0',[]],true)) {$count('party');continue;}
+            if (($tour['currency']??'RUB')!=='RUB' || !is_numeric($tour['price']??null) || $tour['price']<=0) {$count('currency_price');continue;}
+            if (!in_array(v2_price_observer_id($tour['meal']??null),[2,3,4,5,7,9],true)) {$count('meal');continue;}
+            if (trim((string)($tour['id']??$tour['tourId']??''))==='') {$count('tour_identity');continue;}
+            if (trim((string)($tour['roomType']??''))==='') {$count('room');continue;}
+            $tours[]=$tour;$count('accepted_tours');
         }
-        if ($tours) $result[]=array_replace($hotel,['tours'=>$tours]);
+        if ($tours) {$result[]=array_replace($hotel,['tours'=>$tours]);$count('accepted_hotel_rows');}
     }
     return $result;
+}
+function top500_gap_returned_ids(array $rows,array $wanted):array{
+ $seen=[];foreach($rows as $h){if(!is_array($h))continue;$id=$h['id']??null;if(is_array($id))$id=$id['id']??null;$id=filter_var($id,FILTER_VALIDATE_INT);if($id!==false&&$id>0&&isset($wanted[$id]))$seen[$id]=true;}
+ $ids=array_map('intval',array_keys($seen));sort($ids,SORT_NUMERIC);return $ids;
 }
 
 /** Bounded one-shot annual scout pilot. Exact selected sample and dates are
@@ -895,6 +937,7 @@ try {
             $onlyMonth, $onlyCountry, $missingPrices, $publicationPriority, $feedGaps ? [1 => $feedGaps] : [],
         );
     }
+    $focusAllocation=null;$gapAttemptEvidence=[];
     $singles=[];
     if ($singleMode) {
         $adaptiveSingles=$runtimePrice!==null&&$priceMode==='adaptive';
@@ -907,13 +950,13 @@ try {
         $scoutCount=count(array_filter($passTargets,static fn($t)=>top500_scout_key((string)$t['target_key'])));
         if($scoutCount)echo 'TOP500_SCOUT_PILOT '.json_encode(['starts'=>$scoutCount,'budget'=>$budget,'nights'=>7],JSON_THROW_ON_ERROR)."\n";
         if(!$scoutCount&&($cfg=top500_reference_read())!==null){
-            $focusModule='/var/www/anytoour/data/hotel-price-monitor/top500-price-annual-focus-v1.php';
-            if(realpath($focusModule)===$focusModule&&!is_link($focusModule)&&is_file($focusModule)&&hash_file('sha256',$focusModule)==='dc2692038155327e37df164edce8471e3bf18769dd5941db0de29fcaa4e91f7d'){
+            $focusModule='/var/www/anytoour/data/hotel-price-monitor/top500-price-annual-focus-shadow-v1.php';
+            if(realpath($focusModule)===$focusModule&&!is_link($focusModule)&&is_file($focusModule)&&hash_file('sha256',$focusModule)==='eedaea38455af6c9af262253536a6b722fed0538a42ef1c400d78a0654799efb'){
                 try{require_once $focusModule;$cfg=annual_optional_calendar($cfg,annual_optional_read('/var/www/anytoour/data/hotel-price-monitor/annual-reference-calendar-v1.json',8192),$now);}catch(Throwable $e){fwrite(STDERR,"TOP500_CALENDAR_HINT_UNAVAILABLE\n");}
             }
             try{[$passTargets,$referenceMeta]=top500_reference_insert($passTargets,$plan,$catalogue,top500_reference_attempts($pdo),$cfg,$now,$budget);echo 'TOP500_REFERENCE '.json_encode($referenceMeta,JSON_THROW_ON_ERROR)."\n";}catch(Throwable $e){fwrite(STDERR,"TOP500_REFERENCE_UNAVAILABLE\n");}
             if(function_exists('annual_focus_collector')){
-                try{$focus=v2_top500_price_bounded_read($pdo,fn()=>annual_focus_collector($pdo,$passTargets,$plan,$catalogue,$executionTargets,$catalogueGaps,$cfg,$now,$budget));$passTargets=$focus['targets'];unset($focus['targets']);echo 'TOP500_ANNUAL_FOCUS '.json_encode($focus,JSON_THROW_ON_ERROR)."\n";}catch(Throwable $e){fwrite(STDERR,"TOP500_ANNUAL_FOCUS_UNAVAILABLE\n");}
+                try{$focus=v2_top500_price_bounded_read($pdo,fn()=>annual_focus_collector($pdo,$passTargets,$plan,$catalogue,$executionTargets,$catalogueGaps,$cfg,$now,$budget));$passTargets=$focus['targets'];$focusAllocation=$focus['allocation']??null;unset($focus['targets']);echo 'TOP500_ANNUAL_FOCUS '.json_encode($focus,JSON_THROW_ON_ERROR)."\n";}catch(Throwable $e){fwrite(STDERR,"TOP500_ANNUAL_FOCUS_UNAVAILABLE\n");}
             }
         }
     }
@@ -983,8 +1026,14 @@ try {
             // Persist them now, but do not label the target complete or empty.
             $rows=top500_daily_fetch_results($searchId);
             if(!$complete)$partial++;
+            $gapWanted=array_intersect_key($catalogueGaps??[],array_flip($target['hotel_ids']??[]));
+            $gapAudit=null;$singleAudit=null;
+            if($gapWanted&&count($gapAttemptEvidence??[])<100&&$target['departure_id']===1&&$target['criterion']==='hotel_batch'){
+                $gapAudit=['key'=>$target['target_key'],'search_id'=>$searchId,'country_id'=>$target['country_id'],'from'=>$target['date_from'],'to'=>$target['date_to'],'requested_gap_ids'=>array_map('intval',array_keys($gapWanted)),'raw_hotel_rows'=>count($rows),'raw_returned_gap_ids'=>top500_gap_returned_ids($rows,$gapWanted),'complete'=>$complete];
+                if(str_starts_with($target['target_key'],'single:'))$singleAudit=[];
+            }
             $remainingTours=50000;
-            if (str_starts_with($target['target_key'],'single:')) $rows=top500_single_rows($target,$rows);
+            if (str_starts_with($target['target_key'],'single:')) $rows=top500_single_rows($target,$rows,$singleAudit);
             if(top500_scout_key($target['target_key'])) {
                 $returned=count($rows);$rows=top500_single_rows($target,$rows);
                 foreach($rows as &$h)$h['tours']=array_values(array_filter($h['tours'],static fn($t)=>(int)($t['nights']??0)===7&&(!isset($target['_scout_price_from'])||(float)($t['price']??0)>=$target['_scout_price_from'])));unset($h);
@@ -992,9 +1041,11 @@ try {
                 echo 'TOP500_SCOUT_RESULT '.json_encode(['key'=>$target['target_key'],'search_id'=>$searchId,'complete'=>$complete,'provider_hotel_rows'=>$returned,'valid_hotel_rows'=>count($rows)],JSON_THROW_ON_ERROR)."\n";
             }
             $outcomes=v2_top500_execution_outcomes($target,$rows,$complete);
+            $trustedGap=[];
             foreach($outcomes as $outcome){
                 $member=$outcome['target'];$key=$member['target_key'];$trusted=$outcome['rows'];
                 $memberRows[$key]=count($trusted);
+                if($gapAudit!==null)foreach(top500_gap_returned_ids($trusted,$gapWanted) as $hotel)$trustedGap[$hotel]=true;
                 // Disjoint member hotel sets: each returned hotel is observed once.
                 // Retain the total per-search 50,000-tour write envelope.
                 if($trusted!==[]&&$remainingTours>0){
@@ -1003,6 +1054,7 @@ try {
                     $remainingTours-=max(0,(int)($observed['seen']??0));
                 }
             }
+            if($gapAudit!==null){$accepted=array_map('intval',array_keys($trustedGap));sort($accepted,SORT_NUMERIC);$gapAudit['trusted_gap_ids']=$accepted;$gapAudit['persisted_observations_total']=array_sum($memberWritten);$gapAudit['single_filter']=$singleAudit;$gapAttemptEvidence[]=$gapAudit;}
         }catch(Throwable $e){
             foreach($attemptIds as $key=>$attemptId)top500_daily_attempt_finish($pdo,$attemptId,'failure',$searchId,$memberRows[$key],$memberWritten[$key],$e->getMessage());
             $failed++;
@@ -1033,6 +1085,6 @@ try {
             'due_physical_requests'=>count($exact['targets']),'receipt_read_uncertain'=>$uncertain,
             'lanes_actual'=>$laneActual],JSON_THROW_ON_ERROR)."\n";
     }
-    echo 'TOP500_MONTHLY_DONE '.json_encode(['processed'=>$processed,'logical_processed'=>$logicalProcessed,'page_gap_processed'=>$gapProcessed,'failed'=>$failed,'partial'=>$partial,'observations_written'=>$writtenTotal,'fresh_targets'=>$after['fresh'],'pending_targets'=>$after['pending'],'complete'=>$after['pending']===0,'months'=>$after['months']],JSON_UNESCAPED_SLASHES)."\n";
+    echo 'TOP500_MONTHLY_DONE '.json_encode(['processed'=>$processed,'logical_processed'=>$logicalProcessed,'page_gap_processed'=>$gapProcessed,'failed'=>$failed,'partial'=>$partial,'observations_written'=>$writtenTotal,'fresh_targets'=>$after['fresh'],'pending_targets'=>$after['pending'],'complete'=>$after['pending']===0,'months'=>$after['months'],'focus_allocation'=>$focusAllocation,'gap_attempt_evidence'=>$gapAttemptEvidence],JSON_UNESCAPED_SLASHES)."\n";
 }finally{$pdo->query("SELECT RELEASE_LOCK('anytour_top500_monthly_v1')");}
 if($failed>0)exit(2);

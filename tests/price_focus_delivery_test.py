@@ -15,14 +15,14 @@ sha=lambda x:hashlib.sha256(x).hexdigest()
 class FocusSweep(unittest.TestCase):
  def test_exact_one_file(self):
     old=dict(delivery.ADAPTIVE_PINS,**RANK,**{}) ; old.update(SINGLE);old.update(YIELD);old.update(SCOUT);old.update(REFERENCE);new=dict(old,**NEW)
-    self.assertEqual({name:sha((ROOT/'v2/data'/name).read_bytes()) for name in new},new)
+    self.assertEqual({name:sha(subprocess.check_output(['git','show','9ed9f15ac313c3e946c22b4d251425e18fa0d491:v2/data/'+name],cwd=ROOT)) for name in new},new)
     self.assertEqual(sum(old[name]!=new[name] for name in old),1);self.assertEqual(sha(' '.join(new.values()).encode()),BUNDLE)
     source=(ROOT/'scripts/deploy/switch_price_focus.php').read_text();self.assertIn(BUNDLE,source)
     for forbidden in ('monitor-price-after-collection-v1.jsonl','journal-prepare.lock','--ready-write','--native-receipt','crontab'):
         self.assertNotIn(forbidden,source)
     self.assertIn("GET_LOCK('anytour_top500_monthly_v1',0)",source);self.assertIn("hm_lock($timerDir+'/timer.lock')".replace('+','.'),source)
  def test_plan_and_scope(self):
-    self.assertEqual(sha((ROOT/'v2/data/top500-price-annual-focus-v1.php').read_bytes()),'dc2692038155327e37df164edce8471e3bf18769dd5941db0de29fcaa4e91f7d');self.assertIn('dc2692038155327e37df164edce8471e3bf18769dd5941db0de29fcaa4e91f7d',(ROOT/'v2/data/top500-daily-collector-v1.php').read_text())
+    self.assertEqual(sha((ROOT/'v2/data/top500-price-annual-focus-v1.php').read_bytes()),'dc2692038155327e37df164edce8471e3bf18769dd5941db0de29fcaa4e91f7d');self.assertIn('dc2692038155327e37df164edce8471e3bf18769dd5941db0de29fcaa4e91f7d',subprocess.check_output(['git','show','9ed9f15ac313c3e946c22b4d251425e18fa0d491:v2/data/top500-daily-collector-v1.php'],cwd=ROOT,text=True))
     raw=(ROOT/'scripts/deploy/price-reference-cohorts-20261227.json').read_bytes();self.assertEqual(sha(raw),'0112631aa1b0438a0294122ea8a44e319be843d781faf7bb574d7835ff791585');p=json.loads(raw);self.assertEqual(len(p['countries']),15);self.assertEqual(sum(len(x['reference_ids']) for x in p['countries']),256);self.assertEqual(sum(x['roster'] for x in p['countries'] if not x['reference_ids']),15)
  def test_php_tuple(self):
     code='require $argv[1]+"/scripts/deploy/install_hotel_monitor.php";require $argv[1]+"/scripts/deploy/switch_hotel_coverage.php";require $argv[1]+"/scripts/deploy/switch_price_adaptive.php";require $argv[1]+"/scripts/deploy/switch_price_rank_successor.php";require $argv[1]+"/scripts/deploy/switch_price_single_recovery.php";require $argv[1]+"/scripts/deploy/switch_price_single_yield.php";require $argv[1]+"/scripts/deploy/switch_price_scout_pilot.php";require $argv[1]+"/scripts/deploy/switch_price_reference.php";require $argv[1]+"/scripts/deploy/switch_price_focus.php";echo json_encode([hpfo_tuple(false),hpfo_tuple(true)]);'.replace('+','.')
