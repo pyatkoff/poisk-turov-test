@@ -218,3 +218,38 @@ $g=$cfg['groups'][0];$scope=['date_from'=>$g['from'],'date_to'=>$g['to'],'target
 $probe=['id'=>1,'target_key'=>$trials[1]['target_key'],'criterion'=>'hotel_batch','departure_id'=>1,'country_id'=>$g['country_id'],'hotel_ids_json'=>json_encode($g['scout_ids']),'date_from'=>$g['from'],'date_to'=>$g['to'],'nights_from'=>7,'nights_to'=>7,'status'=>'success','started_epoch'=>$pilotNow-60,'finished_epoch'=>$pilotNow-1];
 apcheck(v2_top500_price21_plan($scope,[$probe],[],$pilotNow)===v2_top500_price21_plan($scope,[],[],$pilotNow),'7-night success never closes ordinary 5–14 fresh cells');
 echo "PRICE_ANNUAL_SCOUT_FIXTURE_OK 24 equal-arm starts within 100; exact marker; 7n separate from full coverage; no replay\n";
+
+$refFixture=['version'=>'20261227-v1','anchor'=>'2026-12-28','end'=>'2027-12-27','countries'=>[['id'=>1,'reference_ids'=>range(1,30)],['id'=>2,'reference_ids'=>[]]]];
+$refRoutes=[1=>array_fill_keys(range(1,50),true),2=>array_fill_keys([101,102],true)];$now=strtotime('2026-12-27T13:00:00Z');
+$w=price_reference_windows($refFixture['anchor'],$refFixture['end'],'2026-12-28');apcheck(count($w)===18&&$w[0]['from']==='2026-12-28'&&$w[0]['to']==='2027-01-17'&&$w[17]['to']==='2027-12-27','full-year');
+$plan=price_reference_plan($refFixture,$refRoutes,[],'2026-12-28',$now,100);apcheck(count($plan['targets'])===18&&$plan['coverage']['total']===36&&$plan['targets'][0]['country_id']===1&&$plan['targets'][1]['country_id']===2&&$plan['targets'][1]['hotel_ids']===[101,102],'capacity-roundrobin');
+$pilot=['id'=>9,'target_key'=>'monthly:scout7:annual-country-20261227-v1:1:2026-12-28:2027-01-17:cheap30','country_id'=>1,'departure_id'=>1,'date_from'=>'2026-12-28','date_to'=>'2027-01-17','nights_from'=>7,'nights_to'=>7,'hotel_ids_json'=>json_encode(range(1,30)),'status'=>'success','started_epoch'=>$now-600,'finished_epoch'=>$now-500];
+$q=price_reference_plan($refFixture,$refRoutes,[$pilot],'2026-12-28',$now,100);apcheck($q['coverage']['confirmed']===1&&$q['targets'][0]['country_id']===2,'reuse-exact-pilot');
+foreach(['nights_to'=>14,'hotel_ids_json'=>json_encode(range(2,31)),'date_to'=>'2027-01-16','status'=>'timeout'] as $k=>$v){$q=price_reference_plan($refFixture,$refRoutes,[array_replace($pilot,[$k=>$v])],'2026-12-28',$now,100);apcheck($q['coverage']['confirmed']===0&&$q['targets'][0]['country_id']===1,'wrong-pilot-not-covered-'.$k);}
+$target=$plan['targets'][0];$prior=$pilot;$prior['target_key']=$target['target_key'];$prior['status']='started';$prior['finished_epoch']=null;$q=price_reference_plan($refFixture,$refRoutes,[$prior],'2026-12-28',$now,100);apcheck($q['coverage']['active']===1&&$q['targets'][0]['country_id']===2,'no-duplicate-active');
+$prior['status']='timeout';$prior['started_epoch']=$now-3600;$q=price_reference_plan($refFixture,$refRoutes,[$prior],'2026-12-28',$now,100);apcheck($q['coverage']['retry']===1&&$q['targets'][0]['country_id']===2,'timeout-cooldown');
+$prior['status']='empty';$prior['finished_epoch']=$now-3500;$q=price_reference_plan($refFixture,$refRoutes,[$prior],'2026-12-28',$now,100);apcheck($q['coverage']['empty']===1&&$q['coverage']['confirmed']===1,'empty-is-observed-not-unavailable');
+$r=$refRoutes;unset($r[1][1]);$q=price_reference_plan($refFixture,$r,[],'2026-12-28',$now,18);apcheck($q['cohorts']===1&&isset($q['refused'][1])&&count($q['targets'])===18,'route-failure-isolation');
+$w=price_reference_windows($refFixture['anchor'],$refFixture['end'],'2026-12-30');apcheck($w[0]['from']==='2026-12-30'&&$w[0]['to']==='2027-01-17','no-past-dates');
+echo "PRICE_REFERENCE_PLANNER_OK\n";
+
+
+$refCfg=json_decode(file_get_contents(__DIR__.'/../scripts/deploy/price-reference-cohorts-20261227.json'),true,16,JSON_THROW_ON_ERROR);
+$refRoster=[];$refPlan=['targets'=>[]];$fallback=3000000;
+foreach($refCfg['countries'] as $g){$ids=$g['reference_ids'];if(!$ids){for($i=0;$i<$g['roster'];$i++)$ids[]=$fallback++;}$refRoster=array_merge($refRoster,$ids);$refPlan['targets'][]=['departure_id'=>1,'country_id'=>$g['id'],'hotel_ids'=>$ids];}
+$refRoster=array_values(array_unique($refRoster));while(count($refRoster)<1589)$refRoster[]=4000000+count($refRoster);
+[$refSelection,$refMeta]=top500_reference_insert($normal,$refPlan,$refRoster,[],$refCfg,$pilotNow,100);$refs=array_values(array_filter($refSelection,static fn($t)=>str_starts_with($t['target_key'],'monthly:scout7:annual-reference-')));
+apcheck(count($refSelection)===100&&count($refs)===18&&$refMeta['coverage']['total']===270,'annual reference exact 270 cells and 18 of 100');
+apcheck(!array_diff_key($fixed,array_flip(array_column($refSelection,'target_key'))),'reference retains all protected lanes');
+foreach($refs as $t){$rp=top500_scout_params($t);apcheck($rp['nightsFrom']===7&&$rp['nightsTo']===7&&count($rp['hotelIds'])<=30,'reference exact 7 nights and scoped IDs');}
+$dir=sys_get_temp_dir().'/annual-reference-marker-'.bin2hex(random_bytes(5));mkdir($dir,0700);$path=$dir.'/marker';copy(__DIR__.'/../scripts/deploy/price-reference-cohorts-20261227.json',$path);chmod($path,0600);
+try{apcheck(top500_reference_read($path)===$refCfg,'reference exact private marker');file_put_contents($path,'{}');apcheck(top500_reference_read($path)===null,'reference marker tamper refused');}finally{unlink($path);rmdir($dir);}
+$calendarFixture=$refFixture;$calendarFixture['calendar']=['departure_id'=>1,'anchor'=>$refFixture['anchor'],'end'=>$refFixture['end'],'window_days'=>21,'as_of'=>gmdate('c',$now-10),'expires_at'=>gmdate('c',$now+1000),'windows'=>[1=>array_fill(0,18,0),2=>array_fill(0,18,8)]];
+$refCalendar=price_reference_plan($calendarFixture,$refRoutes,[],'2026-12-28',$now,6);apcheck(count($refCalendar['targets'])===6&&$refCalendar['hint_allocated']['empty_hint']===1&&$refCalendar['hint_allocated']['has_dates']===5,'calendar soft reserve, no hard exclusion');
+$stale=price_reference_plan($calendarFixture,$refRoutes,[],'2026-12-28',$now+2000,6);apcheck($stale['hint_allocated']['unknown']===6&&$stale['coverage']['total']===36,'stale calendar neutral and full scope retained');
+$holdCfg=$refFixture;$holdCfg['heldout']=[['country_id'=>1,'favorable_date'=>'2027-01-04','same_weekday_control'=>'2027-01-11','scope'=>range(31,60)],['country_id'=>2,'favorable_date'=>'2027-01-04','same_weekday_control'=>'2027-01-11','scope'=>range(201,230)],['country_id'=>3,'favorable_date'=>'2027-01-04','same_weekday_control'=>'2027-01-11','scope'=>range(301,330)]];
+$holdRoutes=[1=>array_fill_keys(range(1,60),true),2=>array_fill_keys(range(101,130),true)];$held=top500_heldout_targets($holdCfg,$holdRoutes,[],[],'2026-12-28',2);apcheck(count($held)===2&&$held[0]['hotel_ids']===$held[1]['hotel_ids']&&$held[0]['date_from']===$held[0]['date_to']&&$held[1]['date_from']!==$held[0]['date_from'],'matched same-weekday pair replaces only two slots');
+apcheck(top500_heldout_targets($holdCfg,$holdRoutes,[['target_key'=>$held[0]['target_key']]],[],'2026-12-28',2)===[],'one attempted arm cannot be replayed or create an unpaired control');
+apcheck(top500_heldout_targets($holdCfg,$holdRoutes,[],[],'2026-12-28',1)===[],'insufficient budget cannot split pair');
+apcheck(top500_heldout_targets($holdCfg,$holdRoutes,[],[['country_id'=>1,'date_from'=>'2027-01-04','date_to'=>'2027-01-04']],'2026-12-28',2)===[],'retained overlap suppresses whole validation pair');
+echo "PRICE_REFERENCE_NATIVE_SMOKE_OK\n";

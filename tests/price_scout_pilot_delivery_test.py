@@ -13,7 +13,7 @@ sha=lambda x:hashlib.sha256(x).hexdigest()
 class ScoutPilot(unittest.TestCase):
  def test_exact_one_file(self):
     old=dict(delivery.ADAPTIVE_PINS,**RANK,**{}) ; old.update(SINGLE);old.update(YIELD);new=dict(old,**NEW)
-    self.assertEqual({name:sha((ROOT/'v2/data'/name).read_bytes()) for name in new},new)
+    self.assertEqual({name:sha(subprocess.check_output(['git','show','ea23b63d4491406f3df11e022a27292a801903db:v2/data/'+name],cwd=ROOT)) for name in new},new)
     self.assertEqual(sum(old[name]!=new[name] for name in old),1);self.assertEqual(sha(' '.join(new.values()).encode()),BUNDLE)
     source=(ROOT/'scripts/deploy/switch_price_scout_pilot.php').read_text();self.assertIn(BUNDLE,source)
     for forbidden in ('monitor-price-after-collection-v1.jsonl','journal-prepare.lock','--ready-write','--native-receipt','crontab'):

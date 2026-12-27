@@ -26,6 +26,9 @@ on:
       - 'tests/price_single_yield_delivery_test.py'
       - 'scripts/deploy/switch_price_scout_pilot.php'
       - 'tests/price_scout_pilot_delivery_test.py'
+      - 'scripts/deploy/switch_price_reference.php'
+      - 'tests/price_reference_delivery_test.py'
+      - 'scripts/deploy/price-reference-cohorts-20261227.json'
       - 'scripts/deploy/price-scout-pilot-plan-20261227.json'
       - 'v2/data/top500-price*.php'
       - 'scripts/deploy/read_hotel_window.php'
@@ -123,7 +126,10 @@ jobs:
           git cat-file -e 333d4dbab3c85e98644842b7411f6f1ea4ada52a^{commit} 2>/dev/null || git fetch --no-tags --depth=1 origin 333d4dbab3c85e98644842b7411f6f1ea4ada52a
           python3 tests/price_single_yield_delivery_test.py
           php -l scripts/deploy/switch_price_scout_pilot.php
+          git cat-file -e ea23b63d4491406f3df11e022a27292a801903db^{commit} 2>/dev/null || git fetch --no-tags --depth=1 origin ea23b63d4491406f3df11e022a27292a801903db
           python3 tests/price_scout_pilot_delivery_test.py
+          php -l scripts/deploy/switch_price_reference.php
+          python3 tests/price_reference_delivery_test.py
 
   bootstrap-data:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
@@ -214,7 +220,10 @@ jobs:
           git cat-file -e 333d4dbab3c85e98644842b7411f6f1ea4ada52a^{commit} 2>/dev/null || git fetch --no-tags --depth=1 origin 333d4dbab3c85e98644842b7411f6f1ea4ada52a
           python3 tests/price_single_yield_delivery_test.py
           php -l scripts/deploy/switch_price_scout_pilot.php
+          git cat-file -e ea23b63d4491406f3df11e022a27292a801903db^{commit} 2>/dev/null || git fetch --no-tags --depth=1 origin ea23b63d4491406f3df11e022a27292a801903db
           python3 tests/price_scout_pilot_delivery_test.py
+          php -l scripts/deploy/switch_price_reference.php
+          python3 tests/price_reference_delivery_test.py
           php tests/top500-monthly-plan-smoke.php
           php tests/top500-monthly-execution-smoke.php
 
