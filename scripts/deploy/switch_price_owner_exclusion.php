@@ -1,7 +1,7 @@
 <?php
 /** Exact owner-approved inactive monitoring exclusion successor; existing private focus module is read-only. */
-const HPOE_NEW=['top500-daily-collector-v1.php'=>'7fde932633ec15f2bc6c3304d9c89f94a5d7b6e83814e4ff1cb342ac289f9798'];
-const HPOE_BUNDLE='abe9e0c193bd38550598bd987c5080eab9554829b00dad58eee373bc2f5dd191';
+const HPOE_NEW=['top500-daily-collector-v1.php'=>'d0c7acab5c07e03f6aa824465d00c65eef7f6711ca8c5c20dc03234895557ad4'];
+const HPOE_BUNDLE='543b6f872afcb01a0d93df21b8ec3599904bf5559f75965c65a41fd0fbb4fe20';
 function hpoe_tuple(bool $successor):array{return $successor?array_replace(hppe_tuple(true),HPOE_NEW):hppe_tuple(true);}
 function hpoe_dependencies(string $data,string $private,int $uid,bool $successor):void{
  foreach(HM_DEPS+HCOV_DEPS as $name=>$digest){if(isset(HPA_OLD[$name]))continue;hm_check(hm_dependency_matches($name,$digest,hm_hash($data.'/'.$name)),'rank_dependency_changed');}

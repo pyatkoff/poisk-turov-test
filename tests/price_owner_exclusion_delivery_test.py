@@ -14,8 +14,8 @@ SHADOW={'top500-daily-collector-v1.php':'6c74bdc869ceb3187abb33fdf0dc14f370a1381
 GAPHINT={'top500-daily-collector-v1.php':'9e253d65b3a0185128f773dd7545d2bf18de850b9aef976319bd02660d32725b'}
 ADJACENT={'top500-daily-collector-v1.php':'ea70217177c93a002c6f2c9d0bb42dca60d3fdc4a60171eef6c274e9a3eb77d3'}
 PREEXPIRY={'top500-daily-collector-v1.php':'c570423d7b2523fac6c5964a16f2038f717f548dcc20dc639df1ef7171f50394'}
-NEW={'top500-daily-collector-v1.php':'7fde932633ec15f2bc6c3304d9c89f94a5d7b6e83814e4ff1cb342ac289f9798'}
-BUNDLE='abe9e0c193bd38550598bd987c5080eab9554829b00dad58eee373bc2f5dd191'
+NEW={'top500-daily-collector-v1.php':'d0c7acab5c07e03f6aa824465d00c65eef7f6711ca8c5c20dc03234895557ad4'}
+BUNDLE='543b6f872afcb01a0d93df21b8ec3599904bf5559f75965c65a41fd0fbb4fe20'
 sha=lambda x:hashlib.sha256(x).hexdigest()
 class OwnerExclusion(unittest.TestCase):
  def test_exact_one_file(self):

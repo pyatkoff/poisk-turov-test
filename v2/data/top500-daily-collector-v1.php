@@ -176,7 +176,6 @@ function top500_calendar(PDO $pdo, int $months, int $departureId, bool $preview 
     $plan=v2_top500_monthly_plan($topOnly,$hotelRows,$departureRows,$today,$months,$departureId,true);
     $plan=v2_append_published_hotel_monthly_plan($plan,$hotelRows,$departureRows,$today,$months,$departureId,true);
     $plan=top500_append_telegram($plan,$additional,$hotelRows,$departureRows,$today,$months);
-    if($departureId===1)$plan=top500_exclude_plan($plan,top500_excluded_ids());
     return [$plan,$departureRows,$catalogue];
 }
 
@@ -1037,6 +1036,7 @@ try {
         }
     }
     [$plan,$departureRows,$catalogue]=top500_calendar($pdo,$months,$departureId);
+    $plan=top500_exclude_plan($plan,top500_excluded_ids());
     if(isset($plan['published_hotels']))echo 'PUBLISHED_HOTEL_MONITOR '.json_encode($plan['published_hotels'],JSON_UNESCAPED_SLASHES)."\n";
     if($onlyMonth!==''&&!in_array($onlyMonth,$plan['months'],true))throw new InvalidArgumentException('target month outside horizon');
     $allAttempts=top500_monthly_attempts($pdo);$attempts=array_values(array_filter($allAttempts,static fn($a)=>!top500_scout_key((string)($a['target_key']??''))));$now=(int)$pdo->query('SELECT UNIX_TIMESTAMP()')->fetchColumn();
@@ -1162,7 +1162,7 @@ try {
     // Final admission guard: never start or continue a scope containing an excluded ID.
     // Do not repack an already retained search or assign false coverage.
     $beforeExclusion=count($passTargets);
-    if($departureId===1)$passTargets=array_values(array_filter($passTargets,static fn($t)=>!top500_excluded_target($t,top500_excluded_ids())));
+    $passTargets=array_values(array_filter($passTargets,static fn($t)=>!top500_excluded_target($t,top500_excluded_ids())));
     echo 'TOP500_OWNER_EXCLUSION '.json_encode(['excluded'=>count(top500_excluded_ids()),'catalogue_active'=>count($activeCatalogue),'guard_dropped'=>$beforeExclusion-count($passTargets),'list_sha256'=>hash('sha256',json_encode(top500_excluded_ids(),JSON_THROW_ON_ERROR))],JSON_THROW_ON_ERROR)."\n";
     $selectedFeedGaps = [];
     if ($feedGaps) {
