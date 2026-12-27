@@ -3,7 +3,7 @@ on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
     paths: ['.github/workflows/price-native-observer-2115.yml']
-  # HOT and PRICE cron are independent; no observer self-trigger.
+  # Independent clocks.
   workflow_run:
     workflows: ['Build AnyTour hot inventory']
     branches: [main]
@@ -36,7 +36,7 @@ jobs:
             [[ "$GITHUB_REPOSITORY" = "$repo" && "$GITHUB_REF" = refs/heads/main &&
                "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_RUN_ATTEMPT" = 1 &&
                "$GITHUB_ACTOR" = pyatkoff && "$GITHUB_TRIGGERING_ACTOR" = pyatkoff ]]
-            # A manual, replayed or foreign run must stop before any credential is loaded.
+            # Reject unapproved runs.
             read -r origin finished < <(jq -er --arg head "$GITHUB_SHA" --arg repo "$repo" '
               select(.action == "completed") | .workflow_run
               | select(.workflow_id == 346423759 and .event == "schedule" and .run_attempt == 1
@@ -144,6 +144,7 @@ jobs:
                   'top500-price-adaptive-v1.php'=>'bb241fd793d1dcf676eef41ac7b2028b2924c112f7079641cf6d98679f96839f',
                   'top500-daily-collector-v1.php'=>'429ac708d5ae697965564d5eb2862fed46ecdfc84709832695577b552cb3060d',
               ]);
+              if($collector==='eb081816522131ecf5622537640bd349b29f3c1779091163a793f5ae250a8796')$rank['top500-daily-collector-v1.php']=$collector;
               if($collector===$rank['top500-daily-collector-v1.php'])$adaptive=$rank;
               // PRICE_RANK_SUCCESSOR_END
               $old = '86ec5596b6d8335c8dd5e4071735651f8229bff28ce913683a737cf58a26e079';
@@ -331,8 +332,8 @@ jobs:
           PHP
           }
           if [[ "$GITHUB_EVENT_NAME" = push ]]; then observe_slot "$FIRST_SLOT"; exit; fi
-          # Only a recent check or verified timer coverage can advance the clock.
-          # Never start a collector or reuse a receipt from an earlier slot.
+          # Verified ticks only.
+          # No collector start or replay.
           for offset in 0 900 1800 2700; do
             due=$(( FIRST_SLOT + offset ))
             now=$(date -u +%s)

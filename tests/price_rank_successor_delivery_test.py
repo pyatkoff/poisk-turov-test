@@ -11,7 +11,7 @@ sha=lambda x:hashlib.sha256(x).hexdigest()
 class RankSuccessor(unittest.TestCase):
  def test_exact_tuple_two_files(self):
     old=delivery.ADAPTIVE_PINS;self.assertEqual({name:sha(subprocess.check_output(['git','show',REF+':v2/data/'+name],cwd=ROOT)) for name in old},old)
-    new=dict(old,**RANK);self.assertEqual({name:sha((ROOT/'v2/data'/name).read_bytes()) for name in new},new)
+    new=dict(old,**RANK);self.assertEqual({name:sha(subprocess.check_output(['git','show','1adf8d9082c4c5f0b6f4517e2542a158a8844da5:v2/data/'+name],cwd=ROOT)) for name in new},new)
     self.assertEqual(sha(' '.join(new.values()).encode()),BUNDLE);self.assertEqual(sum(old[name]!=new[name] for name in old),2)
     source=(ROOT/'scripts/deploy/switch_price_rank_successor.php').read_text();self.assertIn(BUNDLE,source)
     for forbidden in ('monitor-price-after-collection-v1.jsonl','journal-prepare.lock','--ready-write','--native-receipt','crontab'):

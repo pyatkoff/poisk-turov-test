@@ -147,3 +147,31 @@ apcheck(count($next)===8&&count(array_unique(array_column($next,'target_key')))=
 apcheck(str_contains($collectorSource,'$signals,$recovery,$attempts,$now)'), 'native caller supplies real DB clock');
 echo "PRICE_ADAPTIVE_NEAREST_GAPS_OK exact due mask, near missing before far, original budget
 ";
+
+// Completed group searches that omit the same missing hotels get individual
+// recovery slots from ordinary breadth only. A single or stale attempt is
+// never a justification to expand this lane.
+$singleGapStart=strpos($collectorSource,'function top500_repeated_group_gaps(');$singleGapEnd=strpos($collectorSource,'function top500_single_targets(',$singleGapStart);
+apcheck($singleGapStart!==false&&$singleGapEnd!==false,'single gap helper scope');eval(substr($collectorSource,$singleGapStart,$singleGapEnd-$singleGapStart));
+$clock=strtotime('2026-12-27T04:50:00Z');$miss=array_fill_keys(range(1,30),true);$attempts=[];
+foreach([101,102] as $sid)$attempts[]=['criterion'=>'hotel_batch','departure_id'=>1,'status'=>'success','search_id'=>$sid,'finished_epoch'=>$clock-300,'date_from'=>'2026-12-28','date_to'=>'2027-01-17','hotel_ids_json'=>json_encode(range(1,30))];
+$attempts[]=['criterion'=>'hotel_batch','departure_id'=>1,'status'=>'empty','search_id'=>103,'finished_epoch'=>$clock-200,'date_from'=>'2026-12-28','date_to'=>'2027-01-03','hotel_ids_json'=>'[1]'];
+$attempts[]=['criterion'=>'hotel_batch','departure_id'=>1,'status'=>'success','search_id'=>104,'finished_epoch'=>$clock-37*3600,'date_from'=>'2026-12-28','date_to'=>'2027-01-03','hotel_ids_json'=>'[2]'];
+$attempts[]=['criterion'=>'hotel_batch','departure_id'=>1,'status'=>'failure','search_id'=>105,'finished_epoch'=>$clock-60,'date_from'=>'2026-12-28','date_to'=>'2027-01-03','hotel_ids_json'=>'[3]'];
+$repeat=top500_repeated_group_gaps($miss,$attempts,$clock);apcheck(count($repeat)===29&&!isset($repeat[1])&&($repeat[2]??0)===2&&($repeat[3]??0)===2,'single reserve repeated exact omissions only');
+apcheck(top500_repeated_group_gaps($miss,[$attempts[0]],$clock)===[],'one group not enough');
+$g=[];$protected=[];$singlesForRecovery=[];
+for($i=0;$i<100;$i++){
+    $t=apt(1000+$i);$t['_adaptive_lane']=$i<5?'retained':($i<25?'recovery':($i<50?'depth':($i<65?'monitor':'breadth')));
+    if($i<5)$t['resume_search_id']=2000+$i;
+    if($i<65)$protected[$t['target_key']]=true;$g[]=$t;
+}
+for($i=0;$i<20;$i++){$t=apt(2000+$i);$t['target_key']='single:fixture:'.$i;$t['hotel_ids']=[$i+1];$singlesForRecovery[]=$t;}
+apcheck(top500_adaptive_single_limit(100,$g,$repeat)===20,'twenty singles within normal breadth budget');
+apcheck(top500_adaptive_single_limit(100,$g,[])===10,'unchanged normal single quota');
+apcheck(top500_adaptive_single_limit(100,array_slice($g,0,65),$repeat)===20,'spare budget may be used');
+$fullProtected=array_map(static fn($v)=>array_replace($v,['_adaptive_lane'=>'monitor']),$g);apcheck(top500_adaptive_single_limit(100,$fullProtected,$repeat)===0,'no replacement of fixed monitor work');
+$finalRecovery=top500_with_singles($g,$singlesForRecovery,100,true);$keys=array_fill_keys(array_column($finalRecovery,'target_key'),true);
+apcheck(count($finalRecovery)===100&&!array_diff_key($protected,$keys)&&count(array_filter($finalRecovery,static fn($t)=>str_starts_with($t['target_key'],'single:fixture:')))===20,'fixed lanes retained within equal budget');
+$noRoom=top500_with_singles($fullProtected,$singlesForRecovery,100,true);apcheck($noRoom===$fullProtected,'fixed work is not truncated');
+echo "PRICE_SINGLE_RECOVERY_FIXTURE_OK 100 budget, repeated groups only, up to 20 singles, fixed lanes preserved\n";
