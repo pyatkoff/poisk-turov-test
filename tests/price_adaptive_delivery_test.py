@@ -120,7 +120,7 @@ try{
             source=source.replace('eb081816522131ecf5622537640bd349b29f3c1779091163a793f5ae250a8796',sha(b'single:top500-daily-collector-v1.php'))
             source=source.replace('fb3643a57bef78dfc921900abf2267646f62c0640f2dd3f1c23f8b29ce689573',sha(b'yield:top500-daily-collector-v1.php'))
             source=source.replace('f4b72414a7d7026417f10b7b4ef739706a81e1610d168efc4868abf99fe7dcfa',sha(b'scout:top500-daily-collector-v1.php'))
-            source=source.replace('5b453a6becd887b7e2e1bbef5cd068fff050d5dd0f30d5a2f1fd6e91be6620e6',sha(b'reference:top500-daily-collector-v1.php'))
+            source=source.replace('5e1c1eeceaea3535701fe7711a9d0033d795c3562e4a3028aac167386c9d2544',sha(b'reference:top500-daily-collector-v1.php'))
             script=path/'observer.php';script.write_text("<?php\nconst DATA = "+repr(str(data))+";\n"+source+"\nverifyInstalledFiles();\n")
             def verify(ok):
                 result=subprocess.run(['php',str(script)],capture_output=True)
