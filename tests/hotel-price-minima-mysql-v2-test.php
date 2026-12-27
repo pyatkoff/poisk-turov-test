@@ -107,3 +107,4 @@ yes(hpmSchedulePlan($priorCron.$cronEntry."\n",$cronEntry)===$priorCron.$cronEnt
 bad(fn()=>hpmSchedulePlan($priorCron."*/1 * * * * hotel-price-minima-v2 invalid\n",$cronEntry));
 bad(fn()=>hpmSchedulePlan($priorCron.$cronEntry."\n".$cronEntry."\n",$cronEntry));
 echo "PRICE_MINIMA_MYSQL_SHADOW_OK 34 checks, independent consumer ABI and snapshot, ready head, actual cutoff SQL\n";
+
