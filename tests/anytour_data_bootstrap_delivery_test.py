@@ -377,6 +377,17 @@ class BootstrapScopeTest(unittest.TestCase):
             self.assertEqual(list(data), files)
             self.assertEqual([item[0] for item in data.values()], hashes)
 
+    def test_stable_ready_reader_requires_exact_reviewed_install(self):
+        changed = sorted(scope.READY_READER_SPLIT_RELEASE)
+        result = scope.choose_scope('push', changed)
+        self.assertEqual(result['mode'], 'validate-only')
+        self.assertEqual(result['reason'], 'stable_ready_reader_requires_reviewed_install')
+        for mixed in (changed + ['v2/data/db-v1.php'], ['v2/data/hotel-price-minima-reader-v2.php']):
+            with self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push', mixed)
+        with self.assertRaises(scope.ScopeError):
+            scope.choose_scope('push', changed, ['v2/data/hotel-price-minima-reader-v2.php'])
+
     def test_price_vitrine_push_never_invokes_generic_schema(self):
         for changed in (sorted(scope.VITRINE_RELEASE),sorted(scope.VITRINE_FILES),['v2/data/hotel-price-minima-store-v2.php']):
             result=scope.choose_scope('push',changed)
