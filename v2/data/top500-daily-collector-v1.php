@@ -362,6 +362,31 @@ function top500_repeated_group_gaps(array $missing,array $attempts,int $now):arr
     $out=[];foreach($groups as $id=>$windows)if(count($windows)>=2&&!isset($singles[$id]))$out[$id]=count($windows);
     return $out;
 }
+/** Extra breadth is expensive: a recent group-only gap is not a new
+ * opportunity if the same hotel already had an individual empty week within
+ * the rolling seven days. Preserve a small exploration lane and prioritize
+ * verifiable historical Moscow date hints in the next 42 days. */
+function top500_single_recovery_evidence(array $missing,array $attempts,array $hints,int $now):array {
+    $today=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0);
+    $from=$today->modify('+1 day')->format('Y-m-d');$to=$today->modify('+42 days')->format('Y-m-d');
+    $seen=$hint=[];
+    foreach($attempts as $a){
+        if((int)($a['departure_id']??0)!==1||($a['criterion']??null)!=='hotel_batch'
+            ||!in_array($a['status']??null,['success','empty'],true)||(int)($a['search_id']??0)<1
+            ||(int)($a['finished_epoch']??0)<$now-7*86400||(int)($a['finished_epoch']??0)>$now
+            ||($a['date_from']??'')>$to||($a['date_to']??'')<$from)continue;
+        $ids=json_decode((string)($a['hotel_ids_json']??''),true);
+        if(!is_array($ids)||count($ids)!==1||!is_int($ids[0])||!isset($missing[$ids[0]]))continue;
+        $seen[$ids[0]]=true;
+    }
+    foreach($missing as $id=>$_)foreach($hints[$id]??[] as $date=>$at){
+        if($date>=$from&&$date<=$to&&is_string($at)&&$at!=='')$hint[$id]=true;
+    }
+    return ['searched'=>$seen,'near_hint'=>$hint];
+}
+function top500_high_yield_groups(array $repeat,array $evidence):array {
+    return array_filter($repeat,static fn($n,$id)=>!isset($evidence['searched'][$id])||isset($evidence['near_hint'][$id]),ARRAY_FILTER_USE_BOTH);
+}
 function top500_adaptive_single_limit(int $budget,array $groups,array $repeat):int {
     $base=intdiv($budget,10);if(!$base)return 0;
     $capacity=max(0,$budget-count($groups));
@@ -373,7 +398,9 @@ function top500_single_targets(array $plan, array $catalogue, array $missing, ar
     array $attempts, array $groups, int $now, int $budget, bool $resumeOnly=false,bool $adaptive=false): array
 {
     $repeat=$adaptive&&!$resumeOnly?top500_repeated_group_gaps($missing,$attempts,$now):[];
-    $limit=$adaptive&&!$resumeOnly?top500_adaptive_single_limit($budget,$groups,$repeat):intdiv($budget,10);
+    $evidence=$adaptive&&!$resumeOnly?top500_single_recovery_evidence($missing,$attempts,$hints,$now):['searched'=>[],'near_hint'=>[]];
+    $highYield=top500_high_yield_groups($repeat,$evidence);
+    $limit=$adaptive&&!$resumeOnly?top500_adaptive_single_limit($budget,$groups,$highYield):intdiv($budget,10);
     if (!$limit || !$catalogue) return [];
     $allowed=array_flip($catalogue);
     $last=$seen=$productive=$standalone=[];
@@ -422,7 +449,7 @@ function top500_single_targets(array $plan, array $catalogue, array $missing, ar
             // Refresh confirmed hits. Rotate completed misses to an untried week.
             // A group omission gets an actual single search in an untried near window,
             // retaining historical date hints and the original paired pilot.
-            if(isset($repeat[$id]))$rank=[$paired,$hit,$from<=$nearTo&&$to>=$plan['date_from'],!$previous,$signal,$full,
+            if($adaptive&&isset($missing[$id]))$rank=[$paired,$hit,$from<=$nearTo&&$to>=$plan['date_from'],!$previous,$signal,$full,
                 isset($productive[$group['target_key']]),-(int)str_replace('-','',$from)];
             else $rank=[$paired,$hit,!$previous,$signal,$full,isset($productive[$group['target_key']]),
                 $from>=$anchor,$from>=$anchor ? -(int)str_replace('-','',$from) : (int)str_replace('-','',$from)];
@@ -440,7 +467,7 @@ function top500_single_targets(array $plan, array $catalogue, array $missing, ar
         if ($target['resume_search_id']!==null) $resume[]=$item;
         elseif ($resumeOnly) continue;
         elseif (isset($missing[$id])) {
-            if($adaptive)$item[0]=[!$ranks[$id][0],!isset($repeat[$id]),-($repeat[$id]??0),(int)($last[$id]['started_epoch']??0),$id];
+            if($adaptive)$item[0]=[!$ranks[$id][0],!isset($evidence['near_hint'][$id]),isset($evidence['searched'][$id]),(int)($last[$id]['started_epoch']??0),-($repeat[$id]??0),$id];
             $gaps[]=$item;
         }
         elseif ($ranks[$id][1]) $refresh[]=$item;
