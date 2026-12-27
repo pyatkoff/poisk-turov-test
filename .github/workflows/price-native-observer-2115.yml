@@ -3,7 +3,7 @@ on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
     paths: ['.github/workflows/price-native-observer-2115.yml']
-  # The existing HOT cron is independent of PRICE. A PRICE run can never trigger its own observer.
+  # HOT and PRICE cron are independent; no observer self-trigger.
   workflow_run:
     workflows: ['Build AnyTour hot inventory']
     branches: [main]
