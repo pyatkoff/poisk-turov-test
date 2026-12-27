@@ -1,0 +1,121 @@
+name: PRICE install reviewed independent native writer clock
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-native-writer-install-20261227.yml']
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'b072b25be8df73dae5b1daf76aa439cf550c0644'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: '8f3306e8966aa420dfde678d5247e0a57b2f05f9'
+          persist-credentials: false
+      - name: Check merged native source and exact accepted CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=pyatkoff/poisk-turov-test
+          main=8f3306e8966aa420dfde678d5247e0a57b2f05f9
+          [[ "$(git rev-parse HEAD)" = "$main" ]]
+          [[ "$(gh api "repos/$repo/commits/main" --jq .sha)" = "$main" ]]
+          [[ "$(gh api "repos/$repo/pulls/5683" --jq .merged)" = true ]]
+          for run in 52098001160 52098001167; do
+            [[ "$(gh api "repos/$repo/actions/runs/$run" --jq '.head_sha+" "+.conclusion')" = "$main success" ]]
+          done
+      - name: Install only reviewed writer files and one native timer, never invoke it manually
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          cat > "$RUNNER_TEMP/native-install.py" <<'NATIVE_INSTALL'
+          import os, sys, stat, json, hashlib, subprocess, tempfile, shutil, base64, re
+          from pathlib import Path
+          from datetime import datetime, timezone
+          os.umask(0o077)
+          def need(ok,why):
+              if not ok: raise RuntimeError(why)
+          def sha(raw): return hashlib.sha256(raw).hexdigest()
+          def protected(path, mode, kind):
+              s=path.lstat();need(path.resolve()==path and not path.is_symlink() and (stat.S_ISDIR(s.st_mode) if kind=='dir' else stat.S_ISREG(s.st_mode)) and s.st_uid==os.geteuid() and stat.S_IMODE(s.st_mode)==mode,'FILE_IDENTITY')
+          def cron(new=None):
+              p=subprocess.run(['/usr/bin/env','LC_ALL=C','crontab','-l' if new is None else '-'],input=new,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10,check=False)
+              need(p.returncode==0,'CRON_REFUSED');return p.stdout
+          home=Path('/var/www/anytoour/data/hotel-price-monitor');site=Path('/var/www/anytoour/data/www/anytoour.ru/data');dest=home/'native-ready-writer';auth=home/'ready-authority';stage=None;prior=None;new=None;activated=False
+          pin={'native_ready_app.py':'601321660a00386c46b423b5bd24c1485061dc07737ad59ef3ef7c2e1b9f56ff','native_ready_writer.py':'307b1e0c65d21f55ff1497d5a6a9650ef4c7eb62132fd04d789bec9dbe0909db','price_ready_relay.py':'23d2e0bdfc5c07327a8d322cb397546a99b9fac2330752c9c1847ea16294c5c7'}
+          try:
+              protected(home,0o700,'dir');protected(auth,0o700,'dir');protected(auth/'app.pem',0o600,'file');protected(auth/'app.json',0o600,'file')
+              need(json.loads((auth/'app.json').read_text())=={'app_id':6416433,'installation_id':198056348},'APP_IDENTITY')
+              need(not dest.exists() and not dest.is_symlink(),'EXISTING_WRITER')
+              runtime={site/'monitor-price-hook.php':'ff52cd2f9e111674f2597c8c570df7a47788af252320304f996951032ad37ccc',site/'hotel-price-timer-v1.php':'0c37ae4ef5bc816923b9a09f4cbf990118427c1c3ec62d18f7e6a0689dd55e3a',home/'ready-verifier-clock.php':'c2b0276fb8bd3ee91427128dc23333e8b4cd768e749a2b86db88ab364f854f1b'}
+              def runtime_check():
+                  for p,h in runtime.items():need(p.resolve()==p and not p.is_symlink() and sha(p.read_bytes())==h,'RUNTIME_PIN')
+              runtime_check();prior=cron();need(sha(prior)=='66d8d13ecb2f4b90ef39f3fa3a55ab847574d3b62074f6e270b91074d17e794e' and prior.endswith(b'\n') and len(prior.splitlines())==21,'CRON_PREIMAGE')
+              need(b'native_ready_writer.py' not in prior and b'--ready-write' not in prior,'DUPLICATE_WRITER')
+              payload=json.loads(base64.b64decode('@FILES_B64@',validate=True));need(set(payload)==set(pin),'FILES_SCOPE')
+              stage=Path(tempfile.mkdtemp(prefix='.native-ready-install-',dir=home));protected(stage,0o700,'dir')
+              for n,h in pin.items():
+                  raw=base64.b64decode(payload[n],validate=True);need(len(raw)<65536 and sha(raw)==h,'SOURCE_PIN');compile(raw,n,'exec');p=stage/n;p.write_bytes(raw);protected(p,0o600,'file');need(sha(p.read_bytes())==h,'STAGED_PIN')
+              schedule=b'1,6,11,16,21,26,31,36,41,46,51,56 * * * * /usr/bin/python3 -B /var/www/anytoour/data/hotel-price-monitor/native-ready-writer/native_ready_writer.py\n';new=prior+schedule
+              backup=home/('native-ready-writer-before-'+sha(prior)+'.cron');need(not backup.exists() and not backup.is_symlink(),'CRON_BACKUP_EXISTS')
+              with backup.open('xb') as f:f.write(prior);f.flush();os.fsync(f.fileno())
+              protected(backup,0o600,'file');need(sha(backup.read_bytes())==sha(prior),'CRON_BACKUP_PIN')
+              runtime_check();need(cron()==prior and not dest.exists() and not dest.is_symlink(),'ACTIVATION_DRIFT')
+              os.rename(stage,dest);stage=None;protected(dest,0o700,'dir')
+              for n,h in pin.items():protected(dest/n,0o600,'file');need(sha((dest/n).read_bytes())==h,'INSTALLED_PIN')
+              need(cron()==prior,'CRON_DRIFT');cron(new);activated=True;need(cron()==new,'CRON_READBACK');runtime_check()
+              print('PRICE_NATIVE_WRITER_INSTALLED '+json.dumps({'at':datetime.now(timezone.utc).isoformat(),'source_main':'8f3306e8966aa420dfde678d5247e0a57b2f05f9','old_cron_sha256':sha(prior),'new_cron_sha256':sha(new),'old_lines':21,'new_lines':22,'files':pin,'hook_sha256':runtime[site/'monitor-price-hook.php'],'verifier_sha256':runtime[home/'ready-verifier-clock.php'],'collector_timer_unchanged':True,'one_new_clock':True,'manual_invocations':0,'supplier_calls':0,'post_writes':0,'db_writes':0},separators=(',',':')))
+          except Exception as e:
+              # Never overwrite concurrent cron changes; if activation partially reached
+              # the scheduler, keep exact code for a potentially started native process.
+              if activated and new is not None and prior is not None:
+                  try:
+                      if cron()==new:cron(prior)
+                  except Exception:pass
+              code=str(e);print('PRICE_NATIVE_WRITER_INSTALL_REFUSED '+(code if re.fullmatch(r'[A-Z_]{1,60}',code) else 'REFUSED'),file=sys.stderr);sys.exit(2)
+          finally:
+              if stage is not None:shutil.rmtree(stage,ignore_errors=True)
+          NATIVE_INSTALL
+          python3 - "$RUNNER_TEMP/native-install.py" <<'PY'
+          import base64, json, pathlib, hashlib, sys
+          expected={'native_ready_app.py':'601321660a00386c46b423b5bd24c1485061dc07737ad59ef3ef7c2e1b9f56ff','native_ready_writer.py':'307b1e0c65d21f55ff1497d5a6a9650ef4c7eb62132fd04d789bec9dbe0909db','price_ready_relay.py':'23d2e0bdfc5c07327a8d322cb397546a99b9fac2330752c9c1847ea16294c5c7'}
+          payload={}
+          for n,h in expected.items():
+              raw=(pathlib.Path('scripts/deploy')/n).read_bytes()
+              if hashlib.sha256(raw).hexdigest()!=h:raise SystemExit('source pin mismatch')
+              compile(raw,n,'exec')
+              payload[n]=base64.b64encode(raw).decode('ascii')
+          p=pathlib.Path(sys.argv[1]);s=p.read_text()
+          if s.count('@FILES_B64@')!=1: raise SystemExit('missing payload slot')
+          s=s.replace('@FILES_B64@',base64.b64encode(json.dumps(payload,separators=(',',':')).encode()).decode('ascii'));compile(s,'native-install.py','exec');p.write_text(s)
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/python3 -' < "$RUNNER_TEMP/native-install.py"
+          rm -f -- "$RUNNER_TEMP/native-install.py"
