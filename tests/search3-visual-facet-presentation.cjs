@@ -500,6 +500,8 @@ console.log('PASS explicit mobile recovery: real retained filter owner/action sy
  c.updateDrawerPreview();assert.match(c.$('#filter-preview-count').textContent,/туров нет/);
  assert.equal(c.$('#drawer-recovery').children.length,0,'no recovery leaves no empty wrapper or prompt');
  // A missing profile must not prevent recovery among successfully read hotels.
+ const savedRecovery={filterChipData:c.filterChipData,hotels:c.hotels,recoverySuggestions:c.recoverySuggestions};
+ const completeResponse=response;
  const selected={key:'stars',label:'2 ★',value:'2'};
  c.filterChipData=()=>[selected];c.hotels=[{offers:[{total:72000}]}];
  c.recoverySuggestions=()=>[{key:'budget',title:'Бюджет до 72 000 ₽',count:1,model}];
@@ -517,6 +519,7 @@ console.log('PASS explicit mobile recovery: real retained filter owner/action sy
   assert.equal(c.canRefineAvailableHotels({...response,...patch}),false);
  }
  c.hotels=[{offers:[]}];assert.equal(c.canRefineAvailableHotels(response),false);
+ Object.assign(c,savedRecovery);response=completeResponse;
  console.log('PASS failed-source zero results: criteria retained, no false availability/calendar/date recovery; successful empty preserved');
 
  // Compare the choices a visitor sees on the results page and in the filter drawer.
