@@ -1,0 +1,112 @@
+name: PRICE isolated final-clock vitrine exact rollback
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-vitrine-expiry-rollback-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e3993ce041385c68a64ed56aa03d8f443cdeef6e'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: '333d4dbab3c85e98644842b7411f6f1ea4ada52a'
+          persist-credentials: false
+      - name: Install only reviewed minima store and marker under private refresh lock
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          test "$(sha256sum v2/data/hotel-price-minima-store-v2.php | cut -d' ' -f1)" = 'a94357b588825d2fd1f2dab7c6ae34dcdf837a45992f8c81ae8e2fdc7b9473e3'
+          php -l v2/data/hotel-price-minima-store-v2.php
+          cat > "$RUNNER_TEMP/expiry-install.php" <<'EXPIRY_INSTALL'
+          <?php
+          declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function stage(string $root,string $bytes):string{
+              $tmp=tempnam($root,'.expiry-stage-');
+              need(is_string($tmp)&&dirname($tmp)===$root,'stage_path');
+              need(file_put_contents($tmp,$bytes)===strlen($bytes)&&chmod($tmp,0600)&&hash_file('sha256',$tmp)===hash('sha256',$bytes),'stage_hash');
+              return $tmp;
+          }
+          function cronHash():string{
+              $out=[];$rc=0;exec('/usr/bin/env LC_ALL=C crontab -l 2>/dev/null',$out,$rc);
+              need($rc===0&&count(array_filter($out,fn($s)=>str_contains($s,'hotel-price-minima-v2')))===1,'timer_scope');
+              return hash('sha256',implode("\n",$out));
+          }
+          $staged=[];$lock=null;$storeChanged=false;$markerChanged=false;$keepBackup=false;$failure=false;
+          try{
+              $base='/var/www/anytoour/data';$root=$base.'/hotel-price-minima-v2';$marker=$root.'/.installed.json';$name='hotel-price-minima-store-v2.php';$path=$root.'/'.$name;
+              need(PHP_SAPI==='cli'&&realpath($root)===$root&&!is_link($root)&&(fileperms($root)&077)===0,'root');
+              $lockPath=$root.'/.refresh.lock';need(realpath($lockPath)===$lockPath&&!is_link($lockPath)&&is_file($lockPath),'lock_path');
+              $lock=fopen($lockPath,'rb');need(is_resource($lock)&&flock($lock,LOCK_EX|LOCK_NB),'refresh_busy');
+              $ls=fstat($lock);$ln=lstat($lockPath);need($ls['ino']===$ln['ino']&&$ls['dev']===$ln['dev'],'lock_identity');
+              need(realpath($marker)===$marker&&!is_link($marker)&&is_file($marker)&&(fileperms($marker)&077)===0,'marker_path');
+              $raw=file_get_contents($marker,false,null,0,4097);need(is_string($raw)&&strlen($raw)<=4096&&hash('sha256',$raw)==='a25a7d966b219a7721edb6eb5d11b24bf9691a985e9bef300e7507ec94c9dbaa','marker_pin');
+              $old=json_decode($raw,true,8,JSON_THROW_ON_ERROR);
+              $expected=json_decode('{"bundle":"6ac012ef52320ab50d74e2f3a538efb398722f007fc63843eec97d67c614ce27","files":{"hotel-price-minima-query-v2.php":"1282b906ee65bc77c58da6b38d654a5f18b1aa53547c266ba2c35ab97d49d737","hotel-price-minima-roster-v2.json":"62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a","hotel-price-minima-schema-v2.sql":"a8c3032187491d350635472b59d996ada23a86752afba916fdd69c219356b912","hotel-price-minima-shadow-v2.php":"aecedff40f795673e809c0e803f609085abb89d310281e0b836a288325de01d8","hotel-price-minima-store-v2.php":"2647657c56ecb9c61b9a23a9825fa1de11a5117557a08211651dfb4d3e7a04fc"},"state":"installed_shadow_only"}',true,8,JSON_THROW_ON_ERROR);need($old===$expected,'predecessor');
+              foreach($old['files'] as $f=>$sha){
+                  $fp=$root.'/'.$f;need(realpath($fp)===$fp&&!is_link($fp)&&is_file($fp)&&(fileperms($fp)&077)===0&&hash_file('sha256',$fp)===$sha,'file_pin');
+              }
+              $newFiles=json_decode('{"hotel-price-minima-query-v2.php":"1282b906ee65bc77c58da6b38d654a5f18b1aa53547c266ba2c35ab97d49d737","hotel-price-minima-roster-v2.json":"62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a","hotel-price-minima-schema-v2.sql":"a8c3032187491d350635472b59d996ada23a86752afba916fdd69c219356b912","hotel-price-minima-shadow-v2.php":"aecedff40f795673e809c0e803f609085abb89d310281e0b836a288325de01d8","hotel-price-minima-store-v2.php":"a94357b588825d2fd1f2dab7c6ae34dcdf837a45992f8c81ae8e2fdc7b9473e3"}',true,8,JSON_THROW_ON_ERROR);$newBundle='780264935c9bc40735f2b8e6fe76a70d49346c8805c15f950f1a43c5b6b9521e';
+              need(array_keys($old['files'])===array_keys($newFiles)&&array_diff_assoc($newFiles,$old['files'])===[$name=>$newFiles[$name]]&&hash_equals($newBundle,hash('sha256',implode(' ',array_values($newFiles)))),'successor_exact');
+              $cron=cronHash();need($cron==='d937066a06eadd8a0958ca0d1e1d5a9fcfb13566137c4fea67cab5bf5d6614fc','timer_changed');
+              $storeBefore=file_get_contents($path);need(is_string($storeBefore)&&hash('sha256',$storeBefore)===$old['files'][$name],'store_before');
+              $storeAfter=base64_decode('@STORE_BASE64@',true);need(is_string($storeAfter)&&hash('sha256',$storeAfter)===$newFiles[$name],'store_payload');
+              $backup=$root.'/.expiry-stage-f1GDRn';need(realpath($backup)===$backup&&!is_link($backup)&&is_file($backup)&&(fileperms($backup)&077)===0,'backup_marker');
+              $newMarker=file_get_contents($backup,false,null,0,4097);need(is_string($newMarker)&&hash('sha256',$newMarker)==='7ef840472aafad8fb1e48542857c788ac2fbb19b2b7fad09b23a2f356ec6d117'&&json_decode($newMarker,true,8,JSON_THROW_ON_ERROR)===['bundle'=>$newBundle,'files'=>$newFiles,'state'=>'installed_shadow_only'],'backup_marker_exact');
+              $staged['store']=stage($root,$storeAfter);$staged['marker']=stage($root,$newMarker);
+              $staged['old_store']=stage($root,$storeBefore);$staged['old_marker']=stage($root,$raw);
+              $out=[];$rc=0;exec('/usr/bin/php -l '.escapeshellarg($staged['store']).' 2>/dev/null',$out,$rc);need($rc===0,'syntax');
+              need(hash_file('sha256',$path)===$old['files'][$name]&&file_get_contents($marker)===$raw&&cronHash()===$cron,'preflight_drift');
+              try{
+                 need(rename($staged['store'],$path),'store_replace');$storeChanged=true;$keepBackup=true;
+                 need(rename($staged['marker'],$marker),'marker_replace');$markerChanged=true;
+                 foreach($newFiles as $f=>$sha)need(hash_file('sha256',$root.'/'.$f)===$sha,'installed_pin');
+                 need(file_get_contents($marker)===$newMarker&&cronHash()===$cron,'installed_marker_timer');
+              }catch(Throwable $e){
+                 if($storeChanged)need(rename($staged['old_store'],$path),'rollback_store');
+                 if($markerChanged)need(rename($staged['old_marker'],$marker),'rollback_marker');
+                 need(hash_file('sha256',$path)===$old['files'][$name]&&file_get_contents($marker)===$raw,'rollback_readback');$keepBackup=false;
+                 throw $e;
+              }
+              echo 'PRICE_VITRINE_EXPIRY_ROLLED_BACK '.json_encode(['at'=>gmdate('c'),'old_bundle'=>$old['bundle'],'new_bundle'=>$newBundle,'store_sha256'=>$newFiles[$name],'marker_sha256'=>hash_file('sha256',$marker),'changed_files'=>1,'backup_store'=>basename($staged['old_store']),'backup_marker'=>basename($staged['old_marker']),'timer_unchanged'=>true,'db_writes'=>0,'supplier_calls'=>0,'post_writes'=>0,'feed_writes'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_VITRINE_EXPIRY_ROLLBACK_REFUSED ".(preg_match('/\\A[a-z_]+\\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");$failure=true;}
+          finally{foreach($staged as $key=>$tmp)if(is_file($tmp)&&!($keepBackup&&in_array($key,['old_store','old_marker'],true)))unlink($tmp);if(is_resource($lock)){flock($lock,LOCK_UN);fclose($lock);}}
+          if($failure)exit(2);
+          EXPIRY_INSTALL
+          python3 - "$RUNNER_TEMP/expiry-install.php" v2/data/hotel-price-minima-store-v2.php <<'PY'
+          import base64,pathlib,sys
+          p=pathlib.Path(sys.argv[1]);s=p.read_text();assert s.count('@STORE_BASE64@')==1
+          p.write_text(s.replace('@STORE_BASE64@',base64.b64encode(pathlib.Path(sys.argv[2]).read_bytes()).decode()))
+          PY
+          php -l "$RUNNER_TEMP/expiry-install.php"
+          # Wait for the ordinary private materializer gap; never interrupt it.
+          target=1798367655
+          now=$(date -u +%s)
+          if (( now < target )); then sleep "$((target-now))"; fi
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/expiry-install.php"
+          rm -f -- "$RUNNER_TEMP/expiry-install.php"
