@@ -2,12 +2,12 @@ name: PRICE read rank-only native collector receipt
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
-    paths: ['.github/workflows/.github/workflows/price-rank-native-receipt-baseline-20261227.yml']
+    paths: ['.github/workflows/price-rank-native-receipt-baseline-20261227.yml']
 permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '83f9a6f4f141a5e2616030a3ca969e083b1c7c8a'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'fd0bc84532775a33115d27570281d57dbb4f0930'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
