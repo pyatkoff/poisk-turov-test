@@ -129,3 +129,21 @@ $wrong=$expired;$wrong[0]['country_id']=2;
 $negative=v2_top500_adaptive_coverage_pass($selected,$due,100,$missing,$hints,[$expiredKey=>true],$wrong);
 apcheck($negative[1]['target_key']===$hintTarget['target_key'],'unrelated route cannot confer expired boost');
 echo "PRICE_ADAPTIVE_GROUP_RECOVERY_OK\n";
+
+// With the live calendar anchor, missing near cells outrank an old far
+// recovery even if the far hotel has a known historically cheap date.
+$near=apt(20001,1,1,true);$far=apt(20002,1,4,true);
+$selected=[];for($i=0;$i<8;$i++)$selected[]=array_replace(apt(21000+$i,1,2),['_adaptive_lane'=>'breadth']);
+$selected=v2_top500_price21_execution_targets($selected);
+$due=v2_top500_price21_execution_targets([$far,$near]);
+$missing=array_fill_keys(array_merge($near['hotel_ids'],$far['hotel_ids']),true);
+$hints=[];foreach($far['hotel_ids'] as $id)$hints[$id]=[$far['date_from']=>'2026-12-24'];
+$expired=[['target_key'=>'monthly:far-expired','departure_id'=>1,'country_id'=>1,'hotel_ids_json'=>json_encode([$far['hotel_ids'][0]]),
+    'date_from'=>$far['date_from'],'date_to'=>$far['date_to']]];
+$now=strtotime('2026-12-26T00:00:00+03:00');
+$next=v2_top500_adaptive_coverage_pass($selected,$due,8,$missing,$hints,['monthly:far-expired'=>true],$expired,$now);
+apcheck($next[0]['target_key']===$near['target_key']&&$next[1]['target_key']===$far['target_key'],'closest missing cells before far history');
+apcheck(count($next)===8&&count(array_unique(array_column($next,'target_key')))===8,'same supplier budget and no duplicates');
+apcheck(str_contains($collectorSource,'$signals,$recovery,$attempts,$now)'), 'native caller supplies real DB clock');
+echo "PRICE_ADAPTIVE_NEAREST_GAPS_OK exact due mask, near missing before far, original budget
+";

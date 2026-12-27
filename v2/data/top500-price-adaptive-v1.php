@@ -156,7 +156,16 @@ function v2_top500_adaptive_dual_plan(array $legacy,array $attempts,array $histo
  * physical scope, without replacing retained, cheap-date or monitor work.
  * An expired prior group may have acquired a different key after regrouping:
  * recover only matching hotel, route and overlapping originally searched days. */
-function v2_top500_adaptive_coverage_pass(array $selected,array $due,int $budget,array $missing,array $hints,array $recovery,array $attempts):array{
+function v2_top500_adaptive_coverage_pass(array $selected,array $due,int $budget,array $missing,array $hints,array $recovery,array $attempts,?int $now=null):array{
+    // The exact due-cell mask already excludes completed search windows.
+    // Prioritize remaining missing-price cells in tomorrow..+42 days before
+    // far historical gaps, with the original budget and fixed lanes intact.
+    $nearFrom=$nearTo=null;
+    if($now!==null){
+        $today=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0);
+        $nearFrom=$today->modify('+1 day')->format('Y-m-d');
+        $nearTo=$today->modify('+42 days')->format('Y-m-d');
+    }
     if(!$missing||$budget<2)return $selected;
     $fixed=[];$breadth=[];$reserved=[];$retained=0;
     foreach($selected as $t){
@@ -201,7 +210,13 @@ function v2_top500_adaptive_coverage_pass(array $selected,array $due,int $budget
             if(!$gain){unset($matches[$key]);continue;}
             $dates=array_intersect_key($history[$key]??[],$gain);
             $retry=array_intersect_key($recover[$key]??[],$gain);
-            $rank=[(int)(bool)$retry,count($dates),count($gain),$dates?max($dates):'',-$pool[$key]['_age'],-$pool[$key]['_order']];
+            $nearDays=0;
+            if($nearFrom!==null){
+                $from=max($nearFrom,$pool[$key]['date_from']);
+                $to=min($nearTo,$pool[$key]['date_to']);
+                if($from<=$to)$nearDays=(new DateTimeImmutable($from))->diff(new DateTimeImmutable($to))->days+1;
+            }
+            $rank=[(int)($nearDays>0),$nearDays*count($gain),(int)(bool)$retry,count($dates),count($gain),$dates?max($dates):'',-$pool[$key]['_age'],-$pool[$key]['_order']];
             if($score===null||$rank>$score){$best=$key;$score=$rank;}
         }
         if($best===null)break;
