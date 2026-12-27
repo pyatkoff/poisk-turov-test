@@ -77,6 +77,18 @@ class ReadyRelayTests(unittest.TestCase):
             relay.remote_command("write",self.head,None)
         with self.assertRaises(ValueError):
             relay.remote_command("verify",self.head,"b"*64)
+    def test_actions_writer_is_manual_only(self):
+        workflow = (root / '.github/workflows/price-ready-independent.yml').read_text()
+        trigger = workflow.split('\njobs:\n',1)[0]
+        writer = workflow.split('\n  writer:\n',1)[1].split('\n  verifier:\n',1)[0]
+        verifier = workflow.split('\n  verifier:\n',1)[1]
+        self.assertNotIn("2,17,32,47 * * * *", trigger)
+        self.assertIn("7,12,22,27,37,42,52,57 * * * *", trigger)
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.mode == 'write'", writer)
+        self.assertNotIn('github.event.schedule', writer)
+        self.assertIn("github.event.schedule == '7,12,22,27,37,42,52,57 * * * *'", verifier)
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.mode == 'verify'", verifier)
+
     def test_inactive_policy_never_calls_ssh(self):
         env={**self.env,"GH_TOKEN":"inert"}
         def reader(name,token):
@@ -86,3 +98,4 @@ class ReadyRelayTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+

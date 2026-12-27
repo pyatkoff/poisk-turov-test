@@ -12,7 +12,7 @@ on:
         required: true
         options: [write, verify]
   schedule:
-    - cron: '2,17,32,47 * * * *'
+    # The server clock is the only automatic writer. Keep readback scheduled.
     - cron: '7,12,22,27,37,42,52,57 * * * *'
 permissions:
   contents: read
@@ -28,7 +28,7 @@ jobs:
           persist-credentials: false
       - run: python3 tests/test_price_ready_relay.py
   writer:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.ref == 'refs/heads/main' && github.actor == 'pyatkoff' && github.run_attempt == 1 && (github.event.schedule == '2,17,32,47 * * * *' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'write'))
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.ref == 'refs/heads/main' && github.actor == 'pyatkoff' && github.run_attempt == 1 && github.event_name == 'workflow_dispatch' && inputs.mode == 'write'
     runs-on: ubuntu-latest
     timeout-minutes: 18
     concurrency:
@@ -107,3 +107,4 @@ jobs:
           PY
           test "$(sha256sum scripts/deploy/price_ready_relay.py | cut -d' ' -f1)" = 23d2e0bdfc5c07327a8d322cb397546a99b9fac2330752c9c1847ea16294c5c7
           python3 -I scripts/deploy/price_ready_relay.py verify
+
