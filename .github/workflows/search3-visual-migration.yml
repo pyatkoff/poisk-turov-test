@@ -129,6 +129,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
@@ -151,7 +152,7 @@ jobs:
           node scripts/build/search3-js/visual-entry.cjs "$RUNNER_TEMP/visual-compiled"
       - name: Verify terminal offer recovery on mobile and desktop
         env:
-          SEARCH3_OWNER_PREVIEW_5686: ${{ github.event.action == 'synchronize' && github.event.pull_request.number == 5686 && github.event.before == '766cdfa92bdcef7f018bac1684d409ce000e9c38' && github.run_attempt == 1 }}
+          SEARCH3_ANEX_AND_PHOTO_REVIEW_5686: ${{ github.event.action == 'synchronize' && github.event.pull_request.number == 5686 && github.event.before == 'd552f32ca2370756cc533bc72e34ba137a97a108' && github.run_attempt == 1 }}
           NODE_PATH: ${{ runner.temp }}/visual-tools/node_modules
           SEARCH3_VISUAL_ASSET_ROOT: ${{ runner.temp }}/visual-compiled
         run: node tests/search3-visual-terminal-offer-browser.cjs
@@ -162,12 +163,12 @@ jobs:
           path: visual-live-evidence/terminal-offers/anex-pair-*.png
           retention-days: 7
           if-no-files-found: error
-      - name: Retain the requested public preview screenshots and aggregate counts
-        if: ${{ github.event.action == 'synchronize' && github.event.pull_request.number == 5686 && github.event.before == '766cdfa92bdcef7f018bac1684d409ce000e9c38' && github.run_attempt == 1 }}
+      - name: Retain the ANEX preview and cover comparison
+        if: ${{ github.event.action == 'synchronize' && github.event.pull_request.number == 5686 && github.event.before == 'd552f32ca2370756cc533bc72e34ba137a97a108' && github.run_attempt == 1 }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: search3-preview-journey-${{ github.event.pull_request.head.sha }}
-          path: visual-live-evidence/search-review/
+          name: search3-photo-review-${{ github.event.pull_request.head.sha }}
+          path: visual-live-evidence/photo-review/
           retention-days: 7
           if-no-files-found: error
   browser-performance:

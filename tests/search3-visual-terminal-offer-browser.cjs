@@ -11,6 +11,32 @@ const server=http.createServer((req,res)=>{
  if(file.endsWith('.php')){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(execFileSync('php',['-r','$_SERVER["SCRIPT_NAME"]="/_preview/search3-next-candidate/visual-search/index.php"; $_GET["scenario"]=$argv[2]; include $argv[1];',file,url.searchParams.get('scenario')||'mixed']));return;}
  res.setHeader('Content-Type',file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':'application/octet-stream');res.end(fs.readFileSync(file));
 });
+// First-image outage and user-selected failure use the same local gallery.
+async function checkHotelCover(browser,origin,width){
+ const page=await browser.newPage({viewport:{width,height:900}});
+ try{
+  await page.route('**/*',async route=>{
+   const u=new URL(route.request().url());
+   if(u.origin!==origin||u.pathname.endsWith('/assets/photo-1.jpg'))return route.abort();
+   return route.continue();
+  });
+  await page.goto(origin+base+'visual-search/?scenario=flights');
+  const card=page.locator('.hotel-card').first(),image=card.locator('.hotel-image');
+  await card.scrollIntoViewIfNeeded();
+  await page.waitForFunction(()=>{const img=document.querySelector('.hotel-card .hotel-image');return img?.naturalWidth>0&&img.src.endsWith('/assets/photo-2.jpg');},null,{timeout:7000});
+  assert.equal(await card.locator('.photo-index').textContent(),'2');
+  assert.equal(await card.locator('.card-thumb').nth(1).getAttribute('aria-pressed'),'true');
+  await card.locator('.hotel-image-button').click();
+  await page.waitForFunction(()=>document.querySelector('#gallery-image')?.src.endsWith('/assets/photo-2.jpg'),null,{timeout:4000});
+  await page.locator('#modal .modal-header [data-action="close-modal"]').first().click();
+  await card.locator('.card-photo-arrow.prev').click();
+  await card.locator('.hotel-photos.photo-failed').waitFor({state:'attached',timeout:4500});
+  assert.equal(await card.locator('.photo-index').textContent(),'1');
+  assert.equal(await image.evaluate(el=>el.src.endsWith('/assets/photo-1.jpg')),true);
+  assert(!await card.evaluate(el=>el.classList.contains('compact-photo')));
+  console.log('PASS cover and gallery selection',width);
+ }finally{await page.close();}
+}
 // Isolate the same pair in its full and compact presentation, under the
 // compiled page styles. This is a component comparison, not a supplier run.
 async function compareAnexPair(page,width){
@@ -83,9 +109,10 @@ async function compareAnexPair(page,width){
     await page.screenshot({path:path.join(evidence,`${scenario}-${width}.png`)});await page.locator('#modal-footer [data-action="close-modal"]').click();await page.waitForFunction(()=>!document.querySelector('#modal').open);assert(await page.locator('.hotel-card').first().isVisible(),'terminal tour returns to results');
    }
    assert.deepEqual(errors,[]);assert.deepEqual(external,[]);assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'no horizontal overflow');receipts.push({width,scenario,terminal_flights_removed:['expired','unavailable'].includes(scenario),available_application_retained:scenario==='flight-error',retry_opens_picker:scenario==='flights',supplier_requests:0,lead_requests:0});
-   if(scenario==='flights')await compareAnexPair(page,width);
+   if(scenario==='flights'){await compareAnexPair(page,width);await checkHotelCover(browser,'http://127.0.0.1:'+server.address().port,width);}
   }finally{await context.close();}
- }}finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
+ }
+ if(process.env.SEARCH3_ANEX_AND_PHOTO_REVIEW_5686==='true')await require('./search3-visual-preview-journey.cjs')(browser,'http://127.0.0.1:'+server.address().port,base,root);
+ }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
  fs.writeFileSync(path.join(evidence,'receipt.json'),JSON.stringify(receipts,null,2)+'\n');console.log('PASS compiled terminal offer browser',JSON.stringify(receipts));
- if(process.env.SEARCH3_OWNER_PREVIEW_5686==='true')await require('./search3-visual-preview-journey.cjs')();
 })().catch(error=>{console.error(error);process.exitCode=1;});

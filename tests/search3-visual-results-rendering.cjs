@@ -9,6 +9,32 @@ const source=app+'\n'+section(cold,'function offerListInventory(','function moun
 const copy=x=>JSON.parse(JSON.stringify(x));
 const esc=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function section(source,first,last){const a=source.indexOf(first),b=source.indexOf(last,a);assert(a>=0&&b>a,'actual owner boundaries');return source.slice(a,b);}
+// Recover only the initial cover, within this exact hotel's photo list.
+{
+ const {JSDOM}=require('jsdom'),dom=new JSDOM('<div id="cards"></div>'),d=dom.window.document;
+ const h={id:234,photos:['a.jpg','b.jpg','c.jpg','d.jpg']},state={photoIndexes:{}};
+ const ctx={hotels:[h],state,photoUrl:(hotel,index)=>hotel.photos[index],icon:()=>''};
+ const api=vm.runInNewContext(section(app,'const loadedCardImages=','function paintResultCards(')+';({fail:failCardPhoto,ready:showCardPhoto,set:setCardPhotoIndex})',ctx);
+ const mount=()=>{
+  state.photoIndexes={};
+  d.querySelector('#cards').innerHTML='<article class="hotel-card" data-hotel-id="234"><div class="hotel-photos"><div class="hotel-image-wrap"><span class="photo-missing-label"></span><img class="hotel-image" src="a.jpg"><span class="photo-index">1</span></div>'+h.photos.map(src=>'<button class="card-thumb"><img src="'+src+'"></button>').join('')+'</div></article>';
+  return d.querySelector('.hotel-image');
+ };
+ let img=mount();Object.defineProperty(d.querySelectorAll('.card-thumb img')[2],'naturalWidth',{value:850});
+ api.fail(img);assert.equal(img.getAttribute('src'),'c.jpg');assert.equal(state.photoIndexes[234],2);
+ assert.equal(d.querySelector('.photo-index').textContent,'3');assert.equal(d.querySelector('.card-thumb[aria-pressed=true] img').getAttribute('src'),'c.jpg');
+ api.ready(img);assert(!d.querySelector('.photo-loading,.photo-failed,.compact-photo'));
+ api.set(img,h,1);api.fail(img);assert.equal(img.getAttribute('src'),'b.jpg','manual choice retained');assert(!d.querySelector('.compact-photo'));
+ img=mount();api.fail(img);api.fail(img);api.fail(img);
+ assert.equal(img.getAttribute('src'),'c.jpg');assert(d.querySelector('.compact-photo .photo-failed'));
+ assert.equal(d.querySelector('.hotel-image-wrap').getAttribute('aria-busy'),'false');
+ img=mount();state.photoIndexes[234]=0;api.fail(img);assert.equal(img.getAttribute('src'),'a.jpg','explicit first image is not auto-advanced');
+ img=mount();h.photos=['a.jpg','a.jpg','b.jpg','c.jpg'];api.fail(img);assert.equal(state.photoIndexes[234],2,'skip duplicate first URL');
+ img=mount();h.photos=['new.jpg','next.jpg'];api.fail(img);assert.equal(img.getAttribute('src'),'a.jpg','stale cover cannot advance a different catalogue');
+ img=mount();h.photos=['a.jpg'];api.fail(img);assert(d.querySelector('.compact-photo'));
+ dom.window.close();
+ console.log('PASS hotel cover fallback: cached alternative, two-attempt limit, manual selection, single photo and catalogue change');
+}
 // Compare long ANEX itineraries without selecting a new quote.
 {
  const {JSDOM}=require('jsdom'),dom=new JSDOM('<div id="modal"><div id="modal-body"></div><div id="modal-footer"></div></div>');

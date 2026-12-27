@@ -1803,7 +1803,36 @@ function renderResultHeadings(items,total,pristine){
 }
 // Once a real photo has appeared, keep the full frame stable while browsing
 // other photos, even if a later one fails. Replaced cards start independently.
-const loadedCardImages=new WeakSet();
+const loadedCardImages=new WeakSet(),cardCoverAttempts=new WeakMap();
+function setCardPhotoIndex(image,h,index){
+ const photos=image.closest('.hotel-photos');
+ state.photoIndexes[h.id]=index;
+ photos.classList.remove('photo-failed');photos.classList.add('photo-loading');
+ photos.querySelector('.hotel-image-wrap').setAttribute('aria-busy','true');
+ photos.querySelector('.photo-missing-label').innerHTML=icon('image')+'Загружаем фото…';
+ photos.querySelector('.photo-index').textContent=index+1;
+ photos.querySelectorAll('.card-thumb').forEach((el,i)=>{
+  el.classList.toggle('active',i===index);el.setAttribute('aria-pressed',String(i===index));
+ });
+ image.src=photoUrl(h,index);
+ if(image.complete&&image.naturalWidth>0)showCardPhoto(image);
+}
+function tryCardCover(image,photos){
+ const id=Number(photos.closest('.hotel-card').dataset.hotelId),attempts=cardCoverAttempts.get(image);
+ // Never skip a photo the visitor chose. The first two alternatives bound network use.
+ if(loadedCardImages.has(image)||(!attempts&&state.photoIndexes[id]!==undefined)||attempts?.size>=3)return false;
+ const hotel=hotels.find(h=>h.id===id),current=state.photoIndexes[id]||0;
+ if(!hotel||hotel.photos.length<2||hotel.photos[current]!==image.getAttribute('src'))return false;
+ const tried=attempts||new Set();tried.add(hotel.photos[current]);
+ if(tried.size>=3)return false;
+ const thumbs=photos.querySelectorAll('.card-thumb img');
+ const usable=index=>hotel.photos[index]&&!tried.has(hotel.photos[index])&&!thumbs[index]?.hidden;
+ let next=hotel.photos.findIndex((url,index)=>usable(index)&&thumbs[index]?.naturalWidth>0&&thumbs[index].getAttribute('src')===url);
+ if(next<0)next=hotel.photos.findIndex((_,index)=>usable(index));
+ if(next<0)return false;
+ cardCoverAttempts.set(image,tried);setCardPhotoIndex(image,hotel,next);
+ return true;
+}
 // An image load or error is local UI state. Keep it across identical batches,
 // while preserving earlier edits from other owners for the normal repaint.
 function updateCardPhotoState(image,update){
@@ -1822,7 +1851,7 @@ function setCardThumbState(img,failed){
  });
 }
 function showCardPhoto(image){
- loadedCardImages.add(image);
+ loadedCardImages.add(image);cardCoverAttempts.delete(image);
  releaseFirstCardThumbnails(image);
  const photos=image.closest('.hotel-photos');
  if(!photos?.matches('.photo-loading,.photo-failed'))return;
@@ -1834,6 +1863,9 @@ function failCardPhoto(image){
  releaseFirstCardThumbnails(image);
  const photos=image.closest('.hotel-photos');
  if(!photos||photos.classList.contains('photo-unavailable'))return;
+ if(image.complete&&image.naturalWidth>0){showCardPhoto(image);return;}
+ if(tryCardCover(image,photos))return;
+ cardCoverAttempts.delete(image);
  if(!loadedCardImages.has(image))photos.closest('.hotel-card').classList.add('compact-photo');
  photos.classList.remove('photo-loading');
  photos.classList.add('photo-failed');
@@ -4732,7 +4764,15 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');
   break;
  }
  case 'clear-hotel-room-meal':{const meal=$('#hotel-room-meal');if(meal&&modalType==='hotel-details'){refineHotelRoomMeal(Number(meal.dataset.id));positionHotelRooms();meal.focus({preventScroll:true});}break;}
- case 'card-photo-index':case 'card-photo':{const h=hotels.find(h=>h.id===id);if(!h||h.photos.length<2)break;const current=Math.min(state.photoIndexes[id]||0,h.photos.length-1),idx=action==='card-photo-index'?+b.dataset.value:(current+(+b.dataset.dir)+h.photos.length)%h.photos.length;state.photoIndexes[id]=idx;const photos=$('#hotel-'+id+' .hotel-photos'),image=photos.querySelector('.hotel-image'),wrap=photos.querySelector('.hotel-image-wrap');photos.classList.remove('photo-failed');photos.classList.add('photo-loading');wrap.setAttribute('aria-busy','true');photos.querySelector('.photo-missing-label').innerHTML=icon('image')+'Загружаем фото…';image.src=photoUrl(h,idx);if(image.complete&&image.naturalWidth>0)showCardPhoto(image);$('#hotel-'+id+' .photo-index').textContent=idx+1;$$('#hotel-'+id+' .card-thumb').forEach((el,i)=>{el.classList.toggle('active',i===idx);el.setAttribute('aria-pressed',i===idx)});break;}
+ case 'card-photo-index':case 'card-photo':{
+  const h=hotels.find(h=>h.id===id);if(!h||h.photos.length<2)break;
+  const current=Math.min(state.photoIndexes[id]||0,h.photos.length-1);
+  const index=action==='card-photo-index'?+b.dataset.value:(current+(+b.dataset.dir)+h.photos.length)%h.photos.length;
+  const image=$('#hotel-'+id+' .hotel-image');if(!image)break;
+  cardCoverAttempts.delete(image);
+  setCardPhotoIndex(image,h,index);
+  break;
+ }
 
  case 'all-offers':{
   const view=retainedProviderView(selectedOffer);
