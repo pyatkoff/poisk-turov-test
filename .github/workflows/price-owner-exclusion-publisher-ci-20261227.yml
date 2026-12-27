@@ -1,0 +1,35 @@
+name: PRICE isolated owner exclusion compatibility tests
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-owner-exclusion-publisher-ci-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'd12fab22e44fdb7cc025837d2d56ca49a04f74ef'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: 5855a59d2257fcd649946bb23fc20ef895e49bb3
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a
+        with:
+          php-version: '8.3'
+          extensions: dom, mbstring
+          coverage: none
+      - name: Validate exact compatibility candidate and no-provider regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 5855a59d2257fcd649946bb23fc20ef895e49bb3
+          cd tools/direct_demand/operations
+          python3 build-monitor-price-hook.py "$RUNNER_TEMP/price.php"
+          test "$(sha256sum "$RUNNER_TEMP/price.php" | cut -d' ' -f1)" = 9077912e65b042c5301df5cd710c9e6e87a99fa53d4d4fd545283cf704759e6e
+          php -l "$RUNNER_TEMP/price.php"
+          for test in test-monitor-price-contract.php test-monitor-price-hook.php test-monitor-price-delivery.php test-monitor-price-ready-pass.php test-monitor-price-ready-queue.php test-monitor-price-queue-integration.php test-monitor-price-verify-batch.php test-monitor-price-live-xml.php test-telegram-delivery-routes.php test-telegram-delivery-channels.php; do
+            php "$test"
+          done
