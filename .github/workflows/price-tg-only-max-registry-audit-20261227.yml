@@ -1,0 +1,53 @@
+name: PRICE read MAX current publication bindings for 190 active TG-only hotels
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-tg-only-max-registry-audit-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '7d87af542d83ac4a9ae65360b3f0a5a6c33fa50f'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read schema only to identify structured demand events
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $b,string $label):void{if(!$b)throw new RuntimeException($label);}
+          try{
+           $base='/var/www/anytoour/data';$root=$base.'/www/app.anytoour.ru';need(realpath($root)===$root&&chdir($root),'app_root');ob_start();try{require_once $root.'/config.php';require_once $root.'/services/ChannelPostRuntime.php';require_once $root.'/services/ChannelPostAdminService.php';$db=ConversationDb::connection();}finally{ob_end_clean();}
+           $db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'4':'4000'));
+           $wanted=[229,562,571,590,651,680,734,738,740,793,810,1590,1598,1635,1670,1675,2032,2063,2244,2412,2414,2423,2434,2447,2484,2507,2625,2634,2666,2672,2805,2846,2856,2932,2997,4056,4058,4313,4317,4369,4372,4394,4454,4514,4960,7838,7988,7990,8005,8007,8078,8125,8162,8220,8876,8892,8934,8953,8978,9228,11748,11755,11758,11760,11761,11767,11796,11829,12143,12189,13841,15758,15788,15794,15916,17368,17569,20969,22619,22664,22770,22771,23199,26061,26062,28564,32230,32354,32571,33311,33324,34556,35165,37931,37932,37936,37940,38299,39191,41150,42539,43480,43513,43537,43657,43789,44432,44480,45152,45573,45674,45728,47026,47126,47466,47496,50644,51001,52217,52872,54252,54732,56063,57086,57680,57721,58095,58474,63684,63690,64066,64582,64753,65249,66289,66523,66525,66558,66561,66637,67096,67243,67402,68025,68217,68218,69077,69846,70031,71248,72203,77986,78714,78860,78863,79076,79499,80894,81379,83124,83646,100315,102203,103130,103222,103281,104497,109849,109852,110555,111420,111554,111709,112751,113788,115740,116719,116721,116979,118530,122902,126102,126441,126756,128156,128515,132999,141972,142309,151010];need(count($wanted)===190&&count(array_unique($wanted))===190,'scope');$known=array_fill_keys($wanted,true);
+           $q=$db->prepare("SELECT pc.id,pc.channel_id,pc.is_enabled FROM post_channels pc JOIN projects p ON p.id=pc.project_id WHERE p.project_key='anytour' AND pc.platform='max' ORDER BY pc.id LIMIT 101");$q->execute();$channels=$q->fetchAll(PDO::FETCH_ASSOC);need(count($channels)<=100&&count($channels)>0,'channel_scope');
+           $current=[];$allIds=[];$unbound=0;$rowsCount=0;$perChannel=[];$states=[];
+           $q=$db->prepare("SELECT pp.id,pc.id channel_registry_id,v.state,CASE WHEN JSON_VALID(v.snapshot_json) THEN JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id')) END AS hotel_id FROM post_publications pp JOIN post_channels pc ON pc.id=pp.post_channel_id JOIN post_versions v ON v.id=pp.current_version_id AND v.publication_id=pp.id JOIN projects p ON p.id=pc.project_id WHERE p.project_key='anytour' AND pc.platform='max' ORDER BY pp.id LIMIT 12001");$q->execute();while($r=$q->fetch(PDO::FETCH_ASSOC)){need(++$rowsCount<=12000,'row_bound');$id=$r['hotel_id'];if(!is_string($id)||!ctype_digit($id)||(int)$id<1){++$unbound;continue;}$id=(int)$id;$cid=(int)$r['channel_registry_id'];$allIds[$id]=true;$perChannel[$cid]['bound_posts']=($perChannel[$cid]['bound_posts']??0)+1;if(isset($known[$id])){$current[$id][]=['publication_id'=>(int)$r['id'],'channel_registry_id'=>$cid,'state'=>$r['state']];$states[$r['state']]=($states[$r['state']]??0)+1;}}
+           $db->rollBack();echo 'PRICE_TG_ONLY_MAX_REGISTRY '.json_encode(['at'=>gmdate('c'),'target_count'=>count($wanted),'current_max_registry_matches'=>count($current),'no_current_bound_registry'=>count(array_diff_key($known,$current)),'matched_states'=>$states,'registered_max_hotel_ids'=>count($allIds),'current_rows'=> $rowsCount,'current_rows_without_hotel_id'=>$unbound,'max_channels_count'=>count($channels),'by_channel'=>$perChannel,'matches'=>$current,'semantic'=>'Current registered MAX metadata only, not public native existence. Unbound posts cannot establish hotel identity. No posts, no API or database writes.','writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_APP_DEMAND_SCHEMA_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
+
