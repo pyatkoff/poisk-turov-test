@@ -291,7 +291,7 @@ esac
         self.assertIn('          sparse-checkout-cone-mode: false', checkout.splitlines())
         paths = re.findall(r'^            (/[^\n]+)$', checkout.split('sparse-checkout: |\n')[1], re.M)
         self.assertEqual(len(paths), 38)
-        self.assertIn('tools/direct_demand/operations/monitor-price-ready-pass.php', paths)
+        self.assertIn('/tools/direct_demand/operations/monitor-price-ready-pass.php', paths)
         self.assertIn("/tools/direct_demand/operations/monitor-price-minima.php", paths)
         self.assertIn("/tools/direct_demand/operations/monitor-price-vitrine-adapter-v2.php", paths)
         for unit in ('expiry', 'expiry-plan', 'expiry-transaction'):
@@ -299,7 +299,7 @@ esac
             self.assertIn(f"php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-{unit}.php", validation)
         for unit in ('queue', 'queue-integration', 'telegram-preflight', 'live-xml'):
             self.assertIn(f"php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-{unit}.php", validation)
-        self.assertEqual(len(set(paths)), 37)
+        self.assertEqual(len(set(paths)), 38)
         for name in ('monitor-price-vitrine-adapter-v2', 'monitor-price-minima', 'telegram-delivery-faults', 'telegram-delivery-max-only', 'monitor-price-fifo',
                      'monitor-price-verify-batch', 'telegram-delivery-routes',
                      'telegram-delivery-journal', 'telegram-delivery-race', 'telegram-delivery-adapter',
