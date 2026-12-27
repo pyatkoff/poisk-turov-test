@@ -456,6 +456,13 @@ class BootstrapScopeTest(unittest.TestCase):
             with self.assertRaises(scope.ScopeError):scope.choose_scope('push',other)
         with self.assertRaises(scope.ScopeError):scope.choose_scope('push',paths,paths[:1])
 
+    def test_gap_hint_requires_exact_validation_only_scope(self):
+        paths=sorted(scope.GAP_HINT_RELEASE)
+        self.assertEqual(scope.choose_scope('push',paths)['mode'],'validate-only')
+        for other in (paths[1:], paths+['v2/data/db-v1.php']):
+            with self.assertRaises(scope.ScopeError):scope.choose_scope('push',other)
+        with self.assertRaises(scope.ScopeError):scope.choose_scope('push',paths,paths[:1])
+
     def test_focus_shadow_requires_exact_validation_only_scope(self):
         paths=sorted(scope.FOCUS_SHADOW_RELEASE)
         self.assertEqual(scope.choose_scope('push',paths)['mode'],'validate-only')

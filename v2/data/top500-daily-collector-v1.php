@@ -416,6 +416,34 @@ function top500_gap_wide_window(string $from,string $to,array $history,array $hi
  }
  return $best;
 }
+/** A completed empty search on unrelated dates must not consume the sole
+ * daily turn for a date with real comparable history. This is a narrow
+ * internal allocation exception, never an exception to physical-key cooldown.
+ * At most one additional non-overlapping near window for an exact prior miss;
+ * no extra cycle budget, no pending/unknown/failed/partial retries. */
+function top500_gap_priority_window(string $from,string $to,array $history,array $hints,int $now,array $reserved=[]):?array{
+ $recentCount=0;$latest=null;
+ foreach($history as $a){
+  $status=$a['status']??null;$finish=(int)($a['finished_epoch']??0);
+  if(!in_array($status,['success','empty'],true))return null;
+  if($finish<=0||$finish>$now||(int)($a['search_id']??0)<1)return null;
+  if($finish>=$now-86400){++$recentCount;$latest=$a;}
+  if($finish>=$now-129600){if(!is_string($a['date_from']??null)||!is_string($a['date_to']??null))return null;
+   $lo=$a['date_from'];$hi=$a['date_to'];$left=DateTimeImmutable::createFromFormat('!Y-m-d',$lo);$right=DateTimeImmutable::createFromFormat('!Y-m-d',$hi);
+   if(!$left||!$right||$left->format('Y-m-d')!==$lo||$right->format('Y-m-d')!==$hi||$right<$left||$left->diff($right)->days>20)return null;
+   $reserved[$lo]=max($hi,$reserved[$lo]??$hi);}
+ }
+ if($recentCount!==1||($latest['status']??null)!=='empty'||(int)($latest['observations_written']??-1)!==0
+    ||(int)$latest['finished_epoch']>$now-3600)return null;
+ $start=DateTimeImmutable::createFromFormat('!Y-m-d',$from);$end=DateTimeImmutable::createFromFormat('!Y-m-d',$to);
+ if(!$start||!$end||$start->format('Y-m-d')!==$from||$end->format('Y-m-d')!==$to||$end<$start)return null;
+ $near=min($end,$start->modify('+41 days'))->format('Y-m-d');
+ $nearHints=array_filter($hints,static fn($d)=>is_string($d)&&$d>=$from&&$d<=$near,ARRAY_FILTER_USE_KEY);
+ if(!$nearHints)return null;
+ $wide=top500_gap_wide_window($from,$near,$history,$nearHints,$now,$reserved);
+ return $wide!==null&&$wide['hint_dates']>0?$wide:null;
+}
+
 function top500_single_targets(array $plan, array $catalogue, array $missing, array $hints,
     array $attempts, array $groups, int $now, int $budget, bool $resumeOnly=false,bool $adaptive=false): array
 {
@@ -440,7 +468,7 @@ function top500_single_targets(array $plan, array $catalogue, array $missing, ar
             $standalone[$group['hotel_ids'][0]][$group['date_from']]=$group['date_to'];
         }
     }
-    $best=$ranks=[];
+    $best=$ranks=$priorityWindows=[];
     $anchor=(new DateTimeImmutable($plan['date_from']))->modify('+30 days')->format('Y-m-d');
     $nearTo=(new DateTimeImmutable($plan['date_from']))->modify('+41 days')->format('Y-m-d');
     foreach ($plan['targets'] as $group) {
@@ -453,7 +481,11 @@ function top500_single_targets(array $plan, array $catalogue, array $missing, ar
             $prior=$last[$id]??null;
             $pending=$prior && !in_array($prior['status'],['success','empty'],true);
             if ($resumeOnly && !$pending) continue;
-            if ($prior && !$pending && (int)$prior['finished_epoch']>=$now-86400) continue;
+            if ($prior && !$pending && (int)$prior['finished_epoch']>=$now-86400){
+                if(!$adaptive||$resumeOnly||!isset($missing[$id]))continue;
+                if(!array_key_exists($id,$priorityWindows))$priorityWindows[$id]=top500_gap_priority_window($plan['date_from'],$plan['date_to'],$singleHistory[$id]??[],$hints[$id]??[],$now,$standalone[$id]??[]);
+                if($priorityWindows[$id]===null)continue;
+            }
             $priorProtected=$pending&&(v2_top500_search_can_resume($prior,$now)||v2_top500_search_in_cooldown($prior,$now));
             if($priorProtected&&$prior['target_key']!==$key)continue;
             if (isset($standalone[$id][$from]) && !$pending) continue;
@@ -485,7 +517,7 @@ function top500_single_targets(array $plan, array $catalogue, array $missing, ar
             if(!isset($missing[$id])||($ranks[$id][0]??false))continue; // exact paired pilot unchanged
             $prior=$last[$id]??null;
             if($prior&&!in_array($prior['status']??null,['success','empty'],true))continue; // preserve pending/unknown exact key
-            $wide=top500_gap_wide_window($plan['date_from'],$plan['date_to'],$singleHistory[$id]??[],$hints[$id]??[],$now,$standalone[$id]??[]);
+            $wide=$priorityWindows[$id]??top500_gap_wide_window($plan['date_from'],$plan['date_to'],$singleHistory[$id]??[],$hints[$id]??[],$now,$standalone[$id]??[]);
             if($wide===null)continue; // no new scope; legacy queue remains authoritative
             $from=$wide['from'];$to=$wide['to'];$country=$target['country_id'];
             $best[$id]=array_replace($target,['target_key'=>"single:$id:1:$country:$from:$to",'date_from'=>$from,'date_to'=>$to,'month'=>substr($from,0,7)]);
@@ -500,7 +532,7 @@ function top500_single_targets(array $plan, array $catalogue, array $missing, ar
         if ($target['resume_search_id']!==null) $resume[]=$item;
         elseif ($resumeOnly) continue;
         elseif (isset($missing[$id])) {
-            if($adaptive)$item[0]=[!$ranks[$id][0],!isset($evidence['near_hint'][$id]),isset($evidence['searched'][$id]),(int)($last[$id]['started_epoch']??0),-($repeat[$id]??0),$id];
+            if($adaptive)$item[0]=[!$ranks[$id][0],!isset($evidence['near_hint'][$id]),!isset($priorityWindows[$id]),isset($evidence['searched'][$id]),(int)($last[$id]['started_epoch']??0),-($repeat[$id]??0),$id];
             $gaps[]=$item;
         }
         elseif ($ranks[$id][1]) $refresh[]=$item;
