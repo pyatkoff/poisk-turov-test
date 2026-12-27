@@ -29,11 +29,14 @@ function visualOwner(){
  const source=fs.readFileSync(path.join(root,'visual-search/app.js'),'utf8');
  const context=vm.createContext({Date,structuredClone,window:{V2_CONFIG:{}},data:{live:true},state:{search:{origin:'Москва'},filters:{max:null,meals:[]}},countryNames:{4:'Турция'},
   mealLabel:o=>o.meal,selectedTourHotel:o=>o.testHotel,rememberProviderView(){},retainedProviderView:()=>null,
-  showModal(){},$:()=>({classList:{add(){}},focus(){}}),providerViews:new Map(),
+  showModal(type,title,label,html){context.dialogHTML=html;},$:()=>({classList:{add(){}},focus(){}}),providerViews:new Map(),
   appliedDestination:()=>({country:4}),destinationLabel:()=> 'Турция',departureScopeLabel:()=> 'Вылет',departureScopeValue:()=> '14 ноября',
   durationText:()=> '9 ночей',appliedPartyLabel:()=> '2 взрослых и 1 ребёнок',budgetLabel:()=> 'Без ограничений',roomLabel:o=>o.room,
   providerTourBodyHTML:()=>'',offerDetailFooterHTML:()=>'',esc:String,dateText:String,nightsText:String,guestsText:()=>'',money:String,
   anexApplicationDraft:null,selectedOffer:null});
+ const meals=source.indexOf('const requestPlaceholder='),endMeals=source.indexOf('const roomLabel=',meals);
+ assert(meals>=0&&endMeals>meals,'actual meal field formatter for expired package conditions');
+ vm.runInContext(source.slice(meals,endMeals),context);
  for(const name of ['andromedaQuoteCurrent','andromedaApplicationReceipt','anexApplicationReceipt','anexBudgetWarningHTML','messengerAvailable','messengerContactOnly','contactActionLabel','openExpiredAnexPackage','openAnexPackageQuote']){
   const marker='function '+name+'(',start=source.indexOf(marker);
   assert(start>=0&&source.indexOf(marker,start+marker.length)===-1,'one real visual owner for '+name);
@@ -85,7 +88,11 @@ async function visualHandoff(){
   {finalPrice:{amount:0,currency:'RUB'}},{finalPrice:{amount:137246.75,currency:'EUR'}}]){
   assert.equal(ui.andromedaApplicationReceipt(selected,{...quote,...patch},hotel),null,'unconfirmed/expired/non-RUB quote cannot become a visual verified receipt');
  }
+ ui.state.filters.meals=['On Request'];
  ui.openAnexPackageQuote(anexOffer,{...anexQuote,expiresAt:1});assert.equal(ui.anexApplicationDraft,null,'expired ANEX quote clears the previous receipt');
+ assert.match(ui.dialogHTML,/<dt>Питание<\/dt><dd>Уточняется<\/dd>/);
+ assert.doesNotMatch(ui.dialogHTML,/On Request/i);
+ assert.deepEqual(ui.state.filters.meals,['On Request'],'recovery preserves the original filter');
  // Preview validation is deliberately NOT proof of deliverability. Preserve the
  // protected sender guard; a manager-inquiry contract is a separate owner decision.
  const estimate=ui.anexApplicationReceipt(anexOffer,{state:'additional_prices',finalPriceVerified:false,arithmeticApplied:true,
