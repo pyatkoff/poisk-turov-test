@@ -395,6 +395,27 @@ function top500_adaptive_single_limit(int $budget,array $groups,array $repeat):i
     $target=count($repeat)>=2*$base?max($base,min(20,intdiv($budget,5))):$base;
     return min($target,$capacity);
 }
+/** New missing-price singles use the provider-supported 21-day calendar.
+ * Physical started work and cooldowns stay with the original exact key. */
+function top500_gap_wide_window(string $from,string $to,array $history,array $hints,int $now,array $reserved=[]):?array{
+ $start=DateTimeImmutable::createFromFormat('!Y-m-d',$from);$end=DateTimeImmutable::createFromFormat('!Y-m-d',$to);
+ if(!$start||!$end||$start->format('Y-m-d')!==$from||$end->format('Y-m-d')!==$to||$end<$start||$start->diff($end)->days>366)return null;
+ $seen=[];$recent=[];
+ foreach($history as $a){$finish=(int)($a['finished_epoch']??0);if(!in_array($a['status']??null,['success','empty'],true)||$finish<$now-7*86400||$finish>$now||!isset($a['date_from'],$a['date_to'])||(int)($a['search_id']??0)<1)continue;
+  $lo=DateTimeImmutable::createFromFormat('!Y-m-d',$a['date_from']);$hi=DateTimeImmutable::createFromFormat('!Y-m-d',$a['date_to']);if(!$lo||!$hi||$lo->format('Y-m-d')!==$a['date_from']||$hi->format('Y-m-d')!==$a['date_to']||$hi<$lo||$lo->diff($hi)->days>20)continue;
+  for($d=max($lo,$start);$d<=min($hi,$end);$d=$d->modify('+1 day')){$k=$d->format('Y-m-d');$seen[$k]=true;if($finish>=$now-129600)$recent[$k]=true;}
+ }
+ $best=null;$rank=null;$ordinal=0;
+ for($d=$start;$d<=$end;$d=$d->modify('+21 days'),++$ordinal){
+  $last=min($end,$d->modify('+20 days'));$unseen=0;$hintCount=0;
+  foreach($reserved as $a=>$b)if(is_string($a)&&is_string($b)&&$a<=$last->format('Y-m-d')&&$b>=$d->format('Y-m-d'))continue 2;
+  for($cursor=$d;$cursor<=$last;$cursor=$cursor->modify('+1 day')){$k=$cursor->format('Y-m-d');if(!isset($seen[$k]))++$unseen;if(!isset($recent[$k])&&isset($hints[$k])&&is_string($hints[$k])&&$hints[$k]!=='')++$hintCount;}
+  if(!$unseen&&!$hintCount)continue;
+  $score=[($hintCount>0),$ordinal<2,($unseen>0),$hintCount,$unseen,-$ordinal];
+  if($rank===null||$score>$rank){$rank=$score;$best=['from'=>$d->format('Y-m-d'),'to'=>$last->format('Y-m-d'),'unseen_days'=>$unseen,'hint_dates'=>$hintCount,'ordinal'=>$ordinal];}
+ }
+ return $best;
+}
 function top500_single_targets(array $plan, array $catalogue, array $missing, array $hints,
     array $attempts, array $groups, int $now, int $budget, bool $resumeOnly=false,bool $adaptive=false): array
 {
@@ -404,19 +425,19 @@ function top500_single_targets(array $plan, array $catalogue, array $missing, ar
     $limit=$adaptive&&!$resumeOnly?top500_adaptive_single_limit($budget,$groups,$highYield):intdiv($budget,10);
     if (!$limit || !$catalogue) return [];
     $allowed=array_flip($catalogue);
-    $last=$seen=$productive=$standalone=[];
+    $last=$seen=$productive=$standalone=$singleHistory=[];
     foreach ($attempts as $a) {
         $key=$a['target_key'];
         if (str_starts_with($key,'monthly:') && $a['status']==='success') $productive[$key]=true;
         if (!str_starts_with($key,'single:')) continue;
         $id=(int)explode(':',$key)[1];
         if (!isset($allowed[$id])) continue;
-        $seen[$key]=$a;
+        $seen[$key]=$a;$singleHistory[$id][]=$a;
         if ((int)$a['id']>(int)($last[$id]['id']??0)) $last[$id]=$a;
     }
     foreach (array_slice($groups,0,$budget) as $group) {
         if (count($group['hotel_ids'])===1 && $group['departure_id']===1) {
-            $standalone[$group['hotel_ids'][0]][$group['date_from']]=true;
+            $standalone[$group['hotel_ids'][0]][$group['date_from']]=$group['date_to'];
         }
     }
     $best=$ranks=[];
@@ -457,6 +478,17 @@ function top500_single_targets(array $plan, array $catalogue, array $missing, ar
             if (isset($ranks[$id]) && $ranks[$id]>=$rank) continue;
             $ranks[$id]=$rank;
             $best[$id]=array_replace($group,['target_key'=>$key,'hotel_ids'=>[$id]]);
+        }
+    }
+    if($adaptive&&!$resumeOnly){
+        foreach($best as $id=>$target){
+            if(!isset($missing[$id])||($ranks[$id][0]??false))continue; // exact paired pilot unchanged
+            $prior=$last[$id]??null;
+            if($prior&&!in_array($prior['status']??null,['success','empty'],true))continue; // preserve pending/unknown exact key
+            $wide=top500_gap_wide_window($plan['date_from'],$plan['date_to'],$singleHistory[$id]??[],$hints[$id]??[],$now,$standalone[$id]??[]);
+            if($wide===null)continue; // no new scope; legacy queue remains authoritative
+            $from=$wide['from'];$to=$wide['to'];$country=$target['country_id'];
+            $best[$id]=array_replace($target,['target_key'=>"single:$id:1:$country:$from:$to",'date_from'=>$from,'date_to'=>$to,'month'=>substr($from,0,7)]);
         }
     }
     $queue=v2_top500_monthly_queue(array_values($best),array_values($seen),$now);
