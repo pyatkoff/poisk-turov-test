@@ -1,0 +1,65 @@
+name: PRICE prepare matched held-out route controls without supplier starts
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-scout-heldout-plan-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e8d49617b9344776d17d238c760dfdd31230fd61'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read completed matched pilot receipts and observations
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          try{
+           $base='/var/www/anytoour/data';$dir=$base.'/hotel-price-monitor';$plan=$dir.'/annual-scout-pilot-v1.json';need(realpath($plan)===$plan&&!is_link($plan)&&hash_file('sha256',$plan)==='23d9a6c09911c705fecf781eab6804c624c2771dfd8d2dee112e12a9d4793121','plan_pin');$cfg=json_decode(file_get_contents($plan),true,16,JSON_THROW_ON_ERROR);$groups=array_column($cfg['groups'],null,'country_id');
+           $roster=$base.'/hotel-price-minima-v2/hotel-price-minima-roster-v2.json';need(realpath($roster)===$roster&&!is_link($roster)&&hash_file('sha256',$roster)==='62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a','roster_pin');$ids=json_decode(file_get_contents($roster),true,8,JSON_THROW_ON_ERROR)['all'];need(count($ids)===1589,'scope');
+           require_once $base.'/www/anytoour.ru/data/db-v1.php';$db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'4':'4000'));
+           $map=[];foreach(array_chunk($ids,100) as $chunk){$q=$db->prepare('SELECT id,country_id,region_id FROM catalog_hotels WHERE is_active=1 AND id IN ('.implode(',',array_fill(0,count($chunk),'?')).')');$q->execute($chunk);foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$map[(int)$r['country_id']][(int)$r['id']]=(int)$r['region_id'];}need(array_sum(array_map('count',$map))===1589,'active_scope');
+           // Actual same-room/meal/operator reference findings. Choose a nearby same-weekday control in same 21-day window.
+           $pairs=[8=>['2027-04-05','2027-03-29',0.9297,12],9=>['2027-09-27','2027-10-04',0.954,13],1=>['2027-01-22','2027-01-29',0.9697,24]];
+           $out=[];$reads=0;$errors=0;
+           foreach($pairs as $country=>[$fav,$control,$index,$support]){
+            $g=$groups[$country];$dt=new DateTimeImmutable($fav);$ct=new DateTimeImmutable($control);need($dt->format('N')===$ct->format('N')&&$fav>=$g['from']&&$control<=$g['to']&&$control>=$g['from']&&$fav<=$g['to'],'date_match');
+            $ref=array_fill_keys($g['scout_ids'],true);$scope=array_diff_key($map[$country],$ref);$prices=[];$failed=false;
+            foreach(array_chunk(array_keys($scope),100) as $chunk){try{$i=implode(',',array_fill(0,count($chunk),'?'));$q=$db->prepare("SELECT hotel_id,MIN(price) p FROM tour_price_observations FORCE INDEX(idx_price_segment) WHERE hotel_id IN ($i) AND country_id=? AND departure_id=1 AND observed_at BETWEEN DATE_SUB(FROM_UNIXTIME(?),INTERVAL 72 HOUR) AND FROM_UNIXTIME(?) AND departure_date BETWEEN ? AND ? AND departure_date NOT IN (?,?) AND nights=7 AND adults=2 AND children_count=0 AND COALESCE(child_ages_signature,'')='' AND currency='RUB' AND price>0 AND source='scheduled_monitor' AND meal_id IN (2,3,4,5,7,9) AND tour_id IS NOT NULL AND tour_id<>'' GROUP BY hotel_id");++$reads;$q->execute([...$chunk,$country,strtotime('2026-12-27T12:15:00Z'),strtotime('2026-12-27T12:15:00Z'),$g['from'],$g['to'],$fav,$control]);foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$prices[(int)$r['hotel_id']]=(float)$r['p'];}catch(Throwable $e){++$errors;$failed=true;}}
+            // Region × historical price tier; unknown baseline is its own stratum. Never select using target/control outcomes.
+            asort($prices,SORT_NUMERIC);$tiers=[];$n=count($prices);$j=0;foreach($prices as $id=>$p)$tiers[$id]=min(2,intdiv($j++*3,max(1,$n)));$bins=[];foreach($scope as $id=>$region){$tier=$tiers[$id]??3;$bins[$region.':'.$tier][]=(int)$id;}
+            ksort($bins,SORT_NATURAL);foreach($bins as &$list)usort($list,static fn($a,$b)=>strcmp(hash('sha256','heldout-20261227:'.$country.':'.$a),hash('sha256','heldout-20261227:'.$country.':'.$b)));unset($list);
+            $selected=[];while(count($selected)<min(30,count($scope))){$added=false;foreach($bins as &$list)if($list){$selected[]=array_shift($list);$added=true;if(count($selected)>=min(30,count($scope)))break;}unset($list);if(!$added)break;}
+            $strata=[];foreach($selected as $id){$k=$scope[$id].':'.($tiers[$id]??3);$strata[$k]=($strata[$k]??0)+1;}sort($selected,SORT_NUMERIC);need(!array_intersect_key(array_fill_keys($selected,true),$ref),'heldout_overlap');
+            $out[]=['country_id'=>$country,'favorable_date'=>$fav,'same_weekday_control'=>$control,'reference_index'=>$index,'reference_support'=>$support,'scope'=>$selected,'strata'=>$strata,'eligible_nonreference'=>count($scope),'baseline_priced'=>count($prices),'baseline_unknown'=>count($scope)-count($prices),'read_failed'=>$failed,'duration'=>7,'adults'=>2,'departure_id'=>1];
+           }
+           $db->rollBack();echo 'PRICE_HELDOUT_PLAN '.json_encode(['at'=>gmdate('c'),'read_queries'=>$reads,'read_errors'=>$errors,'groups'=>$out,'future_searches_if_admitted'=>6,'budget'=>'ordinary fill-in only','writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,'HELDOUT_PLAN_REFUSED '.(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
+
