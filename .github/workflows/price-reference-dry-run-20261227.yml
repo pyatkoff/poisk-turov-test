@@ -1,0 +1,138 @@
+name: PRICE reference and held-out selection on actual scoped ledger
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-reference-dry-run-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '6393ee6a344258f6409931ef1f0c19f4114ccaa7'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read completed matched pilot receipts and observations
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          /** Pure planner for one fixed annual reference sweep. No I/O, supplier calls or writes.
+           * The raw catalogue roster defines route membership. A missing/stale reference cohort cannot
+           * close ordinary price coverage or exclude another hotel's future search. */
+          function price_reference_windows(string $anchor,string $end,string $tomorrow): array {
+           $a=DateTimeImmutable::createFromFormat('!Y-m-d',$anchor);$z=DateTimeImmutable::createFromFormat('!Y-m-d',$end);$t=DateTimeImmutable::createFromFormat('!Y-m-d',$tomorrow);
+           if(!$a||!$z||!$t||$a->format('Y-m-d')!==$anchor||$z->format('Y-m-d')!==$end||$t->format('Y-m-d')!==$tomorrow||$a->diff($z)->days!==364||$z<$a)return [];
+           $out=[];for($i=0;$i<18;$i++){$from=$a->modify('+'.($i*21).' days');if($from>$z)break;$to=min($z,$from->modify('+20 days'));if($to<$t)continue;$out[]=['ordinal'=>$i,'anchor'=>$from->format('Y-m-d'),'from'=>max($from,$t)->format('Y-m-d'),'to'=>$to->format('Y-m-d')];}return $out;
+          }
+          function price_reference_cohorts(array $config,array $routes): array {
+           $out=[];$refused=[];
+           foreach($config['countries']??[] as $g){$id=$g['id']??null;$known=$routes[$id]??[];$ref=$g['reference_ids']??[];
+            if(!is_int($id)||$id<1||isset($out[$id])||isset($refused[$id])||!is_array($known)||!$known||!is_array($ref)||count($ref)>30||count($ref)!==count(array_unique($ref))||array_filter($ref,static fn($x)=>!is_int($x)||$x<1)){if(is_int($id))$refused[$id]='identity';continue;}
+            // Five small unranked countries get full monitored reference coverage, rather than a false "unavailable" label.
+            $basis='historical_rank';if(!$ref){if(count($known)>30){$refused[$id]='needs_ranking';continue;}$ref=array_map('intval',array_keys($known));$basis='unranked_all';}
+            if(array_diff_key(array_fill_keys($ref,true),$known)){$refused[$id]='roster_changed';continue;}sort($ref,SORT_NUMERIC);$out[$id]=['ids'=>$ref,'basis'=>$basis,'roster'=>count($known)];
+           }
+           return ['cohorts'=>$out,'refused'=>$refused];
+          }
+          /** Route calendar is a scheduling hint, not a proof of availability. Invalid
+           * or stale hints are neutral. Always reserve a lane for dates absent in a fresh hint. */
+          function price_reference_hint(array $config,int $country,array $window,int $now):string {
+           $cal=$config['calendar']??null;if(!is_array($cal)||($cal['departure_id']??null)!==1||($cal['anchor']??null)!==($config['anchor']??null)||($cal['end']??null)!==($config['end']??null)||($cal['window_days']??null)!==21)return 'unknown';
+           $asOf=strtotime((string)($cal['as_of']??''));$expires=strtotime((string)($cal['expires_at']??''));if(!$asOf||!$expires||$asOf>$now||$expires<=$now||$expires-$asOf>21600)return 'unknown';
+           $counts=$cal['windows'][(string)$country]??null;if(!is_array($counts)||count($counts)!==18||!array_is_list($counts))return 'unknown';
+           foreach($counts as $i=>$n)if(!is_int($n)||$n<0||$n>($i===17?8:21))return 'unknown';
+           return $counts[$window['ordinal']]===0?'empty_hint':'has_dates';
+          }
+          function price_reference_order(array $targets,int $capacity):array {
+           if($capacity<=0)return [];
+           $preferred=[];$empty=[];foreach($targets as $t){if(($t['_reference_calendar_hint']??'unknown')==='empty_hint')$empty[]=$t;else $preferred[]=$t;}
+           if(!$preferred||!$empty)return array_slice($targets,0,$capacity);
+           $reserve=max(1,intdiv($capacity,6));$takePreferred=min(count($preferred),max(0,$capacity-$reserve));$takeEmpty=min(count($empty),$capacity-$takePreferred);
+           $out=array_merge(array_slice($preferred,0,$takePreferred),array_slice($empty,0,$takeEmpty));
+           if(count($out)<$capacity)$out=array_merge($out,array_slice($preferred,$takePreferred,$capacity-count($out)));
+           return $out;
+          }
+          function price_reference_key(int $country,array $window,string $version,array $ids):string {
+           return 'monthly:scout7:annual-reference-'.$version.':'.$country.':'.$window['anchor'].':'.$window['to'].':'.substr(hash('sha256',implode(',',$ids)),0,16);
+          }
+          /** Reference tasks consume only explicitly unretained breadth tail. A start/timeout
+           * is not a success; do not duplicate still-active provider work and do not close
+           * normal 5–14-night coverage. Empty complete searches are observed unknown days,
+           * retained for a revisit after the first sweep, never a permanent exclusion. */
+          function price_reference_plan(array $config,array $routes,array $attempts,string $tomorrow,int $now,int $capacity):array {
+           $capacity=max(0,min(18,$capacity));$co=price_reference_cohorts($config,$routes);$windows=price_reference_windows((string)($config['anchor']??''),(string)($config['end']??''),$tomorrow);$version=(string)($config['version']??'');
+           if(!preg_match('/\A[0-9a-z-]{1,48}\z/D',$version)||!$windows)return ['targets'=>[],'cohorts'=>count($co['cohorts']),'refused'=>$co['refused'],'coverage'=>[]];
+           $latest=[];foreach($attempts as $a){$k=$a['target_key']??null;if(!is_string($k))continue;
+            // Reuse a completed exact pilot reference search only when its country, seven-night
+            // duration, dates and sorted sample match the annual cell byte-for-byte.
+            if(str_starts_with($k,'monthly:scout7:annual-country-20261227-v1:')&&str_ends_with($k,':cheap30')){
+             $country=(int)($a['country_id']??0);$ids=json_decode((string)($a['hotel_ids_json']??'[]'),true);if(!isset($co['cohorts'][$country])||!is_array($ids)||!in_array($a['status']??null,['success','empty'],true)||(int)($a['departure_id']??0)!==1||(int)($a['nights_from']??0)!==7||(int)($a['nights_to']??0)!==7||empty($a['finished_epoch']))continue;
+             $ids=array_map('intval',$ids);sort($ids,SORT_NUMERIC);if($ids!==$co['cohorts'][$country]['ids'])continue;
+             $matches=array_values(array_filter($windows,static fn($w)=>is_string($a['date_from']??null)&&$a['date_from']>=$w['anchor']&&$a['date_from']<=$w['from']&&$w['to']===($a['date_to']??null)));if(count($matches)!==1)continue;$k=price_reference_key($country,$matches[0],$version,$ids);
+            }elseif(!str_starts_with($k,'monthly:scout7:annual-reference-'))continue;$id=(int)($a['id']??0);if(!isset($latest[$k])||(int)($latest[$k]['id']??0)<$id)$latest[$k]=$a;}
+           $new=[];$retry=[];$revisit=[];$coverage=['total'=>0,'confirmed'=>0,'empty'=>0,'active'=>0,'retry'=>0,'unseen'=>0,'revisit_due'=>0];
+           // Round robin across countries per 21-day window, not entire year for one country at a time.
+           // After a complete sweep, revisit empty/timeout windows and stale evidence through separate ordinary scheduling.
+           foreach($windows as $w)foreach($co['cohorts'] as $country=>$g){++$coverage['total'];$key=price_reference_key($country,$w,$version,$g['ids']);$a=$latest[$key]??null;
+            $receiptIds=is_array($a)?json_decode((string)($a['hotel_ids_json']??'[]'),true):null;if(is_array($receiptIds)){$receiptIds=array_map('intval',$receiptIds);sort($receiptIds,SORT_NUMERIC);}
+            $terminal=is_array($a)&&in_array($a['status']??null,['success','empty'],true)&&(int)($a['finished_epoch']??0)>0&&(int)$a['finished_epoch']<=$now&&(int)($a['departure_id']??0)===1&&(int)($a['country_id']??0)===$country&&(int)($a['nights_from']??0)===7&&(int)($a['nights_to']??0)===7&&$receiptIds===$g['ids']&&is_string($a['date_from']??null)&&$a['date_from']>=$w['anchor']&&$a['date_from']<=$w['from']&&($a['date_to']??null)===$w['to'];
+            $t=['criterion'=>'hotel_batch','target_key'=>$key,'month'=>substr($w['from'],0,7),'departure_id'=>1,'country_id'=>$country,'region_id'=>null,'hotel_ids'=>$g['ids'],'date_from'=>$w['from'],'date_to'=>$w['to'],'resume_search_id'=>null,'resume_attempt_id'=>null,'_adaptive_lane'=>'scout_reference','_scout_arm'=>'cheap30','_reference_calendar_hint'=>price_reference_hint($config,$country,$w,$now)];$t['_logical_targets']=[$t];
+            if($terminal){++$coverage['confirmed'];$empty=$a['status']==='empty';if($empty)++$coverage['empty'];$age=$now-(int)$a['finished_epoch'];if($age>=($empty?259200:604800)){++$coverage['revisit_due'];$revisit[]=$t;}continue;}
+            $started=(int)($a['started_epoch']??0);if($a!==null&&($started<=0||$started>$now||$now-$started<1200)){++$coverage['active'];continue;}
+            if($a===null){++$coverage['unseen'];$new[]=$t;}else{++$coverage['retry'];if($now-$started>=86400)$retry[]=$t;}
+           }
+           // A failed/partial prior search must cool down and must not starve untouched cells.
+           $picked=price_reference_order(array_merge($new,$retry,(!$new&&!$retry?array_slice($revisit,0,6):[])),$capacity);$hintCounts=['has_dates'=>0,'empty_hint'=>0,'unknown'=>0];foreach($picked as $t)++$hintCounts[$t['_reference_calendar_hint']];
+           return ['targets'=>$picked,'hint_allocated'=>$hintCounts,'cohorts'=>count($co['cohorts']),'refused'=>$co['refused'],'coverage'=>$coverage];
+          }
+          function top500_heldout_targets(array $cfg,array $routes,array $attempts,array $retained,string $tomorrow,int $capacity):array
+          {
+              $co=price_reference_cohorts($cfg,$routes)['cohorts'];$seen=[];foreach($attempts as $a){$k=$a['target_key']??null;if(is_string($k))$seen[$k]=true;}$out=[];
+              if(count($cfg['heldout']??[])!==3)return [];
+              foreach($cfg['heldout'] as $g){if(count($out)+2>min(6,$capacity))break;$country=$g['country_id']??null;$fav=$g['favorable_date']??null;$ctrl=$g['same_weekday_control']??null;$ids=$g['scope']??null;
+                if(!is_int($country)||!isset($routes[$country],$co[$country])||!is_string($fav)||!is_string($ctrl)||!is_array($ids)||count($ids)!==30||count(array_unique($ids))!==30||array_filter($ids,static fn($i)=>!is_int($i)||$i<1))continue;
+                $f=DateTimeImmutable::createFromFormat('!Y-m-d',$fav);$c=DateTimeImmutable::createFromFormat('!Y-m-d',$ctrl);if(!$f||!$c||$f->format('Y-m-d')!==$fav||$c->format('Y-m-d')!==$ctrl||$f->format('N')!==$c->format('N')||$f->diff($c)->days!==7||min($fav,$ctrl)<$tomorrow||max($fav,$ctrl)>($cfg['end']??''))continue;
+                $set=array_fill_keys($ids,true);if(array_diff_key($set,$routes[$country])||array_intersect_key($set,array_fill_keys($co[$country]['ids'],true)))continue;sort($ids,SORT_NUMERIC);$pair=[];
+                foreach(['fav'=>$fav,'control'=>$ctrl] as $arm=>$date){$key='monthly:scout7:annual-heldout-20261227-v1:'.$country.':'.$arm.':'.$date.':'.substr(hash('sha256',implode(',',$ids)),0,16);if(isset($seen[$key]))continue 2;
+                  foreach($retained as $t)if(($t['country_id']??null)===$country&&$t['date_from']<=$date&&$t['date_to']>=$date)continue 3;
+                  $t=['criterion'=>'hotel_batch','target_key'=>$key,'month'=>substr($date,0,7),'departure_id'=>1,'country_id'=>$country,'region_id'=>null,'hotel_ids'=>$ids,'date_from'=>$date,'date_to'=>$date,'resume_search_id'=>null,'resume_attempt_id'=>null,'_adaptive_lane'=>'scout_heldout','_scout_arm'=>'cheap30'];$t['_logical_targets']=[$t];$pair[]=$t;
+                }
+                if(count($pair)===2)array_push($out,...$pair);
+              }return $out;
+          }
+          
+          try{
+           $raw=base64_decode('eyJzY2hlbWEiOjEsInZlcnNpb24iOiIyMDI2MTIyNy12MSIsImFuY2hvciI6IjIwMjYtMTItMjgiLCJlbmQiOiIyMDI3LTEyLTI3IiwiY291bnRyaWVzIjpbeyJpZCI6MSwibmFtZSI6ItCV0LPQuNC/0LXRgiIsInJvc3RlciI6MjUyLCJyYW5rZWQiOjIwOSwicmVmZXJlbmNlX2lkcyI6WzUwMiw1MDEsMzgwLDE5NzIsMjg4LDQ2MiwyMDYsMTQwLDI2NTMwLDM1MiwyMDI4OCwzMjUsNDczLDEyOTE2MSwxOTU5LDI0MCw3MTE0NywxOTgzLDE5NjAsMzgxLDUxNiw1MTIsMTM4NjksMTA2LDE5ODEsMTI0LDQ0MywyMjksNDc1LDIzNV19LHsiaWQiOjMsIm5hbWUiOiLQmNC90LTQuNGPIiwicm9zdGVyIjoyLCJyYW5rZWQiOjAsInJlZmVyZW5jZV9pZHMiOltdfSx7ImlkIjoyLCJuYW1lIjoi0KLQsNC40LvQsNC90LQiLCJyb3N0ZXIiOjMwMywicmFua2VkIjoxNTAsInJlZmVyZW5jZV9pZHMiOlsyMjgzNiwxMjI5MDIsMzQ1NTYsNzgzODUsNTEwMDEsODAwNSw2ODk4NCwxMzEyNCwyMjY2NCw2NTEsMTEyMjY2LDEwMjIwMywyODU2NCwxMDAzMTUsMjQ4OTgsNjMwLDQzNDgwLDMzMzI0LDY4MSwxMjY0MjgsMjA2Myw3ODIwMCw0NDY2MSw2MzIsNjgwMjUsODEyNSw3NzM1OCw1NjA2Myw2ODAsNjcyNDNdfSx7ImlkIjo0LCJuYW1lIjoi0KLRg9GA0YbQuNGPIiwicm9zdGVyIjozNzEsInJhbmtlZCI6MzM0LCJyZWZlcmVuY2VfaWRzIjpbMTIyOCwxNDkzLDExMzQsMTQ2OSwxMjM2LDE2Nzk0LDExMTEyOSwxMTI2LDk4Myw5OTAsNDY2NzIsMTI0NiwxNDg2LDEyNTUsMTU4NiwxMTU0LDE3MzY4LDQ1NDk2LDU0MjUyLDU5MTE0LDE1OTE3LDIyMjIsNzAyMzMsMjE4MTcsOTM1NCwxNzY2OSwxNTg1LDk4MSwxMDY3LDExNDVdfSx7ImlkIjo3LCJuYW1lIjoi0JjQvdC00L7QvdC10LfQuNGPIiwicm9zdGVyIjo2LCJyYW5rZWQiOjYsInJlZmVyZW5jZV9pZHMiOlsyMzU3LDEzODkwLDc5NDYwLDI0MDQsMjg0MDAsMjMzNV19LHsiaWQiOjgsIm5hbWUiOiLQnNCw0LvRjNC00LjQstGLIiwicm9zdGVyIjoxMDUsInJhbmtlZCI6ODYsInJlZmVyZW5jZV9pZHMiOls2MDIzMywyNDM0LDI0OTAsMjQ0Nyw3ODAwMiw2MDIzMiw2NTkzOCwyNDMzLDI0NjksMjQxNCw4MjUzOCwyNDg5LDI0NjAsMjQ4NCw0MzU2OSw3MjkzOSwyNDgzLDI0MjksNzYzMTgsNTYwNzgsNTI0MDksMjQ2NiwxMDE2OTQsNjcyOTksMjQ3NywxMjEyNiwyNDcwLDc2NDU4LDY2NTQ3LDI0MjNdfSx7ImlkIjo5LCJuYW1lIjoi0J7QkNCtIiwicm9zdGVyIjoxNzAsInJhbmtlZCI6MTE5LCJyZWZlcmVuY2VfaWRzIjpbMjMyOTAsODk1Myw0MzA2MCw0NjcyNCw3NzUxNSw0NDk5LDY3NDAyLDg4OTIsNDUxOCwxMzk5NiwyMzI4Myw2ODkzOSw3MzA1NSw3NDY0NCwxMzg1Myw0NDY2OSw1NDYwNSwyNjUxLDYxMTU5LDQyNjYyLDMyMjMwLDI1MzYsNDUxNTIsNDUyMiw4OTIzLDI3NDc4LDEyODUxNSwyNTU5LDI2MDEsMjUwN119LHsiaWQiOjEwLCJuYW1lIjoi0JrRg9Cx0LAiLCJyb3N0ZXIiOjEsInJhbmtlZCI6MCwicmVmZXJlbmNlX2lkcyI6W119LHsiaWQiOjEyLCJuYW1lIjoi0KjRgNC4LdCb0LDQvdC60LAiLCJyb3N0ZXIiOjQ0LCJyYW5rZWQiOjMwLCJyZWZlcmVuY2VfaWRzIjpbNDM2NTcsNjQwNjYsMjgwNSwxMjE0Myw1Mzg5LDI4NTYsMjc5MSw0MzIzNiw0MzcwMSwxMjE0MCwyNDQ5MiwyODM1LDUxMjQwLDI0NDYyLDUxMjM4LDUwODY5LDc3NjI1LDQzNjc2LDI4MjAsNTM5OSw0NTY3NCw4MzY0NiwyODEwLDY0NzUzLDI3OTQsNTc4MDIsMjgyNiw0MzY3NSwyODQ2LDQzMjM4XX0seyJpZCI6NiwibmFtZSI6ItCT0YDQtdGG0LjRjyIsInJvc3RlciI6MiwicmFua2VkIjowLCJyZWZlcmVuY2VfaWRzIjpbXX0seyJpZCI6MTYsIm5hbWUiOiLQktGM0LXRgtC90LDQvCIsInJvc3RlciI6Mjc5LCJyYW5rZWQiOjE1OSwicmVmZXJlbmNlX2lkcyI6WzM2NDUzLDEyODUwOCw0NTUxNiw2NjYzNyw0MDk1LDQwNzgsMTY3NTAsMTM5NDEsNTU3MjEsODMxODksNTc2NTAsMjM3NjYsMTE3OTM1LDc5OTkyLDY1MjY2LDM2NDUxLDcwMDMzLDgwNjA1LDYxNTgzLDU3MDgyLDM3OTMxLDQwNTYsNDc0NzAsNjc5MDEsNDM1MTMsNjQ2NzAsNDY3NzAsNDA1Myw1NDczMiw2NjU2NF19LHsiaWQiOjI3LCJuYW1lIjoi0JzQsNCy0YDQuNC60LjQuSIsInJvc3RlciI6MzIsInJhbmtlZCI6MjksInJlZmVyZW5jZV9pZHMiOlsxMTc5NiwyNjg0NCwxMTc5Miw2NDExMCwxNTc4OCwxNTc5NCwzNTE2NSwxMTc0OSwxMTc2MCwxMTc2MSwxMTc3NSw2NDU4MiwxMTc1OCwxMTc2NywxMTc3MCwxMTc4OCwxMTc1NSwxMTc5MSwxMTgwMiwxMTc3MiwxMTc0MiwxMTc1MSw2NDM2MCwxMTc0NCwxMTc1MywxMTc5NCwxMTc0MywxMTc3MywxMTc4Nl19LHsiaWQiOjI4LCJuYW1lIjoi0KHQtdC50YjQtdC70YsiLCJyb3N0ZXIiOjEyLCJyYW5rZWQiOjExLCJyZWZlcmVuY2VfaWRzIjpbMzM1MzEsMTE4MjksMTE4NTEsMTE4NDcsMTE4MzIsNzYyODgsMTE4ODIsMTE4NzMsMTA4MzE3LDExODM2LDExODQyXX0seyJpZCI6NDcsIm5hbWUiOiLQoNC+0YHRgdC40Y8iLCJyb3N0ZXIiOjIsInJhbmtlZCI6MCwicmVmZXJlbmNlX2lkcyI6W119LHsiaWQiOjY0LCJuYW1lIjoi0J7QvNCw0L0iLCJyb3N0ZXIiOjgsInJhbmtlZCI6MCwicmVmZXJlbmNlX2lkcyI6W119XSwiY2FsZW5kYXIiOnsiYXNfb2YiOiIyMDI2LTEyLTI3VDEyOjQyOjU3KzAwOjAwIiwiZXhwaXJlc19hdCI6IjIwMjYtMTItMjdUMTg6NDI6NTcuMDAwWiIsImRlcGFydHVyZV9pZCI6MSwiYW5jaG9yIjoiMjAyNi0xMi0yOCIsImVuZCI6IjIwMjctMTItMjciLCJ3aW5kb3dfZGF5cyI6MjEsIndpbmRvd3MiOnsiMSI6WzIxLDIxLDIxLDIxLDIxLDIxLDIxLDIxLDIxLDIxLDIxLDIxLDIxLDIxLDEzLDExLDAsMF0sIjIiOlsyMSwyMSwyMSwyMSwyMSwyMSwyMSwyMCwyMCwxOCwxNywxOCwxMywxNiw5LDUsMCwwXSwiMyI6WzE4LDEzLDE1LDE2LDEzLDQsMSwxLDAsMCwwLDAsMCwwLDAsMCwwLDBdLCI0IjpbMjEsMjEsMjEsMjEsMjEsMjEsMjEsMjEsMjEsMjEsMjEsMjEsMjEsMjEsMjAsMCwwLDBdLCI2IjpbOCw0LDAsMCwyLDAsMCw0LDYsMSw1LDIsMyw3LDAsMCwwLDBdLCI3IjpbMjEsMjEsMjEsMTksMjAsMTgsMTgsMTcsMTgsMTcsMTcsMTIsMTMsMTIsMywwLDAsMF0sIjgiOlsyMSwyMSwyMSwyMSwyMSwyMSwyMSwyMSwyMSwyMSwyMSwxOSwyMCwxOCwxMiwzLDAsMF0sIjkiOlsyMSwyMSwyMSwyMSwyMSwyMSwyMSwyMSwxOSwxOSwxNywxNywyMCwxOSwxMyw1LDAsMF0sIjEwIjpbMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDBdLCIxMiI6WzIxLDIxLDIxLDIxLDE4LDEyLDcsOCw3LDQsNyw0LDYsNCwzLDIsMCwwXSwiMTYiOlsyMSwyMSwyMSwyMSwyMSwyMSwyMSwyMSwyMSwyMSwyMSwyMSwyMCwxNyw5LDEsMSwwXSwiMjciOlsyMSwyMSwxOCwxOCwxNyw5LDE0LDEyLDgsMTMsMTIsNSw3LDQsNCwwLDAsMF0sIjI4IjpbMTksMTksMTksMTgsMTMsMTQsMTMsMTEsOSw4LDUsMyw1LDcsMywwLDAsMF0sIjQ3IjpbMjEsMjAsMjEsMTcsMTUsMTIsMTEsMTQsMTIsMTQsNCwzLDMsMiwwLDAsMCwwXSwiNjQiOlswLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMF19fSwiaGVsZG91dCI6W3siY291bnRyeV9pZCI6OCwiZmF2b3JhYmxlX2RhdGUiOiIyMDI3LTA0LTA1Iiwic2FtZV93ZWVrZGF5X2NvbnRyb2wiOiIyMDI3LTAzLTI5IiwicmVmZXJlbmNlX2luZGV4IjowLjkyOTcsInJlZmVyZW5jZV9zdXBwb3J0IjoxMiwic2NvcGUiOlsyNDM1LDI0NTEsMjQ1NywyNDU4LDI0NzksMjQ4MSwyNDkxLDI0OTMsMjkyMiwxMjEyMCwyNjA0MywyNjA2MiwzNTE3NCw0MjY0Nyw0ODI2Myw1MDI2MSw2NDEyNCw2NDkxOCw2NDk1Nyw2NTEwOCw2NjE5OCw3MjIwMyw3MzQ3Nyw3NjAyOSw3NjAzMiw3OTY5MCw4Mjc5MCw4NTQxNywxMjYxMzIsMTMyMDY4XX0seyJjb3VudHJ5X2lkIjo5LCJmYXZvcmFibGVfZGF0ZSI6IjIwMjctMDktMjciLCJzYW1lX3dlZWtkYXlfY29udHJvbCI6IjIwMjctMTAtMDQiLCJyZWZlcmVuY2VfaW5kZXgiOjAuOTU0LCJyZWZlcmVuY2Vfc3VwcG9ydCI6MTMsInNjb3BlIjpbMjU1MywyNTc1LDI1OTAsMjU5MywyNjAyLDI2MzQsMjkzMiwyOTM2LDg4NTksODk4OCw4OTk5LDEzODQwLDEzODQxLDEzODQ0LDMyMjI2LDUyMjE3LDU3MzMyLDU3NjgyLDY3MDk2LDY5ODQ2LDczNTA5LDczODkzLDczOTk1LDc2OTQwLDc4MjEwLDgwMzk3LDgwNDMxLDk5NzEzLDExMzU0NCwxMzU0NDJdfSx7ImNvdW50cnlfaWQiOjEsImZhdm9yYWJsZV9kYXRlIjoiMjAyNy0wMS0yMiIsInNhbWVfd2Vla2RheV9jb250cm9sIjoiMjAyNy0wMS0yOSIsInJlZmVyZW5jZV9pbmRleCI6MC45Njk3LCJyZWZlcmVuY2Vfc3VwcG9ydCI6MjQsInNjb3BlIjpbMTI5LDE2MywxNzMsMjEzLDI2NCwyNzMsMzAyLDMyOCwzMzAsMzU4LDM2NSwzODksNDgyLDQxODUsMTIxMTcsMjE0NzUsMjE0NzYsMzkyNjAsNTYwOTEsNjA1ODksNzQyMzksNzU3MjUsNzc4MTAsODM1NjMsMTAyMDMxLDEwMzAyMSwxMDM3MzMsMTA0MDQ4LDEwNzk2NSwxMTI5MTRdfV19Cg==',true);need(is_string($raw)&&hash('sha256',$raw)==='0112631aa1b0438a0294122ea8a44e319be843d781faf7bb574d7835ff791585','config_pin');$cfg=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
+           $base='/var/www/anytoour/data';$path=$base.'/hotel-price-minima-v2/hotel-price-minima-roster-v2.json';need(realpath($path)===$path&&!is_link($path)&&hash_file('sha256',$path)==='62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a','roster_pin');$ids=json_decode(file_get_contents($path),true,8,JSON_THROW_ON_ERROR)['all'];need(count($ids)===1589,'scope');
+           require_once $base.'/www/anytoour.ru/data/db-v1.php';$db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'4':'4000'));
+           $routes=[];foreach(array_chunk($ids,100) as $chunk){$q=$db->prepare('SELECT id,country_id FROM catalog_hotels WHERE is_active=1 AND id IN ('.implode(',',array_fill(0,count($chunk),'?')).')');$q->execute($chunk);foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$routes[(int)$r['country_id']][(int)$r['id']]=true;}need(array_sum(array_map('count',$routes))===1589,'active_scope');
+           $attempts=$db->query("SELECT a.*,UNIX_TIMESTAMP(a.started_at) started_epoch,UNIX_TIMESTAMP(a.finished_at) finished_epoch FROM tour_matrix_collection_attempts a JOIN (SELECT target_key,MAX(id) id FROM tour_matrix_collection_attempts WHERE target_key LIKE 'monthly:scout7:annual-reference-20261227-v1:%' OR target_key LIKE 'monthly:scout7:annual-country-20261227-v1:%' OR target_key LIKE 'monthly:scout7:annual-heldout-20261227-v1:%' GROUP BY target_key) recent ON recent.id=a.id LIMIT 301")->fetchAll(PDO::FETCH_ASSOC);need(count($attempts)<=300,'ledger');$now=(int)$db->query('SELECT UNIX_TIMESTAMP()')->fetchColumn();$tomorrow=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->modify('+1 day')->format('Y-m-d');
+           $hold=top500_heldout_targets($cfg,$routes,$attempts,[],$tomorrow,18);$ref=price_reference_plan($cfg,$routes,$attempts,$tomorrow,$now,18-count($hold));$summary=array_diff_key($ref,['targets'=>true]);$targets=array_merge($hold,$ref['targets']);need(count($targets)<=18&&count(array_unique(array_column($targets,'target_key')))===count($targets),'limit');$db->rollBack();
+           echo 'PRICE_REFERENCE_DRY_RUN '.json_encode(['at'=>gmdate('c'),'config_sha256'=>hash('sha256',$raw),'scope'=>1589,'ordinary_budget_cap'=>100,'reference_max'=>18,'heldout'=>count($hold),'reference'=>count($ref['targets']),'coverage'=>$summary['coverage'],'calendar'=>$summary['hint_allocated'],'cohorts'=>$summary['cohorts'],'refused'=>$summary['refused'],'attempted_keys'=>count($attempts),'targets'=>array_map(static fn($v)=>array_intersect_key($v,array_flip(['target_key','country_id','date_from','date_to','_adaptive_lane','_reference_calendar_hint']))+['hotels'=>count($v['hotel_ids'])],$targets),'dry_run_only'=>true,'supplier_calls'=>0,'writes'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,'REFERENCE_DRY_REFUSED '.(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
+
