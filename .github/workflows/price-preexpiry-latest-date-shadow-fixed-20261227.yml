@@ -1,0 +1,201 @@
+name: PRICE verify which priced hotels actually approach expiration
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-preexpiry-latest-date-shadow-fixed-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '31d09b5b164dd4bee60ed68a74e0706cdfe482e3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read immutable eligible observations and completed attempted coverage
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $b,string $label):void{if(!$b)throw new RuntimeException($label);}
+          /** Prioritize only candidates already admitted as fresh, exact last-success singleton refreshes. */
+          function top500_preexpiry_refresh_order(array $refresh,array $risk,array $groups,int $now):array {
+              if(count($risk)>30||!$refresh||!$risk)return $refresh;
+              $riskById=[];foreach($risk as $r){
+                  if(!is_array($r)||!is_int($r['hotel']??null)||$r['hotel']<1||!is_string($r['date']??null)||!preg_match('/\A\d{4}-\d{2}-\d{2}\z/D',$r['date'])||!is_int($r['expires']??null)||$r['expires']<=$now||$r['expires']>$now+21600||!is_int($r['snapshot']??null)||$r['snapshot']>$now||$r['snapshot']<$now-900)continue;
+                  $covered=false;foreach($groups as $g){if(($g['departure_id']??null)===1&&($g['criterion']??null)==='hotel_batch'&&in_array($r['hotel'],$g['hotel_ids']??[],true)&&$g['date_from']<=$r['date']&&$g['date_to']>=$r['date']){$covered=true;break;}}
+                  if(!$covered&&(!isset($riskById[$r['hotel']])||$r['expires']<$riskById[$r['hotel']]['expires']))$riskById[$r['hotel']]=$r;
+              }
+              if(!$riskById)return $refresh;
+              $rank=[];foreach($refresh as $i=>$item){$t=$item[1]??null;$id=is_array($t)&&count($t['hotel_ids']??[])===1?$t['hotel_ids'][0]:null;$r=$riskById[$id]??null;
+                  $urgent=is_array($r)&&is_string($t['target_key']??null)&&str_starts_with($t['target_key'],'single:'.$id.':1:')&&($t['departure_id']??null)===1&&($t['criterion']??null)==='hotel_batch'&&array_key_exists('resume_search_id',$t)&&$t['resume_search_id']===null&&$t['date_from']<=$r['date']&&$t['date_to']>=$r['date'];
+                  $rank[]=[[$urgent?0:1,$urgent?$r['expires']:PHP_INT_MAX,$i],$item];
+              }
+              usort($rank,static fn($a,$b)=>$a[0]<=>$b[0]);return array_column($rank,1);
+          }
+          
+          function top500_single_targets_probe(array $plan, array $catalogue, array $missing, array $hints,
+              array $attempts, array $groups, int $now, int $budget, bool $resumeOnly=false,bool $adaptive=false,array $preexpiryRisk=[],?array &$preexpiryRefresh=null): array
+          {
+              $repeat=$adaptive&&!$resumeOnly?top500_repeated_group_gaps($missing,$attempts,$now):[];
+              $evidence=$adaptive&&!$resumeOnly?top500_single_recovery_evidence($missing,$attempts,$hints,$now):['searched'=>[],'near_hint'=>[]];
+              $highYield=top500_high_yield_groups($repeat,$evidence);
+              $limit=$adaptive&&!$resumeOnly?top500_adaptive_single_limit($budget,$groups,$highYield):intdiv($budget,10);
+              if (!$limit || !$catalogue) return [];
+              $allowed=array_flip($catalogue);
+              $last=$seen=$productive=$standalone=$singleHistory=[];
+              foreach ($attempts as $a) {
+                  $key=$a['target_key'];
+                  if (str_starts_with($key,'monthly:') && $a['status']==='success') $productive[$key]=true;
+                  if (!str_starts_with($key,'single:')) continue;
+                  $id=(int)explode(':',$key)[1];
+                  if (!isset($allowed[$id])) continue;
+                  $seen[$key]=$a;$singleHistory[$id][]=$a;
+                  if ((int)$a['id']>(int)($last[$id]['id']??0)) $last[$id]=$a;
+              }
+              foreach (array_slice($groups,0,$budget) as $group) {
+                  if (count($group['hotel_ids'])===1 && $group['departure_id']===1) {
+           $standalone[$group['hotel_ids'][0]][$group['date_from']]=$group['date_to'];
+                  }
+              }
+              $best=$ranks=$priorityWindows=[];
+              $anchor=(new DateTimeImmutable($plan['date_from']))->modify('+30 days')->format('Y-m-d');
+              $nearTo=(new DateTimeImmutable($plan['date_from']))->modify('+41 days')->format('Y-m-d');
+              foreach ($plan['targets'] as $group) {
+                  if ($group['departure_id']!==1 || $group['criterion']!=='hotel_batch') continue;
+                  $from=$group['date_from']; $to=$group['date_to']; $country=$group['country_id'];
+                  $full=(int)substr($to,-2)-(int)substr($from,-2)===6;
+                  foreach ($group['hotel_ids'] as $id) {
+                      if (!isset($allowed[$id])) continue;
+           $key="single:$id:1:$country:$from:$to";
+           $prior=$last[$id]??null;
+           $pending=$prior && !in_array($prior['status'],['success','empty'],true);
+                      if ($resumeOnly && !$pending) continue;
+                      if ($prior && !$pending && (int)$prior['finished_epoch']>=$now-86400){
+                          if(!$adaptive||$resumeOnly||!isset($missing[$id]))continue;
+                          if(!array_key_exists($id,$priorityWindows))$priorityWindows[$id]=top500_gap_priority_window($plan['date_from'],$plan['date_to'],$singleHistory[$id]??[],$hints[$id]??[],$now,$standalone[$id]??[]);
+                          if($priorityWindows[$id]===null)continue;
+                      }
+           $priorProtected=$pending&&(v2_top500_search_can_resume($prior,$now)||v2_top500_search_in_cooldown($prior,$now));
+                      if($priorProtected&&$prior['target_key']!==$key)continue;
+                      if (isset($standalone[$id][$from]) && !$pending) continue;
+                      // First reproduce the two confirmed omissions from the 22 Dec paired search.
+                      // No saved quotes. A new search is still required, only in the live calendar.
+           $paired=!$prior && $country===16 && $from==='2027-01-22' && $to==='2027-01-28'
+                          && in_array($id,[80955,126417],true) && isset($missing[$id]);
+           $previous=$seen[$key]??null;
+           $hit=$prior && $prior['target_key']===$key && $prior['status']==='success'
+                          && (int)$prior['observations_written']>0;
+           $signal='';
+                      foreach ($hints[$id]??[] as $date=>$at) {
+                          if ($date>=$from && $date<=$to) $signal=max($signal,$at);
+                      }
+                      // Refresh confirmed hits. Rotate completed misses to an untried week.
+                      // A group omission gets an actual single search in an untried near window,
+                      // retaining historical date hints and the original paired pilot.
+                      if($adaptive&&isset($missing[$id]))$rank=[$paired,$hit,$from<=$nearTo&&$to>=$plan['date_from'],!$previous,$signal,$full,
+                          isset($productive[$group['target_key']]),-(int)str_replace('-','',$from)];
+                      else $rank=[$paired,$hit,!$previous,$signal,$full,isset($productive[$group['target_key']]),
+                          $from>=$anchor,$from>=$anchor ? -(int)str_replace('-','',$from) : (int)str_replace('-','',$from)];
+                      if (isset($ranks[$id]) && $ranks[$id]>=$rank) continue;
+           $ranks[$id]=$rank;
+           $best[$id]=array_replace($group,['target_key'=>$key,'hotel_ids'=>[$id]]);
+                  }
+              }
+              if($adaptive&&!$resumeOnly){
+                  foreach($best as $id=>$target){
+                      if(!isset($missing[$id])||($ranks[$id][0]??false))continue; // exact paired pilot unchanged
+           $prior=$last[$id]??null;
+                      if($prior&&!in_array($prior['status']??null,['success','empty'],true))continue; // preserve pending/unknown exact key
+           $wide=$priorityWindows[$id]??top500_gap_wide_window($plan['date_from'],$plan['date_to'],$singleHistory[$id]??[],$hints[$id]??[],$now,$standalone[$id]??[]);
+                      if($wide===null)continue; // no new scope; legacy queue remains authoritative
+           $from=$wide['from'];$to=$wide['to'];$country=$target['country_id'];
+           $best[$id]=array_replace($target,['target_key'=>"single:$id:1:$country:$from:$to",'date_from'=>$from,'date_to'=>$to,'month'=>substr($from,0,7)]);
+                  }
+              }
+              $queue=v2_top500_monthly_queue(array_values($best),array_values($seen),$now);
+              $resume=$gaps=$refresh=$sample=[];
+              foreach ($queue['targets'] as $target) {
+                  $id=$target['hotel_ids'][0];
+                  $order=[!$ranks[$id][0],(int)($last[$id]['started_epoch']??0),$id];
+                  $item=[$order,$target];
+                  if ($target['resume_search_id']!==null) $resume[]=$item;
+                  elseif ($resumeOnly) continue;
+                  elseif (isset($missing[$id])) {
+                      if($adaptive)$item[0]=[!$ranks[$id][0],!isset($evidence['near_hint'][$id]),!isset($priorityWindows[$id]),isset($evidence['searched'][$id]),(int)($last[$id]['started_epoch']??0),-($repeat[$id]??0),$id];
+           $gaps[]=$item;
+                  }
+                  elseif ($ranks[$id][1]) $refresh[]=$item;
+                  else {
+                      // Advance the comparison across the whole roster, beyond the seven-day attempt log.
+           $item[0][2]=($allowed[$id]+intdiv($now,3600))%count($catalogue);
+           $sample[]=$item;
+                  }
+              }
+              sort($resume); sort($gaps); sort($refresh); sort($sample);
+              $beforeRefresh=$refresh[0][1]??null;
+              if($adaptive&&!$resumeOnly&&$preexpiryRisk)$refresh=top500_preexpiry_refresh_order($refresh,$preexpiryRisk,$groups,$now);
+              $afterRefresh=$refresh[0][1]??null;
+              // Reserve one rotating comparison and up to one refresh. Unused slots revert to groups.
+              $chosen=array_slice(array_merge($resume,array_slice($refresh,0,1),array_slice($sample,0,1),$gaps),0,$limit);
+              if(is_array($beforeRefresh)&&is_array($afterRefresh)&&$beforeRefresh['target_key']!==$afterRefresh['target_key']){
+                  foreach($chosen as [, $t])if($t['target_key']===$afterRefresh['target_key']){$preexpiryRefresh=['hotel'=>$t['hotel_ids'][0],'key'=>$t['target_key'],'replaced'=>$beforeRefresh['target_key']];break;}
+              }
+              $result=[];
+              foreach ($chosen as [, $target]) $result[]=v2_top500_execution_targets([$target],$resumeOnly)[0];
+              return $result;
+          }
+          
+          
+          try{
+           $data='/var/www/anytoour/data/www/anytoour.ru/data';
+           $pins=['top500-daily-collector-v1.php'=>'c570423d7b2523fac6c5964a16f2038f717f548dcc20dc639df1ef7171f50394','top500-price21-plan-v1.php'=>'72f2926587a7b66f7946b95e72a0528f231814ec7eb9f40220bc7055ae177b4b','top500-price-adaptive-v1.php'=>'bb241fd793d1dcf676eef41ac7b2028b2924c112f7079641cf6d98679f96839f','top500-price-raw-rank-v1.php'=>'3f6531dde2c070a795c252d03446c86397f0ebd1c250e2c0426c11bb01ad32f4','top500-price-runtime-v1.php'=>'679fde7759bf18dbd25b7ae5286dd39adca0c8b7a9effc7c27af0ed7cfcbe262'];
+           foreach($pins as $name=>$hash){$path=$data.'/'.$name;need(realpath($path)===$path&&!is_link($path)&&hash_file('sha256',$path)===$hash,'rank_tuple_changed');}
+           require_once $data.'/top500-daily-collector-v1.php';require_once $data.'/top500-price-runtime-v1.php';
+           $db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');
+           $now=(int)$db->query('SELECT UNIX_TIMESTAMP()')->fetchColumn();$start=microtime(true);
+           [$plan,,$catalogue]=top500_calendar($db,12,1,true);need(count($catalogue)===1589,'catalogue');
+           $attempts=array_values(array_filter(top500_monthly_attempts($db),static fn($a)=>!top500_scout_key((string)($a['target_key']??''))));
+           $rt=v2_top500_price_runtime_prepare($db,$plan,$attempts,$now,24,100,'adaptive',microtime(true)+55);
+           need($rt['mode']==='adaptive','adaptive_unavailable');
+           // Reproduce existing ordinary scheduler and singleton selection read-only, before optional reference insertion.
+           $missing=top500_missing_prices($db,[1=>array_fill_keys($catalogue,true)],$plan,true)[1]??[];
+           $hints=top500_departure_hints($db,$missing,$plan);$recovery=$missing?top500_expired_windows($db,$attempts,$now):[];
+           $pass=v2_top500_adaptive_coverage_pass($rt['selected'],$rt['execution'],100,$missing,$hints,$recovery,$attempts,$now);
+           $singles=top500_single_targets($plan,$catalogue,$missing,$hints,$attempts,$pass,$now,100,false,true);$risk=top500_preexpiry_risk($db,$catalogue,$now,microtime(true)+25);$proof=null;$shadow=top500_single_targets_probe($plan,$catalogue,$missing,$hints,$attempts,$pass,$now,100,false,true,$risk??[],$proof);
+           $alternative=$risk??[];$dateEvidence=[];$day=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0);$from=$day->modify('+1 day')->format('Y-m-d');$until=$day->modify('first day of this month')->modify('+17 months')->modify('last day of this month')->format('Y-m-d');
+           $where=v2_hmp_eligible_where(1);
+           $q=$db->prepare("SELECT o.departure_date,COUNT(*) n FROM tour_price_observations o FORCE INDEX(idx_price_segment) WHERE $where AND o.observed_at=FROM_UNIXTIME(?) GROUP BY o.departure_date ORDER BY n DESC,o.departure_date LIMIT 10");
+                      foreach($alternative as &$r){$q->execute([$r['hotel'],1,$from,$until,$r['expires']-129600]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);if(!$rows)continue;$dateEvidence[]=['hotel'=>$r['hotel'],'winner_date'=>$r['date'],'latest_dates'=>$rows];$r['date']=$rows[0]['departure_date'];}unset($r);
+           $selected=top500_with_singles($pass,$singles,100,true);$cfg=top500_reference_read();$focusAllocation=null;
+                      if($cfg!==null){$focusModule='/var/www/anytoour/data/hotel-price-monitor/top500-price-annual-focus-shadow-v1.php';need(realpath($focusModule)===$focusModule&&!is_link($focusModule)&&hash_file('sha256',$focusModule)==='eedaea38455af6c9af262253536a6b722fed0538a42ef1c400d78a0654799efb','focus_pin');require_once $focusModule;$cfg=annual_optional_calendar($cfg,annual_optional_read('/var/www/anytoour/data/hotel-price-monitor/annual-reference-calendar-v1.json',8192),$now);
+                      [$selected,$referenceMeta]=top500_reference_insert($selected,$plan,$catalogue,top500_reference_attempts($db),$cfg,$now,100);
+           $focus=annual_focus_collector($db,$selected,$plan,$catalogue,$rt['execution'],$missing,$cfg,$now,100);$focus=top500_focus_adjacent_restore($selected,$focus,100);$selected=$focus['targets'];$focusAllocation=$focus['allocation']??null;}
+           $protect=[];foreach(['displaced_ordinary','restored_ordinary'] as $k)foreach($focusAllocation[$k]??[] as $x){if(is_array($x)&&is_string($x['key']??null))$protect[]=$x['key'];elseif(is_string($x))$protect[]=$x;}
+           $orig=top500_preexpiry_final_rank($selected,$rt['execution'],$risk??[],$protect,$missing,100,$now);$alt=top500_preexpiry_final_rank($selected,$rt['execution'],$alternative,$protect,$missing,100,$now);
+           $proofs=[];foreach($dateEvidence as $r){$hid=$r['hotel'];$cell=[];foreach(['winner'=>$orig['targets'],'latest'=>$alt['targets']] as $type=>$targets){foreach($targets as $t)foreach($r['latest_dates'] as $d)if(top500_preexpiry_scope_covers($t,$hid,$d['departure_date']))$cell[$type][$t['target_key']][]=$d['departure_date'];}$proofs[$hid]=$cell;}
+           $db->rollBack();echo 'PRICE_PREEXPIRY_DATE_SHADOW '.json_encode(['at'=>gmdate('c'),'date_evidence'=>$dateEvidence,'winner_changes'=>$orig['changes'],'latest_changes'=>$alt['changes'],'latest_coverage'=>$proofs,'baseline_count'=>count($selected),'winner_count'=>count($orig['targets']),'latest_count'=>count($alt['targets']),'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_PREEXPIRY_DUE_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
