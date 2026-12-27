@@ -1,0 +1,25 @@
+name: PRICE native READY writer contract
+on:
+  pull_request:
+    paths:
+      - 'scripts/deploy/native_ready_*.py'
+      - 'scripts/deploy/test_native_ready_*.py'
+      - 'scripts/deploy/price_ready_relay.py'
+      - '.github/workflows/price-native-ready-writer-test.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/deploy/native_ready_*.py'
+      - 'scripts/deploy/test_native_ready_*.py'
+      - 'scripts/deploy/price_ready_relay.py'
+      - '.github/workflows/price-native-ready-writer-test.yml'
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - run: python3 -m unittest -v test_native_ready_writer test_native_ready_app
+        working-directory: scripts/deploy
