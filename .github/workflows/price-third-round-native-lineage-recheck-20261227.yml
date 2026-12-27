@@ -1,0 +1,49 @@
+name: PRICE read natural evidence-yield collector receipt
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-third-round-native-lineage-recheck-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '3ba889df47d7f835eaffa0e75dfc68c6302854f3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read exact six-file rank tuple and bounded natural collector receipt
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          try{
+           $base='/var/www/anytoour/data';$path=$base.'/channel-post-operations/monitor-price-after-collection-v1.jsonl';need(realpath($path)===$path&&!is_link($path)&&is_file($path),'journal_identity');$f=fopen($path,'rb');need(is_resource($f)&&flock($f,LOCK_SH|LOCK_NB),'journal_busy');
+           try{$st=fstat($f);fseek($f,max(0,$st['size']-4194304));$raw=stream_get_contents($f,4194304);need(str_ends_with($raw,"\n"),'journal_tail');$end=strrpos(substr($raw,0,-1),"\n");$last=json_decode(substr($raw,$end===false?0:$end+1),true,64,JSON_THROW_ON_ERROR);$c=$last['nightly_cycle']??[];$ready=$last['ready_cycle']??[];$w=[];foreach([454,58474] as $tv){$w[$tv]=['primary_pending'=>isset($last['telegram_pending'][$tv]),'primary'=>array_intersect_key($last['telegram_confirmed'][$tv]??[],array_flip(['at','observed_at','amount','record_id','url'])),'extra_pending'=>isset($last['telegram_ads']['pending'][$tv]),'extra'=>array_intersect_key($last['telegram_ads']['confirmed'][$tv]??[],array_flip(['at','observed_at','amount','record_id','url']))];}
+           $newPrimary=[];$newExtra=[];$from=strtotime('2026-12-27T09:15:01Z');foreach($last['telegram_confirmed']??[] as $id=>$x){if(strtotime($x['observed_at']??'')>=$from&&strtotime($x['at']??'')>=$from)$newPrimary[$id]=array_intersect_key($x,array_flip(['at','observed_at','record_id','url','amount']));}foreach($last['telegram_ads']['confirmed']??[] as $id=>$x){if(strtotime($x['observed_at']??'')>=$from&&((int)($x['at']??0))/1000>=$from)$newExtra[$id]=array_intersect_key($x,array_flip(['at','observed_at','record_id','url','amount']));}need(count($newPrimary)<=1043&&count($newExtra)<=1589,'round_bound');
+           echo 'PRICE_NATIVE_LEGACY_LINEAGE '.json_encode(['at'=>gmdate('c'),'native_cycle'=>array_intersect_key($c,array_flip(['state','collection_started_at','collector_run_id','started_at','finished_at','duration_seconds','updated_pairs','unchanged_pairs','eligible_pairs','held_pairs','scanned_pairs','remaining_unscanned_pairs','separate_verification'])),'ready_receipt'=>$ready['receipt']['receipt_sha256']??null,'ready_finished'=>$ready['finished_at']??null,'pending_ids'=>array_keys($last['telegram_pending']??[]),'verify_pending'=>count($last['telegram_verify']??[]),'extra_pending'=>count($last['telegram_ads']['pending']??[]),'new_primary'=>$newPrimary,'new_extra'=>$newExtra,'witness'=>$w,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";}finally{flock($f,LOCK_UN);fclose($f);}
+          }catch(Throwable $e){fwrite(STDERR,'RANK_RECEIPT_REFUSED ' . (preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
