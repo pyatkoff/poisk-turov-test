@@ -40,9 +40,11 @@ jobs:
           set -euo pipefail
           php -l v2/data/hotel-price-minima-query-v2.php
           php -l v2/data/hotel-price-minima-store-v2.php
+          php -l v2/data/hotel-price-minima-reader-v2.php
+          php -l v2/data/hotel-offers-ready-v2.php
           php -l scripts/deploy/install_price_minima_vitrine.php
           php -l v2/data/hotel-price-minima-shadow-v2.php
-          (cd tests && python3 -m unittest anytour_data_bootstrap_delivery_test.BootstrapScopeTest.test_price_vitrine_push_never_invokes_generic_schema anytour_data_bootstrap_delivery_test.BootstrapScopeTest.test_vitrine_manual_dispatch_requires_exact_review)
+          (cd tests && python3 -m unittest anytour_data_bootstrap_delivery_test.BootstrapScopeTest.test_price_vitrine_push_never_invokes_generic_schema anytour_data_bootstrap_delivery_test.BootstrapScopeTest.test_vitrine_manual_dispatch_requires_exact_review anytour_data_bootstrap_delivery_test.BootstrapScopeTest.test_stable_ready_reader_requires_exact_reviewed_install)
           php tests/hotel-price-minima-store-v2-test.php
           python3 tests/hotel-price-minima-receipt-bound-test.py
           php tests/hotel-price-minima-mysql-v2-test.php
