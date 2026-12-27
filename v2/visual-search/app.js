@@ -1348,7 +1348,7 @@ function retainedSelectionPrice(listing){
  }
  if(!listing||!o||!['anex','andromeda'].includes(o.provider)||o.cached||listing.cached||!o.raw||
   listing.key!==o.key||listing.raw!==o.raw||listing.provider!==o.provider||!sameSelectedTourConditions(listing,o)||
-  (o.quoteListingTotal||o.total)!==listing.total||searchKey(o.search||{})!==searchKey(state.search)||
+  (o.quoteListingTotal||o.total)!==listing.total||!matchesResultSearch(o)||
   o.loading||o.flightsLoading||o.pricePending||o.priceAcceptancePending||o.quoteError||o.flightsError)return null;
  const view=retainedProviderView(o),result=view?.result;
  // An open editor may still hold a verified pair. Match the exact choice below.
@@ -1391,13 +1391,19 @@ function tourvisorContactExpiry(o,deadline){
  if(expiresAt===undefined)return null;
  return expiresAt*1000>Date.now()?{expiresAt}:{expired:true,note:'Срок проверки цены истёк'};
 }
+function matchesResultSearch(o){
+ const current=searchKey(state.search),scope=searchKey(o.search||{});
+ if(!o.expandedFrom)return scope===current;
+ if(o.expandedFrom!==current||o.provider!=='anex'||o.raw?.anexKind!=='concrete'||!o.raw.anexSessionCurrent)return false;
+ return scope===searchKey({...state.search,from:o.day,to:o.day,minNights:o.nights,maxNights:o.nights});
+}
 // An unsuccessful initial check is a navigation result, never a price receipt.
 // Keep it on this exact offer even when another offer becomes the selection.
 function unconfirmedAnexQuote(o){
  if(o?.provider!=='anex'||o.cached||o.onlineCheckUnavailable||o.raw?.anexKind!=='concrete'||o.raw.anexSessionCurrent!==true)return '';
  const view=retainedProviderView(o);
  if(view?.type!=='anex-quote'||!view.error||view.pending||view.sealed||view.result||view.priceExpired||
-  view.offer.total!==o.total||!sameSelectedTourConditions(view.offer,o)||searchKey(view.offer.search||{})!==searchKey(state.search))return '';
+  view.offer.total!==o.total||!sameSelectedTourConditions(view.offer,o)||!matchesResultSearch(view.offer))return '';
  return 'ANEX не подтвердил цену'+(unknownInfantCharge(o)?' · доплата за младенца уточняется':'');
 }
 function tourvisorFlightUncertain(o,pair){
@@ -1446,7 +1452,7 @@ function unconfirmedCardHTML(h,o,note,visible,minimum){
 function currentCardSelectionHTML(h,offers){
  if(!selectedOffer||selectedOffer.onlineCheckUnavailable)return '';
  const key=selectedOffer.key,listing=h.offers.find(row=>row.key===key);
- const current=listing&&listing.raw===selectedOffer?.raw&&sameSelectedTourConditions(listing,selectedOffer)&&searchKey(selectedOffer.search||{})===searchKey(state.search)&&(selectedOffer.quoteListingTotal||listing.total)===listing.total?selectedOffer:null;
+ const current=listing&&listing.raw===selectedOffer?.raw&&sameSelectedTourConditions(listing,selectedOffer)&&matchesResultSearch(selectedOffer)&&(selectedOffer.quoteListingTotal||listing.total)===listing.total?selectedOffer:null;
  const currentVisible=current&&offers.some(row=>row.key===current.key),currentNeedsCheck=current&&(['anex','andromeda'].includes(current.provider)||current.loading||current.flightsLoading||current.pricePending||current.quoteError||needsRefresh(current));
  const unconfirmed=current&&unconfirmedAnexQuote(listing);
  if(unconfirmed)return unconfirmedCardHTML(h,listing,unconfirmed,currentVisible,offers[0]?.key===key);
@@ -1693,7 +1699,7 @@ function retainedOfferRows(inventory){
  if(!inventory||inventory.hotels!==hotels||inventory.hotel.offers!==inventory.source||inventory.scope!==offerInventoryScope())return null;
  return inventory.offers;
 }
-function hotelDetailsOwner(){return window.AnyTourHotelDetails.create({get hotelOfferDraft(){return hotelOfferDraft;},set hotelOfferDraft(value){hotelOfferDraft=value;},get selectedOffer(){return selectedOffer&&searchKey(selectedOffer.search||{})===searchKey(state.search)?selectedOffer:null;},sameSelectedTourConditions,selectedPriceStatus,retainedSelectionPrice,unconfirmedAnexQuote,needsRefresh,operatorBadge,operatorLabel,syncHotelOfferSelection,$,$$,data,hotels,modalType,plainHotelText,esc,hotelOffers,mealLabel,displayMealLabel,roomLabel,dateText,nightsText,flightLabel,guestsText,money,icon,offerCountText,cardPriceNote,observeHotelRoomChoices,syncHotelSectionNavigation,rememberUIRoute,ratingValue,ratingText,departureScopeText,durationText});}
+function hotelDetailsOwner(){return window.AnyTourHotelDetails.create({get hotelOfferDraft(){return hotelOfferDraft;},set hotelOfferDraft(value){hotelOfferDraft=value;},get selectedOffer(){return selectedOffer&&matchesResultSearch(selectedOffer)?selectedOffer:null;},sameSelectedTourConditions,selectedPriceStatus,retainedSelectionPrice,unconfirmedAnexQuote,needsRefresh,operatorBadge,operatorLabel,syncHotelOfferSelection,$,$$,data,hotels,modalType,plainHotelText,esc,hotelOffers,mealLabel,displayMealLabel,roomLabel,dateText,nightsText,flightLabel,guestsText,money,icon,offerCountText,cardPriceNote,observeHotelRoomChoices,syncHotelSectionNavigation,rememberUIRoute,ratingValue,ratingText,departureScopeText,durationText});}
 function renderHotelRooms(id,meal='',restoredRooms=null,initialOffers=null,roomState){
  if(!window.AnyTourHotelDetails?.create||modalType!=='hotel-details'||!$('#hotel-room-count')||Number($('.hotel-section-nav')?.dataset.hotelId)!==id)return;
  const rendered=hotelDetailsOwner().renderHotelRooms(id,meal,restoredRooms,initialOffers,roomState);
@@ -1709,7 +1715,7 @@ function openHotelDetails(id,restored=null){
  if(restored?.entryOfferKey){
   if(hotelOfferDraft){cancelHotelOfferCheck();selectionGeneration++;hotelOfferDraft=null;}
   const saved=h.offers?.find(o=>o.key===selectedOffer?.key&&o.hotelId===id);
-  if(saved&&saved.raw===selectedOffer.raw&&sameSelectedTourConditions(saved,selectedOffer)&&searchKey(selectedOffer.search||{})===searchKey(state.search)&&(selectedOffer.quoteListingTotal||selectedOffer.total)===saved.total&&(selectedOffer.tour||selectedOffer.quoteError||retainedProviderView(selectedOffer)))hotelOfferDraft={hotelId:id,key:saved.key};
+  if(saved&&saved.raw===selectedOffer.raw&&sameSelectedTourConditions(saved,selectedOffer)&&matchesResultSearch(selectedOffer)&&(selectedOffer.quoteListingTotal||selectedOffer.total)===saved.total&&(selectedOffer.tour||selectedOffer.quoteError||retainedProviderView(selectedOffer)))hotelOfferDraft={hotelId:id,key:saved.key};
  }
  hotelDetailsView={id,restored,entryKey:restored?.entryOfferKey};
  const pendingOwner=window.AnyTourHotelDetails?.create?null:loadHotelDetails();
@@ -4234,11 +4240,15 @@ async function refreshLiveHotel(id,{selectFlights=false,continueSoleFlight=false
   try{
    const expanded=await data.expandAnexGroup(o);
    if(!isCurrentOfferRequest(run,o.key))return;
-   const keys=new Set(expanded.offers.map(item=>item.key));
-   h.offers=[...h.offers.filter(item=>item.key!==o.key&&!keys.has(item.key)),...expanded.offers];
+   // Expansion narrows both ranges to the selected stay. Keep the parent
+   // search identity on the UI rows without modifying the provider's scope.
+   const expandedFrom=searchKey(o.search);
+   const concrete=expanded.offers.map(item=>({...item,expandedFrom}));
+   const keys=new Set(concrete.map(item=>item.key));
+   h.offers=[...h.offers.filter(item=>item.key!==o.key&&!keys.has(item.key)),...concrete];
    selectedOffer={...o,loading:false};renderResults({keepFilters:true});
    if(inline){view.checkKey=null;hotelOfferDraft=null;refreshOpenHotelRooms();if(view.roomEntryPending){view.roomEntryPending=false;positionHotelRooms();}}
-   else if(expanded.offers.length===1&&expanded.offers[0].raw?.anexKind==='concrete')openOffer(expanded.offers[0].key);
+   else if(concrete.length===1&&concrete[0].raw?.anexKind==='concrete')openOffer(concrete[0].key);
    else openAllOffers(id,{flight:'',room:'',meal:'',sort:'price'});
    toast('ANEX вернул конкретные варианты тура');
   }catch(error){

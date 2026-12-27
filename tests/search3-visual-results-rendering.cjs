@@ -753,6 +753,7 @@ const {JSDOM}=require('jsdom');
  // Reverse only the display changes for the byte pin. Both render paths below
  // use the current presentation, including its shared-date marker and status.
  const pinnedCard=previousCard
+  .replace("matchesResultSearch(selectedOffer)","searchKey(selectedOffer.search||{})===searchKey(state.search)")
   .replace(" const unconfirmed=current&&unconfirmedAnexQuote(listing);\n if(unconfirmed)return unconfirmedCardHTML(h,listing,unconfirmed,currentVisible,offers[0]?.key===key);\n","")
   .replace("o.cached?'За '+guestsText(o):","")
   .replaceAll('${esc(displayMealLabel(o))}','${esc(mealLabel(o))}')
@@ -849,6 +850,13 @@ const {JSDOM}=require('jsdom');
  const quote={type:'anex-quote',offer:direct,choice:'pair',result};
  vm.runInContext(source.match(/^const searchKey=[^\n]+/m)[0]+'\n'+source.match(/^function sameSelectedTourConditions[^\n]+/m)[0],status);
  status.selectedOffer=direct;status.state.search=search;
+ const expanded={...direct,expandedFrom:vm.runInContext('searchKey(state.search)',status),
+  search:{...search,from:direct.day,to:direct.day,minNights:direct.nights,maxNights:direct.nights}};
+ assert(status.matchesResultSearch(expanded),'exact stay belongs to the original range');
+ for(const patch of [{expandedFrom:'other'},{search:{...expanded.search,to:search.to}},{search:{...expanded.search,ages:[]}},
+  {provider:'tourvisor'},{raw:{...direct.raw,anexSessionCurrent:false}}]){
+  assert.equal(status.matchesResultSearch({...expanded,...patch}),false);
+ }
  const refusal={type:'anex-quote',offer:direct,error:'transport error'};
  status.retainedProviderView=()=>refusal;
  assert.equal(status.unconfirmedAnexQuote(direct),'ANEX не подтвердил цену');
