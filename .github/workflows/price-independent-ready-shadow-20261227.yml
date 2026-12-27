@@ -1,0 +1,287 @@
+name: PRICE independent READY publication plan real-data shadow
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-independent-ready-shadow-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'd0381a87c373ce9de8889d9896fdeceae138a462'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read immutable READY generation and 1581 exact routes without native receipt or journal
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function monitor_price_require(bool $ok,string $reason):void {
+              if(!$ok)throw new RuntimeException($reason);
+          }
+          /** The sole alternate reviewed blob is APP #2197's managerContext read.
+           * Legacy editors and all other monitored inputs keep their exact pins.
+           */
+          function monitor_price_time($value):int {
+              monitor_price_require(is_string($value)&&preg_match('/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\z/D',$value)===1,'monitor_time_invalid');
+              $time=strtotime($value);monitor_price_require($time!==false,'monitor_time_invalid');return $time;
+          }
+          function monitor_price_observation(array $snapshot,int $tourvisorId,int $now,bool $requireExportFresh=true):array {
+              monitor_price_require(($snapshot['format']??null)==='anytour-hotel-monitor-prices-v1'
+                  &&($snapshot['identityNamespace']??null)==='tourvisor'&&($snapshot['source']??null)==='scheduled_monitor'
+                  &&in_array($snapshot['observationWindowHours']??null,[24,36],true)&&($snapshot['supplierRequests']??null)===0&&($snapshot['writes']??null)===0
+                  &&($snapshot['timeBasis']??null)==='database-relative; stored observation timezone is not asserted','monitor_source_invalid');
+              // Keep the window recorded with each snapshot; new policy never extends an old receipt.
+              $maximumAge=$snapshot['observationWindowHours']*3600;
+              $source=parse_url((string)($snapshot['sourceUrl']??''));
+              monitor_price_require(is_array($source)&&($source['scheme']??'')==='https'&&($source['host']??'')==='anytoour.ru'
+                  &&($source['path']??'')==='/data/hotel-monitor-prices-read-v1.php'&&!isset($source['user'])&&!isset($source['pass'])&&!isset($source['port'])&&!isset($source['fragment']),'monitor_source_url_invalid');
+              $scope=$snapshot['scope']??[];$item=$snapshot['item']??[];$offers=$item['offers']??[];
+              monitor_price_require($tourvisorId>0&&in_array($tourvisorId,$scope['tourvisorHotelIds']??[],true)&&($item['tourvisorHotelId']??null)===$tourvisorId
+                  &&($item['state']??null)==='observed'&&count($offers)>=1&&count($offers)<=3,'monitor_identity_invalid');
+              monitor_price_require(($scope['departureId']??null)===1&&($scope['adults']??null)===2&&($scope['childrenCount']??null)===0
+                  &&($scope['currency']??null)==='RUB'&&($scope['nightsFrom']??null)===5&&($scope['nightsTo']??null)===14,'monitor_scope_invalid');
+              $generated=monitor_price_time($snapshot['generatedAt']??null);$previous=0.;$seen=[];
+              foreach($offers as $offer){
+                  $price=$offer['price']??null;$id=$offer['recordId']??null;
+                  monitor_price_require((is_int($price)||is_float($price))&&is_finite((float)$price)&&$price>0&&$price>=$previous
+                      &&abs($price*100-round($price*100))<0.00001&&is_string($id)&&preg_match('/\A[a-f0-9]{64}\z/D',$id)===1&&!isset($seen[$id]),'monitor_price_invalid');
+                  $previous=(float)$price;$seen[$id]=true;
+                  monitor_price_require(($offer['tourvisorHotelId']??null)===$tourvisorId&&($offer['departureId']??null)===1
+                      &&($offer['adults']??null)===2&&($offer['childrenCount']??null)===0&&($offer['currency']??null)==='RUB'
+                      &&is_int($offer['nights']??null)&&$offer['nights']>=5&&$offer['nights']<=14
+                      &&is_string($offer['tourId']??null)&&$offer['tourId']!==''&&is_string($offer['roomType']??null)&&trim($offer['roomType'])!==''
+                      &&isset(monitor_price_meals()[$offer['mealId']??0]),'monitor_terms_invalid');
+                  $day=$offer['departureDate']??'';
+                  monitor_price_require(is_string($day)&&preg_match('/\A\d{4}-\d{2}-\d{2}\z/D',$day)===1
+                      &&checkdate((int)substr($day,5,2),(int)substr($day,8,2),(int)substr($day,0,4))&&$day>=($scope['dateFrom']??'9999')&&$day<=($scope['dateTo']??''),'monitor_departure_invalid');
+                  foreach(['currentPriceVerified','fullPackagePriceVerified','availabilityVerified'] as $flag)monitor_price_require(($offer[$flag]??null)===false,'monitor_verification_claim_invalid');
+                  monitor_price_require(array_key_exists('fuelIncluded',$offer)&&$offer['fuelIncluded']===null
+                      &&($offer['source']??null)==='scheduled_monitor'&&($offer['priceKind']??null)==='listing_observation','monitor_price_basis_invalid');
+                  $age=$offer['ageSecondsAtExport']??null;$expiry=monitor_price_time($offer['expiresAt']??null);
+                  monitor_price_require(is_int($age)&&$age>=0&&$age<$maximumAge&&$generated<=$now+60&&$age+max(0,$now-$generated)<$maximumAge
+                      &&$expiry>=$generated&&$expiry-$generated<=min(900,$maximumAge-$age)&&(!$requireExportFresh||$expiry>$now),'monitor_price_expired');
+              }
+              $minimum=$offers[0];
+              return ['record_id'=>$minimum['recordId'],'tourvisor_hotel_id'=>$tourvisorId,'tour_id'=>$minimum['tourId'],'price'=>$minimum['price'],'currency'=>'RUB',
+                  'observed_at'=>gmdate('Y-m-d\TH:i:s\Z',$generated-$minimum['ageSecondsAtExport']),
+                  'price_basis'=>'scheduled_monitor_result','fuel_added_separately'=>false,'full_package_price_verified'=>false,'availability_verified'=>false,'offer'=>$minimum];
+          }
+          function monitor_price_meals():array {return [2=>'Без питания',3=>'Завтраки',4=>'Завтрак и ужин',5=>'Полный пансион',7=>'Всё включено',9=>'Ультра всё включено'];}
+          
+          function price_vitrine_delivery_entries(array $ids,array $rows,int $now):array {
+              if(count($ids)!==count($rows))throw new RuntimeException('vitrine_roster_mismatch');
+              $entries=[];
+              foreach($ids as $id){
+                  if(!is_int($id)||$id<1||!isset($rows[$id])||array_key_exists($id,$entries))throw new RuntimeException('vitrine_bad_hotel');
+                  $row=$rows[$id];
+                  if(!is_array($row)||count($row)!==5)throw new RuntimeException('vitrine_bad_row');
+                  if($row[0]==='unread'){
+                      if(array_slice($row,1)!==[null,null,null,null])throw new RuntimeException('vitrine_unread_has_payload');
+                      $entries[$id]=null;continue;
+                  }
+                  if($row[0]==='no_fresh_observation'){
+                      if(array_slice($row,1)!==[null,null,null,null])throw new RuntimeException('vitrine_absence_has_payload');
+                      $entries[$id]=['deferred'=>'no_fresh_observation'];continue;
+                  }
+                  if($row[0]!=='offer'||!is_string($row[4]))throw new RuntimeException('vitrine_bad_offer');
+                  try{
+                      $snapshot=json_decode($row[4],true,64,JSON_THROW_ON_ERROR);
+                      if(!is_array($snapshot)||count($snapshot['item']['offers']??[])!==1)throw new RuntimeException('vitrine_not_single_minimum');
+                      $minimum=monitor_price_observation($snapshot,$id,$now);
+                      if($minimum['record_id']!==$row[2]
+                          || number_format((float)$minimum['price'],2,'.','')!==$row[3]
+                          || ($minimum['offer']['observationId']??null)!==$row[1])
+                          throw new RuntimeException('vitrine_offer_identity_changed');
+                      $entries[$id]=['snapshot'=>$snapshot,'minimum'=>$minimum];
+                  }catch(RuntimeException|JsonException|TypeError $e){
+                      // Preserve a separate unavailable state. Expiry cannot trigger an update or a removal here.
+                      $entries[$id]=null;
+                  }
+              }
+              return $entries;
+          }
+          
+          /** A moving head is resolved only once. The publisher must thereafter use the
+           * immutable receipt generation; a missing/old head never triggers raw reads. */
+          function price_vitrine_pin_ready(array $ids,int $now,callable $readHead,callable $readReady):array {
+              if(count($ids)===0 || count($ids)!==count(array_unique($ids)))throw new RuntimeException('vitrine_roster_mismatch');
+              $sorted=$ids;sort($sorted,SORT_NUMERIC);
+              foreach($sorted as $id)if(!is_int($id)||$id<1)throw new RuntimeException('vitrine_bad_hotel');
+              $head=$readHead();
+              if(!is_array($head)||($head['state']??null)!=='ready'
+                  ||!is_string($head['generation_sha256']??null)||preg_match('/\A[a-f0-9]{64}\z/D',$head['generation_sha256'])!==1
+                  ||!is_numeric($head['source_epoch']??null)||!is_numeric($head['expected_hotels']??null)
+                  ||(int)$head['expected_hotels']!==count($sorted)
+                  ||!hash_equals(hash('sha256',json_encode($sorted,JSON_THROW_ON_ERROR)),(string)($head['roster_sha256']??'')))
+                  throw new RuntimeException('vitrine_head_unavailable');
+              $epoch=(int)$head['source_epoch'];
+              if($epoch>$now||$epoch<$now-900)throw new RuntimeException('vitrine_head_expired');
+              $generation=$head['generation_sha256'];
+              $rows=$readReady($generation,$sorted);
+              if(!is_array($rows))throw new RuntimeException('vitrine_rows_unavailable');
+              return ['generation'=>$generation,'source_epoch'=>$epoch,'entries'=>price_vitrine_delivery_entries($sorted,$rows,$now)];
+          }
+          
+          /** Private, read-only view over the exact approved materializer package. No
+           * publisher can make the collector calculate a missing generation. */
+          function price_vitrine_db_snapshot(PDO $db,array $ids,int $now):array {
+              $store='/var/www/anytoour/data/hotel-price-minima-v2/hotel-price-minima-store-v2.php';
+              if(realpath($store)!==$store||is_link($store)||!is_file($store)
+                  ||hash_file('sha256',$store)!=='a94357b588825d2fd1f2dab7c6ae34dcdf837a45992f8c81ae8e2fdc7b9473e3')
+                  throw new RuntimeException('vitrine_store_unavailable');
+              require_once $store;
+              $rosterFile=dirname($store).'/hotel-price-minima-roster-v2.json';
+              if(realpath($rosterFile)!==$rosterFile||is_link($rosterFile)||!is_file($rosterFile)
+                  ||hash_file('sha256',$rosterFile)!=='62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a')
+                  throw new RuntimeException('vitrine_roster_unavailable');
+              $doc=json_decode(file_get_contents($rosterFile),true,8,JSON_THROW_ON_ERROR);
+              $all=$doc['all']??[];
+              if(count($all)!==1589||count(array_unique($all))!==1589||array_diff($ids,$all))throw new RuntimeException('vitrine_roster_mismatch');
+              $pinned=price_vitrine_pin_ready($all,$now,
+                  static function()use($db):array|false{
+                      return $db->query('SELECT v.generation_sha256,v.source_epoch,v.expected_hotels,v.roster_sha256,v.state FROM hotel_price_minima_head_v2 h JOIN hotel_price_minima_versions_v2 v ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1')->fetch(PDO::FETCH_ASSOC);
+                  },static fn(string $generation,array $roster):array=>hpm2_read_ready($db,$generation,$roster));
+              // The complete observer roster is independent of publisher route rights.
+              // Return only the explicitly admitted publisher subset to this caller.
+              $pinned['entries']=array_intersect_key($pinned['entries'],array_fill_keys($ids,true));
+              if(count($pinned['entries'])!==count($ids))throw new RuntimeException('vitrine_roster_mismatch');
+              return $pinned;
+          }
+          
+          /** Existing writer's immutable handoff shape. Intentionally no delivery state,
+           * holds, previous records, or old receipt. Those belong to channel admission. */
+          
+          /** Separate READY writer authority. A table generation is not a native
+           * collector receipt. The collector, raw search and previous native run are
+           * deliberately absent from this contract. */
+          function price_ready_pass_digest(array $value):string {
+              return hash('sha256',json_encode($value,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES));
+          }
+          function price_ready_pass_sha(mixed $value):bool {
+              return is_string($value)&&preg_match('/\A[a-f0-9]{64}\z/D',$value)===1;
+          }
+          function price_ready_pass_scope(array $ids):string {
+              monitor_price_require(count($ids)>0&&count($ids)<=1589&&count(array_unique($ids))===count($ids),'ready_pass_scope');
+              foreach($ids as $id)monitor_price_require(is_int($id)&&$id>0,'ready_pass_scope');
+              sort($ids,SORT_NUMERIC);return price_ready_pass_digest($ids);
+          }
+          
+          /** A distinct standing owner grant can be revoked independently of collection.
+           * The existing native grant is intentionally NOT accepted by this reader. */
+          function price_ready_pass_permit(array $handoff,array $main,array $binding,int $now):int {
+              monitor_price_require(($handoff['user']['login']??null)==='pyatkoff'
+                  &&($handoff['user']['id']??null)===226193297
+                  &&($main['object']['sha']??null)===($binding['workflow_sha']??null)
+                  &&price_ready_pass_sha($binding['policy_sha256']??null)
+                  &&price_ready_pass_sha($binding['roster_sha256']??null)
+                  &&price_ready_pass_sha($binding['routes_sha256']??null),'ready_pass_authority');
+              $prefix='PRICE_READY_POLICY ';
+              $lines=array_values(array_filter(explode("\n",(string)($handoff['body']??'')),static fn($line)=>str_starts_with($line,$prefix)));
+              monitor_price_require(count($lines)===1&&hash_equals($binding['policy_sha256'],hash('sha256',$lines[0])),'ready_pass_authority');
+              try{$policy=json_decode(substr($lines[0],strlen($prefix)),true,8,JSON_THROW_ON_ERROR);}
+              catch(JsonException){throw new RuntimeException('ready_pass_policy_invalid');}
+              monitor_price_require(is_array($policy)&&count($policy)===6&&($policy['state']??null)==='active'
+                  &&($policy['scope']??null)==='existing-telegram-only-and-read-only-feeds'
+                  &&($policy['roster_sha256']??null)===$binding['roster_sha256']
+                  &&($policy['routes_sha256']??null)===$binding['routes_sha256']
+                  &&($policy['max_post_writes']??null)===0,'ready_pass_policy_invalid');
+              $until=$policy['expires_at']??null;
+              $expires=is_string($until)&&str_ends_with($until,'Z')
+                  ?monitor_hook_preflight_utc_time(substr($until,0,-1).'+00:00'):null;
+              monitor_price_require($expires!==null&&$now<$expires,'ready_pass_policy_expired');
+              return $expires;
+          }
+          
+          /** One immutable READY view per admission. Only a separate, bounded timer
+           * may open this window; its identity cannot masquerade as native-top500. */
+          function price_ready_pass_prepare(array $ids,int $now,int $permitExpires,callable $read):array {
+              $roster=price_ready_pass_scope($ids);sort($ids,SORT_NUMERIC);
+              monitor_price_require($permitExpires>$now+60,'ready_pass_policy_expired');
+              $pinned=$read($ids,$now);
+              monitor_price_require(is_array($pinned)&&price_ready_pass_sha($pinned['generation']??null)
+                  &&is_int($pinned['source_epoch']??null)&&$pinned['source_epoch']<=$now
+                  &&$pinned['source_epoch']>$now-900,'ready_pass_source_expired');
+              $entries=$pinned['entries']??null;
+              monitor_price_require(is_array($entries)&&count($entries)===count($ids),'ready_pass_scope');
+              $marks=[];$offers=0;$unread=0;
+              foreach($ids as $id){
+                  monitor_price_require(array_key_exists($id,$entries),'ready_pass_scope');
+                  $entry=$entries[$id];
+                  if($entry===null){$marks[$id]=['unread'];$unread++;continue;}
+                  if($entry===['deferred'=>'no_fresh_observation']){$marks[$id]=['no_fresh_observation'];continue;}
+                  monitor_price_require(is_array($entry)&&isset($entry['snapshot'],$entry['minimum']),'ready_pass_row');
+                  // Validate the actual exact saved offer and its original expiry.
+                  $min=monitor_price_observation($entry['snapshot'],$id,$now);
+                  monitor_price_require($min===$entry['minimum']&&price_ready_pass_sha($min['record_id']??null),'ready_pass_row');
+                  $marks[$id]=['offer',$min['record_id'],$min['price'],$min['observed_at']];
+                  $offers++;
+              }
+              monitor_price_require($offers>0&&$unread<count($ids),'ready_pass_no_offers');
+              // Keep at least one minute for the separately journalled last operation.
+              // The generation's 15-minute source-age bound must not be extended.
+              $deadline=min($now+900,$pinned['source_epoch']+900,$permitExpires);
+              monitor_price_require($deadline>$now+60,'ready_pass_source_expired');
+              $receipt=['schema'=>1,'kind'=>'ready-generation-v2','generation'=>$pinned['generation'],
+                  'source_epoch'=>$pinned['source_epoch'],'scope_sha256'=>$roster,
+                  'record_marks_sha256'=>price_ready_pass_digest($marks),'started_at'=>gmdate('c',$now),
+                  'admit_until'=>$deadline-60,'deadline'=>$deadline];
+              $receipt['receipt_sha256']=price_ready_pass_digest($receipt);
+              return ['receipt'=>$receipt,'entries'=>$entries,'offers'=>$offers,'unread'=>$unread];
+          }
+          
+          function price_ready_pass_slot(array $receipt):string {
+              monitor_price_require(($receipt['kind']??null)==='ready-generation-v2'
+                  &&price_ready_pass_sha($receipt['receipt_sha256']??null),'ready_pass_receipt');
+              $sha=$receipt['receipt_sha256'];unset($receipt['receipt_sha256']);
+              monitor_price_require(hash_equals($sha,price_ready_pass_digest($receipt)),'ready_pass_receipt');
+              return 'ready-v2:'.$sha;
+          }
+          
+          try {
+              $base='/var/www/anytoour/data';$data=$base.'/www/anytoour.ru/data';
+              $mapRaw=gzdecode(base64_decode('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',true),150000);
+              monitor_price_require(hash('sha256',$mapRaw)==='0a65b3f998c90c2edfab188575af65ecf02f667979211cec356382d0b22c8eb5','route_map');
+              $map=json_decode($mapRaw,true,8,JSON_THROW_ON_ERROR);
+              $ids=array_values(array_diff(array_keys($map),[228,516,877,1554,1654,2077,3726,3737]));
+              monitor_price_require(count($ids)===1581,'route_scope');
+              $dbFile=$data.'/db-v1.php';monitor_price_require(realpath($dbFile)===$dbFile&&!is_link($dbFile)&&is_file($dbFile),'db_path');
+              require_once $dbFile;$db=v2_data_db();
+              $db->exec('SET TRANSACTION READ ONLY');$db->beginTransaction();
+              try{
+                 $now=time();$start=hrtime(true);
+                 // Inert shadow cutoff, NOT an owner grant or a provider admission.
+                 $result=price_ready_pass_prepare($ids,$now,$now+900,fn($ids,$clock)=>price_vitrine_db_snapshot($db,$ids,$clock));
+                 $receipt=$result['receipt'];$duration=(int)round((hrtime(true)-$start)/1000000);
+                 $db->commit();
+                 echo 'PRICE_INDEPENDENT_READY_SHADOW '.json_encode(['mode'=>'read_only_no_authority_no_writer',
+                    'generation'=>$receipt['generation'],'source_epoch'=>$receipt['source_epoch'],'scope'=>count($ids),
+                    'offers'=>$result['offers'],'unread'=>$result['unread'],'no_fresh'=>count($ids)-$result['offers']-$result['unread'],
+                    'slot'=>price_ready_pass_slot($receipt),'duration_ms'=>$duration,'native_receipt_read'=>false,
+                    'journal_read'=>false,'supplier_calls'=>0,'post_writes'=>0,'feed_writes'=>0],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";
+              }finally{if($db->inTransaction())$db->rollBack();}
+          }catch(Throwable $e){fwrite(STDERR,'PRICE_INDEPENDENT_READY_SHADOW_REFUSED '.(preg_match('/\A[a-z_]{1,64}\z/D',$e->getMessage())===1?$e->getMessage():'read_only_refused')."\n");exit(2);}
+          AUDIT_PHP
