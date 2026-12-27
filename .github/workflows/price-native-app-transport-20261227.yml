@@ -1,0 +1,55 @@
+name: PRICE read-only GitHub App one-time transport public certificate
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-native-app-transport-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'c9f16cdc505a4969388d5f48788fc67b3730f878'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Prepare a one-time private server transport certificate
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          try{
+           umask(0077);
+           $home='/var/www/anytoour/data/hotel-price-monitor';need(realpath($home)===$home&&!is_link($home)&&is_dir($home)&&(fileperms($home)&0777)===0700,'private_home');
+           $dest=$home.'/ready-authority';$root=$home.'/.ready-app-provision-6416433';need(!file_exists($dest)&&!is_link($dest)&&!file_exists($root)&&!is_link($root),'existing_configuration');
+           need(mkdir($root,0700)&&realpath($root)===$root&&!is_link($root),'private_transport');
+           $key=$root.'/transport.pem';$cert=$root.'/transport.crt';
+           $cmd='/usr/bin/openssl req -x509 -newkey rsa:3072 -nodes -days 1 -subj '.escapeshellarg('/CN=AnyTour PRICE private provisioning 6416433').' -keyout '.escapeshellarg($key).' -out '.escapeshellarg($cert).' >/dev/null 2>&1';
+           $out=[];$rc=0;exec($cmd,$out,$rc);need($rc===0,'certificate_generation');
+           foreach([$key,$cert] as $file){need(realpath($file)===$file&&!is_link($file)&&is_file($file)&&chmod($file,0600)&&(fileperms($file)&0777)===0600,'transport_file');}
+           $pub=file_get_contents($cert,false,null,0,8193);need(is_string($pub)&&strlen($pub)<=8192&&str_starts_with($pub,'-----BEGIN CERTIFICATE-----'),'certificate_public');
+           echo 'PRICE_NATIVE_APP_TRANSPORT '.json_encode(['at'=>gmdate('c'),'app_id'=>6416433,'installation_id'=>198056348,'public_certificate_b64'=>base64_encode($pub),'certificate_sha256'=>hash('sha256',$pub),'key_mode'=>'0600','destination_absent'=>true,'timer_unchanged'=>true,'db_writes'=>0,'post_writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_NATIVE_APP_TRANSPORT_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
