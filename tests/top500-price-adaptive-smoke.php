@@ -244,4 +244,7 @@ apcheck(!array_diff_key($fixed,array_flip(array_column($refSelection,'target_key
 foreach($refs as $t){$rp=top500_scout_params($t);apcheck($rp['nightsFrom']===7&&$rp['nightsTo']===7&&count($rp['hotelIds'])<=30,'reference exact 7 nights and scoped IDs');}
 $dir=sys_get_temp_dir().'/annual-reference-marker-'.bin2hex(random_bytes(5));mkdir($dir,0700);$path=$dir.'/marker';copy(__DIR__.'/../scripts/deploy/price-reference-cohorts-20261227.json',$path);chmod($path,0600);
 try{apcheck(top500_reference_read($path)===$refCfg,'reference exact private marker');file_put_contents($path,'{}');apcheck(top500_reference_read($path)===null,'reference marker tamper refused');}finally{unlink($path);rmdir($dir);}
+$calendarFixture=$refFixture;$calendarFixture['calendar']=['departure_id'=>1,'anchor'=>$refFixture['anchor'],'end'=>$refFixture['end'],'window_days'=>21,'as_of'=>gmdate('c',$now-10),'expires_at'=>gmdate('c',$now+1000),'windows'=>[1=>array_fill(0,18,0),2=>array_fill(0,18,8)]];
+$refCalendar=price_reference_plan($calendarFixture,$refRoutes,[],'2026-12-28',$now,6);apcheck(count($refCalendar['targets'])===6&&$refCalendar['hint_allocated']['empty_hint']===1&&$refCalendar['hint_allocated']['has_dates']===5,'calendar soft reserve, no hard exclusion');
+$stale=price_reference_plan($calendarFixture,$refRoutes,[],'2026-12-28',$now+2000,6);apcheck($stale['hint_allocated']['unknown']===6&&$stale['coverage']['total']===36,'stale calendar neutral and full scope retained');
 echo "PRICE_REFERENCE_NATIVE_SMOKE_OK\n";
