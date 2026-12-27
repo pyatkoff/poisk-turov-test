@@ -3269,3 +3269,7 @@ body.mobile-bottom-suspended .mobile-bottom:not(:has(:focus-visible)) {visibilit
 .anex-route-details{grid-column:1/-1;min-width:0;margin-top:4px;border-top:1px solid var(--line)}
 .anex-route-details>summary{cursor:pointer;color:var(--brand);min-height:44px;padding:12px 0;font-size:.875rem;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
 .anex-route-details .anex-package-leg{margin-bottom:14px}
+.flight-summary .anex-price-wait{display:grid;min-width:0;gap:4px;padding-block:12px;line-height:1.45}
+.flight-summary .anex-price-wait strong{color:var(--ink);font-size:1rem}
+.flight-summary .anex-price-wait span{color:var(--muted);font-size:.875rem}
+.flight-summary .anex-price-wait progress{width:100%;height:6px;margin-top:8px;accent-color:var(--brand)}

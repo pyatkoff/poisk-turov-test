@@ -1803,10 +1803,22 @@ function renderResultHeadings(items,total,pristine){
 }
 // Once a real photo has appeared, keep the full frame stable while browsing
 // other photos, even if a later one fails. Replaced cards start independently.
-const loadedCardImages=new WeakSet(),cardCoverAttempts=new WeakMap();
-function setCardPhotoIndex(image,h,index){
+const loadedCardImages=new WeakSet();
+function cardPhotoIndex(h){
+ if(!h?.photos?.length)return 0;
+ const recovery=state.recoveredCovers?.get(h.id);
+ const fallback=recovery&&h.photos[0]===recovery.first&&h.photos[recovery.index]===recovery.src?recovery.index:0;
+ return Math.min(state.photoIndexes[h.id]??fallback,h.photos.length-1);
+}
+function setCardPhotoIndex(image,h,index,failed=null){
  const photos=image.closest('.hotel-photos');
- state.photoIndexes[h.id]=index;
+ if(failed){
+  state.recoveredCovers??=new Map();
+  state.recoveredCovers.set(h.id,{first:h.photos[0],index,src:h.photos[index],failed});
+ }else{
+  state.recoveredCovers?.delete(h.id);
+  state.photoIndexes[h.id]=index;
+ }
  photos.classList.remove('photo-failed');photos.classList.add('photo-loading');
  photos.querySelector('.hotel-image-wrap').setAttribute('aria-busy','true');
  photos.querySelector('.photo-missing-label').innerHTML=icon('image')+'Загружаем фото…';
@@ -1818,19 +1830,20 @@ function setCardPhotoIndex(image,h,index){
  if(image.complete&&image.naturalWidth>0)showCardPhoto(image);
 }
 function tryCardCover(image,photos){
- const id=Number(photos.closest('.hotel-card').dataset.hotelId),attempts=cardCoverAttempts.get(image);
- // Never skip a photo the visitor chose. The first two alternatives bound network use.
- if(loadedCardImages.has(image)||(!attempts&&state.photoIndexes[id]!==undefined)||attempts?.size>=3)return false;
- const hotel=hotels.find(h=>h.id===id),current=state.photoIndexes[id]||0;
+ const id=Number(photos.closest('.hotel-card').dataset.hotelId);
+ if(loadedCardImages.has(image)||state.photoIndexes[id]!==undefined)return false;
+ const hotel=hotels.find(h=>h.id===id),current=cardPhotoIndex(hotel);
  if(!hotel||hotel.photos.length<2||hotel.photos[current]!==image.getAttribute('src'))return false;
- const tried=attempts||new Set();tried.add(hotel.photos[current]);
+ // Rendering another batch may replace the image element during recovery.
+ const tried=current?state.recoveredCovers.get(id).failed:new Set();
+ tried.add(hotel.photos[current]);
  if(tried.size>=3)return false;
  const thumbs=photos.querySelectorAll('.card-thumb img');
  const usable=index=>hotel.photos[index]&&!tried.has(hotel.photos[index])&&!thumbs[index]?.hidden;
  let next=hotel.photos.findIndex((url,index)=>usable(index)&&thumbs[index]?.naturalWidth>0&&thumbs[index].getAttribute('src')===url);
  if(next<0)next=hotel.photos.findIndex((_,index)=>usable(index));
  if(next<0)return false;
- cardCoverAttempts.set(image,tried);setCardPhotoIndex(image,hotel,next);
+ setCardPhotoIndex(image,hotel,next,tried);
  return true;
 }
 // An image load or error is local UI state. Keep it across identical batches,
@@ -1851,7 +1864,7 @@ function setCardThumbState(img,failed){
  });
 }
 function showCardPhoto(image){
- loadedCardImages.add(image);cardCoverAttempts.delete(image);
+ loadedCardImages.add(image);
  releaseFirstCardThumbnails(image);
  const photos=image.closest('.hotel-photos');
  if(!photos?.matches('.photo-loading,.photo-failed'))return;
@@ -1865,12 +1878,19 @@ function failCardPhoto(image){
  if(!photos||photos.classList.contains('photo-unavailable'))return;
  if(image.complete&&image.naturalWidth>0){showCardPhoto(image);return;}
  if(tryCardCover(image,photos))return;
- cardCoverAttempts.delete(image);
  if(!loadedCardImages.has(image))photos.closest('.hotel-card').classList.add('compact-photo');
  photos.classList.remove('photo-loading');
  photos.classList.add('photo-failed');
  photos.querySelector('.hotel-image-wrap').setAttribute('aria-busy','false');
  photos.querySelector('.photo-missing-label').innerHTML=icon('image')+'Фото не загрузилось';
+}
+function restoreCardCovers(cards,items){
+ for(const {hotel:h} of items){
+  const recovery=state.recoveredCovers.get(h.id);if(!recovery)continue;
+  if(cardPhotoIndex(h)!==recovery.index){state.recoveredCovers.delete(h.id);continue;}
+  const image=cards.querySelector('#hotel-'+h.id+' .hotel-image');
+  if(image&&image.getAttribute('src')===recovery.first)updateCardPhotoState(image,()=>setCardPhotoIndex(image,h,recovery.index,recovery.failed));
+ }
 }
 function releaseFirstCardThumbnails(image){
  const cards=image.closest('#cards');
@@ -1932,10 +1952,11 @@ function renderResultCards(items,{selectionOnly=false,reuseFilteredCards=false}=
   for(const card of [...cards.children])if(card.id&&!visibleIds.has(card.id))card.remove();
  }
  paintResultCards(cards,entries,sameCardScope||reuseFilteredCards);
+ if(state.recoveredCovers?.size)restoreCardCovers(cards,items.slice(0,renderedCardLimit));
  if(prioritizePhoto){
   const image=cards.firstElementChild?.querySelector('.hotel-image');
   // A retained failed cover will not dispatch another error for the same URL.
-  if((image?.complete&&image.naturalWidth>0)||image?.closest('.hotel-photos.photo-failed'))releaseFirstCardThumbnails(image);
+  if((image?.complete&&image.naturalWidth>0)||image?.closest('.hotel-photos.photo-failed,.hotel-photos.photo-loading'))releaseFirstCardThumbnails(image);
  }
  if(focus){
   const nextAnchor=anchorId?document.getElementById(anchorId):null,fallback=nextAnchor?.querySelector(focusAction?`[data-action="${CSS.escape(focusAction)}"]`:'button')||nextAnchor?.querySelector('button')||cards.querySelector('[data-action="more-cards"]')||$('#results');
@@ -1947,7 +1968,9 @@ function renderMoreResultCards(){
  const next=renderedCardLimit;renderedCardLimit+=24;
  const entries=renderedResultItems.slice(next,renderedCardLimit).map(item=>({id:`hotel-${item.hotel.id}`,markup:cardHTML(item)}));
  if(renderedResultItems.length>renderedCardLimit)entries.push({id:'',markup:`<button type="button" class="secondary load-more-cards" data-action="more-cards">Показать ещё ${Math.min(24,renderedResultItems.length-renderedCardLimit)} отеля <span>Показано ${Math.min(renderedCardLimit,renderedResultItems.length)} из ${renderedResultItems.length}</span></button>`});
- const cards=$('#cards'),last=cards.lastElementChild,more=last?.matches('[data-action="more-cards"]')?last:null;appendGeneratedRoots(cards,entries,more);return next;
+ const cards=$('#cards'),last=cards.lastElementChild,more=last?.matches('[data-action="more-cards"]')?last:null;appendGeneratedRoots(cards,entries,more);
+ if(state.recoveredCovers?.size)restoreCardCovers(cards,renderedResultItems.slice(next,renderedCardLimit));
+ return next;
 }
 function renderResults(options={}){
  if(homeFormOnly){$('#results').hidden=true;updateNav();updateURL();refreshResultPickerPreviews();return;}
@@ -3981,7 +4004,10 @@ function openAnexPackageQuote(o,result,error='',pending=false){
   priceHTML:knownPrices.some(row=>row.choiceRef===c.choiceRef)?`<strong>${money(Number(knownPrices.find(row=>row.choiceRef===c.choiceRef).finalPrice.amount))}</strong> Весь тур за всех`:verified&&c.choiceRef===choice?`<strong>${money(price)}</strong> Весь тур за всех`:pending&&c.choiceRef===choice?'Уточняем цену тура с этими рейсами…':exhausted?'Цена тура не проверена':'Цена тура с этими рейсами требует расчёта'
  }));
  const additional=rows.length>3?`<details class="anex-more-options" ${moreOpen||choices.findIndex(c=>c.choiceRef===choice)>=3?'open':''}><summary>Другие варианты · ${rows.length-3}</summary>${rows.slice(3).join('')}</details>`:'';
- const flightStatus=`<p id="anex-package-status" class="${error?'error-text':''}" role="${error?'alert':'status'}">${esc(error||(pending?choices.length?'Уточняем полную цену тура с выбранным перелётом…':'ANEX проверяет выбранный тур…':''))}</p>`;
+ const waitingForFlights=pending&&!choices.length&&!error;
+ const flightStatus=waitingForFlights
+  ?'<div id="anex-package-status" class="anex-price-wait" role="status"><strong>ANEX проверяет рейсы и цену тура</strong><span>Ответ может занять около минуты.</span><progress aria-label="Проверка рейсов и цены"></progress></div>'
+  :`<p id="anex-package-status" class="${error?'error-text':''}" role="${error?'alert':'status'}">${esc(error||(pending?'Уточняем полную цену тура с выбранным перелётом…':''))}</p>`;
  const flights=(recoverToResults?flightStatus:'')+(verified&&!view?.editing?result.choice.legs.map((leg,i)=>`<p><strong>${i?'Обратно':'Туда'}</strong><br>${anexLegHTML(leg.label)}</p>`).join('')
    :choices.length?`${pending||error?'':`<p id="anex-flight-price-status">${esc(priceHint)}</p>`}<fieldset class="flight-options anex-package-options"><legend>Перелёт туда и обратно</legend>${rows.slice(0,3).join('')}${additional}</fieldset>`:'')
    +(recoverToResults?'':flightStatus);
@@ -4766,10 +4792,9 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');
  case 'clear-hotel-room-meal':{const meal=$('#hotel-room-meal');if(meal&&modalType==='hotel-details'){refineHotelRoomMeal(Number(meal.dataset.id));positionHotelRooms();meal.focus({preventScroll:true});}break;}
  case 'card-photo-index':case 'card-photo':{
   const h=hotels.find(h=>h.id===id);if(!h||h.photos.length<2)break;
-  const current=Math.min(state.photoIndexes[id]||0,h.photos.length-1);
+  const current=cardPhotoIndex(h);
   const index=action==='card-photo-index'?+b.dataset.value:(current+(+b.dataset.dir)+h.photos.length)%h.photos.length;
   const image=$('#hotel-'+id+' .hotel-image');if(!image)break;
-  cardCoverAttempts.delete(image);
   setCardPhotoIndex(image,h,index);
   break;
  }
@@ -4821,7 +4846,7 @@ case 'calendar-offer':
 case 'offer':{const key=b.dataset.key,o=offerFromKey(key);if(b.dataset.cardEntry&&cardOpensRooms(o)){openHotelDetails(o.hotelId,{entryOfferKey:key});break;}const retained=!b.dataset.cardEntry&&o&&['fixture','recorded'].includes(o.provider)&&o.raw===selectedOffer?.raw&&selectedOffer?.key===key&&sameSelectedTourConditions(o,selectedOffer)&&searchKey(selectedOffer.search||{})===searchKey(state.search)&&(selectedOffer.quoteListingTotal||o.total)===o.total&&!selectedOffer.loading&&!selectedOffer.flightsLoading&&!selectedOffer.quoteError?selectedOffer:null;openOffer(key,retained);break;}case 'start-lead':openLeadWithQuote(b.dataset.key);break;case 'confirm-tour':confirmTour();break;case 'andromeda-application-preview':openAndromedaApplicationPreview(b.dataset.acceptPrice);break;case 'anex-application-preview':openAnexApplicationPreview();break;case 'messenger-open':messengerOpen(b.dataset.platform);break;case 'messenger-phone':messengerPhone(true);break;case 'messenger-other':messengerPhone(false);break;case 'messenger-check':messengerCheck();break;case 'apply-andromeda-flights':applyAndromedaFlightChoice();break;case 'anex-additional-prices':applyAnexAdditionalPrices();break;case 'anex-flights':loadAnexFlightInventory();break;case 'anex-package-quote':loadAnexPackageQuote();break;case 'anex-package-calculate':loadAnexPackageQuote(true);break;
  case 'edit-andromeda-flights':{const view=retainedProviderView(selectedOffer);if(view?.result?.repricing?.enabled===true&&!view.pending&&!view.sealed){view.editing=true;openAndromedaFlightChoice(selectedOffer,view.result);}break;}
  case 'edit-anex-flights':{const view=retainedProviderView(selectedOffer);if(view?.result?.repricing?.enabled===true&&!view.pending&&!view.sealed){view.editing=true;openAnexPackageQuote(selectedOffer,view.result);}break;}
- case 'gallery':openGallery(id,state.photoIndexes[id]||0);break;case 'gallery-next':case 'gallery-prev':stepGallery(action==='gallery-next'?1:-1);break;
+ case 'gallery':openGallery(id,cardPhotoIndex(hotels.find(h=>h.id===id)));break;case 'gallery-next':case 'gallery-prev':stepGallery(action==='gallery-next'?1:-1);break;
  case 'gallery-index':gallery.index=+b.dataset.value;renderGallery();break;case 'gallery-retry':renderGallery(true);break;
  case 'favorite':toggleFavorite(id);break;case 'favorites':openFavorites();break;
  case 'only-favorites':state.onlyFavorites=true;closeModal();renderResults();$('#results').scrollIntoView({behavior:scrollBehavior()});break;

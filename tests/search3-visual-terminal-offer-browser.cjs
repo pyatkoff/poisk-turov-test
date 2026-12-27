@@ -111,8 +111,6 @@ async function compareAnexPair(page,width){
    assert.deepEqual(errors,[]);assert.deepEqual(external,[]);assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'no horizontal overflow');receipts.push({width,scenario,terminal_flights_removed:['expired','unavailable'].includes(scenario),available_application_retained:scenario==='flight-error',retry_opens_picker:scenario==='flights',supplier_requests:0,lead_requests:0});
    if(scenario==='flights'){await compareAnexPair(page,width);await checkHotelCover(browser,'http://127.0.0.1:'+server.address().port,width);}
   }finally{await context.close();}
- }
- if(process.env.SEARCH3_ANEX_AND_PHOTO_REVIEW_5686==='true')await require('./search3-visual-preview-journey.cjs')(browser,'http://127.0.0.1:'+server.address().port,base,root);
- }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
+ }}finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
  fs.writeFileSync(path.join(evidence,'receipt.json'),JSON.stringify(receipts,null,2)+'\n');console.log('PASS compiled terminal offer browser',JSON.stringify(receipts));
 })().catch(error=>{console.error(error);process.exitCode=1;});

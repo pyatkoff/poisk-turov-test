@@ -79,9 +79,10 @@ async function run(width,photoCount=24,progressive=false){
    cover.dispatchEvent(new w.Event('error'));
    assert(!cards.classList.contains('lead-photo-pending'),'a failed cover releases thumbnails');
    updatePhotos(id,[a,b]);
-   assert.equal(q('.hotel-card .hotel-image'),cover,'keep the same failed cover on a repeated batch');
+   assert.equal(q('.hotel-card .hotel-image'),cover,'a repeated batch keeps the in-flight cover replacement');
+   assert.equal(cover.getAttribute('src'),b);assert.equal(q('.hotel-card .photo-index').textContent,'2');
    assert(!cards.classList.contains('lead-photo-pending'),'a retained failure cannot wait for another load or error');
-   updatePhotos(id,[a]);onlyPhoto(a);assert.doesNotMatch(status.textContent,/другое/);
+   updatePhotos(id,[a]);onlyPhoto(a);assert.equal(q('.hotel-card .hotel-image').getAttribute('src'),a);assert.doesNotMatch(status.textContent,/другое/);
    updatePhotos(id,[a,b]);click('[data-action="gallery-index"][data-value="1"]');
    const originalThumb=strip.children[1];
    assert.equal(q('.gallery-caption'),null,'hotel title is already in the header');
@@ -153,7 +154,7 @@ async function run(width,photoCount=24,progressive=false){
   Object.defineProperty(heroImage,'naturalWidth',{configurable:true,value:800});heroImage.dispatchEvent(new w.Event('load'));assert.equal(heroImage.hidden,false);assert.equal(missing.hidden,true);assert.equal(heroImage.getAttribute('src'),heroSrc);assert.equal(body.innerHTML,bodyBefore,'actual hero recovery restores the original exact tour markup');assert.equal(footer.innerHTML,footerBefore);assert.equal(d.activeElement,focusBefore);
   await traverseHistory('back',false);assert.equal(d.querySelector('#modal').open,false);const other=[...d.querySelectorAll('.hotel-card [data-action="offer"][data-card-entry]')].find(b=>b.dataset.key!==selectedKey);assert(other,'independent exact offer exists');other.click();await pause();await pause();assert.equal(heroImage.isConnected,false);const otherBody=body.innerHTML,otherFooter=footer.innerHTML;heroImage.dispatchEvent(new w.Event('error'));heroImage.dispatchEvent(new w.Event('load'));assert.equal(body.innerHTML,otherBody,'detached prior photo cannot mutate another exact tour');assert.equal(footer.innerHTML,otherFooter);
   assert.equal(w.location.href,url);const unchangedCard=d.querySelector('.hotel-card').cloneNode(true);unchangedCard.querySelector('.current-card-selection')?.remove();assert.equal(unchangedCard.outerHTML,card,'viewing photos and passive chosen-tour strip keep every original offer/card condition');assert.deepEqual(errors,[]);assert(reads.every(p=>p.startsWith('/fixtures/')));return{width,photo_count:24,next_key_swipe_history:true,exact_retry:true,stable_dom_focus:true,passive_back_forward:true,stale_image_ignored:true,card_failed_photo_reachable:true,card_next_recovery:true,card_conditions_unchanged:true,tour_failed_photo_truthful:true,tour_recovery_exact:true,independent_tour_stale_photo_ignored:true,supplier_requests:0,lead_requests:0,browser_layout:false};
- }finally{dom.window.close();}
+ }finally{await Promise.resolve();dom.window.close();}
 }
 async function verify(){const rows=[];for(const width of [360,390,430,768,1280])rows.push(await run(width),await run(width,0));for(const width of [430,1280])rows.push(await run(width,1,true));const folder=path.resolve('visual-live-evidence/hotel-gallery');fs.mkdirSync(folder,{recursive:true});fs.writeFileSync(path.join(folder,'source-receipt.json'),JSON.stringify(rows,null,2)+'\n');console.log('PASS source hotel-gallery',JSON.stringify(rows));}
 verify().catch(e=>{console.error(e);process.exitCode=1;});
