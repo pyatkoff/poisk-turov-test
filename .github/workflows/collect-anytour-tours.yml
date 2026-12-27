@@ -114,13 +114,8 @@ on:
   schedule:
     # Small resumable passes; each successful/empty target is refreshed once/24h.
     - cron: '7 * * * *'
-  workflow_run:
-    workflows:
-      - Read TOP500 due time and the next native receipt for PRICE
-      - Read TOP500 native receipt at 21:15 MSK for PRICE
-      - Read TOP500 native receipt at 22:45 MSK for PRICE
-      - Read TOP500 native receipt for PRICE
-    types: [completed]
+  # Native observer is read-only. Independent READY owns automatic publication.
+  # Keep the explicit legacy recovery dispatch and the unrelated maintenance schedule.
   workflow_dispatch:
     inputs:
       native_receipt_sha256:
@@ -233,7 +228,8 @@ jobs:
       # This hint grants nothing. The publisher selects and revalidates the live grant.
       - name: Check scheduled PRICE window before joining the publisher queue
         id: schedule_window
-        if: github.event_name == 'schedule' && github.run_attempt == '1'
+        # Legacy auto-price admission is retired; scheduled maintenance never reads a publication window.
+        if: ${{ false }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -727,9 +723,7 @@ jobs:
       verify_bundle: ${{ steps.price_publish.outputs.verify_bundle }}
     if: >-
       !cancelled() && github.run_attempt == '1' && needs.validate.result == 'success' &&
-      ((github.event_name == 'workflow_run' && needs.price-minima.result == 'success') ||
-       (github.event_name == 'schedule' && needs.validate.outputs.schedule_window == 'true') ||
-       (github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 != ''))
+      github.event_name == 'workflow_dispatch' && inputs.native_receipt_sha256 != ''
     needs: [validate, price-minima]
     env:
       PRICE_MINIMA_SHA: ${{ needs.price-minima.outputs.snapshot }}
@@ -1356,3 +1350,4 @@ jobs:
     env:
       PRICE_CALCULATION_RECORD: ${{ needs.price-calculation.outputs.record }}
     steps: *maintenance_steps
+
