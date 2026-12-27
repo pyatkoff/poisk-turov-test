@@ -99,6 +99,30 @@ foreach([$a,$b,$current['generation']] as $generation){
 bad(fn()=>hpm2_reader_read_ready($readonly,$b,[106,109]));
 bad(fn()=>hpm2_reader_read_ready($readonly,str_repeat('0',64),$ids));
 $readonly->exec('ROLLBACK');
+// Real incident 27 Dec: three cheapest saved rows expired during calculation;
+// rank 4 remains fresh. A later source row and a higher ID must never enter
+// the original snapshot even though their prices are lower.
+$prefixAt=time();$prefixCut=$prefixAt-300;
+$near->execute([501,20,'prefix1',243804,$prefixAt-129805]);
+$near->execute([502,21,'prefix2',243804,$prefixAt-129805]);
+$near->execute([503,22,'prefix3',243804,$prefixAt-129805]);
+$near->execute([504,23,'prefix4',253808,$prefixAt-110000]);
+$near->execute([505,24,'late_by_id',1,$prefixCut-1]);
+$near->execute([506,25,'late_by_time',2,$prefixCut+1]);
+// isolate fixture to one hotel, with no older fresh rows.
+$db->exec("UPDATE tour_price_observations SET hotel_id=108 WHERE id BETWEEN 501 AND 506");
+$db->exec("UPDATE tour_price_observations SET id=500 WHERE id=506");
+$prefixScope=v2_hmp_request(['tourvisorHotelIds'=>[108],'departureId'=>1,'dateFrom'=>$from,'dateTo'=>$to],gmdate('Y-m-d'));
+$recoveryArgs=hpm2_recovery_args($prefixScope,$prefixCut,504,$prefixAt);
+yes($recoveryArgs===[108,1,$from,$to,$prefixAt,$prefixCut,504],'exact lower cutoff only');
+$prefixMetrics=[];$prefixEntries=hpm2_build_entries($db,[108],$prefixCut,504,$prefixMetrics);
+$prefixRows=hpm2_rows([108],$prefixEntries,504);
+yes($prefixRows[108][0]==='offer'&&$prefixRows[108][1]==='504'&&$prefixRows[108][3]==='253808.00','fully expired prefix recovered exact rank4');
+yes($prefixMetrics['expired_prefix_attempted']===1&&$prefixMetrics['expired_prefix_recovered']===1&&$prefixMetrics['expired_prefix_remaining']===0,'recovery telemetry');
+// When there truly is no still-fresh observation inside the snapshot, no-fresh
+// is an exact read result, never fabricated from a partial response.
+$prefixMetrics=[];$none=hpm2_build_entries($db,[108],$prefixCut,503,$prefixMetrics);
+yes(hpm2_rows([108],$none,503)[108][0]==='no_fresh_observation'&&$prefixMetrics['expired_prefix_no_fresh']===1,'all expired genuinely no fresh');
 require __DIR__.'/../scripts/deploy/install_price_minima_vitrine.php';
 $priorCron="*/15 * * * * collect\n2,17,32,47 * * * * warm\n";
 $cronEntry="*/5 * * * * /usr/bin/flock -n /tmp/hotel-price-minima-v2/refresh.lock php shadow";
@@ -106,5 +130,5 @@ yes(hpmSchedulePlan($priorCron,$cronEntry)===$priorCron.$cronEntry."\n",'existin
 yes(hpmSchedulePlan($priorCron.$cronEntry."\n",$cronEntry)===$priorCron.$cronEntry."\n",'idempotent cron schedule');
 bad(fn()=>hpmSchedulePlan($priorCron."*/1 * * * * hotel-price-minima-v2 invalid\n",$cronEntry));
 bad(fn()=>hpmSchedulePlan($priorCron.$cronEntry."\n".$cronEntry."\n",$cronEntry));
-echo "PRICE_MINIMA_MYSQL_SHADOW_OK 34 checks, independent consumer ABI and snapshot, ready head, actual cutoff SQL\n";
+echo "PRICE_MINIMA_MYSQL_SHADOW_OK 38 checks, independent consumer ABI and snapshot, ready head, actual cutoff SQL\n";
 
