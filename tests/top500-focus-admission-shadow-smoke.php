@@ -32,3 +32,13 @@ $routes[9][3]['missing_fresh']=true;$x=annual_focus_plan($sel,$signal,$routes,$r
 $routes[9][3]['missing_fresh']=false;$now=strtotime('2026-12-27T16:15:00Z');$signal['as_of']=gmdate('c',$now-1);$signal['expires_at']=gmdate('c',$now+1000);$signal['candidates'][0]['evidence_expires_at']=gmdate('c',$now+900);
 $x=annual_focus_plan($sel,$signal,$routes,$refs,[],$now,'2026-12-28','2027-12-27');check($x['allocation']['rare_exploration']&&count($x['allocation']['alternative'])===1,'rare_reserve');
 echo "PRICE_FOCUS_ADMISSION_SHADOW_OK\n";
+require_once __DIR__.'/../v2/data/top500-daily-collector-v1.php';
+$target=['criterion'=>'hotel_batch','hotel_ids'=>[31],'country_id'=>1,'date_from'=>'2027-01-01','date_to'=>'2027-01-07'];
+$good=['date'=>'2027-01-03','nights'=>7,'adults'=>2,'childs'=>0,'currency'=>'RUB','price'=>10000,'meal'=>2,'id'=>'tour-valid','roomType'=>'Standard'];
+$badTours=[array_replace($good,['date'=>'2027-02-01']),array_replace($good,['nights'=>2]),array_replace($good,['adults'=>1]),array_replace($good,['currency'=>'USD']),array_replace($good,['meal'=>999]),array_replace($good,['id'=>'']),array_replace($good,['roomType'=>'']),null];
+$rows=[['id'=>31,'country'=>1,'tours'=>array_merge([$good],$badTours)],['id'=>32,'country'=>1,'tours'=>[$good]],['id'=>31,'country'=>1,'tours'=>[]],null];
+$diag=[];$r=top500_single_rows($target,$rows,$diag);$normal=top500_single_rows($target,$rows);
+check($r===$normal&&count($r)===1&&$r[0]['tours']===[$good],'raw_diagnostic_preserves_selection');
+foreach(['date_outside','duration','party','currency_price','meal','tour_identity','room','invalid_tour_row','hotel_scope_mismatch','invalid_hotel_row','hotel_without_tours','accepted_tours','accepted_hotel_rows'] as $k)check(($diag[$k]??0)===1,'raw_diag_'.$k);
+check(top500_gap_returned_ids($rows,[31=>true])===[31],'exact_raw_gap_identity');
+echo "PRICE_NO_FRESH_RAW_FILTER_DIAGNOSTIC_OK\n";
