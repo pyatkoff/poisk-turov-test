@@ -4,6 +4,7 @@ declare(strict_types=1);
  * committed observations. No supplier, publisher, or collector lock. */
 require_once __DIR__.'/annual-signal-core.php';
 require_once __DIR__.'/annual-signal-cache.php';
+require_once __DIR__.'/feedback-io.php';
 const ANNUAL_PLAN_SHA='0112631aa1b0438a0294122ea8a44e319be843d781faf7bb574d7835ff791585';
 const ANNUAL_ROSTER_SHA='62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a';
 function annual_worker_scope(array $cfg,array $map):array {
@@ -49,7 +50,7 @@ function annual_worker_main():void{
   $cfgPath=$dir.'/annual-reference-cohorts-v1.json';annual_cache_need(realpath($cfgPath)===$cfgPath&&!is_link($cfgPath)&&hash_file('sha256',$cfgPath)===ANNUAL_PLAN_SHA,'plan_pin');$cfg=json_decode(file_get_contents($cfgPath),true,16,JSON_THROW_ON_ERROR);
   $roster=$base.'/hotel-price-minima-v2/hotel-price-minima-roster-v2.json';annual_cache_need(realpath($roster)===$roster&&!is_link($roster)&&hash_file('sha256',$roster)===ANNUAL_ROSTER_SHA,'roster_pin');$ids=json_decode(file_get_contents($roster),true,8,JSON_THROW_ON_ERROR)['all'];annual_cache_need(count($ids)===1589,'scope');
   require_once $data.'/db-v1.php';$db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'4':'4000'));
-  $map=[];foreach(array_chunk($ids,100) as $chunk){$q=$db->prepare('SELECT id,country_id FROM catalog_hotels WHERE is_active=1 AND id IN ('.implode(',',array_fill(0,count($chunk),'?')).')');$q->execute($chunk);foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$map[(int)$r['country_id']][(int)$r['id']]=true;}annual_cache_need(array_sum(array_map('count',$map))===1589,'active_scope');[$expected,$cohorts]=annual_worker_scope($cfg,$map);
+  $map=[];foreach(array_chunk($ids,100) as $chunk){$q=$db->prepare('SELECT id,country_id,region_id FROM catalog_hotels WHERE is_active=1 AND id IN ('.implode(',',array_fill(0,count($chunk),'?')).')');$q->execute($chunk);foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$map[(int)$r['country_id']][(int)$r['id']]=(int)$r['region_id'];}annual_cache_need(array_sum(array_map('count',$map))===1589,'active_scope');[$expected,$cohorts]=annual_worker_scope($cfg,$map);
   $now=time();$deadline=microtime(true)+95;
   // Bounded ledger: latest complete status per exact key; newest canonical
   // cell (pilot or durable) wins. Never use held-out rows as reference.
@@ -63,7 +64,9 @@ function annual_worker_main():void{
     $rows[$country]=array_merge($rows[$country]??[],$entry['rows']);$cells[$country][$a['status']]=($cells[$country][$a['status']]??0)+1;
    }catch(Throwable $e){++$readErrors;$missing[$country]=true;}
   }
-  $heldout=annual_worker_holdout($db,$cfg,$cache,$now,$deadline);$db->rollBack();$candidates=[];$countries=[];
+  $heldout=annual_worker_holdout($db,$cfg,$cache,$now,$deadline);
+  $feedback=['feedback'=>[],'reads'=>0,'cache_hits'=>0,'errors'=>0,'refused'=>0];if(microtime(true)<$deadline)try{$feedback=annual_focus_feedback_read($db,$map,$cohorts,$cache,$now,$deadline,ANNUAL_PLAN_SHA);}catch(Throwable $e){++$feedback['errors'];}
+  $db->rollBack();$candidates=[];$countries=[];
   foreach($cohorts as $country=>$scope){$complete=!isset($missing[$country]);$x=annual_signal_rank($rows[$country]??[],$country,$cfg['anchor'],$cfg['end'],$now);$countries[]=['country_id'=>$country,'source_complete'=>$complete,'reference_cells'=>$cells[$country]??[],'observed_hotels'=>$x['observed_hotels'],'observed_dates'=>$x['observed_dates'],'accepted_rows'=>$x['accepted_rows']];if(!$complete||empty($rows[$country]))continue;
    $oldest=min(array_column($rows[$country],'observed_epoch'));$evidenceExpires=min($now+21600,$oldest+86400);if($evidenceExpires<=$now)continue;
    foreach($x['ranked_scopes'] as $s){if(!in_array($s['kind'],['country','region'],true))continue;foreach($s['dates'] as $r)if($r['priority_candidate']){
@@ -78,9 +81,10 @@ function annual_worker_main():void{
   $regional=[];foreach($candidates as $c)if($c['region_id']!==null)$regional[$c['country_id'].'|'.$c['date']]=true;
   $candidates=array_values(array_filter($candidates,static fn($c)=>$c['region_id']!==null||!isset($regional[$c['country_id'].'|'.$c['date']])));
   usort($candidates,static fn($a,$b)=>$a['median_index']<=>$b['median_index']?:$b['hotels']<=>$a['hotels']?:strcmp($a['date'],$b['date']));
-  $snapshot=['schema'=>1,'plan_sha256'=>ANNUAL_PLAN_SHA,'roster_sha256'=>ANNUAL_ROSTER_SHA,'departure_id'=>1,'as_of'=>gmdate('c',$now),'expires_at'=>gmdate('c',$now+21600),'complete'=>true,'source_complete'=>!$missing,'reference_cells'=>count($seen),'countries'=>$countries,'candidates'=>array_slice($candidates,0,1000),'evidence'=>'reference_date_relative_not_promotion','heldout'=>$heldout['comparisons']];
+  $applied=annual_focus_feedback_apply($candidates,$feedback['feedback'],$now);$candidates=$applied['candidates'];
+  $snapshot=['schema'=>1,'plan_sha256'=>ANNUAL_PLAN_SHA,'roster_sha256'=>ANNUAL_ROSTER_SHA,'departure_id'=>1,'as_of'=>gmdate('c',$now),'expires_at'=>gmdate('c',$now+21600),'complete'=>true,'source_complete'=>!$missing,'reference_cells'=>count($seen),'countries'=>$countries,'candidates'=>array_slice($candidates,0,1000),'evidence'=>'reference_date_relative_not_promotion','heldout'=>$heldout['comparisons'],'focus_feedback'=>['deferred'=>$applied['deferred'],'promising'=>$applied['promising'],'scope'=>'exact route and date; optional 6h deferral of focus only']];
   annual_cache_write($dir.'/annual-focus-signals-v1.json',$snapshot,524288);
-  echo 'PRICE_ANNUAL_SIGNAL_READY '.json_encode(['at'=>gmdate('c'),'cells'=>count($seen),'cache_hits'=>$cacheHits,'refreshed'=>$refresh,'reads'=>$reads,'read_errors'=>$readErrors,'heldout_reads'=>$heldout['reads'],'heldout_errors'=>$heldout['errors'],'refused'=>$refused,'countries_incomplete'=>array_keys($missing),'candidates'=>count($snapshot['candidates']),'snapshot_sha256'=>hash_file('sha256',$dir.'/annual-focus-signals-v1.json'),'supplier_calls'=>0,'posts'=>0,'db_writes'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+  echo 'PRICE_ANNUAL_SIGNAL_READY '.json_encode(['at'=>gmdate('c'),'cells'=>count($seen),'cache_hits'=>$cacheHits,'refreshed'=>$refresh,'reads'=>$reads,'read_errors'=>$readErrors,'heldout_reads'=>$heldout['reads'],'heldout_errors'=>$heldout['errors'],'refused'=>$refused,'focus_feedback_reads'=>$feedback['reads'],'focus_feedback_hits'=>$feedback['cache_hits'],'focus_feedback_errors'=>$feedback['errors'],'focus_feedback_refused'=>$feedback['refused'],'focus_feedback_deferred'=>count($applied['deferred']),'focus_feedback_promising'=>$applied['promising'],'countries_incomplete'=>array_keys($missing),'candidates'=>count($snapshot['candidates']),'snapshot_sha256'=>hash_file('sha256',$dir.'/annual-focus-signals-v1.json'),'supplier_calls'=>0,'posts'=>0,'db_writes'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
  }finally{flock($lock,LOCK_UN);fclose($lock);}
 }
 if(realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__&&PHP_SAPI==='cli'){
