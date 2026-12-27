@@ -2541,7 +2541,7 @@ ssh() {
         source = source.replace(new_line, '')
         verify(True, recipe=source)
         new_line, = [line for line in source.splitlines(keepends=True) if 'a00b679ec1ce4870bcaf80a1a72181b2d8493ed9d40f436869227e6356c3ac57' in line]
-        verify(False, recipe=source.replace(self.bundle, '0' * 64))
+        verify(False, recipe=source.replace('a00b679ec1ce4870bcaf80a1a72181b2d8493ed9d40f436869227e6356c3ac57', '0' * 64))
         source = source.replace(new_line, '')
         verify(True, recipe=source)
         independent_timer = hashlib.sha256((ROOT / 'v2/data/hotel-price-timer-v1.php').read_bytes()).hexdigest()
