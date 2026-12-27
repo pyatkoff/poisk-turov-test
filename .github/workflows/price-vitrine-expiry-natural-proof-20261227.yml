@@ -1,0 +1,58 @@
+name: PRICE isolated final-clock vitrine natural proof
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-vitrine-expiry-natural-proof-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '0f9a9293151649855fd1e58610a4d8395d1f1d7e'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify installed vitrine and completed natural generation without writes
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          try{
+           $base='/var/www/anytoour/data';$root=$base.'/hotel-price-minima-v2';$marker=$root.'/.installed.json';need(realpath($root)===$root&&!is_link($root)&&realpath($marker)===$marker&&!is_link($marker),'private_path');
+           $raw=file_get_contents($marker,false,null,0,4097);need(is_string($raw)&&strlen($raw)<=4096,'marker_size');$meta=json_decode($raw,true,8,JSON_THROW_ON_ERROR);
+           need(($meta['state']??null)==='installed_shadow_only'&&count($meta['files']??[])===5&&hash_equals($meta['bundle'],hash('sha256',implode(' ',array_values($meta['files'])))),'marker_bundle');
+           foreach($meta['files'] as $name=>$sha){$file=$root.'/'.$name;need(realpath($file)===$file&&!is_link($file)&&hash_file('sha256',$file)===$sha,'file_pin');}
+           need($meta['files']['hotel-price-minima-store-v2.php']==='2647657c56ecb9c61b9a23a9825fa1de11a5117557a08211651dfb4d3e7a04fc'&&$meta['bundle']==='6ac012ef52320ab50d74e2f3a538efb398722f007fc63843eec97d67c614ce27'&&hash('sha256',$raw)==='a25a7d966b219a7721edb6eb5d11b24bf9691a985e9bef300e7507ec94c9dbaa','installed_exact');
+           require_once $base.'/www/anytoour.ru/data/db-v1.php';$db=v2_data_db();$head=$db->query("SELECT v.generation_sha256,v.source_epoch,v.expected_hotels,v.offered,v.no_fresh,v.unread,v.state FROM hotel_price_minima_versions_v2 v JOIN hotel_price_minima_head_v2 h ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1")->fetch(PDO::FETCH_ASSOC);need(is_array($head)&&$head['state']==='ready'&&(int)$head['expected_hotels']===1589,'ready_scope');
+           $lock=$root.'/.refresh.lock';need(realpath($lock)===$lock&&!is_link($lock)&&is_file($lock),'refresh_lock');
+           $cron=[];$rc=0;exec('/usr/bin/env LC_ALL=C crontab -l 2>/dev/null',$cron,$rc);need($rc===0,'cron_read');$lines=array_values(array_filter($cron,fn($s)=>str_contains($s,'hotel-price-minima-v2')));need(count($lines)===1,'timer_scope');
+           need(hash('sha256',implode("\n",$cron))==='d937066a06eadd8a0958ca0d1e1d5a9fcfb13566137c4fea67cab5bf5d6614fc','timer_changed');
+           need((int)$head['source_epoch']>=1798366757,'old_generation');
+           $log=$root.'/refresh.log';need(realpath($log)===$log&&!is_link($log),'refresh_log');$f=fopen($log,'rb');$size=fstat($f)['size'];fseek($f,max(0,$size-262144));$tail=stream_get_contents($f,262144);fclose($f);$metrics=null;foreach(explode("\n",$tail) as $line){if(!str_starts_with($line,'PRICE_MINIMA_VITRINE_SHADOW '))continue;$r=json_decode(substr($line,strlen('PRICE_MINIMA_VITRINE_SHADOW ')),true);if(is_array($r)&&($r['generation']??null)===$head['generation_sha256'])$metrics=$r['read_metrics']??null;}
+           need(is_array($metrics)&&isset($metrics['expired_rank1_recovered']),'new_metric_missing');
+           echo 'PRICE_VITRINE_EXPIRY_NATURAL '.json_encode(['at'=>gmdate('c'),'bundle'=>$meta['bundle'],'store_sha256'=>$meta['files']['hotel-price-minima-store-v2.php'],'marker_sha256'=>hash('sha256',$raw),'timer_unchanged'=>true,'head'=>$head,'read_metrics'=>$metrics,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,'RANK_RECEIPT_REFUSED ' . (preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
