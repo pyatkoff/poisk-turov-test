@@ -978,7 +978,7 @@ try {
             if(isset($member['page_key']))echo 'SEO_PAGE_GAP_RESULT '.json_encode(['page_key'=>$member['page_key'],'path'=>$member['page_path'],'search_id'=>$searchId,'from'=>$member['date_from'],'to'=>$member['date_to'],'status'=>$status,'returned_hotels'=>$memberRows[$key],'written'=>$memberWritten[$key]],JSON_UNESCAPED_SLASHES)."\n";
         }
     }
-    $afterAttempts=array_values(array_filter(top500_monthly_attempts($pdo),static fn($a)=>!top500_scout_key((string)($a['target_key']??''))));$afterNow=(int)$pdo->query('SELECT UNIX_TIMESTAMP()')->fetchColumn();
+    $afterAttempts=top500_monthly_attempts($pdo);$afterAttempts=array_values(array_filter($afterAttempts,static fn($a)=>!top500_scout_key((string)($a['target_key']??''))));$afterNow=(int)$pdo->query('SELECT UNIX_TIMESTAMP()')->fetchColumn();
     $after=v2_top500_monthly_queue($plan['targets'],$afterAttempts,$afterNow,$freshHours,v2_sites_hotel_monitor_ids_20261111());
     if($runtimePrice!==null){
         $settled=[];$uncertain=false;
