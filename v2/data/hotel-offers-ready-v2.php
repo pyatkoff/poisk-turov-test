@@ -59,3 +59,10 @@ function hotel_ready_db(PDO $db,string $value,int $now):array{
     hotel_ready_need(is_array($head),'unavailable');$rows=hpm2_reader_read_ready($db,$head['generation_sha256'],$ids);
     return hotel_ready_projection($value,hotel_offers_catalogue(),$ids,$head,$rows,$now);
 }
+
+/** Fixed feed scopes only; never let a request choose arbitrary database work. */
+function hotel_ready_request(array $query):string{
+    if(array_keys($query)!==['ids']||!is_string($query['ids'])||!in_array($query['ids'],['all','telegram'],true))
+        throw new InvalidArgumentException('scope');
+    return $query['ids'];
+}
