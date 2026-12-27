@@ -6,7 +6,8 @@
  * The explicit official11/official26 modes admit immutable, owner-approved official-source
  * manifests for their exact finite scopes and missing presentation fields. Neither mode fetches
  * suppliers or official websites. Missing-only modes never overwrite an
- * existing non-empty AnyTour value. Room/meal concepts and traits are intentionally
+ * existing non-empty AnyTour value. An explicit HC-1 coverReview can also repair
+ * one proven original regional placeholder. Room/meal concepts and traits are intentionally
  * outside this contract: those are hotel-scoped product dictionaries handled by a
  * separate reviewed layer. The explicit syncImported mode instead synchronizes
  * supported hotel CONTENT after proving import origin and source freshness; it
@@ -50,7 +51,10 @@ final class AnyTourProfileEnrichmentV1
         }
         $scope = []; $localIds = [];
         foreach ($targets as $target) {
-            if (!is_array($target) || !self::exactKeys($target, ['anytourHotelId','localHotelId','fields'])
+            $hasReview = !$syncImported && is_array($target) && array_key_exists('coverReview', $target);
+            $keys = ['anytourHotelId','localHotelId','fields'];
+            if ($hasReview) $keys[] = 'coverReview';
+            if (!is_array($target) || !self::exactKeys($target, $keys)
                 || !is_array($target['fields']) || !array_is_list($target['fields']) || $target['fields'] === []) {
                 throw new InvalidArgumentException('ANYTOUR_PROFILE_ENRICH_CONTENT_SCOPE');
             }
@@ -69,6 +73,16 @@ final class AnyTourProfileEnrichmentV1
             }
             $names = array_keys($fields); sort($names, SORT_STRING);
             $scope[$own] = ['anytourHotelId'=>$own,'localHotelId'=>$local,'fields'=>$names];
+            if ($hasReview) {
+                $review = $target['coverReview'];
+                if ($names !== ['images','primaryImage'] || !is_array($review)
+                    || !self::exactKeys($review, ['beforeSha256','savedSha256','photoSha256','replaceRegional'])
+                    || !self::officialSha($review['beforeSha256']) || !self::officialSha($review['savedSha256'])
+                    || !self::officialSha($review['photoSha256']) || !is_bool($review['replaceRegional'])) {
+                    throw new InvalidArgumentException('ANYTOUR_PROFILE_ENRICH_CONTENT_SCOPE_COVER');
+                }
+                $scope[$own]['coverReview'] = $review;
+            }
             $localIds[$local] = true;
         }
         ksort($scope, SORT_NUMERIC);
@@ -353,6 +367,71 @@ final class AnyTourProfileEnrichmentV1
         return $rows;
     }
 
+    /**
+     * HC-1 reviewed photo pair only. A regional thumbnail is replaceable only when
+     * it is the entire original imported gallery. A failed URL is never sufficient.
+     */
+    private static function withoutImportedRegion(array $profile, int $region): array
+    {
+        $old = $profile['primaryImage'] ?? null;
+        if ($region < 1 || !is_string($old) || !v2_hotel_detail_is_regional_placeholder_url($old)
+            || $old !== 'https://static.tourvisor.ru/hotel_pics/reg-400/'.$region.'.jpg'
+            || ($profile['images'] ?? null) !== [$old]) {
+            throw new DomainException('HC1_NOT_SOLE_REGION_IMAGE');
+        }
+        $profile['primaryImage'] = null;
+        $profile['images'] = [];
+        return $profile;
+    }
+
+    /** Bind the reviewed saved snapshot and the caller's offline photo digest. No URL lookup or media download. */
+    private function reviewedCover(array $review, array $row, array $profile, array $saved, string $through): ?array
+    {
+        $id = (int)$row['anytour_hotel_id'];
+        $local = (int)$row['local_id'];
+        $url = $saved['primaryImage'] ?? null;
+        if (($saved['id'] ?? null) !== $local || !is_string($url)
+            || !preg_match('~\Ahttps://static[.]tourvisor[.]ru/hotel_pics/main400/([1-9][0-9]*)[.]jpg\z~D', $url, $match)
+            || $match[1] !== (string)$local || ($saved['images'] ?? null) !== [$url]
+            || v2_hotel_detail_images($saved) !== [$url]
+            || !hash_equals($review['savedSha256'], hash('sha256', self::json($saved)))
+            || self::text($saved['name'] ?? null) === null || ($saved['name'] ?? null) !== ($profile['name'] ?? null)
+            || v2_hotel_detail_is_generic_product_name($saved['name'] ?? null)
+            || self::namedNode($saved['country'] ?? null) === null || self::namedNode($saved['region'] ?? null) === null
+            || self::namedNode($saved['country'] ?? null) !== self::namedNode($profile['country'] ?? null)
+            || self::namedNode($saved['region'] ?? null) !== self::namedNode($profile['region'] ?? null)) {
+            throw new DomainException('HC1_COVER_SOURCE_CHANGED');
+        }
+        $stamp = self::syncTime($saved['detailsFetchedAt'] ?? null);
+        if ($stamp !== null && $stamp > $through) throw new DomainException('HC1_COVER_TIME');
+        if (($profile['primaryImage'] ?? null) === $url && ($profile['images'] ?? null) === [$url]) return null;
+
+        // Hash the unfiltered projection. publicProfile() would hide the regional value being reviewed.
+        $before = array_merge($profile, ['id'=>$id,'catalog'=>'anytour','revision'=>(int)$row['revision']]);
+        if (!hash_equals($review['beforeSha256'], hash('sha256', self::json($before)))) {
+            throw new DomainException('HC1_COVER_BEFORE_CHANGED');
+        }
+        if (!$review['replaceRegional']) {
+            if (($profile['primaryImage'] ?? null) !== null || ($profile['images'] ?? null) !== []) {
+                throw new DomainException('HC1_COVER_ALREADY_PRESENT');
+            }
+            return $review;
+        }
+
+        // Reuse the import owner's hash, namespace, ID and complete initial-profile proof.
+        if ((int)$row['revision'] !== 1 || $stamp === null) throw new DomainException('HC1_COVER_NOT_INITIAL');
+        $q = $this->pdo->prepare("SELECT namespace,external_key,anytour_hotel_id,acquired_via,source_json,source_sha256
+            FROM anytour_hotel_sources WHERE anytour_hotel_id=? AND namespace='legacy_catalog'");
+        $q->execute([$id]);
+        $proof = self::syncOrigin($row, $profile, $q->fetchAll(PDO::FETCH_ASSOC), $local);
+        $alias = json_decode($row['alias_source_json'], true, 32, JSON_THROW_ON_ERROR);
+        if (!hash_equals($proof['seedSha256'], $alias['derived_from_source_sha256'])
+            || ($proof['notBefore'] !== null && $stamp < $proof['notBefore'])) {
+            throw new DomainException('HC1_COVER_ORIGIN_CHANGED');
+        }
+        return $review + ['seedSha256'=>$proof['seedSha256'],'regionId'=>(int)($saved['region']['id'] ?? 0)];
+    }
+
     private function snapshot(int $limit, string $through, ?array $scope = null): array
     {
         $rows = $this->rankedRows($through, $scope);
@@ -370,8 +449,17 @@ final class AnyTourProfileEnrichmentV1
                 ++$scanned;
                 $alias = self::decodeAlias($row);
                 $source = $byLocal[$alias['localId']] ?? null;
-                if (!is_array($source)) continue;
+                $review = $scope[$alias['ownId']]['coverReview'] ?? null;
+                if (!is_array($source)) {
+                    if ($review !== null) throw new DomainException('HC1_COVER_SOURCE_MISSING');
+                    continue;
+                }
                 $profile = self::decodeProfile($row);
+                if ($review !== null) {
+                    $review = $this->reviewedCover($review, $row, $profile, $source, $through);
+                    if ($review === null) continue;
+                    if ($review['replaceRegional']) $profile = self::withoutImportedRegion($profile, $review['regionId']);
+                }
                 $facts = self::sourceFacts($source);
                 $patch = self::patch($profile, $facts);
                 $conflicts = self::preservedConflicts($profile, $facts);
@@ -408,6 +496,7 @@ final class AnyTourProfileEnrichmentV1
                     $last = count($selected) - 1;
                     $selected[$last]['expectedAliasSha256'] = (string)$row['alias_source_sha256'];
                     $selected[$last]['beforeProfileJson'] = (string)$row['profile_json'];
+                    if ($review !== null) $selected[$last]['coverReview'] = $review;
                 }
                 if (count($selected) >= $limit) break;
             }
@@ -621,6 +710,9 @@ final class AnyTourProfileEnrichmentV1
                     throw new DomainException('ANYTOUR_PROFILE_ENRICH_PROFILE_DRIFT');
                 }
                 $profile = self::decodeProfile($row);
+                if ($item['coverReview']['replaceRegional'] ?? false) {
+                    $profile = self::withoutImportedRegion($profile, $item['coverReview']['regionId']);
+                }
                 $nextProfile = self::applyPatch($profile, $item['patch'], $syncImported);
                 $nextJson = self::json($nextProfile);
                 $nextSha = hash('sha256', $nextJson);
@@ -650,6 +742,13 @@ final class AnyTourProfileEnrichmentV1
                     'room_meal_fields_excluded'=>true,
                     'traits_excluded'=>true,
                 ];
+                if (isset($item['coverReview'])) {
+                    $provenance['cover_review'] = $item['coverReview'];
+                    if ($item['coverReview']['replaceRegional']) {
+                        $provenance['fields_updated'] = $fields;
+                        unset($provenance['fields_filled']);
+                    }
+                }
                 if ($syncImported) {
                     $provenance['content_policy'] = 'sync_imported_retained_tv_v1';
                     $provenance['source_kind'] = 'retained_full_tourvisor_card';
