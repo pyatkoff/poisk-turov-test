@@ -510,28 +510,38 @@ function top500_with_singles(array $groups, array $singles, int $budget,bool $ad
     return array_slice($groups,0,$budget);
 }
 
-function top500_single_rows(array $target, array $rows): array
+/** Optional first-rejection counters describe actual returned data, not market availability.
+ * Exact selection is unchanged; never emit payloads, price rows or supplier tokens. */
+function top500_single_rows(array $target, array $rows, ?array &$audit=null): array
 {
-    $result=[];
+    $result=[];$count=static function(string $key)use(&$audit):void{if($audit!==null)$audit[$key]=($audit[$key]??0)+1;};
     foreach ($rows as $hotel) {
-        if (!is_array($hotel) || !v2_top500_target_accepts_hotel($target,$hotel)) continue;
-        $tours=[];
-        foreach (is_array($hotel['tours']??null) ? $hotel['tours'] : [] as $tour) {
-            if (!is_array($tour)) continue;
+        if (!is_array($hotel)) {$count('invalid_hotel_row');continue;}
+        if (!v2_top500_target_accepts_hotel($target,$hotel)) {$count('hotel_scope_mismatch');continue;}
+        $count('matching_hotel_rows');$tours=[];
+        $rawTours=is_array($hotel['tours']??null)?$hotel['tours']:[];
+        if(!$rawTours)$count('hotel_without_tours');
+        foreach ($rawTours as $tour) {
+            $count('raw_tours');
+            if (!is_array($tour)) {$count('invalid_tour_row');continue;}
             $date=v2_price_observer_date($tour['date']??null)?->format('Y-m-d');
             $nights=filter_var($tour['nights']??null,FILTER_VALIDATE_INT);
-            if (!$date || $date<$target['date_from'] || $date>$target['date_to'] || $nights<5 || $nights>14
-                || filter_var($tour['adults']??2,FILTER_VALIDATE_INT)!==2
-                || !in_array($tour['childs']??0,[0,'0',[]],true)
-                || ($tour['currency']??'RUB')!=='RUB' || !is_numeric($tour['price']??null) || $tour['price']<=0
-                || !in_array(v2_price_observer_id($tour['meal']??null),[2,3,4,5,7,9],true)
-                || trim((string)($tour['id']??$tour['tourId']??''))===''
-                || trim((string)($tour['roomType']??''))==='') continue;
-            $tours[]=$tour;
+            if (!$date || $date<$target['date_from'] || $date>$target['date_to']) {$count('date_outside');continue;}
+            if ($nights<5 || $nights>14) {$count('duration');continue;}
+            if (filter_var($tour['adults']??2,FILTER_VALIDATE_INT)!==2 || !in_array($tour['childs']??0,[0,'0',[]],true)) {$count('party');continue;}
+            if (($tour['currency']??'RUB')!=='RUB' || !is_numeric($tour['price']??null) || $tour['price']<=0) {$count('currency_price');continue;}
+            if (!in_array(v2_price_observer_id($tour['meal']??null),[2,3,4,5,7,9],true)) {$count('meal');continue;}
+            if (trim((string)($tour['id']??$tour['tourId']??''))==='') {$count('tour_identity');continue;}
+            if (trim((string)($tour['roomType']??''))==='') {$count('room');continue;}
+            $tours[]=$tour;$count('accepted_tours');
         }
-        if ($tours) $result[]=array_replace($hotel,['tours'=>$tours]);
+        if ($tours) {$result[]=array_replace($hotel,['tours'=>$tours]);$count('accepted_hotel_rows');}
     }
     return $result;
+}
+function top500_gap_returned_ids(array $rows,array $wanted):array{
+ $seen=[];foreach($rows as $h){if(!is_array($h))continue;$id=$h['id']??null;if(is_array($id))$id=$id['id']??null;$id=filter_var($id,FILTER_VALIDATE_INT);if($id!==false&&$id>0&&isset($wanted[$id]))$seen[$id]=true;}
+ $ids=array_map('intval',array_keys($seen));sort($ids,SORT_NUMERIC);return $ids;
 }
 
 /** Bounded one-shot annual scout pilot. Exact selected sample and dates are
@@ -895,7 +905,7 @@ try {
             $onlyMonth, $onlyCountry, $missingPrices, $publicationPriority, $feedGaps ? [1 => $feedGaps] : [],
         );
     }
-    $focusAllocation=null;
+    $focusAllocation=null;$gapAttemptEvidence=[];
     $singles=[];
     if ($singleMode) {
         $adaptiveSingles=$runtimePrice!==null&&$priceMode==='adaptive';
@@ -984,8 +994,14 @@ try {
             // Persist them now, but do not label the target complete or empty.
             $rows=top500_daily_fetch_results($searchId);
             if(!$complete)$partial++;
+            $gapWanted=array_intersect_key($catalogueGaps,array_flip($target['hotel_ids']??[]));
+            $gapAudit=null;$singleAudit=null;
+            if($gapWanted&&count($gapAttemptEvidence)<100&&$target['departure_id']===1&&$target['criterion']==='hotel_batch'){
+                $gapAudit=['key'=>$target['target_key'],'search_id'=>$searchId,'country_id'=>$target['country_id'],'from'=>$target['date_from'],'to'=>$target['date_to'],'requested_gap_ids'=>array_map('intval',array_keys($gapWanted)),'raw_hotel_rows'=>count($rows),'raw_returned_gap_ids'=>top500_gap_returned_ids($rows,$gapWanted),'complete'=>$complete];
+                if(str_starts_with($target['target_key'],'single:'))$singleAudit=[];
+            }
             $remainingTours=50000;
-            if (str_starts_with($target['target_key'],'single:')) $rows=top500_single_rows($target,$rows);
+            if (str_starts_with($target['target_key'],'single:')) $rows=top500_single_rows($target,$rows,$singleAudit);
             if(top500_scout_key($target['target_key'])) {
                 $returned=count($rows);$rows=top500_single_rows($target,$rows);
                 foreach($rows as &$h)$h['tours']=array_values(array_filter($h['tours'],static fn($t)=>(int)($t['nights']??0)===7&&(!isset($target['_scout_price_from'])||(float)($t['price']??0)>=$target['_scout_price_from'])));unset($h);
@@ -993,9 +1009,11 @@ try {
                 echo 'TOP500_SCOUT_RESULT '.json_encode(['key'=>$target['target_key'],'search_id'=>$searchId,'complete'=>$complete,'provider_hotel_rows'=>$returned,'valid_hotel_rows'=>count($rows)],JSON_THROW_ON_ERROR)."\n";
             }
             $outcomes=v2_top500_execution_outcomes($target,$rows,$complete);
+            $trustedGap=[];
             foreach($outcomes as $outcome){
                 $member=$outcome['target'];$key=$member['target_key'];$trusted=$outcome['rows'];
                 $memberRows[$key]=count($trusted);
+                if($gapAudit!==null)foreach(top500_gap_returned_ids($trusted,$gapWanted) as $hotel)$trustedGap[$hotel]=true;
                 // Disjoint member hotel sets: each returned hotel is observed once.
                 // Retain the total per-search 50,000-tour write envelope.
                 if($trusted!==[]&&$remainingTours>0){
@@ -1004,6 +1022,7 @@ try {
                     $remainingTours-=max(0,(int)($observed['seen']??0));
                 }
             }
+            if($gapAudit!==null){$accepted=array_map('intval',array_keys($trustedGap));sort($accepted,SORT_NUMERIC);$gapAudit['trusted_gap_ids']=$accepted;$gapAudit['persisted_observations_total']=array_sum($memberWritten);$gapAudit['single_filter']=$singleAudit;$gapAttemptEvidence[]=$gapAudit;}
         }catch(Throwable $e){
             foreach($attemptIds as $key=>$attemptId)top500_daily_attempt_finish($pdo,$attemptId,'failure',$searchId,$memberRows[$key],$memberWritten[$key],$e->getMessage());
             $failed++;
@@ -1034,6 +1053,6 @@ try {
             'due_physical_requests'=>count($exact['targets']),'receipt_read_uncertain'=>$uncertain,
             'lanes_actual'=>$laneActual],JSON_THROW_ON_ERROR)."\n";
     }
-    echo 'TOP500_MONTHLY_DONE '.json_encode(['processed'=>$processed,'logical_processed'=>$logicalProcessed,'page_gap_processed'=>$gapProcessed,'failed'=>$failed,'partial'=>$partial,'observations_written'=>$writtenTotal,'fresh_targets'=>$after['fresh'],'pending_targets'=>$after['pending'],'complete'=>$after['pending']===0,'months'=>$after['months'],'focus_allocation'=>$focusAllocation],JSON_UNESCAPED_SLASHES)."\n";
+    echo 'TOP500_MONTHLY_DONE '.json_encode(['processed'=>$processed,'logical_processed'=>$logicalProcessed,'page_gap_processed'=>$gapProcessed,'failed'=>$failed,'partial'=>$partial,'observations_written'=>$writtenTotal,'fresh_targets'=>$after['fresh'],'pending_targets'=>$after['pending'],'complete'=>$after['pending']===0,'months'=>$after['months'],'focus_allocation'=>$focusAllocation,'gap_attempt_evidence'=>$gapAttemptEvidence],JSON_UNESCAPED_SLASHES)."\n";
 }finally{$pdo->query("SELECT RELEASE_LOCK('anytour_top500_monthly_v1')");}
 if($failed>0)exit(2);
