@@ -1,0 +1,82 @@
+name: PRICE exact live caption predicate diagnosis
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-ready-caption-predicates-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e992ffc703e754039ff68e50b11453032446c9dd'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: 1d095c8ab7ea1a105dc17e4c8c4a3709a7269f41
+          persist-credentials: false
+      - name: Read only predicate booleans for exact blocked hotels
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          python3 tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/ready.php"
+          test "$(sha256sum "$RUNNER_TEMP/ready.php" | cut -d' ' -f1)" = f44dafaa011c824da6e7e913c4e44234d5f4c223154bed9662ef47e35f802395
+          cat > "$RUNNER_TEMP/body.php" <<'PENDING_BODY'
+          <?php
+          declare(strict_types=1);
+          try{
+           $root='/var/www/anytoour/data/www/app.anytoour.ru';$hook='/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php';
+           hook_need(realpath($hook)===$hook&&hash_file('sha256',$hook)==='f44dafaa011c824da6e7e913c4e44234d5f4c223154bed9662ef47e35f802395'&&realpath($root)===$root&&chdir($root),'audit_runtime');$app=hook_runtime();
+           ob_start();try{require_once $root.'/config.php';foreach(['services/ChannelPostRuntime.php','services/ChannelPostAdminService.php','services/ChannelPostEntryService.php','integrations/ChannelPostApiTransport.php','services/ChannelPostButtonTransport.php'] as $file)require_once $root.'/'.$file;ConversationDb::connection();}finally{ob_end_clean();}
+           [$roster,$feed55]=price_minima_roster(true);$rows=array_column($roster,null,'tourvisor_hotel_id');$ids=[386,1647,1649,1684,1690,1712,1716,2436,28327,28704,241,268,310,381];$registry=new ChannelPostRegistryService(ConversationDb::connection());$results=[];$feeds=[];hook_route_feeds($feeds,time()+90);
+           foreach($ids as $tv){$x=[];try{
+            $row=$rows[$tv];$routed=hook_route_row($row,$feeds,fn(int $id)=>$registry->publication($id));
+            $proof=hook_original_proofs($row,true)['telegram'];$p=$registry->publication((int)$proof['publication_id']);$s=$p['snapshot'];$record=$s['metadata']['monitor_price_record_id']??null;$x['has_record']=is_string($record)&&preg_match('/^[a-f0-9]{64}$/D',$record)===1;
+            if(!$x['has_record']){$x['old_caption']=monitor_hook_telegram_caption_allowed($p,$row,'telegram',null);$results[$tv]=$x;continue;}
+            $child=hook_journal('commercial-monitor-price-h'.$tv.'-'.$record);
+            $x['child_exists']=is_array($child);if(!$x['child_exists']){$results[$tv]=$x;continue;}
+            $x['complete']=$child['complete']??null;$x['terminal']=isset($child['terminal']);$x['feed_operation']=isset($child['feed_operation']);$x['configs_empty']=($child['configs']??null)===[];
+            $x['binding_base']=monitor_hook_receipt_feed_binding_matches($child['feed_binding']??null,$row);$x['binding_routed']=monitor_hook_receipt_feed_binding_matches($child['feed_binding']??null,$routed);
+            $x['mixed_closed']=delivery_closed_max_confirmed_telegram($child);$x['old_gate']=monitor_hook_telegram_caption_allowed($p,$row,'telegram',$child);
+            $copy=$child;$copy['feed_binding']=$row['feed_binding'];$x['new_base']=delivery_partial_telegram_caption_matches($p,$row,$copy);$copy['feed_binding']=$routed['feed_binding'];$x['new_routed']=delivery_partial_telegram_caption_matches($p,$routed,$copy);
+            foreach($child['posts']??[] as $entry){$plan=$entry['plan']??[];$r=$entry['receipt']??[];if(($plan['platform']??null)!=='telegram')continue;
+             $x['entry_state']=$entry['state']??null;$x['write_attempts']=$entry['provider_write_attempts']??null;$x['post_verified']=($r['body_photo_button_verified']??null)===true;$x['reuse']=($r['existing_message_reused']??null)===true;
+             $x['id_match']=($r['publication_id']??null)===(int)($p['publication_id']??0);$x['mid_match']=($r['message_id']??null)===($p['external_message_id']??null);$x['url_match']=($r['post_url']??null)===($s['post_url']??null);
+             $x['version_match']=($r['version_id']??null)===(int)($p['version_id']??0);$x['text_present']=is_string($r['text']??null);$x['text_match']=($r['text']??null)===$s['text'];$x['plan_text_match']=($plan['text']??null)===$s['text'];$x['hash_match']=($r['text_sha256']??null)===hash('sha256',$s['text']);$x['hotel_match']=($r['monitor_price']['tourvisor_hotel_id']??null)===$tv;$x['record_match']=($r['monitor_price']['record_id']??null)===$record;
+            }
+           }catch(Throwable $e){$x['error']=monitor_hook_fixed_child_error($e->getMessage())??'unavailable';}$results[$tv]=$x;}
+           hook_need(hook_runtime()===$app,'audit_runtime_drift');echo 'PRICE_CAPTION_PREDICATES '.json_encode(['at'=>gmdate('c'),'rows'=>$results,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_CAPTION_AUDIT_REFUSED\n");exit(2);}
+          PENDING_BODY
+          python3 - "$RUNNER_TEMP/ready.php" "$RUNNER_TEMP/body.php" "$RUNNER_TEMP/audit.php" <<'PY'
+          import hashlib,pathlib,sys
+          source=pathlib.Path(sys.argv[1]).read_bytes(); marker=b"\nif(in_array($argv[1]??null,['--ready-write','--verify-ready'],true)){"
+          assert source.count(marker)==1 and source.index(marker)==1613845
+          prefix=source[:1613845];assert hashlib.sha256(prefix).hexdigest()=="cc013fe5ba731a1dd0a0626ac994e7d03a066bf5f210f1db24bebc46d00e34ed"
+          body=pathlib.Path(sys.argv[2]).read_bytes();head=b"<?php\ndeclare(strict_types=1);\n";assert body.startswith(head)
+          pathlib.Path(sys.argv[3]).write_bytes(prefix+b"\n"+body[len(head):])
+          PY
+          php -l "$RUNNER_TEMP/audit.php"
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/audit.php"
