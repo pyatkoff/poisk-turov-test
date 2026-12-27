@@ -555,6 +555,24 @@ function price_reference_cohorts(array $config,array $routes): array {
  }
  return ['cohorts'=>$out,'refused'=>$refused];
 }
+/** Route calendar is a scheduling hint, not a proof of availability. Invalid
+ * or stale hints are neutral. Always reserve a lane for dates absent in a fresh hint. */
+function price_reference_hint(array $config,int $country,array $window,int $now):string {
+ $cal=$config['calendar']??null;if(!is_array($cal)||($cal['departure_id']??null)!==1||($cal['anchor']??null)!==($config['anchor']??null)||($cal['end']??null)!==($config['end']??null)||($cal['window_days']??null)!==21)return 'unknown';
+ $asOf=strtotime((string)($cal['as_of']??''));$expires=strtotime((string)($cal['expires_at']??''));if(!$asOf||!$expires||$asOf>$now||$expires<=$now||$expires-$asOf>21600)return 'unknown';
+ $counts=$cal['windows'][(string)$country]??null;if(!is_array($counts)||count($counts)!==18||!array_is_list($counts))return 'unknown';
+ foreach($counts as $i=>$n)if(!is_int($n)||$n<0||$n>($i===17?8:21))return 'unknown';
+ return $counts[$window['ordinal']]===0?'empty_hint':'has_dates';
+}
+function price_reference_order(array $targets,int $capacity):array {
+ if($capacity<=0)return [];
+ $preferred=[];$empty=[];foreach($targets as $t){if(($t['_reference_calendar_hint']??'unknown')==='empty_hint')$empty[]=$t;else $preferred[]=$t;}
+ if(!$preferred||!$empty)return array_slice($targets,0,$capacity);
+ $reserve=max(1,intdiv($capacity,6));$takePreferred=min(count($preferred),max(0,$capacity-$reserve));$takeEmpty=min(count($empty),$capacity-$takePreferred);
+ $out=array_merge(array_slice($preferred,0,$takePreferred),array_slice($empty,0,$takeEmpty));
+ if(count($out)<$capacity)$out=array_merge($out,array_slice($preferred,$takePreferred,$capacity-count($out)));
+ return $out;
+}
 function price_reference_key(int $country,array $window,string $version,array $ids):string {
  return 'monthly:scout7:annual-reference-'.$version.':'.$country.':'.$window['anchor'].':'.$window['to'].':'.substr(hash('sha256',implode(',',$ids)),0,16);
 }
@@ -579,13 +597,14 @@ function price_reference_plan(array $config,array $routes,array $attempts,string
  foreach($windows as $w)foreach($co['cohorts'] as $country=>$g){++$coverage['total'];$key=price_reference_key($country,$w,$version,$g['ids']);$a=$latest[$key]??null;
   $receiptIds=is_array($a)?json_decode((string)($a['hotel_ids_json']??'[]'),true):null;if(is_array($receiptIds)){$receiptIds=array_map('intval',$receiptIds);sort($receiptIds,SORT_NUMERIC);}
   $terminal=is_array($a)&&in_array($a['status']??null,['success','empty'],true)&&(int)($a['finished_epoch']??0)>0&&(int)$a['finished_epoch']<=$now&&(int)($a['departure_id']??0)===1&&(int)($a['country_id']??0)===$country&&(int)($a['nights_from']??0)===7&&(int)($a['nights_to']??0)===7&&$receiptIds===$g['ids']&&is_string($a['date_from']??null)&&$a['date_from']>=$w['anchor']&&$a['date_from']<=$w['from']&&($a['date_to']??null)===$w['to'];
-  $t=['criterion'=>'hotel_batch','target_key'=>$key,'month'=>substr($w['from'],0,7),'departure_id'=>1,'country_id'=>$country,'region_id'=>null,'hotel_ids'=>$g['ids'],'date_from'=>$w['from'],'date_to'=>$w['to'],'resume_search_id'=>null,'resume_attempt_id'=>null,'_adaptive_lane'=>'scout_reference','_scout_arm'=>'cheap30'];$t['_logical_targets']=[$t];
+  $t=['criterion'=>'hotel_batch','target_key'=>$key,'month'=>substr($w['from'],0,7),'departure_id'=>1,'country_id'=>$country,'region_id'=>null,'hotel_ids'=>$g['ids'],'date_from'=>$w['from'],'date_to'=>$w['to'],'resume_search_id'=>null,'resume_attempt_id'=>null,'_adaptive_lane'=>'scout_reference','_scout_arm'=>'cheap30','_reference_calendar_hint'=>price_reference_hint($config,$country,$w,$now)];$t['_logical_targets']=[$t];
   if($terminal){++$coverage['confirmed'];$empty=$a['status']==='empty';if($empty)++$coverage['empty'];$age=$now-(int)$a['finished_epoch'];if($age>=($empty?259200:604800)){++$coverage['revisit_due'];$revisit[]=$t;}continue;}
   $started=(int)($a['started_epoch']??0);if($a!==null&&($started<=0||$started>$now||$now-$started<1200)){++$coverage['active'];continue;}
   if($a===null){++$coverage['unseen'];$new[]=$t;}else{++$coverage['retry'];if($now-$started>=86400)$retry[]=$t;}
  }
  // A failed/partial prior search must cool down and must not starve untouched cells.
- return ['targets'=>array_slice(array_merge($new,$retry,(!$new&&!$retry?array_slice($revisit,0,6):[])),0,$capacity),'cohorts'=>count($co['cohorts']),'refused'=>$co['refused'],'coverage'=>$coverage];
+ $picked=price_reference_order(array_merge($new,$retry,(!$new&&!$retry?array_slice($revisit,0,6):[])),$capacity);$hintCounts=['has_dates'=>0,'empty_hint'=>0,'unknown'=>0];foreach($picked as $t)++$hintCounts[$t['_reference_calendar_hint']];
+ return ['targets'=>$picked,'hint_allocated'=>$hintCounts,'cohorts'=>count($co['cohorts']),'refused'=>$co['refused'],'coverage'=>$coverage];
 }
 
 function top500_scout_read(int $now,string $path='/var/www/anytoour/data/hotel-price-monitor/annual-scout-pilot-v1.json'): ?array
@@ -663,7 +682,7 @@ function top500_reference_read(string $path='/var/www/anytoour/data/hotel-price-
     $f=@fopen($path,'rb');if(!$f)return null;
     try{$s=fstat($f);if(!$s||$s['ino']!==$before['ino']||$s['dev']!==$before['dev'])return null;$raw=stream_get_contents($f,8193);}
     finally{fclose($f);}
-    if(!is_string($raw)||hash('sha256',$raw)!=='203e446fa4804a205c50fb4e2dfd4e0ffafc97b3a0621f1f84aff5a9c98bec94')return null;
+    if(!is_string($raw)||hash('sha256',$raw)!=='364e1c82fefcbfadd1a80598cd119d05bdc6042c62c195daa1c1fdf8aedca743')return null;
     $cfg=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
     return ($cfg['schema']??null)===1&&($cfg['version']??null)==='20261227-v1'&&count($cfg['countries']??[])===15?$cfg:null;
 }
