@@ -160,7 +160,9 @@ final class AnyTourAnexPackageQuoteClient
         if (!function_exists('curl_init')) throw new RuntimeException('ANEX_QUOTE_TRANSPORT_ERROR');
         $remainingMs = (int) floor((($this->deadlineNs ?? 0) - hrtime(true)) / 1000000);
         if ($remainingMs < 1) throw new RuntimeException('ANEX_QUOTE_TRANSPORT_ERROR');
-        $timeoutMs = min($this->last['action'] === 'transports' ? 45000 : 25000, $remainingMs);
+        // Start can spend at most half the 60s operation budget on the wire.
+        $ceilingMs = ['start' => 30000, 'transports' => 45000][$this->last['action']] ?? 25000;
+        $timeoutMs = min($ceilingMs, $remainingMs);
         $curl = curl_init($url); $body = '';
         if ($curl === false) throw new RuntimeException('ANEX_QUOTE_TRANSPORT_ERROR');
         curl_setopt_array($curl, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $fields,

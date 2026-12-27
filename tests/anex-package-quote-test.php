@@ -20,11 +20,27 @@ if (in_array($argv[1] ?? '', ['--curl-diagnostics-fixture', '--curl-deadline-fix
             'https' => $options[CURLOPT_PROTOCOLS] === CURLPROTO_HTTPS
                 && $options[CURLOPT_REDIR_PROTOCOLS] === CURLPROTO_HTTPS,
         ];
-        ($handle->options[CURLOPT_WRITEFUNCTION])($handle, 'PRIVATE_PARTIAL_BODY');
+        // Model a complete slow response, without sleeping or opening a socket.
+        if (isset($GLOBALS['qp_latency_ms'])) {
+            if ($GLOBALS['qp_latency_ms'] >= $options[CURLOPT_TIMEOUT_MS]) {
+                $handle->timedOut = true;
+                return false;
+            }
+            ($handle->options[CURLOPT_WRITEFUNCTION])($handle, '{"bron":{"claim":{"claimDocument":[]}}}');
+            return true;
+        }
+        if (($GLOBALS['argv'][3] ?? '') !== 'empty') {
+            ($handle->options[CURLOPT_WRITEFUNCTION])($handle, 'PRIVATE_PARTIAL_BODY');
+        }
         return ($GLOBALS['argv'][2] ?? '') === 'timeout' ? false : true;
     }
-    function curl_getinfo($handle, $option) { return ($GLOBALS['argv'][2] ?? '') === 'timeout' ? 0 : 401; }
-    function curl_errno($handle) { return ($GLOBALS['argv'][2] ?? '') === 'timeout' ? 28 : 0; }
+    function curl_getinfo($handle, $option) {
+        if (curl_errno($handle) === 28) return 0;
+        return isset($GLOBALS['qp_latency_ms']) ? 200 : 401;
+    }
+    function curl_errno($handle) {
+        return !empty($handle->timedOut) || ($GLOBALS['argv'][2] ?? '') === 'timeout' ? 28 : 0;
+    }
     function curl_close($handle) { ++$GLOBALS['qp_curl_closed']; }
     require_once __DIR__ . '/../app/integrations/anex-package-quote-client.php';
     $qp_curl_closed = 0; $qp_curl_opened = 0; $qp_curl_options = [];
@@ -59,10 +75,27 @@ if (in_array($argv[1] ?? '', ['--curl-diagnostics-fixture', '--curl-deadline-fix
         $before = [$qp_curl_opened, count($qp_curl_options), $qp_curl_closed];
         try { $remainingClient->calculate('1234567890123'); $expired = null; }
         catch (RuntimeException $error) { $expired = $error->getMessage(); }
-        echo json_encode(['normal' => $normal, 'errors' => $errors, 'remaining' => $remaining,
+        $noNewCurl = $before === [$qp_curl_opened, count($qp_curl_options), $qp_curl_closed];
+        $slow = [];
+        foreach ([26000, 31000] as $latency) {
+            $GLOBALS['qp_latency_ms'] = $latency;
+            $slowClient = new AnyTourAnexPackageQuoteClient('PRIVATE_TOKEN', static function ($url, $fields, $headers) use (&$slowClient, $native) {
+                return $native->invoke($slowClient, $url, $fields, $headers);
+            });
+            $opened = $qp_curl_opened;
+            try {
+                $slowClient->start('PRIVATE_CLAIM', '1234567890123', '3');
+                $result = 'accepted_envelope';
+            } catch (RuntimeException $error) { $result = $error->getMessage(); }
+            $diag = $slowClient->lastRequestDiagnostics();
+            try { $slowClient->start('PRIVATE_CLAIM', '1234567890123', '3'); $duplicate = null; }
+            catch (RuntimeException $error) { $duplicate = $error->getMessage(); }
+            $slow[] = [$result, $diag['http_status'], $diag['curl_errno'], $duplicate, $qp_curl_opened - $opened];
+        }
+        echo json_encode(['normal' => $normal, 'errors' => $errors, 'remaining' => $remaining, 'slow' => $slow,
             'initial_remaining_ms' => $initialRemaining, 'remaining_error' => $remainingError,
             'expired_diagnostics' => $remainingClient->lastRequestDiagnostics(),
-            'expired' => $expired, 'no_new_curl' => $before === [$qp_curl_opened, count($qp_curl_options), $qp_curl_closed],
+            'expired' => $expired, 'no_new_curl' => $noNewCurl,
             'all_closed' => $qp_curl_opened === $qp_curl_closed], JSON_THROW_ON_ERROR);
         exit;
     }
@@ -1050,10 +1083,15 @@ fclose($pipes[0]); $raw = stream_get_contents($pipes[1]); $stderr = stream_get_c
 fclose($pipes[1]); fclose($pipes[2]); $exit = proc_close($process);
 qp_assert($exit === 0 && $stderr === '', 'native deadline fixture completes: ' . $stderr);
 $wireBudget = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
+qp_assert($wireBudget['slow'][0] === ['accepted_envelope', 200, 0, 'ANEX_QUOTE_REQUEST_LIMIT', 1],
+    'a simulated complete start after 26 seconds reaches envelope validation once');
+qp_assert($wireBudget['slow'][1] === ['ANEX_QUOTE_TRANSPORT_ERROR', 0, 28, 'ANEX_QUOTE_REQUEST_LIMIT', 1],
+    'a simulated start after 31 seconds times out once and cannot be replayed');
+$ceilings = ['start' => 30000, 'transports' => 45000, 'SetTransport' => 25000, 'calcfull' => 25000];
+qp_assert(array_column($wireBudget['normal'], 'stage') === array_keys($ceilings), 'one request per stage in order');
 foreach ($wireBudget['normal'] as $options) {
-    $ceiling = $options['stage'] === 'transports' ? 45000 : 25000;
-    qp_assert($options['timeout_ms'] <= $ceiling && $options['timeout_ms'] > $ceiling - 1000,
-        'native stage timeout leaves slow transports room beyond old25s without extending other stages');
+    qp_assert($options['timeout_ms'] === $ceilings[$options['stage']],
+        'only start gains five seconds within the existing 60s budget');
     qp_assert($options['connect_seconds'] === 10 && $options['follow'] === false
         && $options['tls_peer'] === true && $options['tls_host'] === 2 && $options['https'] === true,
         'deadline repair preserves connect/TLS/HTTPS/redirect guards');
@@ -1071,8 +1109,8 @@ qp_assert(!array_key_exists('http_status', $wireBudget['expired_diagnostics'])
     && !array_key_exists('curl_errno', $wireBudget['expired_diagnostics']),
     'deadline exhausted before HTTP does not invent wire status or cURL timeout evidence');
 qp_assert(strpos($raw, 'PRIVATE') === false, 'deadline fixture exposes only numeric options and safe stage/error codes');
-foreach (['http', 'timeout'] as $wireMode) {
-    $process = proc_open([PHP_BINARY, '-n', __FILE__, '--curl-diagnostics-fixture', $wireMode],
+foreach ([['http', 'partial', 20], ['timeout', 'partial', 20], ['timeout', 'empty', 0]] as [$wireMode, $bodyMode, $bytes]) {
+    $process = proc_open([PHP_BINARY, '-n', __FILE__, '--curl-diagnostics-fixture', $wireMode, $bodyMode],
         [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     qp_assert(is_resource($process), 'native diagnostic fixture starts without cURL/network');
     fclose($pipes[0]); $raw = stream_get_contents($pipes[1]); $stderr = stream_get_contents($pipes[2]);
@@ -1081,7 +1119,7 @@ foreach (['http', 'timeout'] as $wireMode) {
     $wire = json_decode($raw, true, 64, JSON_THROW_ON_ERROR); $diag = $wire['diagnostics'];
     qp_assert($wire['error'] === ($wireMode === 'timeout' ? 'ANEX_QUOTE_TRANSPORT_ERROR' : 'ANEX_QUOTE_HTTP_ERROR')
         && $diag['action'] === 'start' && $diag['http_status'] === ($wireMode === 'timeout' ? 0 : 401)
-        && $diag['curl_errno'] === ($wireMode === 'timeout' ? 28 : 0) && $diag['response_bytes'] === 20
+        && $diag['curl_errno'] === ($wireMode === 'timeout' ? 28 : 0) && $diag['response_bytes'] === $bytes
         && is_int($diag['elapsed_ms']) && $diag['elapsed_ms'] >= 0 && $wire['closed'] === 1,
         'real client preserves numeric facts and closes cURL on HTTP/transport failure');
     qp_assert(strpos($raw, 'PRIVATE') === false, 'native diagnostics omit body/claim/token/URL');
@@ -1089,7 +1127,7 @@ foreach (['http', 'timeout'] as $wireMode) {
     $wireSession['offer_context']['package_quotes'][$r['offer_ref']]['diagnostics']['start'] = $diag;
     $wireRow = anytour_anex_search3_quote_receipt($wireSession)['records'][0]['stages'][0];
     qp_assert($wireRow['elapsed_ms'] === $diag['elapsed_ms'] && $wireRow['curl_errno'] === $diag['curl_errno']
-        && $wireRow['http_status'] === $diag['http_status'] && $wireRow['response_bytes'] === 20,
+        && $wireRow['http_status'] === $diag['http_status'] && $wireRow['response_bytes'] === $bytes,
         'native failure facts survive the existing retained receipt projection');
 }
 foreach ([null, 'transports', ['PRIVATE']] as $wrongAction) {
