@@ -34,7 +34,7 @@ function visualOwner(){
   durationText:()=> '9 ночей',appliedPartyLabel:()=> '2 взрослых и 1 ребёнок',budgetLabel:()=> 'Без ограничений',roomLabel:o=>o.room,
   providerTourBodyHTML:()=>'',offerDetailFooterHTML:()=>'',esc:String,dateText:String,nightsText:String,guestsText:()=>'',money:String,
   anexApplicationDraft:null,selectedOffer:null});
- for(const name of ['andromedaQuoteCurrent','andromedaApplicationReceipt','anexApplicationReceipt','anexBudgetWarningHTML','messengerAvailable','openExpiredAnexPackage','openAnexPackageQuote']){
+ for(const name of ['andromedaQuoteCurrent','andromedaApplicationReceipt','anexApplicationReceipt','anexBudgetWarningHTML','messengerAvailable','messengerContactOnly','contactActionLabel','openExpiredAnexPackage','openAnexPackageQuote']){
   const marker='function '+name+'(',start=source.indexOf(marker);
   assert(start>=0&&source.indexOf(marker,start+marker.length)===-1,'one real visual owner for '+name);
   const next=source.slice(start+marker.length).search(/^\s*(?:async )?function /m);
