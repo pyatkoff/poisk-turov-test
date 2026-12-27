@@ -2,12 +2,12 @@ name: PRICE exact residual route and version proof
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
-    paths: ['.github/workflows/price-ready-residual-route-proof-20261227.yml.yml']
+    paths: ['.github/workflows/price-ready-residual-route-proof-20261227.yml']
 permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '5469af3a5cf0a6fbef9fcf7eb8fc88ac8bb55098'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'fec280e85f8393cc682df385a744bf05ef918e5b'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
