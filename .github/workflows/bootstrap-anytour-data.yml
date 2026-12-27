@@ -22,6 +22,8 @@ on:
       - 'tests/price_rank_successor_delivery_test.py'
       - 'scripts/deploy/switch_price_single_recovery.php'
       - 'tests/price_single_recovery_delivery_test.py'
+      - 'scripts/deploy/switch_price_single_yield.php'
+      - 'tests/price_single_yield_delivery_test.py'
       - 'v2/data/top500-price*.php'
       - 'scripts/deploy/read_hotel_window.php'
       - 'tests/hotel_coverage_release_test.py'
@@ -112,7 +114,10 @@ jobs:
           git cat-file -e 1adf8d9082c4c5f0b6f4517e2542a158a8844da5^{commit} 2>/dev/null || git fetch --no-tags --depth=1 origin 1adf8d9082c4c5f0b6f4517e2542a158a8844da5
           python3 tests/price_rank_successor_delivery_test.py
           php -l scripts/deploy/switch_price_single_recovery.php
+          git cat-file -e 5a7a434e817d9451cc03c0f196d7cd27605a83bf^{commit} 2>/dev/null || git fetch --no-tags --depth=1 origin 5a7a434e817d9451cc03c0f196d7cd27605a83bf
           python3 tests/price_single_recovery_delivery_test.py
+          php -l scripts/deploy/switch_price_single_yield.php
+          python3 tests/price_single_yield_delivery_test.py
 
   bootstrap-data:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
@@ -197,7 +202,10 @@ jobs:
           git cat-file -e 1adf8d9082c4c5f0b6f4517e2542a158a8844da5^{commit} 2>/dev/null || git fetch --no-tags --depth=1 origin 1adf8d9082c4c5f0b6f4517e2542a158a8844da5
           python3 tests/price_rank_successor_delivery_test.py
           php -l scripts/deploy/switch_price_single_recovery.php
+          git cat-file -e 5a7a434e817d9451cc03c0f196d7cd27605a83bf^{commit} 2>/dev/null || git fetch --no-tags --depth=1 origin 5a7a434e817d9451cc03c0f196d7cd27605a83bf
           python3 tests/price_single_recovery_delivery_test.py
+          php -l scripts/deploy/switch_price_single_yield.php
+          python3 tests/price_single_yield_delivery_test.py
           php tests/top500-monthly-plan-smoke.php
           php tests/top500-monthly-execution-smoke.php
 
