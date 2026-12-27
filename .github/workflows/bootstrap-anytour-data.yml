@@ -39,6 +39,9 @@ on:
       - 'tests/price_focus_adjacent_delivery_test.py'
       - 'scripts/deploy/switch_price_preexpiry.php'
       - 'tests/price_preexpiry_delivery_test.py'
+      - 'scripts/deploy/switch_price_owner_exclusion.php'
+      - 'tests/price_owner_exclusion_delivery_test.py'
+      - 'tests/top500-owner-exclusion-smoke.php'
       - 'tests/top500-preexpiry-rank-smoke.php'
       - 'tests/top500-focus-adjacent-restore-smoke.php'
       - 'v2/data/top500-price-annual-focus-shadow-v1.php'
@@ -159,7 +162,11 @@ jobs:
           git cat-file -e 56c95071c31ea7d34d8d4e6e99a132e6244150c6^{commit} 2>/dev/null || git fetch --no-tags --depth=1 origin 56c95071c31ea7d34d8d4e6e99a132e6244150c6
           python3 tests/price_focus_adjacent_delivery_test.py
           php -l scripts/deploy/switch_price_preexpiry.php
+          git cat-file -e c2a5a70cabfb76d4358dc45f58b65949741d29dd^{commit} 2>/dev/null || git fetch --no-tags --depth=1 origin c2a5a70cabfb76d4358dc45f58b65949741d29dd
           python3 tests/price_preexpiry_delivery_test.py
+          php -l scripts/deploy/switch_price_owner_exclusion.php
+          python3 tests/price_owner_exclusion_delivery_test.py
+          php tests/top500-owner-exclusion-smoke.php
           php tests/top500-preexpiry-rank-smoke.php
           php tests/top500-focus-adjacent-restore-smoke.php
           php tests/top500-gap-hint-priority-smoke.php
@@ -273,7 +280,11 @@ jobs:
           git cat-file -e 56c95071c31ea7d34d8d4e6e99a132e6244150c6^{commit} 2>/dev/null || git fetch --no-tags --depth=1 origin 56c95071c31ea7d34d8d4e6e99a132e6244150c6
           python3 tests/price_focus_adjacent_delivery_test.py
           php -l scripts/deploy/switch_price_preexpiry.php
+          git cat-file -e c2a5a70cabfb76d4358dc45f58b65949741d29dd^{commit} 2>/dev/null || git fetch --no-tags --depth=1 origin c2a5a70cabfb76d4358dc45f58b65949741d29dd
           python3 tests/price_preexpiry_delivery_test.py
+          php -l scripts/deploy/switch_price_owner_exclusion.php
+          python3 tests/price_owner_exclusion_delivery_test.py
+          php tests/top500-owner-exclusion-smoke.php
           php tests/top500-preexpiry-rank-smoke.php
           php tests/top500-focus-adjacent-restore-smoke.php
           php tests/top500-gap-hint-priority-smoke.php

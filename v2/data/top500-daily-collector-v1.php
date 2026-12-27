@@ -128,6 +128,35 @@ function top500_append_telegram(array $plan, array $additional, array $hotels, a
     return $plan;
 }
 
+/** Owner-approved inactive advertising/PRICE monitoring subset, 27 Dec.
+ * Keep raw observations, original publication roster and routes intact. */
+function top500_excluded_ids():array {return [269,302,330,541,548,560,622,671,731,783,796,797,968,1672,1998,2026,2045,2061,2077,2413,2478,2693,2721,2822,2968,2980,2981,2986,2990,3006,3018,3021,3022,3027,3034,3726,3737,4262,4272,4283,4339,4403,7449,7458,7470,7856,7871,7889,7935,8017,8019,8020,8033,8094,8105,8169,9395,9401,11401,12117,12141,12201,13935,15799,15852,15857,15859,15862,17683,20963,22718,22785,22789,23253,23264,23723,23738,23755,23756,23760,24925,28505,28662,32213,32226,32412,33306,35036,36449,37172,37470,38640,40860,40880,40895,40897,40908,40913,41494,42534,42552,43743,44420,44984,45232,45287,45544,45733,46569,47185,47213,47460,47461,49176,49251,49287,50533,50546,50652,51931,52102,52256,53706,54709,55550,55569,55570,56471,57326,57332,57466,57631,58538,58676,60132,60163,60589,60787,60788,61602,61615,61633,62503,62505,62816,62819,63689,63901,64528,64555,64624,64632,64775,65251,66371,66375,66450,66611,66666,67048,68194,68663,69444,70050,70572,70778,71256,72910,74019,74110,74114,74122,74123,74239,74509,75658,75800,76208,77810,78456,78834,79974,80057,80074,80656,80748,80757,80856,81449,82422,82545,82631,82676,83059,97001,99319,99608,100893,102031,102191,102321,102527,102774,103021,103124,103272,103273,103396,103745,104035,104048,104626,108039,109149,109889,110940,111488,111489,112109,112365,112772,113096,113553,115812,115905,116451,116764,116893,121699,125787,126013,126101,126329,127009,127988,128830,129510,130774,131884,132315,158417];}
+function top500_exclude_plan(array $plan,array $excluded):array {
+ $targets=[];$removed=array_fill_keys($excluded,true);$affected=[];$dropped=0;
+ foreach($plan['targets'] as $t){
+  if(($t['criterion']??null)!=='hotel_batch'){$targets[]=$t;continue;}
+  $old=$t['hotel_ids'];$ids=array_values(array_diff($old,$excluded));
+  foreach(array_intersect($old,$excluded) as $id)$affected[$id]=true;
+  if(!$ids){++$dropped;continue;}
+  if($ids!==$old){$sorted=$ids;sort($sorted,SORT_NUMERIC);$digest=substr(hash('sha256',implode(',',$sorted)),0,16);
+   $t['hotel_ids']=$ids;$t['target_key']='monthly:'.$t['month'].':'.$t['date_from'].':'.$t['date_to'].':'.$t['departure_id'].':'.$t['country_id'].':'.$digest;}
+  $targets[]=$t;
+ }
+ $plan['targets']=$targets;$plan['batch_count']=count($targets);
+ $plan['excluded_hotels']=count($affected);$plan['excluded_empty_targets']=$dropped;
+ $plan['hotel_count']=max(0,(int)$plan['hotel_count']-count($affected));
+ if(isset($plan['published_hotels']['hotel_ids'])){
+  $list=$plan['published_hotels']['hotel_ids'];$active=array_values(array_diff($list,$excluded));
+  $plan['published_hotels']['hotel_ids']=$active;
+  $plan['published_hotels']['excluded']=count($list)-count($active);
+  $plan['published_hotels']['searchable']=count($active);
+ }
+ return $plan;
+}
+function top500_excluded_target(array $target,array $excluded):bool {
+ return !empty(array_intersect($target['hotel_ids']??[],$excluded));
+}
+
 /** The read-only installation check uses exactly the scheduled calendar and matching rules. */
 function top500_calendar(PDO $pdo, int $months, int $departureId, bool $preview = false): array
 {
@@ -1007,6 +1036,7 @@ try {
         }
     }
     [$plan,$departureRows,$catalogue]=top500_calendar($pdo,$months,$departureId);
+    $plan=top500_exclude_plan($plan,top500_excluded_ids());
     if(isset($plan['published_hotels']))echo 'PUBLISHED_HOTEL_MONITOR '.json_encode($plan['published_hotels'],JSON_UNESCAPED_SLASHES)."\n";
     if($onlyMonth!==''&&!in_array($onlyMonth,$plan['months'],true))throw new InvalidArgumentException('target month outside horizon');
     $allAttempts=top500_monthly_attempts($pdo);$attempts=array_values(array_filter($allAttempts,static fn($a)=>!top500_scout_key((string)($a['target_key']??''))));$now=(int)$pdo->query('SELECT UNIX_TIMESTAMP()')->fetchColumn();
@@ -1047,7 +1077,9 @@ try {
         foreach ($target['hotel_ids'] as $id) $idsByDeparture[$target['departure_id']][$id] = true;
     }
     $singleMode=$catalogue && !$onlyCountry && $onlyMonth==='' && !$gapReserve && $months===12;
-    if ($singleMode && !$resumeOnly) $idsByDeparture[1]=($idsByDeparture[1]??[])+array_fill_keys($catalogue,true);
+    $activeCatalogue=array_values(array_diff($catalogue,top500_excluded_ids()));
+    if ($singleMode && !$resumeOnly) $idsByDeparture[1]=($idsByDeparture[1]??[])+array_fill_keys($activeCatalogue,true);
+    if(isset($idsByDeparture[1]))$idsByDeparture[1]=array_diff_key($idsByDeparture[1],array_fill_keys(top500_excluded_ids(),true));
     $missingPrices = top500_missing_prices($pdo,$idsByDeparture,$plan,(bool)$catalogue);
     // Compatibility only for sites without the verified catalogue.
     // Missing Moscow prices identified by the 8 December PRICE publication audit.
@@ -1098,7 +1130,7 @@ try {
     $singles=[];
     if ($singleMode) {
         $adaptiveSingles=$runtimePrice!==null&&$priceMode==='adaptive';
-        $singles=top500_single_targets($plan,$catalogue,$catalogueGaps,$signals??[],$attempts,$passTargets,
+        $singles=top500_single_targets($plan,$activeCatalogue,$catalogueGaps,$signals??[],$attempts,$passTargets,
             $now,$budget,$resumeOnly,$adaptiveSingles);
         $passTargets=top500_with_singles($passTargets,$singles,$budget,$adaptiveSingles);
     }
@@ -1127,6 +1159,11 @@ try {
             echo 'TOP500_PREEXPIRY '.json_encode(['candidates'=>$risk===null?null:count($risk),'selected'=>$preexpiry,'budget'=>$budget],JSON_THROW_ON_ERROR)."\n";
         }catch(Throwable $e){if($e->getMessage()==='price_rank_read_timeout_restore_failed')throw $e;fwrite(STDERR,"TOP500_PREEXPIRY_UNAVAILABLE\n");}
     }
+    // Final admission guard: never start or continue a scope containing an excluded ID.
+    // Do not repack an already retained search or assign false coverage.
+    $beforeExclusion=count($passTargets);
+    $passTargets=array_values(array_filter($passTargets,static fn($t)=>!top500_excluded_target($t,top500_excluded_ids())));
+    echo 'TOP500_OWNER_EXCLUSION '.json_encode(['excluded'=>count(top500_excluded_ids()),'catalogue_active'=>count($activeCatalogue),'guard_dropped'=>$beforeExclusion-count($passTargets),'list_sha256'=>hash('sha256',json_encode(top500_excluded_ids(),JSON_THROW_ON_ERROR))],JSON_THROW_ON_ERROR)."\n";
     $selectedFeedGaps = [];
     if ($feedGaps) {
         foreach ($passTargets as $target) {
