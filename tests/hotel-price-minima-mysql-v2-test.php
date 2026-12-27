@@ -3,6 +3,7 @@
 declare(strict_types=1);
 require __DIR__.'/../v2/data/hotel-price-minima-store-v2.php';
 require __DIR__.'/../v2/data/hotel-price-minima-query-v2.php';
+require __DIR__.'/../v2/data/hotel-price-minima-reader-v2.php';
 function yes(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
 function bad(callable $fn):void{try{$fn();}catch(RuntimeException $e){return;}throw new RuntimeException('expected rejection');}
 $dsn='mysql:host=127.0.0.1;port=3306;dbname=price_test;charset=utf8mb4';
@@ -25,8 +26,10 @@ yes(hpm2_commit($db,$a,$epoch,100,$ids,$one)['state']==='ready','first ready');
 $reader=new PDO($dsn,'root','price-ci-only',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
 $reader->beginTransaction();
 yes(hpm2_read_ready($reader,$a,$ids)[106][3]==='117000.00','old pinned read');
+yes(hpm2_reader_read_ready($reader,$a,$ids)===hpm2_read_ready($reader,$a,$ids),'stable reader matches old sealed version before promotion');
 yes(hpm2_commit($db,$b,$epoch+1,110,$ids,$two)['state']==='ready','new ready');
 yes(hpm2_read_ready($reader,$a,$ids)[106][3]==='117000.00','old publisher unaffected');
+yes(hpm2_reader_read_ready($reader,$a,$ids)===hpm2_read_ready($reader,$a,$ids),'stable reader pinned during head promotion');
 $reader->commit();
 yes(hpm2_read_ready($db,$b,$ids)[106][3]==='110000.00','new pinned read');
 yes((int)$db->query('SELECT COUNT(*) FROM hotel_price_minima_current_v2')->fetchColumn()===3,'one row each');
@@ -87,6 +90,15 @@ yes(hpm2_select_unexpired_minimum($entriesAtDecision,107,time())===$entriesAtDec
 $expiryMetrics=[];$finalEntries=hpm2_build_entries($db,[107],$oldCut,403,$expiryMetrics);
 $finalRows=hpm2_rows([107],$finalEntries,403);
 yes($finalRows[107][0]==='offer'&&$finalRows[107][1]==='403'&&$finalRows[107][3]==='200258.00'&&$expiryMetrics['expired_rank1_recovered']===1,'materializer retains one valid minimum at final clock');
+// Consumer ABI is independent of the builder: same sealed bytes, no writes.
+$readonly=new PDO($dsn,'root','price-ci-only',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$readonly->exec('START TRANSACTION READ ONLY');
+foreach([$a,$b,$current['generation']] as $generation){
+    yes(hpm2_reader_read_ready($readonly,$generation,$ids)===hpm2_read_ready($db,$generation,$ids),'stable reader exact sealed generation parity');
+}
+bad(fn()=>hpm2_reader_read_ready($readonly,$b,[106,109]));
+bad(fn()=>hpm2_reader_read_ready($readonly,str_repeat('0',64),$ids));
+$readonly->exec('ROLLBACK');
 require __DIR__.'/../scripts/deploy/install_price_minima_vitrine.php';
 $priorCron="*/15 * * * * collect\n2,17,32,47 * * * * warm\n";
 $cronEntry="*/5 * * * * /usr/bin/flock -n /tmp/hotel-price-minima-v2/refresh.lock php shadow";
@@ -94,4 +106,5 @@ yes(hpmSchedulePlan($priorCron,$cronEntry)===$priorCron.$cronEntry."\n",'existin
 yes(hpmSchedulePlan($priorCron.$cronEntry."\n",$cronEntry)===$priorCron.$cronEntry."\n",'idempotent cron schedule');
 bad(fn()=>hpmSchedulePlan($priorCron."*/1 * * * * hotel-price-minima-v2 invalid\n",$cronEntry));
 bad(fn()=>hpmSchedulePlan($priorCron.$cronEntry."\n".$cronEntry."\n",$cronEntry));
-echo "PRICE_MINIMA_MYSQL_SHADOW_OK 27 checks, independent snapshot, ready head, actual cutoff SQL\n";
+echo "PRICE_MINIMA_MYSQL_SHADOW_OK 34 checks, independent consumer ABI and snapshot, ready head, actual cutoff SQL\n";
+
