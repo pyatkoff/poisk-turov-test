@@ -3003,7 +3003,8 @@ html:not(.quality-text-200) .hotel-card:has(.hotel-match-facts) .hotel-price{gri
  body.results-pristine-active {display:flex;flex-direction:column;min-height:100svh}
  body.results-pristine-active>main {flex:1 0 auto}
 body.mobile-results .mobile-bottom>[data-action="top"] {display:none}
-body.mobile-bottom-suspended .mobile-bottom:not(:focus-within) {visibility:hidden;pointer-events:none;transform:translateY(100%)}
+/* Modal close restores pointer focus too. Keep shortcuts on screen only for visible keyboard focus. */
+body.mobile-bottom-suspended .mobile-bottom:not(:has(:focus-visible)) {visibility:hidden;pointer-events:none;transform:translateY(100%)}
 
 }
 @media(max-width:374px) {

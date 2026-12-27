@@ -2005,6 +2005,17 @@ const inlineContactFlightReturn=async(browser,origin,base,evidence)=>{
      await page.locator('.mobile-bottom').waitFor({state:'hidden'});
      assert(await page.locator('.drawer-trigger').isVisible(),'inline filters remain available');
      assert(await edit.isVisible(),'one search edit action stays visible');
+     const scrollStart=await page.evaluate(()=>scrollY);
+     await page.evaluate(()=>scrollBy({top:360,behavior:'instant'}));
+     const bottom=page.locator('.mobile-bottom');
+     await bottom.waitFor({state:'visible'});
+     assert.equal(await bottom.locator('[data-action="top"]').isVisible(),false,'the sticky header retains search editing');
+     await bottom.locator('[data-action="calendar"]').click();
+     await page.locator('#date-calendar').waitFor();
+     await page.locator('#modal .modal-header [data-action="close-modal"]').click();
+     await page.locator('#modal[open]').waitFor({state:'hidden'});
+     await page.evaluate(y=>scrollTo({top:y,behavior:'instant'}),scrollStart);
+     await bottom.waitFor({state:'hidden'});
      await edit.click();
      await page.locator('#search-return:visible').click();
      assert.equal(await offer.getAttribute('data-key'),offerKey,'editing and cancelling preserves the offered tour');
