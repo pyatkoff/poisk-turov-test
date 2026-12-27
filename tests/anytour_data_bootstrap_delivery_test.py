@@ -377,6 +377,16 @@ class BootstrapScopeTest(unittest.TestCase):
             self.assertEqual(list(data), files)
             self.assertEqual([item[0] for item in data.values()], hashes)
 
+    def test_stable_publisher_pin_is_validate_only(self):
+        paths=sorted(scope.STABLE_PUBLISHER_PIN_RELEASE)
+        result=scope.choose_scope('push',paths)
+        self.assertEqual(result['mode'],'validate-only')
+        self.assertEqual(result['reason'],'stable_publisher_requires_exact_atomic_install')
+        with self.assertRaises(scope.ScopeError):
+            scope.choose_scope('push',paths+['v2/data/db-v1.php'])
+        with self.assertRaises(scope.ScopeError):
+            scope.choose_scope('push',paths,['.github/workflows/price-ready-independent.yml'])
+
     def test_retire_automatic_writers_is_validate_only(self):
         paths=sorted(scope.RETIRE_AUTOMATIC_WRITERS_RELEASE)
         result=scope.choose_scope('push',paths)
