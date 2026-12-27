@@ -4,7 +4,7 @@ set -euo pipefail
 repo=pyatkoff/poisk-turov-test
 app=pyatkoff/max-search-bot
 test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
-bundle_sha=cbadb9f309833d7d2bf75b575d8da4327b3d34a3b01a297eff44e5789f3ad1c9
+bundle_sha=9f657b58bff7381068003a830997b404d7bc543d63cc3eb1bfcdea44ef51492b
 previous_bundle_sha=a00b679ec1ce4870bcaf80a1a72181b2d8493ed9d40f436869227e6356c3ac57
 handoff="$(gh api "repos/$app/issues/comments/7336465222")"
 standing="${PRICE_STANDING_SHA256:-}"
