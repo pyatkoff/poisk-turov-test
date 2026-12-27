@@ -323,8 +323,11 @@ const server=http.createServer((req,res)=>{
     }));
     assert(compact.full<=compact.viewport+1&&compact.right<=compact.viewport+1,'long hotel name and search dates fit the viewport');
     await page.locator('#hotel-4496 h3 [data-action="hotel-details"]').click();
-    await page.locator('.hotel-section-nav [data-target="hotel-rooms-heading"]').click();
+    await page.locator('#hotel-rooms-heading').waitFor();
+    assert.equal(await page.locator('.hotel-section-nav button').count(),1);
+    assert(await page.locator('.hotel-section-nav').isHidden(),'rooms-only profile needs no single-tab navigation');
     const sole=page.locator('.room-offer-choice [data-action="select-hotel-offer"]');
+    assert(await sole.isVisible(),'rooms remain directly accessible without a tab click');
     assert.equal(await sole.getAttribute('aria-pressed'),'false');
     assert.equal(await sole.innerText(),'Смотреть тур');
     assert.match(await page.locator('.hotel-room-price>strong').innerText(),/243\s*950/);

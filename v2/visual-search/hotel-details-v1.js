@@ -75,12 +75,15 @@ let mountedProfile='';
 function hotelProfileHTML(h){
  const description=plainHotelText(h.raw?.description||h.note||''),amenities=[...new Set((h.amenities||[]).map(a=>a.label).filter(Boolean))];
  const facts=hotelDetailFacts(h)+hotelAmenitiesHTML(h);
- const visiblePhotos=h.photos.slice(0,3);
- const photos=h.photos.length?`<section class="hotel-photo-section" aria-label="Фотографии"><h3 id="hotel-photos-heading" class="sr-only hotel-section-anchor" tabindex="-1">Фотографии отеля</h3><div class="hotel-detail-photos photo-count-${visiblePhotos.length}">${visiblePhotos.map((p,i)=>`<button class="hotel-profile-photo" data-photo-state="loading" data-action="hotel-gallery" data-id="${h.id}" data-value="${i}" aria-label="Открыть фото ${i+1} отеля ${esc(h.name)}"><img src="${esc(p)}" alt="" loading="${i===0?'eager':'lazy'}"><span class="hotel-profile-photo-status" aria-hidden="true">${icon('image')} <span>Загружаем фото</span></span></button>`).join('')}</div><button class="secondary hotel-all-photos" data-action="hotel-gallery" data-id="${h.id}" data-value="0">${icon('image')} Все фотографии · ${h.photos.length}</button></section>`:'<p class="tour-missing">Фотографии отеля пока не предоставлены.</p>';
- const rating=ratingValue(h),hasOverview=Boolean(h.photos.length||description||amenities.length||facts);
+ const cover=context.recoveredCover?.(h);
+ const visiblePhotos=cover
+  ?[cover.src,...h.photos.filter(url=>url!==cover.src&&!cover.failed.has(url)).slice(0,2)]
+  :h.photos.slice(0,3);
+ const photos=h.photos.length?`<section class="hotel-photo-section" aria-label="Фотографии"><h3 id="hotel-photos-heading" class="sr-only hotel-section-anchor" tabindex="-1">Фотографии отеля</h3><div class="hotel-detail-photos photo-count-${visiblePhotos.length}">${visiblePhotos.map((p,i)=>{const index=cover?h.photos.indexOf(p):i;return `<button class="hotel-profile-photo" data-photo-state="loading" data-action="hotel-gallery" data-id="${h.id}" data-value="${index}" aria-label="Открыть фото ${index+1} отеля ${esc(h.name)}"><img src="${esc(p)}" alt="" loading="${i===0?'eager':'lazy'}"><span class="hotel-profile-photo-status" aria-hidden="true">${icon('image')} <span>Загружаем фото</span></span></button>`}).join('')}</div><button class="secondary hotel-all-photos" data-action="hotel-gallery" data-id="${h.id}" data-value="0">${icon('image')} ${h.photos.length===1?'Увеличить фото':'Все фотографии · '+h.photos.length}</button></section>`:'<p class="tour-missing">Фотографии отеля пока не предоставлены.</p>';
+ const rating=ratingValue(h),hasOverview=Boolean(description||amenities.length||facts||h.photos.length&&rating!==null);
  const overview=hasOverview?`${photos}<div class="hotel-detail-heading"><h3 id="hotel-about-heading" class="hotel-section-anchor" tabindex="-1">Об отеле</h3>${ratingValue(h)!==null?`<span class="detail-rating">${ratingText(h)} / 5</span>`:''}</div>
  ${amenities.length?`<ul class="hotel-key-facts">${amenities.slice(0,8).map(label=>`<li>${icon('check')}${esc(label)}</li>`).join('')}</ul>`:''}
- ${hotelDescriptionHTML(description)||(!amenities.length&&!facts?'<p class="tour-missing">Подробное описание пока не предоставлено.</p>':'')}`:`<div class="hotel-data-note"><span>Фото и описание отеля пока не предоставлены. Ниже — доступные туры с исходными условиями.</span>${rating!==null?`<strong>Оценка гостей ${ratingText(h)} / 5</strong>`:''}</div>`;
+ ${hotelDescriptionHTML(description)||(!amenities.length&&!facts?'<p class="tour-missing">Подробное описание пока не предоставлено.</p>':'')}`:h.photos.length?photos:`<div class="hotel-data-note"><span>Фото и описание отеля пока недоступны.</span>${rating!==null?`<strong>Оценка гостей ${ratingText(h)} / 5</strong>`:''}</div>`;
  const sections=[...(h.photos.length?[['hotel-photos-heading','Фото']]:[]),...(hasOverview?[['hotel-about-heading','Об отеле']]:[]),...(facts?[['hotel-services-heading','Услуги']]:[]),['hotel-rooms-heading','Номера и цены']];
  return `
  <nav class="hotel-section-nav" data-hotel-id="${h.id}" aria-label="Разделы отеля">${sections.map(([target,label])=>`<button type="button" data-action="hotel-section" data-target="${target}">${label}</button>`).join('')}</nav>
@@ -289,7 +292,7 @@ function syncRoomPrices(cards,offers,roomPrices=roomPriceInventory(offers)){
  return roomPrices;
 }
 function roomOfferDates(o){
- return `<time datetime="${esc(o.day)}">${dateText(o.day)}</time> → <time datetime="${esc(o.returnDay)}">${dateText(o.returnDay)}</time> · ${nightsText(o.nights)}`;
+ return `<time datetime="${esc(o.day)}">${dateText(o.day)}</time> → <time datetime="${esc(o.returnDay)}">${dateText(o.returnDay)}</time> · <span class="room-term">${nightsText(o.nights)}</span>`;
 }
 function extraNightsLabel(rows,extra){
  if(!extra.some(o=>o.nights!==rows[0].nights&&o.nights!==rows[1].nights))return '';
@@ -308,7 +311,7 @@ function commonRoomTerms(rows){
 function roomSharedFacts(first,terms,inventoryTerms=null,party=''){
  if(!first)return '';
  const facts=[
-  terms.dates&&!inventoryTerms?.dates&&`<span class="room-stay">${icon('calendar')}${roomOfferDates(first)}${party?' · '+esc(party):''}</span>`,
+  terms.dates&&!inventoryTerms?.dates&&`<span class="room-stay">${icon('calendar')}${roomOfferDates(first)}${party?' · <span class="room-term">'+esc(party)+'</span>':''}</span>`,
   terms.flight&&!inventoryTerms?.flight&&`<span class="room-flight">${icon('plane')}${esc(roomFlightText(first))}</span>`,
   terms.operator&&!inventoryTerms?.operator&&operatorBadge(first.operator)
  ].filter(Boolean);

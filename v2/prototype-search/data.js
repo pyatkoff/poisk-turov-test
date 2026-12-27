@@ -562,7 +562,16 @@
     }
     return false;
   }
-  const image = value => { const raw=typeof value === 'object' && value ? value.url || value.src : value; if(typeof raw!=='string'||!raw.trim())return ''; try { const url = new URL(raw, root.location.href); return ['https:', 'http:'].includes(url.protocol) ? url.href : ''; } catch { return ''; } };
+  const image = value => {
+    const raw=typeof value === 'object' && value ? value.url || value.src : value;
+    if(typeof raw!=='string'||!raw.trim())return '';
+    try {
+      const url=new URL(raw,root.location.href);
+      // Old profiles may still carry a resort thumbnail in place of a hotel photo.
+      if(url.hostname==='static.tourvisor.ru'&&/^\/hotel_pics\/reg-[0-9]+(?:\/|$)/.test(url.pathname))return '';
+      return ['https:', 'http:'].includes(url.protocol)?url.href:'';
+    } catch { return ''; }
+  };
   async function destinationCatalog(action,params={},signal){
     const query=new URLSearchParams({action});Object.entries(params).forEach(([key,value])=>{if(value!==''&&value!==null&&value!==undefined)query.set(key,String(value));});
     const response=await fetch(local+'data/search3-destination-read-v1.php?'+query.toString(),{credentials:'same-origin',cache:'no-store',signal,headers:{Accept:'application/json'}});

@@ -14,7 +14,7 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  const {JSDOM}=require('jsdom'),dom=new JSDOM('<div id="cards"></div>'),d=dom.window.document;
  const h={id:234,photos:['a.jpg','b.jpg','c.jpg','d.jpg']},state={photoIndexes:{}};
  const ctx={hotels:[h],state,generatedRootBindings:new WeakMap(),photoUrl:(hotel,index)=>hotel.photos[index],icon:()=>''};
- const api=vm.runInNewContext(section(app,'const loadedCardImages=','function paintResultCards(')+';({index:cardPhotoIndex,restore:restoreCardCovers,fail:failCardPhoto,ready:showCardPhoto,set:setCardPhotoIndex})',ctx);
+ const api=vm.runInNewContext(section(app,'const loadedCardImages=','function paintResultCards(')+';({cover:recoveredCover,index:cardPhotoIndex,restore:restoreCardCovers,fail:failCardPhoto,ready:showCardPhoto,set:setCardPhotoIndex})',ctx);
  const mount=()=>{
   state.photoIndexes={};state.recoveredCovers=new Map();
   d.querySelector('#cards').innerHTML='<article class="hotel-card" id="hotel-234" data-hotel-id="234"><div class="hotel-photos"><div class="hotel-image-wrap"><span class="photo-missing-label"></span><img class="hotel-image" src="a.jpg"><span class="photo-index">1</span></div>'+h.photos.map(src=>'<button class="card-thumb"><img src="'+src+'"></button>').join('')+'</div></article>';
@@ -30,6 +30,17 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  api.restore(d.querySelector('#cards'),[{hotel:h}]);assert.equal(img.getAttribute('src'),'b.jpg');
  assert.equal(api.index(h),1);api.fail(img);assert.equal(api.index(h),2);
  assert.equal(state.photoIndexes[234],undefined,'automatic recovery is distinct from manual selection');
+ assert.equal(api.cover(h),null,'a candidate is not a decoded cover');
+ Object.defineProperty(img,'naturalWidth',{configurable:true,value:600});api.ready(img);
+ assert.equal(api.cover(h).src,'c.jpg');
+ api.set(img,h,3);
+ api.restore(d.querySelector('#cards'),[{hotel:h}]);
+ assert.equal(img.getAttribute('src'),'d.jpg','repaint respects manual browsing');
+ assert.equal(api.cover(h).src,'c.jpg','the verified fallback survives manual browsing');
+ assert.equal(api.cover({...h,id:235}),null,'no sharing between hotels');
+ assert.equal(api.cover({...h,photos:['new.jpg','b.jpg','c.jpg']}),null,'a new primary image resets the cover');
+ assert.equal(api.cover({...h,photos:['a.jpg','b.jpg','new.jpg']}),null,'a new alternative cannot reuse the old approval');
+ img=mount();api.fail(img);api.fail(img);
  const originalPhotos=h.photos;
  h.photos=['changed.jpg','b.jpg','c.jpg'];assert.equal(api.index(h),0,'changed first URL starts a new cover');
  h.photos=originalPhotos;api.fail(img);
@@ -166,6 +177,15 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  context.searchResponse.excludedOfferCount=1;context.searchResponse.providers.anex='error';render();
  assert.match(notice().textContent,/Получены не все предложения/);
  assert.ok(notice().querySelector('[data-action="retry-search"]'));
+ context.searchResponse.sources={anex:{status:'error',failure:{stage:'search',code:'supplier_timeout',detail:'PRIVATE'}}};render();
+ assert.match(notice().textContent,/не ответил вовремя/);
+ assert.match(notice().textContent,/1 тур не показан из-за отсутствия данных об отеле/);
+ assert.doesNotMatch(notice().textContent,/PRIVATE|ANEX|supplier_timeout/);
+ assert.ok(notice().querySelector('[data-action="retry-search"]'));
+ context.searchResponse.excludedOfferCount=undefined;render();
+ assert.doesNotMatch(notice().textContent,/не показан/);
+ context.searchResponse.sources.anex.failure.code='unknown';render();
+ assert.doesNotMatch(notice().textContent,/не ответил вовремя/);
  context.searchResponse={phase:'loading',pending:true,currentInventory:true,providers:{}};
  render();
  assert(!notice().hidden);

@@ -646,6 +646,8 @@ dialog.dates-dialog .month-day.is-cheap.active>small{background:#fff;color:#276B
 .hotel-room-section>#hotel-room-count{grid-area:1/2;margin:0;text-align:right}
 .hotel-room-section .hotel-room-context{margin:0}
 .hotel-room-section .room-inventory-facts{padding:9px 12px;border-radius:12px;background:#f1f5ff;color:var(--ink);font-size:.875rem}
+.room-stay{text-wrap:balance}
+.room-stay time,.room-stay .room-term{display:inline-block;max-width:100%}
 .room-stay svg,.room-flight svg{display:inline-block;width:17px;height:17px;vertical-align:-3px;margin-right:7px;color:var(--brand)}
 .room-inventory-facts>span:last-child:has(.operator-logo){margin-left:auto}
 .room-price-context{margin:-6px 0 0;color:var(--muted);font-size:.875rem;line-height:1.4}
@@ -2196,6 +2198,8 @@ h1,h2,h3,h4{font-weight:650;letter-spacing:-.025em}
 .modal-header h2{font-weight:650;letter-spacing:-.03em;line-height:1.25}
 #modal-footer{background:#fff;box-shadow:0 -4px 18px #18233305}
 .hotel-section-nav{gap:16px;padding-top:0;padding-bottom:0}
+.hotel-section-nav:has(>button:only-child){display:none}
+.hotel-section-nav:has(>button:only-child)+.hotel-data-note{margin:16px 0}
 .hotel-section-nav button{border-radius:0;background:transparent;color:var(--muted);padding:14px 0;min-height:48px;box-shadow:none}
 .hotel-section-nav button:hover{background:transparent;color:var(--brand)}
 .hotel-section-nav button[aria-current="location"]{background:transparent;box-shadow:inset 0 -3px 0 var(--brand);color:var(--brand)}

@@ -313,8 +313,9 @@ async function expansionEntryScenario(count,late=false){
   assert.deepEqual(errors,[]);
  }finally{releaseExpansion?.();await settle();dom.window.close();}
 }
-async function solePackagePriceScenario(mode,direct=false){
+async function solePackagePriceScenario(mode,direct=false,repricing=false){
  const transport=fixture(),errors=[],vc=new VirtualConsole();vc.on('jsdomError',e=>errors.push(e.message));
+ transport.state.repricingEnabled=repricing;
  transport.state.anexPackageChoiceCount=1;transport.state.anexCurrentAdditional=true;transport.state.anexQuoteFailure=mode==='failed';
  const dom=new JSDOM(source('visual-search/index.html'),{url:'https://anytoour.ru/_preview/search3-next-candidate/visual-search/?'+new URLSearchParams({...trip,minNights:direct?5:trip.minNights,ages:''}),runScripts:'outside-only',pretendToBeVisual:true,virtualConsole:vc});
  const w=dom.window,d=w.document,q=s=>d.querySelector(s),click=s=>{assert(q(s),s);q(s).click();};
@@ -408,6 +409,7 @@ async function solePackagePriceScenario(mode,direct=false){
   assert.equal(count('quote_start'),1);assert.equal(count('quote_calculate'),1,'the explicit actualization continues the unique supplier pair once');
   assert.equal(transport.calls.find(c=>c.action==='quote_calculate').body.choice_ref,'anex_quote:'+'1'.repeat(64));
   assert.match(q('#anex-package-status').textContent,/Уточняем полную цену/);
+  assert.equal(q('#modal').textContent.match(/Уточняем|Цена уточняется|Уточнить цену/g)?.length,1,'one progress message for the only pair');
   assert(q('[name="anex-package-choice"]').disabled);assert(q('[data-action="anex-package-calculate"]').disabled);
   assert.equal(q('[data-action="anex-application-preview"]'),null,'a pending price cannot enter application');
   click('[data-action="anex-package-calculate"]');assert.equal(count('quote_calculate'),1,'duplicate pending click is inert');
@@ -425,7 +427,23 @@ async function solePackagePriceScenario(mode,direct=false){
   if(mode==='failed'){
    await wait(()=>q('#anex-package-status')?.getAttribute('role')==='alert');
    assert.equal(q('[data-action="anex-application-preview"]'),null);assert.equal(q('[data-action="anex-package-calculate"]'),null);
-   click('[data-action="close-modal"]');await settle();await reopen();assert.equal(count('quote_calculate'),1,'failure stays consumed on reopen');
+   const checkFailure=()=>{
+    assert.match(q('#modal-body').textContent,/TEST ANEX PACKAGE 1 OUT/,'a consumed sole pair retains its itinerary');
+    assert(!q('[name="anex-package-choice"]'),'the failed pair is informational only');
+    assert.doesNotMatch(q('#modal-body').textContent,/Выбрано|требует расчёта/);
+    assert(!q('[data-action="anex-package-calculate"],[data-action="anex-application-preview"]'));
+    assert(q('#modal-footer [data-action="return-to-results"]'));
+    assert.doesNotMatch(q('#modal-footer').textContent,/уточняется|Уточнить|121|135/);
+   };
+   checkFailure();
+   const calls=transport.calls.length;
+   click('[data-action="close-modal"]');await settle();
+   const card=q('.current-card-selection[data-unconfirmed]');
+   assert.match(card.textContent,/ANEX не подтвердил цену/);
+   assert.doesNotMatch(card.textContent,/Ваш выбор|Продолжить/);
+   await reopen();checkFailure();
+   assert.equal(transport.calls.length,calls,'returning to the failed pair is passive');
+   assert.equal(count('quote_calculate'),1,'failure stays consumed on reopen');
   }else{
    await wait(()=>q('[data-action="anex-application-preview"]'));
    assert.match(q('#modal-footer').textContent.replace(/\s/g,''),/135678,9/);
@@ -698,6 +716,7 @@ async function compactAnexScenario(width){
  for(const mode of ['verified','failed','late-start','late-calc'])await soleSamoPriceScenario(mode);
  console.log('VISUAL_SAMO_SOLE_PAIR_JOURNEY_OK verified/failure/late inventory/late total/duplicate/application Back; supplier HTTP 0');
  await solePackagePriceScenario('failed-start',true);
+ await solePackagePriceScenario('failed',true,true);
  for(const mode of ['verified','failed','late-start','late-calc']){await solePackagePriceScenario(mode);await solePackagePriceScenario(mode,true);}
  console.log('VISUAL_ANEX_SOLE_PAIR_PRICE_OK verified/failed/late inventory/late price/history/duplicate; supplier calls 0');
  for(const count of [0,1,2])await expansionEntryScenario(count);
