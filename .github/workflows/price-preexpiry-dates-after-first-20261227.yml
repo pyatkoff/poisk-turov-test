@@ -1,0 +1,61 @@
+name: PRICE verify which priced hotels actually approach expiration
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-preexpiry-dates-after-first-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'b86cc9d44f3714471e1048e689bfd25cbf6b3875'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read immutable eligible observations and completed attempted coverage
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $x,string $why):void{if(!$x)throw new RuntimeException($why);}
+          try{
+           $base='/var/www/anytoour/data';$data=$base.'/www/anytoour.ru/data';$hpm=$data.'/hotel-monitor-prices-v1.php';need(hash_file('sha256',$hpm)==='d5d4734d997711ba0e98b530116aa8efee98efef8d9a21b963824f9f3702e9a9','eligibility_pin');
+           require_once $data.'/db-v1.php';$db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'4':'4000'));
+           $head=$db->query("SELECT v.generation_sha256,v.source_epoch,v.source_high_water,v.expected_hotels,v.offered,v.no_fresh,v.unread FROM hotel_price_minima_versions_v2 v JOIN hotel_price_minima_head_v2 h ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1 AND v.state='ready'")->fetch(PDO::FETCH_ASSOC);need(is_array($head)&&(int)$head['expected_hotels']===1589,'head');$epoch=(int)$head['source_epoch'];$high=(int)$head['source_high_water'];
+           $q=$db->prepare("SELECT i.tourvisor_hotel_id,o.country_id,UNIX_TIMESTAMP(o.observed_at) winner_observed,o.departure_date FROM hotel_price_minima_items_v2 i JOIN tour_price_observations o ON o.id=i.observation_id AND o.hotel_id=i.tourvisor_hotel_id WHERE i.generation_sha256=? AND i.state='offer'");$q->execute([$head['generation_sha256']]);$offered=$q->fetchAll(PDO::FETCH_ASSOC);need(count($offered)===(int)$head['offered'],'winner_identity');
+           $old=[];$winnerBuckets=['lt24'=>0,'24_30'=>0,'30_33'=>0,'33_35'=>0,'35_36'=>0,'outside'=>0];foreach($offered as $x){$age=$epoch-(int)$x['winner_observed'];$bucket=$age<0||$age>=129600?'outside':($age<86400?'lt24':($age<108000?'24_30':($age<118800?'30_33':($age<126000?'33_35':'35_36'))));$winnerBuckets[$bucket]++;if($age>=108000&&$age<129600)$old[(int)$x['tourvisor_hotel_id']]=$x;}
+           $day=(new DateTimeImmutable('@'.$epoch))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0);$from=$day->modify('+1 day')->format('Y-m-d');$until=$day->modify('first day of this month')->modify('+17 months')->modify('last day of this month')->format('Y-m-d');
+           $counts=['checked'=>0,'newer_exists'=>0,'at_risk_lt6h'=>0,'at_risk_lt3h'=>0,'at_risk_lt1h'=>0,'unread'=>0];$risk=[];$deadline=microtime(true)+45;
+           foreach($old as $id=>$x){if(microtime(true)>$deadline){$counts['unread']++;continue;}try{
+             $q=$db->prepare("SELECT MAX(UNIX_TIMESTAMP(o.observed_at)) last_seen FROM tour_price_observations o FORCE INDEX(idx_price_segment) WHERE o.hotel_id=? AND o.departure_id=1 AND o.departure_date BETWEEN ? AND ? AND o.nights BETWEEN 5 AND 14 AND o.adults=2 AND o.children_count=0 AND COALESCE(o.child_ages_signature,'')='' AND o.source='scheduled_monitor' AND o.currency='RUB' AND o.price>0 AND o.meal_id IN (2,3,4,5,7,9) AND o.tour_id IS NOT NULL AND o.tour_id<>'' AND o.observed_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND o.id<=?");
+             $q->execute([$id,$from,$until,$epoch-129600,$epoch,$high]);$last=$q->fetchColumn();$counts['checked']++;if($last!==null&&$last!==false&&(int)$last>$epoch-108000){$counts['newer_exists']++;continue;}
+             need($last!==null&&$last!==false&&(int)$last>0,'old_winner_missing');$age=$epoch-(int)$last;$counts['at_risk_lt6h']++;if($age>=118800)$counts['at_risk_lt3h']++;if($age>=126000)$counts['at_risk_lt1h']++;
+             if(count($risk)<30)$risk[]=['hotel_id'=>$id,'country_id'=>(int)$x['country_id'],'newest_age_hours'=>round($age/3600,2),'winner_departure'=>$x['departure_date'],'expiry_no_newer_than'=>gmdate('c',(int)$last+129600)];
+            }catch(Throwable $e){$counts['unread']++;}
+           }
+           $direct=[];foreach([35174,7455,1702,1521,1684,1690,2219] as $hid){$q=$db->prepare("SELECT departure_date,search_id,UNIX_TIMESTAMP(observed_at) seen,COUNT(*) n FROM tour_price_observations FORCE INDEX(idx_price_segment) WHERE hotel_id=? AND departure_id=1 AND departure_date BETWEEN ? AND ? AND nights BETWEEN 5 AND 14 AND adults=2 AND children_count=0 AND COALESCE(child_ages_signature,'')='' AND source='scheduled_monitor' AND currency='RUB' AND price>0 AND meal_id IN (2,3,4,5,7,9) AND tour_id IS NOT NULL AND tour_id<>'' AND observed_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND id<=? GROUP BY departure_date,search_id,observed_at ORDER BY observed_at DESC,departure_date LIMIT 8");$q->execute([$hid,$from,$until,$epoch-129600,$epoch,$high]);$direct[$hid]=$q->fetchAll(PDO::FETCH_ASSOC);}
+           $db->rollBack();echo 'PRICE_PREEXPIRY_RISK '.json_encode(['at'=>gmdate('c'),'head'=>$head,'winner_age_buckets'=>$winnerBuckets,'older_winners'=>count($old),'risk'=>$counts,'examples'=>$risk,'latest_exact_dates'=>$direct,'semantic'=>'Exact latest eligible observation within cutoff for old-price candidates; predicted expiry assumes no new eligible observations.','writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_PREEXPIRY_RISK_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
