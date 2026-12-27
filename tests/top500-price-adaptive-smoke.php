@@ -160,6 +160,13 @@ $attempts[]=['criterion'=>'hotel_batch','departure_id'=>1,'status'=>'success','s
 $attempts[]=['criterion'=>'hotel_batch','departure_id'=>1,'status'=>'failure','search_id'=>105,'finished_epoch'=>$clock-60,'date_from'=>'2026-12-28','date_to'=>'2027-01-03','hotel_ids_json'=>'[3]'];
 $repeat=top500_repeated_group_gaps($miss,$attempts,$clock);apcheck(count($repeat)===29&&!isset($repeat[1])&&($repeat[2]??0)===2&&($repeat[3]??0)===2,'single reserve repeated exact omissions only');
 apcheck(top500_repeated_group_gaps($miss,[$attempts[0]],$clock)===[],'one group not enough');
+$ev=top500_single_recovery_evidence($miss,$attempts,[2=>['2027-01-03'=>'2026-12-23 01:00:00'],3=>['2027-09-10'=>'2026-12-23 01:00:00']],$clock);
+apcheck(isset($ev['searched'][1],$ev['searched'][2])&&!isset($ev['searched'][3])&&isset($ev['near_hint'][2])&&!isset($ev['near_hint'][3]),'seven-day exact completed individual evidence, near-date hints only');
+$older=[];foreach(range(1,28) as $id)$older[]=['criterion'=>'hotel_batch','departure_id'=>1,'status'=>'empty','search_id'=>1000+$id,'finished_epoch'=>$clock-3*86400,'date_from'=>'2026-12-28','date_to'=>'2027-01-03','hotel_ids_json'=>json_encode([$id])];
+$wideRepeat=top500_repeated_group_gaps($miss,array_merge($attempts,$older),$clock);
+$filter=top500_single_recovery_evidence($miss,array_merge($attempts,$older),[2=>['2027-01-03'=>'2026-12-23 01:00:00']],$clock);
+$good=top500_high_yield_groups($wideRepeat,$filter);
+apcheck(array_keys($good)===[2,29,30],'do not expand for repeated older empty singles except relevant historical hint');
 $g=[];$protected=[];$singlesForRecovery=[];
 for($i=0;$i<100;$i++){
     $t=apt(1000+$i);$t['_adaptive_lane']=$i<5?'retained':($i<25?'recovery':($i<50?'depth':($i<65?'monitor':'breadth')));
@@ -169,6 +176,7 @@ for($i=0;$i<100;$i++){
 for($i=0;$i<20;$i++){$t=apt(2000+$i);$t['target_key']='single:fixture:'.$i;$t['hotel_ids']=[$i+1];$singlesForRecovery[]=$t;}
 apcheck(top500_adaptive_single_limit(100,$g,$repeat)===20,'twenty singles within normal breadth budget');
 apcheck(top500_adaptive_single_limit(100,$g,[])===10,'unchanged normal single quota');
+apcheck(top500_adaptive_single_limit(100,$g,$good)===10,'mostly empty group cohort reverts extra slots to breadth');
 apcheck(top500_adaptive_single_limit(100,array_slice($g,0,65),$repeat)===20,'spare budget may be used');
 $fullProtected=array_map(static fn($v)=>array_replace($v,['_adaptive_lane'=>'monitor']),$g);apcheck(top500_adaptive_single_limit(100,$fullProtected,$repeat)===0,'no replacement of fixed monitor work');
 $finalRecovery=top500_with_singles($g,$singlesForRecovery,100,true);$keys=array_fill_keys(array_column($finalRecovery,'target_key'),true);

@@ -2199,7 +2199,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
     def test_missing_check_does_not_consume_the_next_hourly_collection(self):
         reader = (ROOT / '.github/workflows/price-native-observer-2115.yml').read_text()
         self.assertIn('911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33', reader)
-        block = reader.split('// The pinned timer cannot collect',1)[1].split('\n',1)[1]
+        block = reader.split('// First three ticks cannot collect.',1)[1].split('\n',1)[1]
         block = block.split('// A collection holding timer.lock',1)[0].replace('time()', '$now')
         script = """
         const SLOT = 1798762500;
@@ -2543,6 +2543,12 @@ ssh() {
         self.assertIn(adaptive_pin, source)
         verify(False, recipe=source.replace(adaptive_pin, '0' * 64))
         verify(False, recipe=source.replace('offset < 2700', 'offset < 3600'))
+        verify(False, recipe=source.replace('fb3643a57bef78dfc921900abf2267646f62c0640f2dd3f1c23f8b29ce689573', '0' * 64))
+        source = source.replace("              if(in_array($collector,['eb081816522131ecf5622537640bd349b29f3c1779091163a793f5ae250a8796','fb3643a57bef78dfc921900abf2267646f62c0640f2dd3f1c23f8b29ce689573'],true))$rank['top500-daily-collector-v1.php']=$collector;\n", "              if($collector==='eb081816522131ecf5622537640bd349b29f3c1779091163a793f5ae250a8796')$rank['top500-daily-collector-v1.php']=$collector;\n")
+        source = source.replace('                      // Timer replaces check before receipt.\n', '                      // The timer atomically replaces last-check first, then last-collection.\n')
+        source = source.replace('                      // Reads can race.\n', '                      // A replacement can occur between our two file reads.\n')
+        source = source.replace('                  // First three ticks cannot collect.\n', '                  // The pinned timer cannot collect on the first three ticks after a start, even with no check.\n')
+        verify(True, recipe=source)
         verify(False, recipe=source.replace('ff52cd2f9e111674f2597c8c570df7a47788af252320304f996951032ad37ccc', '0' * 64))
         source = source.replace("'ff52cd2f9e111674f2597c8c570df7a47788af252320304f996951032ad37ccc',", '')
         source = source.replace('            # Busy: no receipt reuse.\n', '            # A busy automatic tick can only consume its own turn, never a receipt.\n')
