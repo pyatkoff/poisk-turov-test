@@ -315,6 +315,20 @@ RETIRE_AUTOMATIC_WRITERS_RELEASE = {
     'tests/anytour_data_bootstrap_delivery_test.py',
 }
 
+SCOPED_PUBLISHER_PIN_RELEASE = {
+    '.github/workflows/price-ready-independent.yml',
+    '.github/workflows/collect-anytour-tours.yml',
+    '.github/workflows/price-native-observer-2115.yml',
+    'scripts/deploy/price_publisher_relay.py',
+    'scripts/deploy/price_publication.sh',
+    'scripts/deploy/price_ready_relay.py',
+    'scripts/deploy/native_ready_writer.py',
+    'scripts/deploy/test_native_ready_writer.py',
+    'tests/monitor_price_hook_workflow_test.py',
+    'tests/published-expansion32-monitor-smoke.php',
+    'scripts/deploy/anytour_data_bootstrap_scope.py',
+    'tests/anytour_data_bootstrap_delivery_test.py',
+}
 STABLE_PUBLISHER_PIN_RELEASE = {
     '.github/workflows/price-ready-independent.yml',
     '.github/workflows/collect-anytour-tours.yml',
@@ -391,6 +405,8 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
         return {'mode':'validate-only','reason':'reference_sweep_requires_exact_reviewed_install','changed_paths':len(changed),'deleted_paths':0}
     if changed & {'scripts/deploy/switch_price_reference.php','tests/price_reference_delivery_test.py','scripts/deploy/price-reference-cohorts-20261227.json'}:
         raise ScopeError('mixed_reference_release')
+    if changed == SCOPED_PUBLISHER_PIN_RELEASE and not deleted:
+        return {'mode':'validate-only','reason':'scoped_publisher_requires_exact_atomic_install','changed_paths':len(changed),'deleted_paths':0}
     if changed == STABLE_PUBLISHER_PIN_RELEASE and not deleted:
         return {'mode':'validate-only','reason':'stable_publisher_requires_exact_atomic_install',
                 'changed_paths':len(changed),'deleted_paths':0}
