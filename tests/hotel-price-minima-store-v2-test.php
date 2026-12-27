@@ -43,3 +43,11 @@ yes(hpm2_select_unexpired_minimum([$cheap,$ranked(294332,$now+900,109)],106,$now
 yes(hpm2_select_unexpired_minimum([$cheap,$ranked(291000,$now+900)],106,$now)===null);
 yes(hpm2_select_unexpired_minimum([],106,$now)===null);
 echo "10 expiry-bound ranked minimum checks passed\n";
+
+yes(hpm2_ranked_prefix_expired([$cheap,$cheap2,$cheap3],106,$now)===false); // descending price, invalid prefix
+yes(hpm2_ranked_prefix_expired([$cheap2,$cheap3],106,$now));
+yes(!hpm2_ranked_prefix_expired([$cheap2,$third2],106,$now));
+yes(!hpm2_ranked_prefix_expired([],106,$now));
+yes(!hpm2_ranked_prefix_expired([array_replace($cheap2,['roomType'=>''])],106,$now));
+yes(!hpm2_ranked_prefix_expired([$cheap2,$ranked(197453,$now-3,109)],106,$now));
+echo "6 fully expired prefix validation checks passed\n";
