@@ -99,7 +99,8 @@ function collect(code) {
       if (name === 'same-carrier') assert.match(brief, /Без доплаты.*Вылет 09:10.*Багаж 20 кг/);
       if (name === 'different-bags') assert.match(brief, /Багаж туда — 20 кг, обратно — 15 кг/);
       if (name === 'mixed-allowances') assert.match(brief, /Разный багаж по участкам/);
-      if (name === 'one-direction') assert.match(brief, /−13456.50 ₽ к туру.*Багаж туда — 20 кг, обратно — уточняется/);
+      if (name === 'one-direction') assert.match(brief, /data-flight-difference="unknown"><\/span>.*Багаж туда — 20 кг, обратно — уточняется/);
+      if (name === 'placeholder') assert.doesNotMatch(brief, /Без доплаты|к туру|выбранного/);
       if (name === 'missing-routes') assert.match(brief, /data-flight-difference><\/span><span>Вылет уточняется<\/span><span>Багаж уточняется/);
       if (name === 'placeholder') assert.match(brief, /Вылет уточняется.*Багаж туда — уточняется, обратно — 20 кг/);
       assert.equal(routes(html, '<div class="flight-price">'), summaryRoutes, `${name}: picker/summary route parity`);
@@ -136,7 +137,10 @@ const output = collect(source);
   assert.doesNotMatch(labels.join(''),/Вылет 09:10|Условия тарифа/);
   for (const [out,back] of [['EX 101','EX102'],['',''],[null,null],['<img src=x>','<script>'],['EX000','EX000']]) {
     const comparisons = compare(variant(out,back,120000),variant(out,back,130000));
-    for (const label of comparisons) assert.match(label,/Условия тарифа уточняются/);
+    for (const label of comparisons) {
+      assert.match(label,/Условия тарифа уточняются/);
+      assert.doesNotMatch(label,/Без доплаты|к туру|выбранного/);
+    }
   }
   assert.match(compare(first,variant('EX101','EX102',125000))[0],/Условия тарифа уточняются/);
   assert.match(compare(first,variant('EX 101','EX 102',125000),second)[0],/EX 101 \/ EX 102.*Условия тарифа уточняются/);
@@ -144,6 +148,27 @@ const output = collect(source);
     assert.match(compare(first,variant('EX 201','EX 202',130000,extra))[0],/Вылет 09:10.*Багаж 20 кг/);
   }
   assert.match(compare(first,variant('EX 201','EX 202',null))[0],/Вылет 09:10/);
+  // The same supplier object can be visible in a different quote. Keep the
+  // decision local to the rendered inventory; no global or price-key matching.
+  const owner=window.AnyTourFlightPickerUIV1;
+  const ambiguous={tour:{price:120000},variants:[first,variant('EX101','EX102',125000),second]};
+  const distinct={tour:{price:120000},variants:[first,second]};
+  const helpers={esc,text,money:n=>n+' ₽',price:(_,v)=>v.testTotal,legHTML:()=>'',fuelText:()=>''};
+  assert.equal(owner.priceDifferenceAvailable(ambiguous,first),false,'a restored unrendered list cannot explain a price difference yet');
+  const mixed=owner.render(ambiguous,'0',helpers);
+  assert.match(mixed,/125000 ₽/);assert.match(mixed,/133500.5 ₽/);
+  assert.doesNotMatch(mixed,/\+5000 ₽|Без доплаты/);
+  assert.match(mixed,/\+13500\.5 ₽ к туру/);
+  owner.render(distinct,'0',helpers);
+  assert.deepEqual(ambiguous.variants.map(pair=>owner.priceDifferenceAvailable(ambiguous,pair)),[false,false,true]);
+  assert.deepEqual(distinct.variants.map(pair=>owner.priceDifferenceAvailable(distinct,pair)),[true,true]);
+  const incomplete=variant('EX201','EX202',130000,{arrival:{time:''}});
+  const offer={tour:{price:120000},variants:[first,incomplete]};
+  const html=owner.render(offer,'1',{...helpers,tourvisorFlightUncertain:(o,pair)=>o===offer&&pair===incomplete});
+  assert.match(html,/130000 ₽/);assert.doesNotMatch(html,/\+10000 ₽/);
+  assert.equal(owner.priceDifferenceAvailable(offer,incomplete),false);
+  assert.equal(owner.priceDifferenceAvailable(offer,first),true);
+
 }
 {
   const app = fs.readFileSync(path.resolve(__dirname, '../v2/visual-search/app.js'), 'utf8');

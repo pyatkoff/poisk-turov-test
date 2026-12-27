@@ -98,6 +98,17 @@ function domRecords(code,{legacyCopy=false,legacyResetFocus=false}={}){
     const expected=code==='0'?'Условия тарифа уточняются':`<span class="sr-only">Рейсы туда и обратно: </span>${code} / ${code}`;
     assert.equal(comparison.children[1].outerHTML,`<span>${expected}</span>`,'distinguish matching routes without inferring fare conditions');
     assert.equal(allowances.firstElementChild.outerHTML,'<span>Багаж 20 кг</span>','checked bags remain visible next to carry-on');
+    const selected=list.querySelector('input:checked').closest('.flight-option');
+    if(row.dataset.flightIndex!=='999'&&(code==='0'||selected.querySelector('[data-flight-difference="unknown"]'))){
+      // Flight 0 is unspecified, so it cannot be compared or serve as the
+      // reference for another pair. Restore old labels only on this clone.
+      const label=comparison.querySelector('[data-flight-difference]');
+      assert.equal(label.textContent,'');
+      assert.equal(label.dataset.flightDifference,code==='0'?'unknown':'');
+      const delta=Number(row.dataset.flightPrice)-Number(selected.dataset.flightPrice);
+      label.dataset.flightDifference='';
+      label.textContent=row.querySelector('input:checked')?'Выбрано':delta===0?'Такая же цена':`На ${Math.abs(delta)} ₽ ${delta>0?'дороже':'дешевле'} выбранного`;
+    }
     comparison.children[1].textContent='Вылет 10:00';
     comparison.append(allowances.firstElementChild);
    }

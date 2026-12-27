@@ -92,10 +92,13 @@ test('Contact recap distinguishes the unchanged tour quote, fuel status and the 
   const leg={number:'SU123',departure:{time:'00:00'},arrival:{time:'04:05'}};
   const pair={price:120000,forward:[leg],backward:[{...leg,number:'SU124'}]};
   assert.match(render({flightChoiceId:'0',variants:[pair]}),/Цена с выбранным перелётом/);
+  const confirmed=render({flightChoiceId:'0',total:133500.5,variants:[{...pair,price:133500.5}]});
+  assert.match(confirmed,/Выбранный перелёт<\/dt><dd>\+13500\.5 ₽/);
   for(const forward of [[],[{...leg,number:'SU000',arrival:{time:'00:00'}}]]){
     const pending=render({flightChoiceId:'0',total:133500.5,variants:[{...pair,forward,price:133500.5}]});
-    assert.match(pending,/Перелёт уточняется/);assert.doesNotMatch(pending,/выбран/i);
-    assert.match(pending,/\+13500\.5 ₽/);assert.match(pending,/133500\.5 ₽/);
+    assert.match(pending,/Перелёт<\/dt><dd>Уточняется/);
+    assert.doesNotMatch(pending,/выбран|[+−]|доплат|дороже|дешевле/i);
+    assert.match(pending,/120000 ₽/);assert.match(pending,/133500\.5 ₽/);
   }
   for(const patch of [{cached:true},{provider:'recorded'},{pricePending:true},{quoteError:'failed'},{quoteListingTotal:null},{total:119000},{tour:{price:120000,currency:'USD'}}]){
     assert.equal(render(patch),'');

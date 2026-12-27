@@ -2034,7 +2034,8 @@ const inlineContactFlightReturn=async(browser,origin,base,evidence)=>{
     assert.equal((await total.textContent()).replace(/\D/g,''),'195400');
     const visiblePrice=(await footer.innerText()).replace(/\s+/g,' ');
     assert.match(visiblePrice,/Этот тур в поиске 186 400 ₽/);
-    assert.match(visiblePrice,/на 9 000 ₽ дороже/i,'show the increase before accepting');
+    assert.match(visiblePrice,/195 400 ₽/,'show the revised total before accepting');
+    assert.doesNotMatch(visiblePrice,/дороже|дешевле|9 000 ₽/i,'no unsupported surcharge for a price change');
     assert.doesNotMatch(visiblePrice,/сбор уточняется/i,'an unknown breakdown must not imply a pending surcharge');
     assert.equal(await page.locator('#modal-body .quote-price-change').count(),0,'changed amount and original listing are together by the action');
     assert.equal(await page.locator('#prototype-lead-form').count(),0,'visitor must accept a changed price');

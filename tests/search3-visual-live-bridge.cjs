@@ -85,7 +85,8 @@ function approvedPriceOriginRegressions(){
  const footer=extra=>win.priceOrigin({...offer,...extra},true,undefined,true);
  assert.match(both,/Этот тур в поиске 186400 → после проверки 195400/);
  assert.match(both,/С выбранной парой 196700/);
- assert.match(footer({}),/На 10300 дороже · Этот тур в поиске 186400 · После проверки 195400/);
+ assert.match(footer({}),/Этот тур в поиске 186400 · После проверки 195400/);
+ assert.doesNotMatch(footer({}),/10300|дороже|дешевле/,'a reprice and a flight change are not a single surcharge');
  assert.match(footer({total:186400}),/После проверки 195400/);
  assert.doesNotMatch(footer({total:186400}),/На 0/);
  const noCheckedPrice={tour:null,total:186400};
@@ -99,15 +100,19 @@ function approvedPriceOriginRegressions(){
   win.document.body.innerHTML=win.applicationBreakdown(current);
   return Object.fromEntries([...win.document.querySelectorAll('[data-price-part]')].map(row=>[row.dataset.pricePart,row.querySelector('dd').textContent]));
  };
- assert.deepEqual(composition({}),{tour:'186400',operator:'+9000',flight:'+1300',total:'196700'});
+ assert.deepEqual(composition({}),{tour:'186400',operator:'195400',flight:'+1300',total:'196700'});
  assert.deepEqual(composition({quoteListingTotal:169500,tour:{price:169500},total:170800,variants:[{price:170800,fuelCharge:2500}]}),
   {tour:'169500',flight:'+1300',total:'170800'},'a reported fuel charge is not added to a selected pair total');
  assert.deepEqual(composition({tour:{price:184400},total:186400,variants:[{price:186400}]}),
-  {tour:'186400',operator:'−2000',flight:'+2000',total:'186400'},'offsetting changes remain distinct');
+  {tour:'186400',operator:'184400',flight:'+2000',total:'186400'},'offsetting changes remain distinct');
  assert.deepEqual(composition({total:185400,variants:[{price:185400}]}),
-  {tour:'186400',operator:'+9000',flight:'−10000',total:'185400'});
+  {tour:'186400',operator:'195400',flight:'−10000',total:'185400'});
  assert.equal(composition({total:195400,variants:[{price:195400}]}).flight,'Без доплаты');
- assert.deepEqual(composition({flightChoiceId:null,total:195400}),{tour:'186400',operator:'+9000',total:'195400'});
+ assert.deepEqual(composition({flightChoiceId:null,total:195400}),{tour:'186400',total:'195400'});
+ assert.doesNotMatch(win.document.body.textContent,/доплат|[+−]|дороже|дешевле/,'unexplained repricing shows the two actual totals');
+ win.AnyTourFlightPickerUIV1={priceDifferenceAvailable:()=>false};
+ assert.deepEqual(composition({}),{tour:'186400',operator:'195400',flight:'Тариф уточняется',total:'196700'});
+ delete win.AnyTourFlightPickerUIV1;
  for(const missing of [{tour:null},{quoteListingTotal:null},{variants:[{}]},{variants:[{price:150000}]},
   {pricePending:true},{priceAcceptancePending:true},{loading:true},{quoteError:'unavailable'},{tour:{price:195400,currency:'USD'}}]){
   assert.deepEqual(composition(missing),{},'unknown price components must not be inferred');

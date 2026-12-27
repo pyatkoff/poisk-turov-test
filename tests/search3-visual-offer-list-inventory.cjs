@@ -208,7 +208,7 @@ function render(code,all,view,shortlist=false,reset=false,mount=false,precompute
  }return dom.get(name);};
  const context={$:node,$$:()=>[],byId:id=>node('#'+id),hotels:[{id:1,resort:'Resort'}],hotelOffers:()=>{hotelCalls++;return currentRows;},offerGroupKey:o=>{keyCalls++;return key(o);},offerView:structuredClone(view),offerRefinementFields:['departure','flight','room','meal'],innerWidth:1440,optionalShortlistEnabled:shortlist,state:{search:{origin:'Москва',from:'2026-10-10',minNights:7}},mealNames:{},esc,
   paintGeneratedRoots:(container,entries)=>{container.innerHTML=entries.map(entry=>entry.markup).join('');},appendGeneratedRoots:(container,entries)=>{appendCalls++;container.innerHTML=container.innerHTML.replace(/<button class="text-button group-more"[\s\S]*?<\/button>$/,'')+entries.map(entry=>entry.markup).join('');return true;},
-  offerPriceComparisons:()=>new Map(),retainedSelectionPrice:()=>null,
+  retainedSelectionPrice:()=>null,
   sharedOfferNote:input=>{assert.strictEqual(input,currentRows,'shared note uses current all, not filtered/group rows');noteCalls++;noteVisits+=input.length;return helpers.sharedOfferNote(input);},offerMetaNote:o=>o.note,
   mealLabel:o=>o.meal,flightLabel:o=>o.flight,needsRefresh:()=>false,unknownInfantCharge:helpers.unknownInfantCharge,cardPriceNote:()=>'',dateText:String,nightsText:String,offerCountText:String,money:String,rangeText:(a,b)=>a+'/'+b,durationText:()=>'',guestsText:()=>'',icon:()=>'',offerActionLabel:()=>{rowMarkupCalls++;return '';},offerSearchContext:()=>'',operatorBadge:String,selectionStepsHTML:()=>'',rememberUIRoute:()=>events.push('route'),renderComparisonFooter:()=>events.push('comparison'),setComparisonQuotes:values=>events.push(['quotes',values.map(o=>o.key)])};
  Object.assign(context,collaborators);
@@ -220,13 +220,11 @@ function render(code,all,view,shortlist=false,reset=false,mount=false,precompute
   toggle:(groupKey,incremental=true)=>{const before={hotelCalls,rowMarkupCalls,appendCalls};context.offerView.open=context.offerView.open.includes(groupKey)?context.offerView.open.filter(key=>key!==groupKey):[...context.offerView.open,groupKey];if(!incremental||api.renderOfferGroup?.(groupKey)!==true)api.renderOfferList(false);return {hotelCalls:hotelCalls-before.hotelCalls,rowMarkupCalls:rowMarkupCalls-before.rowMarkupCalls,appendCalls:appendCalls-before.appendCalls};},
   rerender:(nextRows,changes={})=>{currentRows=nextRows;Object.assign(context.offerView,changes);const previousCalls=hotelCalls;api.renderOfferList(false);return {snapshot:snapshot(),hotelCalls:hotelCalls-previousCalls};}};
 }
-// Compare the raw archive independently of the application's price grouping.
-// The compiled browser additionally checks the adapter labels and both choices.
+// Equal visible conditions do not establish which service costs extra.
+// Preserve each exact offer and its full price without implying a surcharge.
 {
- const owner=app.match(/^function offerPriceComparisons\(offers\)\{[\s\S]*?^\}/m)[0];
- const collaborators={selectedOffer:null,retainedSelectionPrice:()=>null,unknownInfantCharge:helpers.unknownInfantCharge,
-  roomLabel:o=>o.room,displayMealLabel:o=>o.meal,flightLabel:o=>o.flight,cardPriceNote:o=>o.note};
- collaborators.offerPriceComparisons=vm.runInNewContext('('+owner+')',collaborators);
+ const collaborators={data:{scenario:'snapshot'}};
+ const unsupported=/offer-price-difference|дороже|выше минимума|причина разницы|доплата за вариант/i;
  const list=rows=>render(source,rows,baseView(),false,false,true,undefined,collaborators).snapshot.dom.find(([id])=>id==='#all-offers-list')[1].html;
  const archive=JSON.parse(fs.readFileSync(path.join(root,'fixtures/live-search-2026-09-23.json'),'utf8'));
  let pairs=0;
@@ -237,31 +235,37 @@ function render(code,all,view,shortlist=false,reset=false,mount=false,precompute
    const lower=rows.find(o=>o.total<higher.total&&['dates','party','room','meal','flight','operator'].every(field=>o[field]===higher[field]));
    if(!lower)continue;
    const html=list(rows),markup=o=>html.split('data-offer-key="'+esc(o.key)+'"')[1].split('</article>')[0];
-   assert(markup(lower).includes('data-key="'+esc(lower.key)+'"'));
-   assert(markup(higher).includes('data-key="'+esc(higher.key)+'"'));
-   assert.doesNotMatch(markup(lower),/offer-price-difference/);
-   assert(markup(higher).includes('На '+(higher.total-lower.total)+' дороже варианта за '+lower.total+'.'));
-   assert.match(markup(higher),/Причина разницы не указана/);
+   assert.doesNotMatch(html,unsupported,hotel.name);
+   assert(html.indexOf('data-offer-key="'+esc(lower.key)+'"')<html.indexOf('data-offer-key="'+esc(higher.key)+'"'));
+   for(const row of [lower,higher]){
+    const body=markup(row);
+    assert(body.includes('data-key="'+esc(row.key)+'"'));
+    assert(body.includes('aria-label="'+row.total+' за всех туристов">'+row.total+'</strong>'));
+    assert(body.includes('Смотреть тур'));
+   }
    pairs++;
   }
  }
  assert.equal(pairs,38);
  const low={...offer(0),key:'low',total:205000.33,hotelId:123,origin:'Москва',adults:2,ages:[7]};
  const high={...low,key:'high',total:205000.43};
- assert.match(list([high,low]),/На 0\.1 дороже варианта за 205000\.33/);
+ const exact=list([high,low]);
+ assert.match(exact,/>205000\.33<.*>205000\.43</);
+ assert.doesNotMatch(exact,unsupported);
  for(const change of [{total:low.total},{total:0},{total:NaN},{day:'2026-10-12'},{returnDay:'2026-10-20'},{nights:9},
   {hotelId:321},{origin:'Казань'},{adults:3},{ages:[8]},{operator:'other'},{placement:'TWIN'},{room:'suite'},{meal:'other'},
   {flight:'unknown'},{note:'other'},{pricePending:true},{quoteError:true},{raw:{anexKind:'group_minimum'}},
   {provider:'anex',raw:{infantCharge:{status:'unknown'}}}]){
-  assert.doesNotMatch(list([low,{...high,...change}]),/offer-price-difference/,JSON.stringify(change));
+  assert.doesNotMatch(list([low,{...high,...change}]),unsupported,JSON.stringify(change));
  }
  collaborators.selectedOffer={...high,provider:'anex'};
  collaborators.retainedSelectionPrice=()=>({total:238000,note:'Подтверждённая цена'});
  const selected=list([low,collaborators.selectedOffer]);
  assert.match(selected,/is-selected.*Подтверждённая цена.*238000/);
- assert.doesNotMatch(selected,/offer-price-difference|205000\.43/);
+ assert.doesNotMatch(selected,unsupported);
+ assert.doesNotMatch(selected,/205000\.43/);
  assert.equal(selected.match(/Подтверждённая цена/g).length,1);
- console.log('PASS offer list: 38 historical pairs, exact keys, price basis, cents and selected provider total');
+ console.log('PASS offer list: 38 historical pairs, separate keys, exact totals and cents without inferred surcharges');
 }
 // Optional before/after proof uses the old owner only when explicitly supplied.
 // CI remains self-contained; its independent reference algorithms stay above.

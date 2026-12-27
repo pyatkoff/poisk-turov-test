@@ -322,9 +322,8 @@ const server=http.createServer((req,res)=>{
      const price=await room.locator('.hotel-room-price strong').innerText();
      assert.equal(Number(price.replace(/\D/g,'')),amount);
      assert((await action.getAttribute('aria-label')).includes(name));
-     const difference=room.locator('.room-price-difference');
-     if(amount===139979)assert.match(await difference.innerText(),/На 1\s535 ₽ выше минимума/);
-     else assert.equal(await difference.count(),0);
+     assert.equal(await room.locator('.room-price-difference').count(),0);
+     assert.doesNotMatch(await room.innerText(),/выше минимума|дороже варианта|причина разницы/i);
      const contained=await room.locator('h4').evaluate(heading=>{
       const bounds=heading.getBoundingClientRect(),range=document.createRange();
       range.selectNodeContents(heading);
@@ -349,25 +348,28 @@ const server=http.createServer((req,res)=>{
     assert.equal(new Set(exactKeys).size,3);
     const prices=async()=>offers.locator('.offer-price > strong').evaluateAll(nodes=>nodes.map(el=>Number(el.textContent.replace(/\D/g,''))));
     assert.deepEqual(await prices(),[179990,202218,222533]);
-    const difference=offers.locator('.offer-price-difference');
-    assert.equal(await difference.count(),1);
-    assert.match(await offers.nth(2).locator('.offer-price-difference').innerText(),/На 20\s315 ₽ дороже варианта за 202\s218 ₽\.\s*Причина разницы не указана\./);
+    const checkTotalsOnly=async()=>{
+     assert.equal(await offers.locator('.offer-price-difference').count(),0);
+     assert.doesNotMatch(await page.locator('#all-offers-list').innerText(),/дороже|выше минимума|причина разницы/i);
+    };
+    await checkTotalsOnly();
     await shot('snapshot-same-stay-offers');
     await page.locator('.offer-filter-disclosure>summary').click();
     await page.locator('#offer-room').selectOption('STANDARD ROOM');
     assert.deepEqual(await prices(),[202218,222533]);
-    assert.equal(await difference.count(),1);
+    await checkTotalsOnly();
     for(const [index,price] of [202218,222533].entries()){
      const row=offers.nth(index);
      assert.equal(await row.getAttribute('data-offer-key'),exactKeys[index+1]);
      await row.getByRole('button',{name:/Смотреть тур/}).click();
      assert.equal(Number((await page.locator('#detail-total').innerText()).replace(/\D/g,'')),price);
      assert.equal(await page.locator('#modal').getAttribute('data-offer-key'),exactKeys[index+1]);
+     assert.doesNotMatch(await page.locator('#modal').innerText(),/дороже|дешевле на|выше минимума|причина разницы/i);
      await page.locator('#modal-back').click();
      await page.locator('#all-offers-list .is-selected').waitFor();
      assert.equal(await page.locator('#all-offers-list .is-selected').getAttribute('data-offer-key'),exactKeys[index+1]);
      assert.deepEqual(await prices(),[202218,222533]);
-     assert.equal(await difference.count(),1);
+     await checkTotalsOnly();
     }
    }
    // Verify the real retained long-name corpus separately from the mixed demo journey.

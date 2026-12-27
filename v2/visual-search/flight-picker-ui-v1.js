@@ -6,6 +6,13 @@ function departurePeriod(segments) {
     const minutes = departureMinute(segments);
     return minutes === null ? 'unknown' : minutes < 360 ? 'night' : minutes < 720 ? 'morning' : minutes < 1080 ? 'day' : 'evening';
   }
+// Share the picker decision with the tour footer and contact recap. Index by
+// this exact variant inventory, independently of another search or price check.
+const hiddenDifferences = new WeakMap();
+function priceDifferenceAvailable(o, pair) {
+    const hidden = hiddenDifferences.get(o.variants);
+    return hidden ? !hidden.has(pair) : o.variants?.length === 1;
+  }
 function priceDifference(total, selectedTotal, selected, money, tourPrice) {
     if (tourPrice > 0) {
       if (!(total > 0)) return '';
@@ -52,7 +59,7 @@ function render(o, selected, helpers) {
     const initialTotal = o.flightChoiceId == null ? o.total : null;
     const tourPrice = [o.tour?.price, o.quoteListingTotal, initialTotal].map(amount).find(value => Number.isFinite(value) && value > 0) || 0;
     const selectedVariant = selected == null ? null : o.variants?.[Number(selected)];
-    const selectedTotal = selectedVariant ? price(o.tour, selectedVariant) : null;
+    const selectedPrice = selectedVariant ? price(o.tour, selectedVariant) : null;
     // Group only the facts visible before opening details. Reuse the route markup
     // and the original price call, retaining each supplier index and price.
     const groups = new Map();
@@ -69,10 +76,19 @@ function render(o, selected, helpers) {
       }
       return {v,total,routes,baggage,carryOn,group,numbers,numberKey};
     });
+    // A total is still actionable when the operator has not explained why two
+    // indistinguishable fares differ. Never infer a surcharge from that alone.
+    const hidden = new WeakSet();
+    for (const {v,total,group,numbers,numberKey} of choices) {
+      if (total > 0 && (!numbers || group.get(numberKey)?.size > 1 || helpers.tourvisorFlightUncertain?.(o,v))) hidden.add(v);
+    }
+    hiddenDifferences.set(o.variants, hidden);
+    const selectedTotal = priceDifferenceAvailable(o, selectedVariant) ? selectedPrice : null;
     return `<details class="flight-filter-panel"><summary>Фильтры и сортировка <span data-flight-filter-count></span></summary><div class="flight-filter-panel-body"><div class="flight-search-row"><label><span class="sr-only">Найти авиакомпанию, рейс или аэропорт</span><input type="search" data-flight-query placeholder="Авиакомпания, рейс или аэропорт" autocomplete="off"></label></div><div class="flight-picker-tools"><div class="flight-quick-filters"><label><input type="checkbox" data-flight-filter="direct"> Без пересадок</label><label><input type="checkbox" data-flight-filter="baggage"> С багажом</label></div></div>${timeFilters()}<button type="button" class="primary flight-filter-apply" data-flight-show-results>Показать варианты</button></div></details><div class="flight-result-summary"><p class="flight-filter-state" aria-live="polite"></p><button type="button" class="text-button" data-flight-selected>К выбранному</button></div><fieldset class="flight-options flight-options-compact" data-tour-price="${esc(tourPrice)}"><legend class="sr-only">Пары рейсов туда и обратно. Цена всего тура за всех туристов.</legend>${choices.map(({v,total,routes,baggage,carryOn,group,numbers,numberKey}, i) => {
       const bags = [...(v.forward || []), ...(v.backward || [])].map(f => f.baggage);
       const departure = departureMinute(v.forward) === null ? 'Вылет уточняется' : 'Вылет ' + v.forward[0].departure.time;
-      const difference = priceDifference(total, selectedTotal, String(i) === String(selected), money, tourPrice);
+      const compare = priceDifferenceAvailable(o,v);
+      const difference = compare ? priceDifference(total, selectedTotal, String(i) === String(selected), money, tourPrice) : '';
       const bag = 'Багаж: ' + pairAllowance(v, 'baggage');
       const sameNumbers = group.get(numberKey)?.size > 1;
       const similar = total > 0 && (group.size > 1 || sameNumbers);
@@ -80,7 +96,7 @@ function render(o, selected, helpers) {
       const comparison = similar
         ? codes + (!codes || sameNumbers ? '<span>Условия тарифа уточняются</span>' : '')
         : `<span>${esc(departure)}</span><span>${esc(baggage)}</span>`;
-      return `<article class="flight-option flight-option-compact" data-flight-index="${i}" data-flight-forward-time="${departurePeriod(v.forward)}" data-flight-backward-time="${departurePeriod(v.backward)}" data-flight-search="${esc([...(v.forward||[]),...(v.backward||[])].map(f=>[helpers.text(f.company),f.number,helpers.text(f.departure?.port),helpers.text(f.arrival?.port)].filter(Boolean).join(' ')).join(' '))}" data-flight-price="${total || ''}" data-flight-direct="${v.forward?.length === 1 && v.backward?.length === 1}" data-flight-baggage="${!!v.forward?.length && !!v.backward?.length && bags.every(n => Number(n) > 0)}"><label class="flight-choice-row"><input type="radio" name="flight-pair" value="${i}" ${String(i) === String(selected) ? 'checked' : ''}><span class="sr-only">Вариант ${i + 1}.</span>${routes}<div class="flight-price"><strong>${total ? money(total) : 'Цена уточняется'}</strong><small>весь тур за всех</small></div><div class="flight-comparison"><span data-flight-difference>${esc(difference)}</span>${comparison}</div></label><details><summary aria-label="Подробнее о варианте ${i + 1}: ${esc(bag)}. ${esc(carryOn)}"><span class="flight-allowances">${similar?`<span>${esc(baggage)}</span>`:''}<span>${esc(carryOn)}</span></span><span class="flight-details-label">Подробнее</span></summary><div class="flight-expanded">${legHTML(v.forward, 'Туда') + legHTML(v.backward, 'Обратно')}<p>Топливный сбор: ${fuelText({...o, flightChoiceId: String(i)})}</p></div></details></article>`;
+      return `<article class="flight-option flight-option-compact" data-flight-index="${i}" data-flight-forward-time="${departurePeriod(v.forward)}" data-flight-backward-time="${departurePeriod(v.backward)}" data-flight-search="${esc([...(v.forward||[]),...(v.backward||[])].map(f=>[helpers.text(f.company),f.number,helpers.text(f.departure?.port),helpers.text(f.arrival?.port)].filter(Boolean).join(' ')).join(' '))}" data-flight-price="${total || ''}" data-flight-direct="${v.forward?.length === 1 && v.backward?.length === 1}" data-flight-baggage="${!!v.forward?.length && !!v.backward?.length && bags.every(n => Number(n) > 0)}"><label class="flight-choice-row"><input type="radio" name="flight-pair" value="${i}" ${String(i) === String(selected) ? 'checked' : ''}><span class="sr-only">Вариант ${i + 1}.</span>${routes}<div class="flight-price"><strong>${total ? money(total) : 'Цена уточняется'}</strong><small>весь тур за всех</small></div><div class="flight-comparison"><span data-flight-difference${compare?'':'="unknown"'}>${esc(difference)}</span>${comparison}</div></label><details><summary aria-label="Подробнее о варианте ${i + 1}: ${esc(bag)}. ${esc(carryOn)}"><span class="flight-allowances">${similar?`<span>${esc(baggage)}</span>`:''}<span>${esc(carryOn)}</span></span><span class="flight-details-label">Подробнее</span></summary><div class="flight-expanded">${legHTML(v.forward, 'Туда') + legHTML(v.backward, 'Обратно')}<p>Топливный сбор: ${fuelText({...o, flightChoiceId: String(i)})}</p></div></details></article>`;
     }).join('')}</fieldset><button type="button" class="secondary flight-load-more" data-flight-load-more hidden></button>`;
   }
 function bind(container, money = value => value.toLocaleString('ru-RU') + ' ₽', restored = null, changed = null) {
@@ -135,8 +151,12 @@ function bind(container, money = value => value.toLocaleString('ru-RU') + ' ₽'
       else if(selectedBeyondLimit)status.append(document.createTextNode(' · Выбранный перелёт ниже в списке.'));
       loadMore.hidden=!remaining;loadMore.textContent=remaining?`Показать ещё ${Math.min(pageSize,remaining)} · останется ${Math.max(0,remaining-pageSize)}`:'';
       const selectedRow=list.querySelector('input:checked')?.closest('.flight-option');
-      const selectedTotal=Number(selectedRow?.dataset.flightPrice), tourPrice=Number(list.dataset?.tourPrice);
-      rows.forEach(row=>{row.querySelector('[data-flight-difference]').textContent=priceDifference(Number(row.dataset.flightPrice),selectedTotal,row===selectedRow,money,tourPrice);});
+      const selectedTotal=selectedRow?.querySelector('[data-flight-difference]').dataset?.flightDifference==='unknown'?null:Number(selectedRow?.dataset.flightPrice);
+      const tourPrice=Number(list.dataset?.tourPrice);
+      rows.forEach(row=>{
+        const label=row.querySelector('[data-flight-difference]');
+        if(label.dataset?.flightDifference!=='unknown')label.textContent=priceDifference(Number(row.dataset.flightPrice),selectedTotal,row===selectedRow,money,tourPrice);
+      });
       const firstVisible=matching.find(row=>!row.hidden);
       selectedButton.hidden=!selectedRow||(!hiddenSelection&&!selectedBeyondLimit&&selectedRow===firstVisible);
       selectedButton.textContent=hiddenSelection?'Сбросить фильтры и показать выбранный':'К выбранному';
@@ -153,5 +173,5 @@ function bind(container, money = value => value.toLocaleString('ru-RU') + ' ₽'
     if(changed)container.addEventListener('toggle',changed,true);update();
     return Object.freeze({snapshot:()=>({query:query.value,direct:container.querySelector('[data-flight-filter="direct"]').checked,baggage:container.querySelector('[data-flight-filter="baggage"]').checked,forward:container.querySelector('[data-flight-time="forward"]').value,backward:container.querySelector('[data-flight-time="backward"]').value,sort:container.querySelector('[data-flight-sort]').value,panel:container.querySelector('.flight-filter-panel').open,timePanel:container.querySelector('.flight-time-filters').open,limit:visibleLimit,expanded:rows.filter(row=>row.querySelector('details').open).map(row=>Number(row.dataset.flightIndex))})});
   }
- window.AnyTourFlightPickerUIV1=Object.freeze({render,bind});
+ window.AnyTourFlightPickerUIV1=Object.freeze({render,bind,priceDifferenceAvailable});
 })();
