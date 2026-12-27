@@ -37,7 +37,7 @@ function visualOwner(){
  const meals=source.indexOf('const requestPlaceholder='),endMeals=source.indexOf('const roomLabel=',meals);
  assert(meals>=0&&endMeals>meals,'actual meal field formatter for expired package conditions');
  vm.runInContext(source.slice(meals,endMeals),context);
- for(const name of ['andromedaQuoteCurrent','andromedaApplicationReceipt','anexApplicationReceipt','anexBudgetWarningHTML','messengerAvailable','messengerContactOnly','contactActionLabel','openExpiredAnexPackage','openAnexPackageQuote']){
+ for(const name of ['andromedaQuoteCurrent','andromedaApplicationReceipt','anexApplicationReceipt','anexBudgetWarningHTML','messengerAvailable','messengerContactOnly','contactActionLabel','openExpiredAnexPackage','anexLegHTML','openAnexPackageQuote']){
   const marker='function '+name+'(',start=source.indexOf(marker);
   assert(start>=0&&source.indexOf(marker,start+marker.length)===-1,'one real visual owner for '+name);
   const next=source.slice(start+marker.length).search(/^\s*(?:async )?function /m);

@@ -205,7 +205,7 @@ function roomOfferChoiceHTML(o,{common={},sharedPriceNote='',priceInfo=roomOffer
   </div></div>`;
 }
 function roomOfferActionLabel(selected,o){
- if(o?.onlineCheckUnavailable)return 'Смотреть условия';
+ if(o?.onlineCheckUnavailable)return 'Условия тура';
  if(context.data?.scenario!=='snapshot')return 'Проверить цену';
  return selected?'Ваш выбранный тур. Смотреть тур':'Смотреть тур';
 }

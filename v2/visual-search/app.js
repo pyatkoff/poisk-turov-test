@@ -77,7 +77,7 @@ const visualResource=name=>window.AnyTourPublicConfigV1?.valid?window.AnyTourPub
 const popularity=window.AnyTourHotelPopularityV1;
 const flightLabel=o=>o?.flight==='regular'?'Регулярный':o?.flight==='charter'?'Чартер':'';
 const needsRefresh=o=>o.cached||(!data.preview&&o.provider!=='tourvisor')||o.raw?.selectionEnabled===false;
-const offerActionLabel=o=>o.onlineCheckUnavailable?'Смотреть условия':data.preview||!needsRefresh(o)?'Выбрать тур':'Смотреть условия';
+const offerActionLabel=o=>o.onlineCheckUnavailable?'Условия тура':data.preview||!needsRefresh(o)?'Выбрать тур':'Смотреть условия';
 const refreshOfferActionLabel=o=>o.cached?'Найти актуальные туры':'Проверить этот тур';
 const refreshOfferNotice=o=>o.onlineCheckUnavailable
  ?'Для этого тура нельзя проверить цену, наличие мест и рейсы онлайн. Условия приведены для сравнения.'
@@ -1506,7 +1506,7 @@ function syncHotelOfferSelection(id,inventory=hotelOffers(hotels.find(h=>h.id===
   if(label)label.hidden=!active;if(panel)panel.hidden=active;
   if(focused&&button.ownerDocument.activeElement!==button)button.focus({preventScroll:true});
   const viewOnly=button.dataset?.viewOnly==='true';
-  button.classList.toggle('primary',!selected&&!viewOnly);button.classList.toggle('secondary',!!selected||viewOnly);button.setAttribute('aria-pressed',String(active));button.textContent=active?'✓ Ваш выбранный тур':viewOnly?'Смотреть условия':data.scenario==='snapshot'?'Смотреть тур':'Проверить цену';button.disabled=!!(active&&(selectedOffer?.loading||selectedOffer?.flightsLoading||selectedOffer?.priceAcceptancePending));
+  button.classList.toggle('primary',!selected&&!viewOnly);button.classList.toggle('secondary',!!selected||viewOnly);button.setAttribute('aria-pressed',String(active));button.textContent=active?'✓ Ваш выбранный тур':viewOnly?'Условия тура':data.scenario==='snapshot'?'Смотреть тур':'Проверить цену';button.disabled=!!(active&&(selectedOffer?.loading||selectedOffer?.flightsLoading||selectedOffer?.priceAcceptancePending));
   const entry=!selected&&row.dataset.offerKey===hotelDetailsView?.entryKey?offers.find(o=>o.key===row.dataset.offerKey):null;
   syncHotelFlightSelection(row,active?selected:entry,preserveFlights);
  });
@@ -1562,7 +1562,7 @@ function syncHotelOfferSelection(id,inventory=hotelOffers(hotels.find(h=>h.id===
    if(caption)caption.textContent=[roomLabel(only),displayMealLabel(only),guestsText(only)].join(' · ');
    status.textContent=lowest?.note||'';
    button.dataset.action='select-hotel-offer';button.dataset.key=only.key;delete button.dataset.target;
-   button.textContent=only.onlineCheckUnavailable?'Смотреть условия':data.scenario==='snapshot'?'Смотреть тур':'Проверить цену';
+   button.textContent=only.onlineCheckUnavailable?'Условия тура':data.scenario==='snapshot'?'Смотреть тур':'Проверить цену';
   }
   if(!offers.length&&inventory.length){
    status.textContent='Есть варианты на эти даты с другим питанием';

@@ -1613,7 +1613,7 @@ dialog.hotel-details-dialog #modal-footer{display:grid;grid-template-columns:min
 
 .offers-dialog .offer-flight-details .operator-logo{min-width:0;min-height:44px;max-width:100%;margin:0;padding:4px 0;border:0;background:transparent}
 
-.offers-dialog .offer-flight-details .operator-text{flex:0 1 100%;justify-content:flex-start;white-space:normal;word-break:normal;overflow-wrap:break-word;text-align:left;font-weight:400;line-height:1.35;color:var(--muted);font-size:.8125rem}
+.offers-dialog .offer-flight-details .operator-text{flex:0 1 auto;justify-content:flex-start;white-space:normal;word-break:normal;overflow-wrap:break-word;text-align:left;font-weight:400;line-height:1.35;color:var(--muted);font-size:.8125rem}
 @media(min-width:761px) and (max-width:1100px){
  .offers-dialog .grouped-offer{grid-template-columns:196px minmax(0,1fr) 164px}
  .offers-dialog .grouped-offer .offer-flight-details{grid-column:2;grid-row:2}
