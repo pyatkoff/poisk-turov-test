@@ -128,7 +128,7 @@ class ExistingCollectorHook(unittest.TestCase):
             calls = (work / 'calls').read_text().splitlines()
             self.assertEqual(len(calls), 5)
             self.assertEqual((work / 'delays').read_text().splitlines()[-2:], ['0', '330'])
-            env['VERIFY_BUNDLE'] = '9f657b58bff7381068003a830997b404d7bc543d63cc3eb1bfcdea44ef51492b'
+            env['VERIFY_BUNDLE'] = '96b271c3d932f2ab2fe3cfad2cfb76aa3df5cb7672c553fbab98347635e15ddf'
             self.assertEqual(run(), 0)
             self.assertIn(env['VERIFY_BUNDLE'], (work / 'calls').read_text().splitlines()[-1])
             env['VERIFY_BUNDLE'] = NativeWindowRouting.bundle
@@ -359,8 +359,8 @@ esac
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = '96b271c3d932f2ab2fe3cfad2cfb76aa3df5cb7672c553fbab98347635e15ddf'
-        self.assertEqual(source.count('ref: f162b550f8f4447fd188e7163ba16cf45ccd85dd'), 2)
+        expected = '5d390cc2b839dcffd1d7e32b19e2439a8ffbe8cf6e561678acbb0127cc418a7e'
+        self.assertEqual(source.count('ref: cdb6d3ef2f7900815041dd3897bbc8aba431923d'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -429,6 +429,7 @@ esac
             'a00b679ec1ce4870bcaf80a1a72181b2d8493ed9d40f436869227e6356c3ac57',
             '9f657b58bff7381068003a830997b404d7bc543d63cc3eb1bfcdea44ef51492b',
             '96b271c3d932f2ab2fe3cfad2cfb76aa3df5cb7672c553fbab98347635e15ddf',
+            '5d390cc2b839dcffd1d7e32b19e2439a8ffbe8cf6e561678acbb0127cc418a7e',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -1307,7 +1308,7 @@ class NativeWindowRouting(unittest.TestCase):
     def test_native_minima_are_bound_and_cannot_recollect_or_publish(self):
         now = int(datetime.now(timezone.utc).timestamp())
         sha, grant = 'c' * 64, 'd' * 64
-        earlier = '9f657b58bff7381068003a830997b404d7bc543d63cc3eb1bfcdea44ef51492b'
+        earlier = '96b271c3d932f2ab2fe3cfad2cfb76aa3df5cb7672c553fbab98347635e15ddf'
         doc = dict(workflow_sha=self.head, policy_sha256=grant, bundle_sha256=self.bundle,
                    receipt_sha256=self.receipt, snapshot_sha256=sha, records=1043,
                    offers=312, unread=10, calculation_ms=38909)
@@ -1419,7 +1420,7 @@ class NativeWindowRouting(unittest.TestCase):
 
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = '96b271c3d932f2ab2fe3cfad2cfb76aa3df5cb7672c553fbab98347635e15ddf'
+    bundle = '5d390cc2b839dcffd1d7e32b19e2439a8ffbe8cf6e561678acbb0127cc418a7e'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -2542,6 +2543,10 @@ ssh() {
         verify(False, recipe=source.replace(self.bundle, '0' * 64))
         source = source.replace(new_line, '')
         verify(True, recipe=source)
+        new_line, = [line for line in source.splitlines(keepends=True) if '96b271c3d932f2ab2fe3cfad2cfb76aa3df5cb7672c553fbab98347635e15ddf' in line]
+        verify(False, recipe=source.replace('96b271c3d932f2ab2fe3cfad2cfb76aa3df5cb7672c553fbab98347635e15ddf', '0' * 64))
+        source = source.replace(new_line, '')
+        verify(True, recipe=source)
         new_line, = [line for line in source.splitlines(keepends=True) if '9f657b58bff7381068003a830997b404d7bc543d63cc3eb1bfcdea44ef51492b' in line]
         verify(False, recipe=source.replace('9f657b58bff7381068003a830997b404d7bc543d63cc3eb1bfcdea44ef51492b', '0' * 64))
         source = source.replace(new_line, '')
@@ -2903,7 +2908,7 @@ ssh() {
             self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = '9f657b58bff7381068003a830997b404d7bc543d63cc3eb1bfcdea44ef51492b'
+        prior = '96b271c3d932f2ab2fe3cfad2cfb76aa3df5cb7672c553fbab98347635e15ddf'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)
