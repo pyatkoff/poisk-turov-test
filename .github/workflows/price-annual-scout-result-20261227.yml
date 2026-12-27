@@ -1,0 +1,72 @@
+name: PRICE read annual country scout results
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-annual-scout-result-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'f7339641dc8b6adc2312ba598a081ffed74aeb5e'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read completed matched pilot receipts and observations
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          try {
+           $base='/var/www/anytoour/data';$dir=$base.'/hotel-price-monitor';$data=$base.'/www/anytoour.ru/data';
+           $pins=['top500-price21-plan-v1.php'=>'72f2926587a7b66f7946b95e72a0528f231814ec7eb9f40220bc7055ae177b4b','top500-price-adaptive-v1.php'=>'bb241fd793d1dcf676eef41ac7b2028b2924c112f7079641cf6d98679f96839f','top500-price-raw-rank-v1.php'=>'3f6531dde2c070a795c252d03446c86397f0ebd1c250e2c0426c11bb01ad32f4','top500-price-runtime-v1.php'=>'679fde7759bf18dbd25b7ae5286dd39adca0c8b7a9effc7c27af0ed7cfcbe262','top500-monthly-plan-v1.php'=>'bf58f13d2ba4ad550aece58e45925fe8d012eb41f22ef3d629dc1322a87387c1','top500-daily-collector-v1.php'=>'f4b72414a7d7026417f10b7b4ef739706a81e1610d168efc4868abf99fe7dcfa'];
+           foreach($pins as $name=>$hash){$path=$data.'/'.$name;need(realpath($path)===$path&&!is_link($path)&&hash_file('sha256',$path)===$hash,'rank_tuple_changed');}
+           $plan=$dir.'/annual-scout-pilot-v1.json';need(realpath($plan)===$plan&&!is_link($plan)&&hash_file('sha256',$plan)==='23d9a6c09911c705fecf781eab6804c624c2771dfd8d2dee112e12a9d4793121','plan_pin');$cfg=json_decode(file_get_contents($plan),true,16,JSON_THROW_ON_ERROR);
+           $p=$dir.'/last-collection.json';need(realpath($p)===$p&&!is_link($p)&&is_file($p),'collector_receipt_missing');$raw=file_get_contents($p,false,null,0,524289);need(strlen($raw)<=524288,'receipt_size');$receipt=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+           $start=strtotime($receipt['started_at']??'');$finish=strtotime($receipt['finished_at']??'');need($start>=strtotime($cfg['not_before'])&&$start<=strtotime($cfg['expires_at'])&&$finish>=$start&&$receipt['state']==='collected'&&$receipt['exit']===0,'pilot_cycle_not_terminal');
+           $counts=array_intersect_key($receipt['result']??[],array_flip(['processed','logical_processed','failed','partial','observations_written']));need(($counts['processed']??0)<=100,'budget');
+           $roster=$base.'/hotel-price-minima-v2/hotel-price-minima-roster-v2.json';need(realpath($roster)===$roster&&!is_link($roster)&&hash_file('sha256',$roster)==='62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a','roster_pin');$ids=json_decode(file_get_contents($roster),true,8,JSON_THROW_ON_ERROR)['all'];need(count($ids)===1589,'scope');
+           require_once $data.'/db-v1.php';$db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');
+           $version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'4':'4000'));
+           $map=[];foreach(array_chunk($ids,100) as $chunk){$q=$db->prepare('SELECT id,country_id FROM catalog_hotels WHERE is_active=1 AND id IN ('.implode(',',array_fill(0,count($chunk),'?')).')');$q->execute($chunk);foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$map[(int)$r['country_id']][(int)$r['id']]=true;}need(array_sum(array_map('count',$map))===1589,'active_scope');
+           $expected=[];foreach($cfg['groups'] as $g){$country=$g['country_id'];foreach(['country','cheap30','upper_band'] as $arm)$expected['monthly:scout7:annual-country-20261227-v1:'.$country.':'.$g['from'].':'.$g['to'].':'.$arm]=[$g,$arm];}
+           $q=$db->prepare("SELECT target_key,criterion,departure_id,country_id,date_from,date_to,nights_from,nights_to,hotel_ids_json,search_id,status,rows_received,observations_written,UNIX_TIMESTAMP(started_at) started,UNIX_TIMESTAMP(finished_at) finished FROM tour_matrix_collection_attempts WHERE target_key LIKE 'monthly:scout7:annual-country-20261227-v1:%' AND started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) ORDER BY id LIMIT 25");$q->execute([$start,$finish]);$attempts=$q->fetchAll(PDO::FETCH_ASSOC);need(count($attempts)<=24,'pilot_attempt_bound');
+           $byCountry=[];$searches=[];$seen=[];$bad=[];foreach($attempts as $a){$k=$a['target_key'];need(isset($expected[$k])&&!isset($seen[$k]),'unexpected_target');$seen[$k]=true;[$g,$arm]=$expected[$k];$country=(int)$g['country_id'];$h=array_map('intval',json_decode($a['hotel_ids_json'],true,16,JSON_THROW_ON_ERROR));sort($h);$want=$arm==='cheap30'?$g['scout_ids']:[];sort($want);
+           need((int)$a['departure_id']===1&&(int)$a['country_id']===$country&&$a['date_from']===$g['from']&&$a['date_to']===$g['to']&&(int)$a['nights_from']===7&&(int)$a['nights_to']===7&&$h===$want&&$a['criterion']===($arm==='cheap30'?'hotel_batch':'month'),'wrong_scope');
+           $sid=(string)($a['search_id']??'');if($sid!==''){need(ctype_digit($sid)&&!isset($searches[$sid]),'duplicate_search_id');$searches[$sid]=true;}
+           $byCountry[$country][$arm]=['status'=>$a['status'],'search_id'=>$sid,'returned_rows'=>(int)$a['rows_received'],'written'=>(int)$a['observations_written'],'hotel_set'=>[],'pair_set'=>[],'scout_set'=>[],'eligible_rows'=>0,'min'=>null];}
+           $out=[];$deadline=microtime(true)+95;$readCount=0;$readErrors=0;
+           foreach($cfg['groups'] as $g){$country=$g['country_id'];$armData=$byCountry[$country]??[];if(!$armData)continue;$sidToArm=[];foreach($armData as $arm=>$a)if($a['search_id']!=='')$sidToArm[$a['search_id']]=$arm;$sidList=array_keys($sidToArm);$groupError=false;
+           if($sidList)foreach(array_chunk(array_keys($map[$country]??[]),100) as $chunk){if(microtime(true)>$deadline){$groupError=true;break;}try{$i=implode(',',array_fill(0,count($chunk),'?'));$j=implode(',',array_fill(0,count($sidList),'?'));$q=$db->prepare("SELECT search_id,hotel_id,departure_date,COUNT(*) n,MIN(price) p FROM tour_price_observations FORCE INDEX(idx_price_segment) WHERE hotel_id IN ($i) AND search_id IN ($j) AND country_id=? AND departure_id=1 AND observed_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND departure_date BETWEEN ? AND ? AND nights=7 AND adults=2 AND children_count=0 AND COALESCE(child_ages_signature,'')='' AND currency='RUB' AND price>0 AND source='scheduled_monitor' AND meal_id IN (2,3,4,5,7,9) AND tour_id IS NOT NULL AND tour_id<>'' GROUP BY search_id,hotel_id,departure_date");++$readCount;$q->execute([...$chunk,...$sidList,$country,$start,$finish,$g['from'],$g['to']]);foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){$arm=$sidToArm[(string)$r['search_id']];$id=(int)$r['hotel_id'];$a=&$armData[$arm];$a['hotel_set'][$id]=true;$a['pair_set'][$id.'|'.$r['departure_date']]=true;if(in_array($id,$g['scout_ids'],true))$a['scout_set'][$id]=true;$a['eligible_rows']+=(int)$r['n'];$a['min']=$a['min']===null?(float)$r['p']:min($a['min'],(float)$r['p']);unset($a);}}catch(Throwable $e){++$readErrors;$groupError=true;}}
+           $b=$armData['country']??[];$u=$armData['upper_band']??[];$c=$armData['cheap30']??[];$inc=count(array_diff_key($u['hotel_set']??[],$b['hotel_set']??[]));$incCheap=count(array_diff_key($c['hotel_set']??[],($b['hotel_set']??[])+($u['hotel_set']??[])));$union=count(($b['hotel_set']??[])+($u['hotel_set']??[]));$incPairs=count(array_diff_key($u['pair_set']??[],$b['pair_set']??[]));
+           $complete=!$groupError&&count($armData)===3&&count(array_filter($armData,static fn($a)=>in_array($a['status'],['success','empty'],true)))===3;
+           foreach($armData as &$a){$a['monitored_hotels']=count($a['hotel_set']);$a['hotel_dates']=count($a['pair_set']);$a['cheap_sample_hotels']=count($a['scout_set']);unset($a['hotel_set'],$a['pair_set'],$a['scout_set']);}unset($a);
+           $out[]=['country_id'=>$country,'from'=>$g['from'],'to'=>$g['to'],'active_roster'=>count($map[$country]??[]),'sample_size'=>count($g['scout_ids']),'price_from'=>$g['price_from'],'cutoff_kind'=>$g['cutoff_kind'],'arms'=>$armData,'complete_triplet'=>$complete,'read_error'=>$groupError,'country_plus_band_hotels'=>$union,'upper_band_new_hotels'=>$inc,'upper_band_new_hotel_dates'=>$incPairs,'cheap30_new_beyond_country_band'=>$incCheap];
+           }
+           $db->rollBack();echo 'PRICE_ANNUAL_SCOUT_RESULT '.json_encode(['at'=>gmdate('c'),'receipt_sha256'=>hash('sha256',$raw),'raw_start'=>gmdate('c',$start),'raw_finish'=>gmdate('c',$finish),'totals'=>$counts,'attempts'=>count($attempts),'distinct_search_ids'=>count($searches),'groups'=>$out,'read_queries'=>$readCount,'read_errors'=>$readErrors,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          } catch(Throwable $e){fwrite(STDERR,'SCOUT_RECEIPT_REFUSED '.(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
+
