@@ -1,7 +1,7 @@
 <?php
 /** Exact annual reference successor; ordinary collector coverage unchanged. */
-const HPRF_NEW=['top500-daily-collector-v1.php'=>'5e1c1eeceaea3535701fe7711a9d0033d795c3562e4a3028aac167386c9d2544'];
-const HPRF_BUNDLE='791f43849f62aed7ca1f9a6568cc8840593b19319ad2d7ae64ab0bbf5647fe2e';
+const HPRF_NEW=['top500-daily-collector-v1.php'=>'6f5fbebd6be5607d56fec2899869a674c2c080beaf63745ed0e82bba67e1b208'];
+const HPRF_BUNDLE='3c554d99456f9eb2f8576757852944a20b90488f44d1ccdcc9c62744c60af8bb';
 function hprf_tuple(bool $successor):array{return $successor?array_replace(hpsc_tuple(true),HPRF_NEW):hpsc_tuple(true);}
 function hprf_dependencies(string $data,string $private,int $uid,bool $successor):void{
  foreach(HM_DEPS+HCOV_DEPS as $name=>$digest){if(isset(HPA_OLD[$name]))continue;hm_check(hm_dependency_matches($name,$digest,hm_hash($data.'/'.$name)),'rank_dependency_changed');}
@@ -18,7 +18,7 @@ function reference_switch(string $mode,array $files,string $referencePlan):void{
  hm_check(realpath($data)===$data&&realpath($private)===$private&&realpath($timerDir)===$timerDir&&is_writable($data)
    &&is_dir($data)&&!(fileperms($data)&0002)&&is_dir($private)&&(fileperms($private)&07777)===0700
    &&is_dir($timerDir)&&(fileperms($timerDir)&07777)===0700&&fileowner($private)===fileowner(dirname($data))&&fileowner($timerDir)===fileowner($private)&&stat($private)['dev']===stat($data)['dev'],'rank_paths');
- $planPath=$timerDir.'/annual-reference-cohorts-v1.json';$planBody=base64_decode($referencePlan,true);hm_check(is_string($planBody)&&hash('sha256',$planBody)==='203e446fa4804a205c50fb4e2dfd4e0ffafc97b3a0621f1f84aff5a9c98bec94','reference_plan_pin');
+ $planPath=$timerDir.'/annual-reference-cohorts-v1.json';$planBody=base64_decode($referencePlan,true);hm_check(is_string($planBody)&&hash('sha256',$planBody)==='364e1c82fefcbfadd1a80598cd119d05bdc6042c62c195daa1c1fdf8aedca743','reference_plan_pin');
  $uid=fileowner($private);$guard=fopen($data,'rb');hm_check($guard&&flock($guard,LOCK_EX|LOCK_NB)&&fstat($guard)['ino']===fileinode($data),'parallel_delivery');
  hprf_dependencies($data,$private,$uid,!$install);hpa_marker($marker,$uid,'adaptive');
  $timerPath=$data.'/hotel-price-timer-v1.php';$timerPin='0c37ae4ef5bc816923b9a09f4cbf990118427c1c3ec62d18f7e6a0689dd55e3a';hm_check(hm_hash($timerPath)===$timerPin,'rank_timer_changed');
