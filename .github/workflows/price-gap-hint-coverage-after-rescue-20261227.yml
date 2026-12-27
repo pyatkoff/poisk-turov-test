@@ -1,0 +1,61 @@
+name: PRICE verify historical date hints versus recent exact searches
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-gap-hint-coverage-after-rescue-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'bb976801acbc3bd0fa95a4e69d3f70cc215041d6'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read immutable eligible observations and completed attempted coverage
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          try{
+           $base='/var/www/anytoour/data';$dir=$base.'/hotel-price-minima-v2';$roster=$dir.'/hotel-price-minima-roster-v2.json';
+           need(realpath($roster)===$roster&&!is_link($roster)&&hash_file('sha256',$roster)==='62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a','roster');
+           $ids=json_decode(file_get_contents($roster),true,8,JSON_THROW_ON_ERROR)['all'];need(count($ids)===1589,'scope');
+           require_once $base.'/www/anytoour.ru/data/db-v1.php';$db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'4':'4000'));
+           $head=$db->query("SELECT v.generation_sha256,v.source_epoch,v.source_high_water,v.expected_hotels,v.offered,v.no_fresh,v.unread,v.roster_sha256 FROM hotel_price_minima_versions_v2 v JOIN hotel_price_minima_head_v2 h ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1 AND v.state='ready'")->fetch(PDO::FETCH_ASSOC);
+           need(is_array($head)&&(int)$head['expected_hotels']===1589,'head');
+           $q=$db->prepare("SELECT i.tourvisor_hotel_id,h.country_id,h.region_id,h.is_active FROM hotel_price_minima_items_v2 i LEFT JOIN catalog_hotels h ON h.id=i.tourvisor_hotel_id WHERE i.generation_sha256=? AND i.state='no_fresh_observation'");$q->execute([$head['generation_sha256']]);$gaps=$q->fetchAll(PDO::FETCH_ASSOC);need(count($gaps)===(int)$head['no_fresh']&&count($gaps)<=400,'gap_scope');
+           $set=[];$countries=[];foreach($gaps as $r){$id=(int)$r['tourvisor_hotel_id'];need(in_array($id,$ids,true),'gap_id');$set[$id]=['country'=>(int)$r['country_id'],'region'=>(int)$r['region_id'],'active'=>(int)$r['is_active']===1];$countries[(int)$r['country_id']]=($countries[(int)$r['country_id']]??0)+1;}
+           arsort($countries);
+           $epoch=(int)$head['source_epoch'];$high=(int)$head['source_high_water'];$now=(int)$db->query('SELECT UNIX_TIMESTAMP()')->fetchColumn();$today=(string)$db->query('SELECT CURDATE()')->fetchColumn();$d=new DateTimeImmutable($today);$from=$d->modify('+1 day')->format('Y-m-d');$to=$d->modify('first day of this month')->modify('+12 months')->modify('-1 day')->format('Y-m-d');
+           $chosen=array_values(array_intersect(array_keys($set),[537,2244,22940,28668,109335,109849]));$hints=[];$last=[];$single=[];$grouped=[];$statuses=[];
+           if($chosen){$m=implode(',',array_fill(0,count($chosen),'?'));$q=$db->prepare("SELECT hotel_id,departure_date,MAX(UNIX_TIMESTAMP(observed_at)) last_seen FROM tour_price_observations FORCE INDEX(idx_price_segment) WHERE hotel_id IN ($m) AND departure_id=1 AND departure_date BETWEEN ? AND ? AND observed_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND id<=? AND source='scheduled_monitor' AND nights BETWEEN 5 AND 14 AND adults=2 AND children_count=0 AND COALESCE(child_ages_signature,'')='' AND currency='RUB' AND price>0 AND meal_id IN (2,3,4,5,7,9) AND tour_id IS NOT NULL AND tour_id<>'' AND TRIM(room_type)<>'' GROUP BY hotel_id,departure_date LIMIT 3661");$q->execute([...$chosen,$from,$to,$epoch-30*86400,$epoch-129600,$high]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);need(count($rows)<=3660,'hint_bound');foreach($rows as $r)$hints[(int)$r['hotel_id']][$r['departure_date']]=(int)$r['last_seen'];}
+           $q=$db->prepare("SELECT target_key,country_id,date_from,date_to,nights_from,nights_to,hotel_ids_json,search_id,status,UNIX_TIMESTAMP(started_at) started,UNIX_TIMESTAMP(finished_at) finished FROM tour_matrix_collection_attempts WHERE departure_id=1 AND started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) ORDER BY id DESC LIMIT 6001");$q->execute([$epoch-129600,$epoch]);$n=0;$chosenSet=array_fill_keys($chosen,true);while($r=$q->fetch(PDO::FETCH_ASSOC)){need(++$n<=6000,'attempt_bound');$h=json_decode($r['hotel_ids_json']??'[]',true);if(!is_array($h)||!$h)continue;$ids=array_intersect_key($chosenSet,array_fill_keys(array_map('intval',$h),true));foreach($ids as $id=>$_){if((int)$r['country_id']!==$set[$id]['country'])continue;$isSingle=str_starts_with($r['target_key'],'single:')&&count($h)===1;if($isSingle&&!isset($last[$id]))$last[$id]=['status'=>$r['status'],'date_from'=>$r['date_from'],'date_to'=>$r['date_to'],'started'=>gmdate('c',(int)$r['started']),'finished'=>(int)$r['finished']?gmdate('c',(int)$r['finished']):null,'within24h_completed'=>in_array($r['status'],['success','empty'],true)&&(int)$r['finished']>=$epoch-86400&&(int)$r['finished']<=$epoch];if(!in_array($r['status'],['success','empty'],true)||(int)$r['finished']<=0||(int)$r['finished']>$epoch||(int)$r['nights_from']!==5||(int)$r['nights_to']!==14||(int)$r['search_id']<1)continue;foreach($hints[$id]??[] as $d=>$_at)if($d>=$r['date_from']&&$d<=$r['date_to']){if($isSingle)$single[$id][$d]=true;else $grouped[$id][$d]=true;}}}
+           $out=[];foreach($chosen as $id){$h=$hints[$id]??[];$unseen=array_diff_key($h,$single[$id]??[]);$near=gmdate('Y-m-d',$epoch+42*86400);$nearHints=array_filter($h,static fn($d)=>$d<=$near,ARRAY_FILTER_USE_KEY);$nearUnseen=array_intersect_key($unseen,$nearHints);$examples=array_keys($nearUnseen);sort($examples);$out[]=['hotel_id'=>$id,'country_id'=>$set[$id]['country'],'hint_dates'=>count($h),'near_hint_dates'=>count($nearHints),'checked_single_36h'=>count($single[$id]??[]),'uncovered_hint_dates'=>count($unseen),'uncovered_near_hints'=>count($nearUnseen),'grouped_hint_coverage'=>count($grouped[$id]??[]),'uncovered_near_examples'=>array_slice($examples,0,10),'last_single'=>$last[$id]??null];}
+           $db->rollBack();echo 'PRICE_HISTORICAL_HINT_COVERAGE '.json_encode(['at'=>gmdate('c'),'head'=>$head,'chosen_count'=>count($chosen),'attempt_rows'=>$n,'hotels'=>$out,'semantic'=>'Completed exact single date scope; prior grouped response does not imply target inventory; no manual calls.','writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_HISTORICAL_HINT_COVERAGE_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
+
