@@ -2620,22 +2620,22 @@ html.quality-text-200 .application-layout{grid-template-areas:"recap" "contact" 
 .application-dialog:has([data-search3-public-contact]) .application-price-breakdown{font-size:.875rem;gap:6px}
 .application-dialog:has([data-search3-public-contact]) .application-price-breakdown dd{font-weight:600}
 @media(min-width:901px){
- /* Align the room controls with the stay, and use the space beneath the
-    messengers for the flight instead of stacking everything on the left. */
- .application-layout:has([data-search3-public-contact]){grid-template-areas:"recap contact" "more more";gap:8px 20px}
- .application-layout:has([data-search3-public-contact]) .application-recap{padding:14px;border:1px solid var(--line);border-radius:16px}
- .application-layout:has([data-search3-public-contact]) .application-more{
+ /* A priced stay and the messengers form the first row. Keep short
+    summaries without a breakdown together with their details. */
+ .application-layout:has([data-search3-public-contact]):has(.application-review-heading+.application-cost){grid-template-areas:"recap contact" "more more";gap:8px 20px}
+ .application-layout:has([data-search3-public-contact]):has(.application-review-heading+.application-cost) .application-recap{padding:14px;border:1px solid var(--line);border-radius:16px}
+ .application-layout:has([data-search3-public-contact]):has(.application-review-heading+.application-cost) .application-more{
   display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 20px;align-items:start;
   padding:0;border:0;background:transparent
  }
- .application-layout:has([data-search3-public-contact]) .application-more>.application-review,
- .application-layout:has([data-search3-public-contact]) .application-change-actions{grid-column:1;padding-inline:14px;margin:0}
- .application-layout:has([data-search3-public-contact]) .application-flight-overview{grid-area:1/2/3/3;margin:0}
- .application-layout:has([data-search3-public-contact]) .summary-flight-details{margin:0;padding:4px 12px}
- .application-layout:has([data-search3-public-contact]) .summary-flight-details>summary{gap:4px 8px;display:grid;grid-template-columns:minmax(0,1fr) auto}
- .application-layout:has([data-search3-public-contact]) .summary-flight-details>summary::after{grid-area:1/2/3/3}
- .application-layout:has([data-search3-public-contact]) .summary-flight-times{justify-content:flex-start;text-align:left}
- .application-layout:has([data-search3-public-contact]) .summary-flight-times .selected-flight-line{margin-top:0}
+ .application-layout:has([data-search3-public-contact]):has(.application-review-heading+.application-cost) .application-more>.application-review,
+ .application-layout:has([data-search3-public-contact]):has(.application-review-heading+.application-cost) .application-change-actions{grid-column:1;padding-inline:14px;margin:0}
+ .application-layout:has([data-search3-public-contact]):has(.application-review-heading+.application-cost) .application-flight-overview{grid-area:1/2/3/3;margin:0}
+ .application-layout:has([data-search3-public-contact]):has(.application-review-heading+.application-cost) .summary-flight-details{margin:0;padding:4px 12px}
+ .application-layout:has([data-search3-public-contact]):has(.application-review-heading+.application-cost) .summary-flight-details>summary{gap:4px 8px;display:grid;grid-template-columns:minmax(0,1fr) auto}
+ .application-layout:has([data-search3-public-contact]):has(.application-review-heading+.application-cost) .summary-flight-details>summary::after{grid-area:1/2/3/3}
+ .application-layout:has([data-search3-public-contact]):has(.application-review-heading+.application-cost) .summary-flight-times{justify-content:flex-start;text-align:left}
+ .application-layout:has([data-search3-public-contact]):has(.application-review-heading+.application-cost) .summary-flight-times .selected-flight-line{margin-top:0}
  .application-dialog .messenger-entry[data-search3-public-contact]{padding:14px;border:1px solid var(--line);border-radius:16px;align-self:start}
  .messenger-entry[data-search3-public-contact] #messenger-status{font-size:.9375rem;line-height:1.55}
  .messenger-entry[data-search3-public-contact] .messenger-methods{margin:12px 0}

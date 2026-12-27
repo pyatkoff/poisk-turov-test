@@ -191,9 +191,11 @@ const server=http.createServer(async(req,res)=>{
      assert(geometry.guests.height>=48&&geometry.guests.height<=(children?68:56),label+' tourists remain a compact full-width action');
      assert(Math.abs(geometry.guests.x-geometry.primary.x)<=1&&Math.abs(geometry.guests.width-geometry.primary.width)<=1,'tourists retain a full-width touch area');
      assert(geometry.guestValue.x>=geometry.guestLabel.right-1,'tourist label and selected composition share a horizontal row');
-     assert(geometry.budget.height>=44&&geometry.budget.height<=56,'default budget is a compact secondary action');
-     assert(Math.abs(geometry.budgetLabel.y-geometry.budgetValue.y)<=1&&geometry.budgetValue.x>=geometry.budgetLabel.right-1&&geometry.budgetArrow.x>=geometry.budgetValue.right-1,'default budget label, value and arrow occupy one separate horizontal row');
-     assert(geometry.budget.y>=geometry.meal.bottom-1&&geometry.submit.y>=geometry.budget.bottom-1,'secondary budget stays after meal and before Find');
+     const {budget,meal,budgetLabel,budgetValue,budgetArrow,submit}=geometry;
+     assert(budget.height>=48&&budget.height<=64&&Math.abs(budget.height-meal.height)<=1,'compact secondary fields have equal heights');
+     assert(Math.abs(budget.x+budget.width-geometry.primary.right)<=1&&Math.abs(meal.x-geometry.primary.x)<=1,'secondary fields align with both edges of the primary trip controls');
+     assert(Math.abs(budgetLabel.x-budgetValue.x)<=1&&budgetValue.y>=budgetLabel.bottom-1&&budgetArrow.x>=Math.max(budgetLabel.right,budgetValue.right)-1,'budget value stays under its label, clear of the arrow');
+     assert(Math.abs(budget.y-meal.y)<=1&&budget.x>=meal.right+8&&submit.y>=budget.bottom+8,'meal and budget share the row above Find');
     }
     for(const selector of ['#search-form [data-action="guests"]','#quick-budget']){
      const control=page.locator(selector);await control.scrollIntoViewIfNeeded();

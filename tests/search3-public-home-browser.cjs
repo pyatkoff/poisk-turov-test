@@ -141,6 +141,9 @@ module.exports=async function publicHomeJourney({browser,origin,manifest,manifes
   const row={id,viewport,platform,historyCache,errors,consoleErrors,forbidden,network,navigations,documentCommits,handoffs,externalNavigations,stages:[],status:'running'};
   receipt.cases.push(row);save();
   const context=await owner.newContext({viewport,serviceWorkers:'block'}),page=await context.newPage();page.setDefaultTimeout(15000);
+  // Back/forward cache restores a live document without a new load event.
+  // Wait for the navigation, then verify the actual pageshow and destination.
+  const backOptions={waitUntil:historyCache?'commit':'load'};
   await context.addInitScript(({retained})=>{
    window.dataLayer=[];window.__homeDocumentId=Date.now()+'-'+Math.random();window.__homePageShows=[];
    addEventListener('pageshow',event=>window.__homePageShows.push({persisted:event.persisted}));
@@ -288,7 +291,7 @@ module.exports=async function publicHomeJourney({browser,origin,manifest,manifes
     assert.deepEqual(externalNavigations,[links[platform]]);assert.equal(handoffs.filter(call=>call.action==='handoff_create').length,1);
     assert.deepEqual(counts(transport,tv),{tv:1,anex:1});row.frozenObservation=observed;await capture('intercepted-navigation');
     const before=privateRequests(),contactCalls=handoffs.length;
-    await page.goBack();await page.waitForURL(url=>url.pathname==='/poisk-turov/');
+    await page.goBack(backOptions);await page.waitForURL(url=>url.pathname==='/poisk-turov/',backOptions);
     row.messengerBack=await backState(page);
     const warm=row.messengerBack.pageshow.at(-1).persisted;
     if(warm){
@@ -334,7 +337,7 @@ module.exports=async function publicHomeJourney({browser,origin,manifest,manifes
      assert.equal(await page.locator('#messenger-return').count(),0);
     }
    }else{
-    const beforeBack=privateRequests();await page.goBack();await readyHome(page);checkTrip(page.url(),7,false);
+    const beforeBack=privateRequests();await page.goBack(backOptions);await readyHome(page);checkTrip(page.url(),7,false);
     row.back=await backState(page);row.actualBFCacheRestored=row.back.pageshow.some(event=>event.persisted===true);
     row.back.reasonStatus=row.actualBFCacheRestored?'restored':row.back.notRestoredReasons?'reported-by-browser':'not-exposed-by-browser';
     if(row.actualBFCacheRestored)assert.equal(row.back.documentId,initialDocument,'BFCache retains the actual document');
@@ -349,7 +352,7 @@ module.exports=async function publicHomeJourney({browser,origin,manifest,manifes
     assert.equal(privateRequests(),beforeTripReload,'refresh never starts a search from HOME');
     await page.locator('#search-form [data-action="guests"]').click();await page.locator('[data-action="apply-guests"]').click();await idleModal(page);
     await submit(8,2);
-    const beforeCold=privateRequests();await page.goBack();await readyHome(page);
+    const beforeCold=privateRequests();await page.goBack(backOptions);await readyHome(page);
     const beforeReload=(await backState(page)).documentId;await page.reload();await readyHome(page);checkTrip(page.url(),8,false);
     row.coldReload=await backState(page);assert.notEqual(row.coldReload.documentId,beforeReload,'reload executes a fresh HOME document');
     assert.equal(privateRequests(),beforeCold,'cold HOME restores conditions without preparing suppliers');
