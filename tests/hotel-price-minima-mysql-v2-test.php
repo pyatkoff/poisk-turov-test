@@ -39,7 +39,7 @@ bad(fn()=>hpm2_commit($db,$c,$epoch+2,110,$ids,[106=>$mark(106,101,1)]));
 yes(hpm2_commit($db,$a,$epoch,100,$ids,$one)['state']==='superseded','old cannot replace');
 yes($db->query('SELECT generation_sha256 FROM hotel_price_minima_head_v2')->fetchColumn()===$b,'failed version left head intact');
 $db->exec("CREATE TABLE tour_price_observations (
-id BIGINT PRIMARY KEY, hotel_id BIGINT,departure_id INT, departure_date DATE,nights INT,adults INT,children_count INT,child_ages_signature VARCHAR(32),meal_id INT,room_id INT,room_type VARCHAR(32),operator_id INT,currency CHAR(3),tour_id VARCHAR(32),source VARCHAR(32),price DECIMAL(14,2),observed_at DATETIME,search_id VARCHAR(32) DEFAULT 's',country_id INT DEFAULT 1,fuel_charge DECIMAL(14,2) DEFAULT NULL)");
+id BIGINT PRIMARY KEY, hotel_id BIGINT,departure_id INT, departure_date DATE,nights INT,adults INT,children_count INT,child_ages_signature VARCHAR(32),meal_id INT,room_id INT,room_type VARCHAR(32),operator_id INT,currency CHAR(3),tour_id VARCHAR(32),source VARCHAR(32),price DECIMAL(14,2),observed_at DATETIME,search_id VARCHAR(32) DEFAULT 's',country_id INT DEFAULT 1,fuel_charge DECIMAL(14,2) DEFAULT NULL, KEY idx_price_segment(departure_id,hotel_id,nights,adults,children_count,meal_id,observed_at))");
 $cut=time()-10;$high=100;$departure=gmdate('Y-m-d',time()+8*86400);$from=gmdate('Y-m-d',time()+86400);$to=gmdate('Y-m-d',time()+20*86400);$stmt=$db->prepare("INSERT INTO tour_price_observations (id,hotel_id,departure_id,departure_date,nights,adults,children_count,child_ages_signature,meal_id,room_id,room_type,operator_id,currency,tour_id,source,price,observed_at) VALUES(?,106,1,?,7,2,0,'',2,?,'standard',1,'RUB',?,'scheduled_monitor',?,FROM_UNIXTIME(?))");
 foreach([[1,1,'t',100000,$cut-100],[2,1,'t',120000,$cut-30],[3,2,'r2',110000,$cut-50],[5,3,'future',1,$cut+1],[101,4,'late_commit',2,$cut-1]] as $r)$stmt->execute([$r[0],$departure,...array_slice($r,1)]);
 $q=$db->prepare(hpm2_receipt_offer_sql(1));$q->execute([106,1,$from,$to,$cut,$cut,$high]);
@@ -71,6 +71,23 @@ $readGroup=static function(array $group)use($db,$from,$to,$asOf,$bound):array{
 };
 $wide=$readGroup($scopeIds);$narrow=[];foreach(array_chunk($scopeIds,25) as $group)array_push($narrow,...$readGroup($group));
 yes($wide===$narrow&&count($wide)===4,'100 versus 25 group exact row parity');
+
+// Compare complete raw rank rows against the old plan on exactly the same
+// cutoff/high-water. Only per-statement clock/age fields can vary.
+$rawRank=static function(array $group,int $cutoff,int $high,bool $indexed)use($db,$from,$to):array{
+    $sql=$indexed?hpm2_receipt_offer_sql(count($group)):hpm2_receipt_offer_sql_unhinted(count($group));
+    $q=$db->prepare($sql);$q->execute([...$group,1,$from,$to,$cutoff,$cutoff,$high]);
+    $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+    foreach($rows as &$row)unset($row['observation_age_seconds'],$row['price_statement_epoch']);
+    unset($row);return $rows;
+};
+yes($rawRank($scopeIds,$asOf,$bound,true)===$rawRank($scopeIds,$asOf,$bound,false),'indexed 100-ID query exact full row parity');
+// Prove inclusive integer nights 5 and 14; 4 and 15 are still refused.
+$night=$db->prepare("INSERT INTO tour_price_observations SELECT ?,220,departure_id,departure_date,?,adults,children_count,child_ages_signature,meal_id,room_id,room_type,operator_id,currency,?,source,price,observed_at,search_id,country_id,fuel_charge FROM tour_price_observations WHERE id=2");
+foreach([[302,4,'night4'],[303,5,'night5'],[304,14,'night14'],[305,15,'night15']] as $v)$night->execute($v);
+$indexed=$rawRank([220],time(),305,true);$reference=$rawRank([220],time(),305,false);
+yes($indexed===$reference&&array_map('intval',array_column($indexed,'nights'))===[14,5],'night bounds and all raw fields are identical');
+
 
  // Exact source-snapshot regression: oldest cheapest saved row expires between
  // the snapshot cutoff and the common decision clock. Lower-priority fresh row

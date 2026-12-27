@@ -13,13 +13,28 @@ unset($hpmSource);
  * and its publication/offer-cache consumers. Add only a strict receipt cutoff
  * to the exact established eligibility expression, fail closed on drift.
  */
-function hpm2_receipt_offer_sql(int $count):string {
+function hpm2_receipt_offer_sql_unhinted(int $count):string {
     $source=v2_hmp_offer_sql($count);
     $prior="o.observed_at>DATE_SUB(NOW(),INTERVAL 36 HOUR) AND o.observed_at<=NOW()";
     $bound="o.observed_at>DATE_SUB(FROM_UNIXTIME(?),INTERVAL 36 HOUR) AND o.observed_at<=FROM_UNIXTIME(?) AND o.id<=?";
     if(substr_count($source,$prior)!==1 || substr_count($source,'?')!==$count+3)
         throw new RuntimeException('receipt_query_contract_changed');
     return str_replace($prior,$bound,$source);
+}
+/** Exact same ranking, predicates and receipt bounds; use the existing
+ * segment index whose last key is observed_at. nights is integer/TINYINT,
+ * so an explicit IN enumerates precisely the original inclusive integer range.
+ * The former plan chose destination-month on departure_id alone. */
+function hpm2_receipt_offer_sql(int $count):string {
+    $source=hpm2_receipt_offer_sql_unhinted($count);
+    $from='FROM tour_price_observations o WHERE';
+    $nights='o.nights BETWEEN 5 AND 14';
+    if(substr_count($source,$from)!==1 || substr_count($source,$nights)!==1)
+        throw new RuntimeException('receipt_query_contract_changed');
+    $sql=str_replace([$from,$nights],['FROM tour_price_observations o FORCE INDEX (idx_price_segment) WHERE',
+        'o.nights IN (5,6,7,8,9,10,11,12,13,14)'],$source);
+    if(substr_count($sql,'?')!==substr_count($source,'?'))throw new RuntimeException('receipt_query_contract_changed');
+    return $sql;
 }
 function hpm2_receipt_offer_args(array $scope,int $finishedEpoch,int $highWater):array {
     if($finishedEpoch<1 || $highWater<1 || $finishedEpoch>time())
