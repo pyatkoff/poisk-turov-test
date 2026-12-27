@@ -2329,6 +2329,14 @@ function revealCalendarMonth(revealSelection=false,preserveOpening=false){
  if(month){
   const tools=$('.date-choice-tools'),pinned=tools.offsetHeight&&getComputedStyle(tools).position==='sticky';
   body.scrollTop=Math.max(0,body.scrollTop+month.getBoundingClientRect().top-body.getBoundingClientRect().top-(pinned?tools.offsetHeight:0)-12);
+  // In the single-column short layout, the month heading alone can fill the viewport.
+  if(revealSelection&&!pinned){
+   const selected=month.querySelector(`[data-date="${dateDraft.from}"]:not(:disabled)`);
+   if(selected){
+    const overflow=selected.getBoundingClientRect().bottom-body.getBoundingClientRect().bottom;
+    if(overflow>0)body.scrollTop+=overflow+8;
+   }
+  }
  }
 }
 function calendarPriceInventory(hotelRows,observationRows,ctx=dateContext){

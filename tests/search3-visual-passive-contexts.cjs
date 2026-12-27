@@ -37,6 +37,7 @@ function observe(source,s){
   modalType:s.type||'offer',selectedOffer:s.noSelection?null:{key:'previous',raw:{}},savedSelection:null,inlineSearchPicker:null,
   hotels:[{id:7,photos:['p1']}],providerViews:new Map(s.noView?[]:[['o1',{...view,offer:s.rawMismatch?{...offer,raw:{identity:'old'}}:offer}]]),
   offerFromKey:call('offerFromKey',()=>s.noOffer?null:s.currentMismatch?{...offer,raw:{identity:'other'}}:offer),
+  getComputedStyle:()=>({position:s.mobile?'sticky':'static'}),
   innerWidth:s.mobile?390:1280,state:{search,selectedDate:s.selected?'2026-10-15':null,filters:{hotelId:7,resorts:[9],q:'old',meals:['AI'],stars:[5],min:50000,max:200000}},
   draft:{...search,country:s.changedCountry?'5':'4'},draftDestination:s.destination?{resorts:[12],hotelId:88}:null,
   dateContext:{source:s.fromResults?'results':'form',search},dateDraft:s.range||{from:'2026-10-14',to:'2026-10-16',phase:0},

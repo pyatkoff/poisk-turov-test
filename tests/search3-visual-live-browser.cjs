@@ -78,8 +78,9 @@ const editResultSearch=async(page,width)=>{
 };
 const localCivilDateJourney=async(browser,origin,base,evidence)=>{
  const records=[],instant=Date.parse('2026-10-18T22:30:00Z');
- for(const [width,height] of [[390,900],[568,320],[1280,900]]){
-  const transport=fixture(),errors=[],forbidden=[],context=await browser.newContext({viewport:{width,height},hasTouch:width===568,timezoneId:'Europe/Kaliningrad'}),page=await context.newPage();page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
+ for(const [width,height] of [[390,900],[520,320],[568,320],[1280,900]]){
+  const landscape=height===320;
+  const transport=fixture(),errors=[],forbidden=[],context=await browser.newContext({viewport:{width,height},hasTouch:landscape,timezoneId:'Europe/Kaliningrad'}),page=await context.newPage();page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
   try{
    await page.addInitScript(instant=>{const NativeDate=Date;window.Date=class extends NativeDate{constructor(...args){super(...(args.length?args:[instant]));}static now(){return instant;}};},instant);
    await page.route('**/*',async route=>{
@@ -107,7 +108,7 @@ const localCivilDateJourney=async(browser,origin,base,evidence)=>{
    await page.screenshot({path:path.join(evidence,`local-civil-date-form-${width}.png`)});
    await page.locator('#search-form [data-action="dates"]').click();await page.locator('#date-calendar').waitFor();if(width>760)await page.locator('[data-action="month-prev"]').click();
    const previous=page.locator('#date-calendar [data-date="2026-10-19"]'),minimum=page.locator('#date-calendar [data-date="2026-10-20"]');assert.equal(await previous.isDisabled(),true,'the local current day remains outside the tomorrow-based calendar');assert.equal(await minimum.isEnabled(),true,'the local next day is the first available departure');
-   if(width!==568)await minimum.scrollIntoViewIfNeeded();
+   if(!landscape)await minimum.scrollIntoViewIfNeeded();
    assert.match(await page.locator('.date-source').innerText(),/Цены из прошлых поисков · уточняются/,'saved calendar prices are explicitly distinguished from a current calculation');
    assert.equal(await page.locator('#modal').evaluate(el=>el.scrollWidth>el.clientWidth+1),false);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await page.screenshot({path:path.join(evidence,`local-civil-date-calendar-${width}.png`)});
    const tapRange=async()=>{
@@ -120,9 +121,9 @@ const localCivilDateJourney=async(browser,origin,base,evidence)=>{
     await day('03').tap();await day('05').tap();
     assert.match(await page.locator('[data-action="apply-dates"]').textContent(),/3–5 ноября/);
    };
-   if(width===568)await tapRange();
+   if(landscape)await tapRange();
    await page.locator('[data-action="close-modal"]').click();assert.equal(await page.locator('#dates-label').textContent(),label);assert.equal(page.url(),url,'inspecting/cancelling the calendar preserves the current URL');
-   if(width===568){
+   if(landscape){
     await page.waitForFunction(()=>history.scrollRestoration==='auto');
     await page.locator('#search-form [data-action="dates"]').tap();await tapRange();
     await page.locator('[data-action="apply-dates"]').tap();
@@ -131,7 +132,7 @@ const localCivilDateJourney=async(browser,origin,base,evidence)=>{
    const operations=transport.calls.filter(call=>/^(search(?:_.*)?|continue|tour|flights|quote(?:_.*)?|offer|lead(?:_.*)?)$/.test(call.action)||/api-anex-|api-andromeda-|quote|lead/.test(call.url));assert.deepEqual(operations,[],'default dates/calendar never submit a supplier search, quote, offer or lead operation');assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);records.push({width,height,timezone:'Europe/Kaliningrad',instant:'2026-10-18T22:30:00Z',initial,minimum:'2026-10-20',calendar_cancel_preserved:true,search_submits:0,quote_calls:0,supplier_HTTP:0,real_leads:0,physicalSafari:false});
   }finally{await context.close();}
  }
- fs.writeFileSync(path.join(evidence,'local-civil-date.json'),JSON.stringify({records,fictional_catalogues:true,supplier_HTTP:0,real_leads:0},null,2));console.log('PASS compiled local civil dates: midnight Kaliningrad390/1280 defaults, tomorrow boundary, landscape568x320 tap range, Cancel and Apply; no search submit/quote');
+ fs.writeFileSync(path.join(evidence,'local-civil-date.json'),JSON.stringify({records,fictional_catalogues:true,supplier_HTTP:0,real_leads:0},null,2));console.log('PASS compiled local civil dates: midnight Kaliningrad390/1280 defaults, tomorrow boundary, landscape520/568x320 tap range, Cancel and Apply; no search submit/quote');
 };
 const resultFilterViewportJourney=async(browser,origin,base,evidence)=>{
  const transport=fixture(),errors=[],forbidden=[],context=await browser.newContext({viewport:{width:390,height:900}}),page=await context.newPage(),records=[];transport.state.wideFacets=true;page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
