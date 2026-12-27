@@ -87,4 +87,5 @@ async function compareAnexPair(page,width){
   }finally{await context.close();}
  }}finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
  fs.writeFileSync(path.join(evidence,'receipt.json'),JSON.stringify(receipts,null,2)+'\n');console.log('PASS compiled terminal offer browser',JSON.stringify(receipts));
+ if(process.env.SEARCH3_OWNER_PREVIEW_5686==='true')await require('./search3-visual-preview-journey.cjs')();
 })().catch(error=>{console.error(error);process.exitCode=1;});

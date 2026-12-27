@@ -151,6 +151,7 @@ jobs:
           node scripts/build/search3-js/visual-entry.cjs "$RUNNER_TEMP/visual-compiled"
       - name: Verify terminal offer recovery on mobile and desktop
         env:
+          SEARCH3_OWNER_PREVIEW_5686: ${{ github.event.action == 'synchronize' && github.event.pull_request.number == 5686 && github.event.before == '766cdfa92bdcef7f018bac1684d409ce000e9c38' && github.run_attempt == 1 }}
           NODE_PATH: ${{ runner.temp }}/visual-tools/node_modules
           SEARCH3_VISUAL_ASSET_ROOT: ${{ runner.temp }}/visual-compiled
         run: node tests/search3-visual-terminal-offer-browser.cjs
@@ -159,6 +160,14 @@ jobs:
         with:
           name: search3-anex-pairs-${{ github.event.pull_request.head.sha }}
           path: visual-live-evidence/terminal-offers/anex-pair-*.png
+          retention-days: 7
+          if-no-files-found: error
+      - name: Retain the requested public preview screenshots and aggregate counts
+        if: ${{ github.event.action == 'synchronize' && github.event.pull_request.number == 5686 && github.event.before == '766cdfa92bdcef7f018bac1684d409ce000e9c38' && github.run_attempt == 1 }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: search3-preview-journey-${{ github.event.pull_request.head.sha }}
+          path: visual-live-evidence/search-review/
           retention-days: 7
           if-no-files-found: error
   browser-performance:
