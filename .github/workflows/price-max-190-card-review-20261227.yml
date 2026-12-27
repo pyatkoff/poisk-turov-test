@@ -1,0 +1,72 @@
+name: Review remaining MAX card copy and public cover samples
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-max-190-card-review-20261227.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  review:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '27b661684ac69e5b4296542c6d4fa8dd2a813153'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: max190-card-input-20261227
+          run-id: 52189683798
+          repository: pyatkoff/poisk-turov-test
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/max190-card-input
+      - uses: actions/download-artifact@v4
+        with:
+          name: max190-source-pack-20261227
+          run-id: 52188269615
+          repository: pyatkoff/poisk-turov-test
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/max190-source-pack
+      - name: Read only precise remaining copy from verified source package
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/max190-card-input/card-input.json" <<'PY'
+          import hashlib,json,pathlib,sys
+          p=pathlib.Path(sys.argv[1]);raw=p.read_bytes()
+          if hashlib.sha256(raw).hexdigest()!='258b5bdf138533219f8a22974d51e0bbef9f3aa433629e4941e73df5735f6ee2': raise SystemExit('input pin')
+          d=json.loads(raw);ids={793,2063,28564,39191,43513,63690,77986,111554,115740,132999,680,1670,26061,47496,54252,56063,58474,72203,83124}
+          out=[{'id':r['tvid'],'source_text':r['source_text'],'name':r['xml']['fields'].get('name')} for r in d['rows'] if r['tvid'] in ids]
+          if len(out)!=19:raise SystemExit('missing reviewed rows')
+          print('MAX190_REVIEW_COPY '+json.dumps(out,ensure_ascii=False,separators=(',',':')))
+          PY
+      - name: Build visual samples from exact public photos
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check --quiet --only-binary=:all: Pillow
+          python3 - "$RUNNER_TEMP/max190-card-input/card-input.json" "$RUNNER_TEMP/max190-source-pack" "$RUNNER_TEMP/max190-cover-review" <<'PY'
+          import base64,hashlib,json,pathlib,sys,PIL
+          from PIL import Image,ImageDraw
+          root=pathlib.Path(sys.argv[2]);out=pathlib.Path(sys.argv[3]);out.mkdir(mode=0o700)
+          data=pathlib.Path(sys.argv[1]).read_bytes()
+          if hashlib.sha256(data).hexdigest()!='258b5bdf138533219f8a22974d51e0bbef9f3aa433629e4941e73df5735f6ee2':raise SystemExit('input')
+          rows=json.loads(data)['rows'];groups=[rows[i:i+30] for i in range(0,len(rows),30)]
+          for i,group in enumerate(groups):
+              sheet=Image.new('RGB',(960,((len(group)+5)//6)*150),'white');draw=ImageDraw.Draw(sheet)
+              for k,r in enumerate(group):
+                  m=r['media'];p=root/m['file']
+                  if p.parent!=root or p.is_symlink() or hashlib.sha256(p.read_bytes()).hexdigest()!=m['sha256']:raise SystemExit('image pin')
+                  with Image.open(p) as im:
+                      im.thumbnail((156,130));x=(k%6)*160+(160-im.width)//2;y=(k//6)*150
+                      sheet.paste(im.convert('RGB'),(x,y));draw.text(((k%6)*160+3,y+132),str(r['tvid']),fill='black')
+              dest=out/f'sheet-{i}.jpg';sheet.save(dest,quality=62,optimize=True)
+              raw=dest.read_bytes()
+              if len(raw)<140000:print('MAX190_SHEET '+str(i)+' '+base64.b64encode(raw).decode())
+          print('MAX190_VISUAL '+json.dumps({'images':len(rows),'sheets':len(groups),'pillow':PIL.__version__}))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: max190-cover-review-20261227
+          path: ${{ runner.temp }}/max190-cover-review
+          retention-days: 7
+          if-no-files-found: error
