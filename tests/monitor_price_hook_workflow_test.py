@@ -128,7 +128,7 @@ class ExistingCollectorHook(unittest.TestCase):
             calls = (work / 'calls').read_text().splitlines()
             self.assertEqual(len(calls), 5)
             self.assertEqual((work / 'delays').read_text().splitlines()[-2:], ['0', '330'])
-            env['VERIFY_BUNDLE'] = 'ff52cd2f9e111674f2597c8c570df7a47788af252320304f996951032ad37ccc'
+            env['VERIFY_BUNDLE'] = 'ebac0ef69f6ae3b97cb340548751280d6476b6d3f100eef52a4be97d2032bc8e'
             self.assertEqual(run(), 0)
             self.assertIn(env['VERIFY_BUNDLE'], (work / 'calls').read_text().splitlines()[-1])
             env['VERIFY_BUNDLE'] = NativeWindowRouting.bundle
@@ -359,8 +359,8 @@ esac
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = 'ebac0ef69f6ae3b97cb340548751280d6476b6d3f100eef52a4be97d2032bc8e'
-        self.assertEqual(source.count('ref: e5aaeb3902ce8db774d674e1b73c073dc09064ac'), 2)
+        expected = '5fb0e2006aace883125f23b53592cab6a0375a60acf9fff33db325c1e852c778'
+        self.assertEqual(source.count('ref: 97753ada3f90d08bece31f23e577402a8706de5c'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -435,6 +435,7 @@ esac
             'b95fbd11fa3ff12ebc6d148a0695bf02e29ff9c9904606c0cceeed3d6f4d7064',
             'ff52cd2f9e111674f2597c8c570df7a47788af252320304f996951032ad37ccc',
             'ebac0ef69f6ae3b97cb340548751280d6476b6d3f100eef52a4be97d2032bc8e',
+            '5fb0e2006aace883125f23b53592cab6a0375a60acf9fff33db325c1e852c778',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -1314,7 +1315,7 @@ class NativeWindowRouting(unittest.TestCase):
     def test_native_minima_are_bound_and_cannot_recollect_or_publish(self):
         now = int(datetime.now(timezone.utc).timestamp())
         sha, grant = 'c' * 64, 'd' * 64
-        earlier = 'ff52cd2f9e111674f2597c8c570df7a47788af252320304f996951032ad37ccc'
+        earlier = 'ebac0ef69f6ae3b97cb340548751280d6476b6d3f100eef52a4be97d2032bc8e'
         doc = dict(workflow_sha=self.head, policy_sha256=grant, bundle_sha256=self.bundle,
                    receipt_sha256=self.receipt, snapshot_sha256=sha, records=1043,
                    offers=312, unread=10, calculation_ms=38909)
@@ -1426,7 +1427,7 @@ class NativeWindowRouting(unittest.TestCase):
 
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = 'ebac0ef69f6ae3b97cb340548751280d6476b6d3f100eef52a4be97d2032bc8e'
+    bundle = '5fb0e2006aace883125f23b53592cab6a0375a60acf9fff33db325c1e852c778'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -2545,6 +2546,9 @@ ssh() {
         self.assertIn(adaptive_pin, source)
         verify(False, recipe=source.replace(adaptive_pin, '0' * 64))
         verify(False, recipe=source.replace('offset < 2700', 'offset < 3600'))
+        verify(False, recipe=source.replace('5fb0e2006aace883125f23b53592cab6a0375a60acf9fff33db325c1e852c778', '0' * 64))
+        source = source.replace("'5fb0e2006aace883125f23b53592cab6a0375a60acf9fff33db325c1e852c778',", '')
+        verify(True, recipe=source)
         verify(False, recipe=source.replace('82a1cadeacc18aacfd8bba39b2f09dfbcec08a4c68f18d59295d0891bdb15f1a', '0' * 64))
         source = source.replace("    paths: ['.github/workflows/price-native-observer-2115.yml']\n  workflow_run:\n", "    paths: ['.github/workflows/price-native-observer-2115.yml']\n  # Independent clocks.\n  workflow_run:\n")
         source = source.replace('               "$GITHUB_ACTOR" = pyatkoff && "$GITHUB_TRIGGERING_ACTOR" = pyatkoff ]]\n            read -r origin finished < <(jq -er --arg head "$GITHUB_SHA" --arg repo "$repo" \'\n', '               "$GITHUB_ACTOR" = pyatkoff && "$GITHUB_TRIGGERING_ACTOR" = pyatkoff ]]\n            # Reject unapproved runs.\n            read -r origin finished < <(jq -er --arg head "$GITHUB_SHA" --arg repo "$repo" \'\n')
@@ -2968,7 +2972,7 @@ ssh() {
             self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = 'ff52cd2f9e111674f2597c8c570df7a47788af252320304f996951032ad37ccc'
+        prior = 'ebac0ef69f6ae3b97cb340548751280d6476b6d3f100eef52a4be97d2032bc8e'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)
