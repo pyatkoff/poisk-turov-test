@@ -17,6 +17,9 @@ import deliver_hotel_offers as delivery
 import anytour_data_bootstrap_scope as scope
 
 def sha(raw): return hashlib.sha256(raw).hexdigest()
+ADAPTIVE_APPROVED_REF='e922b6878ef4e818fdab72ebb373a1b54fe1cb80'
+def original(path):return subprocess.check_output(['git','show',ADAPTIVE_APPROVED_REF+':'+path],cwd=ROOT)
+RANK_PINS={'top500-price-adaptive-v1.php':'bb241fd793d1dcf676eef41ac7b2028b2924c112f7079641cf6d98679f96839f','top500-daily-collector-v1.php':'429ac708d5ae697965564d5eb2862fed46ecdfc84709832695577b552cb3060d'}
 
 class AdaptiveRelease(unittest.TestCase):
     def test_exact_scope_and_operator_admission(self):
@@ -43,11 +46,11 @@ class AdaptiveRelease(unittest.TestCase):
 
     def test_immutable_payload_and_no_pair_admission(self):
         self.assertEqual(scope.ADAPTIVE_BUNDLE,delivery.ADAPTIVE_BUNDLE)
-        self.assertEqual({name:sha((ROOT/'v2/data'/name).read_bytes()) for name in delivery.ADAPTIVE_PINS},delivery.ADAPTIVE_PINS)
+        self.assertEqual({name:sha(original('v2/data/'+name)) for name in delivery.ADAPTIVE_PINS},delivery.ADAPTIVE_PINS)
         self.assertEqual(sha(' '.join(delivery.ADAPTIVE_PINS.values()).encode()),delivery.ADAPTIVE_BUNDLE)
         def local(args,**kw):
             self.assertEqual(args[:2],['git','show'])
-            return (ROOT/args[2].split(':',1)[1]).read_bytes()
+            return original(args[2].split(':',1)[1])
         with patch.object(delivery,'run',side_effect=local):
             for mode in ('adaptive-install','adaptive-rollback'):
                 digest,packet=delivery.prepare(mode,'a'*40)
@@ -113,6 +116,7 @@ try{
                 b=('fixed:'+name).encode();(data/name).write_bytes(b);source=source.replace(pin,sha(b))
             for name,pin in old.items():source=source.replace(pin,sha(('old:'+name).encode()))
             for name,pin in delivery.ADAPTIVE_PINS.items():source=source.replace(pin,sha(('new:'+name).encode()))
+            for name,pin in RANK_PINS.items():source=source.replace(pin,sha(('rank:'+name).encode()))
             script=path/'observer.php';script.write_text("<?php\nconst DATA = "+repr(str(data))+";\n"+source+"\nverifyInstalledFiles();\n")
             def verify(ok):
                 result=subprocess.run(['php',str(script)],capture_output=True)
@@ -120,6 +124,12 @@ try{
             for name in old:(data/name).write_text('old:'+name)
             verify(True)
             for name in delivery.ADAPTIVE_PINS:(data/name).write_text('new:'+name)
+            verify(True)
+            for name in RANK_PINS:(data/name).write_text('rank:'+name)
+            verify(True)
+            for name in RANK_PINS:
+                (data/name).write_text('new:'+name);verify(False);(data/name).write_text('rank:'+name)
+            for name in RANK_PINS:(data/name).write_text('new:'+name)
             verify(True)
             for name in delivery.ADAPTIVE_PINS:
                 (data/name).write_text('drift');verify(False);(data/name).write_text('new:'+name)

@@ -418,6 +418,13 @@ class BootstrapScopeTest(unittest.TestCase):
         result=scope.choose_scope('push',sorted(scope.READY_FEED_CONTROL | {'scripts/deploy/install_hotel_monitor.php','tests/hotel_monitor_release_test.py','scripts/deploy/switch_hotel_coverage.php','scripts/deploy/switch_price_adaptive.php'}))
         self.assertEqual(result['mode'],'validate-only')
 
+    def test_rank_successor_requires_exact_validation_only_scope(self):
+        paths=sorted(scope.RANK_SUCCESSOR_RELEASE)
+        self.assertEqual(scope.choose_scope('push',paths)['mode'],'validate-only')
+        for other in (paths[:-1],paths+['v2/data/db-v1.php']):
+            with self.assertRaises(scope.ScopeError):scope.choose_scope('push',other)
+        with self.assertRaises(scope.ScopeError):scope.choose_scope('push',paths,paths[:1])
+
     def test_price_release_requires_exact_scope(self):
         paths = sorted(scope.PRICE_RELEASE)
         self.assertEqual(scope.choose_scope('push', paths)['mode'], 'price-collector')
