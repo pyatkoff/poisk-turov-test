@@ -20,7 +20,7 @@ function hcov_dependencies(string $data, string $private, int $uid): void {
     // The original monitor manifest is immutable. The live predecessor is checked by hcov_file.
     hm_check(HM_DEPS[HCOV_FILE]==='9e91315fb7dc9321895a20b0c9e3c910d4c3456cc4f583b09d1e8186bce1cfa5','collector_pin');
     foreach (HM_DEPS+HCOV_DEPS as $name=>$digest) {
-        if ($name!==HCOV_FILE) hm_check(hm_hash($data.'/'.$name)===$digest,'dependency_changed');
+        if ($name!==HCOV_FILE) hm_check(hm_dependency_matches($name,$digest,hm_hash($data.'/'.$name)),'dependency_changed');
     }
     hm_check(hm_hash(dirname($data).'/app/integrations/anex-search-mapping-registry.php')===HM_MATCH,'registry_changed');
     $marker=$private.'/monitor-active-v1';

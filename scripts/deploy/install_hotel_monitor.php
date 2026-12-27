@@ -36,8 +36,14 @@ function hm_lock(string $path) {
     return $fd;
 }
 
+/** Only the exact separately reviewed independent timer is compatible. */
+function hm_dependency_matches(string $name,string $expected,string $actual):bool {
+    return $actual===$expected || ($name==='hotel-price-timer-v1.php'
+        && $expected==='911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33'
+        && $actual==='0c37ae4ef5bc816923b9a09f4cbf990118427c1c3ec62d18f7e6a0689dd55e3a');
+}
 function hm_verify_deps(string $data): void {
-    foreach (HM_DEPS as $name=>$sha) hm_check(hm_hash($data.'/'.$name)===$sha,'dependency_changed');
+    foreach (HM_DEPS as $name=>$sha) hm_check(hm_dependency_matches($name,$sha,hm_hash($data.'/'.$name)),'dependency_changed');
     hm_check(hm_hash(dirname($data).'/app/integrations/anex-search-mapping-registry.php')===HM_MATCH,'registry_changed');
 }
 

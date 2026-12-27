@@ -405,6 +405,19 @@ class BootstrapScopeTest(unittest.TestCase):
                 with self.assertRaises(scope.ScopeError):
                     scope.inspect_scope('workflow_dispatch',{'inputs':invalid},head,repo)
 
+    def test_separate_price_timer_and_ready_feed_require_explicit_install(self):
+        for paths in (scope.INDEPENDENT_TIMER_RELEASE, scope.READY_FEED_FILES):
+            result=scope.choose_scope('push',sorted(paths))
+            self.assertEqual(result['mode'],'validate-only')
+            with self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push',sorted(paths | {'v2/data/db-v1.php'}))
+            with self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push',sorted(paths),[sorted(paths)[0]])
+        result=scope.choose_scope('push',sorted(scope.READY_FEED_FILES | scope.READY_FEED_CONTROL))
+        self.assertEqual(result['mode'],'validate-only')
+        result=scope.choose_scope('push',sorted(scope.READY_FEED_CONTROL | {'scripts/deploy/install_hotel_monitor.php','tests/hotel_monitor_release_test.py','scripts/deploy/switch_hotel_coverage.php','scripts/deploy/switch_price_adaptive.php'}))
+        self.assertEqual(result['mode'],'validate-only')
+
     def test_price_release_requires_exact_scope(self):
         paths = sorted(scope.PRICE_RELEASE)
         self.assertEqual(scope.choose_scope('push', paths)['mode'], 'price-collector')

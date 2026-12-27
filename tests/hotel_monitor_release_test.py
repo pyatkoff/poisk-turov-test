@@ -143,6 +143,12 @@ class MonitorRelease(unittest.TestCase):
         self.deliver(reason='dependency_changed')
         self.assertEqual(collector.read_bytes(),current)
 
+    def test_unreviewed_timer_stops_activation(self):
+        timer=self.data/'hotel-price-timer-v1.php'
+        before=timer.read_bytes()
+        timer.write_bytes(before+b'\n# fixture unreviewed timer\n')
+        self.deliver(reason='dependency_changed')
+
     def test_foreign_file_preserved(self):
         path=self.data/delivery.PLANNERS[0]
         path.write_bytes(b'foreign')

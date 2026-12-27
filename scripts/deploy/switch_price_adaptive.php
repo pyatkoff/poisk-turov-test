@@ -93,7 +93,7 @@ function hpa_transaction(array $entries,string $backup,int $uid,callable $prewri
 function hpa_dependencies(string $data,string $private,int $uid,bool $new):void {
     foreach(HM_DEPS+HCOV_DEPS as $name=>$digest){
         if(isset(HPA_OLD[$name]))continue;
-        hm_check(hm_hash($data.'/'.$name)===$digest,'adaptive_dependency_changed');
+        hm_check(hm_dependency_matches($name,$digest,hm_hash($data.'/'.$name)),'adaptive_dependency_changed');
     }
     hm_check(hm_hash(dirname($data).'/app/integrations/anex-search-mapping-registry.php')===HM_MATCH,'registry_changed');
     foreach(HPA_NEW as $name=>$digest){
