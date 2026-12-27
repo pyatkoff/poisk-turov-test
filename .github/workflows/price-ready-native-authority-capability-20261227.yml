@@ -1,0 +1,55 @@
+name: PRICE check configured native authority client
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-ready-native-authority-capability-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '0801d02493b585dfd5c3799e1344d503aa8b97f2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read only existing authenticated CLI capability
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          // Read only supported CLI status and exact public authority endpoints. Never retrieve or print credentials.
+          function run(array $cmd):array{$p=proc_open($cmd,[0=>['file','/dev/null','r'],1=>['pipe','w'],2=>['file','/dev/null','a']],$fds);if(!is_resource($p))return [127,''];$out=stream_get_contents($fds[1],262145);fclose($fds[1]);return [proc_close($p),is_string($out)?$out:''];}
+          $env=['/usr/bin/env','-u','GH_TOKEN','-u','GITHUB_TOKEN','-u','GH_ENTERPRISE_TOKEN','-u','GITHUB_ENTERPRISE_TOKEN','GH_PROMPT_DISABLED=1','GH_NO_UPDATE_NOTIFIER=1'];
+          [$status,$ignored]=run(array_merge($env,['gh','auth','status','--hostname','github.com']));
+          $out=['configured_cli'=>$status===0,'authenticated_authority_read'=>false,'rate_limit'=>null,'supplier_calls'=>0,'post_writes'=>0,'site_writes'=>0];
+          if($status===0){
+           [$code,$raw]=run(array_merge($env,['gh','api','--hostname','github.com','rate_limit','--jq','.resources.core | {limit,remaining,reset}']));
+           if($code===0){$x=json_decode($raw,true,8);if(is_array($x)&&is_int($x['limit']??null)&&is_int($x['remaining']??null)&&is_int($x['reset']??null))$out['rate_limit']=$x;}
+           [$a,$main]=run(array_merge($env,['gh','api','--hostname','github.com','repos/pyatkoff/poisk-turov-test/git/ref/heads/main','--jq','.object.sha']));
+           [$b,$owner]=run(array_merge($env,['gh','api','--hostname','github.com','repos/pyatkoff/max-search-bot/issues/comments/8109308982','--jq','[.id,.user.id,.user.login] | @json']));
+           $out['authenticated_authority_read']=$a===0&&preg_match('/\A[a-f0-9]{40}\s*\z/D',$main)===1&&$b===0&&json_decode($owner,true)===[8109308982,226193297,'pyatkoff'];
+          }
+          echo 'NATIVE_READY_AUTH_CAPABILITY '.json_encode($out,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";
+          AUDIT_PHP
