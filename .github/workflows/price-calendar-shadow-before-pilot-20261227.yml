@@ -1,0 +1,53 @@
+name: PRICE shadow route calendar before annual scout
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-calendar-shadow-before-pilot-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '9c4bf0b2b2c7442f257576f3762215233b311f4e'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read exact existing Search3 route calendar without search starts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import datetime as dt, json, time, urllib.parse, urllib.request, urllib.error, hashlib
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kw): return None
+          opener=urllib.request.build_opener(NoRedirect)
+          routes=[1,2,3,4,6,7,8,9,10,12,16,27,28,47,64]
+          first=dt.date(2026,12,28); last=dt.date(2027,12,27)
+          deadline=time.monotonic()+80
+          rows=[]
+          for country in routes:
+              at=dt.datetime.now(dt.timezone.utc).isoformat()
+              if time.monotonic()>=deadline:
+                  rows.append(dict(country=country,at=at,state='not_attempted'))
+                  continue
+              url='https://anytoour.ru/v2/api-v2.php?'+urllib.parse.urlencode(dict(action='dates',departureId=1,countryId=country))
+              try:
+                  with opener.open(urllib.request.Request(url,headers={'Accept':'application/json'}),timeout=4) as res:
+                      raw=res.read(100001)
+                      if res.status!=200 or len(raw)>100000: raise ValueError('response')
+                  vals=json.loads(raw)
+                  if not isinstance(vals,list) or len(vals)>1000: raise ValueError('shape')
+                  dates=set()
+                  for v in vals:
+                      if not isinstance(v,str) or len(v)!=10: raise ValueError('date_shape')
+                      date=dt.date.fromisoformat(v)
+                      if date.isoformat()!=v: raise ValueError('date')
+                      if first<=date<=last:dates.add(date)
+                  mask=''.join('1' if first+dt.timedelta(days=i) in dates else '0' for i in range(365))
+                  rows.append(dict(country=country,at=at,state='hint' if dates else 'empty_hint',dates=len(dates),windows=[mask[i:i+21].count('1') for i in range(0,365,21)],mask=mask,raw_sha256=hashlib.sha256(raw).hexdigest()))
+              except urllib.error.HTTPError as e:
+                  rows.append(dict(country=country,at=at,state='http_error',status=e.code))
+              except (ValueError,TypeError,TimeoutError,urllib.error.URLError,OSError):
+                  rows.append(dict(country=country,at=at,state='unknown'))
+              time.sleep(.15)
+          print('PRICE_CALENDAR_SHADOW '+json.dumps(dict(at=dt.datetime.now(dt.timezone.utc).isoformat(),departure_id=1,first=first.isoformat(),last=last.isoformat(),window_days=21,route_count=len(routes),hint_only=True,search_starts=0,continuations=0,actualizations=0,writes=0,rows=rows),separators=(',',':')))
+          PY
