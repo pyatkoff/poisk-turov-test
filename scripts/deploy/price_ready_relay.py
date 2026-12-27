@@ -15,10 +15,14 @@ REPO = "pyatkoff/poisk-turov-test"
 HOOK = "/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php"
 RECORDS = {
     "main": ("poisk-turov-test/git/ref/heads/main", ("object",)),
-    "handoff": ("max-search-bot/issues/comments/7336465222", ("user", "updated_at", "body")),
+    "handoff": ("max-search-bot/issues/comments/7336465222", ("id", "issue_url", "user", "updated_at", "body")),
 }
 PREFIX = "PRICE_AUTHORITY_REQUEST "
 READY = "PRICE_READY_POLICY "
+ROUTE_HANDOFF_ID = 7336465222
+READY_HANDOFF_ID = 8109308982
+AUTHORITY_ISSUE = "https://api.github.com/repos/pyatkoff/max-search-bot/issues/1142"
+ROUTE_PREFIXES = ("PRICE_NATIVE_FEED55 ", "PRICE_NATIVE_TELEGRAM ")
 
 
 class RejectRedirect(HTTPRedirectHandler):
@@ -67,9 +71,7 @@ def select_policy(record, now):
     return hashlib.sha256(lines[0].encode()).hexdigest()
 
 
-def read_record(name, token):
-    require(name in RECORDS, "READY_AUTHORITY_RESOURCE")
-    path, fields = RECORDS[name]
+def fetch_record(path, fields, token):
     request = Request("https://api.github.com/repos/pyatkoff/" + path,
                       headers={"Authorization": "Bearer " + token,
                                "Accept": "application/vnd.github+json",
@@ -78,13 +80,38 @@ def read_record(name, token):
         raw = response.read(1048577)
     require(len(raw) <= 1048576, "READY_AUTHORITY_SIZE")
     data = json.loads(raw)
-    value = {field: data[field] for field in fields}
-    if name == "handoff":
-        # Preserve every READY policy line so the receiver rejects duplicates,
-        # and the existing exact route grants; never forward native receipts.
-        value["body"] = "\n".join(line for line in value["body"].split("\n")
-                                  if line.startswith((READY, "PRICE_NATIVE_FEED55 ", "PRICE_NATIVE_TELEGRAM ")))
-    return value
+    return {field: data[field] for field in fields}
+
+
+def merge_handoff(route, policy):
+    # The legacy route handoff hit GitHub's 65,536-character limit. Never
+    # truncate or rewrite it. READY policy has its own exact owner comment.
+    for record, identity in ((route, ROUTE_HANDOFF_ID), (policy, READY_HANDOFF_ID)):
+        user = record.get("user") or {}
+        require(record.get("id") == identity and record.get("issue_url") == AUTHORITY_ISSUE
+                and user.get("login") == "pyatkoff" and user.get("id") == 226193297
+                and isinstance(record.get("body"), str), "READY_POLICY_OWNER")
+    old_lines = route["body"].split("\n")
+    policy_lines = policy["body"].split("\n")
+    # Reject ambiguous redirection: only the new comment can grant READY,
+    # only the original comment can grant the existing route scope.
+    require(not any(line.startswith(READY) for line in old_lines)
+            and not any(line.startswith(ROUTE_PREFIXES) for line in policy_lines),
+            "READY_POLICY_RESOURCE_CONFLICT")
+    return {"user": policy["user"], "updated_at": policy["updated_at"],
+            "body": "\n".join(
+                [line for line in old_lines if line.startswith(ROUTE_PREFIXES)]
+                + [line for line in policy_lines if line.startswith(READY)])}
+
+
+def read_record(name, token):
+    require(name in RECORDS, "READY_AUTHORITY_RESOURCE")
+    path, fields = RECORDS[name]
+    if name != "handoff":
+        return fetch_record(path, fields, token)
+    route = fetch_record(path, fields, token)
+    policy = fetch_record(f"max-search-bot/issues/comments/{READY_HANDOFF_ID}", fields, token)
+    return merge_handoff(route, policy)
 
 
 def remote_command(mode, head, policy=None, bundle=BUNDLE):

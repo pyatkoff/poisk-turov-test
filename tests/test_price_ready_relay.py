@@ -36,6 +36,26 @@ class ReadyRelayTests(unittest.TestCase):
             relay.select_policy({**self.record,"body":self.line+"\n"+self.line},self.now)
         with self.assertRaises(ValueError):
             relay.select_policy({**self.record,"user":{"login":"other","id":226193297}},self.now)
+    def test_separate_owner_policy_preserves_route_revocation(self):
+        route = {**self.record, "id":relay.ROUTE_HANDOFF_ID, "issue_url":relay.AUTHORITY_ISSUE,
+                 "updated_at":"2026-12-27T00:00:00Z",
+                 "body":"PRICE_NATIVE_FEED55 previous\nPRICE_NATIVE_TELEGRAM exact\nPRICE_NATIVE_POLICY ignored"}
+        policy = {**self.record, "id":relay.READY_HANDOFF_ID, "issue_url":relay.AUTHORITY_ISSUE,
+                  "updated_at":"2026-12-27T01:00:00Z", "body":self.line}
+        valid = relay.merge_handoff(route, policy)
+        self.assertEqual(relay.select_policy(valid,self.now),hashlib.sha256(self.line.encode()).hexdigest())
+        self.assertEqual(valid["body"],"PRICE_NATIVE_FEED55 previous\nPRICE_NATIVE_TELEGRAM exact\n"+self.line)
+        revoked=relay.merge_handoff({**route,"body":"PRICE_NATIVE_FEED55 previous"},policy)
+        self.assertNotIn("PRICE_NATIVE_TELEGRAM",revoked["body"])
+        inactive=relay.merge_handoff(route,{**policy,"body":self.line.replace('"active"','"inactive"')})
+        self.assertIsNone(relay.select_policy(inactive,self.now))
+        for bad_route,bad_policy in (({**route,"body":route["body"]+"\n"+self.line},policy),
+                (route,{**policy,"body":"PRICE_NATIVE_TELEGRAM forged\n"+self.line}),
+                (route,{**policy,"id":relay.ROUTE_HANDOFF_ID}),
+                ({**route,"user":{"login":"other","id":226193297}},policy),
+                (route,{**policy,"issue_url":"other"})):
+            with self.assertRaises(ValueError):
+                relay.merge_handoff(bad_route,bad_policy)
     def test_no_native_context(self):
         for mode in ("write","verify"):
             self.assertEqual(relay.validate_context(self.env,mode),self.head)
