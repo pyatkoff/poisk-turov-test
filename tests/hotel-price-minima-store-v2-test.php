@@ -24,3 +24,22 @@ yes(count(hpm2_scoped_roster($manifest,'all'))===1589);
 yes(!array_diff(hpm2_scoped_roster($manifest,'base+feed55'),hpm2_scoped_roster($manifest,'all')));
 bad(fn()=>hpm2_scoped_roster($manifest,'other'));
 echo "15 materialized-vitrine row and roster checks passed\n";
+
+$now=1798364048;
+$ranked=static function(int $price,int $expiry,int $hotel=106):array{
+    return ['tourvisorHotelId'=>$hotel,'recordId'=>hash('sha256',(string)$price),
+        'price'=>$price,'observationId'=>(string)$price,'roomType'=>'standard','expiresAt'=>gmdate('Y-m-d\\TH:i:s\\Z',$expiry)];
+};
+$cheap=$ranked(292079,$now-81);$next=$ranked(294332,$now+900);$third=$ranked(296188,$now+900);
+yes(hpm2_select_unexpired_minimum([$cheap,$next,$third],106,$now)===$next);
+$cheap2=$ranked(195788,$now-3);$cheap3=$ranked(197453,$now-3);$third2=$ranked(200258,$now+900);
+yes(hpm2_select_unexpired_minimum([$cheap2,$cheap3,$third2],106,$now)===$third2);
+yes(hpm2_select_unexpired_minimum([$cheap,$next,$third],106,$now-82)===$cheap);
+yes(hpm2_select_unexpired_minimum([$cheap2,$cheap3],106,$now)===null);
+yes(hpm2_select_unexpired_minimum([$ranked(100000,$now),$next],106,$now)===$next);
+yes(hpm2_select_unexpired_minimum([$cheap,array_replace($next,['roomType'=>'']),$third],106,$now)===null);
+yes(hpm2_select_unexpired_minimum([array_replace($cheap,['expiresAt'=>'invalid']),$next],106,$now)===null);
+yes(hpm2_select_unexpired_minimum([$cheap,$ranked(294332,$now+900,109)],106,$now)===null);
+yes(hpm2_select_unexpired_minimum([$cheap,$ranked(291000,$now+900)],106,$now)===null);
+yes(hpm2_select_unexpired_minimum([],106,$now)===null);
+echo "10 expiry-bound ranked minimum checks passed\n";
