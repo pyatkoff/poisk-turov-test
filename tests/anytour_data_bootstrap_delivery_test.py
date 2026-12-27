@@ -397,6 +397,18 @@ class BootstrapScopeTest(unittest.TestCase):
         with self.assertRaises(scope.ScopeError):
             scope.choose_scope('push',paths,['.github/workflows/price-ready-independent.yml'])
 
+    def test_single_ready_reader_requires_exact_reviewed_install(self):
+        changed = sorted(scope.READY_SINGLE_READER_RELEASE)
+        result = scope.choose_scope('push', changed)
+        self.assertEqual(result['mode'], 'validate-only')
+        self.assertEqual(result['reason'], 'single_ready_reader_requires_reviewed_install')
+        for mixed in (changed + ['v2/data/db-v1.php'], changed + ['v2/data/schema-v1.sql'],
+                      sorted(scope.READY_SINGLE_READER_FILES), changed[1:]):
+            with self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push', mixed)
+        with self.assertRaises(scope.ScopeError):
+            scope.choose_scope('push', changed, ['v2/data/hotel-offers-ready-single-read-v1.php'])
+
     def test_stable_ready_reader_requires_exact_reviewed_install(self):
         changed = sorted(scope.READY_READER_SPLIT_RELEASE)
         result = scope.choose_scope('push', changed)
