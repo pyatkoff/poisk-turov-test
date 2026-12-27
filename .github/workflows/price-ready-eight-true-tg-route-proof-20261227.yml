@@ -1,0 +1,58 @@
+name: PRICE locate true Telegram posts for eight misbound hotels
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-ready-eight-true-tg-route-proof-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '07634f13338f26504baff560a9cadfff912f76e5'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - name: Read only specific current Telegram hotel identities
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          cat > "$RUNNER_TEMP/body.php" <<'PENDING_BODY'
+          <?php
+          declare(strict_types=1);
+          try{
+           $root='/var/www/anytoour/data/www/app.anytoour.ru';
+           if(realpath($root)!==$root||!chdir($root))throw new RuntimeException('runtime');
+           $out=[];$code=0;exec('GIT_OPTIONAL_LOCKS=0 git rev-parse HEAD',$out,$code);if($code!==0||($out[0]??null)!=='b25cbd2d87c8026a91e586c42cef2ae39bd6e295')throw new RuntimeException('app_changed');
+           ob_start();try{require_once $root.'/config.php';foreach(['services/ChannelPostRuntime.php','services/ChannelPostAdminService.php','services/ChannelPostEntryService.php','integrations/ChannelPostApiTransport.php','services/ChannelPostButtonTransport.php'] as $file)require_once $root.'/'.$file;$db=ConversationDb::connection();}finally{ob_end_clean();}
+           $registry=new ChannelPostRegistryService($db);
+           $targets=[228=>'carina beach resort',516=>'uni sharm aqua park',877=>'heritage village resort',1554=>'the marmara antalya',1654=>'baia bodrum',2077=>'westin siray bay resort',3726=>'evripidis hotel',3737=>'olea garden'];
+           $query=$db->prepare("SELECT p.id FROM post_publications p JOIN post_versions v ON v.id=p.current_version_id AND v.publication_id=p.id WHERE p.post_channel_id IN (6,10) AND (LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.title')),'')) LIKE ? OR LOWER(SUBSTRING_INDEX(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.text')),''),CHAR(10),1)) LIKE ? OR JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.tourvisor_hotel_id'))=? OR JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.tourvisor_id'))=?) ORDER BY p.id LIMIT 21");
+           $result=[];foreach($targets as $tv=>$needle){$query->execute(['%'.$needle.'%','%'.$needle.'%',(string)$tv,(string)$tv]);$ids=$query->fetchAll(PDO::FETCH_COLUMN);$matches=[];
+            foreach($ids as $id){$p=$registry->publication((int)$id);if(!is_array($p))continue;$s=$p['snapshot']??[];$m=$s['metadata']??[];$title=explode("\n",(string)($s['text']??''),2)[0];$url=(string)($s['post_url']??'');
+             $matches[]=['publication_id'=>(int)$id,'version_id'=>(int)($p['version_id']??0),'state'=>$p['state']??null,'platform_match'=>($p['platform']??null)==='telegram','project_match'=>($p['project_key']??null)==='anytour','url'=>preg_match('~^https://t[.]me/(anytour|any_toour)/[1-9][0-9]*$~D',$url)?$url:null,'title_match'=>str_contains(mb_strtolower($title),$needle),'title'=>mb_substr($title,0,180),'hotel_catalog_id'=>$m['hotel_catalog_id']??null,'tourvisor_hotel_id'=>$m['tourvisor_hotel_id']??$m['tourvisor_id']??null,'attachment_count'=>count($s['attachments']??[])];
+            }$result[$tv]=['matched'=>count($ids),'bounded'=>count($ids)<=20,'rows'=>$matches];}
+           echo 'PRICE_TRUE_TG_ROUTE_PROOF '.json_encode(['at'=>gmdate('c'),'rows'=>$result,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_TRUE_ROUTE_PROOF_REFUSED\n");exit(2);}
+          PENDING_BODY
+          php -l "$RUNNER_TEMP/body.php"
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/body.php"
