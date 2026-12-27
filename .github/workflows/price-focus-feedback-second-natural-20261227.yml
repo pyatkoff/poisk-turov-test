@@ -1,0 +1,53 @@
+name: PRICE read natural independent annual evidence clock
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-focus-feedback-second-natural-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '3074918edab42101ce20e3686e9b5896059b31e8'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read natural evidence snapshot and matching worker receipt
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          try{
+           $root='/var/www/anytoour/data/hotel-price-monitor';$code=$root.'/annual-signal-release-v1';need(hash_file('sha256',$code.'/.installed.sha256')==='3f98be7b422740bebf82c27915130ea35de1d23d37693478b0b3436d2f079a1a','manifest');
+           $out=[];$rc=0;exec('/usr/bin/env LC_ALL=C crontab -l 2>/dev/null',$out,$rc);need($rc===0&&count($out)===24&&hash('sha256',implode("\n",$out)."\n")==='4b3e0d920c3ba386dc103329432ca5b22d7f9d928de4fccf1449b4e4bf161d5a','clock_pin');
+           $file=$root.'/annual-focus-signals-v1.json';need(realpath($file)===$file&&!is_link($file)&&(fileperms($file)&0777)===0600,'snapshot');$bytes=file_get_contents($file,false,null,0,524289);need(strlen($bytes)<=524288,'size');$x=json_decode($bytes,true,32,JSON_THROW_ON_ERROR);
+           need(($x['plan_sha256']??null)==='0112631aa1b0438a0294122ea8a44e319be843d781faf7bb574d7835ff791585'&&strtotime($x['as_of']??'')>=strtotime('2026-12-27T15:22:00Z')&&strtotime($x['expires_at']??'')>time(),'natural_not_ready');
+           $log=$root.'/annual-signal.log';need(realpath($log)===$log&&!is_link($log)&&is_file($log),'log');$f=fopen($log,'rb');$size=fstat($f)['size'];if($size>65536)fseek($f,$size-65536);$tail=stream_get_contents($f,65536);fclose($f);$match=null;
+           foreach(explode("\n",$tail) as $line)if(str_starts_with($line,'PRICE_ANNUAL_SIGNAL_READY ')){$j=json_decode(substr($line,strlen('PRICE_ANNUAL_SIGNAL_READY ')),true,16);if(($j['snapshot_sha256']??null)===hash('sha256',$bytes))$match=$j;}
+           need(is_array($match),'natural_receipt_mismatch');echo 'PRICE_FOCUS_FEEDBACK_NATURAL '.json_encode(['at'=>gmdate('c'),'worker'=>$match,'candidates'=>$x['candidates'],'source_complete'=>$x['source_complete'],'heldout'=>$x['heldout'],'focus_feedback'=>$x['focus_feedback']??null,'cron_exact'=>true,'supplier_calls'=>0,'writes'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_ANNUAL_EVIDENCE_NATURAL_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
+
