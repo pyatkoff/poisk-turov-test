@@ -994,9 +994,9 @@ try {
             // Persist them now, but do not label the target complete or empty.
             $rows=top500_daily_fetch_results($searchId);
             if(!$complete)$partial++;
-            $gapWanted=array_intersect_key($catalogueGaps,array_flip($target['hotel_ids']??[]));
+            $gapWanted=array_intersect_key($catalogueGaps??[],array_flip($target['hotel_ids']??[]));
             $gapAudit=null;$singleAudit=null;
-            if($gapWanted&&count($gapAttemptEvidence)<100&&$target['departure_id']===1&&$target['criterion']==='hotel_batch'){
+            if($gapWanted&&count($gapAttemptEvidence??[])<100&&$target['departure_id']===1&&$target['criterion']==='hotel_batch'){
                 $gapAudit=['key'=>$target['target_key'],'search_id'=>$searchId,'country_id'=>$target['country_id'],'from'=>$target['date_from'],'to'=>$target['date_to'],'requested_gap_ids'=>array_map('intval',array_keys($gapWanted)),'raw_hotel_rows'=>count($rows),'raw_returned_gap_ids'=>top500_gap_returned_ids($rows,$gapWanted),'complete'=>$complete];
                 if(str_starts_with($target['target_key'],'single:'))$singleAudit=[];
             }
