@@ -24,3 +24,4 @@ jobs:
           php test-annual-signal-core.php
           php test-annual-signal-cache.php
           php test-calendar-refresh.php
+          php test-feedback-core.php
