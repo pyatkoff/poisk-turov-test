@@ -119,6 +119,7 @@ try{
             for name,pin in RANK_PINS.items():source=source.replace(pin,sha(('rank:'+name).encode()))
             source=source.replace('eb081816522131ecf5622537640bd349b29f3c1779091163a793f5ae250a8796',sha(b'single:top500-daily-collector-v1.php'))
             source=source.replace('fb3643a57bef78dfc921900abf2267646f62c0640f2dd3f1c23f8b29ce689573',sha(b'yield:top500-daily-collector-v1.php'))
+            source=source.replace('f4b72414a7d7026417f10b7b4ef739706a81e1610d168efc4868abf99fe7dcfa',sha(b'scout:top500-daily-collector-v1.php'))
             script=path/'observer.php';script.write_text("<?php\nconst DATA = "+repr(str(data))+";\n"+source+"\nverifyInstalledFiles();\n")
             def verify(ok):
                 result=subprocess.run(['php',str(script)],capture_output=True)
@@ -130,6 +131,10 @@ try{
             for name in RANK_PINS:(data/name).write_text('rank:'+name)
             verify(True)
             (data/'top500-daily-collector-v1.php').write_text('single:top500-daily-collector-v1.php');verify(True)
+            (data/'top500-daily-collector-v1.php').write_text('yield:top500-daily-collector-v1.php');verify(True)
+            (data/'top500-daily-collector-v1.php').write_text('scout:top500-daily-collector-v1.php');verify(True)
+            (data/'top500-price-adaptive-v1.php').write_text('new:top500-price-adaptive-v1.php');verify(False)
+            (data/'top500-price-adaptive-v1.php').write_text('rank:top500-price-adaptive-v1.php')
             (data/'top500-daily-collector-v1.php').write_text('yield:top500-daily-collector-v1.php');verify(True)
             (data/'top500-price-adaptive-v1.php').write_text('new:top500-price-adaptive-v1.php');verify(False)
             (data/'top500-price-adaptive-v1.php').write_text('rank:top500-price-adaptive-v1.php')
