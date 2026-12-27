@@ -242,7 +242,8 @@ const server=http.createServer((req,res)=>{
      await page.evaluate(()=>scrollTo({top:0,behavior:'instant'}));await capture('results-calendar');
      const profile=page.locator('#hotel-900001 h3 [data-action="hotel-details"]');await profile.scrollIntoViewIfNeeded();
      const anchor=await profile.evaluate(el=>({cardTop:el.closest('.hotel-card').getBoundingClientRect().top,scrollY}));
-     await profile.click();const choose=page.locator('[data-action="select-hotel-offer"][data-key="demo-flight-24"]');await choose.waitFor();
+     await profile.click();const choose=page.locator('.room-offer-choice [data-action="select-hotel-offer"][data-key="demo-flight-24"]');await choose.waitFor();
+     assert.equal(await choose.getAttribute("aria-pressed"),"false","sole family offer requires a choice");
      await reachable(choose,'family exact room selection');await capture('hotel-room');await choose.click();
      await contact().waitFor();await total(186400);assert.equal(await page.locator('[data-action="start-lead"]').count(),0,'room footer reaches contacts without an intermediate tour action');
      await party('.application-review-card');assert.match(await page.locator('.application-summary .application-flight-overview').textContent(),/Рейс уточнит менеджер/);await total(186400);await capture('contact-manager');
@@ -310,12 +311,31 @@ const server=http.createServer((req,res)=>{
    }
    if(width===430||width===1280){
     const snapshot=new URL(base+'visual-search/', 'http://127.0.0.1:'+server.address().port);
+    snapshot.search='scenario=snapshot&searched=1&hotels=4496';
+    await page.goto(snapshot.href);
+    await page.locator('#hotel-4496').waitFor();
+    await page.locator('#hotel-4496').evaluate(node=>node.scrollIntoView({block:'center',behavior:'instant'}));
+    await page.locator('#compact-details').waitFor();
+    const compact=await page.locator('#compact-details').evaluate(node=>({
+     full:document.documentElement.scrollWidth,viewport:document.documentElement.clientWidth,right:node.getBoundingClientRect().right
+    }));
+    assert(compact.full<=compact.viewport+1&&compact.right<=compact.viewport+1,'long hotel name and search dates fit the viewport');
+    await page.locator('#hotel-4496 h3 [data-action="hotel-details"]').click();
+    await page.locator('.hotel-section-nav [data-target="hotel-rooms-heading"]').click();
+    const sole=page.locator('.room-offer-choice [data-action="select-hotel-offer"]');
+    assert.equal(await sole.getAttribute('aria-pressed'),'false');
+    assert.equal(await sole.innerText(),'Смотреть тур');
+    assert.match(await page.locator('.hotel-room-price>strong').innerText(),/243\s*950/);
     snapshot.search='scenario=snapshot&searched=1&hotels=2618';
     await page.goto(snapshot.href);
     await page.locator('#hotel-2618 [data-card-entry]').click();
     const rooms=page.locator('.hotel-room-card');
     await rooms.first().waitFor();
     assert.equal(await rooms.count(),2);
+    const comparison=page.locator('.hotel-room-section');
+    assert.equal(await comparison.locator('time[datetime="2026-10-07"]').count(),1);
+    assert.equal((await comparison.innerText()).match(/цена требует проверки/g)?.length,1);
+    assert.doesNotMatch(await comparison.innerText(),/Даты вылета|Ваш выбранный тур/);
     for(const [name,amount] of [['standard room without balcony',138444],['standard room with balcony',139979]]){
      const room=rooms.filter({has:page.getByRole('heading',{name,exact:true})});
      const action=room.locator('[data-action="select-hotel-offer"]');

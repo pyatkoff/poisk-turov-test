@@ -7,6 +7,7 @@ const appSource=fs.readFileSync(__dirname+'/../v2/visual-search/app.js','utf8');
 const panelSource=fs.readFileSync(__dirname+'/../v2/visual-search/filter-panel-v1.js','utf8');
 let source=appSource+'\n'+panelSource;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const {mealFilterLabel,mealFieldText}=vm.runInNewContext(appSource.slice(appSource.indexOf('const mealLabel='),appSource.indexOf('const matchesMeal='))+'({mealFilterLabel,mealFieldText})',{data:{}});
 const declarationCache=new Map();
 function functions(source,names){let declarations=declarationCache.get(source);if(!declarations){const selected=[];function walk(node){if(!node||typeof node!=='object')return;if(node.type==='FunctionDeclaration'&&node.id?.name)selected.push(node);for(const value of Object.values(node))if(Array.isArray(value))value.forEach(walk);else if(value&&typeof value==='object')walk(value);}walk(acorn.parse(source,{ecmaVersion:'latest'}));declarations=selected;declarationCache.set(source,declarations);}return declarations.filter(n=>names.includes(n.id.name)).map(n=>source.slice(n.start,n.end)).join('\n');}
 function context(c){
@@ -182,7 +183,7 @@ console.log(`PASS filter/destination presentation: ${actual.length} original DOM
 }
 {
  const c=environment('<div id="host">'+['','AI','BB'].map(value=>'<label class="meal-option"><input value="'+value+'"><span class="meal-hotel-count">99</span></label>').join('')+'<p id="meal-no-match"></p><p id="meal-selection-status"></p><strong id="meal-result-preview"></strong></div>');let current={filters:{meals:['AI']}},selectedCount=7,scalarCalls=0;
- Object.assign(c,{mealDraft:['AI'],state:{search:{}},responseFor:()=>({phase:'complete'}),mealPreviewModel:()=>current,countFacetOptions:(model,group,values,selectedInventory)=>{selectedInventory.count=selectedCount;return new Map(values.map(value=>[value,value==='AI'?3:0]));},countMatchingHotels:model=>{scalarCalls++;return model.filters.meals.length?5:9;},hotelCountText:n=>n+' отелей'});
+ Object.assign(c,{mealFilterLabel,mealDraft:['AI'],state:{search:{}},responseFor:()=>({phase:'complete'}),mealPreviewModel:()=>current,countFacetOptions:(model,group,values,selectedInventory)=>{selectedInventory.count=selectedCount;return new Map(values.map(value=>[value,value==='AI'?3:0]));},countMatchingHotels:model=>{scalarCalls++;return model.filters.meals.length?5:9;},hotelCountText:n=>n+' отелей'});
  context(c);vm.runInContext(functions(source,['updateMealCounts','updateMealPicker']),c);assert.equal(c.updateMealCounts(),7,'meal inventory exposes selected-model count');
  assert.deepEqual(c.$$('.meal-hotel-count').map(span=>span.textContent),['9','3','0'],'any/known/unavailable meal counts');
  c.updateMealPicker(selectedCount);assert.equal(scalarCalls,1,'same-call picker consumes the selected inventory; only any-meal count stays scalar');assert.equal(c.$('#meal-result-preview').textContent,'7 отелей · по загруженной выдаче');
@@ -196,7 +197,7 @@ console.log(`PASS filter/destination presentation: ${actual.length} original DOM
 {
  const labels={AI:'Всё включено',UAI:'Ультра всё включено',BB:'Завтраки',HB:'Полупансион',FB:'Полный пансион',RO:'Без питания'};
  const c=environment('<dialog id="modal"><div id="modal-body"></div><div id="modal-footer"></div></dialog>');
- Object.assign(c,{mealNames:Object.fromEntries(Object.values(labels).map(label=>[label,label])),
+ Object.assign(c,{mealFilterLabel,mealNames:Object.fromEntries(Object.values(labels).map(label=>[label,label])),
   pickerFilters:()=>({meals:['Завтраки']}),boundedHistoryStrings:()=>null,boundedHistoryText:()=>'',mealPreviewModel:()=>null,
   compareMealLabels:(a,b)=>a.localeCompare(b,'ru'),showModal:(_type,_title,_kicker,body)=>{c.$('#modal-body').innerHTML=body;}});
  context(c);vm.runInContext(functions(source,['openMeals','updateMealCounts','updateMealPicker']),c);
@@ -212,6 +213,15 @@ console.log(`PASS filter/destination presentation: ${actual.length} original DOM
  assert.deepEqual(matches('неизвестный код'),[]);assert.equal(c.$('#meal-no-match').hidden,false);
  assert.equal(matches('').length,6);assert.equal(c.$('#meal-no-match').hidden,true);
  assert.deepEqual(c.$$('.meal-option input:checked').map(input=>input.value),['Завтраки'],'search preserves the active selection');
+ c.mealNames['On Request']='On Request';
+ c.pickerFilters=()=>({meals:['On Request']});
+ c.openMeals();
+ assert.deepEqual(matches('уточняется'),['On Request'],'search matches the visible Russian meal label');
+ assert.equal(c.$('.meal-option input:checked').value,'On Request');
+ assert.equal(c.$('#meal-selection-status').textContent,'Питание уточняется');
+ assert.doesNotMatch(c.$('#modal').textContent,/on request/i);
+ assert.equal(mealFieldText(['On Request']),'Уточняется');
+ assert.equal(mealFieldText(['Завтраки','Upon Request']),'Завтраки · Upon Request');
  c.dom.window.close();
 }
 {
@@ -379,9 +389,14 @@ console.log('PASS filter root reconciliation: unchanged roots/descendants retain
  const filters={q:'',min:0,max:null,stars:[],meals:[],resorts:[],operators:[],amenities:[],rating:false};
  Object.assign(c,{window:{},MutationObserver:c.dom.window.MutationObserver,state:{search:{country:'4'},hasSearched:true},data:{scenario:'fixture'},hotels:[{country:'4',stars:2}],filterDraft:null,innerWidth:390,
   editingFilterModel:()=>c.filterDraft||{filters},currentFilterBudgetEdit:()=>null,readBudgetFields:()=>({valid:true}),budgetLabel:()=> 'Без лимита',countMatchingHotels:()=>1,countFacetOptions:(model,group,values)=>new Map(values.map(value=>[value,1])),amenityNames:new Map(),searchKey:()=> 'scope',budgetScale:()=>100000,mealNames:{},ratingValue:()=>null,hotelPlaces:()=>[],operators:Array.from({length:8},(_,i)=>'Оператор '+i),syncFilterResetState:()=>{},showFilterBudgetValidity:()=>{}});
- context(c);vm.runInContext(functions(appSource,['compareMealLabels']),c);vm.runInContext(panelSource,c);const panel=c.window.AnyTourFilterPanelV1.create(c);
+ Object.assign(c,{mealFilterLabel,mealNames:{'On Request':'On Request'}});
+ context(c);vm.runInContext(functions(appSource,['compareMealLabels','filterChipData']),c);vm.runInContext(panelSource,c);const panel=c.window.AnyTourFilterPanelV1.create(c);
  c.countFacetOptions=(model,group,values,selection)=>{if(selection)selection.count=model.filters.q?0:1;return new Map(values.map(value=>[value,1]));};
  assert.equal(panel.renderFilters(),undefined,'desktop render does not calculate a draft count');assert.deepEqual(c.$$('.star-options button').map(b=>b.dataset.value),['0','3','4','5']);
+ assert.equal(c.$('.filter-meals [value="On Request"]+span').textContent,'Питание уточняется');
+ const [chip]=c.filterChipData({filters:{...filters,meals:['On Request'],flight:[]}});
+ assert.equal(chip.value,'On Request');
+ assert.equal(chip.label,'Питание уточняется');
  c.hotels=[{country:'4',stars:5}];panel.renderFilters();assert.deepEqual(c.$$('.star-options button').map(b=>b.dataset.value),['0','3','4','5'],'replacement hotel inventory is read by the retained owner');
  c.filterDraft={filters:{...filters,q:'Новый запрос',stars:[5]}};assert.equal(panel.renderFilters(),0,'the rendered draft returns the selected count from the grouped canonical pass');assert.equal(c.$('#hotel-query').value,'Новый запрос','replacement draft reaches presentation');
  const input=c.$('[data-facet-search="operators"]');input.value='Оператор 7';input.dispatchEvent(new c.dom.window.Event('input',{bubbles:true}));assert.equal(panel.facetQueries.get('operators'),'Оператор 7','real owner input listener records the query');

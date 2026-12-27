@@ -11,7 +11,11 @@ function offerRefinementLabel(field,value){return field==='departure'?dateText(v
 function renderOfferRefinements(all){
  const host=$('#offer-local-selected');
  host.hidden=!offerRefinementFields.some(field=>offerView[field]);
- host.innerHTML=offerRefinementFields.filter(field=>offerView[field]).map(field=>`<button type="button" class="active-filter" data-action="remove-offer-filter" data-field="${field}" aria-label="Убрать условие: ${offerRefinementLabels[field]} — ${esc(offerRefinementLabel(field,offerView[field]))}"><span>${offerRefinementLabels[field]}: ${esc(offerRefinementLabel(field,offerView[field]))}</span>${icon('x')}</button>`).join('');
+ host.innerHTML=offerRefinementFields.filter(field=>offerView[field]).map(field=>{
+  const label=offerRefinementLabels[field],value=offerRefinementLabel(field,offerView[field]);
+  const text=separator=>esc(value===label+' уточняется'?value:label+separator+value);
+  return `<button type="button" class="active-filter" data-action="remove-offer-filter" data-field="${field}" aria-label="Убрать условие: ${text(' — ')}"><span>${text(': ')}</span>${icon('x')}</button>`;
+ }).join('');
  const visibleFields=[];
  for(const field of offerRefinementFields){
   const select=$('#offer-'+field);
@@ -103,7 +107,8 @@ function renderOfferList(reset=false,inventory=offerListInventory(),reuseRows=fa
  if(reset){offerView.open=groups.length===1?[groups[0].key]:[];offerView.limits={};}
  for(const name of ['departure','flight','room','meal','sort'])$('#offer-'+name).value=offerView[name];
  $('#offer-sort-label').hidden=new Set(filtered.map(o=>o.day)).size<2;
- $('.offer-departure-filter').hidden=false;const localCount=['departure','flight','room','meal'].filter(k=>offerView[k]).length;$('.offer-reset').hidden=localCount<2||!filtered.length;$('#offer-local-filter-count').textContent=localCount?'('+localCount+')':'';$('#offer-filter-summary').textContent=[offerView.departure?dateText(offerView.departure):'',offerView.flight?flightLabel({flight:offerView.flight}):'',offerView.room?roomLabel({room:offerView.room}):'',offerView.meal?mealNames[offerView.meal]||displayMealLabel({meal:offerView.meal}):''].filter(Boolean).join(' · ')||'Дата, перелёт, номер и питание';$('.offer-list-context p').textContent=`${offerSearchContext()} · ${durationText()} · ${guestsText()}`;
+ const mealName=mealNames[offerView.meal];
+ $('.offer-departure-filter').hidden=false;const localCount=['departure','flight','room','meal'].filter(k=>offerView[k]).length;$('.offer-reset').hidden=localCount<2||!filtered.length;$('#offer-local-filter-count').textContent=localCount?'('+localCount+')':'';$('#offer-filter-summary').textContent=[offerView.departure?dateText(offerView.departure):'',offerView.flight?flightLabel({flight:offerView.flight}):'',offerView.room?roomLabel({room:offerView.room}):'',offerView.meal?displayMealLabel({meal:typeof mealName==='string'?mealName:offerView.meal}):''].filter(Boolean).join(' · ')||'Дата, перелёт, номер и питание';$('.offer-list-context p').textContent=`${offerSearchContext()} · ${durationText()} · ${guestsText()}`;
  renderOfferRefinements(all);
  $('#modal-footer').hidden=true;$('#modal-footer').innerHTML='';rememberUIRoute();
  $('#offer-count').textContent=offerCountText(filtered.length);

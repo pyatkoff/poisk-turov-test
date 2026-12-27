@@ -227,6 +227,19 @@ function render(code,all,view,shortlist=false,reset=false,mount=false,precompute
  const unsupported=/offer-price-difference|дороже|выше минимума|причина разницы|доплата за вариант/i;
  const list=rows=>render(source,rows,baseView(),false,false,true,undefined,collaborators).snapshot.dom.find(([id])=>id==='#all-offers-list')[1].html;
  const archive=JSON.parse(fs.readFileSync(path.join(root,'fixtures/live-search-2026-09-23.json'),'utf8'));
+ {
+  const labels=vm.runInNewContext(app.slice(app.indexOf("const mealLabel="),app.indexOf("const matchesMeal="))+"({displayMealLabel,roomLabel})",{data:{}});
+  const rows=archive.hotels.find(h=>h.id===3217).offers.map(o=>({...o,day:o.dates.split(' → ')[0],returnDay:o.dates.split(' → ')[1],nights:7,total:Number(o.price.replace(/\D/g,''))}));
+  const {room,meal}=rows[0],view={...baseView(),room,meal};
+  const {snapshot}=render(source,rows,view,false,false,true,undefined,{...collaborators,...labels,mealNames:{[meal]:meal}});
+  const dom=new Map(snapshot.dom);
+  assert.equal(dom.get('#offer-filter-summary').text,'Номер уточняется · Питание уточняется');
+  assert.doesNotMatch(dom.get('#offer-local-selected').html,/on request|Номер: Номер|Питание: Питание/i);
+  assert.doesNotMatch(dom.get('#all-offers-list').html,/on request/i);
+  assert.equal(dom.get('#offer-room').value,room);
+  assert.equal(dom.get('#offer-meal').value,meal);
+  assert.equal(dom.get('#offer-count').text,'2');
+ }
  let pairs=0;
  for(const hotel of archive.hotels){
   const rows=hotel.offers.map(o=>Object.freeze({...o,hotelId:hotel.id,day:o.dates.split(' → ')[0],returnDay:o.dates.split(' → ')[1],

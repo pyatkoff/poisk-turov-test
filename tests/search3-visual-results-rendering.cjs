@@ -361,7 +361,7 @@ oldCold=oldCold
  .replace("function offerRefinementLabel(field,value){return field==='departure'?dateText(value):field==='flight'?flightLabel({flight:value}):field==='meal'?displayMealLabel({meal:value}):field==='room'?roomLabel({room:value}):value;}","function offerRefinementLabel(field,value){return field==='departure'?dateText(value):field==='flight'?flightLabel({flight:value}):field==='meal'?value:value;}")
  .replaceAll('displayMealLabel(o)','mealLabel(o)').replaceAll('roomLabel(o)','o.room')
  .replace("offerView.room?roomLabel({room:offerView.room}):''","offerView.room")
- .replace("mealNames[offerView.meal]||displayMealLabel({meal:offerView.meal})","mealNames[offerView.meal]||offerView.meal")
+ .replace("displayMealLabel({meal:typeof mealName==='string'?mealName:offerView.meal})","mealNames[offerView.meal]||offerView.meal")
  .replaceAll('roomLabel(group.offers[0])','group.offers[0].room')
  .replaceAll('displayMealLabel(group.offers[0])','mealLabel(group.offers[0])');
 const scopeStart=oldCold.indexOf('function offerGroupScope('),scopeEnd=oldCold.indexOf('function offerRowEntry(',scopeStart);
@@ -517,7 +517,7 @@ function previousCardSource(code){
 }
 function cardRatingOwner(code){
  const work={evaluations:0,reads:0},state={openHotel:null,photoIndexes:{},favorites:[]},ctx={Number,Intl,work,state,optionalShortlistEnabled:false,popularity:null,countryNames:{'4':'Турция'},ratingFormatter:new Intl.NumberFormat('ru-RU',{minimumFractionDigits:1,maximumFractionDigits:1}),
-  dateText:x=>x,nightsText:x=>String(x),mealLabel:()=>'',selectedOffer:null,sameSelectedTourConditions:()=>false,searchKey:()=>'',needsRefresh:()=>false,savedFlightLegs:()=>[],savedFlightTextPlain:()=>'',selectedPriceStatus:()=>'',esc,icon:name=>`<i>${name}</i>`,photoUrl:()=>'/hotel.jpg',hotelStarsHTML:h=>`<stars>${h.stars}</stars>`,hotelHighlightsHTML:()=> 'Пляж рядом',minimumOfferSummary:()=>'<minimum></minimum>',guestsText:()=> '2 взр.',money:value=>value+' ₽',cardPriceNote:()=> 'Цена подтверждена',offerActionLabel:()=> 'Выбрать'};
+  dateText:x=>x,nightsText:x=>String(x),mealLabel:requestLabels.mealLabel,displayMealLabel:requestLabels.displayMealLabel,selectedOffer:null,sameSelectedTourConditions:()=>false,searchKey:()=>'',needsRefresh:()=>false,savedFlightLegs:()=>[],savedFlightTextPlain:()=>'',selectedPriceStatus:()=>'',esc,icon:name=>`<i>${name}</i>`,photoUrl:()=>'/hotel.jpg',hotelStarsHTML:h=>`<stars>${h.stars}</stars>`,hotelHighlightsHTML:()=> 'Пляж рядом',minimumOfferSummary:()=>'<minimum></minimum>',guestsText:()=> '2 взр.',money:value=>value+' ₽',cardPriceNote:()=> 'Цена подтверждена',offerActionLabel:()=> 'Выбрать'};
  const ratingLine=code.includes(currentRatingValue)?'const ratingValue=h=>{work.evaluations++;const rating=h.rating;return Number.isFinite(rating)&&rating>0&&rating<=5?rating:null;}':'const ratingValue=h=>{work.evaluations++;return Number.isFinite(h.rating)&&h.rating>0&&h.rating<=5?h.rating:null;}';
  ctx.partyLabel=()=> '2 взрослых';ctx.shortAmount=n=>String(n);
  const infantChargeSource=code.match(/^const unknownInfantCharge=[^\n]+/m)[0];
@@ -527,6 +527,13 @@ function cardRatingOwner(code){
  return {work,render,card:row=>ctx.cardHTML(row),context:ctx,setFilters:f=>{state.filters=f;}};
 }
 const previousCard=cardRatingOwner(previousCardSource(source)),currentCard=cardRatingOwner(source);
+{
+ const listing=Object.freeze({key:'placeholder',day:'2026-10-01',returnDay:'2026-10-08',nights:7,total:215413,meal:'On Request'});
+ const markup=currentCard.card({hotel:{id:3217,name:'CARUS CAPPADOCIA',country:'4',stars:3,photos:[],offers:[listing]},offers:[listing]});
+ assert.match(markup,/class="price-trip-summary">.*Питание уточняется<\/p>/);
+ assert.match(markup,/data-card-entry="true"[^>]+aria-label="[^"]*Питание уточняется"/);
+ assert.doesNotMatch(markup,/on request/i);
+}
 for(const value of [null,undefined,NaN,-1,0,4.49,4.5,5,5.1,Infinity])assert.equal(currentCard.render(value),previousCard.render(value),'card rating markup '+String(value));
 previousCard.work.evaluations=previousCard.work.reads=currentCard.work.evaluations=currentCard.work.reads=0;
 for(let index=0;index<1000;index++)assert.equal(currentCard.render(4.5,index),previousCard.render(4.5,index),'rated card markup '+index);
@@ -561,7 +568,7 @@ const {JSDOM}=require('jsdom');
  const helper=section(source,'function currentCardSelectionHTML(','function cardHTML('),card=section(source,'function cardHTML(','function refreshOpenHotelRooms(');
  const selectedBody=helper.slice(helper.indexOf(' const current='),helper.lastIndexOf('\n}')).replace(' return current?',' const currentHTML=current?');
  // The pinned predecessor formatted these labels inline.
- const labels={hotelName:'esc(h.name)',priceText:'money(o.total)',departureText:'dateText(o.day)',stayText:'nightsText(o.nights)',mealText:'esc(mealLabel(o))'};
+ const labels={hotelName:'esc(h.name)',priceText:'money(o.total)',departureText:'dateText(o.day)',stayText:'nightsText(o.nights)',mealText:'esc(displayMealLabel(o))'};
  const expandedCard=card
   .replace(',priorityPhoto=false','')
   .replace(`loading="\${priorityPhoto?'eager':'lazy'}"\${priorityPhoto?' fetchpriority="high"':''}`,'loading="lazy"')
@@ -569,12 +576,13 @@ const {JSDOM}=require('jsdom');
   .replace('returnText=dateText(o.returnDay),','')
   .replace('${returnText}', '${dateText(o.returnDay)}')
   .replace('minimumOfferSummary(o,departureText,returnText,stayText)','minimumOfferSummary(o)')
-  .replace(' const hotelName=esc(h.name),priceText=money(o.total);\n const departureText=dateText(o.day),stayText=nightsText(o.nights),mealText=esc(mealLabel(o));\n','')
+  .replace(' const hotelName=esc(h.name),priceText=money(o.total);\n const departureText=dateText(o.day),stayText=nightsText(o.nights),mealText=esc(displayMealLabel(o));\n','')
   .replace(/\$\{(hotelName|priceText|departureText|stayText|mealText)\}/g,(_,label)=>'${'+labels[label]+'}');
  const previousCard=expandedCard.replace(",ratingLabel=rating===null?'—':ratingFormatter.format(rating);",",ratingLabel=rating===null?'—':ratingFormatter.format(rating),listing=h.offers.find(row=>row.key===selectedOffer?.key);").replace(' const currentHTML=currentCardSelectionHTML(h,offers);',selectedBody);
  // Reverse only the display changes for the byte pin. Both render paths below
  // use the current presentation, including its shared-date marker and status.
  const pinnedCard=previousCard
+  .replaceAll('${esc(displayMealLabel(o))}','${esc(mealLabel(o))}')
   .replace(" const price=current&&retainedSelectionPrice(listing);\n","")
   .replace("${price?.expiresAt?` data-price-expires=\"${price.expiresAt}\"`:''}","")
   .replace("cardFlightStatus(current,price)","cardFlightStatus(current)")

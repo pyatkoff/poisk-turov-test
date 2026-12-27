@@ -93,6 +93,8 @@ const mealLabel=o=>o.meal||'Питание уточняется';
 // "On Request" is a supplier availability placeholder, not a room/meal identity.
 const requestPlaceholder=value=>String(value??'').trim().toLocaleLowerCase('ru-RU')==='on request';
 const displayMealLabel=o=>requestPlaceholder(o?.meal)?'Питание уточняется':data.stayLabel?.(o,'meal')||mealLabel(o);
+const mealFilterLabel=meal=>displayMealLabel({meal});
+const mealFieldText=meals=>meals.map(meal=>requestPlaceholder(meal)?'Уточняется':meal).join(' · ');
 const roomLabel=o=>requestPlaceholder(o?.room)?'Номер уточняется':data.stayLabel?.(o,'room')||o?.room||'Номер уточняется';
 const matchesMeal=(o,labels)=>!labels.length||(data.live?labels.some(label=>Number.isSafeInteger(mealNames[label])&&mealNames[label]===o.mealPlanId):labels.includes(o.meal));
 const mealHelp={'Без питания':'Питание не включено в стоимость','Завтраки':'В стоимость включён завтрак','Полупансион':'Два приёма пищи в день','Полный пансион':'Три приёма пищи в день','Всё включено':'Состав питания и напитков зависит от отеля','Ультра всё включено':'Расширенная программа; точный состав зависит от отеля','Питание уточняется':'Состав питания не указан в предложении'};
@@ -410,7 +412,7 @@ function updateSearchUI(){
  $('#origin').value=draft.origin;$('#origin-label').textContent=draft.origin;$('#departure-button').setAttribute('aria-label','Город вылета: '+draft.origin);const place=currentDraftDestination();$('#destination-label').textContent=countryNames[place.country]||destinationLabel(place);$('#destination-detail').textContent=destinationIds(place).length?destinationIds(place).map(id=>destinationHotel(id)?.name||'Выбранный отель').join(' · '):place.resorts.join(', ')||'Вся страна';$('#country').title=destinationLabel(place,true);$('#country').setAttribute('aria-label','Направление: '+destinationLabel(place,true));
  $('#dates-label').textContent=draftSelectedDate()?departureRangeText(draftSelectedDate(),draftSelectedDate()):departureRangeText(draft.from,draft.to);$('#nights-label').textContent=durationText(draft);$('#guests-label').textContent=nextSearchForm?nextPartyLabel(draft):partyLabel(draft);$('#guests-detail').hidden=!draft.ages.length;$('#guests-detail').textContent=draft.ages.map(age=>age===null?'Возраст не указан':age===0?'До 1 года':childAgeText(age)).join(nextSearchForm?' · ':' и ');$('#form-ages-recheck').hidden=!urlPartyIssues.length&&(!agesNeedReview||!draft.ages.length);$('#form-ages-recheck').textContent=urlPartyIssues.length?urlPartyReviewText(urlPartyIssues):'Даты или ночи изменены. Проверьте возраст детей на возвращение.';const conflict=destinationIds(place).map(destinationHotel).filter(h=>h&&state.filters.stars.length&&!state.filters.stars.includes(h.stars));$('#form-conflict').hidden=!conflict.length;$('#form-conflict').textContent=conflict.length?`${conflict[0].stars}★ у ${conflict[0].name} · выбраны ${state.filters.stars.map(n=>n+'★').join(' и ')}. Измените категории или выберите другой отель.`:'';
  $$('#quick-stars button').forEach(b=>{const active=b.dataset.action==='any-stars'?!state.filters.stars.length:state.filters.stars.includes(+b.dataset.value);b.setAttribute('aria-pressed',active);b.classList.toggle('active',active)});
- const meals=state.filters.meals.join(' · ');$('#meal-label').textContent=meals||'Любое';$('#quick-meal').setAttribute('aria-label','Питание: '+(meals||'любое'));$('#quick-meal').title=meals||'Любое питание';
+ const meals=mealFieldText(state.filters.meals);$('#meal-label').textContent=meals||'Любое';$('#quick-meal').setAttribute('aria-label','Питание: '+(meals||'любое'));$('#quick-meal').title=meals||'Любое питание';
  const budget=budgetText();
  $('#budget-label').textContent=budget;
  const regionsMissing=catalogReady&&needsResortCatalog(place);
@@ -818,7 +820,7 @@ function filterChipData(model=appliedFilterModel()){
  if(model.onlyFavorites)chips.push({key:'favorites',value:'',label:'Только избранное'});
  for(const id of destinationIds(f))chips.push({key:'hotelIds',value:id,label:destinationHotel(id)?.name||'Выбранный отель'});
  if(f.q)chips.push({key:'q',value:'',label:`Отель: ${f.q}`});
- for(const key of ['stars','meals','resorts','operators','flight'])f[key].forEach(value=>chips.push({key,value,label:key==='stars'?value+' ★':key==='flight'?(value==='charter'?'Чартер':'Регулярный рейс'):value}));
+ for(const key of ['stars','meals','resorts','operators','flight'])f[key].forEach(value=>chips.push({key,value,label:key==='stars'?value+' ★':key==='flight'?(value==='charter'?'Чартер':'Регулярный рейс'):key==='meals'?mealFilterLabel(value):value}));
  for(const [key,label] of [['beach','Первая линия'],['rating','Рейтинг 4,5+'],['family','Детский клуб'],['spa','Спа-центр']])if(f[key])chips.push({key,value:'',label});
  if(f.min>0||f.max!==null)chips.push({key:'price',value:'',label:budgetLabel(f)});
  return chips;
@@ -984,7 +986,7 @@ function compareMealLabels(a,b){
  return rank(a)-rank(b)||a.localeCompare(b,'ru');
 }
 const {facetQueries,expandedFilterSections,syncFilterSections,setFilterSectionOpen,applyFacetSearch,updateFacetCounts,settleFilterRoots,renderFilterNavigation,jumpToFilterSection,renderFilters}=homeFormOnly&&!window.AnyTourFilterPanelV1?{}:window.AnyTourFilterPanelV1.create({
- $,$$,esc,icon,state,data,compareMealLabels,editingFilterModel,currentFilterBudgetEdit,readBudgetFields,budgetLabel,normalizeSearch,hotelCountText,countMatchingHotels,countFacetOptions,countFacetOptionGroups,amenityNames,searchKey,budgetScale,mealNames,ratingValue,hotelPlaces,operators,syncFilterResetState,showFilterBudgetValidity,
+ $,$$,esc,icon,state,data,compareMealLabels,mealFilterLabel,editingFilterModel,currentFilterBudgetEdit,readBudgetFields,budgetLabel,normalizeSearch,hotelCountText,countMatchingHotels,countFacetOptions,countFacetOptionGroups,amenityNames,searchKey,budgetScale,mealNames,ratingValue,hotelPlaces,operators,syncFilterResetState,showFilterBudgetValidity,
  getHotels:()=>hotels,getFilterDraft:()=>filterDraft,getViewportWidth:()=>innerWidth
 });
 
@@ -1329,7 +1331,7 @@ function cardHTML({hotel:h,offers,rating=ratingValue(h)},priorityPhoto=false){
  const cardEntryLabel=cardOpensRooms(offers[0])?'Номера и цены':'Смотреть тур';
  const o=offers[0],ratingLabel=rating===null?'—':ratingFormatter.format(rating);
  const hotelName=esc(h.name),priceText=money(o.total);
- const departureText=dateText(o.day),returnText=dateText(o.returnDay),stayText=nightsText(o.nights),mealText=esc(mealLabel(o));
+ const departureText=dateText(o.day),returnText=dateText(o.returnDay),stayText=nightsText(o.nights),mealText=esc(displayMealLabel(o));
  const matchFacts=hotelMatchFactsHTML(h,state.filters);
  const unconfirmedInfant=unknownInfantCharge(o)&&!o.cached;
  const currentHTML=currentCardSelectionHTML(h,offers);
@@ -1456,6 +1458,14 @@ function syncHotelOfferSelection(id,inventory=hotelOffers(hotels.find(h=>h.id===
   total.textContent=lowest?(offers.length>1?'от ':'')+money(lowest.total):offers.length?'Цена уточняется':'Нет предложений';
   status.textContent=offers.length?(lowest?lowest.note+' · ':'')+'Выберите вариант из списка':'Измените даты или фильтры';
   button.disabled=!offers.length;button.dataset.action='hotel-section';button.dataset.target='hotel-rooms-heading';delete button.dataset.key;button.textContent=offers.length?'Выбрать номер':'Нет вариантов';
+  // A single result is actionable from the overview, but is still unselected.
+  if(offers.length===1){
+   const only=offers[0];
+   if(caption)caption.textContent=[roomLabel(only),displayMealLabel(only),guestsText(only)].join(' · ');
+   status.textContent=lowest?.note||'';
+   button.dataset.action='select-hotel-offer';button.dataset.key=only.key;delete button.dataset.target;
+   button.textContent=data.scenario==='snapshot'?'Смотреть тур':'Проверить цену';
+  }
   if(!offers.length&&inventory.length){
    status.textContent='Есть варианты на эти даты с другим питанием';
    button.disabled=false;button.dataset.action='clear-hotel-room-meal';button.textContent='Показать с любым питанием';
@@ -1659,6 +1669,28 @@ function renderResultHeadings(items,total,pristine){
  $('#results-title').textContent=pristine?'Ваш следующий отдых':state.onlyFavorites?'Ваши избранные отели':'Отели и туры';
  renderResultSummary(items,total,pristine);
  const canSort=items.length>1;$('.sort-label').hidden=!canSort;$('.mobile-sort').hidden=!canSort;
+}
+// Once a real photo has appeared, keep the full frame stable while browsing
+// other photos, even if a later one fails. Replaced cards start independently.
+const loadedCardImages=new WeakSet();
+function showCardPhoto(image){
+ loadedCardImages.add(image);
+ releaseFirstCardThumbnails(image);
+ const photos=image.closest('.hotel-photos');
+ if(!photos?.matches('.photo-loading,.photo-failed'))return;
+ photos.closest('.hotel-card').classList.remove('compact-photo');
+ photos.classList.remove('photo-loading','photo-failed');
+ photos.querySelector('.hotel-image-wrap').setAttribute('aria-busy','false');
+}
+function failCardPhoto(image){
+ releaseFirstCardThumbnails(image);
+ const photos=image.closest('.hotel-photos');
+ if(!photos||photos.classList.contains('photo-unavailable'))return;
+ if(!loadedCardImages.has(image))photos.closest('.hotel-card').classList.add('compact-photo');
+ photos.classList.remove('photo-loading');
+ photos.classList.add('photo-failed');
+ photos.querySelector('.hotel-image-wrap').setAttribute('aria-busy','false');
+ photos.querySelector('.photo-missing-label').innerHTML=icon('image')+'Фото не загрузилось';
 }
 function releaseFirstCardThumbnails(image){
  const cards=image.closest('#cards');
@@ -2194,7 +2226,7 @@ function updateMealCounts(){
 function updateMealPicker(selectedCount=null,queryOnly=false){
  const query=($('#meal-query')?.value||'').trim().toLocaleLowerCase('ru-RU');let visible=0;
  $$('.meal-option').forEach(row=>{
-  const label=row.querySelector('input').value;
+  const value=row.querySelector('input').value,label=value&&mealFilterLabel(value);
   const code=row.querySelector('small')?.textContent.toLowerCase();
   row.hidden=!!label&&!label.toLocaleLowerCase('ru-RU').includes(query)&&code!==query;
   if(label&&!row.hidden)visible++;
@@ -2202,7 +2234,7 @@ function updateMealPicker(selectedCount=null,queryOnly=false){
  $('#meal-no-match').hidden=visible>0;
  if($('#meal-clear-query'))$('#meal-clear-query').hidden=!query;
  if(queryOnly)return;
- $('#meal-selection-status').textContent=mealDraft.join(' · ')||'Любое питание';
+ $('#meal-selection-status').textContent=mealDraft.map(mealFilterLabel).join(' · ')||'Любое питание';
  const model=mealPreviewModel(),preview=$('#meal-result-preview');
  preview.classList.remove('meal-preview-empty');
  if(!model){preview.textContent='Любой выбранный вариант';return;}
@@ -2214,7 +2246,7 @@ function openMeals(restore=null){
  const restoredMeals=boundedHistoryStrings(restore?.meals);
  mealDraft=restoredMeals??[...pickerFilters().meals];
  const choices=[...new Set([...Object.keys(mealNames),...mealDraft])].sort(compareMealLabels);
- showModal('meals','Питание','УСЛОВИЯ ТУРА',`<p class="modal-intro">Можно выбрать несколько вариантов.</p><div class="meal-search">${icon('search')}<label><span class="sr-only">Найти тип питания</span><input id="meal-query" type="search" placeholder="Найти тип питания" autocomplete="off"></label><button type="button" id="meal-clear-query" class="text-button" data-action="clear-meal-query" hidden>Сбросить поиск</button></div><div class="meal-options">${[['','Любое питание'],...choices.map(m=>[m,m])].map(([v,label])=>`<label class="meal-option"><input type="checkbox" data-meal-choice value="${esc(v)}" ${v?mealDraft.includes(v)?'checked':'':!mealDraft.length?'checked':''}><span><strong>${esc(label)}</strong>${v?`<small>${esc({'Всё включено':'AI','Ультра всё включено':'UAI','Завтраки':'BB','Полупансион':'HB','Полный пансион':'FB','Без питания':'RO'}[v]||'')}</small>`:''}</span></label>`).join('')}</div><p id="meal-no-match" class="meal-no-match" hidden>Такого названия нет. Попробуйте другое или сбросьте поиск.</p>`);
+ showModal('meals','Питание','УСЛОВИЯ ТУРА',`<p class="modal-intro">Можно выбрать несколько вариантов.</p><div class="meal-search">${icon('search')}<label><span class="sr-only">Найти тип питания</span><input id="meal-query" type="search" placeholder="Найти тип питания" autocomplete="off"></label><button type="button" id="meal-clear-query" class="text-button" data-action="clear-meal-query" hidden>Сбросить поиск</button></div><div class="meal-options">${[['','Любое питание'],...choices.map(m=>[m,mealFilterLabel(m)])].map(([v,label])=>`<label class="meal-option"><input type="checkbox" data-meal-choice value="${esc(v)}" ${v?mealDraft.includes(v)?'checked':'':!mealDraft.length?'checked':''}><span><strong>${esc(label)}</strong>${v?`<small>${esc({'Всё включено':'AI','Ультра всё включено':'UAI','Завтраки':'BB','Полупансион':'HB','Полный пансион':'FB','Без питания':'RO'}[v]||'')}</small>`:''}</span></label>`).join('')}</div><p id="meal-no-match" class="meal-no-match" hidden>Такого названия нет. Попробуйте другое или сбросьте поиск.</p>`);
  $('#modal').classList.add('meals-dialog');$('#modal-footer').hidden=false;$('#modal-footer').innerHTML='<div class="meal-result-summary" role="status" aria-live="polite"><strong id="meal-result-preview"></strong><span id="meal-selection-status"></span></div><button class="primary picker-apply" data-action="apply-meals">Применить</button>';
  if($('#meal-query'))$('#meal-query').value=boundedHistoryText(restore?.query,'');
  updateMealPicker(updateMealCounts());
@@ -2755,7 +2787,7 @@ function flightSummaryHTML(o,editing=false){
  if(editing)return `<section class="tour-section flight-summary" id="tour-flight-edit"><div class="tour-section-heading"><h3>${icon('plane')} Варианты перелёта</h3></div><p class="flight-picker-note">${o.provider==='fixture'?'Демо · ':''}Время местное</p><span class="sr-only" id="flight-selected-summary" aria-live="polite"></span><div id="tour-flight-options">${window.AnyTourFlightPickerV18.render(o,flightDraft.id,{esc,money,text:data.text,price:data.variantPrice,amount:data.amount,legHTML,fuelText,tourvisorFlightUncertain})}</div></section>`;
  const v=flightPairFor(o),canChoose=o.variants?.length;
  const action=o.priceAcceptancePending?'':canChoose?`<button class="secondary" data-action="choose-flight">${v?'Изменить рейсы':'Выбрать рейсы'} ${icon('arrow')}</button>`:o.flightsLoading||o.loading?'':o.tour?'<button class="secondary" data-action="retry-flights">Уточнить рейсы</button>':`<button class="secondary" data-action="start-tour-flights" data-key="${esc(o.key)}">Уточнить рейсы ${icon('arrow')}</button>`;
- const content=o.flightsLoading?'<p role="status">Загружаем варианты рейсов…</p>':v?`${window.AnyTourFlightPickerV18.pairSummary(v,{esc,text:data.text})}<details class="tour-flight-details"><summary>Детали рейсов</summary><div>${legHTML(v.forward,'Туда')+legHTML(v.backward,'Обратно')}</div></details>`:o.flightsLoaded&&!o.variants?.length?`<p class="tour-missing" role="status">${esc(o.flightsError||(messengerContactOnly()?'Поставщик не передал варианты рейсов. Попробуйте ещё раз или уточните рейс у менеджера.':'Поставщик не передал варианты рейсов. Можно повторить проверку или оставить заявку — рейс уточнит менеджер.'))}</p>`:o.savedFlightText==='Рейс уточнит менеджер'&&!o.savedFlightLegs?.length?'<p class="tour-missing" role="status">Рейс уточнит менеджер. Выбранной пары пока нет.</p>':o.savedFlightText&&o.savedFlightText!=='Рейс пока не выбран'?'<p class="saved-flight-notice">Сохранённый перелёт · расписание требует проверки</p>'+savedFlightSummaryHTML(o):`<p class="tour-missing">${esc(o.flightsError||'Рейс можно уточнить сейчас или оставить менеджеру.')}</p>`;
+ const content=o.flightsLoading?'<p role="status">Загружаем варианты рейсов…</p>':v?`${window.AnyTourFlightPickerV18.pairSummary(v,{esc,text:data.text})}<details class="tour-flight-details"><summary>Детали рейсов</summary><div>${legHTML(v.forward,'Туда')+legHTML(v.backward,'Обратно')}</div></details>`:o.flightsLoaded&&!o.variants?.length?`<p class="tour-missing" role="status">${esc(o.flightsError||(messengerContactOnly()?'Поставщик не передал варианты рейсов. Попробуйте ещё раз или уточните рейс у менеджера.':'Поставщик не передал варианты рейсов. Можно повторить проверку или оставить заявку — рейс уточнит менеджер.'))}</p>`:o.savedFlightText==='Рейс уточнит менеджер'&&!o.savedFlightLegs?.length?`<p class="tour-missing" role="status">${messengerContactOnly()?'Рейс уточнит менеджер.':'Рейс уточнит менеджер. Выбранной пары пока нет.'}</p>`:o.savedFlightText&&o.savedFlightText!=='Рейс пока не выбран'?'<p class="saved-flight-notice">Сохранённый перелёт · расписание требует проверки</p>'+savedFlightSummaryHTML(o):`<p class="tour-missing">${esc(o.flightsError||'Рейс можно уточнить сейчас или оставить менеджеру.')}</p>`;
  return `<section class="tour-section flight-summary"><div class="tour-section-heading"><h3>${icon('plane')} ${flightSelectionHeading(o,v)}</h3>${action}</div>${content}</section>`;
 }
 // Only the current, still-open selection may consume an asynchronous response.
@@ -2952,7 +2984,7 @@ function applicationCostHTML(title,rows){
  const lines=rows.map(([key,label,value])=>`<div data-price-part="${key}"><dt>${label}</dt><dd>${value}</dd></div>`);
  return `<section class="quote-price-change application-cost" aria-label="Состав стоимости тура"><strong>${title}</strong><dl class="application-price-breakdown">${lines.join('')}</dl></section>`;
 }
-function applicationPriceBreakdownHTML(o){
+function applicationPriceBreakdownHTML(o,totalInFooter=false){
  const listing=data.amount(o?.quoteListingTotal),quote=data.amount(o?.tour?.price),total=data.amount(o?.total);
  if(!listing||!quote||!total||o.loading||o.quoteError||o.pricePending||o.priceAcceptancePending)return '';
  const pair=flightPairFor(o);
@@ -2965,18 +2997,20 @@ function applicationPriceBreakdownHTML(o){
   if(o.provider!=='tourvisor'||o.cached||listing!==quote)return '';
   const fuel=fuelAmount(o);
   const note=fuel===null?'Топливный сбор уточняется.':fuel===0?'Без топливной доплаты.':fuelIncludedInPrice(o)?'Топливный сбор включён.':'Неизвестно, входит ли топливный сбор в цену.';
-  return `<section class="quote-price-change application-cost" aria-label="Результат проверки цены"><div class="application-quote-total"><strong>Цена как в поиске</strong><strong>${money(total)} за всех</strong></div><p class="application-quote-note">${note} Выбор рейса может изменить цену.</p></section>`;
+  const amount=totalInFooter?'':`<strong>${money(total)} за всех</strong>`;
+  return `<section class="quote-price-change application-cost" aria-label="Результат проверки цены"><div class="application-quote-total"><strong>Цена как в поиске</strong>${amount}</div><p class="application-quote-note">${note} Выбор рейса может изменить цену.</p></section>`;
  }
  const signedMoney=value=>(value>0?'+':'−')+money(Math.abs(value));
- const rows=[['tour','Тур в поиске',money(listing)]];
+ const sameAsSearch=totalInFooter&&listing===total;
+ const rows=sameAsSearch?[]:[['tour','Тур в поиске',money(listing)]];
  if(quoteChanged&&quote!==total)rows.push(['operator','После проверки',money(quote)]);
  const uncertain=pair&&tourvisorFlightUncertain(o,pair);
  if(pair){
   if(canExplainFlightPrice(o,pair))rows.push(['flight','Выбранный перелёт',flightChange?signedMoney(flightChange):'Без доплаты']);
   else rows.push(['flight','Перелёт',uncertain?'Уточняется':'Тариф уточняется']);
  }
- rows.push(['total','Итого за всех',money(total)]);
- const title=uncertain?'Стоимость тура':pair?'Цена с выбранным перелётом':'Цена изменилась после проверки';
+ if(!totalInFooter)rows.push(['total','Итого за всех',money(total)]);
+ const title=sameAsSearch?'Итог совпадает с ценой в поиске':uncertain?'Стоимость тура':pair?'Цена с выбранным перелётом':'Цена изменилась после проверки';
  return applicationCostHTML(title,rows);
 }
 function anexEstimateBreakdownHTML(receipt,view){
@@ -3269,7 +3303,7 @@ function finalFlightDetailsHTML(o,pair){
  const legs=savedFlightLegs(o);if(!legs.length)return savedFlightSummaryHTML(o);
  const summary=legs.map((leg,i)=>`<span>${i?'Обратно':'Туда'} ${esc(leg.times)}</span>`).join(' ');
  const baggage=contactFlightAllowance(pair,'baggage','Багаж'),carryOn=contactFlightAllowance(pair,'carryOn','Ручная кладь');
- return `<details class="summary-flight-details" ${innerWidth>760?'open':''}><summary><span>Рейсы и багаж</span><small class="summary-flight-times">${summary}<span class="selected-flight-line">${esc(baggage)} · ${esc(carryOn)}</span></small></summary>${savedFlightSummaryHTML(o)}</details>`;
+ return `<details class="summary-flight-details" ${innerWidth>760&&!(messengerContactOnly()&&data.live)?'open':''}><summary><span>Рейсы и багаж</span><small class="summary-flight-times">${summary}<span class="selected-flight-line">${esc(baggage)} · ${esc(carryOn)}</span></small></summary>${savedFlightSummaryHTML(o)}</details>`;
 }
 function andromedaFlightRoute(f){
  const point=p=>[data.text(p?.town),data.text(p?.port)].filter(Boolean).join(' · ')||'Аэропорт уточняется';
@@ -3447,7 +3481,7 @@ function messengerInput(){
 function messengerContactHTML(receipt){
  const only=messengerContactOnly(),review=messengerReviewFixture(),available=messengerAvailable(receipt);
  if(!available&&!only)return window.AnyTourPrototypeLead.markup();
- const title=only&&!review?'Куда передать тур?':'Как вам удобнее продолжить?';
+ const title=only&&!review?'Выберите мессенджер':'Как вам удобнее продолжить?';
  const intro=review?'Выберите мессенджер, чтобы посмотреть пример перехода.':only?'':'Передадим выбранный тур в диалог. Номер телефона для этого не нужен.';
  const status=review?review.ready:only&&!available?messengerUnavailableText():'Подготавливаем переход…';
  const checkAction='<button id="messenger-check" class="text-button" data-action="messenger-check" hidden>Проверить переход</button>';
@@ -3582,7 +3616,7 @@ function openExpiredAnexPackage(o,h){
   [departureScopeLabel(s),departureScopeValue(s)],
   ['Отдых',durationText(s)],
   ['Туристы',appliedPartyLabel(s)],
-  ['Питание',f.meals.join(' · ')||'Любое'],
+  ['Питание',mealFieldText(f.meals)||'Любое'],
   ['Бюджет',budgetLabel(f)]
  ];
  selectedOffer={...o,loading:false};anexApplicationDraft=null;
@@ -3843,7 +3877,8 @@ function refreshHotel(id,freshSearch=false,options={}){
 }
 function contactFlightSummaryHTML(o){
  const pair=flightPairFor(o);
- return `<section class="application-flight-overview" aria-label="Перелёт выбранного тура"><div class="application-flight-heading"><h3>${flightSelectionHeading(o,pair)}</h3><button type="button" class="text-button" data-action="contact-flights" data-key="${esc(o.key)}">${pair?'Изменить рейсы':'Посмотреть рейсы'}</button></div>${pair?finalFlightDetailsHTML(o,pair):`<p role="status">${esc(o.flightsError||'Рейс уточнит менеджер. Выбранной пары пока нет.')}</p>`}</section>`;
+ const deferred=messengerContactOnly()&&data.live?'Рейс уточнит менеджер.':'Рейс уточнит менеджер. Выбранной пары пока нет.';
+ return `<section class="application-flight-overview" aria-label="Перелёт выбранного тура"><div class="application-flight-heading"><h3>${flightSelectionHeading(o,pair)}</h3><button type="button" class="text-button" data-action="contact-flights" data-key="${esc(o.key)}">${pair?'Изменить рейсы':'Посмотреть рейсы'}</button></div>${pair?finalFlightDetailsHTML(o,pair):`<p role="status">${esc(o.flightsError||deferred)}</p>`}</section>`;
 }
 function renderContactFlightProgress(){
  const section=$('.application-flight-overview');if(!section||modalType!=='selected-tour')return;
@@ -3863,7 +3898,7 @@ function openLeadPreview(source=selectedOffer){
  const current=source,h=selectedTourHotel(current),o=leadReadyOffer(current);if(!current||!h||!o)return;if(needsRefresh(current)||!window.AnyTourPrototypeLead.canApply(o)){renderRealOffer();return;}
  const contactOnly=window.V2_CONFIG?.search3ContactMode==='messenger-only',messenger=contactOnly||messengerAvailable(o);
  const otherStay=h.offers?.length>1&&hotelOffers(h,{sort:false}).some(offer=>offer.key!==o.key&&(roomLabel(offer)!==roomLabel(o)||displayMealLabel(offer)!==displayMealLabel(o)));
- const recap=`<header class="application-review-heading"><strong>${esc(h.name)}</strong>${applicationRouteHTML(o.origin||o.search?.origin,h.resort,countryNames[h.country])}<span>${rangeText(o.day,o.returnDay)} · ${nightsText(o.nights)}</span><small>${guestsText(o)}${o.ages?.length?' · '+childAgesLabel(o.ages,true):''}</small><span class="application-review-stay">${esc(roomLabel(o))} · ${esc(displayMealLabel(o))}</span></header>${applicationPriceBreakdownHTML(o)}`;
+ const recap=`<header class="application-review-heading"><strong>${esc(h.name)}</strong>${applicationRouteHTML(o.origin||o.search?.origin,h.resort,countryNames[h.country])}<span>${rangeText(o.day,o.returnDay)} · ${nightsText(o.nights)}</span><small>${guestsText(o)}${o.ages?.length?' · '+childAgesLabel(o.ages,true):''}</small><span class="application-review-stay">${esc(roomLabel(o))} · ${esc(displayMealLabel(o))}</span></header>${applicationPriceBreakdownHTML(o,contactOnly&&data.live)}`;
  const more=`<details class="application-review"><summary><span class="application-review-toggle">Подробности тура</span></summary><dl class="saved-stay-summary"><div><dt>Туроператор</dt><dd>${esc(o.operator)}</dd></div>${data.text(o.tour?.placement)||o.placement?`<div><dt>Размещение</dt><dd>${esc(data.text(o.tour?.placement)||o.placement)}</dd></div>`:''}</dl>${data.live?fuelDisclosureHTML(o):''}</details>${contactFlightSummaryHTML(o)}${otherStay?'<div class="application-change-actions"><button type="button" class="text-button" data-action="change-room">Изменить номер и питание</button></div>':''}`;
  const contact=messenger?messengerContactHTML(o):window.AnyTourPrototypeLead.markup(o);
  showModal('selected-tour',contactOnly?'Связь по туру':messenger?'Связь по выбранному туру':'Заявка на тур',messenger?'ВЫБРАННЫЙ ТУР':data.live?'ПРОВЕРКА БЕЗ ОТПРАВКИ':'УЧЕБНЫЙ СЦЕНАРИЙ',`${selectionStepsHTML(2,{flightDeferred:!flightPairFor(o),contactLabel:messenger?'Связь':null})}${applicationLayoutHTML(recap,contact,more)}`);
@@ -4364,7 +4399,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');
   break;
  }
  case 'clear-hotel-room-meal':{const meal=$('#hotel-room-meal');if(meal&&modalType==='hotel-details'){refineHotelRoomMeal(Number(meal.dataset.id));positionHotelRooms();meal.focus({preventScroll:true});}break;}
- case 'card-photo-index':case 'card-photo':{const h=hotels.find(h=>h.id===id);if(!h||h.photos.length<2)break;const current=Math.min(state.photoIndexes[id]||0,h.photos.length-1),idx=action==='card-photo-index'?+b.dataset.value:(current+(+b.dataset.dir)+h.photos.length)%h.photos.length;state.photoIndexes[id]=idx;const photos=$('#hotel-'+id+' .hotel-photos'),image=photos.querySelector('.hotel-image'),wrap=photos.querySelector('.hotel-image-wrap');photos.classList.remove('photo-failed');photos.classList.add('photo-loading');wrap.setAttribute('aria-busy','true');photos.querySelector('.photo-missing-label').innerHTML=icon('image')+'Загружаем фото…';image.src=photoUrl(h,idx);if(image.complete&&image.naturalWidth>0){photos.classList.remove('photo-loading');wrap.setAttribute('aria-busy','false');}$('#hotel-'+id+' .photo-index').textContent=idx+1;$$('#hotel-'+id+' .card-thumb').forEach((el,i)=>{el.classList.toggle('active',i===idx);el.setAttribute('aria-pressed',i===idx)});break;}
+ case 'card-photo-index':case 'card-photo':{const h=hotels.find(h=>h.id===id);if(!h||h.photos.length<2)break;const current=Math.min(state.photoIndexes[id]||0,h.photos.length-1),idx=action==='card-photo-index'?+b.dataset.value:(current+(+b.dataset.dir)+h.photos.length)%h.photos.length;state.photoIndexes[id]=idx;const photos=$('#hotel-'+id+' .hotel-photos'),image=photos.querySelector('.hotel-image'),wrap=photos.querySelector('.hotel-image-wrap');photos.classList.remove('photo-failed');photos.classList.add('photo-loading');wrap.setAttribute('aria-busy','true');photos.querySelector('.photo-missing-label').innerHTML=icon('image')+'Загружаем фото…';image.src=photoUrl(h,idx);if(image.complete&&image.naturalWidth>0)showCardPhoto(image);$('#hotel-'+id+' .photo-index').textContent=idx+1;$$('#hotel-'+id+' .card-thumb').forEach((el,i)=>{el.classList.toggle('active',i===idx);el.setAttribute('aria-pressed',i===idx)});break;}
 
  case 'all-offers':{
   const view=retainedProviderView(selectedOffer);
@@ -4585,8 +4620,8 @@ function setHotelProfilePhotoState(image,state){
  tile.setAttribute('aria-label',state==='failed'?label+failure:label.replace(/ · Фото не загрузилось$/,''));
  tile.querySelector('.hotel-profile-photo-status span').textContent=state==='failed'?'Фото не загрузилось':'Загружаем фото';
 }
-document.addEventListener('load',event=>{const img=event.target;if(img.tagName!=='IMG'||!img.isConnected||img.naturalWidth<=0)return;setHotelProfilePhotoState(img,'ready');if(img.classList.contains('hotel-image')){releaseFirstCardThumbnails(img);const photos=img.closest('.hotel-photos');if(photos?.matches('.photo-loading,.photo-failed')){photos.classList.remove('photo-loading','photo-failed');photos.querySelector('.hotel-image-wrap').setAttribute('aria-busy','false');}}if(img.parentElement?.classList.contains('tour-hero')&&img.hidden){const fallback=img.nextElementSibling;if(fallback?.classList.contains('tour-photo-missing')){img.hidden=false;fallback.hidden=true;}}if(img.parentElement?.classList.contains('card-thumb')){img.hidden=false;img.parentElement.setAttribute('aria-label',img.parentElement.getAttribute('aria-label').replace(/ · Фото не загрузилось$/,''));}},true);
-document.addEventListener('error',event=>{const img=event.target;if(img.tagName==='IMG'&&img.isConnected)setHotelProfilePhotoState(img,'failed');if(img.tagName==='IMG'&&img.isConnected&&img.parentElement?.classList.contains('tour-hero')){const fallback=img.nextElementSibling;if(fallback?.classList.contains('tour-photo-missing')){img.hidden=true;fallback.hidden=false;}return;}if(img.tagName==='IMG'&&img.classList.contains('destination-hotel-image')){img.hidden=true;return;}if(img.tagName==='IMG'&&img.classList.contains('hotel-image')&&img.isConnected){releaseFirstCardThumbnails(img);const photos=img.closest('.hotel-photos');if(!photos||photos.classList.contains('photo-unavailable'))return;photos.classList.remove('photo-loading');photos.classList.add('photo-failed');photos.querySelector('.hotel-image-wrap').setAttribute('aria-busy','false');photos.querySelector('.photo-missing-label').innerHTML=icon('image')+'Фото не загрузилось';}if(img.tagName==='IMG'&&img.parentElement?.classList.contains('card-thumb')){if(!img.hidden)img.parentElement.setAttribute('aria-label',img.parentElement.getAttribute('aria-label')+' · Фото не загрузилось');img.hidden=true;}},true);
+document.addEventListener('load',event=>{const img=event.target;if(img.tagName!=='IMG'||!img.isConnected||img.naturalWidth<=0)return;setHotelProfilePhotoState(img,'ready');if(img.classList.contains('hotel-image'))showCardPhoto(img);if(img.parentElement?.classList.contains('tour-hero')&&img.hidden){const fallback=img.nextElementSibling;if(fallback?.classList.contains('tour-photo-missing')){img.hidden=false;fallback.hidden=true;}}if(img.parentElement?.classList.contains('card-thumb')){img.hidden=false;img.parentElement.setAttribute('aria-label',img.parentElement.getAttribute('aria-label').replace(/ · Фото не загрузилось$/,''));}},true);
+document.addEventListener('error',event=>{const img=event.target;if(img.tagName==='IMG'&&img.isConnected)setHotelProfilePhotoState(img,'failed');if(img.tagName==='IMG'&&img.isConnected&&img.parentElement?.classList.contains('tour-hero')){const fallback=img.nextElementSibling;if(fallback?.classList.contains('tour-photo-missing')){img.hidden=true;fallback.hidden=false;}return;}if(img.tagName==='IMG'&&img.classList.contains('destination-hotel-image')){img.hidden=true;return;}if(img.tagName==='IMG'&&img.classList.contains('hotel-image')&&img.isConnected)failCardPhoto(img);if(img.tagName==='IMG'&&img.parentElement?.classList.contains('card-thumb')){if(!img.hidden)img.parentElement.setAttribute('aria-label',img.parentElement.getAttribute('aria-label')+' · Фото не загрузилось');img.hidden=true;}},true);
 
 async function switchFixture(value){
  if(window.AnyTourPublicBootstrapV1?.selected)return;

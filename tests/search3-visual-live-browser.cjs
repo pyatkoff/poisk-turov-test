@@ -2863,9 +2863,12 @@ const terminalHotelRecovery=async(browser,origin,base,evidence)=>{
   await page.screenshot({path:path.join(evidence,`progressive-hotel-${width}.png`)});
   if(width===768||width===1280)await assertHotelFooterScrollRange(page,width);
   await page.locator('#hotel-room-meal').selectOption({label:'Завтраки'});
-  assert.equal(await page.locator('#hotel-room-count').textContent(),'Номера: 1 · Туры: 1');
-  assert.match(await page.locator('#hotel-detail-offers').getAttribute('data-key'),/^andromeda%3A/);
-  await page.locator('#hotel-detail-offers').click();assert.match(await page.locator('#modal-body').textContent(),/SAMO STANDARD/);
+  assert.equal(await page.locator('#hotel-room-count').textContent(),'1 тур');
+  const soleOffer=page.locator('.room-offer-choice [data-action="select-hotel-offer"]');
+  assert.equal(await soleOffer.getAttribute('aria-pressed'),'false','filtering to one result does not select it');
+  assert.match(await soleOffer.getAttribute('data-key'),/^andromeda%3A/);
+  assert.equal(await page.locator('#hotel-detail-offers').getAttribute('data-key'),await soleOffer.getAttribute('data-key'));
+  await soleOffer.click();assert.match(await page.locator('#modal-body').textContent(),/SAMO STANDARD/);
   assert.equal(transport.calls.filter(c=>c.action==='search_start').length,beforeHotelSearch+1);
   await page.locator('[data-action="close-modal"]').click();
   transport.state.samoMeal='BB';let releaseHotelBackSource;transport.state.samoSearchGate=new Promise(resolve=>releaseHotelBackSource=resolve);

@@ -215,6 +215,14 @@ const server=http.createServer(async(req,res)=>{
     await page.locator('#modal-footer [data-action="modal-back"]').click();await prepared;await ready();
    };
    const total=async()=>Number((await page.locator('#modal-footer .footer-total>strong').textContent()).replace(/[^0-9,.-]/g,'').replace(',','.'));
+   const checkContactPrice=async(expected,parts)=>{
+    assert.equal(await total(),expected);
+    const displayed=await page.locator('#modal-footer .summary-price>strong').textContent();
+    assert.equal((await page.locator('#modal').textContent()).split(displayed).length,2,'only the footer shows the contact total');
+    assert.equal(await page.locator('#messenger-methods h3').textContent(),'Выберите мессенджер');
+    const rows=await page.locator('.application-recap [data-price-part]').evaluateAll(nodes=>nodes.map(row=>[row.dataset.pricePart,row.querySelector('dd').textContent.replace(/\s/g,'')]));
+    assert.deepEqual(rows,parts,'only the distinct search price and explained flight adjustment precede the total');
+   };
    page.on('pageerror',error=>errors.push(error.message));
    page.on('request',request=>network.push({method:request.method(),path:new URL(request.url()).pathname}));
    try{
@@ -317,6 +325,9 @@ const server=http.createServer(async(req,res)=>{
     await page.locator('.hotel-card h3 [data-action="hotel-details"]').first().click();await page.locator('#hotel-room-count').waitFor();
     const row=()=>page.locator('.room-offer-choice[data-offer-key="tourvisor%3Avisual-tv-101"]');
     await row().locator('[data-action="select-hotel-offer"]').click();await ready();await noPhone();
+    await checkContactPrice(120000,[]);
+    assert.match(await page.locator('.application-recap').textContent(),/Цена как в поиске/);
+    assert.equal(await page.locator('.application-flight-overview [role="status"]').textContent(),'Рейс уточнит менеджер.');
     assert.equal(handoffs.some(row=>row.action==='handoff_create'),false,'entering contact only prepares');
     const privateCount=action=>tv.calls.filter(row=>row.action===action).length;
     assert.equal(privateCount('tv_flights'),0,'contact starts before flight inventory is read');
@@ -337,6 +348,7 @@ const server=http.createServer(async(req,res)=>{
     // unknown CREATE exercise below then keeps that operation through return.
     frozen=undefined;operationState='prepared';
     await page.locator('#hotel-detail-offers').click();await ready();await noPhone();
+    await checkContactPrice(133500.5,[['tour','120000₽'],['flight','+13500,5₽']]);
     assert.equal(await total(),133500.5);assert.deepEqual(frozen.observation.trip.childAges,[0,12]);
     assert.equal(frozen.observation.trip.adults,3);assert.equal(frozen.observation.price.amount,'133500.5');
     assert.equal(frozen.observation.flights.state,'selected');assert.equal(frozen.observation.flights.outward.length,1);assert.equal(frozen.observation.flights.inward.length,1);
@@ -364,6 +376,7 @@ const server=http.createServer(async(req,res)=>{
     assert.match(frozen.observation.flights.outward[0].label,/TEST201/,'Cancel keeps the previously applied flight');
     await choose('0');frozen=undefined;operationState='prepared';
     await page.locator('[data-action="apply-flight"]').click();await ready();await noPhone();
+    await checkContactPrice(120000,[['flight','Бездоплаты']]);
     assert.equal(await total(),120000);assert.equal(frozen.observation.price.amount,'120000');
     assert.deepEqual(frozen.observation.stay,acceptedStay,'changing flights retains room, meal and operator');
     assert.deepEqual(frozen.observation.trip,acceptedTrip,'changing flights retains dates and the complete family');

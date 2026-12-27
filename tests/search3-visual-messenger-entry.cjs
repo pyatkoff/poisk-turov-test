@@ -98,7 +98,7 @@ test('Contact recap distinguishes the unchanged tour quote, fuel status and the 
     app.slice(app.indexOf('function fuelAmount('),app.indexOf('function fuelText('))+
     app.slice(app.indexOf('function applicationCostHTML('),app.indexOf('function anexEstimateBreakdownHTML(')),ctx);
   const offer={provider:'tourvisor',quoteListingTotal:120000,total:120000,tour:{price:120000,fuelCharge:0},flightChoiceId:null};
-  const render=patch=>ctx.applicationPriceBreakdownHTML({...offer,...patch});
+  const render=(patch,totalInFooter=false)=>ctx.applicationPriceBreakdownHTML({...offer,...patch},totalInFooter);
   const same=render({});
   assert.match(same,/Цена как в поиске/);assert.match(same,/120000 ₽ за всех/);
   assert.match(same,/Без топливной доплаты/);assert.match(same,/Выбор рейса может изменить цену/);
@@ -112,14 +112,32 @@ test('Contact recap distinguishes the unchanged tour quote, fuel status and the 
   assert.match(render({flightChoiceId:'0',variants:[pair]}),/Цена с выбранным перелётом/);
   const confirmed=render({flightChoiceId:'0',total:133500.5,variants:[{...pair,price:133500.5}]});
   assert.match(confirmed,/Выбранный перелёт<\/dt><dd>\+13500\.5 ₽/);
+  const recap=patch=>render(patch,true);
+  const deferred=recap({});
+  assert.match(deferred,/Цена как в поиске/);assert.match(deferred,/Без топливной доплаты\. Выбор рейса может изменить цену/);
+  assert.doesNotMatch(deferred,/120000|₽/);
+  const selected=recap({flightChoiceId:'0',total:133500.5,variants:[{...pair,price:133500.5}]});
+  assert.match(selected,/Тур в поиске<\/dt><dd>120000 ₽/);assert.match(selected,/Выбранный перелёт<\/dt><dd>\+13500\.5 ₽/);
+  assert.doesNotMatch(selected,/133500|data-price-part="total"|Итого за всех/);
+  const sameFlight=recap({flightChoiceId:'0',variants:[pair]});
+  assert.match(sameFlight,/Без доплаты/);assert.doesNotMatch(sameFlight,/120000|₽/);
+  const offset=recap({tour:{price:118000},flightChoiceId:'0',variants:[pair]});
+  assert.match(offset,/Итог совпадает с ценой в поиске/);assert.match(offset,/После проверки<\/dt><dd>118000 ₽/);
+  assert.match(offset,/Выбранный перелёт<\/dt><dd>\+2000 ₽/);assert.doesNotMatch(offset,/120000|data-price-part="total"/);
+  const changed=recap({quoteListingTotal:118000});
+  assert.match(changed,/Цена изменилась после проверки/);assert.match(changed,/Тур в поиске<\/dt><dd>118000 ₽/);
+  assert.doesNotMatch(changed,/120000|[+−]|дороже|дешевле/);
   for(const forward of [[],[{...leg,number:'SU000',arrival:{time:'00:00'}}]]){
     const pending=render({flightChoiceId:'0',total:133500.5,variants:[{...pair,forward,price:133500.5}]});
     assert.match(pending,/Перелёт<\/dt><dd>Уточняется/);
     assert.doesNotMatch(pending,/выбран|[+−]|доплат|дороже|дешевле/i);
     assert.match(pending,/120000 ₽/);assert.match(pending,/133500\.5 ₽/);
+    const unresolved=recap({flightChoiceId:'0',total:133500.5,variants:[{...pair,forward,price:133500.5}]});
+    assert.match(unresolved,/120000 ₽/);assert.match(unresolved,/Уточняется/);
+    assert.doesNotMatch(unresolved,/133500|выбран|[+−]|доплат|дороже|дешевле/i);
   }
   for(const patch of [{cached:true},{provider:'recorded'},{pricePending:true},{quoteError:'failed'},{quoteListingTotal:null},{total:119000},{tour:{price:120000,currency:'USD'}}]){
-    assert.equal(render(patch),'');
+    assert.equal(render(patch),'');assert.equal(recap(patch),'');
   }
   assert.equal(calls.length,0);
 });
@@ -257,7 +275,7 @@ test('Public contact never renders or reveals the phone fallback, including unsu
   x.test.bind();
   if(unavailable==='none'){
     await x.settled();
-    assert.match(html,/<h3>Куда передать тур\?<\/h3>/);
+    assert.match(html,/<h3>Выберите мессенджер<\/h3>/);
     assert.doesNotMatch(html,/Передадим выбранный тур в диалог/);
     assert.equal(x.nodes['#messenger-status'].textContent,'Запустите бота. Номер телефона не нужен.');
   }else{
@@ -331,6 +349,11 @@ function contactFlightSetup(){
 }
 test('Public messenger-only contact opens the first asynchronously loaded flight choices without a phone form',async()=>{
  const x=contactFlightSetup(),before=plain(x.input.offer),variants=old.owner.tourvisorFixture(false).offer.variants;
+ const deferred=x.ctx.contactFlightSummaryHTML(x.input.offer);
+ assert.match(deferred,/Посмотреть рейсы/);assert.match(deferred,/Рейс уточнит менеджер\.<\/p>/);
+ assert.doesNotMatch(deferred,/Выбранной пары/);
+ const unavailable=x.ctx.contactFlightSummaryHTML({...x.input.offer,flightsError:'Не удалось загрузить рейсы.'});
+ assert.match(unavailable,/Не удалось загрузить рейсы\.<\/p>/);assert.doesNotMatch(unavailable,/Рейс уточнит/);
  assert.equal(x.ctx.$('#prototype-lead-form'),null);assert.doesNotMatch(x.test.markup(x.input.offer),/prototype-lead-form|messenger-phone/);
  const task=x.ctx.openContactFlights(x.input.offer.key);assert.equal(x.flightCalls(),1);assert.equal(x.opened.length,0);
  assert.equal(x.ctx.selectedOffer.flightsLoading,true);const loadingMarkup=x.overview.outerHTML;
