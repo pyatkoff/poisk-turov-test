@@ -451,7 +451,7 @@ function updateSearchUI(){
 }
 function renderCatalogError(regionsMissing){
  let node=$('#catalog-error');
- if(!node){node=document.createElement('p');node.id='catalog-error';node.className='error-text';node.setAttribute('role','alert');$('#search-form .search-primary').after(node);}
+ if(!node){node=document.createElement('p');node.id='catalog-error';node.className='error-text';node.setAttribute('role','alert');$('#search-form .search-primary').before(node);}
  if(publicUrlFailure){node.hidden=false;node.setAttribute('role','alert');node.classList.add('error-text');node.classList.remove('picker-caption');node.innerHTML=publicUrlFailureHTML();$('#country').setAttribute('aria-busy','false');return;}
  const focus=focusReference(document.activeElement,node),retrying=node.dataset.catalogRetry==='pending',bootstrapPending=retrying&&!catalogReady&&!catalogError;
  const bootstrapFailed=!!catalogError&&!urlStateHydrated,countryFailed=!!catalogError&&!!catalogDeparture,hotelMissing=urlStateHydrated&&!data.preview&&destinationIds(currentDraftDestination()).some(id=>!destinationHotel(id)?.legacyIds.length);

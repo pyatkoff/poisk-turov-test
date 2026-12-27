@@ -3234,3 +3234,13 @@ body.mobile-bottom-suspended .mobile-bottom:not(:has(:focus-visible)) {visibilit
  .budget-dialog:has(#budget-error:not(:empty)) #budget-summary{display:block;color:#a52c08}
  .budget-dialog:has(#budget-error:not(:empty)) #budget-summary+small{display:none}
 }
+
+/* Keep catalogue recovery beside the fields it unlocks. */
+#search-form>#catalog-error:not([hidden]):is(:has([data-action="retry-catalog"]),[data-catalog-retry="pending"]){
+ display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 18px;
+ margin:0 0 12px;padding:12px 14px;border:1px solid #f0d7b6;border-radius:12px;
+ background:#fff8f0;color:#80400c;font-size:.9375rem;line-height:1.45
+}
+@media(max-width:760px){
+ #search-form>#catalog-error [data-action="retry-catalog"]{width:100%;white-space:normal}
+}

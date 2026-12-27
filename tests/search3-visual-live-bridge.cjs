@@ -1182,7 +1182,8 @@ async function pickerRetainedDraftRegressions(){
  assert(q('.hotel-room-card[data-room="STANDARD SEA VIEW"]')&&(q('.hotel-room-card[data-room="STANDARD SEA VIEW"]').tagName!=='DETAILS'||q('.hotel-room-card[data-room="STANDARD SEA VIEW"]').open));
  if(roomExpandable)assert.equal(d.activeElement,q('.hotel-room-card[data-room="STANDARD SEA VIEW"]>summary'));else assert(q('.hotel-room-card[data-room="STANDARD SEA VIEW"] [data-action="select-hotel-offer"][data-key="tourvisor%3Avisual-tv-101"]'),'flat room retains the same exact action without an expand step');
  const mealChoice=q('#hotel-room-meal');assert(mealChoice,'late different meal creates the existing meal filter');
- mealChoice.value='Завтраки';mealChoice.dispatchEvent(new w.Event('change',{bubbles:true}));assert.equal(q('#hotel-room-count').textContent,'Номера: 1 · Туры: 1');
+ mealChoice.value='Завтраки';mealChoice.dispatchEvent(new w.Event('change',{bubbles:true}));assert.equal(q('#hotel-room-count').textContent,'1 тур');
+ assert.equal(d.querySelectorAll('#modal-body .hotel-room-card').length,1,'breakfast narrows the late inventory to one room');
 
  assert.match(q('#hotel-detail-offers').dataset.key,/^andromeda%3A/);click('#hotel-detail-offers');assert.match(q('#modal-body').textContent,/SAMO STANDARD/);
  assert.equal(starts(),beforeHotelSearch+1);click('[data-action="close-modal"]');await settle();
