@@ -1,0 +1,29 @@
+name: MAX2 single READY source isolated checks
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/max2-active-ready-single-ci-v2-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '7e494a5a8ee0b5916bf0d040c69b1dcc52198817'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 8cbe54c2aea4be999ab5fb2aca359a4e94451752
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, mbstring
+          coverage: none
+      - name: Check single and mass READY equality without provider or production
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 8cbe54c2aea4be999ab5fb2aca359a4e94451752
+          php -l v2/data/hotel-offers-ready-single-v1.php
+          php -l v2/data/hotel-offers-ready-single-read-v1.php
+          php tests/hotel_offers_ready_single_test.php
