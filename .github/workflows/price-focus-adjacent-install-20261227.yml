@@ -1,0 +1,92 @@
+name: PRICE install adjacent focus deferral
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-focus-adjacent-install-20261227.yml']
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  install:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'dfae79817d7978da2f45b8013fdae0a5a18c0f0f'
+    concurrency:
+      group: anytour-scheduled-tour-collector
+      queue: max
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Checkout exact merged and reviewed adjacent focus revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/poisk-turov-test
+          ref: '56c95071c31ea7d34d8d4e6e99a132e6244150c6'
+          persist-credentials: false
+      - name: Verify exact merge and successful main checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=pyatkoff/poisk-turov-test
+          main=56c95071c31ea7d34d8d4e6e99a132e6244150c6
+          test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$main"
+          gh api "repos/$repo/pulls/5700" | jq -e --arg sha "$main" '.merged==true and .merge_commit_sha==$sha and .head.sha=="89e90e41fd2a8218bd280e9b4f27c1706dfced27"' >/dev/null
+          for run in 52157075202 52157075195 52157075189; do
+            gh api "repos/$repo/actions/runs/$run" | jq -e --arg sha "$main" '.head_sha==$sha and .event=="push" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          done
+      - name: Compose exact collector-only receiver and lint
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - > "$RUNNER_TEMP/price-rank-install.php" <<'PYTHON'
+          import base64,hashlib,pathlib,json,sys
+          root=pathlib.Path('.')
+          pins={'top500-daily-collector-v1.php':'ea70217177c93a002c6f2c9d0bb42dca60d3fdc4a60171eef6c274e9a3eb77d3'}
+          files={}
+          for n,d in pins.items():
+              raw=(root/'v2/data'/n).read_bytes()
+              assert hashlib.sha256(raw).hexdigest()==d
+              files[n]=[d,base64.b64encode(raw).decode()]
+          paths=['install_hotel_monitor.php','switch_hotel_coverage.php','switch_price_adaptive.php','switch_price_rank_successor.php','switch_price_single_recovery.php','switch_price_single_yield.php','switch_price_scout_pilot.php','switch_price_reference.php','switch_price_focus.php','switch_price_focus_shadow.php','switch_price_gap_hint.php','switch_price_focus_adjacent.php']
+          for i,n in enumerate(paths):
+              raw=(root/'scripts/deploy'/n).read_bytes()
+              assert raw.startswith(b'<?php\n')
+              sys.stdout.buffer.write(raw if i==0 else raw[6:])
+              sys.stdout.buffer.write(b'\n')
+          encoded=base64.b64encode(json.dumps(files,separators=(',',':')).encode()).decode()
+          plan=(root/'v2/data/top500-price-annual-focus-shadow-v1.php').read_bytes()
+          assert hashlib.sha256(plan).hexdigest()=='eedaea38455af6c9af262253536a6b722fed0538a42ef1c400d78a0654799efb'
+          sys.stdout.buffer.write(("try{focus_adjacent_switch('focus-adjacent-install',json_decode(base64_decode('"+encoded+"',true),true,64,JSON_THROW_ON_ERROR)); }catch(Throwable $e){fwrite(STDERR,'FOCUS_ADJACENT_INSTALL_REFUSED '.(preg_match('/^[a-z_]{1,64}$/D',$e->getMessage())?$e->getMessage():'refused').PHP_EOL);exit(2);}\n").encode())
+          PYTHON
+          php -l "$RUNNER_TEMP/price-rank-install.php"
+      - name: Perform collector-only transition under existing locks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" "$RUNNER_TEMP/price-rank-install.php"' EXIT
+          test "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/main' --jq .object.sha)" = 56c95071c31ea7d34d8d4e6e99a132e6244150c6
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/price-rank-install.php"
