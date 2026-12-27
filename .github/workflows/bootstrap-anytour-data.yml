@@ -24,6 +24,9 @@ on:
       - 'tests/price_single_recovery_delivery_test.py'
       - 'scripts/deploy/switch_price_single_yield.php'
       - 'tests/price_single_yield_delivery_test.py'
+      - 'scripts/deploy/switch_price_scout_pilot.php'
+      - 'tests/price_scout_pilot_delivery_test.py'
+      - 'scripts/deploy/price-scout-pilot-plan-20261227.json'
       - 'v2/data/top500-price*.php'
       - 'scripts/deploy/read_hotel_window.php'
       - 'tests/hotel_coverage_release_test.py'
@@ -117,7 +120,10 @@ jobs:
           git cat-file -e 5a7a434e817d9451cc03c0f196d7cd27605a83bf^{commit} 2>/dev/null || git fetch --no-tags --depth=1 origin 5a7a434e817d9451cc03c0f196d7cd27605a83bf
           python3 tests/price_single_recovery_delivery_test.py
           php -l scripts/deploy/switch_price_single_yield.php
+          git cat-file -e 333d4dbab3c85e98644842b7411f6f1ea4ada52a^{commit} 2>/dev/null || git fetch --no-tags --depth=1 origin 333d4dbab3c85e98644842b7411f6f1ea4ada52a
           python3 tests/price_single_yield_delivery_test.py
+          php -l scripts/deploy/switch_price_scout_pilot.php
+          python3 tests/price_scout_pilot_delivery_test.py
 
   bootstrap-data:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
@@ -205,7 +211,10 @@ jobs:
           git cat-file -e 5a7a434e817d9451cc03c0f196d7cd27605a83bf^{commit} 2>/dev/null || git fetch --no-tags --depth=1 origin 5a7a434e817d9451cc03c0f196d7cd27605a83bf
           python3 tests/price_single_recovery_delivery_test.py
           php -l scripts/deploy/switch_price_single_yield.php
+          git cat-file -e 333d4dbab3c85e98644842b7411f6f1ea4ada52a^{commit} 2>/dev/null || git fetch --no-tags --depth=1 origin 333d4dbab3c85e98644842b7411f6f1ea4ada52a
           python3 tests/price_single_yield_delivery_test.py
+          php -l scripts/deploy/switch_price_scout_pilot.php
+          python3 tests/price_scout_pilot_delivery_test.py
           php tests/top500-monthly-plan-smoke.php
           php tests/top500-monthly-execution-smoke.php
 

@@ -183,3 +183,38 @@ $finalRecovery=top500_with_singles($g,$singlesForRecovery,100,true);$keys=array_
 apcheck(count($finalRecovery)===100&&!array_diff_key($protected,$keys)&&count(array_filter($finalRecovery,static fn($t)=>str_starts_with($t['target_key'],'single:fixture:')))===20,'fixed lanes retained within equal budget');
 $noRoom=top500_with_singles($fullProtected,$singlesForRecovery,100,true);apcheck($noRoom===$fullProtected,'fixed work is not truncated');
 echo "PRICE_SINGLE_RECOVERY_FIXTURE_OK 100 budget, repeated groups only, up to 20 singles, fixed lanes preserved\n";
+
+// Annual country scout pilot: same dates and conditions across three arms,
+// exact private approval, no blanket coverage for seven-night searches.
+$start=strpos($collectorSource,'function top500_scout_key(');$end=strpos($collectorSource,'/** Called only under the installer',$start);
+apcheck($start!==false&&$end!==false,'scout helper boundary');eval(substr($collectorSource,$start,$end-$start));
+$cfg=json_decode(file_get_contents(__DIR__.'/../scripts/deploy/price-scout-pilot-plan-20261227.json'),true,16,JSON_THROW_ON_ERROR);
+$pilotNow=strtotime('2026-12-27T12:15:00Z');$roster=[];$plan=['targets'=>[]];
+foreach($cfg['groups'] as $g){$roster=array_merge($roster,$g['scout_ids']);$plan['targets'][]=['departure_id'=>1,'country_id'=>$g['country_id'],'hotel_ids'=>$g['scout_ids']];}
+$roster=array_values(array_unique($roster));while(count($roster)<1589)$roster[]=1000000+count($roster);
+$normal=[];$fixed=[];for($i=0;$i<100;$i++){
+    $t=apt(30000+$i,99,1);$t['_adaptive_lane']=$i<5?'retained':($i<40?'depth':($i<55?'monitor':($i<65?'recovery':'breadth')));
+    if($i<5)$t['resume_search_id']=10000+$i;
+    if($i<65)$fixed[$t['target_key']]=true;$normal[]=$t;
+}
+$trial=top500_scout_insert($normal,$plan,$roster,[],$cfg,$pilotNow,100);$trials=array_values(array_filter($trial,static fn($t)=>top500_scout_key($t['target_key'])));
+apcheck(count($trial)===100&&count($trials)===24,'8 matched triplets replace only 24 ordinary breadth searches');
+apcheck(!array_diff_key($fixed,array_flip(array_column($trial,'target_key'))),'every retained/depth/monitor/recovery preserved');
+apcheck(count(array_unique(array_column($trial,'target_key')))===100,'no duplicate target keys');
+for($i=0;$i<24;$i+=3){$a=top500_scout_params($trials[$i]);$b=top500_scout_params($trials[$i+1]);$c=top500_scout_params($trials[$i+2]);
+    foreach(['countryId','departureId','dateFrom','dateTo','adults','nightsFrom','nightsTo','currency'] as $key)apcheck($a[$key]===$b[$key]&&$a[$key]===$c[$key],'matched terms');
+    apcheck($a['nightsFrom']===7&&$a['nightsTo']===7&&!isset($a['hotelIds'])&&!isset($a['priceFrom'])&&count($b['hotelIds'])<=30&&$b['hotelIds']&&!isset($b['priceFrom'])&&!isset($c['hotelIds'])&&$c['priceFrom']>0,'exact three arms');
+}
+$regular=top500_scout_params($normal[0]);apcheck($regular['nightsFrom']===5&&$regular['nightsTo']===14&&!isset($regular['priceFrom']),'normal unchanged');
+apcheck(top500_scout_insert($normal,$plan,$roster,[['target_key'=>$trials[0]['target_key']]],$cfg,$pilotNow,100)===$normal,'attempted one-shot cannot repeat');
+$small=$normal;foreach($small as $i=>&$t)if($i>=68)$t['_adaptive_lane']='monitor';unset($t);
+$tr=top500_scout_insert($small,$plan,$roster,[],$cfg,$pilotNow,100);apcheck(count(array_filter($tr,fn($t)=>top500_scout_key($t['target_key'])))===3,'small capacity preserves whole matched arms');
+$invalid=$cfg;$invalid['groups'][0]['scout_ids'][0]=999999999;apcheck(top500_scout_insert($normal,$plan,$roster,[],$invalid,$pilotNow,100)===$normal,'wrong country/roster fails closed');
+$dir=sys_get_temp_dir().'/scout-marker-'.bin2hex(random_bytes(5));mkdir($dir,0700);$path=$dir.'/marker';copy(__DIR__.'/../scripts/deploy/price-scout-pilot-plan-20261227.json',$path);chmod($path,0600);
+try{apcheck(top500_scout_read($pilotNow,$path)===$cfg&&top500_scout_read($pilotNow+86400,$path)===null,'exact private marker, bounded natural activation');file_put_contents($path,'{}');apcheck(top500_scout_read($pilotNow,$path)===null,'tampered marker refused');}finally{unlink($path);rmdir($dir);}
+apcheck(str_contains($collectorSource,"'nights_from'=>\$nights['nightsFrom']")&&str_contains($collectorSource,"'nights_to'=>\$nights['nightsTo']"),'actual search nights persisted');
+apcheck(str_contains($collectorSource,'!top500_scout_key((string)($a[\'target_key\']??\'\'))'),'pilot receipt excluded from ordinary gap ranking');
+$g=$cfg['groups'][0];$scope=['date_from'=>$g['from'],'date_to'=>$g['to'],'targets'=>[['criterion'=>'hotel_batch','departure_id'=>1,'country_id'=>$g['country_id'],'hotel_ids'=>$g['scout_ids'],'date_from'=>$g['from'],'date_to'=>$g['to'],'month'=>substr($g['from'],0,7),'target_key'=>'monthly:fixture:scope']]];
+$probe=['id'=>1,'target_key'=>$trials[1]['target_key'],'criterion'=>'hotel_batch','departure_id'=>1,'country_id'=>$g['country_id'],'hotel_ids_json'=>json_encode($g['scout_ids']),'date_from'=>$g['from'],'date_to'=>$g['to'],'nights_from'=>7,'nights_to'=>7,'status'=>'success','started_epoch'=>$pilotNow-60,'finished_epoch'=>$pilotNow-1];
+apcheck(v2_top500_price21_plan($scope,[$probe],[],$pilotNow)===v2_top500_price21_plan($scope,[],[],$pilotNow),'7-night success never closes ordinary 5–14 fresh cells');
+echo "PRICE_ANNUAL_SCOUT_FIXTURE_OK 24 equal-arm starts within 100; exact marker; 7n separate from full coverage; no replay\n";
