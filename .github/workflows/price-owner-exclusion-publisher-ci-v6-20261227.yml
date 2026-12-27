@@ -1,0 +1,68 @@
+name: PRICE isolated owner exclusion compatibility tests
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-owner-exclusion-publisher-ci-v6-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ff13bc633f3dd028729f7c5e8f2c2d85773ce605'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: e4fd7d833224aae7f3b2f601f48fc8adf492c760
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a
+        with:
+          php-version: '8.3'
+          extensions: dom, mbstring
+          coverage: none
+      - name: Validate exact compatibility candidate and no-provider regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = e4fd7d833224aae7f3b2f601f48fc8adf492c760
+          cd tools/direct_demand/operations
+          python3 build-monitor-price-hook.py "$RUNNER_TEMP/price.php"
+          test "$(sha256sum "$RUNNER_TEMP/price.php" | cut -d' ' -f1)" = c602a92508bf1ffc21b85be1a7720edeb2aa555f64d236d3a1859b6e627cedba
+          php -l "$RUNNER_TEMP/price.php"
+          php test-monitor-price-contract.php
+          php test-monitor-price-hook.php
+          php test-monitor-price-delivery.php
+          php test-monitor-price-ready-pass.php
+          php test-monitor-price-ready-queue.php
+          python3 test-monitor-price-hold-gate-diagnostic.py
+          php test-monitor-price-queue.php
+          php test-monitor-price-queue-integration.php
+          php -d error_reporting=-1 test-telegram-copy.php
+          php -d error_reporting=-1 test-telegram-price-history.php
+          php -d error_reporting=-1 test-telegram-price-preview.php
+          php -d error_reporting=-1 test-telegram-destination.php
+          php -d error_reporting=-1 test-telegram-delivery-journal.php
+          php -d error_reporting=-1 test-telegram-delivery-adapter.php
+          php -d error_reporting=-1 test-telegram-delivery-routes.php
+          php -d error_reporting=-1 test-telegram-delivery-race.php
+          php -d allow_url_fopen=0 -d error_reporting=-1 test-telegram-delivery-max-only.php
+          php -d allow_url_fopen=0 -d error_reporting=-1 test-telegram-delivery-faults.php
+          php -d allow_url_fopen=0 -d error_reporting=-1 test-telegram-delivery-channels.php
+          php -d allow_url_fopen=0 -d error_reporting=-1 test-telegram-delivery-publisher.php
+          php -d allow_url_fopen=0 -d error_reporting=-1 test-telegram-observed-route.php
+          php -d error_reporting=-1 test-telegram-recovery14.php
+          php test-monitor-price-fifo.php
+          php test-monitor-price-verify-batch.php
+          php test-monitor-price-stale-public.php
+          php test-monitor-price-live-xml.php --telegram
+          php test-monitor-price-vitrine-adapter-v2.php
+          php test-monitor-price-minima.php
+          php test-monitor-price-expiry-plan.php
+          php test-monitor-price-expiry-transaction.php
+          php test-monitor-price-expiry.php
+          python3 test-monitor-price-original-recovery.py "$RUNNER_TEMP/price.php"
+          php test-monitor-price-reliability.php
+          php test-monitor-price-link.php
+          php test-monitor-price-tv1582-editor.php
+          php test-monitor-price-tv1582-history.php
