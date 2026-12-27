@@ -1,0 +1,58 @@
+name: PRICE exact new caption and later verification witness
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-new-caption-witness-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '1cec4d9393feaddc17f387de43629e844cd8a955'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read native writer and verifier runtime without triggering either
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          try{
+           $base='/var/www/anytoour/data';$dir=$base.'/hotel-price-monitor';$hook=$base.'/www/anytoour.ru/data/monitor-price-hook.php';need(hash_file('sha256',$hook)==='ebac0ef69f6ae3b97cb340548751280d6476b6d3f100eef52a4be97d2032bc8e','hook_pin');
+           $journal=$base.'/channel-post-operations/monitor-price-after-collection-v1.jsonl';need(realpath($journal)===$journal&&!is_link($journal)&&is_file($journal),'journal_identity');$f=fopen($journal,'rb');need(is_resource($f),'journal');
+           $pending=[];$matches=[];$last=null;$read=0;$receipt='48dcd68823df6d7376b7ca3c902154c7db7442155f8443354f05438246bf96a1';
+           if(!flock($f,LOCK_SH|LOCK_NB)){echo 'PRICE_NEW_CAPTION_WITNESS {"journal_available":false,"writes":0,"supplier_calls":0}'.PHP_EOL;fclose($f);exit(0);}
+           try{$size=fstat($f)['size'];$offset=max(0,$size-67108864);fseek($f,$offset);if($offset>0)fgets($f,4194305);
+            while(!feof($f)&&$read<67108864){$line=fgets($f,4194305);if(!is_string($line)||$line==='')break;$read+=strlen($line);need(str_ends_with($line,"\n"),'journal_line_bound');$state=json_decode($line,true,64,JSON_THROW_ON_ERROR);
+             foreach($state['telegram_pending']??[] as $tv=>$x){$m=$x['mark']??[];$p=$x['plan']??[];if(($x['receipt_sha256']??null)===$receipt&&isset($m['record_id'],$m['observed_at'],$m['price'],$p['url'])&&strtotime($m['at']??'')>=strtotime('2026-12-27T12:41:00Z')){$pending[(string)$tv]=['record_id'=>$m['record_id'],'observed_at'=>$m['observed_at'],'price'=>$m['price'],'intent_at'=>$m['at'],'url'=>$p['url'],'due'=>$state['telegram_verify'][$tv]['due']??null];}}
+             foreach($pending as $tv=>$m){$x=$state['telegram_confirmed'][$tv]??null;if(is_array($x)&&($x['record_id']??null)===$m['record_id']&&($x['observed_at']??null)===$m['observed_at']&&($x['price']??null)===$m['price']&&strtotime($x['at']??'')>strtotime($m['intent_at']))$matches[$tv]=$m+['confirmed_at'=>$x['at']];}
+             $last=$state;
+            }
+           }finally{flock($f,LOCK_UN);fclose($f);}
+           $v=json_decode(file_get_contents($dir.'/ready-verifier-clock-last.json',false,null,0,8192),true,32,JSON_THROW_ON_ERROR);
+           echo 'PRICE_NEW_CAPTION_WITNESS '.json_encode(['at'=>gmdate('c'),'journal_available'=>true,'journal_bytes_read'=>$read,'receipt_sha256'=>$receipt,'intent_count'=>count($pending),'matched_later_confirmations'=>count($matches),'witnesses'=>array_slice($matches,0,3,true),'still_pending'=>count($last['telegram_pending']??[]),'verify_pending'=>count($last['telegram_verify']??[]),'latest_verifier'=>$v,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_NEW_CAPTION_WITNESS_REFUSED ".(preg_match('/\\A[a-z_]+\\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
