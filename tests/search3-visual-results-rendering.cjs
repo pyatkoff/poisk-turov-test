@@ -74,6 +74,12 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  context.searchResponse.exactRefresh=true;render();assert.equal(notice().querySelector('details'),null,'a pending exact refresh keeps its full context');
  for(const status of ['unknown','error','partial']){context.searchResponse={phase:'error',pending:false,providers:{tourvisor:status}};render([]);plain();}
  context.searchResponse={phase:'complete',providers:{tourvisor:'complete',anex:'error'}};render();assert.equal(notice().querySelector('summary strong').textContent,'Получены не все предложения');plain();
+ context.searchResponse={phase:'complete',pending:false,providers:{tourvisor:'error',anex:'error'},canContinue:true,retryRead:true};
+ render([]);
+ assert.equal(notice().querySelector('h3').textContent,'Туры не загрузились');
+ assert.equal(notice().querySelector('[data-action="continue-search"]').textContent,'Проверить результат');
+ assert.equal(d.querySelectorAll('[data-action="continue-search"]').length,1);
+ assert.equal(d.querySelector('[data-action="retry-search"]'),null,'retained read must not turn into a fresh supplier start');
  context.searchResponse={phase:'complete',currentInventory:true,canContinue:true,retryRead:true,providers:{tourvisor:'partial'}};
  render([{}]);
  d.querySelector('#search-more [data-action="continue-search"]').focus();
@@ -126,7 +132,7 @@ const appliedPartyLabel=vm.runInNewContext(
 function generatedRootOwner(source){return source.includes('const generatedRootBindings=')?section(source,'const generatedRootBindings=','function renderSummary(){'):'';}
 function homeModeOwner(source){return (source.match(/^const homeFormOnly=[^\n]+/m)?.[0]||'')+'\n';}
 function owner(source,kind){
- if(kind==='results'){const first=source.includes("let renderedCardLimit=24,renderedCardScope='',renderedResultItems=[],renderedCardEntries=[];")?"let renderedCardLimit=24,renderedCardScope='',renderedResultItems=[],renderedCardEntries=[];":source.includes("let renderedCardLimit=24,renderedCardScope='',renderedResultItems=[];")?"let renderedCardLimit=24,renderedCardScope='',renderedResultItems=[];":source.includes("let renderedCardLimit=24,renderedCardScope='',resultCardObserver=null;")?"let renderedCardLimit=24,renderedCardScope='',resultCardObserver=null;":"let renderedCardLimit=24,renderedCardScope='';";return homeModeOwner(source)+generatedRootOwner(source)+section(source,first,'function syncFilters(');}
+ if(kind==='results'){const first=source.includes("let renderedCardLimit=24,renderedCardScope='',renderedResultItems=[],renderedCardEntries=[];")?"let renderedCardLimit=24,renderedCardScope='',renderedResultItems=[],renderedCardEntries=[];":source.includes("let renderedCardLimit=24,renderedCardScope='',renderedResultItems=[];")?"let renderedCardLimit=24,renderedCardScope='',renderedResultItems=[];":source.includes("let renderedCardLimit=24,renderedCardScope='',resultCardObserver=null;")?"let renderedCardLimit=24,renderedCardScope='',resultCardObserver=null;":"let renderedCardLimit=24,renderedCardScope='';";return homeModeOwner(source)+generatedRootOwner(source)+section(source,first,'function syncFilters(')+(source.includes('function resultDeliveryState(')?section(source,'function resultDeliveryState(','function prepareSearchRun('):'');}
  if(kind==='calendar')return generatedRootOwner(source)+section(source,source.includes('function resultCalendarModel(){')?'function resultCalendarModel(){':'function renderCalendarStrip(','function renderActive(');
  const first=source.includes('function offerListInventory(')?'function offerListInventory(':'function renderOfferList(reset=false){';
  const start=source.indexOf(first),end=source.indexOf('function confirmTour(){',start);return end<0?source.slice(start):source.slice(start,end);
@@ -422,12 +428,30 @@ function stableObservations(rows){return rows.map((row,index)=>{
   // The new mobile disclosure is separately exercised by the actual calendar
   // runner. Preserve this historical price/data oracle and remove only its
   // explicitly new display nodes; every price/date/state observation remains.
-  const disclosureNodes=new Set(['.result-calendar-disclosure','#calendar-preview','#price-calendar .result-date-heading','#price-calendar','#result-calendar-range']);
+  // The selected day replaces the global legend with its own amount. Keep
+  // comparing every strip price, source, legend value and selected state.
+  const nodes=new Map(r.dom),selected=nodes.get('#calendar-selected-date'),legend=nodes.get('#calendar-minimum-legend');
+  assert.equal(nodes.get('#calendar-selection').hidden,!scenario.selected);
+  if(scenario.selected){
+   const amount=scenario.prices[1];
+   assert.equal(selected.textContent,rows===baseline?'Вылет long:2026-10-15':amount===null?'':'От '+amount+' ₽');
+   if(rows===actual)assert.equal(legend.hidden,true);
+   const writes=r.trace.filter(c=>c[0]==='write'&&c[1]==='#calendar-minimum-legend'&&c[2]==='hidden');
+   assert.equal(writes.length,rows===baseline?1:2);
+   if(rows===actual){
+    const extra=r.trace.indexOf(writes[1]);
+    if(amount!==null)assert.deepEqual(r.trace[extra+1],['money',amount]);
+    r.trace.splice(extra,amount===null?1:2);
+   }
+   legend.hidden=writes[0][3];
+   r.trace=r.trace.filter(c=>!(c[0]==='dateLong'&&c[1]==='2026-10-15'));
+  }else assert.equal(selected.textContent,'');
+  const disclosureNodes=new Set(['#calendar-selection','#calendar-selected-date','.result-calendar-disclosure','#calendar-preview','#price-calendar .result-date-heading','#price-calendar','#result-calendar-range']);
   r.trace=r.trace.filter(c=>!disclosureNodes.has(c[1]));r.dom=r.dom.filter(([key])=>!disclosureNodes.has(key));
  }
  return {...row,result:r};
 });}
-assert.deepEqual(stableObservations(actual),stableObservations(baseline),'only explicitly approved heading/unit presentation may change');
+assert.deepEqual(stableObservations(actual),stableObservations(baseline),'only heading, unit and selected-day presentation may change');
 for(const [index,row]of actual.entries()){
  const scenario=scenarios[index];if(scenario.kind!=='results'||scenario.draft)continue;
  const nodes=new Map(row.result.dom),day=scenario.selected?'date:2026-10-15':'2026-10-14 — 2026-10-16';
@@ -849,7 +873,7 @@ const subtreeElements=(records,key)=>records.reduce((sum,record)=>sum+[...record
   ctx.document.body.insertAdjacentHTML('beforeend','<div id="compact-search"><strong id="compact-route"></strong><span id="compact-details"></span><button class="secondary" data-action="top"></button></div><div id="results"><span id="route-label"></span><h2 id="results-title"></h2><p id="results-summary"></p><span class="sort-label"></span><span class="mobile-sort"></span></div>');
   Object.assign(ctx,{destinationIds:d=>d.hotelIds,destinationHotel:id=>id===501?{name:hotel,country:'4',resort:'Белек'}:null,
    hotelRestorePending:true,hotelCountText:n=>n===1?'1 отель':n+' отеля',responseFor:()=>({phase:'complete'}),catalogReady:true,departureScopeValue:()=> '12–18 октября',departureScopeText:()=> 'Вылет 12–18 октября'});
-  vm.runInContext(section(app,'function destinationLabel(','function recentDestinations(')+section(app,'function renderResultSummary(','function paintResultCards('),ctx);
+  vm.runInContext(section(app,'function destinationLabel(','function recentDestinations(')+section(app,'function resultDeliveryState(','function prepareSearchRun(')+section(app,'function renderResultSummary(','function paintResultCards('),ctx);
   const cases=[
    {hotelIds:[501],resorts:[],name:hotel,route:'Турция'},
    {hotelIds:[],resorts:['Кемер'],name:'Кемер',route:'Турция'},

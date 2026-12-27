@@ -233,7 +233,7 @@ console.log(`PASS filter/destination presentation: ${actual.length} original DOM
  const c=environment('<div id="host"></div>'),model={filters:{stars:[4]}};
  Object.assign(c,{hotels:[{country:'4',stars:2},{country:'4',stars:3}],state:{search:{country:'4'}},countFacetOptions:(model,group,values)=>new Map(values.map(value=>[value,value===2?5:0]))});
  context(c);vm.runInContext(functions(source,['filterStarOptions','filterStarButtons']),c);c.$('#host').innerHTML=c.filterStarButtons(model);
- assert.deepEqual(c.$$('button').map(button=>[button.dataset.value,button.getAttribute('aria-pressed'),button.querySelector('small')?.textContent||'']),[['0','false',''],['3','false','0'],['4','true','0'],['5','false','0']],'selected unavailable star stays visible');
+ assert.deepEqual(c.$$('button').map(button=>[button.dataset.value,button.getAttribute('aria-pressed'),button.querySelector('small')?.textContent||'']),[['0','false',''],['2','false','5'],['3','false','0'],['4','true','0'],['5','false','0']],'selected unavailable star stays visible');
  c.dom.window.close();
 }
 {
@@ -244,7 +244,7 @@ console.log(`PASS filter/destination presentation: ${actual.length} original DOM
  assert.equal(inventories,1,'one complete star inventory per filter refresh');
  assert.equal(countryReads,100,'one canonical star option country pass per filter refresh');
  assert.equal(starReads,100,'one canonical star option value pass per filter refresh');
- assert.deepEqual(c.$$('.star-options button').map(button=>[button.dataset.value,button.getAttribute('aria-pressed'),button.querySelector('small')?.textContent||'']),[['0','false',''],['3','false','0'],['4','false','0'],['5','true','0']],'batched star inventory retains available and selected-unavailable buttons');
+ assert.deepEqual(c.$$('.star-options button').map(button=>[button.dataset.value,button.getAttribute('aria-pressed'),button.querySelector('small')?.textContent||'']),[['0','false',''],['2','false','3'],['3','false','0'],['4','false','0'],['5','true','0']],'batched star inventory retains available and selected-unavailable buttons');
  c.dom.window.close();
 }
 {
@@ -392,7 +392,16 @@ console.log('PASS filter root reconciliation: unchanged roots/descendants retain
  Object.assign(c,{mealFilterLabel,mealNames:{'On Request':'On Request'}});
  context(c);vm.runInContext(functions(appSource,['compareMealLabels','filterChipData']),c);vm.runInContext(panelSource,c);const panel=c.window.AnyTourFilterPanelV1.create(c);
  c.countFacetOptions=(model,group,values,selection)=>{if(selection)selection.count=model.filters.q?0:1;return new Map(values.map(value=>[value,1]));};
- assert.equal(panel.renderFilters(),undefined,'desktop render does not calculate a draft count');assert.deepEqual(c.$$('.star-options button').map(b=>b.dataset.value),['0','3','4','5']);
+ assert.equal(panel.renderFilters(),undefined,'desktop render does not calculate a draft count');assert.deepEqual(c.$$('.star-options button').map(b=>b.dataset.value),['0','2','3','4','5']);
+ c.hotels.push({country:'4',stars:0});panel.renderFilters();
+ const categoryValues=()=>c.$$('.star-options button').map(b=>b.dataset.value);
+ assert.deepEqual(categoryValues(),['0','2','3','4','5','unrated']);
+ assert.equal(c.$('.star-options [data-value="0"]').textContent,'Любая');
+ assert.match(c.$('.star-options [data-value="unrated"]').getAttribute('aria-label'),/^Без категории — 1 /);
+ filters.stars=[0,2];panel.updateFacetCounts();
+ assert.deepEqual(c.$$('.star-options [aria-pressed=true]').map(b=>b.dataset.value),['2','unrated']);
+ assert.equal(c.filterChipData({filters:{...filters,flight:[]}})[0].label,'Без категории');
+ filters.stars=[];
  assert.equal(c.$('.filter-meals [value="On Request"]+span').textContent,'Питание уточняется');
  const [chip]=c.filterChipData({filters:{...filters,meals:['On Request'],flight:[]}});
  assert.equal(chip.value,'On Request');
@@ -461,13 +470,14 @@ console.log('PASS explicit mobile recovery: real retained filter owner/action sy
  let response={phase:'complete',pending:false,providers:{tourvisor:'error',anex:'error'},sources:{tourvisor:{status:'error'},anex:{status:'error'}}},recoveryCalls=0;
  Object.assign(c,{state:{search:{country:'4'},hasSearched:true,onlyFavorites:false},data:{preview:false},filterDraft:model,searchEditSession:null,emptySuggestions:[],drawerSuggestions:[],generatedRootBindings:new WeakMap(),countryNames:{4:'Турция'},responseFor:()=>response,appliedFilterModel:()=>model,filterChipData:()=>[],destinationIds:model=>model.hotelIds||[],countMatchingHotels:()=>0,syncFilterResetState:()=>{},departureScopeText:()=> 'Москва',durationText:()=> '7 ночей',guestsText:()=> '2 взрослых',recoverySuggestions:()=>{recoveryCalls++;return [];},emptyCalendarContext:()=>'<strong>Сохранённая цена 93 562 ₽</strong>',readBudgetFields:()=>({min:0,max:null}),showFilterBudgetValidity:()=>{}});
  c.MutationObserver=c.dom.window.MutationObserver;
- context(c);vm.runInContext(functions(appSource,['parseGeneratedRoot','paintGeneratedRoots','recoveryIntro','recoveryHTML','searchDeliveryIncomplete','emptyResultsHTML','updateDrawerPreview']),c);
+ context(c);vm.runInContext(functions(appSource,['parseGeneratedRoot','paintGeneratedRoots','recoveryIntro','recoveryHTML','searchDeliveryIncomplete','resultDeliveryState','emptyResultsHTML','updateDrawerPreview']),c);
  const scalarCount=c.countMatchingHotels;
  c.countMatchingHotels=()=>{throw Error('shared zero must not run a second count');};
  for(const providers of [{tourvisor:'error',anex:'error'},{tourvisor:'complete',anex:'error'},{tourvisor:'complete',anex:'partial'},{tourvisor:'complete',anex:'unknown'}]){
   response={phase:'complete',pending:false,providers,sources:{}};
   const html=c.emptyResultsHTML();assert.doesNotMatch(html,/Попробуйте другие даты|Выбрать другие даты|Подходящих предложений пока нет|93 562/,'incomplete delivery never claims unavailable tours or advertises date recovery/calendar prices');
-  assert.match(html,/Отсутствие результатов пока не означает/);assert.match(html,/Даты, туристы и фильтры сохранены/);
+  if(Object.values(providers).includes('error'))assert.equal(html,'','one failed-delivery notice above the cards owns the retry action');
+  else{assert.match(html,/Отсутствие результатов пока не означает/);assert.match(html,/Даты, туристы и фильтры сохранены/);}
   c.updateDrawerPreview(0);assert.doesNotMatch(c.$('#filter-preview-count').textContent,/туров нет/);assert.equal(c.$('#drawer-recovery .recovery-choice'),null);assert.equal(c.$('#apply-filters').textContent,'Сохранить условия');
  }
  assert.equal(recoveryCalls,0,'failed/partial/unknown source data cannot justify changing correct conditions');
@@ -484,7 +494,7 @@ console.log('PASS explicit mobile recovery: real retained filter owner/action sy
  assert.equal(recoveryCalls,0,'Pending/unavailable profiles cannot justify modifying the applied filters');
  c.countMatchingHotels=scalarCount;
  response={phase:'complete',pending:false,providers:{tourvisor:'error',anex:'error'},sources:{},canContinue:true,retryRead:true};
- const retained=c.emptyResultsHTML();assert.match(retained,/data-action="continue-search"/);assert.match(retained,/Проверить результат/);assert.doesNotMatch(retained,/data-action="retry-search"/,'retained read must not turn into a fresh supplier start');
+ assert.equal(c.emptyResultsHTML(),'','search status owns the single retained read action when delivery fails');
  response={phase:'complete',pending:false,providers:{tourvisor:'complete',anex:'complete'},sources:{}};
  assert.match(c.emptyResultsHTML(),/Подходящих предложений пока нет/,'confirmed successful empty retains the existing date/filter recovery');
  c.updateDrawerPreview();assert.match(c.$('#filter-preview-count').textContent,/туров нет/);

@@ -1200,6 +1200,11 @@ test('first search sends accepted native resort IDs and preserves exact multi-st
  assert.throws(()=>h.data.params(trip,[],{resorts:['Сиде']}),/справочника/);
  await h.data.regions('4');await h.data.regions('4');
  assert.equal(h.data.params(trip,[],{stars:[4]}).hotelCategory,'4');
+ assert.equal(h.data.params(trip,[],{stars:[2]}).hotelCategory,'2');
+ for(const stars of [[0],[0,2],[5,0]]){
+  assert.equal(h.data.params(trip,[],{stars}).hotelCategory,'','a missing local category never narrows the upstream OR selection');
+  assert.equal(h.data.supplierScopeCovered(h.data.supplierScope({stars:[2]}),h.data.supplierScope({stars})),false);
+ }
  assert.equal(h.data.params(trip,[],{stars:[3,5]}).hotelCategory,'');
  assert.equal(h.data.params(trip,[],{stars:[4,5]}).hotelCategory,'');
  await h.start({resorts:['Сиде','Кемер'],stars:[4,5]});

@@ -427,6 +427,28 @@ const server=http.createServer((req,res)=>{
    assert.equal(realCardScan.length,24,'real retained snapshot has its first24 cards');assert.equal(realCardScan[0].id,'3678');assert.match(realCardScan[0].total,/96.*953/);for(const card of realCardScan){assert.equal(card.infoEntries,1,'hotel name is the sole information entry');assert.equal(card.footerPresent,!!card.variants,'only the list action needs a footer');assert(card.key&&card.title&&card.geography&&card.trip&&card.room&&card.operator);assert(card.profile.height>=43.5);if(width<=760){assert(card.summary.width>=card.card.width-42,'real long-name summary uses the full mobile inner width');assert.equal(card.footerVisible,!!card.variants);if(card.variants)assert(card.variants.width>=card.card.width-42);}}
    await page.locator('#hotel-2611 [data-operator="LOTI"] img').waitFor({state:'visible'});await page.waitForFunction(()=>document.querySelector('#hotel-2611 [data-operator="LOTI"] img').naturalWidth>0);assert.match(await page.locator('#hotel-2611 [data-operator="LOTI"] img').getAttribute('src'),/assets\/operators\/loti\.png$/);
    fs.writeFileSync(path.join(evidence,'snapshot-real-card-scan-'+width+'.json'),JSON.stringify({width,scenario:'snapshot23Sep2026; Moscow/Turkey1–7Oct/7nights/2adults; historical offers',cards:realCardScan,supplier_requests:0,real_leads:0,physicalSafari:false},null,2));await shot('snapshot-real-results');assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);
+   if(width===430||width===1280){
+    const options=page.locator('#filters .star-options');
+    const category=value=>options.locator('[data-action="star"][data-value="'+value+'"]');
+    const open=async()=>{if(width===430)await page.locator('.results-toolbar [data-action="filters"]').click();};
+    const apply=async()=>{if(width===430)await page.locator('#apply-filters').click();};
+    const checkTotals=async(hotels,offers,stars)=>{
+     await page.waitForFunction(count=>document.querySelector('#results-summary')?.textContent?.startsWith(count+' '),hotels);
+     assert.deepEqual((await page.locator('#results-summary').textContent()).match(/\d+/g).map(Number),[hotels,offers]);
+     assert.equal(new URL(page.url()).searchParams.get('stars'),stars);
+    };
+    await open();
+    for(const key of ['2','unrated']){
+     assert.equal(await category(key).locator('small').textContent(),'11');
+     assert(await category(key).evaluate(button=>button.scrollWidth<=button.clientWidth+1&&button.getBoundingClientRect().height>=44));
+    }
+    await category('2').click();await apply();await checkTotals(11,19,'2');
+    await open();await category('unrated').click();await apply();await checkTotals(22,32,'2|unrated');
+    await page.reload();await checkTotals(22,32,'2|unrated');
+    await page.locator('#active-filters [data-key="stars"][data-value="2"]').click();await checkTotals(11,13,'unrated');
+    await open();assert.equal(await category('unrated').getAttribute('aria-pressed'),'true');
+    await category('0').click();await apply();await checkTotals(1047,1453,null);
+   }
    if(width===1280){
     const navigation=[];
     for(const height of [900,720]){

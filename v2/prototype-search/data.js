@@ -629,7 +629,7 @@
     const selectedPlans=selectedMeal?indexes.plansByName.get(selectedMeal)||[]:[];
     if(selectedMeal&&selectedPlans.length!==1)throw new Error('Выберите питание из канонического справочника.');
     const chosenMealIds=selectedPlans.length?[...selectedPlans[0].nativeIds]:[];
-    const stars=(filters.stars||[]).filter(x=>Number.isInteger(x)&&x>=1&&x<=5);
+    const stars=(filters.stars||[]).filter(x=>Number.isInteger(x)&&x>=0&&x<=5);
     const resorts=[...new Set((filters.resorts||[]).map(value=>String(value||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ru'));
     // Keep the same canonical OR identity at request time and passive inspection;
     // native IDs remain only the supplier request projection, never local IDs.
@@ -644,7 +644,8 @@
       // after all sources join.
       meal:chosenMealIds.length===1?chosenMealIds[0]:'',
       // The upstream category field cannot express an exact OR-set.
-      hotelCategory:stars.length===1?String(stars[0]):'',
+      // Unclassified hotels (local 0) require a broad request, including in an OR selection.
+      hotelCategory:stars.length===1&&stars[0]>0?String(stars[0]):'',
       priceFrom,
       priceTo,
       min:priceFrom?Number(priceFrom):0,

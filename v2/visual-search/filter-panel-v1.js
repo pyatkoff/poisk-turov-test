@@ -24,7 +24,7 @@ function syncFilterSections(){
   const selected=[...group.querySelectorAll('.check-row input:checked')].map(input=>input.closest('label').querySelector('span').textContent);
   let summary=selected.slice(0,2).join(' · ')+(selected.length>2?` · ещё ${selected.length-2}`:''),active=selected.length>0;
   if(group.querySelector('#min-price')){summary=currentFilterBudgetEdit(f)&&!readBudgetFields($('#min-price'),$('#max-price')).valid?'Проверьте сумму':budgetLabel(f);active=f.min>0||f.max!==null;}
-  else if(group.querySelector('.star-options')){summary=f.stars.map(n=>n+' ★').join(' · ')||'Любая';active=f.stars.length>0;}
+  else if(group.querySelector('.star-options')){summary=f.stars.map(n=>n===0?'Без категории':n+' ★').join(' · ')||'Любая';active=f.stars.length>0;}
   else if(!summary)summary={Питание:'Любое',Курорт:'Любой',Туроператор:'Любой','Оценка гостей':'Любая'}[key]||'Не выбрано';
   if(key==='Туроператор'&&f.operators.length>1)summary=f.operators.length+' выбрано';
   button.querySelector('.filter-section-value').textContent=summary;button.classList.toggle('has-selection',active);
@@ -79,7 +79,7 @@ function syncAvailableFilterGroups(){$$('#filters .filter-group').forEach(group=
 function updateFacetCounts(ratingCount){const model=editingFilterModel(),inputs=$$('[data-filter],[data-filter-bool]'),grouped=new Map(),selectedInventory={count:null};
  for(const input of inputs){const group=input.dataset.filter;if(!group)continue;if(!grouped.has(group))grouped.set(group,[]);grouped.get(group).push(input.value);}
  grouped.set('stars',[...model.filters.stars]);
- const counts=countFacetOptionGroups(model,grouped,selectedInventory,(h,add)=>{if(h?.country!==state.search.country)return;const star=h.stars;if(Number.isInteger(star)&&star>=1&&star<=5)add('stars',star);}),stars=counts.get('stars');
+ const counts=countFacetOptionGroups(model,grouped,selectedInventory,(h,add)=>{if(h?.country!==state.search.country)return;const star=h.stars;if(Number.isInteger(star)&&star>=0&&star<=5)add('stars',star);}),stars=counts.get('stars');
  counts.set('stars',new Map([...stars].sort((a,b)=>a[0]-b[0])));
  inputs.forEach(input=>{const key=input.dataset.filter||input.dataset.filterBool,value=key==='amenities'?[...new Set([...(model.filters.amenities||[]),input.value])]:input.dataset.filter?[input.value]:true,count=key==='rating'&&ratingCount!==undefined?ratingCount:counts.get(key)?.get(key==='stars'?Number(input.value):input.value)??countMatchingHotels({...model,filters:{...model.filters,[key]:value}}),row=input.closest('.check-row'),label=row?.querySelector('small'),available=count>0||input.checked;if(label){label.textContent=count;label.setAttribute('aria-label',hotelCountText(count))}if(row){row.dataset.available=String(available);if(!row.closest('.facet-options'))row.hidden=!available&&!row.closest('.core-filter-group');}});$$('[data-facet-options]').forEach(applyFacetSearch);updateFilterStars(counts.get('stars'));syncAvailableFilterGroups();renderFilterNavigation();settleFilterRoots($('#filters'));return selectedInventory.count;}
 let renderedFilterContext=null,filterEditorLease=null;
@@ -159,14 +159,14 @@ function jumpToFilterSection(id){
  panel.scrollTop=Math.max(0,top);if(!target.matches('button'))target.tabIndex=-1;target.focus({preventScroll:true});
  $('#filter-section-jump').value='';
 }
-function filterStarOptions(model){const f=model.filters,hs=getHotels().filter(h=>h.country===state.search.country);return [...new Set([...hs.map(h=>h.stars).filter(n=>Number.isInteger(n)&&n>=1&&n<=5),...f.stars])].sort((a,b)=>a-b);}
+function filterStarOptions(model){const f=model.filters,hs=getHotels().filter(h=>h.country===state.search.country);return [...new Set([...hs.map(h=>h.stars).filter(n=>Number.isInteger(n)&&n>=0&&n<=5),...f.stars])].sort((a,b)=>a-b);}
 function filterPresentationInventory(model,mealOptions,operatorOptions,selectedInventory=null){
  const f=model.filters;
  const stars=new Set(),resorts=new Set(f.resorts),amenities=new Map();let hasRating=!!f.rating;
  const groups=new Map([['stars',[...f.stars]],['meals',mealOptions],['resorts',[...f.resorts]],['operators',operatorOptions],['amenities',[...f.amenities]]]);
  const counts=countFacetOptionGroups(model,groups,selectedInventory,(h,add)=>{
   if(!h||h.country!==state.search.country)return;
-  const star=h.stars;if(Number.isInteger(star)&&star>=1&&star<=5){stars.add(star);add('stars',star);}
+  const star=h.stars;if(Number.isInteger(star)&&star>=0&&star<=5){stars.add(star);add('stars',star);}
   if(!hasRating&&ratingValue(h)!==null)hasRating=true;
   for(const resort of hotelPlaces(h)){resorts.add(resort);add('resorts',resort);}
   for(const fact of h.amenities||[])if(fact?.filterable!==false){amenities.set(fact.key,fact);amenityNames.set(fact.key,fact);add('amenities',fact.key);}
@@ -176,7 +176,17 @@ function filterPresentationInventory(model,mealOptions,operatorOptions,selectedI
  const orderedStars=[...stars].sort((a,b)=>a-b),starCounts=counts.get('stars');counts.set('stars',new Map(orderedStars.map(value=>[value,starCounts.get(value)||0])));
  return {stars:orderedStars,resorts:[...resorts],amenities,hasRating,counts};
 }
-function filterStarButtons(model,counts=null,options=null){const f=model.filters,starOptions=[3,4,5,...f.stars.filter(n=>n<3)];counts??=countFacetOptions(model,'stars',starOptions);return `<button type="button" data-action="star" data-value="0" aria-pressed="${!f.stars.length}" class="${f.stars.length?'':'active'}">Любая</button>`+starOptions.map(n=>{const count=counts.get(n)??0,selected=f.stars.includes(n);return `<button type="button" data-action="star" data-value="${n}" aria-label="${n} ${n===1?'звезда':n<5?'звезды':'звёзд'} — ${hotelCountText(count)}" aria-pressed="${selected}" class="${selected?'active':''}"><span>${n} ★</span><small aria-hidden="true">${count}</small></button>`}).join('');}
+function filterStarButtons(model,counts=null,options=null){
+ const {stars}=model.filters;
+ counts??=countFacetOptions(model,'stars',options||filterStarOptions(model));
+ const available=n=>counts.get(n)>0||stars.includes(n);
+ const starOptions=[1,2,3,4,5,0].filter(n=>n>=3||available(n));
+ return `<button type="button" data-action="star" data-value="0" aria-pressed="${!stars.length}" class="${stars.length?'':'active'}">Любая</button>`+starOptions.map(n=>{
+  const count=counts.get(n)??0,selected=stars.includes(n);
+  const title=n===0?'Без категории':n+' '+(n===1?'звезда':n<5?'звезды':'звёзд');
+  return `<button type="button" data-action="star" data-value="${n===0?'unrated':n}" aria-label="${title} — ${hotelCountText(count)}" aria-pressed="${selected}" class="${selected?'active':''}"><span>${n===0?title:n+' ★'}</span><small aria-hidden="true">${count}</small></button>`;
+ }).join('');
+}
 function updateFilterStars(counts=null){const host=$('#filters .star-options');if(!host)return;const focused=document.activeElement,active=host.contains(focused)?focused.dataset.value:null,html=filterStarButtons(editingFilterModel(),counts);if(host.innerHTML!==html){host.innerHTML=html;if(active)host.querySelector(`[data-value="${active}"]`)?.focus({preventScroll:true});}host.closest('.filter-group').hidden=!html;}
 function renderFilters(ratingCount){const queryScope=JSON.stringify([searchKey(state.search),data.scenario]);if(queryScope!==facetQueryScope){facetQueries.clear();facetQueryScope=queryScope;}const model=editingFilterModel(),f=model.filters,scale=budgetScale(f),budgetEdit=currentFilterBudgetEdit(f),mealOptions=[...new Set([...Object.keys(mealNames),...f.meals])],operatorOptions=[...new Set([...f.operators,...operators])],selectedInventory=getFilterDraft()?{count:null}:null,inventory=filterPresentationInventory(model,mealOptions,operatorOptions,selectedInventory),resortOptions=inventory.resorts,counts=inventory.counts,starButtons=filterStarButtons(model,counts.get('stars'),inventory.stars);paintFilters(`
  <div class="filter-group filter-destination-legacy"><h4>Название отеля или курорт</h4><div class="filter-search"><input class="input" id="hotel-query" type="search" value="${esc(f.q)}" placeholder="Отель или курорт" aria-label="Название отеля или курорт">${icon('search')}<button type="button" class="icon-button clear-hotel-query" data-action="clear-hotel-query" aria-label="Очистить название отеля или курорт" ${f.q?'':'hidden'}>${icon('x')}</button></div></div>

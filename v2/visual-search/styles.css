@@ -1315,6 +1315,13 @@ dialog.hotel-details-dialog #modal-footer{display:grid;grid-template-columns:min
 .star-options button{min-height:45px;padding:6px 3px;display:flex;align-items:center;justify-content:center;gap:5px}
 .star-options small{font-size:14px;color:#566174;font-variant-numeric:tabular-nums}
 .star-options button.active small{color:var(--brand)}
+#filter-panel .star-options:has(button:nth-child(5)){display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+#filter-panel .star-options:has(button:nth-child(5)) small{display:inline}
+.filter-panel .star-options button[data-value="unrated"] span{color:inherit;line-height:1.2}
+.filter-panel .star-options button:nth-child(odd):last-child{grid-column:1/-1}
+@media(min-width:420px) and (max-width:1100px){
+ #filter-panel .star-options:has(button:nth-child(6):last-child){grid-template-columns:repeat(3,minmax(0,1fr))}
+}
 @media(min-width:1101px){.filter-panel .star-options{flex-wrap:wrap}.filter-panel .star-options button{flex:1 0 calc(50% - 4px)}}
 /* v112: one reading order for the result card: hotel, stay, total and choice. */
 
@@ -1696,6 +1703,9 @@ body.search-editing .results-section{padding-top:0;padding-bottom:0}
 #search-form .quick-stars button{min-width:0;min-height:44px;font-size:.875rem;padding:8px 4px;border:1px solid var(--line);border-radius:9px;background:#fff;font-weight:400;color:var(--ink)}
 #search-form .quick-stars button[aria-pressed=true]{background:var(--soft-blue);border-color:var(--brand);color:var(--brand);font-weight:650}
 #search-form .quick-stars button[aria-pressed=true]::before{content:none}
+#search-form .quick-stars .quick-extra-star{grid-column:span 2;white-space:normal}
+#search-form .quick-stars .quick-extra-star:last-child:nth-child(odd){grid-column:1/-1}
+#search-form .quick-stars .quick-extra-star[data-value="unrated"]{overflow-wrap:anywhere}
 #search-form .quick-field{grid-row:auto;min-width:0;min-height:64px;padding:8px 10px;border:1px solid #dbe2ef;border-radius:10px;background:#f8faff;gap:4px 8px}
 #search-form .quick-field>span:first-child,#search-form .quick-field strong{font-size:.875rem;line-height:1.4;color:var(--ink);white-space:normal;overflow:visible;overflow-wrap:anywhere}
 #search-form .quick-field>span:first-child{color:var(--muted)}
@@ -3187,3 +3197,40 @@ body.mobile-bottom-suspended .mobile-bottom:not(:has(:focus-visible)) {visibilit
 .expired-package section h3{margin:0 0 10px;font-size:1rem}
 .expired-package-dialog #modal-footer>.secondary{min-height:48px}
 @media(max-width:760px){.expired-package-dialog #modal-footer>.secondary{width:100%;max-width:none}}
+
+/* The selected date already appears on the rail and in the removable filter. */
+#price-calendar.calendar-expanded .result-calendar-context #result-calendar-range{display:none}
+#price-calendar #calendar-preview:has(.calendar-foot:not([hidden])):not([hidden]){
+ display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 14px
+}
+#price-calendar #price-strip{grid-column:1/-1}
+#price-calendar .calendar-foot:not([hidden]){grid-column:1;grid-row:2;display:flex;align-items:center;justify-content:flex-start;gap:8px 14px;margin:0;min-width:0}
+#price-calendar .calendar-foot:not([hidden]) .text-button{min-height:44px;font-size:.875rem;line-height:1.35;padding:6px 0;text-align:left;white-space:normal}
+#price-calendar .calendar-foot .calendar-offer{display:inline-flex;align-items:center;justify-content:center;gap:6px;color:var(--brand);font-weight:650}
+#price-calendar .calendar-offer::after{content:'→';font-size:1.1em}
+#price-calendar .calendar-foot #clear-date{margin-left:auto;color:var(--muted)}
+#price-calendar .calendar-result-notes:has(+.calendar-foot:not([hidden])){margin:0;max-width:28rem}
+@media(max-width:980px){
+ #price-calendar .calendar-result-notes:has(+.calendar-foot:not([hidden])){grid-column:1/-1;grid-row:3}
+ #price-calendar .calendar-foot:not([hidden]){grid-column:1/-1;flex-wrap:nowrap}
+ #price-calendar .calendar-foot #clear-date{flex:none}
+}
+.room-offer-choice.selected button[aria-pressed=true]:disabled{opacity:1;color:#2743cb}
+#budget-error:empty{display:none}
+.form-picker.budget-dialog .form-row:has(+ #budget-error:not(:empty)){margin-bottom:8px}
+.form-picker.budget-dialog #budget-error{margin:0 0 16px;font-size:.875rem;line-height:1.4}
+.budget-dialog:has(#budget-error:not(:empty)) #budget-summary{display:none}
+@media(max-width:760px){
+ #search-form.search-box:has(>#form-ages-recheck:not([hidden])){display:grid;grid-template-columns:minmax(0,1fr)}
+ #search-form #form-ages-recheck:not([hidden]){grid-row:2;margin:5px 0 0;color:#865115;font-size:.8125rem;line-height:1.35;text-align:left}
+ .form-picker.budget-dialog .form-row{margin:4px 0 14px;gap:14px}
+ .form-picker.budget-dialog .input{min-height:52px;padding:10px 12px}
+}
+@media(max-height:440px){
+ .form-picker.budget-dialog .form-row{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:0 0 8px}
+ .form-picker.budget-dialog .form-row label{gap:4px}
+ .form-picker.budget-dialog .input{min-height:44px;padding:8px 10px}
+ .form-picker.budget-dialog #budget-error{display:none}
+ .budget-dialog:has(#budget-error:not(:empty)) #budget-summary{display:block;color:#a52c08}
+ .budget-dialog:has(#budget-error:not(:empty)) #budget-summary+small{display:none}
+}

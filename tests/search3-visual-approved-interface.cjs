@@ -68,7 +68,14 @@ async function run(width,monthRange=null){
  assert.equal($('#calendar-month-label').textContent,'Октябрь 2026','Selected departure keeps the month of the search range');
  assert.equal($('#price-strip [data-date="2026-10-05"] strong').textContent,'78,1');
  assert.match($('#calendar-minimum-legend').textContent.replace(/\s/g,''),/78087₽/);
- assert.match($('#calendar-selected-date').textContent,/5 октября/);
+ assert.equal($('#calendar-minimum-legend').hidden,true);
+ const shortcut='#calendar-selected-date [data-action="calendar-offer"]';
+ assert.equal($(shortcut).textContent.replace(/\s/g,''),'Показатьтурза78087₽');
+ const previousSort=$('#sort').value;
+ click(shortcut);await pause();await pause();
+ assert.ok(isOpen());assert.match($('#modal').textContent,/REYDEL HOTEL/);assert.match($('#modal').textContent.replace(/\s/g,''),/78087₽/);
+ await close();assert.equal($('#sort').value,previousSort);
+ assert.equal(new URL(w.location.href).searchParams.get('date'),'2026-10-05');
  assert.match($('#results-summary').textContent,/974/);
  click('#clear-date');assert.equal($('#compact-details').textContent,headerRange);assert.equal($('#calendar-month-label').textContent,'Октябрь 2026');assert.equal($('#calendar-selected-date').parentElement.hidden,true);
  assert.match($('#results-summary').textContent,/1047/);
@@ -170,6 +177,5 @@ async function verify(){
  const monthRanges=[];for(const range of [['2026-10-05','2026-10-05','Октябрь 2026'],['2026-09-28','2026-10-04','Сентябрь — октябрь 2026'],['2026-12-30','2027-01-02','Декабрь 2026 — январь 2027']])monthRanges.push(await run(360,range));
  const widths=(process.env.ANYTOUR_QA_WIDTHS||'360,390,430,768,1280').split(',').map(Number),matrix=[];for(const width of widths)matrix.push(await run(width));fs.mkdirSync(evidence,{recursive:true});fs.writeFileSync(path.join(evidence,'behavior.json'),JSON.stringify({kind:'actual NEXT scripts in jsdom; no layout engine',assetRoot:root,matrix,monthRanges},null,2));console.log('PASS: complete form interactions at '+widths.join('/')+'; saved data only; no provider requests or real leads.');
 }
-verify().catch(error=>{console.error(error.stack);process.exit(1);});
-// Keep the gallery regression in the current owner gate, without a new workflow.
-require('./search3-visual-gallery.cjs');
+// Keep gallery history timers independent of the full snapshot renders on the same event loop.
+verify().then(()=>require('./search3-visual-gallery.cjs')).catch(error=>{console.error(error.stack);process.exit(1);});

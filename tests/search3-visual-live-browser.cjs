@@ -1661,6 +1661,10 @@ const searchDeliveryJourney=async(browser,origin,base,evidence)=>{
    const notice=p.locator('#search-status'),criteria=new URL(p.url()).searchParams.get('hotels');
    assert.equal(criteria,'2001|2002');assert.deepEqual(starts,[['7001','7002']],'actual native request stays the ordered accepted projection');assert.deepEqual(anexStarts,['search']);assert(!t.calls.some(c=>c.action==='price_calendar'),'selected OR hotels cannot use a broader country observation calendar');
    assert.match(await notice.textContent(),/Даты, туристы и фильтры сохранены/);assert.doesNotMatch(await notice.textContent(),/Tourvisor|ANEX|SAMO|Вариантов до фильтров/i);assert.doesNotMatch(await p.locator('#cards').textContent(),/Попробуйте другие даты|Выбрать другие даты|Предложений по ней в текущем поиске нет/);
+   assert.doesNotMatch(await p.locator('#results-summary').textContent(),/0 отелей/);
+   assert.doesNotMatch(await p.locator('#cards').textContent(),/Поиск пока не завершён/);
+   assert.equal(await p.locator('[data-action="retry-search"]:visible').count(),1);
+   assert.ok(await notice.locator('[data-action="retry-search"]').isVisible());
    await notice.scrollIntoViewIfNeeded();await p.screenshot({path:path.join(evidence,'search-failed-zero-'+width+'.png')});
    await p.locator('[data-action="about"]').click();await p.locator('#modal[open]').waitFor();await p.locator('[data-action="close-modal"]').click();await p.waitForFunction(()=>!document.querySelector('#modal').open);
    assert.doesNotMatch(await notice.textContent(),/Условия стали шире поиска/,'unrelated ordinary click cannot widen the unchanged canonical OR set');
@@ -1889,14 +1893,14 @@ const infantChargeQualification=async(browser,origin,base,evidence)=>{
  console.log('PASS compiled infant inline whole-party quote at430/1280: unknown qualification→current→explicit pair→gross→contacts/Back; APD/supplier/lead0');
 };
 const inlineHotelContactJourney=async(browser,origin,base,evidence)=>{
- for(const width of [430,1280]){
+ for(const width of [430,1280])for(const messengerOnly of [false,true]){
   const transport=fixture(),errors=[],forbidden=[],context=await browser.newContext({viewport:{width,height:900}}),page=await context.newPage();
   let expandStarted,expandRelease,additionalStarted,additionalRelease;
   const expanding=new Promise(resolve=>expandStarted=resolve),expandGate=new Promise(resolve=>expandRelease=resolve),checking=new Promise(resolve=>additionalStarted=resolve),additionalGate=new Promise(resolve=>additionalRelease=resolve);
   page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
   const count=action=>transport.calls.filter(call=>call.action===action).length;
   const bounded=(promise,label)=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error(label+' did not start')),10000);promise.then(value=>{clearTimeout(timer);resolve(value);},error=>{clearTimeout(timer);reject(error);});});
-  const capture=async stage=>{assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await page.screenshot({path:path.join(evidence,`inline-hotel-${stage}-${width}.png`)});};
+  const capture=async stage=>{assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await page.screenshot({path:path.join(evidence,`inline-hotel-${messengerOnly?'messenger-':''}${stage}-${width}.png`)});};
   try{
    await page.route('**/*',async route=>{
     const logoResponse=canonicalLogoFixture(route.request(),origin);if(logoResponse){await route.fulfill(logoResponse);return;}
@@ -1912,7 +1916,9 @@ const inlineHotelContactJourney=async(browser,origin,base,evidence)=>{
     }catch(error){forbidden.push(error.message);await route.abort();}
    });
    await page.goto(origin+base+'visual-search/?'+new URLSearchParams({...trip,ages:''}));
-   await page.locator('.search-submit:not(:disabled)').waitFor();await page.locator('.search-submit').click();await page.waitForFunction(()=>document.querySelector('.hotel-card')&&document.querySelector('#search-status').hidden);
+   await page.locator('.search-submit:not(:disabled)').waitFor();
+   if(messengerOnly)await page.evaluate(()=>{window.V2_CONFIG.search3ContactMode='messenger-only';});
+   await page.locator('.search-submit').click();await page.waitForFunction(()=>document.querySelector('.hotel-card')&&document.querySelector('#search-status').hidden);
    await page.locator('[data-action="hotel-details"][data-id="501"]').first().click();await page.locator('#hotel-room-count').waitFor();
    const group=page.locator('.room-offer-choice [data-action="select-hotel-offer"][data-key^="anex%3A"]');
    const groupRoom=group.locator('xpath=ancestor::*[contains(@class,"hotel-room-card")][1]');
@@ -1925,7 +1931,31 @@ const inlineHotelContactJourney=async(browser,origin,base,evidence)=>{
    const choose=concrete.locator('[data-action="select-hotel-offer"]');await choose.click();const key=await choose.getAttribute('data-key');
    await bounded(checking,'inline additional price');
    assert.equal(await page.locator('.hotel-details-dialog').count(),1);assert.equal(await page.locator('#hotel-detail-offers').isDisabled(),true);await capture('price-pending');
-   additionalRelease();await page.locator('#hotel-detail-offers[data-action="anex-application-preview"]').waitFor();
+   additionalRelease();
+   if(messengerOnly){
+    const check=page.locator('#hotel-detail-offers[data-action="anex-package-quote"]');await check.waitFor();
+    assert.equal(await check.textContent(),'Уточнить цену и рейсы');assert.equal(await check.getAttribute('data-key'),key);
+    assert.equal(Number((await page.locator('#hotel-detail-min').textContent()).replace(/\D/g,'')),123000);
+    assert.match(await page.locator('#hotel-detail-price-status').textContent(),/Расчётная.*требуют проверки/);
+    const contacts=page.locator('#messenger-entry,#prototype-lead-form,[data-action="anex-application-preview"]');
+    assert.equal(await contacts.count(),0);assert.equal(count('quote_start'),0);await capture('estimate');
+    await check.click();const choices=page.locator('[name="anex-package-choice"]');await choices.nth(1).waitFor();
+    assert.equal(await contacts.count(),0);assert.equal(count('quote_start'),1);assert.equal(count('quote_calculate'),0);
+    assert.match(await page.locator('#modal-footer').textContent(),/Цена требует подтверждения/);await capture('flights');
+    await choices.nth(1).check();const choice=await choices.nth(1).getAttribute('value');
+    await page.locator('[data-action="anex-package-calculate"]').click();
+    const proceed=page.locator('[data-action="anex-application-preview"]');await proceed.waitFor();
+    assert.equal(count('quote_calculate'),1);assert.equal(transport.calls.find(call=>call.action==='quote_calculate').body.choice_ref,choice);
+    assert.equal(await proceed.textContent(),'Выбрать способ связи');assert.deepEqual(transport.handoffPreparation,[]);
+    await proceed.click();await page.locator('#messenger-entry[data-search3-public-contact="messenger-only"]').waitFor();
+    assert.equal(await page.locator('#prototype-lead-form').count(),0);
+    assert.match(await page.locator('#modal-body').textContent(),/TEST ANEX PACKAGE 2 OUT/);
+    assert.match((await page.locator('#modal-footer').textContent()).replace(/\s/g,''),/135678,9/);
+    assert.equal(count('expand'),1);assert.equal(count('offer'),1);assert.equal(count('additional_prices'),1);
+    assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);assert(!transport.calls.some(call=>/lead|booking|payment/.test(call.url)));
+    continue;
+   }
+   await page.locator('#hotel-detail-offers[data-action="anex-application-preview"]').waitFor();
    assert.equal(Number((await page.locator('#hotel-detail-min').textContent()).replace(/\D/g,'')),123000);assert.match(await page.locator('#hotel-detail-price-status').textContent(),/Расчётная.*менеджер/);await capture('estimate');
    assert.equal(count('expand'),1);assert.equal(count('offer'),1);assert.equal(count('additional_prices'),1);assert.equal(count('quote_start'),0);assert.equal(count('quote_calculate'),0);
    await page.locator('#hotel-detail-offers').click();await page.locator('#prototype-lead-form').waitFor();await page.locator('[name="phone"]').fill('+7 000 000-00-00');await page.locator('[name="consent"]').check();await capture('contact');
@@ -1936,7 +1966,7 @@ const inlineHotelContactJourney=async(browser,origin,base,evidence)=>{
    fs.writeFileSync(path.join(evidence,`inline-hotel-${width}.json`),JSON.stringify({width,source:'compiled current actual adapters; fictional intercepted provider data',key,wholePartyEstimate:123000,finalPriceVerified:false,group:1,current:1,additional:1,package:0,ordinaryReturnRequests:0,supplier_HTTP:0,real_leads:0,physical:false},null,2));
   }finally{expandRelease();additionalRelease();await context.close();}
  }
- console.log('PASS compiled inline hotel journey: group/current/additional estimate/contacts/Back at430/1280; package/supplier/lead calls0');
+ console.log('PASS compiled inline hotel journey at430/1280: ordinary estimate/contacts/Back with no package, messenger after selected package verification only; supplier/lead calls0');
 };
 
 const filterRecoveryApplyJourney=async(browser,origin,base,evidence)=>{
