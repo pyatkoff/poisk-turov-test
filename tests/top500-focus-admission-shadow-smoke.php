@@ -42,3 +42,18 @@ check($r===$normal&&count($r)===1&&$r[0]['tours']===[$good],'raw_diagnostic_pres
 foreach(['date_outside','duration','party','currency_price','meal','tour_identity','room','invalid_tour_row','hotel_scope_mismatch','invalid_hotel_row','hotel_without_tours','accepted_tours','accepted_hotel_rows'] as $k)check(($diag[$k]??0)===1,'raw_diag_'.$k);
 check(top500_gap_returned_ids($rows,[31=>true])===[31],'exact_raw_gap_identity');
 echo "PRICE_NO_FRESH_RAW_FILTER_DIAGNOSTIC_OK\n";
+$now=strtotime('2026-12-27T15:15:00Z');
+$w=top500_gap_wide_window('2026-12-28','2027-11-30',[],[],$now);
+check($w['from']==='2026-12-28'&&$w['to']==='2027-01-17'&&$w['unseen_days']===21,'wide_first_21');
+$history=[['status'=>'empty','finished_epoch'=>$now-3600,'search_id'=>1,'date_from'=>'2026-12-28','date_to'=>'2027-01-03']];
+$w=top500_gap_wide_window('2026-12-28','2027-11-30',$history,[],$now);
+check($w['from']==='2027-01-18'&&$w['to']==='2027-02-07'&&$w['unseen_days']===21,'wide_unseen_near_preferred');
+$history[]=['status'=>'success','finished_epoch'=>$now-7200,'search_id'=>2,'date_from'=>'2027-01-18','date_to'=>'2027-02-07'];
+$w=top500_gap_wide_window('2026-12-28','2027-11-30',$history,[],$now);
+check($w['from']==='2026-12-28'&&$w['unseen_days']===14,'wide_remaining_near');
+$w=top500_gap_wide_window('2026-12-28','2027-11-30',$history,['2027-03-05'=>'2026-12-20'], $now);
+check($w['from']==='2027-03-01'&&$w['to']==='2027-03-21'&&$w['hint_dates']===1,'wide_productive_history');
+$w=top500_gap_wide_window('2026-12-28','2027-01-04',[],[],$now);check($w['to']==='2027-01-04'&&$w['unseen_days']===8,'wide_end_bound');
+echo "PRICE_INDIVIDUAL_WIDE_WINDOW_OK\n";
+$w=top500_gap_wide_window('2026-12-28','2027-11-30',[],[],$now,['2027-01-03'=>'2027-01-05']);
+check($w['from']==='2027-01-18','wide_respects_selected_single');
