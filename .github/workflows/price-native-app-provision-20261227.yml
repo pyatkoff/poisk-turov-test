@@ -1,0 +1,91 @@
+name: PRICE provision approved read-only GitHub App and verify authority
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-native-app-provision-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '43e99d67b29dd6fd55938809e78a62668eaa8340'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Decrypt on server and verify exact read-only GitHub authority
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/python3 -' <<'AUDIT_PHP'
+          import os, sys, stat, json, time, base64, hashlib, subprocess, tempfile, shutil, types, re
+          from pathlib import Path
+          from datetime import datetime, timezone
+          from urllib.request import Request, build_opener, HTTPRedirectHandler
+          os.umask(0o077)
+          def need(ok,why):
+              if not ok: raise RuntimeError(why)
+          def protected(path,mode,kind):
+              s=path.lstat()
+              need(path.resolve()==path and not path.is_symlink() and (stat.S_ISDIR(s.st_mode) if kind=='dir' else stat.S_ISREG(s.st_mode)) and s.st_uid==os.geteuid() and stat.S_IMODE(s.st_mode)==mode,'FILE_IDENTITY')
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          def get(path,token):
+              req=Request('https://api.github.com/repos/pyatkoff/'+path,headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','Cache-Control':'no-cache'})
+              with build_opener(NoRedirect()).open(req,timeout=8) as response: raw=response.read(1048577)
+              need(len(raw)<=1048576,'API_SIZE')
+              return json.loads(raw)
+          home=Path('/var/www/anytoour/data/hotel-price-monitor')
+          root=home/'.ready-app-provision-6416433';dest=home/'ready-authority';stage=None
+          try:
+              protected(home,0o700,'dir');protected(root,0o700,'dir')
+              need(not dest.exists() and not dest.is_symlink(),'EXISTING_CONFIGURATION')
+              tk=root/'transport.pem';crt=root/'transport.crt';protected(tk,0o600,'file');protected(crt,0o600,'file')
+              need(hashlib.sha256(crt.read_bytes()).hexdigest()=='07c00707fb704e4bc347c79b88c64f97307c32696a99359ec92821013e3f2d3a','CERT_PIN')
+              envelope=base64.b64decode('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',validate=True)
+              need(hashlib.sha256(envelope).hexdigest()=='34cb93c51ef9d4c88d3a3d957e4f5cdff713673e18e15fe4e7a97138377d38df','ENVELOPE_PIN')
+              stage=Path(tempfile.mkdtemp(prefix='.ready-authority-',dir=home));protected(stage,0o700,'dir')
+              enc=stage/'envelope.der';enc.write_bytes(envelope);key=stage/'app.pem'
+              p=subprocess.run(['/usr/bin/openssl','cms','-decrypt','-binary','-inform','DER','-recip',str(crt),'-inkey',str(tk),'-in',str(enc),'-out',str(key)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15,check=False)
+              need(p.returncode==0,'DECRYPT_FAILED');protected(key,0o600,'file');enc.unlink()
+              p=subprocess.run(['/usr/bin/openssl','pkey','-in',str(key),'-pubout','-outform','DER'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=5,check=False)
+              need(p.returncode==0 and hashlib.sha256(p.stdout).hexdigest()=='152f01ae427c9cd688472c4943ba54b15859ebd42a92e589b3d174b7af073598','PUBLIC_KEY_PIN')
+              config=stage/'app.json';config.write_text(json.dumps({'app_id':6416433,'installation_id':198056348},separators=(',',':'))+'\n');protected(config,0o600,'file')
+              app=types.ModuleType('native_ready_app');exec(compile(base64.b64decode('IiIiUmVhZC1vbmx5IEdpdEh1YiBBcHAgYXV0aG9yaXR5IGZvciBhIHNlcnZlci1uYXRpdmUgUkVBRFkgcHVibGlzaGVyLgpQcm92aXNpb25pbmcgaXMgYSBzZXBhcmF0ZSwgb3duZXItYXBwcm92ZWQgb3BlcmF0aW9uLiBObyBjcmVkZW50aWFscyBpbiBzb3VyY2UuCiIiIgpmcm9tIGRhdGV0aW1lIGltcG9ydCBkYXRldGltZSwgdGltZXpvbmUKaW1wb3J0IGJhc2U2NCwganNvbiwgb3MsIHJlLCBzdGF0LCBzdWJwcm9jZXNzLCB0aW1lCmZyb20gcGF0aGxpYiBpbXBvcnQgUGF0aApmcm9tIHVybGxpYi5yZXF1ZXN0IGltcG9ydCBSZXF1ZXN0LCBidWlsZF9vcGVuZXIsIEhUVFBSZWRpcmVjdEhhbmRsZXIKCkFQSSA9ICdodHRwczovL2FwaS5naXRodWIuY29tJwpSRVBPX0lEUyA9IHsxMzQ1NTE4MjcxLCAxMzQyNDkzMTUyfQpQRVJNSVNTSU9OUyA9IHsnY29udGVudHMnOidyZWFkJywnaXNzdWVzJzoncmVhZCcsJ21ldGFkYXRhJzoncmVhZCd9CgpjbGFzcyBSZWZ1c2UoRXhjZXB0aW9uKTogcGFzcwpjbGFzcyBOb1JlZGlyZWN0KEhUVFBSZWRpcmVjdEhhbmRsZXIpOgogICAgZGVmIHJlZGlyZWN0X3JlcXVlc3Qoc2VsZiwqYXJncywqKmt3YXJncyk6IHJldHVybiBOb25lCgpkZWYgcmVxdWlyZShvaywgY29kZSk6CiAgICBpZiBub3Qgb2s6IHJhaXNlIFJlZnVzZShjb2RlKQoKZGVmIGI2NHVybChyYXcpOiByZXR1cm4gYmFzZTY0LnVybHNhZmVfYjY0ZW5jb2RlKHJhdykucnN0cmlwKGInPScpLmRlY29kZSgnYXNjaWknKQoKZGVmIHJlYWRfcHJpdmF0ZShwYXRoOlBhdGgsIG1heF9ieXRlczppbnQpOgogICAgIyBVc2VkIG9ubHkgZm9yIGRlZGljYXRlZCBub24tc2VjcmV0IG51bWVyaWMgY29uZmlnOyBhcHAgcHJpdmF0ZSBrZXkgaXMKICAgICMgcGFzc2VkIGRpcmVjdGx5IHRvIG9wZW5zc2wsIG5ldmVyIGxvYWRlZCwgcHJpbnRlZCBvciByZXR1cm5lZC4KICAgIHM9cGF0aC5sc3RhdCgpOyByZXF1aXJlKHN0YXQuU19JU1JFRyhzLnN0X21vZGUpIGFuZCBub3QgcGF0aC5pc19zeW1saW5rKCkgYW5kIHBhdGgucmVzb2x2ZSgpPT1wYXRoIGFuZAogICAgICAgIHMuc3RfdWlkPT1vcy5nZXRldWlkKCkgYW5kIHN0YXQuU19JTU9ERShzLnN0X21vZGUpPT0wbzYwMCBhbmQgcy5zdF9ubGluaz09MSBhbmQgcy5zdF9zaXplPD1tYXhfYnl0ZXMsJ0FQUF9DT05GSUdfTU9ERScpCiAgICB3aXRoIHBhdGgub3BlbigncmInKSBhcyBmOgogICAgICAgIHQ9b3MuZnN0YXQoZi5maWxlbm8oKSk7cmVxdWlyZSgocy5zdF9kZXYscy5zdF9pbm8pPT0odC5zdF9kZXYsdC5zdF9pbm8pLCdBUFBfQ09ORklHX0RSSUZUJyk7cmF3PWYucmVhZChtYXhfYnl0ZXMrMSkKICAgIHJlcXVpcmUobGVuKHJhdyk8PW1heF9ieXRlcywnQVBQX0NPTkZJR19TSVpFJyk7cmV0dXJuIHJhdwoKZGVmIGp3dChhcHBfaWQ6aW50LCBrZXk6UGF0aCwgbm93OmludCk6CiAgICByZXF1aXJlKGlzaW5zdGFuY2UoYXBwX2lkLGludCkgYW5kIGFwcF9pZD4wLCdBUFBfSUQnKQogICAgcz1rZXkubHN0YXQoKTtyZXF1aXJlKHN0YXQuU19JU1JFRyhzLnN0X21vZGUpIGFuZCBub3Qga2V5LmlzX3N5bWxpbmsoKSBhbmQga2V5LnJlc29sdmUoKT09a2V5IGFuZAogICAgICAgIHMuc3RfdWlkPT1vcy5nZXRldWlkKCkgYW5kIHN0YXQuU19JTU9ERShzLnN0X21vZGUpPT0wbzYwMCBhbmQgcy5zdF9ubGluaz09MSwnQVBQX0tFWV9NT0RFJykKICAgIGhlYWQ9YjY0dXJsKGIneyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9Jyk7cGF5bG9hZD1iNjR1cmwoanNvbi5kdW1wcyh7J2lhdCc6bm93LTYwLCdleHAnOm5vdys0ODAsJ2lzcyc6c3RyKGFwcF9pZCl9LHNlcGFyYXRvcnM9KCcsJywnOicpKS5lbmNvZGUoKSk7bWVzc2FnZT1mJ3toZWFkfS57cGF5bG9hZH0nCiAgICBwPXN1YnByb2Nlc3MucnVuKFsnL3Vzci9iaW4vb3BlbnNzbCcsJ2Rnc3QnLCctc2hhMjU2JywnLXNpZ24nLHN0cihrZXkpXSxpbnB1dD1tZXNzYWdlLmVuY29kZSgnYXNjaWknKSxzdGRvdXQ9c3VicHJvY2Vzcy5QSVBFLHN0ZGVycj1zdWJwcm9jZXNzLkRFVk5VTEwsdGltZW91dD01LGNoZWNrPUZhbHNlKQogICAgcmVxdWlyZShwLnJldHVybmNvZGU9PTAgYW5kIDEyODw9bGVuKHAuc3Rkb3V0KTw9MjA0OCwnQVBQX1NJR05fRkFJTEVEJyk7dD1rZXkubHN0YXQoKTtyZXF1aXJlKChzLnN0X2RldixzLnN0X2lubyxzLnN0X210aW1lX25zKT09KHQuc3RfZGV2LHQuc3RfaW5vLHQuc3RfbXRpbWVfbnMpLCdBUFBfS0VZX0RSSUZUJykKICAgIHJldHVybiBtZXNzYWdlKycuJytiNjR1cmwocC5zdGRvdXQpCgpkZWYgcmVxdWVzdChwYXRoLHRva2VuLGJvZHk9Tm9uZSk6CiAgICAjIE9ubHkgdGhlIG1pbnQgZW5kcG9pbnQgYW5kIGluc3RhbGxhdGlvbiByZXBvc2l0b3J5IGNlbnN1cyBhcmUgYWNjZXB0ZWQuCiAgICByZXF1aXJlKHBhdGg9PScvaW5zdGFsbGF0aW9uL3JlcG9zaXRvcmllcz9wZXJfcGFnZT0xMDAnIG9yIHJlLmZ1bGxtYXRjaChyJy9hcHAvaW5zdGFsbGF0aW9ucy9bMS05XVswLTldKi9hY2Nlc3NfdG9rZW5zJyxwYXRoKSwnQVBQX0VORFBPSU5UJykKICAgIGhlYWRlcnM9eydBdXRob3JpemF0aW9uJzonQmVhcmVyICcrdG9rZW4sJ0FjY2VwdCc6J2FwcGxpY2F0aW9uL3ZuZC5naXRodWIranNvbicsJ1gtR2l0SHViLUFwaS1WZXJzaW9uJzonMjAyMi0xMS0yOCcsJ0NhY2hlLUNvbnRyb2wnOiduby1jYWNoZSd9CiAgICBkYXRhPU5vbmUgaWYgYm9keSBpcyBOb25lIGVsc2UganNvbi5kdW1wcyhib2R5LHNlcGFyYXRvcnM9KCcsJywnOicpKS5lbmNvZGUoKTtyZXE9UmVxdWVzdChBUEkrcGF0aCxoZWFkZXJzPWhlYWRlcnMsZGF0YT1kYXRhLG1ldGhvZD0nR0VUJyBpZiBib2R5IGlzIE5vbmUgZWxzZSAnUE9TVCcpCiAgICBpZiBkYXRhIGlzIG5vdCBOb25lOnJlcS5hZGRfaGVhZGVyKCdDb250ZW50LVR5cGUnLCdhcHBsaWNhdGlvbi9qc29uJykKICAgIHdpdGggYnVpbGRfb3BlbmVyKE5vUmVkaXJlY3QoKSkub3BlbihyZXEsdGltZW91dD04KSBhcyByZXNwb25zZTpyYXc9cmVzcG9uc2UucmVhZCgxMDQ4NTc3KQogICAgcmVxdWlyZShsZW4ocmF3KTw9MTA0ODU3NiwnQVBQX1JFU1BPTlNFX1NJWkUnKTtyZXR1cm4ganNvbi5sb2FkcyhyYXcpCgpkZWYgY2hlY2tfcmVwb3MoaXRlbXMpOgogICAgcmVxdWlyZShpc2luc3RhbmNlKGl0ZW1zLGxpc3QpIGFuZCBsZW4oaXRlbXMpPT0yIGFuZCBhbGwoaXNpbnN0YW5jZSh4LGRpY3QpIGFuZCB0eXBlKHguZ2V0KCdpZCcpKSBpcyBpbnQgZm9yIHggaW4gaXRlbXMpLCdBUFBfUkVQT19TQ09QRScpCiAgICByZXF1aXJlKHt4WydpZCddIGZvciB4IGluIGl0ZW1zfT09UkVQT19JRFMsJ0FQUF9SRVBPX1NDT1BFJykKCmRlZiBtaW50KGluc3RhbGxhdGlvbl9pZDppbnQsIGFwcF9qd3Q6c3RyLCBub3c6aW50LCBhcGk9cmVxdWVzdCk6CiAgICByZXF1aXJlKHR5cGUoaW5zdGFsbGF0aW9uX2lkKSBpcyBpbnQgYW5kIGluc3RhbGxhdGlvbl9pZD4wLCdBUFBfSU5TVEFMTEFUSU9OJykKICAgICMgUGVybWlzc2lvbnMgbmFycm93ZWQgZXhwbGljaXRseSBldmVuIGlmIGluc3RhbGxhdGlvbiBjb25maWd1cmF0aW9uIGRyaWZ0cy4KICAgIHJlc3VsdD1hcGkoZicvYXBwL2luc3RhbGxhdGlvbnMve2luc3RhbGxhdGlvbl9pZH0vYWNjZXNzX3Rva2VucycsYXBwX2p3dCx7J3JlcG9zaXRvcnlfaWRzJzpzb3J0ZWQoUkVQT19JRFMpLCdwZXJtaXNzaW9ucyc6eydpc3N1ZXMnOidyZWFkJywnY29udGVudHMnOidyZWFkJ319KQogICAgcmVxdWlyZShyZXN1bHQuZ2V0KCdwZXJtaXNzaW9ucycpPT1QRVJNSVNTSU9OUywnQVBQX1RPS0VOX1NDT1BFJykKICAgIHRva2VuPXJlc3VsdC5nZXQoJ3Rva2VuJyk7cmVxdWlyZShpc2luc3RhbmNlKHRva2VuLHN0cikgYW5kIDIwPD1sZW4odG9rZW4pPD04MTkyIGFuZCByZS5mdWxsbWF0Y2gocidbQS1aYS16MC05Xy4tXSsnLHRva2VuKSwnQVBQX1RPS0VOX1NIQVBFJykKICAgIGV4cGlyeT1kYXRldGltZS5mcm9taXNvZm9ybWF0KHJlc3VsdFsnZXhwaXJlc19hdCddLnJlcGxhY2UoJ1onLCcrMDA6MDAnKSkudGltZXN0YW1wKCk7cmVxdWlyZShub3crOTAwPGV4cGlyeTw9bm93KzM3MDAsJ0FQUF9UT0tFTl9FWFBJUlknKQogICAgaWYgJ3JlcG9zaXRvcmllcycgaW4gcmVzdWx0OmNoZWNrX3JlcG9zKHJlc3VsdFsncmVwb3NpdG9yaWVzJ10pCiAgICBlbHNlOgogICAgICAgIHJlcG9zPWFwaSgnL2luc3RhbGxhdGlvbi9yZXBvc2l0b3JpZXM/cGVyX3BhZ2U9MTAwJyx0b2tlbik7cmVxdWlyZShyZXBvcy5nZXQoJ3RvdGFsX2NvdW50Jyk9PTIsJ0FQUF9SRVBPX1NDT1BFJyk7Y2hlY2tfcmVwb3MocmVwb3MuZ2V0KCdyZXBvc2l0b3JpZXMnKSkKICAgIHJldHVybiB0b2tlbgoKZGVmIGxvYWRfYXBwX3Rva2VuKGRpcmVjdG9yeTpQYXRoLCBub3c9Tm9uZSk6CiAgICBub3c9aW50KHRpbWUudGltZSgpKSBpZiBub3cgaXMgTm9uZSBlbHNlIG5vdwogICAgZD1kaXJlY3RvcnkubHN0YXQoKTtyZXF1aXJlKHN0YXQuU19JU0RJUihkLnN0X21vZGUpIGFuZCBkaXJlY3RvcnkucmVzb2x2ZSgpPT1kaXJlY3RvcnkgYW5kIGQuc3RfdWlkPT1vcy5nZXRldWlkKCkgYW5kIHN0YXQuU19JTU9ERShkLnN0X21vZGUpPT0wbzcwMCwnQVBQX0RJUkVDVE9SWScpCiAgICBjb25maWc9anNvbi5sb2FkcyhyZWFkX3ByaXZhdGUoZGlyZWN0b3J5LydhcHAuanNvbicsNDA5NikpO3JlcXVpcmUoc2V0KGNvbmZpZyk9PXsnYXBwX2lkJywnaW5zdGFsbGF0aW9uX2lkJ30sJ0FQUF9DT05GSUdfRklFTERTJykKICAgIHJldHVybiBtaW50KGNvbmZpZ1snaW5zdGFsbGF0aW9uX2lkJ10sand0KGNvbmZpZ1snYXBwX2lkJ10sZGlyZWN0b3J5LydhcHAucGVtJyxub3cpLG5vdykK',validate=True),'native_ready_app.py','exec'),app.__dict__)
+              token=app.load_app_token(stage)
+              main=get('poisk-turov-test/git/ref/heads/main',token)
+              head=main.get('object',{}).get('sha','');need(re.fullmatch(r'[a-f0-9]{40}',head),'MAIN_READ')
+              for comment in (7336465222,8109308982):
+                  doc=get('max-search-bot/issues/comments/'+str(comment),token)
+                  need(doc.get('id')==comment and doc.get('user',{}).get('id')==226193297 and doc.get('issue_url')=='https://api.github.com/repos/pyatkoff/max-search-bot/issues/1142','OWNER_POLICY_READ')
+              need(not dest.exists() and not dest.is_symlink() and set(x.name for x in stage.iterdir())=={'app.pem','app.json'},'DESTINATION_DRIFT')
+              os.rename(stage,dest);stage=None
+              protected(dest,0o700,'dir');protected(dest/'app.pem',0o600,'file');protected(dest/'app.json',0o600,'file')
+              tk.unlink();crt.unlink();root.rmdir()
+              print('PRICE_NATIVE_APP_PROVISIONED '+json.dumps({'at':datetime.now(timezone.utc).isoformat(),'app_id':6416433,'installation_id':198056348,'repository_ids':sorted(app.REPO_IDS),'permissions':app.PERMISSIONS,'head':head,'owner_policy_reads':2,'private_key_mode':'0600','transport_key_removed':True,'timer_unchanged':True,'supplier_calls':0,'post_writes':0,'db_writes':0},separators=(',',':')))
+          except Exception as e:
+              code=str(e)
+              if not re.fullmatch(r'(?:APP_)?[A-Z_]{1,60}',code): code='PROVISION_REFUSED'
+              print('PRICE_NATIVE_APP_PROVISION_REFUSED '+code,file=sys.stderr);sys.exit(2)
+          finally:
+              if stage is not None:shutil.rmtree(stage,ignore_errors=True)
+          AUDIT_PHP
