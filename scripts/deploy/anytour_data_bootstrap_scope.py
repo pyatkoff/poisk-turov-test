@@ -253,6 +253,12 @@ READY_FEED_CONTROL = {
     'scripts/deploy/anytour_data_bootstrap_scope.py',
     'tests/anytour_data_bootstrap_delivery_test.py',
 }
+READY_READER_SPLIT_RELEASE = {
+    'v2/data/hotel-price-minima-reader-v2.php',
+    'v2/data/hotel-offers-ready-v2.php',
+    'tests/hotel-price-minima-mysql-v2-test.php',
+    '.github/workflows/price-minima-vitrine-v2-test.yml',
+} | READY_FEED_CONTROL
 
 class ScopeError(ValueError):
     pass
@@ -308,6 +314,11 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
     if changed == INDEPENDENT_TIMER_RELEASE and not deleted:
         return {'mode':'validate-only','reason':'independent_timer_requires_reviewed_install',
                 'changed_paths':len(changed),'deleted_paths':0}
+    if changed == READY_READER_SPLIT_RELEASE and not deleted:
+        return {'mode':'validate-only','reason':'stable_ready_reader_requires_reviewed_install',
+                'changed_paths':len(changed),'deleted_paths':0}
+    if 'v2/data/hotel-price-minima-reader-v2.php' in changed:
+        raise ScopeError('mixed_ready_reader_release')
     if changed & READY_FEED_FILES:
         need(changed <= READY_FEED_FILES | READY_FEED_CONTROL and READY_FEED_FILES <= changed
              and not deleted, 'mixed_ready_feed_release')
