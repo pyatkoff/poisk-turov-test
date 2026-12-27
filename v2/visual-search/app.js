@@ -1881,7 +1881,8 @@ function renderResultCards(items,{selectionOnly=false,reuseFilteredCards=false}=
  paintResultCards(cards,entries,sameCardScope||reuseFilteredCards);
  if(prioritizePhoto){
   const image=cards.firstElementChild?.querySelector('.hotel-image');
-  if(image?.complete&&image.naturalWidth>0)releaseFirstCardThumbnails(image);
+  // A retained failed cover will not dispatch another error for the same URL.
+  if((image?.complete&&image.naturalWidth>0)||image?.closest('.hotel-photos.photo-failed'))releaseFirstCardThumbnails(image);
  }
  if(focus){
   const nextAnchor=anchorId?document.getElementById(anchorId):null,fallback=nextAnchor?.querySelector(focusAction?`[data-action="${CSS.escape(focusAction)}"]`:'button')||nextAnchor?.querySelector('button')||cards.querySelector('[data-action="more-cards"]')||$('#results');

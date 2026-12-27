@@ -74,6 +74,13 @@ async function run(width,photoCount=24,progressive=false){
    assert.match(status.textContent,/другое/,'more photos become available even while the current photo has failed');
    assert.equal(q('[data-gallery-count]').hidden,false);assert.equal(strip.hidden,false);
    assert.equal(stage.querySelector('.gallery-arrow.next').hidden,false);assert.equal(q('.hotel-card .card-thumb')!==null,true);
+   const cover=q('.hotel-card .hotel-image'),cards=q('#cards');
+   assert.equal(cards.classList.contains('lead-photo-pending'),width>760);
+   cover.dispatchEvent(new w.Event('error'));
+   assert(!cards.classList.contains('lead-photo-pending'),'a failed cover releases thumbnails');
+   updatePhotos(id,[a,b]);
+   assert.equal(q('.hotel-card .hotel-image'),cover,'keep the same failed cover on a repeated batch');
+   assert(!cards.classList.contains('lead-photo-pending'),'a retained failure cannot wait for another load or error');
    updatePhotos(id,[a]);onlyPhoto(a);assert.doesNotMatch(status.textContent,/другое/);
    updatePhotos(id,[a,b]);click('[data-action="gallery-index"][data-value="1"]');
    const originalThumb=strip.children[1];
