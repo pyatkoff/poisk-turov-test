@@ -221,6 +221,32 @@ function render(code,all,view,shortlist=false,reset=false,mount=false,precompute
   toggle:(groupKey,incremental=true)=>{const before={hotelCalls,rowMarkupCalls,appendCalls};context.offerView.open=context.offerView.open.includes(groupKey)?context.offerView.open.filter(key=>key!==groupKey):[...context.offerView.open,groupKey];if(!incremental||api.renderOfferGroup?.(groupKey)!==true)api.renderOfferList(false);return {hotelCalls:hotelCalls-before.hotelCalls,rowMarkupCalls:rowMarkupCalls-before.rowMarkupCalls,appendCalls:appendCalls-before.appendCalls};},
   rerender:(nextRows,changes={})=>{currentRows=nextRows;Object.assign(context.offerView,changes);const previousCalls=hotelCalls;api.renderOfferList(false);return {snapshot:snapshot(),hotelCalls:hotelCalls-previousCalls};}};
 }
+// Shown in the same list on 6 February. Preserve the dates on each row if
+// any later page or currently filtered room differs from the shared itinerary.
+{
+ const stay={day:'2027-02-06',returnDay:'2027-02-13',nights:7,search:{from:'2027-02-06',to:'2027-02-06',minNights:7,maxNights:7}};
+ const rows=Array.from({length:6},(_,i)=>({...offer(i,2),...stay,room:'Garden or Pool View',total:106159+i}));
+ const view=baseView(),read=items=>new Map(render(source,items,view,false,false,true).snapshot.dom);
+ const shared=read(rows),markup=shared.get('#all-offers-list').html;
+ assert.match(shared.get('.offer-list-context p').text,/2027-02-06 → 2027-02-13 · 7/);
+ assert.equal((markup.match(/class="offer grouped-offer shared-stay/g)||[]).length,4);
+ assert.doesNotMatch(markup,/class="offer-departure"/);
+ assert.match(markup,/data-offer-key="offer-0".*106159/);
+ for(const patch of [{returnDay:'2027-02-14'},{day:'2027-02-07'},{nights:8},{returnDay:null}]){
+  const mixed=read([...rows,{...rows[5],...patch,key:'later'}]).get('#all-offers-list').html;
+  assert.equal((mixed.match(/class="offer-departure"/g)||[]).length,4);
+  assert.doesNotMatch(mixed,/shared-stay/);
+ }
+ for(const delta of [{from:'2027-02-04'},{to:'2027-02-07'},{minNights:6},{maxNights:9}]){
+  const ranged=rows.map(o=>({...o,search:{...stay.search,...delta}}));
+  assert.doesNotMatch(read(ranged).get('#all-offers-list').html,/shared-stay/);
+ }
+ view.room=rows[0].room;
+ const filtered=read([...rows,{...rows[0],room:'Other',nights:8,key:'hidden'}]);
+ assert.doesNotMatch(filtered.get('#all-offers-list').html,/shared-stay/);
+ assert.match(read([rows[0]]).get('#all-offers-list').html,/offer-departure/);
+ console.log('PASS identical itinerary once, different day, return or nights retain each stay across pages and filters');
+}
 // Equal visible conditions do not establish which service costs extra.
 // Preserve each exact offer and its full price without implying a surcharge.
 {
