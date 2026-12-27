@@ -51,18 +51,11 @@ function hotel_ready_projection(string $value,array $catalogue,array $readyIds,a
     return $result;
 }
 function hotel_ready_db(PDO $db,string $value,int $now):array{
-    $root='/var/www/anytoour/data/hotel-price-minima-v2';$store=$root.'/hotel-price-minima-store-v2.php';$roster=$root.'/hotel-price-minima-roster-v2.json';
-    foreach([$store=>'a94357b588825d2fd1f2dab7c6ae34dcdf837a45992f8c81ae8e2fdc7b9473e3',$roster=>'62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a'] as $file=>$sha)hotel_ready_need(realpath($file)===$file&&!is_link($file)&&is_file($file)&&hash_file('sha256',$file)===$sha,'private_source');
+    $root='/var/www/anytoour/data/hotel-price-minima-v2';$store=$root.'/hotel-price-minima-reader-v2.php';$roster=$root.'/hotel-price-minima-roster-v2.json';
+    foreach([$store=>'2decd30b4ea2721f03418a85b91fa501f6d4f60a5c45522c558ad54cfb7af430',$roster=>'62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a'] as $file=>$sha)hotel_ready_need(realpath($file)===$file&&!is_link($file)&&is_file($file)&&hash_file('sha256',$file)===$sha,'private_source');
     require_once $store;$ids=json_decode(file_get_contents($roster),true,8,JSON_THROW_ON_ERROR)['all'];
     // Pin exactly once; a later commit of head cannot mix generations.
     $head=$db->query('SELECT v.generation_sha256,v.source_epoch,v.roster_sha256,v.expected_hotels,v.state FROM hotel_price_minima_head_v2 h JOIN hotel_price_minima_versions_v2 v ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1')->fetch(PDO::FETCH_ASSOC);
-    hotel_ready_need(is_array($head),'unavailable');$rows=hpm2_read_ready($db,$head['generation_sha256'],$ids);
+    hotel_ready_need(is_array($head),'unavailable');$rows=hpm2_reader_read_ready($db,$head['generation_sha256'],$ids);
     return hotel_ready_projection($value,hotel_offers_catalogue(),$ids,$head,$rows,$now);
-}
-
-/** Fixed feed scopes only; never let a request choose arbitrary database work. */
-function hotel_ready_request(array $query):string{
-    if(array_keys($query)!==['ids']||!is_string($query['ids'])||!in_array($query['ids'],['all','telegram'],true))
-        throw new InvalidArgumentException('scope');
-    return $query['ids'];
 }
