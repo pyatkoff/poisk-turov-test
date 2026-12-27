@@ -35,6 +35,10 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
   assert.match(notice().querySelector('p').textContent,/карточк/);
   assert.equal(notice().querySelector('[data-action="retry-search"]'),null);
  }
+ context.state.onlyFavorites=true;context.searchResponse.excludedOfferCount=1;render();
+ assert.match(notice().querySelector('summary').textContent,/Во всём поиске · 1 тур не показан/);
+ assert.match(notice().querySelector('p').textContent,/до применения фильтров/);
+ context.state.onlyFavorites=false;
  context.searchResponse.excludedOfferCount=undefined;render();
  assert.ok(notice().querySelector('[data-action="retry-search"]'),'failed profile reads remain recoverable');
  context.searchResponse.excludedOfferCount=1;context.searchResponse.providers.anex='error';render();
@@ -805,6 +809,14 @@ const {JSDOM}=require('jsdom');
  const ctx=vm.createContext({esc,plainHotelText:value=>value||''});
  vm.runInContext(section(source,'function hotelHighlightsHTML(','function cardOpensRooms('),ctx);
  const highlights=hotel=>[...JSDOM.fragment(ctx.hotelHighlightsHTML(hotel)).querySelectorAll('li')].map(li=>li.textContent);
+ const stay='Количество номеров: 60\nЗаселение после 14:00:00\nВыезд до 12:00:00';
+ assert.deepEqual(highlights({raw:{description:stay}}),['60 номеров','Заезд после 14:00','Выезд до 12:00']);
+ for(const [count,unit] of [[1,'номер'],[2,'номера'],[11,'номеров'],[114,'номеров'],[121,'номер']]){
+  assert.equal(highlights({raw:{description:stay.replace('60',String(count))}})[0],count+' '+unit);
+ }
+ for(const value of [stay+' по запросу',stay.replace('14:00:00','14:00:30'),stay.replace('12:00:00','25:00:00')]){
+  assert.equal(JSDOM.fragment(ctx.hotelHighlightsHTML({raw:{description:value}})).textContent,value);
+ }
  const amenities=[
   {groupId:8,label:'Бассейн'},
   {groupId:3,label:'Детский клуб <&>'},

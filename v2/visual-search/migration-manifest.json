@@ -55,10 +55,10 @@
   "acceptanceSupplierRequests": 0,
   "publicationStatus": "implementation-candidate-not-published",
   "adaptedFiles": {
-    "app.js": "d3f716a3b6d4be9ff77c2197b20e617ea1d557236bbbaa13dd9d807f7612df48",
+    "app.js": "7ba915b1731a3369d271223bf0ed3d51648c1605ac43c60f13d940a5bda5c1be",
     "fixture-data.js": "e6bad8df0799a2dc70918c496805a606b730007e7e45b28ce264782724ec4007",
     "index.html": "96091fb0fed9e6c097fb4f91855e840249b91461e7a4eb791b7efed6111cc996",
-    "styles.css": "8c11e7004f4c54dd37dabf08d756e33e1e3f35e778d1808661bffe3e2111f808",
+    "styles.css": "b52295fb3503f6a44d6345dfd3892b7bf2f083119252e42a51acbe81c8c696dd",
     "preview-lead.js": "96640435fc0cd6af5556e1bdd37f78620de439dddefef96bbb4e1ec3de765529",
     "live-bridge.js": "dc776a9bb7919d4db217f7ff378caaf7b2eaffa96cbf04e70be6e2e54566e9ac",
     "flight-picker-v18.js": "af3835dda17015a37e36f7a5137530417cbea1ff1259bcc327564cb112e37ae2",

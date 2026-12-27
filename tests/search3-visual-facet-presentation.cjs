@@ -448,7 +448,7 @@ console.log('PASS explicit mobile recovery: real retained filter owner/action sy
  const c=environment('<div id="drawer-context"></div><div id="drawer-selected"></div><div id="drawer-recovery"></div><div id="filter-preview-count"></div><input id="hotel-query" value="Azure"><input id="min-price"><input id="max-price" value="185000"><input id="price-range" type="range" max="200000"><button id="apply-filters"></button>');
  const model={filters:{q:'Azure',min:0,max:185000,meals:['Всё включено']}};
  Object.assign(c,{MutationObserver:c.dom.window.MutationObserver,generatedRootBindings:new WeakMap(),filterDraft:model,state:{search:{country:'4'},hasSearched:true,onlyFavorites:false},countryNames:{4:'Турция'},countMatchingHotels:m=>m.filters.max>=186400?1:0,filterChipData:()=>[{key:'price',value:'',label:'До 185 000 ₽'}],syncFilterResetState:()=>{},departureScopeText:()=> 'Москва',durationText:()=> '7 ночей',guestsText:()=> '2A+[0,8]',recoverySuggestions:()=>[{key:'budget',title:'Бюджет до 187 000 ₽',count:1,model:{...model,filters:{...model.filters,max:187000}}}],responseFor:()=>({phase:'complete'}),readBudgetFields:(low,high)=>({valid:true,min:Number(low.value)||0,max:high.value===''?null:Number(high.value)}),showFilterBudgetValidity:()=>{},searchEditSession:null,filterBudgetEdit:null,editingFilterModel:()=>c.filterDraft,budgetScale:()=>200000,budgetLabel:f=>'До '+f.max,searchKey:()=> 'scope',syncFilterSections:()=>{},rememberUIRoute:()=>{},structuredClone});
- context(c);vm.runInContext(functions(appSource,['parseGeneratedRoot','paintGeneratedRoots','recoveryIntro','recoveryHTML','searchDeliveryIncomplete','updateDrawerPreview','editFilterBudget','syncBudgetControls','handleResultFilterChange','handleResultFilterAction']),c);
+ context(c);vm.runInContext(functions(appSource,['parseGeneratedRoot','paintGeneratedRoots','recoveryIntro','recoveryHTML','searchDeliveryIncomplete','canRefineAvailableHotels','updateDrawerPreview','editFilterBudget','syncBudgetControls','handleResultFilterChange','handleResultFilterAction']),c);
  c.updateDrawerPreview();const recovery=c.$('[data-action="recover-filters"]'),chip=c.$('[data-action="remove-draft-filter"]');
  c.filterEdited=()=>c.updateDrawerPreview();
  c.$('#max-price').addEventListener('change',()=>c.handleResultFilterChange(c.$('#max-price')));
@@ -470,7 +470,7 @@ console.log('PASS explicit mobile recovery: real retained filter owner/action sy
  let response={phase:'complete',pending:false,providers:{tourvisor:'error',anex:'error'},sources:{tourvisor:{status:'error'},anex:{status:'error'}}},recoveryCalls=0;
  Object.assign(c,{state:{search:{country:'4'},hasSearched:true,onlyFavorites:false},data:{preview:false},filterDraft:model,searchEditSession:null,emptySuggestions:[],drawerSuggestions:[],generatedRootBindings:new WeakMap(),countryNames:{4:'Турция'},responseFor:()=>response,appliedFilterModel:()=>model,filterChipData:()=>[],destinationIds:model=>model.hotelIds||[],countMatchingHotels:()=>0,syncFilterResetState:()=>{},departureScopeText:()=> 'Москва',durationText:()=> '7 ночей',guestsText:()=> '2 взрослых',recoverySuggestions:()=>{recoveryCalls++;return [];},emptyCalendarContext:()=>'<strong>Сохранённая цена 93 562 ₽</strong>',readBudgetFields:()=>({min:0,max:null}),showFilterBudgetValidity:()=>{}});
  c.MutationObserver=c.dom.window.MutationObserver;
- context(c);vm.runInContext(functions(appSource,['parseGeneratedRoot','paintGeneratedRoots','recoveryIntro','recoveryHTML','searchDeliveryIncomplete','resultDeliveryState','emptyResultsHTML','updateDrawerPreview']),c);
+ context(c);vm.runInContext(functions(appSource,['parseGeneratedRoot','paintGeneratedRoots','recoveryIntro','recoveryHTML','searchDeliveryIncomplete','canRefineAvailableHotels','resultDeliveryState','emptyResultsHTML','updateDrawerPreview']),c);
  const scalarCount=c.countMatchingHotels;
  c.countMatchingHotels=()=>{throw Error('shared zero must not run a second count');};
  for(const providers of [{tourvisor:'error',anex:'error'},{tourvisor:'complete',anex:'error'},{tourvisor:'complete',anex:'partial'},{tourvisor:'complete',anex:'unknown'}]){
@@ -499,6 +499,24 @@ console.log('PASS explicit mobile recovery: real retained filter owner/action sy
  assert.match(c.emptyResultsHTML(),/Подходящих предложений пока нет/,'confirmed successful empty retains the existing date/filter recovery');
  c.updateDrawerPreview();assert.match(c.$('#filter-preview-count').textContent,/туров нет/);
  assert.equal(c.$('#drawer-recovery').children.length,0,'no recovery leaves no empty wrapper or prompt');
+ // A missing profile must not prevent recovery among successfully read hotels.
+ const selected={key:'stars',label:'2 ★',value:'2'};
+ c.filterChipData=()=>[selected];c.hotels=[{offers:[{total:72000}]}];
+ c.recoverySuggestions=()=>[{key:'budget',title:'Бюджет до 72 000 ₽',count:1,model}];
+ response={phase:'complete',pending:false,providers:{tourvisor:'complete',anex:'complete'},sources:{},hotelProfiles:'unavailable',excludedOfferCount:1};
+ const recovered=c.emptyResultsHTML();
+ assert.match(recovered,/Среди доступных туров нет совпадений/);
+ assert.match(recovered,/data-recovery-key="budget"/);
+ assert.match(recovered,/data-action="reset"/);
+ assert.doesNotMatch(recovered,/Повторить поиск|Сохранённая цена/);
+ c.updateDrawerPreview(0);
+ assert.match(c.$('#filter-preview-count').textContent,/Среди доступных туров/);
+ assert.equal(c.$('#apply-filters').dataset.action,'review-filter-recovery');
+ assert.ok(c.$('#drawer-recovery [data-recovery-key="budget"]'));
+ for(const patch of [{pending:true},{databaseError:true},{exactRefresh:true},{coverageGap:true},{retryRead:true},{providers:{tourvisor:'partial'}},{providers:{anex:'error'}},{excludedOfferCount:0},{excludedOfferCount:1.5}]){
+  assert.equal(c.canRefineAvailableHotels({...response,...patch}),false);
+ }
+ c.hotels=[{offers:[]}];assert.equal(c.canRefineAvailableHotels(response),false);
  console.log('PASS failed-source zero results: criteria retained, no false availability/calendar/date recovery; successful empty preserved');
 
  // Compare the choices a visitor sees on the results page and in the filter drawer.

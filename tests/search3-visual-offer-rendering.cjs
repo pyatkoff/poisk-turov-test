@@ -133,10 +133,28 @@ for(const [other,back,action] of [[false,false,'close-modal'],[true,false,'all-o
  const leg=vm.runInNewContext(source.slice(start,end)+';anexLegHTML',{esc});
  const via='AJet · VF 276 · 02:50 · 07:15 · Москва A · Стамбул / AJet · VF 255 · 23:55 · 01:35+1 · Стамбул · Шарм-эль-Шейх';
  const html=leg(via);
+ assert.equal((html.match(/Пересадка/g)||[]).length,1);
+ assert.match(html,/Прилёт на следующий день/);
+ assert.doesNotMatch(leg(via.replace('Стамбул /','Иной аэропорт /')),/Пересадка/);
+ assert.doesNotMatch(leg(via.replace('VF 255','VF276')),/Пересадка/);
+ assert.doesNotMatch(leg(via.replace('01:35+1','01:35+2')),/на следующий день/);
+ assert.doesNotMatch(leg(via.replace('23:55','23:55+1')),/на следующий день/);
  assert.equal((html.match(/class="anex-segment"/g)||[]).length,2);
  for(const fact of via.split(/ · | \/ /))assert(html.includes(fact));
  for(const label of ['Рейс уточняется <&>',via.replace('02:50','—'),via.replace('02:50','28:10')])assert.equal(leg(label),esc(label));
  assert(leg(via.replace('Москва A','<Москва>')).includes('&lt;Москва&gt;'));
+}
+{
+ const action={},offer={provider:'tourvisor',total:93951};
+ const segment={number:'SU 000',departure:{time:'00:00'},arrival:{time:'00:00'}},pair={forward:[segment],backward:[segment]};
+ const ctx={flightDraft:{base:offer,id:'0'},modalType:'flights',withFlightPair:o=>o,flightPairFor:()=>pair,
+  $:s=>s==='.tour-fuel-disclosure'?null:s.includes('apply-flight')?action:{},money:String,flightDecisionText:()=>'',
+  window:{AnyTourFlightDisplayV1:{departureMinute:()=>null}}};
+ const code=source.slice(source.indexOf('function tourvisorFlightUncertain('),source.indexOf('function canExplainFlightPrice('))+source.slice(source.indexOf('function updateFlightPreview('),source.indexOf('function replaceFlightHistoryStep('));
+ const render=vm.runInNewContext(code+';updateFlightPreview',ctx);
+ render();assert.equal(action.textContent,'Выбрать вариант');
+ offer.pricePending=true;render();assert.equal(action.textContent,'Оставить рейс менеджеру');
+ offer.pricePending=false;segment.number='SU 125';segment.departure.time='08:40';segment.arrival.time='12:30';render();assert.equal(action.textContent,'Выбрать рейсы');
 }
 const terminal=observe(source,{provider:'anex',live:true,unavailable:true,flags:64});
 assert(terminal.dom.find(([key])=>key==='#modal-footer')[1].html.includes('data-action="all-offers"'));
