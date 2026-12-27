@@ -1,0 +1,96 @@
+"""Server-native READY publisher transport. Requires an explicitly approved GitHub App.
+No collection, no synthetic GitHub event, no post template or permission changes.
+"""
+from datetime import datetime
+import base64, fcntl, hashlib, json, os, re, stat, subprocess, sys, tempfile, time
+from pathlib import Path
+from native_ready_app import Refuse, require, load_app_token
+import price_ready_relay as relay
+
+HOME=Path('/var/www/anytoour/data/hotel-price-monitor')
+HOOK=Path(relay.HOOK)
+# exact approved source after paired release; installer updates both pins together
+BUNDLE='ff52cd2f9e111674f2597c8c570df7a47788af252320304f996951032ad37ccc'
+RELAY_SHA='23d2e0bdfc5c07327a8d322cb397546a99b9fac2330752c9c1847ea16294c5c7'
+
+def sha_file(path, limit):
+    s=path.lstat();require(stat.S_ISREG(s.st_mode) and not path.is_symlink() and path.resolve()==path and s.st_size<=limit,'NATIVE_FILE_IDENTITY')
+    with path.open('rb') as f:
+        t=os.fstat(f.fileno());require((s.st_dev,s.st_ino)==(t.st_dev,t.st_ino),'NATIVE_FILE_DRIFT');raw=f.read(limit+1)
+    require(len(raw)<=limit,'NATIVE_FILE_SIZE');return hashlib.sha256(raw).hexdigest()
+
+def check_main_source(head, token, fetch=relay.fetch_record):
+    require(re.fullmatch(r'[a-f0-9]{40}',head),'NATIVE_MAIN')
+    doc=fetch('poisk-turov-test/contents/scripts/deploy/price_ready_relay.py?ref='+head,('type','encoding','content'),token)
+    require(doc.get('type')=='file' and doc.get('encoding')=='base64','NATIVE_MAIN_RELAY')
+    raw=base64.b64decode(doc['content'],validate=False);require(len(raw)<=65536 and hashlib.sha256(raw).hexdigest()==RELAY_SHA,'NATIVE_MAIN_RELAY')
+
+def run_pass(token, reader=relay.read_record, check=check_main_source, spawn=subprocess.Popen):
+    require(sha_file(Path(relay.__file__),65536)==RELAY_SHA and relay.BUNDLE==BUNDLE,'NATIVE_LOCAL_RELAY')
+    require(sha_file(HOOK,2000000)==BUNDLE,'NATIVE_HOOK')
+    head=reader('main',token)['object']['sha'];check(head,token)
+    policy=relay.select_policy(reader('handoff',token),time.time())
+    if policy is None:return {'state':'owner_policy_inactive'}
+    require(reader('main',token)['object']['sha']==head,'NATIVE_MAIN_CHANGED')
+    # No fabricated GITHUB_ACTOR or native collection environment. Arguments
+    # are identical to the already installed independent CLI entrypoint.
+    env={k:v for k,v in os.environ.items() if k not in ('GH_TOKEN','GITHUB_TOKEN','GH_ENTERPRISE_TOKEN','GITHUB_ENTERPRISE_TOKEN','ANYTOUR_MONITOR_COLLECTION_STARTED_AT','ANYTOUR_MONITOR_COLLECTOR_RUN_ID')}
+    child=spawn(['/usr/bin/php',str(HOOK),'--ready-write',head,policy],env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1)
+    result=None;failure=False
+    try:
+        for line in child.stdout:
+            if line.startswith(relay.PREFIX):
+                try:
+                    name=line.removeprefix(relay.PREFIX).strip();require(name in relay.RECORDS,'NATIVE_AUTHORITY_RESOURCE')
+                    # No cache; fresh authenticated authority on each existing
+                    # required callback, preserving immediate revocation checks.
+                    value=reader(name,token);child.stdin.write(json.dumps(value,separators=(',',':'))+'\n');child.stdin.flush()
+                except Exception:
+                    failure=True;child.stdin.close();break
+            elif line.startswith('MONITOR_POST_FEED_RESULT='):
+                require(result is None and len(line.encode())<=1048576,'NATIVE_RESULT_SHAPE');result=json.loads(line.split('=',1)[1])
+        if failure:
+            for _ in child.stdout:pass
+    finally:
+        if not child.stdin.closed:child.stdin.close()
+        status=child.wait()
+    require(not failure and isinstance(result,dict),'NATIVE_AUTHORITY_OR_RESULT')
+    require(result.get('native_receipt_read') is False and result.get('mode')=='independent_ready_publication' and
+        all(result.get(k)==0 for k in ('new_posts','supplier_calls','site_writes')),'NATIVE_RESULT_SCOPE')
+    if status==2 and result.get('error')=='hook_already_running':return {'state':'writer_or_verifier_busy'}
+    require(status==0 and result.get('ok') is True and result.get('channel_delivery',{}).get('max',{}).get('post_writes')==0,'NATIVE_RESULT_UNVERIFIED')
+    return {'state':'published','receipt':result['ready_receipt']['receipt_sha256'],'generation':result['ready_receipt']['generation'],
+        'scanned_pairs':result['scanned_pairs'],'offered':result['plan_offers'],'held':result['held_pairs'],'unread':result['plan_unread'],
+        'result_status':result.get('result_status'),'record_marks_sha256':result['ready_receipt'].get('record_marks_sha256'),
+        'primary_waiting':len(result['channel_delivery'].get('telegram_waiting_ids',[])),
+        'additional_waiting':result['telegram_ads'].get('waiting',0),
+        'xml_exact':len(result['channel_delivery']['xml']['confirmed']),'telegram_existing':len(result['channel_delivery']['telegram']['existing']),
+        'telegram_same_terms':len(result['channel_delivery']['telegram']['unchanged_terms']),'telegram_new_pending':sum(v=='telegram_readback_pending' for v in result['channel_delivery']['telegram']['held'].values()),
+        'additional_registered':len(result['telegram_ads']['registered']),'supplier_calls':0,'new_posts':0,'max_post_writes':0,'site_writes':0}
+
+def write_heartbeat(value):
+    dst=HOME/'ready-writer-clock-last.json';require(not dst.is_symlink(),'NATIVE_HEARTBEAT_PATH')
+    fd,p=tempfile.mkstemp(prefix='.ready-writer-',dir=HOME)
+    try:
+        with os.fdopen(fd,'w') as f:json.dump(value,f,separators=(',',':'));f.write('\n');f.flush();os.fsync(f.fileno())
+        os.replace(p,dst)
+    finally:
+        if os.path.exists(p):os.unlink(p)
+
+def main():
+    require(HOME.resolve()==HOME and HOME.stat().st_uid==os.geteuid() and stat.S_IMODE(HOME.stat().st_mode)==0o700,'NATIVE_HOME')
+    path=HOME/'ready-writer-clock.lock';fd=os.open(path,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+    try:
+        try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:return 0
+        start=datetime.now().astimezone().isoformat()
+        try:state=run_pass(load_app_token(HOME/'ready-authority'));code=0
+        except Exception as e:
+            # Never include arbitrary API errors, response bytes or secrets.
+            why=str(e);state={'state':'refused','reason':why if re.fullmatch(r'(APP|NATIVE|READY)_[A-Z_]{1,60}',why) else 'NATIVE_READY_REFUSED'};code=2
+        write_heartbeat({'schema':1,'started_at':start,'finished_at':datetime.now().astimezone().isoformat(),'bundle':BUNDLE,**state});return code
+    finally:os.close(fd)
+
+if __name__=='__main__':
+    try:sys.exit(main())
+    except Exception:sys.exit(2)
