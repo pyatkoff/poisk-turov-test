@@ -1,0 +1,54 @@
+name: PRICE native writer clock runtime and verification proof
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-scoped-native-live-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ed1a5717690101ba794322e9e0056932cb9f8ab5'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read native writer and verifier runtime without triggering either
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function readJson(string $path,int $limit):?array{if(!file_exists($path))return null;need(realpath($path)===$path&&!is_link($path)&&is_file($path)&&filesize($path)<=$limit,'read_path');$r=json_decode(file_get_contents($path,false,null,0,$limit+1),true,32,JSON_THROW_ON_ERROR);need(is_array($r),'json');return $r;}
+          try{
+           $base='/var/www/anytoour/data';$dir=$base.'/hotel-price-monitor';$code=$dir.'/native-ready-writer';
+           $pins=['native_ready_app.py'=>'601321660a00386c46b423b5bd24c1485061dc07737ad59ef3ef7c2e1b9f56ff','native_ready_writer.py'=>'f578ecfb12f877154d4110bc2bf0f53f2d458fadb96efafd18cc71bb68450c1a','price_ready_relay.py'=>'e75f500138ab3b7b64db268f3c9263e1c068ad9a448b9841dc014575b6a6cd5f'];
+           foreach($pins as $name=>$sha){$path=$code.'/'.$name;need(realpath($path)===$path&&!is_link($path)&&hash_file('sha256',$path)===$sha,'code_pin');}
+           $cron=[];$rc=0;exec('/usr/bin/env LC_ALL=C crontab -l 2>/dev/null',$cron,$rc);need($rc===0&&hash('sha256',implode("\n",$cron)."\n")==='e8345d6958bac97c750ee0560c8e4d64e68cd377361940c2ad237518d35de265','cron_pin');
+           need(hash_file('sha256',$dir.'/ready-verifier-clock.php')==='98c29d95d635ac0ef7ea91f035893ae682008dfbb51be355a1cca54b01ec53f1'&&hash_file('sha256',$base.'/www/anytoour.ru/data/monitor-price-hook.php')==='5fb0e2006aace883125f23b53592cab6a0375a60acf9fff33db325c1e852c778','installed_pins');
+           $writer=readJson($dir.'/ready-writer-clock-last.json',65536);
+           $lock=$dir.'/ready-writer-clock.lock';need(realpath($lock)===$lock&&!is_link($lock)&&is_file($lock),'lock_identity');$f=fopen($lock,'rb');need(is_resource($f),'lock_open');$idle=flock($f,LOCK_SH|LOCK_NB);if($idle)flock($f,LOCK_UN);fclose($f);
+           echo 'PRICE_SCOPED_NATIVE_LIVE '.json_encode(['at'=>gmdate('c'),'native_busy'=>!$idle,'previous_writer'=>$writer,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_NATIVE_WRITER_PROOF_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
