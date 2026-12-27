@@ -2,12 +2,12 @@ name: PRICE exact live caption predicate diagnosis
 on:
   push:
     branches: ['ops/price-hook-reviewed-pass-20261117']
-    paths: ['.github/workflows/price-ready-marker-live-captions-20261227.yml.yml']
+    paths: ['.github/workflows/price-ready-marker-live-captions-20261227.yml']
 permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '40ffd3fef4616eb332f4f02e62111b0f36b68dee'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e213c63f8fa58635866442b1b413bd2458cf7a94'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
