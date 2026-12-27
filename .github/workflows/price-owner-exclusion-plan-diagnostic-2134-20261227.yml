@@ -1,0 +1,84 @@
+name: PRICE verify which priced hotels actually approach expiration
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-owner-exclusion-plan-diagnostic-2134-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '954b3bd73fb7e715f5f9bff44ae33fc1e026f1f2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read immutable eligible observations and completed attempted coverage
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $b,string $label):void{if(!$b)throw new RuntimeException($label);}
+          function top500_excluded_ids():array {return [269,302,330,541,548,560,622,671,731,783,796,797,968,1672,1998,2026,2045,2061,2077,2413,2478,2693,2721,2822,2968,2980,2981,2986,2990,3006,3018,3021,3022,3027,3034,3726,3737,4262,4272,4283,4339,4403,7449,7458,7470,7856,7871,7889,7935,8017,8019,8020,8033,8094,8105,8169,9395,9401,11401,12117,12141,12201,13935,15799,15852,15857,15859,15862,17683,20963,22718,22785,22789,23253,23264,23723,23738,23755,23756,23760,24925,28505,28662,32213,32226,32412,33306,35036,36449,37172,37470,38640,40860,40880,40895,40897,40908,40913,41494,42534,42552,43743,44420,44984,45232,45287,45544,45733,46569,47185,47213,47460,47461,49176,49251,49287,50533,50546,50652,51931,52102,52256,53706,54709,55550,55569,55570,56471,57326,57332,57466,57631,58538,58676,60132,60163,60589,60787,60788,61602,61615,61633,62503,62505,62816,62819,63689,63901,64528,64555,64624,64632,64775,65251,66371,66375,66450,66611,66666,67048,68194,68663,69444,70050,70572,70778,71256,72910,74019,74110,74114,74122,74123,74239,74509,75658,75800,76208,77810,78456,78834,79974,80057,80074,80656,80748,80757,80856,81449,82422,82545,82631,82676,83059,97001,99319,99608,100893,102031,102191,102321,102527,102774,103021,103124,103272,103273,103396,103745,104035,104048,104626,108039,109149,109889,110940,111488,111489,112109,112365,112772,113096,113553,115812,115905,116451,116764,116893,121699,125787,126013,126101,126329,127009,127988,128830,129510,130774,131884,132315,158417];}
+          function top500_exclude_plan(array $plan,array $excluded):array {
+           $targets=[];$removed=array_fill_keys($excluded,true);$affected=[];$dropped=0;
+           foreach($plan['targets'] as $t){
+            if(($t['criterion']??null)!=='hotel_batch'){$targets[]=$t;continue;}
+            $old=$t['hotel_ids'];$ids=array_values(array_diff($old,$excluded));
+            foreach(array_intersect($old,$excluded) as $id)$affected[$id]=true;
+            if(!$ids){++$dropped;continue;}
+            if($ids!==$old){$sorted=$ids;sort($sorted,SORT_NUMERIC);$digest=substr(hash('sha256',implode(',',$sorted)),0,16);
+             $t['hotel_ids']=$ids;$t['target_key']='monthly:'.$t['month'].':'.$t['date_from'].':'.$t['date_to'].':'.$t['departure_id'].':'.$t['country_id'].':'.$digest;}
+            $targets[]=$t;
+           }
+           $plan['targets']=$targets;$plan['batch_count']=count($targets);
+           $plan['excluded_hotels']=count($affected);$plan['excluded_empty_targets']=$dropped;
+           $plan['hotel_count']=max(0,(int)$plan['hotel_count']-count($affected));
+           if(isset($plan['published_hotels']['hotel_ids'])){
+            $list=$plan['published_hotels']['hotel_ids'];$active=array_values(array_diff($list,$excluded));
+            $plan['published_hotels']['hotel_ids']=$active;
+            $plan['published_hotels']['excluded']=count($list)-count($active);
+            $plan['published_hotels']['searchable']=count($active);
+           }
+           return $plan;
+          }
+          function top500_excluded_target(array $target,array $excluded):bool {
+           return !empty(array_intersect($target['hotel_ids']??[],$excluded));
+          }
+          try{
+           $data='/var/www/anytoour/data/www/anytoour.ru/data';
+           $pins=['top500-daily-collector-v1.php'=>'c570423d7b2523fac6c5964a16f2038f717f548dcc20dc639df1ef7171f50394','top500-price21-plan-v1.php'=>'72f2926587a7b66f7946b95e72a0528f231814ec7eb9f40220bc7055ae177b4b','top500-price-adaptive-v1.php'=>'bb241fd793d1dcf676eef41ac7b2028b2924c112f7079641cf6d98679f96839f','top500-price-raw-rank-v1.php'=>'3f6531dde2c070a795c252d03446c86397f0ebd1c250e2c0426c11bb01ad32f4','top500-price-runtime-v1.php'=>'679fde7759bf18dbd25b7ae5286dd39adca0c8b7a9effc7c27af0ed7cfcbe262'];
+           foreach($pins as $name=>$hash){$path=$data.'/'.$name;need(realpath($path)===$path&&!is_link($path)&&hash_file('sha256',$path)===$hash,'rank_tuple_changed');}
+           require_once $data.'/top500-daily-collector-v1.php';require_once $data.'/top500-price-runtime-v1.php';
+           $receipt=json_decode(file_get_contents('/var/www/anytoour/data/hotel-price-monitor/last-collection.json'),true,32,JSON_THROW_ON_ERROR);need(($receipt['state']??null)==='collected'&&strtotime($receipt['started_at']??'')>=strtotime('2026-12-27T21:15:00Z')&&($receipt['exit']??null)===0,'not_terminal');
+           $db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');
+           $now=(int)$db->query('SELECT UNIX_TIMESTAMP()')->fetchColumn();$start=microtime(true);
+           [$plan,,$catalogue]=top500_calendar($db,12,1,true);need(count($catalogue)===1589,'catalogue');$before=$plan;$plan=top500_exclude_plan($plan,top500_excluded_ids());$active=array_values(array_diff($catalogue,top500_excluded_ids()));need(count($active)===1348,'active_count');
+           $attempts=array_values(array_filter(top500_monthly_attempts($db),static fn($a)=>!top500_scout_key((string)($a['target_key']??''))));
+           $rt=v2_top500_price_runtime_prepare($db,$plan,$attempts,$now,24,100,'adaptive',microtime(true)+55);
+           $diag=array_diff_key($rt,array_flip(['queue','execution','selected']));
+           $scope=[];foreach($plan['targets'] as $t)foreach($t['hotel_ids'] as $id)$scope[$id]=true;need(!array_intersect_key($scope,array_fill_keys(top500_excluded_ids(),true)),'cold_scope');$candidate=[];foreach(($rt['selected']??$rt['execution']) as $t)foreach($t['hotel_ids'] as $id)$candidate[$id]=true;$bad=array_intersect_key($candidate,array_fill_keys(top500_excluded_ids(),true));need(!$bad,'cold_physical');
+           $db->rollBack();echo 'PRICE_OWNER_EXCLUSION_SHADOW '.json_encode(['at'=>gmdate('c'),'base_count'=>count($catalogue),'active_count'=>count($active),'exact_plan_unique'=>count($scope),'excluded_in_plan'=>$plan['excluded_hotels'],'dropped_targets'=>$plan['excluded_empty_targets'],'selected'=>count($rt['selected']??[]),'diagnostic'=>$diag,'runtime_lane'=>$rt['lanes'],'excluded_in_selected'=>count($bad),'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_PREEXPIRY_DUE_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
