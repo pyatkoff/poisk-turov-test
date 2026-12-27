@@ -1,0 +1,109 @@
+name: PRICE install independent stable READY reader
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-stable-reader-install-20261227.yml']
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  install:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'f48a56b3433ba473d5217cb886f8f547605f7c38'
+    concurrency:
+      group: anytour-stable-ready-reader-delivery
+      queue: max
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Checkout exact merged stable reader revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/poisk-turov-test
+          ref: '678c4d9a23120ad9fdc6d9d02591ec6d80193db1'
+          persist-credentials: false
+      - name: Verify exact merge and successful main checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=pyatkoff/poisk-turov-test
+          main=678c4d9a23120ad9fdc6d9d02591ec6d80193db1
+          test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$main"
+          gh api "repos/$repo/pulls/5689" | jq -e --arg sha "$main" '.merged==true and .merge_commit_sha==$sha and .head.sha=="1fd3992c60b68ade64757a7fc269ec5c96ad5990"' >/dev/null
+          for run in 52104628222 52104628249 52104628210 52104628184; do
+            gh api "repos/$repo/actions/runs/$run" | jq -e --arg sha "$main" '.head_sha==$sha and .event=="push" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          done
+      - name: Compose exact reviewed endpoint and stable reader
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - > "$RUNNER_TEMP/price-rank-install.php" <<'PYTHON'
+          from pathlib import Path
+          import hashlib,base64
+          r=Path('v2/data/hotel-price-minima-reader-v2.php').read_bytes();e=Path('v2/data/hotel-offers-ready-v2.php').read_bytes()
+          assert hashlib.sha256(r).hexdigest()=='2decd30b4ea2721f03418a85b91fa501f6d4f60a5c45522c558ad54cfb7af430'
+          assert hashlib.sha256(e).hexdigest()=='463670f2005a71a02db6f37712f734ddd46249c7e47c4ad35c62ab9771a4be29'
+          body=r"""<?php
+          declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function pin(string $path,string $hash):void{clearstatcache(true,$path);need(realpath($path)===$path&&!is_link($path)&&is_file($path)&&hash_file('sha256',$path)===$hash,'file_pin');}
+          function stage(string $dir,string $bytes,int $mode):string{$p=tempnam($dir,'.stable-reader-');need(is_string($p)&&dirname($p)===$dir&&file_put_contents($p,$bytes)===strlen($bytes)&&chmod($p,$mode)&&hash_file('sha256',$p)===hash('sha256',$bytes),'stage');$out=[];$rc=0;exec('/usr/bin/php -l '.escapeshellarg($p).' >/dev/null 2>&1',$out,$rc);need($rc===0,'syntax');return $p;}
+          function projection(string $scope):array{
+           $raw='';$h=curl_init('https://anytoour.ru/data/hotel-offers-ready-v2-read.php?ids='.$scope);need($h!==false,'curl');curl_setopt_array($h,[CURLOPT_FOLLOWLOCATION=>false,CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_PROXY=>'',CURLOPT_CONNECTTIMEOUT=>3,CURLOPT_TIMEOUT=>12,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_WRITEFUNCTION=>static function($h,$data)use(&$raw){if(strlen($raw)+strlen($data)>4000000)return 0;$raw.=$data;return strlen($data);}]);$ok=curl_exec($h);$status=curl_getinfo($h,CURLINFO_RESPONSE_CODE);curl_close($h);need($ok===true&&$status===200,'projection_http');$d=json_decode($raw,true,32,JSON_THROW_ON_ERROR);need(is_array($d)&&($d['ok']??null)===true&&($d['source']??null)==='scheduled_monitor'&&($d['supplierRequests']??null)===0&&($d['writes']??null)===0&&count($d['items']??[])===($scope==='all'?1330:1589)&&preg_match('/\A[a-f0-9]{64}\z/D',(string)($d['readyGeneration']??''))===1,'projection_contract');$c=['observed'=>0,'no_fresh_observation'=>0,'unread'=>0];foreach($d['items'] as $item){$state=$item['state']??null;need(isset($c[$state])&&count($item['offers']??[])===($state==='observed'?1:0),'projection_row');++$c[$state];}return ['generation'=>$d['readyGeneration'],'revision'=>$d['revision'],'maxRevision'=>$d['maxRevision']??null,'counts'=>$c];
+          }
+          function pair():array{for($i=0;$i<2;$i++){$a=projection('all');$t=projection('telegram');if($a['generation']===$t['generation']&&$a['revision']===$t['maxRevision'])return ['all'=>$a,'telegram'=>$t];}throw new RuntimeException('generation_changed');}
+          $st=[];$active=false;$backup=null;$installedReader=false;$failed=false;
+          try{
+           umask(0077);$base='/var/www/anytoour/data';$private=$base.'/hotel-price-minima-v2';$web=$base.'/www/anytoour.ru/data';$dst=$private.'/hotel-price-minima-reader-v2.php';$endpoint=$web.'/hotel-offers-ready-v2.php';$marker=$private.'/.installed.json';
+           need(realpath($private)===$private&&!is_link($private)&&realpath($web)===$web&&!is_link($web)&&!file_exists($dst)&&!is_link($dst),'private_paths');
+           pin($private.'/hotel-price-minima-store-v2.php','a94357b588825d2fd1f2dab7c6ae34dcdf837a45992f8c81ae8e2fdc7b9473e3');pin($private.'/hotel-price-minima-roster-v2.json','62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a');pin($marker,'7ef840472aafad8fb1e48542857c788ac2fbb19b2b7fad09b23a2f356ec6d117');
+           pin($endpoint,'1684255b3818755a5194c4e8ffa639e01e2741fd462b41d51a2a1bea012fd337');pin($web.'/hotel-offers-ready-v2-read.php','97e898e3a27f3cd1fe6f0a360f912c03992d75013bb354ce74b15821b157a629');
+           $old=file_get_contents($endpoint);need(is_string($old)&&hash('sha256',$old)==='1684255b3818755a5194c4e8ffa639e01e2741fd462b41d51a2a1bea012fd337','old_endpoint');$mode=fileperms($endpoint)&0777;need(($mode&022)===0,'endpoint_permissions');
+           $reader=base64_decode('@READER_B64@',true);$next=base64_decode('@ENDPOINT_B64@',true);need(is_string($reader)&&hash('sha256',$reader)==='2decd30b4ea2721f03418a85b91fa501f6d4f60a5c45522c558ad54cfb7af430'&&is_string($next)&&hash('sha256',$next)==='463670f2005a71a02db6f37712f734ddd46249c7e47c4ad35c62ab9771a4be29','payload_pin');
+           $before=pair();$st['reader']=stage($private,$reader,0600);$st['endpoint']=stage($web,$next,$mode);$backup=$private.'/.ready-endpoint-before-1684255b3818755.php';need(!file_exists($backup)&&!is_link($backup),'backup_exists');$bf=fopen($backup,'xb');need(is_resource($bf),'backup_create');$n=fwrite($bf,$old);fclose($bf);need($n===strlen($old)&&chmod($backup,0600),'backup_write');pin($backup,'1684255b3818755a5194c4e8ffa639e01e2741fd462b41d51a2a1bea012fd337');
+           pin($endpoint,'1684255b3818755a5194c4e8ffa639e01e2741fd462b41d51a2a1bea012fd337');need(!file_exists($dst)&&!is_link($dst),'reader_already_exists');need(rename($st['reader'],$dst),'reader_install');$installedReader=true;pin($dst,'2decd30b4ea2721f03418a85b91fa501f6d4f60a5c45522c558ad54cfb7af430');
+           need(rename($st['endpoint'],$endpoint),'endpoint_install');$active=true;pin($endpoint,'463670f2005a71a02db6f37712f734ddd46249c7e47c4ad35c62ab9771a4be29');$after=pair();
+           pin($marker,'7ef840472aafad8fb1e48542857c788ac2fbb19b2b7fad09b23a2f356ec6d117');pin($private.'/hotel-price-minima-store-v2.php','a94357b588825d2fd1f2dab7c6ae34dcdf837a45992f8c81ae8e2fdc7b9473e3');
+           echo 'PRICE_STABLE_READER_INSTALLED '.json_encode(['at'=>gmdate('c'),'reader_sha256'=>hash_file('sha256',$dst),'endpoint_sha256'=>hash_file('sha256',$endpoint),'before'=>$before,'after'=>$after,'builder_unchanged'=>true,'timer_unchanged'=>true,'db_writes'=>0,'supplier_calls'=>0,'post_writes'=>0,'feed_writes'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){
+           // The stable reader is harmless additive source. On failure roll back only our own exact endpoint; preserve the verified backup.
+           if($active&&is_string($backup)){try{if(hash_file('sha256',$endpoint)==='463670f2005a71a02db6f37712f734ddd46249c7e47c4ad35c62ab9771a4be29'){$rollback=stage($web,file_get_contents($backup),$mode);need(rename($rollback,$endpoint),'rollback');pin($endpoint,'1684255b3818755a5194c4e8ffa639e01e2741fd462b41d51a2a1bea012fd337');}}catch(Throwable $x){fwrite(STDERR,"PRICE_STABLE_READER_ROLLBACK_REFUSED\n");}}
+           fwrite(STDERR,'PRICE_STABLE_READER_INSTALL_REFUSED '.(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");$failed=true;
+          }finally{foreach($st as $p)if(is_file($p))unlink($p);}
+          if($failed)exit(2);
+          """
+          print(body.replace('@READER_B64@',base64.b64encode(r).decode()).replace('@ENDPOINT_B64@',base64.b64encode(e).decode()))
+          PYTHON
+          php -l "$RUNNER_TEMP/price-rank-install.php"
+      - name: Install additive reader and endpoint only; verify before and after
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" "$RUNNER_TEMP/price-rank-install.php"' EXIT
+          test "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/main' --jq .object.sha)" = 678c4d9a23120ad9fdc6d9d02591ec6d80193db1
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/price-rank-install.php"
