@@ -8,8 +8,8 @@ RANK={'top500-price-adaptive-v1.php':'bb241fd793d1dcf676eef41ac7b2028b2924c112f7
 SINGLE={'top500-daily-collector-v1.php':'eb081816522131ecf5622537640bd349b29f3c1779091163a793f5ae250a8796'}
 YIELD={'top500-daily-collector-v1.php':'fb3643a57bef78dfc921900abf2267646f62c0640f2dd3f1c23f8b29ce689573'}
 SCOUT={'top500-daily-collector-v1.php':'f4b72414a7d7026417f10b7b4ef739706a81e1610d168efc4868abf99fe7dcfa'}
-NEW={'top500-daily-collector-v1.php':'5e1c1eeceaea3535701fe7711a9d0033d795c3562e4a3028aac167386c9d2544'}
-BUNDLE='791f43849f62aed7ca1f9a6568cc8840593b19319ad2d7ae64ab0bbf5647fe2e'
+NEW={'top500-daily-collector-v1.php':'6f5fbebd6be5607d56fec2899869a674c2c080beaf63745ed0e82bba67e1b208'}
+BUNDLE='3c554d99456f9eb2f8576757852944a20b90488f44d1ccdcc9c62744c60af8bb'
 sha=lambda x:hashlib.sha256(x).hexdigest()
 class ReferenceSweep(unittest.TestCase):
  def test_exact_one_file(self):
@@ -21,7 +21,7 @@ class ReferenceSweep(unittest.TestCase):
         self.assertNotIn(forbidden,source)
     self.assertIn("GET_LOCK('anytour_top500_monthly_v1',0)",source);self.assertIn("hm_lock($timerDir+'/timer.lock')".replace('+','.'),source)
  def test_plan_and_scope(self):
-    raw=(ROOT/'scripts/deploy/price-reference-cohorts-20261227.json').read_bytes();self.assertEqual(sha(raw),'203e446fa4804a205c50fb4e2dfd4e0ffafc97b3a0621f1f84aff5a9c98bec94');p=json.loads(raw);self.assertEqual(len(p['countries']),15);self.assertEqual(sum(len(x['reference_ids']) for x in p['countries']),256);self.assertEqual(sum(x['roster'] for x in p['countries'] if not x['reference_ids']),15)
+    raw=(ROOT/'scripts/deploy/price-reference-cohorts-20261227.json').read_bytes();self.assertEqual(sha(raw),'364e1c82fefcbfadd1a80598cd119d05bdc6042c62c195daa1c1fdf8aedca743');p=json.loads(raw);self.assertEqual(len(p['countries']),15);self.assertEqual(sum(len(x['reference_ids']) for x in p['countries']),256);self.assertEqual(sum(x['roster'] for x in p['countries'] if not x['reference_ids']),15)
  def test_php_tuple(self):
     code='require $argv[1]+"/scripts/deploy/install_hotel_monitor.php";require $argv[1]+"/scripts/deploy/switch_hotel_coverage.php";require $argv[1]+"/scripts/deploy/switch_price_adaptive.php";require $argv[1]+"/scripts/deploy/switch_price_rank_successor.php";require $argv[1]+"/scripts/deploy/switch_price_single_recovery.php";require $argv[1]+"/scripts/deploy/switch_price_single_yield.php";require $argv[1]+"/scripts/deploy/switch_price_scout_pilot.php";require $argv[1]+"/scripts/deploy/switch_price_reference.php";echo json_encode([hprf_tuple(false),hprf_tuple(true)]);'.replace('+','.')
     old,new=json.loads(subprocess.check_output(['php','-r',code,str(ROOT)]));self.assertEqual(old,dict(dict(dict(dict(delivery.ADAPTIVE_PINS,**RANK),**SINGLE),**YIELD),**SCOUT));self.assertEqual(new,dict(old,**NEW))
