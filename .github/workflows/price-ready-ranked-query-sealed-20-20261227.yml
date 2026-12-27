@@ -1,0 +1,90 @@
+name: Bounded indexed READY 20-hotel diagnostic and sealed parity
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-ready-ranked-query-sealed-20-20261227.yml']
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  install:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'd35d1efb77987ad821670765d649bbe687e05708'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify merged endpoint source and exact accepted CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=pyatkoff/poisk-turov-test
+          [[ "$(gh api "repos/$repo/commits/main" --jq .sha)" = 096f926daf41eb9ef1c34c88a128034b8b229d7d ]]
+          [[ "$(gh api "repos/$repo/pulls/5705" --jq .merged)" = true ]]
+          [[ "$(gh api "repos/$repo/actions/runs/52186629293" --jq '.head_sha+" "+.conclusion')" = "096f926daf41eb9ef1c34c88a128034b8b229d7d success" ]]
+          [[ "$(gh api "repos/$repo/contents/v2/data/hotel-offers-ready-single-v1.php?ref=096f926daf41eb9ef1c34c88a128034b8b229d7d" --jq .sha)" = 02064ddc3be3eb908cb2dc71d79e2d9e97123cd4 ]]
+          [[ "$(gh api "repos/$repo/contents/v2/data/hotel-offers-ready-single-read-v1.php?ref=096f926daf41eb9ef1c34c88a128034b8b229d7d" --jq .sha)" = d43b07a997c75164ee1cc44a7e63181096c61ab5 ]]
+          [[ "$(gh api "repos/$repo/actions/runs/52186629278" --jq '.head_sha+" "+.conclusion')" = "096f926daf41eb9ef1c34c88a128034b8b229d7d success" ]]
+          [[ "$(gh api "repos/$repo/actions/runs/52186629351" --jq '.head_sha+" "+.conclusion')" = "096f926daf41eb9ef1c34c88a128034b8b229d7d success" ]]
+      - name: Bounded candidate-only same-cutoff verification, no old full scan
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php declare(strict_types=1);
+          function need(bool $b,string $label):void{if(!$b)throw new RuntimeException($label);}
+          try{
+            $stage='source_pin';$base='/var/www/anytoour/data';$private=$base.'/hotel-price-minima-v2';$web=$base.'/www/anytoour.ru/data';
+            $source=$private.'/hotel-price-minima-query-v2.php';need(realpath($source)===$source&&!is_link($source)&&hash_file('sha256',$source)==='1282b906ee65bc77c58da6b38d654a5f18b1aa53547c266ba2c35ab97d49d737','query_pin');
+            $stage='db_connect';require_once $source;require_once $web.'/db-v1.php';$db=v2_data_db();
+            $stage='roster_pin';$rosterFile=$private.'/hotel-price-minima-roster-v2.json';need(realpath($rosterFile)===$rosterFile&&!is_link($rosterFile)&&hash_file('sha256',$rosterFile)==='62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a','roster_pin');
+            $ids=json_decode(file_get_contents($rosterFile),true,8,JSON_THROW_ON_ERROR)['all'];need(count($ids)===1589,'roster');
+            $stage='transaction';$db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
+            $stage='session_timeout';$version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'3':'3000'));
+            $stage='head';$head=$db->query("SELECT v.generation_sha256,v.source_epoch,v.source_high_water,v.expected_hotels,v.state,DATE(FROM_UNIXTIME(v.source_epoch)) day FROM hotel_price_minima_versions_v2 v JOIN hotel_price_minima_head_v2 h ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1")->fetch(PDO::FETCH_ASSOC);
+            need(is_array($head)&&$head['state']==='ready'&&(int)$head['expected_hotels']===1589,'head');
+            $day=(string)$head['day'];$epoch=(int)$head['source_epoch'];$highest=(int)$head['source_high_water'];$d=new DateTimeImmutable($day,new DateTimeZone('UTC'));
+            $from=$d->modify('+1 day')->format('Y-m-d');$to=$d->modify('first day of this month')->modify('+12 months')->modify('-1 day')->format('Y-m-d');
+            $stage='scope';$ids=array_slice($ids,0,20);$scope=v2_hmp_request(['tourvisorHotelIds'=>$ids,'departureId'=>1,'dateFrom'=>$from,'dateTo'=>$to],$day);
+            $stage='stored';$q=$db->prepare('SELECT tourvisor_hotel_id,state,observation_id,record_id,price,snapshot_json FROM hotel_price_minima_items_v2 WHERE generation_sha256=? AND tourvisor_hotel_id IN ('.implode(',',array_fill(0,count($ids),'?')).')');
+            $q->execute([$head['generation_sha256'],...$ids]);$stored=$q->fetchAll(PDO::FETCH_ASSOC);need(count($stored)===20,'stored_count');
+            $stage='sql_shape';$old=hpm2_receipt_offer_sql(count($ids));$src='FROM tour_price_observations o WHERE';$nights='o.nights BETWEEN 5 AND 14';need(substr_count($old,$src)===1&&substr_count($old,$nights)===1,'query_shape');
+            $new=str_replace([$src,$nights],['FROM tour_price_observations o FORCE INDEX (idx_price_segment) WHERE','o.nights IN (5,6,7,8,9,10,11,12,13,14)'],$old);
+            $stage='rank_query';$t=hrtime(true);$q=$db->prepare($new);$q->execute(hpm2_receipt_offer_args($scope,$epoch,$highest));$r=$q->fetchAll(PDO::FETCH_ASSOC);$ms=(int)round((hrtime(true)-$t)/1e6);
+            $stage='parity';$groups=[];foreach($r as $x)$groups[(int)$x['hotel_id']][]=$x;
+            $out=['observed_same_rank1'=>0,'observed_in_prefix'=>0,'no_fresh_same'=>0,'unread'=>0,'mismatch'=>[]];
+            foreach($stored as $x){
+              $id=(int)$x['tourvisor_hotel_id'];$ranked=$groups[$id]??[];
+              if($x['state']==='unread'){$out['unread']++;continue;}
+              if($x['state']==='no_fresh_observation'){if(!$ranked)$out['no_fresh_same']++;else $out['mismatch'][]=['id'=>$id,'kind'=>'absence_changed'];continue;}
+              need($x['state']==='offer','state');$match=null;
+              foreach($ranked as $ix=>$row){$offer=v2_hmp_offer($row,gmdate('Y-m-d\TH:i:s\Z'));
+                if($offer['observationId']===(string)$x['observation_id']&&$offer['recordId']===$x['record_id']&&number_format((float)$offer['price'],2,'.','')===number_format((float)$x['price'],2,'.','')){$match=$ix;break;}
+              }
+              if($match===0)$out['observed_same_rank1']++;elseif($match!==null)$out['observed_in_prefix']++;else $out['mismatch'][]=['id'=>$id,'kind'=>'stored_winner_not_in_prefix'];
+            }
+            $db->rollBack();echo 'PRICE_READY_SEALED20_PARITY '.json_encode(['generation'=>$head['generation_sha256'],'source_epoch'=>$epoch,'source_high_water'=>$highest,'candidate_ms'=>$ms,'hotels'=>20,'ranked_rows'=>count($r),'parity'=>$out,'old_scan_executed'=>false,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){$info=$e instanceof PDOException?($e->errorInfo??[]):[];$state=$info[0]??null;$driver=$info[1]??null;$safe=(is_string($state)&&preg_match('/\A[A-Z0-9]{5}\z/D',$state))?$state:null;$reason=preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused';fwrite(STDERR,'PRICE_READY_SEALED20_REFUSED '.json_encode(['stage'=>$stage??'initial','reason'=>$reason,'class'=>get_class($e),'sqlstate'=>$safe,'driver_code'=>is_int($driver)||(is_string($driver)&&ctype_digit($driver))?(int)$driver:null,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n");exit(2);}
+          AUDIT_PHP
