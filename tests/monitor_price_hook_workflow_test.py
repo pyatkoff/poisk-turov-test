@@ -290,7 +290,8 @@ esac
         checkout = checkout.split('\n      - ', 1)[0]
         self.assertIn('          sparse-checkout-cone-mode: false', checkout.splitlines())
         paths = re.findall(r'^            (/[^\n]+)$', checkout.split('sparse-checkout: |\n')[1], re.M)
-        self.assertEqual(len(paths), 37)
+        self.assertEqual(len(paths), 38)
+        self.assertIn('tools/direct_demand/operations/monitor-price-ready-pass.php', paths)
         self.assertIn("/tools/direct_demand/operations/monitor-price-minima.php", paths)
         self.assertIn("/tools/direct_demand/operations/monitor-price-vitrine-adapter-v2.php", paths)
         for unit in ('expiry', 'expiry-plan', 'expiry-transaction'):
