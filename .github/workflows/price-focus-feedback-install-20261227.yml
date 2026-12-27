@@ -1,0 +1,74 @@
+name: PRICE install independent focus feedback worker
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-focus-feedback-install-20261227.yml']
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '43f31687c6c00a189804cc56b3ff3c6f91018857'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 'c0ade5729d7eb1136ae4c97f22b4b56745803bbd'
+          persist-credentials: false
+      - name: Verify the exact reviewed merge and successful main checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=pyatkoff/poisk-turov-test
+          main=c0ade5729d7eb1136ae4c97f22b4b56745803bbd
+          test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$main"
+          gh api "repos/$repo/pulls/5697" | jq -e --arg sha "$main" '.merged==true and .merge_commit_sha==$sha and .head.sha=="007de9948bda1bb5f4d11b49532e9f1cb769830c"' >/dev/null
+          for run in 52126250736 52126250755; do
+            gh api "repos/$repo/actions/runs/$run" | jq -e --arg sha "$main" '.head_sha==$sha and .event=="push" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          done
+      - name: Install exact reviewed private worker files without changing schedules
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          python3 - > "$RUNNER_TEMP/annual-worker-install.php" <<'PYTHON'
+          import hashlib,base64,json,pathlib,sys
+          root=pathlib.Path('scripts/price-annual')
+          pins={'annual-signal-core.php': '6d9ad490a95718fa998d37731396a642cb97f5fe679c2bedc95e72fbc51f9f50', 'annual-signal-cache.php': '2651c307f8dd817419270903d2356bbab9af12be59a919148f8195edddb9b2b0', 'annual-signal-worker.php': '42eab06725d24a79df747ddde94aca76bb90b02389f12fbc66bdbc0ecdaf1a0d', 'calendar-refresh.php': '27bcaa1dee297b355b5a52ca9c974f1d54ffb48c23f4682e84ad21305f1f59d7', 'calendar-refresh-cli.php': 'ec6bb384c388dabda9ab38369c61bdcee37334d63148a1084cd5d7d2a6184fc0', 'feedback-core.php': 'd3a4091c98ce774bf4ef11db30685a1f0c8fd8ee128eddb9120212aa16258205', 'feedback-io.php': '91556f2724becb82b0d09f432947344ad252db42a0518423909f7e6045d22c72'}
+          enc={}
+          for n,h in pins.items():
+              raw=(root/n).read_bytes()
+              assert hashlib.sha256(raw).hexdigest()==h
+              enc[n]=base64.b64encode(raw).decode()
+          sys.stdout.write('<?php\ndeclare(strict_types=1);\n/** Exact reviewed private code only; no schedule, DB or supplier action. */\nfunction worker_need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}\nfunction worker_private_dir(string $p):array{$s=lstat($p);worker_need($s&&realpath($p)===$p&&!is_link($p)&&($s[\'mode\']&0177777)===0040700,\'dir_identity\');return $s;}\nfunction worker_exact_file(string $p,string $hash,int $owner):void{$st=lstat($p);worker_need($st&&realpath($p)===$p&&!is_link($p)&&($st[\'mode\']&0177777)===0100600&&$st[\'uid\']===$owner&&$st[\'nlink\']===1&&hash_file(\'sha256\',$p)===$hash,\'file_identity\');}\nfunction worker_write_new(string $path,string $bytes):void{$f=fopen($path,\'xb\');worker_need(is_resource($f),\'create_file\');try{worker_need(chmod($path,0600)&&fwrite($f,$bytes)===strlen($bytes)&&fflush($f),\'write_file\');if(function_exists(\'fsync\'))worker_need(fsync($f),\'sync_file\');}finally{fclose($f);}}\nfunction install_annual_worker(array $files,array $pins):array{\n $base=\'/var/www/anytoour/data\';$root=$base.\'/hotel-price-monitor\';$ds=worker_private_dir($root);$owner=$ds[\'uid\'];$dest=$root.\'/annual-signal-release-v1\';\n worker_need(worker_private_dir($dest)[\'uid\']===$owner,\'release_owner\');\n worker_need(hash_file(\'sha256\',$root.\'/annual-reference-cohorts-v1.json\')===\'0112631aa1b0438a0294122ea8a44e319be843d781faf7bb574d7835ff791585\'&&hash_file(\'sha256\',$base.\'/hotel-price-minima-v2/hotel-price-minima-roster-v2.json\')===\'62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a\',\'scope_pin\');\n $old=[\'annual-signal-core.php\'=>\'6d9ad490a95718fa998d37731396a642cb97f5fe679c2bedc95e72fbc51f9f50\',\'annual-signal-cache.php\'=>\'2651c307f8dd817419270903d2356bbab9af12be59a919148f8195edddb9b2b0\',\'annual-signal-worker.php\'=>\'8d0413fc1861af0098eb961c6cf6a53d4652301eff396df87e09871067ed715a\',\'calendar-refresh.php\'=>\'27bcaa1dee297b355b5a52ca9c974f1d54ffb48c23f4682e84ad21305f1f59d7\',\'calendar-refresh-cli.php\'=>\'ec6bb384c388dabda9ab38369c61bdcee37334d63148a1084cd5d7d2a6184fc0\'];$expected=[\'annual-signal-core.php\'=>\'6d9ad490a95718fa998d37731396a642cb97f5fe679c2bedc95e72fbc51f9f50\',\'annual-signal-cache.php\'=>\'2651c307f8dd817419270903d2356bbab9af12be59a919148f8195edddb9b2b0\',\'annual-signal-worker.php\'=>\'42eab06725d24a79df747ddde94aca76bb90b02389f12fbc66bdbc0ecdaf1a0d\',\'calendar-refresh.php\'=>\'27bcaa1dee297b355b5a52ca9c974f1d54ffb48c23f4682e84ad21305f1f59d7\',\'calendar-refresh-cli.php\'=>\'ec6bb384c388dabda9ab38369c61bdcee37334d63148a1084cd5d7d2a6184fc0\',\'feedback-core.php\'=>\'d3a4091c98ce774bf4ef11db30685a1f0c8fd8ee128eddb9120212aa16258205\',\'feedback-io.php\'=>\'91556f2724becb82b0d09f432947344ad252db42a0518423909f7e6045d22c72\'];\n worker_need($pins===$expected&&array_keys($files)===array_keys($expected),\'release_files\');\n $manifest=\'\';foreach($pins as $name=>$hash){worker_need(is_string($files[$name])&&strlen($files[$name])<=100000&&hash(\'sha256\',$files[$name])===$hash,\'release_digest\');$manifest.=$hash.\'  \'.$name."\\n";}\n $oldManifest=\'\';foreach($old as $name=>$hash)$oldManifest.=$hash.\'  \'.$name."\\n";\n $cron=[];$rc=0;exec(\'/usr/bin/env LC_ALL=C crontab -l 2>/dev/null\',$cron,$rc);worker_need($rc===0&&count($cron)===24&&hash(\'sha256\',implode("\\n",$cron)."\\n")===\'e8345d6958bac97c750ee0560c8e4d64e68cd377361940c2ad237518d35de265\',\'cron_pin\');\n $lockPath=$root.\'/.annual-signal.lock\';worker_exact_file($lockPath,hash(\'sha256\',\'\'),$owner);$lock=fopen($lockPath,\'rb\');worker_need(is_resource($lock),\'signal_lock\');\n if(!flock($lock,LOCK_EX|LOCK_NB)){fclose($lock);throw new RuntimeException(\'worker_busy\');}\n $stage=null;$backup=null;$installed=[];$changed=[\'feedback-core.php\',\'feedback-io.php\',\'annual-signal-worker.php\',\'.installed.sha256\'];\n try{\n  foreach($old as $name=>$hash)worker_exact_file($dest.\'/\'.$name,$hash,$owner);\n  worker_exact_file($dest.\'/.installed.sha256\',hash(\'sha256\',$oldManifest),$owner);\n  foreach([\'feedback-core.php\',\'feedback-io.php\'] as $name)worker_need(!file_exists($dest.\'/\'.$name)&&!is_link($dest.\'/\'.$name),\'feedback_already_exists\');\n  $stage=$root.\'/.feedback-stage-\'.bin2hex(random_bytes(6));$backup=$root.\'/.feedback-backup-\'.bin2hex(random_bytes(6));worker_need(mkdir($stage,0700)&&mkdir($backup,0700),\'stage_dir\');worker_private_dir($stage);worker_private_dir($backup);\n  foreach($changed as $name){$bytes=$name===\'.installed.sha256\'?$manifest:$files[$name];worker_write_new($stage.\'/\'.$name,$bytes);worker_exact_file($stage.\'/\'.$name,hash(\'sha256\',$bytes),$owner);if($name!==\'.installed.sha256\'){$out=[];$code=0;exec(\'/usr/bin/php -l \'.escapeshellarg($stage.\'/\'.$name).\' 2>/dev/null\',$out,$code);worker_need($code===0,\'stage_lint\');}}\n  foreach([\'annual-signal-worker.php\',\'.installed.sha256\'] as $name){$oldBytes=file_get_contents($dest.\'/\'.$name);worker_need(is_string($oldBytes),\'backup_read\');worker_write_new($backup.\'/\'.$name,$oldBytes);worker_exact_file($backup.\'/\'.$name,$name===\'.installed.sha256\'?hash(\'sha256\',$oldManifest):$old[$name],$owner);}\n  // New pure modules first, worker last, then manifest; existing running\n  // worker is excluded by its own signal lock, calendar files unchanged.\n  foreach($changed as $name){worker_need(rename($stage.\'/\'.$name,$dest.\'/\'.$name),\'install_rename\');$installed[$name]=true;}\n  foreach($pins as $name=>$hash)worker_exact_file($dest.\'/\'.$name,$hash,$owner);worker_exact_file($dest.\'/.installed.sha256\',hash(\'sha256\',$manifest),$owner);\n  $after=[];exec(\'/usr/bin/env LC_ALL=C crontab -l 2>/dev/null\',$after,$rc);worker_need($rc===0&&$after===$cron,\'cron_drift\');\n  return [\'state\'=>\'installed\',\'manifest_sha256\'=>hash(\'sha256\',$manifest),\'previous_manifest\'=>hash(\'sha256\',$oldManifest),\'changed_files\'=>3,\'calendar_unchanged\'=>true,\'timer_changed\'=>false,\'db_writes\'=>0,\'supplier_calls\'=>0,\'post_writes\'=>0,\'feed_writes\'=>0];\n }catch(Throwable $e){\n  foreach(array_reverse(array_keys($installed)) as $name){if(in_array($name,[\'annual-signal-worker.php\',\'.installed.sha256\'],true)){worker_need(rename($backup.\'/\'.$name,$dest.\'/\'.$name),\'rollback_rename\');worker_exact_file($dest.\'/\'.$name,$name===\'.installed.sha256\'?hash(\'sha256\',$oldManifest):$old[$name],$owner);}else{worker_exact_file($dest.\'/\'.$name,$pins[$name],$owner);worker_need(unlink($dest.\'/\'.$name),\'rollback_new\');}}\n  throw $e;\n }finally{if(is_string($stage)&&is_dir($stage)){foreach($changed as $n)if(is_file($stage.\'/\'.$n)&&!is_link($stage.\'/\'.$n))unlink($stage.\'/\'.$n);rmdir($stage);}flock($lock,LOCK_UN);fclose($lock);}\n}\n')
+          encoded=base64.b64encode(json.dumps(enc,separators=(',',':')).encode()).decode()
+          pin64=base64.b64encode(json.dumps(pins,separators=(',',':')).encode()).decode()
+          sys.stdout.write("try{$e=json_decode(base64_decode('"+encoded+"',true),true,16,JSON_THROW_ON_ERROR);$p=json_decode(base64_decode('"+pin64+"',true),true,16,JSON_THROW_ON_ERROR);$f=[];foreach($e as $n=>$raw){$v=base64_decode($raw,true);worker_need(is_string($v),'payload');$f[$n]=$v;}echo 'PRICE_FOCUS_FEEDBACK_INSTALLED '.json_encode(install_annual_worker($f,$p),JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR).PHP_EOL;}catch(Throwable $e){fwrite(STDERR,'PRICE_FOCUS_FEEDBACK_REFUSED '.(preg_match('/^[a-z_]{1,60}$/D',$e->getMessage())?$e->getMessage():'refused').PHP_EOL);exit(2);}\n")
+          PYTHON
+          php -l "$RUNNER_TEMP/annual-worker-install.php"
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/annual-worker-install.php"
+          rm -f -- "$RUNNER_TEMP/annual-worker-install.php"
