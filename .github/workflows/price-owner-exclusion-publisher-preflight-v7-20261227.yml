@@ -1,0 +1,99 @@
+name: PRICE stable publisher preflight and native readback
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-owner-exclusion-publisher-preflight-v7-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'f90d1e811716a1e4863a82708ff67839981016ea'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read exact current READY generation and separate publisher preconditions
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $ok):void{if(!$ok)throw new RuntimeException('preflight_line_'.debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS,1)[0]['line']);}
+          try{
+            $base='/var/www/anytoour/data';$root=$base.'/hotel-price-minima-v2';$data=$base.'/www/anytoour.ru/data';
+            $expected='4816d90b7d5f2efc6c1e4fed91c11513598906345a5189fc36e93ee1c61bb598';
+            $marker=$root.'/.installed.json';need(realpath($marker)===$marker&&!is_link($marker)&&is_file($marker));
+            $meta=json_decode(file_get_contents($marker),true,8,JSON_THROW_ON_ERROR);
+            echo 'PRICE_PREFLIGHT_MARKER '.json_encode(['bundle'=>$meta['bundle']??null,'state'=>$meta['state']??null,'count'=>count($meta['files']??[])],JSON_THROW_ON_ERROR)."\n";
+            need(($meta['bundle']??null)===$expected&&($meta['state']??null)==='installed_shadow_only'&&count($meta['files']??[])===5);
+            foreach($meta['files'] as $name=>$sha){$file=$root.'/'.$name;need(realpath($file)===$file&&!is_link($file)&&is_file($file)&&hash_file('sha256',$file)===$sha);}
+            $dbFile=$data.'/db-v1.php';need(realpath($dbFile)===$dbFile&&!is_link($dbFile)&&is_file($dbFile));require $dbFile;$db=v2_data_db();
+            $v=$db->query('SELECT v.generation_sha256,v.source_epoch,v.source_high_water,v.expected_hotels,v.offered,v.no_fresh,v.unread,v.state FROM hotel_price_minima_versions_v2 v JOIN hotel_price_minima_head_v2 h ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1')->fetch(PDO::FETCH_ASSOC);
+            echo 'PRICE_PREFLIGHT_READY '.json_encode(['state'=>$v['state']??null,'expected'=>$v['expected_hotels']??null,'current_count'=>(int)$db->query('SELECT COUNT(*) FROM hotel_price_minima_current_v2')->fetchColumn()],JSON_THROW_ON_ERROR)."\n";
+            need(is_array($v)&&$v['state']==='ready'&&(int)$v['expected_hotels']===1589&&(int)$db->query('SELECT COUNT(*) FROM hotel_price_minima_current_v2')->fetchColumn()===1589);
+            $log=$root.'/refresh.log';$tick=null;
+            if(realpath($log)===$log&&!is_link($log)&&is_file($log)){
+                $f=fopen($log,'rb');if(is_resource($f)){$size=fstat($f)['size'];if($size>65536)fseek($f,$size-65536);$tail=stream_get_contents($f,65536);fclose($f);
+                    foreach(explode("\n",(string)$tail) as $line)if(str_starts_with($line,'PRICE_MINIMA_VITRINE_SHADOW ')){
+                        $row=json_decode(substr($line,strlen('PRICE_MINIMA_VITRINE_SHADOW ')),true,16);
+                        if(is_array($row)&&($row['generation']??null)===$v['generation_sha256'])$tick=['state'=>$row['state'],'generation'=>$row['generation'],'hotels'=>$row['hotels'],'offered'=>$row['offered'],'no_fresh'=>$row['no_fresh'],'unread'=>$row['unread'],'read_metrics'=>$row['read_metrics']??null];
+                    }
+                }
+            }
+            $latest=[];$errors=[];
+            foreach(explode("\n",(string)($tail??'')) as $rowLine){
+                if(str_starts_with($rowLine,'PRICE_MINIMA_VITRINE_SHADOW ')){
+                    $x=json_decode(substr($rowLine,strlen('PRICE_MINIMA_VITRINE_SHADOW ')),true,16);
+                    if(is_array($x))$latest[]=array_intersect_key($x,array_flip(['at','state','generation','hotels','offered','no_fresh','unread','source_epoch','duration_ms','read_metrics']));
+                }elseif(preg_match('/\A(PRICE_[A-Z0-9_]{5,80})(?: ([a-z_]{1,80}))?\z/D',trim($rowLine),$m))$errors[]=implode(' ',array_slice($m,1));
+            }
+            $refreshLock=$root.'/.refresh.lock';$refreshBusy=null;if(realpath($refreshLock)===$refreshLock&&!is_link($refreshLock)&&is_file($refreshLock)){$rf=fopen($refreshLock,'rb');if(is_resource($rf)){$refreshBusy=!flock($rf,LOCK_SH|LOCK_NB);if(!$refreshBusy)flock($rf,LOCK_UN);fclose($rf);}}
+            echo 'PRICE_REFRESH_READ '.json_encode(['at'=>gmdate('c'),'log_mtime'=>is_file($log)?gmdate('c',filemtime($log)):null,'busy'=>$refreshBusy,'latest'=>array_slice($latest,-5),'errors'=>array_slice($errors,-10)],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";
+            exec('/usr/bin/env LC_ALL=C crontab -l 2>/dev/null',$cron,$rc);
+            $line="*/5 * * * * umask 077; /usr/bin/flock -n -E 0 $root/.refresh.lock /bin/sh -c 'exec /usr/bin/timeout --kill-after=5 600 /usr/bin/php $root/hotel-price-minima-shadow-v2.php --shadow all >> $root/refresh.log 2>&1'";
+            $cronOK=$rc===0&&count(array_filter($cron,fn($s)=>str_contains($s,'hotel-price-minima-v2')))===1&&in_array($line,$cron,true);
+            // Deliberately separate readiness of the table from the editor lock.
+            $journal=$base.'/channel-post-operations/monitor-price-after-collection-v1.jsonl';$tailProof=['state'=>'busy'];
+            need(realpath($journal)===$journal&&!is_link($journal)&&is_file($journal));$f=fopen($journal,'rb');
+            if(is_resource($f)&&flock($f,LOCK_SH|LOCK_NB)){
+                $stat=fstat($f);$start=max(0,$stat['size']-4194304);fseek($f,$start);$raw=stream_get_contents($f,4194304);
+                if(is_string($raw)&&str_ends_with($raw,"\n")&&strlen($raw)===$stat['size']-$start){
+                    $prev=strrpos(substr($raw,0,-1),"\n");$last=substr($raw,$prev===false?0:$prev+1);$j=json_decode($last,true,64,JSON_THROW_ON_ERROR);$c=$j['ready_cycle']??[];
+                    $tailProof=['state'=>$c['state']??'unknown','bytes'=>$stat['size'],'tail_sha256'=>hash('sha256',$last),'receipt_sha256'=>$c['receipt']['receipt_sha256']??null,'pending'=>($j['pending']??null)!==null,'feed_batch'=>isset($j['feed_batch']),'xml_pending'=>isset($j['xml_pending']),'telegram_pending'=>count($j['telegram_pending']??[]),'telegram_verify'=>count($j['telegram_verify']??[]),'finished_at'=>$c['finished_at']??null];
+                }
+                flock($f,LOCK_UN);
+            }if(is_resource($f))fclose($f);
+            $publisher=$data.'/monitor-price-hook.php';$timer=$data.'/hotel-price-timer-v1.php';need(realpath($publisher)===$publisher&&!is_link($publisher)&&realpath($timer)===$timer&&!is_link($timer));
+            echo 'PRICE_PREFLIGHT_CRON '.json_encode(['count'=>count($cron),'sha256'=>hash('sha256',implode("\n",$cron)."\n"),'exit'=>$rc],JSON_THROW_ON_ERROR)."\n";
+            $expectedOwned=['*/15 * * * * /usr/bin/php '.$timer.' --tick','2,17,32,47 * * * * /usr/bin/php '.$timer.' --warm','4,9,14,19,24,29,34,39,44,49,54,59 * * * * /usr/bin/php '.$base.'/hotel-price-monitor/ready-verifier-clock.php','1,6,11,16,21,26,31,36,41,46,51,56 * * * * /usr/bin/python3 -B '.$base.'/hotel-price-monitor/native-ready-writer/native_ready_writer.py',$line];
+            $actualOwned=array_values(array_filter($cron,static fn($l)=>str_contains($l,'hotel-price-timer-v1.php')||str_contains($l,'ready-verifier-clock.php')||str_contains($l,'native-ready-writer')||str_contains($l,'hotel-price-minima-v2')||str_contains($l,'--ready-write')||str_contains($l,'--verify-ready')));
+            sort($expectedOwned,SORT_STRING);sort($actualOwned,SORT_STRING);
+            echo 'PRICE_PREFLIGHT_OWNED_CLOCKS '.json_encode(['expected_count'=>count($expectedOwned),'actual_count'=>count($actualOwned),'exact'=>$expectedOwned===$actualOwned,'matches'=>count(array_intersect($expectedOwned,$actualOwned))],JSON_THROW_ON_ERROR)."\n";
+            need($rc===0&&count($cron)<=200&&$actualOwned===$expectedOwned);
+            $clock=$base.'/hotel-price-monitor/ready-verifier-clock.php';$clockLog=$base.'/hotel-price-monitor/ready-verifier-clock-last.json';need(realpath($clock)===$clock&&hash_file('sha256',$clock)==='98c29d95d635ac0ef7ea91f035893ae682008dfbb51be355a1cca54b01ec53f1'&&$rc===0&&count($cron)<=200);$heartbeat=null;if(is_file($clockLog)&&realpath($clockLog)===$clockLog&&!is_link($clockLog)){$heartbeat=json_decode(file_get_contents($clockLog,false,null,0,8192),true,32,JSON_THROW_ON_ERROR);}
+            $code=$base.'/hotel-price-monitor/native-ready-writer';need(hash_file('sha256',$code.'/native_ready_writer.py')==='f578ecfb12f877154d4110bc2bf0f53f2d458fadb96efafd18cc71bb68450c1a'&&hash_file('sha256',$code.'/price_ready_relay.py')==='e75f500138ab3b7b64db268f3c9263e1c068ad9a448b9841dc014575b6a6cd5f'&&hash_file('sha256',$root.'/hotel-price-minima-reader-v2.php')==='2decd30b4ea2721f03418a85b91fa501f6d4f60a5c45522c558ad54cfb7af430'&&hash_file('sha256',$data.'/hotel-offers-ready-v2.php')==='463670f2005a71a02db6f37712f734ddd46249c7e47c4ad35c62ab9771a4be29');
+            $result=['at'=>time(),'bundle'=>$expected,'head'=>$v,'natural_tick'=>$tick,'cron_exact'=>$cronOK,'publisher_sha256'=>hash_file('sha256',$publisher),'timer_sha256'=>hash_file('sha256',$timer),'journal'=>$tailProof,'native_verifier'=>$heartbeat,'stable_reader_exact'=>true,'collector_receipt_read'=>false];
+            echo 'PRICE_VITRINE_READINESS '.json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_VITRINE_PREFLIGHT_REFUSED ".(preg_match('/^preflight_line_[0-9]+$/D',$e->getMessage())?$e->getMessage():'unexpected')."\n");exit(2);}
+          PHP
