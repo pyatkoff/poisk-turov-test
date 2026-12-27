@@ -240,6 +240,32 @@ function render(code,all,view,shortlist=false,reset=false,mount=false,precompute
   assert.equal(dom.get('#offer-meal').value,meal);
   assert.equal(dom.get('#offer-count').text,'2');
  }
+ {
+  const unknown={...offer(0),key:'unknown',room:'Standard',meal:'AI',flight:'unknown',operator:'Туроператор уточняется',total:87644};
+  const empty={...unknown,key:'empty',operator:'',total:89202};
+  const named={...empty,key:'named',operator:'ANEX'};
+  const show=rows=>render(source,rows,baseView(),false,false,true,undefined,{
+   ...collaborators,operatorLabel:name=>name==='Туроператор уточняется'?'':name,operatorBadge:name=>'[operator:'+name+']',
+   flightLabel:o=>o.flight==='regular'?'Регулярный':''
+  }).snapshot.dom.find(([id])=>id==='#all-offers-list')[1].html;
+  for(const rows of [[unknown,empty],[unknown,named]]){
+   const html=show(rows);
+   assert.doesNotMatch(html,unsupported);
+   assert.doesNotMatch(html,/Туроператор уточняется|aria-label=",|, ,|\[operator:\]/);
+   assert.equal((html.match(/class="offer-flight-details"/g)||[]).length,rows.includes(named)?1:0,'no empty flight or operator block');
+   for(const o of rows){
+    const row=html.split('data-offer-key="'+o.key+'"')[1].split('</article>')[0];
+    assert(row.includes('aria-label="'+(o===named?'ANEX, ':'')+'Standard, '+o.day+'"'));
+    assert.equal(row.includes('[operator:ANEX]'),o===named);
+    assert(row.includes('data-key="'+o.key+'" aria-label="Смотреть тур: Standard, AI, '+o.day+', '+(o===named?'ANEX, ':'')+o.total+'"'));
+    assert(row.includes('>'+o.total+'</strong>'));
+   }
+  }
+  const different=show([{...unknown,flight:'regular'}, {...empty,note:'Цена требует проверки'}]);
+  assert.match(different,/class="flight-tag regular">Регулярный<\/span>/);
+  assert.match(different,/<small>Цена требует проверки<\/small>/);
+  assert.doesNotMatch(different,/\[operator:/);
+ }
  let pairs=0;
  for(const hotel of archive.hotels){
   const rows=hotel.offers.map(o=>Object.freeze({...o,hotelId:hotel.id,day:o.dates.split(' → ')[0],returnDay:o.dates.split(' → ')[1],

@@ -118,6 +118,46 @@ function collect(code) {
 }
 const output = collect(source);
 {
+  // Use the real adapter and UI formatters. A different active row must not
+  // change whether the fee is included in this pair's own price.
+  const app = fs.readFileSync(path.resolve(__dirname, '../v2/visual-search/app.js'), 'utf8');
+  const adapter = fs.readFileSync(path.resolve(__dirname, '../v2/prototype-search/data.js'), 'utf8');
+  const window = {Search3CanonicalProfilesV1:{create:()=>({})}};
+  vm.runInNewContext(adapter, {window});
+  vm.runInNewContext(source, {window});
+  const data = window.AnyTourPrototypeData;
+  const ui = {data,esc,money:n=>n+' ₽',unknownInfantCharge:()=>false,tourvisorFlightUncertain:()=>false};
+  vm.runInNewContext(app.slice(app.indexOf('const flightPairFor='),app.indexOf('function offerFromKey('))+
+    app.slice(app.indexOf('function fuelAmount('),app.indexOf('function withFlightPair(')),ui);
+  const variants = [120000,138000].map((price,i)=>({
+    forward:[segment()],backward:[segment()],price:{value:price,currency:'RUB'},fuelCharge:{value:3000+i,currency:'RUB'}
+  }));
+  const base = freeze({provider:'tourvisor',tour:{price:120000,fuelCharge:0},variants,flightChoiceId:'0',total:120000});
+  const helpers = {esc,text,money:ui.money,price:data.variantPrice,amount:data.amount,legHTML:()=>'',fuelText:ui.fuelText};
+  for (const id of ['0','1']) {
+    const o = {...base,flightChoiceId:id,total:variants[id].price.value};
+    const html = window.AnyTourFlightPickerV18.render(o,id,helpers);
+    for (const fee of [3000,3001]) assert(html.includes(fee+' ₽ · включён в цену'));
+    assert.match(ui.fuelDisclosureHTML(o),/уже входит/);
+  }
+  const checkUnknown = o=>{
+    assert.equal(ui.fuelText(o),'Сбор уточняется');
+    assert.doesNotMatch(ui.fuelDisclosureHTML(o),/₽|Без доплаты|включён|доплаты нет/);
+    assert.equal(ui.selectedPriceStatus(o,true,true),'Топливный сбор уточняется');
+  };
+  const selected = (variant,patch={})=>({...base,variants:[{price:120000,...variant}],...patch});
+  checkUnknown(selected({})); // A tour-level zero says nothing about a specific flight.
+  checkUnknown(selected({fuelCharge:{value:333,currency:'USD'}}));
+  checkUnknown(selected({price:{value:120000,currency:'EUR'},fuelCharge:0}));
+  checkUnknown(selected({fuelCharge:0},{cached:true}));
+  checkUnknown(selected({fuelCharge:0},{total:130000}));
+  assert.equal(ui.fuelText(selected({fuelCharge:0})),'Без доплаты по сбору');
+  const inherited = {tour:{price:120000,fuelCharge:20686}};
+  assert.equal(ui.fuelText(selected({},inherited)),'20686 ₽ в данных тура · включение в цену уточняется');
+  checkUnknown(selected({fuelCharge:null},inherited));
+  checkUnknown(selected({},{tour:{price:120000,fuelCharge:{value:333,currency:'USD'}}}));
+}
+{
   const window = {};
   vm.runInNewContext(source, {window});
   const variant = (out, back, total, extra = {}) => pair([segment({number:out,...extra})], [segment({number:back})], total);

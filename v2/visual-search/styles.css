@@ -2944,10 +2944,12 @@ html.quality-text-200 .compact-photo .card-thumbs {flex-basis:auto}
  html:not(.quality-text-200) .hotel-card:not(.no-hotel-photo,.compact-photo):has(.hotel-more) .hotel-photos {grid-row:1/5}
  html:not(.quality-text-200) .hotel-card:not(.no-hotel-photo,.compact-photo):has(.hotel-more) .card-minimum-offer {grid-row:3/5}
  html:not(.quality-text-200) .hotel-card:has(.hotel-more) .hotel-price {padding-bottom:8px}
- html:not(.quality-text-200) .compact-photo:has(.hotel-more) .hotel-price {grid-row:1/4}
- html:not(.quality-text-200) .compact-photo .hotel-more {grid-row:4}
- html:not(.quality-text-200) .compact-photo .hotel-card-meta {display:flex;order:2;align-items:center;gap:4px 10px;flex-wrap:wrap}
- html:not(.quality-text-200) .compact-photo .hotel-card-meta :is(.hotel-stars,.hotel-location) {margin:0}
+ html:not(.quality-text-200) :is(.compact-photo,.no-hotel-photo):has(.hotel-more) .hotel-price {grid-row:1/4}
+ html:not(.quality-text-200) :is(.compact-photo,.no-hotel-photo) .hotel-more {grid-row:4}
+ html:not(.quality-text-200) .no-hotel-photo:has(.hotel-more) .hotel-facts:empty + .card-minimum-offer {grid-row:3/5;align-self:center}
+ html:not(.quality-text-200) :is(.compact-photo,.no-hotel-photo) .hotel-card-meta {display:flex;order:2;align-items:center;gap:4px 10px;flex-wrap:wrap}
+ html:not(.quality-text-200) :is(.compact-photo,.no-hotel-photo) .hotel-card-meta :is(.hotel-stars,.hotel-location) {margin:0}
+ html:not(.quality-text-200) :is(.compact-photo,.no-hotel-photo) .card-minimum-offer:not(:has(.card-offer-flight)) {grid-template-columns:minmax(0,1fr)}
  html:not(.quality-text-200) .compact-photo .card-minimum-offer {grid-template-columns:minmax(0,1fr) minmax(100px,32%);gap:2px 16px}
  html:not(.quality-text-200) .compact-photo .card-offer-flight {grid-area:1/2/4/3;align-self:center;justify-content:flex-end}
  html:not(.quality-text-200) .compact-photo .card-room {padding-bottom:0}
@@ -3140,6 +3142,8 @@ body.mobile-bottom-suspended .mobile-bottom:not(:has(:focus-visible)) {visibilit
 
 /* The desktop date summary leaves the first offer in view for a one-day search. */
 #price-calendar.saved-minimum .calendar-minimum,#price-calendar .date-price.calendar-saved-price:not(.selected){color:var(--muted)}
+#price-calendar .date-price.calendar-saved-price:only-child{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;padding:10px 14px;min-height:48px}
+#price-calendar .date-price.calendar-saved-price:only-child strong{margin:0}
 .result-calendar-single-summary,.result-calendar-single-price,.result-calendar-single-action{display:none}
 @media(min-width:761px){
  #price-calendar.calendar-single-day{padding:0}
@@ -3156,6 +3160,9 @@ body.mobile-bottom-suspended .mobile-bottom:not(:has(:focus-visible)) {visibilit
  #price-calendar.calendar-single-day.saved-minimum .result-calendar-single-price{border-color:var(--line);background:var(--bg);color:var(--muted)}
  #price-calendar.calendar-single-day .result-calendar-single-action{display:flex;align-items:center;gap:5px;color:var(--brand,#2743cb);font-weight:650}
  .result-calendar-disclosure[aria-expanded="true"] .result-calendar-single-action>span[aria-hidden]{transform:rotate(180deg)}
+ /* The open strip already shows the date, amount and source. */
+ #price-calendar.calendar-single-day.calendar-expanded .result-calendar-disclosure:not([hidden]){grid-template-columns:minmax(0,1fr) auto;min-height:48px}
+ #price-calendar.calendar-single-day.calendar-expanded :is(.result-calendar-single-price,#result-calendar-compact-note){display:none}
  #price-calendar.calendar-single-day.calendar-expanded .result-date-heading{border-top:1px solid #e1e7f0}
  #price-calendar.calendar-single-day.calendar-expanded :is(.result-date-heading,#calendar-preview){padding-inline:16px}
  #price-calendar.calendar-single-day.calendar-expanded #calendar-preview{padding-bottom:12px}

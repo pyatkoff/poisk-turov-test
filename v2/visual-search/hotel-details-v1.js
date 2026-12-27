@@ -22,7 +22,7 @@ const largeRoomInventory=100;
 const bedroomForms={one:'спальня',few:'спальни',many:'спален',other:'спальни'};
 const bedroomCountRules=new Intl.PluralRules('ru');
 function create(context){
-const {$,$$,data,hotels,modalType,plainHotelText,esc,hotelOffers,mealLabel,displayMealLabel=mealLabel,roomLabel=o=>o.room||'Номер уточняется',dateText,nightsText,flightLabel,guestsText,money,icon,offerCountText,cardPriceNote,sameSelectedTourConditions,selectedPriceStatus,needsRefresh,operatorBadge,syncHotelOfferSelection,observeHotelRoomChoices,syncHotelSectionNavigation,rememberUIRoute,ratingValue,ratingText,departureScopeText,durationText}=context;
+const {$,$$,data,hotels,modalType,plainHotelText,esc,hotelOffers,mealLabel,displayMealLabel=mealLabel,roomLabel=o=>o.room||'Номер уточняется',dateText,nightsText,flightLabel,guestsText,money,icon,offerCountText,cardPriceNote,sameSelectedTourConditions,selectedPriceStatus,needsRefresh,operatorLabel=name=>name,operatorBadge,syncHotelOfferSelection,observeHotelRoomChoices,syncHotelSectionNavigation,rememberUIRoute,ratingValue,ratingText,departureScopeText,durationText}=context;
 function hotelTextExcerpt(text,limit){
  if(text.length<=limit)return {start:text,rest:''};
  const space=text.lastIndexOf(' ',limit),cut=space>limit/2?space:limit;
@@ -191,7 +191,7 @@ function roomOfferChoiceHTML(o,{common={},sharedPriceNote='',priceInfo=roomOffer
  const facts=[
   !common.dates&&`<div><dt>Даты</dt><dd>${roomOfferDates(o)}</dd></div>`,
   !common.flight&&`<div><dt>Перелёт</dt><dd>${esc(roomFlightText(o,true))}</dd></div>`,
-  !common.operator&&`<div class="room-offer-operator"><dt class="sr-only">Туроператор</dt><dd>${operatorBadge(o.operator)}</dd></div>`
+  !common.operator&&operatorLabel(o.operator)&&`<div class="room-offer-operator"><dt class="sr-only">Туроператор</dt><dd>${operatorBadge(o.operator)}</dd></div>`
  ].filter(Boolean).join('');
  return `<div class="room-offer-choice${selected?' selected':''}" data-offer-key="${key}" ${selected?'aria-current="true"':''}>
   <div class="room-offer-conditions">
@@ -213,7 +213,7 @@ function roomFlightText(o,inline=false){
 }
 function roomOfferDescription(o,price){
  const duration=`${dateText(o.day)} → ${dateText(o.returnDay)} · ${nightsText(o.nights)}`;
- return [roomLabel(o),displayMealLabel(o),duration,roomFlightText(o),o.operator,price].join(', ');
+ return [roomLabel(o),displayMealLabel(o),duration,roomFlightText(o),operatorLabel(o.operator),price].filter(Boolean).join(', ');
 }
 function roomOfferPrice(listing){
  const current=context.selectedOffer,listingNote=cardPriceNote(listing);
@@ -293,7 +293,7 @@ function commonRoomTerms(rows){
  return {
   dates:rows.every(o=>o.day===first.day&&o.returnDay===first.returnDay&&o.nights===first.nights),
   flight:rows.every(o=>o.flight===first.flight),
-  operator:rows.every(o=>o.operator===first.operator)
+  operator:!!operatorLabel(first.operator)&&rows.every(o=>o.operator===first.operator)
  };
 }
 function roomSharedFacts(first,terms,inventoryTerms=null,party=''){
@@ -330,7 +330,7 @@ function renderHotelRooms(id,meal='',restoredRooms=null,initialOffers=null,{expa
   if(!exactStay)period.textContent=offers.length?searchParty:[departureScopeText(),durationText(),searchParty].join(' · ');
  }
  if(exactStay)inventoryTerms.dates=true;
- if(offers.length===1){inventoryTerms.flight=true;inventoryTerms.operator=true;}
+ if(offers.length===1){inventoryTerms.flight=true;inventoryTerms.operator=!!operatorLabel(offers[0].operator);}
  const inventoryFacts=roomSharedFacts(offers[0],inventoryTerms,null,exactStay?searchParty:'');
  const notice=offers.length>1?`<p class="room-price-context" ${sharedPriceNote?'':'hidden'}>${esc(sharedPriceNote)}</p>`:'';
  const deferred=[];

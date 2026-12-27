@@ -19,7 +19,7 @@ function verifyInfantChargeStatus(appSource,hotelSource){
  assert.equal(q.cardPriceNote(ordinary),'Цена из текущего поиска · требует подтверждения');
  const rowStart=hotelSource.indexOf('function roomOfferChoiceHTML('),rowEnd=hotelSource.indexOf('function renderHotelRooms(',rowStart);
  const helpers={context:{hotelOfferDraft:{hotelId:1,key:listing.key},selectedOffer:null},esc:v=>String(v),sameSelectedTourConditions:()=>false,
-  selectedPriceStatus:()=>'',cardPriceNote:q.cardPriceNote,roomLabel:o=>o.room,displayMealLabel:o=>o.meal,operatorBadge:o=>o,flightLabel:()=>'',
+  selectedPriceStatus:()=>'',cardPriceNote:q.cardPriceNote,roomLabel:o=>o.room,displayMealLabel:o=>o.meal,operatorLabel:name=>name,operatorBadge:o=>o,flightLabel:()=>'',
   dateText:v=>v,nightsText:v=>v+' ночей',guestsText:()=> '2 взрослых + дети 1, 8 лет',money:v=>v+' ₽'};
  const rowContext=vm.createContext(helpers);vm.runInContext(hotelSource.slice(rowStart,rowEnd),rowContext);
  const html=rowContext.roomOfferChoiceHTML(listing);
@@ -45,7 +45,7 @@ function records(code,baseline=false,requestPlaceholder=false){const output=[],c
   const h={id:1,name:'Hotel<&',resort:'Resort<&',stars:mode==='incomplete'?0:5,photos:mode==='incomplete'?[]:['photo1','photo2','photo3','photo4'],amenities:mode==='incomplete'?[]:Array.from({length:long?4:1},(_,i)=>({label:'Услуга<&'+i,group:'Группа<&'})),raw:mode==='incomplete'?{}:{description:long?'Длинное описание<& '.repeat(60):'Описание<&',hotelInformation:{services:{available:long?'Услуги<& '.repeat(45):'Услуги<&'},infrastructure:{beach:['Пляж<&','Пляж<&']}}}};
   let remembered=0,observed=0,synced=0,offerInventories=0;
   const ctx={retainedSelectionPrice:()=>null,window:dom.window,document:doc,queueMicrotask:fn=>fn(),$:s=>doc.querySelector(s),$$:s=>[...doc.querySelectorAll(s)],data:{text:v=>String(v??'')},hotels:[h],modalType:'hotel-details',
-   plainHotelText:v=>String(v??'').replace(/<[^>]*>/g,' ').replace(/&nbsp;/gi,' ').replace(/\s+/g,' ').trim(),esc:v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),hotelOfferDraft:null,selectedOffer:null,sameSelectedTourConditions:(a,b)=>a.key===b.key&&a.room===b.room&&a.meal===b.meal,selectedPriceStatus:()=> 'Цена с выбранными рейсами',needsRefresh:()=>false,operatorBadge:o=>'[operator:'+o+']',syncHotelOfferSelection:()=>{},hotelOffers:()=>{offerInventories++;return offers;},
+   plainHotelText:v=>String(v??'').replace(/<[^>]*>/g,' ').replace(/&nbsp;/gi,' ').replace(/\s+/g,' ').trim(),esc:v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),hotelOfferDraft:null,selectedOffer:null,sameSelectedTourConditions:(a,b)=>a.key===b.key&&a.room===b.room&&a.meal===b.meal,selectedPriceStatus:()=> 'Цена с выбранными рейсами',needsRefresh:()=>false,operatorLabel:name=>name==='Туроператор уточняется'?'':name,operatorBadge:o=>'[operator:'+o+']',syncHotelOfferSelection:()=>{},hotelOffers:()=>{offerInventories++;return offers;},
    mealLabel:o=>o.meal,displayMealLabel:o=>String(o.meal??'').trim().toLowerCase()==='on request'?'Питание уточняется':o.meal||'Питание уточняется',roomLabel:o=>String(o.room??'').trim().toLowerCase()==='on request'?'Номер уточняется':o.room||'Номер уточняется',dateText:d=>d,nightsText:n=>n+' ночей',flightLabel:o=>o.flight,guestsText:()=> '2 взрослых',money:n=>n+' ₽',icon:n=>'['+n+']',offerCountText:n=>n+' туров',cardPriceNote:()=> 'Цена предложения',observeHotelRoomChoices:()=>observed++,syncHotelSectionNavigation:()=>synced++,rememberUIRoute:()=>remembered++,ratingValue:()=>mode==='incomplete'?null:4.5,ratingText:()=> '4,5',departureScopeText:()=> '1–7 октября',durationText:()=> '7 ночей',
    showModal:(type,title,kicker,body)=>{doc.querySelector('#modal-body').innerHTML=body;}
   };vm.createContext(ctx);vm.runInContext(code,ctx);let owner=baseline?ctx:ctx.window.AnyTourHotelDetails.create(ctx);const mountedOffers=owner.openHotelDetails(1);if(checkInvocation){assert.equal(offerInventories,1,'opening reuses one synchronous offer inventory');assert.strictEqual(mountedOffers,offers,'opening exposes the exact mounted offer array for same-turn restoration');}owner.renderHotelRooms(1,meal,['Standard<&']);if(checkInvocation)assert.equal(offerInventories,2,'later render computes a fresh offer inventory');
@@ -118,6 +118,26 @@ function records(code,baseline=false,requestPlaceholder=false){const output=[],c
    offers=[standard,{...standard,key:'same-stay',total:standard.total+20315}];
    owner.renderHotelRooms(1);
    checkAmounts(offers.map(o=>[o.key,o.total+' ₽']));
+   const unknown={...standard,operator:'Туроператор уточняется',flight:'',cached:true};
+   const unnamed={...unknown,key:'unnamed',operator:'',total:unknown.total+1558};
+   const named={...unnamed,key:'known',operator:'ANEX'};
+   for(const variants of [[unknown],[unknown,unnamed],[unknown,named],[named,unknown]]){
+    offers=variants;
+    owner.renderHotelRooms(1);
+    checkAmounts(offers.map(o=>[o.key,o.total+' ₽']));
+    assert.doesNotMatch(cards.innerHTML,/Туроператор уточняется|, ,/);
+    assert(!cards.querySelector('.room-shared-facts').textContent.includes('[operator:'),'unknown names never become a shared operator');
+    assert.equal(cards.querySelectorAll('.room-offer-operator').length,variants.includes(named)?1:0);
+    for(const o of variants){
+     const choice=cards.querySelector('[data-offer-key="'+o.key+'"]');
+     if(o===named)assert.equal(choice.querySelector('.room-offer-operator dd').textContent,'[operator:ANEX]');
+     else assert.equal(choice.querySelector('.room-choice-facts'),null,'no empty facts when the operator is unavailable');
+     for(const action of choice.querySelectorAll('button[data-key]')){
+      assert.equal(action.dataset.key,o.key);
+      assert(action.getAttribute('aria-label').endsWith('Перелёт уточняется, '+(o===named?'ANEX, ':'')+o.total+' ₽'));
+     }
+    }
+   }
    const base={...standard,provider:'fixture',total:154800,raw:{}};
    const inclusive={...base,key:'inclusive',meal:'BB',total:161600,raw:{}};
    const family={...inclusive,key:'family',room:'Family',total:169500,raw:{}};
@@ -212,7 +232,7 @@ function verifyRoomPriceStatus(appSource,hotelSource){
  const retained={...listing,cached:false,tour:{price:99938},quoteListingTotal:99938,flightChoiceId:'pair-2'};
  const context={retainedSelectionPrice:()=>null,hotelOfferDraft:{hotelId:1,key:'one'},selectedOffer:null};
  const same=(a,b)=>a.room===b.room&&a.meal===b.meal&&a.day===b.day;
- const helpers={context,esc,icon:()=>'',sameSelectedTourConditions:same,selectedPriceStatus:o=>o.tour?priced:'Цена из выдачи · демо',cardPriceNote:()=>snapshot,roomLabel:o=>o.room,displayMealLabel:o=>o.meal,operatorBadge:o=>o,flightLabel:()=>'',dateText:v=>v,nightsText:v=>v+' ночей',guestsText:()=> '2 взр.',money:v=>v+' ₽'};
+ const helpers={context,esc,icon:()=>'',sameSelectedTourConditions:same,selectedPriceStatus:o=>o.tour?priced:'Цена из выдачи · демо',cardPriceNote:()=>snapshot,roomLabel:o=>o.room,displayMealLabel:o=>o.meal,operatorLabel:name=>name,operatorBadge:o=>o,flightLabel:()=>'',dateText:v=>v,nightsText:v=>v+' ночей',guestsText:()=> '2 взр.',money:v=>v+' ₽'};
  const rowContext=vm.createContext(helpers);vm.runInContext(hotelSource.slice(rowStart,rowEnd),rowContext);
  const row=o=>rowContext.roomOfferChoiceHTML(o);
  const rowNote=html=>html.match(/<small class="room-offer-price-status">([^<]+)<\/small>/)?.[1];

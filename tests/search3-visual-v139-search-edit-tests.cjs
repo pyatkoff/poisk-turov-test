@@ -48,7 +48,7 @@ const homeModeOwner=source=>{const declaration=source.match(/^const homeFormOnly
  context.window={};vm.createContext(context);
  context.amenityNames=new Map();
  context.linkedAmenityLabels=new Map();
- vm.runInContext(homeModeOwner(source)+['parseURLParty','urlPartyReviewText','restoreURL','restoreAmenityLabels','searchURLParameters','updateURL'].map(extract).join('\n')+
+ vm.runInContext(homeModeOwner(source)+source.match(/^const requestPlaceholder=.*$/m)[0]+'\n'+['operatorLabel','parseURLParty','urlPartyReviewText','restoreURL','restoreAmenityLabels','searchURLParameters','updateURL'].map(extract).join('\n')+
   '\n'+source.match(/^function amenityLabel[^\n]+/m)[0],context);
  state.filters={...defaults(),flight:['charter'],beach:true,family:true,spa:true,rating:true};
  vm.runInContext('updateURL()',context);const shared=context.location.search;
@@ -56,6 +56,8 @@ const homeModeOwner=source=>{const declaration=source.match(/^const homeFormOnly
  assert.deepEqual(Array.from(state.filters.flight),['charter'],'shared link must preserve charter restriction');
  for(const key of ['beach','family','spa','rating'])assert.equal(state.filters[key],true,'shared link must preserve '+key);
  vm.runInContext('updateURL()',context);assert.equal(context.location.search,shared,'filter URL must round-trip');
+ context.location.search='?operators='+encodeURIComponent('ANEX|Туроператор уточняется| On Request |CORAL');vm.runInContext('restoreURL()',context);
+ assert.deepEqual(Array.from(state.filters.operators),['ANEX','CORAL'],'placeholder filters must never hide valid offers');
  context.location.search='?flight=regular%7Ccharter%7Cregular%7Cunknown%7Cinvalid&beach=0&family=true&spa=1&rating=0';
  vm.runInContext('restoreURL()',context);
  assert.deepEqual(Array.from(state.filters.flight),['regular','charter'],'only known flight types, deduplicated');

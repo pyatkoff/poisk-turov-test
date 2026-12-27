@@ -186,7 +186,7 @@ function observe(source,s){
  ctx.offerGroupKey=call('offerGroupKey',o=>o.room+'-'+o.meal);
  ctx.offerRefinementLabel=call('offerRefinementLabel',(field,value)=>field+':'+value);
  for(const name of ['flightLabel','offerSearchContext','offerCountText','nightsText','operatorBadge','offerMetaNote','offerActionLabel','icon','mealLabel','offerRefinementRecovery'])ctx[name]=call(name,v=>name+':'+(v?.key??v?.operator??v?.meal??v??''));
- ctx.displayMealLabel=o=>Object.keys(o).length===1?o.meal||'Питание уточняется':ctx.mealLabel(o);ctx.roomLabel=o=>o.room||'Номер уточняется';
+ ctx.operatorLabel=name=>name;ctx.displayMealLabel=o=>Object.keys(o).length===1?o.meal||'Питание уточняется':ctx.mealLabel(o);ctx.roomLabel=o=>o.room||'Номер уточняется';
  ctx.unknownInfantCharge=()=>false;
  ctx.sharedOfferNote=call('sharedOfferNote',()=>s.shared?'Общее примечание':'');
  ctx.byId=id=>node('#'+id);
@@ -547,7 +547,7 @@ function cardRatingOwner(code){
  const infantChargeSource=code.match(/^const unknownInfantCharge=[^\n]+/m)[0];
  vm.createContext(ctx);vm.runInContext(section(code,'function cardOpensRooms(','function cardHTML(')+infantChargeSource+'\n'+ratingLine+'\n'+(code.includes(currentRatingText)?currentRatingText:previousRatingText)+'\n'+section(code,'function cardHTML(','function refreshOpenHotelRooms('),ctx);
  const render=(value,index=1,provided=false)=>{const hotel={id:index,name:'Hotel <& '+index,resort:'Кемер',country:'4',stars:5,photos:[],offers:[]};Object.defineProperty(hotel,'rating',{get(){work.reads++;return value;}});const row={hotel,offers:[{key:'tour-'+index,total:100000}]};if(provided)row.rating=Number.isFinite(value)&&value>0&&value<=5?value:null;return ctx.cardHTML(row);};
- ctx.offerCountText=n=>n+' тура';
+ ctx.operatorLabel=name=>name;ctx.offerCountText=n=>n+' тура';
  return {work,render,card:row=>ctx.cardHTML(row),context:ctx,setFilters:f=>{state.filters=f;}};
 }
 const previousCard=cardRatingOwner(previousCardSource(source)),currentCard=cardRatingOwner(source);
@@ -606,6 +606,7 @@ const {JSDOM}=require('jsdom');
  // Reverse only the display changes for the byte pin. Both render paths below
  // use the current presentation, including its shared-date marker and status.
  const pinnedCard=previousCard
+  .replace("o.cached?'За '+guestsText(o):","")
   .replaceAll('${esc(displayMealLabel(o))}','${esc(mealLabel(o))}')
   .replace(" const price=current&&retainedSelectionPrice(listing);\n","")
   .replace("${price?.expiresAt?` data-price-expires=\"${price.expiresAt}\"`:''}","")
@@ -616,7 +617,7 @@ const {JSDOM}=require('jsdom');
   .replace(" const first=offers[0],sharedDates=current&&first&&current.day===first.day&&current.returnDay===first.returnDay&&current.nights===first.nights;"," const currentLegs=current?savedFlightLegs(current):[],currentFlight=currentLegs.length?currentLegs.map((leg,i)=>(i?'Обратно':'Туда')+' '+flightDateText(leg.departureDate)+' '+leg.times).join(' · '):current?savedFlightTextPlain(current):'';")
   .replace("${sharedDates?' data-shared-dates':''}","")
   .replace("<span class=\"card-selection-flight\">${cardFlightStatus(current)}</span>","")
-  .replace("\n   <p class=\"card-selection-trip\">${departureRangeText(current.day,current.returnDay)} · ${nightsText(current.nights)} · ${esc(partyLabel(current))}${current.operator?' · '+esc(current.operator):''}</p>\n   ","")
+  .replace("\n   <p class=\"card-selection-trip\">${departureRangeText(current.day,current.returnDay)} · ${nightsText(current.nights)} · ${esc(partyLabel(current))}${operatorLabel(current.operator)?' · '+esc(current.operator):''}</p>\n   ","")
   .replace("selectedPriceStatus(current,true,true)","selectedPriceStatus(current)")
   .replace(">Продолжить ${icon('arrow')}</button>",">Продолжить выбор ${icon('arrow')}</button>\n  <div class=\"card-selection-trip\"><p>${dateText(current.day)} → ${dateText(current.returnDay)} · ${nightsText(current.nights)} · ${esc(guestsText(current))}${current.operator?' · '+esc(current.operator):''}</p><p>${esc(currentFlight)}</p></div>")
   .replace('${unconfirmedInfant?\'\':\'<span class="listing-price-label">Цена в поиске</span>\'}','').replace('<span class="card-selection-hotel">${esc(h.name)}</span>','<span class="card-selection-hotel">· ${esc(h.name)}</span>');
@@ -809,6 +810,10 @@ const {JSDOM}=require('jsdom');
   assert(primary.includes('data-key="'+first.key+'"'),'clicked representative key is preserved, not replaced by hotel minimum');
   assert(primary.includes(provider==='fixture'?'Смотреть тур':'Номера и цены'),'label describes the actual existing route');
   assert(primary.includes('125500 ₽')&&primary.includes('2026-11-08'),'price and dates belong to the same representative');
+  if(provider==='tourvisor'){
+   const cached=JSDOM.fragment(owner.card({...row,offers:[{...first,cached:true}]}));
+   assert.equal(cached.querySelector('.starting-price>span').textContent,'За 2 взр.');
+  }
   const infantOffer={...first,raw:{infantCharge:{status:'unknown'}}};
   const infantCard=JSDOM.fragment(owner.card({...row,offers:[infantOffer]}));
   assert.equal(infantCard.querySelector('.starting-price>span').textContent,provider==='anex'?'Цена из поиска за 2 взр.':'За 2 взр. · весь тур');
@@ -994,6 +999,28 @@ function calendarDOM(code=source){
  try{
   const {ctx,strip}=calendar,items=[{offers:[{day:'2026-10-01',total:97000},{day:'2026-10-02',total:88000}]}];
   vm.runInContext(section(source,'function resultCalendarDays(','function resultCalendarSnapshot(')+section(source,'function positivePriceMinimum2(','function calendarMinimums('),ctx);
+  ctx.data.scenario='live';
+  const saved={day:'2026-10-01',total:69499,cached:true,key:'observation'};
+  const current={...saved,cached:false,key:'live'};
+  ctx.resultCalendar.remotePrices=[];ctx.resultCalendar.observationPrices=[];
+  for(const [offers,source] of [[[saved],'saved'],[[saved,current],'results'],[[current,saved],'results'],[[{...current,total:70000},saved],'saved']]){
+   const rows=offers.map(o=>({offers:[o]}));
+   ctx.state.selectedDate=null;calendar.render(rows);ctx.state.selectedDate=saved.day;calendar.render(rows,true);
+   const target=ctx.document.querySelector('#calendar-selected-date');
+   assert.equal(ctx.resultCalendarModel().minimumSource,source);
+   assert.equal(target.querySelector('button')?.dataset.key,source==='saved'?'observation':'live');
+   if(source==='saved')assert.equal(target.textContent,'Посмотреть вариант');
+  }
+  ctx.state.selectedDate=null;ctx.state.search.to=saved.day;vm.runInContext('expandedResultCalendarDay=state.search.from',ctx);
+  calendar.render([{offers:[saved]}]);assert.match(strip.textContent,/Ранее от 69499/);
+  vm.runInContext('resultCalendarMobile=true',ctx);ctx.syncResultCalendarDisclosure();
+  assert.match(ctx.document.querySelector('#result-calendar-range').textContent,/ранее от 69499/);
+  vm.runInContext('resultCalendarMobile=false',ctx);
+  ctx.resultCalendar.remotePrices=[60000];ctx.state.selectedDate=saved.day;
+  calendar.render([{offers:[saved]}],true);
+  assert.equal(ctx.document.querySelector('#calendar-selected-date button'),null,'a past calendar price alone cannot open a tour');
+  ctx.state.search.to='2026-10-21';ctx.resultCalendar.remotePrices=[];
+  ctx.state.selectedDate=null;ctx.data.scenario='fixture';
   let calls=0;
   const calculate=ctx.prepareResultCalendarBase;
   ctx.prepareResultCalendarBase=(inventory)=>{calls++;return calculate(inventory);};
