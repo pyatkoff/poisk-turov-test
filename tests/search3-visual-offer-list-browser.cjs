@@ -322,6 +322,8 @@ const server=http.createServer((req,res)=>{
      const price=await room.locator('.hotel-room-price strong').innerText();
      assert.equal(Number(price.replace(/\D/g,'')),amount);
      assert((await action.getAttribute('aria-label')).includes(name));
+     assert.equal(await action.innerText(),'Смотреть тур');
+     assert.match(await action.getAttribute('aria-label'),/^Смотреть тур: /);
      assert.equal(await room.locator('.room-price-difference').count(),0);
      assert.doesNotMatch(await room.innerText(),/выше минимума|дороже варианта|причина разницы/i);
      const contained=await room.locator('h4').evaluate(heading=>{
@@ -333,6 +335,33 @@ const server=http.createServer((req,res)=>{
     }
     await rooms.first().evaluate(room=>room.scrollIntoView({block:'start',behavior:'instant'}));
     await shot('snapshot-balcony-room-comparison');
+    const archiveAction=rooms.filter({has:page.getByRole('heading',{name:'standard room with balcony',exact:true})}).locator('[data-action="select-hotel-offer"]');
+    const archiveKey=await archiveAction.getAttribute('data-key');
+    const roomViewport=page.viewportSize();
+    if(width===1280){
+     await page.setViewportSize({width,height:720});
+     await archiveAction.evaluate(button=>button.scrollIntoView({block:'end',behavior:'instant'}));
+    }
+    await archiveAction.click();
+    await page.locator('#detail-total').waitFor();
+    assert.equal(await page.locator('#modal-title').innerText(),'Ваш тур в деталях');
+    assert.equal(await page.locator('#modal').getAttribute('data-offer-key'),archiveKey);
+    assert.equal(Number((await page.locator('#detail-total').innerText()).replace(/\D/g,'')),139979);
+    await page.locator('#modal-back').click();
+    await archiveAction.waitFor();
+    assert.equal(await archiveAction.getAttribute('aria-pressed'),'true');
+    assert.match(await archiveAction.getAttribute('aria-label'),/^Ваш выбранный тур\. Смотреть тур: /);
+    assert.equal(await page.locator('#hotel-detail-offers').innerText(),'Смотреть тур');
+    const returnedRoom=await archiveAction.evaluate(button=>{
+     const box=button.getBoundingClientRect(),body=document.querySelector('#modal-body').getBoundingClientRect();
+     const nav=document.querySelector('.hotel-section-nav').getBoundingClientRect(),footer=document.querySelector('#modal-footer').getBoundingClientRect();
+     const hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);
+     return {focused:document.activeElement===button,hit:button.contains(hit),
+      visible:box.top>=Math.max(body.top,nav.bottom)-1&&box.bottom<=Math.min(body.bottom,footer.top)+1};
+    });
+    assert.deepEqual(returnedRoom,{focused:true,hit:true,visible:true},'Back reveals the selected action above the newly visible footer');
+    if(width===1280)await page.setViewportSize(roomViewport);
+    assert.doesNotMatch(await page.locator('.hotel-room-section').innerText(),/Проверить цену|После проверки цены/);
     // Same visible room, stay, operator and meals. The archive has no tariff
     // details, so the exact price gap must not be attributed to a flight or fee.
     snapshot.search='scenario=snapshot&searched=1&hotels=937';

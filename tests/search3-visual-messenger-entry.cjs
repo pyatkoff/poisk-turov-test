@@ -44,6 +44,24 @@ test('The final step keeps the contact label throughout search, price and contac
     assert.ok(render(2,{flightDeferred:true}).includes('Перелёт позже'));
   }
 });
+test('Public provider actions keep the exact new price and the contact choice separate from sending',()=>{
+ const {ctx,window,calls}=setup(null,{publicMode:true});
+ ctx.money=value=>value+' ₽';ctx.icon=()=>'';
+ vm.runInContext(app.slice(app.indexOf('function andromedaApplicationAction('),app.indexOf('function showAndromedaExpired(')),ctx);
+ const offer={total:140000};
+ const current=ctx.andromedaApplicationAction(offer,{price:140000});
+ assert.match(current,/data-action="andromeda-application-preview">Выбрать способ связи/);
+ assert.doesNotMatch(current,/заявк|data-accept-price/i);
+ for(const price of [139000,141000]){
+  const changed=ctx.andromedaApplicationAction(offer,{price});
+  assert(changed.includes('data-accept-price="'+price+'"'));
+  assert(changed.includes('Принять '+price+' ₽ и выбрать способ связи'));
+ }
+ delete window.V2_CONFIG.search3ContactMode;
+ assert.match(ctx.andromedaApplicationAction(offer,{price:140000}),/К заявке/);
+ assert.match(ctx.andromedaApplicationAction(offer,{price:141000}),/Принять 141000 ₽ и к заявке/);
+ assert.equal(calls.length,0);
+});
 test('Actual config enables only the explicitly marked original NEXT live entry',async()=>{
   const config=fs.readFileSync(path.resolve(__dirname,'../v2/prototype-search/config.js'),'utf8');
   const index=fs.readFileSync(path.resolve(__dirname,'../v2/visual-search/entry-v1.php'),'utf8');
@@ -237,7 +255,15 @@ test('Public contact never renders or reveals the phone fallback, including unsu
   assert.match(html,/data-search3-public-contact="messenger-only"/);assert.match(html,/data-platform="telegram"/);assert.match(html,/data-platform="max"/);
   assert.match(html,/data-action="modal-back">Вернуться к туру/);assert.doesNotMatch(html,/prototype-lead-form|messenger-phone|type="submit"/);
   x.test.bind();
-  if(unavailable==='none')await x.settled();else{await Promise.resolve();assert.equal(x.calls.length,0);assert.ok(x.buttons.every(b=>b.disabled));}
+  if(unavailable==='none'){
+    await x.settled();
+    assert.match(html,/<h3>Куда передать тур\?<\/h3>/);
+    assert.doesNotMatch(html,/Передадим выбранный тур в диалог/);
+    assert.equal(x.nodes['#messenger-status'].textContent,'Запустите бота. Номер телефона не нужен.');
+  }else{
+    await Promise.resolve();assert.equal(x.calls.length,0);assert.ok(x.buttons.every(b=>b.disabled));
+    assert.doesNotMatch(x.nodes['#messenger-status'].textContent,/запустите бота/i);
+  }
   x.test.phone(true);assert.equal(x.nodes['#messenger-phone'].hidden,true);assert.equal(x.submit.hidden,true);assert.equal(x.phoneInput.focuses,0);
   assert.doesNotMatch(x.nodes['#messenger-status'].textContent,/телефону|другой способ/);
   const footerStart=app.indexOf('function offerDetailFooterHTML('),footerEnd=app.indexOf('\nfunction tourHeroHTML(',footerStart);

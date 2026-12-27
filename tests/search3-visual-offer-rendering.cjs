@@ -4,7 +4,11 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),crypto=require('node:crypto');
 const source=fs.readFileSync(path.resolve(__dirname,'../v2/visual-search/app.js'),'utf8');
 function offerOwner(source){const start=source.indexOf('function offerSelectionHint('),end=source.indexOf('function openFlightPicker(',start);assert(start>=0&&end>start);return source.slice(start,end);}
-function owner(source){const start=source.indexOf('function terminalOfferQuote('),end=source.indexOf('function offerQuoteFailure(',start);assert(start>=0&&end>start);return (source.match(/^const unknownInfantCharge=.*$/m)?.[0]||'')+'\n'+source.slice(start,end)+offerOwner(source);}
+function contactLabels(source){
+ const start=source.indexOf('function messengerContactOnly('),end=source.indexOf('function messengerReviewFixture(',start);
+ return start>=0&&end>start?source.slice(start,end):'';
+}
+function owner(source){const start=source.indexOf('function terminalOfferQuote('),end=source.indexOf('function offerQuoteFailure(',start);assert(start>=0&&end>start);return (source.match(/^const unknownInfantCharge=.*$/m)?.[0]||'')+'\n'+source.slice(start,end)+contactLabels(source)+offerOwner(source);}
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const moneyFormat=new Intl.NumberFormat('ru-RU',{minimumFractionDigits:1});
 {
@@ -35,7 +39,7 @@ function observe(source,s){
   money:call('money',v=>moneyFormat.format(Number(v))+' ₽'),
   guestsText:call('guestsText',()=> '2 взрослых · 2 ребёнка'),nightsText:call('nightsText',n=>n+' ночей'),
   photoUrl:call('photoUrl',h=>h.photos[0]),icon:call('icon',n=>'<i>'+n+'</i>'),
-  window:{AnyTourPrototypeLead:{unavailableMarkup:call('unavailableMarkup',()=>'<offline-unavailable>')}}
+  window:{V2_CONFIG:s.publicMode?{search3ContactMode:'messenger-only'}:{},AnyTourPrototypeLead:{unavailableMarkup:call('unavailableMarkup',()=>'<offline-unavailable>')}}
  };
  for(const name of ['selectionStepsHTML','quotePriceChangeHTML','hotelStarsHTML','refreshOfferNotice','priceNote','chosenStayHTML','flightSummaryHTML','fuelDisclosureHTML','selectedPriceStatus','refreshOfferActionLabel'])ctx[name]=call(name);
  vm.createContext(ctx);(typeof source==='string'?new vm.Script(owner(source)):source).runInContext(ctx);ctx.renderRealOffer();
@@ -83,6 +87,24 @@ function expectedDelta(before){return before.map((record,index)=>{
 });}
 assert.deepEqual(actual,expectedDelta(baseline),'only terminal/unavailable flight block and its renderer invocation may disappear');
 if(i>=0)assert.deepEqual(approvedFrame(actual),expectedDelta(approvedFrame(records(fs.readFileSync(process.argv[i+1],'utf8')),true)),'original/candidate exact intentional presentation delta');
+// The public contact chooser opens only after price verification. The legacy
+// form still has its original action and the same exact offer.
+for(const [flags,action,publicText,legacyText] of [
+ [0,'start-lead','Проверить цену','К заявке'],
+ [4,'start-lead','Повторить проверку','Повторить проверку'],
+ [16,'confirm-tour','Выбрать способ связи','Оставить заявку · рейс уточнит менеджер'],
+ [16|32,'confirm-tour','Выбрать способ связи','К заявке'],
+ [16|256,'confirm-tour','Выбрать способ связи','Оставить заявку · рейс уточнит менеджер']
+]){
+ const state={provider:'tourvisor',live:true,unavailable:false,flags};
+ const original=observe(source,state),current=observe(source,{...state,publicMode:true});
+ const footer=record=>record.dom.find(([key])=>key==='#modal-footer')[1].html;
+ assert(footer(current).includes('data-action="'+action+'"'));
+ assert(footer(current).includes(publicText));
+ assert.equal(footer(current),footer(original).replace(legacyText,publicText));
+ assert.deepEqual(current.selectedOffer,original.selectedOffer);
+ assert.doesNotMatch(current.calls.find(c=>c[0]==='showModal')[4],/заявк/i);
+}
 const verified=observe(source,{provider:'tourvisor',live:true,unavailable:false,flags:16});
 assert(verified.calls.some(c=>c[0]==='rememberProviderView'));
 assert(verified.calls.find(c=>c[0]==='showModal')[4].includes('tour-layout'));
@@ -112,7 +134,7 @@ console.log(`PASS offer rendering: ${actual.length} states, approved presentatio
 // The real transport is never called; stale replies must not replace a new tour.
 async function flightRecovery(){
  const checkSource=process.env.SEARCH3_FLIGHT_RECOVERY_SOURCE?fs.readFileSync(process.env.SEARCH3_FLIGHT_RECOVERY_SOURCE,'utf8'):source;
- const summary=checkSource.slice(checkSource.indexOf('function tourvisorFlightUncertain('),checkSource.indexOf('function cardFlightStatus('))+
+ const summary=contactLabels(checkSource)+checkSource.slice(checkSource.indexOf('function tourvisorFlightUncertain('),checkSource.indexOf('function cardFlightStatus('))+
   checkSource.slice(checkSource.indexOf('function flightSummaryHTML('),checkSource.indexOf('async function quoteSelectedOffer('));
  const loading=checkSource.slice(checkSource.indexOf('async function openOffer('),checkSource.indexOf('function leadReadyOffer('));
  function setup(){
@@ -136,6 +158,10 @@ async function flightRecovery(){
  const empty=setup(),emptyPending=empty.ctx.loadRealFlights(7,{chooseFlight:true});empty.resolve([]);await emptyPending;
  assert(!empty.events.includes('picker'));assert.match(empty.ctx.flightSummaryHTML(empty.ctx.selectedOffer),/role="status">Поставщик не передал варианты рейсов/);
  assert.match(empty.ctx.flightSummaryHTML(empty.ctx.selectedOffer),/оставить заявку/);assert.match(empty.ctx.flightSummaryHTML(empty.ctx.selectedOffer),/data-action="retry-flights"/);
+ empty.ctx.window.V2_CONFIG={search3ContactMode:'messenger-only'};
+ const noFlights=empty.ctx.flightSummaryHTML(empty.ctx.selectedOffer);
+ assert.match(noFlights,/уточните рейс у менеджера/);assert.doesNotMatch(noFlights,/заявк/i);
+ assert.match(noFlights,/data-action="retry-flights"/);
  const failure=setup(),failedPending=failure.ctx.loadRealFlights(7,{chooseFlight:true});failure.reject(Error('fixture failure'));await failedPending;
  assert(!failure.events.includes('picker'));assert.match(failure.ctx.flightSummaryHTML(failure.ctx.selectedOffer),/Не удалось загрузить рейсы/);
  for(const change of ['generation','closed','application','new-tour']){

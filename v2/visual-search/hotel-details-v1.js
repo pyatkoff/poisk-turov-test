@@ -186,6 +186,7 @@ function roomOfferChoiceHTML(o,{common={},sharedDemoNote='',priceInfo=roomOfferP
  const selected=context.hotelOfferDraft?.hotelId===o.hotelId&&context.hotelOfferDraft?.key===o.key;
  const meal=esc(displayMealLabel(o)),key=esc(o.key),price=priceInfo.pending?'Цена уточняется':money(priceInfo.total);
  const description=esc(roomOfferDescription(o,price));
+ const action=roomOfferActionLabel(selected);
  const note=priceInfo.note;
  const facts=[
   !common.dates&&`<div><dt>Даты</dt><dd>${roomOfferDates(o)}</dd></div>`,
@@ -199,9 +200,13 @@ function roomOfferChoiceHTML(o,{common={},sharedDemoNote='',priceInfo=roomOfferP
   </div>
   <div class="hotel-room-price" ${selected?'hidden':''}>
    <strong>${price}</strong>${common.party?'':`<small class="room-offer-party">${esc(guestsText(o))}</small>`}
-   <button type="button" class="${selected?'secondary':'primary'}" data-action="select-hotel-offer" data-key="${key}" aria-pressed="${selected}" aria-label="Проверить цену: ${description}">${selected?'✓ Ваш выбранный тур':'Проверить цену'}</button>
+   <button type="button" class="${selected?'secondary':'primary'}" data-action="select-hotel-offer" data-key="${key}" aria-pressed="${selected}" aria-label="${action}: ${description}">${selected?'✓ Ваш выбранный тур':action}</button>
    ${note&&note!==sharedDemoNote?`<small class="room-offer-price-status">${esc(note)}</small>`:''}
   </div></div>`;
+}
+function roomOfferActionLabel(selected){
+ if(context.data?.scenario!=='snapshot')return 'Проверить цену';
+ return selected?'Ваш выбранный тур. Смотреть тур':'Смотреть тур';
 }
 function roomOfferDescription(o,price){
  const duration=`${dateText(o.day)} → ${dateText(o.returnDay)} · ${nightsText(o.nights)}`;
@@ -253,7 +258,8 @@ function syncRoomPrices(cards,offers,roomPrices=roomPriceInventory(offers)){
    if(amount.textContent!==copy)amount.textContent=copy;
    const description=roomOfferDescription(price.offer,copy),details=row.querySelector('[data-action="offer"]'),choose=row.querySelector('[data-action="select-hotel-offer"]');
    if(details.getAttribute('aria-label')!=='Подробности тура: '+description)details.setAttribute('aria-label','Подробности тура: '+description);
-   if(choose.getAttribute('aria-label')!=='Проверить цену: '+description)choose.setAttribute('aria-label','Проверить цену: '+description);
+   const label=roomOfferActionLabel(choose.getAttribute('aria-pressed')==='true')+': '+description;
+   if(choose.getAttribute('aria-label')!==label)choose.setAttribute('aria-label',label);
    updatePriceNote(panel,price.note===sharedDemoNote?'':price.note);
   }
   const group=card.querySelector('.room-overview-bottom');
@@ -362,7 +368,7 @@ function openHotelDetails(id,roomState={}){
  const offers=hotelOffers(h),meals=[...new Set(offers.map(o=>o.meal))];
  mountedProfile=hotelProfileHTML(h);
  $('#modal-body').innerHTML=`${mountedProfile}
- <section class="hotel-room-section" aria-labelledby="hotel-rooms-heading"><h3 id="hotel-rooms-heading" class="detail-section-title hotel-section-anchor" tabindex="-1">Номера и питание</h3><p class="hotel-room-context">${departureScopeText()} · ${durationText()} · ${guestsText()}</p>${offers.length&&window.V2_CONFIG?.search3ContactMode==='messenger-only'?'<p class="hotel-room-context">После проверки цены можно выбрать способ связи. Заявка автоматически не отправляется.</p>':''}
+ <section class="hotel-room-section" aria-labelledby="hotel-rooms-heading"><h3 id="hotel-rooms-heading" class="detail-section-title hotel-section-anchor" tabindex="-1">Номера и питание</h3><p class="hotel-room-context">${departureScopeText()} · ${durationText()} · ${guestsText()}</p>${offers.length&&data.scenario!=='snapshot'&&window.V2_CONFIG?.search3ContactMode==='messenger-only'?'<p class="hotel-room-context">После проверки цены можно выбрать способ связи. Заявка автоматически не отправляется.</p>':''}
  ${meals.length>1&&offers.length>2?`<label class="hotel-room-meal-filter">Питание в туре<select id="hotel-room-meal" data-id="${h.id}"><option value="">Любое питание</option>${meals.map(meal=>`<option value="${esc(meal)}">${esc(displayMealLabel({meal}))}</option>`).join('')}</select></label>`:''}
  <p id="hotel-room-count" class="hotel-room-count" role="status" aria-live="polite"></p>${typeof data?.readRoomLayouts==='function'?'<div class="room-layout-controls" hidden><button class="secondary" type="button">Показать планировки</button><span role="status" tabindex="-1" hidden></span></div>':''}<div class="hotel-room-cards"></div></section>`;
  const layoutControl=$('.room-layout-controls button');

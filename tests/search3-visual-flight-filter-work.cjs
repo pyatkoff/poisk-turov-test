@@ -143,6 +143,24 @@ function domRecords(code,{legacyCopy=false,legacyResetFocus=false}={}){
  }
  return out;
 }
+// Sorting and selecting must not reinstate a price adjustment which was
+// omitted on initial render because the same flight lacks allowance details.
+{
+ const {JSDOM}=require('jsdom'),dom=new JSDOM('<main></main>',{runScripts:'outside-only'});
+ const w=dom.window,host=w.document.querySelector('main');
+ w.matchMedia=()=>({matches:false});w.eval(source);
+ const flight={company:'Test',number:'EX 12',departure:{time:'10:00'},arrival:{time:'14:00'},baggage:20,carryOn:'5 кг'};
+ const variants=[{forward:[flight],backward:[flight],price:120000},{forward:[flight],backward:[{...flight,baggage:null}],price:133500}];
+ const api=w.AnyTourFlightPickerV18;
+ host.innerHTML=api.render({tour:{price:120000},variants},'0',{esc:String,text:String,money:String,price:(_,v)=>v.price,legHTML:()=>'',fuelText:()=>''});
+ api.bind(host,String);
+ const sort=host.querySelector('[data-flight-sort]'),chosen=host.querySelector('input[name="flight-pair"][value="1"]');
+ sort.value='price';sort.dispatchEvent(new w.Event('change'));chosen.click();
+ assert.equal(chosen.checked,true);
+ assert.deepEqual([...host.querySelectorAll('.flight-price strong')].map(e=>e.textContent),['120000','133500']);
+ assert.deepEqual([...host.querySelectorAll('[data-flight-difference]')].map(e=>e.textContent),['','']);
+ dom.window.close();
+}
 const hash=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const actual=records(source),digest=hash(actual),i=process.argv.indexOf('--compare'),baseline=i>=0?fs.readFileSync(process.argv[i+1],'utf8'):null;
 assert.equal(digest,'cce0ebb624018ad312c58418e380350e967630801ae91454c82eb0ba68de718c','pinned original bind behavior');

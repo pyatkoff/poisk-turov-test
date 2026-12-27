@@ -3,7 +3,9 @@ const assert=require('node:assert/strict'),fs=require('fs'),vm=require('vm'),cry
 const source=fs.readFileSync(__dirname+'/../v2/visual-search/hotel-details-v1.js','utf8');
 function anexAdditionalOwner(appSource){
  const start=appSource.indexOf('function anexAdditionalUnconfirmed('),end=appSource.indexOf('function rememberAndromedaFlightChoice(',start);
- assert(start>=0&&end>start,'actual ANEX unconfirmed helper boundaries');return appSource.slice(start,end)+appSource.slice(appSource.indexOf('function retainedSelectionPrice('),appSource.indexOf('function tourvisorFlightUncertain('));
+ assert(start>=0&&end>start,'actual ANEX unconfirmed helper boundaries');return appSource.slice(start,end)
+  +appSource.slice(appSource.indexOf('function messengerContactOnly('),appSource.indexOf('function messengerReviewFixture('))
+  +appSource.slice(appSource.indexOf('function retainedSelectionPrice('),appSource.indexOf('function tourvisorFlightUncertain('));
 }
 function verifyInfantChargeStatus(appSource,hotelSource){
  const start=appSource.indexOf('const cachedPriceNote='),end=appSource.indexOf('// Meal identities',start);
@@ -25,7 +27,7 @@ function verifyInfantChargeStatus(appSource,hotelSource){
  assert.match(html,/<strong>100000 ₽<\/strong>/);assert.equal(listing.raw.infantCharge.amount,null);assert.equal(listing.total,100000);
  const footerStart=appSource.indexOf('function syncHotelOfferSelection('),footerEnd=appSource.indexOf('function observeHotelRoomChoices(',footerStart);
  const nodes={'#hotel-detail-min':{},'#hotel-detail-price-status':{},'#hotel-detail-offers':{dataset:{}}};
- const f={...helpers,hotelOfferCheckActive:()=>false,hotels:[{id:1}],hotelOffers:()=>[listing],hotelOfferDraft:{hotelId:1,key:listing.key},selectedOffer:null,
+ const f={...helpers,window:{},hotelOfferCheckActive:()=>false,hotels:[{id:1}],hotelOffers:()=>[listing],hotelOfferDraft:{hotelId:1,key:listing.key},selectedOffer:null,
   data:{amount:value=>Number.isFinite(Number(value))&&Number(value)>0?Number(value):null},state:{search:{}},searchKey:()=>'',needsRefresh:()=>true,$:s=>nodes[s],$$:()=>[],mealLabel:o=>o.meal};
  vm.createContext(f);vm.runInContext(anexAdditionalOwner(appSource)+appSource.slice(footerStart,footerEnd),f);f.syncHotelOfferSelection(1);
  assert.match(nodes['#hotel-detail-price-status'].textContent,/доплата за младенца уточняется/i);
@@ -214,6 +216,21 @@ function verifyRoomPriceStatus(appSource,hotelSource){
  const row=o=>rowContext.roomOfferChoiceHTML(o);
  const rowNote=html=>html.match(/<small class="room-offer-price-status">([^<]+)<\/small>/)?.[1];
  assert.equal(rowNote(row(listing)),snapshot,'room choice retains the listing source/status');
+ const actionOf=()=>new JSDOM(row(listing)).window.document.querySelector('[data-action="select-hotel-offer"]');
+ const chosen=context.hotelOfferDraft;
+ context.hotelOfferDraft=null;
+ const liveAction=actionOf();
+ assert.equal(liveAction.textContent,'Проверить цену');
+ assert.match(liveAction.getAttribute('aria-label'),/^Проверить цену: Standard, BB/);
+ context.data={scenario:'snapshot'};
+ const archiveAction=actionOf();
+ assert.equal(archiveAction.textContent,'Смотреть тур');
+ assert.match(archiveAction.getAttribute('aria-label'),/^Смотреть тур: Standard, BB.*99938 ₽/);
+ context.hotelOfferDraft=chosen;
+ const selectedAction=actionOf();
+ assert.equal(selectedAction.getAttribute('aria-pressed'),'true');
+ assert.match(selectedAction.getAttribute('aria-label'),/^Ваш выбранный тур\. Смотреть тур: Standard, BB/);
+ context.data={scenario:'live'};
  context.selectedOffer=retained;
  assert.equal(rowNote(row(listing)),priced,'a matched retained choice keeps selected pair/fuel status');
  context.selectedOffer={...retained,key:'another'};
@@ -234,19 +251,30 @@ function verifyRoomPriceStatus(appSource,hotelSource){
  context.selectedOffer=null;helpers.cardPriceNote=()=>'<unverified>';
  assert.equal(rowNote(row(listing)),'&lt;unverified&gt;','price-note text stays escaped');
  const nodes={'#hotel-detail-min':{},'#hotel-detail-price-status':{},'#hotel-detail-offers':{dataset:{}}};
- const f={hotelOfferCheckActive:()=>false,hotels:[{id:1}],hotelOffers:()=>[listing],hotelOfferDraft:null,selectedOffer:null,state:{search},searchKey:s=>JSON.stringify(s),sameSelectedTourConditions:same,selectedPriceStatus:helpers.selectedPriceStatus,cardPriceNote:()=>snapshot,money:helpers.money,mealLabel:helpers.displayMealLabel,dateText:helpers.dateText,needsRefresh:()=>true,$:s=>nodes[s],$$:()=>[]};
+ const f={window:{},data:{scenario:'snapshot',amount:Number},hotelOfferCheckActive:()=>false,hotels:[{id:1}],hotelOffers:()=>[listing],hotelOfferDraft:null,selectedOffer:null,state:{search},searchKey:s=>JSON.stringify(s),sameSelectedTourConditions:same,selectedPriceStatus:helpers.selectedPriceStatus,cardPriceNote:()=>snapshot,money:helpers.money,mealLabel:helpers.displayMealLabel,dateText:helpers.dateText,needsRefresh:()=>true,$:s=>nodes[s],$$:()=>[]};
  vm.createContext(f);vm.runInContext(anexAdditionalOwner(appSource)+appSource.slice(footerStart,footerEnd),f);
  f.syncHotelOfferSelection(1);
  assert.match(nodes['#hotel-detail-price-status'].textContent,/Снимок · цена требует проверки/,'minimum footer identifies listing price');
  f.hotelOfferDraft={hotelId:1,key:'one'};f.syncHotelOfferSelection(1);
  assert.match(nodes['#hotel-detail-price-status'].textContent,/Снимок · цена требует проверки/,'selected listing footer retains uncertainty');
  assert.equal(nodes['#hotel-detail-min'].textContent,'99938 ₽');
+ assert.equal(nodes['#hotel-detail-offers'].textContent,'Смотреть тур','an archived selection opens details without offering a live check');
+ f.data.scenario='live';
  f.selectedOffer=retained;f.syncHotelOfferSelection(1);
  assert(nodes['#hotel-detail-price-status'].textContent.endsWith(priced),'retained footer preserves the current pair/fuel status');
  assert.equal(nodes['#hotel-detail-min'].textContent,'99938 ₽','annotation cannot add fuel to the amount');
  f.selectedOffer={...retained,search:{...search,origin:'Другой город'}};f.syncHotelOfferSelection(1);
  assert(nodes['#hotel-detail-price-status'].textContent.endsWith(snapshot),'another search cannot lend its verified status');
  assert.equal(nodes['#hotel-detail-offers'].dataset.key,'one','exact offer action stays unchanged');
+ // A checked tour amount must never be supplied as the status fallback.
+ f.hotelOfferCheckActive=()=>true;
+ f.selectedOffer={...retained,hotelFlightPreview:true,total:112000};
+ f.retainedProviderView=()=>null;
+ f.selectedPriceStatus=()=> 'Перелёт уточняется';
+ f.flightDecisionText=(offer,status)=>status;
+ f.syncHotelOfferSelection(1);
+ assert.equal(nodes['#hotel-detail-min'].textContent,'112000 ₽');
+ assert.equal(nodes['#hotel-detail-price-status'].textContent,'Перелёт уточняется');
 }
 verifyRoomPriceStatus(fs.readFileSync(__dirname+'/../v2/visual-search/app.js','utf8'),source);
 console.log('PASS room price status: listing/minimum/selected/current pair/pending/foreign identity/escaping; amounts unchanged');

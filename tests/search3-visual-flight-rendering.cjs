@@ -168,6 +168,20 @@ const output = collect(source);
   assert.match(html,/130000 ₽/);assert.doesNotMatch(html,/\+10000 ₽/);
   assert.equal(owner.priceDifferenceAvailable(offer,incomplete),false);
   assert.equal(owner.priceDifferenceAvailable(offer,first),true);
+  for (const field of ['baggage','carryOn']) {
+    const partial=variant('EX101','EX102',130000,{[field]:null});
+    for (const variants of [[first,partial,second],[partial,first,second]]) {
+      const o={tour:{price:120000},variants};
+      const mixed=owner.render(o,'1',helpers);
+      assert.match(mixed,/130000 ₽/);
+      assert.doesNotMatch(mixed,/\+10000 ₽|Без доплаты/);
+      assert.match(mixed,/\+13500\.5 ₽ к туру/);
+      assert.deepEqual(variants.map(v=>owner.priceDifferenceAvailable(o,v)),[false,false,true]);
+    }
+    const explicit=variant('EX101','EX102',130000,{[field]:field==='baggage'?30:'10 кг'});
+    assert.match(compare(first,explicit)[1],/\+10000 ₽ к туру/,'known different allowances can explain the choice');
+  }
+
 
 }
 {

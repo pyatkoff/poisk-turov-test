@@ -62,7 +62,8 @@ function render(o, selected, helpers) {
     const selectedPrice = selectedVariant ? price(o.tour, selectedVariant) : null;
     // Group only the facts visible before opening details. Reuse the route markup
     // and the original price call, retaining each supplier index and price.
-    const groups = new Map();
+    const groups = new Map(), faresByFlight = new Map();
+    const {allowanceValue} = window.AnyTourFlightPickerV18;
     const choices = o.variants.map(v => {
       const total = price(o.tour, v), routes = pairRoutes(v, helpers);
       const baggage = comparisonBaggage(v), carryOn = 'Ручная кладь: ' + pairAllowance(v, 'carryOn');
@@ -74,13 +75,25 @@ function render(o, selected, helpers) {
         if (!group.has(numberKey)) group.set(numberKey, new Set());
         group.get(numberKey).add(total);
       }
-      return {v,total,routes,baggage,carryOn,group,numbers,numberKey};
+      // A missing allowance must not be interpreted as a different fare.
+      // Compare the same physical pair even when the displayed bag labels differ.
+      let fares;
+      if (numbers) {
+        const flightKey = JSON.stringify([routes,numberKey]);
+        if (!faresByFlight.has(flightKey)) faresByFlight.set(flightKey,{total,varies:false,partial:false});
+        fares = faresByFlight.get(flightKey);
+        fares.varies ||= fares.total !== total;
+        fares.partial ||= [v.forward,v.backward].some(legs => legs.some(leg =>
+          allowanceValue(leg,'baggage') === 'уточняется' || allowanceValue(leg,'carryOn') === 'уточняется'));
+      }
+      return {v,total,routes,baggage,carryOn,group,numbers,numberKey,fares};
     });
     // A total is still actionable when the operator has not explained why two
     // indistinguishable fares differ. Never infer a surcharge from that alone.
     const hidden = new WeakSet();
-    for (const {v,total,group,numbers,numberKey} of choices) {
-      if (total > 0 && (!numbers || group.get(numberKey)?.size > 1 || helpers.tourvisorFlightUncertain?.(o,v))) hidden.add(v);
+    for (const {v,total,group,numbers,numberKey,fares} of choices) {
+      const unclearFare = group.get(numberKey)?.size > 1 || (fares?.varies && fares.partial);
+      if (total > 0 && (!numbers || unclearFare || helpers.tourvisorFlightUncertain?.(o,v))) hidden.add(v);
     }
     hiddenDifferences.set(o.variants, hidden);
     const selectedTotal = priceDifferenceAvailable(o, selectedVariant) ? selectedPrice : null;

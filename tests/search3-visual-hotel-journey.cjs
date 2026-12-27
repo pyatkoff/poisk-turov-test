@@ -121,6 +121,10 @@ async function verifyChoiceComposition(){
  const sync=()=>c.syncHotelOfferSelection(1,[listing]),button=nodes['#hotel-detail-offers'],status=nodes['#hotel-detail-price-status'];
  sync();assert.equal(panel.hidden,true);assert.equal(label.hidden,false);assert.strictEqual(choice.parentElement,label,'same selected toggle stays visible as the ordinary return anchor');assert.equal(button.textContent,'Проверить тур');assert.equal(status.textContent,'Цена из выдачи · требует проверки');assert.equal(status.textContent.includes(listing.room),false,'row facts are not duplicated in the price status');
  c.selectedOffer={...listing,tour:{price:198600},quoteListingTotal:198600};sync();assert.equal(button.textContent,'Продолжить');assert.equal(status.textContent,'Цена предложения · перелёт уточняется');
+ c.window.V2_CONFIG={search3ContactMode:'messenger-only'};sync();
+ assert.equal(button.textContent,'Выбрать способ связи');assert.equal(button.dataset.action,'continue-hotel-offer');assert.equal(button.dataset.key,listing.key);
+ c.data.scenario='snapshot';sync();assert.equal(button.textContent,'Смотреть тур');
+ delete c.data.scenario;delete c.window.V2_CONFIG;
  c.selectedOffer={...c.selectedOffer,hotelFlightPreview:true,pricePending:true};sync();assert.equal(button.disabled,true);assert.equal(nodes['#hotel-detail-min'].textContent,'Цена уточняется');assert.match(status.textContent,/Цена выбранной пары не передана/);
  c.selectedOffer={...listing,quoteError:'expired',quoteErrorTerminal:true};sync();assert.equal(button.disabled,false);assert.equal(button.textContent,'К результатам');assert.equal(button.dataset.action,'close-modal');assert.equal(button.dataset.key,undefined,'terminal recovery cannot replay the quote');
  c.selectedOffer={...listing,quoteError:'temporary'};sync();assert.equal(button.disabled,false);assert.equal(button.textContent,'Повторить проверку');assert.equal(button.dataset.action,'continue-hotel-offer');assert.equal(button.dataset.key,listing.key,'a temporary failure retains its explicit retry');

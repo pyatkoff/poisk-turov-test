@@ -78,8 +78,8 @@ const editResultSearch=async(page,width)=>{
 };
 const localCivilDateJourney=async(browser,origin,base,evidence)=>{
  const records=[],instant=Date.parse('2026-10-18T22:30:00Z');
- for(const width of [390,1280]){
-  const transport=fixture(),errors=[],forbidden=[],context=await browser.newContext({viewport:{width,height:900},timezoneId:'Europe/Kaliningrad'}),page=await context.newPage();page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
+ for(const [width,height] of [[390,900],[568,320],[1280,900]]){
+  const transport=fixture(),errors=[],forbidden=[],context=await browser.newContext({viewport:{width,height},hasTouch:width===568,timezoneId:'Europe/Kaliningrad'}),page=await context.newPage();page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
   try{
    await page.addInitScript(instant=>{const NativeDate=Date;window.Date=class extends NativeDate{constructor(...args){super(...(args.length?args:[instant]));}static now(){return instant;}};},instant);
    await page.route('**/*',async route=>{
@@ -88,6 +88,9 @@ const localCivilDateJourney=async(browser,origin,base,evidence)=>{
    const initial=await page.evaluate(()=>({from:window.AnyTourPrototypeData.initialSearch.from,to:window.AnyTourPrototypeData.initialSearch.to,localDay:new Date().getDate(),localHour:new Date().getHours()}));assert.deepEqual(initial,{from:'2026-11-02',to:'2026-11-08',localDay:19,localHour:0});
    const label=await page.locator('#dates-label').textContent(),url=page.url();assert.match(label,/2–8 ноября/);
    assert.equal(await page.locator('#results.results-pristine .results-heading').isVisible(),false,'one initial instruction remains instead of repeating the search prompt');
+   const routeLabels=await page.locator('#departure-button .field-label,#country .field-label').evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().top));
+   assert.equal(routeLabels.length,2);
+   assert(Math.abs(routeLabels[0]-routeLabels[1])<=1,'both route labels stay level when the destination has a second line');
    if(width===390){
     assert(await page.locator('#quick-stars [data-value="4"]').isVisible());
     assert(await page.locator('#quick-meal').isVisible());
@@ -103,14 +106,32 @@ const localCivilDateJourney=async(browser,origin,base,evidence)=>{
    }
    await page.screenshot({path:path.join(evidence,`local-civil-date-form-${width}.png`)});
    await page.locator('#search-form [data-action="dates"]').click();await page.locator('#date-calendar').waitFor();if(width>760)await page.locator('[data-action="month-prev"]').click();
-   const previous=page.locator('#date-calendar [data-date="2026-10-19"]'),minimum=page.locator('#date-calendar [data-date="2026-10-20"]');assert.equal(await previous.isDisabled(),true,'the local current day remains outside the tomorrow-based calendar');assert.equal(await minimum.isEnabled(),true,'the local next day is the first available departure');await minimum.scrollIntoViewIfNeeded();
+   const previous=page.locator('#date-calendar [data-date="2026-10-19"]'),minimum=page.locator('#date-calendar [data-date="2026-10-20"]');assert.equal(await previous.isDisabled(),true,'the local current day remains outside the tomorrow-based calendar');assert.equal(await minimum.isEnabled(),true,'the local next day is the first available departure');
+   if(width!==568)await minimum.scrollIntoViewIfNeeded();
    assert.match(await page.locator('.date-source').innerText(),/Цены из прошлых поисков · уточняются/,'saved calendar prices are explicitly distinguished from a current calculation');
    assert.equal(await page.locator('#modal').evaluate(el=>el.scrollWidth>el.clientWidth+1),false);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await page.screenshot({path:path.join(evidence,`local-civil-date-calendar-${width}.png`)});
+   const tapRange=async()=>{
+    const day=value=>page.locator('#date-calendar [data-date="2026-11-'+value+'"]');
+    const reachable=await day('03').evaluate(el=>{
+     const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+     return r.width>=44&&r.height>=44&&el.contains(hit);
+    });
+    assert(reachable,'the short landscape calendar exposes November 3 without scrolling through a pinned header');
+    await day('03').tap();await day('05').tap();
+    assert.match(await page.locator('[data-action="apply-dates"]').textContent(),/3–5 ноября/);
+   };
+   if(width===568)await tapRange();
    await page.locator('[data-action="close-modal"]').click();assert.equal(await page.locator('#dates-label').textContent(),label);assert.equal(page.url(),url,'inspecting/cancelling the calendar preserves the current URL');
-   const operations=transport.calls.filter(call=>/^(search(?:_.*)?|continue|tour|flights|quote(?:_.*)?|offer|lead(?:_.*)?)$/.test(call.action)||/api-anex-|api-andromeda-|quote|lead/.test(call.url));assert.deepEqual(operations,[],'default dates/calendar never submit a supplier search, quote, offer or lead operation');assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);records.push({width,timezone:'Europe/Kaliningrad',instant:'2026-10-18T22:30:00Z',initial,minimum:'2026-10-20',calendar_cancel_preserved:true,search_submits:0,quote_calls:0,supplier_HTTP:0,real_leads:0,physicalSafari:false});
+   if(width===568){
+    await page.waitForFunction(()=>history.scrollRestoration==='auto');
+    await page.locator('#search-form [data-action="dates"]').tap();await tapRange();
+    await page.locator('[data-action="apply-dates"]').tap();
+    assert.match(await page.locator('#dates-label').textContent(),/3–5 ноября/);
+   }
+   const operations=transport.calls.filter(call=>/^(search(?:_.*)?|continue|tour|flights|quote(?:_.*)?|offer|lead(?:_.*)?)$/.test(call.action)||/api-anex-|api-andromeda-|quote|lead/.test(call.url));assert.deepEqual(operations,[],'default dates/calendar never submit a supplier search, quote, offer or lead operation');assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);records.push({width,height,timezone:'Europe/Kaliningrad',instant:'2026-10-18T22:30:00Z',initial,minimum:'2026-10-20',calendar_cancel_preserved:true,search_submits:0,quote_calls:0,supplier_HTTP:0,real_leads:0,physicalSafari:false});
   }finally{await context.close();}
  }
- fs.writeFileSync(path.join(evidence,'local-civil-date.json'),JSON.stringify({records,fictional_catalogues:true,supplier_HTTP:0,real_leads:0},null,2));console.log('PASS compiled local civil dates: midnight Kaliningrad390/1280 defaults, tomorrow boundary and calendar Cancel; no search submit/quote');
+ fs.writeFileSync(path.join(evidence,'local-civil-date.json'),JSON.stringify({records,fictional_catalogues:true,supplier_HTTP:0,real_leads:0},null,2));console.log('PASS compiled local civil dates: midnight Kaliningrad390/1280 defaults, tomorrow boundary, landscape568x320 tap range, Cancel and Apply; no search submit/quote');
 };
 const resultFilterViewportJourney=async(browser,origin,base,evidence)=>{
  const transport=fixture(),errors=[],forbidden=[],context=await browser.newContext({viewport:{width:390,height:900}}),page=await context.newPage(),records=[];transport.state.wideFacets=true;page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
@@ -2013,7 +2034,8 @@ const inlineContactFlightReturn=async(browser,origin,base,evidence)=>{
      await bottom.locator('[data-action="calendar"]').click();
      await page.locator('#date-calendar').waitFor();
      await page.locator('#modal .modal-header [data-action="close-modal"]').click();
-     await page.locator('#modal[open]').waitFor({state:'hidden'});
+     // The first frame after closing restores the saved position. Scroll once that return has finished.
+     await page.waitForFunction(()=>!document.querySelector('#modal').open&&history.scrollRestoration==='auto');
      await page.evaluate(y=>scrollTo({top:y,behavior:'instant'}),scrollStart);
      await bottom.waitFor({state:'hidden'});
      await edit.click();
@@ -2136,6 +2158,14 @@ const tvCardRoomsJourney=async(browser,origin,base,evidence)=>{
    assert.equal(await list.count(),1);assert.match(await list.textContent(),/Туры списком \(2\)/);
    const cardEntry=await hotelCard.evaluate(el=>({horizontalOverflow:el.scrollWidth>el.clientWidth+1,actions:[...el.querySelectorAll('.hotel-price .primary,.card-all-offers')].map(b=>({text:b.textContent.trim(),action:b.dataset.action,key:b.dataset.key||null,height:b.getBoundingClientRect().height,width:b.getBoundingClientRect().width}))}));
    assert.equal(cardEntry.horizontalOverflow,false);assert(cardEntry.actions.every(b=>b.height>=43.5),'primary and subordinate entry retain ordinary pointer targets');assert.equal(cardEntry.actions[0].key,key);
+   const placement=await hotelCard.evaluate(el=>{
+    const rect=selector=>el.querySelector(selector).getBoundingClientRect();
+    const primary=rect('.hotel-price .primary'),secondary=rect('.card-all-offers'),room=rect('.card-minimum-offer');
+    return {aligned:Math.abs(primary.left-secondary.left)<=1&&Math.abs(primary.width-secondary.width)<=1,
+     listAfterDetails:secondary.top>=room.bottom-1,listAfterPrice:secondary.top>=primary.bottom-1};
+   });
+   assert(placement.listAfterPrice,'the list action is below the representative price');
+   assert(width<=760?placement.listAfterDetails:placement.aligned,'mobile keeps room details together and desktop groups the two actions');
    await hotelCard.scrollIntoViewIfNeeded();await page.screenshot({path:path.join(evidence,'tv-card-card-'+tag+'.png')});
    await list.click();await page.locator('#all-offers-list [data-action="offer"][data-key="'+key+'"]').waitFor();
    assert.equal(quoteCalls(),0);assert.equal(flightCalls(),0,'opening the list does not request flights');
@@ -2711,6 +2741,13 @@ const terminalHotelRecovery=async(browser,origin,base,evidence)=>{
     assert.match((await page.locator('#detail-total').textContent()).replace(/\s/g,''),/120000/);
     const fuelMessage=flightChoice?/Без доплаты по сбору/:/Разбивка по сборам не указана/;
     assert.match(await page.locator('.tour-fuel-disclosure').textContent(),fuelMessage,'pair fuel keeps explicit zero distinct from unknown');
+    if(flightChoice){
+     const priceHierarchy=await page.locator('#modal-footer').evaluate(footer=>{
+      const size=selector=>parseFloat(getComputedStyle(footer.querySelector(selector)).fontSize);
+      return {price:size('#detail-total'),fee:size('.tour-fuel-disclosure summary strong')};
+     });
+     assert(priceHierarchy.price>priceHierarchy.fee,'fuel terms must be visually subordinate to the selected total');
+    }
     await page.locator('[data-action="confirm-tour"]').click();
     assert.match(await page.locator('.tour-fuel-disclosure').textContent(),fuelMessage,'application retains the fuel evidence state');
     assert.match((await page.locator('#modal-footer').textContent()).replace(/\s/g,''),/120000/,'fuel validation does not change the offered total');
