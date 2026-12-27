@@ -1,0 +1,36 @@
+name: Hotel offer single READY reader
+on:
+  pull_request:
+    paths:
+      - 'v2/data/hotel-offers-ready-single-v1.php'
+      - 'v2/data/hotel-offers-ready-single-read-v1.php'
+      - 'v2/data/hotel-offers-ready-v2.php'
+      - 'v2/data/hotel-offers-core-v1.php'
+      - 'tests/hotel_offers_ready_projection_test.php'
+      - 'tests/hotel_offers_ready_single_test.php'
+      - '.github/workflows/hotel-offers-ready-single.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'v2/data/hotel-offers-ready-single-v1.php'
+      - 'v2/data/hotel-offers-ready-single-read-v1.php'
+      - 'v2/data/hotel-offers-ready-v2.php'
+      - 'v2/data/hotel-offers-core-v1.php'
+      - 'tests/hotel_offers_ready_projection_test.php'
+      - 'tests/hotel_offers_ready_single_test.php'
+      - '.github/workflows/hotel-offers-ready-single.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Validate isolated single READY reader
+        run: |
+          php -l v2/data/hotel-offers-ready-single-v1.php
+          php -l v2/data/hotel-offers-ready-single-read-v1.php
+          php -r 'if (!in_array("sqlite", PDO::getAvailableDrivers(), true)) exit(1);'
+          php tests/hotel_offers_ready_single_test.php
