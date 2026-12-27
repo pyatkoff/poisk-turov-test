@@ -429,6 +429,12 @@ const server=http.createServer((req,res)=>{
    assert.equal(realCardScan.length,24,'real retained snapshot has its first24 cards');assert.equal(realCardScan[0].id,'3678');assert.match(realCardScan[0].total,/96.*953/);for(const card of realCardScan){assert.equal(card.infoEntries,1,'hotel name is the sole information entry');assert.equal(card.footerPresent,!!card.variants,'only the list action needs a footer');assert(card.key&&card.title&&card.geography&&card.trip&&card.room&&card.operator);assert(card.profile.height>=43.5);if(width<=760){assert(card.summary.width>=card.card.width-42,'real long-name summary uses the full mobile inner width');assert.equal(card.footerVisible,!!card.variants);if(card.variants)assert(card.variants.width>=card.card.width-42);}}
    await page.locator('#hotel-2611 [data-operator="LOTI"] img').waitFor({state:'visible'});await page.waitForFunction(()=>document.querySelector('#hotel-2611 [data-operator="LOTI"] img').naturalWidth>0);assert.match(await page.locator('#hotel-2611 [data-operator="LOTI"] img').getAttribute('src'),/assets\/operators\/loti\.png$/);
    fs.writeFileSync(path.join(evidence,'snapshot-real-card-scan-'+width+'.json'),JSON.stringify({width,scenario:'snapshot23Sep2026; Moscow/Turkey1–7Oct/7nights/2adults; historical offers',cards:realCardScan,supplier_requests:0,real_leads:0,physicalSafari:false},null,2));await shot('snapshot-real-results');assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);
+   const badge=page.locator('#hotel-2611 [data-operator="LOTI"]');
+   await badge.locator('img').dispatchEvent('error');
+   assert.equal((await badge.innerText()).trim(),'LOTI');
+   assert.equal(await badge.locator('img').count(),0);
+   assert.equal(await badge.getAttribute('aria-label'),'Туроператор: LOTI');
+   assert.equal(await badge.getAttribute('data-action'),'operator-info');
    if(width===430||width===1280){
     const options=page.locator('#filters .star-options');
     const category=value=>options.locator('[data-action="star"][data-value="'+value+'"]');

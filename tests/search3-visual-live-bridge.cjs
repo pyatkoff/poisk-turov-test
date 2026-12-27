@@ -87,6 +87,9 @@ function approvedPriceOriginRegressions(){
  assert.match(both,/С выбранной парой 196700/);
  assert.match(footer({}),/Этот тур в поиске 186400 · После проверки 195400/);
  assert.doesNotMatch(footer({}),/10300|дороже|дешевле/,'a reprice and a flight change are not a single surcharge');
+ const checkedRuble=footer({quoteListingTotal:100348,tour:{price:100349},total:100349});
+ assert.match(checkedRuble,/Этот тур в поиске 100348/);
+ assert.doesNotMatch(checkedRuble,/дороже|дешевле|доплат|[+]1\b/,'a checked price change is not a flight surcharge');
  assert.match(footer({total:186400}),/После проверки 195400/);
  assert.doesNotMatch(footer({total:186400}),/На 0/);
  const noCheckedPrice={tour:null,total:186400};

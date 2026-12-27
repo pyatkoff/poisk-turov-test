@@ -1545,30 +1545,30 @@ dialog.hotel-details-dialog #modal-footer{display:grid;grid-template-columns:min
  .applied-extras{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));overflow:visible;scroll-snap-type:none;gap:6px}
  .applied-extras button{width:100%;max-width:none;min-width:0;min-height:44px;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;font-size:14px}
  .applied-extras button:last-child{margin-left:0;background:var(--soft-blue);border-color:#cdd6f8;font-weight:600}
-.offers-dialog:not(.tour-comparison-dialog) #modal-body{display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:start;gap:8px}
+}
 
-.offers-dialog:not(.tour-comparison-dialog) .offer-list-context,
- .offers-dialog:not(.tour-comparison-dialog) #offer-comparison-dates,
- .offers-dialog:not(.tour-comparison-dialog) #offer-local-selected,
- .offers-dialog:not(.tour-comparison-dialog) .offer-reset,
- .offers-dialog:not(.tour-comparison-dialog) #all-offers-list{grid-column:1/-1}
-
-.offers-dialog:not(.tour-comparison-dialog) .offer-list-context{margin-bottom:0}
-
-.offers-dialog:not(.tour-comparison-dialog) .offer-filter-disclosure{grid-column:1;grid-row:2;min-width:0}
-
-.offers-dialog:not(.tour-comparison-dialog) .offer-filter-disclosure>summary{padding-inline:0;white-space:normal}
-
-.offers-dialog:not(.tour-comparison-dialog) .offer-list-toolbar{grid-column:2;grid-row:2;gap:8px;margin:0;min-height:44px}
-
-.offers-dialog:not(.tour-comparison-dialog) #offer-count{font-size:.8125rem;white-space:nowrap}
-
-.offers-dialog:not(.tour-comparison-dialog) .offer-filter-disclosure[open]{grid-column:1/-1}
-
-.offers-dialog:not(.tour-comparison-dialog) .offer-filter-disclosure[open]~.offer-list-toolbar{grid-column:1/-1;grid-row:3}
-
-.offers-dialog #all-offers-list{gap:8px}
-
+/* The itinerary precedes the controls, whether or not a step indicator is present. */
+.offers-dialog:not(.tour-comparison-dialog) #modal-body{display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:start;gap:6px 8px}
+.offers-dialog:not(.tour-comparison-dialog) #modal-body>:not(.offer-filter-disclosure,.offer-list-toolbar){grid-column:1/-1;min-width:0}
+.offers-dialog .selection-steps{margin-bottom:6px}
+.offers-dialog .offer-list-context{margin-bottom:0}
+.offers-dialog .offer-filter-disclosure{grid-column:1;min-width:0}
+.offers-dialog .offer-filter-disclosure>summary{padding-inline:0;white-space:normal}
+.offers-dialog .offer-list-toolbar{grid-column:2;gap:8px;margin:0;min-height:44px}
+.offers-dialog #offer-count{white-space:nowrap}
+.offers-dialog .offer-filter-disclosure[open],
+.offers-dialog .offer-filter-disclosure:is([open],[hidden])~.offer-list-toolbar,
+.offers-dialog #offer-local-selected:not([hidden])~.offer-list-toolbar{grid-column:1/-1}
+@media(max-width:760px){
+ .offers-dialog #offer-count{font-size:.875rem}
+ .offers-dialog .selection-steps{grid-template-columns:1.6fr 1fr .85fr}
+ .offers-dialog .offer-list-toolbar:has(#offer-sort-label:not([hidden])){grid-column:1/-1}
+}
+@media(min-width:761px){
+ .offers-dialog .offer-list-context{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px}
+ .offers-dialog .offer-list-context>span{margin:0}
+ .offers-dialog .grouped-offer .offer-price>button.primary{padding-inline:8px}
+ .offers-dialog .offer-price>button.primary svg{display:none}
 }
 
 /* v129: the fixed mobile footer owns the total; the body keeps only price details. */
@@ -1614,7 +1614,7 @@ dialog.hotel-details-dialog #modal-footer{display:grid;grid-template-columns:min
 
 .offers-dialog .offer-flight-details .operator-logo{min-width:0;min-height:44px;max-width:100%;margin:0;padding:4px 0;border:0;background:transparent}
 
-.offers-dialog .offer-flight-details .operator-text{flex:0 1 auto;justify-content:flex-start;white-space:normal;word-break:normal;overflow-wrap:break-word;text-align:left;font-weight:400;line-height:1.35;color:var(--muted);font-size:.8125rem}
+.offers-dialog .offer-flight-details .operator-text{min-width:44px;flex:0 1 auto;justify-content:flex-start;white-space:normal;word-break:normal;overflow-wrap:break-word;text-align:left;font-weight:400;line-height:1.35;color:var(--muted);font-size:.8125rem}
 @media(min-width:761px) and (max-width:1100px){
  .offers-dialog .grouped-offer{grid-template-columns:196px minmax(0,1fr) 164px}
  .offers-dialog .grouped-offer .offer-flight-details{grid-column:2;grid-row:2}
@@ -1623,17 +1623,16 @@ dialog.hotel-details-dialog #modal-footer{display:grid;grid-template-columns:min
 
 
 @media(max-width:760px){
- .offers-dialog .grouped-offer{padding:10px;gap:4px 10px;grid-template-columns:minmax(0,1fr) auto}
-.offers-dialog .offer-departure{grid-column:1;grid-row:2;display:flex;justify-content:space-between;flex-wrap:wrap}
-
- .offers-dialog .offer-departure>strong{font-size:.9375rem}
- .offers-dialog .grouped-offer .offer-conditions{grid-column:1/-1;grid-row:1}
+ .offers-dialog .grouped-offer{padding:8px 10px 10px;gap:4px 10px;grid-template-columns:minmax(0,1fr) auto}
+ .offers-dialog .grouped-offer .offer-conditions,
  .offers-dialog .grouped-offer .offer-flight-details{display:contents}
-.offers-dialog .offer-flight-details .flight-tag{grid-column:2;grid-row:2;align-self:start}
-
-.offers-dialog .offer-flight-details .operator-logo{grid-column:1/-1;grid-row:3;justify-self:start}
-
-.offers-dialog .offer-flight-details>small{grid-column:1/-1;grid-row:4}
+ .offers-dialog .offer-conditions p:first-child{grid-column:1;grid-row:1;align-self:center;font-weight:600;color:var(--ink)}
+ .offers-dialog .offer-conditions p:last-child{grid-column:1/-1;grid-row:2}
+ .offers-dialog .offer-flight-details .operator-logo{grid-column:2;grid-row:1;justify-self:end;justify-content:flex-end;max-width:108px;text-align:right}
+ .offers-dialog .offer-departure{grid-column:1;grid-row:3;display:flex;justify-content:space-between;flex-wrap:wrap}
+ .offers-dialog .offer-departure>strong{font-size:.9375rem}
+ .offers-dialog .offer-flight-details .flight-tag{grid-column:2;grid-row:3;align-self:start;justify-self:end}
+ .offers-dialog .offer-flight-details>small{grid-column:1/-1;grid-row:4}
 
  .offers-dialog .grouped-offer .offer-price{grid-row:auto;grid-column:1/-1;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;text-align:left;margin:0}
  .offers-dialog .grouped-offer .offer-price>strong{font-size:1.375rem}
@@ -3269,6 +3268,7 @@ body.mobile-bottom-suspended .mobile-bottom:not(:has(:focus-visible)) {visibilit
 .anex-route-details{grid-column:1/-1;min-width:0;margin-top:4px;border-top:1px solid var(--line)}
 .anex-route-details>summary{cursor:pointer;color:var(--brand);min-height:44px;padding:12px 0;font-size:.875rem;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
 .anex-route-details .anex-package-leg{margin-bottom:14px}
+.flight-summary .anex-alternatives{margin-top:8px;max-width:100%;min-height:44px;white-space:normal}
 .flight-summary .anex-price-wait{display:grid;min-width:0;gap:4px;padding-block:12px;line-height:1.45}
 .flight-summary .anex-price-wait strong{color:var(--ink);font-size:1rem}
 .flight-summary .anex-price-wait span{color:var(--muted);font-size:.875rem}

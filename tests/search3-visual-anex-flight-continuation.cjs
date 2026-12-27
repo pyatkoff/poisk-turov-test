@@ -326,6 +326,10 @@ async function solePackagePriceScenario(mode,direct=false){
  let releaseStart,releaseCalc;
  w.fetch=async(url,options={})=>{
   const value=await transport.json(url,options),action=options.body&&JSON.parse(options.body).action;
+  if(action==='quote_start'&&mode==='failed-start'){
+   value.data.status='quote_failed';
+   delete value.data.choices;
+  }
   if(action==='quote_start'&&mode==='late-start')await new Promise(resolve=>releaseStart=resolve);
   if(action==='quote_calculate')await new Promise(resolve=>releaseCalc=resolve);
   return new Response(JSON.stringify(value),{status:200,headers:{'Content-Type':'application/json'}});
@@ -340,6 +344,16 @@ async function solePackagePriceScenario(mode,direct=false){
   await wait(()=>q('#results-summary').textContent.includes('3 варианта')&&q('#search-status').hidden);
   await reopen();click('[data-action="refresh-hotel"]');await wait(()=>q('#modal-body').textContent.includes('ANEX CONCRETE'));
   if(direct){click('[data-action="select-anex-tour"]');assert.equal(q('[data-action="anex-package-quote"]'),null,'primary path skips context-only screen');}else{click('[data-action="refresh-hotel"]');await wait(()=>q('[data-action="anex-package-quote"]'));click('[data-action="anex-package-quote"]');}
+  if(mode==='failed-start'){
+   await wait(()=>q('#anex-package-status[role="alert"]'));
+   assert(!q('[data-action="anex-application-preview"],[data-action="anex-package-calculate"]'));
+   const total=transport.calls.length;
+   click('#modal-body [data-action="all-offers"][data-id="501"]');
+   await wait(()=>q('#all-offers-list .grouped-offer [data-key="tourvisor%3Avisual-tv-101"]'));
+   assert.equal(transport.calls.length,total,'alternatives reuse this hotel without replaying the refusal');
+   assert.equal(count('quote_start'),1);assert.equal(count('quote_calculate'),0);assert.deepEqual(errors,[]);
+   return;
+  }
   if(mode==='late-start'){
    await wait(()=>releaseStart);click('[data-action="close-modal"]');await settle();await reopen();
    releaseStart();await wait(()=>q('[name="anex-package-choice"]'));
@@ -639,6 +653,7 @@ async function compactAnexScenario(width){
  console.log('VISUAL_BOUNDED_REPRICE_JOURNEY_OK ANEX/SAMO A/B/A and cap at five widths, serialized coalescing, global UNKNOWN, late price/application; supplier HTTP 0');
  for(const mode of ['verified','failed','late-start','late-calc'])await soleSamoPriceScenario(mode);
  console.log('VISUAL_SAMO_SOLE_PAIR_JOURNEY_OK verified/failure/late inventory/late total/duplicate/application Back; supplier HTTP 0');
+ await solePackagePriceScenario('failed-start',true);
  for(const mode of ['verified','failed','late-start','late-calc']){await solePackagePriceScenario(mode);await solePackagePriceScenario(mode,true);}
  console.log('VISUAL_ANEX_SOLE_PAIR_PRICE_OK verified/failed/late inventory/late price/history/duplicate; supplier calls 0');
  for(const count of [0,1,2])await expansionEntryScenario(count);

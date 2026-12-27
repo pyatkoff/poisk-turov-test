@@ -3955,6 +3955,15 @@ function anexPairRowHTML(c,i,{brief,expanded,checked,disabled,priceHTML}){
  if(!brief)return `<label class="flight-option anex-pair-option"><div class="flight-option-heading">${heading}</div></label>`;
  return `<div class="flight-option anex-pair-option anex-comparison"><label class="flight-option-heading">${heading}</label><details class="anex-route-details" ${expanded?'open':''}><summary>Все рейсы маршрута</summary>${route}</details></div>`;
 }
+function previousOfferListStep(id){
+ return [...modalHistory].reverse().find(step=>step.type==='all-offers'&&step.route?.id===id);
+}
+function hasAlternativeTour(h,o){
+ // Returning to the list also restores the local refinements, not just the global search.
+ const route=previousOfferListStep(h.id)?.route;
+ return hotelOffers(h,{sort:false}).some(item=>item.key!==o.key&&(!route||offerRefinementFields.every(field=>
+  !route[field]||route[field]===item[field==='departure'?'day':field])));
+}
 function openAnexPackageQuote(o,result,error='',pending=false){
  const h=selectedTourHotel(o);if(!h)return;
  const previous=retainedProviderView(o);
@@ -4008,7 +4017,9 @@ function openAnexPackageQuote(o,result,error='',pending=false){
  const flightStatus=waitingForFlights
   ?'<div id="anex-package-status" class="anex-price-wait" role="status"><strong>ANEX проверяет рейсы и цену тура</strong><span>Ответ может занять около минуты.</span><progress aria-label="Проверка рейсов и цены"></progress></div>'
   :`<p id="anex-package-status" class="${error?'error-text':''}" role="${error?'alert':'status'}">${esc(error||(pending?'Уточняем полную цену тура с выбранным перелётом…':''))}</p>`;
- const flights=(recoverToResults?flightStatus:'')+(verified&&!view?.editing?result.choice.legs.map((leg,i)=>`<p><strong>${i?'Обратно':'Туда'}</strong><br>${anexLegHTML(leg.label)}</p>`).join('')
+ const alternatives=recoverToResults&&!choices.length&&!view?.sealed&&hasAlternativeTour(h,o)
+  ?`<button type="button" class="secondary anex-alternatives" data-action="all-offers" data-id="${h.id}">Другие туры в этом отеле</button>`:'';
+ const flights=(recoverToResults?flightStatus+alternatives:'')+(verified&&!view?.editing?result.choice.legs.map((leg,i)=>`<p><strong>${i?'Обратно':'Туда'}</strong><br>${anexLegHTML(leg.label)}</p>`).join('')
    :choices.length?`${pending||error?'':`<p id="anex-flight-price-status">${esc(priceHint)}</p>`}<fieldset class="flight-options anex-package-options"><legend>Перелёт туда и обратно</legend>${rows.slice(0,3).join('')}${additional}</fieldset>`:'')
    +(recoverToResults?'':flightStatus);
  const content=providerTourBodyHTML(o,h,flights,price,choices.length>0,anexBudgetWarningHTML(price));
@@ -4815,7 +4826,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');
    if(previous)restoreModalStepFocus(previous);rememberUIRoute();
   }else{
    const returning=selectedOffer?.hotelId===id&&['offer','flights','selected-tour','andromeda-flights','andromeda-verified','provider-application','anex-current','anex-additional','anex-quote','anex-application'].includes(modalType);
-   const previous=returning?[...modalHistory].reverse().find(step=>step.type==='all-offers'&&step.route?.id===id):null;
+   const previous=returning?previousOfferListStep(id):null;
    openAllOffers(id,previous?.route||null);
    if(previous){restoreModalStepFocus(previous);rememberUIRoute();}
   }
@@ -5021,7 +5032,25 @@ function setHotelProfilePhotoState(image,state){
  tile.querySelector('.hotel-profile-photo-status span').textContent=state==='failed'?'Фото не загрузилось':'Загружаем фото';
 }
 document.addEventListener('load',event=>{const img=event.target;if(img.tagName!=='IMG'||!img.isConnected||img.naturalWidth<=0)return;setHotelProfilePhotoState(img,'ready');if(img.classList.contains('hotel-image'))updateCardPhotoState(img,()=>showCardPhoto(img));if(img.parentElement?.classList.contains('tour-hero')&&img.hidden){const fallback=img.nextElementSibling;if(fallback?.classList.contains('tour-photo-missing')){img.hidden=false;fallback.hidden=true;}}if(img.parentElement?.classList.contains('card-thumb'))setCardThumbState(img,false);},true);
-document.addEventListener('error',event=>{const img=event.target;if(img.tagName==='IMG'&&img.isConnected)setHotelProfilePhotoState(img,'failed');if(img.tagName==='IMG'&&img.isConnected&&img.parentElement?.classList.contains('tour-hero')){const fallback=img.nextElementSibling;if(fallback?.classList.contains('tour-photo-missing')){img.hidden=true;fallback.hidden=false;}return;}if(img.tagName==='IMG'&&img.classList.contains('destination-hotel-image')){img.hidden=true;return;}if(img.tagName==='IMG'&&img.classList.contains('hotel-image')&&img.isConnected)updateCardPhotoState(img,()=>failCardPhoto(img));if(img.tagName==='IMG'&&img.isConnected&&img.parentElement?.classList.contains('card-thumb'))setCardThumbState(img,true);},true);
+document.addEventListener('error',event=>{
+ const img=event.target;
+ if(img.tagName!=='IMG'||!img.isConnected)return;
+ const parent=img.parentElement;
+ if(parent?.classList.contains('operator-logo')&&parent.dataset.operator){
+  parent.classList.add('operator-text');
+  img.replaceWith(parent.dataset.operator);
+  return;
+ }
+ setHotelProfilePhotoState(img,'failed');
+ if(parent?.classList.contains('tour-hero')){
+  const fallback=img.nextElementSibling;
+  if(fallback?.classList.contains('tour-photo-missing')){img.hidden=true;fallback.hidden=false;}
+  return;
+ }
+ if(img.classList.contains('destination-hotel-image')){img.hidden=true;return;}
+ if(img.classList.contains('hotel-image'))updateCardPhotoState(img,()=>failCardPhoto(img));
+ if(parent?.classList.contains('card-thumb'))setCardThumbState(img,true);
+},true);
 
 async function switchFixture(value){
  if(window.AnyTourPublicBootstrapV1?.selected)return;
