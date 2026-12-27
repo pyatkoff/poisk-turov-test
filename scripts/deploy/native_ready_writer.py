@@ -10,8 +10,8 @@ import price_ready_relay as relay
 HOME=Path('/var/www/anytoour/data/hotel-price-monitor')
 HOOK=Path(relay.HOOK)
 # exact approved source after paired release; installer updates both pins together
-BUNDLE='ebac0ef69f6ae3b97cb340548751280d6476b6d3f100eef52a4be97d2032bc8e'
-RELAY_SHA='7446053290f5b9995aac5b11889c6183d5a82b1941677d16b374fe2c04df3b71'
+BUNDLE='5fb0e2006aace883125f23b53592cab6a0375a60acf9fff33db325c1e852c778'
+RELAY_SHA='e75f500138ab3b7b64db268f3c9263e1c068ad9a448b9841dc014575b6a6cd5f'
 
 def sha_file(path, limit):
     s=path.lstat();require(stat.S_ISREG(s.st_mode) and not path.is_symlink() and path.resolve()==path and s.st_size<=limit,'NATIVE_FILE_IDENTITY')
@@ -19,23 +19,57 @@ def sha_file(path, limit):
         t=os.fstat(f.fileno());require((s.st_dev,s.st_ino)==(t.st_dev,t.st_ino),'NATIVE_FILE_DRIFT');raw=f.read(limit+1)
     require(len(raw)<=limit,'NATIVE_FILE_SIZE');return hashlib.sha256(raw).hexdigest()
 
+SCOPED_FILES=('.github/workflows/price-ready-independent.yml','scripts/deploy/native_ready_writer.py',
+              'scripts/deploy/price_publication.sh','scripts/deploy/price_publisher_relay.py','scripts/deploy/price_ready_relay.py')
+
 def check_main_source(head, token, fetch=relay.fetch_record):
     require(re.fullmatch(r'[a-f0-9]{40}',head),'NATIVE_MAIN')
-    doc=fetch('poisk-turov-test/contents/scripts/deploy/price_ready_relay.py?ref='+head,('type','encoding','content'),token)
-    require(doc.get('type')=='file' and doc.get('encoding')=='base64','NATIVE_MAIN_RELAY')
-    raw=base64.b64decode(doc['content'],validate=False);require(len(raw)<=65536 and hashlib.sha256(raw).hexdigest()==RELAY_SHA,'NATIVE_MAIN_RELAY')
+    files={}
+    for path in SCOPED_FILES:
+        doc=fetch('poisk-turov-test/contents/'+path+'?ref='+head,('type','encoding','content'),token)
+        require(doc.get('type')=='file' and doc.get('encoding')=='base64','NATIVE_SCOPE_FILE')
+        raw=base64.b64decode(doc['content'],validate=False)
+        require(len(raw)<=262144,'NATIVE_SCOPE_SIZE')
+        files[path]=hashlib.sha256(raw).hexdigest()
+    require(files['scripts/deploy/price_ready_relay.py']==RELAY_SHA and
+            files['scripts/deploy/native_ready_writer.py']==sha_file(Path(__file__),65536),'NATIVE_SCOPE_LOCAL')
+    return files
+
+def scope_digest(files):
+    require(isinstance(files,dict) and sorted(files)==list(SCOPED_FILES) and
+            all(isinstance(v,str) and re.fullmatch(r'[a-f0-9]{64}',v) for v in files.values()),'NATIVE_SCOPE_SHAPE')
+    return hashlib.sha256(json.dumps(files,separators=(',',':'),sort_keys=True).encode()).hexdigest()
+
+def scoped_reader(token, reader, check):
+    first=reader('main',token);head=first['object']['sha'];files=check(head,token);digest=scope_digest(files)
+    require(reader('main',token)['object']['sha']==head,'NATIVE_MAIN_CHANGED')
+    verified={head:files}
+    def read(name):
+        current=reader(name,token)
+        if name!='main':return current
+        sha=current['object']['sha']
+        require(re.fullmatch(r'[a-f0-9]{40}',sha),'NATIVE_MAIN')
+        if sha not in verified:
+            # Fresh authenticated ref and immutable scoped file paths. Never
+            # replace the actual ref with the original one.
+            changed=check(sha,token)
+            require(scope_digest(changed)==digest and changed==files,'NATIVE_SCOPE_CHANGED')
+            require(reader('main',token)['object']['sha']==sha,'NATIVE_MAIN_CHANGED')
+            verified[sha]=changed
+        return {**current,'price_scope':{'kind':'ready-native-scoped-v1','head':sha,'scope_sha256':digest,'bundle':BUNDLE,'files':verified[sha]}}
+    return head,digest,read
 
 def run_pass(token, reader=relay.read_record, check=check_main_source, spawn=subprocess.Popen):
     require(sha_file(Path(relay.__file__),65536)==RELAY_SHA and relay.BUNDLE==BUNDLE,'NATIVE_LOCAL_RELAY')
     require(sha_file(HOOK,2000000)==BUNDLE,'NATIVE_HOOK')
-    head=reader('main',token)['object']['sha'];check(head,token)
-    policy=relay.select_policy(reader('handoff',token),time.time())
+    head,scope,verified_read=scoped_reader(token,reader,check)
+    policy=relay.select_policy(verified_read('handoff'),time.time())
     if policy is None:return {'state':'owner_policy_inactive'}
-    require(reader('main',token)['object']['sha']==head,'NATIVE_MAIN_CHANGED')
+    verified_read('main')
     # No fabricated GITHUB_ACTOR or native collection environment. Arguments
     # are identical to the already installed independent CLI entrypoint.
     env={k:v for k,v in os.environ.items() if k not in ('GH_TOKEN','GITHUB_TOKEN','GH_ENTERPRISE_TOKEN','GITHUB_ENTERPRISE_TOKEN','ANYTOUR_MONITOR_COLLECTION_STARTED_AT','ANYTOUR_MONITOR_COLLECTOR_RUN_ID')}
-    child=spawn(['/usr/bin/php',str(HOOK),'--ready-write',head,policy],env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1)
+    child=spawn(['/usr/bin/php',str(HOOK),'--ready-write-native-scoped',head,policy,scope],env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1)
     result=None;failure=False
     try:
         for line in child.stdout:
@@ -44,7 +78,7 @@ def run_pass(token, reader=relay.read_record, check=check_main_source, spawn=sub
                     name=line.removeprefix(relay.PREFIX).strip();require(name in relay.RECORDS,'NATIVE_AUTHORITY_RESOURCE')
                     # No cache; fresh authenticated authority on each existing
                     # required callback, preserving immediate revocation checks.
-                    value=reader(name,token);child.stdin.write(json.dumps(value,separators=(',',':'))+'\n');child.stdin.flush()
+                    value=verified_read(name);child.stdin.write(json.dumps(value,separators=(',',':'))+'\n');child.stdin.flush()
                 except Exception:
                     failure=True;child.stdin.close();break
             elif line.startswith('MONITOR_POST_FEED_RESULT='):
@@ -58,7 +92,10 @@ def run_pass(token, reader=relay.read_record, check=check_main_source, spawn=sub
     require(result.get('native_receipt_read') is False and result.get('mode')=='independent_ready_publication' and
         all(result.get(k)==0 for k in ('new_posts','supplier_calls','site_writes')),'NATIVE_RESULT_SCOPE')
     if status==2 and result.get('error')=='hook_already_running':return {'state':'writer_or_verifier_busy'}
-    require(status==0 and result.get('ok') is True and result.get('channel_delivery',{}).get('max',{}).get('post_writes')==0,'NATIVE_RESULT_UNVERIFIED')
+    if not (status==0 and result.get('ok') is True and result.get('channel_delivery',{}).get('max',{}).get('post_writes')==0):
+        why=result.get('error')
+        allowed=why if isinstance(why,str) and re.fullmatch(r'[a-z0-9_]{1,60}',why) else 'unknown'
+        e=Refuse('NATIVE_RESULT_UNVERIFIED');e.hook_error=allowed;e.hook_exit=status;raise e
     return summarize_result(result)
 
 def count_result(value):
@@ -108,6 +145,9 @@ def main():
         except Exception as e:
             # Never include arbitrary API errors, response bytes or secrets.
             why=str(e);state={'state':'refused','reason':why if re.fullmatch(r'(APP|NATIVE|READY)_[A-Z_]{1,60}',why) else 'NATIVE_READY_REFUSED','error_class':type(e).__name__ if re.fullmatch(r'[A-Za-z_]{1,60}',type(e).__name__) else 'UnknownError'};code=2
+            hook_error=getattr(e,'hook_error',None);hook_exit=getattr(e,'hook_exit',None)
+            if isinstance(hook_error,str) and re.fullmatch(r'[a-z0-9_]{1,60}',hook_error):state['hook_error']=hook_error
+            if type(hook_exit) is int and -255<=hook_exit<=255:state['hook_exit']=hook_exit
         write_heartbeat({'schema':1,'started_at':start,'finished_at':datetime.now().astimezone().isoformat(),'bundle':BUNDLE,**state});return code
     finally:os.close(fd)
 
