@@ -2199,7 +2199,7 @@ h1,h2,h3,h4{font-weight:650;letter-spacing:-.025em}
 .hotel-section-nav button{border-radius:0;background:transparent;color:var(--muted);padding:14px 0;min-height:48px;box-shadow:none}
 .hotel-section-nav button:hover{background:transparent;color:var(--brand)}
 .hotel-section-nav button[aria-current="location"]{background:transparent;box-shadow:inset 0 -3px 0 var(--brand);color:var(--brand)}
-dialog.hotel-details-dialog:has(.hotel-section-nav [data-target="hotel-rooms-heading"][aria-current="location"]) #modal-footer:has(#hotel-detail-offers:is([data-action="hotel-section"],[data-action="select-hotel-offer"])){display:none}
+dialog.hotel-details-dialog:has(.hotel-section-nav [data-target="hotel-rooms-heading"][aria-current="location"]) #modal-footer:has(#hotel-detail-offers:is([data-action="hotel-section"],[data-action="select-hotel-offer"],[data-unconfirmed])){display:none}
 .hotel-detail-section>h3,.tour-section-heading h3{letter-spacing:-.025em}
 .flight-option,.chosen-flight-pair{border-radius:14px;border-color:var(--line);box-shadow:none}
 .room-overview[open]>summary{background:#edf2ff}
@@ -2987,14 +2987,25 @@ html.quality-text-200 .compact-photo .card-thumbs {flex-basis:auto}
 
 .current-card-selection>.secondary {min-height:48px;white-space:normal;max-width:180px;line-height:1.4;color:#fff;background:var(--accent);border-color:var(--accent)}
 .current-card-selection>.secondary:hover {background:var(--accent-dark);border-color:var(--accent-dark)}
+.current-card-selection[data-unconfirmed] {background:#fff8eb;border-color:#efdbb6}
+.current-card-selection[data-unconfirmed] .card-selection-copy>strong,
+.offers-dialog .grouped-offer.unconfirmed .offer-flight-details small,
+.hotel-room-price [data-unconfirmed]+.room-offer-price-status {color:#824509;font-weight:600}
+.current-card-selection[data-unconfirmed]>.secondary {color:var(--brand);background:white;border-color:#bdcaff}
+.current-card-selection[data-unconfirmed]>.secondary:hover {background:#eef2ff;border-color:var(--brand)}
+.current-card-selection[data-unconfirmed-minimum] {grid-template-columns:minmax(0,1fr) auto;gap:12px;padding-block:10px}
+.current-card-selection[data-unconfirmed-minimum] .card-selection-copy {grid-column:1;display:flex}
+.current-card-selection[data-unconfirmed-minimum] .card-selection-copy>strong {display:grid;grid-template-columns:16px minmax(0,1fr);align-items:start}
+.current-card-selection[data-unconfirmed-minimum] .card-selection-copy>strong>svg {margin-top:2px}
+.current-card-selection[data-unconfirmed-minimum] ~ .hotel-price .fuel-note {display:none}
 
 /* Returning from a tour only replaces the selection strip. The listing stays in the same card. */
 #cards .hotel-price .starting-price>.listing-price-label {display:none}
 #cards .hotel-card>.current-card-selection ~ .hotel-price .starting-price>span:has(+.listing-price-label) {display:none}
 #cards .hotel-card>.current-card-selection ~ .hotel-price .listing-price-label {display:block}
 #cards .hotel-card>.current-card-selection ~ .hotel-price .starting-price>strong {font-size:1.25rem;color:var(--text);white-space:normal;overflow-wrap:anywhere}
-#cards .hotel-card>.current-card-selection ~ .hotel-price>.primary {background:white;color:var(--brand);border:1px solid #bdcaff}
-#cards .hotel-card>.current-card-selection ~ .hotel-price>.primary:hover {background:#eef2ff;border-color:var(--brand)}
+#cards .hotel-card>.current-card-selection:not([data-unconfirmed-minimum]) ~ .hotel-price>.primary {background:white;color:var(--brand);border:1px solid #bdcaff}
+#cards .hotel-card>.current-card-selection:not([data-unconfirmed-minimum]) ~ .hotel-price>.primary:hover {background:#eef2ff;border-color:var(--brand)}
 
 
 .compact-search {position:fixed;z-index:25;top:0;left:0;right:0;background:#fffffff8;backdrop-filter:blur(14px);border-bottom:1px solid var(--line);box-shadow:0 3px 15px #172a8608}

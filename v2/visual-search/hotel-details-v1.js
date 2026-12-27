@@ -186,7 +186,7 @@ function roomOfferChoiceHTML(o,{common={},sharedPriceNote='',priceInfo=roomOffer
  const selected=context.hotelOfferDraft?.hotelId===o.hotelId&&context.hotelOfferDraft?.key===o.key;
  const meal=esc(displayMealLabel(o)),key=esc(o.key),price=priceInfo.pending?'Цена уточняется':money(priceInfo.total);
  const description=esc(roomOfferDescription(o,price));
- const action=roomOfferActionLabel(selected,o);
+ const action=roomOfferActionLabel(selected,o,priceInfo);
  const note=priceInfo.note;
  const facts=[
   !common.dates&&`<div><dt>Даты</dt><dd>${roomOfferDates(o)}</dd></div>`,
@@ -200,11 +200,12 @@ function roomOfferChoiceHTML(o,{common={},sharedPriceNote='',priceInfo=roomOffer
   </div>
   <div class="hotel-room-price" ${selected?'hidden':''}>
    <strong>${price}</strong>${common.party?'':`<small class="room-offer-party">${esc(guestsText(o))}</small>`}
-   <button type="button" class="${selected||o.onlineCheckUnavailable?'secondary':'primary'}" data-action="select-hotel-offer"${o.onlineCheckUnavailable?' data-view-only="true"':''} data-key="${key}" aria-pressed="${selected}" aria-label="${action}: ${description}">${selected?'✓ Ваш выбранный тур':action}</button>
+   <button type="button" class="${selected||priceInfo.unconfirmed||o.onlineCheckUnavailable?'secondary':'primary'}" data-action="select-hotel-offer"${priceInfo.unconfirmed?' data-unconfirmed="true"':''}${o.onlineCheckUnavailable?' data-view-only="true"':''} data-key="${key}" aria-pressed="${selected}" aria-label="${action}: ${description}">${selected&&!priceInfo.unconfirmed?'✓ Ваш выбранный тур':action}</button>
    ${note&&note!==sharedPriceNote?`<small class="room-offer-price-status">${esc(note)}</small>`:''}
   </div></div>`;
 }
-function roomOfferActionLabel(selected,o){
+function roomOfferActionLabel(selected,o,price){
+ if(price.unconfirmed)return 'Подробнее';
  if(o?.onlineCheckUnavailable)return 'Условия тура';
  if(context.data?.scenario!=='snapshot')return 'Проверить цену';
  return selected?'Ваш выбранный тур. Смотреть тур':'Смотреть тур';
@@ -219,6 +220,8 @@ function roomOfferDescription(o,price){
 function roomOfferPrice(listing){
  const current=context.selectedOffer,listingNote=cardPriceNote(listing);
  const price={total:listing.total,note:listingNote,pending:!!listing.pricePending};
+ const unconfirmed=context.unconfirmedAnexQuote?.(listing);
+ if(unconfirmed)return {...price,note:unconfirmed,unconfirmed:true};
  if(listing.onlineCheckUnavailable||!current||current.key!==listing.key||current.raw!==listing.raw||!sameSelectedTourConditions(listing,current)||
   (current.quoteListingTotal||current.total)!==listing.total)return price;
  if(current.pricePending)return {...price,pending:true};
@@ -273,7 +276,7 @@ function syncRoomPrices(cards,offers,roomPrices=roomPriceInventory(offers)){
    if(amount.textContent!==copy)amount.textContent=copy;
    const description=roomOfferDescription(price.offer,copy),details=row.querySelector('[data-action="offer"]'),choose=row.querySelector('[data-action="select-hotel-offer"]');
    if(details.getAttribute('aria-label')!=='Подробности тура: '+description)details.setAttribute('aria-label','Подробности тура: '+description);
-   const label=roomOfferActionLabel(choose.getAttribute('aria-pressed')==='true',price.offer)+': '+description;
+   const label=roomOfferActionLabel(choose.getAttribute('aria-pressed')==='true',price.offer,price)+': '+description;
    if(choose.getAttribute('aria-label')!==label)choose.setAttribute('aria-label',label);
    updatePriceNote(panel,price.note===sharedPriceNote?'':price.note);
   }

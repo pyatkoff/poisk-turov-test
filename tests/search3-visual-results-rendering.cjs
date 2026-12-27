@@ -753,6 +753,7 @@ const {JSDOM}=require('jsdom');
  // Reverse only the display changes for the byte pin. Both render paths below
  // use the current presentation, including its shared-date marker and status.
  const pinnedCard=previousCard
+  .replace(" const unconfirmed=current&&unconfirmedAnexQuote(listing);\n if(unconfirmed)return unconfirmedCardHTML(h,listing,unconfirmed,currentVisible,offers[0]?.key===key);\n","")
   .replace("o.cached?'За '+guestsText(o):","")
   .replaceAll('${esc(displayMealLabel(o))}','${esc(mealLabel(o))}')
   .replace(" const price=current&&retainedSelectionPrice(listing);\n","")
@@ -846,7 +847,17 @@ const {JSDOM}=require('jsdom');
  const direct={...selected,total:121000,quoteListingTotal:121000,provider:'anex',raw:{anexKind:'concrete',anexSessionCurrent:true,selectionEnabled:false}};
  const result={state:'quote_verified',expiresAt:Math.floor(Date.now()/1000)+3600,finalPriceVerified:true,finalPrice:{amount:'135678.90',currency:'RUB'},choice:{choiceRef:'pair',legs:[{},{}]}};
  const quote={type:'anex-quote',offer:direct,choice:'pair',result};
- status.selectedOffer=direct;status.state.search=search;status.sameSelectedTourConditions=(a,b)=>a.key===b.key;
+ vm.runInContext(source.match(/^const searchKey=[^\n]+/m)[0]+'\n'+source.match(/^function sameSelectedTourConditions[^\n]+/m)[0],status);
+ status.selectedOffer=direct;status.state.search=search;
+ const refusal={type:'anex-quote',offer:direct,error:'transport error'};
+ status.retainedProviderView=()=>refusal;
+ assert.equal(status.unconfirmedAnexQuote(direct),'ANEX не подтвердил цену');
+ assert.equal(status.retainedSelectionPrice(direct),null,'a failed check cannot validate the amount');
+ for(const patch of [{pending:true},{result},{sealed:true},{priceExpired:true},{error:''},{type:'anex-current'},
+  {offer:{...direct,total:direct.total+1}},{offer:{...direct,room:'Suite'}},{offer:{...direct,search:{...search,country:'9'}}}]){
+  status.retainedProviderView=()=>({...refusal,...patch});
+  assert.equal(status.unconfirmedAnexQuote(direct),'');
+ }
  status.retainedProviderView=()=>quote;
  const price=status.retainedSelectionPrice(direct);
  assert.equal(price.total,135678.9);

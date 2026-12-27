@@ -345,12 +345,52 @@ async function solePackagePriceScenario(mode,direct=false){
   await reopen();click('[data-action="refresh-hotel"]');await wait(()=>q('#modal-body').textContent.includes('ANEX CONCRETE'));
   if(direct){click('[data-action="select-anex-tour"]');assert.equal(q('[data-action="anex-package-quote"]'),null,'primary path skips context-only screen');}else{click('[data-action="refresh-hotel"]');await wait(()=>q('[data-action="anex-package-quote"]'));click('[data-action="anex-package-quote"]');}
   if(mode==='failed-start'){
-   await wait(()=>q('#anex-package-status[role="alert"]'));
-   assert(!q('[data-action="anex-application-preview"],[data-action="anex-package-calculate"]'));
-   const total=transport.calls.length;
+   const waitForRefusal=async()=>{
+    await wait(()=>q('#anex-package-status[role="alert"]'));
+    assert(!q('[data-action="anex-application-preview"],[data-action="anex-package-calculate"]'));
+   };
+   await waitForRefusal();
+   const total=transport.calls.length,refusal=/ANEX не подтвердил цену/;
+   const tv='#all-offers-list .grouped-offer [data-key="tourvisor%3Avisual-tv-101"]';
+   const details=(status,button)=>{
+    assert.match(status.textContent,refusal);
+    assert.equal(button.textContent.trim(),'Подробнее');
+    assert(!button.disabled);
+   };
    click('#modal-body [data-action="all-offers"][data-id="501"]');
-   await wait(()=>q('#all-offers-list .grouped-offer [data-key="tourvisor%3Avisual-tv-101"]'));
-   assert.equal(transport.calls.length,total,'alternatives reuse this hotel without replaying the refusal');
+   await wait(()=>q(tv));
+   const key=q('#all-offers-list [data-action="offer"][data-key^="anex%3A"]').dataset.key;
+   const checkList=()=>{
+    const row=q(`#all-offers-list .grouped-offer[data-offer-key="${key}"]`);
+    assert(!row.classList.contains('is-selected'),'a refused price is not a confirmed choice');
+    details(row,row.querySelector('[data-action="offer"]'));
+    assert.doesNotMatch(q(tv).closest('.grouped-offer').textContent,refusal);
+   };
+   checkList();
+   click(tv);await settle();assert.doesNotMatch(q('#modal-body').textContent,refusal);
+   click('#modal-back');await wait(()=>q(tv));checkList();
+   click(`#all-offers-list [data-action="offer"][data-key="${key}"]`);await waitForRefusal();
+   click('[data-action="close-modal"]');await settle();
+   const card=q('.current-card-selection[data-unconfirmed]'),cardButton=card.querySelector('[data-card-selection="true"]');
+   assert.equal(card.dataset.selectedKey,key);
+   assert.equal(cardButton.dataset.key,key);
+   assert.equal(card.hasAttribute('data-price-expires'),false);
+   assert.doesNotMatch(card.textContent,/Ваш выбор|Продолжить/);
+   details(card,cardButton);
+   cardButton.click();await waitForRefusal();click('[data-action="close-modal"]');await settle();
+   click('[data-action="hotel-details"][data-id="501"]');
+   const room=`[data-action="select-hotel-offer"][data-key="${key}"]`;
+   await wait(()=>q(room));
+   details(q(room).closest('.room-offer-choice'),q(room));
+   click(room);await waitForRefusal();click('#modal-back');
+   await wait(()=>q(room)?.getAttribute('aria-pressed')==='true');
+   const row=q(room).closest('.room-offer-choice');
+   assert(!row.querySelector('.hotel-room-price').hidden);
+   details(row,q(room));
+   details(q('#hotel-detail-price-status'),q('#hotel-detail-offers'));
+   click('#hotel-detail-offers');await waitForRefusal();
+   assert.equal(transport.calls.length,total,'switching offers, opening the result and returning to the room never replay the refusal');
+   assert.equal(count('offer'),1);
    assert.equal(count('quote_start'),1);assert.equal(count('quote_calculate'),0);assert.deepEqual(errors,[]);
    return;
   }
