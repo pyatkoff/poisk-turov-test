@@ -377,6 +377,16 @@ class BootstrapScopeTest(unittest.TestCase):
             self.assertEqual(list(data), files)
             self.assertEqual([item[0] for item in data.values()], hashes)
 
+    def test_retire_automatic_writers_is_validate_only(self):
+        paths=sorted(scope.RETIRE_AUTOMATIC_WRITERS_RELEASE)
+        result=scope.choose_scope('push',paths)
+        self.assertEqual(result['mode'],'validate-only')
+        self.assertEqual(result['reason'],'retire_automatic_price_writers_only')
+        with self.assertRaises(scope.ScopeError):
+            scope.choose_scope('push',paths+['v2/data/db-v1.php'])
+        with self.assertRaises(scope.ScopeError):
+            scope.choose_scope('push',paths,['.github/workflows/price-ready-independent.yml'])
+
     def test_stable_ready_reader_requires_exact_reviewed_install(self):
         changed = sorted(scope.READY_READER_SPLIT_RELEASE)
         result = scope.choose_scope('push', changed)
@@ -558,3 +568,4 @@ if __name__ == '__main__':
             print('OFFLINE_TRANSPORT_REFUSED: ' + str(error), file=sys.stderr)
             sys.exit(44)
     unittest.main()
+
