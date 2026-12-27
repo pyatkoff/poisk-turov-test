@@ -536,7 +536,7 @@ function top500_single_rows(array $target, array $rows): array
 
 /** Bounded one-shot annual scout pilot. Exact selected sample and dates are
  * approved separately; cannot replace verified full 5–14 night coverage. */
-function top500_scout_key(string $key): bool { return str_starts_with($key,'monthly:scout7:annual-country-20261227-v1:')||str_starts_with($key,'monthly:scout7:annual-reference-20261227-v1:'); }
+function top500_scout_key(string $key): bool { return str_starts_with($key,'monthly:scout7:annual-country-20261227-v1:')||str_starts_with($key,'monthly:scout7:annual-reference-20261227-v1:')||str_starts_with($key,'monthly:scout7:annual-heldout-20261227-v1:'); }
 /** Pure planner for one fixed annual reference sweep. No I/O, supplier calls or writes.
  * The raw catalogue roster defines route membership. A missing/stale reference cohort cannot
  * close ordinary price coverage or exclude another hotel's future search. */
@@ -682,14 +682,31 @@ function top500_reference_read(string $path='/var/www/anytoour/data/hotel-price-
     $f=@fopen($path,'rb');if(!$f)return null;
     try{$s=fstat($f);if(!$s||$s['ino']!==$before['ino']||$s['dev']!==$before['dev'])return null;$raw=stream_get_contents($f,8193);}
     finally{fclose($f);}
-    if(!is_string($raw)||hash('sha256',$raw)!=='364e1c82fefcbfadd1a80598cd119d05bdc6042c62c195daa1c1fdf8aedca743')return null;
+    if(!is_string($raw)||hash('sha256',$raw)!=='0112631aa1b0438a0294122ea8a44e319be843d781faf7bb574d7835ff791585')return null;
     $cfg=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
     return ($cfg['schema']??null)===1&&($cfg['version']??null)==='20261227-v1'&&count($cfg['countries']??[])===15?$cfg:null;
 }
 function top500_reference_attempts(PDO $pdo):array
 {
-    $rows=v2_top500_price_bounded_read($pdo,fn()=>$pdo->query("SELECT a.*,UNIX_TIMESTAMP(a.started_at) started_epoch,UNIX_TIMESTAMP(a.finished_at) finished_epoch FROM tour_matrix_collection_attempts a JOIN (SELECT target_key,MAX(id) id FROM tour_matrix_collection_attempts WHERE target_key LIKE 'monthly:scout7:annual-reference-20261227-v1:%' OR target_key LIKE 'monthly:scout7:annual-country-20261227-v1:%' GROUP BY target_key) recent ON recent.id=a.id LIMIT 301")->fetchAll(PDO::FETCH_ASSOC)?:[]);
+    $rows=v2_top500_price_bounded_read($pdo,fn()=>$pdo->query("SELECT a.*,UNIX_TIMESTAMP(a.started_at) started_epoch,UNIX_TIMESTAMP(a.finished_at) finished_epoch FROM tour_matrix_collection_attempts a JOIN (SELECT target_key,MAX(id) id FROM tour_matrix_collection_attempts WHERE target_key LIKE 'monthly:scout7:annual-reference-20261227-v1:%' OR target_key LIKE 'monthly:scout7:annual-country-20261227-v1:%' OR target_key LIKE 'monthly:scout7:annual-heldout-20261227-v1:%' GROUP BY target_key) recent ON recent.id=a.id LIMIT 301")->fetchAll(PDO::FETCH_ASSOC)?:[]);
     if(!is_array($rows)||count($rows)>300)throw new RuntimeException('reference_ledger_bound');return $rows;
+}
+/** One-shot controlled held-out tests; both matched arms are admitted together
+ * or not at all. No replay once either member has been attempted. */
+function top500_heldout_targets(array $cfg,array $routes,array $attempts,array $retained,string $tomorrow,int $capacity):array
+{
+    $co=price_reference_cohorts($cfg,$routes)['cohorts'];$seen=[];foreach($attempts as $a){$k=$a['target_key']??null;if(is_string($k))$seen[$k]=true;}$out=[];
+    if(count($cfg['heldout']??[])!==3)return [];
+    foreach($cfg['heldout'] as $g){if(count($out)+2>min(6,$capacity))break;$country=$g['country_id']??null;$fav=$g['favorable_date']??null;$ctrl=$g['same_weekday_control']??null;$ids=$g['scope']??null;
+      if(!is_int($country)||!isset($routes[$country],$co[$country])||!is_string($fav)||!is_string($ctrl)||!is_array($ids)||count($ids)!==30||count(array_unique($ids))!==30||array_filter($ids,static fn($i)=>!is_int($i)||$i<1))continue;
+      $f=DateTimeImmutable::createFromFormat('!Y-m-d',$fav);$c=DateTimeImmutable::createFromFormat('!Y-m-d',$ctrl);if(!$f||!$c||$f->format('Y-m-d')!==$fav||$c->format('Y-m-d')!==$ctrl||$f->format('N')!==$c->format('N')||$f->diff($c)->days!==7||min($fav,$ctrl)<$tomorrow||max($fav,$ctrl)>($cfg['end']??''))continue;
+      $set=array_fill_keys($ids,true);if(array_diff_key($set,$routes[$country])||array_intersect_key($set,array_fill_keys($co[$country]['ids'],true)))continue;sort($ids,SORT_NUMERIC);$pair=[];
+      foreach(['fav'=>$fav,'control'=>$ctrl] as $arm=>$date){$key='monthly:scout7:annual-heldout-20261227-v1:'.$country.':'.$arm.':'.$date.':'.substr(hash('sha256',implode(',',$ids)),0,16);if(isset($seen[$key]))continue 2;
+        foreach($retained as $t)if(($t['country_id']??null)===$country&&$t['date_from']<=$date&&$t['date_to']>=$date)continue 3;
+        $t=['criterion'=>'hotel_batch','target_key'=>$key,'month'=>substr($date,0,7),'departure_id'=>1,'country_id'=>$country,'region_id'=>null,'hotel_ids'=>$ids,'date_from'=>$date,'date_to'=>$date,'resume_search_id'=>null,'resume_attempt_id'=>null,'_adaptive_lane'=>'scout_heldout','_scout_arm'=>'cheap30'];$t['_logical_targets']=[$t];$pair[]=$t;
+      }
+      if(count($pair)===2)array_push($out,...$pair);
+    }return $out;
 }
 function top500_reference_insert(array $selected,array $plan,array $catalogue,array $attempts,?array $cfg,int $now,int $budget):array
 {
@@ -699,9 +716,9 @@ function top500_reference_insert(array $selected,array $plan,array $catalogue,ar
     foreach($selected as $i=>$t){if(($t['resume_search_id']??null)!==null)$retained[]=$t;
         elseif(($t['_adaptive_lane']??null)==='breadth')$breadth[]=$i;}
     $today=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0);
-    $capacity=min(18,count($breadth)+max(0,$budget-count($selected)));$r=price_reference_plan($cfg,$routes,$attempts,$today->modify('+1 day')->format('Y-m-d'),$now,$capacity);$wanted=[];
+    $capacity=min(18,count($breadth)+max(0,$budget-count($selected)));$tomorrow=$today->modify('+1 day')->format('Y-m-d');$heldout=top500_heldout_targets($cfg,$routes,$attempts,$retained,$tomorrow,$capacity);$r=price_reference_plan($cfg,$routes,$attempts,$tomorrow,$now,$capacity-count($heldout));$wanted=$heldout;
     foreach($r['targets'] as $t){foreach($retained as $a)if(($a['country_id']??null)===$t['country_id']&&$a['date_from']<=$t['date_to']&&$a['date_to']>=$t['date_from'])continue 2;$wanted[]=$t;}
-    $meta=array_diff_key($r,['targets'=>true])+['admitted'=>count($wanted),'budget'=>$budget,'nights'=>7];
+    $meta=array_diff_key($r,['targets'=>true])+['admitted'=>count($wanted),'heldout_admitted'=>count($heldout),'reference_admitted'=>count($wanted)-count($heldout),'budget'=>$budget,'nights'=>7];
     if(!$wanted)return [$selected,$meta];
     $drop=max(0,count($selected)+count($wanted)-$budget);$rank=[];
     foreach($breadth as $i){$t=$selected[$i];$overlap=0;foreach($wanted as $w)if(($t['country_id']??null)===$w['country_id']&&$t['date_from']<=$w['date_to']&&$t['date_to']>=$w['date_from']){$overlap=1;break;}$rank[]=[$overlap,$i];}
