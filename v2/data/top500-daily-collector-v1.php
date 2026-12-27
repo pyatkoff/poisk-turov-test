@@ -340,10 +340,40 @@ function top500_coverage_pass(array $hotels, array $pages, int $budget, int $res
 /** A bounded exception to batch collection for gaps and a rotating price comparison.
  * Derive every scope from the verified Moscow calendar, including groups still fresh.
  * Keep independent attempts outside monthly coverage and outside the group packer. */
+/** Repeated group requests can omit an individual hotel even on a completed
+ * search. Promote only missing hotels with multiple completed group windows
+ * in the next 42 days and no recent completed single request. No extra budget. */
+function top500_repeated_group_gaps(array $missing,array $attempts,int $now):array {
+    $today=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0);
+    $nearFrom=$today->modify('+1 day')->format('Y-m-d');$nearTo=$today->modify('+42 days')->format('Y-m-d');
+    $groups=$singles=[];
+    foreach($attempts as $a){
+        if((int)($a['departure_id']??0)!==1||($a['criterion']??null)!=='hotel_batch'
+            ||!in_array($a['status']??null,['success','empty'],true)||(int)($a['search_id']??0)<1
+            ||(int)($a['finished_epoch']??0)<$now-36*3600||(int)($a['finished_epoch']??0)>$now
+            ||($a['date_from']??'')>$nearTo||($a['date_to']??'')<$nearFrom)continue;
+        $ids=json_decode((string)($a['hotel_ids_json']??''),true);
+        if(!is_array($ids)||count($ids)<1||count($ids)>30)continue;
+        foreach($ids as $id){if(!is_int($id)||!isset($missing[$id]))continue;
+            if(count($ids)===1)$singles[$id]=true;
+            else $groups[$id][(int)$a['search_id']]=true;
+        }
+    }
+    $out=[];foreach($groups as $id=>$windows)if(count($windows)>=2&&!isset($singles[$id]))$out[$id]=count($windows);
+    return $out;
+}
+function top500_adaptive_single_limit(int $budget,array $groups,array $repeat):int {
+    $base=intdiv($budget,10);if(!$base)return 0;
+    $capacity=max(0,$budget-count($groups));
+    foreach($groups as $t)if(($t['_adaptive_lane']??null)==='breadth'&&($t['resume_search_id']??null)===null)$capacity++;
+    $target=count($repeat)>=2*$base?max($base,min(20,intdiv($budget,5))):$base;
+    return min($target,$capacity);
+}
 function top500_single_targets(array $plan, array $catalogue, array $missing, array $hints,
-    array $attempts, array $groups, int $now, int $budget, bool $resumeOnly=false): array
+    array $attempts, array $groups, int $now, int $budget, bool $resumeOnly=false,bool $adaptive=false): array
 {
-    $limit=intdiv($budget,10);
+    $repeat=$adaptive&&!$resumeOnly?top500_repeated_group_gaps($missing,$attempts,$now):[];
+    $limit=$adaptive&&!$resumeOnly?top500_adaptive_single_limit($budget,$groups,$repeat):intdiv($budget,10);
     if (!$limit || !$catalogue) return [];
     $allowed=array_flip($catalogue);
     $last=$seen=$productive=$standalone=[];
@@ -363,6 +393,7 @@ function top500_single_targets(array $plan, array $catalogue, array $missing, ar
     }
     $best=$ranks=[];
     $anchor=(new DateTimeImmutable($plan['date_from']))->modify('+30 days')->format('Y-m-d');
+    $nearTo=(new DateTimeImmutable($plan['date_from']))->modify('+41 days')->format('Y-m-d');
     foreach ($plan['targets'] as $group) {
         if ($group['departure_id']!==1 || $group['criterion']!=='hotel_batch') continue;
         $from=$group['date_from']; $to=$group['date_to']; $country=$group['country_id'];
@@ -389,7 +420,11 @@ function top500_single_targets(array $plan, array $catalogue, array $missing, ar
                 if ($date>=$from && $date<=$to) $signal=max($signal,$at);
             }
             // Refresh confirmed hits. Rotate completed misses to an untried week.
-            $rank=[$paired,$hit,!$previous,$signal,$full,isset($productive[$group['target_key']]),
+            // A group omission gets an actual single search in an untried near window,
+            // retaining historical date hints and the original paired pilot.
+            if(isset($repeat[$id]))$rank=[$paired,$hit,$from<=$nearTo&&$to>=$plan['date_from'],!$previous,$signal,$full,
+                isset($productive[$group['target_key']]),-(int)str_replace('-','',$from)];
+            else $rank=[$paired,$hit,!$previous,$signal,$full,isset($productive[$group['target_key']]),
                 $from>=$anchor,$from>=$anchor ? -(int)str_replace('-','',$from) : (int)str_replace('-','',$from)];
             if (isset($ranks[$id]) && $ranks[$id]>=$rank) continue;
             $ranks[$id]=$rank;
@@ -404,7 +439,10 @@ function top500_single_targets(array $plan, array $catalogue, array $missing, ar
         $item=[$order,$target];
         if ($target['resume_search_id']!==null) $resume[]=$item;
         elseif ($resumeOnly) continue;
-        elseif (isset($missing[$id])) $gaps[]=$item;
+        elseif (isset($missing[$id])) {
+            if($adaptive)$item[0]=[!$ranks[$id][0],!isset($repeat[$id]),-($repeat[$id]??0),(int)($last[$id]['started_epoch']??0),$id];
+            $gaps[]=$item;
+        }
         elseif ($ranks[$id][1]) $refresh[]=$item;
         else {
             // Advance the comparison across the whole roster, beyond the seven-day attempt log.
@@ -421,8 +459,15 @@ function top500_single_targets(array $plan, array $catalogue, array $missing, ar
 }
 
 /** Never displace a retained group. Start singles early enough to survive the wall-clock cap. */
-function top500_with_singles(array $groups, array $singles, int $budget): array
+function top500_with_singles(array $groups, array $singles, int $budget,bool $adaptive=false): array
 {
+    if($adaptive){
+        // Insert targeted singles only in spare slots or in place of the ordinary
+        // unretained breadth tail. Never evict retained, recovery, depth or monitor.
+        $drop=max(0,count($groups)+count($singles)-$budget);
+        for($i=count($groups)-1;$i>=0&&$drop>0;$i--)if(($groups[$i]['_adaptive_lane']??null)==='breadth'&&($groups[$i]['resume_search_id']??null)===null){array_splice($groups,$i,1);$drop--;}
+        if($drop)$singles=array_slice($singles,0,max(0,count($singles)-$drop));
+    }
     $offset=0;
     foreach ($groups as $group) {
         if ($group['resume_search_id']===null) break;
@@ -628,9 +673,10 @@ try {
     }
     $singles=[];
     if ($singleMode) {
+        $adaptiveSingles=$runtimePrice!==null&&$priceMode==='adaptive';
         $singles=top500_single_targets($plan,$catalogue,$catalogueGaps,$signals??[],$attempts,$passTargets,
-            $now,$budget,$resumeOnly);
-        $passTargets=top500_with_singles($passTargets,$singles,$budget);
+            $now,$budget,$resumeOnly,$adaptiveSingles);
+        $passTargets=top500_with_singles($passTargets,$singles,$budget,$adaptiveSingles);
     }
     $selectedFeedGaps = [];
     if ($feedGaps) {
