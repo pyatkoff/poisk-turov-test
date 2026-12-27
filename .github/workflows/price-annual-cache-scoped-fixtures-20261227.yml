@@ -1,0 +1,473 @@
+name: PRICE isolated cache and scoped authority fixtures
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-annual-cache-scoped-fixtures-20261227.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'a6a27cbeee3144970faab32663b35e9d8d0a5962'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Validate pure PHP functions and bounded cache without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          cat > 'annual-signal-core.php' <<'PRICE_PHP'
+          <?php
+          declare(strict_types=1);
+          /** Pure annual relative-date ranking. Not a publisher or a supplier client. */
+          function annual_signal_median(array $xs):?float{
+           if(!$xs)return null;sort($xs,SORT_NUMERIC);$n=count($xs);return $n%2?(float)$xs[intdiv($n,2)]:((float)$xs[$n/2-1]+(float)$xs[$n/2])/2;
+          }
+          function annual_signal_date(string $s):bool{
+           $d=DateTimeImmutable::createFromFormat('!Y-m-d',$s);return $d!==false&&$d->format('Y-m-d')===$s;
+          }
+          /** Rows must come from exact verified seven-night reference attempts. Compare
+           * only same conditions and one comparable observation-time cohort as of cutoff.
+           * Each hotel has one vote; an abundance of rooms or tours cannot bias a date.
+           * Failed/partial cell rows are excluded by the reader. */
+          function annual_signal_rank(array $rows,int $country,string $anchor,string $end,int $asOf,int $maxAgeSeconds=86400):array{
+           if(!annual_signal_date($anchor)||!annual_signal_date($end)||$end<$anchor||$maxAgeSeconds<1||$maxAgeSeconds>86400||count($rows)>250000)throw new InvalidArgumentException('scope');
+           $series=[];$hotels=[];$seenDates=[];$accepted=0;
+           foreach($rows as $r){
+            $hotel=$r['hotel_id']??null;$region=$r['region_id']??null;$meal=$r['meal_id']??null;$operator=$r['operator_id']??null;$room=$r['room_id']??null;$roomType=$r['room_type']??null;$date=$r['departure_date']??null;$price=$r['price']??null;$observed=$r['observed_epoch']??null;$attempt=$r['attempt_id']??null;
+            if(($r['status']??null)!=='success'||($r['country_id']??null)!==$country||($r['departure_id']??null)!==1||($r['nights']??null)!==7||($r['adults']??null)!==2||($r['children_count']??null)!==0||($r['currency']??null)!=='RUB'||!is_int($hotel)||$hotel<1||!is_int($region)||$region<0||!in_array($meal,[2,3,4,5,7,9],true)||!is_int($operator)||$operator<1||!is_int($room)||$room<0||!is_string($roomType)||trim($roomType)===''||!is_string($date)||!annual_signal_date($date)||$date<$anchor||$date>$end||!is_numeric($price)||!is_finite((float)$price)||(float)$price<=0||!is_int($observed)||$observed>$asOf||$observed<$asOf-$maxAgeSeconds||!is_int($attempt)||$attempt<1)continue;
+            $key=json_encode([$hotel,$region,$meal,$operator,$room,$roomType],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+            // Latest observation wins on each exact date. Within one observation cycle
+            // take the available minimum; do not retain an expired older cheaper offer.
+            $old=$series[$key][$date]??null;
+            if($old===null||$observed>$old['observed']||($observed===$old['observed']&&(float)$price<$old['price']))$series[$key][$date]=['price'=>(float)$price,'observed'=>$observed,'attempt'=>$attempt];
+            ++$accepted;$hotels[$hotel]=true;$seenDates[$date]=true;
+           }
+           $groups=['country'=>[$country=>[]],'region'=>[],'operator'=>[]];$comparable=0;
+           foreach($series as $key=>$dates){
+            if(count($dates)<4)continue; // at least three other dates for each baseline
+            [$hotel,$region,$meal,$operator]=json_decode($key,true,8,JSON_THROW_ON_ERROR);
+            ++$comparable;
+            // Match exact conditions within 24h. Computing a leave-one-out baseline on
+            // one group avoids mixing hotels, operators, board basis and room classes.
+            $ordered=[];foreach($dates as $date=>$v)$ordered[]=['date'=>$date,'price'=>$v['price']];
+            usort($ordered,static fn($a,$b)=>$a['price']<=>$b['price']?:strcmp($a['date'],$b['date']));
+            $n=count($ordered)-1;$left=intdiv($n-1,2);$right=intdiv($n,2);
+            // All accepted observations are in the same bounded as-of window; the
+            // leave-one-out median is O(1) per date after one sort, not O(days²).
+            foreach($ordered as $i=>$v){$date=$v['date'];$lo=$ordered[$left+($i<=$left?1:0)]['price'];$hi=$ordered[$right+($i<=$right?1:0)]['price'];
+             $base=($lo+$hi)/2;if($base<=0)continue;$ratio=$v['price']/$base;
+             $groups['country'][$country][$date][$hotel][]=$ratio;
+             if($region>0)$groups['region'][$region][$date][$hotel][]=$ratio;
+             $groups['operator'][$operator][$date][$hotel][]=$ratio;
+            }
+           }
+           $out=[];
+           foreach($groups as $kind=>$scopes)foreach($scopes as $scope=>$dates){
+            $rank=[];foreach($dates as $date=>$byHotel){$votes=array_map('annual_signal_median',$byHotel);$n=count($votes);if($n<5)continue;$score=annual_signal_median(array_values($votes));$share=count(array_filter($votes,static fn($v)=>$v<=0.95))/$n;
+             $rank[]=['date'=>$date,'hotels'=>$n,'median_index'=>round($score,4),'share_below_95'=>round($share,4),'priority_candidate'=>$score<=0.95&&$share>=0.60];}
+            usort($rank,static fn($a,$b)=>$a['median_index']<=>$b['median_index']?:$b['hotels']<=>$a['hotels']?:strcmp($a['date'],$b['date']));
+            if($rank)$out[]=['kind'=>$kind,'scope_id'=>(int)$scope,'supported_dates'=>count($rank),'dates'=>array_slice($rank,0,20)];
+           }
+           return ['country_id'=>$country,'observed_hotels'=>count($hotels),'observed_dates'=>count($seenDates),'accepted_rows'=>$accepted,'exact_series'=>count($series),'comparable_series'=>$comparable,'ranked_scopes'=>$out,'as_of'=>gmdate('c',$asOf),'basis'=>'relative_date_price_same_terms_not_a_temporal_price_drop'];
+          }
+          PRICE_PHP
+          cat > 'annual-signal-cache.php' <<'PRICE_PHP'
+          <?php
+          declare(strict_types=1);
+          /** Fixed-schema private cache, atomic replacement. No DB or supplier access. */
+          function annual_cache_need(bool $ok,string $why):void {if(!$ok)throw new RuntimeException($why);}
+          function annual_cache_dir(string $dir):array {
+           $st=lstat($dir);annual_cache_need($st&&realpath($dir)===$dir&&!is_link($dir)&&($st['mode']&0177777)===0040700,'cache_dir');return $st;
+          }
+          function annual_cache_read(string $path,int $limit):?array {
+           $dir=annual_cache_dir(dirname($path));clearstatcache(true,$path);$st=@lstat($path);if(!$st)return null;
+           annual_cache_need(realpath($path)===$path&&!is_link($path)&&$st['uid']===$dir['uid']&&$st['nlink']===1&&($st['mode']&0177777)===0100600&&$st['size']<=$limit,'cache_identity');
+           $f=fopen($path,'rb');annual_cache_need(is_resource($f),'cache_open');
+           try{$fs=fstat($f);annual_cache_need($fs&&$fs['ino']===$st['ino']&&$fs['dev']===$st['dev'],'cache_drift');$bytes=stream_get_contents($f,$limit+1);annual_cache_need(is_string($bytes)&&strlen($bytes)<=$limit,'cache_size');}
+           finally{fclose($f);}
+           $x=json_decode($bytes,true,32,JSON_THROW_ON_ERROR);annual_cache_need(is_array($x),'cache_shape');return $x;
+          }
+          function annual_cache_write(string $path,array $value,int $limit):void {
+           $parent=dirname($path);$d=annual_cache_dir($parent);$raw=json_encode($value,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";annual_cache_need(strlen($raw)<=$limit,'cache_size');
+           $prior=@lstat($path);if($prior)annual_cache_need(realpath($path)===$path&&!is_link($path)&&$prior['uid']===$d['uid']&&$prior['nlink']===1&&($prior['mode']&0177777)===0100600,'cache_old_identity');
+           $tmp=tempnam($parent,'.annual-signal-');annual_cache_need(is_string($tmp)&&dirname($tmp)===$parent,'cache_temp');
+           try{annual_cache_need(chmod($tmp,0600)&&file_put_contents($tmp,$raw,LOCK_EX)===strlen($raw),'cache_write');$st=lstat($tmp);annual_cache_need($st&&$st['uid']===$d['uid']&&$st['nlink']===1&&($st['mode']&0177777)===0100600,'cache_temp_identity');annual_cache_need(rename($tmp,$path),'cache_replace');}finally{if(is_file($tmp))unlink($tmp);}
+          }
+          function annual_cache_cell_path(string $dir,string $cell):string{
+           annual_cache_need(preg_match('/\A[1-9][0-9]{0,3}\|[0-9]{4}-[0-9]{2}-[0-9]{2}\|[0-9]{4}-[0-9]{2}-[0-9]{2}\z/D',$cell)===1,'cell_key');return $dir.'/cell-'.hash('sha256',$cell).'.json';
+          }
+          function annual_cache_cell_valid(?array $x,array $attempt,string $cell,string $plan):bool{
+           if(!$x||($x['schema']??null)!==1||($x['cell']??null)!==$cell||($x['plan_sha256']??null)!==$plan||($x['attempt_id']??null)!==(int)$attempt['id']||($x['finished_epoch']??null)!==(int)$attempt['finished']||($x['search_id']??null)!==(string)$attempt['search_id']||($x['status']??null)!==$attempt['status']||!is_array($x['rows']??null)||count($x['rows'])>12000)return false;
+           if($attempt['status']==='empty')return $x['rows']===[];
+           if($attempt['status']!=='success')return false;
+           $ids=json_decode((string)($attempt['hotel_ids_json']??''),true);if(!is_array($ids))return false;$ids=array_fill_keys(array_map('intval',$ids),true);
+           foreach($x['rows'] as $r)if(!is_array($r)||!isset($ids[$r['hotel_id']??0])||($r['attempt_id']??null)!==(int)$attempt['id']||($r['observed_epoch']??null)!==(int)$attempt['finished']||($r['country_id']??null)!==(int)$attempt['country_id']||!is_string($r['departure_date']??null)||$r['departure_date']<$attempt['date_from']||$r['departure_date']>$attempt['date_to'])return false;
+           return true;
+          }
+          PRICE_PHP
+          cat > 'annual-signal-worker.php' <<'PRICE_PHP'
+          <?php
+          declare(strict_types=1);
+          /** Independent materialization of reference-date evidence, using only
+           * committed observations. No supplier, publisher, or collector lock. */
+          require_once __DIR__.'/annual-signal-core.php';
+          require_once __DIR__.'/annual-signal-cache.php';
+          const ANNUAL_PLAN_SHA='0112631aa1b0438a0294122ea8a44e319be843d781faf7bb574d7835ff791585';
+          const ANNUAL_ROSTER_SHA='62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a';
+          function annual_worker_scope(array $cfg,array $map):array {
+           $expected=[];$cohorts=[];$pre='monthly:scout7:annual-reference-20261227-v1:';$pilot='monthly:scout7:annual-country-20261227-v1:';$anchor=new DateTimeImmutable($cfg['anchor']);$end=new DateTimeImmutable($cfg['end']);
+           foreach($cfg['countries'] as $g){$country=$g['id'];$ids=$g['reference_ids']?:array_map('intval',array_keys($map[$country]??[]));sort($ids,SORT_NUMERIC);annual_cache_need(count($ids)<=30&&count($ids)>0&&count(array_unique($ids))===count($ids)&&!array_diff_key(array_fill_keys($ids,true),$map[$country]??[]),'cohort');$cohorts[$country]=$ids;$digest=substr(hash('sha256',implode(',',$ids)),0,16);for($at=$anchor;$at<=$end;$at=$at->modify('+21 days')){$to=min($end,$at->modify('+20 days'));$a=$at->format('Y-m-d');$b=$to->format('Y-m-d');$expected[$pre.$country.':'.$a.':'.$b.':'.$digest]=['country'=>$country,'from'=>$a,'to'=>$b,'ids'=>$ids];$expected[$pilot.$country.':'.$a.':'.$b.':cheap30']=$expected[$pre.$country.':'.$a.':'.$b.':'.$digest];}}
+           return [$expected,$cohorts];
+          }
+          function annual_worker_attempt_valid(array $a,array $g,int $now):bool{
+           $ids=json_decode((string)($a['hotel_ids_json']??''),true);if(!is_array($ids))return false;$ids=array_map('intval',$ids);sort($ids,SORT_NUMERIC);$start=(int)($a['started']??0);$finish=(int)($a['finished']??0);
+           return (int)$a['departure_id']===1&&(int)$a['country_id']===$g['country']&&(int)$a['nights_from']===7&&(int)$a['nights_to']===7&&$a['criterion']==='hotel_batch'&&$ids===$g['ids']&&$a['date_from']>=$g['from']&&$a['date_from']<=$g['to']&&$a['date_to']===$g['to']&&$start>0&&$finish>=$start&&$finish<=$now&&ctype_digit((string)$a['search_id'])&&in_array($a['status'],['success','empty'],true);
+          }
+          function annual_worker_rows(PDO $db,array $a,array $g):array{
+           if($a['status']==='empty')return [];
+           $i=implode(',',array_fill(0,count($g['ids']),'?'));
+           $q=$db->prepare("SELECT hotel_id,region_id,meal_id,operator_id,room_id,room_type,departure_date,MIN(price) price FROM tour_price_observations FORCE INDEX(idx_price_segment) WHERE hotel_id IN ($i) AND search_id=? AND country_id=? AND departure_id=1 AND observed_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND departure_date BETWEEN ? AND ? AND nights=7 AND adults=2 AND children_count=0 AND COALESCE(child_ages_signature,'')='' AND currency='RUB' AND price>0 AND source='scheduled_monitor' AND meal_id IN (2,3,4,5,7,9) AND operator_id IS NOT NULL AND room_type<>'' AND tour_id IS NOT NULL AND tour_id<>'' GROUP BY hotel_id,region_id,meal_id,operator_id,room_id,room_type,departure_date LIMIT 12001");
+           $q->execute([...$g['ids'],(string)$a['search_id'],$g['country'],(int)$a['started'],(int)$a['finished'],$a['date_from'],$a['date_to']]);$result=$q->fetchAll(PDO::FETCH_ASSOC);annual_cache_need(count($result)<=12000,'row_bound');$out=[];
+           foreach($result as $r){$out[]=array_replace($r,['hotel_id'=>(int)$r['hotel_id'],'region_id'=>(int)$r['region_id'],'meal_id'=>(int)$r['meal_id'],'operator_id'=>(int)$r['operator_id'],'room_id'=>(int)$r['room_id'],'observed_epoch'=>(int)$a['finished'],'attempt_id'=>(int)$a['id'],'status'=>'success','country_id'=>$g['country'],'departure_id'=>1,'nights'=>7,'adults'=>2,'children_count'=>0,'currency'=>'RUB']);}return $out;
+          }
+          /** Matched control evidence is not reference training data. Cache each exact
+           * one-shot arm, compare only the same hotel/operator/meal/room, one vote/hotel. */
+          function annual_worker_holdout(PDO $db,array $cfg,string $cache,int $now,float $deadline):array{
+           $out=[];$reads=0;$errors=0;
+           foreach($cfg['heldout']??[] as $g){$country=$g['country_id'];$ids=$g['scope'];sort($ids,SORT_NUMERIC);$digest=substr(hash('sha256',implode(',',$ids)),0,16);$arms=[];
+            foreach(['fav'=>$g['favorable_date'],'control'=>$g['same_weekday_control']] as $arm=>$date){
+             $key='monthly:scout7:annual-heldout-20261227-v1:'.$country.':'.$arm.':'.$date.':'.$digest;
+             try{$q=$db->prepare("SELECT id,target_key,criterion,departure_id,country_id,date_from,date_to,nights_from,nights_to,hotel_ids_json,search_id,status,UNIX_TIMESTAMP(started_at) started,UNIX_TIMESTAMP(finished_at) finished FROM tour_matrix_collection_attempts WHERE target_key=? AND finished_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND status IN ('success','empty') ORDER BY id DESC LIMIT 1");$q->execute([$key,$now-86400,$now]);$a=$q->fetch(PDO::FETCH_ASSOC);$scope=['country'=>$country,'from'=>$date,'to'=>$date,'ids'=>$ids];if(!$a||!annual_worker_attempt_valid($a,$scope,$now))continue;
+              $cell=$country.'|'.$date.'|'.$date;$path=$cache.'/holdout-'.hash('sha256',$key).'.json';$entry=annual_cache_read($path,4194304);
+              if(!annual_cache_cell_valid($entry,$a,$cell,ANNUAL_PLAN_SHA)){if(microtime(true)>$deadline)continue;if($a['status']==='success')++$reads;$rr=annual_worker_rows($db,$a,$scope);$entry=['schema'=>1,'plan_sha256'=>ANNUAL_PLAN_SHA,'cell'=>$cell,'attempt_id'=>(int)$a['id'],'finished_epoch'=>(int)$a['finished'],'search_id'=>(string)$a['search_id'],'status'=>$a['status'],'rows'=>$rr];annual_cache_write($path,$entry,4194304);}
+              $terms=[];foreach($entry['rows'] as $r){$k=json_encode([$r['hotel_id'],$r['meal_id'],$r['operator_id'],$r['room_id'],$r['room_type']],JSON_THROW_ON_ERROR);$terms[$k]=min($terms[$k]??INF,(float)$r['price']);}$arms[$arm]=['terms'=>$terms,'finished'=>$entry['finished_epoch']];
+             }catch(Throwable $e){++$errors;}
+            }
+            $fav=$arms['fav']['terms']??[];$control=$arms['control']['terms']??[];$byHotel=[];foreach(array_intersect_key($fav,$control) as $k=>$v){if($v<=0||$control[$k]<=0)continue;[$hotel]=json_decode($k,true,8,JSON_THROW_ON_ERROR);$byHotel[$hotel][]=$v/$control[$k];}$per=array_map('annual_signal_median',$byHotel);$complete=count($arms)===2;$n=count($per);$expiry=$complete?min($arms['fav']['finished'],$arms['control']['finished'])+86400:0;
+            $out[$country]=['favorable_date'=>$g['favorable_date'],'control'=>$g['same_weekday_control'],'complete'=>$complete,'matched_hotels'=>$n,'median_index'=>$complete&&$n>=5?annual_signal_median(array_values($per)):null,'share_below_95'=>$complete&&$n>=5?count(array_filter($per,static fn($v)=>$v<=.95))/$n:null,'evidence_expiry'=>$expiry];
+           }
+           return ['comparisons'=>$out,'reads'=>$reads,'errors'=>$errors];
+          }
+          function annual_worker_main():void{
+           $base='/var/www/anytoour/data';$dir=$base.'/hotel-price-monitor';$cache=$dir.'/annual-signal-cells-v1';$data=$base.'/www/anytoour.ru/data';annual_cache_dir($dir);annual_cache_dir($cache);
+           // Lock only the signal cache writer, never raw collector or publisher.
+           $lockPath=$dir.'/.annual-signal.lock';$ls=lstat($lockPath);annual_cache_need($ls&&realpath($lockPath)===$lockPath&&!is_link($lockPath)&&($ls['mode']&0177777)===0100600&&$ls['nlink']===1&&$ls['uid']===annual_cache_dir($dir)['uid'],'signal_lock');
+           $lock=fopen($lockPath,'rb');annual_cache_need(is_resource($lock),'signal_lock');if(!flock($lock,LOCK_EX|LOCK_NB)){fclose($lock);echo "PRICE_ANNUAL_SIGNAL_SKIP busy\n";return;}
+           try{
+            $cfgPath=$dir.'/annual-reference-cohorts-v1.json';annual_cache_need(realpath($cfgPath)===$cfgPath&&!is_link($cfgPath)&&hash_file('sha256',$cfgPath)===ANNUAL_PLAN_SHA,'plan_pin');$cfg=json_decode(file_get_contents($cfgPath),true,16,JSON_THROW_ON_ERROR);
+            $roster=$base.'/hotel-price-minima-v2/hotel-price-minima-roster-v2.json';annual_cache_need(realpath($roster)===$roster&&!is_link($roster)&&hash_file('sha256',$roster)===ANNUAL_ROSTER_SHA,'roster_pin');$ids=json_decode(file_get_contents($roster),true,8,JSON_THROW_ON_ERROR)['all'];annual_cache_need(count($ids)===1589,'scope');
+            require_once $data.'/db-v1.php';$db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'4':'4000'));
+            $map=[];foreach(array_chunk($ids,100) as $chunk){$q=$db->prepare('SELECT id,country_id FROM catalog_hotels WHERE is_active=1 AND id IN ('.implode(',',array_fill(0,count($chunk),'?')).')');$q->execute($chunk);foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$map[(int)$r['country_id']][(int)$r['id']]=true;}annual_cache_need(array_sum(array_map('count',$map))===1589,'active_scope');[$expected,$cohorts]=annual_worker_scope($cfg,$map);
+            $now=time();$deadline=microtime(true)+95;
+            // Bounded ledger: latest complete status per exact key; newest canonical
+            // cell (pilot or durable) wins. Never use held-out rows as reference.
+            $q=$db->prepare("SELECT a.id,a.target_key,a.criterion,a.departure_id,a.country_id,a.date_from,a.date_to,a.nights_from,a.nights_to,a.hotel_ids_json,a.search_id,a.status,UNIX_TIMESTAMP(a.started_at) started,UNIX_TIMESTAMP(a.finished_at) finished FROM tour_matrix_collection_attempts a JOIN (SELECT target_key,MAX(id) id FROM tour_matrix_collection_attempts WHERE (target_key LIKE ? OR target_key LIKE ?) AND finished_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND status IN ('success','empty') GROUP BY target_key) recent ON recent.id=a.id ORDER BY a.id DESC LIMIT 301");
+            $q->execute(['monthly:scout7:annual-reference-20261227-v1:%','monthly:scout7:annual-country-20261227-v1:%:cheap30',$now-86400,$now]);$attempts=$q->fetchAll(PDO::FETCH_ASSOC);annual_cache_need(count($attempts)<=300,'ledger_bound');
+            $seen=[];$rows=[];$cells=[];$missing=[];$refused=0;$readErrors=0;$cacheHits=0;$reads=0;$refresh=0;
+            foreach($attempts as $a){$g=$expected[$a['target_key']]??null;if(!$g||!annual_worker_attempt_valid($a,$g,$now)){++$refused;if($g)$missing[$g['country']]=true;continue;}$country=$g['country'];$cell=$country.'|'.$g['from'].'|'.$g['to'];if(isset($seen[$cell]))continue;$seen[$cell]=true;$path=annual_cache_cell_path($cache,$cell);
+             try{$entry=annual_cache_read($path,4194304);if(annual_cache_cell_valid($entry,$a,$cell,ANNUAL_PLAN_SHA)){++$cacheHits;}
+              else{if($refresh>=24||microtime(true)>$deadline){$missing[$country]=true;continue;}++$refresh;if($a['status']==='success')++$reads;$rr=annual_worker_rows($db,$a,$g);$entry=['schema'=>1,'plan_sha256'=>ANNUAL_PLAN_SHA,'cell'=>$cell,'attempt_id'=>(int)$a['id'],'finished_epoch'=>(int)$a['finished'],'search_id'=>(string)$a['search_id'],'status'=>$a['status'],'rows'=>$rr];annual_cache_write($path,$entry,4194304);}
+              if(count($rows[$country]??[])+count($entry['rows'])>250000){$missing[$country]=true;continue;}
+              $rows[$country]=array_merge($rows[$country]??[],$entry['rows']);$cells[$country][$a['status']]=($cells[$country][$a['status']]??0)+1;
+             }catch(Throwable $e){++$readErrors;$missing[$country]=true;}
+            }
+            $heldout=annual_worker_holdout($db,$cfg,$cache,$now,$deadline);$db->rollBack();$candidates=[];$countries=[];
+            foreach($cohorts as $country=>$scope){$complete=!isset($missing[$country]);$x=annual_signal_rank($rows[$country]??[],$country,$cfg['anchor'],$cfg['end'],$now);$countries[]=['country_id'=>$country,'source_complete'=>$complete,'reference_cells'=>$cells[$country]??[],'observed_hotels'=>$x['observed_hotels'],'observed_dates'=>$x['observed_dates'],'accepted_rows'=>$x['accepted_rows']];if(!$complete||empty($rows[$country]))continue;
+             $oldest=min(array_column($rows[$country],'observed_epoch'));$evidenceExpires=min($now+21600,$oldest+86400);if($evidenceExpires<=$now)continue;
+             foreach($x['ranked_scopes'] as $s){if(!in_array($s['kind'],['country','region'],true))continue;foreach($s['dates'] as $r)if($r['priority_candidate']){
+               $h=$heldout['comparisons'][$country]??null;$tested=is_array($h)&&$h['complete']&&$h['matched_hotels']>=5&&$h['evidence_expiry']>$now;
+               $confirmed=$tested&&$r['date']===$h['favorable_date']&&$h['median_index']<=.95&&$h['share_below_95']>=.60;
+               $contradicted=$tested&&(($r['date']===$h['favorable_date']&&$h['median_index']>1.0)||($r['date']===$h['control']&&$h['median_index']<=.95&&$h['share_below_95']>=.60));
+               $candidateExpiry=($confirmed||$contradicted)?min($evidenceExpires,$h['evidence_expiry']):$evidenceExpires;
+               $candidates[]=['country_id'=>$country,'region_id'=>$s['kind']==='region'?$s['scope_id']:null,'date'=>$r['date'],'hotels'=>$r['hotels'],'median_index'=>$r['median_index'],'share_below_95'=>$r['share_below_95'],'heldout_confirmed'=>$confirmed,'heldout_contradicted'=>$contradicted,'evidence_expires_at'=>gmdate('c',$candidateExpiry)];}}
+            }
+            // Prefer evidence at resort level; retain country candidates only if no
+            // qualified resort on the same route/date (prevents duplicate focus scopes).
+            $regional=[];foreach($candidates as $c)if($c['region_id']!==null)$regional[$c['country_id'].'|'.$c['date']]=true;
+            $candidates=array_values(array_filter($candidates,static fn($c)=>$c['region_id']!==null||!isset($regional[$c['country_id'].'|'.$c['date']])));
+            usort($candidates,static fn($a,$b)=>$a['median_index']<=>$b['median_index']?:$b['hotels']<=>$a['hotels']?:strcmp($a['date'],$b['date']));
+            $snapshot=['schema'=>1,'plan_sha256'=>ANNUAL_PLAN_SHA,'roster_sha256'=>ANNUAL_ROSTER_SHA,'departure_id'=>1,'as_of'=>gmdate('c',$now),'expires_at'=>gmdate('c',$now+21600),'complete'=>true,'source_complete'=>!$missing,'reference_cells'=>count($seen),'countries'=>$countries,'candidates'=>array_slice($candidates,0,1000),'evidence'=>'reference_date_relative_not_promotion','heldout'=>$heldout['comparisons']];
+            annual_cache_write($dir.'/annual-focus-signals-v1.json',$snapshot,524288);
+            echo 'PRICE_ANNUAL_SIGNAL_READY '.json_encode(['at'=>gmdate('c'),'cells'=>count($seen),'cache_hits'=>$cacheHits,'refreshed'=>$refresh,'reads'=>$reads,'read_errors'=>$readErrors,'heldout_reads'=>$heldout['reads'],'heldout_errors'=>$heldout['errors'],'refused'=>$refused,'countries_incomplete'=>array_keys($missing),'candidates'=>count($snapshot['candidates']),'snapshot_sha256'=>hash_file('sha256',$dir.'/annual-focus-signals-v1.json'),'supplier_calls'=>0,'posts'=>0,'db_writes'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+           }finally{flock($lock,LOCK_UN);fclose($lock);}
+          }
+          if(realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__&&PHP_SAPI==='cli'){
+           try{annual_worker_main();}catch(Throwable $e){fwrite(STDERR,"PRICE_ANNUAL_SIGNAL_REFUSED\n");exit(2);}
+          }
+          PRICE_PHP
+          cat > 'test-annual-signal-cache.php' <<'PRICE_PHP'
+          <?php
+          declare(strict_types=1);
+          require __DIR__.'/annual-signal-worker.php';
+          function test(bool $x,string $why):void{if(!$x)throw new RuntimeException($why);}
+          function bad(callable $fn):void{try{$fn();}catch(Throwable $e){return;}throw new RuntimeException('unexpected_acceptance');}
+          $root=sys_get_temp_dir().'/annual-signal-test-'.bin2hex(random_bytes(6));mkdir($root,0700);
+          try{
+           $a=['id'=>1,'finished'=>1798378000,'started'=>1798377900,'search_id'=>'123','status'=>'success','country_id'=>1,'departure_id'=>1,'criterion'=>'hotel_batch','nights_from'=>7,'nights_to'=>7,'hotel_ids_json'=>'[11]','date_from'=>'2027-01-01','date_to'=>'2027-01-21'];
+           $cell='1|2027-01-01|2027-01-21';$path=annual_cache_cell_path($root,$cell);$roll=['schema'=>1,'plan_sha256'=>ANNUAL_PLAN_SHA,'cell'=>$cell,'attempt_id'=>1,'finished_epoch'=>1798378000,'search_id'=>'123','status'=>'success','rows'=>[['hotel_id'=>11,'attempt_id'=>1,'observed_epoch'=>1798378000,'country_id'=>1,'departure_date'=>'2027-01-03']]];
+           test(annual_cache_read($path,4096)===null,'missing');annual_cache_write($path,$roll,4096);
+           test(annual_cache_cell_valid(annual_cache_read($path,4096),$a,$cell,ANNUAL_PLAN_SHA),'exact');
+           $other=$a;$other['id']=2;test(!annual_cache_cell_valid($roll,$other,$cell,ANNUAL_PLAN_SHA),'changed_attempt');
+           $bad=$roll;$bad['rows'][0]['hotel_id']=12;test(!annual_cache_cell_valid($bad,$a,$cell,ANNUAL_PLAN_SHA),'wrong_hotel');
+           $bad=$roll;$bad['rows'][0]['departure_date']='2027-02-01';test(!annual_cache_cell_valid($bad,$a,$cell,ANNUAL_PLAN_SHA),'wrong_date');
+           $bad=$roll;$bad['rows'][0]['observed_epoch']=1;test(!annual_cache_cell_valid($bad,$a,$cell,ANNUAL_PLAN_SHA),'wrong_epoch');
+           bad(fn()=>annual_cache_cell_path($root,'../x'));bad(fn()=>annual_cache_read($path,1));
+           symlink($path,$root.'/link.json');bad(fn()=>annual_cache_read($root.'/link.json',4096));bad(fn()=>annual_cache_write($root.'/link.json',$roll,4096));
+           $scope=['country'=>1,'from'=>'2027-01-01','to'=>'2027-01-21','ids'=>[11]];
+           test(annual_worker_attempt_valid($a,$scope,1798378001),'actual_scope');
+           $bad=$a;$bad['nights_from']=5;test(!annual_worker_attempt_valid($bad,$scope,1798378001),'wrong_duration');
+           $bad=$a;$bad['status']='partial';test(!annual_worker_attempt_valid($bad,$scope,1798378001),'partial_neutral');
+           echo "annual signal cache and receipt scope: 13 checks passed\n";
+          }finally{foreach(glob($root.'/*')?:[] as $p)unlink($p);rmdir($root);}
+          PRICE_PHP
+          cat > 'focus-expansion-core.php' <<'PRICE_PHP'
+          <?php
+          declare(strict_types=1);
+          /** Pure annual signal → bounded ordinary tour search selector.
+           * Separate target namespace from monthly coverage and seven-night reference.
+           * Only unused capacity or replaceable breadth, never retained or a special lane.
+           * Each focus uses exact nonreference IDs, 5–14 nights through ordinary params.
+           */
+          function annual_focus_plan(array $selected,array $signals,array $routes,array $reference,array $attempts,int $now,string $tomorrow,string $end,int $budget=100,int $limit=8):array{
+           if($budget!==100||$limit<1||$limit>8||count($selected)>$budget||!preg_match('/\A\d{4}-\d{2}-\d{2}\z/D',$tomorrow)||$end<$tomorrow)return ['targets'=>$selected,'admitted'=>0,'reason'=>'scope'];
+           // Missing, stale, future, or incomplete snapshot leaves normal adaptive work untouched.
+           $asOf=strtotime((string)($signals['as_of']??''));$expires=strtotime((string)($signals['expires_at']??''));
+           if(($signals['schema']??null)!==1||($signals['departure_id']??null)!==1||!$asOf||!$expires||$asOf>$now||$expires<=$now||$expires-$asOf>21600||($signals['complete']??false)!==true||count($signals['candidates']??[])>1000)return ['targets'=>$selected,'admitted'=>0,'reason'=>'neutral'];
+           $breadth=[];$retained=[];foreach($selected as $i=>$t){if(($t['resume_search_id']??null)!==null)$retained[]=$t;elseif(($t['_adaptive_lane']??null)==='breadth')$breadth[]=$i;}
+           $capacity=min($limit,count($breadth)+$budget-count($selected));if($capacity<=0)return ['targets'=>$selected,'admitted'=>0,'reason'=>'capacity'];
+           $known=[];$recentScope=[];foreach($attempts as $a){$k=$a['target_key']??null;if(!is_string($k)||!str_starts_with($k,'focus:annual-20261227-v1:'))continue;$id=(int)($a['id']??0);if(!isset($known[$k])||(int)($known[$k]['id']??0)<$id)$known[$k]=$a;
+            // Protect individual physical hotel-date cells even when sorting changes and
+            // a new batch digest would otherwise evade duplicate-attempt detection.
+            $started=(int)($a['started_epoch']??0);$finished=(int)($a['finished_epoch']??0);$cool=in_array($a['status']??null,['success','empty'],true)?($a['status']==='empty'?259200:604800):172800;$last=max($started,$finished);
+            if(!$last||$last>$now||$now-$last<$cool){$hs=json_decode((string)($a['hotel_ids_json']??'[]'),true);if(is_array($hs))foreach($hs as $h)$recentScope[(int)($a['country_id']??0)][(string)($a['date_from']??'')][(int)$h]=true;}
+           }
+           $candidates=[];foreach($signals['candidates']??[] as $r){
+            $country=$r['country_id']??null;$date=$r['date']??null;$region=$r['region_id']??null;$support=$r['hotels']??null;$evidenceExpiry=strtotime((string)($r['evidence_expires_at']??''));$index=$r['median_index']??null;$share=$r['share_below_95']??null;
+            if(!is_int($country)||!isset($routes[$country],$reference[$country])||!is_string($date)||!preg_match('/\A\d{4}-\d{2}-\d{2}\z/D',$date)||$date<$tomorrow||$date>$end||!$evidenceExpiry||$evidenceExpiry<=$now||$evidenceExpiry>$expires||!is_int($support)||$support<5||!is_numeric($index)||!is_finite((float)$index)||(float)$index<=0||(float)$index>0.95||!is_numeric($share)||!is_finite((float)$share)||(float)$share<0.6||(float)$share>1||($r['heldout_contradicted']??false)===true)continue;
+            $dt=DateTimeImmutable::createFromFormat('!Y-m-d',$date);if(!$dt||$dt->format('Y-m-d')!==$date)continue;
+            // Retained physical work is not repacked or interrupted.
+            foreach($retained as $t)if(($t['country_id']??null)===$country&&$t['date_from']<=$date&&$t['date_to']>=$date)continue 2;
+            $scope=[];foreach($routes[$country] as $hotel=>$facts){if(!is_int($hotel)||$hotel<1||isset($reference[$country][$hotel])||isset($recentScope[$country][$date][$hotel]))continue;if($region!==null&&($facts['region_id']??null)!==$region)continue;$scope[$hotel]=$facts;}
+            if(!$scope)continue;
+            // Prefer known freshness gaps and least recently observed hotels, then
+            // comparable price ranking; keep exact scope deterministic. If no comparable
+            // price is known, do not assign an invented cheap ranking.
+            uasort($scope,static fn($a,$b)=>(int)($b['missing_fresh']??false)<=>(int)($a['missing_fresh']??false)?:((int)($a['last_observed']??0)<=> (int)($b['last_observed']??0))?:((float)($a['comparable_price']??INF)<=>(float)($b['comparable_price']??INF)));
+            foreach(array_chunk(array_keys($scope),30) as $h){sort($h,SORT_NUMERIC);$key='focus:annual-20261227-v1:'.$country.':'.$date.':'.substr(hash('sha256',implode(',',$h)),0,16);$a=$known[$key]??null;
+             if($a!==null){$start=(int)($a['started_epoch']??0);$finish=(int)($a['finished_epoch']??0);if(!$start||$start>$now||$now-$start<86400||(!in_array($a['status']??null,['success','empty','failure','timeout'],true)&&$now-$start<172800))continue;if(in_array($a['status']??null,['success','empty'],true)&&(!$finish||$finish>$now||$now-$finish<($a['status']==='empty'?259200:604800)))continue;}
+             $candidate=['criterion'=>'hotel_batch','target_key'=>$key,'month'=>substr($date,0,7),'departure_id'=>1,'country_id'=>$country,'region_id'=>$region,'hotel_ids'=>$h,'date_from'=>$date,'date_to'=>$date,'resume_search_id'=>null,'resume_attempt_id'=>null,'_adaptive_lane'=>'annual_focus'];
+             $candidate['_logical_targets']=[$candidate];$candidates[]=['target'=>$candidate,'score'=>(float)$index,'support'=>$support,'heldout'=>($r['heldout_confirmed']??false)===true,'missing'=>count(array_filter($h,static fn($id)=>!empty($scope[$id]['missing_fresh'])))];
+            }
+           }
+           // One candidate per date/route before second batches; diversify country where
+           // possible; measured marginal yield dictates subsequent scope, not fixed routes.
+           usort($candidates,static fn($a,$b)=>$b['heldout']<=>$a['heldout']?:$a['score']<=>$b['score']?:$b['missing']<=>$a['missing']?:$b['support']<=>$a['support']?:strcmp($a['target']['target_key'],$b['target']['target_key']));
+           $wanted=[];$used=[];$routeCount=[];$dates=[];$selectedCells=[];$postpone=[];foreach($candidates as $c){$t=$c['target'];$key=$t['target_key'];if(isset($used[$key]))continue;$used[$key]=true;$country=$t['country_id'];$date=$t['date_from'];$dateKey=$country.':'.$date;if(isset($dates[$dateKey])||($routeCount[$country]??0)>=2){$postpone[]=$t;continue;}$dates[$dateKey]=true;$selectedCells[$dateKey]=array_fill_keys($t['hotel_ids'],true);$routeCount[$country]=($routeCount[$country]??0)+1;$wanted[]=$t;if(count($wanted)>=$capacity)break;}
+           if(count($wanted)<$capacity)foreach($postpone as $t){if(count($wanted)>=$capacity)break;$country=$t['country_id'];if(($routeCount[$country]??0)>=2)continue;$dateKey=$country.':'.$t['date_from'];$scope=array_fill_keys($t['hotel_ids'],true);if(array_intersect_key($scope,$selectedCells[$dateKey]??[]))continue;$selectedCells[$dateKey]=($selectedCells[$dateKey]??[])+$scope;$routeCount[$country]=($routeCount[$country]??0)+1;$wanted[]=$t;}
+           if(!$wanted)return ['targets'=>$selected,'admitted'=>0,'reason'=>'no_qualified_signal'];
+           $drop=max(0,count($selected)+count($wanted)-$budget);$remove=array_fill_keys(array_slice(array_reverse($breadth),0,$drop),true);
+           $result=[];foreach($selected as $i=>$t)if(!isset($remove[$i]))$result[]=$t;
+           // Append after reference/retained/recovery/depth/monitor; only breadth displaced.
+           array_push($result,...$wanted);
+           if(count($result)>$budget||count(array_unique(array_column($result,'target_key')))!==count($result))throw new LogicException('focus_budget');
+           return ['targets'=>$result,'admitted'=>count($wanted),'reason'=>'qualified_signal'];
+          }
+          PRICE_PHP
+          cat > 'test-focus-expansion-core.php' <<'PRICE_PHP'
+          <?php
+          declare(strict_types=1);
+          require __DIR__.'/focus-expansion-core.php';
+          function check(bool $b,string $label):void{if(!$b)throw new RuntimeException($label);}
+          $now=strtotime('2026-12-27T13:15:00Z');$sel=[];for($i=0;$i<100;$i++)$sel[]=['target_key'=>'old'.$i,'_adaptive_lane'=>$i<80?'monitor':'breadth','country_id'=>1,'date_from'=>'2027-01-01','date_to'=>'2027-01-21','resume_search_id'=>$i===99?3:null];
+          $routes=[1=>[]];for($i=1;$i<=90;$i++)$routes[1][$i]=['region_id'=>2,'missing_fresh'=>$i>=61,'last_observed'=>0,'comparable_price'=>$i*1000];$refs=[1=>array_fill_keys(range(1,30),true)];
+          $signal=['schema'=>1,'departure_id'=>1,'as_of'=>gmdate('c',$now-1),'expires_at'=>gmdate('c',$now+1000),'complete'=>true,'candidates'=>[['country_id'=>1,'date'=>'2027-04-05','region_id'=>2,'hotels'=>9,'median_index'=>.89,'share_below_95'=>.7,'evidence_expires_at'=>gmdate('c',$now+900)]]];
+          $x=annual_focus_plan($sel,$signal,$routes,$refs,[],$now,'2026-12-28','2027-12-27');
+          check(count($x['targets'])===100&&$x['admitted']===2,'bounded');
+          $focus=array_values(array_filter($x['targets'],static fn($t)=>($t['_adaptive_lane']??null)==='annual_focus'));check(count($focus)===2&&count(array_intersect($focus[0]['hotel_ids'],$focus[1]['hotel_ids']))===0,'disjoint');
+          check(count(array_filter($x['targets'],static fn($t)=>($t['_adaptive_lane']??null)==='monitor'))===80&&in_array('old99',array_column($x['targets'],'target_key'),true),'protected');
+          $stale=$signal;$stale['expires_at']=gmdate('c',$now-1);check(annual_focus_plan($sel,$stale,$routes,$refs,[],$now,'2026-12-28','2027-12-27')['targets']===$sel,'stale_neutral');
+          $attempt=['target_key'=>$focus[0]['target_key'],'id'=>1,'country_id'=>1,'date_from'=>'2027-04-05','hotel_ids_json'=>json_encode($focus[0]['hotel_ids']),'status'=>'success','started_epoch'=>$now-10,'finished_epoch'=>$now-1];
+          $y=annual_focus_plan($sel,$signal,$routes,$refs,[$attempt],$now,'2026-12-28','2027-12-27');check($y['admitted']===1,'partial_prior_scope');
+          foreach($y['targets'] as $t)if(($t['_adaptive_lane']??null)==='annual_focus')check(!array_intersect($t['hotel_ids'],$focus[0]['hotel_ids']),'no_partial_scope_replay');
+          echo "focus expansion core OK\n";
+          PRICE_PHP
+          cat > 'monitor-price-ready-pass.php' <<'PRICE_PHP'
+          <?php
+          declare(strict_types=1);
+          
+          /** Separate READY writer authority. A table generation is not a native
+           * collector receipt. The collector, raw search and previous native run are
+           * deliberately absent from this contract. */
+          function price_ready_pass_digest(array $value):string {
+              return hash('sha256',json_encode($value,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES));
+          }
+          function price_ready_pass_sha(mixed $value):bool {
+              return is_string($value)&&preg_match('/\A[a-f0-9]{64}\z/D',$value)===1;
+          }
+          function price_ready_pass_scope(array $ids):string {
+              monitor_price_require(count($ids)>0&&count($ids)<=1589&&count(array_unique($ids))===count($ids),'ready_pass_scope');
+              foreach($ids as $id)monitor_price_require(is_int($id)&&$id>0,'ready_pass_scope');
+              sort($ids,SORT_NUMERIC);return price_ready_pass_digest($ids);
+          }
+          
+          /** The native transport reads fresh actual refs and authenticated immutable
+           * file blobs. Verify its exact scope identity and installed counterpart pins;
+           * a different main ref alone is not a changed publisher release. */
+          function price_ready_pass_scoped_main(array $main,array $binding):bool {
+              $proof=$main['price_scope']??null;$head=$main['object']['sha']??null;
+              if(!is_array($proof)||!is_string($head)||preg_match('/\A[a-f0-9]{40}\z/D',$head)!==1
+                  ||($proof['kind']??null)!=='ready-native-scoped-v1'||($proof['head']??null)!==$head
+                  ||!price_ready_pass_sha($proof['scope_sha256']??null)||($proof['scope_sha256']??null)!==($binding['source_scope_sha256']??null)
+                  ||($proof['bundle']??null)!==($binding['installed_bundle']??null)||!is_array($proof['files']??null))return false;
+              $files=$proof['files'];ksort($files,SORT_STRING);
+              $expected=['.github/workflows/price-ready-independent.yml','scripts/deploy/native_ready_writer.py','scripts/deploy/price_publication.sh','scripts/deploy/price_publisher_relay.py','scripts/deploy/price_ready_relay.py'];
+              if(array_keys($files)!==$expected)return false;
+              foreach($files as $digest)if(!price_ready_pass_sha($digest))return false;
+              if(($files['scripts/deploy/native_ready_writer.py']??null)!==($binding['installed_writer']??null)
+                  ||($files['scripts/deploy/price_ready_relay.py']??null)!==($binding['installed_relay']??null))return false;
+              return hash_equals($binding['source_scope_sha256'],price_ready_pass_digest($files));
+          }
+          
+          /** A distinct standing owner grant can be revoked independently of collection.
+           * The existing native grant is intentionally NOT accepted by this reader. */
+          function price_ready_pass_permit(array $handoff,array $main,array $binding,int $now):int {
+              monitor_price_require(($handoff['user']['login']??null)==='pyatkoff'
+                  &&($handoff['user']['id']??null)===226193297
+                  &&(isset($binding['source_scope_sha256'])?price_ready_pass_scoped_main($main,$binding):($main['object']['sha']??null)===($binding['workflow_sha']??null))
+                  &&price_ready_pass_sha($binding['policy_sha256']??null)
+                  &&price_ready_pass_sha($binding['roster_sha256']??null)
+                  &&price_ready_pass_sha($binding['routes_sha256']??null),'ready_pass_authority');
+              $prefix='PRICE_READY_POLICY ';
+              $lines=array_values(array_filter(explode("\n",(string)($handoff['body']??'')),static fn($line)=>str_starts_with($line,$prefix)));
+              monitor_price_require(count($lines)===1&&hash_equals($binding['policy_sha256'],hash('sha256',$lines[0])),'ready_pass_authority');
+              try{$policy=json_decode(substr($lines[0],strlen($prefix)),true,8,JSON_THROW_ON_ERROR);}
+              catch(JsonException){throw new RuntimeException('ready_pass_policy_invalid');}
+              monitor_price_require(is_array($policy)&&count($policy)===6&&($policy['state']??null)==='active'
+                  &&($policy['scope']??null)==='existing-telegram-only-and-read-only-feeds'
+                  &&($policy['roster_sha256']??null)===$binding['roster_sha256']
+                  &&($policy['routes_sha256']??null)===$binding['routes_sha256']
+                  &&($policy['max_post_writes']??null)===0,'ready_pass_policy_invalid');
+              $until=$policy['expires_at']??null;
+              $expires=is_string($until)&&str_ends_with($until,'Z')
+                  ?monitor_hook_preflight_utc_time(substr($until,0,-1).'+00:00'):null;
+              monitor_price_require($expires!==null&&$now<$expires,'ready_pass_policy_expired');
+              return $expires;
+          }
+          
+          /** One immutable READY view per admission. Only a separate, bounded timer
+           * may open this window; its identity cannot masquerade as native-top500. */
+          function price_ready_pass_prepare(array $ids,int $now,int $permitExpires,callable $read):array {
+              $roster=price_ready_pass_scope($ids);sort($ids,SORT_NUMERIC);
+              monitor_price_require($permitExpires>$now+60,'ready_pass_policy_expired');
+              $pinned=$read($ids,$now);
+              monitor_price_require(is_array($pinned)&&price_ready_pass_sha($pinned['generation']??null)
+                  &&is_int($pinned['source_epoch']??null)&&$pinned['source_epoch']<=$now
+                  &&$pinned['source_epoch']>$now-900,'ready_pass_source_expired');
+              $entries=$pinned['entries']??null;
+              monitor_price_require(is_array($entries)&&count($entries)===count($ids),'ready_pass_scope');
+              $marks=[];$offers=0;$unread=0;
+              foreach($ids as $id){
+                  monitor_price_require(array_key_exists($id,$entries),'ready_pass_scope');
+                  $entry=$entries[$id];
+                  if($entry===null){$marks[$id]=['unread'];$unread++;continue;}
+                  if($entry===['deferred'=>'no_fresh_observation']){$marks[$id]=['no_fresh_observation'];continue;}
+                  monitor_price_require(is_array($entry)&&isset($entry['snapshot'],$entry['minimum']),'ready_pass_row');
+                  // Validate the actual exact saved offer and its original expiry.
+                  $min=monitor_price_observation($entry['snapshot'],$id,$now);
+                  monitor_price_require($min===$entry['minimum']&&price_ready_pass_sha($min['record_id']??null),'ready_pass_row');
+                  $marks[$id]=['offer',$min['record_id'],$min['price'],$min['observed_at']];
+                  $offers++;
+              }
+              monitor_price_require($offers>0&&$unread<count($ids),'ready_pass_no_offers');
+              // Keep at least one minute for the separately journalled last operation.
+              // The generation's 15-minute source-age bound must not be extended.
+              $deadline=min($now+900,$pinned['source_epoch']+900,$permitExpires);
+              monitor_price_require($deadline>$now+60,'ready_pass_source_expired');
+              $receipt=['schema'=>1,'kind'=>'ready-generation-v2','generation'=>$pinned['generation'],
+                  'source_epoch'=>$pinned['source_epoch'],'scope_sha256'=>$roster,
+                  'record_marks_sha256'=>price_ready_pass_digest($marks),'started_at'=>gmdate('c',$now),
+                  'admit_until'=>$deadline-60,'deadline'=>$deadline];
+              $receipt['receipt_sha256']=price_ready_pass_digest($receipt);
+              return ['receipt'=>$receipt,'entries'=>$entries,'offers'=>$offers,'unread'=>$unread];
+          }
+          
+          function price_ready_pass_slot(array $receipt):string {
+              monitor_price_require(($receipt['kind']??null)==='ready-generation-v2'
+                  &&price_ready_pass_sha($receipt['receipt_sha256']??null),'ready_pass_receipt');
+              $sha=$receipt['receipt_sha256'];unset($receipt['receipt_sha256']);
+              monitor_price_require(hash_equals($sha,price_ready_pass_digest($receipt)),'ready_pass_receipt');
+              return 'ready-v2:'.$sha;
+          }
+          
+          /** One shared post-writer lock is held by the caller. READY has an independent
+           * cycle record; it never replaces or rewrites a native collector cycle. */
+          function price_ready_pass_begin(array $state,array $receipt,string $bundle,int $now):array {
+              $id=price_ready_pass_slot($receipt);
+              monitor_price_require(price_ready_pass_sha($bundle)&&($state['schema']??null)===1
+                  &&($state['pending']??null)===null&&!isset($state['feed_batch'])&&!isset($state['xml_pending'])
+                  &&is_int($receipt['admit_until']??null)&&$now<$receipt['admit_until'],'ready_pass_pending_legacy');
+              $prior=$state['ready_cycle']??null;
+              if($prior!==null){
+                  monitor_price_require(is_array($prior)&&is_array($prior['receipt']??null)
+                      &&($prior['id']??null)===price_ready_pass_slot($prior['receipt'])
+                      &&$prior['id']!==$id
+                      &&in_array($prior['state']??null,['started','completed','partial','interrupted'],true),'ready_pass_previous');
+                  if($prior['state']==='started'){
+                      monitor_price_require($now>=($prior['receipt']['deadline']??PHP_INT_MAX),'ready_pass_original_window');
+                      $prior['state']='interrupted';$prior['finished_at']=gmdate('c',$now);
+                  }
+                  // Append-only journal retains the entire prior pass and route intents.
+                  $state['ready_cycle_previous']=$prior;
+              }
+              $state['ready_cycle']=['id'=>$id,'receipt'=>$receipt,'state'=>'started','verify_bundle'=>$bundle];
+              return $state;
+          }
+          function price_ready_pass_matches(array $state,array $receipt,?string $bundle=null):bool {
+              try{$id=price_ready_pass_slot($receipt);}
+              catch(RuntimeException|TypeError|JsonException){return false;}
+              $cycle=$state['ready_cycle']??null;
+              return is_array($cycle)&&($cycle['state']??null)==='started'
+                  &&($cycle['id']??null)===$id&&($cycle['receipt']??null)===$receipt
+                  &&($bundle===null||($cycle['verify_bundle']??null)===$bundle);
+          }
+          function price_ready_pass_finish(array $state,array $receipt,bool $partial,int $now):array {
+              monitor_price_require(price_ready_pass_matches($state,$receipt),'ready_pass_changed');
+              $state['ready_cycle']['state']=$partial?'partial':'completed';
+              $state['ready_cycle']['finished_at']=gmdate('c',$now);
+              return $state;
+          }
+          PRICE_PHP
+          cat > 'test-scoped-authority.php' <<'PRICE_PHP'
+          <?php
+          declare(strict_types=1);
+          function monitor_price_require(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function monitor_hook_preflight_utc_time(string $s):?int{$v=strtotime($s);return $v===false?null:$v;}
+          require __DIR__.'/monitor-price-ready-pass.php';
+          function rejected(callable $fn):void{try{$fn();}catch(RuntimeException $e){return;}throw new RuntimeException('unexpected_acceptance');}
+          $now=1798378000;$sha=str_repeat('a',40);$new=str_repeat('b',40);
+          $bundle=str_repeat('1',64);$writer=str_repeat('2',64);$relay=str_repeat('3',64);
+          $files=['.github/workflows/price-ready-independent.yml'=>str_repeat('4',64),'scripts/deploy/native_ready_writer.py'=>$writer,'scripts/deploy/price_publication.sh'=>str_repeat('5',64),'scripts/deploy/price_publisher_relay.py'=>str_repeat('6',64),'scripts/deploy/price_ready_relay.py'=>$relay];
+          $policy=['state'=>'active','scope'=>'existing-telegram-only-and-read-only-feeds','roster_sha256'=>str_repeat('a',64),'routes_sha256'=>str_repeat('b',64),'max_post_writes'=>0,'expires_at'=>gmdate('Y-m-d\TH:i:s\Z',$now+1000)];
+          $line='PRICE_READY_POLICY '.json_encode($policy,JSON_THROW_ON_ERROR);
+          $handoff=['user'=>['login'=>'pyatkoff','id'=>226193297],'body'=>$line];
+          $base=['workflow_sha'=>$sha,'policy_sha256'=>hash('sha256',$line),'roster_sha256'=>$policy['roster_sha256'],'routes_sha256'=>$policy['routes_sha256']];
+          $scope=price_ready_pass_digest($files);
+          $binding=$base+['source_scope_sha256'=>$scope,'installed_bundle'=>$bundle,'installed_writer'=>$writer,'installed_relay'=>$relay];
+          $main=['object'=>['sha'=>$new],'price_scope'=>['kind'=>'ready-native-scoped-v1','head'=>$new,'scope_sha256'=>$scope,'bundle'=>$bundle,'files'=>$files]];
+          monitor_price_require(price_ready_pass_permit($handoff,$main,$binding,$now)===$now+1000,'unrelated_change_accepted');
+          rejected(fn()=>price_ready_pass_permit($handoff,$main,$base,$now)); // legacy strict is unchanged
+          $wrong=$main;$wrong['price_scope']['head']=$sha;rejected(fn()=>price_ready_pass_permit($handoff,$wrong,$binding,$now));
+          $wrong=$main;$wrong['price_scope']['files']['scripts/deploy/native_ready_writer.py']=str_repeat('f',64);rejected(fn()=>price_ready_pass_permit($handoff,$wrong,$binding,$now));
+          $wrong=$main;$wrong['price_scope']['bundle']=str_repeat('f',64);rejected(fn()=>price_ready_pass_permit($handoff,$wrong,$binding,$now));
+          $wrong=$main;unset($wrong['price_scope']);rejected(fn()=>price_ready_pass_permit($handoff,$wrong,$binding,$now));
+          $wrong=$handoff;$wrong['user']['id']=1;rejected(fn()=>price_ready_pass_permit($wrong,$main,$binding,$now));
+          $wrong=$handoff;$wrong['body']=str_replace('"active"','"revoked"',$line);rejected(fn()=>price_ready_pass_permit($wrong,$main,$binding,$now));
+          $wrong=$handoff;$wrong['body'].="\n".$line;rejected(fn()=>price_ready_pass_permit($wrong,$main,$binding,$now));
+          rejected(fn()=>price_ready_pass_permit($handoff,$main,$binding,$now+1000));
+          echo "scoped READY authority: 10 checks passed; no scope or revocation bypass\n";
+          PRICE_PHP
+          for f in *.php; do php -l "$f"; done
+          php test-annual-signal-cache.php
+          php test-focus-expansion-core.php
+          php test-scoped-authority.php
