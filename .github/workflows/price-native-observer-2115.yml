@@ -13,7 +13,7 @@ permissions:
 jobs:
   native:
     if: >-
-      (github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'aff3c99f8cc25763a38955ee8ce9792040ae3b9a') ||
+      (github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'c774f09c48a184d608f36097b8c15aa73e059ec5') ||
       (github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' &&
        github.event_name == 'workflow_run' && github.run_attempt == 1 &&
        github.event.workflow_run.workflow_id == 346423759 &&
