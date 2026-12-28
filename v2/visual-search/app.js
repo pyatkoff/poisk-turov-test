@@ -4296,13 +4296,18 @@ async function refreshLiveHotel(id,{selectFlights=false,continueSoleFlight=false
    // Expansion narrows both ranges to the selected stay. Keep the parent
    // search identity on the UI rows without modifying the provider's scope.
    const expandedFrom=searchKey(o.search);
-   const concrete=expanded.offers.map(item=>({...item,expandedFrom}));
+   // The selected meal must have an exact match of its own. Additional
+   // packages stay selectable by their own key and never replace that match.
+   const alternatives=expanded.otherMeals||[];
+   const concrete=[...expanded.offers,...alternatives].map((item,i)=>({
+    ...item,expandedFrom,...(i>=expanded.offers.length?{alternativeMeal:true}:{})
+   }));
    const keys=new Set(concrete.map(item=>item.key));
    h.offers=[...h.offers.filter(item=>item.key!==o.key&&!keys.has(item.key)),...concrete];
    selectedOffer={...o,loading:false};renderResults({keepFilters:true});
    if(inline){view.checkKey=null;hotelOfferDraft=null;refreshOpenHotelRooms();if(view.roomEntryPending){view.roomEntryPending=false;positionHotelRooms();}}
    else if(concrete.length===1&&concrete[0].raw?.anexKind==='concrete')openOffer(concrete[0].key);
-   else openAllOffers(id,{flight:'',room:'',meal:'',sort:'price'});
+   else openAllOffers(id,{flight:'',room:'',meal:alternatives.length?o.meal:'',sort:'price'});
   }catch(error){
    const failed=offerQuoteFailure(o,error);
    if(failed.quoteErrorTerminal)rememberProviderView(failed,'anex-selection');
@@ -4991,6 +4996,14 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');
  case 'offer-group':{const key=b.dataset.value;offerView.open=offerView.open.includes(key)?offerView.open.filter(x=>x!==key):[...offerView.open,key];if(!renderOfferGroup(key))renderOfferList();byId('group-'+key)?.previousElementSibling?.focus({preventScroll:true});break}
  case 'group-more':{const key=b.dataset.value,body=$('#modal-body'),scroll=body.scrollTop,shown=offerView.limits[key]||4,previous=new Set($$('#all-offers-list .grouped-offer').map(row=>row.dataset.offerKey));offerView.limits[key]=shown+8;if(!renderMoreOfferGroup(key,shown,b))renderOfferList();body.scrollTop=scroll;const firstNew=$$('#all-offers-list .grouped-offer').find(row=>!previous.has(row.dataset.offerKey));firstNew?.querySelector('[data-action="offer"]')?.focus({preventScroll:true});firstNew?.scrollIntoView({behavior:scrollBehavior(),block:'nearest'});break;}
  case 'remove-offer-filter':if(offerRefinementFields.includes(b.dataset.field)&&offerView){offerView[b.dataset.field]='';renderRefinedOfferList();$('#offer-count').focus();}break;
+ case 'offer-meal-choice':{
+  if(modalType!=='all-offers'||!offerView||b.disabled)break;
+  const value=b.dataset.meal;
+  if(![...$('#offer-meal').options].some(o=>o.value===value))break;
+  offerView.meal=value;renderRefinedOfferList();
+  $('#offer-meal-choices [aria-pressed="true"]')?.focus({preventScroll:true});
+  break;
+ }
  case 'include-anex':
   if(modalType==='all-offers'&&offerView?.withoutAnex){
    delete offerView.withoutAnex;renderRefinedOfferList();$('#offer-count').focus({preventScroll:true});

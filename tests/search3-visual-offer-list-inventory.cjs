@@ -249,6 +249,27 @@ function render(code,all,view,shortlist=false,reset=false,mount=false,precompute
  assert.match(read([rows[0]]).get('#all-offers-list').html,/offer-departure/);
  console.log('PASS identical itinerary once, different day, return or nights retain each stay across pages and filters');
 }
+// One response in Phuket contained eight RO packages and eight BB packages.
+// Keep the search filters independent from the selected local meal.
+{
+ const rows=Array.from({length:20},(_,i)=>({...offer(i),meal:i%2?'Завтраки':'Без питания',
+  room:'Superior',flight:i<16?'regular':'charter',alternativeMeal:i<16&&!!(i%2)}));
+ const read=(all,refinements)=>new Map(render(source,all,{...baseView(),...refinements},false,false,true).snapshot.dom);
+ const meal='Завтраки',tabs='#offer-meal-choices',list='#all-offers-list';
+ const initial=read(rows,{meal});
+ assert.match(initial.get(tabs).html,/data-meal="" aria-pressed="false"[^>]*>Все <span>20<\/span>/);
+ assert.match(initial.get(tabs).html,/data-meal="Завтраки" aria-pressed="true"[^>]*>Завтраки <span>10<\/span>/);
+ assert.equal(initial.get('#offer-meal').value,meal);
+ assert.doesNotMatch(initial.get('#offer-local-selected').html,/data-field="meal"/);
+ assert.doesNotMatch(initial.get(list).html,/Без питания/);
+ const refined=read(rows,{meal,flight:'regular'});
+ assert.match(refined.get(tabs).html,/Все <span>16<\/span>/);
+ assert.match(refined.get(tabs).html,/Завтраки <span>8<\/span>/);
+ assert.match(refined.get('#offer-local-selected').html,/data-field="flight"/);
+ assert.equal(read(rows.map(row=>({...row,alternativeMeal:false})),{}).get(tabs).hidden,true);
+ assert.equal(read([...rows,{...offer(21),meal:'Полупансион'}],{}).get(tabs).hidden,true);
+ assert.equal(read(rows.filter(row=>row.meal===meal),{}).get(tabs).hidden,true);
+}
 // The recovery shortcut can only target a currently rendered, different operator.
 {
  const refused={...offer(0),key:'refused',hotelId:1,provider:'anex',operator:'ANEX',total:106159,raw:{anexKind:'concrete'}};

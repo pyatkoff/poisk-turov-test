@@ -1850,20 +1850,41 @@
       if(envelopeGuard) {
         throw anexProjectionError(envelopeGuard,'ANEX не вернул конкретные варианты выбранного тура.');
       }
-      const seen=new Set(),normalized=[],rejected=new Set();
+      const seen=new Set(),normalized=[],alternatives=[],rejected=new Set();
+      // A grouped minimum is not itself a search filter. Preserve other known
+      // meals from this same response separately, never as the selected package.
+      const selected=rawOffer.searchMealPlan;
+      const scope=filters.meals&&selected?.id&&selected.id===o.mealPlanId&&selected.nameRu===o.meal
+        &&activeSearch?.generation===epoch?activeSearch.filters:null;
       for(const tour of expanded.hotels[0].tours){
         if(tour?.kind!=='concrete'||tour?.search_ref!==searchRef)throw anexProjectionError('tour_identity','ANEX вернул некорректный конкретный вариант.');
-        const item=await directAnexOffer(expanded.hotels[0],tour,{filters,generation:epoch,anexSessionCurrent:true},p,seen,guard=>rejected.add(guard));
-        if(item&&item.date===o.day&&item.nights===o.nights)normalized.push(item);
-        else if(item)rejected.add('exact_stay');
+        const plan=scope&&providerMealPlan(tour.meal,'anex');
+        const other=plan&&plan.id!==selected.id;
+        const item=await directAnexOffer(expanded.hotels[0],tour,{filters:other?{}:filters,generation:epoch,anexSessionCurrent:true},p,seen,guard=>rejected.add(guard));
+        if(!item)continue;
+        if(scope&&!plan){rejected.add('selected_meal');continue;}
+        if(other){
+          rejected.add('selected_meal');
+          if(item.date===o.day&&item.nights===o.nights&&plan.nameRu!==selected.nameRu
+            &&item.searchMealPlanRevision===rawOffer.searchMealPlanRevision)alternatives.push(item);
+        }else if(item.date===o.day&&item.nights===o.nights)normalized.push(item);
+        else rejected.add('exact_stay');
       }
       if(controller.signal.aborted||epoch!==generation)throw new Error('Условия поиска изменились. Выберите тур заново.');
       if(!normalized.length)throw anexProjectionError(rejected.size===1?[...rejected][0]:'unknown','Конкретные варианты ANEX больше недоступны.');
-      const projected=project([{anytourHotelId:o.hotelId,canonicalLegacyIds:[String(localHotelId)],name:'ANEX',tours:normalized}],exact)[0]?.offers||[];
-      if(projected.length!==normalized.length||projected.some(item=>item.provider!=='anex'||item.raw?.anexKind!=='concrete'||Number(item.raw?.anexLocalHotelId)!==localHotelId)) {
+      const tours=normalized.concat(alternatives);
+      const projected=project([{anytourHotelId:o.hotelId,canonicalLegacyIds:[String(localHotelId)],name:'ANEX',tours}],exact)[0]?.offers||[];
+      if(projected.length!==tours.length||projected.some((item,index)=>item.provider!=='anex'||item.raw?.anexKind!=='concrete'
+        ||Number(item.raw?.anexLocalHotelId)!==localHotelId||item.raw.offerRef!==tours[index].offerRef)) {
         throw anexProjectionError('projected_identity','Не удалось подготовить конкретные варианты ANEX.');
       }
-      return Object.freeze({hotelId:o.hotelId,offers:projected.map(item=>structuredClone(item))});
+      const offers=projected.slice(0,normalized.length);
+      const otherMeals=projected.slice(normalized.length).filter(item=>item.mealPlanId&&item.mealPlanId!==selected.id
+        &&(!scope.meals?.length||scope.meals.includes(item.mealFacet))
+        &&(!scope.flight?.length||scope.flight.includes(item.flight))
+        &&(!scope.operators?.length||scope.operators.includes(item.operator))
+        &&item.total>=(scope.min??0)&&(scope.max==null||item.total<=scope.max));
+      return Object.freeze({hotelId:o.hotelId,offers:offers.map(item=>structuredClone(item)),otherMeals:otherMeals.map(item=>structuredClone(item))});
     }catch(error){
       if(epoch!==generation)throw error;
       // Switching offers can abort this POST without changing the search. Its
