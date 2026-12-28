@@ -273,7 +273,11 @@ async function expansionEntryScenario(count,late=false){
   loadFixtureScripts(w);
   await wait(()=>!q('.search-submit').disabled);click('.search-submit');
   await wait(()=>q('#results-summary').textContent.includes('3 варианта')&&q('#search-status').hidden);
-  click('[data-action="all-offers"][data-id="501"]');await wait(()=>q('#all-offers-list'));click('#modal-body [data-action="offer"][data-key^="anex%3A"]');click('[data-action="refresh-hotel"]');
+  click('[data-action="all-offers"][data-id="501"]');await wait(()=>q('#all-offers-list'));click('#modal-body [data-action="offer"][data-key^="anex%3A"]');
+  assert.equal(q('#modal-title').textContent,'Условия тура');
+  assert.match(q('#detail-total').textContent,/^от /,'the group has only a starting price');
+  assert.equal(q('#modal-footer [data-action="refresh-hotel"]').textContent.trim(),'Показать варианты тура');
+  click('[data-action="refresh-hotel"]');
   if(late){
    await wait(()=>releaseExpansion);
    click('[data-action="close-modal"]');await settle();
@@ -286,7 +290,7 @@ async function expansionEntryScenario(count,late=false){
   }else if(count===0){
    const terminal=()=>{assert.equal(q('#modal-body .error-text')?.textContent.trim(),'Не удалось подтвердить этот тур. Выберите другой вариант.');assert(q('#modal-footer [data-action="all-offers"]'));assert(!q('#modal [data-action="refresh-hotel"]'));assert.match(q('.footer-price-status').textContent,/не подтверждена/);};
    await wait(()=>q('#modal-body .error-text'));terminal();
-   assert.equal(q('#modal-title').textContent,'Ваш тур в деталях','empty expansion preserves the existing selected-tour view');
+   assert.equal(q('#modal-title').textContent,'Условия тура','empty expansion preserves the group conditions without claiming a concrete tour');
    assert.equal(q('#all-offers-list'),null);
    click('#modal-back');await settle();assert.match(q('#modal-body').textContent,/ANEX STANDARD/);
    click('#modal-body [data-action="offer"][data-key^="anex%3A"]');await settle();terminal();assert.equal(transport.calls.filter(c=>c.action==='expand').length,1,'ordinary return cannot replay an empty expansion');
@@ -297,6 +301,7 @@ async function expansionEntryScenario(count,late=false){
   }else{
    await wait(()=>q('#modal-body').textContent.includes('ANEX CONCRETE'));
    assert.equal(q('#all-offers-list'),null);assert(q('[data-action="refresh-hotel"]'));
+   assert.doesNotMatch(q('#detail-total').textContent,/^от /,'a specific tour no longer shows a group minimum');
    const calls=transport.calls.length;
    click('#modal-back');await settle();
    assert(q('#all-offers-list'),'Back skips the obsolete group detail and returns to the original passive list');
