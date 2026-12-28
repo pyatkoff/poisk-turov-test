@@ -1,0 +1,59 @@
+name: MAX190 aggregate receiving-side evidence, read only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/max190-receiving-counts-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '7030221fb01cd65382bff000bcdc00a35b9c8ac4'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Count exact 190 publication entries and event types; no customer contents
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $b,string $label):void{if(!$b)throw new RuntimeException($label);}
+          try{
+           $base='/var/www/anytoour/data';$root=$base.'/www/app.anytoour.ru';need(realpath($root)===$root&&chdir($root),'app_root');
+           $map=$root.'/resources/max2-common-v2/supplement-v190.json';need(is_file($map)&&!is_link($map)&&realpath($map)===$map&&hash_file('sha256',$map)==='43dd34639f81d6adf4d820268de1f0f6f202cc6abf0308c793218a989a31c044','map_identity');
+           $v=json_decode(file_get_contents($map),true,32,JSON_THROW_ON_ERROR);$ids=array_keys($v['bindings_by_post_id']??[]);need(count($ids)===190&&count(array_unique($ids))===190&&count(array_filter($ids,static fn($id)=>preg_match('/^[1-9][0-9]{0,19}$/D',(string)$id)))===190,'map_scope');
+           ob_start();try{require_once $root.'/config.php';require_once $root.'/services/ChannelPostRuntime.php';require_once $root.'/services/ChannelPostAdminService.php';$db=ConversationDb::connection();}finally{ob_end_clean();}
+           $db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'4':'4000'));
+           $cols=$db->query("SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('post_entries','conversations','conversation_events','messages') ORDER BY TABLE_NAME,ORDINAL_POSITION")->fetchAll(PDO::FETCH_ASSOC);$schema=[];foreach($cols as $r)$schema[$r['TABLE_NAME']][]=$r['COLUMN_NAME'];
+           foreach(['post_entries'=>['id','publication_id','conversation_id','availability_reason','created_at'],'conversations'=>['id','project_key','channel','is_test'],'conversation_events'=>['conversation_id','actor_type','event_type','created_at']] as $table=>$required)need(!array_diff($required,$schema[$table]??[]),'schema_'.$table);
+           $clock=$db->query('SELECT NOW() AS db_now,UTC_TIMESTAMP() AS utc_now,TIMESTAMPDIFF(SECOND,UTC_TIMESTAMP(),NOW()) AS utc_offset')->fetch(PDO::FETCH_ASSOC);
+           $since=$db->prepare('SELECT TIMESTAMPADD(SECOND,?,?)');$since->execute([(int)$clock['utc_offset'],'2026-12-28 09:15:09']);$at=(string)$since->fetchColumn();$ph=implode(',',array_fill(0,count($ids),'?'));
+           $scope=" FROM post_entries e JOIN conversations c ON c.id=e.conversation_id WHERE e.publication_id IN ($ph) AND e.created_at>=? AND c.project_key='anytour' AND c.channel='max' AND c.is_test=0";
+           $q=$db->prepare("SELECT COUNT(*) entries,COUNT(DISTINCT e.publication_id) publications,COUNT(DISTINCT e.conversation_id) conversations, SUM(CASE WHEN e.availability_reason='' THEN 1 ELSE 0 END) available".$scope);$q->execute([...$ids,$at]);$entries=$q->fetch(PDO::FETCH_ASSOC);
+           $q=$db->prepare("SELECT ev.event_type,ev.actor_type,COUNT(DISTINCT ev.conversation_id) conversations FROM conversation_events ev JOIN (SELECT DISTINCT e.conversation_id,MIN(e.created_at) first_entry".$scope." AND e.availability_reason='' GROUP BY e.conversation_id) t ON t.conversation_id=ev.conversation_id AND ev.created_at>=t.first_entry GROUP BY ev.event_type,ev.actor_type ORDER BY conversations DESC LIMIT 81");$q->execute([...$ids,$at]);$events=$q->fetchAll(PDO::FETCH_ASSOC);need(count($events)<=80,'event_bound');
+           $db->rollBack();echo 'MAX190_RECEIVING_COUNTS '.json_encode(['at'=>gmdate('c'),'map_sha256'=>hash_file('sha256',$map),'checked_publications'=>190,'cutoff_db'=>$at,'utc_clock_offset'=>(int)$clock['utc_offset'],'post_entries'=>$entries,'events'=>$events,'schema'=>array_map(static fn($v)=>array_values($v),$schema),'scope'=>'All exact 190 publication IDs since installation; generic post entries do not alone prove miniapp or manager delivery. No messages or customer identifiers read.','writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"MAX190_RECEIVING_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
+
