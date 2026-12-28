@@ -4123,7 +4123,7 @@ function anexTransferNote(segments,index,withAirport=false){
  const unclear=arrival.length===5&&departure.length===5&&departure!=='00:00'&&departure<arrival;
  const into=segments[index-1][5],outOf=segments[index][4];
  const stop=into!==outOf?' · '+anexPlaceHTML(into)+' → '+anexPlaceHTML(outOf):withAirport?' · '+anexPlaceHTML(into):'';
- const note=unclear?(withAirport?'<br><b>Уточните дату вылета</b>':' · <b>уточните дату вылета</b>'):'';
+ const note=unclear?(withAirport||into!==outOf?'<br><b>Уточните дату вылета</b>':' · <b>уточните дату вылета</b>'):'';
  return `<span class="anex-leg-note">Пересадка${stop}${note}</span>`;
 }
 function anexRouteComparable(route){

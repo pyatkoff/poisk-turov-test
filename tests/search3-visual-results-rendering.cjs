@@ -236,6 +236,7 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  for(const view of [leg(dx)+leg(rd),segmentTimes(twice)]){
   assert.match(view,/FZ 990.*Дубай 2 → Дубай 3.*FZ 1583.*FZ 1584.*Дубай 3 → Дубай 2.*FZ 969/);
   assert.equal((view.match(/уточните дату вылета/gi)||[]).length,2);
+  assert.match(view,/Дубай 2 → Дубай 3<br><b>Уточните дату вылета/);
   assert.doesNotMatch(view,/смена аэропорта|следующий день|часов|автобус/);
  }
  assert.equal(JSON.stringify(twice),snapshot);
