@@ -125,6 +125,16 @@ final class AnyTourTourvisorPreviewGateway
     }
     private static function bounded(array $context, array $requests, string $stage, string $phase): void
     { self::limit(strlen(json_encode([$context,$requests],JSON_THROW_ON_ERROR)),20971520,'context_bytes',$phase,$stage); }
+    /** Listings use the actual HTTP JSON codec. Session accounting and retirement hashes keep their original codec. */
+    private static function responseBudget(array $value, string $action, bool $reply = false): void
+    {
+        $flags = JSON_THROW_ON_ERROR;
+        if ($action === 'tv_results') {
+            $flags |= JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;
+            if ($reply) $value = ['ok'=>true,'data'=>$value];
+        }
+        self::need(strlen(json_encode($value,$flags)) <= 1048576,'tv_response_limit');
+    }
     /** Retain terminal receipts; only the exact older listing envelope can lose its body. */
     private static function retirePreviousResults(array $requests, int $generation): array
     {
@@ -341,7 +351,7 @@ final class AnyTourTourvisorPreviewGateway
             self::need(is_int($at) && $at >= $before && $at < $c['expires_at'],'tv_stale_context');
             if ($action !== 'tv_select') self::need(is_array($data)
                 && (!isset($data['error']) || $data['error'] === false || $data['error'] === ''),'tv_supplier_response_error');
-            if ($action !== 'tv_select') self::need(strlen(json_encode($data,JSON_THROW_ON_ERROR)) <= 1048576,'tv_response_limit');
+            if ($action !== 'tv_select') self::responseBudget($data,$action);
             self::current($c,$s);
             if (in_array($action,['tv_flights','tv_select'],true))
                 self::need($at < $s['tourvisor_context']['offers'][$ref]['checked']['expires_at'],'tv_checked_tour_missing');
@@ -431,7 +441,7 @@ final class AnyTourTourvisorPreviewGateway
                 $extra = self::capture($c,$ref,$s,$r['choice_ref'],$at,$checkpoint,$clock);
             }
             $reply = ['provider'=>'tourvisor','generation'=>$generation,'search_ref'=>$c['search_ref'],'data'=>$data]+$extra;
-            self::need(strlen(json_encode($reply,JSON_THROW_ON_ERROR)) <= 1048576,'tv_response_limit');
+            self::responseBudget($reply,$action,true);
             $replyDeadline = in_array($action,['tv_tour','tv_flights','tv_select'],true)
                 ? self::deadline($c['offers'][$ref],$action === 'tv_select' ? $r['choice_ref'] : 'manager-deferred')
                 : min($c['expires_at'],$at+900);

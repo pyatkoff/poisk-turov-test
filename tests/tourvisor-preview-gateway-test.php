@@ -228,6 +228,58 @@ foreach ([
         && $GLOBALS['tv_wire']['calls']===1,'valid reply reused without another physical call for '.$action);
 }
 
+// Synthetic dense listing. All sizes include the same selectors and outer envelope as the HTTP endpoint.
+(static function () use ($session,$request,$now,$clock,$listing,$hotel): void {
+    $flags=JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR;
+    $rows=[]; $selectors=[];
+    for ($i=0;$i<946;++$i) {
+        $index=$i%184; $id=3001+$index; $tour='wire-'.$i;
+        $rows[$index] ??= ['id'=>$id,'name'=>'Отель / Тест','picturelink'=>'https://example.invalid/a/b.jpg','tours'=>[]];
+        $rows[$index]['tours'][]=['id'=>$tour,'price'=>120000+$i,'currency'=>'RUB',
+            'roomType'=>str_repeat('Номер / вид на море / ',11)]+$listing;
+        $selectors[$index][]=['offer_ref'=>'tourvisor:'.hash('sha256','tourvisor:tour:'.$tour),'local_hotel_id'=>$id];
+    }
+    $rows[0]['description']='';
+    $reply=['provider'=>'tourvisor','generation'=>$session['tourvisor_context_generation'],
+        'search_ref'=>$session['tourvisor_context']['search_ref'],'data'=>$rows,'offers'=>array_merge(...$selectors)];
+    $bytes=static fn(array $v):int=>strlen(json_encode(['ok'=>true,'data'=>$v],$flags));
+    $cap=1048576;
+    tvg_ok(strlen(json_encode($rows,JSON_THROW_ON_ERROR))>$cap && $bytes($reply)<$cap,
+        'escaped listing would wrongly reject a complete UTF-8 envelope');
+    $reply['data'][0]['description']=str_repeat('x',$cap-$bytes($reply));
+    tvg_ok($bytes($reply)===$cap,'exact 1 MiB wire boundary including envelope');
+    $catalogReads=0;
+    $catalog=static function(int $id,int $country)use($hotel,&$catalogReads):array {
+        ++$catalogReads; return ['uiId'=>$id]+$hotel;
+    };
+    foreach (['exact','reply-over','input-over'] as $case) {
+        $s=$session; $r=$request('tv_results'); $rid=$r['request_id'];
+        $saves=0; $disk=[]; $catalogReads=0;
+        $save=static function(array &$state)use(&$disk,&$saves):void { $disk=$state; ++$saves; };
+        $rows=$reply['data'];
+        if ($case==='reply-over') $rows[0]['description'].='x';
+        if ($case==='input-over') $rows[0]['description'].=str_repeat('x',$cap+1-strlen(json_encode($rows,$flags)));
+        $GLOBALS['tv_wire']=['calls'=>0,'body'=>json_encode($rows,$flags),'status'=>200];
+        $read=static function()use(&$s,$r,$now,$catalog,$save,$clock):array {
+            return AnyTourTourvisorPreviewGateway::handle($r,$s,$now,
+                static fn(string $path,array $query):array=>\AnyTour\TourvisorInteractiveClient::get($path,$query,'fixture-token'),
+                $catalog,$save,$clock);
+        };
+        if ($case==='exact') {
+            tvg_ok($read()===$reply && $disk['tourvisor_requests'][$rid]['state']==='ready'
+                && $saves===2 && $catalogReads===184,'entire reply including amounts and all 946 selectors is unchanged');
+            tvg_ok($read()===$reply && $saves===2 && $catalogReads===184,'cached listing is reused without extra work');
+        } else {
+            tvg_denied($read,'tv_response_limit');
+            tvg_ok($saves===1 && $disk['tourvisor_requests'][$rid]['state']==='unknown'
+                && $catalogReads===($case==='input-over'?0:184) && $s['tourvisor_context']===$session['tourvisor_context'],
+                'one byte above either limit keeps only the reservation, with no partial inventory');
+            tvg_denied($read,'tv_operation_unknown');
+        }
+        tvg_ok($GLOBALS['tv_wire']['calls']===1,'listing size checks never repeat a supplier call');
+    }
+})();
+
 $resultsRequest=$request('tv_results');$results=$run($resultsRequest); $ref=$results['offers'][0]['offer_ref'];
 $resultsSession=$session;
 tvg_ok($run($resultsRequest)===$results,'results replay retains its own context deadline without a checked tour');
