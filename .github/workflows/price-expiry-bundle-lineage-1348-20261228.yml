@@ -1,0 +1,46 @@
+name: PRICE exact expiry publisher bundle lineage, isolated
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-expiry-bundle-lineage-1348-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'adcaa3505cc1266aa9889e702a0fef931ba0fb27'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: b6df8a9f05c6b5eafb89009c6b1cec24ae11de2d
+          path: predecessor
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: 18aa22c6303b5030341f7cf3083b1db64394a78e
+          path: successor
+          persist-credentials: false
+      - name: Compare exact unchanged journal helper bytes, offsets and bundle SHA
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 predecessor/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/old.php"
+          python3 successor/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/new.php"
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import hashlib,json,pathlib,sys
+          root=pathlib.Path(sys.argv[1]);old=(root/'old.php').read_bytes();new=(root/'new.php').read_bytes()
+          sha=lambda x:hashlib.sha256(x).hexdigest()
+          assert sha(old)=='db66993c6831ec589aa122b86cc1c126ef5f53ca75399ef431045c7f974072d3'
+          assert sha(new)=='8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f'
+          oldlines=old.decode().splitlines(True);newlines=new.decode().splitlines(True)
+          prior=[(3392,3489),(3552,3554),(10768,10769),(10812,10820)];found=[];helpers=[]
+          for a,b in prior:
+              block=oldlines[a:b];matches=[i for i,line in enumerate(newlines) if line==block[0] and newlines[i:i+len(block)]==block]
+              assert len(matches)==1,(a,b,matches);found.append([matches[0],matches[0]+len(block)]);helpers.extend(block)
+          digest=sha(''.join(helpers).encode());assert digest=='3d90d9a16bb893a86831827bf8080fcb8b06eff638f0b0c6422e2783a61d8bf1'
+          m=b'function monitor_hook_prepare_history(';a=old.index(m);b=new.index(m)
+          print('PRICE_EXPIRY_BUNDLE_LINEAGE '+json.dumps({'old':sha(old),'new':sha(new),'old_prefix_offset':a,'new_prefix_offset':b,'old_prefix_sha':sha(old[:a]),'new_prefix_sha':sha(new[:b]),'old_helpers':prior,'new_helpers':found,'helpers_sha':digest,'old_bytes':len(old),'new_bytes':len(new),'writes':0,'supplier_calls':0}))
+          PY
