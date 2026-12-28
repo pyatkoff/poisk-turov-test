@@ -1,0 +1,67 @@
+name: PRICE Telegram local integrity check, result only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-ready-telegram-five-heartbeat-pre-52297109800-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '44b5c57e701f7ebfaf3fdfaabebc385bbd7b639c'
+    runs-on: ubuntu-latest
+    timeout-minutes: 11
+    steps:
+      - name: Validate signed-off publisher files and latest completed cycle pre-filter
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function regular(string $p):array{$s=lstat($p);need(is_array($s)&&realpath($p)===$p&&!is_link($p)&&is_file($p),'file_identity');return $s;}
+          function digest(string $p):string{regular($p);return hash_file('sha256',$p);}
+          ini_set('display_errors','0');
+          try{
+            $base='/var/www/anytoour/data';$data=$base.'/www/anytoour.ru/data';$app=$base.'/www/app.anytoour.ru';$home=$base.'/hotel-price-monitor';$code=$home.'/native-ready-writer';
+            $pins=['hook'=>[$data.'/monitor-price-hook.php','db66993c6831ec589aa122b86cc1c126ef5f53ca75399ef431045c7f974072d3'],'renderer'=>[$app.'/services/HotelOfferFeed.php','e97b0c7ba3542c6813f5cd19002ea76932c168083262a5d3fcbed1023289c0d3'],'rewrite'=>[$app.'/feed/.htaccess','35701adf209d24a330a2691e2c68898b0cad87b7308894b16d1519bbd57c14c6'],'endpoint'=>[$app.'/feed/hotel-offers.php','4f299d0f633546daf44769ddd2019a518aab98fac6276f0a5962fa0a5cf91fa5'],'writer'=>[$code.'/native_ready_writer.py','33b0178e13daf7522de6575e77fd9984671a6f8d4ff9d5d008a85c85357b0d0e'],'relay'=>[$code.'/price_ready_relay.py','6ce75b61af79480149873ddc16428e176d119d06e876c18c0db56765996e53ca'],'clock'=>[$home.'/ready-verifier-clock.php','0533c35b1b75afb787b414d145ae24a3ee008cdee9800a95ba66e1f0633043c3'],'app_authority'=>[$code.'/native_ready_app.py','601321660a00386c46b423b5bd24c1485061dc07737ad59ef3ef7c2e1b9f56ff']];
+            $actual=[];foreach($pins as $name=>[$p,$sha]){$actual[$name]=digest($p);need($actual[$name]===$sha,'pin_'.$name);}
+            $flag=$home.'/ready-compact-v1.flag';clearstatcache(true,$flag);$fs=regular($flag);need($fs['size']===35&&($fs['mode']&0777)===0600&&$fs['uid']===fileowner($data.'/monitor-price-hook.php')&&digest($flag)==='bb98a0c9c1a86695933e5eed7cb09bd359394580efed246c36feb65694273ea7','compact_on');
+            $reader=$home.'/ready-writer-clock-last.json';$until=hrtime(true)+570000000000;
+            do{
+              clearstatcache(true,$reader);need(regular($reader)['size']<=8192,'bounds');
+              $runtime=json_decode(file_get_contents($reader,false,null,0,8193),true,32,JSON_THROW_ON_ERROR);
+              if(($runtime['bundle']??null)===$pins['hook'][1]&&strtotime($runtime['started_at'])>=strtotime('2026-12-28T12:41:44Z')&&in_array($runtime['state'],['published','published_report_incomplete'],true)){
+                need($runtime['schema']===1&&$runtime['scanned_pairs']===1043&&preg_match('/\A[a-f0-9]{64}\z/D',$runtime['receipt'])===1,'pass');
+                need(strtotime($runtime['started_at'])<=strtotime($runtime['finished_at'])&&strtotime($runtime['finished_at'])<=time(),'time');
+                foreach(['new_posts','supplier_calls','site_writes','max_post_writes'] as $field)need($runtime[$field]===0,'scope');
+                $success=true;break;
+              }
+              sleep(5);
+            }while(hrtime(true)<$until);
+            if(!($success??false)){echo "PRICE_PASS_UNCONFIRMED\n";exit(2);}
+            clearstatcache(true);foreach($pins as $name=>[$p,$sha])need(digest($p)===$sha,'pin_'.$name);
+          }catch(Throwable $e){exit(2);}
+          echo "PRICE_TELEGRAM_FIVE_CHECK_OK\n";
+          PHP
