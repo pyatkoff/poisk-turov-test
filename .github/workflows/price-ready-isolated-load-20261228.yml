@@ -1,0 +1,108 @@
+name: PRICE isolated rank load benchmark
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-ready-isolated-load-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  bench:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ef50a7a2a05128015d8b4820b527d8ff4f8f72fc'
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: price-ci-only
+          MYSQL_DATABASE: price_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -pprice-ci-only"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 632195c3b59960feddf092aa1a6ed3f2293aa402
+          persist-credentials: false
+      - name: Benchmark synthetic history using actual index geometry, same ranking and cutoff
+        env:
+          PRICE_MINIMA_DISPOSABLE_CI: '1'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 632195c3b59960feddf092aa1a6ed3f2293aa402
+          test "$(git rev-parse HEAD:v2/data/hotel-price-minima-query-v2.php)" = 7483fdc6a91f258f5ddc0ed801601c24ac935f3c
+          cat > ci-rank-benchmark.php <<'BENCH_PHP'
+          <?php declare(strict_types=1);
+          /** Disposable CI only, generated synthetic rows with actual production index geometry. */
+          require __DIR__.'/v2/data/hotel-price-minima-query-v2.php';
+          if(getenv('PRICE_MINIMA_DISPOSABLE_CI')!=='1')throw new RuntimeException('disposable_ci_only');
+          $db=new PDO('mysql:host=127.0.0.1;port=3306;dbname=price_test;charset=utf8mb4','root','price-ci-only',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+          $db->exec("SET time_zone='+00:00'");
+          $db->exec("CREATE TABLE tour_price_observations (
+          id bigint unsigned NOT NULL PRIMARY KEY, fingerprint char(64) NOT NULL, observed_at datetime NOT NULL,
+          source enum('user_search','scheduled_monitor','hot_tours') NOT NULL,
+          search_id bigint unsigned NULL, departure_id int unsigned NOT NULL,country_id int unsigned NOT NULL,region_id int unsigned NULL,subregion_id int unsigned NULL,
+          hotel_id int unsigned NOT NULL,tour_id varchar(220) NULL,departure_date date NOT NULL,departure_year smallint unsigned NOT NULL,departure_month tinyint unsigned NOT NULL,
+          nights tinyint unsigned NOT NULL,adults tinyint unsigned NOT NULL,children_count tinyint unsigned NOT NULL,child_ages_signature varchar(40) NOT NULL,
+          meal_id int unsigned NULL,room_id int unsigned NULL,room_type varchar(255) NULL,operator_id int unsigned NULL,
+          price decimal(12,2) NOT NULL,fuel_charge decimal(12,2) NULL,currency char(8) NOT NULL,created_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP
+          ) ENGINE=InnoDB");
+          $db->exec("CREATE TABLE ci_digits (n int NOT NULL PRIMARY KEY)");
+          $db->exec("INSERT INTO ci_digits VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9)");
+          $epoch=time();$day=gmdate('Y-m-d',$epoch);$from=gmdate('Y-m-d',$epoch+86400);$to=gmdate('Y-m-d',$epoch+365*86400);
+          $count=2000000;$chunk=100000;
+          $begin=hrtime(true);
+          for($offset=0;$offset<$count;$offset+=$chunk){
+              $q="INSERT INTO tour_price_observations (id,fingerprint,observed_at,source,search_id,departure_id,country_id,region_id,subregion_id,hotel_id,tour_id,departure_date,departure_year,departure_month,nights,adults,children_count,child_ages_signature,meal_id,room_id,room_type,operator_id,price,fuel_charge,currency,created_at)
+              SELECT n+1,SHA2(CAST(n AS CHAR),256),FROM_UNIXTIME($epoch - IF(MOD(CRC32(CONCAT('life',n)),100)<12,MOD(CRC32(CONCAT('fresh',n)),129500),130000+MOD(CRC32(CONCAT('old',n)),7000000))),
+              IF(MOD(CRC32(CONCAT('source',n)),100)<80,'scheduled_monitor','user_search'),n DIV 50,
+              IF(MOD(CRC32(CONCAT('dep',n)),100)<80,1,2+MOD(CRC32(CONCAT('dep2',n)),200)),
+              1+MOD(CRC32(CONCAT('co',n)),15),1+MOD(CRC32(CONCAT('reg',n)),300),NULL,
+              IF(MOD(CRC32(CONCAT('universe',n)),100)<60,100+MOD(CRC32(CONCAT('active',n)),1589),10000+MOD(CRC32(CONCAT('other',n)),60000)),
+              CONCAT('synthetic-',MOD(CRC32(CONCAT('tour',n)),200000)),d,YEAR(d),MONTH(d),
+              4+MOD(CRC32(CONCAT('nights',n)),12),IF(MOD(CRC32(CONCAT('adults',n)),100)<85,2,1),
+              IF(MOD(CRC32(CONCAT('children',n)),100)<90,0,1),'',
+              ELT(1+MOD(CRC32(CONCAT('meal',n)),7),2,3,4,5,7,9,1),1+MOD(CRC32(CONCAT('room',n)),30),
+              CONCAT('fixture-room-',MOD(CRC32(CONCAT('roomtype',n)),20)),1+MOD(CRC32(CONCAT('operator',n)),16),
+              45000+MOD(CRC32(CONCAT('price',n)),350000),NULL,'RUB',FROM_UNIXTIME($epoch)
+              FROM (SELECT z.n,DATE_ADD('$from',INTERVAL MOD(CRC32(CONCAT('date',z.n)),365) DAY) d FROM
+              (SELECT $offset+a.n+10*b.n+100*c.n+1000*e.n+10000*f.n AS n FROM ci_digits a CROSS JOIN ci_digits b CROSS JOIN ci_digits c CROSS JOIN ci_digits e CROSS JOIN ci_digits f) z) x";
+              $db->exec($q);
+          }
+          $db->exec("ALTER TABLE tour_price_observations ADD UNIQUE KEY uq_price_observation_fingerprint(fingerprint),
+          ADD KEY idx_price_hotel_date(hotel_id,departure_date,nights,observed_at),
+          ADD KEY idx_price_destination_month(departure_id,country_id,departure_year,departure_month,observed_at),
+          ADD KEY idx_price_segment(departure_id,hotel_id,nights,adults,children_count,meal_id,observed_at),
+          ADD KEY idx_price_observed_at(observed_at)");
+          $db->query("ANALYZE TABLE tour_price_observations")->fetchAll();
+          $insertMs=(int)round((hrtime(true)-$begin)/1e6);
+          if((int)$db->query('SELECT COUNT(*) FROM tour_price_observations')->fetchColumn()!==$count)throw new RuntimeException('fixture_count');
+          $db->exec('SET SESSION max_execution_time=60000');
+          $db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');
+          function indexParts(array $plan,array &$out):void {
+              if(isset($plan['table_name']))$out[]=array_intersect_key($plan,array_flip(['table_name','access_type','key','used_key_parts','rows_examined_per_scan','filtered']));
+              foreach($plan as $v)if(is_array($v))indexParts($v,$out);
+          }
+          $out=[];
+          foreach([0,700,1400] as $offset){
+              $ids=range(100+$offset,199+$offset);
+              $old=hpm2_receipt_offer_sql_unhinted(100);$new=hpm2_receipt_offer_sql(100);
+              // Diagnostic force reproduces the observed production optimizer access path even if synthetic optimizer picks differently.
+              $forcedOld=str_replace('FROM tour_price_observations o WHERE','FROM tour_price_observations o FORCE INDEX (idx_price_destination_month) WHERE',$old);
+              $args=[...$ids,1,$from,$to,$epoch,$epoch,$count];$rows=[];
+              foreach(['candidate'=>$new,'unhinted'=>$old,'production_plan_reproduced'=>$forcedOld] as $name=>$sql){
+                $p=$db->prepare('EXPLAIN FORMAT=JSON '.$sql);$p->execute($args);$plan=json_decode($p->fetchColumn(),true,32,JSON_THROW_ON_ERROR);$p->closeCursor();$indices=[];indexParts($plan,$indices);
+                $t=hrtime(true);$q=$db->prepare($sql);$q->execute($args);$raw=$q->fetchAll(PDO::FETCH_ASSOC);$ms=(int)round((hrtime(true)-$t)/1e6);
+                foreach($raw as &$r)unset($r['observation_age_seconds'],$r['price_statement_epoch']);unset($r);
+                $rows[$name]=['ms'=>$ms,'rows'=>count($raw),'sha256'=>hash('sha256',json_encode($raw,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)),'plan'=>$indices];
+              }
+              if($rows['candidate']['sha256']!==$rows['unhinted']['sha256']||$rows['candidate']['sha256']!==$rows['production_plan_reproduced']['sha256'])throw new RuntimeException('rank_mismatch');
+              $out[]=['offset'=>$offset,'results'=>$rows,'exact_match'=>true];
+          }
+          $db->rollBack();
+          echo 'PRICE_RANK_ISOLATED_LOAD '.json_encode(['fixture'=>'synthetic_not_production','generated_rows'=>$count,'groups'=>3,'fixture_ms'=>$insertMs,'results'=>$out,'production_writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          BENCH_PHP
+          php -l ci-rank-benchmark.php
+          php ci-rank-benchmark.php
