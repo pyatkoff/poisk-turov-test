@@ -1,0 +1,124 @@
+name: PRICE 2315 exact verifier clock pin continuation
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-2315-verifier-pin-20261228.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: anytour-price-publication
+  cancel-in-progress: false
+  queue: max
+jobs:
+  install:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'be72273a05bbb9f047e7412a5e99ffbc69e32ea0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate exact approved source, installed receipt and verifier pin-only candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=pyatkoff/poisk-turov-test; max=pyatkoff/max-search-bot
+          test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = b9a073b3859b3b73d3e40c54eedd0d6229b37980
+          test "$(gh api "repos/$max/git/ref/heads/review/price-expiry-cutoff-20261221" --jq .object.sha)" = e16a9bf6f7566e0a3b6fbc3a9098801b6c9fc8bf
+          test "$(gh api "repos/$max/git/ref/heads/main" --jq .object.sha)" = 5d205cdd932288005c9db90d68ebcbc29d1e19e1
+          gh api "repos/$repo/actions/jobs/161893959019" | jq -e '.head_sha=="420708cf97f2a603047d8962e14012aaf42b9cad" and .run_id==52343903183 and .name=="install" and .run_attempt==1 and .conclusion=="success"' >/dev/null
+          gh api "repos/$repo/actions/jobs/161901455588" | jq -e '.head_sha=="be72273a05bbb9f047e7412a5e99ffbc69e32ea0" and .run_id==52346088896 and .name=="read" and .run_attempt==1 and .conclusion=="success"' >/dev/null
+          gh api "repos/$repo/actions/jobs/161901455328" | jq -e '.head_sha=="be72273a05bbb9f047e7412a5e99ffbc69e32ea0" and .run_id==52346088838 and .name=="read" and .run_attempt==1 and .conclusion=="success"' >/dev/null
+          umask 077
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import base64,hashlib,sys,pathlib
+          p=pathlib.Path(sys.argv[1]);old=base64.b64decode('PD9waHAKZGVjbGFyZShzdHJpY3RfdHlwZXM9MSk7Ci8vIFNlcnZlci1uYXRpdmUgdmVyaWZpZXI7IG5vIHdyaXRlciBhcmd1bWVudHMgb3IgR2l0SHViIGNyZWRlbnRpYWxzLgpmdW5jdGlvbiByZWFkeVZlcmlmeVJlY2VpcHQoc3RyaW5nICRzdGRvdXQsaW50ICRleGl0LHN0cmluZyAkc3RhcnQsc3RyaW5nICRmaW5pc2gsc3RyaW5nICRwaW4pOmFycmF5IHsKICAgICRwcmVmaXg9J01PTklUT1JfUE9TVF9GRUVEX1JFU1VMVD0nOyRsaW5lcz1hcnJheV92YWx1ZXMoYXJyYXlfZmlsdGVyKGV4cGxvZGUoIlxuIiwkc3Rkb3V0KSxzdGF0aWMgZm4oJGwpPT5zdHJfc3RhcnRzX3dpdGgoJGwsJHByZWZpeCkpKTsKICAgICRvdXQ9WydzY2hlbWEnPT4xLCdzdGFydGVkX2F0Jz0+JHN0YXJ0LCdmaW5pc2hlZF9hdCc9PiRmaW5pc2gsJ2J1bmRsZSc9PiRwaW4sJ2V4aXRfY29kZSc9PiRleGl0LCdzdGF0ZSc9PidpbnZhbGlkX3Jlc3VsdCcsJ3N1cHBsaWVyX2NhbGxzJz0+MCwncG9zdF93cml0ZXMnPT4wLCdzaXRlX3dyaXRlcyc9PjBdOwogICAgaWYoY291bnQoJGxpbmVzKSE9PTEpcmV0dXJuICRvdXQ7CiAgICB0cnl7JHg9anNvbl9kZWNvZGUoc3Vic3RyKCRsaW5lc1swXSxzdHJsZW4oJHByZWZpeCkpLHRydWUsNjQsSlNPTl9USFJPV19PTl9FUlJPUik7fWNhdGNoKFRocm93YWJsZSl7cmV0dXJuICRvdXQ7fQogICAgaWYoIWlzX2FycmF5KCR4KXx8KCR4Wydtb2RlJ10/P251bGwpIT09J3RlbGVncmFtX3JlYWR5X3ZlcmlmaWNhdGlvbid8fCgkeFsnbmF0aXZlX3JlY2VpcHRfcmVhZCddPz9udWxsKSE9PWZhbHNlfHwoJHhbJ3N1cHBsaWVyX2NhbGxzJ10/P251bGwpIT09MHx8KCR4WyduZXdfcG9zdHMnXT8/bnVsbCkhPT0wfHwoJHhbJ3NpdGVfd3JpdGVzJ10/P251bGwpIT09MHx8KCR4Wyd1cGRhdGVkX3BhaXJzJ10/P251bGwpIT09MHx8KCR4WydzY2FubmVkX3BhaXJzJ10/P251bGwpIT09MClyZXR1cm4gJG91dDsKICAgIGlmKCgkeFsnb2snXT8/bnVsbCkhPT10cnVlfHwkZXhpdCE9PTApeyRvdXRbJ3N0YXRlJ109KCR4WydlcnJvciddPz9udWxsKT09PSdob29rX2FscmVhZHlfcnVubmluZyc/J3B1Ymxpc2hlcl9idXN5JzonZmFpbGVkJztyZXR1cm4gJG91dDt9CiAgICBpZigoJHhbJ3JlYWR5X3ZlcmlmaWNhdGlvbl9vbmx5J10/P251bGwpIT09dHJ1ZSlyZXR1cm4gJG91dDsKICAgICR2PSR4Wyd0ZWxlZ3JhbV92ZXJpZmljYXRpb24nXT8/W107JGE9JHhbJ3RlbGVncmFtX2FkcyddPz9bXTsKICAgICRpZHM9YXJyYXlfdW5pcXVlKGFycmF5X21lcmdlKGFycmF5X2tleXMoJHZbJ3ZlcmlmaWVkJ10/P1tdKSwkYVsnY29uZmlybWVkJ10/P1tdKSk7CiAgICBpZihhcnJheV9maWx0ZXIoJGlkcyxzdGF0aWMgZm4oJGlkKT0+IWlzX2ludCgkaWQpfHwkaWQ8MSl8fCFpc19pbnQoJHZbJ3BlbmRpbmcnXT8/bnVsbCl8fCR2WydwZW5kaW5nJ108MHx8IWlzX2ludCgkdlsnY2hlY2tlZCddPz9udWxsKXx8JHZbJ2NoZWNrZWQnXTwwKXJldHVybiAkb3V0OwogICAgJG91dFsnc3RhdGUnXT0ndmVyaWZpZWQnOyRvdXRbJ3ZlcmlmaWVkX2NvdW50J109Y291bnQoJGlkcyk7JG91dFsncHJpbWFyeV9wZW5kaW5nJ109JHZbJ3BlbmRpbmcnXTskb3V0WydhZGRpdGlvbmFsX3BlbmRpbmcnXT0kYVsncGVuZGluZyddPz9udWxsOyRvdXRbJ2NoZWNrZWQnXT0kdlsnY2hlY2tlZCddO3JldHVybiAkb3V0Owp9CmZ1bmN0aW9uIHJlYWR5VmVyaWZ5Q2xvY2soc3RyaW5nICRwaW4pOmludCB7CiAgICAkZGlyPScvdmFyL3d3dy9hbnl0b291ci9kYXRhL2hvdGVsLXByaWNlLW1vbml0b3InOyRob29rPScvdmFyL3d3dy9hbnl0b291ci9kYXRhL3d3dy9hbnl0b291ci5ydS9kYXRhL21vbml0b3ItcHJpY2UtaG9vay5waHAnOwogICAgaWYocmVhbHBhdGgoJGRpcikhPT0kZGlyfHxyZWFscGF0aCgkaG9vaykhPT0kaG9va3x8aXNfbGluaygkaG9vayl8fCFpc19maWxlKCRob29rKXx8aGFzaF9maWxlKCdzaGEyNTYnLCRob29rKSE9PSRwaW4pcmV0dXJuIDI7CiAgICB1bWFzaygwMDc3KTskbG9ja3BhdGg9JGRpci4nL3JlYWR5LXZlcmlmaWVyLWNsb2NrLmxvY2snO2lmKGlzX2xpbmsoJGxvY2twYXRoKSlyZXR1cm4gMjskbG9jaz1mb3BlbigkbG9ja3BhdGgsJ2MrYicpO2lmKCFpc19yZXNvdXJjZSgkbG9jaykpcmV0dXJuIDI7CiAgICB0cnl7aWYoIWZsb2NrKCRsb2NrLExPQ0tfRVh8TE9DS19OQikpcmV0dXJuIDA7JGxzPWxzdGF0KCRsb2NrcGF0aCk7JGZzPWZzdGF0KCRsb2NrKTtpZighaXNfYXJyYXkoJGxzKXx8JGxzWydpbm8nXSE9PSRmc1snaW5vJ118fCRsc1snZGV2J10hPT0kZnNbJ2RldiddKXJldHVybiAyOwogICAgICAgICRzdGFydD1nbWRhdGUoJ2MnKTskb3V0cHV0PXRtcGZpbGUoKTtpZighaXNfcmVzb3VyY2UoJG91dHB1dCkpcmV0dXJuIDI7CiAgICAgICAgJGQ9WzA9PlsnZmlsZScsJy9kZXYvbnVsbCcsJ3InXSwxPT4kb3V0cHV0LDI9PlsnZmlsZScsJy9kZXYvbnVsbCcsJ2EnXV07CiAgICAgICAgJHA9cHJvY19vcGVuKFsnL3Vzci9iaW4vZW52JywnLXUnLCdBTllUT1VSX01PTklUT1JfQ09MTEVDVElPTl9TVEFSVEVEX0FUJywnLXUnLCdBTllUT1VSX01PTklUT1JfQ09MTEVDVE9SX1JVTl9JRCcsJy91c3IvYmluL3BocCcsJGhvb2ssJy0tdmVyaWZ5LXJlYWR5J10sJGQsJHBpcGVzKTsKICAgICAgICBpZighaXNfcmVzb3VyY2UoJHApKXtmY2xvc2UoJG91dHB1dCk7cmV0dXJuIDI7fSRjb2RlPXByb2NfY2xvc2UoJHApO3Jld2luZCgkb3V0cHV0KTskc3Rkb3V0PXN0cmVhbV9nZXRfY29udGVudHMoJG91dHB1dCwyMDk3MTUzKTtmY2xvc2UoJG91dHB1dCk7CiAgICAgICAgJHJlc3VsdD1yZWFkeVZlcmlmeVJlY2VpcHQoaXNfc3RyaW5nKCRzdGRvdXQpJiZzdHJsZW4oJHN0ZG91dCk8PTIwOTcxNTI/JHN0ZG91dDonJywkY29kZSwkc3RhcnQsZ21kYXRlKCdjJyksJHBpbik7CiAgICAgICAgJHJhdz1qc29uX2VuY29kZSgkcmVzdWx0LEpTT05fVEhST1dfT05fRVJST1J8SlNPTl9VTkVTQ0FQRURfU0xBU0hFUykuIlxuIjskZHN0PSRkaXIuJy9yZWFkeS12ZXJpZmllci1jbG9jay1sYXN0Lmpzb24nOwogICAgICAgIGlmKGlzX2xpbmsoJGRzdCkpcmV0dXJuIDI7JHRtcD10ZW1wbmFtKCRkaXIsJy5yZWFkeS12ZXJpZnktJyk7aWYoIWlzX3N0cmluZygkdG1wKXx8ZGlybmFtZSgkdG1wKSE9PSRkaXIpcmV0dXJuIDI7CiAgICAgICAgdHJ5e2lmKGZpbGVfcHV0X2NvbnRlbnRzKCR0bXAsJHJhdykhPT1zdHJsZW4oJHJhdyl8fCFjaG1vZCgkdG1wLDA2MDApfHwhcmVuYW1lKCR0bXAsJGRzdCkpcmV0dXJuIDI7fWZpbmFsbHl7aWYoaXNfZmlsZSgkdG1wKSl1bmxpbmsoJHRtcCk7fQogICAgICAgIHJldHVybiBpbl9hcnJheSgkcmVzdWx0WydzdGF0ZSddLFsndmVyaWZpZWQnLCdwdWJsaXNoZXJfYnVzeSddLHRydWUpPzA6MjsKICAgIH1maW5hbGx5e2Zsb2NrKCRsb2NrLExPQ0tfVU4pO2ZjbG9zZSgkbG9jayk7fQp9CmlmKHJlYWxwYXRoKCRfU0VSVkVSWydTQ1JJUFRfRklMRU5BTUUnXT8/JycpPT09X19GSUxFX18pe2V4aXQocmVhZHlWZXJpZnlDbG9jaygnOGMyNWYxMTFmMmUzMTc3YmZiZWQ4OGMxYzAyNGZkYzE0MGNkN2E2YTdiOTEwMjI2YzllYWI4ZDAxYzQ4MzAyZicpKTt9Cg==',validate=True)
+          a=b'8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f';b=b'4b25e632686613092d537538d0821c7aab97bdaf2119f0cb8c79ba210f15184e'
+          assert hashlib.sha256(old).hexdigest()=='284ebb09a0524da4c0a66e45f3c435d9ed90b2001866273e6414d669c9304ef2'
+          assert old.count(a)==1 and old.endswith(b"exit(readyVerifyClock('"+a+b"'));}\n")
+          new=old.replace(a,b)
+          assert new.replace(b,a)==old and len(new)==len(old)
+          (p/'old-clock.php').write_bytes(old);(p/'new-clock.php').write_bytes(new)
+          print('VERIFIER_PIN_ONLY old=284ebb09a0524da4c0a66e45f3c435d9ed90b2001866273e6414d669c9304ef2 next='+hashlib.sha256(new).hexdigest())
+          PY
+          php -l "$RUNNER_TEMP/old-clock.php"; php -l "$RUNNER_TEMP/new-clock.php"
+          cat > "$RUNNER_TEMP/test-clock.php" <<'PHP'
+          <?php
+          declare(strict_types=1);
+          require $argv[1];
+          $pin='4b25e632686613092d537538d0821c7aab97bdaf2119f0cb8c79ba210f15184e';$x=['mode'=>'telegram_ready_verification','native_receipt_read'=>false,'supplier_calls'=>0,'new_posts'=>0,'site_writes'=>0,'updated_pairs'=>0,'scanned_pairs'=>0,'ok'=>true,'ready_verification_only'=>true,'telegram_verification'=>['verified'=>[68939=>true],'pending'=>0,'checked'=>1],'telegram_ads'=>['confirmed'=>[1429,28581],'pending'=>0]];
+          $out=readyVerifyReceipt('MONITOR_POST_FEED_RESULT='.json_encode($x),0,'s','f',$pin);
+          if($out['state']!=='verified'||$out['verified_count']!==3||$out['bundle']!==$pin||$out['primary_pending']!==0||$out['additional_pending']!==0)exit(2);
+          $x['supplier_calls']=1;if(readyVerifyReceipt('MONITOR_POST_FEED_RESULT='.json_encode($x),0,'s','f',$pin)['state']!=='invalid_result')exit(3);
+          echo "VERIFIER_PIN_FIXTURE_OK\n";
+          PHP
+          php "$RUNNER_TEMP/test-clock.php" "$RUNNER_TEMP/new-clock.php"
+      - name: Replace only verifier clock under its existing lock, keep journal and cron intact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/main' --jq .object.sha)" = b9a073b3859b3b73d3e40c54eedd0d6229b37980
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" "$RUNNER_TEMP/clock-install.php" "$RUNNER_TEMP/clock-body.php" "$RUNNER_TEMP/old-clock.php" "$RUNNER_TEMP/new-clock.php" "$RUNNER_TEMP/test-clock.php"' EXIT
+          cat > "$RUNNER_TEMP/clock-body.php" <<'PHP'
+          <?php declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function regular(string $p):array{clearstatcache(true,$p);$s=lstat($p);need(is_array($s)&&realpath($p)===$p&&!is_link($p)&&is_file($p),'path_identity');return $s;}
+          function hashp(string $p):string{regular($p);return hash_file('sha256',$p);}
+          function cron():string{$rows=[];$rc=0;exec('LC_ALL=C crontab -l 2>/dev/null',$rows,$rc);need($rc===0&&count($rows)===24,'cron_changed');return hash('sha256',implode("\n",$rows)."\n");}
+          function verifyInputs(string $root):void{
+              need(hashp($root.'/www/anytoour.ru/data/monitor-price-hook.php')==='4b25e632686613092d537538d0821c7aab97bdaf2119f0cb8c79ba210f15184e','hook_changed');
+              need(hashp($root.'/hotel-price-monitor/native-ready-writer/native_ready_writer.py')==='b1ae96c127d6489705203e683162efd1ec84f796c0e80beb5d913ae09f06267c','writer_changed');
+              need(hashp($root.'/hotel-price-monitor/native-ready-writer/price_ready_relay.py')==='58dead6d2c3c019384c612b820ebf4245684ccb5766b3499e1e14934aacaeb5a','relay_changed');
+              need(hashp($root.'/hotel-price-monitor/ready-compact-v1.flag')==='bb98a0c9c1a86695933e5eed7cb09bd359394580efed246c36feb65694273ea7','compact_changed');
+              need(cron()==='6cba0f16a9605cd8049beaf417779d7eb04b4a7c2e1af923d07ffc16d9573ec8','cron_changed');
+          }
+          function installClock(string $encoded,string $newSha):void{
+              $root='/var/www/anytoour/data';$dir=$root.'/hotel-price-monitor';$clock=$dir.'/ready-verifier-clock.php';$lp=$dir.'/ready-verifier-clock.lock';
+              $oldSha='284ebb09a0524da4c0a66e45f3c435d9ed90b2001866273e6414d669c9304ef2';$new=base64_decode($encoded,true);
+              need(is_string($new)&&hash('sha256',$new)===$newSha,'candidate_invalid');
+              $ls=regular($lp);$lock=fopen($lp,'rb');need(is_resource($lock),'lock_open');$tmp=null;$changed=false;$previous=null;$mode=null;
+              try{
+                  $stop=hrtime(true)+60000000000;while(!flock($lock,LOCK_EX|LOCK_NB)){need(hrtime(true)<$stop,'verifier_busy');sleep(3);}
+                  $f=fstat($lock);need($f['ino']===$ls['ino']&&$f['dev']===$ls['dev'],'lock_identity');
+                  verifyInputs($root);$st=regular($clock);need(hashp($clock)===$oldSha&&$st['size']===strlen($new),'old_clock_changed');
+                  $previous=file_get_contents($clock);$mode=$st['mode']&0777;need(is_string($previous)&&substr_count($previous,'8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f')===1&&str_replace('8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f','4b25e632686613092d537538d0821c7aab97bdaf2119f0cb8c79ba210f15184e',$previous)===$new,'not_exact_pin_change');
+                  $backup=$root.'/channel-post-operations/before-2315-verifier-clock-'.$newSha;need(!file_exists($backup)&&mkdir($backup,0700),'already_attempted');
+                  $saved=$backup.'/clock';need(file_put_contents($saved,$previous)===strlen($previous)&&chmod($saved,0600)&&hashp($saved)===$oldSha,'backup_failed');
+                  $tmp=tempnam($dir,'.verify-pin-');need(is_string($tmp)&&dirname($tmp)===$dir,'stage_path');
+                  need(file_put_contents($tmp,$new)===strlen($new)&&chmod($tmp,$mode)&&hashp($tmp)===$newSha&&fileowner($tmp)===$st['uid'],'stage_failed');
+                  $rows=[];$rc=0;exec('/usr/bin/php -l '.escapeshellarg($tmp).' 2>/dev/null',$rows,$rc);need($rc===0,'syntax');
+                  verifyInputs($root);need(hashp($clock)===$oldSha&&rename($tmp,$clock),'activation');
+                  $changed=true;verifyInputs($root);need(hashp($clock)===$newSha,'readback');
+                  echo 'PRICE_2315_VERIFIER_PIN_INSTALLED '.json_encode(['old'=>$oldSha,'new'=>$newSha,'hook'=>'4b25e632686613092d537538d0821c7aab97bdaf2119f0cb8c79ba210f15184e','cron_unchanged'=>true,'journal_writes'=>0,'supplier_calls'=>0,'post_writes'=>0,'feed_writes'=>0,'collector_lock_acquired'=>false],JSON_THROW_ON_ERROR)."\n";
+              }catch(Throwable $e){if($changed){need(hashp($clock)===$newSha,'rollback_drift');$r=tempnam($dir,'.verify-pin-rollback-');need(is_string($r)&&file_put_contents($r,$previous)===strlen($previous)&&chmod($r,$mode)&&hashp($r)===$oldSha&&rename($r,$clock)&&hashp($clock)===$oldSha,'rollback_failed');}throw $e;}
+              finally{if(is_string($tmp)&&is_file($tmp))unlink($tmp);flock($lock,LOCK_UN);fclose($lock);}
+          }
+          PHP
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import base64,hashlib,pathlib,sys
+          p=pathlib.Path(sys.argv[1]);b=(p/'new-clock.php').read_bytes();body=(p/'clock-body.php').read_text()
+          (p/'clock-install.php').write_text(body+"\ntry{installClock('"+base64.b64encode(b).decode()+"','"+hashlib.sha256(b).hexdigest()+"');}catch(Throwable $e){fwrite(STDERR,'PRICE_2315_VERIFIER_PIN_REFUSED '.(preg_match('/\\A[a-z_]+\\z/D',$e->getMessage())?$e->getMessage():'refused').\"\\n\");exit(2);}\n")
+          PY
+          php -l "$RUNNER_TEMP/clock-install.php"
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/clock-install.php"
