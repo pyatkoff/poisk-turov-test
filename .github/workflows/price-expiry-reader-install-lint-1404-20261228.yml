@@ -1,0 +1,53 @@
+name: PRICE isolated reader-first installer lint and refusal
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-expiry-reader-install-lint-1404-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e3a49dad3632504ec53f9fa6a4c19f311ab4d9cf'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Lint exact candidate without production or credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          cat > reader-install.php <<'PHP'
+          <?php declare(strict_types=1);
+          /** Scoped reader-first package. No DB, scheduler, journal, publisher or network operations.
+           * Do not invoke until the user authorized exact source, CI and a fresh preflight. */
+          function rfNeed(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function rfPin(string $path,string $sha):array{clearstatcache(true,$path);rfNeed(realpath($path)===$path&&!is_link($path)&&is_file($path)&&hash_file('sha256',$path)===$sha,'predecessor_changed');$st=stat($path);rfNeed(is_array($st)&&$st['uid']===1012&&$st['gid']===1012,'file_owner');return $st;}
+          function rfStage(string $private,string $bytes,string $sha,int $mode):string {
+           $tmp=tempnam($private,'.expiry-stage-');rfNeed(is_string($tmp)&&dirname($tmp)===$private&&!is_link($tmp),'stage_path');
+           try{rfNeed(file_put_contents($tmp,$bytes)===strlen($bytes)&&chmod($tmp,0600)&&hash_file('sha256',$tmp)===$sha,'stage_bytes');exec('/usr/bin/php -l '.escapeshellarg($tmp).' 2>&1',$out,$rc);rfNeed($rc===0,'stage_lint');rfNeed(chmod($tmp,$mode),'stage_mode');$s=stat($tmp);rfNeed($s['uid']===1012&&$s['gid']===1012&&($s['mode']&0777)===$mode,'stage_owner');return $tmp;}catch(Throwable $e){if(is_file($tmp))unlink($tmp);throw $e;}
+          }
+          function rfInstall(array $payload):void {
+           rfNeed(PHP_SAPI==='cli'&&function_exists('posix_geteuid')&&posix_geteuid()===1012&&posix_getegid()===1012,'uid');
+           $root='/var/www/anytoour/data/hotel-price-minima-v2';$data='/var/www/anytoour/data/www/anytoour.ru/data';foreach([$root,$data] as $p)rfNeed(realpath($p)===$p&&!is_link($p)&&is_dir($p),'directory');rfNeed(stat($root)['dev']===stat($data)['dev'],'different_filesystem');
+           $files=[
+            'projector'=>[$root.'/hotel-price-expiry-projector.php',null,'2153fb8df94fee7b3538192a926f377de98ce9fe4999d30e93fbcca924e546a4',0600],
+            'bulk'=>[$data.'/hotel-offers-ready-v2.php','463670f2005a71a02db6f37712f734ddd46249c7e47c4ad35c62ab9771a4be29','64fa8fb363bd6889741ed159e866027b3b1051bca302a08ed8e798e0b1e21506',0644],
+            'single'=>[$data.'/hotel-offers-ready-single-v1.php','3cd545b2b010203f4cca76c59797c7bf12286d58470fdb62ba15e398f4b331de','6e796375a9509e3d00f3a6ae4c336dbbabdf9593c8b6518e4d88c0730b9340bb',0644]];
+           rfNeed(array_keys($payload)===array_keys($files),'scope');
+           $stable=[$root.'/hotel-price-minima-reader-v2.php'=>'2decd30b4ea2721f03418a85b91fa501f6d4f60a5c45522c558ad54cfb7af430',$root.'/hotel-price-minima-store-v2.php'=>'a5ed40b98eced1c5d7574a84e1d0f667712ea609d1678d976e54ce6b3aab6a47',$root.'/.installed.json'=>'6f03830462a66b6ebd80dde42aa7816744f13ca0e3964188bb8d13147b035b4e'];foreach($stable as $p=>$sha)rfPin($p,$sha);
+           $backup=$root.'/expiry-reader-first-backup-20261228-v1';rfNeed(!file_exists($backup)&&!is_link($backup)&&mkdir($backup,0700),'backup_exists');
+           $stages=[];$oldBytes=[];$changed=[];
+           try {
+            foreach($files as $key=>[$path,$before,$after,$mode]){$bytes=base64_decode($payload[$key]??'',true);rfNeed(is_string($bytes)&&strlen($bytes)<100000&&hash('sha256',$bytes)===$after,'candidate_bytes');if($before===null){rfNeed(!file_exists($path)&&!is_link($path),'helper_exists');}else{$s=rfPin($path,$before);rfNeed(($s['mode']&0777)===$mode,'old_file_mode');$oldBytes[$key]=file_get_contents($path);rfNeed(file_put_contents($backup.'/'.$key.'.php',$oldBytes[$key])===strlen($oldBytes[$key])&&chmod($backup.'/'.$key.'.php',0600)&&hash_file('sha256',$backup.'/'.$key.'.php')===$before,'backup');}$stages[$key]=rfStage($root,$bytes,$after,$mode);}
+            // New helper first; old/new public readers are compatible while the builder still writes legacy rows.
+            foreach($stable as $p=>$sha)rfPin($p,$sha);
+            foreach($files as $key=>[$path,$before,$after,$mode]){if($before===null){rfNeed(!file_exists($path)&&!is_link($path)&&link($stages[$key],$path),'helper_publish');$changed[]=$key;unlink($stages[$key]);}else{rfPin($path,$before);rfNeed(rename($stages[$key],$path),'atomic_publish');$changed[]=$key;}rfPin($path,$after);}
+            foreach($stable as $p=>$sha)rfPin($p,$sha);
+            echo 'PRICE_EXPIRY_READ_FIRST_INSTALLED '.json_encode(['at'=>gmdate('c'),'changed'=>array_combine(array_keys($files),array_column($files,2)),'builder_unchanged'=>true,'db_writes'=>0,'post_writes'=>0,'feed_writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+           }catch(Throwable $e){foreach(array_reverse($changed) as $key){[$path,$before,$after,$mode]=$files[$key];rfPin($path,$after);if($before===null){rfNeed(unlink($path),'rollback_helper');}else{$tmp=rfStage($root,$oldBytes[$key],$before,$mode);rfNeed(rename($tmp,$path),'rollback_file');rfPin($path,$before);}}throw $e;
+           }finally{foreach($stages as $tmp)if(is_file($tmp)&&!is_link($tmp))unlink($tmp);}
+          }
+          PHP
+          test "$(sha256sum reader-install.php | cut -d' ' -f1)" = 0388b0c8c40948053439a15e5015ed215e4647e7ee96a75a93bda5722bc63465
+          php -l reader-install.php
+          php -r 'require "reader-install.php"; if(function_exists("posix_geteuid")&&posix_geteuid()===1012)throw new RuntimeException("unexpected synthetic uid"); try{rfInstall([]);}catch(RuntimeException $e){if($e->getMessage()==="uid"){echo "PRICE_READER_INSTALL_REFUSAL_OK\n";exit(0);}throw $e;}throw new RuntimeException("bad guard");'
