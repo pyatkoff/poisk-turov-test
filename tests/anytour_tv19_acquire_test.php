@@ -13,6 +13,31 @@ $password = (string)getenv('LOCAL_TV_SCHEMA_TEST_PASSWORD');
 $options = [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,
     PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_STRINGIFY_FETCHES=>false];
 function check19(bool $ok): void { if (!$ok) throw new RuntimeException('Acquisition invariant'); }
+
+// Use a synthetic private receipt so neither real parent needs to enter the test bundle.
+$parent = $argv[2].'/parent';
+mkdir($parent,0700);
+file_put_contents($parent.'/result.json',"{}\n");
+chmod($parent.'/result.json',0600);
+$verify = new ReflectionMethod(AnyTourTv19::class,'verifyParent');
+$verifyParent = static function(string $sha) use ($verify,$parent): bool {
+    try { $verify->invoke(null,$parent,$sha,AnyTourTv19::TAIL_IDS); }
+    catch (RuntimeException $e) { return false; }
+    return true;
+};
+$sha = hash('sha256',"{}\n");
+check19($verifyParent($sha) && !$verifyParent(AnyTourTv19::TAIL_PARENT_SHA));
+foreach (['started','response','result'] as $suffix) {
+    $marker = $parent.'/4394045-'.$suffix.'.json';
+    touch($marker);
+    check19(!$verifyParent($sha));
+    unlink($marker);
+    symlink($parent.'/missing',$marker);
+    check19(!$verifyParent($sha));
+    unlink($marker);
+}
+check19($verifyParent($sha));
+
 final class Tv19Ack extends PDO {
     public bool $lost = false;
     public function commit():bool {
@@ -53,8 +78,9 @@ try {
         $db->exec("INSERT INTO tour_operator_identity_observations VALUES($tv,125,7,2,7,'Паттайя','Hôtel Test',0,
             SHA2('tourvisor|$tv|7',256),'2026-12-27','2026-12-27',1,'user_search')");
     }
-    foreach (['filled','stop','quota','identity','lost','remaining','remaining_stop'] as $case) {
+    foreach (['filled','stop','quota','identity','lost','remaining','remaining_stop','tail','tail_stop','tail_lost'] as $case) {
         $followup = str_starts_with($case,'remaining');
+        $tail = str_starts_with($case,'tail');
         $db->exec('DELETE FROM local_tv_hotels');
         foreach (AnyTourTv19::SCOPE as $id=>$p) {
             $last = $id === 58634 ? '2026-10-09 00:00:00' : '2026-12-27 00:00:00';
@@ -65,11 +91,11 @@ try {
         $dir = $argv[2].'/'.$case;
         mkdir($dir,0700);
         $calls = [];
-        $db->lost = $case === 'lost';
+        $db->lost = in_array($case,['lost','tail_lost'],true);
         $fetch = static function(int $id) use (&$calls,$dir,$fixtures,$case) {
             check19(is_file("$dir/$id-started.json") && !in_array($id,$calls,true));
             $calls[] = $id;
-            if ($case === 'stop' || $case === 'remaining_stop') throw new RuntimeException('Tourvisor HTTP 404 after 1 attempt(s)');
+            if (str_ends_with($case,'stop')) throw new RuntimeException('Tourvisor HTTP 404 after 1 attempt(s)');
             if ($case === 'quota') throw new RuntimeException('Tourvisor HTTP 429 after 1 attempt(s)');
             if ($case === 'identity') return [['id'=>$id],['id'=>78106]];
             $h = $fixtures[$id] ?? ['name'=>'Hotel fixture','country'=>['id'=>2]];
@@ -77,11 +103,31 @@ try {
                 'images'=>['https://static.tourvisor.ru/hotel_pics/reg-1/11.jpg','https://fixture.test/private.jpg']])];
         };
         try {
-            $data = AnyTourTv19::run($db,$dir,$fetch,$followup);
+            $data = AnyTourTv19::run($db,$dir,$fetch,$followup,$tail);
             check19(!$db->lost);
         } catch (RuntimeException $error) {
-            check19($db->lost && $error->getMessage() === 'lost_ack' && $calls === [167580]
-                && (int)$db->query('SELECT revision FROM local_tv_hotels WHERE id=167580')->fetchColumn() === 2);
+            $first = $tail ? 4363076 : 167580;
+            check19($db->lost && $error->getMessage() === 'lost_ack' && $calls === [$first]
+                && (int)$db->query("SELECT revision FROM local_tv_hotels WHERE id=$first")->fetchColumn() === 2
+                && is_file("$dir/$first-response.json") && !file_exists("$dir/$first-result.json"));
+            continue;
+        }
+        if ($tail) {
+            $wanted = [4363076,4363097,4363394,4364867,4364870,4364891,4393382,4394045];
+            check19(array_keys($data) === ['attempted','writes','stop','rows']
+                && array_column($data['rows'],'id') === $wanted && $data['attempted'] === count($calls));
+            if ($case === 'tail') {
+                check19($calls === $wanted && $data['writes'] === 8 && $data['stop'] === null
+                    && array_column($data['rows'],'readback') === array_fill(0,8,true));
+            } else {
+                check19($calls === array_slice($wanted,0,3) && $data['writes'] === 0 && $data['stop'] === 'three_errors');
+                foreach (array_slice($data['rows'],3) as $row) {
+                    check19($row['outcome'] === 'deferred' && !$row['attempted']
+                        && !file_exists($dir.'/'.$row['id'].'-started.json'));
+                }
+                check19(!file_exists($dir.'/4394045-observed.json'));
+            }
+            echo json_encode($data,JSON_THROW_ON_ERROR)."\n";
             continue;
         }
         if ($followup) {

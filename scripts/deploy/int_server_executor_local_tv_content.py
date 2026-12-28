@@ -34,12 +34,17 @@ def tv19():
     return module
 
 
+FIXED_FILLS = frozenset(('int-andromeda-local-tv19-neos-20261228-v1',
+                         'int-andromeda-local-tv11-remaining-20261228-v1',
+                         'int-andromeda-local-tv8-tail-20261228-v1'))
+
+
 def register_parser(core):
     original=core.parse_command
     def parse(body):
         if not body.startswith(core.PREFIX):return original(body)
         p=body[len(core.PREFIX):].split()
-        if {'int-andromeda-local-tv19-neos-20261228-v1','int-andromeda-local-tv11-remaining-20261228-v1'} & set(p):
+        if FIXED_FILLS.intersection(p):
             return tv19().parse(core,body)
         if len(p)<2 or p[1]!=MODE:return original(body)
         need(len(p)==3 and p[2] in OPERATIONS,'local_tv_content_exact_operation')
@@ -133,8 +138,7 @@ REMOTE_DISPATCH=r'''    if mode=='local-tv-content-v1':
 '''
 
 def activate(core,command):
-    if command.get('operation_id') in ('int-andromeda-local-tv19-neos-20261228-v1',
-                                        'int-andromeda-local-tv11-remaining-20261228-v1'):
+    if command.get('operation_id') in FIXED_FILLS:
         return tv19().activate(core,command)
     if command.get('mode')!=MODE:return
     expected=core.parse_command(core.PREFIX+' '.join([str(command.get('source_sha','')),MODE,str(command.get('operation_id',''))]))
