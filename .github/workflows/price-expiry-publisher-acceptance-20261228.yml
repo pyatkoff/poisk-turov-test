@@ -1,0 +1,65 @@
+name: PRICE expiry publisher natural cycle acceptance, read only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-expiry-publisher-acceptance-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '813e428bbeb84e89b86f90f8c28b12d733b679b9'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read independent writer and verifier receipts with legacy reader parity
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function pin(string $p,string $hash):void{need(realpath($p)===$p&&!is_link($p)&&is_file($p)&&hash_file('sha256',$p)===$hash,'pin');}
+          try{
+           $base='/var/www/anytoour/data';$data=$base.'/www/anytoour.ru/data';$root=$base.'/hotel-price-minima-v2';
+           pin($root.'/hotel-price-expiry-projector.php','2153fb8df94fee7b3538192a926f377de98ce9fe4999d30e93fbcca924e546a4');pin($data.'/hotel-offers-ready-v2.php','64fa8fb363bd6889741ed159e866027b3b1051bca302a08ed8e798e0b1e21506');pin($data.'/hotel-offers-ready-single-v1.php','6e796375a9509e3d00f3a6ae4c336dbbabdf9593c8b6518e4d88c0730b9340bb');pin($root.'/hotel-price-minima-reader-v2.php','2decd30b4ea2721f03418a85b91fa501f6d4f60a5c45522c558ad54cfb7af430');pin($root.'/hotel-price-minima-store-v2.php','a5ed40b98eced1c5d7574a84e1d0f667712ea609d1678d976e54ce6b3aab6a47');pin($root.'/.installed.json','6f03830462a66b6ebd80dde42aa7816744f13ca0e3964188bb8d13147b035b4e');
+           $home=$base.'/hotel-price-monitor';$code=$home.'/native-ready-writer';$bundle='8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f';
+           pin($data.'/monitor-price-hook.php',$bundle);pin($code.'/native_ready_writer.py','0cbbc20a6647e4a37d334042bfc2cad339f0ad9e8e2cf0906d3e62edf6042de1');pin($code.'/price_ready_relay.py','cefb880427f1fcfa76a706888c250951921e45af912ef8f79803f9ddd8810972');pin($home.'/ready-verifier-clock.php','284ebb09a0524da4c0a66e45f3c435d9ed90b2001866273e6414d669c9304ef2');pin($home.'/ready-compact-v1.flag','bb98a0c9c1a86695933e5eed7cb09bd359394580efed246c36feb65694273ea7');
+           function actualReceipt(string $p):array{clearstatcache(true,$p);need(realpath($p)===$p&&!is_link($p)&&is_file($p),'receipt_path');$f=fopen($p,'rb');need(is_resource($f),'receipt_open');try{$s=fstat($f);need(is_array($s)&&$s['size']<=8192,'receipt_bound');$bytes=stream_get_contents($f,8193);need(is_string($bytes)&&strlen($bytes)===$s['size'],'receipt_read');return json_decode($bytes,true,16,JSON_THROW_ON_ERROR);}finally{fclose($f);}}
+           $writer=actualReceipt($home.'/ready-writer-clock-last.json');$verifier=actualReceipt($home.'/ready-verifier-clock-last.json');$after=strtotime('2026-12-28T14:32:46Z');
+           $w=array_intersect_key($writer,array_flip(['state','started_at','finished_at','bundle','scanned_pairs','generation','receipt','offered','held','unread','result_status','primary_waiting','additional_waiting','xml_exact','telegram_existing','telegram_same_terms','supplier_calls','new_posts','site_writes','max_post_writes']));
+           $v=array_intersect_key($verifier,array_flip(['state','started_at','finished_at','bundle','exit_code','checked','verified_count','primary_pending','additional_pending','supplier_calls','post_writes']));
+           $cron=[];exec('LC_ALL=C crontab -l 2>/dev/null',$cron,$rc);need($rc===0&&count($cron)===24&&hash('sha256',implode("\n",$cron)."\n")==='6cba0f16a9605cd8049beaf417779d7eb04b4a7c2e1af923d07ffc16d9573ec8','cron_changed');
+           echo 'PRICE_EXPIRY_PUBLISHER_NATURAL_RECEIPTS '.json_encode(['writer'=>$w,'verifier'=>$v],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+           need(($w['bundle']??null)===$bundle&&strtotime($w['started_at']??'')>$after&&strtotime($w['finished_at']??'')>=strtotime($w['started_at']??'')&&in_array($w['state']??null,['published','published_report_incomplete'],true)&&is_int($w['scanned_pairs']??null)&&$w['scanned_pairs']>0&&is_int($w['xml_exact']??null)&&$w['xml_exact']>0&&($w['supplier_calls']??null)===0&&($w['new_posts']??null)===0&&($w['site_writes']??null)===0&&($w['max_post_writes']??null)===0,'new_writer_not_accepted');
+           need(($v['bundle']??null)===$bundle&&strtotime($v['started_at']??'')>=strtotime($w['finished_at']??'')&&($v['state']??null)==='verified'&&($v['exit_code']??null)===0&&($v['supplier_calls']??null)===0&&($v['post_writes']??null)===0,'new_verifier_not_accepted');
+           require $data.'/hotel-offers-ready-single-v1.php';require $data.'/db-v1.php';$db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$now=time();
+           $head=$db->query('SELECT v.generation_sha256,v.source_epoch,v.source_high_water,v.roster_sha256,v.payload_sha256,v.expected_hotels,v.state FROM hotel_price_minima_head_v2 h JOIN hotel_price_minima_versions_v2 v ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1')->fetch(PDO::FETCH_ASSOC);need(is_array($head),'head');
+           $ids=hotel_ready_single_roster()['archive'];$tg=hotel_ready_db($db,'telegram',$now);$mx=hotel_ready_db($db,'all',$now);need(function_exists('hpf_rows'),'projector_not_loaded');$rows=hpm2_reader_read_ready($db,$head['generation_sha256'],$ids);$meta=0;foreach($rows as $r)if($r[0]==='offer'&&str_contains($r[4],'"expiryFrontier"'))$meta++;need($meta===0&&hpf_rows($rows,$head,$now)===$rows,'legacy_not_identical');
+           need($tg['readyGeneration']===$mx['readyGeneration']&&$tg['readyGeneration']===$head['generation_sha256']&&$tg['maxRevision']===$mx['revision'],'bulk_pair');
+           $tgItems=[];$mxItems=[];foreach($tg['items'] as $x)$tgItems[(int)$x['tourvisorHotelId']]=$x;foreach($mx['items'] as $x)$mxItems[(int)$x['tourvisorHotelId']]=$x;
+           $samples=[];foreach([106,1679,9404,13110,33310,52337] as $id){$one=hotel_ready_single_db($db,$id,$now);need($one['readyGeneration']===$head['generation_sha256']&&$one['items'][0]===$tgItems[$id],'single_pair');if(isset($mxItems[$id]))need($mxItems[$id]===$tgItems[$id],'max_pair');$x=$tgItems[$id];$samples[]=['hotel'=>$id,'state'=>$x['state'],'record'=>$x['offers'][0]['recordId']??null,'expiry'=>$x['offers'][0]['expiresAt']??null,'tg_single_exact'=>true,'max_scope'=>isset($mxItems[$id])];}
+           $db->rollBack();echo 'PRICE_EXPIRY_PUBLISHER_ACCEPTED '.json_encode(['at'=>gmdate('c'),'generation'=>$head['generation_sha256'],'as_of'=>gmdate('c',$now),'tg_revision'=>$tg['revision'],'max_revision'=>$mx['revision'],'raw_rows'=>count($rows),'private_frontier_rows'=>$meta,'legacy_bytes_unchanged'=>true,'writer_receipt'=>$w['receipt'],'writer_generation'=>$w['generation'],'writer'=>$w,'verifier'=>$v,'samples'=>$samples,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_EXPIRY_PUBLISHER_ACCEPTANCE_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
+
