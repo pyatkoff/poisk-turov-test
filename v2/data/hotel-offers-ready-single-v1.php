@@ -56,7 +56,7 @@ function hotel_ready_single_projection(int $id,array $head,array $row,int $now):
     hotel_ready_single_head($head,$roster['archive'],$now);
     // Reuse the same offer identity and expiry checker as the mass feeds. This
     // verifies the selected row, not the aggregate payload of all other rows.
-    $scope=hotel_offers_scope($now,[$id]);$p=hotel_ready_items([$id],[$id=>$row],$scope,$now);
+    $scope=hotel_offers_scope($now,[$id]);$p=hotel_ready_items([$id],[$id=>$row],$scope,$now,$head);
     return ['ok'=>true,'format'=>'anytour-hotel-monitor-prices-v1','generatedAt'=>gmdate('Y-m-d\TH:i:s\Z',$now),
         'scope'=>$scope,'identityNamespace'=>'tourvisor','source'=>'scheduled_monitor','observationWindowHours'=>36,
         'timeBasis'=>'database-relative; stored observation timezone is not asserted','supplierRequests'=>0,'writes'=>0,
@@ -64,7 +64,7 @@ function hotel_ready_single_projection(int $id,array $head,array $row,int $now):
         'catalogueVersion'=>'hotel-active-1348-v1','revision'=>$p['revision'],'readyGeneration'=>$head['generation_sha256'],'unreadIds'=>$p['unreadIds']];
 }
 function hotel_ready_single_db(PDO $db,int $id,int $now):array{
-    $roster=hotel_ready_single_roster();hotel_ready_need(in_array($id,$roster['active'],true),'single_scope');
+    hotel_ready_load_expiry_projector();$roster=hotel_ready_single_roster();hotel_ready_need(in_array($id,$roster['active'],true),'single_scope');
     // Read the committed head exactly once then one indexed item of that immutable generation.
     $head=$db->query('SELECT v.generation_sha256,v.source_epoch,v.source_high_water,v.roster_sha256,v.payload_sha256,v.expected_hotels,v.state FROM hotel_price_minima_versions_v2 v JOIN hotel_price_minima_head_v2 h ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1')->fetch(PDO::FETCH_ASSOC);
     hotel_ready_need(is_array($head),'unavailable');hotel_ready_single_head($head,$roster['archive'],$now);
