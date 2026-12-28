@@ -1,0 +1,70 @@
+name: PRICE exact earlier-observation current public Telegram gap
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-ready-chronology-gap-public-approved-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'b9a59c87b86729d9220e582824e13a4865c5ee87'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Read exact three current prices, revisions and public Telegram captions
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          cat > "$RUNNER_TEMP/real-boundary.php" <<'AUDIT_PHP'
+          <?php declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function pin(string $p,string $hash):void{need(realpath($p)===$p&&!is_link($p)&&is_file($p)&&hash_file('sha256',$p)===$hash,'pin');}
+          function getXML(string $file):array{$h=curl_init('https://app.anytoour.ru/feed/'.$file);$raw='';$headers=[];need($h!==false,'curl');curl_setopt_array($h,[CURLOPT_FOLLOWLOCATION=>false,CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_CONNECTTIMEOUT=>3,CURLOPT_TIMEOUT=>12,CURLOPT_HTTPHEADER=>['Cache-Control: no-cache'],CURLOPT_WRITEFUNCTION=>static function($h,$s)use(&$raw){if(strlen($raw)+strlen($s)>4000000)return 0;$raw.=$s;return strlen($s);},CURLOPT_HEADERFUNCTION=>static function($h,$s)use(&$headers){if(str_contains($s,':')){[$k,$v]=explode(':',$s,2);$headers[strtolower(trim($k))]=trim($v);}return strlen($s);}]);$ok=curl_exec($h);$status=curl_getinfo($h,CURLINFO_HTTP_CODE);curl_close($h);need($ok===true&&$status===200,'public_http');$dom=new DOMDocument();need($dom->loadXML($raw,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING),'xml');return [new DOMXPath($dom),$headers];}
+          function getPost(string $url,string $hotel,array $expected):array{
+           if(preg_match('~^https://t[.]me/(anytour|any_toour)/([1-9][0-9]*)$~D',$url,$m)!==1)return ['read'=>false,'reason'=>'unexpected_url'];
+           [$all,$ch,$mid]=$m;foreach(['https://t.me/s/'.$ch.'/'.$mid,'https://telegram.me/'.$ch.'/'.$mid.'?embed=1&mode=tme'] as $test){try{$html=PromotedHotelPriceWriter::publicBytes($test,2000000);$dom=new DOMDocument();need(@$dom->loadHTML('<?xml encoding="UTF-8">'.$html,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING),'html');$xp=new DOMXPath($dom);$posts=$xp->query('//*[@data-post="'.$ch.'/'.$mid.'"]');need($posts&&$posts->length===1,'post');$p=$posts->item(0);$cl=static fn($x)=>'.//*[contains(concat(" ",normalize-space(@class)," ")," '.$x.' ")]';$caption=$xp->query($cl('tgme_widget_message_text'),$p);need($caption->length===1,'caption');$text=preg_replace('/\s+/u',' ',trim($caption->item(0)->textContent));$photo=$xp->query($cl('tgme_widget_message_photo_wrap'),$p);$button=$xp->query($cl('tgme_widget_message_inline_button'),$p);$matched=preg_match('/💰\s*От\s*([0-9 ,]+)\s*₽/u',$text,$a)===1;$price=$matched?(float)str_replace([' ', ','],['','.'],trim($a[1])):null;$when=preg_match('/Цена найдена мониторингом\s*(\d{2}\.\d{2}\.\d{4},\s*\d{2}:\d{2})\s*МСК/u',$text,$w)?DateTimeImmutable::createFromFormat('!d.m.Y, H:i',preg_replace('/\s+/u',' ',$w[1]),new DateTimeZone('Europe/Moscow')):false;$meals=[2=>'Без питания',3=>'Завтраки',4=>'Завтрак и ужин',5=>'Полный пансион',7=>'Всё включено',9=>'Ультра всё включено'];$departure=is_string($expected['departure']??null)?date('d.m.Y',strtotime($expected['departure'])):null;$room=isset($expected['room'])?preg_replace('/\s+/u',' ',trim($expected['room'])):null;$meal=$meals[$expected['meal']??0]??null;return ['read'=>true,'url'=>$url,'hotel_title'=>stripos($text,$hotel)!==false,'single_photo'=>$photo->length===1,'button_present'=>$button->length>=1,'price'=>$price,'price_matches'=>$price!==null&&($expected['price']??null)!==null&&$price===(float)$expected['price'],'departure_matches'=>$departure!==null&&str_contains($text,$departure),'nights_match'=>isset($expected['nights'])&&preg_match('/(?<![0-9])'.(int)$expected['nights'].'\s*ноч/u',$text)===1,'room_match'=>$room!==null&&str_contains($text,$room),'meal_match'=>$meal!==null&&str_contains($text,$meal),'caption_observed_minute'=>$when?gmdate('c',$when->getTimestamp()):null];}catch(Throwable $e){}}
+           return ['read'=>false,'reason'=>'public_unread'];
+          }
+          try{
+           $base='/var/www/anytoour/data';$data=$base.'/www/anytoour.ru/data';$root=$base.'/hotel-price-minima-v2';$app=$base.'/www/app.anytoour.ru';
+           pin($root.'/.installed.json','8fe989b4ba9287b789bd5c2cc2d77c92a441e54f47501960b49f159d1ca29793');pin($root.'/hotel-price-minima-store-v2.php','de5cc88623c9bd5e5f474bfb2c31424eddaf9132afbe8de47a0a1cb4df874a3d');pin($data.'/hotel-offers-ready-v2.php','64fa8fb363bd6889741ed159e866027b3b1051bca302a08ed8e798e0b1e21506');pin($data.'/hotel-offers-ready-single-v1.php','6e796375a9509e3d00f3a6ae4c336dbbabdf9593c8b6518e4d88c0730b9340bb');pin($root.'/hotel-price-expiry-projector.php','2153fb8df94fee7b3538192a926f377de98ce9fe4999d30e93fbcca924e546a4');
+           need(realpath($app)===$app&&chdir($app),'app_path');$reader=$app.'/services/PromotedHotelPriceWriter.php';$o=[];$rc=0;exec('GIT_OPTIONAL_LOCKS=0 git -c core.fsmonitor=false hash-object -- services/PromotedHotelPriceWriter.php 2>/dev/null',$o,$rc);need($rc===0&&implode("\n",$o)==='3f0eab4a96af1396bf45b4df6174c9514f9d4537','public_reader_pin');require_once $reader;
+           require $data.'/hotel-offers-ready-single-v1.php';require $data.'/db-v1.php';$db=v2_data_db();
+           $known=[1429=>['title'=>'Dobedan World Palace','before'=>'1445d8f9a89e58d38e16a92673c51fae17d5280793a2247f9cbdc7435ed08269','next'=>'b789a158e63b69037f2c6cef454db265229c50fc5de84f979c24d7aa6a8a2b53','boundary'=>'2026-12-28T15:44:12Z'],68939=>['title'=>'Hyatt Place Dubai Jumeirah','before'=>'2536c0205900facff294328b1e0e6c27e13c804c78bf2c284e165529ef92368e','next'=>'f07462344c1bbdf757ad0cf9163ff7d5f1da4d3b83512a803a8586e085e83fcd','boundary'=>'2026-12-28T15:44:12Z'],28581=>['title'=>'Ma Biche Kemer','before'=>null,'next'=>null,'boundary'=>'2026-12-28T15:44:12Z']];
+           function priceBoundaryCurrent(PDO $db,array $known):array{
+            $db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$now=time();$head=$db->query('SELECT v.generation_sha256,v.source_epoch,v.source_high_water,v.roster_sha256,v.payload_sha256,v.expected_hotels,v.state FROM hotel_price_minima_head_v2 h JOIN hotel_price_minima_versions_v2 v ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1')->fetch(PDO::FETCH_ASSOC);need(is_array($head),'head');$tg=hotel_ready_db($db,'telegram',$now);$mx=hotel_ready_db($db,'all',$now);need($tg['readyGeneration']===$mx['readyGeneration']&&$tg['readyGeneration']===$head['generation_sha256']&&$tg['maxRevision']===$mx['revision'],'bulk_pair');$ti=[];$mi=[];foreach($tg['items'] as $x)$ti[(int)$x['tourvisorHotelId']]=$x;foreach($mx['items'] as $x)$mi[(int)$x['tourvisorHotelId']]=$x; $items=[];
+            foreach($known as $id=>$x){$single=hotel_ready_single_db($db,$id,$now);need($single['items'][0]===$ti[$id]&&(!isset($mi[$id])||$mi[$id]===$ti[$id]),'selection_mismatch');$row=hotel_ready_single_row($db,$head,$id);$offer=$ti[$id]['offers'][0]??null;$record=$offer['recordId']??null;$rawRecord=$row[2];$snapshot=$row[0]==='offer'?json_decode($row[4],true,64,JSON_THROW_ON_ERROR):null;$rawExpiry=$snapshot['item']['offers'][0]['expiresAt']??null;$items[$id]=['state'=>$ti[$id]['state'],'record'=>$record,'raw_record'=>$rawRecord,'raw_expiry'=>$rawExpiry,'raw_frontier'=>isset($snapshot['expiryFrontier']),'price'=>$offer['price']??null,'departure'=>$offer['departureDate']??null,'nights'=>$offer['nights']??null,'room'=>$offer['roomType']??null,'meal'=>$offer['mealId']??null,'expiry'=>$offer['expiresAt']??null,'observed_at'=>$offer['observedAtRaw']??null,'effective_observed_epoch'=>is_int($offer['ageSecondsAtExport']??null)?$now-$offer['ageSecondsAtExport']:null,'expected_prior'=>$x['before'],'expected_next'=>$x['next'],'threshold'=>$x['boundary'],'next_selected'=>$record===$x['next'],'live_frontier_selected'=>$record!==null&&$record!==$rawRecord&&isset($snapshot['expiryFrontier']),'max_scope'=>isset($mi[$id])];if($offer)need(strtotime($offer['expiresAt'])>$now,'stale_offer');}
+           $db->rollBack();return ['at'=>gmdate('c',$now),'generation'=>$head['generation_sha256'],'source_epoch'=>gmdate('c',(int)$head['source_epoch']),'tg_revision'=>$tg['revision'],'max_revision'=>$mx['revision'],'items'=>$items];
+           }
+           function sample(PDO $db,array $known,bool $public):void{
+            $s=priceBoundaryCurrent($db,$known);if($public){[$tg,$th]=getXML('hotel-posts-telegram.xml');[$mx,$mh]=getXML('hotel-posts-max.xml');$revisions=($th['x-anytour-telegram-revision']??null)===$s['tg_revision']&&($mh['x-anytour-price-revision']??null)===$s['max_revision'];$s['public_same_revision']=$revisions;foreach($s['items'] as $id=>&$x){$tn=$tg->query('//offer[@id="tg_'.$id.'"]');$mn=$mx->query('//offer[@id="max_'.$id.'"]');$url=$tn->length===1?$tg->evaluate('string(./url)',$tn->item(0)):'';$tprice=$tn->length===1?$tg->evaluate('string(./price)',$tn->item(0)):'';$mprice=$mn->length===1?$mx->evaluate('string(./price)',$mn->item(0)):'';$x['public_tg_price']=$tprice!==''?(float)$tprice:null;$x['public_max_price']=$mprice!==''?(float)$mprice:null;$x['public_post']=getPost($url,$known[$id]['title'],$x);}unset($x);}
+           echo 'PRICE_CHRONOLOGY_PUBLIC_SAMPLE '.json_encode($s+['writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+           }
+           sample($db,$known,true);
+           // No persistent holding; only a bounded idle wait without transaction or locks.
+           $until=strtotime('2026-12-28T15:19:35Z');$delay=$until-time();if($delay>0&&$delay<=210){sleep($delay);sample($db,$known,true);}
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_CHRONOLOGY_PUBLIC_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
+          php -l "$RUNNER_TEMP/real-boundary.php"
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/real-boundary.php"
