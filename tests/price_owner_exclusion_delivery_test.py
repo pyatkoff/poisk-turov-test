@@ -14,12 +14,13 @@ SHADOW={'top500-daily-collector-v1.php':'6c74bdc869ceb3187abb33fdf0dc14f370a1381
 GAPHINT={'top500-daily-collector-v1.php':'9e253d65b3a0185128f773dd7545d2bf18de850b9aef976319bd02660d32725b'}
 ADJACENT={'top500-daily-collector-v1.php':'ea70217177c93a002c6f2c9d0bb42dca60d3fdc4a60171eef6c274e9a3eb77d3'}
 PREEXPIRY={'top500-daily-collector-v1.php':'c570423d7b2523fac6c5964a16f2038f717f548dcc20dc639df1ef7171f50394'}
-NEW={'top500-daily-collector-v1.php':'d0c7acab5c07e03f6aa824465d00c65eef7f6711ca8c5c20dc03234895557ad4'}
-BUNDLE='543b6f872afcb01a0d93df21b8ec3599904bf5559f75965c65a41fd0fbb4fe20'
+OLD241={'top500-daily-collector-v1.php':'d0c7acab5c07e03f6aa824465d00c65eef7f6711ca8c5c20dc03234895557ad4'}
+NEW={'top500-daily-collector-v1.php':'90d5b295d6342b20cd6dc81d2c112974e2ae7de484500290180ef874146e72a6'}
+BUNDLE='7edea645a4470d5ba334ac1e8d65698d112402ebcddf55042e469eb72c89ea48'
 sha=lambda x:hashlib.sha256(x).hexdigest()
 class OwnerExclusion(unittest.TestCase):
  def test_exact_one_file(self):
-    old=dict(delivery.ADAPTIVE_PINS,**RANK,**{}) ; old.update(SINGLE);old.update(YIELD);old.update(SCOUT);old.update(REFERENCE);old.update(FOCUS);old.update(SHADOW);old.update(GAPHINT);old.update(ADJACENT);old.update(PREEXPIRY);new=dict(old,**NEW)
+    old=dict(delivery.ADAPTIVE_PINS,**RANK,**{}) ; old.update(SINGLE);old.update(YIELD);old.update(SCOUT);old.update(REFERENCE);old.update(FOCUS);old.update(SHADOW);old.update(GAPHINT);old.update(ADJACENT);old.update(PREEXPIRY);old.update(OLD241);new=dict(old,**NEW)
     self.assertEqual({name:sha((ROOT/'v2/data'/name).read_bytes()) for name in new},new)
     self.assertEqual(sum(old[name]!=new[name] for name in old),1);self.assertEqual(sha(' '.join(new.values()).encode()),BUNDLE)
     source=(ROOT/'scripts/deploy/switch_price_owner_exclusion.php').read_text();self.assertIn(BUNDLE,source)
@@ -31,5 +32,5 @@ class OwnerExclusion(unittest.TestCase):
     raw=(ROOT/'scripts/deploy/price-reference-cohorts-20261227.json').read_bytes();self.assertEqual(sha(raw),'0112631aa1b0438a0294122ea8a44e319be843d781faf7bb574d7835ff791585');p=json.loads(raw);self.assertEqual(len(p['countries']),15);self.assertEqual(sum(len(x['reference_ids']) for x in p['countries']),256);self.assertEqual(sum(x['roster'] for x in p['countries'] if not x['reference_ids']),15)
  def test_php_tuple(self):
     code='require $argv[1]+"/scripts/deploy/install_hotel_monitor.php";require $argv[1]+"/scripts/deploy/switch_hotel_coverage.php";require $argv[1]+"/scripts/deploy/switch_price_adaptive.php";require $argv[1]+"/scripts/deploy/switch_price_rank_successor.php";require $argv[1]+"/scripts/deploy/switch_price_single_recovery.php";require $argv[1]+"/scripts/deploy/switch_price_single_yield.php";require $argv[1]+"/scripts/deploy/switch_price_scout_pilot.php";require $argv[1]+"/scripts/deploy/switch_price_reference.php";require $argv[1]+"/scripts/deploy/switch_price_focus.php";require $argv[1]+"/scripts/deploy/switch_price_focus_shadow.php";require $argv[1]+"/scripts/deploy/switch_price_gap_hint.php";require $argv[1]+"/scripts/deploy/switch_price_focus_adjacent.php";require $argv[1]+"/scripts/deploy/switch_price_preexpiry.php";require $argv[1]+"/scripts/deploy/switch_price_owner_exclusion.php";echo json_encode([hpoe_tuple(false),hpoe_tuple(true)]);'.replace('+','.')
-    old,new=json.loads(subprocess.check_output(['php','-r',code,str(ROOT)]));self.assertEqual(old,dict(dict(dict(dict(dict(dict(delivery.ADAPTIVE_PINS,**RANK),**SINGLE),**YIELD),**SCOUT),**REFERENCE),**FOCUS)|SHADOW|GAPHINT|ADJACENT|PREEXPIRY);self.assertEqual(new,dict(old,**NEW))
+    old,new=json.loads(subprocess.check_output(['php','-r',code,str(ROOT)]));self.assertEqual(old,dict(dict(dict(dict(dict(dict(delivery.ADAPTIVE_PINS,**RANK),**SINGLE),**YIELD),**SCOUT),**REFERENCE),**FOCUS)|SHADOW|GAPHINT|ADJACENT|PREEXPIRY|OLD241);self.assertEqual(new,dict(old,**NEW))
 if __name__=='__main__':unittest.main()
