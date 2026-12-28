@@ -1573,6 +1573,14 @@ dialog.hotel-details-dialog #modal-footer{display:grid;grid-template-columns:min
 .offers-dialog .offer-filter-disclosure[open],
 .offers-dialog .offer-filter-disclosure:is([open],[hidden])~.offer-list-toolbar,
 .offers-dialog #offer-local-selected:not([hidden])~.offer-list-toolbar{grid-column:1/-1}
+/* Put the count alongside the disclosure and the reset beside the chips. */
+.offers-dialog #modal-body:has(>#offer-meal-choices:not([hidden])){
+ &>.offer-filter-disclosure:not([hidden]):not([open])~.offer-list-toolbar:has(#offer-sort-label[hidden]){grid-column:2}
+ &>#offer-local-selected{order:1;margin:0;grid-column:1}
+ &>.offer-reset{order:1;grid-column:2;margin:0;justify-self:end}
+ &>#offer-meal-choices{order:2}
+ &>#all-offers-list{order:3}
+}
 @media(max-width:760px){
  .offers-dialog #offer-count{font-size:.875rem}
  .offers-dialog .selection-steps{grid-template-columns:1.6fr 1fr .85fr}

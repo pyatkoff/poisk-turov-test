@@ -24,6 +24,8 @@ function renderOfferMealChoices(all){
 function renderOfferRefinements(all){
  const quickMeal=renderOfferMealChoices(all);
  currentInventory.mealSwitch=quickMeal;
+ const reset=$('.offer-reset');
+ reset.textContent=quickMeal?'Сбросить':'Сбросить фильтры туров';
  const selected=field=>offerView[field]&&!(quickMeal&&field==='meal');
  if(quickMeal&&offerView.meal){
   const count=offerRefinementFields.filter(selected).length;
@@ -186,7 +188,9 @@ function mountOfferList({all}){
 }
  return {renderOfferList:(reset,precomputed)=>{const inventory=offerListInventory(precomputed);
   if(!$('#offer-count'))mountOfferList(inventory);renderOfferList(reset,inventory);
-  $('#offer-price-note').textContent=currentCommonNote||(inventory.all.some(o=>o.onlineCheckUnavailable)?'Цены за весь тур для всех туристов':inventory.all.every(needsRefresh)?'Цены и наличие требуют проверки':'Сборы уточняются при выборе');
+  const party=inventory.all[0]?.adults===2&&inventory.all[0].ages?.length===0?'Цены за двоих':'Цены за всех';
+  const scope=inventory.mealSwitch?party+' · сборы уточняются при выборе':'Сборы уточняются при выборе';
+  $('#offer-price-note').textContent=currentCommonNote||(inventory.all.some(o=>o.onlineCheckUnavailable)?'Цены за весь тур для всех туристов':inventory.all.every(needsRefresh)?'Цены и наличие требуют проверки':scope);
   return {hotel:inventory.h,offers:inventory.all};
  },renderMoreGroup,renderOfferGroup};
 }

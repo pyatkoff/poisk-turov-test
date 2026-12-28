@@ -259,6 +259,10 @@ function render(code,all,view,shortlist=false,reset=false,mount=false,precompute
  const initial=read(rows,{meal});
  assert.match(initial.get(tabs).html,/data-meal="" aria-pressed="false"[^>]*>Все <span>20<\/span>/);
  assert.match(initial.get(tabs).html,/data-meal="Завтраки" aria-pressed="true"[^>]*>Завтраки <span>10<\/span>/);
+ const party=(adults,ages)=>read(rows.map((row,i)=>({...row,adults,ages,note:i%2?'check':'flights'})),{meal}).get('#offer-price-note').text;
+ assert.match(party(2,[]),/^Цены за двоих · сборы/);
+ assert.match(party(2,[5]),/^Цены за всех · сборы/);
+ assert.match(party(1,[]),/^Цены за всех · сборы/);
  assert.equal(initial.get('#offer-meal').value,meal);
  assert.doesNotMatch(initial.get('#offer-local-selected').html,/data-field="meal"/);
  assert.doesNotMatch(initial.get(list).html,/Без питания/);
