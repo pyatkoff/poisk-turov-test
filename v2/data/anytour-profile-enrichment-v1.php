@@ -415,19 +415,23 @@ final class AnyTourProfileEnrichmentV1
             if (($profile['primaryImage'] ?? null) !== null || ($profile['images'] ?? null) !== []) {
                 throw new DomainException('HC1_COVER_ALREADY_PRESENT');
             }
-            return $review;
+        } elseif ((int)$row['revision'] !== 1 || $stamp === null) {
+            throw new DomainException('HC1_COVER_NOT_INITIAL');
         }
 
-        // Reuse the import owner's hash, namespace, ID and complete initial-profile proof.
-        if ((int)$row['revision'] !== 1 || $stamp === null) throw new DomainException('HC1_COVER_NOT_INITIAL');
+        // Empty media may follow text-only writes or a manual edit. Prove the full
+        // history back to the same seed as the accepted alias in both review modes.
         $q = $this->pdo->prepare("SELECT namespace,external_key,anytour_hotel_id,acquired_via,source_json,source_sha256
-            FROM anytour_hotel_sources WHERE anytour_hotel_id=? AND namespace='legacy_catalog'");
-        $q->execute([$id]);
+            FROM anytour_hotel_sources WHERE anytour_hotel_id=? AND namespace IN ('legacy_catalog',?,?)");
+        $q->execute([$id,self::PROVENANCE_NAMESPACE,self::SYNC_NAMESPACE]);
         $proof = self::syncOrigin($row, $profile, $q->fetchAll(PDO::FETCH_ASSOC), $local);
         $alias = json_decode($row['alias_source_json'], true, 32, JSON_THROW_ON_ERROR);
         if (!hash_equals($proof['seedSha256'], $alias['derived_from_source_sha256'])
-            || ($proof['notBefore'] !== null && $stamp < $proof['notBefore'])) {
+            || ($proof['notBefore'] !== null && ($stamp === null || $stamp < $proof['notBefore']))) {
             throw new DomainException('HC1_COVER_ORIGIN_CHANGED');
+        }
+        if (!$review['replaceRegional']) {
+            return $review + ['seedSha256'=>$proof['seedSha256'],'receipts'=>$proof['receipts']];
         }
         return $review + ['seedSha256'=>$proof['seedSha256'],'regionId'=>(int)($saved['region']['id'] ?? 0)];
     }

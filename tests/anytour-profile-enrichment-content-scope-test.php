@@ -130,12 +130,11 @@ foreach ([901,902,903] as $local) {
     $db->exec("UPDATE catalog_hotel_details SET images_json=NULL WHERE hotel_id=$local");
     if ($local===903) $db->exec("DELETE FROM catalog_hotel_details WHERE hotel_id=$local");
     $saved=hotel_presentation_read_many($db,[$local])['items'][0];
-    $seed=$saved; $seed['description']='Keep imported text';
+    $seed=$saved; $seed['description']=$local===902 ? null : 'Keep imported text';
     $seed['primaryImage']=$local===901 ? $regional : null;
     $seed['images']=$local===901 ? [$regional] : [];
     $profile=AnyTourCanonicalCatalog::initialProfile($seed);
     $id=$insertHotel($db,$profile); $insertAlias($db,$local,$id);
-    $initial[$local]=$readProfile($db,$id);
     $q->execute([(string)$local]);
     $record=json_decode($q->fetch()['source_json'],true,32,JSON_THROW_ON_ERROR);
     $record['derived_from_source_sha256']=$hcHash($seed);
@@ -143,8 +142,16 @@ foreach ([901,902,903] as $local) {
     $db->prepare("INSERT INTO anytour_hotel_sources(namespace,external_key,anytour_hotel_id,acquired_via,source_json,source_sha256,first_seen_at,last_seen_at)
         VALUES('legacy_catalog',?,?,'saved_catalog',?,?,UTC_TIMESTAMP(),UTC_TIMESTAMP())")
         ->execute([(string)$local,$id,AnyTourProfileEnrichmentV1::json($seed),$hcHash($seed)]);
+    if ($local===902) {
+        // A proven later text-only revision must still allow the empty pair.
+        $textScope=[$target($local,$id,['description'])];
+        $textPlan=$engine->plan(1,$through,$textScope);
+        $textFill=$engine->apply('hc1-before-photo',1,$through,$textPlan['planSha256'],$textScope);
+        hc1_need($textFill['fieldCounts']===['description'=>1],'prior text-only receipt');
+    }
+    $initial[$local]=$readProfile($db,$id);
     $mediaScope[]=$target($local,$id,['primaryImage','images'])+['coverReview'=>[
-        'beforeSha256'=>$hcHash($profile+['id'=>$id,'catalog'=>'anytour','revision'=>1]),
+        'beforeSha256'=>$hcHash($initial[$local]['profile']+['id'=>$id,'catalog'=>'anytour','revision'=>$initial[$local]['revision']]),
         'savedSha256'=>$hcHash($saved),'photoSha256'=>hash('sha256','test image '.$local),'replaceRegional'=>$local===901,
     ]];
 }
@@ -189,6 +196,24 @@ $seedHash=$db->query("SELECT source_sha256 FROM anytour_hotel_sources WHERE name
 $change->execute([str_repeat('0',64),$own]);
 hc1_reject(fn()=> $applyMedia($mediaScope),'SOURCE_INTEGRITY');
 $change->execute([$seedHash,$own]);
+// An empty pair is not proof of import. Both preview and apply must recheck the actual lineage.
+$emptyId=$mediaScope[1]['anytourHotelId'];
+$emptySeed=$db->query("SELECT source_sha256 FROM anytour_hotel_sources WHERE namespace='legacy_catalog' AND anytour_hotel_id=$emptyId")->fetchColumn();
+$change->execute([str_repeat('0',64),$emptyId]);
+hc1_reject(fn()=> $engine->plan(3,$through,$mediaScope),'SOURCE_INTEGRITY');
+hc1_reject(fn()=> $applyMedia($mediaScope),'SOURCE_INTEGRITY');
+$change->execute([$emptySeed,$emptyId]);
+$q->execute(['902']);$original=$q->fetch();
+$foreign=json_decode($original['source_json'],true,32,JSON_THROW_ON_ERROR);
+$foreign['derived_from_source_sha256']=str_repeat('f',64);
+$u->execute([AnyTourProfileEnrichmentV1::json($foreign),$hcHash($foreign),'902']);
+hc1_reject(fn()=> $engine->plan(3,$through,$mediaScope),'ORIGIN_CHANGED');
+$u->execute([$original['source_json'],$original['source_sha256'],'902']);
+$db->exec("UPDATE catalog_hotel_details SET fetched_at='2026-09-16 20:00:00' WHERE hotel_id=902");
+$bad=$mediaScope;
+$bad[1]['coverReview']['savedSha256']=$hcHash(hotel_presentation_read_many($db,[902])['items'][0]);
+hc1_reject(fn()=> $engine->plan(3,$through,$bad),'ORIGIN_CHANGED');
+$db->exec("UPDATE catalog_hotel_details SET fetched_at='2026-09-17 20:00:00' WHERE hotel_id=902");
 $q->execute(['901']);$original=$q->fetch();
 $foreign=json_decode($original['source_json'],true,32,JSON_THROW_ON_ERROR);
 $foreign['derived_from_source_sha256']=str_repeat('e',64);
@@ -198,6 +223,11 @@ $u->execute([$original['source_json'],$original['source_sha256'],'901']);
 // Even a newly reviewed before digest cannot authorize replacement of a manually altered seed.
 $manual=$initial[901]['profile'];$manual['description']='Unproven manual update';
 $put=$db->prepare('UPDATE anytour_hotels SET profile_json=?,profile_sha256=? WHERE id=?');
+$edited=$initial[902]['profile'];$edited['description']='Unproven edit with empty photos';
+$put->execute([AnyTourProfileEnrichmentV1::json($edited),$hcHash($edited),$emptyId]);
+$bad=$mediaScope;$bad[1]['coverReview']['beforeSha256']=$hcHash($edited+['id'=>$emptyId,'catalog'=>'anytour','revision'=>2]);
+hc1_reject(fn()=> $engine->plan(3,$through,$bad),'UNPROVEN_OR_MANUAL');
+$put->execute([AnyTourProfileEnrichmentV1::json($initial[902]['profile']),$hcHash($initial[902]['profile']),$emptyId]);
 $put->execute([AnyTourProfileEnrichmentV1::json($manual),$hcHash($manual),$own]);
 $bad=$mediaScope;$bad[0]['coverReview']['beforeSha256']=$hcHash($manual+['id'=>$own,'catalog'=>'anytour','revision'=>1]);
 hc1_reject(fn()=> $applyMedia($bad),'UNPROVEN_OR_MANUAL');
@@ -215,6 +245,9 @@ foreach ($mediaScope as $s) {
 $receipt=json_decode($db->query("SELECT source_json FROM anytour_hotel_sources WHERE namespace='profile_enrichment:legacy_saved_v1' AND anytour_hotel_id=$own")->fetchColumn(),true,64,JSON_THROW_ON_ERROR);
 hc1_need($receipt['cover_review']['seedSha256']===$seedHash && $receipt['cover_review']['photoSha256']===$mediaScope[0]['coverReview']['photoSha256']
     && $receipt['fields_updated']===['images','primaryImage'] && !isset($receipt['fields_filled']),'repair provenance');
+$history=$db->query("SELECT source_json,source_sha256 FROM anytour_hotel_sources WHERE namespace='profile_enrichment:legacy_saved_v1' AND anytour_hotel_id=$emptyId ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+$review=json_decode($history[1]['source_json'],true,64,JSON_THROW_ON_ERROR)['cover_review'];
+hc1_need($review['seedSha256']===$emptySeed && $review['receipts']===[$history[0]['source_sha256']],'empty cover bound to import and text revision');
 hc1_need($engine->plan(3,$through,$mediaScope)['selected']===[],'repeat has no writes');
 hc1_reject(fn()=> $applyMedia($mediaScope),'PLAN_DRIFT');
 echo 'HC1_SCOPE_MYSQL_OK checks=' . $checked . "\n";
