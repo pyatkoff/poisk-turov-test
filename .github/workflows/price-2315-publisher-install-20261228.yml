@@ -1,0 +1,167 @@
+name: PRICE 2315 proposed publisher exact transition, compact ON
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-2315-publisher-install-20261228.yml']
+permissions:
+  contents: read
+  issues: read
+  actions: read
+concurrency:
+  group: anytour-price-publication
+  cancel-in-progress: false
+  queue: max
+jobs:
+  install:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '31b55b810aaf5402d7616b5f3ef6a12af4957c7e'
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - name: Fetch exact merged PRICE source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: c10d4395bf9e768d14f5882c040ce2cf0b6d39bc
+          persist-credentials: false
+      - name: Check exact source and paired production pins
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=pyatkoff/poisk-turov-test; max=pyatkoff/max-search-bot
+          main=b9a073b3859b3b73d3e40c54eedd0d6229b37980
+          test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$main"
+          gh api "repos/$repo/pulls/5720" | jq -e --arg sha "$main" '.merged==true and .merge_commit_sha==$sha and .head.sha=="b080f0a7630e4cb18c310e6188efcd9eba5eb119"' >/dev/null
+          gh api "repos/$max/pulls/2315" | jq -e '.merged==true and .merge_commit_sha=="e16a9bf6f7566e0a3b6fbc3a9098801b6c9fc8bf" and .head.sha=="c10d4395bf9e768d14f5882c040ce2cf0b6d39bc" and .base.ref=="review/price-expiry-cutoff-20261221"' >/dev/null
+          test "$(gh api "repos/$max/git/ref/heads/main" --jq .object.sha)" = 5d205cdd932288005c9db90d68ebcbc29d1e19e1
+          test "$(git rev-parse HEAD)" = c10d4395bf9e768d14f5882c040ce2cf0b6d39bc
+          test "$(gh api "repos/$max/git/ref/heads/review/price-expiry-cutoff-20261221" --jq .object.sha)" = e16a9bf6f7566e0a3b6fbc3a9098801b6c9fc8bf
+          gh api "repos/$max/actions/runs/52313816802" | jq -e '.head_sha=="c10d4395bf9e768d14f5882c040ce2cf0b6d39bc" and .event=="push" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
+          gh api "repos/$max/actions/runs/52342248727" | jq -e '.head_sha=="e16a9bf6f7566e0a3b6fbc3a9098801b6c9fc8bf" and .event=="push" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
+          for id in 52331047597 52331047586 52331047598 52331047516 52331047688; do
+            gh api "repos/$repo/actions/runs/$id" | jq -e '.head_sha=="b080f0a7630e4cb18c310e6188efcd9eba5eb119" and .event=="pull_request" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
+          done
+          for id in 52342290932 52342290888 52342290866 52342290822; do
+            gh api "repos/$repo/actions/runs/$id" | jq -e --arg sha "$main" '.head_sha==$sha and .head_branch=="main" and .event=="push" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
+          done
+          gh api "repos/$repo/actions/jobs/161889803386" | jq -e '.head_sha=="31b55b810aaf5402d7616b5f3ef6a12af4957c7e" and .run_id==52342682110 and .name=="read" and .run_attempt==1 and .conclusion=="success"' >/dev/null
+          gh api "repos/$repo/actions/jobs/161889803813" | jq -e '.head_sha=="31b55b810aaf5402d7616b5f3ef6a12af4957c7e" and .run_id==52342682102 and .name=="read" and .run_attempt==1 and .conclusion=="success"' >/dev/null
+          gh api "repos/$repo/actions/jobs/161850648091" | jq -e '.head_sha=="9457d9d2dc8efda05bce6dfb42fbc202a1dc1678" and .run_id==52331255985 and .name=="read" and .run_attempt==1 and .conclusion=="success"' >/dev/null
+          gh api "repos/$repo/actions/jobs/161847099716" | jq -e '.head_sha=="74828772c2ac51af4f313f38d37512b0c88c8e88" and .run_id==52330229789 and .run_attempt==1 and .conclusion=="success"' >/dev/null
+          gh api "repos/$repo/actions/jobs/161853572236" | jq -e '.head_sha=="37abeb288322b179ed4c1d838d005f06ad0cb4c3" and .run_id==52332111378 and .name=="proof" and .run_attempt==1 and .conclusion=="success"' >/dev/null
+      - name: Stage exact bundle and native transport bytes without provider calls
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          bundle="$RUNNER_TEMP/monitor-price-hook.php"
+          python3 tools/direct_demand/operations/build-monitor-price-hook.py "$bundle"
+          php -l "$bundle"
+          test "$(sha256sum "$bundle" | cut -d' ' -f1)" = 4b25e632686613092d537538d0821c7aab97bdaf2119f0cb8c79ba210f15184e
+          repo=pyatkoff/poisk-turov-test; main=b9a073b3859b3b73d3e40c54eedd0d6229b37980
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$repo/contents/scripts/deploy/native_ready_writer.py?ref=$main" > "$RUNNER_TEMP/native_ready_writer.py"
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$repo/contents/scripts/deploy/price_ready_relay.py?ref=$main" > "$RUNNER_TEMP/price_ready_relay.py"
+          test "$(sha256sum "$RUNNER_TEMP/native_ready_writer.py" | cut -d' ' -f1)" = b1ae96c127d6489705203e683162efd1ec84f796c0e80beb5d913ae09f06267c
+          test "$(sha256sum "$RUNNER_TEMP/price_ready_relay.py" | cut -d' ' -f1)" = 58dead6d2c3c019384c612b820ebf4245684ccb5766b3499e1e14934aacaeb5a
+          cat > "$RUNNER_TEMP/price-vitrine-install-body.php" <<'INSTALL_BODY'
+          <?php
+          declare(strict_types=1);
+          function repairNeed(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function repairNamed(string $path):array{clearstatcache(true,$path);$s=lstat($path);repairNeed(is_array($s)&&realpath($path)===$path&&!is_link($path)&&is_file($path),'file_identity');return $s;}
+          function repairHash(string $path):string{repairNamed($path);return hash_file('sha256',$path);}
+          function repairLock(string $path){$s=repairNamed($path);$f=fopen($path,'rb');repairNeed(is_resource($f)&&flock($f,LOCK_EX|LOCK_NB),'release_busy');$o=fstat($f);repairNeed($s['ino']===$o['ino']&&$s['dev']===$o['dev'],'lock_identity');return $f;}
+          function repairGit(array $args):string{$out=[];$code=0;exec('GIT_OPTIONAL_LOCKS=0 git -c core.fsmonitor=false -c core.untrackedCache=false '.implode(' ',array_map('escapeshellarg',$args)).' 2>/dev/null',$out,$code);repairNeed($code===0,'app_git');return implode("\n",$out);}
+          function repairApp(string $app,array $pins):string{
+              repairNeed(realpath($app)===$app&&chdir($app),'app_path');$head=repairGit(['rev-parse','HEAD']);repairNeed($head==='5d205cdd932288005c9db90d68ebcbc29d1e19e1'&&repairGit(['status','--porcelain','--untracked-files=no'])==='','app_changed');repairGit(['merge-base','--is-ancestor',HOOK_ACCEPTED_BASE,'HEAD']);
+              $required=json_decode(base64_decode(HOOK_RUNTIME_PINS_B64,true),true,32,JSON_THROW_ON_ERROR);repairNeed(count($required)===23,'pin_count');$hashes=explode("\n",repairGit(array_merge(['hash-object','--'],array_keys($required))));repairNeed(count($hashes)===23,'pin_count');foreach(array_keys($required) as $i=>$name)repairNeed(monitor_price_surface_blob(true,$name,$required[$name],$hashes[$i]),'app_pin_changed');
+              foreach(['services/HotelOfferFeed.php'=>'renderer','feed/.htaccess'=>'rewrite','feed/hotel-offers.php'=>'endpoint']as $path=>$key)repairNeed(repairHash($app.'/'.$path)===$pins[$key],'renderer_changed');repairNeed(monitor_price_live_mode(true)==='both','renderer_not_ready');return $head;
+          }
+          function repairCron():string{exec('LC_ALL=C crontab -l 2>/dev/null',$lines,$rc);repairNeed($rc===0&&count($lines)===24,'cron_changed');return hash('sha256',implode("\n",$lines)."\n");}
+          function repairRead(string $p,int $max):string{$s=repairNamed($p);repairNeed($s['size']<=$max,'read_bound');$b=file_get_contents($p,false,null,0,$max+1);repairNeed(is_string($b)&&strlen($b)===$s['size'],'read_failed');return $b;}
+          function repairStage(string $path,string $bytes,int $mode,string $sha):string{$tmp=tempnam(dirname($path),'.ready-renderer-repair-');repairNeed(is_string($tmp)&&dirname($tmp)===dirname($path),'stage_path');if(file_put_contents($tmp,$bytes)!==strlen($bytes)||!chmod($tmp,$mode)||repairHash($tmp)!==$sha){unlink($tmp);throw new RuntimeException('stage_failed');}return $tmp;}
+          function repairCompactOn(string $flag,string $hook):bool{
+              $s=repairNamed($flag);
+              return ($s['mode']&0777)===0600&&$s['uid']===repairNamed($hook)['uid']&&$s['size']===35
+                  &&repairHash($flag)==='bb98a0c9c1a86695933e5eed7cb09bd359394580efed246c36feb65694273ea7';
+          }
+          function repairInstall(string $encoded,array $payloads,array $pre):void{
+              $base='/var/www/anytoour/data';$data=$base.'/www/anytoour.ru/data';$app=$base.'/www/app.anytoour.ru';$home=$base.'/hotel-price-monitor';$code=$home.'/native-ready-writer';$ops=$base.'/channel-post-operations';$jp=$ops.'/monitor-price-after-collection-v1.jsonl';$cache=$jp.'.prepared-v1.json';
+              $old='8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f';$new='4b25e632686613092d537538d0821c7aab97bdaf2119f0cb8c79ba210f15184e';$bundle=base64_decode($encoded,true);repairNeed(is_string($bundle)&&strlen($bundle)<=2000000&&hash('sha256',$bundle)===$new,'candidate_invalid');
+              $oldBundle=repairRead($data.'/monitor-price-hook.php',2000000);repairNeed(hash('sha256',$oldBundle)===$old&&strpos($oldBundle,'function monitor_hook_prepare_history(')===971583&&hash('sha256',substr($oldBundle,0,971583))==='81ddc0db104f1914d847f1d7761dbc25be0b3ba4e69670a9372d005f8cae8a71','old_reader_changed');
+              repairNeed(strpos($bundle,'function monitor_hook_prepare_history(')===996919&&hash('sha256',substr($bundle,0,996919))==='6606566cd5c1044270fabc78ab83ed8ea821bb8f6081372c08a53815532c6f37'&&str_contains($bundle,"hook_ready_compact_enabled('/var/www/anytoour/data/hotel-price-monitor/ready-compact-v1.flag')"),'new_reader_changed');
+              $pin=$pre['pins'];$files=['hook'=>[$data.'/monitor-price-hook.php',$old,$new,$bundle],'writer'=>[$code.'/native_ready_writer.py',$pin['writer'],'b1ae96c127d6489705203e683162efd1ec84f796c0e80beb5d913ae09f06267c',base64_decode($payloads['writer'],true)],'relay'=>[$code.'/price_ready_relay.py',$pin['relay'],'58dead6d2c3c019384c612b820ebf4245684ccb5766b3499e1e14934aacaeb5a',base64_decode($payloads['relay'],true)]];
+              $locks=$stages=$changed=$modes=$previous=[];$backup=null;$cacheChanged=false;$cacheNew=null;$oldCache=null;
+              try{
+                  // No collector/minima/APP slot or public feed lock. Only the publisher's existing locks.
+                  $lockPaths=[$home.'/ready-writer-clock.lock',$home.'/journal-prepare.lock',$home.'/ready-verifier-clock.lock',$jp];
+                  $stop=hrtime(true)+120000000000;
+                  do{try{foreach($lockPaths as $name)$locks[]=repairLock($name);break;}catch(RuntimeException $e){foreach(array_reverse($locks)as $l){flock($l,LOCK_UN);fclose($l);}$locks=[];if($e->getMessage()!=='release_busy'||hrtime(true)>=$stop)throw $e;sleep(8);}}while(true);
+                  $journal=$locks[3];$flag=$home.'/ready-compact-v1.flag';clearstatcache(true,$flag);repairNeed(repairCompactOn($flag,$data.'/monitor-price-hook.php'),'compact_flag_must_be_on');
+                  $beforeApp=repairApp($app,$pin);repairNeed(repairCron()===$pre['cron_sha256']&&repairHash($home.'/ready-verifier-clock.php')===$pin['clock'],'cron_or_clock_changed');repairNeed(repairHash($code.'/native_ready_app.py')===$pin['app_authority'],'authority_changed');
+                  foreach($files as $key=>[$path,$before,$after,$bytes]){$s=repairNamed($path);repairNeed(repairHash($path)===$before&&is_string($bytes)&&hash('sha256',$bytes)===$after,'file_pin_'.$key);$modes[$key]=$s['mode']&0777;$previous[$key]=repairRead($path,2000000);}
+                  // A live writer can legitimately advance after preflight. Revalidate the exact
+                  // current terminal READY receipt and complete old cursor while holding ALL existing locks.
+                  $st=fstat($journal);[$physical,$logical,$chain]=jdTail($journal,$st['size']);$state=json_decode($logical,true,128,JSON_THROW_ON_ERROR);repairNeed(is_array($state),'journal_logical_state');
+                  repairNeed(($state['schema']??null)===1&&!isset($state['pending'])&&!isset($state['feed_batch'])&&!isset($state['xml_pending'])&&in_array($state['ready_cycle']['state']??null,['partial','completed'],true),'journal_nonterminal');
+                  // Independent builder and reader identities remain true under the separate publisher locks.
+                  $rroot=$base.'/hotel-price-minima-v2';foreach([$rroot.'/hotel-price-expiry-projector.php'=>$pre['other_pins']['projector'],$rroot.'/hotel-price-minima-reader-v2.php'=>$pre['other_pins']['reader'],$data.'/hotel-offers-ready-v2-read.php'=>$pre['other_pins']['ready_mass'],$data.'/hotel-price-timer-v1.php'=>$pre['other_pins']['timer'],$data.'/hotel-offers-ready-v2.php'=>$pre['other_pins']['ready'],$data.'/hotel-offers-ready-single-v1.php'=>$pre['other_pins']['ready_single'],$rroot.'/hotel-price-minima-store-v2.php'=>$pre['other_pins']['store'],$rroot.'/.installed.json'=>$pre['other_pins']['minima_marker']] as $path=>$digest)repairNeed(repairHash($path)===$digest,'reader_or_producer_drift');
+                  $generation=monitor_hook_journal_generation($journal,$jp);repairNeed(is_string($generation),'journal_generation');$oldCache=repairRead($cache,16000000);$cacheSha=hash('sha256',$oldCache);
+                  $history=monitor_hook_prepared_history($journal,$jp,$old,$cursor);repairNeed(is_array($history)&&is_array($cursor)&&($history['state']??null)===$state&&($history['pin']['bytes']??null)===$st['size']&&($history['trailing_blank_lines']??null)===0,'cursor_not_ready');
+                  // Both existing original-file and complete cursor digests are validated under lock.
+                  // Preserve all pending unchanged, including any that arrived after the preflight.
+                  $proof=['bytes'=>$st['size'],'cache_sha256'=>$cacheSha,'cache_pin'=>$history['pin']['sha256'],'telegram_pending'=>count($state['telegram_pending']??[]),'telegram_verify'=>count($state['telegram_verify']??[]),'additional_pending'=>count($state['telegram_ads']['pending']??[]),'physical_tail_sha256'=>hash('sha256',$physical),'logical_tail_sha256'=>hash('sha256',$logical),'delta_chain'=>$chain];
+                  $pre['journal']=$proof;
+                  $backup=$ops.'/before-2315-publisher-'.$new;repairNeed(!file_exists($backup)&&mkdir($backup,0700),'release_already_attempted');
+                  foreach($files as $key=>[$path,$before,$after,$bytes]){$b=$backup.'/'.$key;repairNeed(file_put_contents($b,$previous[$key])===strlen($previous[$key])&&chmod($b,0600)&&repairHash($b)===$before,'backup_failed');$stages[$key]=repairStage($path,$bytes,$modes[$key],$after);if(in_array($key,['hook','clock'],true)){exec('/usr/bin/php -l '.escapeshellarg($stages[$key]).' 2>/dev/null',$lint,$exit);repairNeed($exit===0,'php_lint');}}
+                  repairNeed(file_put_contents($backup.'/cursor',$oldCache)===strlen($oldCache)&&chmod($backup.'/cursor',0600)&&repairHash($backup.'/cursor')===$proof['cache_sha256'],'cache_backup');
+                  repairNeed(repairApp($app,$pin)===$beforeApp&&repairCron()===$pre['cron_sha256']&&repairHash($home.'/ready-verifier-clock.php')===$pin['clock']&&monitor_hook_journal_generation($journal,$jp)===$generation,'activation_drift');
+                  $cacheChanged=monitor_save_cursor($journal,$jp,$new,$generation,$cursor)==='prepared';repairNeed($cacheChanged,'cursor_transfer_failed');$cacheNew=repairHash($cache);repairNeed(monitor_hook_prepared_history($journal,$jp,$new)===$history,'cursor_transfer_mismatch');
+                  foreach($files as $key=>[$path,$before,$after]){repairNeed(repairHash($path)===$before,'activation_file_drift');repairNeed(rename($stages[$key],$path),'activation_rename');$changed[]=$key;repairNeed(repairHash($path)===$after,'activation_readback');}
+                  repairNeed(repairApp($app,$pin)===$beforeApp&&repairCron()===$pre['cron_sha256']&&repairHash($home.'/ready-verifier-clock.php')===$pin['clock']&&monitor_hook_journal_generation($journal,$jp)===$generation&&monitor_hook_prepared_history($journal,$jp,$new)===$history,'terminal_drift');
+                  clearstatcache(true,$flag);repairNeed(repairCompactOn($flag,$data.'/monitor-price-hook.php'),'compact_flag_must_be_on');
+                  echo 'PRICE_2315_PUBLISHER_INSTALLED '.json_encode(['old'=>$old,'new'=>$new,'journal_bytes'=>$st['size'],'cursor_pin'=>$history['pin'],'pending_telegram'=>$proof['telegram_pending'],'verify_telegram'=>$proof['telegram_verify'],'additional_pending'=>$proof['additional_pending'],'writer'=>$files['writer'][2],'relay'=>$files['relay'][2],'clock'=>repairHash($home.'/ready-verifier-clock.php'),'compact_writes_enabled'=>true,'physical_tail_sha256'=>$proof['physical_tail_sha256'],'logical_tail_sha256'=>$proof['logical_tail_sha256'],'delta_chain'=>$proof['delta_chain'],'supplier_calls'=>0,'post_writes'=>0,'feed_writes'=>0,'collector_lock_acquired'=>false,'cron_unchanged'=>true],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";
+              }catch(Throwable $e){foreach(array_reverse($changed) as $key){[$path,$before,$after]=$files[$key];repairNeed(repairHash($path)===$after,'rollback_drift');$temp=repairStage($path,$previous[$key],$modes[$key],$before);repairNeed(rename($temp,$path)&&repairHash($path)===$before,'rollback_failed');}if($cacheChanged){repairNeed($cacheNew!==null&&repairHash($cache)===$cacheNew,'cache_rollback_drift');$tmp=repairStage($cache,$oldCache,0600,$pre['journal']['cache_sha256']);repairNeed(rename($tmp,$cache)&&repairHash($cache)===$pre['journal']['cache_sha256'],'cache_rollback_failed');}throw $e;
+              }finally{foreach($stages as $stage)if(is_file($stage))unlink($stage);foreach(array_reverse($locks) as $l){flock($l,LOCK_UN);fclose($l);}}
+          }
+          INSTALL_BODY
+          python3 - "$bundle" "$RUNNER_TEMP/price-vitrine-install-body.php" "$RUNNER_TEMP/native_ready_writer.py" "$RUNNER_TEMP/price_ready_relay.py" > "$RUNNER_TEMP/price-vitrine-install.php" <<'PYCODE'
+          import base64,hashlib,pathlib,json,sys
+          bundle=pathlib.Path(sys.argv[1]).read_bytes();prefix=b'function monitor_hook_prepare_history('
+          assert bundle.index(prefix)==996919 and hashlib.sha256(bundle[:996919]).hexdigest()=='6606566cd5c1044270fabc78ab83ed8ea821bb8f6081372c08a53815532c6f37'
+          body=pathlib.Path(sys.argv[2]).read_bytes();head=b'<?php\ndeclare(strict_types=1);\n';assert body.startswith(head)
+          payload={'writer':base64.b64encode(pathlib.Path(sys.argv[3]).read_bytes()).decode(),'relay':base64.b64encode(pathlib.Path(sys.argv[4]).read_bytes()).decode()}
+          pre=json.loads(base64.b64decode('eyJhdCI6IjIwMjYtMTItMjhUMTc6MDA6NDcrMDA6MDAiLCJwaW5zIjp7Imhvb2siOiI4YzI1ZjExMWYyZTMxNzdiZmJlZDg4YzFjMDI0ZmRjMTQwY2Q3YTZhN2I5MTAyMjZjOWVhYjhkMDFjNDgzMDJmIiwicmVuZGVyZXIiOiIwZTc5MzVmYmQzNjA0MGRmOTE5NWM2YWQ5NTM1MDUzOWE4ZWQ0NjUwZjdhYjkyNzE4MDkyMmNkYWI1YWYxYjRlIiwicmV3cml0ZSI6IjM1NzAxYWRmMjA5ZDI0YTMzMGEyNjkxZTJjNjg4OThiMGNhZDg3YjczMDg4OTRiMTZkMTUxOWJiZDU3YzE0YzYiLCJlbmRwb2ludCI6IjRmMjk5ZDBmNjMzNTQ2ZGFmNDQ3NjlkZGQyMDE5YTUxOGFhYjk4ZmFjNjI3NmYwYTU5NjJmYTBhNWNmOTFmYTUiLCJ3cml0ZXIiOiIwY2JiYzIwYTY2NDdlNGEzN2QzMzQwNDJiZmMyY2FkMzM5ZjBhZDllOGUyY2YwOTA2ZDNlNjJlZGY2MDQyZGUxIiwicmVsYXkiOiJjZWZiODgwNDI3ZjFmY2ZhNzZhNzA2ODg4YzI1MDk1MTkyMWU0NWFmOTEyZWY4Zjc5ODAzZjlkZGQ4ODEwOTcyIiwiY2xvY2siOiIyODRlYmIwOWEwNTI0ZGE0YzBhNjZlNDVmM2M0MzVkOWVkOTBiMjAwMTg2NjI3M2U2NDE0ZDY2OWM5MzA0ZWYyIiwiYXBwX2F1dGhvcml0eSI6IjYwMTMyMTY2MGEwMDM4NmM0NmI0MjNiNWJkMjRjMTQ4NTA2MWRjMDc3MzdhZDU5ZWYzZWY3YzJlMWI5ZjU2ZmYifSwib3RoZXJfcGlucyI6eyJ0aW1lciI6IjBjMzdhZTRlZjViYzgxNjkyM2I5YTA5ZjRjYmY5OTAxMTg0MjdjMWMzZWM2MmQxOGY3ZTZhMDY4OWRkNTVlM2EiLCJyZWFkZXIiOiIyZGVjZDMwYjRlYTI3MjFmMDM0MThhODViOTFmYTUwMWY2ZDRmNjBhNWM0NTUyMmM1NThhZDU0Y2ZiN2FmNDMwIiwibWluaW1hX21hcmtlciI6IjhmZTk4OWI0YmE5Mjg3Yjc4OWJkNWMyY2MyZDc3YzkyYTQ0MWU1NGY0NzUwMTk2MGI0OWYxNTlkMWNhMjk3OTMiLCJyZWFkeSI6IjY0ZmE4ZmIzNjNiZDY4ODk3NDFlZDE1OWU4NjYwMjdiM2IxMDUxYmNhMzAyYTA4ZWQ4ZTc5OGUwYjFlMjE1MDYiLCJyZWFkeV9tYXNzIjoiOTdlODk4ZTNhMjdmM2NkMWZlNmYwYTM2MGY5MTJjMDM5OTJkNzUwMTNiYjM1NGNlNzRiMTU4MjFiMTU3YTYyOSIsInJlYWR5X3NpbmdsZSI6IjZlNzk2Mzc1YTk1MDllM2QwMGYzYTZhZTRjMzM2ZGJiYWJkZjk1OTNjOGI2NTE4ZTRkODhjMDczMGI5MzQwYmIiLCJwcm9qZWN0b3IiOiIyMTUzZmI4ZGY5NGZlZTdiMzUzODE5MmE5MjZmMzc3ZGU5OGNlOWZlNDk5OWQzMGU5M2ZiY2NhOTI0ZTU0NmE0Iiwic3RvcmUiOiJkZTVjYzg4NjIzYzliZDVlNWY0NzRiZmIyYzMxNDI0ZWRkYWY5MTMyYWZiZThkZTQ3YTBhMWNiNGRmODc0YTNkIn0sImNyb25fc2hhMjU2IjoiNmNiYTBmMTZhOTYwNWNkODA0OWJlYWY0MTc3NzlkN2ViMDRiNGE3YzJlMWFmOTIzZDA3ZmZjMTZkOTU3M2VjOCIsImpvdXJuYWwiOnsic25hcHNob3Rfa2luZCI6ImF0b21pY19jaGVja3BvaW50Iiwic3RhdGUiOiJwYXJ0aWFsIiwiam91cm5hbF9ieXRlcyI6OTcwOTgzMjQ2MTMsImNhY2hlX2J5dGVzIjo5NzA5ODMyNDYxMywiY2FjaGVfbGFnX2J5dGVzIjowLCJjYWNoZV9saW5lcyI6NzIyNTgsImNhY2hlX3BpbiI6Ijk4M2Y5MmI3ZjQ5OWUwM2U0ODA1Njc3YzQzZTc1Y2E0YmFiMjY1MmJmMmNhYmRlN2Y0YWIwNDc4YmI0ODk3MmIiLCJjYWNoZV9zaGEyNTYiOiIwN2NlYTM2ODViMjM5M2I0YWM5YzRmZDFjZjUwZjVkMGE0NzgyOTg2ZTEwNjU3NjAyMGNiYTU4NTBjZWUxMmYxIiwicmVjZWlwdF9zaGEyNTYiOiIyMjEwOTY2ZDc1OWRjZmI4NTU2NmEyZTBmOTY2YjA3N2EwZjhhMDQzMWIwMjg5ZmVkMzdlNTIxYzc0ODE4YTY0IiwiZmluaXNoZWRfYXQiOiIyMDI2LTEyLTI4VDE2OjU2OjI2KzAwOjAwIiwicGVuZGluZyI6ZmFsc2UsImZlZWRfYmF0Y2giOmZhbHNlLCJ4bWxfcGVuZGluZyI6ZmFsc2UsInRlbGVncmFtX3BlbmRpbmciOjAsInRlbGVncmFtX3ZlcmlmeSI6MCwiYWRkaXRpb25hbF9wZW5kaW5nIjo0LCJtaXhlZF90YWlsIjp7ImV4YWN0Ijp0cnVlLCJwaHlzaWNhbF9zY2hlbWEiOjEsImRlbHRhX2NoYWluIjowLCJwaHlzaWNhbF9zaGEyNTYiOiIxODY1NDNkMmU1ZGI4NGIwMTFmMTczYjIzMmY0NTQxMDQ0YjgzYjVhZGQyYmIwYjJiMjU2MmEwNTBkOGRkMDc4IiwibG9naWNhbF9zaGEyNTYiOiIxODY1NDNkMmU1ZGI4NGIwMTFmMTczYjIzMmY0NTQxMDQ0YjgzYjVhZGQyYmIwYjJiMjU2MmEwNTBkOGRkMDc4IiwibG9naWNhbF9ieXRlcyI6Mjk4MTM5OCwicGh5c2ljYWxfYnl0ZXMiOjI5ODEzOTh9LCJ0ZXJtaW5hbF9lbGlnaWJsZSI6dHJ1ZX19'))
+          sys.stdout.buffer.write(bundle[:996919]);sys.stdout.buffer.write(body[len(head):]);sys.stdout.buffer.write(("\ntry{repairInstall('"+base64.b64encode(bundle).decode()+"',json_decode('"+json.dumps(payload,separators=(',',':'))+"',true,8,JSON_THROW_ON_ERROR),json_decode('"+json.dumps(pre,separators=(',',':'))+"',true,32,JSON_THROW_ON_ERROR));}catch(Throwable $e){fwrite(STDERR,'PRICE_2315_PUBLISHER_REFUSED '.(preg_match('/\\A[a-z_]{1,64}\\z/D',$e->getMessage())?$e->getMessage():'release_refused').\"\\n\");exit(2);}\n").encode())
+          PYCODE
+          php -l "$RUNNER_TEMP/price-vitrine-install.php"
+      - name: Prepare verified host and perform one atomic protected code-only transition
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" "$RUNNER_TEMP/price-vitrine-install.php" "$RUNNER_TEMP/price-vitrine-install-body.php" "$RUNNER_TEMP/native_ready_writer.py" "$RUNNER_TEMP/price_ready_relay.py" "$RUNNER_TEMP/monitor-price-hook.php"' EXIT
+          test "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/main' --jq .object.sha)" = b9a073b3859b3b73d3e40c54eedd0d6229b37980
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/price-vitrine-install.php"
