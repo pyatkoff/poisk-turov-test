@@ -226,6 +226,27 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  assert.equal(place('Абу-Даби, Абу-Даби A'),'Абу-Даби A');
  assert.equal(place('Шарм Эль Шейх, Шарм-эль-Шейх 2'),'Шарм-эль-Шейх 2');
  for(const name of ['Москва, Шереметьево C','Пекин, Пекин Дасин','Бангкок, Don Mueang 0','City, City Centre','<A>, Airport','A, A, B'])assert.equal(place(name),esc(name));
+ // The first Flydubai journey spans two differently numbered Dubai labels.
+ // Do not infer the connection date, a duration, or an airport transfer.
+ const dx='Flydubai · FZ 990 · 16:15 · 23:00 · Москва, Внуково A · Дубай, Дубай 2 / Flydubai · FZ 1583 · 01:35 · 11:05 · Дубай, Дубай 3 · Бангкок, Don Mueang 0';
+ const rd='Flydubai · FZ 1584 · 12:05 · 16:15 · Бангкок, Don Mueang 0 · Дубай, Дубай 3 / Flydubai · FZ 969 · 01:35 · 06:20 · Дубай, Дубай 2 · Москва, Внуково A';
+ const twice=[{label:dx},{label:rd}],snapshot=JSON.stringify(twice);
+ const segmentTimes=vm.runInContext('anexSegmentTimes',context),notice=vm.runInContext('anexAirportNotice',context);
+ assert.equal(notice(twice),'');
+ for(const view of [leg(dx)+leg(rd),segmentTimes(twice)]){
+  assert.match(view,/FZ 990.*Дубай 2 → Дубай 3.*FZ 1583.*FZ 1584.*Дубай 3 → Дубай 2.*FZ 969/);
+  assert.equal((view.match(/уточните дату вылета/gi)||[]).length,2);
+  assert.doesNotMatch(view,/смена аэропорта|следующий день|часов|автобус/);
+ }
+ assert.equal(JSON.stringify(twice),snapshot);
+ const later=dx.replace('23:00','14:00').replace('01:35','22:45').replace('11:05','08:15+1');
+ assert.doesNotMatch(leg(later),/уточните дату вылета/i);
+ assert.match(leg(later),/Дубай 2 → Дубай 3.*08:15\+1/);
+ for(const other of ['Дубай, Аль-Мактум 3','Дубай, Дубай 30','Москва, Внуково A']){
+  const mixed=dx.replace('Дубай, Дубай 3',other);
+  assert.match(notice([{label:mixed}]),/проверьте стыковку/);
+  assert.doesNotMatch(leg(mixed),/Пересадка/);
+ }
  const repeatedCity=back.replaceAll('Сабиха Гёкчен','Абу-Даби, Абу-Даби A').replace('Шарм-эль-Шейх','Бангкок, Бангкок');
  assert.match(leg(repeatedCity),/Бангкок → Абу-Даби A.*Абу-Даби A → Внуково/);
  assert.doesNotMatch(leg(repeatedCity),/Бангкок, Бангкок|Абу-Даби, Абу-Даби/);
@@ -1352,8 +1373,37 @@ function calendarDOM(code=source){
   ctx.state.selectedDate=null;ctx.state.search.to=saved.day;vm.runInContext('expandedResultCalendarDay=state.search.from',ctx);
   calendar.render([{offers:[saved]}]);assert.match(strip.textContent,/Ранее от 69499/);
   vm.runInContext('resultCalendarMobile=true',ctx);ctx.syncResultCalendarDisclosure();
-  assert.match(ctx.document.querySelector('#result-calendar-range').textContent,/ранее от 69499/);
-  vm.runInContext('resultCalendarMobile=false',ctx);
+  const text=selector=>ctx.document.querySelector(selector).textContent,range=()=>text('#result-calendar-range');
+  const calendarClass=value=>ctx.document.querySelector('#price-calendar').classList.contains(value);
+  assert.match(range(),/ранее от 69499/);
+  const exact=price=>calendar.render([{offers:[{...current,total:price}]}]);
+  exact(159059);
+  assert.match(range(),/· от 159059\u00a0₽$/,'mobile summary uses the current inventory, including changes on the same day');
+  ctx.state.search.ages=[1];exact(159059);assert.match(range(),/доплата за младенца уточняется$/);
+  ctx.state.search.ages=[];
+  ctx.toggleResultCalendarDisclosure();assert.doesNotMatch(range(),/159059/,'open calendar owns the amount');
+  ctx.toggleResultCalendarDisclosure();
+  ctx.resultCalendar.remotePrices=[149999];exact(159059);assert.match(range(),/ранее от 149999\u00a0₽$/,'cheaper saved amount keeps its source');
+  ctx.resultCalendar.remotePrices=[];
+  ctx.searchResponse={pending:false};
+  for(const amount of [null,0,-1,'69499',NaN,Infinity]){
+   ctx.resultCalendar.remotePrices=[amount];calendar.render([]);
+   assert.match(range(),/нет цены по фильтрам$/);assert.doesNotMatch(range(),/₽/);
+   exact(159059);assert.match(range(),/· от 159059\u00a0₽$/,'invalid calendar data cannot replace a live price');
+  }
+  ctx.resultCalendar.remotePrices=[];
+  ctx.searchResponse.pending=true;exact(null);assert.match(range(),/цена уточняется$/);
+  ctx.searchResponse.pending=false;
+  vm.runInContext('resultCalendarMobile=false;expandedResultCalendarDay=""',ctx);
+  const compact=()=>text('#result-calendar-compact-price');
+  exact(null);assert.equal(compact(),'Нет цены по фильтрам');assert(calendarClass('no-minimum'));
+  assert.doesNotMatch(text('#result-calendar-compact-note'),/Найденные цены|весь тур/);
+  ctx.resultCalendar.phase='loading';exact(null);assert.equal(compact(),'Цена уточняется');
+  ctx.resultCalendar.phase='error';exact(null);assert.equal(compact(),'Цена неизвестна');
+  assert.match(text('#result-calendar-compact-note'),/База цен временно недоступна/);
+  ctx.resultCalendar.phase='complete';exact(159059);assert.equal(compact(),'от 159059 ₽');assert(!calendarClass('no-minimum'));
+  vm.runInContext('expandedResultCalendarDay=state.search.from',ctx);
+  calendar.render([{offers:[saved]}]);
   ctx.resultCalendar.remotePrices=[60000];ctx.state.selectedDate=saved.day;
   calendar.render([{offers:[saved]}],true);
   assert.equal(ctx.document.querySelector('#calendar-selected-date button'),null,'a past calendar price alone cannot open a tour');

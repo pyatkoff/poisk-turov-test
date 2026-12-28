@@ -51,7 +51,7 @@ const addDays = (s,n)=>iso(new Date(dateObj(s).getTime()+n*86400000));
 const formatDate=(formatter,date)=>Number.isNaN(date.getTime())?'Invalid Date':formatter.format(date);
 const dateText = s=>formatDate(dayFormatter,dateObj(s)).replace('.','');
 const dateLong = s=>formatDate(fullDayFormatter,dateObj(s));
-const flightDateText = s=>{const raw=String(s||'');const iso=/^\d{8}$/.test(raw)?`${raw.slice(0,4)}-${raw.slice(4,6)}-${raw.slice(6,8)}`:raw;return /^\d{4}-\d{2}-\d{2}$/.test(iso)&&!Number.isNaN(dateObj(iso).getTime())?dateText(iso):raw||'Дата уточняется';};
+const flightDateText = s=>{const iso=window.AnyTourFlightDisplayV1.calendarDay(s);return iso?dateText(iso):String(s||'Дата уточняется');};
 const rangeText = (a,b)=>a===b?dateText(a):a.slice(0,4)!==b.slice(0,4)?`${dateText(a)} ${a.slice(0,4)} — ${dateText(b)} ${b.slice(0,4)}`:`${dateText(a)} — ${dateText(b)}`;
 const departureRangeText=(a,b)=>a.slice(0,7)===b.slice(0,7)?(a===b?'':Number(a.slice(8))+'–')+formatDate(departureDayFormatter,dateObj(b)):rangeText(a,b);
 const nightsText = n=>`${n} ${n%10===1&&n!==11?'ночь':n%10>=2&&n%10<=4&&(n<12||n>14)?'ночи':'ночей'}`;
@@ -1232,7 +1232,8 @@ function syncSingleDayCalendarSummary(button,day,expanded){
  const summary=compactResultCalendarSummary?.day===day?compactResultCalendarSummary:null;
  $('#result-calendar-compact-note').textContent=summary?.note||'';
  $('#result-calendar-compact-day').textContent=dateText(day);
- $('#result-calendar-compact-price').textContent=Number.isFinite(summary?.price)?(summary.saved?'Ранее от ':'от ')+money(summary.price):'Цена уточняется';
+ $('#result-calendar-compact-price').textContent=summary?.price?(summary.saved?'Ранее от ':'от ')+money(summary.price):summary?.missing||'Цена уточняется';
+ $('#price-calendar').classList.toggle('no-minimum',!summary?.price);
  $('#result-calendar-compact-action').textContent=expanded?'Свернуть':'Календарь';
 }
 function toggleResultCalendarDisclosure(){
@@ -1253,10 +1254,13 @@ function syncResultCalendarDisclosure(){
  calendar.classList.toggle('calendar-single-day',singleDay);
  if(singleDay)syncSingleDayCalendarSummary(button,s.from,expanded);
  const from=state.selectedDate||s.from,to=state.selectedDate||s.to;
- const summary=compactResultCalendarSummary;
- const previousPrice=mobile&&!expanded&&s.from===s.to&&summary?.day===s.from&&summary.saved&&Number.isFinite(summary.price);
+ // A range minimum may belong to another day. Only quote a single, matching departure.
+ const summary=mobile&&!expanded&&s.from===s.to&&compactResultCalendarSummary?.day===s.from?compactResultCalendarSummary:null;
+ const detail=summary?.price&&summary.source
+  ?(summary.saved?'ранее от ':'от ')+money(summary.price).replace(/ /g,'\u00a0')+summary.supplement
+  :summary?.missing?.toLowerCase();
  $('#result-calendar-range').textContent=departureRangeText(from,to)+(from.slice(0,4)===to.slice(0,4)?' · '+from.slice(0,4):'')+
-  (previousPrice?' · ранее от '+money(summary.price):'');
+  (detail?' · '+detail:'');
  if(expanded&&deferredCalendarStrip){
   paintCalendarStrip($('#price-strip'),calendarStripEntries(deferredCalendarStrip));
   deferredCalendarStrip=null;
@@ -1268,8 +1272,17 @@ function renderCalendarStrip(items=null,reuseBase=false){
  if(items&&(!reuseBase||!resultCalendar.basePrices.length))prepareResultCalendarBase(items);
  const model=resultCalendarModel(),{s,source,scope}=model;
  const singleSaved=s.from===s.to&&model.minimumSource==='saved',units=calendarPriceUnits(s,false,singleSaved);
- const caption=source==='Демонстрационная цена'?'Демо-цены':source;
- compactResultCalendarSummary=s.from===s.to?{day:s.from,price:model.prices[0],saved:singleSaved,note:[caption,singleSaved?'':units.split(' · ')[1]].filter(Boolean).join(' · ')}:null;
+ const first=model.prices[0],price=Number.isFinite(first)&&first>0?first:null;
+ const missing=s.from===s.to&&data.scenario==='live'&&!price
+  ?resultCalendar.phase==='loading'||searchResponse.pending?'Цена уточняется'
+   :resultCalendar.phase==='complete'&&scope.filters.length?'Нет цены по фильтрам':'Цена неизвестна'
+  :'';
+ const caption=missing&&resultCalendar.phase==='complete'?missing:source==='Демонстрационная цена'?'Демо-цены':source;
+ compactResultCalendarSummary=s.from===s.to?{
+  day:s.from,price,saved:singleSaved,source:model.minimumSource,missing,
+  supplement:price&&s.ages.some(age=>age===0||age===1)?' · доплата за младенца уточняется':'',
+  note:missing?(resultCalendar.phase==='error'||resultCalendar.phase==='partial'?source:''):[caption,singleSaved?'':units.split(' · ')[1]].filter(Boolean).join(' · ')
+ }:null;
  $('#calendar-units').textContent=units;
  const monthName=day=>formatDate(calendarMonthFormatter,dateObj(day)),fromYear=s.from.slice(0,4),toYear=s.to.slice(0,4);
  const monthRange=s.from.slice(0,7)===s.to.slice(0,7)?`${monthName(s.from)} ${fromYear}`:fromYear===toYear?`${monthName(s.from)} — ${monthName(s.to)} ${toYear}`:`${monthName(s.from)} ${fromYear} — ${monthName(s.to)} ${toYear}`;
@@ -1454,8 +1467,11 @@ function tourvisorFlightUncertain(o,pair){
   if(!Array.isArray(segments)||!segments.length)return true;
   for(const segment of segments){
    const number=String(segment?.number||'').replace(/\s/g,''),from=segment?.departure?.time,to=segment?.arrival?.time;
-   if(!/\d/.test(number)||!time.test(from)||!time.test(to))return true;
-   if(/000$/.test(number)&&from==='00:00'&&to==='00:00')return true;
+   // Tourvisor can suffix the arrival clock with +1. Accept it only
+   // when both of the supplier's calendar dates corroborate that offset.
+   const overnight=/^(?:[01]\d|2[0-3]):[0-5]\d ?\+1$/.test(to)&&window.AnyTourFlightDisplayV1.nextDayArrival(segment);
+   if(!/\d/.test(number)||!time.test(from)||(!time.test(to)&&!overnight))return true;
+   if(/000$/.test(number)&&from==='00:00'&&to.startsWith('00:00'))return true;
   }
  }
  return false;
@@ -1554,7 +1570,7 @@ function syncHotelFlightSelection(row,listing,preserve=false){
  if(o.loading||o.flightsLoading){preview.innerHTML=`<p role="status">${o.loading?'Проверяем цену тура…':'Получаем варианты перелёта…'}</p>`;return;}
  if(o.priceAcceptancePending){preview.innerHTML='';return;}
  if(!o.hotelFlightPreview){
-  const label=hasSelectedHotelFlights(o)?'Изменить рейсы':'Выбрать рейсы · необязательно';
+  const label=hasSelectedHotelFlights(o)?(o.variants?.length===1?'Посмотреть рейсы':'Изменить рейсы'):'Выбрать рейсы · необязательно';
   preview.innerHTML=`<button type="button" class="text-button" data-action="hotel-flights" data-key="${esc(o.key)}">${label}</button>`;return;
  }
  if(preserve&&preview.querySelector('.hotel-flight-inline'))return;
@@ -3131,12 +3147,12 @@ function withFlightPair(o,id,automaticFlightChoice=false){
 }
 function legHTML(segments,label){
  if(!segments?.length)return `<div class="flight-leg"><strong>${label}</strong><p class="tour-missing">Расписание пока не предоставлено.</p></div>`;
- return segments.map((f,i)=>{const d=f.departure||{},a=f.arrival||{},placeholder=/000$/.test(String(f.number||'').replace(/\s/g,''))&&d.time==='00:00'&&a.time==='00:00';const bag=window.AnyTourFlightPickerV18.allowanceValue(f,'baggage'),carryOn=window.AnyTourFlightPickerV18.allowanceValue(f,'carryOn');return `<div class="flight-leg"><div class="flight-leg-label"><strong>${i?'Пересадка · ':''}${label}</strong><span>${esc(data.text(f.company))} ${esc(placeholder?'Рейс уточняется':f.number||'')}</span></div><div class="flight-timeline"><div><strong>${esc(placeholder?'—':d.time||'—')}</strong><span>${esc(data.text(d.port))}</span><small>${esc(flightDateText(d.date))}</small></div><div class="flight-duration"><i>${icon('plane')}</i><span>${esc(f.plane||'')}</span></div><div><strong>${esc(placeholder?'—':a.time||'—')}</strong><span>${esc(data.text(a.port))}</span><small>${esc(flightDateText(a.date))}</small></div></div><div class="flight-included"><span>${icon('suitcase')} Багаж: ${esc(bag)}</span><span>Ручная кладь: ${esc(carryOn)}</span></div></div>`;}).join('');
+ return segments.map((f,i)=>{const d=f.departure||{},a=f.arrival||{},placeholder=/000$/.test(String(f.number||'').replace(/\s/g,''))&&d.time==='00:00'&&a.time==='00:00';const bag=window.AnyTourFlightPickerV18.allowanceValue(f,'baggage'),carryOn=window.AnyTourFlightPickerV18.allowanceValue(f,'carryOn');return `<div class="flight-leg"><div class="flight-leg-label"><strong>${i?'Пересадка · ':''}${label}</strong><span>${esc(data.text(f.company))} ${esc(placeholder?'Рейс уточняется':f.number||'')}</span></div><div class="flight-timeline"><div><strong>${esc(placeholder?'—':d.time||'—')}</strong><span>${esc(data.text(d.port))}</span><small>${esc(flightDateText(d.date))}</small></div><div class="flight-duration"><i>${icon('plane')}</i><span>${esc(f.plane||'')}</span></div><div><strong>${esc(placeholder?'—':a.time||'—')}</strong><span>${esc(data.text(a.port))}</span><small>${esc(flightDateText(a.date))}</small></div></div><div class="flight-included"><span>${icon('suitcase')} ${esc(window.AnyTourFlightDisplayV1.allowanceLabel(bag,'baggage'))}</span><span>${esc(window.AnyTourFlightDisplayV1.allowanceLabel(carryOn,'carryOn'))}</span></div></div>`;}).join('');
 }
 function flightSummaryHTML(o,editing=false){
  if(editing)return `<section class="tour-section flight-summary" id="tour-flight-edit"><div class="tour-section-heading"><h3>${icon('plane')} Варианты перелёта</h3></div><p class="flight-picker-note">${o.provider==='fixture'?'Демо · ':''}Время местное</p><span class="sr-only" id="flight-selected-summary" aria-live="polite"></span><div id="tour-flight-options">${window.AnyTourFlightPickerV18.render(o,flightDraft.id,{esc,money,text:data.text,price:data.variantPrice,amount:data.amount,legHTML,fuelText,tourvisorFlightUncertain})}</div></section>`;
  const v=flightPairFor(o),canChoose=o.variants?.length;
- const action=o.priceAcceptancePending?'':canChoose?`<button class="secondary" data-action="choose-flight">${v?'Изменить рейсы':'Выбрать рейсы'} ${icon('arrow')}</button>`:o.flightsLoading||o.loading?'':o.tour?'<button class="secondary" data-action="retry-flights">Уточнить рейсы</button>':`<button class="secondary" data-action="start-tour-flights" data-key="${esc(o.key)}">Уточнить рейсы ${icon('arrow')}</button>`;
+ const action=o.priceAcceptancePending||v&&canChoose===1&&!o.pricePending?'':canChoose?`<button class="secondary" data-action="choose-flight">${v?'Изменить рейсы':'Выбрать рейсы'} ${icon('arrow')}</button>`:o.flightsLoading||o.loading?'':o.tour?'<button class="secondary" data-action="retry-flights">Уточнить рейсы</button>':`<button class="secondary" data-action="start-tour-flights" data-key="${esc(o.key)}">Уточнить рейсы ${icon('arrow')}</button>`;
  const content=o.flightsLoading?'<p role="status">Загружаем варианты рейсов…</p>':v?`${window.AnyTourFlightPickerV18.pairSummary(v,{esc,text:data.text})}<details class="tour-flight-details"><summary>Детали рейсов</summary><div>${legHTML(v.forward,'Туда')+legHTML(v.backward,'Обратно')}</div></details>`:o.flightsLoaded&&!o.variants?.length?`<p class="tour-missing" role="status">${esc(o.flightsError||(messengerContactOnly()?'Поставщик не передал варианты рейсов. Попробуйте ещё раз или уточните рейс у менеджера.':'Поставщик не передал варианты рейсов. Можно повторить проверку или оставить заявку — рейс уточнит менеджер.'))}</p>`:o.savedFlightText==='Рейс уточнит менеджер'&&!o.savedFlightLegs?.length?`<p class="tour-missing" role="status">${messengerContactOnly()?'Рейс уточнит менеджер.':'Рейс уточнит менеджер. Выбранной пары пока нет.'}</p>`:o.savedFlightText&&o.savedFlightText!=='Рейс пока не выбран'?'<p class="saved-flight-notice">Сохранённый перелёт · расписание требует проверки</p>'+savedFlightSummaryHTML(o):`<p class="tour-missing">${esc(o.flightsError||'Рейс можно уточнить сейчас или оставить менеджеру.')}</p>`;
  return `<section class="tour-section flight-summary"><div class="tour-section-heading"><h3>${icon('plane')} ${flightSelectionHeading(o,v)}</h3>${action}</div>${content}</section>`;
 }
@@ -3505,7 +3521,7 @@ function renderRealOffer(){
 function openFlightPicker(restore=null,pendingPicker=null){
  if(!selectedOffer?.variants?.length||terminalOfferQuote(selectedOffer))return;const saved=restore||selectedOffer.flightPickerState,id=restore?.flightChoiceId;
  flightDraft={base:selectedOffer,id:id!==null&&id!==undefined&&selectedOffer.variants[Number(id)]?String(id):selectedOffer.flightChoiceId,restore:saved};
- showModal('flights','Выберите перелёт','','<div class="empty" role="status">Загружаем варианты перелёта…</div>',true);
+ showModal('flights',selectedOffer.variants.length===1?'Перелёт по туру':'Выберите перелёт','','<div class="empty" role="status">Загружаем варианты перелёта…</div>',true);
  $('#modal').classList.add('tour-dialog','tour-flight-editing');
  $('#modal-title').tabIndex=-1;$('#modal-title').focus({preventScroll:true});$('#modal-body').scrollTop=0;
  renderFlightPicker(pendingPicker);
@@ -3555,7 +3571,10 @@ function flightDecisionText(offer,priceStatus){
  let change=priceStatus;
  if(delta===0)change='Перелёт без доплаты';
  if(delta)change='Выбранный перелёт '+(delta>0?'+':'−')+money(Math.abs(delta))+' к туру';
- return [change,baggage,outbound?'Вылет: '+outbound:'Вылет уточняется'].join(' · ');
+ const listing=data.amount(offer.quoteListingTotal);
+ const previous=listing&&quote&&listing!==quote?'В поиске '+money(listing):'';
+ if(offer.variants?.length===1)return previous||(delta===0?'Цена с перелётом':change);
+ return [previous,change,baggage,outbound?'Вылет: '+outbound:'Вылет уточняется'].filter(Boolean).join(' · ');
 }
 function updateFlightPreview(){
  if(!flightDraft||modalType!=='flights')return;
@@ -4078,6 +4097,8 @@ function anexAirportNotice(legs){
   return route.slice(1).map((next,n)=>{
    const previous=route[n],arrival=previous[5].trim(),departure=next[4].trim();
    if(!arrival||!departure||arrival.toLowerCase()===departure.toLowerCase())return '';
+   // This connection is called out on the actual segment, including both labels.
+   if(anexConnection(route,n+1,true))return '';
    const a=airport(arrival),b=airport(departure);
    if(a&&a===b)return '';
    const change=!!(a&&b);
@@ -4086,17 +4107,22 @@ function anexAirportNotice(legs){
   }).join('');
  }).join('');
 }
-function anexConnection(segments,index){
+function anexConnection(segments,index,includeTerminals=false){
  const previous=segments[index-1],next=segments[index],code=value=>value.replace(/\s+/g,'').toUpperCase();
- return previous&&previous[5]===next[4]&&/[1-9]/.test(previous[1])&&/[1-9]/.test(next[1])&&code(previous[1])!==code(next[1]);
+ if(!previous||!/[1-9]/.test(previous[1])||!/[1-9]/.test(next[1])||code(previous[1])===code(next[1]))return false;
+ if(previous[5]===next[4])return true;
+ // Preserve the operator's two Dubai labels. Never generalise a city
+ // prefix to other airports, or collapse the change in short overviews.
+ return includeTerminals&&[previous[5],next[4]].every(label=>/^Дубай, Дубай [23]$/.test(label));
 }
 function anexTransferNote(segments,index,withAirport=false){
- if(!anexConnection(segments,index))return '';
+ if(!anexConnection(segments,index,true))return '';
  const arrival=segments[index-1][3],departure=segments[index][2];
  // An earlier clock at the same stop is ambiguous without calendar dates.
  // Never infer a day offset or a layover duration from the displayed times.
  const unclear=arrival.length===5&&departure.length===5&&departure!=='00:00'&&departure<arrival;
- const stop=withAirport?' · '+anexPlaceHTML(segments[index-1][5]):'';
+ const into=segments[index-1][5],outOf=segments[index][4];
+ const stop=into!==outOf?' · '+anexPlaceHTML(into)+' → '+anexPlaceHTML(outOf):withAirport?' · '+anexPlaceHTML(into):'';
  const note=unclear?(withAirport?'<br><b>Уточните дату вылета</b>':' · <b>уточните дату вылета</b>'):'';
  return `<span class="anex-leg-note">Пересадка${stop}${note}</span>`;
 }
@@ -4147,7 +4173,7 @@ function anexSegmentTimes(legs){
  // Keep both clocks on each side of a connection. Comparing local clocks
  // across midnight does not establish a date or a layover duration.
  const routes=legs.map(leg=>anexSegments(leg.label));
- if(routes.length!==2||!routes.every(r=>r?.length===2&&anexConnection(r,1)
+ if(routes.length!==2||!routes.every(r=>r?.length===2&&anexConnection(r,1,true)
   &&r.every(([,number,from,to])=>/[1-9]/.test(number)&&!from.includes('+')&&!from.startsWith('00:00')&&!to.startsWith('00:00')&&(!to.includes('+')||to.endsWith('+1')))))return '';
  return routes.map((route,i)=>`<span class="anex-timed-leg"><strong>${i?'Обратно':'Туда'}</strong><span>${anexPlaceHTML(route[0][4])} → ${anexPlaceHTML(route[1][5])}</span>${route.map(([carrier,number,from,to],index)=>`<span class="anex-schedule"><b>${esc(from)} → ${esc(to)}</b> <span>${esc(carrier)} · ${esc(number)}</span></span>${index?'':anexTransferNote(route,1,true)}`).join('')}</span>`).join('');
 }
@@ -4500,7 +4526,7 @@ function contactFlightSummaryHTML(o){
   return '<section class="application-flight-overview" aria-label="Перелёт выбранного тура"><div class="application-flight-heading"><h3>Перелёт</h3></div><p role="status">Оператор пока не передал рейсы. Перелёт уточнит менеджер.</p></section>';
  }
  const deferred=messengerContactOnly()&&data.live?'Рейс уточнит менеджер.':'Рейс уточнит менеджер. Выбранной пары пока нет.';
- return `<section class="application-flight-overview" aria-label="Перелёт выбранного тура"><div class="application-flight-heading"><h3>${flightSelectionHeading(o,pair)}</h3><button type="button" class="text-button" data-action="contact-flights" data-key="${esc(o.key)}">${pair?'Изменить рейсы':'Посмотреть рейсы'}</button></div>${pair?finalFlightDetailsHTML(o,pair):`<p role="status">${esc(o.flightsError||deferred)}</p>`}</section>`;
+ return `<section class="application-flight-overview" aria-label="Перелёт выбранного тура"><div class="application-flight-heading"><h3>${flightSelectionHeading(o,pair)}</h3><button type="button" class="text-button" data-action="contact-flights" data-key="${esc(o.key)}">${pair&&o.variants?.length!==1?'Изменить рейсы':'Посмотреть рейсы'}</button></div>${pair?finalFlightDetailsHTML(o,pair):`<p role="status">${esc(o.flightsError||deferred)}</p>`}</section>`;
 }
 function renderContactFlightProgress(){
  const section=$('.application-flight-overview');if(!section||modalType!=='selected-tour')return;

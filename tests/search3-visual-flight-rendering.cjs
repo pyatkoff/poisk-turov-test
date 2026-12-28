@@ -123,6 +123,58 @@ function collect(code, legacy = false) {
   }
   return output;
 }
+// A single available flight is different from one matching a multi-pair filter.
+{
+  const {JSDOM}=require('jsdom'),dom=new JSDOM('<main></main>',{runScripts:'outside-only'});
+  const w=dom.window,host=w.document.querySelector('main');
+  w.eval(source);w.matchMedia=()=>({matches:false});
+  const api=w.AnyTourFlightPickerV18;
+  const helpers={esc,text,price:(_,v)=>v.testTotal,money:String,fuelText:()=>'',legHTML:()=>''};
+  const dated=(date,end)=>segment({departure:{date},arrival:{date:end},baggage:0,carryOn:'0'});
+  const appSource=fs.readFileSync(path.resolve(__dirname,'../v2/visual-search/app.js'),'utf8');
+  const uncertain=vm.runInNewContext(appSource.slice(appSource.indexOf('function tourvisorFlightUncertain('),appSource.indexOf('function canExplainFlightPrice('))+';tourvisorFlightUncertain',{window:w});
+  const overnight=(date,time='08:20 +1',from='31.03.2027')=>uncertain({provider:'tourvisor'},pair([segment({number:'SU270',departure:{time:'19:20',date:from},arrival:{time,date}})],[segment()]));
+  assert.equal(overnight('01.04.2027'),false);
+  assert.equal(overnight('2027-01-01','08:20+1','20261231'),false);
+  for(const date of ['31.03.2027','02.04.2027','','32.03.2027'])assert.equal(overnight(date),true);
+  for(const time of ['25:00 +1','08:55+2','08:00 +1?'])assert.equal(overnight('01.04.2027',time),true);
+  // The checked package may change by a ruble while the flight is free.
+  const decision=vm.runInNewContext(appSource.slice(appSource.indexOf('function flightDecisionText('),appSource.indexOf('function updateFlightPreview('))+';flightDecisionText',
+    {window:w,data:{text,amount:Number},flightPairFor:o=>o.variants[0],canExplainFlightPrice:()=>true,money:n=>n+' ₽'});
+  const fare=freeze({variants:[alternative,alternative],total:124713,tour:{price:124713},quoteListingTotal:124712});
+  assert.match(decision(fare,'Цена за весь тур'),/^В поиске 124712 ₽ · Перелёт без доплаты/);
+  assert.doesNotMatch(decision(fare,''),/дороже|[+]1 ₽|прежняя/);
+  assert.doesNotMatch(decision({...fare,quoteListingTotal:124713},''),/В поиске/);
+  assert.match(decision({...fare,total:124813},''),/В поиске 124712 ₽ · Выбранный перелёт [+]100 ₽ к туру/);
+  const direct=freeze(pair([dated('31.03.2027','01.04.2027')],[dated('10.04.2027','10.04.2027')]));
+  host.innerHTML=api.render({variants:[direct],tour:{price:direct.testTotal}},'0',helpers);
+  api.bind(host,String,{query:'previous airline',direct:true,baggage:true,forward:'morning',panel:true,expanded:[0]});
+  assert.equal(host.querySelector('.flight-filter-panel').hidden,true);
+  assert.equal(host.querySelector('.flight-result-summary').hidden,true);
+  assert.equal(host.querySelector('.flight-option').hidden,false);
+  assert(host.querySelector('.flight-option details').open);
+  assert(host.querySelector('[name="flight-pair"]').checked);
+  assert.equal(host.querySelector('.flight-comparison').textContent,'Без доплатыБез багажа');
+  assert.equal(host.querySelector('.flight-allowances').textContent,'Без ручной клади');
+  assert.deepEqual([...host.querySelectorAll('time')].map(t=>t.dateTime),['2027-03-31','2027-04-01','2027-04-10']);
+  assert.match(host.textContent,/31 мар.*1 апр/);
+  const summary=api.pairSummary(direct,helpers);
+  assert.doesNotMatch(summary,/Багаж: без|Ручная кладь: без/);
+  assert.match(summary,/Без багажа.*Без ручной клади/);
+  const dates=(a,b)=>{host.innerHTML=api.pairSummary(pair([dated(a,b)],[]),helpers);return host.querySelector('.flight-route-date').textContent;};
+  assert.equal(dates('29.02.2028','2028-02-29'),'29 февр');
+  assert.equal(dates('29.02.2027','29.02.2027'),'29.02.2027');
+  assert.equal(dates('01.04.2027','02.04.2027'),'1 → 2 апр');
+  assert.equal(dates('01.04.2027','01.04.2028'),'1 апр 2027 → 1 апр 2028');
+  assert.equal(dates('<em>','<em>'),'<em>');
+  const second=pair([segment({company:'Air Two'})],[segment()]);
+  host.innerHTML=api.render({variants:[direct,second],tour:{price:direct.testTotal}},'0',helpers);
+  api.bind(host,String,{query:'Air Two'});
+  assert.equal(host.querySelectorAll('.flight-option:not([hidden])').length,1);
+  assert.equal(host.querySelector('.flight-filter-panel').hidden,false);
+  assert.equal(host.querySelector('.flight-result-summary').hidden,false);
+  dom.window.close();
+}
 const output = collect(source);
 {
   // Use the real adapter and UI formatters. A different active row must not

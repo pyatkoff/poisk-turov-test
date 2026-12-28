@@ -29,10 +29,35 @@
     return `Вылет туда ${time(pair.forward)} · обратно ${time(pair.backward)}`;
   }
 
-  function shortDate(value) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return value || 'Дата уточняется';
-    const date = new Date(value + 'T12:00:00Z');
-    return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('ru-RU', {day:'numeric',month:'short',timeZone:'UTC'}).replace('.', '');
+  // Suppliers use both ISO and local dates. Only compress real calendar
+  // dates, and keep the full year in the markup used to compare routes.
+  function calendarDay(value) {
+    const iso = String(value || '').replace(/^(\d{2})\.(\d{2})\.(\d{4})$/, '$3-$2-$1').replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
+    const date = new Date(iso + 'T12:00:00Z');
+    return Number.isFinite(date.getTime()) && date.toISOString().startsWith(iso) ? iso : '';
+  }
+  function nextDayArrival(segment) {
+    const from = calendarDay(segment.departure?.date), to = calendarDay(segment.arrival?.date);
+    return !!from && !!to && Date.parse(to) - Date.parse(from) === 86400000;
+  }
+  function routeDates(start, end, esc) {
+    const from = calendarDay(start), to = calendarDay(end);
+    const sameMonth = from && to && from.slice(0,7) === to.slice(0,7);
+    const crossYear = from && to && from.slice(0,4) !== to.slice(0,4);
+    const stamp = (iso, raw, dayOnly=false) => {
+      if (!iso) return esc(raw || 'Дата уточняется');
+      const date = new Date(iso + 'T12:00:00Z');
+      const label = dayOnly ? date.getUTCDate() : date.toLocaleDateString('ru-RU', {day:'numeric',month:'short',timeZone:'UTC'}).replace('.', '');
+      return `<time datetime="${iso}">${label}${crossYear ? ' ' + iso.slice(0,4) : ''}</time>`;
+    };
+    if (!end || start === end || (from && from === to)) return stamp(from,start);
+    return stamp(from,start,sameMonth) + ' → ' + stamp(to,end);
+  }
+  function allowanceLabel(value, field) {
+    if (value === 'без багажа') return 'Без багажа';
+    if (value === 'без ручной клади') return 'Без ручной клади';
+    return (field === 'baggage' ? 'Багаж: ' : 'Ручная кладь: ') + value;
   }
   function route(segments, label, helpers, showCarrier) {
     const {esc, text} = helpers;
@@ -41,7 +66,7 @@
     const placeholder = hasPlaceholder(segments);
     const stops = segments.length === 1 ? 'Без пересадок' : `${segments.length - 1} ${segments.length === 2 ? 'пересадка' : 'пересадки'}`;
     const connections = segments.slice(0,-1).map((segment, i) => {const arrival = text(segment.arrival?.port), departure = text(segments[i + 1].departure?.port);return arrival && departure && arrival === departure ? arrival : [arrival || 'Аэропорт прилёта уточняется', departure || 'Аэропорт вылета уточняется'].join(' / ');});
-    return `<div class="flight-compact-leg"><div class="flight-leg-meta"><span class="flight-direction">${label}</span><span class="flight-route-date">${esc(shortDate(d.date))}${a.date && a.date !== d.date ? ' → ' + esc(shortDate(a.date)) : ''}</span><span class="flight-route-stops">${esc(stops)}</span></div><strong>${esc(placeholder ? 'Время уточняется' : (d.time || '—') + ' → ' + (a.time || '—'))}</strong><small class="flight-route-airports">${esc(text(d.port) || 'Аэропорт уточняется')} → ${esc(text(a.port) || 'Аэропорт уточняется')}</small>${connections.length?`<small class="flight-route-connection">${connections.length===1?'Пересадка':'Пересадки'}: ${esc(connections.join('; '))}</small>`:''}${showCarrier?`<small class="flight-route-carrier">${esc(carriersFor(segments, helpers) || 'Авиакомпания уточняется')}</small>`:''}</div>`;
+    return `<div class="flight-compact-leg"><div class="flight-leg-meta"><span class="flight-direction">${label}</span><span class="flight-route-date">${routeDates(d.date,a.date,esc)}</span><span class="flight-route-stops">${esc(stops)}</span></div><strong>${esc(placeholder ? 'Время уточняется' : (d.time || '—') + ' → ' + (a.time || '—'))}</strong><small class="flight-route-airports">${esc(text(d.port) || 'Аэропорт уточняется')} → ${esc(text(a.port) || 'Аэропорт уточняется')}</small>${connections.length?`<small class="flight-route-connection">${connections.length===1?'Пересадка':'Пересадки'}: ${esc(connections.join('; '))}</small>`:''}${showCarrier?`<small class="flight-route-carrier">${esc(carriersFor(segments, helpers) || 'Авиакомпания уточняется')}</small>`:''}</div>`;
   }
   // The picker and the selected summary share exactly the same route markup.
   function pairRoutes(pair, helpers) {
@@ -52,12 +77,12 @@
   }
   function pairSummary(pair, helpers) {
     const {esc} = helpers;
-    return `<div class="chosen-flight-pair">${pairRoutes(pair, helpers)}<div class="chosen-flight-allowances"><span>Багаж: ${esc(pairAllowance(pair,'baggage'))}</span><span>Ручная кладь: ${esc(pairAllowance(pair,'carryOn'))}</span></div><p class="flight-demo-note">Время местное</p></div>`;
+    return `<div class="chosen-flight-pair">${pairRoutes(pair, helpers)}<div class="chosen-flight-allowances"><span>${esc(allowanceLabel(pairAllowance(pair,'baggage'),'baggage'))}</span><span>${esc(allowanceLabel(pairAllowance(pair,'carryOn'),'carryOn'))}</span></div><p class="flight-demo-note">Время местное</p></div>`;
   }
 
   // Compatibility entrypoints become usable after the UI owner is loaded.
   function render(o,selected,helpers){return window.AnyTourFlightPickerUIV1.render(o,selected,helpers);}
   function bind(container,money=value=>value.toLocaleString('ru-RU')+' ₽',restored=null,changed=null){return window.AnyTourFlightPickerUIV1.bind(container,money,restored,changed);}
-  window.AnyTourFlightDisplayV1=Object.freeze({departureMinute,pairAllowance,pairRoutes});
+  window.AnyTourFlightDisplayV1=Object.freeze({departureMinute,pairAllowance,pairRoutes,allowanceLabel,calendarDay,nextDayArrival});
   window.AnyTourFlightPickerV18 = Object.freeze({render,bind,pairSummary,selectionSummary,allowanceValue,directionAllowance});
 })();

@@ -1329,7 +1329,10 @@ dialog.hotel-details-dialog #modal-footer{display:grid;grid-template-columns:min
 @media(min-width:420px) and (max-width:1100px){
  #filter-panel .star-options:has(button:nth-child(6):last-child){grid-template-columns:repeat(3,minmax(0,1fr))}
 }
-@media(min-width:1101px){.filter-panel .star-options{flex-wrap:wrap}.filter-panel .star-options button{flex:1 0 calc(50% - 4px)}}
+@media(min-width:1101px){
+ /* Leave room for the focus outline inside the scrollable filter panel. */
+ .filter-panel{margin-left:-6px;padding-left:6px}
+ .filter-panel .star-options{flex-wrap:wrap}.filter-panel .star-options button{flex:1 0 calc(50% - 4px)}}
 /* v112: one reading order for the result card: hotel, stay, total and choice. */
 
 
@@ -3248,7 +3251,7 @@ body.mobile-bottom-suspended .mobile-bottom:not(:has(:focus-visible)) {visibilit
  :is(#result-calendar-compact-note,#result-calendar-compact-day){font-size:12px;line-height:1.35}
  #result-calendar-compact-note{color:var(--muted)}
  #price-calendar.calendar-single-day .result-calendar-single-price{padding:4px 9px;border:1px solid #bfe3ca;border-radius:7px;background:#eef8f1;color:#216444}
- #price-calendar.calendar-single-day.saved-minimum .result-calendar-single-price{border-color:var(--line);background:var(--bg);color:var(--muted)}
+ #price-calendar.calendar-single-day:is(.saved-minimum,.no-minimum) .result-calendar-single-price{border-color:var(--line);background:var(--bg);color:var(--muted)}
  #price-calendar.calendar-single-day .result-calendar-single-action{display:flex;align-items:center;gap:5px;color:var(--brand,#2743cb);font-weight:650}
  .result-calendar-disclosure[aria-expanded="true"] .result-calendar-single-action>span[aria-hidden]{transform:rotate(180deg)}
  /* The open strip already shows the date, amount and source. */
@@ -3362,6 +3365,7 @@ body.mobile-bottom-suspended .mobile-bottom:not(:has(:focus-visible)) {visibilit
 .anex-comparison .flight-option-caption{margin-bottom:0}
 .anex-route-overview{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:10px 20px;min-width:0}
 .anex-timed-leg{display:grid;align-content:start;gap:3px;min-width:0;font-size:.875rem;line-height:1.4;overflow-wrap:anywhere}
+.anex-timed-leg>strong+span,.anex-leg-note{text-wrap:balance}
 .anex-timed-leg>.anex-schedule{justify-content:flex-start}
 .anex-timed-leg>.anex-leg-note{border-left:2px solid #cad4e8;padding-left:9px}
 .anex-route-brief{display:grid;align-content:start;gap:2px;min-width:0;font-size:.875rem;line-height:1.4;overflow-wrap:anywhere}
