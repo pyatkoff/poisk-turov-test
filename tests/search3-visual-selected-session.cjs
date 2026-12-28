@@ -30,7 +30,7 @@ const sessionGeometry=page=>page.evaluate(key=>{
  const modal=document.querySelector('#modal'),body=document.querySelector('#modal-body'),footer=document.querySelector('#modal-footer'),phone=document.querySelector('[name="phone"]'),active=document.activeElement,v=window.visualViewport;
  return{now:Date.now(),fonts:document.fonts?.status,viewport:{width:innerWidth,height:innerHeight,visual:v?{width:v.width,height:v.height,offsetTop:v.offsetTop,scale:v.scale}:null},routeType:history.state?.[key]?.type,modal:{open:modal.open,className:modal.className,quoteExpired:modal.dataset.quoteExpired,box:box(modal)},title:{text:document.querySelector('#modal-title').textContent,box:box(document.querySelector('#modal-title'))},body:{box:box(body),scrollTop:body.scrollTop,scrollHeight:body.scrollHeight,clientHeight:body.clientHeight},footer:{box:box(footer),hidden:footer.hidden,text:footer.textContent,amount:box(footer.querySelector('.footer-total strong')),status:box(footer.querySelector('.footer-price-status'))},phone:box(phone),focus:{tag:active?.tagName,id:active?.id,name:active?.name,samePhone:active===window.__selectedSessionPhone,sameForm:document.querySelector('#prototype-lead-form')===window.__selectedSessionForm},expiryNotice:box(document.querySelector('#provider-price-expiry')),applicationActions:[...document.querySelectorAll('[data-action="anex-application-preview"],[data-action="andromeda-application-preview"]')].map(el=>({action:el.dataset.action,enabled:!el.disabled,box:box(el)}))};
 },historyKey);
-module.exports=async function({browser,origin,base,evidence}){
+module.exports=async function({browser,origin,base,evidence,chooseTelephoneIfOffered}){
  const records=[],started=Date.now();
  const scenario=async(provider,width,mode)=>{
   const receiptNow=Date.now(),transport=fixture({clockNow:()=>receiptNow}),quoteTimes=[],errors=[],forbidden=[],context=await browser.newContext({viewport:{width,height:900}}),page=await context.newPage();
@@ -42,12 +42,7 @@ module.exports=async function({browser,origin,base,evidence}){
    await page.locator('#prototype-lead-form').waitFor({state:'attached'});
    const route=page.locator('.application-choice .application-route');
    assert.equal(await route.textContent(),'Москва → Белек, Турция',provider+' keeps the selected route visible at contact and on return');
-   const action=page.locator('[data-action="messenger-phone"]');
-   if(await action.count()){
-    assert.equal(await action.isVisible(),true);assert.equal(await page.locator('#prototype-lead-form').isVisible(),false,'telephone remains an explicit option');
-    assert.equal(await page.locator('[data-action="messenger-open"][data-platform="telegram"]').isVisible(),true);assert.equal(await page.locator('[data-action="messenger-open"][data-platform="max"]').isVisible(),true);
-    await action.click();
-   }
+   await chooseTelephoneIfOffered(page);
   };
   let receiptDeadline=null,expiryClock=null;
   const advancePastReceipt=async()=>{
@@ -132,7 +127,10 @@ module.exports=async function({browser,origin,base,evidence}){
      await offer.evaluate(el=>el.closest('.offer').scrollIntoView({block:'center',behavior:'instant'}));await offer.focus();await settleSessionViewport(page);
      const preClick=await offer.evaluate(el=>{const b=document.querySelector('#modal-body'),r=el.closest('.offer').getBoundingClientRect(),v=b.getBoundingClientRect();return{scroll:b.scrollTop,key:el.dataset.key,rowTop:r.top,rowBottom:r.bottom,bodyTop:v.top,bodyBottom:v.bottom};});
      assert(preClick.rowTop>=preClick.bodyTop-1&&preClick.rowBottom<=preClick.bodyBottom+1,'the exact return offer is fully visible before choosing it');
-     await offer.evaluate((el,key)=>{window.__selectedSessionReturn=null;el.addEventListener('click',()=>{const b=document.querySelector('#modal-body');const body=b.getBoundingClientRect(),action=el.getBoundingClientRect(),origin=b.querySelector('.offer-list-context').getBoundingClientRect(),row=el.closest('.grouped-offer'),box=row.getBoundingClientRect();window.__selectedSessionReturn={route:structuredClone(history.state[key]),focus:el.dataset.key,scroll:b.scrollTop,top:action.top-body.top,bodyTop:body.top,originFlow:origin.top-body.top+b.scrollTop,flowTop:action.top-origin.top,row:{origin:box.top-origin.top,height:box.height,departureHeight:row.querySelector('.offer-departure').getBoundingClientRect().height,tracks:getComputedStyle(row).gridTemplateRows.split(' ').map(parseFloat),departureTrack:parseInt(getComputedStyle(row.querySelector('.offer-departure')).gridRowStart,10)-1,chosen:!!row.querySelector('.offer-selected')},offerKeys:[...b.querySelectorAll('.grouped-offer')].map(r=>r.dataset.offerKey)};},{capture:true,once:true});},historyKey);
+     await offer.evaluate((el,key)=>{window.__selectedSessionReturn=null;el.addEventListener('click',()=>{const b=document.querySelector('#modal-body');const body=b.getBoundingClientRect(),action=el.getBoundingClientRect(),origin=b.querySelector('.offer-list-context').getBoundingClientRect(),row=el.closest('.grouped-offer'),box=row.getBoundingClientRect();
+      const note=row.querySelector('.offer-flight-details > small'),style=getComputedStyle(note);
+      const noteTrack=parseInt(style.gridRowStart,10)-1,noteHeight=note.getBoundingClientRect().height+parseFloat(style.marginTop)+parseFloat(style.marginBottom);
+      window.__selectedSessionReturn={route:structuredClone(history.state[key]),focus:el.dataset.key,scroll:b.scrollTop,top:action.top-body.top,bodyTop:body.top,originFlow:origin.top-body.top+b.scrollTop,flowTop:action.top-origin.top,row:{origin:box.top-origin.top,height:box.height,departureHeight:row.querySelector('.offer-departure').getBoundingClientRect().height,tracks:getComputedStyle(row).gridTemplateRows.split(' ').map(parseFloat),departureTrack:parseInt(getComputedStyle(row.querySelector('.offer-departure')).gridRowStart,10)-1,noteTrack,noteHeight,noteText:note.textContent,rowGap:parseFloat(getComputedStyle(row).rowGap),chosen:!!row.querySelector('.offer-selected')},offerKeys:[...b.querySelectorAll('.grouped-offer')].map(r=>r.dataset.offerKey)};},{capture:true,once:true});},historyKey);
      await offer.click();returnState=await page.evaluate(()=>window.__selectedSessionReturn);
      assert(returnState&&returnState.focus===preClick.key,'baseline is the exact user choice before source navigation');returnState.preClick=preClick;
     }else await page.locator('[data-action="select-anex-tour"]').waitFor();
@@ -164,17 +162,33 @@ module.exports=async function({browser,origin,base,evidence}){
      await page.locator('[name="consent"]').check();
      if(mode==='return'){
       const before=calls();await page.locator('#modal-body [data-action="all-offers"]').click();await page.locator('#offer-room').waitFor();await settleSessionViewport(page);
-      const restored=await page.evaluate(key=>{const b=document.querySelector('#modal-body'),body=b.getBoundingClientRect(),el=document.activeElement,action=el.getBoundingClientRect(),origin=b.querySelector('.offer-list-context').getBoundingClientRect(),row=el.closest('.grouped-offer'),box=row.getBoundingClientRect(),badge=row.querySelector('.offer-selected');return{route:structuredClone(history.state[key]),focus:el.dataset.key,scroll:b.scrollTop,top:action.top-body.top,bodyTop:body.top,originFlow:origin.top-body.top+b.scrollTop,flowTop:action.top-origin.top,row:{origin:box.top-origin.top,height:box.height,departureHeight:row.querySelector('.offer-departure').getBoundingClientRect().height,tracks:getComputedStyle(row).gridTemplateRows.split(' ').map(parseFloat),departureTrack:parseInt(getComputedStyle(row.querySelector('.offer-departure')).gridRowStart,10)-1,chosen:!!badge,badgeHeight:badge?.getBoundingClientRect().height||0,badgeGap:parseFloat(getComputedStyle(row.querySelector('.offer-departure')).rowGap)||0},offerKeys:[...b.querySelectorAll('.grouped-offer')].map(r=>r.dataset.offerKey)};},historyKey);
+      const restored=await page.evaluate(key=>{const b=document.querySelector('#modal-body'),body=b.getBoundingClientRect(),el=document.activeElement,action=el.getBoundingClientRect(),origin=b.querySelector('.offer-list-context').getBoundingClientRect(),row=el.closest('.grouped-offer'),box=row.getBoundingClientRect(),badge=row.querySelector('.offer-departure > .offer-selected');return{route:structuredClone(history.state[key]),focus:el.dataset.key,scroll:b.scrollTop,top:action.top-body.top,bodyTop:body.top,originFlow:origin.top-body.top+b.scrollTop,flowTop:action.top-origin.top,row:{origin:box.top-origin.top,height:box.height,departureHeight:row.querySelector('.offer-departure').getBoundingClientRect().height,tracks:getComputedStyle(row).gridTemplateRows.split(' ').map(parseFloat),departureTrack:parseInt(getComputedStyle(row.querySelector('.offer-departure')).gridRowStart,10)-1,chosen:!!badge,badgeText:badge?.textContent,note:!!row.querySelector('.offer-flight-details > small'),rowGap:parseFloat(getComputedStyle(row).rowGap),badgeHeight:badge?.getBoundingClientRect().height||0,badgeGap:parseFloat(getComputedStyle(row.querySelector('.offer-departure')).rowGap)||0},offerKeys:[...b.querySelectorAll('.grouped-offer')].map(r=>r.dataset.offerKey)};},historyKey);
       // The canonical owner preserves the exact clicked action's position.
-      // A newly wrapped selected badge may grow its own row; no other shift is allowed.
+      // The confirmed badge wraps below the dates and replaces the separate unconfirmed-price note.
       const flowDelta=restored.flowTop-returnState.flowTop,rowDelta=restored.row.height-returnState.row.height,expectedScroll=returnState.scroll+flowDelta;
       fs.writeFileSync(path.join(evidence,'selected-session-return-anchor-'+width+'.json'),JSON.stringify({beforeClick:returnState.preClick,actualChoice:returnState,returned:restored,flowDelta,rowDelta,expectedScroll,compiled:true,physical_device:false},null,2)+'\n');
       for(const field of ['id','departure','flight','room','meal','sort','open','limits','filtersOpen'])assert.deepEqual(restored.route[field],returnState.route[field],'same-hotel application return preserves '+field);
       assert.equal(restored.focus,returnState.focus,'same-hotel return focuses the exact offer');assert.deepEqual(restored.offerKeys,returnState.offerKeys,'same-hotel return preserves every exact visible offer');
       assert(Math.abs(restored.bodyTop-returnState.bodyTop)<=1&&Math.abs(restored.originFlow-returnState.originFlow)<=1&&Math.abs(restored.row.origin-returnState.row.origin)<=1,'same-hotel return keeps the header, context and chosen-row flow origins');
       assert(Math.abs(restored.top-returnState.top)<=1,'same-hotel return preserves the exact chosen action position');
+      const previousRow=returnState.row,currentRow=restored.row;
+      assert(!previousRow.chosen&&currentRow.chosen&&!currentRow.note,'the confirmation replaces the unverified note');
+      assert.equal(previousRow.noteText,'Цена из текущего поиска · требует подтверждения');
+      assert.equal(currentRow.badgeText,'✓ Выбран · Подтверждённая цена');
+      assert.equal(currentRow.departureTrack,previousRow.departureTrack);
+      assert.equal(previousRow.noteTrack,previousRow.departureTrack+1);
+      assert.equal(currentRow.rowGap,previousRow.rowGap);
+      const expectedTracks=previousRow.tracks.slice(),[removedHeight]=expectedTracks.splice(previousRow.noteTrack,1);
+      assert(Math.abs(removedHeight-previousRow.noteHeight)<=1,'the removed track contains only the price note');
+      const badgeLine=previousRow.departureHeight+currentRow.badgeGap+currentRow.badgeHeight;
+      assert(currentRow.badgeHeight>0&&Math.abs(currentRow.departureHeight-badgeLine)<=1,'the confirmed badge wraps once below the dates');
+      expectedTracks[previousRow.departureTrack]=badgeLine;
+      assert.equal(currentRow.tracks.length,expectedTracks.length);
+      assert(currentRow.tracks.every((height,i)=>Math.abs(height-expectedTracks[i])<=1),'no other grid track changes');
+      const correction=badgeLine-previousRow.tracks[previousRow.departureTrack]-removedHeight-previousRow.rowGap;
+      assert(Math.abs(flowDelta-correction)<=1&&Math.abs(rowDelta-flowDelta)<=1,'only the measured badge and removed note change the chosen action position');
       if(Math.abs(flowDelta)<=.5)assert.equal(restored.scroll,returnState.scroll,'same-hotel return preserves scroll when row layout is unchanged');
-      else{assert(flowDelta>0&&!returnState.row.chosen&&restored.row.chosen,'only the newly chosen row badge may require a scroll correction');assert(Math.abs(rowDelta-flowDelta)<=1&&returnState.row.departureTrack===restored.row.departureTrack&&restored.row.tracks.length===returnState.row.tracks.length&&restored.row.tracks.every((height,index)=>index===restored.row.departureTrack||Math.abs(height-returnState.row.tracks[index])<=1)&&Math.abs(flowDelta-restored.row.tracks[restored.row.departureTrack]+returnState.row.tracks[returnState.row.departureTrack])<=1,'scroll correction equals exactly the selected badge line footprint');assert(Math.abs(restored.scroll-expectedScroll)<=1,'same-hotel return permits only the measured selected-badge layout correction');}
+      else assert(Math.abs(restored.scroll-expectedScroll)<=1,'same-hotel return permits only the measured selected-row layout correction');
       assert.equal(calls(),before,'application return uses retained offers');
       await page.screenshot({path:path.join(evidence,'selected-session-return-'+width+'.png')});
       await page.locator('#modal-back').click();await telephone();await page.locator('#prototype-lead-form').waitFor();

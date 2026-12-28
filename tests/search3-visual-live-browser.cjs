@@ -3111,7 +3111,7 @@ const terminalHotelRecovery=async(browser,origin,base,evidence)=>{
   })()
  ]),tailFailures=tail.filter(result=>result.status==='rejected');
  if(tailFailures.length)throw new AggregateError(tailFailures.map(result=>result.reason),'Independent date and reprice journeys failed');
- await require('./search3-visual-selected-session.cjs')({browser,origin,base,evidence});
+ await require('./search3-visual-selected-session.cjs')({browser,origin,base,evidence,chooseTelephoneIfOffered});
  await require('./search3-visual-catalog-recovery.cjs')({browser,origin,base,evidence});
  await multiHotelReload(browser,origin,base,evidence);
  await require('./search3-visual-initial-loading.cjs')({browser,origin,base,evidence});

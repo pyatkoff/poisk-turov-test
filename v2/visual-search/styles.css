@@ -3226,6 +3226,11 @@ body.mobile-bottom-suspended .mobile-bottom:not(:has(:focus-visible)) {visibilit
 #messenger-phone #prototype-lead-form>.modal-intro{margin:0 0 16px}
 #messenger-phone #prototype-lead-form>#prototype-phone-hint{margin:6px 0 16px;font-size:.875rem;line-height:1.45}
 #messenger-phone [name="phone"]{scroll-margin-block:16px 58px}
+@media(min-width:761px){
+ /* Leave room for a quote-expiry alert without recentering the active form. */
+ dialog.application-dialog:not(.modal-keyboard):has(#messenger-phone:not([hidden])){min-height:min(90dvh,54rem)}
+ .application-dialog #modal-body:has(#messenger-phone:not([hidden])){flex-grow:1}
+}
 @media(max-width:390px){
  .application-dialog .modal-header h2{font-size:1.125rem;text-wrap:balance}
 }
