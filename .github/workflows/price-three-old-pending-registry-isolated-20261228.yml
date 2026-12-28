@@ -1,0 +1,56 @@
+name: PRICE exact three publication registry, read only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-three-old-pending-registry-isolated-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'd47f7dbb40508819d8bf18cb40b4279639db7f4a'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read exact three current publication records only
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $b,string $label):void{if(!$b)throw new RuntimeException($label);}
+          function ids(string $path,string $sha,int $n):array{need(realpath($path)===$path&&!is_link($path)&&is_file($path)&&hash_file('sha256',$path)===$sha,'map_identity');$m=json_decode(file_get_contents($path),true,32,JSON_THROW_ON_ERROR);$ids=array_keys($m['bindings_by_post_id']??[]);need(count($ids)===$n&&count(array_unique($ids))===$n&&count(array_filter($ids,static fn($id)=>preg_match('/^[1-9][0-9]{0,19}$/D',(string)$id)))===$n,'map_scope');return $ids;}
+          try{
+           $root='/var/www/anytoour/data/www/app.anytoour.ru';need(realpath($root)===$root&&chdir($root),'app_root');$map=$root.'/resources/max2-common-v2';
+           $new=ids($map.'/supplement-v190.json','43dd34639f81d6adf4d820268de1f0f6f202cc6abf0308c793218a989a31c044',190);
+           $old=array_merge(ids($map.'/canonical-map-v1055.json','c5ee090912b5e20402a46b79294137ef3045a02b1dd37abf4a1f9cb5fae50172',1055),ids($map.'/supplement-v267.json','5afa5de04fd24e4cbef59e5b4eba687e38f6da5465c6bd88f1fb9f4bd3b0db1e',267));need(count(array_unique($old))===1322&&!array_intersect($old,$new),'disjoint_scope');
+           ob_start();try{require_once $root.'/config.php';require_once $root.'/services/ChannelPostRuntime.php';require_once $root.'/services/ChannelPostAdminService.php';$db=ConversationDb::connection();}finally{ob_end_clean();}
+           $db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'5':'5000'));
+           $adb=$db;$stage='registry_start';
+            $rows=[];$scope=[2932=>[4395,1746,43897,46104],3405=>[74,1760,14216,null],118475=>[447,1780,14215,null]];
+            foreach($scope as $tv=>[$pid,$mid,$old,$registered]){
+            $stage='registry_current';$q=$adb->prepare("SELECT pp.id AS publication_id,pp.external_message_id,pp.current_version_id,pc.id AS cid,pc.channel_id,pc.bot_key,pc.canonical_bot_username,pc.config_version,pc.is_enabled AS active, v.id AS version_id,v.state,v.snapshot_json,v.receipt_json,EXISTS(SELECT 1 FROM post_versions h WHERE h.publication_id=pp.id AND (h.state IN ('claimed','write_started','unknown') OR h.claim_token IS NOT NULL OR h.claimed_at IS NOT NULL)) AS busy FROM post_publications pp JOIN post_channels pc ON pc.id=pp.post_channel_id JOIN projects pr ON pr.id=pc.project_id JOIN post_versions v ON v.id=pp.current_version_id AND v.publication_id=pp.id WHERE pr.project_key='anytour' AND pc.platform='telegram' AND pp.id=? AND pp.external_message_id=? AND pc.id=6 AND pc.channel_id='-1001845835645' LIMIT 2");$q->execute([$pid,(string)$mid]);$a=$q->fetchAll(PDO::FETCH_ASSOC);$q->closeCursor();if(count($a)!==1){$rows[$tv]=['matched'=>false];continue;}$row=$a[0];$snapshot=json_decode($row['snapshot_json'],true,64,JSON_THROW_ON_ERROR);$meta=$snapshot['metadata']??[];$raw=$snapshot['raw_body']??[];$receipt=json_decode($row['receipt_json']??'null',true,64,JSON_THROW_ON_ERROR);$summary=['matched'=>true,'publication'=>(int)$row['publication_id'],'version'=>(int)$row['version_id'],'registered_matches'=>$registered!==null&&(int)$row['version_id']===$registered,'state'=>$row['state'],'channel_active'=>(bool)$row['active'],'registry_bot'=>$row['bot_key']==='anyru_bot'&&$row['canonical_bot_username']==='anyru_bot','busy'=>(bool)$row['busy'],'config_version'=>(int)$row['config_version'],'raw_identity'=>($raw['chat']['username']??null)==='anytour'&&(int)($raw['message_id']??0)===$mid&&(string)($raw['chat']['id']??'')==='-1001845835645','hotel_catalog_id'=>is_numeric($meta['hotel_catalog_id']??null)?(int)$meta['hotel_catalog_id']:null,'observation_kind'=>isset($meta['observation_kind'])&&preg_match('/\A[a-z_]{1,60}\z/D',(string)$meta['observation_kind'])?$meta['observation_kind']:null,'event_promoted_price'=>str_starts_with((string)($meta['source_event_id']??''),'promoted-price:'.$pid.':'),'meta_keys'=>array_keys($meta),'receipt_keys'=>is_array($receipt)?array_keys($receipt):[],'current_caption_sha'=>hash('sha256',(string)($snapshot['text']??'')),'current_price_marker'=>preg_match('/💰\s*От\s*[0-9 ,]+\s*₽/u',(string)($snapshot['text']??''))===1];$stage='registry_history';$hist=$adb->prepare("SELECT id,state,snapshot_json,receipt_json FROM post_versions WHERE publication_id=? ORDER BY id DESC LIMIT 12");$hist->execute([$pid]);$history=[];foreach($hist->fetchAll(PDO::FETCH_ASSOC) as $h){$v=json_decode($h['snapshot_json'],true,64,JSON_THROW_ON_ERROR);$m=$v['metadata']??[];$rec=json_decode($h['receipt_json']??'null',true,64,JSON_THROW_ON_ERROR);$history[]=['id'=>(int)$h['id'],'state'=>$h['state'],'price_marker'=>preg_match('/💰\s*От\s*[0-9 ,]+\s*₽/u',(string)($v['text']??''))===1,'caption_sha'=>hash('sha256',(string)($v['text']??'')),'observation_kind'=>isset($m['observation_kind'])&&preg_match('/\A[a-z_]{1,60}\z/D',(string)$m['observation_kind'])?$m['observation_kind']:null,'event_promoted_price'=>str_starts_with((string)($m['source_event_id']??''),'promoted-price:'.$pid.':'),'receipt_keys'=>is_array($rec)?array_keys($rec):[]];}$hist->closeCursor();$summary['history']=$history;$rows[$tv]=$summary;
+            }$adb->rollBack();echo 'PRICE_THREE_REGISTRY '.json_encode($rows,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,'PRICE_REGISTRY_REFUSED '.json_encode(['stage'=>$stage??'bootstrap','class'=>get_class($e),'sqlstate'=>preg_match('/\A[0-9A-Z]{5}\z/D',(string)$e->getCode())?(string)$e->getCode():null])."\n");exit(2);}
+          AUDIT_PHP
