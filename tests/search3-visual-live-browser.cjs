@@ -650,6 +650,8 @@ const quoteRetryAndRoomReturnJourney=async(browser,origin,base,evidence)=>{
    await page.screenshot({path:path.join(evidence,`quote-pending-action-${width}.png`)});
    firstFailure.release();await page.locator('#modal-body .error-text').waitFor();await page.waitForFunction(()=>document.activeElement?.dataset.action==='start-lead');
    assert.equal((await page.locator('#modal-body .error-text').textContent()).trim(),'Не удалось проверить цену и наличие тура. Повторите проверку.');assert.equal(await page.locator('#prototype-lead-form').count(),0);
+   assert.equal(await page.locator('#modal-body .tour-selection-hint').count(),0,'one explanation per failed quote');
+   assert.equal((await page.locator('#modal-footer').innerText()).match(/Цена из выдачи/g)?.length,1);
    const resumedFooter=await position();assert.equal(resumedFooter.focus,'start-lead');assert.equal(await page.locator('[data-action="start-lead"]').isDisabled(),false);
    const movedFailure=hold('tour',true);await page.locator('[data-action="start-lead"]').click();await movedFailure.pending;
    await page.waitForFunction(()=>document.activeElement===document.querySelector('#modal-title'));
@@ -1731,13 +1733,19 @@ const terminalAnexExpansionJourney=async(browser,origin,base,evidence)=>{
     try{const value=await transport.json(request.url(),{body:request.postData()});await route.fulfill({status:value.ok===false?502:200,contentType:'application/json',body:JSON.stringify(value)});}catch(error){forbidden.push(error.message);await route.abort();}
    });
    await page.goto(origin+base+'visual-search/?'+new URLSearchParams({...trip,ages:''}));await page.locator('.search-submit:not(:disabled)').waitFor();await page.locator('.search-submit').click();await page.waitForFunction(()=>document.querySelector('#results-summary').textContent.includes('11 вариантов')&&document.querySelector('#search-status').hidden);
-   const open=async()=>{await page.locator('[data-action="all-offers"][data-id="501"]').first().click();await page.locator('#modal-body [data-action="offer"][data-key^="anex%3A"]').click();};
+   const selectAnex=async()=>{
+    await page.locator('#all-offers-list').waitFor();
+    const row=page.locator('#modal-body [data-action="offer"][data-key^="anex%3A"]');
+    if(!await row.count())await page.locator('#all-offers-list [data-action="group-more"]').click();
+    await row.click();
+   };
+   const open=async()=>{await page.locator('[data-action="all-offers"][data-id="501"]').first().click();await selectAnex();};
    await open();await page.locator('[data-action="refresh-hotel"]').click();await page.locator('#modal-body .error-text').waitFor();
    const assertDenied=async()=>{assert.match(await page.locator('#modal-footer').textContent(),/Выбрать другой тур/);assert.match(await page.locator('.footer-price-status').textContent(),/не подтверждена/);assert.equal(Number((await page.locator('#modal .footer-total>strong').textContent()).replace(/[^\d,.-]/g,'').replace(',','.')),121000);assert.doesNotMatch(await page.locator('#modal-body').textContent(),/ANEX_HTTP_ERROR|SearchTour_PRICES|502|Повторите проверку/);assert.equal(await page.locator('#modal [data-action="refresh-hotel"],#modal [data-action="select-anex-tour"],#modal [data-action="start-lead"],#prototype-lead-form').count(),0);};
    await assertDenied();assert.equal(expansions(),1);
    const geometry=await page.locator('#modal').evaluate(modal=>{const footer=document.querySelector('#modal-footer'),action=footer.querySelector('[data-action="all-offers"]'),r=action.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return{overflow:document.documentElement.scrollWidth>innerWidth||modal.scrollWidth>modal.clientWidth+1,reachable:!!hit&&(hit===action||action.contains(hit)),action:{left:r.left,right:r.right,top:r.top,bottom:r.bottom,height:r.height}};});
    assert(!geometry.overflow&&geometry.reachable&&geometry.action.height>=44&&geometry.action.bottom<=height+1,'ordinary recovery action stays visible at '+width+'x'+height);await page.screenshot({path:path.join(evidence,'anex-expand-terminal-'+width+'x'+height+'.png')});
-   await page.locator('#modal-footer [data-action="all-offers"]').click();await page.locator('#modal-body [data-action="offer"][data-key^="anex%3A"]').click();await assertDenied();await page.locator('[data-action="close-modal"]').click();await page.waitForFunction(()=>!document.querySelector('#modal').open&&!history.state?.['anytour.prototype.v18.ui.v1']);await page.goForward();await page.locator('#modal-body .error-text').waitFor();await assertDenied();
+   await page.locator('#modal-footer [data-action="all-offers"]').click();await selectAnex();await assertDenied();await page.locator('[data-action="close-modal"]').click();await page.waitForFunction(()=>!document.querySelector('#modal').open&&!history.state?.['anytour.prototype.v18.ui.v1']);await page.goForward();await page.locator('#modal-body .error-text').waitFor();await assertDenied();
    await page.setViewportSize({width:width===430?1280:430,height});await assertDenied();assert.equal(expansions(),1,'ordinary reopen/Forward/resize cannot replay the sealed POST');
    await page.locator('#modal-footer [data-action="all-offers"]').click();await page.locator('#modal-body [data-action="offer"][data-key="tourvisor%3Avisual-tv-101"]').click();await page.locator('[data-action="start-lead"]').click();await page.locator('#prototype-lead-form').waitFor();assert.equal(expansions(),1,'an independent offer remains available');
    assert.equal(warnings.length,1);const diagnostic=JSON.parse(warnings[0].slice('[AnyTour search] '.length));assert.equal(diagnostic.backendStage,'expand');assert.equal(diagnostic.backendPhase,'gateway');assert.equal(diagnostic.upstreamStatus,502);assert.equal(diagnostic.elapsedMs,1450);assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);assert(!transport.calls.some(c=>/lead|payment/.test(c.url)));

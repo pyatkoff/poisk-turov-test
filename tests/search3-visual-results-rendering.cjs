@@ -215,6 +215,31 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  render(offer,{...result,choices:matches.map(c=>({...c,legs:[{label:out.replace('06:00','00:00')},{label:back}]}))});
  assert(!$('.anex-shared-schedule'),'placeholder times do not identify a schedule');
 
+ // Confirmed price changes remain visible next to the fixed purchase action.
+ // Special cases keep the full warning in the body.
+ view.editing=false;
+ Object.assign(context,{countryNames:{},state:{search:{}},mealLabel:()=>'',messengerAvailable:()=>false,contactActionLabel:x=>x,
+  providerTourBodyHTML:(_o,_h,_flights,_price,_editing,_budget,_failed,inFooter)=>inFooter?'compact':'full',
+  offerDetailFooterHTML:(_o,actions,status)=>status+actions});
+ const accepted=amount=>({state:'quote_verified',finalPriceVerified:true,expiresAt:Date.now()/1000+120,
+  choice:choices[0],finalPrice:{amount,currency:'RUB'}});
+ const listed={...offer,total:153182};
+ render(listed,accepted(160179));
+ assert.equal($('#modal-body').textContent,'compact');
+ assert.equal($('.anex-was b').textContent,'Цена выросла');
+ assert.match($('.anex-was').textContent,/В поиске 153182 ₽/);
+ assert($('#modal-footer [data-action="anex-application-preview"]'));
+ render(listed,accepted(151000));
+ assert(!$('.anex-was b'));assert.equal($('.anex-was').textContent,'В поиске 153182 ₽');
+ render(listed,accepted(153182));
+ assert(!$('.anex-was'));
+ for(const reason of ['budget','acceptance','infant']){
+  context.anexBudgetWarningHTML=()=>reason==='budget'?'over':'';
+  context.unknownInfantCharge=()=>reason==='infant';
+  render({...listed,priceAcceptancePending:reason==='acceptance'},accepted(160179));
+  assert.equal($('#modal-body').textContent,'full',reason);assert(!$('.anex-was'));
+ }
+
  dom.window.close();
  console.log('PASS ANEX comparison: 40 ordered pairs, independent detail disclosure, retained selection and safe fallback');
 }

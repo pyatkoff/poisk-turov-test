@@ -118,7 +118,9 @@ for(const flags of [0,1]){
  const footer=direct.dom.find(([key])=>key==='#modal-footer')[1].html;
  assert.match(footer,/data-action="select-anex-tour"/,'current concrete ANEX has one primary flight-price path');
  assert.equal(footer.includes('disabled'),!!flags,'pending context blocks duplicate primary clicks');
- assert.match(direct.calls.find(c=>c[0]==='showModal')[4],/Уточнить цену без выбора рейсов/,'optional no-flight route remains separate');
+ const body=direct.calls.find(c=>c[0]==='showModal')[4];
+ assert.doesNotMatch(body,/saved-tour-notice/,'the current offer already identifies both price paths');
+ assert.match(body,/Предварительный расчёт без выбора рейсов/,'optional no-flight route remains separate');
 }
 const loading=observe(source,{provider:'tourvisor',live:true,unavailable:false,flags:17});
 assert(!loading.calls.some(c=>c[0]==='rememberProviderView'));
