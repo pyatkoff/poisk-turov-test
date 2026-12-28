@@ -525,6 +525,13 @@ class BootstrapScopeTest(unittest.TestCase):
         self.assertEqual(result['reason'],'scoped_publisher_requires_exact_atomic_install')
         self.assertEqual(result['changed_paths'],12)
 
+    def test_three_old_pending_paired_pin_requires_exact_scope(self):
+        paths=sorted(scope.SCOPED_PUBLISHER_PIN_RELEASE)
+        result=scope.choose_scope('push',paths)
+        self.assertEqual(result['mode'],'validate-only')
+        self.assertEqual(result['reason'],'scoped_publisher_requires_exact_atomic_install')
+        self.assertEqual(result['changed_paths'],12)
+
     def test_expiry_frontier_publisher_pin_is_exact_and_validate_only(self):
         release = scope.SCOPED_PUBLISHER_PIN_RELEASE
         self.assertEqual(scope.choose_scope('push', sorted(release))['mode'], 'validate-only')
