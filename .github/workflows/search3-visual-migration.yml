@@ -236,7 +236,7 @@ jobs:
         run: |
           python3 -B scripts/build/search3_public_candidate.py \
             --repo . --candidate-sha "$SOURCE_SHA" \
-            --main-sha f6b7513445f599f332c5d9d4021b2537e2d3d609 \
+            --main-sha c2383bb419c738569db77b2e0c16c915ee4867da \
             --output "$RUNNER_TEMP/search3-public-review" \
             --node-modules "$PWD/scripts/build/search3-js/node_modules"
       - name: Verify public review mobile and desktop journey
@@ -258,7 +258,7 @@ jobs:
         run: |
           python3 -B scripts/build/search3_public_candidate.py \
             --repo . --candidate-sha "$SOURCE_SHA" \
-            --main-sha f6b7513445f599f332c5d9d4021b2537e2d3d609 \
+            --main-sha c2383bb419c738569db77b2e0c16c915ee4867da \
             --profile live --output "$RUNNER_TEMP/search3-public-live" \
             --node-modules "$PWD/scripts/build/search3-js/node_modules"
       - name: Verify the mixed-main compiled public LIVE graph with fictional transports
