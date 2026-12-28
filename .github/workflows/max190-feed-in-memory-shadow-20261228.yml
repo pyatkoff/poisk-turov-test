@@ -1,0 +1,63 @@
+name: MAX190 in-memory feed expansion shadow (no publication)
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/max190-feed-in-memory-shadow-20261228.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '3b99657820247c37e48cd32a6df819da80730bca'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: tools/price-max190-shadow
+      - name: Validate exact shadow input and live installation evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api repos/pyatkoff/tour-max/actions/runs/52262525221 | jq -e '.head_sha=="532735e520ba359c324495bd82cde0d0c2537143" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          python3 - "$RUNNER_TEMP/max190-shadow.php" <<'PY'
+          from pathlib import Path
+          import base64,sys,hashlib
+          p=Path('tools/price-max190-shadow');s=(p/'shadow-remote.php').read_text()
+          files={'@RENDERER@':('HotelOfferFeed.php','bd8051f29e16de7726a3786853351222f659f1b605e1d1d5f8bdff2777b027c0'),'@HELPER@':('Max190FeedSupplement.php','f0265975ba236f27f419dab28c6258235c9ae535600631892b938b8ab8425ed8'),'@DATA@':('max190-feed-supplement.json','f51fbfc3fd31cbd488498927b65a49e9fcfae09e4886863b134553097b351827')}
+          for key,(name,pin) in files.items():
+              raw=(p/name).read_bytes();assert hashlib.sha256(raw).hexdigest()==pin and s.count(key)==1;s=s.replace(key,base64.b64encode(raw).decode())
+          Path(sys.argv[1]).write_text(s)
+          PY
+          php -l "$RUNNER_TEMP/max190-shadow.php"
+      - name: Read true archive templates and one READY snapshot, render in memory only
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/max190-shadow.php"
+          rm -f -- "$RUNNER_TEMP/max190-shadow.php"
