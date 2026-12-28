@@ -4,6 +4,7 @@ import ast
 import copy
 import datetime as dt
 import hashlib
+import importlib.util
 import io
 import inspect
 import json
@@ -284,12 +285,23 @@ def continuation_policy(cohort):
     return catalogue_snapshot()[1].get(cohort,NEXT_SCOPE)
 
 
+def tv20_reader():
+    path = Path(__file__).with_name('int_server_executor_match_tv20.py')
+    spec = importlib.util.spec_from_file_location('int_server_executor_match_tv20', path)
+    need(spec is not None and spec.loader is not None, 'tv20_module')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def register_parser(core):
     original = core.parse_command
     def parse(body):
         if not body.startswith(core.PREFIX):
             return original(body)
         parts = body[len(core.PREFIX):].split()
+        if 'match-tv20-current-v1' in parts or 'int-andromeda-match-tv20-current-20261228-v1' in parts:
+            return tv20_reader().parse(core, body)
         if ((len(parts) >= 3 and parts[2] == LOCAL46_IDENTITY['operation_id'])
                 or (len(parts) >= 4 and parts[3] == LOCAL46_IDENTITY['cohort'])):
             profile = LOCAL46_IDENTITY
@@ -2364,6 +2376,9 @@ def completed_result(command, result, control_sha):
 
 
 def activate(core, command):
+    if (command.get('mode') == 'match-tv20-current-v1'
+            or command.get('operation_id') == 'int-andromeda-match-tv20-current-20261228-v1'):
+        return tv20_reader().activate(core, command)
     if command.get('operation_id') == LOCAL46_IDENTITY['operation_id'] or command.get('cohort') == LOCAL46_IDENTITY['cohort']:
         return activate_local46_identity(core, command)
     if command.get('operation_id') == LOCAL7_CURRENT_INPUTS['operation_id'] or command.get('cohort') == LOCAL7_CURRENT_INPUTS['cohort']:
