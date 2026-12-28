@@ -324,7 +324,7 @@ jobs:
                 and .head_repository.full_name == "pyatkoff/poisk-turov-test"' <<< "$upstream" >/dev/null
               reader="$(gh api "repos/$repo/contents/$expected_path?ref=$expected_head" |
                 jq -er 'select(.type=="file" and .encoding=="base64") | .content' | base64 --decode | sha256sum | cut -d' ' -f1)"
-              [[ "$reader" = cbc3d8a59a71cbf01c7c152797fa53497e11e9871ffc7486eb7dfc8788593caf || "$reader" = b06e9ef95872bd297eefdcd423c609c4065d31932f2c769588deca59515af0b5 || "$reader" = d03fad21f6f646bdba100503908ba7ebb08b3dc8c43da1ba391ef881da54e968 || "$reader" = 597cc99e2a984f93057ac2fd8822786b54b8d11fb44336ae30d8284d013b0351 || "$reader" = ea1e3fb449e4ba9fa8e9b459798ba8cf7b4d8fa45a35870da890d1938571375f || "$reader" = 4d43b30978b25751aefc60585fc295b60922f08ee6d28fb70bc2c4e8193b1dfb || "$reader" = 20b2cf8082b5c79ffa00849a79037a044b25a62431fd038d39decb7d428c4a37 || "$reader" = 0b71e3fd50a9b9d38d21b4a749378f23400303226f06f04f2c5f8d274447f91d || "$reader" = 53982af418a187128f94e7f9f14097208df5df0a7dbf0c044a45e6f4453a3c3f || "$reader" = d2ab4c4e80757b774887d28f11eac97ea804af677d27d0c245fff3fbfd1bd2f9 || "$reader" = 3e3404fdcf0a849d50a433c6d1c8c03f0ccbbde85eb607dfb337ddb33f6f0eb7 || "$reader" = 0fa3a85986a8dcef37ff5dec69d30c243e1f541a8e9d07d3fff081e00009be83 || "$reader" = 7aee0299625e419c110a311f73de8b0ce1bc46eda1096393eef01d40736c5090 || "$reader" = 8db08a114fec78941c267852b6d2d240e2081a4a1510ea508364ba85180c0894 || "$reader" = d3e5d7f01137c02fa53c2d6f48bcabc12879699e693db88a4f335ea6b702e98d || "$reader" = f9445736f2b8ad8007949980e54e9a155ec7c4dbdb1249839f4a3c3b440258a7 || "$reader" = cfb88acc6a1390b530e9282abebc926fb6aba04a8449e2fde8ce196f8a29a872 || "$reader" = 791ca55c7213752415a80c4c43005d97ba4c72b9105a60492bac4fc1b4d0b2cb || "$reader" = 0c2b7a8a5c0a22d83d7fa88e70bbfa07a4f1e4c865dd7545e1d66cce3c3e1e68 || "$reader" = 0ed36ce70d1311dae74173f34606b9411cfce222473844645d4b284bfdfcb9ca || "$reader" = a162b25f21aadade4dbf932fe27bf3fabb8e05cdf7abedde581663984c597e73 || "$reader" = 79220c241800a75ab7ce47ef6fdd5a44b9060a4ab6ab8fdf770bb4b8327892c4 || "$reader" = 108f3c3bb3e65084097e6f489c52fa05b070332a726b0761df093462bc9f5c05 || "$reader" = 683bd368f2358f5f73b50cc6b0aeb99a7b8f9fbb24ce4c99790e93e8f06c33c1 || "$reader" = d68008583e128f9ac94aa3da18960e22e3518ebbf684285ef96e69ee4a816a10 || "$reader" = 0646dd0f17ec1d0200b7a5ad50c1ec2bf7efe6c3831e417eea70bd4ea05ac1d3 || "$reader" = b3e731d4380210b8dd53ef9a867b49ea878276a537adc3fc055ea43904e3c70d || "$reader" = 2bf91d687958ccb63a7f7aa82720de23917cc651308f99ddc9c8e1b9145578ae ]]
+              [[ "$reader" = cbc3d8a59a71cbf01c7c152797fa53497e11e9871ffc7486eb7dfc8788593caf || "$reader" = b06e9ef95872bd297eefdcd423c609c4065d31932f2c769588deca59515af0b5 || "$reader" = d03fad21f6f646bdba100503908ba7ebb08b3dc8c43da1ba391ef881da54e968 || "$reader" = 597cc99e2a984f93057ac2fd8822786b54b8d11fb44336ae30d8284d013b0351 || "$reader" = ea1e3fb449e4ba9fa8e9b459798ba8cf7b4d8fa45a35870da890d1938571375f || "$reader" = 4d43b30978b25751aefc60585fc295b60922f08ee6d28fb70bc2c4e8193b1dfb || "$reader" = 20b2cf8082b5c79ffa00849a79037a044b25a62431fd038d39decb7d428c4a37 || "$reader" = 0b71e3fd50a9b9d38d21b4a749378f23400303226f06f04f2c5f8d274447f91d || "$reader" = 53982af418a187128f94e7f9f14097208df5df0a7dbf0c044a45e6f4453a3c3f || "$reader" = d2ab4c4e80757b774887d28f11eac97ea804af677d27d0c245fff3fbfd1bd2f9 || "$reader" = 3e3404fdcf0a849d50a433c6d1c8c03f0ccbbde85eb607dfb337ddb33f6f0eb7 || "$reader" = 0fa3a85986a8dcef37ff5dec69d30c243e1f541a8e9d07d3fff081e00009be83 || "$reader" = 7aee0299625e419c110a311f73de8b0ce1bc46eda1096393eef01d40736c5090 || "$reader" = 8db08a114fec78941c267852b6d2d240e2081a4a1510ea508364ba85180c0894 || "$reader" = d3e5d7f01137c02fa53c2d6f48bcabc12879699e693db88a4f335ea6b702e98d || "$reader" = f9445736f2b8ad8007949980e54e9a155ec7c4dbdb1249839f4a3c3b440258a7 || "$reader" = cfb88acc6a1390b530e9282abebc926fb6aba04a8449e2fde8ce196f8a29a872 || "$reader" = 791ca55c7213752415a80c4c43005d97ba4c72b9105a60492bac4fc1b4d0b2cb || "$reader" = 0c2b7a8a5c0a22d83d7fa88e70bbfa07a4f1e4c865dd7545e1d66cce3c3e1e68 || "$reader" = 0ed36ce70d1311dae74173f34606b9411cfce222473844645d4b284bfdfcb9ca || "$reader" = a162b25f21aadade4dbf932fe27bf3fabb8e05cdf7abedde581663984c597e73 || "$reader" = 79220c241800a75ab7ce47ef6fdd5a44b9060a4ab6ab8fdf770bb4b8327892c4 || "$reader" = 108f3c3bb3e65084097e6f489c52fa05b070332a726b0761df093462bc9f5c05 || "$reader" = 683bd368f2358f5f73b50cc6b0aeb99a7b8f9fbb24ce4c99790e93e8f06c33c1 || "$reader" = d68008583e128f9ac94aa3da18960e22e3518ebbf684285ef96e69ee4a816a10 || "$reader" = 0646dd0f17ec1d0200b7a5ad50c1ec2bf7efe6c3831e417eea70bd4ea05ac1d3 || "$reader" = b3e731d4380210b8dd53ef9a867b49ea878276a537adc3fc055ea43904e3c70d || "$reader" = 2bf91d687958ccb63a7f7aa82720de23917cc651308f99ddc9c8e1b9145578ae || "$reader" = db18247239c29e6c1ca7272a4dc530398f600b3b68176b1ee7a8e2d4859091e2 ]]
               [[ "$(gh api "repos/$repo/contents/.github/workflows/build-anytour-hot.yml?ref=$GITHUB_SHA" --jq .sha)" = c5efaf7e334bfcd54d1ece0d02fd1de2ec32b1ca ]]
             else
             jq -e --argjson id "$upstream_id" --argjson workflow "$expected_workflow" --arg head "$expected_head" --arg path "$expected_path" '
@@ -477,6 +477,7 @@ jobs:
               'f250c82b75aa29298e98f07807ecbcb264124b580f24b15754b5df279fce9371',
               '7ffac32319dd0999f71b57da1a50b2ec2ab322461d266bb4655fd3ffa1eae907',
               '3d47d991d73d296969ba7d57ee2e48778346b90c15c4bc627d74b5c80f280ec3',
+              'ef2ff05d961cc1f31c15f80d3dfa59540b07bdd45f8e6793d722b9857be42b39',
           ):
               raise SystemExit('native_observer_recipe_changed')
           print(slot)
@@ -655,7 +656,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: e4111370b9c39af2710064de1bbd21ba6e6f64ab
+          ref: 9179212eeb87f804dd436af61cb0a202e0083846
           path: hotel-price-publisher
           persist-credentials: false
       - name: Validate PRICE receipt, calculations and publisher
@@ -730,7 +731,7 @@ jobs:
           php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-expansion32.php
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = c602a92508bf1ffc21b85be1a7720edeb2aa555f64d236d3a1859b6e627cedba
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = b9433412a6e8f73e068837cdce9993fad9e1831181be4356ea2767e20ebda837
           python3 tests/monitor_price_hook_workflow_test.py
           echo ANYTOUR_PRICE_TOOLING_OK
 
@@ -905,7 +906,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: pyatkoff/max-search-bot
-          ref: e4111370b9c39af2710064de1bbd21ba6e6f64ab
+          ref: 9179212eeb87f804dd436af61cb0a202e0083846
           path: hotel-price-publisher
           sparse-checkout-cone-mode: false
           sparse-checkout: |
@@ -964,10 +965,10 @@ jobs:
           unset GH_TOKEN
           relay="$RUNNER_TEMP/price_publisher_relay.py"
           [[ -f "$relay" && ! -L "$relay" ]]
-          test "$(sha256sum "$relay" | cut -d' ' -f1)" = 540caba34df94bd907db9e5ea46ee183eb24ba9d1f107d298e6152df0bb20826
+          test "$(sha256sum "$relay" | cut -d' ' -f1)" = 956dfe2fa31b3153dd4c40d407a7340192ad7472be00147540b33f9c2912b4ea
           python3 hotel-price-publisher/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
           php -l "$RUNNER_TEMP/monitor-price-hook.php"
-          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = c602a92508bf1ffc21b85be1a7720edeb2aa555f64d236d3a1859b6e627cedba
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = b9433412a6e8f73e068837cdce9993fad9e1831181be4356ea2767e20ebda837
 
       - name: Prepare unchanged server connection and host pin
         id: price_connection
@@ -1013,7 +1014,7 @@ jobs:
           set -euo pipefail
           worker="$RUNNER_TEMP/price_publication.sh"
           [[ -f "$worker" && ! -L "$worker" ]] || exit 65
-          [[ "$(sha256sum "$worker" | cut -d' ' -f1)" == 2464d0da273648a1fbb88af37001fb28893d99bfcb3d054043839ff86ea8be2e ]] || exit 65
+          [[ "$(sha256sum "$worker" | cut -d' ' -f1)" == 1484319f5f308bc2b1f837dee8ceaa7401c689d84f9f84b90b8acee5f81caf67 ]] || exit 65
           source "$worker"
       - name: Remove native recovery connection files
         if: always() && steps.price_receipt.outputs.sha256 != ''
@@ -1080,8 +1081,8 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$RECEIPT" =~ ^[0-9a-f]{64}$ ]]
-          [[ "$VERIFY_BUNDLE" = c602a92508bf1ffc21b85be1a7720edeb2aa555f64d236d3a1859b6e627cedba ||
-             "$VERIFY_BUNDLE" = 5fb0e2006aace883125f23b53592cab6a0375a60acf9fff33db325c1e852c778 ]]
+          [[ "$VERIFY_BUNDLE" = b9433412a6e8f73e068837cdce9993fad9e1831181be4356ea2767e20ebda837 ||
+             "$VERIFY_BUNDLE" = c602a92508bf1ffc21b85be1a7720edeb2aa555f64d236d3a1859b6e627cedba ]]
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o StrictHostKeyChecking=yes
             -o "UserKnownHostsFile=$RUNNER_TEMP/channel_known_hosts" -o ConnectTimeout=15)
           hook=/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php

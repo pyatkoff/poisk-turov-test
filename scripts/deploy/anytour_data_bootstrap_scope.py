@@ -505,6 +505,7 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
     if changed & {'scripts/deploy/switch_price_reference.php','tests/price_reference_delivery_test.py','scripts/deploy/price-reference-cohorts-20261227.json'}:
         raise ScopeError('mixed_reference_release')
     # Exact paired owner-exclusion publisher transition uses this same scope.
+    # READY renderer admission recovery uses the same exact validate-only scope.
     if changed == SCOPED_PUBLISHER_PIN_RELEASE and not deleted:
         return {'mode':'validate-only','reason':'scoped_publisher_requires_exact_atomic_install','changed_paths':len(changed),'deleted_paths':0}
     if changed == STABLE_PUBLISHER_PIN_RELEASE and not deleted:
