@@ -1,0 +1,48 @@
+name: PRICE isolated review of exact #2315 source and compatibility
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-2315-source-review-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'fee11df810fa0f4c2cd1d0c865d61793c56f522a'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: 1afb3b1389640cbaf074b107626cf331a4597657
+          path: predecessor
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: c10d4395bf9e768d14f5882c040ce2cf0b6d39bc
+          path: successor
+          persist-credentials: false
+      - name: Compare exact built source and isolated affected regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 predecessor/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/old.php"
+          python3 successor/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/new.php"
+          php -l "$RUNNER_TEMP/old.php"
+          php -l "$RUNNER_TEMP/new.php"
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import hashlib,json,pathlib,sys
+          root=pathlib.Path(sys.argv[1]);a=(root/'old.php').read_bytes();b=(root/'new.php').read_bytes();sha=lambda x:hashlib.sha256(x).hexdigest()
+          assert sha(a)=='8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f'
+          assert sha(b)=='4b25e632686613092d537538d0821c7aab97bdaf2119f0cb8c79ba210f15184e'
+          mark=b'function monitor_hook_prepare_history(';p=a.index(mark);q=b.index(mark)
+          print('PRICE_2315_DIRECT_BUNDLE_REVIEW '+json.dumps({'old':sha(a),'new':sha(b),'old_bytes':len(a),'new_bytes':len(b),'old_prefix_offset':p,'new_prefix_offset':q,'old_prefix_sha':sha(a[:p]),'new_prefix_sha':sha(b[:q]),'prefix_equal':a[:p]==b[:q],'post_writes':0,'supplier_calls':0}))
+          PY
+          cd successor/tools/direct_demand/operations
+          for f in test-telegram-withdrawal.php test-monitor-price-observed-prior.php test-telegram-observed-route.php test-telegram-delivery-routes.php test-telegram-delivery-journal.php test-monitor-price-ready-pass.php test-journal-delta-activation.php; do
+            echo "PRICE_2315_CASE $f"
+            php -l "$f"
+            php "$f"
+          done
+          echo PRICE_2315_ISOLATED_REVIEW_OK
