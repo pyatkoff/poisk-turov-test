@@ -3170,9 +3170,10 @@ function legHTML(segments,label){
 function flightSummaryHTML(o,editing=false){
  if(editing)return `<section class="tour-section flight-summary" id="tour-flight-edit"><div class="tour-section-heading"><h3>${icon('plane')} Варианты перелёта</h3></div><p class="flight-picker-note">${o.provider==='fixture'?'Демо · ':''}Время местное</p><span class="sr-only" id="flight-selected-summary" aria-live="polite"></span><div id="tour-flight-options">${window.AnyTourFlightPickerV18.render(o,flightDraft.id,{esc,money,text:data.text,price:data.variantPrice,amount:data.amount,legHTML,fuelText,tourvisorFlightUncertain})}</div></section>`;
  const v=flightPairFor(o),canChoose=o.variants?.length;
+ const heading=v&&tourvisorFlightUncertain(o,v)?'Перелёт':flightSelectionHeading(o,v);
  const action=o.priceAcceptancePending||v&&canChoose===1&&!o.pricePending?'':canChoose?`<button class="secondary" data-action="choose-flight">${v?'Изменить рейсы':'Выбрать рейсы'} ${icon('arrow')}</button>`:o.flightsLoading||o.loading?'':o.tour?'<button class="secondary" data-action="retry-flights">Уточнить рейсы</button>':`<button class="secondary" data-action="start-tour-flights" data-key="${esc(o.key)}">Уточнить рейсы ${icon('arrow')}</button>`;
  const content=o.flightsLoading?'<p role="status">Загружаем варианты рейсов…</p>':v?`${window.AnyTourFlightPickerV18.pairSummary(v,{esc,text:data.text})}<details class="tour-flight-details"><summary>Детали рейсов</summary><div>${legHTML(v.forward,'Туда')+legHTML(v.backward,'Обратно')}</div></details>`:o.flightsLoaded&&!o.variants?.length?`<p class="tour-missing" role="status">${esc(o.flightsError||(messengerContactOnly()?'Поставщик не передал варианты рейсов. Попробуйте ещё раз или уточните рейс у менеджера.':'Поставщик не передал варианты рейсов. Можно повторить проверку или оставить заявку — рейс уточнит менеджер.'))}</p>`:o.savedFlightText==='Рейс уточнит менеджер'&&!o.savedFlightLegs?.length?`<p class="tour-missing" role="status">${messengerContactOnly()?'Рейс уточнит менеджер.':'Рейс уточнит менеджер. Выбранной пары пока нет.'}</p>`:o.savedFlightText&&o.savedFlightText!=='Рейс пока не выбран'?'<p class="saved-flight-notice">Сохранённый перелёт · расписание требует проверки</p>'+savedFlightSummaryHTML(o):`<p class="tour-missing">${esc(o.flightsError||'Рейс можно уточнить сейчас или оставить менеджеру.')}</p>`;
- return `<section class="tour-section flight-summary"><div class="tour-section-heading"><h3>${icon('plane')} ${flightSelectionHeading(o,v)}</h3>${action}</div>${content}</section>`;
+ return `<section class="tour-section flight-summary"><div class="tour-section-heading"><h3>${icon('plane')} ${heading}</h3>${action}</div>${content}</section>`;
 }
 // Only the current, still-open selection may consume an asynchronous response.
 function hotelOfferCheckActive(key){
@@ -3506,7 +3507,12 @@ function providerApplicationBodyHTML(receipt,flights,hotelId,breakdown='',routeN
  const selected=selectedOffer;
  const receiptDeparture=receipt.offerRef&&receipt.offerRef===selected?.raw?.offerRef?(selected.origin||selected.search?.origin):'';
  const recap=`<section class="application-choice" aria-label="Выбранный тур"><h3>${esc(receipt.hotel)}</h3>${applicationRouteHTML(receipt.departure||receiptDeparture,receipt.resort,receipt.country)}<section class="chosen-stay"><p class="chosen-trip"><strong>${rangeText(receipt.day,addDays(receipt.day,receipt.nights))} · ${nightsText(receipt.nights)}</strong><span>${guestsText(receipt)}${receipt.ages.length?' · '+esc(childAgesLabel(receipt.ages,true)):''}</span></p><dl class="saved-stay-summary"><div><dt>Номер</dt><dd>${esc(receipt.room)}</dd></div><div><dt>Питание</dt><dd>${esc(receipt.meal)}</dd></div>${operatorLabel(receipt.operator)?`<div><dt>Оператор</dt><dd>${esc(receipt.operator)}</dd></div>`:''}</dl></section>${routeNotice}</section>${breakdown}`;
- const more=`${Number.isSafeInteger(hotelId)&&hotelId>0?`<button class="secondary" data-action="all-offers" data-id="${hotelId}">Другие туры этого отеля</button>`:''}${flights?`<details class="summary-flight-details" ${innerWidth>760?'open':''}><summary><span class="selected-flight-summary"><strong>${receipt.flights.length?'Выбранные рейсы':'Перелёт'}</strong>${routeNotice?'':receipt.flights.map(f=>`<span class="selected-flight-line"><strong>${f.direction==='0'?'Туда':f.direction==='1'?'Обратно':'Рейс'}</strong> · ${esc(f.name||'Название не указано поставщиком')}</span>`).join('')}</span></summary>${flights}</details>`:'<p class="saved-flight-fallback">Рейс уточнит менеджер.</p>'}${receipt.finalPriceVerified?'':'<p class="tour-selection-hint">Расчётная стоимость требует подтверждения оператором.</p>'}`;
+ const flightLines=!flights||routeNotice?'':receipt.flights.map(f=>{
+  const direction=f.direction==='0'?'Туда':f.direction==='1'?'Обратно':'Рейс';
+  const compact=receipt.provider==='anex'&&receipt.finalPriceVerified?anexContactRoute(f.name):'';
+  return `<span class="selected-flight-line"><strong>${direction}</strong>${compact||' · '+esc(f.name||'Название не указано поставщиком')}</span>`;
+ }).join('');
+ const more=`${Number.isSafeInteger(hotelId)&&hotelId>0?`<button class="secondary" data-action="all-offers" data-id="${hotelId}">Другие туры этого отеля</button>`:''}${flights?`<details class="summary-flight-details" ${innerWidth>760?'open':''}><summary><span class="selected-flight-summary"><strong>${receipt.flights.length?'Выбранные рейсы':'Перелёт'}</strong>${flightLines}</span></summary>${flights}</details>`:'<p class="saved-flight-fallback">Рейс уточнит менеджер.</p>'}${receipt.finalPriceVerified?'':'<p class="tour-selection-hint">Расчётная стоимость требует подтверждения оператором.</p>'}`;
  return `${selectionStepsHTML(2,{flightDeferred:!receipt.flights.length,contactLabel:window.V2_CONFIG?.search3ContactMode==='messenger-only'||messengerAvailable(receipt)?'Связь':null})}${applicationLayoutHTML(recap,messengerContactHTML(receipt),more)}`;
 }
 function providerApplicationFooterHTML(receipt,listingPrice=null,budgetWarning=''){
@@ -3599,6 +3605,9 @@ function flightDecisionText(offer,priceStatus){
  if(delta)change='Выбранный перелёт '+(delta>0?'+':'−')+money(Math.abs(delta))+' к туру';
  const listing=data.amount(offer.quoteListingTotal);
  const previous=listing&&quote&&listing!==quote?'В поиске '+money(listing):'';
+ if(offer.provider==='tourvisor'&&!time&&window.AnyTourFlightDisplayV1.departureMinute(pair.backward)===null){
+  return [previous||change,allowance==='уточняется'?'Время и багаж уточняются':baggage].filter(Boolean).join(' · ');
+ }
  if(offer.variants?.length===1)return previous||(delta===0?'Цена с перелётом':change);
  return [previous,change,baggage,outbound?'Вылет: '+outbound:'Вылет уточняется'].filter(Boolean).join(' · ');
 }
@@ -4152,6 +4161,14 @@ function anexTransferNote(segments,index,withAirport=false){
  const note=unclear?(withAirport||into!==outOf?'<br><b>Уточните дату вылета</b>':' · <b>уточните дату вылета</b>'):'';
  return `<span class="anex-leg-note">Пересадка${stop}${note}</span>`;
 }
+// A receipt has no dates for individual connections. Keep both local clocks
+// and the supplier's day markers, without inventing a through-flight time.
+function anexContactRoute(label){
+ const route=anexSegments(label);
+ if(route?.length!==2||!anexConnection(route,1,true)||!route.every(([,number,from,to])=>/[1-9]/.test(number)&&!from.startsWith('00:00')&&!to.startsWith('00:00')))return '';
+ const times=route.map(([,,from,to])=>`<b>${esc(from)} → ${esc(to)}</b>`).join(' · ');
+ return `<span class="anex-contact-route"><span>${anexPlaceHTML(route[0][4])} → ${anexPlaceHTML(route[1][5])}</span><span>${times}</span>${anexTransferNote(route,1,true)}</span>`;
+}
 function anexRouteComparable(route){
  if(!route||route.length>2)return false;
  return route.every((segment,i)=>{
@@ -4290,8 +4307,18 @@ function openAnexPackageQuote(o,result,error='',pending=false){
    expanded:expandedRoutes.has(c.choiceRef),checked,disabled:view?.sealed||checkingPair||!repricing&&(pending||error)
   });
  };
- const rows=failedPair?[]:groups.map(([first,...rest])=>rest.length
-  ?`<div class="anex-shared-schedule">${renderChoice(first)}${rest.map(i=>renderChoice(i,first)).join('')}</div>`:renderChoice(first));
+ // Browsing another price for the same flights must not select it.
+ // Keep the exact choice visible during recalculation and when returning.
+ const openSchedules=new Set(samePicker?Array.from(body.querySelectorAll('.anex-schedule-options[open]'),el=>el.querySelector('input').value):[]);
+ const rows=failedPair?[]:groups.map(([first,...rest])=>{
+  const main=renderChoice(first);
+  if(!rest.length)return main;
+  const selected=rest.find(i=>choices[i].choiceRef===choice);
+  const show=selected!==undefined||openSchedules.has(choices[rest[0]].choiceRef)||rest.some(i=>knownPrices.some(row=>row.choiceRef===choices[i].choiceRef));
+  const title=selected===undefined?'Другие варианты с этими рейсами · '+rest.length:'Выбран вариант '+(selected+1)+' с этими рейсами';
+  const alternatives=rest.map(i=>renderChoice(i,first)).join('');
+  return `<div class="anex-shared-schedule">${main}<details class="anex-schedule-options" ${show?'open':''}><summary>${title}</summary>${alternatives}</details></div>`;
+ });
  const activeGroup=groups.findIndex(indices=>indices.some(i=>choices[i].choiceRef===choice));
  const additional=rows.length>3?`<details class="anex-more-options" ${moreOpen||activeGroup>=3?'open':''}><summary>${grouped?'Другие расписания':'Другие варианты'} · ${rows.length-3}</summary>${rows.slice(3).join('')}</details>`:'';
  const waitingForFlights=pending&&!choices.length&&!error;

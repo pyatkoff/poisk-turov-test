@@ -776,6 +776,7 @@ dialog.dates-dialog .month-day.is-cheap.active>small{background:#fff;color:#276B
 .flight-compact-leg{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
 .flight-leg-meta{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 8px;font-size:13px;line-height:1.5;color:var(--muted)}
 .flight-leg-meta .flight-direction{padding:0;color:var(--ink);font-size:13px}.flight-route-stops{margin-left:auto}
+.flight-time-unknown{grid-column:1/-1;font-size:.875rem;line-height:1.45;color:#81460a;font-weight:600;margin-bottom:4px}
 .flight-compact-leg .flight-route-airports{font-size:14px;line-height:1.45}.flight-pair-carriers{grid-column:1/-1;font-size:13px;line-height:1.45;color:var(--muted);overflow-wrap:anywhere}
 @media(max-width:760px){
  .tour-card-action-wide{display:none}.tour-card-action-mobile{display:inline}
@@ -2597,6 +2598,13 @@ dialog.tour-dialog,dialog.application-dialog{width:min(1000px,calc(100% - 40px))
 .anex-package-options legend:has(span){padding-bottom:8px;font-size:.9375rem;font-weight:600}
 .anex-package-options legend span{display:inline-block;margin-left:8px;font-size:.875rem;font-weight:400;color:var(--muted)}
 .anex-shared-schedule{display:grid;min-width:0;gap:4px}
+.anex-schedule-options{min-width:0}
+.anex-schedule-options>summary{cursor:pointer;min-height:44px;padding:12px;color:var(--brand);background:#f4f7ff;border-radius:10px;font-size:.875rem;line-height:1.45;font-weight:600}
+.anex-schedule-options>.anex-same-schedule{margin-top:6px}
+.anex-contact-route{display:grid;min-width:0;gap:2px;line-height:1.4;margin-top:3px}
+.anex-contact-route .anex-leg-note b{white-space:normal;color:#85480c}
+.anex-contact-route b{font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink);white-space:nowrap}
+.anex-contact-route>.anex-leg-note{border-left:2px solid #cad4e8;padding-left:9px;margin-top:1px}
 .anex-same-schedule .flight-option-caption{margin-bottom:0}
 .anex-same-schedule .flight-option-heading>span{gap:0}
 .anex-same-schedule .flight-option-price{margin-top:4px;border:0;padding:0}

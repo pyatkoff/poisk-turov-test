@@ -182,6 +182,21 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  const otherCarrier={...duplicate,choiceRef:'carrier',legs:[{label:out.replace('AJet','Example <A>')},{label:night}]};
  const unique={...duplicate,choiceRef:'pair-0'};
  const matches=[unique,changedTimes,otherCarrier,choices[4],duplicate,unpriced];
+ // The first fare for a timetable stays visible; disclosing the rest never
+ // selects a different pair or spends another quote.
+ context.data.anexPackagePrices=()=>[];
+ view.choice='pair-0';
+ render(offer,{...result,choices:matches});
+ const extra='.anex-schedule-options',beforeOpen=changes;
+ assert.equal($(extra).open,false);assert.equal($$(extra+' input').length,2);
+ assert.match($(extra+'>summary').textContent,/с этими рейсами · 2/);
+ $(extra+'>summary').click();assert($(extra).open);assert.equal(changes,beforeOpen);assert.equal(selected(),'pair-0');
+ render(offer,{...result,choices:matches},'',true);
+ assert($(extra).open);assert.equal(selected(),'pair-0');
+ $(extra).open=false;
+ view.choice='unpriced';render(offer,{...result,choices:matches});
+ assert($(extra).open,'a restored selection must not be hidden');assert.equal(selected(),'unpriced');
+ $(extra).open=false;
  context.data.anexPackagePrices=()=>[{choiceRef:'pair-0',finalPrice:{amount:100140}},{choiceRef:'own-price',finalPrice:{amount:99000}}];
  view.choice='own-price';
  const repeated={...result,choices:matches};
@@ -232,6 +247,15 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  const rd='Flydubai · FZ 1584 · 12:05 · 16:15 · Бангкок, Don Mueang 0 · Дубай, Дубай 3 / Flydubai · FZ 969 · 01:35 · 06:20 · Дубай, Дубай 2 · Москва, Внуково A';
  const twice=[{label:dx},{label:rd}],snapshot=JSON.stringify(twice);
  const segmentTimes=vm.runInContext('anexSegmentTimes',context),notice=vm.runInContext('anexAirportNotice',context);
+ const contact=vm.runInContext('anexContactRoute',context);
+ assert.match(contact(dx),/16:15 → 23:00.*01:35 → 11:05.*Дубай 2 → Дубай 3.*Уточните дату вылета/);
+ assert.doesNotMatch(contact(dx),/Бангкок, Бангкок|Дубай, Дубай/);
+ assert.match(contact(out),/06:00 → 10:25.*23:55 → 01:35\+1/);
+ assert.doesNotMatch(contact(out),/Уточните дату вылета/);
+ assert.equal(contact('Нестандартное название'),'');
+ assert.equal(contact(out.replace('06:00','00:00')),'');
+ assert.equal(contact(out.replace('Сабиха Гёкчен','Другой аэропорт')),'');
+ assert.match(contact(out.replace('Внуково','<VKO>')),/&lt;VKO&gt;/);
  assert.equal(notice(twice),'');
  for(const view of [leg(dx)+leg(rd),segmentTimes(twice)]){
   assert.match(view,/FZ 990.*Дубай 2 → Дубай 3.*FZ 1583.*FZ 1584.*Дубай 3 → Дубай 2.*FZ 969/);

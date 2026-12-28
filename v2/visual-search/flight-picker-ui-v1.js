@@ -86,10 +86,16 @@ function render(o, selected, helpers) {
     });
     // A total is still actionable when the operator has not explained why two
     // indistinguishable fares differ. Never infer a surcharge from that alone.
+    // When the base fare only has a placeholder in both directions there
+    // is no known itinerary to compare with the more expensive flights.
+    const unspecified = v => v.forward?.length && v.backward?.length &&
+      departureMinute(v.forward) === null && departureMinute(v.backward) === null;
+    const base = tourPrice > 0 ? choices.filter(row => row.total === tourPrice) : [];
+    const unknownBase = base.length > 0 && base.every(({v,numbers}) => !numbers && unspecified(v));
     const hidden = new WeakSet();
     for (const {v,total,group,numbers,numberKey,fares} of choices) {
       const unclearFare = group.get(numberKey)?.size > 1 || (fares?.varies && fares.partial);
-      if (total > 0 && (!numbers || unclearFare || helpers.tourvisorFlightUncertain?.(o,v))) hidden.add(v);
+      if (total > 0 && (unknownBase || !numbers || unclearFare || helpers.tourvisorFlightUncertain?.(o,v))) hidden.add(v);
     }
     hiddenDifferences.set(o.variants, hidden);
     const single = choices.length === 1;
@@ -101,10 +107,10 @@ function render(o, selected, helpers) {
       const bag = allowanceLabel(pairAllowance(v, 'baggage'), 'baggage');
       const sameNumbers = group.get(numberKey)?.size > 1;
       const similar = total > 0 && (group.size > 1 || sameNumbers);
-      const codes = numbers && group.size > 1 ? `<span><span class="sr-only">Рейсы туда и обратно: </span>${esc(numbers)}</span>` : '';
+      const codes = numbers && (group.size > 1 || unknownBase) ? `<span><span class="sr-only">Рейсы туда и обратно: </span>${esc(numbers)}</span>` : '';
       const comparison = similar
         ? codes + (!codes || sameNumbers ? '<span>Условия тарифа уточняются</span>' : '')
-        : (single ? '' : `<span>${esc(departure)}</span>`) + `<span>${esc(baggage)}</span>`;
+        : (codes || (single || unspecified(v) ? '' : `<span>${esc(departure)}</span>`)) + `<span>${esc(baggage)}</span>`;
       return `<article class="flight-option flight-option-compact" data-flight-index="${i}" data-flight-forward-time="${departurePeriod(v.forward)}" data-flight-backward-time="${departurePeriod(v.backward)}" data-flight-search="${esc([...(v.forward||[]),...(v.backward||[])].map(f=>[helpers.text(f.company),f.number,helpers.text(f.departure?.port),helpers.text(f.arrival?.port)].filter(Boolean).join(' ')).join(' '))}" data-flight-price="${total || ''}" data-flight-direct="${v.forward?.length === 1 && v.backward?.length === 1}" data-flight-baggage="${!!v.forward?.length && !!v.backward?.length && bags.every(n => Number(n) > 0)}"><label class="flight-choice-row"><input type="radio" name="flight-pair" value="${i}" ${String(i) === String(selected) ? 'checked' : ''}><span class="sr-only">Вариант ${i + 1}.</span>${routes}<div class="flight-price"><strong>${total ? money(total) : 'Цена уточняется'}</strong><small>весь тур за всех</small></div><div class="flight-comparison"><span data-flight-difference${compare?'':'="unknown"'}>${esc(difference)}</span>${comparison}</div></label><details><summary aria-label="Подробнее о варианте ${i + 1}: ${esc(bag)}. ${esc(carryOn)}"><span class="flight-allowances">${similar?`<span>${esc(baggage)}</span>`:''}<span>${esc(carryOn)}</span></span><span class="flight-details-label">Подробнее</span></summary><div class="flight-expanded">${legHTML(v.forward, 'Туда') + legHTML(v.backward, 'Обратно')}<p>Топливный сбор: ${fuelText({...o, flightChoiceId: String(i), total, pricePending: !total})}</p></div></details></article>`;
     }).join('')}</fieldset><button type="button" class="secondary flight-load-more" data-flight-load-more hidden></button>`;
   }
@@ -177,7 +183,22 @@ function bind(container, money = value => value.toLocaleString('ru-RU') + ' ₽'
     container.querySelector('[data-flight-show-results]').addEventListener('click',()=>{const panel=container.querySelector('.flight-filter-panel');panel.open=false;panel.querySelector('summary').focus({preventScroll:true});container.scrollTop=0;});
     loadMore.addEventListener('click',()=>{visibleLimit+=pageSize;update();const firstNew=[...list.querySelectorAll('.flight-option:not([hidden])')][visibleLimit-pageSize];firstNew?.querySelector('input')?.focus({preventScroll:true});firstNew?.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'nearest'});});
     selectedButton.addEventListener('click',()=>{const chosen=list.querySelector('input:checked');if(!chosen)return;const row=chosen.closest('.flight-option');if(row.dataset.flightMatch!=='true'){resetFilters();visibleLimit=pageSize;update();}if(row.hidden){const position=[...list.querySelectorAll('.flight-option[data-flight-match="true"]')].indexOf(row);visibleLimit=Math.max(visibleLimit,position+1);update();}chosen.focus({preventScroll:true});row.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'nearest'});});
-    container.addEventListener('change',event=>{if(event.target.name==='flight-pair'){const focused=event.target;update();focused.focus({preventScroll:true});}});
+    container.addEventListener('change',event=>{
+      const focused=event.target;
+      if(focused.name!=='flight-pair')return;
+      update();focused.focus({preventScroll:true});
+      // Changing the total can resize the sticky footer. Keep the chosen
+      // itinerary above it without scrolling the page or an inline picker.
+      if(container.id==='tour-flight-options')window.requestAnimationFrame?.(()=>{
+        const body=container.closest('#modal-body'),row=focused.closest('.flight-choice-row');
+        if(!body||!row||!focused.isConnected||!focused.checked)return;
+        const bounds=body.getBoundingClientRect(),box=row.getBoundingClientRect();
+        const bottom=Math.min(bounds.bottom,body.closest('dialog')?.querySelector('#modal-footer')?.getBoundingClientRect().top??bounds.bottom);
+        if(box.height>bottom-bounds.top)return;
+        if(box.bottom>bottom)body.scrollTop+=box.bottom-bottom+4;
+        else if(box.top<bounds.top)body.scrollTop-=bounds.top-box.top+4;
+      });
+    });
     container.querySelectorAll('[data-flight-filter],[data-flight-sort],[data-flight-time]').forEach(control=>control.addEventListener('change',()=>update(true)));
     if(changed)container.addEventListener('toggle',changed,true);update();
     return Object.freeze({snapshot:()=>({query:query.value,direct:container.querySelector('[data-flight-filter="direct"]').checked,baggage:container.querySelector('[data-flight-filter="baggage"]').checked,forward:container.querySelector('[data-flight-time="forward"]').value,backward:container.querySelector('[data-flight-time="backward"]').value,sort:container.querySelector('[data-flight-sort]').value,panel:container.querySelector('.flight-filter-panel').open,timePanel:container.querySelector('.flight-time-filters').open,limit:visibleLimit,expanded:rows.filter(row=>row.querySelector('details').open).map(row=>Number(row.dataset.flightIndex))})});

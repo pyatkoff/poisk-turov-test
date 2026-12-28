@@ -59,7 +59,7 @@
     if (value === 'без ручной клади') return 'Без ручной клади';
     return (field === 'baggage' ? 'Багаж: ' : 'Ручная кладь: ') + value;
   }
-  function route(segments, label, helpers, showCarrier) {
+  function route(segments, label, helpers, showCarrier, sharedTimeNotice) {
     const {esc, text} = helpers;
     if (!segments?.length) return `<div class="flight-compact-leg"><span>${label}</span><strong>Расписание уточняется</strong></div>`;
     const first = segments[0], last = segments.at(-1), d = first.departure || {}, a = last.arrival || {};
@@ -70,18 +70,21 @@
       ? `<span class="flight-arrival-next">${esc(a.time.slice(0,5))}<sup title="Прилёт на следующий день"> +1</sup></span>`
       : esc(a.time || '—');
     const times = placeholder ? 'Время уточняется' : esc(d.time || '—') + ' → ' + arrival;
-    return `<div class="flight-compact-leg"><div class="flight-leg-meta"><span class="flight-direction">${label}</span><span class="flight-route-date">${routeDates(d.date,a.date,esc)}</span><span class="flight-route-stops">${esc(stops)}</span></div><strong>${times}</strong><small class="flight-route-airports">${esc(text(d.port) || 'Аэропорт уточняется')} → ${esc(text(a.port) || 'Аэропорт уточняется')}</small>${connections.length?`<small class="flight-route-connection">${connections.length===1?'Пересадка':'Пересадки'}: ${esc(connections.join('; '))}</small>`:''}${showCarrier?`<small class="flight-route-carrier">${esc(carriersFor(segments, helpers) || 'Авиакомпания уточняется')}</small>`:''}</div>`;
+    return `<div class="flight-compact-leg"><div class="flight-leg-meta"><span class="flight-direction">${label}</span><span class="flight-route-date">${routeDates(d.date,a.date,esc)}</span><span class="flight-route-stops">${esc(stops)}</span></div>${sharedTimeNotice?'':`<strong>${times}</strong>`}<small class="flight-route-airports">${esc(text(d.port) || 'Аэропорт уточняется')} → ${esc(text(a.port) || 'Аэропорт уточняется')}</small>${connections.length?`<small class="flight-route-connection">${connections.length===1?'Пересадка':'Пересадки'}: ${esc(connections.join('; '))}</small>`:''}${showCarrier?`<small class="flight-route-carrier">${esc(carriersFor(segments, helpers) || 'Авиакомпания уточняется')}</small>`:''}</div>`;
   }
   // The picker and the selected summary share exactly the same route markup.
   function pairRoutes(pair, helpers) {
     const {esc} = helpers;
     const forwardCarriers=carriersFor(pair.forward,helpers),backwardCarriers=carriersFor(pair.backward,helpers);
     const sharedCarrier=forwardCarriers&&forwardCarriers===backwardCarriers;
-    return `<div class="flight-compact-routes">${route(pair.forward,'Туда',helpers,!sharedCarrier)}${route(pair.backward,'Обратно',helpers,!sharedCarrier)}${sharedCarrier?`<small class="flight-pair-carriers">${esc(forwardCarriers)}</small>`:''}</div>`;
+    const unknownBoth=hasPlaceholder(pair.forward)&&hasPlaceholder(pair.backward);
+    const notice=unknownBoth?'<strong class="flight-time-unknown">Время вылета туда и обратно уточняется</strong>':'';
+    return `<div class="flight-compact-routes">${notice}${route(pair.forward,'Туда',helpers,!sharedCarrier,unknownBoth)}${route(pair.backward,'Обратно',helpers,!sharedCarrier,unknownBoth)}${sharedCarrier?`<small class="flight-pair-carriers">${esc(forwardCarriers)}</small>`:''}</div>`;
   }
   function pairSummary(pair, helpers) {
     const {esc} = helpers;
-    return `<div class="chosen-flight-pair">${pairRoutes(pair, helpers)}<div class="chosen-flight-allowances"><span>${esc(allowanceLabel(pairAllowance(pair,'baggage'),'baggage'))}</span><span>${esc(allowanceLabel(pairAllowance(pair,'carryOn'),'carryOn'))}</span></div><p class="flight-demo-note">Время местное</p></div>`;
+    const awaiting=hasPlaceholder(pair.forward)&&hasPlaceholder(pair.backward);
+    return `<div class="chosen-flight-pair">${pairRoutes(pair, helpers)}<div class="chosen-flight-allowances"><span>${esc(allowanceLabel(pairAllowance(pair,'baggage'),'baggage'))}</span><span>${esc(allowanceLabel(pairAllowance(pair,'carryOn'),'carryOn'))}</span></div>${awaiting?'':'<p class="flight-demo-note">Время местное</p>'}</div>`;
   }
 
   // Compatibility entrypoints become usable after the UI owner is loaded.

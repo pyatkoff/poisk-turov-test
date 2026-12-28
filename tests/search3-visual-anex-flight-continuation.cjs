@@ -908,7 +908,9 @@ async function compactAnexScenario(width){
     assert([...d.querySelectorAll('[name="anex-package-choice"]')].every(el=>el.disabled),'consumed calculation cannot imply another selection is actionable');
    }else{
     await wait(()=>q('[data-action="anex-application-preview"]'));assert.match(q('#modal-body').textContent,/TEST ANEX PACKAGE 2 OUT/);
-    assert.match(q('#modal-body').textContent.replace(/\s/g,''),/135678,9/);click('[data-action="anex-application-preview"]');
+    assert.match(q('#modal-footer .footer-total>strong').textContent.replace(/\s/g,''),/^135678,9(?:0)?₽$/,'verified pair price remains visible in the fixed footer');
+    assert.doesNotMatch(q('#modal-body').textContent.replace(/\s/g,''),/135678,9/,'no repeated verified amount in the itinerary');
+    click('[data-action="anex-application-preview"]');
     const form=q('#prototype-lead-form');form.elements.phone.value='+79990000000';form.elements.phone.dispatchEvent(new w.Event('input',{bubbles:true}));form.elements.consent.checked=true;
     form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));assert.equal(form.dataset.checked,'1');
     assert.match(q('.lead-message').textContent,/Подтверждённая стоимость/);assert.match(q('.lead-message').textContent,/не отправлена/);

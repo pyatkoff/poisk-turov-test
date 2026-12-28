@@ -267,6 +267,21 @@ const output = collect(source);
   owner.render(distinct,'0',helpers);
   assert.deepEqual(ambiguous.variants.map(pair=>owner.priceDifferenceAvailable(ambiguous,pair)),[false,false,true]);
   assert.deepEqual(distinct.variants.map(pair=>owner.priceDifferenceAvailable(distinct,pair)),[true,true]);
+  // Egypt: the hotel package has no published times in either direction.
+  // Never label the higher total for a timed flight as an identified fee.
+  const blank=segment({number:'SU000',departure:{time:'00:00'},arrival:{time:'00:00'},baggage:0,carryOn:''});
+  const unscheduled=freeze(pair([blank],[blank],120000));
+  const unknownBase={tour:{price:120000},variants:[unscheduled,second]};
+  const unconfirmed=owner.render(unknownBase,'1',helpers);
+  assert.match(unconfirmed,/120000 ₽/);assert.match(unconfirmed,/133500.5 ₽/);
+  assert.doesNotMatch(unconfirmed,/Без доплаты|к туру|Вылет уточняется/);
+  assert.equal((unconfirmed.match(/Время вылета туда и обратно уточняется/g)||[]).length,1);
+  assert.match(unconfirmed,/EX 201 \/ EX 202/,'show the pair numbers instead of repeating its departure clock');
+  assert.equal(owner.priceDifferenceAvailable(unknownBase,second),false);
+  assert.equal(owner.priceDifferenceAvailable(distinct,second),true);
+  const overnightBase=variant('EX 104','EX 103',120000,{departure:{time:'00:00'}});
+  assert.match(compare(overnightBase,second)[1],/\+13500\.5 ₽ к туру/,'real midnight is not missing');
+  assert.match(compare(unscheduled,first,second)[2],/\+13500\.5 ₽ к туру/,'a known flight at base price restores the comparison');
   const incomplete=variant('EX201','EX202',130000,{arrival:{time:''}});
   const offer={tour:{price:120000},variants:[first,incomplete]};
   const html=owner.render(offer,'1',{...helpers,tourvisorFlightUncertain:(o,pair)=>o===offer&&pair===incomplete});
