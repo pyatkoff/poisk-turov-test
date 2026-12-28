@@ -112,8 +112,11 @@ function offerRowEntry(listing,commonNote){
  const unconfirmed=o.provider==='anex'&&unconfirmedAnexQuote?.(o);
  const actionLabel=unconfirmed?'Подробнее':chosen||data?.scenario==='snapshot'?'Смотреть тур':offerActionLabel(o);
  const roomText=roomLabel(o),roomValue=roomText==='Номер уточняется'?'уточняется':roomText;
- const meal=`<p>${icon('food')}${esc(displayMealLabel(o))}</p>`;
- const room=currentInventory.roomFirst?`<p><strong>${esc(roomText)}</strong></p>`:`<p>${namesRoom(roomValue)?'':'<span class="card-room-label">Номер</span> '}${esc(roomValue)}</p>`;
+ const conditions=()=>{
+  const meal=`<p>${icon('food')}${esc(displayMealLabel(o))}</p>`;
+  const room=currentInventory.roomFirst?`<p><strong>${esc(roomText)}</strong></p>`:`<p>${namesRoom(roomValue)?'':'<span class="card-room-label">Номер</span> '}${esc(roomValue)}</p>`;
+  return currentInventory.roomFirst?room+meal:meal+room;
+ };
  const status=retained?.note?` · ${esc(retained.note)}`:'';
  const operator=operatorLabel(o.operator);
  const flightDetails=()=>{
@@ -127,7 +130,7 @@ function offerRowEntry(listing,commonNote){
  const shared=currentInventory.sharedStay;
  const badge=chosen?`<span class="offer-selected" role="status">✓ Выбран${status}</span>`:'';
  const dates=()=>shared?'':`<div class="offer-departure"><strong>${dateText(o.day)} → ${dateText(o.returnDay)} · ${nightsText(o.nights)}</strong>${badge}</div>`;
- return {offerKey:o.key,markup:`<article class="offer grouped-offer${shared?' shared-stay':''}${unconfirmed?' unconfirmed':''}${chosen?' is-selected':''}" data-offer-key="${esc(o.key)}" aria-label="${operator?esc(operator)+', ':''}${esc(roomText)}, ${dateText(o.day)}${chosen?', выбранный тур':''}">${dates()}<div class="offer-conditions">${shared?badge:''}${currentInventory.roomFirst?room+meal:meal+room}</div>${flightDetails()}<div class="offer-price"><strong aria-label="${esc(priceText())}${retained?.expired?'':unknownInfantCharge(o)?' · доплата за младенца уточняется':' за всех туристов'}">${priceText()}</strong><button class="${unconfirmed||o.onlineCheckUnavailable?'secondary':'primary'}" data-action="offer" data-key="${esc(o.key)}" aria-label="${actionLabel}: ${esc(roomText)}, ${esc(displayMealLabel(o))}, ${dateText(o.day)}, ${operator?esc(operator)+', ':''}${priceText()}">${actionLabel} ${icon('arrow')}</button></div></article>`};
+ return {offerKey:o.key,markup:`<article class="offer grouped-offer${shared?' shared-stay':''}${unconfirmed?' unconfirmed':''}${chosen?' is-selected':''}" data-offer-key="${esc(o.key)}" aria-label="${operator?esc(operator)+', ':''}${esc(roomText)}, ${dateText(o.day)}${chosen?', выбранный тур':''}">${dates()}<div class="offer-conditions">${shared?badge:''}${conditions()}</div>${flightDetails()}<div class="offer-price"><strong aria-label="${esc(priceText())}${retained?.expired?'':unknownInfantCharge(o)?' · доплата за младенца уточняется':' за всех туристов'}">${priceText()}</strong><button class="${unconfirmed||o.onlineCheckUnavailable?'secondary':'primary'}" data-action="offer" data-key="${esc(o.key)}" aria-label="${actionLabel}: ${esc(roomText)}, ${esc(displayMealLabel(o))}, ${dateText(o.day)}, ${operator?esc(operator)+', ':''}${priceText()}">${actionLabel} ${icon('arrow')}</button></div></article>`};
 }
 function namesRoom(label){return /(?:^|\s)номер(?=$|[\s,.(])/iu.test(label);}
 function renderOfferList(reset=false,inventory=offerListInventory(),reuseRows=false){
