@@ -1,0 +1,50 @@
+name: PRICE isolated installed caption observation ordering replay
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-expiry-caption-observation-replay-v2-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '2a500d145e605af5c5dd1604eeaca684cfe092a1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: 1afb3b1389640cbaf074b107626cf331a4597657
+          persist-credentials: false
+      - name: Replay synthetic accepted post and newly selected earlier observation without network
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 1afb3b1389640cbaf074b107626cf331a4597657
+          cd tools/direct_demand/operations
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('test-telegram-anytour.php')
+          src=p.read_text();needle='    tg259TestOne($spec,$row,$o,$plan);'
+          assert src.count(needle)==1
+          extra='''    [$response,$after]=tg259TestAfter($spec,$row,$plan);
+              $prior=tg259Confirm($spec,$plan,$response,$after);
+              $nextNow=$row['now']+180;
+              $nextRow=array_replace($after,['now'=>$nextNow,'generatedAt'=>gmdate('Y-m-d\\TH:i:s\\Z',$nextNow)]);
+              $results=[];
+              foreach(['newer'=>60,'equal'=>240,'older'=>241] as $kind=>$age){
+                  $choice=tg259TestOffer($tv,$nextNow,210001.5);
+                  $choice['ageSecondsAtExport']=$age;
+                  $price=tg279Price($tv,$choice,$nextRow['generatedAt'],$nextNow);
+                  $difference=tg279Epoch($price['observed_at'])-tg279Epoch($prior['observed_at']);
+                  if(($kind==='equal'&&$difference!==0)||($kind==='older'&&$difference>=0)||($kind==='newer'&&$difference<=0))throw new LogicException('fixture_clock');
+                  try{$nextPlan=tg259Plan($spec,$nextRow,$choice,$prior);$results[$kind]=['decision'=>'allowed','observed_delta_seconds'=>$difference,'record_changed'=>$nextPlan['record_id']!==$prior['record_id']];}
+                  catch(RuntimeException $e){$results[$kind]=['decision'=>$e->getMessage(),'observed_delta_seconds'=>$difference];}
+              }
+              echo 'PRICE_INSTALLED_OBSERVATION_REPLAY '.json_encode(['hotel'=>$tv,'results'=>$results,'synthetic'=>true,'post_writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\\n";
+              if($results['newer']['decision']!=='allowed'||$results['equal']['decision']!=='tg259_not_newer'||$results['older']['decision']!=='tg259_not_newer')throw new LogicException('unexpected_guard');
+          '''
+          p.with_name('expiry-observation-order-replay.php').write_text(src.replace(needle,extra+needle))
+          PY
+          php -l expiry-observation-order-replay.php
+          php expiry-observation-order-replay.php
