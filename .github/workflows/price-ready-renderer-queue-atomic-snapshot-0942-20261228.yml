@@ -1,0 +1,141 @@
+name: PRICE READY publisher atomic cursor snapshot
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-ready-renderer-queue-atomic-snapshot-0942-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e3af67a3d6b6b257adce760892928f28df4ad56f'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read exact current READY generation and separate publisher preconditions
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function regular(string $p):array{$s=lstat($p);need(is_array($s)&&realpath($p)===$p&&!is_link($p)&&is_file($p),'file_identity');return $s;}
+          function digest(string $p):string{regular($p);return hash_file('sha256',$p);}
+          function small(string $p,int $max):?array{if(!is_file($p))return null;$s=regular($p);need($s['size']<=$max,'read_bound');$bytes=file_get_contents($p,false,null,0,$max+1);need(is_string($bytes)&&strlen($bytes)===$s['size'],'read_drift');return json_decode($bytes,true,64,JSON_THROW_ON_ERROR);}
+          // Shadow-only prototype. No I/O or production caller.
+          function jdRaw(array $v):string{return json_encode($v,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";}
+          function jdNeed(bool $ok):void{if(!$ok)throw new RuntimeException('journal_delta_invalid');}
+          function jdDiff(mixed $a,mixed $b):?array{
+              if($a===$b)return null;
+              if(!is_array($a)||!is_array($b))return ['v',$b];
+              $remove=[];$changes=[];$keys=[];
+              foreach($a as $k=>$v){if(!array_key_exists($k,$b))$remove[]=$k;else $keys[]=$k;}
+              foreach($b as $k=>$v){
+                  if(!array_key_exists($k,$a)){$keys[]=$k;$changes[]=[$k,['v',$v]];}
+                  elseif(($p=jdDiff($a[$k],$v))!==null)$changes[]=[$k,$p];
+              }
+              $order=$keys===array_keys($b)?null:array_keys($b);
+              return ['a',$remove,$changes,$order];
+          }
+          function jdApply(mixed $a,?array $p,int $depth=0):mixed{
+              jdNeed($depth<128);
+              if($p===null)return $a;
+              if(($p[0]??null)==='v'){jdNeed(count($p)===2&&array_key_exists(1,$p));return $p[1];}
+              jdNeed(($p[0]??null)==='a'&&count($p)===4&&is_array($a)&&is_array($p[1])&&is_array($p[2])&&($p[3]===null||is_array($p[3])));
+              foreach($p[1] as $k){jdNeed((is_int($k)||is_string($k))&&array_key_exists($k,$a));unset($a[$k]);}
+              $seen=[];
+              foreach($p[2] as $kv){jdNeed(is_array($kv)&&count($kv)===2&&(is_int($kv[0])||is_string($kv[0]))&&is_array($kv[1]));[$k,$v]=$kv;jdNeed(!isset($seen[$k]));$seen[$k]=true;$a[$k]=jdApply($a[$k]??null,$v,$depth+1);}
+              if($p[3]!==null){$o=[];foreach($p[3] as $k){jdNeed((is_int($k)||is_string($k))&&array_key_exists($k,$a)&&!array_key_exists($k,$o));$o[$k]=$a[$k];}jdNeed(count($o)===count($a));$a=$o;}
+              return $a;
+          }
+          function jdEncode(string $prev,string $next):string{
+              jdNeed(strlen($prev)<=5000000&&strlen($next)<=5000000&&str_ends_with($prev,"\n")&&str_ends_with($next,"\n"));
+              $a=json_decode($prev,true,128,JSON_THROW_ON_ERROR);$b=json_decode($next,true,128,JSON_THROW_ON_ERROR);
+              jdNeed(is_array($a)&&is_array($b)&&($a['schema']??null)===1&&($b['schema']??null)===1);
+              $p=jdDiff($a,$b);$raw=jdRaw(['schema'=>2,'kind'=>'delta','prev'=>hash('sha256',$prev),'next'=>hash('sha256',$next),'patch'=>$p]);
+              // Never emit any non-identical reconstruction. Legacy full checkpoint is fallback.
+              return strlen($raw)<strlen($next)&&jdRaw(jdApply($a,$p))===$next?$raw:$next;
+          }
+          function jdDecode(string $prev,string $raw):string{
+              jdNeed(strlen($prev)<=5000000&&strlen($raw)<=5000000&&str_ends_with($prev,"\n")&&str_ends_with($raw,"\n"));
+              $d=json_decode($raw,true,128,JSON_THROW_ON_ERROR);jdNeed(is_array($d));
+              if(($d['schema']??null)===1)return $raw;
+              jdNeed(array_keys($d)===['schema','kind','prev','next','patch']&&$d['schema']===2&&$d['kind']==='delta'&&is_string($d['prev'])&&is_string($d['next'])&&hash_equals(hash('sha256',$prev),$d['prev'])&&($d['patch']===null||is_array($d['patch'])));
+              $a=json_decode($prev,true,128,JSON_THROW_ON_ERROR);jdNeed(is_array($a)&&($a['schema']??null)===1);
+              $out=jdRaw(jdApply($a,$d['patch']));jdNeed(hash_equals(hash('sha256',$out),$d['next']));return $out;
+          }
+          try{
+            $base='/var/www/anytoour/data';$data=$base.'/www/anytoour.ru/data';$app=$base.'/www/app.anytoour.ru';$home=$base.'/hotel-price-monitor';$code=$home.'/native-ready-writer';
+            $pins=['hook'=>[$data.'/monitor-price-hook.php','ecec61ce2ebdb6dec34e2e77de0f1cd6dd2556ff8b66f56df23b9e103d3e383c'],'renderer'=>[$app.'/services/HotelOfferFeed.php','f598f1066b7665e38b9aceae0a12b947035e0db3da45490d6d07969d18ac266e'],'rewrite'=>[$app.'/feed/.htaccess','35701adf209d24a330a2691e2c68898b0cad87b7308894b16d1519bbd57c14c6'],'endpoint'=>[$app.'/feed/hotel-offers.php','4f299d0f633546daf44769ddd2019a518aab98fac6276f0a5962fa0a5cf91fa5'],'writer'=>[$code.'/native_ready_writer.py','742b621d78fba8860fb178a27eb10623d2e46159b14763e0fe0c8230240ca461'],'relay'=>[$code.'/price_ready_relay.py','f20bba0d2a0e846908b172a4f29cdb9ecf20f3271409d2602b8e451e64cb0e51'],'clock'=>[$home.'/ready-verifier-clock.php','52005178c2133d54cc97737efa07e0986fccb65eb7fe3457d67ae6466a9c9bdf'],'app_authority'=>[$code.'/native_ready_app.py','601321660a00386c46b423b5bd24c1485061dc07737ad59ef3ef7c2e1b9f56ff']];
+            $actual=[];foreach($pins as $name=>[$p,$sha]){$actual[$name]=digest($p);need($actual[$name]===$sha,'pin_'.$name);}
+            $writer=small($home.'/ready-writer-clock-last.json',8192);$verifier=small($home.'/ready-verifier-clock-last.json',8192);$collection=small($home.'/last-collection.json',524288);
+            $writer=array_intersect_key($writer??[],array_flip(['state','reason','hook_error','hook_exit','started_at','finished_at','bundle','scanned_pairs','generation','receipt','record_marks_sha256','offered','held','unread','result_status','primary_waiting','additional_waiting','xml_exact','telegram_existing','telegram_same_terms','telegram_new_pending','additional_registered','supplier_calls','new_posts','site_writes','max_post_writes']));
+            $verifier=array_intersect_key($verifier??[],array_flip(['state','started_at','finished_at','bundle','exit_code','checked','verified_count','primary_pending','additional_pending','supplier_calls','post_writes']));
+            $lastCollection=array_intersect_key($collection??[],array_flip(['state','started_at','finished_at','exit']));$lastCollection['counts']=array_intersect_key($collection['result']??[],array_flip(['processed','logical_processed','failed','partial','observations_written']));
+            // The producer atomically renames the prepared cursor. Read the immutable opened inode,
+            // verify its content hash, and label its position versus the append-only journal.
+            // No lock or writer wait; an older complete checkpoint is not a terminal receipt.
+            $journal=$base.'/channel-post-operations/monitor-price-after-collection-v1.jsonl';$js=regular($journal);$cache=$journal.'.prepared-v1.json';$cs=regular($cache);$f=fopen($cache,'rb');need(is_resource($f),'cache_open');$fs=fstat($f);need(is_array($fs)&&$fs['ino']===$cs['ino']&&$fs['dev']===$cs['dev']&&$fs['size']<=16000000,'cache_replaced_before_open');$cacheRaw=stream_get_contents($f,16000001);$after=fstat($f);fclose($f);need(is_array($after)&&$after['size']===$fs['size']&&$after['ino']===$fs['ino']&&$after['dev']===$fs['dev']&&is_string($cacheRaw)&&strlen($cacheRaw)===$fs['size']&&substr($cacheRaw,64,1)==="\n"&&hash('sha256',substr($cacheRaw,65))===substr($cacheRaw,0,64),'cache_integrity');$cacheJson=json_decode(substr($cacheRaw,65),true,128,JSON_THROW_ON_ERROR);$cursor=$cacheJson['cursor']??[];need(($cacheJson['schema']??null)===2&&($cacheJson['bundle_sha256']??null)===$pins['hook'][1]&&is_array($cursor['last']??null)&&is_int($cursor['bytes']??null)&&is_int($cursor['lines']??null)&&($cursor['trailingBlankLines']??null)===0,'cache_identity');$j=$cursor['last'];$c=$j['ready_cycle']??[];$jnow=regular($journal);need($jnow['dev']===$js['dev']&&$jnow['ino']===$js['ino']&&$jnow['size']>=$cursor['bytes'],'journal_identity_or_rollback');
+            $jproof=['snapshot_kind'=>'atomic_checkpoint','state'=>$c['state']??'unknown','journal_bytes'=>$jnow['size'],'cache_bytes'=>$cursor['bytes'],'cache_lag_bytes'=>$jnow['size']-$cursor['bytes'],'cache_lines'=>$cursor['lines'],'cache_pin'=>$cacheJson['pin']??null,'cache_sha256'=>hash('sha256',$cacheRaw),'receipt_sha256'=>$c['receipt']['receipt_sha256']??null,'finished_at'=>$c['finished_at']??null,'pending'=>isset($j['pending']),'feed_batch'=>isset($j['feed_batch']),'xml_pending'=>isset($j['xml_pending']),'telegram_pending'=>count($j['telegram_pending']??[]),'telegram_verify'=>count($j['telegram_verify']??[]),'additional_pending'=>count($j['telegram_ads']['pending']??[])];
+                // No raw post body, credentials, URLs or provider response are returned.
+                foreach(['ready_cycle','ready_cycle_previous'] as $name){$cy=$j[$name]??[];$jproof[$name]=['state'=>$cy['state']??null,'finished_at'=>$cy['finished_at']??null,'receipt'=>array_intersect_key($cy['receipt']??[],array_flip(['source_epoch','started_at','deadline','admit_until','generation','receipt_sha256']))];}
+                $jproof['retry_until']=$j['telegram_retry_until']??null;$jproof['telegram_waiting']=count($j['telegram_waiting_ids']??[]);$jproof['additional_waiting']=count($j['telegram_ads']['waiting']??[]);$jproof['checked_last_10min']=count(array_filter($j['telegram_checked']??[],static fn($t)=>is_int($t)&&$t>=time()-600));
+                $cut=strtotime('2026-12-28T05:40:35Z');$primary=0;$primaryKnown=0;$primaryTotal=0;foreach($j['telegram_confirmed']??[] as $m){++$primaryTotal;$t=$m['at']??null;if(is_string($t)&&($ts=strtotime($t))!==false){++$primaryKnown;if($ts>=$cut)++$primary;}}
+                $additional=0;$additionalKnown=0;$additionalTotal=0;foreach($j['telegram_ads']['confirmed']??[] as $m){++$additionalTotal;$t=$m['at']??null;if(is_int($t)&&$t>=1000000000000){++$additionalKnown;if(intdiv($t,1000)>=$cut)++$additional;}}
+                $jproof['confirmed_since_install']=['cutoff'=>gmdate('c',$cut),'primary_latest_distinct'=>$primary,'primary_total'=>$primaryTotal,'primary_known_timestamp'=>$primaryKnown,'additional_latest_distinct_with_known_edit_timestamp'=>$additional,'additional_total'=>$additionalTotal,'additional_known_edit_timestamp'=>$additionalKnown];
+                $free=disk_free_space($base);$total=disk_total_space($base);$jproof['disk']=['free_bytes'=>$free===false?null:(int)$free,'total_bytes'=>$total===false?null:(int)$total];
+                $sample=json_encode($j,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";$packed=function_exists('gzencode')?gzencode($sample,1):false;$jproof['checkpoint_compression_sample']=['raw_bytes'=>strlen($sample),'gzip_level1_bytes'=>is_string($packed)?strlen($packed):null,'roundtrip_exact'=>is_string($packed)&&gzdecode($packed)===$sample];unset($sample,$packed);
+                // Bounded read-only tail: compare marks across complete checkpoints.
+                $tail=['state'=>'not_applicable'];$vf=isset($verifier['started_at'])?strtotime($verifier['started_at']):false;$vt=isset($verifier['finished_at'])?strtotime($verifier['finished_at']):false;
+                if(($verifier['state']??null)==='verified'&&($verifier['bundle']??null)===$pins['hook'][1]&&$vf!==false&&$vt!==false&&$vf<=$vt){
+                  $h=null;try{$h=fopen($journal,'rb');need(is_resource($h),'tail_open');$st=fstat($h);need(is_array($st)&&$st['ino']===$jnow['ino']&&$st['dev']===$jnow['dev']&&$st['size']>=$cursor['bytes'],'tail_inode');$start=max(0,$cursor['bytes']-50331648);need(fseek($h,$start)===0,'tail_seek');if($start>0){$skip=fgets($h,5000001);need(is_string($skip)&&str_ends_with($skip,"\n"),'tail_partial');}
+                  $prev=null;$rows=0;$groups=0;$grouped=0;$changes=0;$maxBatch=0;
+                  while(ftell($h)<$cursor['bytes']&&$rows<24){$raw=fgets($h,5000001);need(is_string($raw)&&str_ends_with($raw,"\n")&&ftell($h)<=$cursor['bytes'],'tail_line');$row=json_decode($raw,true,128,JSON_THROW_ON_ERROR);$now=[];$batch=0;foreach($row['telegram_confirmed']??[] as $id=>$mark){$idAt=$mark['at']??null;$rid=$mark['record_id']??null;if(!is_string($idAt)||!is_string($rid))continue;$now[$id]=$rid.'|'.$idAt;$t=strtotime($idAt);if($prev!==null&&($prev[$id]??null)!==$now[$id]&&$t!==false&&$t>=$vf&&$t<=$vt&&!isset($row['telegram_pending'][$id]))++$batch;}
+                  if($batch>0){++$groups;$changes+=$batch;$maxBatch=max($maxBatch,$batch);if($batch>=2)++$grouped;}$prev=$now;++$rows;unset($row,$raw);}
+                  $tail=['state'=>'sampled','rows'=>$rows,'sample_bytes'=>ftell($h)-$start,'reached_cursor'=>ftell($h)===$cursor['bytes'],'primary_changes_in_verifier_window'=>$changes,'checkpoints_with_primary_changes'=>$groups,'multi_confirmation_checkpoints'=>$grouped,'max_primary_confirmations_per_checkpoint'=>$maxBatch];
+                  }catch(Throwable $e){$tail=['state'=>'sample_unavailable'];}finally{if(is_resource($h))fclose($h);}
+                }$jproof['verifier_checkpoint_sample']=$tail;
+                // Shadow-only reversible encoding measured in memory. Journal is not modified.
+                $ds=['state'=>'sample_unavailable'];$h=null;
+                try{$h=fopen($journal,'rb');need(is_resource($h),'delta_tail_open');$st=fstat($h);need(is_array($st)&&$st['ino']===$jnow['ino']&&$st['dev']===$jnow['dev']&&$st['size']>=$cursor['bytes'],'delta_tail_inode');$start=max(0,$cursor['bytes']-50331648);need(fseek($h,$start)===0,'delta_tail_seek');if($start>0){$skip=fgets($h,5000001);need(is_string($skip)&&str_ends_with($skip,"\n"),'delta_tail_partial');}
+                $prevRaw=null;$rows=0;$deltas=0;$full=0;$encoded=0;$anchor=0;$t0=hrtime(true);
+                while(ftell($h)<$cursor['bytes']&&$rows<24){
+                    $raw=fgets($h,5000001);need(is_string($raw)&&str_ends_with($raw,"\n")&&ftell($h)<=$cursor['bytes'],'delta_tail_line');
+                    if($prevRaw===null){$anchor=strlen($raw);}else{$compact=jdEncode($prevRaw,$raw);need(jdDecode($prevRaw,$compact)===$raw,'delta_neq');$full+=strlen($raw);$encoded+=strlen($compact);if($compact!==$raw)++$deltas;unset($compact);}
+                    $prevRaw=$raw;++$rows;
+                }
+                $ds=['state'=>'sampled','rows'=>$rows,'delta_rows'=>$deltas,'full_bytes_without_anchor'=>$full,'encoded_bytes_without_anchor'=>$encoded,'anchor_bytes'=>$anchor,'roundtrip_exact'=>true,'reached_cursor'=>ftell($h)===$cursor['bytes'],'elapsed_ms'=>(int)round((hrtime(true)-$t0)/1000000)];
+                }catch(Throwable $e){$ds=['state'=>'sample_unavailable'];}finally{if(is_resource($h))fclose($h);unset($prevRaw,$raw,$compact);}
+                $jproof['delta_shadow_sample']=$ds;
+                $childCounts=[];$seen=0;foreach($j['telegram_pending']??[] as $tv=>$pn){if(++$seen>32)break;$op=$pn['operation']??'';if(!is_string($op)||preg_match('/\Acommercial-monitor-price-h[1-9][0-9]*-[a-f0-9]{64}\z/D',$op)!==1){$k='invalid_operation';}else{
+                    $childPath=$base.'/channel-post-operations/'.$op.'/receipt.jsonl';
+                    if(!is_file($childPath))$k='missing_child';else{try{$ss=regular($childPath);need($ss['size']<=1048576,'child_bound');$bytes=file_get_contents($childPath,false,null,0,1048577);need(is_string($bytes)&&strlen($bytes)===$ss['size']&&str_ends_with($bytes,"\n"),'child_tail');$end=substr($bytes,0,-1);$off=strrpos($end,"\n");$saved=json_decode($off===false?$end:substr($end,$off+1),true,64,JSON_THROW_ON_ERROR);$post=array_values($saved['posts']??[])[0]??[];$rec=$post['receipt']??[];
+                    if(($saved['operation']??null)!==$op||($saved['manifest_hash']??null)!==($pn['manifest_hash']??null))$k='identity_changed';elseif(($saved['complete']??false)!==true)$k='incomplete_child';elseif(count($saved['posts']??[])!==1||($post['state']??null)!=='confirmed'||($rec['platform']??null)!=='telegram'||($rec['body_photo_button_verified']??null)!==true||($rec['existing_message_reused']??null)!==true||($rec['text_sha256']??null)!==($pn['plan']['target']??null))$k='receipt_mismatch';elseif(($rec['monitor_price']['record_id']??null)!==($pn['mark']['record_id']??null)||($rec['previous_version_id']??null)!==($pn['plan']['version_id']??null)||($rec['publication_id']??null)!==($pn['plan']['publication_id']??null)||($rec['message_id']??null)!==($pn['plan']['mid']??null)||($rec['post_url']??null)!==($pn['plan']['url']??null))$k='version_or_binding_mismatch';else{$ticket=$j['telegram_verify'][$tv]??null;$pin=hash('sha256',json_encode([$pn,$saved],JSON_THROW_ON_ERROR));$k=isset($ticket['pin'])&&!hash_equals($ticket['pin'],$pin)?'ticket_hash_mismatch':'complete_binding_exact';}
+                    }catch(Throwable $e){$k='child_unreadable';}}}$childCounts[$k]=($childCounts[$k]??0)+1;}$jproof['primary_pending_child_evidence']=$childCounts;$jproof['primary_pending_checked_bound']=$seen;
+            // Child evidence is observed read-only after the exact atomic checkpoint; no replay.
+            exec('/usr/bin/env LC_ALL=C crontab -l 2>/dev/null',$cron,$rc);need($rc===0,'cron');$clocks=[];foreach(['timer.lock','ready-verifier-clock.lock','ready-writer-clock.lock'] as $name){$p=$home.'/'.$name;regular($p);$l=fopen($p,'rb');need(is_resource($l),'lock_read');$idle=flock($l,LOCK_SH|LOCK_NB);$clocks[$name]=$idle?'idle':'busy';if($idle)flock($l,LOCK_UN);fclose($l);}
+            $others=[];foreach(['timer'=>$data.'/hotel-price-timer-v1.php','reader'=>$base.'/hotel-price-minima-v2/hotel-price-minima-reader-v2.php','minima_marker'=>$base.'/hotel-price-minima-v2/.installed.json','ready'=>$data.'/hotel-offers-ready-v2.php','ready_mass'=>$data.'/hotel-offers-ready-v2-read.php','ready_single'=>$data.'/hotel-offers-ready-single-read-v1.php'] as $k=>$p)$others[$k]=digest($p);
+            echo 'PRICE_RENDERER_QUEUE_ATOMIC_SNAPSHOT '.json_encode(['at'=>gmdate('c'),'pins'=>$actual,'other_pins'=>$others,'cron_sha256'=>hash('sha256',implode("\n",$cron)."\n"),'cron_count'=>count($cron),'clocks'=>$clocks,'writer'=>$writer,'verifier'=>$verifier,'collector'=>$lastCollection,'journal'=>$jproof,'post_writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,'PRICE_RENDERER_PREFLIGHT_REFUSED '.(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'read_failed')."\n");exit(2);}
+          PHP
