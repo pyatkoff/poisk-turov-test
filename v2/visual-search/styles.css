@@ -1586,6 +1586,11 @@ dialog.hotel-details-dialog #modal-footer{display:grid;grid-template-columns:min
  .offers-dialog .selection-steps{grid-template-columns:1.6fr 1fr .85fr}
  .offers-dialog .offer-list-toolbar:has(#offer-sort-label:not([hidden])){grid-column:1/-1}
 }
+@media(max-width:359px){
+ .offers-dialog .selection-steps{grid-template-columns:1.35fr 1.08fr .9fr}
+ .offers-dialog .selection-steps li{display:flex;gap:4px;overflow-wrap:anywhere}
+ .offers-dialog .selection-steps li>span{margin-right:0}
+}
 @media(min-width:761px){
  .offers-dialog .offer-list-context{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px}
  .offers-dialog .offer-list-context>span{margin:0}

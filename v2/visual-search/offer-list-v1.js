@@ -12,8 +12,11 @@ function offerRefinementLabel(field,value){return field==='departure'?dateText(v
 // Both controls use the same local refinement and intersect the other filters.
 function renderOfferMealChoices(all){
  const node=$('#offer-meal-choices'),{values,counts}=currentRefinementInventory.get('meal');
+ // An exact stay can include different meal plans from different operators.
+ // This is a list filter only. It never implies an upgrade of the same tour.
  const show=values.length===2&&values.every(value=>value&&!/уточняется/i.test(offerRefinementLabel('meal',value)))
-  &&(!offerView.meal||values.includes(offerView.meal))&&all.some(row=>row.alternativeMeal);
+  &&offerRefinementLabel('meal',values[0])!==offerRefinementLabel('meal',values[1])
+  &&(!offerView.meal||values.includes(offerView.meal))&&(currentInventory.expandedStay||all.some(row=>row.alternativeMeal));
  node.hidden=!show;
  node.innerHTML=show?['',...values].map(value=>{
   const label=value?offerRefinementLabel('meal',value):'Все',count=counts.get(value)||0;
@@ -144,8 +147,8 @@ function renderOfferList(reset=false,inventory=offerListInventory(),reuseRows=fa
   &&all.every(o=>o.day===first.day&&o.returnDay===first.returnDay&&o.nights===first.nights
    &&o.search?.from===o.day&&o.search.to===o.day&&o.search.minNights===o.nights&&o.search.maxNights===o.nights);
  // Compare rooms first only when the itinerary and meal match across every page.
- inventory.roomFirst=inventory.sharedStay&&all.some(o=>o.provider==='anex'&&o.raw?.anexKind==='concrete')
-  &&all.every(o=>o.meal===first.meal)&&all.some(o=>o.room!==first.room);
+ inventory.expandedStay=inventory.sharedStay&&all.some(o=>o.provider==='anex'&&o.raw?.anexKind==='concrete');
+ inventory.roomFirst=inventory.expandedStay&&all.every(o=>o.meal===first.meal)&&all.some(o=>o.room!==first.room);
  const stay=()=>inventory.sharedStay
   ?`${dateText(first.day)} → ${dateText(first.returnDay)} · ${nightsText(first.nights)}`
   :`${offerSearchContext()} · ${durationText()}`;

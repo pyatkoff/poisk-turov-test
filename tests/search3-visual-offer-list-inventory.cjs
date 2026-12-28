@@ -236,6 +236,21 @@ function render(code,all,view,shortlist=false,reset=false,mount=false,precompute
  assert.match(firstPage,/Цена требует проверки/);
  assert.match(compare.get('#offer-price-note').text,/^Цены за двоих/);
  assert.doesNotMatch(read(expanded.map((o,i)=>i===5?{...o,meal:'AI'}:o)).get('#all-offers-list').html,/<strong>Deluxe/);
+ // Happy Life Village on 3 February. The 3 all-inclusive options were
+ // Tourvisor offers on later pages, outside the 18 concrete ANEX options.
+ const mixedPlans=Array.from({length:24},(_,i)=>({...expanded[i%6],key:'mix-'+i,
+  ...(i>=18?{provider:'tourvisor',raw:{}}:{}),meal:i>=21?'Всё включено':'Полупансион'}));
+ const plans=items=>read(items).get('#offer-meal-choices');
+ assert.match(plans(mixedPlans).html,/Полупансион <span>21<\/span>/);
+ assert.match(plans(mixedPlans).html,/Всё включено <span>3<\/span>/);
+ assert.match(read(mixedPlans).get('#offer-price-note').text,/^Цены за двоих/);
+ const onlyAI=new Map(render(source,mixedPlans,{...baseView(),meal:'Всё включено'},false,false,true).snapshot.dom);
+ assert.equal((onlyAI.get('#all-offers-list').html.match(/data-offer-key="mix-/g)||[]).length,3);
+ assert.doesNotMatch(onlyAI.get('#all-offers-list').html,/Полупансион/);
+ for(const patch of [{meal:'Питание уточняется'},{meal:'Завтраки'},{nights:8}]){
+  assert(plans(mixedPlans.map((o,i)=>i===23?{...o,...patch}:o)).hidden);
+ }
+ assert(plans(mixedPlans.map(o=>({...o,raw:{}}))).hidden);
  const shared=read(rows),markup=shared.get('#all-offers-list').html;
  assert.match(shared.get('.offer-list-context p').text,/2027-02-06 → 2027-02-13 · 7/);
  assert.equal((markup.match(/class="offer grouped-offer shared-stay/g)||[]).length,4);
