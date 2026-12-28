@@ -136,7 +136,7 @@ function approvedPriceOriginRegressions(){
 approvedPriceOriginRegressions();
 modalViewportRegressions();
 function searchDeliveryPresentationRegressions(){
- const app=source('visual-search/app.js'),start=app.indexOf('function renderSearchStatus(items,total){'),end=app.indexOf('\nfunction prepareSearchRun(',start);
+ const app=source('visual-search/app.js'),start=app.indexOf('function profileCheckControl(r,count){'),end=app.indexOf('\nfunction prepareSearchRun(',start);
  assert(start>0&&end>start,'one current search status owner');
  const rootsStart=app.indexOf('const generatedRootBindings='),rootsEnd=app.indexOf('function appendGeneratedRoots(',rootsStart);
  assert(rootsStart>0&&rootsEnd>rootsStart,'one generated root painter');
