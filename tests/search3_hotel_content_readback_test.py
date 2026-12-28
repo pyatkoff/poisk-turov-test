@@ -34,17 +34,19 @@ class ContentReadbackTest(unittest.TestCase):
         self.assertEqual(result["rows"][0]["anytourHotelId"], 901)
         self.assertEqual(result["rows"][0]["saved"]["imageReferenceCount"], 2)
 
-    def test_regional_cover_does_not_count_as_hotel_media(self):
+    def test_regional_thumbnail_does_not_count_as_hotel_content(self):
         saved, own = fixtures()
-        region = 'https://STATIC.tourvisor.ru/hotel_pics/reg-400/11.jpg?size=400'
-        saved['items'][0].update(primaryImage=region, images=[region])
-        own['items'][0].update(primaryImage=region, images=[region, 'https://fixture.invalid/a.jpg'])
-        row = self.result(saved, own)['rows'][0]
-        self.assertFalse(row['saved']['imageReferencesPresent'])
-        self.assertFalse(row['canonical']['primaryImagePresent'])
-        self.assertEqual(row['canonical']['imageReferenceCount'], 1)
-        self.assertTrue(row['saved']['regionalPlaceholderPresent'])
-        self.assertFalse(self.result()['rows'][0]['saved']['regionalPlaceholderPresent'])
+        region = "https://static.tourvisor.ru/hotel_pics/reg-400/11.jpg"
+        photo = "https://static.tourvisor.ru/hotel_pics/verybig/11.jpg"
+        saved["items"][0].update(primaryImage=region, images=[region])
+        own["items"][1].update(primaryImage=region, images=[region, photo, photo])
+        first, second = self.result(saved, own)["rows"]
+        self.assertEqual(first["reasons"]["images"], "saved_content_missing_requires_source_review")
+        self.assertFalse(first["saved"]["imageReferencesPresent"])
+        self.assertEqual(first["saved"]["regionalPlaceholderCount"], 1)
+        self.assertFalse(second["canonical"]["primaryImagePresent"])
+        self.assertEqual(second["canonical"]["imageReferenceCount"], 1)
+        self.assertEqual(second["reasons"]["images"], "canonical_present_check_display")
 
     def test_existing_own_content_is_preserved_not_compared_as_equality(self):
         saved, own = fixtures()

@@ -131,6 +131,13 @@ async function adapterAcceptance(){
  Object.defineProperty(w.document,'currentScript',{configurable:true,value:null});await lookupBeforeOffersAcceptance(configScript);entry.window.close();
  for(const file of ['runtime-v3.js','search3-canonical-profiles-v1.js','prototype-search/data.js'])w.eval(fs.readFileSync(path.join(sourceRoot,file),'utf8'));
  const data=w.AnyTourPrototypeData,raw={...structuredClone(profile),anytourHotelId:501,tours:[structuredClone(tour)]};
+ const resort='https://static.tourvisor.ru/hotel_pics/reg-400/6.jpg';
+ const real='https://static.tourvisor.ru/hotel_pics/verybig/6.jpg';
+ const legacy={...raw,primaryImage:resort,images:[{url:resort+'?v=1'}]};
+ assert.equal(data.project([legacy],trip)[0].photos.length,0,'regional thumbnails never label a hotel');
+ const mixed=data.project([{...legacy,images:[...legacy.images,{src:real},real]}],trip)[0];
+ assert.deepEqual([...mixed.photos],[real],'the first real image becomes the cover');
+ assert.equal(legacy.primaryImage,resort,'presentation leaves the source untouched');
  const before=data.project([raw],trip)[0],rawBefore=JSON.stringify(raw),offerBefore=JSON.stringify(before.offers),calls=[];
  let reply=original,release;
  w.fetch=async(url,options)=>{const u=new URL(url,w.location.href);assert.equal(u.pathname,reader);assert.deepEqual(u.searchParams.getAll('oldLocalHotelIds[]'),['501']);assert.equal(options.cache,'no-store');calls.push(url);if(release)await release.promise;return new Response(JSON.stringify(reply),{status:200});};

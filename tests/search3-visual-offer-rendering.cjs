@@ -4,7 +4,11 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),crypto=require('node:crypto');
 const source=fs.readFileSync(path.resolve(__dirname,'../v2/visual-search/app.js'),'utf8');
 function offerOwner(source){const start=source.indexOf('function offerSelectionHint('),end=source.indexOf('function openFlightPicker(',start);assert(start>=0&&end>start);return source.slice(start,end);}
-function owner(source){const start=source.indexOf('function terminalOfferQuote('),end=source.indexOf('function offerQuoteFailure(',start);assert(start>=0&&end>start);return (source.match(/^const unknownInfantCharge=.*$/m)?.[0]||'')+'\n'+source.slice(start,end)+offerOwner(source);}
+function contactLabels(source){
+ const start=source.indexOf('function messengerContactOnly('),end=source.indexOf('function messengerReviewFixture(',start);
+ return start>=0&&end>start?source.slice(start,end):'';
+}
+function owner(source){const start=source.indexOf('function terminalOfferQuote('),end=source.indexOf('function offerQuoteFailure(',start);assert(start>=0&&end>start);return (source.match(/^const unknownInfantCharge=.*$/m)?.[0]||'')+'\n'+source.slice(start,end)+contactLabels(source)+offerOwner(source);}
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const moneyFormat=new Intl.NumberFormat('ru-RU',{minimumFractionDigits:1});
 {
@@ -14,6 +18,10 @@ const moneyFormat=new Intl.NumberFormat('ru-RU',{minimumFractionDigits:1});
  vm.runInContext(source.match(/^const unknownInfantCharge=.*$/m)[0]+'\n'+status+footer,scope);
  const listing={provider:'anex',adults:2,ages:[1],total:121000,raw:{infantCharge:{status:'unknown'}}};
  const preview=scope.offerDetailFooterHTML(listing,'',scope.selectedPriceStatus(listing));
+ const group={...listing,raw:{...listing.raw,anexKind:'group_minimum'}};
+ assert.match(scope.offerDetailFooterHTML(group,'',scope.selectedPriceStatus(group)),/Цена из поиска<\/span><strong>от 121000 ₽/);
+ assert.equal(scope.listingPriceText({...group,provider:'tourvisor'}),'121000 ₽');
+ assert.equal(scope.listingPriceText({...group,raw:{anexKind:'concrete'}}),'121000 ₽');
  assert.match(preview,/Цена из поиска<\/span><strong>121000 ₽/);
  assert.match(preview,/Доплата за младенца уточняется/);assert.doesNotMatch(preview,/за всех/i);
  const verified=scope.offerDetailFooterHTML({total:157594},'','Подтверждённая цена');
@@ -24,10 +32,11 @@ function observe(source,s){
   loading:!!(s.flags&1),flightsLoading:!!(s.flags&2),quoteError:s.flags&4?'Ошибка<&':'',pricePending:!!(s.flags&8),
   tour:s.flags&16?{price:133500.5}:null,variants:s.flags&32?[{id:'pair'}]:[],flightChoiceId:s.flags&32?'0':'',
   quoteErrorTerminal:!!(s.flags&64),quoteErrorCode:s.flags&128?'offer_expired':'',flightsError:s.flags&256?'flight error':'',raw:{anexKind:s.group?'group_minimum':'concrete',...(s.session?{anexSessionCurrent:true}:{})}};
+ if(s.viewOnly)o.onlineCheckUnavailable=true;
  const hotel={id:7,name:'Hotel<&"',resort:'Resort<&',country:'4',photos:s.noPhoto?[]:['photo<&']};
  const call=(name,fn)=>(...args)=>{calls.push([name,...args.map(x=>x===o?'OFFER':x===hotel?'HOTEL':x)]);return fn?fn(...args):'['+name+']';};
  const node=key=>{if(!dom.has(key))dom.set(key,{innerHTML:'initial',hidden:true,dataset:{},classList:{add:name=>calls.push(['classAdd',key,name])}});return dom.get(key);};
- const ctx={Math,Number,String,Array,JSON,selectedOffer:s.noOffer?null:o,countryNames:{'4':'Турция<&'},$:node,esc,
+ const ctx={modalHistory:s.back?[{type:'all-offers'}]:[],hotelOffers:()=>s.other?[o,{key:'other'}]:[o],Math,Number,String,Array,JSON,selectedOffer:s.noOffer?null:o,countryNames:{'4':'Турция<&'},$:node,esc,
   data:{live:s.live,amount:call('amount',v=>Number(v)||null)},
   selectedTourHotel:call('selectedTourHotel',()=>s.noHotel?null:hotel),needsRefresh:call('needsRefresh',()=>s.unavailable),
   retainedProviderView:()=>null,rememberProviderView:call('rememberProviderView',()=>undefined),
@@ -35,7 +44,7 @@ function observe(source,s){
   money:call('money',v=>moneyFormat.format(Number(v))+' ₽'),
   guestsText:call('guestsText',()=> '2 взрослых · 2 ребёнка'),nightsText:call('nightsText',n=>n+' ночей'),
   photoUrl:call('photoUrl',h=>h.photos[0]),icon:call('icon',n=>'<i>'+n+'</i>'),
-  window:{AnyTourPrototypeLead:{unavailableMarkup:call('unavailableMarkup',()=>'<offline-unavailable>')}}
+  window:{V2_CONFIG:s.publicMode?{search3ContactMode:'messenger-only'}:{},AnyTourPrototypeLead:{unavailableMarkup:call('unavailableMarkup',()=>'<offline-unavailable>')}}
  };
  for(const name of ['selectionStepsHTML','quotePriceChangeHTML','hotelStarsHTML','refreshOfferNotice','priceNote','chosenStayHTML','flightSummaryHTML','fuelDisclosureHTML','selectedPriceStatus','refreshOfferActionLabel'])ctx[name]=call(name);
  vm.createContext(ctx);(typeof source==='string'?new vm.Script(owner(source)):source).runInContext(ctx);ctx.renderRealOffer();
@@ -83,6 +92,24 @@ function expectedDelta(before){return before.map((record,index)=>{
 });}
 assert.deepEqual(actual,expectedDelta(baseline),'only terminal/unavailable flight block and its renderer invocation may disappear');
 if(i>=0)assert.deepEqual(approvedFrame(actual),expectedDelta(approvedFrame(records(fs.readFileSync(process.argv[i+1],'utf8')),true)),'original/candidate exact intentional presentation delta');
+// The public contact chooser opens only after price verification. The legacy
+// form still has its original action and the same exact offer.
+for(const [flags,action,publicText,legacyText] of [
+ [0,'start-lead','Проверить цену','К заявке'],
+ [4,'start-lead','Повторить проверку','Повторить проверку'],
+ [16,'confirm-tour','Выбрать способ связи','Оставить заявку · рейс уточнит менеджер'],
+ [16|32,'confirm-tour','Выбрать способ связи','К заявке'],
+ [16|256,'confirm-tour','Выбрать способ связи','Оставить заявку · рейс уточнит менеджер']
+]){
+ const state={provider:'tourvisor',live:true,unavailable:false,flags};
+ const original=observe(source,state),current=observe(source,{...state,publicMode:true});
+ const footer=record=>record.dom.find(([key])=>key==='#modal-footer')[1].html;
+ assert(footer(current).includes('data-action="'+action+'"'));
+ assert(footer(current).includes(publicText));
+ assert.equal(footer(current),footer(original).replace(legacyText,publicText));
+ assert.deepEqual(current.selectedOffer,original.selectedOffer);
+ assert.doesNotMatch(current.calls.find(c=>c[0]==='showModal')[4],/заявк/i);
+}
 const verified=observe(source,{provider:'tourvisor',live:true,unavailable:false,flags:16});
 assert(verified.calls.some(c=>c[0]==='rememberProviderView'));
 assert(verified.calls.find(c=>c[0]==='showModal')[4].includes('tour-layout'));
@@ -91,10 +118,74 @@ for(const flags of [0,1]){
  const footer=direct.dom.find(([key])=>key==='#modal-footer')[1].html;
  assert.match(footer,/data-action="select-anex-tour"/,'current concrete ANEX has one primary flight-price path');
  assert.equal(footer.includes('disabled'),!!flags,'pending context blocks duplicate primary clicks');
- assert.match(direct.calls.find(c=>c[0]==='showModal')[4],/Уточнить цену без выбора рейсов/,'optional no-flight route remains separate');
+ const body=direct.calls.find(c=>c[0]==='showModal')[4];
+ assert.doesNotMatch(body,/saved-tour-notice/,'the current offer already identifies both price paths');
+ assert.match(body,/Предварительный расчёт без выбора рейсов/,'optional no-flight route remains separate');
 }
 const loading=observe(source,{provider:'tourvisor',live:true,unavailable:false,flags:17});
 assert(!loading.calls.some(c=>c[0]==='rememberProviderView'));
+// A known restriction is a passive listing, not a failed/expired quote.
+for(const [other,back,action] of [[false,false,'close-modal'],[true,false,'all-offers'],[true,true,'modal-back']]){
+ const record=observe(source,{provider:'tourvisor',live:true,viewOnly:true,other,back,flags:0});
+ const footer=record.dom.find(([key])=>key==='#modal-footer')[1].html;
+ assert(footer.includes('data-action="'+action+'"'));
+ assert.doesNotMatch(footer,/start-lead|refresh-hotel|confirm-tour|start-tour-flights/);
+ assert(!record.calls.some(([name])=>['flightSummaryHTML','rememberProviderView','selectionStepsHTML'].includes(name)));
+ assert.equal(record.selectedOffer.total,133500.5);
+}
+{
+ const start=source.indexOf('function anexLegHTML('),end=source.indexOf('function openAnexPackageQuote(',start);
+ assert(start>=0&&end>start);
+ const leg=vm.runInNewContext(source.slice(start,end)+';anexLegHTML',{esc});
+ const notice=vm.runInNewContext(source.slice(start,end)+';anexAirportNotice',{esc});
+ // The airports at either end of a holiday can differ without a change during a connection.
+ const outbound='Emirates · EK 130 · 09:55 · 18:00 · Домодедово · Дубай / Emirates · EK 374 · 22:20 · 07:30+1 · Дубай · Суварнабхуми Интернешнл';
+ const inbound='Flydubai · EK(FZ) 2174 · 11:10 · 15:10 · Дон Муанг Интернешнл · Дубай / Flydubai · EK(FZ) 2144 · 00:35 · 06:50 · Дубай · Внуково';
+ const trip=(out,back)=>notice([{label:out},{label:back}]);
+ const roundTrip=trip(outbound,inbound);
+ assert.match(roundTrip,/Разные аэропорты.*Бангкок.*прилёт — Суварнабхуми, вылет — Дон Муанг.*Москва.*вылет — Домодедово, прилёт — Внуково/);
+ assert.doesNotMatch(roundTrip,/стыковк|пересадк|трансфер|доплат|смена аэропорта/i);
+ assert.equal(notice([{direction:'1',label:inbound},{direction:'0',label:outbound}]),roundTrip);
+ assert.equal(notice([{direction:'0',label:inbound},{direction:'0',label:outbound}]),'');
+ assert.equal(trip(outbound,inbound.replace('Дон Муанг Интернешнл','BKK').replace('Внуково','Москва, Домодедово')),'');
+ assert.equal(trip(outbound.replace('Домодедово','Москва, Шереметьево C'),inbound.replace('Дон Муанг Интернешнл','Бангкок, Бангкок').replace('Внуково','SVO')),'');
+ assert.equal(trip(outbound.replace('09:55','—'),inbound),'');
+ assert.doesNotMatch(trip(outbound,inbound.replace('Внуково','<VKO>')),/Москва|VKO/);
+ const viaBeijing='Air China · CA 804 · 00:20 · 06:05 · Суварнабхуми Интернешнл · Дасин / Air China · CA 753 · 11:30 · 15:05 · Капитал · Шереметьево';
+ const changed=notice([{direction:'1',label:viaBeijing}]);
+ assert.match(changed,/anex-airport-change.*Обратно · смена аэропорта.*Дасин → Капитал/);
+ assert.doesNotMatch(changed,/трансфер|виза|багаж|час|доплат/i);
+ assert.match(notice([{label:viaBeijing.replace('Дасин','PEK').replace('Капитал','PKX')}]),/Туда · смена аэропорта/);
+ for(const label of [viaBeijing.replace('Дасин','Капитал'),viaBeijing.replace('Дасин','PEK'),viaBeijing.replace('00:20','—'),viaBeijing.split(' / ')[0]])
+  assert.equal(notice([{label}]),'');
+ const uncertain=notice([{label:viaBeijing.replace('Дасин','<Терминал 1>').replace('Капитал','Терминал 2')}]);
+ assert.match(uncertain,/проверьте стыковку.*&lt;Терминал 1&gt;/);
+ assert.doesNotMatch(uncertain,/смена аэропорта|<Терминал/);
+ const via='AJet · VF 276 · 02:50 · 07:15 · Москва A · Стамбул / AJet · VF 255 · 23:55 · 01:35+1 · Стамбул · Шарм-эль-Шейх';
+ const html=leg(via);
+ assert.equal((html.match(/Пересадка/g)||[]).length,1);
+ assert.match(html,/Прилёт на следующий день/);
+ assert.doesNotMatch(leg(via.replace('Стамбул /','Иной аэропорт /')),/Пересадка/);
+ assert.doesNotMatch(leg(via.replace('VF 255','VF276')),/Пересадка/);
+ assert.doesNotMatch(leg(via.replace('01:35+1','01:35+2')),/на следующий день/);
+ assert.doesNotMatch(leg(via.replace('23:55','23:55+1')),/на следующий день/);
+ assert.equal((html.match(/class="anex-segment"/g)||[]).length,2);
+ for(const fact of via.split(/ · | \/ /))assert(html.includes(fact));
+ for(const label of ['Рейс уточняется <&>',via.replace('02:50','—'),via.replace('02:50','28:10')])assert.equal(leg(label),esc(label));
+ assert(leg(via.replace('Москва A','<Москва>')).includes('&lt;Москва&gt;'));
+}
+{
+ const action={},offer={provider:'tourvisor',total:93951};
+ const segment={number:'SU 000',departure:{time:'00:00'},arrival:{time:'00:00'}},pair={forward:[segment],backward:[segment]};
+ const ctx={flightDraft:{base:offer,id:'0'},modalType:'flights',withFlightPair:o=>o,flightPairFor:()=>pair,
+  $:s=>s==='.tour-fuel-disclosure'?null:s.includes('apply-flight')?action:{},money:String,flightDecisionText:()=>'',
+  window:{AnyTourFlightDisplayV1:{departureMinute:()=>null}}};
+ const code=source.slice(source.indexOf('function tourvisorFlightUncertain('),source.indexOf('function canExplainFlightPrice('))+source.slice(source.indexOf('function updateFlightPreview('),source.indexOf('function replaceFlightHistoryStep('));
+ const render=vm.runInNewContext(code+';updateFlightPreview',ctx);
+ render();assert.equal(action.textContent,'Выбрать вариант');
+ offer.pricePending=true;render();assert.equal(action.textContent,'Оставить рейс менеджеру');
+ offer.pricePending=false;segment.number='SU 125';segment.departure.time='08:40';segment.arrival.time='12:30';render();assert.equal(action.textContent,'Выбрать рейсы');
+}
 const terminal=observe(source,{provider:'anex',live:true,unavailable:true,flags:64});
 assert(terminal.dom.find(([key])=>key==='#modal-footer')[1].html.includes('data-action="all-offers"'));
 assert(!terminal.calls.some(c=>c[0]==='flightSummaryHTML'));
@@ -105,14 +196,15 @@ assert.notDeepEqual(records(source.replace(flightGuard,'${flightSummaryHTML(o)}'
 assert.notDeepEqual(records(source.replace(flightGuard,"${unavailable?'':flightSummaryHTML(o)}")),actual,'terminal-only flight actions mutation detected');
 assert.notDeepEqual(records(source.replace('value?.quoteErrorTerminal===true||','false||')),actual,'terminal action mutation detected');
 assert.notDeepEqual(records(source.replace("o.provider==='tourvisor'&&!o.loading&&!o.flightsLoading","o.provider==='tourvisor'&&!o.flightsLoading")),actual,'retained selection guard mutation detected');
-assert.notDeepEqual(records(source.replace("${o.pricePending?'Цена уточняется':money(o.total)}","${money(o.total)}")),actual,'pending price disclosure mutation detected');
+assert.notDeepEqual(records(source.replace("${o.pricePending?'Цена уточняется':listingPriceText(o)}","${listingPriceText(o)}")),actual,'pending price disclosure mutation detected');
 console.log(`PASS offer rendering: ${actual.length} states, approved presentation and exact terminal-flight policy; actual digest ${digest}; supplier/lead HTTP 0`);
 
 // Execute the actual asynchronous loader against controlled supplier responses.
 // The real transport is never called; stale replies must not replace a new tour.
 async function flightRecovery(){
  const checkSource=process.env.SEARCH3_FLIGHT_RECOVERY_SOURCE?fs.readFileSync(process.env.SEARCH3_FLIGHT_RECOVERY_SOURCE,'utf8'):source;
- const summary=checkSource.slice(checkSource.indexOf('function flightSummaryHTML('),checkSource.indexOf('async function quoteSelectedOffer('));
+ const summary=contactLabels(checkSource)+checkSource.slice(checkSource.indexOf('function tourvisorFlightUncertain('),checkSource.indexOf('function cardFlightStatus('))+
+  checkSource.slice(checkSource.indexOf('function flightSummaryHTML('),checkSource.indexOf('async function quoteSelectedOffer('));
  const loading=checkSource.slice(checkSource.indexOf('async function openOffer('),checkSource.indexOf('function leadReadyOffer('));
  function setup(){
   let resolve,reject;const response=new Promise((a,b)=>{resolve=a;reject=b;}),events=[],modal={open:true};
@@ -135,6 +227,10 @@ async function flightRecovery(){
  const empty=setup(),emptyPending=empty.ctx.loadRealFlights(7,{chooseFlight:true});empty.resolve([]);await emptyPending;
  assert(!empty.events.includes('picker'));assert.match(empty.ctx.flightSummaryHTML(empty.ctx.selectedOffer),/role="status">Поставщик не передал варианты рейсов/);
  assert.match(empty.ctx.flightSummaryHTML(empty.ctx.selectedOffer),/оставить заявку/);assert.match(empty.ctx.flightSummaryHTML(empty.ctx.selectedOffer),/data-action="retry-flights"/);
+ empty.ctx.window.V2_CONFIG={search3ContactMode:'messenger-only'};
+ const noFlights=empty.ctx.flightSummaryHTML(empty.ctx.selectedOffer);
+ assert.match(noFlights,/уточните рейс у менеджера/);assert.doesNotMatch(noFlights,/заявк/i);
+ assert.match(noFlights,/data-action="retry-flights"/);
  const failure=setup(),failedPending=failure.ctx.loadRealFlights(7,{chooseFlight:true});failure.reject(Error('fixture failure'));await failedPending;
  assert(!failure.events.includes('picker'));assert.match(failure.ctx.flightSummaryHTML(failure.ctx.selectedOffer),/Не удалось загрузить рейсы/);
  for(const change of ['generation','closed','application','new-tour']){

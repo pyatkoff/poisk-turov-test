@@ -40,6 +40,14 @@ OLD_ROUTE = "v2/poisk-turov-old/index.php"
 # alias fix. Other existing old-route owners must be reviewed, never overwritten.
 OLD_ROUTE_PREDECESSOR_BLOB = "f32aaf03833be6123da10d93b3136098709ce19f"
 OLD_ROUTE_CORRECTION_BLOB = "e15a18cf3330ae0799c27c2a7c7c638163a62f6a"
+# MAIN c2383bb4 already owns the homepage and its full-size JPEG. The
+# reviewed PHP change wraps the existing image in a responsive <picture>.
+# Tie the decision to both file pairs; never install the release JPEG over MAIN.
+RESPONSIVE_HOME = {
+    # target: (existing MAIN blob, candidate blob)
+    "home-v1.php": ("060e273199b858d96d9913a014d4984569c6df79", "c33ffaabe48a83f8366cbf8ae396d4a71325aaa1"),
+    "home-hero-v1.jpg": ("5bf213f51829c89cb884db031477a016a0990006", "491f34e8759d5dd563707e7247f1efc55f04e992"),
+}
 # These shared runtime contracts are deliberately served from main, even when
 # the separately compiled candidate has a shorter representation of the same JS.
 RETAIN_MAIN = {"runtime-v3.js", "lead-search-context.js", "analytics-v4.js"}
@@ -49,7 +57,7 @@ CANONICAL_INPUTS = ("v2/tour-controller-v4.js", "v2/lead-form-guard-v1.js")
 ALIASES = (("search-page-v2.php", "index.php"), ("index.php", "home-entry-v1.php"))
 # Site234 is one coherent home/header package, selected only by the explicit
 # canonical-header graph. These four preimages were inspected in retained CI
-# MAIN e68fe088/c5513aae and current MAIN f6b75134; all three have identical blobs.
+# MAIN e68fe088/c5513aae and previous MAIN f6b75134; all three have identical blobs.
 # This is not permission to overwrite arbitrary shared files or a newer owner.
 SHARED_UI_PREDECESSORS = {
     "home-v1.php": "d0c1d8a91118d6cc352afb42509e417ec921a4f7",
@@ -165,6 +173,13 @@ def check_collisions(git: Git, source_tree: dict, main_tree: dict,
     targets = {path.removeprefix("v2/"): path for path in paths}
     targets[BUILD_PROFILE] = None
     replacements = {PUBLIC_ROUTE}
+    responsive_home = shared_header and all(
+        targets.get(name) == owners.get(name) == "v2/" + name
+        and main_tree[owners[name]]["mode"] == source_tree[targets[name]]["mode"] == "100644"
+        and main_tree[owners[name]]["blob_sha"] == before
+        and source_tree[targets[name]]["blob_sha"] == after
+        for name, (before, after) in RESPONSIVE_HOME.items()
+    )
     for target, source in targets.items():
         for parent in Path(target).parents:
             need(parent.as_posix() not in owners, f"main file blocks review directory: {target}")
@@ -181,6 +196,10 @@ def check_collisions(git: Git, source_tree: dict, main_tree: dict,
                  f"review would overwrite an unknown old-route owner: {target}")
             replacements.add(target)
             continue
+        if responsive_home and target in RESPONSIVE_HOME:
+            if target == "home-v1.php":
+                replacements.add(target)
+            continue  # The JPEG remains protected and outside the overlay.
         if shared_header and target in SHARED_UI_PREDECESSORS and not same:
             predecessor = main_tree[owners[target]]
             need(source == "v2/" + target
@@ -396,7 +415,7 @@ def build(args) -> dict:
                 "shared_ui": {"enabled": bool(graph.get("shared_header")),
                               "home_source_paths": list(SHARED_HOME_PATHS) if graph.get("shared_header") else [],
                               "header": graph.get("shared_header"),
-                              "replacement_preimages": {path: SHARED_UI_PREDECESSORS[path]
+                              "replacement_preimages": {path: main_tree[owners[path]]["blob_sha"]
                                                         for path in sorted(replacements)
                                                         if path in SHARED_UI_PREDECESSORS}},
                 "candidate_only_aliases": [row for row in groups["added"] if row.get("candidate_only")],

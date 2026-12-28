@@ -295,7 +295,7 @@ async function trial(label,width,pair,warmup,order,origin) {
     assert(!initialScripts.some(filename=>/offer-list-v1|hotel-details-v1|flight-picker-ui-v1/.test(filename)),'cold owners are absent initially');
     record.initial_scripts=initialScripts;
 
-    if(width<=1100)await page.locator('.mobile-bottom [data-action="filters"]').click();
+    if(width<=1100)await page.locator('.drawer-trigger').click();
     const star='#filters [data-action="star"][data-value="4"]';
     if(!await page.locator(star).isVisible())await page.locator('#filters .filter-group').filter({has:page.locator('[data-action="star"][data-value="4"]')}).locator('.filter-section-toggle').click();
     if(width<=1100){
@@ -305,7 +305,7 @@ async function trial(label,width,pair,warmup,order,origin) {
       await action('star4_apply',star,{kind:'results',cards:24,hotels:395,offers:522,star4:true});
     }
     if(width<=1100){
-      await page.locator('.mobile-bottom [data-action="filters"]').click();
+      await page.locator('.drawer-trigger').click();
       await action('star4_reset_draft_preview','#filter-panel .filter-top [data-action="reset"]',{kind:'drawer',hotels:1047,star4:false});
       await action('star4_reset','#apply-filters',{kind:'results',cards:24,hotels:1047,offers:1453,star4:false,drawer:false});
     }else{

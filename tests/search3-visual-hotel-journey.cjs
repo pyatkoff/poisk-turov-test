@@ -4,7 +4,8 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const app=fs.readFileSync(path.join(__dirname,'../v2/visual-search/app.js'),'utf8');
 function slice(from,to){const a=app.indexOf(from),b=app.indexOf(to,a+from.length);assert(a>=0&&b>a,from);return app.slice(a,b);}
-const owners=slice('function hotelOfferCheckActive(','async function openOffer(')
+const priceOwner=slice('function isAnexMinimum(','function tourHeroHTML(');
+const owners=priceOwner+slice('function hotelOfferCheckActive(','async function openOffer(')
  +slice('const unknownInfantCharge=','const priceNote=')
  +slice('function anexAdditionalUnconfirmed(','function rememberAndromedaFlightChoice(')
  +slice('function restoreProviderView(','const flightPairFor=')
@@ -93,7 +94,7 @@ function verifyResultCardEntry(){
  const c={window:{V2_CONFIG:{},AnyTourHotelDetails:{create(){}}},data:{},hotelDetailsRequest:0,hotelDetailsView:{id:7,restored:{entryOfferKey:key}},selectedOffer:null,hotels:[hotel],modalType:'hotel-details',
   $:selector=>selector==='#modal'?{open:true}:null,$$:selector=>selector==='.room-offer-choice'?[{dataset:{offerKey:'first'},closest:()=>other},row]:[],
   hotelDetailsOwner:()=>({openHotelDetails:()=>hotel.offers}),captureOfferInventory:(hotel,offers)=>({hotel,offers}),renderHotelRooms(){},rememberUIRoute(){},positionHotelRooms:anchor=>assert.strictEqual(anchor,row,'scroll to the same offer that was opened')};
- vm.createContext(c);vm.runInContext(slice('function openHotelDetails(id,','function positionHotelRooms('),c);c.renderHotelDetails();
+ vm.createContext(c);vm.runInContext(priceOwner+slice('function openHotelDetails(id,','function positionHotelRooms('),c);c.renderHotelDetails();
  assert.equal(room.open,true,'the clicked room is expanded after the lazy hotel owner renders');assert.equal(other.open,false,'other rooms are not expanded');assert.equal(more.open,'','clicked tail offer is not hidden in More');
  // Opening the list anchors the clicked offer without marking an unverified room as chosen.
  hotel.offers[1]={key,provider:'anex',raw:{anexKind:'concrete'}};
@@ -117,10 +118,14 @@ async function verifyChoiceComposition(){
  const row={dataset:{offerKey:listing.key},classList:{toggle:(name,on)=>on?classes.add(name):classes.delete(name)},setAttribute(){},removeAttribute(){},querySelector:selector=>({'.hotel-room-price':panel,'.room-choice-selected':label,'[data-action="select-hotel-offer"]':choice})[selector]};
  nodes['#hotel-detail-price-status']={textContent:''};nodes['#hotel-detail-offers']={dataset:{},disabled:false,textContent:''};
  Object.assign(c,{$$:()=>[row],hotelOffers:()=>[listing],cardPriceNote:()=> 'Цена из выдачи · требует проверки',syncHotelFlightSelection(){},fuelAmount:()=>null,fuelIncludedInPrice:()=>false,offerQuoteErrorText:()=> 'Предложение недоступно'});
- vm.runInContext(slice('function selectedPriceStatus(','function fuelDisclosureHTML(')+slice('function syncHotelOfferSelection(','function observeHotelRoomChoices('),c);
+ vm.runInContext(priceOwner+slice('function retainedSelectionPrice(','function cardFlightStatus(')+slice('function selectedPriceStatus(','function fuelDisclosureHTML(')+slice('function syncHotelOfferSelection(','function observeHotelRoomChoices('),c);
  const sync=()=>c.syncHotelOfferSelection(1,[listing]),button=nodes['#hotel-detail-offers'],status=nodes['#hotel-detail-price-status'];
  sync();assert.equal(panel.hidden,true);assert.equal(label.hidden,false);assert.strictEqual(choice.parentElement,label,'same selected toggle stays visible as the ordinary return anchor');assert.equal(button.textContent,'Проверить тур');assert.equal(status.textContent,'Цена из выдачи · требует проверки');assert.equal(status.textContent.includes(listing.room),false,'row facts are not duplicated in the price status');
  c.selectedOffer={...listing,tour:{price:198600},quoteListingTotal:198600};sync();assert.equal(button.textContent,'Продолжить');assert.equal(status.textContent,'Цена предложения · перелёт уточняется');
+ c.window.V2_CONFIG={search3ContactMode:'messenger-only'};sync();
+ assert.equal(button.textContent,'Выбрать способ связи');assert.equal(button.dataset.action,'continue-hotel-offer');assert.equal(button.dataset.key,listing.key);
+ c.data.scenario='snapshot';sync();assert.equal(button.textContent,'Смотреть тур');
+ delete c.data.scenario;delete c.window.V2_CONFIG;
  c.selectedOffer={...c.selectedOffer,hotelFlightPreview:true,pricePending:true};sync();assert.equal(button.disabled,true);assert.equal(nodes['#hotel-detail-min'].textContent,'Цена уточняется');assert.match(status.textContent,/Цена выбранной пары не передана/);
  c.selectedOffer={...listing,quoteError:'expired',quoteErrorTerminal:true};sync();assert.equal(button.disabled,false);assert.equal(button.textContent,'К результатам');assert.equal(button.dataset.action,'close-modal');assert.equal(button.dataset.key,undefined,'terminal recovery cannot replay the quote');
  c.selectedOffer={...listing,quoteError:'temporary'};sync();assert.equal(button.disabled,false);assert.equal(button.textContent,'Повторить проверку');assert.equal(button.dataset.action,'continue-hotel-offer');assert.equal(button.dataset.key,listing.key,'a temporary failure retains its explicit retry');

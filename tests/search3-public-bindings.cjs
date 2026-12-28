@@ -82,7 +82,8 @@ function restore(query,catalog,data){
  const ctx={URLSearchParams,structuredClone,location:{search:'?'+query},countryNames:Object.fromEntries(catalog.countries.map(row=>[row.id,data.text(row)])),
   startDay:'2026-11-21',endDay:'2027-05-20',data,state:{search:{origin:'Москва',country:'4',from:'2026-12-05',to:'2026-12-11',minNights:7,maxNights:7,adults:2,ages:[]},sort:'recommended'},
   dateObj:s=>new Date(s+'T12:00:00Z'),urlPartyIssues:[],linkedAmenityLabels:null,restoreAmenityLabels:()=>new Map(),validIds:ids=>ids.filter(n=>Number.isSafeInteger(n)&&n>0),destinationIds:f=>f.hotelIds||[],setDestinationIds(){},$:()=>({value:''}),draft:null};
- vm.createContext(ctx);vm.runInContext(app.match(/^const defaultFilters=.+$/m)[0]+'\nstate.filters=defaultFilters();\n'+app.slice(begin,end)+'\nrestoreURL();',ctx);
+ const labels=app.match(/^const requestPlaceholder=.*$/m)[0]+'\n'+app.match(/function operatorLabel\(name\)\{[^]*?\n\}/)[0];
+ vm.createContext(ctx);vm.runInContext(labels+'\n'+app.match(/^const defaultFilters=.+$/m)[0]+'\nstate.filters=defaultFilters();\n'+app.slice(begin,end)+'\nrestoreURL();',ctx);
  return plain(ctx.state.search);
 }
 async function publicURLRegressions(){

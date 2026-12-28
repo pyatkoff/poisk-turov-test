@@ -75,6 +75,20 @@ function harness({reject=false,hidden=false,covered=true,previous={kind:'previou
 
 (async()=>{
  {
+  const h=harness();h.lifecycle.run();const send=h.calls[0].callback;
+  const receipt=n=>({hotels:n,offers:n,hotelsByProvider:{tourvisor:n},offersByProvider:{tourvisor:n},providerSets:{tourvisor:n}});
+  const sources={tourvisor:{status:'complete',offers:2}};
+  send({type:'complete',sources,canContinue:true,union:receipt(1)});
+  const update={type:'results',hotels:[],recheckedProfiles:true,union:receipt(2)};
+  send(update);assert.deepEqual(h.events.at(-1).response.union,receipt(2));
+  assert.deepEqual(h.events.at(-1).response.sources,sources);
+  assert.equal(h.events.at(-1).response.phase,'complete');assert.equal(h.events.at(-1).response.canContinue,true);
+  send({...update,union:{...receipt(3),offers:4}});send({...update,recheckedProfiles:false,union:receipt(3)});
+  assert.deepEqual(h.events.at(-1).response.union,receipt(2),'invalid and ordinary events cannot replace the last valid receipt');
+  h.lifecycle.invalidate();send(update);assert.equal(h.results.length,3,'late updates cannot reach a new search');
+ }
+
+ {
   const h=harness();
   assert.equal(h.lifecycle.bind(),true);assert.equal(h.lifecycle.bind(),false);assert.equal(h.submitListeners.length,1);
   assert.equal(h.eventListeners.click.length,1);assert.equal(h.eventListeners.change.length,1);assert.equal(h.eventListeners.input.length,0);

@@ -53,6 +53,10 @@
     if (event.type === 'database-error') response.databaseError = true;
     if (event.type === 'database') response.databaseError = false;
     if (event.type === 'progress') response.message = 'Получаем предложения · ' + event.progress + '%';
+    if (event.type === 'results' && event.recheckedProfiles === true && response.phase === 'complete' && !response.pending) {
+      // Only the visible union can change. Preserve provider receipts and continuation state.
+      response.union = unionReceipt(event.union) || response.union;
+    }
     if (event.type === 'complete') {
       response.pending = false;
       response.coverageCanContinue = event.canContinue === true;

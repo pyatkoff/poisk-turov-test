@@ -32,20 +32,35 @@ vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../v2/prototype-search/d
  }
  assert.equal(data.fuel({fuelCharge:20686},{}),20686,'Only an absent pair fuel field can use the tour amount');
  assert.equal(calls.length,beforeFuel,'Fuel validation makes no supplier calls');
- await data.init();await data.search({origin:'Москва',country:'4',from:'2026-10-01',to:'2026-10-01',minNights:7,maxNights:7,adults:2,ages:[]},()=>{});
+ const search={origin:'Москва',country:'4',from:'2026-10-01',to:'2026-10-01',minNights:7,maxNights:7,adults:2,ages:[]};
+ await data.init();await data.search(search,()=>{});
  const blockedOperators=['Coral',' CORAL-TRAVEL ','Корал Тревел','Корал Трэвел','Sunmar','Sunmar Tour','Санмар',
   {name:'Coral Travel'},{russianName:'Санмар'},{name:'Coral Travel',russianName:'Неизвестная подпись'},
   {name:'Неизвестная подпись',russianName:'Санмар'}];
  const blocked=error=>error.code==='tourvisor_operator_unsupported'&&error.retryable===false;
+ const projectTour=fields=>{
+  const raw=Object.freeze({id:'exact-tour',date:search.from,nights:7,price:120000,...fields});
+  const [hotel]=data.project([{id:1,tours:[raw]}],search),[listing]=hotel.offers;
+  assert.strictEqual(listing.raw,raw);
+  assert.equal(listing.total,raw.price);
+  assert.equal(listing.key,encodeURIComponent((raw.provider||'tourvisor')+':'+raw.id));
+  return listing;
+ };
  for(const operator of blockedOperators){
   for(const field of ['operator','operatorName']){
    const before=calls.length;
-   await assert.rejects(data.quote({raw:{id:'exact-tour',[field]:operator},provider:'tourvisor',cached:false}),blocked);
+   const listing=projectTour({[field]:operator});
+   assert.equal(listing.onlineCheckUnavailable,true,'Listing and recalculation use the same source operator rule');
+   await assert.rejects(data.quote(listing),blocked);
    await assert.rejects(data.flights({id:'exact-tour',[field]:operator}),blocked);
    assert.equal(calls.length,before,'Unsupported operators never initiate a Tourvisor quote or flight request');
   }
  }
+ for(const fields of [{provider:'anex'},{provider:'andromeda'},{provider:'fixture'},{provider:'recorded'},{cachedListing:true}]){
+  assert.equal(Object.hasOwn(projectTour({...fields,operator:'Sunmar'}),'onlineCheckUnavailable'),false,'Only current Tourvisor listings get the restriction');
+ }
  for(const operator of ['ANEX','FUN&SUN','Unknown operator',undefined]){
+  assert.equal(Object.hasOwn(projectTour({operator}),'onlineCheckUnavailable'),false);
   reply={id:'exact-tour',price:120000};flightReply=[];
   const before=calls.length,quoted=await data.quote({raw:{id:'exact-tour',operator},provider:'tourvisor',cached:false});
   assert.equal(quoted.price,120000,'Allowed/unknown operator retains its own unchanged supplier price');

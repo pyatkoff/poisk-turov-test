@@ -41,7 +41,7 @@ async function compareLongRoomNames({driver, url, evidence, documentGuard}) {
     await driver.wait(choice);
     assert.equal(await driver.text(card + ' h4'), room);
     assert.equal(Number((await driver.text(card + ' .hotel-room-price strong')).replace(/\D/g, '')), price);
-    if(price>rates[0].price)assert.equal(await driver.text(card + ' .room-price-difference'), 'На 300 ₽ выше минимума');
+    assert.equal(await driver.count(card + ' .room-price-difference'), 0);
     const fits = await driver.evaluate(`(() => {
       const card = document.querySelector(${JSON.stringify(card)}), title = card.querySelector('h4');
       const range = document.createRange(), text = title.firstChild;
@@ -150,12 +150,18 @@ module.exports = async function firefoxJourney({driver, origin, base, evidence, 
   async function checkReturnedRoomPrices() {
     const standard = '.hotel-room-card[data-room="Стандартный номер"]';
     const breakfast = standard + ' [data-action="select-hotel-offer"][data-key="journey-900002-0"]';
-    const allInclusive = standard + ' [data-offer-key="journey-900002-1"] .room-price-difference';
+    const allInclusive = standard + ' [data-offer-key="journey-900002-1"] .hotel-room-price > strong';
+    const checkAlternativePrices = async () => {
+      assert.equal(await text(allInclusive), '161 600 ₽');
+      assert.equal(await text(family + ' .hotel-room-price > strong'), '169 500 ₽');
+      assert.equal(await driver.count('.hotel-room-cards .room-price-difference'), 0);
+      assert.doesNotMatch(await text('.hotel-room-cards'), /выше минимума|дороже варианта|причина разницы/i);
+    };
     await driver.go(url);
     await driver.click('.search-submit:not(:disabled)');
     await driver.click(card + ' [data-card-entry]');
     await driver.wait(breakfast);
-    assert.equal(await text(allInclusive), 'На 6 800 ₽ выше минимума');
+    await checkAlternativePrices();
     await driver.click(breakfast);
     await driver.wait(contact);
     assert.equal(await text(total), '154 800 ₽');
@@ -168,8 +174,7 @@ module.exports = async function firefoxJourney({driver, origin, base, evidence, 
     await driver.click('#modal-back');
     await driver.wait(standard + '[open]');
     assert.equal(await text('#hotel-detail-min'), '156 100 ₽');
-    assert.equal(await text(allInclusive), 'На 5 500 ₽ выше минимума');
-    assert.equal(await text(family + ' .room-price-difference'), 'На 13 400 ₽ выше минимума');
+    await checkAlternativePrices();
     await driver.click(standard + ' > summary');
     await driver.wait(standard + ':not([open]) .room-overview-price');
     assert.equal(await text(standard + ' .room-overview-price'), 'от 156 100 ₽');
@@ -227,7 +232,9 @@ module.exports = async function firefoxJourney({driver, origin, base, evidence, 
   await driver.wait(pair);
   await driver.click(pair);
   await driver.wait(pair + ':checked');
-  assert.match(await text('[data-flight-index="1"] .flight-comparison'), /1\s?300.*06:05.*20\s?кг/);
+  assert.match(await text('[data-flight-index="1"] .flight-comparison'), /1\s?300.*DEMO 102 \/ DEMO 102/);
+  assert.match(await text('[data-flight-index="1"]'), /06:05/);
+  assert.match(await text('[data-flight-index="1"] .flight-allowances'), /20\s?кг/);
   assert.match(await text('#flight-price-change'), /1 300 ₽.*20 кг.*Шереметьево.*06:05/);
   await align('[data-flight-index="1"]', 'center');
   await frame('04-flights');
@@ -269,11 +276,13 @@ module.exports = async function firefoxJourney({driver, origin, base, evidence, 
   assert.equal(await text(card + ' .starting-price strong'), '154 800 ₽');
   assert.equal(await text(selected + ' .card-selection-price strong'), '170 800 ₽');
   assert.match(await text(selected), /Семейный номер.*Всё включено/);
-  assert.match(await text(selected), /06:05/);
+  assert.equal(await text(selected + ' .card-selection-flight'), 'Рейсы выбраны');
+  assert.doesNotMatch(await text(selected), /\d{1,2}:\d{2}/);
   await driver.click(selected + ' [data-card-selection]');
   await driver.wait('#detail-total');
   assert.equal(await text('#detail-total'), '170 800 ₽');
   assert.match(await text('#modal-footer .tour-price-history'), /Этот тур в поиске 169 500 ₽/i);
+  assert.match(await text('.tour-overview .chosen-flight-pair'), /06:05/);
   await frame('06-return');
   await driver.click('#modal-footer [data-action="confirm-tour"]');
   await driver.wait(contact);

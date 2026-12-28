@@ -9,6 +9,311 @@ const source=app+'\n'+section(cold,'function offerListInventory(','function moun
 const copy=x=>JSON.parse(JSON.stringify(x));
 const esc=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function section(source,first,last){const a=source.indexOf(first),b=source.indexOf(last,a);assert(a>=0&&b>a,'actual owner boundaries');return source.slice(a,b);}
+// Recover only the initial cover, within this exact hotel's photo list.
+{
+ const {JSDOM}=require('jsdom'),dom=new JSDOM('<div id="cards"></div>'),d=dom.window.document;
+ const h={id:234,photos:['a.jpg','b.jpg','c.jpg','d.jpg']},state={photoIndexes:{}};
+ const ctx={hotels:[h],state,generatedRootBindings:new WeakMap(),photoUrl:(hotel,index)=>hotel.photos[index],icon:()=>''};
+ const api=vm.runInNewContext(section(app,'const loadedCardImages=','function paintResultCards(')+';({cover:recoveredCover,index:cardPhotoIndex,restore:restoreCardCovers,fail:failCardPhoto,ready:showCardPhoto,set:setCardPhotoIndex})',ctx);
+ const mount=()=>{
+  state.photoIndexes={};state.recoveredCovers=new Map();
+  d.querySelector('#cards').innerHTML='<article class="hotel-card" id="hotel-234" data-hotel-id="234"><div class="hotel-photos"><div class="hotel-image-wrap"><span class="photo-missing-label"></span><img class="hotel-image" src="a.jpg"><span class="photo-index">1</span></div>'+h.photos.map(src=>'<button class="card-thumb"><img src="'+src+'"></button>').join('')+'</div></article>';
+  return d.querySelector('.hotel-image');
+ };
+ let img=mount();Object.defineProperty(d.querySelectorAll('.card-thumb img')[2],'naturalWidth',{value:850});
+ api.fail(img);assert.equal(img.getAttribute('src'),'c.jpg');assert.equal(api.index(h),2);
+ assert.equal(d.querySelector('.photo-index').textContent,'3');assert.equal(d.querySelector('.card-thumb[aria-pressed=true] img').getAttribute('src'),'c.jpg');
+ api.ready(img);assert(!d.querySelector('.photo-loading,.photo-failed,.compact-photo'));
+ api.set(img,h,1);api.fail(img);assert.equal(img.getAttribute('src'),'b.jpg','manual choice retained');assert(!d.querySelector('.compact-photo'));
+ img=mount();api.fail(img);
+ const replacement=img.cloneNode();replacement.src='a.jpg';img.replaceWith(replacement);img=replacement;
+ api.restore(d.querySelector('#cards'),[{hotel:h}]);assert.equal(img.getAttribute('src'),'b.jpg');
+ assert.equal(api.index(h),1);api.fail(img);assert.equal(api.index(h),2);
+ assert.equal(state.photoIndexes[234],undefined,'automatic recovery is distinct from manual selection');
+ assert.equal(api.cover(h),null,'a candidate is not a decoded cover');
+ Object.defineProperty(img,'naturalWidth',{configurable:true,value:600});api.ready(img);
+ assert.equal(api.cover(h).src,'c.jpg');
+ api.set(img,h,3);
+ api.restore(d.querySelector('#cards'),[{hotel:h}]);
+ assert.equal(img.getAttribute('src'),'d.jpg','repaint respects manual browsing');
+ assert.equal(api.cover(h).src,'c.jpg','the verified fallback survives manual browsing');
+ assert.equal(api.cover({...h,id:235}),null,'no sharing between hotels');
+ assert.equal(api.cover({...h,photos:['new.jpg','b.jpg','c.jpg']}),null,'a new primary image resets the cover');
+ assert.equal(api.cover({...h,photos:['a.jpg','b.jpg','new.jpg']}),null,'a new alternative cannot reuse the old approval');
+ img=mount();api.fail(img);api.fail(img);
+ const originalPhotos=h.photos;
+ h.photos=['changed.jpg','b.jpg','c.jpg'];assert.equal(api.index(h),0,'changed first URL starts a new cover');
+ h.photos=originalPhotos;api.fail(img);
+ assert.equal(img.getAttribute('src'),'c.jpg');assert(d.querySelector('.compact-photo .photo-failed'));
+ assert.equal(d.querySelector('.hotel-image-wrap').getAttribute('aria-busy'),'false');
+ img=mount();state.photoIndexes[234]=0;api.fail(img);assert.equal(img.getAttribute('src'),'a.jpg','explicit first image is not auto-advanced');
+ img=mount();h.photos=['a.jpg','a.jpg','b.jpg','c.jpg'];api.fail(img);assert.equal(api.index(h),2,'skip duplicate first URL');
+ img=mount();h.photos=['new.jpg','next.jpg'];api.fail(img);assert.equal(img.getAttribute('src'),'a.jpg','stale cover cannot advance a different catalogue');
+ img=mount();h.photos=['a.jpg'];api.fail(img);assert(d.querySelector('.compact-photo'));
+ dom.window.close();
+ console.log('PASS hotel cover fallback: cached alternative, two-attempt limit, manual selection, single photo and catalogue change');
+}
+// Compare long ANEX itineraries without selecting a new quote.
+{
+ const {JSDOM}=require('jsdom'),dom=new JSDOM('<div id="modal"><div id="modal-body"></div><div id="modal-footer"></div></div>');
+ const document=dom.window.document,$=selector=>document.querySelector(selector),$$=selector=>[...document.querySelectorAll(selector)];
+ const out='AJet · VF 278 · 06:00 · 10:25 · Внуково · Сабиха Гёкчен / AJet · VF 255 · 23:55 · 01:35+1 · Сабиха Гёкчен · Шарм-эль-Шейх';
+ const back='AJet · VF 256 · 05:10 · 09:00 · Шарм-эль-Шейх · Сабиха Гёкчен / AJet · VF 275 · 18:05 · 21:35 · Сабиха Гёкчен · Внуково';
+ const choices=Array.from({length:40},(_,i)=>({choiceRef:'pair-'+i,legs:[{label:out.replace('06:00',i?'02:50':'06:00').replace('VF 278','VF '+(278+i))},{label:back}]}));
+ const offer={raw:{},total:100751},view={choice:'pair-0',editing:true},result={state:'quote_choices',choices,repricing:{enabled:true,remaining_pairs:2}};
+ const context={document,$,$$,esc,modalType:'anex-quote',selectedOffer:offer,selectedTourHotel:()=>({}),retainedProviderView:()=>view,
+  rememberProviderView:(_,type,res)=>{view.result=res;},data:{anexPackagePrices:()=>[{choiceRef:'pair-0',finalPrice:{amount:100140}}]},
+  providerTourBodyHTML:(_,hotel,flights)=>flights,showModal:(_,title,tag,content)=>{$('#modal-body').innerHTML=content;},
+  unknownInfantCharge:()=>false,anexBudgetWarningHTML:()=>'',offerDetailFooterHTML:(_,actions)=>actions,money:n=>n+' ₽',syncDestinationViewport:()=>{}};
+ const {render,overview}=vm.runInNewContext(section(app,'const offerCountText=','const offerSearchContext=')+section(app,'function anexLegHTML(','async function loadAnexPackageQuote(')+';({render:openAnexPackageQuote,overview:anexPairOverview})',context);
+ const selected=()=>$('[name="anex-package-choice"]:checked').value;
+ let changes=0;
+ document.addEventListener('change',()=>changes++);
+ context.modalHistory=[];
+ context.offerRefinementFields=['departure','flight','room','meal'];
+ context.selectedTourHotel=()=>({id:501});
+ context.hotelOffers=()=>[offer];
+ render(offer,null,'Цена не подтверждена');
+ assert(!$('.anex-alternatives'),'single offer has no alternative');
+ assert($('#modal-footer .primary[data-action="return-to-results"]'));
+ assert.doesNotMatch($('#modal-footer').textContent,/Не удалось подтвердить/,'the failure is explained once');
+ context.unknownInfantCharge=()=>true;
+ render(offer,null,'Цена не подтверждена');
+ assert.match($('#modal-footer').textContent,/доплата за младенца уточняется/);
+ assert.doesNotMatch($('#modal-footer').textContent,/за всех/);
+ context.unknownInfantCharge=()=>false;
+ assert($('#modal-footer [data-action="return-to-results"]'));
+ context.hotelOffers=()=>[offer,{key:'other',room:'Sea View',day:'2027-01-26'}];
+ const route={id:501,room:'Standard',departure:'2027-01-26'};
+ context.modalHistory.push({type:'all-offers',route});
+ render(offer,null,'Цена не подтверждена');
+ assert(!$('.anex-alternatives'),'returning to one filtered room must not promise a different one');
+ route.room='';
+ render(offer,null,'Цена не подтверждена');
+ assert($('#modal-footer .primary.anex-alternatives[data-action="all-offers"]'));
+ assert(!$('#modal-footer [data-action="anex-application-preview"]'));
+ assert.equal($('.anex-alternatives').dataset.scope,'all');
+ context.operatorLabel=name=>name==='Туроператор уточняется'?'':name;
+ const same={key:'same',day:'2027-01-26',provider:'tourvisor',operator:'ANEX'};
+ const separate={...same,key:'different',operator:'Библио-Глобус'};
+ context.hotelOffers=()=>[offer,same,{...same,key:'unknown',operator:'Туроператор уточняется'},{...separate,day:'2027-01-27'}];
+ render(offer,null,'Цена не подтверждена');
+ assert.equal($('.anex-alternatives').dataset.scope,'all','a different source, unknown brand or filtered-out tour cannot promise a different operator');
+ context.hotelOffers=()=>[offer,same,separate];
+ render(offer,null,'Цена не подтверждена');
+ assert.equal($('.anex-alternatives').dataset.scope,'other');
+ assert.equal($('.anex-alternatives').textContent,'Показать 1 тур');
+ assert.match($('.anex-search-price').textContent,/Цена из поиска за всех.*100751 ₽/);
+ assert.doesNotMatch($('#modal-footer').textContent,/₽/,'the ANEX listing price must stay separate from the alternatives action');
+ assert.equal($('.anex-other-tours span').textContent,'Библио-Глобус · 1 тур');
+ route.meal='HB';
+ const match={...separate,meal:'HB'};
+ context.hotelOffers=()=>[offer,same,match,{...match,key:'k2'},{...match,key:'k3',meal:'AI',operator:'Another'}];
+ render(offer,null,'Цена не подтверждена');
+ assert.equal($('.anex-other-tours span').textContent,'Библио-Глобус · 2 тура');
+ route.meal='';
+ render(offer,null,'Цена не подтверждена');
+ assert.equal($('.anex-other-tours span').textContent,'Другие операторы · 3 тура');
+ context.hotelOffers=()=>[offer,{...separate,operator:'<i>brand</i>'}];
+ render(offer,null,'Цена не подтверждена');
+ assert.equal($('.anex-other-tours span').textContent,'<i>brand</i> · 1 тур');
+ assert(!$('.anex-other-tours i'));
+
+ render(offer,null,'',true);
+ assert(!$('.anex-alternatives'),'checking a package is not a refusal');
+ assert($('#anex-package-status progress:not([value])'),'initial flight check is indeterminate');
+ assert(!$('#modal-footer [data-action="anex-application-preview"]'));
+ render(offer,result);
+ assert(!$('#anex-package-status progress'));
+ assert.equal($$('.anex-package-options>.anex-pair-option').length,3);
+ assert.equal($$('.anex-more-options>.anex-pair-option').length,37);
+ assert.deepEqual($$('[name="anex-package-choice"]').map(el=>el.value),choices.map(c=>c.choiceRef));
+ assert.match($('#anex-flight-price-status').textContent,/При смене варианта.*Осталось 2 проверки/);
+ const first=$('.anex-pair-option');
+ assert.match(first.querySelector('.anex-route-overview').textContent,/06:00 → 01:35\+1.*Пересадка · Сабиха Гёкчен.*05:10 → 21:35/);
+ assert.equal(first.querySelector('.flight-option-price strong').textContent,'100140 ₽');
+ $('.anex-more-options>summary').click();
+ const last=$$('.anex-route-details').at(-1);
+ assert(!last.closest('label'));
+ assert.match(last.closest('.flight-option').querySelector('.anex-route-overview').textContent,/VF 317 · VF 255/);
+ assert.doesNotMatch(first.querySelector('.anex-route-overview').textContent,/VF 278/);
+ last.querySelector('summary').click();
+ assert(last.open);assert.equal(changes,0);assert.equal(selected(),'pair-0');
+ assert.equal(last.querySelectorAll('.anex-segment').length,4);
+ assert.match(last.textContent,/VF 317.*VF 255.*Прилёт на следующий день/);
+ assert(!last.closest('.flight-option').querySelector('.flight-option-price strong'));
+ $('#modal-body').scrollTop=850;
+ render(offer,result,'',true);
+ assert.equal($('#modal-body').scrollTop,850);
+ assert.equal($('.anex-route-details[open]').closest('.flight-option').querySelector('input').value,'pair-39');
+ assert($('.anex-more-options').open);assert.equal(selected(),'pair-0');
+ $$('.anex-route-brief b').at(-1).click();
+ assert.equal(changes,1);assert.equal(selected(),'pair-39');
+ for(const label of [out.replace('06:00','00:00'),out.replace('VF 278','VF 000'),out.replace('23:55','09:20'),out.replace('10:25','10:25+1'),out.replace('01:35+1','01:35+2'),out.replace('VF 255','VF278'),out.replace('Сабиха Гёкчен /','Другой аэропорт /'),'Время уточняется']){
+  assert.equal(overview([{label},{label:back}]),'');
+ }
+ assert(!overview([{label:out}]));
+ assert(!overview([{label:out.split(' / ')[0]},{label:back.split(' / ')[0]}]));
+ assert(overview([{label:out.replace('Внуково','<Внуково>')},{label:back}]).includes('&lt;Внуково&gt;'));
+ const differentStop={choiceRef:'changed-stop',legs:[{label:out.replace('23:55','22:40')},{label:back}]};
+ render(offer,{...result,choices:[choices[0],differentStop,...choices.slice(2)]});
+ assert.equal($$('.anex-route-details').length,38,'if flight numbers also match, expose the differing stop times');
+ assert.match($$('.anex-pair-option')[1].textContent,/22:40/);
+ render(offer,{...result,repricing:{enabled:true,remaining_pairs:1}});
+ assert.match($('#anex-flight-price-status').textContent,/Осталась 1 проверка/);
+ for(const limited of [{...result,repricing:{enabled:true,remaining_pairs:0}},{...result,anexChecksExhausted:true}]){
+  render(offer,limited);
+  assert.match($('#anex-flight-price-status').textContent,/Проверки закончились.*Выберите вариант с ценой/);
+  assert.equal($('.flight-option-price strong').textContent,'100140 ₽');
+  assert.equal($$('.flight-option-price').at(-1).textContent,'Цена тура не проверена');
+  assert(!$('#modal-footer [data-action="anex-package-calculate"]'));
+  render(offer,limited,'Проверены три варианта перелёта. Выберите один из них.');
+  assert(!$('#anex-flight-price-status'));assert(!$('#modal-footer [data-action="anex-package-calculate"]'));
+ }
+ render(offer,{...result,choices:choices.slice(0,3),repricing:{enabled:false}});
+ assert(!$('.anex-route-details'));assert.equal($$('.anex-segment').length,12);
+ assert.doesNotMatch($('#anex-flight-price-status').textContent,/При смене варианта/);
+ // Two distinct ANEX prices may use the exact same public itinerary.
+ // Keep all choices, including nonadjacent ones, with their own quote IDs.
+ const night=back.replace('18:05','06:05');
+ const duplicate={...choices[0],choiceRef:'own-price',legs:[{label:out},{label:night}]};
+ const unpriced={...duplicate,choiceRef:'unpriced'};
+ const changedTimes={...duplicate,choiceRef:'other-time',legs:[{label:out.replace('23:55','22:40')},{label:night}]};
+ const otherCarrier={...duplicate,choiceRef:'carrier',legs:[{label:out.replace('AJet','Example <A>')},{label:night}]};
+ const unique={...duplicate,choiceRef:'pair-0'};
+ const matches=[unique,changedTimes,otherCarrier,choices[4],duplicate,unpriced];
+ // The first fare for a timetable stays visible; disclosing the rest never
+ // selects a different pair or spends another quote.
+ context.data.anexPackagePrices=()=>[];
+ view.choice='pair-0';
+ render(offer,{...result,choices:matches});
+ const extra='.anex-schedule-options',beforeOpen=changes;
+ assert.equal($(extra).open,false);assert.equal($$(extra+' input').length,2);
+ assert.match($(extra+'>summary').textContent,/с этими рейсами · 2/);
+ $(extra+'>summary').click();assert($(extra).open);assert.equal(changes,beforeOpen);assert.equal(selected(),'pair-0');
+ render(offer,{...result,choices:matches},'',true);
+ assert($(extra).open);assert.equal(selected(),'pair-0');
+ $(extra).open=false;
+ view.choice='unpriced';render(offer,{...result,choices:matches});
+ assert($(extra).open,'a restored selection must not be hidden');assert.equal(selected(),'unpriced');
+ $(extra).open=false;
+ context.data.anexPackagePrices=()=>[{choiceRef:'pair-0',finalPrice:{amount:100140}},{choiceRef:'own-price',finalPrice:{amount:99000}}];
+ view.choice='own-price';
+ const repeated={...result,choices:matches};
+ render(offer,repeated);
+ const radios=()=>$$('[name="anex-package-choice"]');
+ assert.equal($('.anex-package-options legend').textContent,'Расписания · 4 Варианты · 6');
+ assert.equal($$('.anex-itinerary').length,4);
+ assert.equal($$('.anex-same-schedule').length,2);
+ assert.deepEqual(radios().map(r=>r.value).sort(),matches.map(c=>c.choiceRef).sort());
+ assert.equal(selected(),'own-price');
+ assert.equal($('#modal-body a'),null);
+ const selectedRow=$('[name="anex-package-choice"]:checked').closest('.anex-same-schedule');
+ assert.equal(selectedRow.querySelector('.flight-option-price strong').textContent,'99000 ₽');
+ assert.equal($('.anex-shared-schedule .flight-option-price strong').textContent,'100140 ₽');
+ assert.equal($('[value="unpriced"]').closest('.flight-option').querySelector('.flight-option-price'),null);
+ const itinerary=$('#'+selectedRow.querySelector('input').getAttribute('aria-describedby'));
+ assert.match(itinerary.textContent,/06:00 → 10:25.*23:55 → 01:35\+1.*05:10 → 09:00.*06:05 → 21:35/);
+ assert.equal(itinerary.querySelectorAll('.anex-timed-leg').length,2);
+ assert.equal($$('.anex-timed-leg a').length,0);
+ assert.match($('[value="other-time"]').closest('.flight-option').textContent,/22:40/);
+ const warning='уточните дату вылета';
+ const noteCount=el=>el.textContent.toLowerCase().split(warning).length-1;
+ assert.equal(noteCount(itinerary),1,'an earlier onward clock is ambiguous only on the return connection');
+ const nChanges=changes;
+ $('.anex-shared-schedule .anex-route-details summary').click();
+ assert.equal(noteCount($('.anex-shared-schedule .anex-route-details')),1,'expanded route retains the warning');
+ assert.equal(selected(),'own-price');assert.equal(changes,nChanges,'no reprice on disclosure');
+ render(offer,repeated,'',true);
+ assert.equal(selected(),'own-price');
+ assert($('.anex-shared-schedule .anex-route-details').open);
+ assert(!$('.flight-option-price strong'),'no stale price while waiting');
+ const unknown=matches.map(c=>({...c,legs:[{label:'Рейс уточняется'},{label:night}]}));
+ render(offer,{...result,choices:unknown});
+ assert(!$('.anex-shared-schedule'),'unknown flights never count as a matching schedule');
+ render(offer,{...result,choices:matches.map(c=>({...c,legs:[{label:out.replace('06:00','00:00')},{label:back}]}))});
+ assert(!$('.anex-shared-schedule'),'placeholder times do not identify a schedule');
+
+ // Same-airport connection in the Egypt quotation. Segment dates are absent.
+ const leg=vm.runInContext('anexLegHTML',context);
+ const place=vm.runInContext('anexPlaceHTML',context);
+ assert.equal(place('Бангкок, Бангкок'),'Бангкок');
+ assert.equal(place('Абу-Даби, Абу-Даби A'),'Абу-Даби A');
+ assert.equal(place('Шарм Эль Шейх, Шарм-эль-Шейх 2'),'Шарм-эль-Шейх 2');
+ for(const name of ['Москва, Шереметьево C','Пекин, Пекин Дасин','Бангкок, Don Mueang 0','City, City Centre','<A>, Airport','A, A, B'])assert.equal(place(name),esc(name));
+ // The first Flydubai journey spans two differently numbered Dubai labels.
+ // Do not infer the connection date, a duration, or an airport transfer.
+ const dx='Flydubai · FZ 990 · 16:15 · 23:00 · Москва, Внуково A · Дубай, Дубай 2 / Flydubai · FZ 1583 · 01:35 · 11:05 · Дубай, Дубай 3 · Бангкок, Don Mueang 0';
+ const rd='Flydubai · FZ 1584 · 12:05 · 16:15 · Бангкок, Don Mueang 0 · Дубай, Дубай 3 / Flydubai · FZ 969 · 01:35 · 06:20 · Дубай, Дубай 2 · Москва, Внуково A';
+ const twice=[{label:dx},{label:rd}],snapshot=JSON.stringify(twice);
+ const segmentTimes=vm.runInContext('anexSegmentTimes',context),notice=vm.runInContext('anexAirportNotice',context);
+ const contact=vm.runInContext('anexContactRoute',context);
+ assert.match(contact(dx),/16:15 → 23:00.*01:35 → 11:05.*Дубай 2 → Дубай 3.*Уточните дату вылета/);
+ assert.doesNotMatch(contact(dx),/Бангкок, Бангкок|Дубай, Дубай/);
+ assert.match(contact(out),/06:00 → 10:25.*23:55 → 01:35\+1/);
+ assert.doesNotMatch(contact(out),/Уточните дату вылета/);
+ assert.equal(contact('Нестандартное название'),'');
+ assert.equal(contact(out.replace('06:00','00:00')),'');
+ assert.equal(contact(out.replace('Сабиха Гёкчен','Другой аэропорт')),'');
+ assert.match(contact(out.replace('Внуково','<VKO>')),/&lt;VKO&gt;/);
+ assert.equal(notice(twice),'');
+ for(const view of [leg(dx)+leg(rd),segmentTimes(twice)]){
+  assert.match(view,/FZ 990.*Дубай 2 → Дубай 3.*FZ 1583.*FZ 1584.*Дубай 3 → Дубай 2.*FZ 969/);
+  assert.equal((view.match(/уточните дату вылета/gi)||[]).length,2);
+  assert.match(view,/Дубай 2 → Дубай 3<br><b>Уточните дату вылета/);
+  assert.doesNotMatch(view,/смена аэропорта|следующий день|часов|автобус/);
+ }
+ assert.equal(JSON.stringify(twice),snapshot);
+ const later=dx.replace('23:00','14:00').replace('01:35','22:45').replace('11:05','08:15+1');
+ assert.doesNotMatch(leg(later),/уточните дату вылета/i);
+ assert.match(leg(later),/Дубай 2 → Дубай 3.*08:15\+1/);
+ for(const other of ['Дубай, Аль-Мактум 3','Дубай, Дубай 30','Москва, Внуково A']){
+  const mixed=dx.replace('Дубай, Дубай 3',other);
+  assert.match(notice([{label:mixed}]),/проверьте стыковку/);
+  assert.doesNotMatch(leg(mixed),/Пересадка/);
+ }
+ const repeatedCity=back.replaceAll('Сабиха Гёкчен','Абу-Даби, Абу-Даби A').replace('Шарм-эль-Шейх','Бангкок, Бангкок');
+ assert.match(leg(repeatedCity),/Бангкок → Абу-Даби A.*Абу-Даби A → Внуково/);
+ assert.doesNotMatch(leg(repeatedCity),/Бангкок, Бангкок|Абу-Даби, Абу-Даби/);
+ const egypt=back.replace('VF 275','VF 277').replace('18:05','00:45').replace('21:35','05:00');
+ const details=document.createElement('div');
+ details.innerHTML=leg(egypt);
+ assert.equal(noteCount(details),1);
+ assert.match(details.textContent,/09:00.*Пересадка.*уточните дату вылета.*00:45 → 05:00/);
+ assert.doesNotMatch(details.textContent,/\+1|следующий день|часов/);
+ for(const safe of [back,egypt.replace('00:45','00:45+1'),egypt.replace('09:00','09:00+1'),egypt.replace('00:45','00:00'),
+  egypt.replace('00:45','09:00'),egypt.replace('VF 277','VF 256'),egypt.replace('VF 277','VF 000'),
+  egypt.replace('00:45','2027-02-24 · 00:45'),egypt.replace('00:45 · 05:00 · Сабиха Гёкчен','00:45 · 05:00 · Другой аэропорт')]){
+  details.innerHTML=leg(safe);assert.equal(noteCount(details),0,safe);
+ }
+ // Confirmed price changes remain visible next to the fixed purchase action.
+ // Special cases keep the full warning in the body.
+ view.editing=false;
+ Object.assign(context,{countryNames:{},state:{search:{}},mealLabel:()=>'',messengerAvailable:()=>false,contactActionLabel:x=>x,
+  providerTourBodyHTML:(_o,_h,_flights,_price,_editing,_budget,_failed,inFooter)=>inFooter?'compact':'full',
+  offerDetailFooterHTML:(_o,actions,status)=>status+actions});
+ const accepted=amount=>({state:'quote_verified',finalPriceVerified:true,expiresAt:Date.now()/1000+120,
+  choice:choices[0],finalPrice:{amount,currency:'RUB'}});
+ const listed={...offer,total:153182};
+ render(listed,accepted(160179));
+ assert.equal($('#modal-body').textContent,'compact');
+ assert.equal($('.anex-was b').textContent,'Цена выросла');
+ assert.match($('.anex-was').textContent,/В поиске 153182 ₽/);
+ assert($('#modal-footer [data-action="anex-application-preview"]'));
+ render(listed,accepted(151000));
+ assert(!$('.anex-was b'));assert.equal($('.anex-was').textContent,'В поиске 153182 ₽');
+ render(listed,accepted(153182));
+ assert(!$('.anex-was'));
+ for(const reason of ['budget','acceptance','infant']){
+  context.anexBudgetWarningHTML=()=>reason==='budget'?'over':'';
+  context.unknownInfantCharge=()=>reason==='infant';
+  render({...listed,priceAcceptancePending:reason==='acceptance'},accepted(160179));
+  assert.equal($('#modal-body').textContent,'full',reason);assert(!$('.anex-was'));
+ }
+
+ dom.window.close();
+ console.log('PASS ANEX comparison: 40 ordered pairs, independent detail disclosure, retained selection and safe fallback');
+}
 // The search status uses current delivery state without rendering source receipts.
 // Execute the real presentation owner without HTTP.
 {
@@ -18,7 +323,7 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
   sameSelectedTourConditions:()=>false,needsRefresh:()=>false,icon:()=>'',esc,
   clearSearchTimers(){this.stops=(this.stops||0)+1;},searchLifecycle:{invalidate(){}},renderResults(){}};
  vm.createContext(context);
- vm.runInContext(section(app,'const generatedRootBindings=','function appendGeneratedRoots(')+section(app,'function terminalizeSearchForVerification(','function prepareSearchRun('),context);
+ vm.runInContext(section(app,'const offerCountText=','const offerSearchContext=')+section(app,'const generatedRootBindings=','function appendGeneratedRoots(')+section(app,'function terminalizeSearchForVerification(','function prepareSearchRun('),context);
  const render=(items=[{}])=>context.renderSearchStatus(items,3),notice=()=>d.querySelector('#search-status');
  const plain=()=>assert.doesNotMatch(notice().textContent,/Tourvisor|ANEX|SAMO|Вариантов до фильтров/i);
  let providerReads=0;
@@ -28,6 +333,48 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  render();
  assert(notice().hidden);
  assert.equal(providerReads,0,'a hidden completed status does not read any offer providers');
+ context.searchResponse.hotelProfiles='unavailable';
+ for(const [count,title] of [[1,'1 тур не показан'],[2,'2 тура не показаны'],[11,'11 туров не показаны'],[21,'21 тур не показан']]){
+  context.searchResponse.excludedOfferCount=count;render();
+  assert.equal(notice().querySelector('summary strong').textContent,title);
+  assert.match(notice().querySelector('p').textContent,/карточк/);
+  assert.equal(notice().querySelector('[data-action="retry-search"]'),null);
+ }
+ context.data.canRecheckMissingHotels=()=>true;
+ context.searchResponse.excludedOfferCount=1;render();
+ const check=()=>notice().querySelector('[data-action="recheck-hotels"]');
+ assert.equal(check().textContent,'Проверить данные отеля');assert.equal(notice().querySelector('[data-action="retry-search"]'),null);
+ context.searchResponse.canContinue=true;context.searchResponse.excludedOfferCount=33;render();
+ assert.equal(check().textContent,'Проверить данные отелей');
+ assert(d.querySelector('#search-more [data-action="continue-search"]'));
+ context.searchResponse.profileCheck='loading';render();assert(check().disabled);
+ context.searchResponse.profileCheck='unchanged';render();assert(!check());assert.match(notice().textContent,/Данные пока недоступны/);
+ assert.equal(notice().querySelectorAll('p').length,1);
+ context.searchResponse.profileCheck='failed';render();assert(!check());assert.match(notice().textContent,/Найденные туры сохранены/);
+ delete context.searchResponse.profileCheck;context.searchResponse.canContinue=false;
+ context.searchResponse.providers.tourvisor='error';context.searchResponse.sources={tourvisor:{status:'error',failure:{stage:'results',code:'response_limit'}}};
+ render();assert(!check());assert.match(notice().textContent,/большого числа предложений/);
+ assert.match(notice().textContent,/33 тура не показаны/);assert.doesNotMatch(notice().textContent,/response_limit|Tourvisor/);
+ context.searchResponse.sources={};context.searchResponse.providers.tourvisor='complete';
+ delete context.data.canRecheckMissingHotels;
+ context.state.onlyFavorites=true;context.searchResponse.excludedOfferCount=1;render();
+ assert.match(notice().querySelector('summary').textContent,/Во всём поиске · 1 тур не показан/);
+ assert.match(notice().querySelector('p').textContent,/до применения фильтров/);
+ context.state.onlyFavorites=false;
+ context.searchResponse.excludedOfferCount=undefined;render();
+ assert.ok(notice().querySelector('[data-action="retry-search"]'),'failed profile reads remain recoverable');
+ context.searchResponse.excludedOfferCount=1;context.searchResponse.providers.anex='error';render();
+ assert.match(notice().textContent,/Получены не все предложения/);
+ assert.ok(notice().querySelector('[data-action="retry-search"]'));
+ context.searchResponse.sources={anex:{status:'error',failure:{stage:'search',code:'supplier_timeout',detail:'PRIVATE'}}};render();
+ assert.match(notice().textContent,/не ответил вовремя/);
+ assert.match(notice().textContent,/1 тур не показан из-за отсутствия данных об отеле/);
+ assert.doesNotMatch(notice().textContent,/PRIVATE|ANEX|supplier_timeout/);
+ assert.ok(notice().querySelector('[data-action="retry-search"]'));
+ context.searchResponse.excludedOfferCount=undefined;render();
+ assert.doesNotMatch(notice().textContent,/не показан/);
+ context.searchResponse.sources.anex.failure.code='unknown';render();
+ assert.doesNotMatch(notice().textContent,/не ответил вовремя/);
  context.searchResponse={phase:'loading',pending:true,currentInventory:true,providers:{}};
  render();
  assert(!notice().hidden);
@@ -74,6 +421,12 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  context.searchResponse.exactRefresh=true;render();assert.equal(notice().querySelector('details'),null,'a pending exact refresh keeps its full context');
  for(const status of ['unknown','error','partial']){context.searchResponse={phase:'error',pending:false,providers:{tourvisor:status}};render([]);plain();}
  context.searchResponse={phase:'complete',providers:{tourvisor:'complete',anex:'error'}};render();assert.equal(notice().querySelector('summary strong').textContent,'Получены не все предложения');plain();
+ context.searchResponse={phase:'complete',pending:false,providers:{tourvisor:'error',anex:'error'},canContinue:true,retryRead:true};
+ render([]);
+ assert.equal(notice().querySelector('h3').textContent,'Туры не загрузились');
+ assert.equal(notice().querySelector('[data-action="continue-search"]').textContent,'Проверить результат');
+ assert.equal(d.querySelectorAll('[data-action="continue-search"]').length,1);
+ assert.equal(d.querySelector('[data-action="retry-search"]'),null,'retained read must not turn into a fresh supplier start');
  context.searchResponse={phase:'complete',currentInventory:true,canContinue:true,retryRead:true,providers:{tourvisor:'partial'}};
  render([{}]);
  d.querySelector('#search-more [data-action="continue-search"]').focus();
@@ -126,7 +479,7 @@ const appliedPartyLabel=vm.runInNewContext(
 function generatedRootOwner(source){return source.includes('const generatedRootBindings=')?section(source,'const generatedRootBindings=','function renderSummary(){'):'';}
 function homeModeOwner(source){return (source.match(/^const homeFormOnly=[^\n]+/m)?.[0]||'')+'\n';}
 function owner(source,kind){
- if(kind==='results'){const first=source.includes("let renderedCardLimit=24,renderedCardScope='',renderedResultItems=[],renderedCardEntries=[];")?"let renderedCardLimit=24,renderedCardScope='',renderedResultItems=[],renderedCardEntries=[];":source.includes("let renderedCardLimit=24,renderedCardScope='',renderedResultItems=[];")?"let renderedCardLimit=24,renderedCardScope='',renderedResultItems=[];":source.includes("let renderedCardLimit=24,renderedCardScope='',resultCardObserver=null;")?"let renderedCardLimit=24,renderedCardScope='',resultCardObserver=null;":"let renderedCardLimit=24,renderedCardScope='';";return homeModeOwner(source)+generatedRootOwner(source)+section(source,first,'function syncFilters(');}
+ if(kind==='results'){const first=source.includes("let renderedCardLimit=24,renderedCardScope='',renderedResultItems=[],renderedCardEntries=[];")?"let renderedCardLimit=24,renderedCardScope='',renderedResultItems=[],renderedCardEntries=[];":source.includes("let renderedCardLimit=24,renderedCardScope='',renderedResultItems=[];")?"let renderedCardLimit=24,renderedCardScope='',renderedResultItems=[];":source.includes("let renderedCardLimit=24,renderedCardScope='',resultCardObserver=null;")?"let renderedCardLimit=24,renderedCardScope='',resultCardObserver=null;":"let renderedCardLimit=24,renderedCardScope='';";return homeModeOwner(source)+generatedRootOwner(source)+section(source,first,'function syncFilters(')+(source.includes('function resultDeliveryState(')?section(source,'function resultDeliveryState(','function prepareSearchRun('):'');}
  if(kind==='calendar')return generatedRootOwner(source)+section(source,source.includes('function resultCalendarModel(){')?'function resultCalendarModel(){':'function renderCalendarStrip(','function renderActive(');
  const first=source.includes('function offerListInventory(')?'function offerListInventory(':'function renderOfferList(reset=false){';
  const start=source.indexOf(first),end=source.indexOf('function confirmTour(){',start);return end<0?source.slice(start):source.slice(start,end);
@@ -167,7 +520,7 @@ function observe(source,s){
   calendarSourceLabel:call('calendarSourceLabel',()=> 'Найденные цены'),calendarScope:call('calendarScope',()=>({destination:'Кемер',filters:s.noFilters?[]:['meal']})),money:call('money',n=>n+' ₽'),
   catalogReady:false,urlStateHydrated:false,catalogError:"",publicUrlFailure:null,
   optionalShortlistEnabled:!!s.shortlist,innerWidth:s.mobile?390:1280,
-  offerView:{id:1,departure:s.departure||'',flight:s.flight||'',room:s.room||'',meal:s.meal||'',sort:s.sort||'price',open:['r1-AI'],limits:{'r1-AI':1}},
+  offerView:{id:1,departure:s.departure||'',flight:s.flight||'',room:s.room||'',meal:s.meal||'',sort:s.sort||'price',open:['r1-AI'],limits:{'r1-AI':s.groupLimit??4}},
   offerRefinementFields:['departure','flight','room','meal'],mealNames:{AI:'Всё включено'},comparisonQuotes:[{key:'old'}]
  };
  for(const name of ['renderFilters','updateFacetCounts','syncFilterResetState','updateDrawerPreview','updateBudgetPreview','updateMealCounts','updateMealPicker','renderCalendarStrip','renderActive','updateNav','renderSummary','updateURL','renderSearchStatus','loadResultCalendar','refreshEmptyCalendarContext','renderOfferRefinements','renderTourComparison','rememberUIRoute'])ctx[name]=call(name);
@@ -180,7 +533,9 @@ function observe(source,s){
  ctx.offerGroupKey=call('offerGroupKey',o=>o.room+'-'+o.meal);
  ctx.offerRefinementLabel=call('offerRefinementLabel',(field,value)=>field+':'+value);
  for(const name of ['flightLabel','offerSearchContext','offerCountText','nightsText','operatorBadge','offerMetaNote','offerActionLabel','icon','mealLabel','offerRefinementRecovery'])ctx[name]=call(name,v=>name+':'+(v?.key??v?.operator??v?.meal??v??''));
- ctx.displayMealLabel=o=>Object.keys(o).length===1?o.meal||'Питание уточняется':ctx.mealLabel(o);ctx.roomLabel=o=>o.room||'Номер уточняется';
+ ctx.operatorLabel=name=>name;ctx.displayMealLabel=o=>Object.keys(o).length===1?o.meal||'Питание уточняется':ctx.mealLabel(o);ctx.roomLabel=o=>o.room||'Номер уточняется';
+ ctx.listingPriceText=(o,total)=>ctx.money(total);
+ ctx.unconfirmedOfferQuote=()=>'';
  ctx.unknownInfantCharge=()=>false;
  ctx.sharedOfferNote=call('sharedOfferNote',()=>s.shared?'Общее примечание':'');
  ctx.byId=id=>node('#'+id);
@@ -341,7 +696,7 @@ for(const phase of ['loading','error','partial','complete'])for(const prices of 
 add('one date no filters',{kind:'calendar',singleDay:true,noFilters:true,prices:[120]});
 for(const shortlist of [false,true])for(const sort of ['date','price'])for(const reset of [false,true])for(const filters of [{},{departure:'2026-10-14'},{flight:'regular',room:'r2',meal:'AI'},{departure:'missing',flight:'charter',room:'missing',meal:'BB'}])add(`offers:${shortlist}:${sort}:${reset}:${JSON.stringify(filters)}`,{kind:'offers',shortlist,sort,reset,...filters});
 add('empty offers',{kind:'offers',empty:true,reset:true});add('shared note mobile',{kind:'offers',shared:true,mobile:true});
-function records(source){return scenarios.map(s=>({name:s.name,result:observe(source,s)}));}
+function records(source,groupLimit=4){return scenarios.map(s=>({name:s.name,result:observe(source,{...s,groupLimit})}));}
 const i=process.argv.indexOf('--compare');
 // O29 changes only two pure-work traces. Keep the original oracle and compare
 // every retained DOM/state write and every other collaborator. The comparison
@@ -357,10 +712,11 @@ let oldCold=(cold.slice(0,groupStart)+oldGrouping+cold.slice(groupEnd))
 // Runtime filtering/grouping still keeps these exact raw values; the current
 // owner changes only the labels shown for the confirmed On Request sentinel.
 oldCold=oldCold
+ .replace("$('.offer-list-context p').textContent=`", "$('.offer-list-context p').textContent=`${inventory.h.name} · ")
  .replace("function offerRefinementLabel(field,value){return field==='departure'?dateText(value):field==='flight'?flightLabel({flight:value}):field==='meal'?displayMealLabel({meal:value}):field==='room'?roomLabel({room:value}):value;}","function offerRefinementLabel(field,value){return field==='departure'?dateText(value):field==='flight'?flightLabel({flight:value}):field==='meal'?value:value;}")
  .replaceAll('displayMealLabel(o)','mealLabel(o)').replaceAll('roomLabel(o)','o.room')
  .replace("offerView.room?roomLabel({room:offerView.room}):''","offerView.room")
- .replace("mealNames[offerView.meal]||displayMealLabel({meal:offerView.meal})","mealNames[offerView.meal]||offerView.meal")
+ .replace("displayMealLabel({meal:typeof mealName==='string'?mealName:offerView.meal})","mealNames[offerView.meal]||offerView.meal")
  .replaceAll('roomLabel(group.offers[0])','group.offers[0].room')
  .replaceAll('displayMealLabel(group.offers[0])','mealLabel(group.offers[0])');
 const scopeStart=oldCold.indexOf('function offerGroupScope('),scopeEnd=oldCold.indexOf('function offerRowEntry(',scopeStart);
@@ -391,12 +747,34 @@ const actual=visibleRecords(records(source)),digest=crypto.createHash('sha256').
 const historicalHeading="function renderResultHeadings(items,total,pristine){\n $('#results').classList.toggle('results-pristine',pristine);document.body.classList.toggle('results-pristine-active',pristine);\n $('#compact-route').textContent=`${state.search.origin} → ${destinationLabel(appliedDestination())}`;\n $('#compact-details').textContent=`Вылет ${rangeText(state.search.from,state.search.to)} · ${durationText()} · ${partyLabel(state.search)}`;\n\n $('#route-label').textContent=`${esc(state.search.origin)} → ${esc(countryNames[state.search.country]||'')} · ${departureScopeText()}`;\n $('#results-title').textContent=pristine?'Ваш следующий отдых':state.onlyFavorites?'Ваши избранные отели':`Отели и туры · ${countryNames[state.search.country]||'Выберите направление'}`;\n const failed=!pristine&&!items.length&&responseFor(state.search).phase==='error';\n $('#results-summary').textContent=pristine?'Задайте направление, даты и состав туристов — предложения появятся после поиска.':failed?`Результаты не получены · ${durationText()} · ${guestsText()}`:`${hotelCountText(items.length)} · ${total} ${total%10===1&&total%100!==11?'вариант':total%10>=2&&total%10<=4&&(total%100<12||total%100>14)?'варианта':'вариантов'} тура`;\n const canSort=items.length>1;$('.sort-label').hidden=!canSort;$('.mobile-sort').hidden=!canSort;\n}";
 const historicalCalendar="function renderCalendarStrip(){\n const refreshBase=resultCalendar.refreshBase===true;resultCalendar.refreshBase=false;\n loadResultCalendar();\n if(refreshBase)prepareResultCalendarBase();\n const model=resultCalendarModel(),{s,source,scope}=model;\n $('#calendar-units').textContent=`От, тыс. ₽ · весь тур за ${partyLabel(s)}`;\n const monthName=day=>dateObj(day).toLocaleDateString('ru-RU',{month:'long',timeZone:'UTC'}),fromYear=s.from.slice(0,4),toYear=s.to.slice(0,4);\n const monthRange=s.from.slice(0,7)===s.to.slice(0,7)?`${monthName(s.from)} ${fromYear}`:fromYear===toYear?`${monthName(s.from)} — ${monthName(s.to)} ${toYear}`:`${monthName(s.from)} ${fromYear} — ${monthName(s.to)} ${toYear}`;\n $('#calendar-month-label').textContent=monthRange.charAt(0).toLocaleUpperCase('ru-RU')+monthRange.slice(1);\n $('#calendar-caption').textContent=source;$('#calendar-caption').title=`${scope.destination} · ${guestsText(s)} · ${durationText(s)}${scope.filters.length?' · с выбранными фильтрами':''}`;\n const strip=$('#price-strip');strip.setAttribute('aria-busy',String(resultCalendar.phase==='loading'));\n paintCalendarStrip(strip,calendarStripEntries(model));\n const minimumDay=model.days[model.prices.indexOf(model.min)];\n $('#calendar-minimum-legend').textContent=Number.isFinite(model.min)?`Минимум: ${dateText(minimumDay)} · ${money(model.min)}`:'';\n $('#calendar-minimum-legend').hidden=!Number.isFinite(model.min);\n $('#calendar-selected-date').textContent=state.selectedDate?`Вылет ${dateLong(state.selectedDate)}`:'';\n $('#calendar-selected-date').parentElement.hidden=!state.selectedDate;\n $('#clear-date').hidden=!state.selectedDate;\n refreshEmptyCalendarContext();\n}";
 const historicalSource=source.replace(section(source,'function renderResultHeadings(','function paintResultCards('),()=>historicalHeading+'\n').replace(section(source,'function renderCalendarStrip(','function renderActive('),()=>historicalCalendar+'\n');
-const baseline=visibleRecords(records(historicalSource.replace(section(cold,'function offerListInventory(','function mountOfferList('),()=>section(oldCold,'function offerListInventory(','function mountOfferList('))));
-const baselineDigest=crypto.createHash('sha256').update(JSON.stringify(baseline)).digest('hex');
+// Preserve the original artificial one-row group cap for the pinned digest.
+// Compare the full DOM and trace at the actual four-row starting depth.
+// The mixed-group pagination sequence has an independent inventory regression.
+const oldPage=` const visibleKeys=new Set(groups.flatMap(({key,offers})=>offers.slice(0,offerView.limits[key]||4).map(o=>o.key)));
+ const entries=sorted.filter(o=>visibleKeys.has(o.key)).map(o=>{let entry=currentRowEntries.get(o.key);if(!entry){entry=offerRowEntry(o,commonNote);currentRowEntries.set(o.key,entry);}return entry;});
+ for(const group of groups){const limit=offerView.limits[group.key]||4;if(group.offers.length>limit)entries.push({offerKey:'more-'+group.key,markup:\`<button class="text-button group-more" data-action="group-more" data-value="\${esc(group.key)}">Ещё варианты: \${esc(roomLabel(group.offers[0]))}, \${esc(mealLabel(group.offers[0]))} (\${group.offers.length-limit}) \${icon('arrow')}</button>\`});}
+`;
+oldCold=oldCold.replace(section(oldCold,' let visible=0,nextGroup;', " const host=$('#all-offers-list');"),()=>oldPage);
+const priorSource=historicalSource.replace(section(cold,'function offerListInventory(','function mountOfferList('),()=>section(oldCold,'function offerListInventory(','function mountOfferList('));
+const baseline=visibleRecords(records(priorSource));
+const baselineDigest=crypto.createHash('sha256').update(JSON.stringify(visibleRecords(records(priorSource,1)))).digest('hex');
 assert.equal(baselineDigest,'c0e286c389ad802506a675500cfd7ce6f684de941c9674309ab141d357c4fd24','unchanged historical result/calendar/list oracle');
 const headingNodes=new Set(['#compact-route','#compact-details','#compact-search .secondary[data-action="top"]','#route-label','#results-title','#results-summary','.sort-label','.mobile-sort']);
 function stableObservations(rows){return rows.map((row,index)=>{
  const r=copy(row.result),scenario=scenarios[index];
+ if(scenario.kind==='offers'){
+  // The dialog title owns the hotel name. Only the historical context line
+  // repeated it. Check the exact prefix before comparing the full remaining text.
+  const selector='.offer-list-context p',prefix='Hotel<& · ';
+  const context=r.dom.find(([key])=>key===selector)[1];
+  const write=r.trace.find(c=>c[0]==='write'&&c[1]===selector&&c[2]==='textContent');
+  assert.equal(write[3],context.textContent);
+  assert.equal(context.textContent.includes('Hotel<&'),rows===baseline);
+  if(rows===baseline){
+   assert.ok(context.textContent.startsWith(prefix));
+   write[3]=context.textContent=context.textContent.slice(prefix.length);
+  }
+ }
  if(scenario.kind==='results'&&!scenario.draft){
   const begin=r.trace.findIndex(c=>c[0]==='classToggle'&&c[1]==='#results'&&c[2]==='results-pristine'),end=r.trace.findIndex(c=>c[0]==='write'&&c[1]==='.mobile-sort'&&c[2]==='hidden');
   assert(begin>=0&&end>begin,'isolated presentation heading boundary');
@@ -408,12 +786,30 @@ function stableObservations(rows){return rows.map((row,index)=>{
   // The new mobile disclosure is separately exercised by the actual calendar
   // runner. Preserve this historical price/data oracle and remove only its
   // explicitly new display nodes; every price/date/state observation remains.
-  const disclosureNodes=new Set(['.result-calendar-disclosure','#calendar-preview','#price-calendar .result-date-heading','#price-calendar','#result-calendar-range']);
+  // The selected day replaces the global legend with its own amount. Keep
+  // comparing every strip price, source, legend value and selected state.
+  const nodes=new Map(r.dom),selected=nodes.get('#calendar-selected-date'),legend=nodes.get('#calendar-minimum-legend');
+  assert.equal(nodes.get('#calendar-selection').hidden,!scenario.selected);
+  if(scenario.selected){
+   const amount=scenario.prices[1];
+   assert.equal(selected.textContent,rows===baseline?'Вылет long:2026-10-15':amount===null?'':'От '+amount+' ₽');
+   if(rows===actual)assert.equal(legend.hidden,true);
+   const writes=r.trace.filter(c=>c[0]==='write'&&c[1]==='#calendar-minimum-legend'&&c[2]==='hidden');
+   assert.equal(writes.length,rows===baseline?1:2);
+   if(rows===actual){
+    const extra=r.trace.indexOf(writes[1]);
+    if(amount!==null)assert.deepEqual(r.trace[extra+1],['money',amount]);
+    r.trace.splice(extra,amount===null?1:2);
+   }
+   legend.hidden=writes[0][3];
+   r.trace=r.trace.filter(c=>!(c[0]==='dateLong'&&c[1]==='2026-10-15'));
+  }else assert.equal(selected.textContent,'');
+  const disclosureNodes=new Set(['#calendar-selection','#calendar-selected-date','.result-calendar-disclosure','#calendar-preview','#price-calendar .result-date-heading','#price-calendar','#result-calendar-range']);
   r.trace=r.trace.filter(c=>!disclosureNodes.has(c[1]));r.dom=r.dom.filter(([key])=>!disclosureNodes.has(key));
  }
  return {...row,result:r};
 });}
-assert.deepEqual(stableObservations(actual),stableObservations(baseline),'only explicitly approved heading/unit presentation may change');
+assert.deepEqual(stableObservations(actual),stableObservations(baseline),'only heading, unit and selected-day presentation may change');
 for(const [index,row]of actual.entries()){
  const scenario=scenarios[index];if(scenario.kind!=='results'||scenario.draft)continue;
  const nodes=new Map(row.result.dom),day=scenario.selected?'date:2026-10-15':'2026-10-14 — 2026-10-16';
@@ -503,16 +899,23 @@ function previousCardSource(code){
 }
 function cardRatingOwner(code){
  const work={evaluations:0,reads:0},state={openHotel:null,photoIndexes:{},favorites:[]},ctx={Number,Intl,work,state,optionalShortlistEnabled:false,popularity:null,countryNames:{'4':'Турция'},ratingFormatter:new Intl.NumberFormat('ru-RU',{minimumFractionDigits:1,maximumFractionDigits:1}),
-  dateText:x=>x,nightsText:x=>String(x),mealLabel:()=>'',selectedOffer:null,sameSelectedTourConditions:()=>false,searchKey:()=>'',needsRefresh:()=>false,savedFlightLegs:()=>[],savedFlightTextPlain:()=>'',selectedPriceStatus:()=>'',esc,icon:name=>`<i>${name}</i>`,photoUrl:()=>'/hotel.jpg',hotelStarsHTML:h=>`<stars>${h.stars}</stars>`,hotelHighlightsHTML:()=> 'Пляж рядом',minimumOfferSummary:()=>'<minimum></minimum>',guestsText:()=> '2 взр.',money:value=>value+' ₽',cardPriceNote:()=> 'Цена подтверждена',offerActionLabel:()=> 'Выбрать'};
+  dateText:x=>x,nightsText:x=>String(x),mealLabel:requestLabels.mealLabel,displayMealLabel:requestLabels.displayMealLabel,selectedOffer:null,sameSelectedTourConditions:()=>false,searchKey:()=>'',needsRefresh:()=>false,savedFlightLegs:()=>[],savedFlightTextPlain:()=>'',selectedPriceStatus:()=>'',esc,icon:name=>`<i>${name}</i>`,photoUrl:()=>'/hotel.jpg',hotelStarsHTML:h=>`<stars>${h.stars}</stars>`,hotelHighlightsHTML:()=> 'Пляж рядом',minimumOfferSummary:()=>'<minimum></minimum>',guestsText:()=> '2 взр.',money:value=>value+' ₽',cardPriceNote:()=> 'Цена подтверждена',offerActionLabel:()=> 'Выбрать'};
  const ratingLine=code.includes(currentRatingValue)?'const ratingValue=h=>{work.evaluations++;const rating=h.rating;return Number.isFinite(rating)&&rating>0&&rating<=5?rating:null;}':'const ratingValue=h=>{work.evaluations++;return Number.isFinite(h.rating)&&h.rating>0&&h.rating<=5?h.rating:null;}';
  ctx.partyLabel=()=> '2 взрослых';ctx.shortAmount=n=>String(n);
  const infantChargeSource=code.match(/^const unknownInfantCharge=[^\n]+/m)[0];
  vm.createContext(ctx);vm.runInContext(section(code,'function cardOpensRooms(','function cardHTML(')+infantChargeSource+'\n'+ratingLine+'\n'+(code.includes(currentRatingText)?currentRatingText:previousRatingText)+'\n'+section(code,'function cardHTML(','function refreshOpenHotelRooms('),ctx);
  const render=(value,index=1,provided=false)=>{const hotel={id:index,name:'Hotel <& '+index,resort:'Кемер',country:'4',stars:5,photos:[],offers:[]};Object.defineProperty(hotel,'rating',{get(){work.reads++;return value;}});const row={hotel,offers:[{key:'tour-'+index,total:100000}]};if(provided)row.rating=Number.isFinite(value)&&value>0&&value<=5?value:null;return ctx.cardHTML(row);};
- ctx.offerCountText=n=>n+' тура';
+ ctx.operatorLabel=name=>name;ctx.offerCountText=n=>n+' тура';
  return {work,render,card:row=>ctx.cardHTML(row),context:ctx,setFilters:f=>{state.filters=f;}};
 }
 const previousCard=cardRatingOwner(previousCardSource(source)),currentCard=cardRatingOwner(source);
+{
+ const listing=Object.freeze({key:'placeholder',day:'2026-10-01',returnDay:'2026-10-08',nights:7,total:215413,meal:'On Request'});
+ const markup=currentCard.card({hotel:{id:3217,name:'CARUS CAPPADOCIA',country:'4',stars:3,photos:[],offers:[listing]},offers:[listing]});
+ assert.match(markup,/class="price-trip-summary">.*Питание уточняется<\/p>/);
+ assert.match(markup,/data-card-entry="true"[^>]+aria-label="[^"]*Питание уточняется"/);
+ assert.doesNotMatch(markup,/on request/i);
+}
 for(const value of [null,undefined,NaN,-1,0,4.49,4.5,5,5.1,Infinity])assert.equal(currentCard.render(value),previousCard.render(value),'card rating markup '+String(value));
 previousCard.work.evaluations=previousCard.work.reads=currentCard.work.evaluations=currentCard.work.reads=0;
 for(let index=0;index<1000;index++)assert.equal(currentCard.render(4.5,index),previousCard.render(4.5,index),'rated card markup '+index);
@@ -547,7 +950,7 @@ const {JSDOM}=require('jsdom');
  const helper=section(source,'function currentCardSelectionHTML(','function cardHTML('),card=section(source,'function cardHTML(','function refreshOpenHotelRooms(');
  const selectedBody=helper.slice(helper.indexOf(' const current='),helper.lastIndexOf('\n}')).replace(' return current?',' const currentHTML=current?');
  // The pinned predecessor formatted these labels inline.
- const labels={hotelName:'esc(h.name)',priceText:'money(o.total)',departureText:'dateText(o.day)',stayText:'nightsText(o.nights)',mealText:'esc(mealLabel(o))'};
+ const labels={hotelName:'esc(h.name)',priceText:'money(o.total)',departureText:'dateText(o.day)',stayText:'nightsText(o.nights)',mealText:'esc(displayMealLabel(o))'};
  const expandedCard=card
   .replace(',priorityPhoto=false','')
   .replace(`loading="\${priorityPhoto?'eager':'lazy'}"\${priorityPhoto?' fetchpriority="high"':''}`,'loading="lazy"')
@@ -555,10 +958,30 @@ const {JSDOM}=require('jsdom');
   .replace('returnText=dateText(o.returnDay),','')
   .replace('${returnText}', '${dateText(o.returnDay)}')
   .replace('minimumOfferSummary(o,departureText,returnText,stayText)','minimumOfferSummary(o)')
-  .replace(' const hotelName=esc(h.name),priceText=money(o.total);\n const departureText=dateText(o.day),stayText=nightsText(o.nights),mealText=esc(mealLabel(o));\n','')
+  .replace(' const hotelName=esc(h.name),priceText=money(o.total);\n const departureText=dateText(o.day),stayText=nightsText(o.nights),mealText=esc(displayMealLabel(o));\n','')
   .replace(/\$\{(hotelName|priceText|departureText|stayText|mealText)\}/g,(_,label)=>'${'+labels[label]+'}');
  const previousCard=expandedCard.replace(",ratingLabel=rating===null?'—':ratingFormatter.format(rating);",",ratingLabel=rating===null?'—':ratingFormatter.format(rating),listing=h.offers.find(row=>row.key===selectedOffer?.key);").replace(' const currentHTML=currentCardSelectionHTML(h,offers);',selectedBody);
- assert.equal(crypto.createHash('sha256').update(previousCard).digest('hex'),'af3569cc4e438663810f0dc8804b8b8ebb25c710960d343d34d73ea2b881d0dc','exact predecessor full-card bytes, including selection predicates and markup');
+ // Reverse only the display changes for the byte pin. Both render paths below
+ // use the current presentation, including its shared-date marker and status.
+ const pinnedCard=previousCard
+  .replace("matchesResultSearch(selectedOffer)","searchKey(selectedOffer.search||{})===searchKey(state.search)")
+  .replace(" const unconfirmed=current&&unconfirmedOfferQuote(listing);\n if(unconfirmed)return unconfirmedCardHTML(h,listing,unconfirmed,currentVisible,offers[0]?.key===key);\n","")
+  .replace("o.cached?'За '+guestsText(o):","")
+  .replaceAll('${esc(displayMealLabel(o))}','${esc(mealLabel(o))}')
+  .replace(" const price=current&&retainedSelectionPrice(listing);\n","")
+  .replace("${price?.expiresAt?` data-price-expires=\"${price.expiresAt}\"`:''}","")
+  .replace("cardFlightStatus(current,price)","cardFlightStatus(current)")
+  .replace("  <div class=\"card-selection-price\"><span>${currentNeedsCheck&&!price?'Цена из поиска':'За всех туристов'}</span><strong>${price?.expired?'Требует проверки':current.loading||current.pricePending?'Уточняется':money(price?.total??current.total)}</strong><small>${esc(price?.note||selectedPriceStatus(current,true,true))}</small></div>","  <div class=\"card-selection-price\"><span>${currentNeedsCheck?'Цена и условия требуют проверки':'За всех туристов'}</span><strong>${current.loading||current.pricePending?'Уточняется':money(current.total)}</strong><small>${esc(selectedPriceStatus(current,true,true))}</small></div>")
+  .replace("<span class=\"listing-dates\">","")
+  .replace(" · </span>${esc(mealLabel(o))}"," · ${esc(mealLabel(o))}")
+  .replace(" const first=offers[0],sharedDates=current&&first&&current.day===first.day&&current.returnDay===first.returnDay&&current.nights===first.nights;"," const currentLegs=current?savedFlightLegs(current):[],currentFlight=currentLegs.length?currentLegs.map((leg,i)=>(i?'Обратно':'Туда')+' '+flightDateText(leg.departureDate)+' '+leg.times).join(' · '):current?savedFlightTextPlain(current):'';")
+  .replace("${sharedDates?' data-shared-dates':''}","")
+  .replace("<span class=\"card-selection-flight\">${cardFlightStatus(current)}</span>","")
+  .replace("\n   <p class=\"card-selection-trip\">${departureRangeText(current.day,current.returnDay)} · ${nightsText(current.nights)} · ${esc(partyLabel(current))}${operatorLabel(current.operator)?' · '+esc(current.operator):''}</p>\n   ","")
+  .replace("selectedPriceStatus(current,true,true)","selectedPriceStatus(current)")
+  .replace(">Продолжить ${icon('arrow')}</button>",">Продолжить выбор ${icon('arrow')}</button>\n  <div class=\"card-selection-trip\"><p>${dateText(current.day)} → ${dateText(current.returnDay)} · ${nightsText(current.nights)} · ${esc(guestsText(current))}${current.operator?' · '+esc(current.operator):''}</p><p>${esc(currentFlight)}</p></div>")
+  .replace('${unconfirmedInfant?\'\':\'<span class="listing-price-label">Цена в поиске</span>\'}','').replace('<span class="card-selection-hotel">${esc(h.name)}</span>','<span class="card-selection-hotel">· ${esc(h.name)}</span>');
+ assert.equal(crypto.createHash('sha256').update(pinnedCard).digest('hex'),'af3569cc4e438663810f0dc8804b8b8ebb25c710960d343d34d73ea2b881d0dc','exact predecessor full-card bytes, including selection predicates and markup');
  const previousSelection=` if(selectionOnly){
   for(const card of $$('#cards .hotel-card')){
    const item=items.find(row=>row.hotel.id===Number(card.dataset.hotelId));if(!item)continue;
@@ -579,6 +1002,8 @@ const {JSDOM}=require('jsdom');
  function selectionDOM(code){
   const {context:ctx}=cardRatingOwner(code),dom=new JSDOM('<main id="results"><div id="cards"></div></main>'),document=dom.window.document,cards=document.querySelector('#cards'),work={cards:0,templates:0};
   Object.assign(ctx,{document,window:dom.window,$:s=>document.querySelector(s),$$:s=>[...document.querySelectorAll(s)],data:{scenario:'fixture'},roomLabel:requestLabels.roomLabel,displayMealLabel:requestLabels.displayMealLabel,flightDateText:String,savedFlightLegs:o=>o.fixtureLegs||[],savedFlightTextPlain:()=> 'Рейс через менеджера',selectedPriceStatus:()=> 'Проверенные условия',needsRefresh:o=>!!o.stale});
+  Object.assign(ctx,{departureRangeText:(from,to)=>from+' / '+to,retainedProviderView:()=>null});
+  vm.runInContext(code.match(/^const flightPairFor=[^\n]+/m)[0],ctx);
   Object.assign(ctx.state,{search,filters:{},selectedDate:null,sort:'price',onlyFavorites:false});
   vm.runInContext(code.match(/^const searchKey=[^\n]+/m)[0]+'\n'+code.match(/^function sameSelectedTourConditions[^\n]+/m)[0]+'\n'+owner(code,'results'),ctx);
   const renderCard=ctx.cardHTML;ctx.cardHTML=row=>{work.cards++;return renderCard(row);};
@@ -597,21 +1022,108 @@ const {JSDOM}=require('jsdom');
   },close:()=>dom.window.close()};
  }
  const selected={...items[0].offers[1],total:187700,quoteListingTotal:items[0].offers[1].total},filtered=items.map(item=>({...item,offers:[item.offers[0]]}));
- const cases=[['none',null,0],['selected',selected,1],['repeat',selected,1],['flight legs',{...selected,fixtureLegs:[{departureDate:'2026-11-10',times:'10:00–14:00'},{departureDate:'2026-11-17',times:'15:00–19:00'}]},1],
+ const cases=[['none',null,0],['selected',selected,1],['repeat',selected,1],['flight legs',{...selected,flightChoiceId:0,variants:[validPair()],fixtureLegs:[{departureDate:'2026-11-10',times:'10:00–14:00'},{departureDate:'2026-11-17',times:'15:00–19:00'}]},1],
   ...['loading','flightsLoading','pricePending','quoteError','stale'].map(flag=>[flag,{...selected,[flag]:true},1]),
   ...['anex','andromeda'].map(provider=>[provider,{...selected,provider},1]),
   ['zero listing fallback',{...selected,quoteListingTotal:0},1],['missing listing fallback',{...selected,quoteListingTotal:undefined},1],
   ['raw identity mismatch',{...selected,raw:{...selected.raw}},0],['conditions mismatch',{...selected,room:'Другой номер'},0],['search mismatch',{...selected,search:{...search,country:'9'}},0],['listing total drift',{...selected,quoteListingTotal:selected.quoteListingTotal+1},0],
   ['outside filtered offers',selected,1,filtered],['restore selected',selected,1],['missing inventory row',{...selected,total:190000},0,items.slice(1)],['move selection',{...items[1].offers[1]},1],['clear selection',null,0]];
+ const status=cardRatingOwner(source).context;
+ status.data={variantPrice:()=>selected.total};
+ vm.runInContext(source.match(/^const flightPairFor=[^\n]+/m)[0]+'\n'+section(source,'function withFlightPair(','function legHTML(')+section(source,'function anexQuoteExpired(','// Reflect the retained receipt'),status);
+ function validPair(){
+  const segment=(number,from,to)=>({number,departure:{time:from},arrival:{time:to}});
+  return {forward:[segment('SU 123','00:00','04:05')],backward:[segment('SU 124','20:00','00:00')]};
+ }
+ const variant=validPair(),offer={...selected,variants:[variant]};
+ const auto=status.withFlightPair(offer,0,true),manual=status.withFlightPair(auto,0);
+ assert.equal(status.cardFlightStatus(auto),'Рейсы в расчёте');
+ assert.equal(status.cardFlightStatus(manual),'Рейсы выбраны');
+ assert.equal(status.flightSelectionHeading(manual,variant),'Перелёт выбран');
+ const midnight={...variant.forward[0],arrival:{time:'00:00'}},placeholder={...midnight,number:'SU000'};
+ assert.equal(status.cardFlightStatus({...manual,variants:[{...variant,forward:[midnight]}]}),'Рейсы выбраны');
+ for(const change of [{forward:[placeholder]},{backward:[{...placeholder,number:'SU 000'}]},{forward:[...variant.forward,placeholder]},
+  {forward:[null]},{forward:[{}]},{backward:[{...midnight,number:''}]},{forward:[{...midnight,departure:{}}]},
+  {backward:[{...midnight,arrival:{time:'25:00'}}]},{backward:[]}]){
+  const pair={...variant,...change};
+  for(const current of [auto,manual]){
+   assert.equal(status.cardFlightStatus({...current,variants:[pair]}),'Перелёт уточняется');
+   assert.equal(status.flightSelectionHeading(current,pair),'Перелёт уточняется');
+  }
+ }
+ assert.equal(status.cardFlightStatus({...selected,savedFlightText:'Рейс уточнит менеджер'}),'Рейс уточнит менеджер');
+ for(const patch of [{cached:true},{flightsLoading:true},{priceAcceptancePending:true},{quoteError:true},{tour:{expiresAt:1}},{flightChoiceId:null},{variants:[{...variant,backward:[]}]}]){
+  assert.equal(status.cardFlightStatus({...manual,...patch,savedFlightText:'10:00–14:00'}),'Перелёт уточняется');
+ }
+ // Direct provider listings intentionally disable the Tourvisor selection path.
+ const direct={...selected,total:121000,quoteListingTotal:121000,provider:'anex',raw:{anexKind:'concrete',anexSessionCurrent:true,selectionEnabled:false}};
+ const result={state:'quote_verified',expiresAt:Math.floor(Date.now()/1000)+3600,finalPriceVerified:true,finalPrice:{amount:'135678.90',currency:'RUB'},choice:{choiceRef:'pair',legs:[{},{}]}};
+ const quote={type:'anex-quote',offer:direct,choice:'pair',result};
+ vm.runInContext(source.match(/^const searchKey=[^\n]+/m)[0]+'\n'+source.match(/^function sameSelectedTourConditions[^\n]+/m)[0],status);
+ status.selectedOffer=direct;status.state.search=search;
+ // Reopening the exact flight failure must never mark another date, price or room.
+ const failedTV={...direct,key:'flight-check',provider:'tourvisor',total:216997,quoteListingTotal:216997,raw:{},flightCheckFailed:true,quoteErrorTerminal:true};
+ status.retainedProviderView=()=>({type:'tourvisor-selection',offer:failedTV});
+ assert.equal(status.unconfirmedOfferQuote(failedTV),'Рейсы не подтверждены');
+ for(const patch of [{hotelId:1011},{raw:{}},{key:'new'},{cached:true},{total:216998},{room:'other room'},{day:'2027-02-19'},{onlineCheckUnavailable:true}]){
+  assert.equal(status.unconfirmedOfferQuote({...failedTV,...patch}),'');
+ }
+ for(const change of [{flightCheckFailed:false},{quoteErrorTerminal:false},{search:{...search,ages:[]}}]){
+  status.retainedProviderView=()=>({type:'tourvisor-selection',offer:{...failedTV,...change}});
+  assert.equal(status.unconfirmedOfferQuote(failedTV),'');
+ }
+ const expanded={...direct,expandedFrom:vm.runInContext('searchKey(state.search)',status),
+  search:{...search,from:direct.day,to:direct.day,minNights:direct.nights,maxNights:direct.nights}};
+ assert(status.matchesResultSearch(expanded),'exact stay belongs to the original range');
+ for(const patch of [{expandedFrom:'other'},{search:{...expanded.search,to:search.to}},{search:{...expanded.search,ages:[]}},
+  {provider:'tourvisor'},{raw:{...direct.raw,anexSessionCurrent:false}}]){
+  assert.equal(status.matchesResultSearch({...expanded,...patch}),false);
+ }
+ const refusal={type:'anex-quote',offer:direct,error:'transport error'};
+ status.retainedProviderView=()=>refusal;
+ assert.equal(status.unconfirmedAnexQuote(direct),'ANEX не подтвердил цену');
+ assert.equal(status.retainedSelectionPrice(direct),null,'a failed check cannot validate the amount');
+ for(const patch of [{pending:true},{result},{sealed:true},{priceExpired:true},{error:''},{type:'anex-current'},
+  {offer:{...direct,total:direct.total+1}},{offer:{...direct,room:'Suite'}},{offer:{...direct,search:{...search,country:'9'}}}]){
+  status.retainedProviderView=()=>({...refusal,...patch});
+  assert.equal(status.unconfirmedAnexQuote(direct),'');
+ }
+ status.retainedProviderView=()=>quote;
+ const price=status.retainedSelectionPrice(direct);
+ assert.equal(price.total,135678.9);
+ assert.equal(status.cardFlightStatus(direct,price),'Рейсы в расчёте');
+ assert.equal(status.retainedSelectionPrice({...direct,total:direct.total+1}),null);
+ assert.equal(status.retainedSelectionPrice({...direct,raw:{...direct.raw}}),null);
+ for(const patch of [{choice:'other'},{sealed:true},{pending:true},{editing:true,choice:'new'},{error:'retry'},{result:{...result,expiresAt:null}},
+  {result:{...result,finalPriceVerified:false}},{result:{...result,choice:{...result.choice,legs:[{}]}}},
+  {result:{...result,finalPrice:{amount:'135678.90',currency:'EUR'}}},{result:{...result,repricing:{enabled:true}}}]){
+  status.retainedProviderView=()=>({...quote,...patch});
+  assert.equal(status.retainedSelectionPrice(direct),null);
+ }
+ for(const patch of [{priceExpired:true},{result:{...result,expiresAt:1}}]){
+  status.retainedProviderView=()=>({...quote,...patch});
+  const expired=status.retainedSelectionPrice(direct);
+  assert(expired.expired);assert.equal(status.cardFlightStatus(direct,expired),'Перелёт уточняется');
+ }
  const current=selectionDOM(source),reference=selectionDOM(previous),initial=JSON.stringify(items);
  try{
+  const differentDates=[{...items[0],offers:[{...items[0].offers[0],day:'2026-11-11',returnDay:'2026-11-18'},selected]}];
+  current.update(selected,differentDates);
+  assert(!current.cards.querySelector('.current-card-selection').hasAttribute('data-shared-dates'),'the cheaper alternative keeps different dates');
   for(const [name,choice,templates,rows=items] of cases){
    const before=JSON.stringify(choice),actual=current.update(choice,rows),expected=reference.update(choice,rows);
    assert.equal(actual.fullMarkup,expected.fullMarkup,name+' full-card markup matches pinned predecessor');assert.equal(actual.html,expected.html,name+' passive-return DOM matches old full-card extraction');
    assert.deepEqual(expected.work,{cards:rows.length,templates:rows.length},name+' old path rebuilds and parses every matching card');assert.deepEqual(actual.work,{cards:0,templates},name+' new path builds only nonempty selected strips');
    assert.equal(JSON.stringify(choice),before,name+' selected offer untouched');assert.equal(JSON.stringify(items),initial,name+' raw hotels and offers untouched');
    const strip=current.cards.querySelector('.current-card-selection');
-   if(name==='selected'){assert.equal(strip.dataset.selectedKey,selected.key);assert.equal(strip.parentElement.firstElementChild,strip);assert.equal(strip.querySelector('.card-selection-price strong').textContent,'187700 ₽');assert.equal(current.cards.querySelector('.starting-price strong').textContent,'160000 ₽');}
+   if(name==='selected'){assert.equal(strip.dataset.selectedKey,selected.key);assert.equal(strip.parentElement.querySelector('.listing-price-label').textContent,'Цена в поиске');assert(!strip.querySelector('.card-selection-hotel').textContent.startsWith('·'));assert.equal(strip.parentElement.firstElementChild,strip);assert.equal(strip.querySelector('.card-selection-price strong').textContent,'187700 ₽');assert.equal(current.cards.querySelector('.starting-price strong').textContent,'160000 ₽');}
+   if(name==='flight legs'||name==='selected'){
+    assert.equal(strip.querySelector('.card-selection-flight').textContent,name==='flight legs'?'Рейсы выбраны':'Перелёт уточняется');
+    assert.equal(strip.textContent.split(selected.day).length,2);
+    assert.equal(strip.textContent.split(selected.returnDay).length,2);
+    assert.doesNotMatch(strip.textContent,/\d{1,2}:\d{2}/);
+    assert(strip.hasAttribute('data-shared-dates'));
+   }
    if(name==='outside filtered offers')assert.match(strip.textContent,/Не входит в текущие фильтры/);
    if(name==='missing inventory row')assert.equal(strip.querySelector('.card-selection-price strong').textContent,'187700 ₽','missing item preserves the prior strip through the existing continue guard');
   }
@@ -660,6 +1172,22 @@ const {JSDOM}=require('jsdom');
  const ctx=vm.createContext({esc,plainHotelText:value=>value||''});
  vm.runInContext(section(source,'function hotelHighlightsHTML(','function cardOpensRooms('),ctx);
  const highlights=hotel=>[...JSDOM.fragment(ctx.hotelHighlightsHTML(hotel)).querySelectorAll('li')].map(li=>li.textContent);
+ const intro='Состоит из двух одноэтажных зданий. В отеле нет оборудованных номеров для гостей с ограниченными физическими возможностями.';
+ const deposit='В отеле взимается депозит, обязательный, только наличными, только в батах.';
+ assert.equal(JSDOM.fragment(ctx.hotelHighlightsHTML({raw:{description:intro+' '+deposit}})).textContent,intro+' '+deposit);
+ const next='Дальше <img src=x> '+('Описание отеля и размещения '.repeat(7)).trim();
+ const long=JSDOM.fragment(ctx.hotelHighlightsHTML({raw:{description:intro+' '+deposit+' '+next}}));
+ assert(!long.querySelector('img'));
+ assert.equal(long.querySelector('details>span').textContent,next);
+ assert(long.querySelector('summary').textContent.includes(deposit));
+ const stay='Количество номеров: 60\nЗаселение после 14:00:00\nВыезд до 12:00:00';
+ assert.deepEqual(highlights({raw:{description:stay}}),['60 номеров','Заезд после 14:00','Выезд до 12:00']);
+ for(const [count,unit] of [[1,'номер'],[2,'номера'],[11,'номеров'],[114,'номеров'],[121,'номер']]){
+  assert.equal(highlights({raw:{description:stay.replace('60',String(count))}})[0],count+' '+unit);
+ }
+ for(const value of [stay+' по запросу',stay.replace('14:00:00','14:00:30'),stay.replace('12:00:00','25:00:00')]){
+  assert.equal(JSDOM.fragment(ctx.hotelHighlightsHTML({raw:{description:value}})).textContent,value);
+ }
  const amenities=[
   {groupId:8,label:'Бассейн'},
   {groupId:3,label:'Детский клуб <&>'},
@@ -686,6 +1214,10 @@ const {JSDOM}=require('jsdom');
   assert(primary.includes('data-key="'+first.key+'"'),'clicked representative key is preserved, not replaced by hotel minimum');
   assert(primary.includes(provider==='fixture'?'Смотреть тур':'Номера и цены'),'label describes the actual existing route');
   assert(primary.includes('125500 ₽')&&primary.includes('2026-11-08'),'price and dates belong to the same representative');
+  if(provider==='tourvisor'){
+   const cached=JSDOM.fragment(owner.card({...row,offers:[{...first,cached:true}]}));
+   assert.equal(cached.querySelector('.starting-price>span').textContent,'За 2 взр.');
+  }
   const infantOffer={...first,raw:{infantCharge:{status:'unknown'}}};
   const infantCard=JSDOM.fragment(owner.card({...row,offers:[infantOffer]}));
   assert.equal(infantCard.querySelector('.starting-price>span').textContent,provider==='anex'?'Цена из поиска за 2 взр.':'За 2 взр. · весь тур');
@@ -750,7 +1282,7 @@ const subtreeElements=(records,key)=>records.reduce((sum,record)=>sum+[...record
   ctx.document.body.insertAdjacentHTML('beforeend','<div id="compact-search"><strong id="compact-route"></strong><span id="compact-details"></span><button class="secondary" data-action="top"></button></div><div id="results"><span id="route-label"></span><h2 id="results-title"></h2><p id="results-summary"></p><span class="sort-label"></span><span class="mobile-sort"></span></div>');
   Object.assign(ctx,{destinationIds:d=>d.hotelIds,destinationHotel:id=>id===501?{name:hotel,country:'4',resort:'Белек'}:null,
    hotelRestorePending:true,hotelCountText:n=>n===1?'1 отель':n+' отеля',responseFor:()=>({phase:'complete'}),catalogReady:true,departureScopeValue:()=> '12–18 октября',departureScopeText:()=> 'Вылет 12–18 октября'});
-  vm.runInContext(section(app,'function destinationLabel(','function recentDestinations(')+section(app,'function renderResultSummary(','function paintResultCards('),ctx);
+  vm.runInContext(section(app,'function destinationLabel(','function recentDestinations(')+section(app,'function resultDeliveryState(','function prepareSearchRun(')+section(app,'function renderResultSummary(','function paintResultCards('),ctx);
   const cases=[
    {hotelIds:[501],resorts:[],name:hotel,route:'Турция'},
    {hotelIds:[],resorts:['Кемер'],name:'Кемер',route:'Турция'},
@@ -871,6 +1403,57 @@ function calendarDOM(code=source){
  try{
   const {ctx,strip}=calendar,items=[{offers:[{day:'2026-10-01',total:97000},{day:'2026-10-02',total:88000}]}];
   vm.runInContext(section(source,'function resultCalendarDays(','function resultCalendarSnapshot(')+section(source,'function positivePriceMinimum2(','function calendarMinimums('),ctx);
+  ctx.data.scenario='live';
+  const saved={day:'2026-10-01',total:69499,cached:true,key:'observation'};
+  const current={...saved,cached:false,key:'live'};
+  ctx.resultCalendar.remotePrices=[];ctx.resultCalendar.observationPrices=[];
+  for(const [offers,source] of [[[saved],'saved'],[[saved,current],'results'],[[current,saved],'results'],[[{...current,total:70000},saved],'saved']]){
+   const rows=offers.map(o=>({offers:[o]}));
+   ctx.state.selectedDate=null;calendar.render(rows);ctx.state.selectedDate=saved.day;calendar.render(rows,true);
+   const target=ctx.document.querySelector('#calendar-selected-date');
+   assert.equal(ctx.resultCalendarModel().minimumSource,source);
+   assert.equal(target.querySelector('button')?.dataset.key,source==='saved'?'observation':'live');
+   if(source==='saved')assert.equal(target.textContent,'Посмотреть вариант');
+  }
+  ctx.state.selectedDate=null;ctx.state.search.to=saved.day;vm.runInContext('expandedResultCalendarDay=state.search.from',ctx);
+  calendar.render([{offers:[saved]}]);assert.match(strip.textContent,/Ранее от 69499/);
+  vm.runInContext('resultCalendarMobile=true',ctx);ctx.syncResultCalendarDisclosure();
+  const text=selector=>ctx.document.querySelector(selector).textContent,range=()=>text('#result-calendar-range');
+  const calendarClass=value=>ctx.document.querySelector('#price-calendar').classList.contains(value);
+  assert.match(range(),/ранее от 69499/);
+  const exact=price=>calendar.render([{offers:[{...current,total:price}]}]);
+  exact(159059);
+  assert.match(range(),/· от 159059\u00a0₽$/,'mobile summary uses the current inventory, including changes on the same day');
+  ctx.state.search.ages=[1];exact(159059);assert.match(range(),/доплата за младенца уточняется$/);
+  ctx.state.search.ages=[];
+  ctx.toggleResultCalendarDisclosure();assert.doesNotMatch(range(),/159059/,'open calendar owns the amount');
+  ctx.toggleResultCalendarDisclosure();
+  ctx.resultCalendar.remotePrices=[149999];exact(159059);assert.match(range(),/ранее от 149999\u00a0₽$/,'cheaper saved amount keeps its source');
+  ctx.resultCalendar.remotePrices=[];
+  ctx.searchResponse={pending:false};
+  for(const amount of [null,0,-1,'69499',NaN,Infinity]){
+   ctx.resultCalendar.remotePrices=[amount];calendar.render([]);
+   assert.match(range(),/нет цены по фильтрам$/);assert.doesNotMatch(range(),/₽/);
+   exact(159059);assert.match(range(),/· от 159059\u00a0₽$/,'invalid calendar data cannot replace a live price');
+  }
+  ctx.resultCalendar.remotePrices=[];
+  ctx.searchResponse.pending=true;exact(null);assert.match(range(),/цена уточняется$/);
+  ctx.searchResponse.pending=false;
+  vm.runInContext('resultCalendarMobile=false;expandedResultCalendarDay=""',ctx);
+  const compact=()=>text('#result-calendar-compact-price');
+  exact(null);assert.equal(compact(),'Нет цены по фильтрам');assert(calendarClass('no-minimum'));
+  assert.doesNotMatch(text('#result-calendar-compact-note'),/Найденные цены|весь тур/);
+  ctx.resultCalendar.phase='loading';exact(null);assert.equal(compact(),'Цена уточняется');
+  ctx.resultCalendar.phase='error';exact(null);assert.equal(compact(),'Цена неизвестна');
+  assert.match(text('#result-calendar-compact-note'),/База цен временно недоступна/);
+  ctx.resultCalendar.phase='complete';exact(159059);assert.equal(compact(),'от 159059 ₽');assert(!calendarClass('no-minimum'));
+  vm.runInContext('expandedResultCalendarDay=state.search.from',ctx);
+  calendar.render([{offers:[saved]}]);
+  ctx.resultCalendar.remotePrices=[60000];ctx.state.selectedDate=saved.day;
+  calendar.render([{offers:[saved]}],true);
+  assert.equal(ctx.document.querySelector('#calendar-selected-date button'),null,'a past calendar price alone cannot open a tour');
+  ctx.state.search.to='2026-10-21';ctx.resultCalendar.remotePrices=[];
+  ctx.state.selectedDate=null;ctx.data.scenario='fixture';
   let calls=0;
   const calculate=ctx.prepareResultCalendarBase;
   ctx.prepareResultCalendarBase=(inventory)=>{calls++;return calculate(inventory);};

@@ -305,6 +305,17 @@ test('Private TV local limit facts keep measured counters and the same one-attem
   assert.deepEqual(JSON.parse(logs[0].slice('[AnyTour quote] '.length)),{provider:'tourvisor',action:'tv_tour',...plain(first.failureFacts),httpStatus:409});
  }
 });
+test('A bounded results response explains partial delivery without replay or private details',async()=>{
+ for(const [action,code,status,limited] of [['tv_results','tv_response_limit',409,true],['tv_status','tv_response_limit',409,false],
+  ['tv_results','tv_response_limit',403,false],['tv_results','tv_context_limit',409,false],['tv_results','tv_response_limit PRIVATE',409,false]]){
+  let x;x=tvSetup(c=>c.action===action?x.reply({ok:false,error:code,detail:'PRIVATE'},status):undefined);
+  await x.start();
+  const last=x.events.findLast(e=>e.type==='complete');
+  assert.equal(last.partial,true);assert.equal(last.sources.tourvisor.status,'error');
+  assert.deepEqual(plain(last.sources.tourvisor.failure||null),limited?{stage:'results',code:'response_limit'}:null);
+  assert(!JSON.stringify(last.sources).includes('PRIVATE'));assert.equal(x.calls.filter(c=>c.action===action).length,1);
+ }
+});
 test('Private TV distinguishes start-generation, status and result limits in the actual search owner',async()=>{
  for(const [action,stage,d] of [['tv_search','search_start',limitDiagnostic('generation','admission','search_start')],
   ['tv_status','search_status',limitDiagnostic('request_count','admission','search_status')],

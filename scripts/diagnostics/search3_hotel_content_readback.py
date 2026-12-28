@@ -100,6 +100,15 @@ def validate(payload: Any, requested: list[int], canonical: bool) -> dict[int, d
     return mapped
 
 
+def regional_image(value: str) -> bool:
+    """Match the regional thumbnail rule from v2_hotel_detail_is_regional_placeholder_url."""
+    try:
+        parts = urlsplit(value)
+        return parts.hostname == "static.tourvisor.ru" and bool(re.match(r"^/hotel_pics/reg-[0-9]+(?:/|$)", parts.path))
+    except ValueError as exc:
+        raise InvalidSnapshot("invalid_image_reference") from exc
+
+
 def content(row: dict[str, Any]) -> dict[str, Any]:
     """Inspect the existing sanitized DTO; do not create another media sanitizer."""
     description, primary, gallery = row.get("description"), row.get("primaryImage"), row.get("images", [])
@@ -109,18 +118,10 @@ def content(row: dict[str, Any]) -> dict[str, Any]:
             or any(not isinstance(value, str) for value in gallery)):
         raise InvalidSnapshot("content_field_shape")
     refs = {value.strip() for value in [primary, *gallery] if isinstance(value, str) and value.strip()}
-    # Older installed readers may still expose Tourvisor region thumbnails.
-    regional = set()
-    for ref in refs:
-        try:
-            url = urlsplit(ref)
-            if url.hostname == "static.tourvisor.ru" and re.match(r"^/hotel_pics/reg-[0-9]+(?:/|$)", url.path):
-                regional.add(ref)
-        except ValueError as exc:
-            raise InvalidSnapshot("invalid_media_url") from exc
+    regional = {url for url in refs if regional_image(url)}
     refs -= regional
     return {
-        "regionalPlaceholderPresent": bool(regional),
+        "regionalPlaceholderCount": len(regional),
         "descriptionPresent": bool(description and description.strip()),
         "descriptionCharacters": len((description or "").strip()),
         "primaryImagePresent": bool(primary and primary.strip() in refs),
