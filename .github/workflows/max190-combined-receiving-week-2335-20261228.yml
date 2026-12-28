@@ -1,0 +1,68 @@
+name: MAX190 combined post and catalog receiving evidence, read only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/max190-combined-receiving-week-2335-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'de892060b0dff71ebcf3e1ef57f2cd232850a7f7'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Count exact catalog entry separately from post entry, no contents
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $b,string $label):void{if(!$b)throw new RuntimeException($label);}
+          function ids(string $path,string $sha,int $n):array{need(realpath($path)===$path&&!is_link($path)&&is_file($path)&&hash_file('sha256',$path)===$sha,'map_identity');$m=json_decode(file_get_contents($path),true,32,JSON_THROW_ON_ERROR);$ids=array_keys($m['bindings_by_post_id']??[]);need(count($ids)===$n&&count(array_unique($ids))===$n&&count(array_filter($ids,static fn($id)=>preg_match('/^[1-9][0-9]{0,19}$/D',(string)$id)))===$n,'map_scope');return $ids;}
+          try{
+           $root='/var/www/anytoour/data/www/app.anytoour.ru';need(realpath($root)===$root&&chdir($root),'app_root');$map=$root.'/resources/max2-common-v2';
+           $new=ids($map.'/supplement-v190.json','43dd34639f81d6adf4d820268de1f0f6f202cc6abf0308c793218a989a31c044',190);
+           $old=array_merge(ids($map.'/canonical-map-v1055.json','c5ee090912b5e20402a46b79294137ef3045a02b1dd37abf4a1f9cb5fae50172',1055),ids($map.'/supplement-v267.json','5afa5de04fd24e4cbef59e5b4eba687e38f6da5465c6bd88f1fb9f4bd3b0db1e',267));need(count(array_unique($old))===1322&&!array_intersect($old,$new),'disjoint_scope');
+           ob_start();try{require_once $root.'/config.php';require_once $root.'/services/ChannelPostRuntime.php';require_once $root.'/services/ChannelPostAdminService.php';$db=ConversationDb::connection();}finally{ob_end_clean();}
+           $db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'5':'5000'));
+           $clock=$db->query('SELECT NOW() AS db_now,UTC_TIMESTAMP() AS utc_now,TIMESTAMPDIFF(SECOND,UTC_TIMESTAMP(),NOW()) AS utc_offset')->fetch(PDO::FETCH_ASSOC);$s=$db->prepare('SELECT TIMESTAMPADD(SECOND,?,?)');$s->execute([(int)$clock['utc_offset'],'2026-12-28 09:15:09']);$after=(string)$s->fetchColumn();$s->closeCursor();
+           function countRoute(PDO $db,array $ids,string $since):array{
+            $ph=implode(',',array_fill(0,count($ids),'?'));
+            $base=" FROM post_entries e JOIN conversations c ON c.id=e.conversation_id WHERE e.publication_id IN ($ph) AND e.created_at>=? AND c.project_key='anytour' AND c.channel='max' AND c.is_test=0";
+            $q=$db->prepare("SELECT COUNT(*) entries,COUNT(DISTINCT e.publication_id) publications,COUNT(DISTINCT e.conversation_id) conversations,COALESCE(SUM(e.availability_reason=''),0) available_entries".$base);$q->execute([...$ids,$since]);$entries=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
+            // Exact native miniapp event must name the same post_entries row; no inference from generic post entry.
+            $base.=" AND e.availability_reason='' AND EXISTS (SELECT 1 FROM conversation_events ev WHERE ev.event_type='max2_hotel_entry_observed' AND ev.actor_type='system' AND ev.actor_id=CONCAT('max2-entry:',e.id) AND ev.conversation_id=e.conversation_id AND ev.created_at>=e.created_at)";
+            $q=$db->prepare("SELECT COUNT(*) tagged_entries,COUNT(DISTINCT e.conversation_id) tagged_conversations,COUNT(DISTINCT CASE WHEN c.status IN ('manager','waiting_manager') OR COALESCE(c.manager_id,0)>0 THEN e.conversation_id END) current_manager_queue,COUNT(DISTINCT CASE WHEN EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id=e.conversation_id AND m.direction='inbound' AND m.sender_type='customer' AND m.channel='max' AND m.created_at>=e.created_at) THEN e.conversation_id END) customer_message_after_entry".$base);$q->execute([...$ids,$since]);$tagged=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();return ['entries'=>$entries,'tagged'=>$tagged];
+           }
+           $newOffer=[];$oldOffer=[];foreach(['canonical-map-v1055.json','supplement-v267.json','supplement-v190.json'] as $name){$m=json_decode(file_get_contents($map.'/'.$name),true,32,JSON_THROW_ON_ERROR);foreach($m['bindings_by_post_id'] as $entry){$offer=$entry['offer_id']??null;need(is_string($offer)&&preg_match('/^max_[1-9][0-9]{0,8}$/D',$offer)===1,'offer_scope');if($name==='supplement-v190.json')$newOffer[]=$offer;else $oldOffer[]=$offer;}}
+           need(count(array_unique($newOffer))===190,'offer_scope');$overlap=array_values(array_unique(array_intersect($newOffer,$oldOffer)));$exclusive=array_values(array_diff($newOffer,$overlap));$oldOffer=array_values(array_unique(array_diff($oldOffer,$newOffer)));need(count($exclusive)>0&&count($oldOffer)>0,'offer_disjoint_scope');
+           $cols=$db->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='max2_catalog_entries'")->fetchAll(PDO::FETCH_COLUMN);need(!array_diff(['id','offer_id','conversation_id','created_at'],$cols),'catalog_schema');
+           function catalogCount(PDO $db,array $offer,string $at):array{$ph=implode(',',array_fill(0,count($offer),'?'));$q=$db->prepare("SELECT COUNT(*) entries,COUNT(DISTINCT e.offer_id) hotels,COUNT(DISTINCT e.conversation_id) conversations,COUNT(DISTINCT CASE WHEN c.status IN ('manager','waiting_manager') OR COALESCE(c.manager_id,0)>0 THEN c.id END) manager_queue,COUNT(DISTINCT CASE WHEN EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id=e.conversation_id AND m.direction='inbound' AND m.sender_type='customer' AND m.channel='max' AND m.created_at>=e.created_at) THEN c.id END) customer_message_after_entry FROM max2_catalog_entries e JOIN conversations c ON c.id=e.conversation_id WHERE c.project_key='anytour' AND c.channel='max' AND c.is_test=0 AND e.offer_id IN ($ph) AND e.created_at>=?");$q->execute([...$offer,$at]);$r=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();return $r;}
+           $day=(string)$db->query('SELECT DATE_SUB(NOW(),INTERVAL 24 HOUR)')->fetchColumn();$q=$db->prepare("SELECT COUNT(*) total_frames,COALESCE(SUM(entry_id IS NOT NULL),0) post_entry_frames,COALESCE(SUM(entry_id IS NULL),0) message_or_catalog_frames FROM max2_common_entry_frames_v2 WHERE project_key='anytour' AND platform='max' AND observed_at_unix>=?");$q->execute([time()-86400]);$frames=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
+           $newSince=catalogCount($db,$exclusive,$after);$overlapSince=$overlap?catalogCount($db,$overlap,$after):null;$oldSince=catalogCount($db,$oldOffer,$after);$oldDay=catalogCount($db,$oldOffer,$day);$postNew=countRoute($db,$new,$after);$postOld=countRoute($db,$old,$after);$postOldDay=countRoute($db,$old,$day);$week=(string)$db->query('SELECT DATE_SUB(NOW(),INTERVAL 7 DAY)')->fetchColumn();$oldWeek=catalogCount($db,$oldOffer,$week);$postOldWeek=countRoute($db,$old,$week);$db->rollBack();
+           echo 'MAX190_COMBINED_RECEIVING '.json_encode(['at'=>gmdate('c'),'cutoff_db'=>$after,'new_offers'=>count($newOffer),'new_exclusive_offers'=>count($exclusive),'overlap_offer_count'=>count($overlap),'overlap_catalog_since_install'=>$overlapSince,'legacy_offers'=>count($oldOffer),'new_catalog_since_install'=>$newSince,'legacy_catalog_since_install'=>$oldSince,'legacy_catalog_24h'=>$oldDay,'legacy_catalog_7d'=>$oldWeek,'frames_24h'=>$frames,'semantics'=>'Direct native catalog entry, separate from post_entries; manager_queue is current state and message-after is inbound metadata only. No raw customer IDs/text or payloads.','post_route_new'=>$postNew,'post_route_legacy_since_install'=>$postOld,'post_route_legacy_24h'=>$postOldDay,'post_route_legacy_7d'=>$postOldWeek,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"MAX190_CATALOG_ROUTE_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
+
