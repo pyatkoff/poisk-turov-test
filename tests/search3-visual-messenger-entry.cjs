@@ -11,7 +11,9 @@ const defer=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve
 async function spin(check){for(let i=0;i<150;i++){if(check())return;await Promise.resolve();}throw Error('fixture did not settle');}
 function setup(route,{tv=false,manager=false,publicMode=false,review=false}={}){
   const input=tv?old.owner.tourvisorFixture(manager):old.owner.applicationFixture(true,'anex_quote:'+'c'.repeat(64)),calls=[],navigation=[],expiryDeadlines=[],buttons=[{disabled:true},{disabled:true}],submit={hidden:true},phoneInput={value:'',focuses:0,focus(){this.focuses++;}},nodes={
-    '#messenger-methods':{hidden:false},'#messenger-phone':{hidden:true},'#messenger-status':{textContent:''},'#messenger-check':{hidden:true,disabled:false},'[name="phone"]':phoneInput};
+    '#messenger-methods > h3':{},'[data-action="messenger-other"]':{},
+    '#messenger-methods':{hidden:false,classList:{toggle:(name,on)=>{nodes['#messenger-methods'].fallback=on;}}},
+    '[data-action="messenger-phone"]':{className:'text-button'},'#messenger-phone':{hidden:true},'#messenger-status':{textContent:''},'#messenger-check':{hidden:true,disabled:false},'[name="phone"]':phoneInput};
   const scope={isConnected:true,querySelector:key=>nodes[key],querySelectorAll:()=>buttons},modal={open:true},body={scrollTop:0};
   const retained=tv?null:{type:'anex-quote',choice:input.application.choiceRef,pending:false,error:'',sealed:false,result:{state:'quote_verified',finalPrice:{amount:input.application.price}}};
   let ctx,observation;
@@ -36,6 +38,32 @@ function setup(route,{tv=false,manager=false,publicMode=false,review=false}={}){
   return {ctx,window,data,input,calls,navigation,expiryDeadlines,observation:()=>observation,buttons,submit,phoneInput,nodes,scope,modal,body,retained,test:ctx.test,settled:()=>spin(()=>buttons.every(b=>!b.disabled))};
 }
 const tests=[];const test=(name,fn)=>tests.push({name,fn});
+test('The final step keeps the contact label throughout search, price and contact screens',()=>{
+  const steps=app.slice(app.indexOf('function selectionStepsHTML('),app.indexOf('const startDay=data.clockStart'));
+  for(const [config,label] of [[{},'Заявка'],[{search3ContactMode:'messenger-only'},'Связь'],[{search3MessengerEnabled:true},'Связь']]){
+    const render=vm.runInNewContext(steps+';selectionStepsHTML',{window:{V2_CONFIG:config},esc:String});
+    for(const i of [0,1,2])assert.ok(render(i).endsWith('</span>'+label+'</li></ol>'));
+    assert.ok(render(2,{flightDeferred:true}).includes('Перелёт позже'));
+  }
+});
+test('Public provider actions keep the exact new price and the contact choice separate from sending',()=>{
+ const {ctx,window,calls}=setup(null,{publicMode:true});
+ ctx.money=value=>value+' ₽';ctx.icon=()=>'';
+ vm.runInContext(app.slice(app.indexOf('function andromedaApplicationAction('),app.indexOf('function showAndromedaExpired(')),ctx);
+ const offer={total:140000};
+ const current=ctx.andromedaApplicationAction(offer,{price:140000});
+ assert.match(current,/data-action="andromeda-application-preview">Выбрать способ связи/);
+ assert.doesNotMatch(current,/заявк|data-accept-price/i);
+ for(const price of [139000,141000]){
+  const changed=ctx.andromedaApplicationAction(offer,{price});
+  assert(changed.includes('data-accept-price="'+price+'"'));
+  assert(changed.includes('Принять '+price+' ₽ и выбрать способ связи'));
+ }
+ delete window.V2_CONFIG.search3ContactMode;
+ assert.match(ctx.andromedaApplicationAction(offer,{price:140000}),/К заявке/);
+ assert.match(ctx.andromedaApplicationAction(offer,{price:141000}),/Принять 141000 ₽ и к заявке/);
+ assert.equal(calls.length,0);
+});
 test('Actual config enables only the explicitly marked original NEXT live entry',async()=>{
   const config=fs.readFileSync(path.resolve(__dirname,'../v2/prototype-search/config.js'),'utf8');
   const index=fs.readFileSync(path.resolve(__dirname,'../v2/visual-search/entry-v1.php'),'utf8');
@@ -62,6 +90,58 @@ test('Actual config enables only the explicitly marked original NEXT live entry'
 test('Activation defaults off and unsupported receipts retain the existing phone owner',async()=>{
   const x=setup();delete x.window.V2_CONFIG.search3MessengerEnabled;assert.equal(x.test.available(x.input.application),false);assert.equal(x.test.markup(x.input.application),x.window.AnyTourPrototypeLead.markup());
   x.window.V2_CONFIG.search3MessengerEnabled=true;assert.equal(x.test.available({...x.input.application,finalPriceVerified:false}),false);assert.equal(x.calls.length,0);
+});
+test('Contact recap distinguishes the unchanged tour quote, fuel status and the applied flight price',()=>{
+  const {ctx,data,calls}=setup(null,{tv:true,manager:true,publicMode:true});
+  data.amount=value=>value||null;
+  data.fuel=tour=>tour?.fuelCharge??null;
+  ctx.money=value=>value+' ₽';
+  vm.runInContext(app.slice(app.indexOf('function tourvisorFlightUncertain('),app.indexOf('function cardFlightStatus('))+
+    app.slice(app.indexOf('function fuelAmount('),app.indexOf('function fuelText('))+
+    app.slice(app.indexOf('function applicationCostHTML('),app.indexOf('function anexEstimateBreakdownHTML(')),ctx);
+  const offer={provider:'tourvisor',quoteListingTotal:120000,total:120000,tour:{price:120000,fuelCharge:0},flightChoiceId:null};
+  const render=(patch,totalInFooter=false)=>ctx.applicationPriceBreakdownHTML({...offer,...patch},totalInFooter);
+  const same=render({});
+  assert.match(same,/Цена как в поиске/);assert.match(same,/120000 ₽ за всех/);
+  assert.match(same,/Без топливной доплаты/);assert.match(same,/Выбор рейса может изменить цену/);
+  assert.doesNotMatch(same,/подтверждена|окончательная/i);
+  assert.match(render({tour:{price:120000}}),/Топливный сбор уточняется/);
+  assert.match(render({tour:{price:120000,fuelCharge:4000}}),/Топливный сбор включён/);
+  assert.match(render({tour:{price:120000,fuelCharge:130000}}),/Неизвестно, входит ли топливный сбор/);
+  assert.match(render({quoteListingTotal:118000}),/Цена изменилась после проверки/);
+  const leg={number:'SU123',departure:{time:'00:00'},arrival:{time:'04:05'}};
+  const pair={price:120000,forward:[leg],backward:[{...leg,number:'SU124'}]};
+  assert.match(render({flightChoiceId:'0',variants:[pair]}),/Цена с выбранным перелётом/);
+  const confirmed=render({flightChoiceId:'0',total:133500.5,variants:[{...pair,price:133500.5}]});
+  assert.match(confirmed,/Выбранный перелёт<\/dt><dd>\+13500\.5 ₽/);
+  const recap=patch=>render(patch,true);
+  const deferred=recap({});
+  assert.match(deferred,/Цена как в поиске/);assert.match(deferred,/Без топливной доплаты\. Выбор рейса может изменить цену/);
+  assert.doesNotMatch(deferred,/120000|₽/);
+  const selected=recap({flightChoiceId:'0',total:133500.5,variants:[{...pair,price:133500.5}]});
+  assert.match(selected,/Тур в поиске<\/dt><dd>120000 ₽/);assert.match(selected,/Выбранный перелёт<\/dt><dd>\+13500\.5 ₽/);
+  assert.doesNotMatch(selected,/133500|data-price-part="total"|Итого за всех/);
+  const sameFlight=recap({flightChoiceId:'0',variants:[pair]});
+  assert.match(sameFlight,/Без доплаты/);assert.doesNotMatch(sameFlight,/120000|₽/);
+  const offset=recap({tour:{price:118000},flightChoiceId:'0',variants:[pair]});
+  assert.match(offset,/Итог совпадает с ценой в поиске/);assert.match(offset,/После проверки<\/dt><dd>118000 ₽/);
+  assert.match(offset,/Выбранный перелёт<\/dt><dd>\+2000 ₽/);assert.doesNotMatch(offset,/120000|data-price-part="total"/);
+  const changed=recap({quoteListingTotal:118000});
+  assert.match(changed,/Цена изменилась после проверки/);assert.match(changed,/Тур в поиске<\/dt><dd>118000 ₽/);
+  assert.doesNotMatch(changed,/120000|[+−]|дороже|дешевле/);
+  for(const forward of [[],[{...leg,number:'SU000',arrival:{time:'00:00'}}]]){
+    const pending=render({flightChoiceId:'0',total:133500.5,variants:[{...pair,forward,price:133500.5}]});
+    assert.match(pending,/Перелёт<\/dt><dd>Уточняется/);
+    assert.doesNotMatch(pending,/выбран|[+−]|доплат|дороже|дешевле/i);
+    assert.match(pending,/120000 ₽/);assert.match(pending,/133500\.5 ₽/);
+    const unresolved=recap({flightChoiceId:'0',total:133500.5,variants:[{...pair,forward,price:133500.5}]});
+    assert.match(unresolved,/120000 ₽/);assert.match(unresolved,/Уточняется/);
+    assert.doesNotMatch(unresolved,/133500|выбран|[+−]|доплат|дороже|дешевле/i);
+  }
+  for(const patch of [{cached:true},{provider:'recorded'},{pricePending:true},{quoteError:'failed'},{quoteListingTotal:null},{total:119000},{tour:{price:120000,currency:'USD'}}]){
+    assert.equal(render(patch),'');assert.equal(recap(patch),'');
+  }
+  assert.equal(calls.length,0);
 });
 test('Contact entry only freezes; three method buttons precede the hidden phone form',async()=>{
   const x=setup(),html=x.test.markup(x.input.application);assert.match(html,/Telegram/);assert.match(html,/>MAX</);assert.match(html,/По телефону/);
@@ -144,13 +224,13 @@ test('ANEX contact keeps the listing amount only when it differs from the verifi
  const receipt={provider:'anex',price:143071,finalPriceVerified:true};
  for(const [listing,changed] of [[121000,true],[150000,true],[143071,false],[undefined,false],[0,false],[NaN,false]]){
   const html=scope.providerApplicationFooterHTML(receipt,listing);
-  assert.match(html,/Подтверждённая цена за всех<\/span><strong>143071 ₽/);
-  assert.match(html,/ANEX подтвердил общую цену тура с перелётом\./);
-  assert.equal(html.includes('Предварительная цена в выдаче'),changed);
+  assert.match(html,/Итого за всех<\/span><strong>143071 ₽/);
+  assert.match(html,/ANEX подтвердил цену с перелётом\./);
+  assert.equal(html.includes('Цена в поиске'),changed);
   if(changed)assert.ok(html.includes('<strong>'+listing+' ₽</strong>'));
  }
- assert.doesNotMatch(scope.providerApplicationFooterHTML({...receipt,finalPriceVerified:false},121000),/Предварительная цена|подтвердил общую цену/);
- assert.doesNotMatch(scope.providerApplicationFooterHTML({...receipt,provider:'andromeda'},121000),/Предварительная цена|подтвердил общую цену/);
+ assert.doesNotMatch(scope.providerApplicationFooterHTML({...receipt,finalPriceVerified:false},121000),/Предварительная цена|Цена в поиске|ANEX подтвердил/);
+ assert.doesNotMatch(scope.providerApplicationFooterHTML({...receipt,provider:'andromeda'},121000),/Предварительная цена|Цена в поиске|ANEX подтвердил/);
 });
 test('Actual TV selected-tour entry freezes manager or exact-pair context before explicit bot continuation',async()=>{
  for(const manager of [true,false]){
@@ -179,6 +259,12 @@ test('Failed preparation shows a useful contact alternative without a misleading
   assert.ok(x.buttons.every(b=>b.disabled));assert.equal(x.nodes['#messenger-check'].hidden,true);
   assert.match(x.nodes['#messenger-status'].textContent,/телефону|выбору тура/);
   assert.doesNotMatch(x.nodes['#messenger-status'].textContent,/PRIVATE|422|stay\.room|retained_fact|INT/);
+  const fallback=!['forbidden','handoff_stale'].includes(code);
+  assert.equal(x.nodes['#messenger-methods'].fallback,fallback);
+  assert.equal(x.nodes['#messenger-methods > h3'].textContent,fallback?'Обратный звонок':'Как вам удобнее продолжить?');
+  assert.equal(x.nodes['[data-action="messenger-other"]'].textContent,fallback?'Свернуть форму':'Другой способ связи');
+  assert.equal(x.nodes['[data-action="messenger-phone"]'].className,fallback?'primary':'text-button');
+  if(fallback)assert.equal(x.nodes['[data-action="messenger-phone"]'].textContent,'Оставить номер');
   const before=x.calls.length;await x.test.check();assert.equal(x.calls.length,before,'no operation means no status or replacement preparation');
   x.test.phone(true);x.phoneInput.value='synthetic draft';x.test.phone(false);assert.equal(x.phoneInput.value,'synthetic draft');
   assert.deepEqual(x.navigation,[]);assert.equal(x.calls.some(c=>c.action==='handoff_create'),false);
@@ -195,7 +281,15 @@ test('Public contact never renders or reveals the phone fallback, including unsu
   assert.match(html,/data-search3-public-contact="messenger-only"/);assert.match(html,/data-platform="telegram"/);assert.match(html,/data-platform="max"/);
   assert.match(html,/data-action="modal-back">Вернуться к туру/);assert.doesNotMatch(html,/prototype-lead-form|messenger-phone|type="submit"/);
   x.test.bind();
-  if(unavailable==='none')await x.settled();else{await Promise.resolve();assert.equal(x.calls.length,0);assert.ok(x.buttons.every(b=>b.disabled));}
+  if(unavailable==='none'){
+    await x.settled();
+    assert.match(html,/<h3>Выберите мессенджер<\/h3>/);
+    assert.doesNotMatch(html,/Передадим выбранный тур в диалог/);
+    assert.equal(x.nodes['#messenger-status'].textContent,'Запустите бота. Номер телефона не нужен.');
+  }else{
+    await Promise.resolve();assert.equal(x.calls.length,0);assert.ok(x.buttons.every(b=>b.disabled));
+    assert.doesNotMatch(x.nodes['#messenger-status'].textContent,/запустите бота/i);
+  }
   x.test.phone(true);assert.equal(x.nodes['#messenger-phone'].hidden,true);assert.equal(x.submit.hidden,true);assert.equal(x.phoneInput.focuses,0);
   assert.doesNotMatch(x.nodes['#messenger-status'].textContent,/телефону|другой способ/);
   const footerStart=app.indexOf('function offerDetailFooterHTML('),footerEnd=app.indexOf('\nfunction tourHeroHTML(',footerStart);
@@ -257,11 +351,17 @@ function contactFlightSetup(){
  vm.runInContext(app.split('\n').filter(line=>line.startsWith('const searchKey=')||line.startsWith('function sameSelectedTourConditions(')).join('\n')+'\n'+
   part('function hotelOfferCheckActive(', 'async function quoteSelectedOffer(')+
   part('async function loadRealFlights(', 'async function openLeadWithQuote(')+
+  part('function tourvisorFlightUncertain(', 'function cardFlightStatus(')+
   part('function contactFlightSummaryHTML(', 'function openLeadPreview('),x.ctx);
  return {...x,gate,opened,painted,overview,listing,flightCalls:()=>flightCalls,removeOverview:()=>overviewPresent=false};
 }
 test('Public messenger-only contact opens the first asynchronously loaded flight choices without a phone form',async()=>{
  const x=contactFlightSetup(),before=plain(x.input.offer),variants=old.owner.tourvisorFixture(false).offer.variants;
+ const deferred=x.ctx.contactFlightSummaryHTML(x.input.offer);
+ assert.match(deferred,/Посмотреть рейсы/);assert.match(deferred,/Рейс уточнит менеджер\.<\/p>/);
+ assert.doesNotMatch(deferred,/Выбранной пары/);
+ const unavailable=x.ctx.contactFlightSummaryHTML({...x.input.offer,flightsError:'Не удалось загрузить рейсы.'});
+ assert.match(unavailable,/Не удалось загрузить рейсы\.<\/p>/);assert.doesNotMatch(unavailable,/Рейс уточнит/);
  assert.equal(x.ctx.$('#prototype-lead-form'),null);assert.doesNotMatch(x.test.markup(x.input.offer),/prototype-lead-form|messenger-phone/);
  const task=x.ctx.openContactFlights(x.input.offer.key);assert.equal(x.flightCalls(),1);assert.equal(x.opened.length,0);
  assert.equal(x.ctx.selectedOffer.flightsLoading,true);const loadingMarkup=x.overview.outerHTML;

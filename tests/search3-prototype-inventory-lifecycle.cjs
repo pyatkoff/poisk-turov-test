@@ -1200,6 +1200,11 @@ test('first search sends accepted native resort IDs and preserves exact multi-st
  assert.throws(()=>h.data.params(trip,[],{resorts:['Сиде']}),/справочника/);
  await h.data.regions('4');await h.data.regions('4');
  assert.equal(h.data.params(trip,[],{stars:[4]}).hotelCategory,'4');
+ assert.equal(h.data.params(trip,[],{stars:[2]}).hotelCategory,'2');
+ for(const stars of [[0],[0,2],[5,0]]){
+  assert.equal(h.data.params(trip,[],{stars}).hotelCategory,'','a missing local category never narrows the upstream OR selection');
+  assert.equal(h.data.supplierScopeCovered(h.data.supplierScope({stars:[2]}),h.data.supplierScope({stars})),false);
+ }
  assert.equal(h.data.params(trip,[],{stars:[3,5]}).hotelCategory,'');
  assert.equal(h.data.params(trip,[],{stars:[4,5]}).hotelCategory,'');
  await h.start({resorts:['Сиде','Кемер'],stars:[4,5]});
@@ -1711,6 +1716,38 @@ test('Andromeda rejection preserves bounded supplier facts through the browser d
   assert.equal(h.andromedaQuoteCalls.length,phase==='continuation'?2:1,'diagnostics add no requests or retries');
  }
 });
+test('ANEX quote transport errors show safe text, clear the timer and cannot replay',async()=>{
+ for(const mode of ['network','timeout','late','stopped']){
+  const gate=defer();let signal;
+  const h=harness({anex:async(body,requestSignal)=>{
+   if(body.action==='quote_start'){
+    signal=requestSignal;
+    if(mode!=='late')signal.addEventListener('abort',()=>gate.reject(new DOMException('PRIVATE_ABORT','AbortError')),{once:true});
+    return gate.promise;
+   }
+   const data=body.action==='search'?directAnex(body):body.action==='expand'?expandedAnex(body):currentAnexConcrete(body);
+   return {response:{ok:true,status:200,json:async()=>data}};
+  }});
+  canonicalMeals(h);await h.start();await h.poll();
+  const group=h.latest().flatMap(row=>row.offers).find(o=>o.provider==='anex');
+  const offer=(await h.data.expandAnexGroup(group)).offers[0];await h.data.verifyAnexConcrete(offer);
+  const pending=h.data.verifyAnexPackage(offer).catch(e=>e);
+  const timer=[...h.timers.values()].find(t=>t.delay===65000);assert.ok(timer);
+  if(mode==='network')gate.reject(new TypeError('Failed to fetch PRIVATE_URL'));
+  else if(mode==='stopped')h.data.stop();
+  else{
+   timer.fn();
+   if(mode==='late')gate.resolve({response:{ok:true,status:200,json:async()=>({ok:true,data:{status:'quote_unknown'}})}});
+  }
+  const error=await pending;
+  assert.equal(signal.aborted,mode!=='network');
+  assert.match(error.message,mode==='stopped'?/Проверка прервана/:mode==='network'?/Не удалось получить ответ ANEX/:/Время ожидания ответа ANEX истекло/);
+  assert.doesNotMatch(error.message+JSON.stringify(h.quoteWarnings),/PRIVATE|Failed to fetch|AbortError/);
+  assert.ok(![...h.timers.values()].includes(timer));
+  if(mode!=='stopped')assert.equal(await h.data.verifyAnexPackage(offer).catch(e=>e),error);
+  assert.equal(h.anexCalls.filter(c=>c.action==='quote_start').length,1);
+ }
+});
 test('ordinary ANEX quote failure preserves only fixed reasons without a diagnostic request or replay',async()=>{
  for(const reason of ['ANEX_QUOTE_IDENTITY_UNCONFIRMED','ANEX_QUOTE_HTTP_ERROR','ANEX_QUOTE_SUPPLIER_REJECTED',
   'ANEX_QUOTE_UNKNOWN','ANEX_QUOTE_HTTP_ERROR private sid secret','ANEX_TOKEN_PRIVATE']){
@@ -1783,6 +1820,43 @@ test('ordinary ANEX failures log only fixed stages and bounded HTTP statuses wit
    code:'quote_unconfirmed',httpStatus:200,...(reason!=='ANEX_QUOTE_PRIVATE'?{failureReason:reason}:{}),...expected,responseStatus:'quote_failed'});
   assert.equal(h.anexCalls.length,before+1);
   assert.doesNotMatch(h.quoteWarnings.join(''),/private|secret|PRIVATE|response body/);
+ }
+});
+test('ANEX shows temporary unavailability only for the current package supplier 502 or 503 and never repeats it',async()=>{
+ const message='Расчёт ANEX временно недоступен. Цена и наличие требуют уточнения.';
+ const choice='anex_quote:'+'d'.repeat(64);
+ for(const [stage,override,specific=false] of [
+  ['start',{},true],['transports',{},true],['SetTransport',{},true],['calcfull',{},true],
+  ['start',{reason:'ANEX_QUOTE_TRANSPORT_ERROR'}],['start',{supplier_http_status:'503'}],['start',{supplier_http_status:502},true],['start',{supplier_http_status:401}],
+  ['start',{provider:'other'}],['start',{generation:-1}],['start',{search_ref:'foreign'}],['calcfull',{offer_ref:'foreign'}],
+  ['start',{final_price_verified:true}],['start',{selection_state:'preview_only'}],['start',{status:'quote_unknown'}],
+  ['start',{failure_stage:'calcfull'}],['calcfull',{failure_stage:'start'}],['start',{failure_stage:'unknown'}],
+  ['start',{outer:true}]
+ ]){
+  const pair=['SetTransport','calcfull'].includes(stage);
+  const h=harness({anex:async body=>{
+   const identity={provider:'anex',generation:body.generation,search_ref:body.search_ref,offer_ref:body.offer_ref,
+    selection_state:'disabled',final_price_verified:false,offer:null};
+   const failed=body.action===(pair?'quote_calculate':'quote_start');
+   const data={...identity,status:'quote_failed',reason:'ANEX_QUOTE_HTTP_ERROR',failure_stage:stage,
+    supplier_http_status:503,repricing:{enabled:false,max_pairs:3,used_pairs:pair?1:0,remaining_pairs:0},...override};
+   const value=body.action==='search'?directAnex(body):body.action==='expand'?expandedAnex(body):
+    body.action==='offer'?currentAnexConcrete(body):failed?{ok:true,data}:{ok:true,data:{...identity,status:'quote_choices',
+     choices:[{choice_ref:choice,legs:[{label:'OUT'},{label:'BACK'}]}]}};
+   const outer=failed&&override.outer;
+   return {response:{ok:!outer,status:outer?503:200,json:async()=>value}};
+  }});
+  canonicalMeals(h);await h.start();await h.poll();
+  const group=h.latest().flatMap(row=>row.offers).find(o=>o.provider==='anex');
+  const concrete=(await h.data.expandAnexGroup(group)).offers[0];await h.data.verifyAnexConcrete(concrete);
+  if(pair)assert.equal((await h.data.verifyAnexPackage(concrete)).state,'quote_choices');
+  const before=h.anexCalls.length;
+  const error=await h.data.verifyAnexPackage(concrete,pair?choice:null).catch(e=>e);
+  if(specific)assert.equal(error.message,message);
+  else assert.match(error.message,/ANEX не подтвердил/);
+  assert.equal(await h.data.verifyAnexPackage(concrete).catch(e=>e),error);
+  assert.equal(h.data.anexPackagePrices(concrete).length,0);
+  assert.equal(h.anexCalls.length,before+1);
  }
 });
 test('ANEX ordinary rejection distinguishes fixed response states without exposing response content',async()=>{
@@ -2078,9 +2152,11 @@ test('accepted LOCAL stay labels survive actual tour selection without changing 
   esc:value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),
   rangeText:(a,b)=>a+' → '+b,nightsText:n=>n+' ночей',guestsText:()=> '2 взрослых',icon:()=>'',
   offerQuoteFailure:(o,error)=>{throw error;}});
- vm.runInContext(block('const mealLabel=','const matchesMeal=')+block('function chosenStayHTML(','function offerSelectionHint(')
+ vm.runInContext(block('const mealLabel=','const matchesMeal=')+block('function operatorLabel(','function operatorBadge(')+block('function chosenStayHTML(','function offerSelectionHint(')
   +block('async function quoteSelectedOffer(','async function openOffer('),ctx);
  const before=ctx.chosenStayHTML(initial),calls=h.calls.length;
+ for(const operator of ['Туроператор уточняется',' On Request ',''])assert.doesNotMatch(ctx.chosenStayHTML({...initial,operator}),/<dt>Оператор<\/dt>/);
+ assert.match(ctx.chosenStayHTML({...initial,operator:'Компания & партнёры'}),/<dt>Оператор<\/dt><dd>Компания &amp; партнёры<\/dd>/);
  await ctx.quoteSelectedOffer(initial,1);
  assert.equal(h.calls.length,calls+1,'one fictional quote only, no extra source reads');
  assert.equal(rendered,1);assert.equal(contact,ctx.selectedOffer,'the actual ordinary contact path consumes the same selected object');

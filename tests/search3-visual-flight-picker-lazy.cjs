@@ -6,7 +6,8 @@ const app=fs.readFileSync(__dirname+'/../v2/visual-search/app.js','utf8');
 const start=app.indexOf('function openFlightPicker('),end=app.indexOf('function updateFlightPreview(){',start);assert(start>=0&&end>start);
 const stayStart=app.indexOf('function chosenStayHTML('),stayEnd=app.indexOf('\nfunction ',stayStart);assert(stayStart>=0&&stayEnd>stayStart,'actual chosen-stay owner extraction');
 assert(app.slice(stayEnd+1).startsWith('function offerSelectionHint('),'chosen-stay extraction ends at the next actual owner');
-const staySource=app.slice(stayStart,stayEnd);
+const staySource=app.match(/^const requestPlaceholder=.*$/m)[0]+'\n'+
+ app.slice(app.indexOf('function operatorLabel('),app.indexOf('function operatorBadge('))+app.slice(stayStart,stayEnd);
 const terminalStart=app.indexOf('function terminalOfferQuote('),terminalEnd=app.indexOf('function offerQuoteFailure(',terminalStart);assert(terminalStart>=0&&terminalEnd>terminalStart,'actual terminal-quote guard extraction');
 const loaderStart=app.indexOf('function createPresentationLoader('),loaderEnd=app.indexOf('// The hotel shell enters history immediately;',loaderStart);assert(loaderStart>=0&&loaderEnd>loaderStart,'actual shared presentation loader');
 const source=app.slice(loaderStart,loaderEnd)+app.slice(terminalStart,terminalEnd)+app.slice(start,end),flush=async()=>{for(let i=0;i<6;i++)await Promise.resolve();};

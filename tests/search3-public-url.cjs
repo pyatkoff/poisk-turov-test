@@ -60,7 +60,8 @@ function actualRestore(query,ages=[]){
   data:{catalog:{departures:catalog.departures},text:helpers.api.text,date:helpers.api.date,meal:String},
   state:{search:{origin:'Москва',country:'4',from:'2026-12-05',to:'2026-12-11',minNights:7,maxNights:7,adults:2,ages:[...ages]},sort:'recommended'},
   dateObj:s=>new Date(s+'T12:00:00Z'),urlPartyIssues:[],linkedAmenityLabels:null,restoreAmenityLabels:()=>new Map(),validIds:ids=>ids.filter(n=>Number.isSafeInteger(n)&&n>0),destinationIds:f=>f.hotelIds||[],setDestinationIds:()=>{},$:()=>({value:''}),draft:null};
- vm.createContext(ctx);vm.runInContext(defaults+'\nstate.filters=defaultFilters();\n'+source.slice(a,b)+'\nrestoreURL();',ctx);
+ const labels=source.match(/^const requestPlaceholder=.*$/m)[0]+'\n'+source.match(/function operatorLabel\(name\)\{[^]*?\n\}/)[0];
+ vm.createContext(ctx);vm.runInContext(labels+'\n'+defaults+'\nstate.filters=defaultFilters();\n'+source.slice(a,b)+'\nrestoreURL();',ctx);
  return plain({search:ctx.state.search,issues:ctx.urlPartyIssues});
 }
 const landing=new URLSearchParams({from:'2',country:'1',dateFrom:'2026-12-20',dateTo:'2026-12-24',daysFrom:'9',daysTill:'11',count_people:'3',yclid:'audit-only',utm_campaign:'семья & море'});

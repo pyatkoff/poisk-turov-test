@@ -369,14 +369,8 @@ module.exports = async function wholeSearch({browser,origin,base,evidence}) {
    }));
    assert.deepEqual(offers.map(o=>[o.meal,o.price]),[['Завтраки','154 800 ₽'],['Всё включено','161 600 ₽']]);
    assert.ok(offers.every(o=>o.sameLine&&o.visible&&o.gap>=0&&o.gap<=360),'both meals and exact prices can be compared on entry at '+width+'px: '+JSON.stringify(offers));
-   if(width===430){
-    const difference=standard.nth(1).locator('.room-price-difference');
-    const lines=await difference.evaluate(el=>{
-     const range=document.createRange();range.selectNodeContents(el);
-     return new Set([...range.getClientRects()].map(rect=>Math.round(rect.top))).size;
-    });
-    assert.equal(lines,1,'the price difference fits on one line beside the meal on a phone');
-   }
+   assert.equal(await page.locator('.hotel-room-cards .room-price-difference').count(),0);
+   assert.doesNotMatch(await sum(page.locator('.hotel-room-cards')), /выше минимума|дороже варианта|причина разницы/i);
    await frame('Номера и питание');
    await family.locator('[data-action="select-hotel-offer"]').click();
    const form=page.locator('#prototype-lead-form');
@@ -385,7 +379,9 @@ module.exports = async function wholeSearch({browser,origin,base,evidence}) {
    await page.locator('[data-action="contact-flights"]').click();
    await page.locator('[name="flight-pair"][value="1"]').check();
    if(width===430)await checkPhoneFlightOptions(script=>page.evaluate(script));
-   assert.match(await sum(page.locator('[data-flight-index="1"] .flight-comparison')),/1\s?300.*06:05.*20\s?кг/);
+   assert.match(await sum(page.locator('[data-flight-index="1"] .flight-comparison')),/1\s?300.*DEMO 102 \/ DEMO 102/);
+   assert.match(await sum(page.locator('[data-flight-index="1"]')),/06:05/);
+   assert.match(await sum(page.locator('[data-flight-index="1"] .flight-allowances')),/20\s?кг/);
    assert.match(await sum(page.locator('#flight-price-change')),/1 300 ₽.*20 кг.*Шереметьево.*06:05/);
    await frame('Выбор перелёта');
    await page.locator('[data-action="apply-flight"]').click();

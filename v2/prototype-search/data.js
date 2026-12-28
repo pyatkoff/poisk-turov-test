@@ -216,6 +216,8 @@
           if(typeof root.CustomEvent==='function'&&typeof root.dispatchEvent==='function')root.dispatchEvent(new root.CustomEvent('anytour:quote-failure',{detail}));
         }catch{}
       }
+      if(run&&action==='tv_results'&&current(run)&&(detail.phase==='response_limit'
+        ||detail.phase==='response'&&detail.httpStatus===409&&detail.code==='tv_response_limit'))run.limitedResults=failure;
       throw failure;
     }
     finally{clearTimeout(timeout);run?.controller.signal.removeEventListener('abort',abort);}
@@ -551,14 +553,27 @@
     return operatorAliases[key]||label;
   }
   function assertTourvisorRecalculationSupported(...values){
-    const blocked=new Set(['CORAL','CORAL TRAVEL','КОРАЛ','КОРАЛ ТРЕВЕЛ','КОРАЛ ТРЭВЕЛ','SUNMAR','SUNMAR TOUR','САНМАР']);
+    if(tourvisorRecalculationUnavailable(...values))
+      throw Object.assign(new Error('Актуализация и рейсы Coral Travel и Sunmar через Tourvisor недоступны.'),{code:'tourvisor_operator_unsupported',retryable:false});
+  }
+  const unsupportedTourvisorOperators=new Set(['CORAL','CORAL TRAVEL','КОРАЛ','КОРАЛ ТРЕВЕЛ','КОРАЛ ТРЭВЕЛ','SUNMAR','SUNMAR TOUR','САНМАР']);
+  function tourvisorRecalculationUnavailable(...values){
     for(const value of values){
       const labels=value&&typeof value==='object'?[value.name,value.russianName]:[value];
-      if(labels.some(label=>typeof label==='string'&&blocked.has(label.trim().toLocaleUpperCase('ru-RU').replace(/[._-]+/g,' ').replace(/\s+/g,' ').trim())))
-        throw Object.assign(new Error('Актуализация и рейсы Coral Travel и Sunmar через Tourvisor недоступны.'),{code:'tourvisor_operator_unsupported',retryable:false});
+      if(labels.some(label=>typeof label==='string'&&unsupportedTourvisorOperators.has(label.trim().toLocaleUpperCase('ru-RU').replace(/[._-]+/g,' ').replace(/\s+/g,' ').trim())))return true;
     }
+    return false;
   }
-  const image = value => { const raw=typeof value === 'object' && value ? value.url || value.src : value; if(typeof raw!=='string'||!raw.trim())return ''; try { const url = new URL(raw, root.location.href); return ['https:', 'http:'].includes(url.protocol) ? url.href : ''; } catch { return ''; } };
+  const image = value => {
+    const raw=typeof value === 'object' && value ? value.url || value.src : value;
+    if(typeof raw!=='string'||!raw.trim())return '';
+    try {
+      const url=new URL(raw,root.location.href);
+      // Old profiles may still carry a resort thumbnail in place of a hotel photo.
+      if(url.hostname==='static.tourvisor.ru'&&/^\/hotel_pics\/reg-[0-9]+(?:\/|$)/.test(url.pathname))return '';
+      return ['https:', 'http:'].includes(url.protocol)?url.href:'';
+    } catch { return ''; }
+  };
   async function destinationCatalog(action,params={},signal){
     const query=new URLSearchParams({action});Object.entries(params).forEach(([key,value])=>{if(value!==''&&value!==null&&value!==undefined)query.set(key,String(value));});
     const response=await fetch(local+'data/search3-destination-read-v1.php?'+query.toString(),{credentials:'same-origin',cache:'no-store',signal,headers:{Accept:'application/json'}});
@@ -629,7 +644,7 @@
     const selectedPlans=selectedMeal?indexes.plansByName.get(selectedMeal)||[]:[];
     if(selectedMeal&&selectedPlans.length!==1)throw new Error('Выберите питание из канонического справочника.');
     const chosenMealIds=selectedPlans.length?[...selectedPlans[0].nativeIds]:[];
-    const stars=(filters.stars||[]).filter(x=>Number.isInteger(x)&&x>=1&&x<=5);
+    const stars=(filters.stars||[]).filter(x=>Number.isInteger(x)&&x>=0&&x<=5);
     const resorts=[...new Set((filters.resorts||[]).map(value=>String(value||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ru'));
     // Keep the same canonical OR identity at request time and passive inspection;
     // native IDs remain only the supplier request projection, never local IDs.
@@ -644,7 +659,8 @@
       // after all sources join.
       meal:chosenMealIds.length===1?chosenMealIds[0]:'',
       // The upstream category field cannot express an exact OR-set.
-      hotelCategory:stars.length===1?String(stars[0]):'',
+      // Unclassified hotels (local 0) require a broad request, including in an OR selection.
+      hotelCategory:stars.length===1&&stars[0]>0?String(stars[0]):'',
       priceFrom,
       priceTo,
       min:priceFrom?Number(priceFrom):0,
@@ -790,6 +806,7 @@
     const displayMeal=indexedMeal(t.meal,indexes)||rawMeal,localMeal=localStayName(t,h,'meal'),localRoom=localStayName(t,h,'room');
     return {key:encodeURIComponent(`${provider}:${String(t.id)}`),hotelId:h.id,day,nights,variant:index,total:price,returnDay:returnDay(day,nights),room:localRoom||text(t.roomType)||'Номер уточняется',placement:text(t.placement),adults:s.adults,ages:[...s.ages],origin:s.origin,
       mealPlanId:plan?.id??null,mealPlanCode:plan?.code||'',mealFacet:plan?.nameRu||'',meal:localMeal||plan?.nameRu||displayMeal||'Питание уточняется',mealRaw:rawMeal,
+      ...(provider==='tourvisor'&&t.cachedListing!==true&&tourvisorRecalculationUnavailable(t.operator,t.operatorName)?{onlineCheckUnavailable:true}:{}),
       operator:operator(t.operator)||'Туроператор уточняется',flight:t.isCharter===true?'charter':t.isCharter===false?'regular':'unknown',cached:t.cachedListing===true,provider,raw:t,search:copySearch(),fuel:t.fuelCharge??null,flightChoiceId:null};
   }
   function project(list,s) {
@@ -830,12 +847,36 @@
     });
     return {hotels,offers,hotelsByProvider,offersByProvider,providerSets};
   }
-  function publish(){
+  function publish(recheckedUnion){
     if(!owner||!context||!activeSearch||!current(activeSearch))return;
-    const rows=project(owner.read(raw,{}),context),availability=owner.availability?.(),event={type:'results',hotels:rows};
+    const rows=project(owner.read(raw,{}),context),availability=owner.availability?.({counts:true}),event={type:'results',hotels:rows};
     if(availability?.loading)event.hotelProfiles='loading';
-    else if(availability?.error||availability?.excluded)event.hotelProfiles='unavailable';
+    else if(availability?.error||availability?.excluded){
+      event.hotelProfiles='unavailable';
+      const count=availability.excludedOfferCount;
+      if(!availability.error&&Number.isSafeInteger(count)&&count>0)event.excludedOfferCount=count;
+    }
+    if(recheckedUnion){event.recheckedProfiles=true;event.union=recheckedUnion;}
     notify(event);queueHotelContent(rows);
+  }
+  function canRecheckMissingHotels(){
+    const run=activeSearch;
+    return !!(run&&current(run)&&run.searchId&&!run.pending&&!run.expired&&!run.resumeOnly
+      &&run.sourceCounts.tourvisor?.status==='complete'
+      &&Object.values(run.sourceCounts).every(s=>s.status==='complete'||s.status==='skipped')
+      &&owner?.canRecheckMissing?.());
+  }
+  async function recheckMissingHotels(){
+    if(!canRecheckMissingHotels())return {status:'stale'};
+    const run=activeSearch,controller=new AbortController();run.profileCheck=controller;
+    const before=canonicalUnion(),status=await owner.recheckMissing(controller.signal);
+    if(!current(run)||run.pending||controller.signal.aborted||status==='stale')return {status:'stale'};
+    if(status==='failed')return {status};
+    const remaining=owner.availability({counts:true}).excludedOfferCount||0;
+    if(status==='unchanged')return {status,remaining,restored:0};
+    const union=canonicalUnion(),restored=Math.max(0,union.offers-before.offers);
+    publish(union);
+    return {status,remaining,restored,union};
   }
   function current(run){return activeSearch===run&&run.generation===generation;}
   function searchGenerationSeed(){
@@ -850,7 +891,7 @@
     localContentAttempted.clear();
     localContentQueue.length=0;
     clearCalendarWindows();generation=generation<2147483647?generation+1:searchGenerationSeed()+1;clearTimeout(timer);timer=null;
-    activeSearch?.controller.abort();activeSearch=null;
+    activeSearch?.profileCheck?.abort();activeSearch?.controller.abort();activeSearch=null;
     activeVerification?.abort();activeVerification=null;andromedaQuoteChoices.clear();andromedaQuoteAttempts.clear();anexCurrentReceipts.clear();anexAdditionalAttempts.clear();anexAdditionalReceipts.clear();anexFlightAttempts.clear();anexFlightReceipts.clear();anexPackageReceipts.clear();anexExpansionAttempts.clear();
     return generation;
   }
@@ -861,7 +902,8 @@
     // evidence that search_continue failed: subsequent recovery only reads it.
     if(error?.status===404||error?.status===410)run.expired=true;
     if(!run.continued){
-      run.sourceCounts.tourvisor={status:'error',...tourvisorInventory()};
+      run.sourceCounts.tourvisor={status:'error',...tourvisorInventory(),
+        ...(error&&run.limitedResults===error?{failure:{stage:'results',code:'response_limit'}}:{})};
       notify({type:'provider',provider:'tourvisor',status:'error'});
       await settleInitialSources(run);if(!current(run))return;
       run.pending=false;run.canContinue=!!run.searchId&&!run.expired;
@@ -1483,7 +1525,7 @@
     const tvCan=run.tvCanContinue!==false,andromedaCan=andromedaContinuationAvailable(run),anexCan=anexContinuationAvailable(run);
     if(!tvCan&&!andromedaCan&&!anexCan)return false;
     // Lock before the first await: double clicks never spend a second request.
-    run.pending=true;run.continued=true;run.lastProgress=-10;run.lastRead=0;run.deadline=Date.now()+75000;
+    run.profileCheck?.abort();run.pending=true;run.continued=true;run.lastProgress=-10;run.lastRead=0;run.deadline=Date.now()+75000;
     const retryRead=run.resumeOnly&&tvCan;
     if(!retryRead){
       const union=canonicalUnion();run.continueBaseline={hotels:union.hotels,offers:union.offers};
@@ -1808,20 +1850,41 @@
       if(envelopeGuard) {
         throw anexProjectionError(envelopeGuard,'ANEX не вернул конкретные варианты выбранного тура.');
       }
-      const seen=new Set(),normalized=[],rejected=new Set();
+      const seen=new Set(),normalized=[],alternatives=[],rejected=new Set();
+      // A grouped minimum is not itself a search filter. Preserve other known
+      // meals from this same response separately, never as the selected package.
+      const selected=rawOffer.searchMealPlan;
+      const scope=filters.meals&&selected?.id&&selected.id===o.mealPlanId&&selected.nameRu===o.meal
+        &&activeSearch?.generation===epoch?activeSearch.filters:null;
       for(const tour of expanded.hotels[0].tours){
         if(tour?.kind!=='concrete'||tour?.search_ref!==searchRef)throw anexProjectionError('tour_identity','ANEX вернул некорректный конкретный вариант.');
-        const item=await directAnexOffer(expanded.hotels[0],tour,{filters,generation:epoch,anexSessionCurrent:true},p,seen,guard=>rejected.add(guard));
-        if(item&&item.date===o.day&&item.nights===o.nights)normalized.push(item);
-        else if(item)rejected.add('exact_stay');
+        const plan=scope&&providerMealPlan(tour.meal,'anex');
+        const other=plan&&plan.id!==selected.id;
+        const item=await directAnexOffer(expanded.hotels[0],tour,{filters:other?{}:filters,generation:epoch,anexSessionCurrent:true},p,seen,guard=>rejected.add(guard));
+        if(!item)continue;
+        if(scope&&!plan){rejected.add('selected_meal');continue;}
+        if(other){
+          rejected.add('selected_meal');
+          if(item.date===o.day&&item.nights===o.nights&&plan.nameRu!==selected.nameRu
+            &&item.searchMealPlanRevision===rawOffer.searchMealPlanRevision)alternatives.push(item);
+        }else if(item.date===o.day&&item.nights===o.nights)normalized.push(item);
+        else rejected.add('exact_stay');
       }
       if(controller.signal.aborted||epoch!==generation)throw new Error('Условия поиска изменились. Выберите тур заново.');
       if(!normalized.length)throw anexProjectionError(rejected.size===1?[...rejected][0]:'unknown','Конкретные варианты ANEX больше недоступны.');
-      const projected=project([{anytourHotelId:o.hotelId,canonicalLegacyIds:[String(localHotelId)],name:'ANEX',tours:normalized}],exact)[0]?.offers||[];
-      if(projected.length!==normalized.length||projected.some(item=>item.provider!=='anex'||item.raw?.anexKind!=='concrete'||Number(item.raw?.anexLocalHotelId)!==localHotelId)) {
+      const tours=normalized.concat(alternatives);
+      const projected=project([{anytourHotelId:o.hotelId,canonicalLegacyIds:[String(localHotelId)],name:'ANEX',tours}],exact)[0]?.offers||[];
+      if(projected.length!==tours.length||projected.some((item,index)=>item.provider!=='anex'||item.raw?.anexKind!=='concrete'
+        ||Number(item.raw?.anexLocalHotelId)!==localHotelId||item.raw.offerRef!==tours[index].offerRef)) {
         throw anexProjectionError('projected_identity','Не удалось подготовить конкретные варианты ANEX.');
       }
-      return Object.freeze({hotelId:o.hotelId,offers:projected.map(item=>structuredClone(item))});
+      const offers=projected.slice(0,normalized.length);
+      const otherMeals=projected.slice(normalized.length).filter(item=>item.mealPlanId&&item.mealPlanId!==selected.id
+        &&(!scope.meals?.length||scope.meals.includes(item.mealFacet))
+        &&(!scope.flight?.length||scope.flight.includes(item.flight))
+        &&(!scope.operators?.length||scope.operators.includes(item.operator))
+        &&item.total>=(scope.min??0)&&(scope.max==null||item.total<=scope.max));
+      return Object.freeze({hotelId:o.hotelId,offers:offers.map(item=>structuredClone(item)),otherMeals:otherMeals.map(item=>structuredClone(item))});
     }catch(error){
       if(epoch!==generation)throw error;
       // Switching offers can abort this POST without changing the search. Its
@@ -2148,9 +2211,12 @@
         const body={action:choiceRef?'quote_calculate':'quote_start',generation:identity.epoch,search_ref:identity.searchRef,
           offer_ref:identity.offerRef,local_hotel_id:identity.localId,...(choiceRef?{choice_ref:choiceRef}:{})};
         const response=await fetch(url.href,{method:'POST',credentials:'same-origin',cache:'no-store',signal:controller.signal,
-          headers:{'Content-Type':'application/json','X-Requested-With':'AnyTourSearch3'},body:JSON.stringify(body)});
-        const payload=await response.json().catch(()=>null);
-        if(controller.signal.aborted||identity.epoch!==generation)throw new Error('Проверка прервана. Повторный запрос автоматически не выполняется.');
+          headers:{'Content-Type':'application/json','X-Requested-With':'AnyTourSearch3'},body:JSON.stringify(body)}).catch(()=>null);
+        const payload=response&&await response.json().catch(()=>null);
+        // Browser errors can contain technical details. A lost reply leaves the supplier operation unresolved.
+        if(identity.epoch!==generation)throw new Error('Проверка прервана. Повторный запрос автоматически не выполняется.');
+        if(controller.signal.aborted||!response)throw new Error((controller.signal.aborted
+          ?'Время ожидания ответа ANEX истекло.':'Не удалось получить ответ ANEX.')+' Повторный запрос не отправлен.');
         const capability=quoteRepricing(payload?.data?.repricing);
         if(choiceRef&&receipt.repricing?.enabled&&response.ok&&payload?.ok===true
           &&payload.data?.status==='quote_selection_locked'&&payload.data.provider==='anex'
@@ -2184,6 +2250,13 @@
           detail.responseStatus=['quote_failed','quote_unavailable','quote_expired','quote_unknown','quote_selection_locked',
             'expired','mismatch','not_loaded','identity_unresolved','identity_changed','not_available','quote_choices','quote_verified'].includes(responseStatus)?responseStatus:'unknown';
           root.console?.warn?.('[AnyTour quote] '+JSON.stringify(detail));
+          // Only a supplier 502 or 503 for this package can explain a temporary outage.
+          const failure=payload?.data;
+          if(response.ok&&payload?.ok===true&&[502,503].includes(detail.supplierHttpStatus)&&responseStatus==='quote_failed'
+            &&failure.provider==='anex'&&failure.generation===identity.epoch&&failure.search_ref===identity.searchRef
+            &&failure.offer_ref===identity.offerRef&&failure.final_price_verified===false&&failure.selection_state==='disabled'
+            &&(choiceRef?['SetTransport','calcfull']:['start','transports']).includes(detail.failureStage))
+            throw new Error('Расчёт ANEX временно недоступен. Цена и наличие требуют уточнения.');
           throw new Error('ANEX не подтвердил расчёт выбранного тура. Цена и наличие требуют уточнения.');
         }
         receipt.result=result;
@@ -2598,5 +2671,5 @@ flightSelectionRequired:pending,flights:Object.freeze(flights),expiresAt:value.e
     if(!['number','string'].includes(typeof value)||String(value).trim()==='')return null;
     const n=Number(value);return Number.isFinite(n)&&n>=0?n:null;
   }
-  root.AnyTourPrototypeData=Object.freeze({init,countries,regions,search,resumeCached,continueSearch,stop,calendar,calendarPrices,observedCalendar,observationScopeSupported,expandAnexGroup,verifyAnexConcrete,verifyAnexAdditional,verifyAnexFlights,verifyAnexPackage,anexPackagePrices,messengerHandoff,verifyAndromeda,hasAndromedaQuoteAttempt,quote,flights,leadSession,tourvisorHandoffSelection,params,supplierScope,supplierScopeCovered,sameScope,project,amount,date,text,meal,mealPlan,stayLabel,operator,variantPrice,fuel,savedHotels,lookupHotels,restoreHotel,catalog,refreshHotelContent,readRoomLayouts,hotelPresentation:hotel,get searchId(){return searchId;},get currentSupplierScope(){return currentSupplierScope;}});
+  root.AnyTourPrototypeData=Object.freeze({init,countries,regions,search,resumeCached,continueSearch,canRecheckMissingHotels,recheckMissingHotels,stop,calendar,calendarPrices,observedCalendar,observationScopeSupported,expandAnexGroup,verifyAnexConcrete,verifyAnexAdditional,verifyAnexFlights,verifyAnexPackage,anexPackagePrices,messengerHandoff,verifyAndromeda,hasAndromedaQuoteAttempt,quote,flights,leadSession,tourvisorHandoffSelection,params,supplierScope,supplierScopeCovered,sameScope,project,amount,date,text,meal,mealPlan,stayLabel,operator,variantPrice,fuel,savedHotels,lookupHotels,restoreHotel,catalog,refreshHotelContent,readRoomLayouts,hotelPresentation:hotel,get searchId(){return searchId;},get currentSupplierScope(){return currentSupplierScope;}});
 })(window);

@@ -23,9 +23,35 @@ function model(code,{width=1280,count=24,selected=0,sort='default',uniform=false
  const snapshot=()=>JSON.parse(JSON.stringify({order:list.children.map(r=>r.key),rows:rows.map(r=>[r.key,r.hidden,r.dataset.flightMatch,r.input.checked,r.difference.textContent]),controls:[...controls].map(([k,v])=>[k,v.value,v.checked,v.hidden,v.textContent,v['aria-label'],v.children.map(c=>c.text??c.textContent)]),trace}));
  return {context,rows,controls,container,list,work,fire,snapshot};
 }
-function records(code){
+// These fixtures deliberately have no tour price. Check every rendered label
+// before restoring only the old comparison text on the detached snapshots.
+function originalDifference(label,price,selectedPrice,checked,unknown=false){
+ const expected=!(price>0)?'Выбор после уточнения цены':checked?'Выбрано':'';
+ assert.equal(label,unknown?'':expected,'a selected flight alone cannot explain a price difference');
+ if(expected||!(selectedPrice>0))return expected;
+ const delta=price-selectedPrice;
+ return delta===0?'Такая же цена':`На ${Math.abs(delta)} ₽ ${delta>0?'дороже':'дешевле'} выбранного`;
+}
+// Restore the old suffix only on the detached snapshot of a final page.
+// Count matching hidden rows independently of the button's own caption.
+function bindSnapshot(m,width,legacyCopy){
+ const snapshot=m.snapshot(),pageSize=width<=760?4:6;
+ if(!legacyCopy){
+  const selectedPrice=Number(m.rows.find(row=>row.input.checked)?.dataset.flightPrice);
+  snapshot.rows.forEach((row,i)=>{row[4]=originalDifference(row[4],Number(m.rows[i].dataset.flightPrice),selectedPrice,row[3]);});
+ }
+ const remaining=snapshot.rows.filter(([,hidden,matched])=>hidden&&matched==='true').length;
+ if(remaining>0&&remaining<=pageSize){
+  const more=snapshot.controls.find(([key])=>key==='[data-flight-load-more]');
+  assert.equal(more[3],false,'the final batch is still available');
+  assert.equal(more[4],'Показать ещё '+remaining+(legacyCopy?' · останется 0':''),'only the final zero remainder may disappear');
+  if(!legacyCopy)more[4]+=' · останется 0';
+ }
+ return snapshot;
+}
+function records(code,{legacyCopy=false}={}){
  const out=[];for(const width of [390,1280])for(const count of [0,1,24])for(const sort of ['default','price'])for(const query of ['', '  ЕЖ  air  ', 'AIR RETURN','еж nope','BBB 23']){
-  const m=model(code,{width,count,sort,selected:count-1}),take=()=>out.push(m.snapshot());take();
+  const m=model(code,{width,count,sort,selected:count-1}),take=()=>out.push(bindSnapshot(m,width,legacyCopy));take();
   m.controls.get('[data-flight-query]').value=query;m.fire('[data-flight-query]','input');take();
   m.controls.get('[data-flight-filter="baggage"]').checked=true;m.fire('[data-flight-filter="baggage"]');take();
   m.controls.get('[data-flight-filter="direct"]').checked=true;m.controls.get('[data-flight-filter="baggage"]').checked=true;m.controls.get('[data-flight-time=forward]').value='morning';m.fire('[data-flight-time=forward]');take();
@@ -38,9 +64,9 @@ function records(code){
 }
 // These inputs characterize the original owner, including cache invalidation,
 // stable ties from the bind inventory and repair of all actual child nodes.
-function changedRecords(code){
+function changedRecords(code,{legacyCopy=false}={}){
  const out=[];for(const width of [390,1280])for(const count of [0,1,24])for(const sort of ['default','price']){
-  const m=model(code,{width,count,sort,selected:count-1}),take=()=>out.push(m.snapshot()),refresh=()=>{m.fire('[data-flight-query]','input');take();};
+  const m=model(code,{width,count,sort,selected:count-1}),take=()=>out.push(bindSnapshot(m,width,legacyCopy)),refresh=()=>{m.fire('[data-flight-query]','input');take();};
   take();m.list.children.unshift({key:'legend'});refresh();
   m.rows.forEach((r,j)=>r.dataset.flightPrice=String(j+1));refresh();
   m.rows.forEach((r,j)=>r.dataset.flightIndex=String(count-j));refresh();
@@ -81,14 +107,34 @@ function domRecords(code,{legacyCopy=false,legacyResetFocus=false}={}){
   const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   host.innerHTML=api.render({tour:{id:'fixture'},variants},'23',{esc,text:String,money:n=>n+' ₽',price:(_,v)=>v.total,legHTML:()=>'',fuelText:()=>''});api.bind(host,n=>n+' ₽');
   const list=host.querySelector('.flight-options'),rows=[...list.querySelectorAll('.flight-option')],query=host.querySelector('[data-flight-query]'),sort=host.querySelector('[data-flight-sort]');
-  // Assert the declared presentation change on the actual DOM, then normalize
-  // only those two labels on clones. State, attributes and unknown nodes remain
+  // Assert the declared presentation changes, then normalize only the labels
+  // on clones. State, attributes and unknown nodes remain
   // in the original pinned oracle, including BODY when it initially has focus.
   const snapshotNode=node=>{
    const copy=node.cloneNode(true);
    for(const [selector,current,original] of copyLabels){
     const labels=[...(copy.matches?.(selector)?[copy]:[]),...copy.querySelectorAll(selector)];
     for(const label of labels){assert.equal(label.innerHTML,legacyCopy?original:current,'only declared plain flight-price copy may differ');label.textContent=original;}
+   }
+   // This inventory intentionally has identical routes and baggage. Anchor
+   // the expected numbers to the route, since the test mutates IDs and prices.
+   if(!legacyCopy)for(const row of copy.querySelectorAll('.flight-option')){
+    const [,code]=row.dataset.flightSearch.match(/^ЁЖ AIR (\d+) AAA BBB ЁЖ AIR \1 AAA BBB$/);
+    const comparison=row.querySelector('.flight-comparison'),allowances=row.querySelector('.flight-allowances');
+    const expected=code==='0'?'Условия тарифа уточняются':`<span class="sr-only">Рейсы туда и обратно: </span>${code} / ${code}`;
+    assert.equal(comparison.children[1].outerHTML,`<span>${expected}</span>`,'distinguish matching routes without inferring fare conditions');
+    assert.equal(allowances.firstElementChild.outerHTML,'<span>Багаж 20 кг</span>','checked bags remain visible next to carry-on');
+    const selected=list.querySelector('input:checked').closest('.flight-option');
+    if(row.dataset.flightIndex!=='999'){
+      const label=comparison.querySelector('[data-flight-difference]');
+      assert.equal(label.dataset.flightDifference,code==='0'?'unknown':'');
+      // Flight 0 lacks a number and cannot receive even the selection label.
+      label.textContent=originalDifference(label.innerHTML,Number(row.dataset.flightPrice),
+        Number(selected.dataset.flightPrice),!!row.querySelector('input:checked'),code==='0');
+      label.dataset.flightDifference='';
+    }
+    comparison.children[1].textContent='Вылет 10:00';
+    comparison.append(allowances.firstElementChild);
    }
    return copy;
   };
@@ -121,11 +167,86 @@ function domRecords(code,{legacyCopy=false,legacyResetFocus=false}={}){
  }
  return out;
 }
+// A reopened choice already includes a flight in its total. Neither that
+// total nor a later radio selection can substitute for the missing base price.
+{
+ const {JSDOM}=require('jsdom'),dom=new JSDOM('<main></main>',{runScripts:'outside-only'});
+ const w=dom.window,host=w.document.querySelector('main');
+ w.matchMedia=()=>({matches:false});w.eval(source);
+ const variants=[130000,120000,130000].map((price,i)=>{
+  const segment={company:'Test',number:'EX 1'+i,departure:{time:'10:00'},arrival:{time:'14:00'},baggage:20,carryOn:'5 кг'};
+  return {forward:[segment],backward:[segment],price};
+ });
+ const api=w.AnyTourFlightPickerV18;
+ host.innerHTML=api.render({tour:{},total:130000,flightChoiceId:'0',variants},'0',{esc:String,text:String,money:String,price:(_,v)=>v.price,legHTML:()=>'',fuelText:()=>''});
+ const check=chosen=>variants.forEach(({price},i)=>{
+  const row=host.querySelector(`[data-flight-index="${i}"]`);
+  assert.equal(row.querySelector('.flight-price strong').textContent,String(price));
+  assert.equal(row.querySelector('input').checked,i===chosen);
+  assert.equal(row.querySelector('[data-flight-difference]').innerHTML,i===chosen?'Выбрано':'');
+ });
+ check(0);api.bind(host,String);check(0);
+ host.querySelector('input[name="flight-pair"][value="1"]').click();check(1);
+ const sort=host.querySelector('[data-flight-sort]');
+ sort.value='original';sort.dispatchEvent(new w.Event('change'));check(1);
+ const query=host.querySelector('[data-flight-query]');
+ query.value='EX 10';query.dispatchEvent(new w.Event('input'));check(1);
+ dom.window.close();
+}
+// Sorting and selecting must not reinstate a price adjustment which was
+// omitted on initial render because the same flight lacks allowance details.
+{
+ const {JSDOM}=require('jsdom'),dom=new JSDOM('<main></main>',{runScripts:'outside-only'});
+ const w=dom.window,host=w.document.querySelector('main');
+ w.matchMedia=()=>({matches:false});w.eval(source);
+ const flight={company:'Test',number:'EX 12',departure:{time:'10:00'},arrival:{time:'14:00'},baggage:20,carryOn:'5 кг'};
+ const variants=[{forward:[flight],backward:[flight],price:120000},{forward:[flight],backward:[{...flight,baggage:null}],price:133500}];
+ const api=w.AnyTourFlightPickerV18;
+ host.innerHTML=api.render({tour:{price:120000},variants},'0',{esc:String,text:String,money:String,price:(_,v)=>v.price,legHTML:()=>'',fuelText:()=>''});
+ api.bind(host,String);
+ const sort=host.querySelector('[data-flight-sort]'),chosen=host.querySelector('input[name="flight-pair"][value="1"]');
+ sort.value='price';sort.dispatchEvent(new w.Event('change'));chosen.click();
+ assert.equal(chosen.checked,true);
+ assert.deepEqual([...host.querySelectorAll('.flight-price strong')].map(e=>e.textContent),['120000','133500']);
+ assert.deepEqual([...host.querySelectorAll('[data-flight-difference]')].map(e=>e.textContent),['','']);
+ dom.window.close();
+}
+// Exercise the real control before any snapshot normalization, including the
+// desktop 6/7 case and a full final page after a mobile batch.
+for(const [width,count,pageSize] of [[1280,7,6],[390,12,4]]){
+ const {JSDOM}=require('jsdom'),dom=new JSDOM('<main></main>',{runScripts:'outside-only'});
+ const w=dom.window,host=w.document.querySelector('main');
+ w.matchMedia=q=>({matches:q.includes('max-width')&&width<=760});
+ w.HTMLElement.prototype.scrollIntoView=()=>{};
+ w.eval(source);
+ const api=w.AnyTourFlightPickerV18,variants=Array.from({length:count},(_,i)=>({forward:[],backward:[],price:120000+i}));
+ host.innerHTML=api.render({tour:{price:120000},variants},'0',{esc:String,text:String,money:String,price:(_,v)=>v.price,legHTML:()=>'',fuelText:()=>''});
+ api.bind(host,String);
+ const more=host.querySelector('[data-flight-load-more]'),visible=()=>host.querySelectorAll('.flight-option:not([hidden])').length;
+ assert.equal(visible(),pageSize);
+ if(width===390){
+  assert.equal(more.textContent,'Показать ещё 4 · останется 4');
+  more.click();
+ }
+ const shown=width===1280?6:8;
+ assert.equal(visible(),shown);
+ assert.equal(host.querySelector('.flight-filter-state').textContent,'Показано '+shown+' из '+count);
+ assert.equal(more.hidden,false);
+ assert.equal(more.textContent,width===1280?'Показать ещё 1':'Показать ещё 4');
+ more.click();
+ assert.equal(visible(),count);assert.equal(more.hidden,true);assert.equal(more.textContent,'');
+ assert.equal(w.document.activeElement,host.querySelectorAll('.flight-option input')[shown]);
+ assert.equal(host.querySelector('[name="flight-pair"]:checked').value,'0');
+ dom.window.close();
+}
 const hash=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const actual=records(source),digest=hash(actual),i=process.argv.indexOf('--compare'),baseline=i>=0?fs.readFileSync(process.argv[i+1],'utf8'):null;
 assert.equal(digest,'cce0ebb624018ad312c58418e380350e967630801ae91454c82eb0ba68de718c','pinned original bind behavior');
-if(baseline)assert.deepEqual(actual,records(baseline),'actual bind visible state, order, selection, price differences and focus');
+if(baseline)assert.deepEqual(actual,records(baseline,{legacyCopy:true}),'actual bind visible state, order, selection, price differences and focus');
 assert(JSON.stringify(actual)!==JSON.stringify(records(source.replace("(!baggage||row.dataset.flightBaggage==='true')",'true'))),'baggage mutation detected');
+const misleading=source.replace("return selected ? 'Выбрано' : '';","return selected ? 'Выбрано' : 'Дороже выбранного';");
+assert.notEqual(misleading,source);
+assert.throws(()=>records(misleading),/selected flight alone/,'a relative label must fail before snapshot normalization');
 const work=model(source,{count:1000,uniform:true});work.context.normalizations=0;work.controls.get('[data-flight-query]').value='еж air aaa return';work.fire('[data-flight-query]','input');assert.equal(work.context.normalizations,1001,'one query and one normalization per row');
 const changed=changedRecords(source),dom=domRecords(source);
 const comparison=model(source,{count:4,selected:0});
@@ -138,7 +259,7 @@ comparison.container.handlers.change({target:comparison.rows[1].input});
 assert.equal(comparison.rows[1].difference.textContent,originalDelta,'choosing a pair retains its delta from the committed tour');
 if(process.argv.includes('--capture'))console.log('CAPTURE original changed/DOM digests',hash(changed),hash(dom));
 else{assert.equal(hash(changed),'6d255be2935c046bb0e3b069ab0bbf94cfc8544aad2211f7c7717b6774fdaf4a','original dynamic-data and child-node repair states');assert.equal(hash(dom),'3a28b67bf589b49ddf11f0098ef18cda4d1ee26e15750aaed6b9eb8085f2fac5','comparison row DOM, selection, focus and scroll states');}
-if(baseline){assert.deepEqual(changed,changedRecords(baseline));assert.deepEqual(dom,domRecords(baseline,{legacyCopy:true,legacyResetFocus:true}));}
+if(baseline){assert.deepEqual(changed,changedRecords(baseline,{legacyCopy:true}));assert.deepEqual(dom,domRecords(baseline,{legacyCopy:true,legacyResetFocus:true}));}
 for(const [before,after] of [
  ['Пары рейсов туда и обратно. Цена всего тура за всех туристов.','Пары рейсов туда и обратно. Цена билета.'],
  ['<small>весь тур за всех</small>','<small>цена за одного</small>'],
@@ -153,10 +274,10 @@ assert.notEqual(hash(changedRecords(source.replace('nodes=list.childNodes','node
 function refreshWork(code,sort){
  const m=model(code,{count:1000,uniform:true,sort});Object.keys(m.work).forEach(k=>m.work[k]=0);m.context.normalizations=m.context.sorts=m.context.comparisons=0;
  m.controls.get('[data-flight-query]').value='еж air aaa return';m.fire('[data-flight-query]','input');
- const counts={...m.work,sorts:m.context.sorts,comparisons:m.context.comparisons,normalizations:m.context.normalizations};return {counts,state:m.snapshot()};
+ const counts={...m.work,sorts:m.context.sorts,comparisons:m.context.comparisons,normalizations:m.context.normalizations};return {counts,state:bindSnapshot(m,1280,code===baseline)};
 }
 for(const sort of ['default','price']){
- const after=refreshWork(source,sort);assert.equal(after.counts.sorts,0);assert.equal(after.counts.comparisons,0);assert.equal(after.counts.appends,0);assert.equal(after.counts.flightIndex,1000);assert.equal(after.counts.flightPrice,sort==='price'?2001:1001);assert.equal(after.counts.normalizations,1001);
+ const after=refreshWork(source,sort);assert.equal(after.counts.sorts,0);assert.equal(after.counts.comparisons,0);assert.equal(after.counts.appends,0);assert.equal(after.counts.flightIndex,1000);assert.equal(after.counts.flightPrice,sort==='price'?2000:1000);assert.equal(after.counts.normalizations,1001);
  if(baseline){const before=refreshWork(baseline,sort);assert.deepEqual(after.state,before.state);console.log('WORK second query /1000 rows',sort,JSON.stringify({before:before.counts,after:after.counts}));}
 }
 console.log(`PASS flight filter: ${actual.length} pinned bind states (${digest}), ${changed.length} dynamic/repair states, ${dom.length} real DOM states; unchanged normalization1001; no unchanged-order sorts/appends; provider/lead HTTP0`);

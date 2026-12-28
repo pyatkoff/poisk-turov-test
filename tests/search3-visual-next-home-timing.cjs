@@ -38,7 +38,7 @@ async function versions(nextHome){
   assert(publicURL&&home.split(publicURL).length===2,'public URL owner tag');
   const original=home.replace(newTag,()=>script('app.js',before))
     .replace(publicURL,()=>script('filter-panel-v1.js',before)+'\n'+publicURL);
-  return {before:{html:original,assets:before},after:{html:home,assets:after}};
+  return {before:{html:original,assets:before,historical:true},after:{html:home,assets:after}};
 }
 
 function measureButton(){
@@ -97,12 +97,27 @@ async function sample(browser,nextHome,fixture,viewport,origin){
     assert.deepEqual(blocked,[]);assert.deepEqual(errors,[]);
     // Read the form after the document settles without changing the button measurements above.
     await page.waitForLoadState('load');
-    const form=await page.locator('#search-form').evaluate(async node=>{
+    const form=await page.locator('#search-form').evaluate(async (node,historical)=>{
       await document.fonts.ready;
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-      return node.outerHTML;
-    });
-    return {...timing,requests,form:sha(form)};
+      const raw=node.outerHTML;
+      if(!historical)return {raw};
+      // Apply only the two known changes to a detached copy of the pinned form.
+      // The candidate must match the entire result, including both hidden messages.
+      const expected=node.cloneNode(true);
+      const primary=expected.querySelector(':scope > .search-primary');
+      const alert=expected.querySelector(':scope > .search-primary + #catalog-error[role="alert"][hidden]');
+      const ages=expected.querySelector(':scope > #form-ages-recheck[role="status"][hidden]');
+      if(!alert||alert.innerHTML!==''||ages?.innerHTML!=='Даты или ночи изменены. Проверьте возраст детей на возвращение.'){
+        throw new Error('Unexpected historical home form messages');
+      }
+      primary.before(alert);
+      ages.textContent='Проверьте возраст детей на дату возвращения';
+      return {raw,expected:expected.outerHTML};
+    },fixture.historical===true);
+    const result={...timing,requests,form:sha(form.raw)};
+    if(form.expected)result.expectedForm=sha(form.expected);
+    return result;
   }finally{await context.close();}
 }
 
@@ -120,7 +135,7 @@ module.exports=async function compareHome(browser,nextHome,base,output){
         pair[mode]=await sample(browser,nextHome,variants[mode],viewport,origin);
         assert.deepEqual(pair[mode].requests.sort(),mode==='before'?assetNames:['app.js']);
       }
-      assert.equal(pair.before.form,pair.after.form,'identical configured home form');
+      assert.equal(pair.after.form,pair.before.expectedForm,'configured home form matches the pinned form with updated hidden messages');
       if(index>=2)pairs.push(pair);
     }
     const summary={viewport};

@@ -69,14 +69,14 @@ const previousMealPlan=`function(t,provider=String(t?.provider||'tourvisor').toL
  const matches=catalog.mealPlans.filter(plan=>plan.nativeIds.includes(native));
  return matches.length===1?Object.freeze({id:matches[0].id,code:matches[0].code,nameRu:matches[0].nameRu}):null;
 }`;
-function harness(source,{providers=false,destinationFetch,homeForm=false}={}){
+function harness(source,{providers=false,destinationFetch,homeForm=false,availability,canonicalFetch}={}){
  const log=[],events=[],calls=[],timers=new Map(),http=[];let id=0,clock=1791878400000,status={progress:100},inventory=rows(),onEvent=()=>{},respond=null,fetchGate=null;
  const window={location:{href:'https://anytoour.ru/_preview/search3-next-candidate/visual-search/',origin:'https://anytoour.ru'},
   // Freeze entropy with the existing clock/transport so the original trace stays exact.
   crypto:{getRandomValues(values){return values.fill(0);}},
   V2_CONFIG:providers?{andromedaApi:'/_preview/search3-anex-candidate/api-andromeda-search3-preview.php'}:{},
   V2Runtime:{setSearchId(value){log.push(['searchId',value]);},async api(action,body){calls.push({action,body:copy(body)});log.push(['api',action,copy(body)]);if(respond)return respond(action,body);if(action==='search_start')return{searchId:17};if(action==='search_status')return status;if(action==='search_results')return inventory;if(action==='search_continue')return{};throw Error('Unexpected API '+action);}},
-  Search3CanonicalProfilesV1:{create(publish){return {reset(){log.push(['reset']);},read(value){log.push(['read',value.length]);return value;},clearOffers(value){log.push(['clearOffers',value]);},refresh(){log.push(['refresh']);publish();}}; }},
+  Search3CanonicalProfilesV1:{create(publish){return {availability,reset(){log.push(['reset']);},read(value){log.push(['read',value.length]);return value;},clearOffers(value){log.push(['clearOffers',value]);},refresh(){log.push(['refresh']);publish();}}; }},
   dispatchEvent(event){log.push(['dispatch',event.type,copy(event.detail)]);}};
  if(homeForm){
   window.AnyTourPublicConfigV1={valid:true,entry:'home'};
@@ -96,6 +96,11 @@ function harness(source,{providers=false,destinationFetch,homeForm=false}={}){
   },
   setTimeout(fn,delay){const key=++id;timers.set(key,fn);log.push(['timer',key,delay]);return key;},
   clearTimeout(key){log.push(['clearTimer',key]);timers.delete(key);}});
+ if(canonicalFetch){
+  window.location.pathname='/_preview/search3-next-candidate/visual-search/';
+  window.addEventListener=()=>{};window.fetch=canonicalFetch;
+  vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../v2/search3-canonical-profiles-v1.js'),'utf8'),context);
+ }
  const marker='  root.AnyTourPrototypeData=Object.freeze(';
  assert.equal(source.split(marker).length,2,'one actual data-owner export');
  const probe=`  root.__test={run:()=>activeSearch,poll:run=>pollSearch(run),state:()=>({generation,searchId,context,searchParams,currentSupplierScope}),destinationScope,previousDestination:${previousDestination},previousProject:${previousProject},previousMeal:${previousMeal},previousMealPlan:${previousMealPlan}};\n`;
@@ -108,6 +113,65 @@ function harness(source,{providers=false,destinationFetch,homeForm=false}={}){
   tick:async()=>{const entry=timers.entries().next().value;assert(entry,'a timer is scheduled');timers.delete(entry[0]);await entry[1]();},
   advance:ms=>clock+=ms,
   capture(){const run=window.__test.run();return {log,events,calls,http,state:copy(window.__test.state()),run:run?copy({generation:run.generation,search:run.search,hotelIds:run.hotelIds,filters:run.filters,pending:run.pending,searchId:run.searchId,resumeOnly:run.resumeOnly,continued:run.continued,expired:run.expired,canContinue:run.canContinue,tvCanContinue:run.tvCanContinue,andromedaCanContinue:run.andromedaCanContinue,continueBaseline:run.continueBaseline,continueBaselineTourvisor:run.continueBaselineTourvisor,lastProgress:run.lastProgress,lastRead:run.lastRead,deadline:run.deadline,sourceCounts:run.sourceCounts,aborted:run.controller.signal.aborted}):null,timers:[...timers.keys()]};}};
+}
+async function verifyProfileExclusions(source){
+ for(const [state,expected] of [
+  [{excluded:true,excludedOfferCount:1},{hotelProfiles:'unavailable',excludedOfferCount:1}],
+  [{excluded:true,excludedOfferCount:0},{hotelProfiles:'unavailable'}],
+  [{excluded:true,error:true,excludedOfferCount:2},{hotelProfiles:'unavailable'}],
+  [{excluded:true,loading:true,excludedOfferCount:2},{hotelProfiles:'loading'}],
+  [{excluded:false},{}]
+ ]){
+  const h=harness(source,{availability:options=>{assert.equal(options.counts,true);return state;}});
+  await h.api.search(trip(),h.callback);await h.tick();
+  const {type,hotels,...details}=h.events.find(e=>e.type==='results');
+  assert.equal(hotels.length,1);assert.deepEqual(details,expected);
+ }
+}
+async function verifyProfileRecheck(source){
+ for(const only of [false,true])for(const outcome of ['updated','unchanged','failed','stop','continue']){
+  const reads=[],hold=gate(),inventory=rows(2).slice(only?1:0);
+  const h=harness(source,{canonicalFetch:async(url,options)=>{
+   const q=new URL(url,'https://fixture.invalid');reads.push(q);
+   assert.equal(q.pathname,'/_preview/search3-local-candidate/data/hotel-details-read-v1.php');
+   assert.equal(options.cache,'no-store');
+   const keys=q.searchParams.getAll('legacyHotelIds[]').map(Number);
+   assert.deepEqual(keys,reads.length===1&&!only?[101,102]:[102]);
+   if(reads.length>1)await hold.promise;
+   if(outcome==='failed'&&reads.length>1)return {ok:false,status:503};
+   const ids=keys.filter(k=>k===101||outcome!=='unchanged'&&reads.length>1);
+   return {ok:true,json:async()=>({ok:true,source:'anytour-canonical-catalog',catalog:'anytour',requestedLegacyIds:keys,
+    links:ids.map(k=>({legacyHotelId:k,anytourHotelId:k+100})),missingLegacyIds:keys.filter(k=>!ids.includes(k)),
+    items:ids.map(k=>({id:k+100,name:'Own '+k,catalog:'anytour',revision:1}))})};
+  }});
+  h.setRows(inventory);assert.equal(h.api.canRecheckMissingHotels(),false);
+  await h.api.search(trip(),h.callback);assert.equal(h.api.canRecheckMissingHotels(),false);
+  await h.tick();await flush();
+  assert.equal(h.api.canRecheckMissingHotels(),true);
+  const initial=h.events.filter(e=>e.type==='results').at(-1);
+  assert.equal(initial.hotels.length,only?0:1);assert.equal(initial.excludedOfferCount,1);
+  const before=copy(h.calls),events=h.events.length;
+  const result=h.api.recheckMissingHotels();await flush();
+  assert.equal((await h.api.recheckMissingHotels()).status,'stale');assert.equal(reads.length,2);
+  assert.equal(h.events.length,events,'no intermediate empty inventory');
+  if(outcome==='stop')h.api.stop();
+  if(outcome==='continue')await h.api.continueSearch();
+  hold.resolve();const answer=await result;await flush();
+  assert.equal(answer.status,['stop','continue'].includes(outcome)?'stale':outcome);
+  assert.equal(reads.length,2);assert.equal(h.api.canRecheckMissingHotels(),false);
+  if(outcome==='continue'){assert(!h.events.some(e=>e.recheckedProfiles));continue;}
+  assert.deepEqual(h.calls,before,'no supplier request');
+  if(outcome==='updated'){
+   assert.equal(answer.restored,1);assert.equal(answer.remaining,0);
+   assert.equal(h.events.length,events+1);const e=h.events.at(-1);
+   assert.equal(e.type,'results');assert.equal(e.recheckedProfiles,true);
+   assert.equal(e.union.offers,only?1:2);assert.equal(e.union.hotels,only?1:2);
+   assert.equal(e.excludedOfferCount,undefined);
+   assert.deepEqual(e.hotels.map(item=>item.id),only?[202]:[201,202]);
+   assert.deepEqual(e.hotels.map(item=>item.offers[0].total),only?[120001]:[120000,120001]);
+  }else assert.equal(h.events.length,events,'no replacement on stale, unavailable or failed recheck');
+ }
+ console.log('PASS explicit missing-profile recheck through canonical owner with no supplier replay');
 }
 async function verifyCurrentDepartureCatalogue(source){
  const requests=[];
@@ -968,6 +1032,8 @@ async function boundedFlightRepricing(source){
  await selectedHotelRestoration();
  const options=process.argv.slice(2),sourcePath=options[0]&&options[0]!=='--compare'?path.resolve(options.shift()):target;
  const source=fs.readFileSync(sourcePath,'utf8');
+ await verifyProfileExclusions(source);
+ await verifyProfileRecheck(source);
  await verifyCurrentDepartureCatalogue(source);
  await verifyRetainedRegionCatalogue(source);
  const work=dataWorkOracles(source),records=await characterize(source);

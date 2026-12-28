@@ -154,6 +154,13 @@ jobs:
           NODE_PATH: ${{ runner.temp }}/visual-tools/node_modules
           SEARCH3_VISUAL_ASSET_ROOT: ${{ runner.temp }}/visual-compiled
         run: node tests/search3-visual-terminal-offer-browser.cjs
+      - name: Retain the mobile and desktop ANEX component comparison
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: search3-anex-pairs-${{ github.event.pull_request.head.sha }}
+          path: visual-live-evidence/terminal-offers/anex-pair-*.png
+          retention-days: 7
+          if-no-files-found: error
   browser-performance:
     # Keep latency samples isolated from the functional browser workloads.
     if: ${{ github.event.action == 'ready_for_review' && !github.event.pull_request.draft }}
@@ -229,7 +236,7 @@ jobs:
         run: |
           python3 -B scripts/build/search3_public_candidate.py \
             --repo . --candidate-sha "$SOURCE_SHA" \
-            --main-sha f6b7513445f599f332c5d9d4021b2537e2d3d609 \
+            --main-sha c2383bb419c738569db77b2e0c16c915ee4867da \
             --output "$RUNNER_TEMP/search3-public-review" \
             --node-modules "$PWD/scripts/build/search3-js/node_modules"
       - name: Verify public review mobile and desktop journey
@@ -251,7 +258,7 @@ jobs:
         run: |
           python3 -B scripts/build/search3_public_candidate.py \
             --repo . --candidate-sha "$SOURCE_SHA" \
-            --main-sha f6b7513445f599f332c5d9d4021b2537e2d3d609 \
+            --main-sha c2383bb419c738569db77b2e0c16c915ee4867da \
             --profile live --output "$RUNNER_TEMP/search3-public-live" \
             --node-modules "$PWD/scripts/build/search3-js/node_modules"
       - name: Verify the mixed-main compiled public LIVE graph with fictional transports
@@ -328,7 +335,7 @@ jobs:
           source = pathlib.Path("visual-live-evidence")
           target = pathlib.Path(os.environ["RUNNER_TEMP"]) / "visual-acceptance-parts"
           limit = 24 * 1024 * 1024
-          parts = [[] for _ in range(5)]
+          parts = [[] for _ in range(6)]
           sizes = [0] * len(parts)
           if target.exists():
               raise SystemExit("Acceptance parts output already exists")
@@ -346,7 +353,7 @@ jobs:
           for entry in sorted(entries, key=lambda row: (-row["bytes"], row["path"])):
               part = min(range(len(parts)), key=lambda index: sizes[index])
               if sizes[part] + entry["bytes"] > limit:
-                  raise SystemExit("Complete acceptance evidence exceeds five bounded parts")
+                  raise SystemExit("Complete acceptance evidence exceeds six bounded parts")
               entry["part"] = f"{part + 1:02d}"
               parts[part].append(entry)
               sizes[part] += entry["bytes"]
@@ -430,6 +437,15 @@ jobs:
         with:
           name: search3-visual-live-acceptance-${{ github.event.pull_request.head.sha }}-part-05
           path: ${{ runner.temp }}/visual-acceptance-parts/part-05/
+          compression-level: 0
+          include-hidden-files: true
+          if-no-files-found: error
+      - name: Retain visual bridge acceptance part 06
+        if: ${{ always() && steps.acceptance-parts.outputs.part06 == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: search3-visual-live-acceptance-${{ github.event.pull_request.head.sha }}-part-06
+          path: ${{ runner.temp }}/visual-acceptance-parts/part-06/
           compression-level: 0
           include-hidden-files: true
           if-no-files-found: error

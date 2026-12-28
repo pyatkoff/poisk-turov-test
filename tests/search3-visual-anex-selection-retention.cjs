@@ -14,6 +14,7 @@ async function run(){
   raw:{anexKind:'group_minimum',anexSessionCurrent:true,infantCharge:{status:'unknown',amount:null,includedInSearchPrice:null}}};
  const concrete={...group,key:'anex-concrete',raw:{...group.raw,anexKind:'concrete'}};
  const alternative={...concrete,key:'anex-alternative',raw:{...concrete.raw},total:110000};
+ const extra={...alternative,key:'other-meal',meal:'HB',total:100000,raw:{...alternative.raw}};
  const hotel={id:1,offers:[group]},current=deferred(),views=new Map(),calls={expand:0,current:0,quote:0,results:0};
  const nodes={'#modal':{open:true},'.hotel-section-nav':{dataset:{hotelId:'1'}}};
  let receive;
@@ -28,7 +29,7 @@ async function run(){
   offerQuoteFailure:(o,error)=>({...o,loading:false,quoteError:error.message}),
   loadAnexPackageQuote:async()=>{calls.quote++;assert.equal(c.selectedOffer.key,concrete.key);assert.deepEqual(c.selectedOffer.search,search);},
   data:{live:true,search:(_search,callback)=>{receive=callback;return Promise.resolve();},
-   expandAnexGroup:async()=>{calls.expand++;return {offers:[concrete,alternative]};},
+   expandAnexGroup:async()=>{calls.expand++;return {offers:[concrete,alternative],otherMeals:[extra]};},
    verifyAnexConcrete:()=>{calls.current++;return current.promise;}},
  };
  vm.createContext(c);
@@ -44,6 +45,12 @@ async function run(){
  assert.equal(c.searchLifecycle.run(),true);
  await c.refreshLiveHotel(1);
  assert.equal(calls.expand,1);
+ assert.deepEqual(Array.from(hotel.offers,x=>x.key),[concrete.key,alternative.key,extra.key]);
+ assert.equal(c.selectedOffer.key,group.key,'a cheaper different meal is not the selected package');
+ assert.equal(hotel.offers[2].alternativeMeal,true);
+ assert.equal(hotel.offers[0].alternativeMeal,undefined);
+ assert.strictEqual(hotel.offers[2].raw,extra.raw);
+ assert.equal(calls.current,0);
  assert.equal(c.searchResponse.phase,'cancelled');
  c.b={dataset:{key:concrete.key}};
  vm.runInContext("function select(){switch('select-hotel-offer'){"+slice("case 'select-hotel-offer':", "case 'continue-hotel-offer':")+"}};select();",c);

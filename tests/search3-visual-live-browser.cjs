@@ -27,8 +27,15 @@ const chooseTelephoneIfOffered=async page=>{
  if(await phone.count()){
   assert.equal(await phone.isVisible(),true,'optional telephone action is available');
   assert.equal(await page.locator('#prototype-lead-form').isVisible(),false,'telephone is not mandatory before choosing a method');
-  assert.equal(await page.locator('[data-action="messenger-open"][data-platform="telegram"]').isVisible(),true);
-  assert.equal(await page.locator('[data-action="messenger-open"][data-platform="max"]').isVisible(),true);
+  // The telephone fixture returns signer_unavailable. Wait for that response
+  // before checking the fallback so the initial preparation state cannot pass.
+  await page.locator('#messenger-methods.phone-alternative').waitFor();
+  assert.equal(await phone.innerText(),'Оставить номер');
+  assert.match(await page.locator('#messenger-status').textContent(),/телефону/);
+  for(const platform of ['telegram','max']){
+   const bot=page.locator(`[data-action="messenger-open"][data-platform="${platform}"]`);
+   assert.equal(await bot.isDisabled(),true);assert.equal(await bot.isVisible(),false);
+  }
   await phone.click();
  }
 };
@@ -78,8 +85,9 @@ const editResultSearch=async(page,width)=>{
 };
 const localCivilDateJourney=async(browser,origin,base,evidence)=>{
  const records=[],instant=Date.parse('2026-10-18T22:30:00Z');
- for(const width of [390,1280]){
-  const transport=fixture(),errors=[],forbidden=[],context=await browser.newContext({viewport:{width,height:900},timezoneId:'Europe/Kaliningrad'}),page=await context.newPage();page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
+ for(const [width,height] of [[390,900],[520,320],[568,320],[1280,900]]){
+  const landscape=height===320;
+  const transport=fixture(),errors=[],forbidden=[],context=await browser.newContext({viewport:{width,height},hasTouch:landscape,timezoneId:'Europe/Kaliningrad'}),page=await context.newPage();page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
   try{
    await page.addInitScript(instant=>{const NativeDate=Date;window.Date=class extends NativeDate{constructor(...args){super(...(args.length?args:[instant]));}static now(){return instant;}};},instant);
    await page.route('**/*',async route=>{
@@ -88,6 +96,9 @@ const localCivilDateJourney=async(browser,origin,base,evidence)=>{
    const initial=await page.evaluate(()=>({from:window.AnyTourPrototypeData.initialSearch.from,to:window.AnyTourPrototypeData.initialSearch.to,localDay:new Date().getDate(),localHour:new Date().getHours()}));assert.deepEqual(initial,{from:'2026-11-02',to:'2026-11-08',localDay:19,localHour:0});
    const label=await page.locator('#dates-label').textContent(),url=page.url();assert.match(label,/2–8 ноября/);
    assert.equal(await page.locator('#results.results-pristine .results-heading').isVisible(),false,'one initial instruction remains instead of repeating the search prompt');
+   const routeLabels=await page.locator('#departure-button .field-label,#country .field-label').evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().top));
+   assert.equal(routeLabels.length,2);
+   assert(Math.abs(routeLabels[0]-routeLabels[1])<=1,'both route labels stay level when the destination has a second line');
    if(width===390){
     assert(await page.locator('#quick-stars [data-value="4"]').isVisible());
     assert(await page.locator('#quick-meal').isVisible());
@@ -103,14 +114,32 @@ const localCivilDateJourney=async(browser,origin,base,evidence)=>{
    }
    await page.screenshot({path:path.join(evidence,`local-civil-date-form-${width}.png`)});
    await page.locator('#search-form [data-action="dates"]').click();await page.locator('#date-calendar').waitFor();if(width>760)await page.locator('[data-action="month-prev"]').click();
-   const previous=page.locator('#date-calendar [data-date="2026-10-19"]'),minimum=page.locator('#date-calendar [data-date="2026-10-20"]');assert.equal(await previous.isDisabled(),true,'the local current day remains outside the tomorrow-based calendar');assert.equal(await minimum.isEnabled(),true,'the local next day is the first available departure');await minimum.scrollIntoViewIfNeeded();
+   const previous=page.locator('#date-calendar [data-date="2026-10-19"]'),minimum=page.locator('#date-calendar [data-date="2026-10-20"]');assert.equal(await previous.isDisabled(),true,'the local current day remains outside the tomorrow-based calendar');assert.equal(await minimum.isEnabled(),true,'the local next day is the first available departure');
+   if(!landscape)await minimum.scrollIntoViewIfNeeded();
    assert.match(await page.locator('.date-source').innerText(),/Цены из прошлых поисков · уточняются/,'saved calendar prices are explicitly distinguished from a current calculation');
    assert.equal(await page.locator('#modal').evaluate(el=>el.scrollWidth>el.clientWidth+1),false);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await page.screenshot({path:path.join(evidence,`local-civil-date-calendar-${width}.png`)});
+   const tapRange=async()=>{
+    const day=value=>page.locator('#date-calendar [data-date="2026-11-'+value+'"]');
+    const reachable=await day('03').evaluate(el=>{
+     const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+     return r.width>=44&&r.height>=44&&el.contains(hit);
+    });
+    assert(reachable,'the short landscape calendar exposes November 3 without scrolling through a pinned header');
+    await day('03').tap();await day('05').tap();
+    assert.match(await page.locator('[data-action="apply-dates"]').textContent(),/3–5 ноября/);
+   };
+   if(landscape)await tapRange();
    await page.locator('[data-action="close-modal"]').click();assert.equal(await page.locator('#dates-label').textContent(),label);assert.equal(page.url(),url,'inspecting/cancelling the calendar preserves the current URL');
-   const operations=transport.calls.filter(call=>/^(search(?:_.*)?|continue|tour|flights|quote(?:_.*)?|offer|lead(?:_.*)?)$/.test(call.action)||/api-anex-|api-andromeda-|quote|lead/.test(call.url));assert.deepEqual(operations,[],'default dates/calendar never submit a supplier search, quote, offer or lead operation');assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);records.push({width,timezone:'Europe/Kaliningrad',instant:'2026-10-18T22:30:00Z',initial,minimum:'2026-10-20',calendar_cancel_preserved:true,search_submits:0,quote_calls:0,supplier_HTTP:0,real_leads:0,physicalSafari:false});
+   if(landscape){
+    await page.waitForFunction(()=>history.scrollRestoration==='auto');
+    await page.locator('#search-form [data-action="dates"]').tap();await tapRange();
+    await page.locator('[data-action="apply-dates"]').tap();
+    assert.match(await page.locator('#dates-label').textContent(),/3–5 ноября/);
+   }
+   const operations=transport.calls.filter(call=>/^(search(?:_.*)?|continue|tour|flights|quote(?:_.*)?|offer|lead(?:_.*)?)$/.test(call.action)||/api-anex-|api-andromeda-|quote|lead/.test(call.url));assert.deepEqual(operations,[],'default dates/calendar never submit a supplier search, quote, offer or lead operation');assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);records.push({width,height,timezone:'Europe/Kaliningrad',instant:'2026-10-18T22:30:00Z',initial,minimum:'2026-10-20',calendar_cancel_preserved:true,search_submits:0,quote_calls:0,supplier_HTTP:0,real_leads:0,physicalSafari:false});
   }finally{await context.close();}
  }
- fs.writeFileSync(path.join(evidence,'local-civil-date.json'),JSON.stringify({records,fictional_catalogues:true,supplier_HTTP:0,real_leads:0},null,2));console.log('PASS compiled local civil dates: midnight Kaliningrad390/1280 defaults, tomorrow boundary and calendar Cancel; no search submit/quote');
+ fs.writeFileSync(path.join(evidence,'local-civil-date.json'),JSON.stringify({records,fictional_catalogues:true,supplier_HTTP:0,real_leads:0},null,2));console.log('PASS compiled local civil dates: midnight Kaliningrad390/1280 defaults, tomorrow boundary, landscape520/568x320 tap range, Cancel and Apply; no search submit/quote');
 };
 const resultFilterViewportJourney=async(browser,origin,base,evidence)=>{
  const transport=fixture(),errors=[],forbidden=[],context=await browser.newContext({viewport:{width:390,height:900}}),page=await context.newPage(),records=[];transport.state.wideFacets=true;page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
@@ -282,7 +311,14 @@ const boundedRepriceJourney=async(browser,origin,base,evidence)=>{
   const ref=n=>provider==='anex'?'anex_quote:'+String(n).repeat(64):'flight_'+String(n*2-1).repeat(32);
   const radio=n=>'[name="'+(provider==='anex'?'anex-package-choice':'andromeda-outbound')+'"][value="'+ref(n)+'"]';
   const price=async n=>assert.match((await page.locator('#modal-footer').textContent()).replace(/\s/g,''),new RegExp(String(100000+n*1000)));
-  const delta=page.locator('#modal-footer [data-anex-flight-price-change]');
+  const verifiedPackageOnly=async(current,previous)=>{
+   const footer=page.locator('#modal-footer .anex-application-price');
+   const shown=(await footer.innerText()).replace(/\s/gu,'');
+   assert(shown.includes(current+'₽')&&shown.includes('121000₽'));
+   assert(!shown.includes(previous+'₽'),'only the selected pair and the original listing are relevant');
+   assert.doesNotMatch(shown,/дороже|дешевле|послесменырейсов|доплат/iu);
+   assert.equal(await footer.locator('strong').count(),2);
+  };
   const captureAnexApplication=async stage=>{
    if(width!==430&&width!==1280)return;
    const height=handheld?932:720;
@@ -290,10 +326,10 @@ const boundedRepriceJourney=async(browser,origin,base,evidence)=>{
    try{
     assert.equal(await page.locator('#modal').evaluate(node=>node.scrollWidth>node.clientWidth+1),false);
     const total=await page.locator('.anex-application-price').boundingBox();
-    assert(total&&total.y>=0&&total.y+total.height<=height+1,'the confirmed amount and change fit the viewport');
+    assert(total&&total.y>=0&&total.y+total.height<=height+1,'the confirmed amount and original listing fit the viewport');
     if(stage==='changed'){
-     const change=await delta.boundingBox();
-     assert(change&&change.x>=0&&change.x+change.width<=width+1&&change.y+change.height<=height+1,'the change remains visible without scrolling');
+     const change=await page.locator('#modal-footer .anex-application-listing').boundingBox();
+     assert(change&&change.x>=0&&change.x+change.width<=width+1&&change.y+change.height<=height+1,'the original listing remains visible without scrolling');
     }
     await page.screenshot({path:path.join(evidence,`anex-application-flight-${stage}-${width}x${height}.png`),animations:'disabled',scale:'css'});
    }finally{await page.setViewportSize({width,height:900});}
@@ -309,7 +345,7 @@ const boundedRepriceJourney=async(browser,origin,base,evidence)=>{
     if(known.includes(index+1)){assert.equal(fact.price.replace(/[^0-9]/g,''),String(100000+(index+1)*1000),'known exact pair retains only its own whole-party amount');assert.match(fact.price,/Весь тур за всех/);}
     else{assert.doesNotMatch(fact.price.replace(/\s/g,''),/101000|102000|103000/,'unknown or pending pair never inherits another amount');assert.match(fact.price,/цен[ау] тура/i);if(!fact.checked)assert.match(fact.price,/требует расчёта/);}
    }
-   if(verified){assert.equal(await page.locator('#modal-title').textContent(),'Цена тура подтверждена');assert.match(await selected.locator('.flight-option-price').textContent(),/Весь тур за всех/);assert((await selected.locator('.flight-option-price').textContent()).replace(/\s/g,'').includes(String(100000+n*1000)));assert.match(await page.locator('.flight-summary').textContent(),/Цена выбранного варианта подтверждена\. Можно выбрать другие рейсы\./);}
+   if(verified){assert.equal(await page.locator('#modal-title').textContent(),'Цена тура подтверждена');assert.match(await selected.locator('.flight-option-price').textContent(),/Весь тур за всех/);assert((await selected.locator('.flight-option-price').textContent()).replace(/\s/g,'').includes(String(100000+n*1000)));assert.equal(await page.locator('#anex-flight-price-status').textContent(),'Цена подтверждена. При смене варианта сразу уточним цену тура. '+(known.length===1?'Осталось 2 проверки.':'Осталась 1 проверка.'));}
    else assert.match(await selected.locator('.flight-option-price').textContent(),/Уточняем цену тура с этими рейсами/);
    return facts;
   };
@@ -362,7 +398,7 @@ const boundedRepriceJourney=async(browser,origin,base,evidence)=>{
    await page.locator(radio(1)).waitFor();await page.locator('[data-action="'+apply+'"]').click();await page.locator('[data-action="'+app+'"]').waitFor();await price(1);
    if(provider==='anex'){
     await page.locator('[data-action="'+app+'"]').click();
-    assert.equal(await delta.count(),0,'the first confirmed price has no previous pair');
+    await verifiedPackageOnly(101000,102000);
     await captureAnexApplication('initial');
     await page.locator('#modal-back').click();
     await page.locator('[data-action="'+edit+'"]').waitFor();
@@ -397,7 +433,7 @@ const boundedRepriceJourney=async(browser,origin,base,evidence)=>{
    }
    if(provider==='anex'){
     await page.locator('[data-action="'+app+'"]').click();
-    assert.equal((await delta.textContent()).replace(/\s+/gu,' ').trim(),'После смены рейсов на 1 000 ₽ дороже · было 101 000 ₽');
+    await verifiedPackageOnly(102000,101000);
     await price(2);
     assert.match(await page.locator('#modal-body').textContent(),/TEST ANEX PACKAGE 2 OUT/);
     await captureAnexApplication('changed');
@@ -418,7 +454,7 @@ const boundedRepriceJourney=async(browser,origin,base,evidence)=>{
    }
    const comparisonRequests=transport.calls.length-beforeComparison;assert.equal(comparisonRequests,0);
    await page.locator('[data-action="'+app+'"]').click();await chooseTelephoneIfOffered(page);await page.locator('#prototype-lead-form').waitFor();await price(1);assert.match(await page.locator('#modal-body').textContent(),new RegExp(provider==='anex'?'TEST ANEX PACKAGE 1 OUT':'TEST SAMO 1'));
-   if(provider==='anex')assert.equal((await delta.textContent()).replace(/\s+/gu,' ').trim(),'После смены рейсов на 1 000 ₽ дешевле · было 102 000 ₽');
+   if(provider==='anex')await verifiedPackageOnly(101000,102000);
    const applicationSummary=await providerApplicationFlightSummary(page,width,provider==='anex'?[`TEST ANEX PACKAGE 1 OUT · Москва SVO → Анталья AYT · ${day} 10:00`,`TEST ANEX PACKAGE 1 BACK · Анталья AYT → Москва SVO · ${back} 14:00`]:['TEST SAMO 1','TEST SAMO 2'],evidence,provider+'-reprice');
    const fields=await page.locator('#prototype-lead-form>.form-row').first().locator('label').evaluateAll(labels=>labels.map(el=>{const b=el.getBoundingClientRect();return{x:b.x,y:b.y,right:b.right,bottom:b.bottom};}));
    assert.equal(fields.length,2);if(width<=760)assert(fields[1].y>=fields[0].bottom-1,'contacts stack on mobile');else assert(fields[1].x>=fields[0].right-1,'contacts keep separate columns on desktop');
@@ -614,6 +650,8 @@ const quoteRetryAndRoomReturnJourney=async(browser,origin,base,evidence)=>{
    await page.screenshot({path:path.join(evidence,`quote-pending-action-${width}.png`)});
    firstFailure.release();await page.locator('#modal-body .error-text').waitFor();await page.waitForFunction(()=>document.activeElement?.dataset.action==='start-lead');
    assert.equal((await page.locator('#modal-body .error-text').textContent()).trim(),'Не удалось проверить цену и наличие тура. Повторите проверку.');assert.equal(await page.locator('#prototype-lead-form').count(),0);
+   assert.equal(await page.locator('#modal-body .tour-selection-hint').count(),0,'one explanation per failed quote');
+   assert.equal((await page.locator('#modal-footer').innerText()).match(/Цена из выдачи/g)?.length,1);
    const resumedFooter=await position();assert.equal(resumedFooter.focus,'start-lead');assert.equal(await page.locator('[data-action="start-lead"]').isDisabled(),false);
    const movedFailure=hold('tour',true);await page.locator('[data-action="start-lead"]').click();await movedFailure.pending;
    await page.waitForFunction(()=>document.activeElement===document.querySelector('#modal-title'));
@@ -1211,6 +1249,29 @@ const settledHotelScroll=page=>page.locator('#modal-body').evaluate(async el=>{
  }
  throw new Error('Hotel layout did not settle: '+JSON.stringify(samples.slice(-10)));
 });
+async function assertRoomSectionBoundary(page){
+ const body=page.locator('#modal-body'),active=page.locator('.hotel-section-nav [aria-current="location"]');
+ const jump=page.locator('#hotel-detail-offers[data-action="hotel-section"]');
+ const start=await settledHotelScroll(page);
+ for(const [offset,section] of [[0,'rooms'],[-35,'rooms'],[-130,'services'],[0,'rooms']]){
+  await body.evaluate((el,top)=>el.scrollTo({top,behavior:'instant'}),start.scroll+offset);
+  const layout=await settledHotelScroll(page);
+  assert.equal(layout.scroll,start.scroll+offset,'section changes preserve the requested scroll position');
+  assert.equal(await active.getAttribute('data-target'),'hotel-'+section+'-heading','current section at offset '+offset);
+  assert.equal(await jump.isVisible(),section==='services','room shortcut follows the visible section at offset '+offset);
+ }
+ await page.locator('.hotel-section-nav [data-target="hotel-photos-heading"]').click();
+ await page.locator('.hotel-section-nav [data-target="hotel-photos-heading"][aria-current="location"]').waitFor();
+ await settledHotelScroll(page);
+ assert(await body.evaluate(el=>{
+  const photo=el.querySelector('.hotel-photo-section').getBoundingClientRect();
+  return photo.top>=el.querySelector('.hotel-section-nav').getBoundingClientRect().bottom&&photo.top<el.getBoundingClientRect().bottom;
+ }),'the photo tab reveals the gallery from the room list');
+ await jump.click();
+ await page.locator('.hotel-section-nav [data-target="hotel-rooms-heading"][aria-current="location"]').waitFor();
+ await settledHotelScroll(page);
+ assert.equal(await jump.isVisible(),false,'the room shortcut returns to the list and hides');
+}
 async function assertHotelFooterScrollRange(page,width){
  const body=page.locator('#modal-body'),footer=page.locator('#modal-footer'),roomsTab=page.locator('.hotel-section-nav [data-target="hotel-rooms-heading"]');
  const overview=async()=>{
@@ -1237,16 +1298,31 @@ async function assertHotelFooterScrollRange(page,width){
  const returned=await overview();
  assert.equal(returned.maximum,top.maximum,'returning to the overview restores the original scroll range at width '+width);
 }
-const forwardProviderApplication=async(page,transport,room,price)=>{
+const forwardProviderApplication=async(page,transport,room,price,{phoneFallback=false}={})=>{
  const before=transport.calls.length;
  const scroll=await page.locator('#modal-body').evaluate(el=>{el.scrollTop=83;return el.scrollTop;});
  await page.locator('[data-action="close-modal"]').click();await page.waitForFunction(()=>!history.state?.['anytour.prototype.v18.ui.v1']);
  await page.evaluate(()=>history.forward());await page.waitForFunction(()=>document.querySelector('#modal').open&&document.querySelector('#prototype-lead-form'));
  const methods=page.locator('#messenger-methods'),restoredMethods=await methods.count()>0&&await methods.isVisible();
+ assert.equal(restoredMethods,phoneFallback,'Forward restores the contact mode for this receipt');
  if(restoredMethods){
-  const geometry=await methods.evaluate(el=>{const body=document.querySelector('#modal-body'),footer=document.querySelector('#modal-footer'),rect=n=>{const r=n.getBoundingClientRect();return {top:r.top,bottom:r.bottom,left:r.left,right:r.right};};return {body:rect(body),limit:Math.min(body.getBoundingClientRect().bottom,footer.getBoundingClientRect().top),scroll:body.scrollTop,heading:rect(el.querySelector('h3')),buttons:[...el.querySelectorAll('.messenger-methods button')].map(rect)};});
-  assert.equal(geometry.scroll,0,'Forward restores the new messenger choice at its top');assert.equal(geometry.buttons.length,3);
-  for(const box of [geometry.heading,...geometry.buttons])assert(box.top>=geometry.body.top-1&&box.bottom<=geometry.limit+1&&box.left>=geometry.body.left-1&&box.right<=geometry.body.right+1,'Forward shows the complete heading and three methods');
+  // This fixture returns signer_unavailable. The messenger browser journey
+  // separately checks Forward with all three methods available.
+  await page.locator('#messenger-methods.phone-alternative').waitFor();
+  const geometry=await methods.evaluate(el=>{
+   const body=document.querySelector('#modal-body'),footer=document.querySelector('#modal-footer');
+   const rect=node=>node.getBoundingClientRect().toJSON();
+   return {body:rect(body),limit:Math.min(rect(body).bottom,rect(footer).top),scroll:body.scrollTop,
+    heading:rect(el.querySelector('h3')),status:rect(el.querySelector('#messenger-status')),
+    phone:rect(el.querySelector('[data-action="messenger-phone"]'))};
+  });
+  assert.equal(geometry.scroll,0,'Forward restores the phone alternative at its top');
+  assert.equal(geometry.heading.height>0,page.viewportSize().width>760,'compact phones omit the secondary heading');
+  assert(geometry.phone.height>=44&&geometry.phone.width>=44,'callback target after Forward');
+  const boxes=[geometry.status,geometry.phone];
+  if(geometry.heading.height)boxes.push(geometry.heading);
+  for(const box of boxes)assert(box.width>0&&box.height>0&&box.top>=geometry.body.top-1&&box.bottom<=geometry.limit+1&&
+   box.left>=geometry.body.left-1&&box.right<=geometry.body.right+1,'Forward shows the full explanation and callback action');
   await chooseTelephoneIfOffered(page);await page.locator('#prototype-lead-form').waitFor();
  }
  assert((await page.locator('#modal-body').textContent()).includes(room));assert((await page.locator('#modal-footer').textContent()).replace(/\s/g,'').includes(price));
@@ -1616,6 +1692,10 @@ const searchDeliveryJourney=async(browser,origin,base,evidence)=>{
    const notice=p.locator('#search-status'),criteria=new URL(p.url()).searchParams.get('hotels');
    assert.equal(criteria,'2001|2002');assert.deepEqual(starts,[['7001','7002']],'actual native request stays the ordered accepted projection');assert.deepEqual(anexStarts,['search']);assert(!t.calls.some(c=>c.action==='price_calendar'),'selected OR hotels cannot use a broader country observation calendar');
    assert.match(await notice.textContent(),/Даты, туристы и фильтры сохранены/);assert.doesNotMatch(await notice.textContent(),/Tourvisor|ANEX|SAMO|Вариантов до фильтров/i);assert.doesNotMatch(await p.locator('#cards').textContent(),/Попробуйте другие даты|Выбрать другие даты|Предложений по ней в текущем поиске нет/);
+   assert.doesNotMatch(await p.locator('#results-summary').textContent(),/0 отелей/);
+   assert.doesNotMatch(await p.locator('#cards').textContent(),/Поиск пока не завершён/);
+   assert.equal(await p.locator('[data-action="retry-search"]:visible').count(),1);
+   assert.ok(await notice.locator('[data-action="retry-search"]').isVisible());
    await notice.scrollIntoViewIfNeeded();await p.screenshot({path:path.join(evidence,'search-failed-zero-'+width+'.png')});
    await p.locator('[data-action="about"]').click();await p.locator('#modal[open]').waitFor();await p.locator('[data-action="close-modal"]').click();await p.waitForFunction(()=>!document.querySelector('#modal').open);
    assert.doesNotMatch(await notice.textContent(),/Условия стали шире поиска/,'unrelated ordinary click cannot widen the unchanged canonical OR set');
@@ -1668,13 +1748,19 @@ const terminalAnexExpansionJourney=async(browser,origin,base,evidence)=>{
     try{const value=await transport.json(request.url(),{body:request.postData()});await route.fulfill({status:value.ok===false?502:200,contentType:'application/json',body:JSON.stringify(value)});}catch(error){forbidden.push(error.message);await route.abort();}
    });
    await page.goto(origin+base+'visual-search/?'+new URLSearchParams({...trip,ages:''}));await page.locator('.search-submit:not(:disabled)').waitFor();await page.locator('.search-submit').click();await page.waitForFunction(()=>document.querySelector('#results-summary').textContent.includes('11 вариантов')&&document.querySelector('#search-status').hidden);
-   const open=async()=>{await page.locator('[data-action="all-offers"][data-id="501"]').first().click();await page.locator('#modal-body [data-action="offer"][data-key^="anex%3A"]').click();};
+   const selectAnex=async()=>{
+    await page.locator('#all-offers-list').waitFor();
+    const row=page.locator('#modal-body [data-action="offer"][data-key^="anex%3A"]');
+    if(!await row.count())await page.locator('#all-offers-list [data-action="group-more"]').click();
+    await row.click();
+   };
+   const open=async()=>{await page.locator('[data-action="all-offers"][data-id="501"]').first().click();await selectAnex();};
    await open();await page.locator('[data-action="refresh-hotel"]').click();await page.locator('#modal-body .error-text').waitFor();
    const assertDenied=async()=>{assert.match(await page.locator('#modal-footer').textContent(),/Выбрать другой тур/);assert.match(await page.locator('.footer-price-status').textContent(),/не подтверждена/);assert.equal(Number((await page.locator('#modal .footer-total>strong').textContent()).replace(/[^\d,.-]/g,'').replace(',','.')),121000);assert.doesNotMatch(await page.locator('#modal-body').textContent(),/ANEX_HTTP_ERROR|SearchTour_PRICES|502|Повторите проверку/);assert.equal(await page.locator('#modal [data-action="refresh-hotel"],#modal [data-action="select-anex-tour"],#modal [data-action="start-lead"],#prototype-lead-form').count(),0);};
    await assertDenied();assert.equal(expansions(),1);
    const geometry=await page.locator('#modal').evaluate(modal=>{const footer=document.querySelector('#modal-footer'),action=footer.querySelector('[data-action="all-offers"]'),r=action.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return{overflow:document.documentElement.scrollWidth>innerWidth||modal.scrollWidth>modal.clientWidth+1,reachable:!!hit&&(hit===action||action.contains(hit)),action:{left:r.left,right:r.right,top:r.top,bottom:r.bottom,height:r.height}};});
    assert(!geometry.overflow&&geometry.reachable&&geometry.action.height>=44&&geometry.action.bottom<=height+1,'ordinary recovery action stays visible at '+width+'x'+height);await page.screenshot({path:path.join(evidence,'anex-expand-terminal-'+width+'x'+height+'.png')});
-   await page.locator('#modal-footer [data-action="all-offers"]').click();await page.locator('#modal-body [data-action="offer"][data-key^="anex%3A"]').click();await assertDenied();await page.locator('[data-action="close-modal"]').click();await page.waitForFunction(()=>!document.querySelector('#modal').open&&!history.state?.['anytour.prototype.v18.ui.v1']);await page.goForward();await page.locator('#modal-body .error-text').waitFor();await assertDenied();
+   await page.locator('#modal-footer [data-action="all-offers"]').click();await selectAnex();await assertDenied();await page.locator('[data-action="close-modal"]').click();await page.waitForFunction(()=>!document.querySelector('#modal').open&&!history.state?.['anytour.prototype.v18.ui.v1']);await page.goForward();await page.locator('#modal-body .error-text').waitFor();await assertDenied();
    await page.setViewportSize({width:width===430?1280:430,height});await assertDenied();assert.equal(expansions(),1,'ordinary reopen/Forward/resize cannot replay the sealed POST');
    await page.locator('#modal-footer [data-action="all-offers"]').click();await page.locator('#modal-body [data-action="offer"][data-key="tourvisor%3Avisual-tv-101"]').click();await page.locator('[data-action="start-lead"]').click();await page.locator('#prototype-lead-form').waitFor();assert.equal(expansions(),1,'an independent offer remains available');
    assert.equal(warnings.length,1);const diagnostic=JSON.parse(warnings[0].slice('[AnyTour search] '.length));assert.equal(diagnostic.backendStage,'expand');assert.equal(diagnostic.backendPhase,'gateway');assert.equal(diagnostic.upstreamStatus,502);assert.equal(diagnostic.elapsedMs,1450);assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);assert(!transport.calls.some(c=>/lead|payment/.test(c.url)));
@@ -1745,6 +1831,13 @@ const compactAnexJourney=async(browser,origin,base,evidence)=>{
  }
 };
 
+async function assertAnexReadyForCalculation(page){
+ const calculate=page.locator('#modal-footer [data-action="anex-package-calculate"]');
+ assert.equal(await calculate.textContent(),'Уточнить цену с этими рейсами');assert.equal(await calculate.isEnabled(),true);
+ assert.equal(await page.locator('#anex-flight-price-status').textContent(),'Выберите перелёт для расчёта полной цены тура.');
+ assert.equal(await page.locator('#modal-footer .footer-total').count(),0,'no confirmed total before the pair is priced');
+ return calculate;
+}
 const infantChargeQualification=async(browser,origin,base,evidence)=>{
  for(const width of [430,1280]){
   const transport=fixture(),errors=[],forbidden=[],context=await browser.newContext({viewport:{width,height:900}}),page=await context.newPage();
@@ -1792,7 +1885,7 @@ const infantChargeQualification=async(browser,origin,base,evidence)=>{
    assert.match(await infantRow.innerText(),/доплата за младенца уточняется/i);
    const listedAmount=infantRow.locator('.offer-price strong');
    assert.match(await listedAmount.getAttribute('aria-label'),/доплата за младенца уточняется/i);
-   assert.equal((await listedAmount.innerText()).replace(/\s/g,''),'121000₽');
+   assert.equal((await listedAmount.innerText()).replace(/\s/g,''),'от121000₽','group minimum must stay distinct from a confirmed offer');
    if(width===430)await infantRow.screenshot({path:path.join(evidence,'infant-offer-price-430.jpg'),quality:74});
    await infantRow.locator('[data-action="offer"]').click();
    const listingFooter=page.locator('#modal-footer .footer-total');
@@ -1822,10 +1915,10 @@ const infantChargeQualification=async(browser,origin,base,evidence)=>{
    await choose.click();await page.locator('[name="anex-package-choice"]').nth(1).waitFor();
    assert.equal(transport.calls.filter(c=>c.action==='offer').length,1);assert.equal(transport.calls.filter(c=>c.action==='quote_start').length,1);assert.equal(transport.calls.filter(c=>c.action==='quote_calculate').length,0,'multiple returned pairs never calculate automatically');
    assert.equal(await page.locator('[data-action="anex-application-preview"]').count(),0,'unknown whole-party price cannot open contacts');
-   assert.match(await page.locator('#modal-footer').textContent(),/Цена уточняется/);
+   const calculate=await assertAnexReadyForCalculation(page);
    await page.screenshot({path:path.join(evidence,`infant-inline-quote-choices-${width}.png`)});
    await page.locator('[name="anex-package-choice"]').nth(1).check();const choice=await page.locator('[name="anex-package-choice"]:checked').getAttribute('value');
-   await page.locator('[data-action="anex-package-calculate"]').click();await page.locator('[data-action="anex-application-preview"]').waitFor();
+   await calculate.click();await page.locator('[data-action="anex-application-preview"]').waitFor();
    assert.match((await page.locator('#modal-footer').textContent()).replace(/\s/g,''),/157594/);assert.match(await page.locator('#modal-body').textContent(),/Цена изменилась после проверки/);
    assert.match(await page.locator('#modal-footer').innerText(),/За всех туристов/);
    assert.match(await page.locator('#modal-body').textContent(),/TEST ANEX PACKAGE 2 OUT/);
@@ -1844,14 +1937,14 @@ const infantChargeQualification=async(browser,origin,base,evidence)=>{
  console.log('PASS compiled infant inline whole-party quote at430/1280: unknown qualification→current→explicit pair→gross→contacts/Back; APD/supplier/lead0');
 };
 const inlineHotelContactJourney=async(browser,origin,base,evidence)=>{
- for(const width of [430,1280]){
+ for(const width of [430,1280])for(const messengerOnly of [false,true]){
   const transport=fixture(),errors=[],forbidden=[],context=await browser.newContext({viewport:{width,height:900}}),page=await context.newPage();
   let expandStarted,expandRelease,additionalStarted,additionalRelease;
   const expanding=new Promise(resolve=>expandStarted=resolve),expandGate=new Promise(resolve=>expandRelease=resolve),checking=new Promise(resolve=>additionalStarted=resolve),additionalGate=new Promise(resolve=>additionalRelease=resolve);
   page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
   const count=action=>transport.calls.filter(call=>call.action===action).length;
   const bounded=(promise,label)=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error(label+' did not start')),10000);promise.then(value=>{clearTimeout(timer);resolve(value);},error=>{clearTimeout(timer);reject(error);});});
-  const capture=async stage=>{assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await page.screenshot({path:path.join(evidence,`inline-hotel-${stage}-${width}.png`)});};
+  const capture=async stage=>{assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await page.screenshot({path:path.join(evidence,`inline-hotel-${messengerOnly?'messenger-':''}${stage}-${width}.png`)});};
   try{
    await page.route('**/*',async route=>{
     const logoResponse=canonicalLogoFixture(route.request(),origin);if(logoResponse){await route.fulfill(logoResponse);return;}
@@ -1867,7 +1960,9 @@ const inlineHotelContactJourney=async(browser,origin,base,evidence)=>{
     }catch(error){forbidden.push(error.message);await route.abort();}
    });
    await page.goto(origin+base+'visual-search/?'+new URLSearchParams({...trip,ages:''}));
-   await page.locator('.search-submit:not(:disabled)').waitFor();await page.locator('.search-submit').click();await page.waitForFunction(()=>document.querySelector('.hotel-card')&&document.querySelector('#search-status').hidden);
+   await page.locator('.search-submit:not(:disabled)').waitFor();
+   if(messengerOnly)await page.evaluate(()=>{window.V2_CONFIG.search3ContactMode='messenger-only';});
+   await page.locator('.search-submit').click();await page.waitForFunction(()=>document.querySelector('.hotel-card')&&document.querySelector('#search-status').hidden);
    await page.locator('[data-action="hotel-details"][data-id="501"]').first().click();await page.locator('#hotel-room-count').waitFor();
    const group=page.locator('.room-offer-choice [data-action="select-hotel-offer"][data-key^="anex%3A"]');
    const groupRoom=group.locator('xpath=ancestor::*[contains(@class,"hotel-room-card")][1]');
@@ -1880,7 +1975,32 @@ const inlineHotelContactJourney=async(browser,origin,base,evidence)=>{
    const choose=concrete.locator('[data-action="select-hotel-offer"]');await choose.click();const key=await choose.getAttribute('data-key');
    await bounded(checking,'inline additional price');
    assert.equal(await page.locator('.hotel-details-dialog').count(),1);assert.equal(await page.locator('#hotel-detail-offers').isDisabled(),true);await capture('price-pending');
-   additionalRelease();await page.locator('#hotel-detail-offers[data-action="anex-application-preview"]').waitFor();
+   additionalRelease();
+   if(messengerOnly){
+    const check=page.locator('#hotel-detail-offers[data-action="anex-package-quote"]');await check.waitFor();
+    assert.equal(await check.textContent(),'Уточнить цену и рейсы');assert.equal(await check.getAttribute('data-key'),key);
+    assert.equal(Number((await page.locator('#hotel-detail-min').textContent()).replace(/\D/g,'')),123000);
+    assert.match(await page.locator('#hotel-detail-price-status').textContent(),/Расчётная.*требуют проверки/);
+    const contacts=page.locator('#messenger-entry,#prototype-lead-form,[data-action="anex-application-preview"]');
+    assert.equal(await contacts.count(),0);assert.equal(count('quote_start'),0);await capture('estimate');
+    await check.click();const choices=page.locator('[name="anex-package-choice"]');await choices.nth(1).waitFor();
+    assert.equal(await contacts.count(),0);assert.equal(count('quote_start'),1);assert.equal(count('quote_calculate'),0);
+    const calculate=await assertAnexReadyForCalculation(page);
+    await capture('flights');
+    await choices.nth(1).check();const choice=await choices.nth(1).getAttribute('value');
+    await calculate.click();
+    const proceed=page.locator('[data-action="anex-application-preview"]');await proceed.waitFor();
+    assert.equal(count('quote_calculate'),1);assert.equal(transport.calls.find(call=>call.action==='quote_calculate').body.choice_ref,choice);
+    assert.equal(await proceed.textContent(),'Выбрать способ связи');assert.deepEqual(transport.handoffPreparation,[]);
+    await proceed.click();await page.locator('#messenger-entry[data-search3-public-contact="messenger-only"]').waitFor();
+    assert.equal(await page.locator('#prototype-lead-form').count(),0);
+    assert.match(await page.locator('#modal-body').textContent(),/TEST ANEX PACKAGE 2 OUT/);
+    assert.match((await page.locator('#modal-footer').textContent()).replace(/\s/g,''),/135678,9/);
+    assert.equal(count('expand'),1);assert.equal(count('offer'),1);assert.equal(count('additional_prices'),1);
+    assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);assert(!transport.calls.some(call=>/lead|booking|payment/.test(call.url)));
+    continue;
+   }
+   await page.locator('#hotel-detail-offers[data-action="anex-application-preview"]').waitFor();
    assert.equal(Number((await page.locator('#hotel-detail-min').textContent()).replace(/\D/g,'')),123000);assert.match(await page.locator('#hotel-detail-price-status').textContent(),/Расчётная.*менеджер/);await capture('estimate');
    assert.equal(count('expand'),1);assert.equal(count('offer'),1);assert.equal(count('additional_prices'),1);assert.equal(count('quote_start'),0);assert.equal(count('quote_calculate'),0);
    await page.locator('#hotel-detail-offers').click();await page.locator('#prototype-lead-form').waitFor();await page.locator('[name="phone"]').fill('+7 000 000-00-00');await page.locator('[name="consent"]').check();await capture('contact');
@@ -1891,7 +2011,7 @@ const inlineHotelContactJourney=async(browser,origin,base,evidence)=>{
    fs.writeFileSync(path.join(evidence,`inline-hotel-${width}.json`),JSON.stringify({width,source:'compiled current actual adapters; fictional intercepted provider data',key,wholePartyEstimate:123000,finalPriceVerified:false,group:1,current:1,additional:1,package:0,ordinaryReturnRequests:0,supplier_HTTP:0,real_leads:0,physical:false},null,2));
   }finally{expandRelease();additionalRelease();await context.close();}
  }
- console.log('PASS compiled inline hotel journey: group/current/additional estimate/contacts/Back at430/1280; package/supplier/lead calls0');
+ console.log('PASS compiled inline hotel journey at430/1280: ordinary estimate/contacts/Back with no package, messenger after selected package verification only; supplier/lead calls0');
 };
 
 const filterRecoveryApplyJourney=async(browser,origin,base,evidence)=>{
@@ -1977,7 +2097,23 @@ const inlineContactFlightReturn=async(browser,origin,base,evidence)=>{
     await offer.waitFor();
     const offerKey=await offer.getAttribute('data-key');
     if(width===430){
-     const edit=page.locator('.mobile-bottom').getByRole('button',{name:'Изменить поиск'});
+     const edit=page.locator('#compact-search').getByRole('button',{name:'Изменить поиск'});
+     await page.locator('.drawer-trigger').scrollIntoViewIfNeeded();
+     await page.locator('.mobile-bottom').waitFor({state:'hidden'});
+     assert(await page.locator('.drawer-trigger').isVisible(),'inline filters remain available');
+     assert(await edit.isVisible(),'one search edit action stays visible');
+     const scrollStart=await page.evaluate(()=>scrollY);
+     await page.evaluate(()=>scrollBy({top:360,behavior:'instant'}));
+     const bottom=page.locator('.mobile-bottom');
+     await bottom.waitFor({state:'visible'});
+     assert.equal(await bottom.locator('[data-action="top"]').isVisible(),false,'the sticky header retains search editing');
+     await bottom.locator('[data-action="calendar"]').click();
+     await page.locator('#date-calendar').waitFor();
+     await page.locator('#modal .modal-header [data-action="close-modal"]').click();
+     // The first frame after closing restores the saved position. Scroll once that return has finished.
+     await page.waitForFunction(()=>!document.querySelector('#modal').open&&history.scrollRestoration==='auto');
+     await page.evaluate(y=>scrollTo({top:y,behavior:'instant'}),scrollStart);
+     await bottom.waitFor({state:'hidden'});
      await edit.click();
      await page.locator('#search-return:visible').click();
      assert.equal(await offer.getAttribute('data-key'),offerKey,'editing and cancelling preserves the offered tour');
@@ -1996,7 +2132,8 @@ const inlineContactFlightReturn=async(browser,origin,base,evidence)=>{
     assert.equal((await total.textContent()).replace(/\D/g,''),'195400');
     const visiblePrice=(await footer.innerText()).replace(/\s+/g,' ');
     assert.match(visiblePrice,/Этот тур в поиске 186 400 ₽/);
-    assert.match(visiblePrice,/на 9 000 ₽ дороже/i,'show the increase before accepting');
+    assert.match(visiblePrice,/195 400 ₽/,'show the revised total before accepting');
+    assert.doesNotMatch(visiblePrice,/дороже|дешевле|9 000 ₽/i,'no unsupported surcharge for a price change');
     assert.doesNotMatch(visiblePrice,/сбор уточняется/i,'an unknown breakdown must not imply a pending surcharge');
     assert.equal(await page.locator('#modal-body .quote-price-change').count(),0,'changed amount and original listing are together by the action');
     assert.equal(await page.locator('#prototype-lead-form').count(),0,'visitor must accept a changed price');
@@ -2041,6 +2178,11 @@ const inlineContactFlightReturn=async(browser,origin,base,evidence)=>{
    await page.locator('[name="phone"]').fill('70000001234');await page.locator('[name="consent"]').check();
    const phone=await page.locator('[name="phone"]').inputValue();
    await page.locator('[data-action="contact-flights"]').click();await page.locator('#tour-flight-options [name="flight-pair"]').first().waitFor();
+   if(width===1280){
+    const cards=await page.locator('#tour-flight-options .flight-option:visible').evaluateAll(rows=>rows.slice(0,2).map(row=>row.getBoundingClientRect().toJSON()));
+    assert.equal(cards.length,2);
+    assert(cards[0].right<=cards[1].left&&Math.abs(cards[0].top-cards[1].top)<1,'both fares can be compared side by side');
+   }
    await page.screenshot({path:path.join(evidence,'site215-editor-'+tag+'.png')});
    await page.locator('[name="flight-pair"][value="2"]').check();await page.locator('#modal-footer [data-action="modal-back"]').click();
    await page.locator('#prototype-lead-form').waitFor();assert.equal(await amount(),checked);assert.equal(await page.locator('[name="phone"]').inputValue(),phone);assert.equal(await page.locator('[name="consent"]').isChecked(),true);
@@ -2092,6 +2234,14 @@ const tvCardRoomsJourney=async(browser,origin,base,evidence)=>{
    assert.equal(await list.count(),1);assert.match(await list.textContent(),/Туры списком \(2\)/);
    const cardEntry=await hotelCard.evaluate(el=>({horizontalOverflow:el.scrollWidth>el.clientWidth+1,actions:[...el.querySelectorAll('.hotel-price .primary,.card-all-offers')].map(b=>({text:b.textContent.trim(),action:b.dataset.action,key:b.dataset.key||null,height:b.getBoundingClientRect().height,width:b.getBoundingClientRect().width}))}));
    assert.equal(cardEntry.horizontalOverflow,false);assert(cardEntry.actions.every(b=>b.height>=43.5),'primary and subordinate entry retain ordinary pointer targets');assert.equal(cardEntry.actions[0].key,key);
+   const placement=await hotelCard.evaluate(el=>{
+    const rect=selector=>el.querySelector(selector).getBoundingClientRect();
+    const primary=rect('.hotel-price .primary'),secondary=rect('.card-all-offers'),room=rect('.card-minimum-offer');
+    return {aligned:Math.abs(primary.left-secondary.left)<=1&&Math.abs(primary.width-secondary.width)<=1,
+     listAfterDetails:secondary.top>=room.bottom-1,listAfterPrice:secondary.top>=primary.bottom-1};
+   });
+   assert(placement.listAfterPrice,'the list action is below the representative price');
+   assert(width<=760?placement.listAfterDetails:placement.aligned,'mobile keeps room details together and desktop groups the two actions');
    await hotelCard.scrollIntoViewIfNeeded();await page.screenshot({path:path.join(evidence,'tv-card-card-'+tag+'.png')});
    await list.click();await page.locator('#all-offers-list [data-action="offer"][data-key="'+key+'"]').waitFor();
    assert.equal(quoteCalls(),0);assert.equal(flightCalls(),0,'opening the list does not request flights');
@@ -2107,6 +2257,7 @@ const tvCardRoomsJourney=async(browser,origin,base,evidence)=>{
    assert.equal(await page.locator('#hotel-detail-offers').getAttribute('data-key'),null);assert.equal(await row().evaluate(el=>el.closest('[data-room]').dataset.room),'STANDARD SEA VIEW');assert.match(await row().locator('.room-offer-price-status').textContent(),/Цена.*провер/);assert.equal(await row().locator('.hotel-room-price').isVisible(),true);assert.equal(await row().locator('.room-choice-selected').isVisible(),false);assert(await row().locator('[data-action="select-hotel-offer"]').evaluate(el=>el.getBoundingClientRect().height>=43.5),'room choice retains a usable pointer target');
    assert.equal(quoteCalls(),0,'room entry does not fetch or verify a price');assert.equal(flightCalls(),0,'room entry does not request flights');
    const selected=await capture('rooms');
+   if(width===430||height===720)await assertRoomSectionBoundary(page);
    await row().locator('[data-action="select-hotel-offer"]').click();await page.locator('#modal[open] #prototype-lead-form').waitFor();
    assert.equal(quoteCalls(),1);assert.equal(flightCalls(),0,'ordinary continuation leaves flight choice to manager');assert.match(await amount(),/90\s*000/);assert.match(await page.locator('#modal-body').textContent(),/Рейс уточнит менеджер|Перелёт уточнит менеджер/);
    await page.locator('[name="phone"]').fill('70000001234');await page.locator('[name="comment"]').fill('Fictional retained card draft');await page.locator('[name="consent"]').click();
@@ -2119,7 +2270,20 @@ const tvCardRoomsJourney=async(browser,origin,base,evidence)=>{
    await page.locator('#hotel-detail-offers').click();await page.locator('#modal[open] #prototype-lead-form').waitFor();
    assert.match(await amount(),/133\s*500/);assert.equal(await page.locator('[name="phone"]').inputValue(),'70000001234');assert.equal(await page.locator('[name="comment"]').inputValue(),'Fictional retained card draft');assert.equal(await page.locator('[name="consent"]').isChecked(),false,'changed exact pair resets consent');
    const pairContact=await capture('pair-contact'),afterPair=transport.calls.length;
-   await page.locator('#modal-back').click();await row().waitFor({state:'visible'});await page.locator('[data-action="close-modal"]').click();await card.click();await row().waitFor({state:'visible'});
+   await page.locator('#modal-back').click();await row().waitFor({state:'visible'});await page.locator('[data-action="close-modal"]').click();
+   const selection=hotelCard.locator('.current-card-selection');
+   await selection.waitFor();
+   assert.equal(await selection.locator('.card-selection-flight').innerText(),'Рейсы выбраны');
+   assert.doesNotMatch(await selection.innerText(),/\d{1,2}:\d{2}/,'departure times belong in the itinerary');
+   assert(await selection.locator('.card-selection-trip').isVisible());
+   assert(await selection.evaluate(node=>node.hasAttribute('data-shared-dates')));
+   assert.equal(await hotelCard.locator('.price-trip-summary .listing-dates:visible, .card-minimum-offer>strong:visible').count(),0,'matching dates appear only once');
+   const chosen=selection.locator('.card-selection-price strong'),starting=hotelCard.locator('.starting-price strong');
+   assert.match(await chosen.textContent(),/133\s*500/);assert.match(await starting.textContent(),/90\s*000/);
+   assert(await hotelCard.locator('.listing-price-label').isVisible(),'a separate label identifies the original search price');
+   const fontSize=el=>el.evaluate(n=>parseFloat(getComputedStyle(n).fontSize));
+   assert(await fontSize(chosen)>await fontSize(starting),'selected price has visual priority over search price');
+   await card.click();await row().waitFor({state:'visible'});
    assert.match(await page.locator('#hotel-detail-min').textContent(),/133\s*500/);await page.locator('#hotel-detail-offers').click();await page.locator('#modal[open] #prototype-lead-form').waitFor();
    assert.equal(await page.locator('[name="phone"]').inputValue(),'70000001234');
    const reopenCalls=transport.calls.slice(afterPair).map(c=>({url:c.url,action:c.action??null,body:c.body,query:c.query}));
@@ -2609,7 +2773,7 @@ const terminalHotelRecovery=async(browser,origin,base,evidence)=>{
   await page.locator('[type="submit"][form="prototype-lead-form"]').click();
   await page.waitForFunction(()=>document.querySelector('#prototype-lead-form').dataset.checked==='1');
   assert.match(await page.locator('.lead-message').textContent(),/Подтверждённая стоимость/);
-  await forwardProviderApplication(page,transport,'ANEX CONCRETE','135678,9');
+  await forwardProviderApplication(page,transport,'ANEX CONCRETE','135678,9',{phoneFallback:true});
   await page.screenshot({path:path.join(evidence,`anex-package-application-${width}.png`)});
   assert.equal(transport.calls.filter(c=>c.action==='quote_start').length,1);assert.equal(transport.calls.filter(c=>c.action==='quote_calculate').length,1);
   await page.locator('[data-action="close-modal"]').click();await page.locator('[data-action="all-offers"][data-id="501"]').first().click();
@@ -2653,6 +2817,13 @@ const terminalHotelRecovery=async(browser,origin,base,evidence)=>{
     assert.match((await page.locator('#detail-total').textContent()).replace(/\s/g,''),/120000/);
     const fuelMessage=flightChoice?/Без доплаты по сбору/:/Разбивка по сборам не указана/;
     assert.match(await page.locator('.tour-fuel-disclosure').textContent(),fuelMessage,'pair fuel keeps explicit zero distinct from unknown');
+    if(flightChoice){
+     const priceHierarchy=await page.locator('#modal-footer').evaluate(footer=>{
+      const size=selector=>parseFloat(getComputedStyle(footer.querySelector(selector)).fontSize);
+      return {price:size('#detail-total'),fee:size('.tour-fuel-disclosure summary strong')};
+     });
+     assert(priceHierarchy.price>priceHierarchy.fee,'fuel terms must be visually subordinate to the selected total');
+    }
     await page.locator('[data-action="confirm-tour"]').click();
     assert.match(await page.locator('.tour-fuel-disclosure').textContent(),fuelMessage,'application retains the fuel evidence state');
     assert.match((await page.locator('#modal-footer').textContent()).replace(/\s/g,''),/120000/,'fuel validation does not change the offered total');
@@ -2767,9 +2938,12 @@ const terminalHotelRecovery=async(browser,origin,base,evidence)=>{
   await page.screenshot({path:path.join(evidence,`progressive-hotel-${width}.png`)});
   if(width===768||width===1280)await assertHotelFooterScrollRange(page,width);
   await page.locator('#hotel-room-meal').selectOption({label:'Завтраки'});
-  assert.equal(await page.locator('#hotel-room-count').textContent(),'Номера: 1 · Туры: 1');
-  assert.match(await page.locator('#hotel-detail-offers').getAttribute('data-key'),/^andromeda%3A/);
-  await page.locator('#hotel-detail-offers').click();assert.match(await page.locator('#modal-body').textContent(),/SAMO STANDARD/);
+  assert.equal(await page.locator('#hotel-room-count').textContent(),'1 тур');
+  const soleOffer=page.locator('.room-offer-choice [data-action="select-hotel-offer"]');
+  assert.equal(await soleOffer.getAttribute('aria-pressed'),'false','filtering to one result does not select it');
+  assert.match(await soleOffer.getAttribute('data-key'),/^andromeda%3A/);
+  assert.equal(await page.locator('#hotel-detail-offers').getAttribute('data-key'),await soleOffer.getAttribute('data-key'));
+  await soleOffer.click();assert.match(await page.locator('#modal-body').textContent(),/SAMO STANDARD/);
   assert.equal(transport.calls.filter(c=>c.action==='search_start').length,beforeHotelSearch+1);
   await page.locator('[data-action="close-modal"]').click();
   transport.state.samoMeal='BB';let releaseHotelBackSource;transport.state.samoSearchGate=new Promise(resolve=>releaseHotelBackSource=resolve);
@@ -2843,9 +3017,20 @@ const terminalHotelRecovery=async(browser,origin,base,evidence)=>{
   assert.equal(await movedMore.count(),1,'late cheaper offer moves the exact returning choice below the first two');
   assert(await movedMore.evaluate(el=>el.open),'Back reveals the exact returning offer after its position changes');
   assert(await movedOffer.evaluate(el=>document.activeElement===el));assert(await movedOffer.isVisible());
-  const returnedPosition=await movedOffer.evaluate(el=>({scroll:el.closest('#modal-body').scrollTop,top:el.getBoundingClientRect().top-el.closest('#modal-body').getBoundingClientRect().top}));
+  const returnedPosition=await movedOffer.evaluate(el=>{
+   const body=el.closest('#modal-body'),bounds=body.getBoundingClientRect(),button=el.getBoundingClientRect();
+   return {scroll:body.scrollTop,top:button.top-bounds.top,height:button.height,available:bounds.height,
+    tabs:body.querySelector('.hotel-section-nav').getBoundingClientRect().bottom-bounds.top,
+    hit:el.contains(document.elementFromPoint(button.x+button.width/2,button.bottom-1))};
+  });
   fs.writeFileSync(path.join(evidence,`hotel-moved-offer-anchor-${width}.json`),JSON.stringify({beforeContinue:movedOfferPosition,returned:returnedPosition},null,2));
-  assert(Math.abs(returnedPosition.top-movedOfferPosition.top)<2,'Back preserves the chosen offer viewport position after reordering');assert(returnedPosition.scroll>=movedOfferPosition.scroll);
+  // The selection footer can shrink the viewport. Only a clipped action moves
+  // above it, with the same 8px clearance as restoreModalStepFocus.
+  const lastTop=returnedPosition.available-returnedPosition.height;
+  const expectedTop=movedOfferPosition.top>lastTop?lastTop-8:movedOfferPosition.top;
+  assert(Math.abs(returnedPosition.top-expectedTop)<2,'Back preserves the anchor unless the footer would cover it');
+  assert(returnedPosition.top>=returnedPosition.tabs&&returnedPosition.top<=lastTop&&returnedPosition.hit,'the full action is visible and clickable above the footer');
+  assert(returnedPosition.scroll>=movedOfferPosition.scroll);
   await page.screenshot({path:path.join(evidence,`hotel-moved-offer-back-${width}.png`)});
   assert.equal(transport.calls.filter(c=>c.action==='search_start').length,beforeMovedOfferSearch+1);
   await page.locator('[data-action="close-modal"]').click();transport.state.samoRoom='SAMO STANDARD';
@@ -2926,7 +3111,7 @@ const terminalHotelRecovery=async(browser,origin,base,evidence)=>{
   })()
  ]),tailFailures=tail.filter(result=>result.status==='rejected');
  if(tailFailures.length)throw new AggregateError(tailFailures.map(result=>result.reason),'Independent date and reprice journeys failed');
- await require('./search3-visual-selected-session.cjs')({browser,origin,base,evidence});
+ await require('./search3-visual-selected-session.cjs')({browser,origin,base,evidence,chooseTelephoneIfOffered});
  await require('./search3-visual-catalog-recovery.cjs')({browser,origin,base,evidence});
  await multiHotelReload(browser,origin,base,evidence);
  await require('./search3-visual-initial-loading.cjs')({browser,origin,base,evidence});

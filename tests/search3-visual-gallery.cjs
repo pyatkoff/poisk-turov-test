@@ -11,12 +11,14 @@ async function run(width,photoCount=24,progressive=false){
  w.matchMedia=q=>({matches:q.includes('max-width')&&width<=Number(q.match(/\d+/)?.[0]||0),addEventListener(){},removeEventListener(){}});w.IntersectionObserver=class{observe(){}disconnect(){}unobserve(){}};
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;};
  w.fetch=async input=>{const url=new URL(input,w.location.href);assert.equal(url.origin,'https://site.test');reads.push(url.pathname);const file=path.resolve(root,'.'+url.pathname);assert(file.startsWith(root+path.sep));const body=JSON.parse(fs.readFileSync(file,'utf8'));body.hotels[0].photos=Array.from({length:photoCount},(_,i)=>`./assets/photo-${i%8+1}.jpg?gallery-corpus=${i}`);return{ok:true,json:async()=>body};};
- let updatePhotos;
+ let updatePhotos,finishProfile,localProfile;
  for(const name of ['fixture-data.js','local-db-parser.js','recorded-data.js','../prototype-search/search-lifecycle-v1.js','flight-picker-v18.js','preview-lead.js','filter-panel-v1.js','offer-list-v1.js','hotel-details-v1.js','flight-picker-ui-v1.js','app.js']){
   w.eval(fs.readFileSync(path.join(root,name),'utf8'));
   if(progressive&&name==='fixture-data.js'){
    const owner=w.AnyTourPrototypeData;
-   w.AnyTourPrototypeData={...owner,search:(s,emit,...args)=>owner.search(s,event=>{
+   w.AnyTourPrototypeData={...owner,
+    refreshHotelContent:()=>new Promise(resolve=>{finishProfile=h=>{localProfile=h;resolve(true);};}),
+    hotelPresentation:()=>localProfile,search:(s,emit,...args)=>owner.search(s,event=>{
     if(event.type==='results'){
      let rows=event.hotels;
      updatePhotos=(id,photos)=>{rows=rows.map(h=>h.id===id?{...h,photos:[...photos]}:h);emit({type:'results',hotels:rows});};
@@ -44,6 +46,11 @@ async function run(width,photoCount=24,progressive=false){
    const a=cardImage.getAttribute('src'),b='./assets/photo-2.jpg?gallery-corpus=1',c='./assets/photo-3.jpg?gallery-corpus=2';
    const conditions=()=>{const card=d.querySelector('.hotel-card').cloneNode(true);card.querySelector('.hotel-photos').remove();return card.outerHTML;},before=conditions();
    cardImage.dispatchEvent(new w.Event('error'));assert.equal(trigger.disabled,false,'one failed photo remains available for enlargement and retry');
+   assert(cardImage.closest('.hotel-card').classList.contains('compact-photo'),'the unavailable cover takes only a compact row');
+   assert.equal(cardImage.getAttribute('src'),a,'no placeholder or automatic photo fetch replaces the requested URL');
+   updatePhotos(id,[a]);
+   assert.equal(d.querySelector('.hotel-card .hotel-image'),cardImage,'a repeat of the same inventory keeps the error state without fetching the picture again');
+   assert(photos.classList.contains('photo-failed'));
    trigger.click();const image=d.querySelector('#gallery-image'),stage=d.querySelector('.gallery-stage'),strip=d.querySelector('.gallery-thumbs');
    const q=s=>d.querySelector(s),click=s=>{assert(q(s),s);q(s).click();};
    const check=(src,index,count)=>{assert.equal(q('#gallery-image').getAttribute('src'),src);assert(q('#gallery-image').alt.startsWith(`Фото ${index+1} из ${count} `));assert.equal(q('[data-gallery-count]').textContent,`${index+1} / ${count}`);assert.equal(strip.children.length,count);assert.equal(strip.querySelectorAll('.active').length,1);assert.equal(strip.querySelector('.active img').getAttribute('src'),src);assert.equal(w.history.state[historyKey].index,index);};
@@ -67,11 +74,27 @@ async function run(width,photoCount=24,progressive=false){
    assert.match(status.textContent,/другое/,'more photos become available even while the current photo has failed');
    assert.equal(q('[data-gallery-count]').hidden,false);assert.equal(strip.hidden,false);
    assert.equal(stage.querySelector('.gallery-arrow.next').hidden,false);assert.equal(q('.hotel-card .card-thumb')!==null,true);
-   updatePhotos(id,[a]);onlyPhoto(a);assert.doesNotMatch(status.textContent,/другое/);
-   updatePhotos(id,[a,b]);click('[data-action="gallery-index"][data-value="1"]');updatePhotos(id,[a,b,c]);check(b,1,3);
+   const cover=q('.hotel-card .hotel-image'),cards=q('#cards');
+   assert.equal(cards.classList.contains('lead-photo-pending'),width>760);
+   cover.dispatchEvent(new w.Event('error'));
+   assert(!cards.classList.contains('lead-photo-pending'),'a failed cover releases thumbnails');
+   updatePhotos(id,[a,b]);
+   assert.equal(q('.hotel-card .hotel-image'),cover,'a repeated batch keeps the in-flight cover replacement');
+   assert.equal(cover.getAttribute('src'),b);assert.equal(q('.hotel-card .photo-index').textContent,'2');
+   assert(!cards.classList.contains('lead-photo-pending'),'a retained failure cannot wait for another load or error');
+   updatePhotos(id,[a]);onlyPhoto(a);assert.equal(q('.hotel-card .hotel-image').getAttribute('src'),a);assert.doesNotMatch(status.textContent,/другое/);
+   updatePhotos(id,[a,b]);click('[data-action="gallery-index"][data-value="1"]');
+   const originalThumb=strip.children[1];
+   assert.equal(q('.gallery-caption'),null,'hotel title is already in the header');
+   assert.equal(q('[data-gallery-count]').parentElement,stage);
+   updatePhotos(id,[a,b,c]);check(b,1,3);
+   assert.equal(strip.children[1],originalThumb,'appending photos retains loaded thumbnails');
    assert.equal(q('#gallery-image'),image);assert.equal(q('.gallery-stage'),stage);assert.equal(q('.gallery-thumbs'),strip,'progressive updates retain the existing gallery owners');
    click('[data-action="gallery-next"]');check(c,2,3);click('[data-action="gallery-prev"]');check(b,1,3);
-   strip.children[1].focus();updatePhotos(id,[c,a,b]);check(b,2,3);assert.equal(d.activeElement,strip.children[2],'reordered selected thumbnail keeps its destination');
+   image.dispatchEvent(new w.Event('error'));strip.children[1].focus();updatePhotos(id,[c,a,b]);check(b,2,3);
+   assert.equal(retry.hidden,false,'a reorder alone does not retry the same photo');
+   assert.equal(strip.children[2],originalThumb);assert.equal(originalThumb.getAttribute('aria-label'),'Фото 3');
+   assert.equal(d.activeElement,strip.children[2],'reordered selected thumbnail keeps its destination');
    click('[data-action="gallery-next"]');check(c,0,3,'the first click after reorder advances normally');
    click('[data-action="gallery-index"][data-value="2"]');strip.children[2].focus();updatePhotos(id,[a]);onlyPhoto(a);
    assert.equal(d.activeElement,q('#modal-title'),'a removed thumbnail returns focus to the open gallery');
@@ -81,12 +104,36 @@ async function run(width,photoCount=24,progressive=false){
    click('.hotel-card .card-photo-arrow.next');assert.equal(q('.hotel-card .hotel-image').getAttribute('src'),c,'the card can advance after a second photo arrives');
    await traverseHistory('forward',true);assert.equal(q('#modal').open,true);assert.equal(q('#gallery-image').getAttribute('src'),c,'Back/Forward restores the current valid photo');
    assert.equal(conditions(),before,'photo enrichment preserves every offer/card condition');assert.equal(w.location.href,url);assert.deepEqual(errors,[]);assert.equal(reads.length,1);
-   return{width,progressive_gallery:true,grow_reorder_shrink_empty_restore:true,first_next_after_update:true,stable_stage_image_strip:true,passive_back_forward:true,supplier_requests:0,lead_requests:0,browser_layout:false};
+   await traverseHistory('back',false);
+   w.V2_CONFIG={localTvCatalogEnabled:true};
+   updatePhotos(id,[a,b,c]);click('.hotel-card [data-action="hotel-details"]');await pause();
+   const tile=i=>q('.hotel-profile-photo[data-value="'+i+'"]');
+   const tileSources=()=>[...d.querySelectorAll('.hotel-profile-photo img')].map(img=>img.getAttribute('src'));
+   const tariffs=()=>[...d.querySelectorAll('.room-offer-choice')].map(el=>[el.dataset.offerKey,el.textContent]);
+   const prices=tariffs(),title=q('#modal-title').textContent,body=q('#modal-body');
+   assert(prices.length>0);body.scrollTop=117;
+   tile(1).focus();updatePhotos(id,[b,a,c]);
+   assert.deepEqual(tileSources(),[b,a,c]);assert.equal(d.activeElement,tile(0));assert.equal(body.scrollTop,117);
+   const rects=w.HTMLButtonElement.prototype.getClientRects;
+   w.HTMLButtonElement.prototype.getClientRects=function(){return this.matches('.hotel-profile-photo,.hotel-all-photos')?[{}]:rects.call(this);};
+   tile(0).click();assert.equal(q('#gallery-image').getAttribute('src'),b);
+   finishProfile({id,photos:[c,a,b],raw:{description:'Уточнённые сведения об отеле.'}});await pause();
+   assert.equal(q('#gallery-image').getAttribute('src'),b);assert.equal(w.history.state[historyKey].index,2);
+   updatePhotos(id,[a,b,c]);click('#modal-back');await pause();
+   assert.deepEqual(tileSources(),[a,b,c]);assert.equal(d.activeElement,tile(1));
+   assert.equal(q('#modal-title').textContent,title);assert.equal(body.scrollTop,117);assert.deepEqual(tariffs(),prices);
+   assert.match(body.textContent,/Уточнённые сведения об отеле/);
+   const restoredTile=tile(1);restoredTile.dataset.value='0';restoredTile.click();assert.equal(q('#gallery-image').getAttribute('src'),b);
+   updatePhotos(id,[c,a]);click('#modal-back');await pause();
+   assert.deepEqual(tileSources(),[c,a]);assert.equal(d.activeElement,q('.hotel-all-photos'));
+   assert.deepEqual(tariffs(),prices);assert.equal(w.location.href,url);assert.deepEqual(errors,[]);assert.equal(reads.length,1);
+   return{width,progressive_gallery:true,profile_reorder_return:true,delayed_profile_retained:true,grow_reorder_shrink_empty_restore:true,first_next_after_update:true,stable_stage_image_strip:true,passive_back_forward:true,supplier_requests:0,lead_requests:0,browser_layout:false};
   }
   if(!photoCount){assert(photos.classList.contains('photo-unavailable'));assert.equal(trigger.disabled,true);assert.match(photos.querySelector('.photo-missing-label').textContent,/Нет фотографий/);assert.match(photos.querySelector('.photo-count').textContent,/0 \/ 0/);trigger.click();assert.equal(d.querySelector('#modal').open,false);const choice=d.querySelector('.hotel-card [data-action="offer"][data-card-entry]');assert(choice);choice.click();await pause();const hero=d.querySelector('.tour-hero');assert(hero);assert.equal(hero.querySelector('img'),null);assert.equal(hero.querySelector('.tour-photo-missing').hidden,false);assert.match(hero.querySelector('.tour-photo-missing').textContent,/Нет фото/);assert(reads.every(p=>p.startsWith('/fixtures/')));return{width,photo_count:0,compact_absent_placeholder:true,tour_genuine_absence:true,supplier_requests:0,lead_requests:0,browser_layout:false};}
   const conditions=()=>{const el=d.querySelector('.hotel-card').cloneNode(true);el.querySelector('.hotel-photos').remove();return el.outerHTML;},initialConditions=conditions(),original=cardImage.getAttribute('src');
   const pristineCard=d.querySelector('.hotel-card').outerHTML;Object.defineProperty(cardImage,'naturalWidth',{configurable:true,value:800});cardImage.dispatchEvent(new w.Event('load'));assert.equal(d.querySelector('.hotel-card').outerHTML,pristineCard,'initial successful image load does not mutate the applied result');Object.defineProperty(cardImage,'naturalWidth',{configurable:true,value:0});
-  cardImage.dispatchEvent(new w.Event('error'));assert(photos.classList.contains('photo-failed'));assert(!photos.classList.contains('photo-unavailable'));assert.equal(cardImage.getAttribute('src'),original);assert.equal(trigger.disabled,false);assert.match(photos.querySelector('.photo-missing-label').textContent,/не загрузилось/);assert.match(photos.querySelector('.photo-count').textContent,/1 \/ 24/);
+  cardImage.dispatchEvent(new w.Event('error'));assert(!cardImage.closest('.hotel-card').classList.contains('compact-photo'),'a real image already appeared on this card');
+  assert(photos.classList.contains('photo-failed'));assert(!photos.classList.contains('photo-unavailable'));assert.equal(cardImage.getAttribute('src'),original);assert.equal(trigger.disabled,false);assert.match(photos.querySelector('.photo-missing-label').textContent,/не загрузилось/);assert.match(photos.querySelector('.photo-count').textContent,/1 \/ 24/);
   const firstThumb=photos.querySelector('.card-thumb img');firstThumb.dispatchEvent(new w.Event('error'));assert.equal(firstThumb.hidden,true);assert(photos.querySelector('.card-thumb>svg'));assert.match(firstThumb.parentElement.getAttribute('aria-label'),/не загрузилось/);Object.defineProperty(firstThumb,'naturalWidth',{configurable:true,value:150});firstThumb.dispatchEvent(new w.Event('load'));assert.equal(firstThumb.hidden,false);assert.doesNotMatch(firstThumb.parentElement.getAttribute('aria-label'),/не загрузилось/);
   const cardNext=photos.querySelector('.card-photo-arrow.next');cardNext.focus();cardNext.click();assert.equal(d.activeElement,cardNext);assert(photos.classList.contains('photo-loading'));assert(!photos.classList.contains('photo-failed'));assert.match(cardImage.getAttribute('src'),/gallery-corpus=1$/);assert.match(photos.querySelector('.photo-count').textContent,/2 \/ 24/);Object.defineProperty(cardImage,'naturalWidth',{configurable:true,value:800});cardImage.dispatchEvent(new w.Event('load'));assert(!photos.classList.contains('photo-loading'));assert.equal(photos.querySelector('.hotel-image-wrap').getAttribute('aria-busy'),'false');
   photos.querySelector('[data-action="card-photo-index"][data-value="0"]').click();cardImage.dispatchEvent(new w.Event('error'));assert.match(cardImage.getAttribute('src'),/gallery-corpus=0$/);assert.match(photos.querySelector('.photo-count').textContent,/1 \/ 24/);assert.equal(conditions(),initialConditions);assert.equal(w.location.href,url);
@@ -107,7 +154,7 @@ async function run(width,photoCount=24,progressive=false){
   Object.defineProperty(heroImage,'naturalWidth',{configurable:true,value:800});heroImage.dispatchEvent(new w.Event('load'));assert.equal(heroImage.hidden,false);assert.equal(missing.hidden,true);assert.equal(heroImage.getAttribute('src'),heroSrc);assert.equal(body.innerHTML,bodyBefore,'actual hero recovery restores the original exact tour markup');assert.equal(footer.innerHTML,footerBefore);assert.equal(d.activeElement,focusBefore);
   await traverseHistory('back',false);assert.equal(d.querySelector('#modal').open,false);const other=[...d.querySelectorAll('.hotel-card [data-action="offer"][data-card-entry]')].find(b=>b.dataset.key!==selectedKey);assert(other,'independent exact offer exists');other.click();await pause();await pause();assert.equal(heroImage.isConnected,false);const otherBody=body.innerHTML,otherFooter=footer.innerHTML;heroImage.dispatchEvent(new w.Event('error'));heroImage.dispatchEvent(new w.Event('load'));assert.equal(body.innerHTML,otherBody,'detached prior photo cannot mutate another exact tour');assert.equal(footer.innerHTML,otherFooter);
   assert.equal(w.location.href,url);const unchangedCard=d.querySelector('.hotel-card').cloneNode(true);unchangedCard.querySelector('.current-card-selection')?.remove();assert.equal(unchangedCard.outerHTML,card,'viewing photos and passive chosen-tour strip keep every original offer/card condition');assert.deepEqual(errors,[]);assert(reads.every(p=>p.startsWith('/fixtures/')));return{width,photo_count:24,next_key_swipe_history:true,exact_retry:true,stable_dom_focus:true,passive_back_forward:true,stale_image_ignored:true,card_failed_photo_reachable:true,card_next_recovery:true,card_conditions_unchanged:true,tour_failed_photo_truthful:true,tour_recovery_exact:true,independent_tour_stale_photo_ignored:true,supplier_requests:0,lead_requests:0,browser_layout:false};
- }finally{dom.window.close();}
+ }finally{await Promise.resolve();dom.window.close();}
 }
 async function verify(){const rows=[];for(const width of [360,390,430,768,1280])rows.push(await run(width),await run(width,0));for(const width of [430,1280])rows.push(await run(width,1,true));const folder=path.resolve('visual-live-evidence/hotel-gallery');fs.mkdirSync(folder,{recursive:true});fs.writeFileSync(path.join(folder,'source-receipt.json'),JSON.stringify(rows,null,2)+'\n');console.log('PASS source hotel-gallery',JSON.stringify(rows));}
 verify().catch(e=>{console.error(e);process.exitCode=1;});
