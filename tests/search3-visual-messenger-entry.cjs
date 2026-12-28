@@ -11,6 +11,7 @@ const defer=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve
 async function spin(check){for(let i=0;i<150;i++){if(check())return;await Promise.resolve();}throw Error('fixture did not settle');}
 function setup(route,{tv=false,manager=false,publicMode=false,review=false}={}){
   const input=tv?old.owner.tourvisorFixture(manager):old.owner.applicationFixture(true,'anex_quote:'+'c'.repeat(64)),calls=[],navigation=[],expiryDeadlines=[],buttons=[{disabled:true},{disabled:true}],submit={hidden:true},phoneInput={value:'',focuses:0,focus(){this.focuses++;}},nodes={
+    '#messenger-methods > h3':{},'[data-action="messenger-other"]':{},
     '#messenger-methods':{hidden:false,classList:{toggle:(name,on)=>{nodes['#messenger-methods'].fallback=on;}}},
     '[data-action="messenger-phone"]':{className:'text-button'},'#messenger-phone':{hidden:true},'#messenger-status':{textContent:''},'#messenger-check':{hidden:true,disabled:false},'[name="phone"]':phoneInput};
   const scope={isConnected:true,querySelector:key=>nodes[key],querySelectorAll:()=>buttons},modal={open:true},body={scrollTop:0};
@@ -223,13 +224,13 @@ test('ANEX contact keeps the listing amount only when it differs from the verifi
  const receipt={provider:'anex',price:143071,finalPriceVerified:true};
  for(const [listing,changed] of [[121000,true],[150000,true],[143071,false],[undefined,false],[0,false],[NaN,false]]){
   const html=scope.providerApplicationFooterHTML(receipt,listing);
-  assert.match(html,/Подтверждённая цена за всех<\/span><strong>143071 ₽/);
-  assert.match(html,/ANEX подтвердил общую цену тура с перелётом\./);
-  assert.equal(html.includes('Предварительная цена в выдаче'),changed);
+  assert.match(html,/Итого за всех<\/span><strong>143071 ₽/);
+  assert.match(html,/ANEX подтвердил цену с перелётом\./);
+  assert.equal(html.includes('Цена в поиске'),changed);
   if(changed)assert.ok(html.includes('<strong>'+listing+' ₽</strong>'));
  }
- assert.doesNotMatch(scope.providerApplicationFooterHTML({...receipt,finalPriceVerified:false},121000),/Предварительная цена|подтвердил общую цену/);
- assert.doesNotMatch(scope.providerApplicationFooterHTML({...receipt,provider:'andromeda'},121000),/Предварительная цена|подтвердил общую цену/);
+ assert.doesNotMatch(scope.providerApplicationFooterHTML({...receipt,finalPriceVerified:false},121000),/Предварительная цена|Цена в поиске|ANEX подтвердил/);
+ assert.doesNotMatch(scope.providerApplicationFooterHTML({...receipt,provider:'andromeda'},121000),/Предварительная цена|Цена в поиске|ANEX подтвердил/);
 });
 test('Actual TV selected-tour entry freezes manager or exact-pair context before explicit bot continuation',async()=>{
  for(const manager of [true,false]){
@@ -260,6 +261,8 @@ test('Failed preparation shows a useful contact alternative without a misleading
   assert.doesNotMatch(x.nodes['#messenger-status'].textContent,/PRIVATE|422|stay\.room|retained_fact|INT/);
   const fallback=!['forbidden','handoff_stale'].includes(code);
   assert.equal(x.nodes['#messenger-methods'].fallback,fallback);
+  assert.equal(x.nodes['#messenger-methods > h3'].textContent,fallback?'Обратный звонок':'Как вам удобнее продолжить?');
+  assert.equal(x.nodes['[data-action="messenger-other"]'].textContent,fallback?'Свернуть форму':'Другой способ связи');
   assert.equal(x.nodes['[data-action="messenger-phone"]'].className,fallback?'primary':'text-button');
   if(fallback)assert.equal(x.nodes['[data-action="messenger-phone"]'].textContent,'Оставить номер');
   const before=x.calls.length;await x.test.check();assert.equal(x.calls.length,before,'no operation means no status or replacement preparation');

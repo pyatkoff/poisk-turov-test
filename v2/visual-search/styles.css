@@ -2619,7 +2619,7 @@ dialog.tour-dialog,dialog.application-dialog{width:min(1000px,calc(100% - 40px))
 .tour-dialog .error-text,.tour-dialog .saved-tour-notice{font-size:.875rem;line-height:1.5;margin:0;padding:12px;border-radius:10px}
 .application-dialog #prototype-lead-form{display:flex;flex-direction:column}
 
-.application-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"recap contact" "more contact";grid-template-rows:min-content auto;column-gap:28px;align-items:start}
+.application-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"recap contact" "more contact";grid-template-rows:min-content auto;gap:0 28px;align-items:start}
 .application-recap{grid-area:recap;align-self:stretch}
 .application-contact{grid-area:contact}
 .application-more{grid-area:more}
@@ -3182,7 +3182,20 @@ body.mobile-bottom-suspended .mobile-bottom:not(:has(:focus-visible)) {visibilit
 #messenger-methods.phone-alternative>.modal-intro:not(#messenger-status){display:none}
 #messenger-methods.phone-alternative #messenger-status{margin:0;line-height:1.45}
 #messenger-methods.phone-alternative .messenger-methods{order:1;margin:12px 0 0}
-#messenger-methods.phone-alternative [data-action="messenger-open"]:disabled{background:var(--surface,#f2f5fa);border:1px solid var(--line);color:var(--muted);opacity:1;cursor:default}
+#messenger-methods.phone-alternative [data-action="messenger-open"]:disabled{display:none}
+#messenger-phone #prototype-lead-form>.form-row{margin:0;gap:12px}
+#messenger-phone #prototype-lead-form>.form-row>label{margin:0}
+#messenger-phone #prototype-lead-form>.modal-intro{margin:0 0 16px}
+#messenger-phone #prototype-lead-form>#prototype-phone-hint{margin:6px 0 16px;font-size:.875rem;line-height:1.45}
+#messenger-phone [name="phone"]{scroll-margin-block:16px 58px}
+@media(max-width:390px){
+ .application-dialog .modal-header h2{font-size:1.125rem;text-wrap:balance}
+}
+@media(max-width:760px){
+ #messenger-methods.phone-alternative>h3{display:none}
+ .application-dialog #modal-footer .footer-total.anex-application-price{flex-basis:100%}
+ .application-dialog #modal-footer:has(>.anex-application-price) [data-messenger-phone-submit]{flex-basis:100%;max-width:none}
+}
 #messenger-methods.phone-alternative [data-action="messenger-phone"]{grid-column:1/-1;min-height:48px}
 .messenger-entry[data-search3-public-contact="messenger-only"] .messenger-recovery-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
 .messenger-recovery-actions>.text-button{min-height:44px;max-width:100%;white-space:normal;text-align:left}
@@ -3314,6 +3327,9 @@ body.mobile-bottom-suspended .mobile-bottom:not(:has(:focus-visible)) {visibilit
 .anex-connection-alert{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 10px;padding:8px 10px;border-radius:10px;background:#fff8eb;color:#694618;font-size:.875rem;line-height:1.4;overflow-wrap:anywhere;min-width:0}
 .anex-connection-alert>strong{font-size:inherit;color:inherit;font-weight:650}
 .application-choice>.anex-connection-alert{margin-top:10px}
+@media(min-width:761px){
+ .application-choice>.anex-connection-alert{margin-bottom:14px}
+}
 .anex-pair-option:has(.anex-connection-alert) .flight-option-caption{margin-bottom:0}
 .anex-comparison{cursor:default;padding-bottom:4px}
 .anex-comparison .flight-option-heading{cursor:pointer;min-width:0}

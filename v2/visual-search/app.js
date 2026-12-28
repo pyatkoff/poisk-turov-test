@@ -3449,10 +3449,10 @@ function providerApplicationFooterHTML(receipt,listingPrice=null,budgetWarning='
  const action=window.V2_CONFIG?.search3ContactMode==='messenger-only'?'':messengerAvailable(receipt)?window.AnyTourPrototypeLead.action().replace('<button','<button data-messenger-phone-submit hidden'):window.AnyTourPrototypeLead.action();
  if(receipt.provider==='anex'&&receipt.finalPriceVerified===true){
   const listing=Number.isFinite(listingPrice)&&listingPrice>0&&listingPrice!==receipt.price
-   ?`<div class="anex-application-listing"><span>Предварительная цена в выдаче</span><strong>${money(listingPrice)}</strong></div>`:'';
+   ?`<div class="anex-application-listing"><span>Цена в поиске</span><strong>${money(listingPrice)}</strong></div>`:'';
   // The contact step belongs to this exact verified package. A previously
   // viewed flight pair neither changes this receipt nor establishes a fee.
-  return `<div class="footer-total anex-application-price"><span>Подтверждённая цена за всех</span><strong>${money(receipt.price)}</strong>${listing}<small class="footer-price-status">ANEX подтвердил общую цену тура с перелётом.</small>${budgetWarning}</div>${action}`;
+  return `<div class="footer-total anex-application-price"><span>Итого за всех</span><strong>${money(receipt.price)}</strong>${listing}<small class="footer-price-status">ANEX подтвердил цену с перелётом.</small>${budgetWarning}</div>${action}`;
  }
  return offerDetailFooterHTML({total:receipt.price},action,receipt.finalPriceVerified?'Подтверждённая цена выбранного тура':'Расчётная стоимость · требует подтверждения');
 }
@@ -3842,6 +3842,9 @@ function showPhoneAlternative(scope,available){
  const methods=scope.querySelector('#messenger-methods'),phone=scope.querySelector('[data-action="messenger-phone"]');
  if(!phone)return;
  methods.classList.toggle('phone-alternative',available);
+ const heading=scope.querySelector('#messenger-methods > h3'),back=scope.querySelector('[data-action="messenger-other"]');
+ if(heading)heading.textContent=available?'Обратный звонок':'Как вам удобнее продолжить?';
+ if(back)back.textContent=available?'Свернуть форму':'Другой способ связи';
  phone.className=available?'primary':'text-button';
  phone.textContent=available?'Оставить номер':'По телефону';
 }
@@ -3875,8 +3878,8 @@ function renderMessenger(ui,result){
   handoff_stale:'Срок перехода истёк. Вернитесь к выбору тура.',handoff_session_changed:'Условия тура изменились. Вернитесь к выбору тура.',
   retained_fact_missing:'Не удалось подготовить выбранный тур для передачи. Можно связаться по телефону или вернуться к выбору тура.',
   forbidden:'Сессия поиска недоступна. Вернитесь к выбору тура.',
-  signer_unavailable:'Переход в бот временно недоступен. Можно связаться по телефону.',
-  temporarily_unavailable:'Переход в бот временно недоступен. Можно связаться по телефону.'};
+  signer_unavailable:'Telegram и MAX сейчас недоступны. Можно связаться по телефону.',
+  temporarily_unavailable:'Telegram и MAX сейчас недоступны. Можно связаться по телефону.'};
  if(messengerContactOnly()){
   messages.prepared=messages.ready='Запустите бота. Номер телефона не нужен.';
   messages.unknown='Не удалось подтвердить переход. Проверьте его состояние или вернитесь к выбранному туру.';
@@ -3919,8 +3922,15 @@ function messengerPhone(show){
  if(messengerUi?.scope===scope){messengerUi.intent++;messengerUi.mode=show?'phone':'bots';}
  scope.querySelector('#messenger-methods').hidden=show;scope.querySelector('#messenger-phone').hidden=!show;
  const submit=$('[data-messenger-phone-submit]');if(submit)submit.hidden=!show;
- if(show)scope.querySelector('[name="phone"]')?.focus({preventScroll:true});
- else if(messengerUi?.scope===scope){renderMessenger(messengerUi,messengerOwners.flow.view(messengerUi.snapshot));$('#modal-body').scrollTop=0;}
+ if(show){
+  const phone=scope.querySelector('[name="phone"]');
+  phone?.focus({preventScroll:true});
+  phone?.scrollIntoView?.({block:'nearest',behavior:'instant'});
+ }
+ else{
+  if(messengerUi?.scope===scope)renderMessenger(messengerUi,messengerOwners.flow.view(messengerUi.snapshot));
+  $('#modal-body').scrollTop=0;
+ }
 }
 async function messengerOpen(platform){
  const ui=messengerUi;if(!ui||!messengerActive(ui)||ui.mode!=='bots'||ui.busy||!['telegram','max'].includes(platform))return;

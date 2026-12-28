@@ -259,10 +259,11 @@ async function tourvisorFailedPreparationJourney({browser,origin,base,output}){
   const capture=async(stage,methods=false)=>{
    const geometry=await page.locator('#modal').evaluate(el=>{
     const box=n=>{const r=n.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,height:r.height};},body=el.querySelector('#modal-body'),footer=el.querySelector('#modal-footer');
-    return {overflow:el.scrollWidth>el.clientWidth+1||body.scrollWidth>body.clientWidth+1||document.documentElement.scrollWidth>innerWidth,body:box(body),footer:box(footer),status:box(el.querySelector('#messenger-status')),buttons:[...el.querySelectorAll('#messenger-methods .messenger-methods button')].map(box)};
+    return {overflow:el.scrollWidth>el.clientWidth+1||body.scrollWidth>body.clientWidth+1||document.documentElement.scrollWidth>innerWidth,body:box(body),footer:box(footer),status:box(el.querySelector('#messenger-status')),buttons:[...el.querySelectorAll('#messenger-methods .messenger-methods button')].filter(n=>n.getClientRects().length).map(box)};
    });
    assert.equal(geometry.overflow,false,stage+' fits the viewport');assert(geometry.footer.bottom<=height+1&&geometry.body.bottom<=geometry.footer.y+1,stage+' footer leaves content available');
    if(methods){
+    assert.equal(geometry.buttons.length,stage.startsWith('failed-')?1:3,stage+' shows only relevant actions');
     for(const b of geometry.buttons){assert(b.height>=44);assert(b.x>=geometry.body.x-1&&b.right<=geometry.body.right+1);assert(b.y>=geometry.body.y-1&&b.bottom<=geometry.body.bottom+1,stage+' methods remain visible');}
     assert(geometry.status.y>=geometry.body.y-1&&geometry.status.bottom<=geometry.body.bottom+1,stage+' complete failure guidance remains visible');
    }
@@ -447,10 +448,10 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
    assert.equal(await page.locator('#modal-title').textContent(),'Связь по выбранному туру');
    const price=page.locator('#modal-footer .anex-application-price');
    const checkPrice=async()=>{
-    assert.equal(await price.locator(':scope > span').textContent(),'Подтверждённая цена за всех');
+    assert.equal(await price.locator(':scope > span').textContent(),'Итого за всех');
     assert.match((await price.locator(':scope > strong').textContent()).replace(/\s/g,''),/143071₽/);
-    assert.match((await price.locator('.anex-application-listing').textContent()).replace(/\s/g,''),/Предварительнаяценаввыдаче121000₽/);
-    assert.equal(await price.locator('.footer-price-status').textContent(),'ANEX подтвердил общую цену тура с перелётом.');
+    assert.match((await price.locator('.anex-application-listing').textContent()).replace(/\s/g,''),/Ценавпоиске121000₽/);
+    assert.equal(await price.locator('.footer-price-status').textContent(),'ANEX подтвердил цену с перелётом.');
    };
    await checkPrice();
    assert.match(await page.locator('.selection-steps li').last().textContent(),/Связь/);
@@ -529,6 +530,20 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
    await page.locator('[data-action="messenger-phone"]').click();await page.locator('[name="phone"]').fill('+7 000 000-00-00');
    assert.equal(await page.locator('[type="submit"][form="prototype-lead-form"]').isVisible(),true);assert.equal(await page.locator('[name="consent"]').isChecked(),false);
    const phone=await page.locator('[name="phone"]').elementHandle();await capture('phone');
+   if(width===430){
+    for(const viewport of [{width:320,height:640},{width:360,height:720},{width,height}]){
+     await page.setViewportSize(viewport);
+     await page.waitForFunction(()=>document.querySelector('#modal').clientWidth===innerWidth);
+     const state=await page.locator('#modal').evaluate(modal=>{
+      const rect=selector=>modal.querySelector(selector).getBoundingClientRect();
+      const total=rect('.anex-application-price'),button=rect('[data-messenger-phone-submit]'),footer=rect('#modal-footer');
+      const amount=modal.querySelector('.anex-application-price>strong');
+      return {stacked:total.bottom<=button.top&&button.width>=total.width-1,oneLine:amount.offsetHeight<=parseFloat(getComputedStyle(amount).lineHeight)+1,
+       fits:footer.bottom<=innerHeight+1&&button.bottom<=footer.bottom&&footer.width<=innerWidth+1};
+     });
+     assert.deepEqual(state,{stacked:true,oneLine:true,fits:true},'the phone action leaves space for both prices at '+viewport.width);
+    }
+   }
    await page.locator('[data-action="messenger-other"]').click();
    assert.equal(await page.locator('[name="phone"]').isVisible(),false);await capture('methods-return',{methods:true});
    await page.locator('[data-action="messenger-open"][data-platform="telegram"]').click();await waitFor(creating,'explicit CREATE');
