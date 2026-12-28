@@ -237,6 +237,58 @@ local_same($genericDaily['genericProducts'],[910001=>'generic_accommodation_prod
 local_same($genericDaily['fetchedSource'],0,'Generic response is not reported as a concrete hotel source card');
 local_same($c->read([910001])['items'][0]['contentState'],'generic','Fresh generic product is terminal after one response');
 
+// Historical observations have IDs and dates only. Recover identity from a later
+// trusted result, without promoting a full card, changing its queue or creating a link.
+$pdo->exec("INSERT INTO tour_price_observations VALUES (920001,17,'user_search','2026-10-08 01:00:00')");
+$c->backfillObserved();
+$observed=['id'=>920001,'name'=>'Observed hotel','country'=>['id'=>4,'name'=>'Country','extra'=>'private'],
+    'region'=>['id'=>41,'name'=>'Resort','countryId'=>4],'category'=>4,'picturelink'=>'https://fixture.invalid/a.jpg',
+    'tours'=>[['id'=>'not-content']]];
+$discoveryRow=static fn(int $id)=>$pdo->query("SELECT * FROM local_tv_hotels WHERE id=$id")->fetch(PDO::FETCH_ASSOC);
+$blank=$discoveryRow(920001);
+local_same($blank['discovery_json'],'[]','Backfill starts with no descriptive fields');
+local_same($c->discover([$observed],'user_search',$now),0,'Later discovery is not a new hotel');
+$filled=$discoveryRow(920001);
+$visible=$c->read([920001])['items'][0];
+local_same($visible['name']??null,'Observed hotel','Repeat result recovers a missing identity');
+local_same($visible['country'],['id'=>4,'name'=>'Country'],'Nested metadata stays private');
+local_same($visible['region'],$observed['region'],'Trusted resort retained');
+local_same($visible['category'],4,'Trusted category retained');
+local_same($visible['revision'],2,'One revision for newly visible identity');
+local_same($visible['contentState'],'pending','No full card inferred');
+local_same($visible['detailsAvailable'],false,'No details inferred');
+local_same($visible['images'],[],'No unreviewed picture from discovery');
+local_need(!str_contains($filled['discovery_json'],'tours'),'No offers stored in discovery');
+foreach ($blank as $key=>$value) if (!in_array($key,['last_seen_at','discovery_json','revision'],true)) {
+    local_same($filled[$key],$value,'Only discovery fields can change: '.$key);
+}
+$c->discover([$observed,array_replace($observed,['name'=>'Changed identity'])],'scheduled_monitor',$now);
+local_same($discoveryRow(920001),$filled,'Repeated or different input preserves existing evidence');
+$c->discover([['id'=>920002],['id'=>920003],['id'=>920004],['id'=>920005]],'hot_tours',$now);
+$c->fail(920002,'previous failure',$now);
+$retry=$discoveryRow(920002);
+$c->discover([array_replace($observed,['id'=>920002])],'hot_tours',$now);
+$again=$discoveryRow(920002);
+local_same((int)$again['revision'],2,'Retry can receive missing identity');
+foreach (['state','pending_since','next_attempt_at','last_error'] as $field) {
+    local_same($again[$field],$retry[$field],'Retry preserved: '.$field);
+}
+$c->setManualFields(920003,['name'=>'Manually verified'],1);
+$pdo->exec("UPDATE local_tv_hotels SET state='excluded' WHERE id=920004");
+foreach ([920003,920004] as $protectedId) {
+    $prior=$discoveryRow($protectedId);
+    $c->discover([array_replace($observed,['id'=>$protectedId])],'user_search',$now);
+    $c->discover([array_replace($genericDiscovery,['id'=>$protectedId])],'user_search',$now);
+    local_same($discoveryRow($protectedId),$prior,'Manual and excluded records stay unchanged');
+}
+$emptyResult=array_replace($observed,['id'=>920005]);
+$c->discover([$emptyResult],'user_search',$oldTime);
+foreach ([['name'=>' '],['country'=>null],['region'=>['id'=>41,'name'=>'Resort','countryId'=>9]],
+    ['region'=>null,'subRegion'=>['id'=>410,'name'=>'District']]] as $invalid) {
+    $c->discover([array_replace($emptyResult,$invalid)],'user_search',$now);
+}
+local_same($discoveryRow(920005)['discovery_json'],'[]','Older, blank and inconsistent observations rejected');
+
 // Additional actual DB/API snapshots match the fictional LIVE fixture's old501 -> TV101.
 if(getenv('LOCAL_TV_TEST_EXPORT')){
     $c->discover([['id'=>101]],'user_search',$now);

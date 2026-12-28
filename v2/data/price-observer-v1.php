@@ -37,7 +37,8 @@ function v2_price_observer_image_url($value): ?string
     if (str_starts_with($url, '//')) $url = 'https:' . $url;
     if (str_starts_with($url, 'http://')) $url = 'https://' . substr($url, 7);
     if (!str_starts_with($url, 'https://') || strlen($url) > 1024) return null;
-    return filter_var($url, FILTER_VALIDATE_URL) !== false ? $url : null;
+    if (v2_hotel_detail_https_url($url) === null || v2_hotel_detail_is_regional_placeholder_url($url)) return null;
+    return $url;
 }
 
 function v2_price_observer_child_signature(array $ages): string

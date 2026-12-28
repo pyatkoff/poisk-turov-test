@@ -67,13 +67,14 @@ final class LocalTvCatalogV1
     }
 }
 PHP);
+    require_once __DIR__ . '/../v2/data/hotel-details-v1.php';
     // The implementation is copied byte-for-byte; only its external boundaries are doubles.
     require $fixture . '/price-observer-v1.php';
     date_default_timezone_set('Pacific/Honolulu');
     $cases = [
         'scheduled', 'user', 'hot', 'no_tour', 'off', 'demo', 'ci',
         'get_ci', 'header_ci', 'other_source', 'local_exception',
-        'invalid_db_clock', 'price_caps', 'missing_context',
+        'invalid_db_clock', 'price_caps', 'missing_context', 'regional_photo', 'hotel_photo', 'invalid_photo',
     ];
     foreach ($cases as $scenario) {
         $_GET = [];
@@ -95,6 +96,9 @@ PHP);
             'meal' => 7, 'room' => 19, 'roomType' => 'Deluxe sea view', 'operator' => 42,
             'fuelCharge' => null, 'currency' => 'RUB'];
         $hotels = [['id' => 1006, 'tours' => $scenario === 'no_tour' ? [] : [$tour]]];
+        if ($scenario === 'regional_photo') $hotels[0]['picturelink']='//static.tourvisor.ru/hotel_pics/reg-400/11.jpg';
+        if ($scenario === 'invalid_photo') $hotels[0]['picturelink']='https://user@fixture.invalid/picture.jpg';
+        if ($scenario === 'hotel_photo') $hotels[0]['picturelink']='https://static.tourvisor.ru/hotel_pics/main400/1006.jpg';
         if ($scenario === 'price_caps') {
             $context['maxHotels'] = 1;
             $context['maxTours'] = 1;
@@ -122,6 +126,8 @@ PHP);
         local_price_check($error === ($scenario === 'invalid_db_clock' ? 'Invalid database observation clock' : null),
             $scenario . ': unexpected observer error');
         $prices = $db->writes['prices'] ?? [];
+        local_price_check(count($db->writes['photos'] ?? []) === ($scenario === 'hotel_photo' ? 1 : 0),
+            $scenario . ': only an actual hotel picture may update the saved cover');
         $expectPrice = !in_array($scenario, ['no_tour', 'invalid_db_clock', 'missing_context'], true);
         local_price_check(count($prices) === ($expectPrice ? 1 : 0), $scenario . ': wrong price write count');
         if ($expectPrice) {

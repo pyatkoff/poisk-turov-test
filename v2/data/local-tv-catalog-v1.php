@@ -244,6 +244,35 @@ final class LocalTvCatalogV1
         return $count;
     }
 
+    /** Only fill an ID-only observation. Never import offer, photo or arbitrary nested metadata. */
+    private static function observedIdentity(array $discovery): ?array
+    {
+        if (!is_string($discovery['name'] ?? null)) return null;
+        $name = self::text($discovery['name']);
+        if ($name === null || v2_hotel_detail_is_generic_product_name($name)) return null;
+        $identity = ['name'=>$name];
+        foreach (['country','region','subRegion'] as $field) {
+            $node = $discovery[$field] ?? null;
+            if ($field !== 'country' && $node === null) continue;
+            if (!is_array($node) || !is_string($node['name'] ?? null)) return null;
+            $id = v2_hotel_detail_int($node['id'] ?? null);
+            $label = self::text($node['name']);
+            if (!$id || (!is_int($node['id']) && !is_string($node['id'])) || $label === null) return null;
+            $identity[$field] = ['id'=>$id,'name'=>$label];
+            $parent = ['region'=>'country','subRegion'=>'region'][$field] ?? null;
+            if ($parent !== null && !isset($identity[$parent])) return null;
+            if ($parent !== null && array_key_exists($parent.'Id',$node)) {
+                $parentId = $node[$parent.'Id'];
+                if ((!is_int($parentId) && !is_string($parentId))
+                    || v2_hotel_detail_int($parentId) !== $identity[$parent]['id']) return null;
+                $identity[$field][$parent.'Id'] = $identity[$parent]['id'];
+            }
+        }
+        $category = $discovery['category'] ?? null;
+        if (is_int($category) && $category >= 1 && $category <= 5) $identity['category']=$category;
+        return $identity;
+    }
+
     private function register(int $id, string $first, string $last, array $discovery): int
     {
         $sql = 'INSERT ' . ($this->mysql ? 'IGNORE ' : 'OR IGNORE ') . 'INTO local_tv_hotels
@@ -252,11 +281,22 @@ final class LocalTvCatalogV1
         $q = $this->pdo->prepare($sql);
         $q->execute([$id,$first,$last,$first,self::json($discovery),'{}','{}','[]']);
         $created = $q->rowCount();
+        $fill = ''; $args = [];
+        if (!$created && $discovery && ($identity = self::observedIdentity($discovery)) !== null) {
+            // Same row update as the observation clock. Evaluate both guards against the
+            // original discovery and time (MySQL evaluates assignments left-to-right).
+            $blank = "state IN ('pending','retry') AND discovery_json IN ('[]','{}')
+                AND content_json='{}' AND manual_json='{}' AND source_json IS NULL
+                AND source_sha256 IS NULL AND source_fetched_at IS NULL AND last_seen_at<=?";
+            $fill = "revision=revision+CASE WHEN $blank THEN 1 ELSE 0 END,
+                discovery_json=CASE WHEN $blank THEN ? ELSE discovery_json END, ";
+            $args = [$last,$last,self::json($identity)];
+        }
         // Do not reset pending_since, retry state or good content on a repeat observation.
-        $q = $this->pdo->prepare('UPDATE local_tv_hotels SET last_seen_at=CASE WHEN last_seen_at<? THEN ? ELSE last_seen_at END,
+        $q = $this->pdo->prepare('UPDATE local_tv_hotels SET '.$fill.'last_seen_at=CASE WHEN last_seen_at<? THEN ? ELSE last_seen_at END,
             first_seen_at=CASE WHEN first_seen_at>? THEN ? ELSE first_seen_at END,
             pending_since=CASE WHEN pending_since>? THEN ? ELSE pending_since END WHERE id=?');
-        $q->execute([$last,$last,$first,$first,$first,$first,$id]);
+        $q->execute([...$args,$last,$last,$first,$first,$first,$first,$id]);
         return $created;
     }
 
@@ -366,7 +406,7 @@ final class LocalTvCatalogV1
             $r=$this->locked($id);
             if ($r['state']==='generic') { $this->pdo->commit(); return false; }
             // Never reinterpret a concrete source or any manual/imported content.
-            if ($r['state']==='ready' || $r['source_json']!==null || $r['content_json']!=='{}' || $r['manual_json']!=='{}') {
+            if (!in_array($r['state'],['pending','retry'],true) || $r['source_json']!==null || $r['content_json']!=='{}' || $r['manual_json']!=='{}') {
                 $this->pdo->commit(); return false;
             }
             $revision=(int)$r['revision']+1;
