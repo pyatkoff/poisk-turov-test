@@ -152,6 +152,47 @@ class Tv19Content(unittest.TestCase):
             with self.assertRaises(ValueError):
                 m.activate(c,dict(cmd,**patch))
 
+    def test_remaining_is_bound_to_one_separate_operation_and_untouched_ids(self):
+        import hashlib
+        v,c = self.v,self.c
+        self.assertEqual(len(v.REMAINING_IDS),11)
+        self.assertEqual(v.IDS[8:],v.REMAINING_IDS)
+        with mock.patch.dict(os.environ,{'INT_OWNER_COMMAND':v.REMAINING_BODY}):
+            cmd = c.parse_command(v.REMAINING_BODY)
+            self.assertEqual(cmd,dict(v.COMMAND,operation_id=v.REMAINING,provider_http_calls=11))
+            self.assertEqual(cmd['action'],'fill')
+            for bad in (dict(provider_http_calls=19),dict(operation_id=v.OPERATION),dict(ids=[167580])):
+                with self.assertRaises(ValueError):
+                    m.activate(c,dict(cmd,**bad))
+            with mock.patch.dict(os.environ,{'GITHUB_RUN_ATTEMPT':'2'}),self.assertRaises(ValueError):
+                c.parse_command(v.REMAINING_BODY)
+            m.activate(c,cmd)
+            self.assertIn('tv11_parent(private / OPERATION, PARENT_SHA)',c.REMOTE)
+            self.assertIn(v.REMAINING,c.REMOTE)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            rows = [dict(id=i,attempted=n<8,outcome='http_404' if n<8 else 'deferred') for n,i in enumerate(v.IDS)]
+            receipt = dict(operation_id=v.OPERATION,source_sha=v.SOURCE,status='complete',supplier_calls=8,
+                           database_writes=3,tv19=dict(rows=rows,stop='three_errors'))
+            def save():
+                raw = json.dumps(receipt,sort_keys=True,separators=(',',':')).encode()
+                path = root/'result.json'
+                path.write_bytes(raw)
+                path.chmod(0o600)
+                return hashlib.sha256(raw).hexdigest()
+            digest = save()
+            (root/'167580-started.json').touch()
+            v.tv11_parent(root,digest)
+            with self.assertRaisesRegex(ValueError,'parent_drift'):
+                v.tv11_parent(root,v.PARENT_SHA)
+            rows[-1]['attempted'] = True
+            with self.assertRaisesRegex(ValueError,'parent_scope'):
+                v.tv11_parent(root,save())
+            rows[-1]['attempted'] = False
+            (root/'4394045-started.json').touch()
+            with self.assertRaisesRegex(ValueError,'prior_attempt'):
+                v.tv11_parent(root,save())
+
     def test_real_transport_preflight_and_no_replay(self):
         import base64, hashlib, sys, zlib
         v,c = self.v,self.c
@@ -193,20 +234,39 @@ class Tv19Content(unittest.TestCase):
         import copy
         v = self.v
         def native(task):
+            prefix = 'anytour_tv11_' if task in ('observed','native_read') else 'anytour_tv19_'
             with tempfile.TemporaryDirectory() as directory:
-                r = subprocess.run(['php',str(ROOT/('tests/anytour_tv19_'+task+'_test.php')),str(self.source),directory],
+                r = subprocess.run(['php',str(ROOT/'tests'/(prefix+task+'_test.php')),str(self.source),directory],
                                    text=True,capture_output=True,timeout=60)
                 self.assertEqual((r.returncode,r.stderr),(0,''),r.stderr)
                 return r.stdout
         self.assertIn('TV19 facts checks',native('facts'))
         self.assertIn('TV19_MATCH_EVIDENCE_OK',native('match_evidence'))
         scenarios = [json.loads(s) for s in native('acquire').splitlines()]
-        self.assertEqual(len(scenarios),4)
+        self.assertEqual(len(scenarios),6)
+        self.assertIn('TV11 observed checks',native('observed'))
+        self.assertIn('ANYTOUR_TV11_NATIVE_READ_OK',native('native_read'))
         control = self.env['GITHUB_SHA']
         pair = [dict(tvId=i,catalog=None,local=None,fetchedAt=None,legacyOwnId=None,aliasOwnId=None,reverseOwnIds=[],
                      targets=[],identities=[],decisions=[],mappings=[],exclusions=[],conflict=False) for i in (167580,78106)]
         prod = {'index.php':'a'*64,'v2/index.php':None,'v2/api-v2.php':None,'v2/lead-adapter-v2.php':None}
-        for data in scenarios:
+        for data in scenarios[4:]:
+            evidence = [dict(id=i,rows=0,keys=0,conflicts=0,otherTvIds=[],available=False) for i in v.NATIVE_IDS]
+            data.update(native=evidence,parentSha=v.PARENT_SHA,operation=v.REMAINING,source=v.SOURCE,control=control,
+                        database=v.DATABASE,observed=1)
+            terminal = dict(schema_version=1,operation_id=v.REMAINING,source_sha=v.SOURCE,mode=v.MODE,status='complete',
+                            database_writes=data['writes'],supplier_calls=data['attempted'],profile_writes=0,
+                            mapping_writes=0,schema_writes=0,booking_calls=0,lead_calls=0,tv11=data,
+                            production_before=prod,production_after=prod,production_unchanged=True)
+            self.assertTrue(v.completed(v.REMAINING_COMMAND,terminal,control))
+            self.assertFalse(v.completed(v.COMMAND,terminal,control))
+            for patch in (dict(parentSha='fake'),dict(attempted=12),dict(native=[]),dict(writes=0)):
+                self.assertFalse(v.completed(v.REMAINING_COMMAND,dict(terminal,tv11=dict(data,**patch)),control))
+            if data['discovery']:
+                broken = copy.deepcopy(terminal)
+                broken['tv11']['discovery'][0]['name']='https://example.test/invalid'
+                self.assertFalse(v.completed(v.REMAINING_COMMAND,broken,control))
+        for data in scenarios[:4]:
             data.update(pair=pair,operation=v.OPERATION,source=v.SOURCE,control=control,database=v.DATABASE,observed=1)
             result = dict(schema_version=1,operation_id=v.OPERATION,source_sha=v.SOURCE,mode=v.MODE,status='complete',
                           database_writes=data['writes'],supplier_calls=data['attempted'],profile_writes=0,

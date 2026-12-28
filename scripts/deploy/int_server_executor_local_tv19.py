@@ -17,9 +17,19 @@ IDS = (167580, 33516, 126759, 141602, 28257, 4363124, 58634, 4212056, 4235327, 4
        4274384, 4363076, 4363097, 4363394, 4364867, 4364870, 4364891, 4393382, 4394045)
 COMMAND = dict(source_sha=SOURCE, operation_id=OPERATION, mode=MODE, action='fill',
                provider_http_calls=19, old_profile_writes=0, mapping_writes=0, schema_writes=0)
+REMAINING = 'int-andromeda-local-tv11-remaining-20261228-v1'
+REMAINING_IDS = (4235327, 4267844, 4274384, 4363076, 4363097, 4363394, 4364867, 4364870, 4364891, 4393382, 4394045)
+REMAINING_COMMAND = dict(COMMAND, operation_id=REMAINING, provider_http_calls=11)
+REMAINING_BODY = '/run-int-server-v1 ' + ' '.join((SOURCE, MODE, REMAINING))
+# SHA of the stock compact private result, not the pretty-printed artifact.
+PARENT_SHA = 'ce3c83ab2d983527f397727aee07cbafeaa5c70125f93a6c0918fac34d223b08'
+NATIVE_IDS = (4307,28257,33516,58634,126759,141602,167580,4212056,4235327,4267844,4274384,4363076,
+              4363097,4363124,4363394,4364867,4364870,4364891,4393382,4394045,78106,4334,101812,71045,2074)
 RUNNER = 'scripts/catalog/anytour_tv19_acquire.php'
 FILES = {
-    RUNNER: 'febdc0edd74e4e33150411deefab993b63f0663d89439a65c13240bae38f7c97',
+    'scripts/catalog/anytour_tv11_observed.php': '64fb06c66b5d4f12a25c552d5f88faf23f18a5fcec451502b01ffa99ff81c3cf',
+    'scripts/catalog/anytour_tv11_native_read.php': '7ec8120bbe59916d53de4c18ae91195092ff29634e56935969a299ffd02996eb',
+    RUNNER: 'ae7e76ed4d99232961863807116400493b771009445c435eb4ec8676cf265b3c',
     'scripts/catalog/anytour_tv19_facts.php': '123d709cc3bbc88223d2b9e57c9343393137459b4c3cc83065a2d44b5605be67',
     'scripts/catalog/anytour_tv19_match_evidence.php': 'edf47f667614dd10a30bc2fe982460766e2201fcb2554eea9ed43cda5a0f1eb7',
     'v2/data/tourvisor-client-v1.php': 'f669434c2b0bf6af0a68684d02eea964173f2d3c0408e49b94db9606e8273a17',
@@ -33,14 +43,14 @@ DATABASE = '4cd52b85a632855e79a5fafbe4e425d1c3c6a51dba2c995e0a43f976fbc25f1d'
 
 def parse(core, body):
     env = os.environ
-    core.need(body == BODY == env.get('INT_OWNER_COMMAND')
+    core.need(body in (BODY, REMAINING_BODY) and body == env.get('INT_OWNER_COMMAND')
               and env.get('GITHUB_EVENT_NAME') == 'workflow_dispatch'
               and env.get('GITHUB_REF') == 'refs/heads/main'
               and env.get('GITHUB_REPOSITORY') == core.REPO
               and env.get('GITHUB_WORKFLOW_REF') == core.REPO + '/.github/workflows/int-server-executor.yml@refs/heads/main'
               and env.get('GITHUB_ACTOR') == env.get('GITHUB_TRIGGERING_ACTOR') == 'pyatkoff'
               and env.get('GITHUB_RUN_ATTEMPT') == '1', 'tv19_owner_dispatch')
-    return COMMAND.copy()
+    return (REMAINING_COMMAND if body == REMAINING_BODY else COMMAND).copy()
 
 
 def bundle_source(source_root):
@@ -63,7 +73,33 @@ def bundle_source(source_root):
     return stream.getvalue(), FILES.copy()
 
 
-def tv19_validate(data, control):
+def tv11_parent(directory, expected_sha):
+    """The eight consumed requests stay sealed, even if a different dispatch is supplied."""
+    result = directory / 'result.json'
+    if (result.resolve() != result or not result.is_file() or result.stat().st_nlink != 1
+            or result.stat().st_mode & 0o777 != 0o600 or not 0 < result.stat().st_size <= 131072):
+        raise ValueError('tv11_parent_missing')
+    raw = result.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != expected_sha:
+        raise ValueError('tv11_parent_drift')
+    prior = json.loads(raw)
+    if (prior['operation_id'] != OPERATION or prior['source_sha'] != SOURCE
+            or prior['status'] != 'complete' or prior['supplier_calls'] != 8
+            or prior['database_writes'] != 3 or prior['tv19']['stop'] != 'three_errors'):
+        raise ValueError('tv11_parent_status')
+    previous = prior['tv19']['rows']
+    if (tuple(r['id'] for r in previous) != IDS
+            or tuple(r['id'] for r in previous if r['attempted'] is False
+                     and r['outcome'] == 'deferred') != REMAINING_IDS):
+        raise ValueError('tv11_parent_scope')
+    for tv in REMAINING_IDS:
+        for suffix in ('started', 'result', 'response'):
+            marker = directory / (str(tv)+'-'+suffix+'.json')
+            if marker.exists() or marker.is_symlink():
+                raise ValueError('tv11_prior_attempt')
+
+
+def tv19_validate(data, control, operation_id=OPERATION):
     def check(value):
         if not value:
             raise ValueError('tv19_receipt')
@@ -75,19 +111,36 @@ def tv19_validate(data, control):
         if type(v) is list:
             return len(v) <= 32 and all(safe(i) for i in v)
         return type(v) is bool or type(v) is int and 0 <= v < 2**63 or date(v) or digest(v)
-    check(set(data) == set('operation source control database observed attempted writes stop rows pair'.split()))
-    check(data['control'] == control and data['source'] == SOURCE and data['operation'] == OPERATION
+    followup = operation_id == REMAINING
+    ids = REMAINING_IDS if followup else IDS
+    keys = set('operation source control database observed attempted writes stop rows'.split())
+    check(set(data) == keys | ({'parentSha','native','discovery'} if followup else {'pair'}))
+    check(operation_id in (OPERATION, REMAINING) and data['control'] == control
+          and data['source'] == SOURCE and data['operation'] == operation_id
           and data['database'] == DATABASE and type(data['observed']) is int and data['observed'] > 0)
-    check(type(data['pair']) is list and len(data['pair']) == 2)
-    for tv, item in zip((167580, 78106), data['pair']):
-        check(set(item) == set('tvId catalog local fetchedAt legacyOwnId aliasOwnId reverseOwnIds targets identities decisions mappings exclusions conflict'.split()))
-        check(item['tvId'] == tv and type(item['conflict']) is bool and all(safe(v) for v in item.values()))
-    check(type(data['rows']) is list and len(data['rows']) == len(IDS))
+    if followup:
+        check(data['parentSha'] == PARENT_SHA and type(data['discovery']) is list)
+        check(type(data['native']) is list and len(data['native']) == len(NATIVE_IDS))
+        for tv, item in zip(NATIVE_IDS, data['native']):
+            check(set(item) == set('id rows keys conflicts otherTvIds available'.split()))
+            check(item['id'] == tv and type(item['available']) is bool
+                  and all(type(item[k]) is int and 0 <= item[k] <= 64 for k in ('rows','keys','conflicts'))
+                  and item['keys']+item['conflicts'] <= item['rows'])
+            others = item['otherTvIds']
+            check(type(others) is list and len(others) <= 32 and others == sorted(set(others))
+                  and all(type(i) is int and 0 < i < 2**32 and i != tv for i in others))
+            check((item['available'] or not item['rows']) and (item['keys'] or not others))
+    else:
+        check(type(data['pair']) is list and len(data['pair']) == 2)
+        for tv, item in zip((167580, 78106), data['pair']):
+            check(set(item) == set('tvId catalog local fetchedAt legacyOwnId aliasOwnId reverseOwnIds targets identities decisions mappings exclusions conflict'.split()))
+            check(item['tvId'] == tv and type(item['conflict']) is bool and all(safe(v) for v in item.values()))
+    check(type(data['rows']) is list and len(data['rows']) == len(ids))
     check(data['stop'] in (None, 'deadline', 'provider_stop', 'three_errors'))
     allowed = set('name country region subRegion category rating coordinates address build repair square'.split())
     calls = writes = errors = 0
     stopped = None
-    for tv, row in zip(IDS, data['rows']):
+    for tv, row in zip(ids, data['rows']):
         check(set(row) == set('id outcome attempted fields revision lastSeen previousFetch rawSha images description readback'.split()))
         result = row['outcome']
         check(row['id'] == tv and date(row['lastSeen']) and date(row['previousFetch']))
@@ -120,8 +173,22 @@ def tv19_validate(data, control):
             stopped = 'provider_stop'
         elif errors >= 3:
             stopped = 'three_errors'
+    if followup:
+        pending = [row['id'] for row in data['rows'] if row['outcome'] in ('http_404','deferred')]
+        check([r['id'] for r in data['discovery']] == pending)
+        for r in data['discovery']:
+            check(set(r) == set('id status name regionId observed proof revision'.split()))
+            if r['status'] == 'recovered':
+                check(type(r['name']) is str and 0 < len(r['name']) <= 255
+                      and r['name'].isprintable() and not any(c in r['name'] for c in '<>@/\\:'))
+                check(r['regionId'] is None or type(r['regionId']) is int and 0 < r['regionId'] < 2**32)
+                check(r['observed'] and date(r['observed']) and digest(r['proof']) and r['revision'] == 2)
+                writes += 1
+            else:
+                check(r['status'] in ('changed_hold','conflict','unavailable')
+                      and all(r[k] is None for k in ('revision','proof','observed','regionId','name')))
     check(data['stop'] == stopped and type(data['attempted']) is type(data['writes']) is int
-          and data['attempted'] == calls <= 19 and data['writes'] == writes)
+          and data['attempted'] == calls <= len(ids) and data['writes'] == writes)
 
 
 def tv19_protected():
@@ -134,8 +201,10 @@ def tv19_protected():
 
 def tv19_execute(stage):
     tv19_protected()
+    if operation == REMAINING:
+        tv11_parent(private / OPERATION, PARENT_SHA)
     env = {k: os.environ[k] for k in ('PATH','HOME','LANG','LC_ALL') if k in os.environ}
-    env.update(LOCAL_TV19_CONTROL=TV19_CONTROL, TOURVISOR_HTTP_MAX_ATTEMPTS='1')
+    env.update(LOCAL_TV19_CONTROL=TV19_CONTROL, LOCAL_TV_OPERATION=operation, TOURVISOR_HTTP_MAX_ATTEMPTS='1')
     call = subprocess.run(['php','-d','display_errors=0','-d','log_errors=0','-d','allow_url_fopen=0',
                            '-d','memory_limit=192M',str(stage / RUNNER)], cwd=project, env=env,
                           capture_output=True, timeout=800)
@@ -143,14 +212,14 @@ def tv19_execute(stage):
     if call.returncode or call.stderr or len(call.stdout) > 131072:
         reason = re.fullmatch(rb'TV19_FAILED_([a-z]{3,16})\n', call.stderr)
         fail('tv19_' + (reason[1].decode() if reason else 'php') + '_no_replay')
-    path = op / 'tv19.json'
+    path = op / ('tv11.json' if operation == REMAINING else 'tv19.json')
     if (path.resolve() != path or not safe_file(path,131072) or path.stat().st_nlink != 1
             or path.stat().st_mode & 0o777 != 0o600 or path.read_bytes() != call.stdout):
         fail('tv19_file')
     try:
         data = json.loads(call.stdout)
-        tv19_validate(data, TV19_CONTROL)
-        if (json.dumps(data, separators=(',',':')).encode()+b'\n' != call.stdout
+        tv19_validate(data, TV19_CONTROL, operation)
+        if (json.dumps(data, separators=(',',':'), ensure_ascii=False).encode()+b'\n' != call.stdout
                 or not reservation['reserved_at'] <= data['observed'] <= int(time.time())):
             fail('tv19_time_or_bytes')
     except Exception:
@@ -160,24 +229,31 @@ def tv19_execute(stage):
 
 def completed(command, result, control):
     try:
-        data = result['tv19']
-        tv19_validate(data,control)
+        op_id = command['operation_id']
+        followup = op_id == REMAINING
+        wanted = REMAINING_COMMAND if followup else COMMAND
+        key = 'tv11' if followup else 'tv19'
+        data = result[key]
+        tv19_validate(data,control,op_id)
         before = result['production_before']
         if (set(before) != {'index.php','v2/index.php','v2/api-v2.php','v2/lead-adapter-v2.php'}
                 or before['index.php'] is None
                 or any(v is not None and not re.fullmatch('[a-f0-9]{64}',v) for v in before.values())):
             return False
-        expected = dict(schema_version=1,operation_id=OPERATION,source_sha=SOURCE,mode=MODE,status='complete',
+        expected = dict(schema_version=1,operation_id=op_id,source_sha=SOURCE,mode=MODE,status='complete',
                         database_writes=data['writes'],supplier_calls=data['attempted'],profile_writes=0,
-                        mapping_writes=0,schema_writes=0,booking_calls=0,lead_calls=0,tv19=data,
+                        mapping_writes=0,schema_writes=0,booking_calls=0,lead_calls=0,
                         production_before=before,production_after=before,production_unchanged=True)
-        return command == COMMAND and json.dumps(result,sort_keys=True) == json.dumps(expected,sort_keys=True)
+        expected[key] = data
+        return (json.dumps(command,sort_keys=True) == json.dumps(wanted,sort_keys=True)
+                and json.dumps(result,sort_keys=True) == json.dumps(expected,sort_keys=True))
     except (ValueError,TypeError,KeyError,AttributeError,RecursionError):
         return False
 
 
 def activate(core, command):
-    core.need(json.dumps(command,sort_keys=True) == json.dumps(parse(core,BODY),sort_keys=True), 'tv19_shape')
+    body = REMAINING_BODY if command.get('operation_id') == REMAINING else BODY
+    core.need(json.dumps(command,sort_keys=True) == json.dumps(parse(core,body),sort_keys=True), 'tv19_shape')
     control = os.environ.get('GITHUB_SHA','')
     core.need(re.fullmatch('[a-f0-9]{40}',control), 'tv19_control')
     remote = core.REMOTE
@@ -188,9 +264,10 @@ def activate(core, command):
         remote = remote.replace(anchor, new, count)
 
     constants = dict(PROTECTED=PROTECTED,DATABASE=DATABASE,IDS=IDS,SOURCE=SOURCE,OPERATION=OPERATION,
-                     TV19_CONTROL=control,TV19_COMMAND=COMMAND,TV19_FILES=FILES,RUNNER=RUNNER)
+                     REMAINING=REMAINING,REMAINING_IDS=REMAINING_IDS,NATIVE_IDS=NATIVE_IDS,PARENT_SHA=PARENT_SHA,
+                     TV19_CONTROL=control,TV19_COMMAND=command,TV19_FILES=FILES,RUNNER=RUNNER)
     handler = ''.join(k+'='+repr(v)+'\n' for k,v in constants.items())
-    handler += '\n'.join(inspect.getsource(fn) for fn in (tv19_validate,tv19_protected,tv19_execute))
+    handler += '\n'.join(inspect.getsource(fn) for fn in (tv11_parent,tv19_validate,tv19_protected,tv19_execute))
     anchor = 'def run_match942(stage, mode, offset, limit):\n'
     replace(anchor, handler + '\n' + anchor)
     reserve = '    private.mkdir(mode=0o700,exist_ok=True)\n'
@@ -211,7 +288,8 @@ def activate(core, command):
     dispatch = "    if mode=='match-tv942-write':\n"
     replace(dispatch, """    if mode==TV19_COMMAND['mode']:
         data=tv19_execute(stage)
-        result.update(tv19=data,supplier_calls=data['attempted'],database_writes=data['writes'],
+        result['tv11' if operation == REMAINING else 'tv19']=data
+        result.update(supplier_calls=data['attempted'],database_writes=data['writes'],
                       profile_writes=0,mapping_writes=0,schema_writes=0,production_after=fingerprints())
         if result['production_after']!=before: fail('production_drift')
         result.update(status='complete',production_unchanged=True)
