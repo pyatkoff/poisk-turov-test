@@ -8,7 +8,12 @@ if (in_array($argv[1] ?? '', ['--curl-diagnostics-fixture', '--curl-deadline-fix
         'CURLOPT_PROTOCOLS', 'CURLOPT_REDIR_PROTOCOLS', 'CURLOPT_WRITEFUNCTION', 'CURLPROTO_HTTPS',
         'CURLINFO_RESPONSE_CODE'] as $index => $constant) define($constant, $index + 1);
     function curl_init($url) { ++$GLOBALS['qp_curl_opened']; return (object) ['url' => $url]; }
-    function curl_setopt_array($handle, $options) { $handle->options = $options; return true; }
+    function curl_setopt_array($handle, $options) {
+        $handle->options = $options;
+        $mode = $GLOBALS['argv'][2] ?? '';
+        if ($mode === 'setup-error') throw new ValueError('PRIVATE_SETUP_ERROR');
+        return $mode !== 'setup-false';
+    }
     function curl_exec($handle) {
         $options = $handle->options;
         $GLOBALS['qp_curl_options'][] = [
@@ -102,7 +107,7 @@ if (in_array($argv[1] ?? '', ['--curl-diagnostics-fixture', '--curl-deadline-fix
     try { $client->start('PRIVATE_CLAIM', '1234567890123', '3'); $error = null; }
     catch (RuntimeException $failure) { $error = $failure->getMessage(); }
     echo json_encode(['diagnostics' => $client->lastRequestDiagnostics(), 'error' => $error,
-        'closed' => $qp_curl_closed], JSON_THROW_ON_ERROR);
+        'closed' => $qp_curl_closed, 'executed' => count($qp_curl_options)], JSON_THROW_ON_ERROR);
     exit;
 }
 // Standalone endpoint import must load its GET receipt dependencies itself.
@@ -1109,7 +1114,8 @@ qp_assert(!array_key_exists('http_status', $wireBudget['expired_diagnostics'])
     && !array_key_exists('curl_errno', $wireBudget['expired_diagnostics']),
     'deadline exhausted before HTTP does not invent wire status or cURL timeout evidence');
 qp_assert(strpos($raw, 'PRIVATE') === false, 'deadline fixture exposes only numeric options and safe stage/error codes');
-foreach ([['http', 'partial', 20], ['timeout', 'partial', 20], ['timeout', 'empty', 0]] as [$wireMode, $bodyMode, $bytes]) {
+foreach ([['http', 'partial', 20], ['timeout', 'partial', 20], ['timeout', 'empty', 0],
+    ['setup-false', 'empty', 0], ['setup-error', 'empty', 0]] as [$wireMode, $bodyMode, $bytes]) {
     $process = proc_open([PHP_BINARY, '-n', __FILE__, '--curl-diagnostics-fixture', $wireMode, $bodyMode],
         [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     qp_assert(is_resource($process), 'native diagnostic fixture starts without cURL/network');
@@ -1117,6 +1123,13 @@ foreach ([['http', 'partial', 20], ['timeout', 'partial', 20], ['timeout', 'empt
     fclose($pipes[1]); fclose($pipes[2]); $exit = proc_close($process);
     qp_assert($exit === 0 && $stderr === '', 'native diagnostic fixture completes: ' . $stderr);
     $wire = json_decode($raw, true, 64, JSON_THROW_ON_ERROR); $diag = $wire['diagnostics'];
+    if (str_starts_with($wireMode, 'setup-')) {
+        qp_assert($wire['error'] === 'ANEX_QUOTE_TRANSPORT_ERROR' && $wire['closed'] === 1 && $wire['executed'] === 0,
+            'failed setup closes cURL without sending an incompletely configured request');
+        qp_assert($diag['action'] === 'start' && !array_intersect(['http_status', 'response_bytes', 'curl_errno'], array_keys($diag))
+            && strpos($raw, 'PRIVATE') === false, 'setup failures retain no wire facts or exception details');
+        continue;
+    }
     qp_assert($wire['error'] === ($wireMode === 'timeout' ? 'ANEX_QUOTE_TRANSPORT_ERROR' : 'ANEX_QUOTE_HTTP_ERROR')
         && $diag['action'] === 'start' && $diag['http_status'] === ($wireMode === 'timeout' ? 0 : 401)
         && $diag['curl_errno'] === ($wireMode === 'timeout' ? 28 : 0) && $diag['response_bytes'] === $bytes

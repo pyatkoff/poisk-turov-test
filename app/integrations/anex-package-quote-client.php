@@ -165,16 +165,17 @@ final class AnyTourAnexPackageQuoteClient
         $timeoutMs = min($ceilingMs, $remainingMs);
         $curl = curl_init($url); $body = '';
         if ($curl === false) throw new RuntimeException('ANEX_QUOTE_TRANSPORT_ERROR');
-        curl_setopt_array($curl, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $fields,
-            CURLOPT_HTTPHEADER => $headers, CURLOPT_FOLLOWLOCATION => false,
-            CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT_MS => $timeoutMs,
-            CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS, CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS,
-            CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use (&$body): int {
-                if (strlen($body) + strlen($chunk) > self::LIMIT) return 0;
-                $body .= $chunk; return strlen($chunk);
-            }]);
         try {
+            $configured = curl_setopt_array($curl, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $fields,
+                CURLOPT_HTTPHEADER => $headers, CURLOPT_FOLLOWLOCATION => false,
+                CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT_MS => $timeoutMs,
+                CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2,
+                CURLOPT_PROTOCOLS => CURLPROTO_HTTPS, CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS,
+                CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use (&$body): int {
+                    if (strlen($body) + strlen($chunk) > self::LIMIT) return 0;
+                    $body .= $chunk; return strlen($chunk);
+                }]);
+            if (!$configured) throw new RuntimeException('ANEX_QUOTE_TRANSPORT_ERROR');
             $ok = curl_exec($curl); $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
             // Preserve only numeric wire facts, including failed/partial responses.
             $this->last += ['http_status' => $status, 'response_bytes' => strlen($body),
