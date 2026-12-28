@@ -611,7 +611,9 @@ async function boundedRepriceScenario(provider,mode,width=390){
    }
    click('[data-action="select-anex-tour"]');
   }
-  await wait(()=>q(radio(1)));click('[data-action="'+apply+'"]');
+  await wait(()=>q(radio(1)));
+  if(provider==='anex')assert.equal(q('#modal-footer .footer-total'),null,'no pending price before the first calculation');
+  click('[data-action="'+apply+'"]');
   if(mode==='coalesce'){
    await wait(()=>release);assert(!q(radio(2)).disabled,'fresh capability allows drafts while mutation stays active');click(radio(2));click(radio(3));
    assert(!q('[data-action="'+app+'"]'));assert.match(q('#modal-footer').textContent,/Цена уточняется/);assert.equal(count(),1);

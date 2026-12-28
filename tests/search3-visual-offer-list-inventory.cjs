@@ -229,6 +229,13 @@ function render(code,all,view,shortlist=false,reset=false,mount=false,precompute
  const stay={day:'2027-02-06',returnDay:'2027-02-13',nights:7,search:{from:'2027-02-06',to:'2027-02-06',minNights:7,maxNights:7}};
  const rows=Array.from({length:6},(_,i)=>({...offer(i,2),...stay,room:'Garden or Pool View',total:106159+i}));
  const view=baseView(),read=items=>new Map(render(source,items,view,false,false,true).snapshot.dom);
+ const expanded=rows.map((o,i)=>({...o,adults:2,ages:[],provider:'anex',raw:{anexKind:'concrete'},
+  meal:'BB',room:i===5?'Junior Suite':'Deluxe',note:i===5?'other':'Цена из текущего поиска · требует подтверждения'}));
+ const compare=read(expanded),firstPage=compare.get('#all-offers-list').html;
+ assert.match(firstPage,/<strong>Deluxe<\/strong><\/p><p>.*BB/);
+ assert.match(firstPage,/Цена требует проверки/);
+ assert.match(compare.get('#offer-price-note').text,/^Цены за двоих/);
+ assert.doesNotMatch(read(expanded.map((o,i)=>i===5?{...o,meal:'AI'}:o)).get('#all-offers-list').html,/<strong>Deluxe/);
  const shared=read(rows),markup=shared.get('#all-offers-list').html;
  assert.match(shared.get('.offer-list-context p').text,/2027-02-06 → 2027-02-13 · 7/);
  assert.equal((markup.match(/class="offer grouped-offer shared-stay/g)||[]).length,4);

@@ -129,14 +129,14 @@ async function verifyProfileExclusions(source){
  }
 }
 async function verifyProfileRecheck(source){
- for(const outcome of ['updated','unchanged','failed','stop','continue']){
-  const reads=[],hold=gate(),inventory=rows(2);
+ for(const only of [false,true])for(const outcome of ['updated','unchanged','failed','stop','continue']){
+  const reads=[],hold=gate(),inventory=rows(2).slice(only?1:0);
   const h=harness(source,{canonicalFetch:async(url,options)=>{
    const q=new URL(url,'https://fixture.invalid');reads.push(q);
    assert.equal(q.pathname,'/_preview/search3-local-candidate/data/hotel-details-read-v1.php');
    assert.equal(options.cache,'no-store');
    const keys=q.searchParams.getAll('legacyHotelIds[]').map(Number);
-   assert.deepEqual(keys,reads.length===1?[101,102]:[102]);
+   assert.deepEqual(keys,reads.length===1&&!only?[101,102]:[102]);
    if(reads.length>1)await hold.promise;
    if(outcome==='failed'&&reads.length>1)return {ok:false,status:503};
    const ids=keys.filter(k=>k===101||outcome!=='unchanged'&&reads.length>1);
@@ -148,6 +148,8 @@ async function verifyProfileRecheck(source){
   await h.api.search(trip(),h.callback);assert.equal(h.api.canRecheckMissingHotels(),false);
   await h.tick();await flush();
   assert.equal(h.api.canRecheckMissingHotels(),true);
+  const initial=h.events.filter(e=>e.type==='results').at(-1);
+  assert.equal(initial.hotels.length,only?0:1);assert.equal(initial.excludedOfferCount,1);
   const before=copy(h.calls),events=h.events.length;
   const result=h.api.recheckMissingHotels();await flush();
   assert.equal((await h.api.recheckMissingHotels()).status,'stale');assert.equal(reads.length,2);
@@ -163,10 +165,10 @@ async function verifyProfileRecheck(source){
    assert.equal(answer.restored,1);assert.equal(answer.remaining,0);
    assert.equal(h.events.length,events+1);const e=h.events.at(-1);
    assert.equal(e.type,'results');assert.equal(e.recheckedProfiles,true);
-   assert.equal(e.union.offers,2);assert.equal(e.union.hotels,2);
+   assert.equal(e.union.offers,only?1:2);assert.equal(e.union.hotels,only?1:2);
    assert.equal(e.excludedOfferCount,undefined);
-   assert.deepEqual(e.hotels.map(item=>item.id),[201,202]);
-   assert.deepEqual(e.hotels.map(item=>item.offers[0].total),[120000,120001]);
+   assert.deepEqual(e.hotels.map(item=>item.id),only?[202]:[201,202]);
+   assert.deepEqual(e.hotels.map(item=>item.offers[0].total),only?[120001]:[120000,120001]);
   }else assert.equal(h.events.length,events,'no replacement on stale, unavailable or failed recheck');
  }
  console.log('PASS explicit missing-profile recheck through canonical owner with no supplier replay');

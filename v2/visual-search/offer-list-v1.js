@@ -112,20 +112,22 @@ function offerRowEntry(listing,commonNote){
  const unconfirmed=o.provider==='anex'&&unconfirmedAnexQuote?.(o);
  const actionLabel=unconfirmed?'Подробнее':chosen||data?.scenario==='snapshot'?'Смотреть тур':offerActionLabel(o);
  const roomText=roomLabel(o),roomValue=roomText==='Номер уточняется'?'уточняется':roomText;
+ const meal=`<p>${icon('food')}${esc(displayMealLabel(o))}</p>`;
+ const room=currentInventory.roomFirst?`<p><strong>${esc(roomText)}</strong></p>`:`<p>${namesRoom(roomValue)?'':'<span class="card-room-label">Номер</span> '}${esc(roomValue)}</p>`;
  const status=retained?.note?` · ${esc(retained.note)}`:'';
  const operator=operatorLabel(o.operator);
  const flightDetails=()=>{
   const flight=flightLabel(o)?`<span class="flight-tag ${o.flight}">${flightLabel(o)}</span>`:'';
   const badge=operator?operatorBadge(operator):'';
   const fullNote=unconfirmed||(commonNote||retained?.note?'':offerMetaNote(o));
-  const note=currentInventory.mealSwitch&&fullNote==='Цена из текущего поиска · требует подтверждения'?'Цена требует проверки':fullNote;
+  const note=(currentInventory.mealSwitch||currentInventory.roomFirst)&&fullNote==='Цена из текущего поиска · требует подтверждения'?'Цена требует проверки':fullNote;
   return flight||badge||note?`<div class="offer-flight-details">${flight}${badge}${note?`<small>${esc(note)}</small>`:''}</div>`:'';
  };
  const priceText=()=>retained?.expired?'Требует проверки':listingPriceText(o,total);
  const shared=currentInventory.sharedStay;
  const badge=chosen?`<span class="offer-selected" role="status">✓ Выбран${status}</span>`:'';
  const dates=()=>shared?'':`<div class="offer-departure"><strong>${dateText(o.day)} → ${dateText(o.returnDay)} · ${nightsText(o.nights)}</strong>${badge}</div>`;
- return {offerKey:o.key,markup:`<article class="offer grouped-offer${shared?' shared-stay':''}${unconfirmed?' unconfirmed':''}${chosen?' is-selected':''}" data-offer-key="${esc(o.key)}" aria-label="${operator?esc(operator)+', ':''}${esc(roomText)}, ${dateText(o.day)}${chosen?', выбранный тур':''}">${dates()}<div class="offer-conditions">${shared?badge:''}<p>${icon('food')}${esc(displayMealLabel(o))}</p><p>${namesRoom(roomValue)?'':'<span class="card-room-label">Номер</span> '}${esc(roomValue)}</p></div>${flightDetails()}<div class="offer-price"><strong aria-label="${esc(priceText())}${retained?.expired?'':unknownInfantCharge(o)?' · доплата за младенца уточняется':' за всех туристов'}">${priceText()}</strong><button class="${unconfirmed||o.onlineCheckUnavailable?'secondary':'primary'}" data-action="offer" data-key="${esc(o.key)}" aria-label="${actionLabel}: ${esc(roomText)}, ${esc(displayMealLabel(o))}, ${dateText(o.day)}, ${operator?esc(operator)+', ':''}${priceText()}">${actionLabel} ${icon('arrow')}</button></div></article>`};
+ return {offerKey:o.key,markup:`<article class="offer grouped-offer${shared?' shared-stay':''}${unconfirmed?' unconfirmed':''}${chosen?' is-selected':''}" data-offer-key="${esc(o.key)}" aria-label="${operator?esc(operator)+', ':''}${esc(roomText)}, ${dateText(o.day)}${chosen?', выбранный тур':''}">${dates()}<div class="offer-conditions">${shared?badge:''}${currentInventory.roomFirst?room+meal:meal+room}</div>${flightDetails()}<div class="offer-price"><strong aria-label="${esc(priceText())}${retained?.expired?'':unknownInfantCharge(o)?' · доплата за младенца уточняется':' за всех туристов'}">${priceText()}</strong><button class="${unconfirmed||o.onlineCheckUnavailable?'secondary':'primary'}" data-action="offer" data-key="${esc(o.key)}" aria-label="${actionLabel}: ${esc(roomText)}, ${esc(displayMealLabel(o))}, ${dateText(o.day)}, ${operator?esc(operator)+', ':''}${priceText()}">${actionLabel} ${icon('arrow')}</button></div></article>`};
 }
 function namesRoom(label){return /(?:^|\s)номер(?=$|[\s,.(])/iu.test(label);}
 function renderOfferList(reset=false,inventory=offerListInventory(),reuseRows=false){
@@ -138,6 +140,9 @@ function renderOfferList(reset=false,inventory=offerListInventory(),reuseRows=fa
  inventory.sharedStay=all.length>1&&!!first?.day&&!!first.returnDay&&Number.isInteger(first.nights)&&first.nights>0
   &&all.every(o=>o.day===first.day&&o.returnDay===first.returnDay&&o.nights===first.nights
    &&o.search?.from===o.day&&o.search.to===o.day&&o.search.minNights===o.nights&&o.search.maxNights===o.nights);
+ // Compare rooms first only when the itinerary and meal match across every page.
+ inventory.roomFirst=inventory.sharedStay&&all.some(o=>o.provider==='anex'&&o.raw?.anexKind==='concrete')
+  &&all.every(o=>o.meal===first.meal)&&all.some(o=>o.room!==first.room);
  const stay=()=>inventory.sharedStay
   ?`${dateText(first.day)} → ${dateText(first.returnDay)} · ${nightsText(first.nights)}`
   :`${offerSearchContext()} · ${durationText()}`;
@@ -189,7 +194,7 @@ function mountOfferList({all}){
  return {renderOfferList:(reset,precomputed)=>{const inventory=offerListInventory(precomputed);
   if(!$('#offer-count'))mountOfferList(inventory);renderOfferList(reset,inventory);
   const party=inventory.all[0]?.adults===2&&inventory.all[0].ages?.length===0?'Цены за двоих':'Цены за всех';
-  const scope=inventory.mealSwitch?party+' · сборы уточняются при выборе':'Сборы уточняются при выборе';
+  const scope=inventory.mealSwitch||inventory.roomFirst?party+' · сборы уточняются при выборе':'Сборы уточняются при выборе';
   $('#offer-price-note').textContent=currentCommonNote||(inventory.all.some(o=>o.onlineCheckUnavailable)?'Цены за весь тур для всех туристов':inventory.all.every(needsRefresh)?'Цены и наличие требуют проверки':scope);
   return {hotel:inventory.h,offers:inventory.all};
  },renderMoreGroup,renderOfferGroup};

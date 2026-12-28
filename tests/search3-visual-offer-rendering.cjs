@@ -135,6 +135,17 @@ for(const [other,back,action] of [[false,false,'close-modal'],[true,false,'all-o
  const start=source.indexOf('function anexLegHTML('),end=source.indexOf('function openAnexPackageQuote(',start);
  assert(start>=0&&end>start);
  const leg=vm.runInNewContext(source.slice(start,end)+';anexLegHTML',{esc});
+ const notice=vm.runInNewContext(source.slice(start,end)+';anexAirportNotice',{esc});
+ const viaBeijing='Air China · CA 804 · 00:20 · 06:05 · Суварнабхуми Интернешнл · Дасин / Air China · CA 753 · 11:30 · 15:05 · Капитал · Шереметьево';
+ const changed=notice([{direction:'1',label:viaBeijing}]);
+ assert.match(changed,/anex-airport-change.*Обратно · смена аэропорта.*Дасин → Капитал/);
+ assert.doesNotMatch(changed,/трансфер|виза|багаж|час|доплат/i);
+ assert.match(notice([{label:viaBeijing.replace('Дасин','PEK').replace('Капитал','PKX')}]),/Туда · смена аэропорта/);
+ for(const label of [viaBeijing.replace('Дасин','Капитал'),viaBeijing.replace('Дасин','PEK'),viaBeijing.replace('00:20','—'),viaBeijing.split(' / ')[0]])
+  assert.equal(notice([{label}]),'');
+ const uncertain=notice([{label:viaBeijing.replace('Дасин','<Терминал 1>').replace('Капитал','Терминал 2')}]);
+ assert.match(uncertain,/проверьте стыковку.*&lt;Терминал 1&gt;/);
+ assert.doesNotMatch(uncertain,/смена аэропорта|<Терминал/);
  const via='AJet · VF 276 · 02:50 · 07:15 · Москва A · Стамбул / AJet · VF 255 · 23:55 · 01:35+1 · Стамбул · Шарм-эль-Шейх';
  const html=leg(via);
  assert.equal((html.match(/Пересадка/g)||[]).length,1);

@@ -2736,7 +2736,7 @@ details.application-review .chosen-trip{display:none}
 .application-dialog .anex-application-listing{grid-column:2;grid-row:1/span 2;align-self:end;min-width:0;text-align:right}
 .application-dialog .anex-application-listing>span,.application-dialog .anex-application-listing>strong{display:block;overflow-wrap:anywhere}
 .application-dialog .anex-application-listing>span{font-size:.875rem;line-height:1.35;color:var(--muted)}
-.application-dialog .anex-application-listing>strong{font-size:1.0625rem;line-height:1.25}
+.application-dialog .anex-application-listing>strong{font-size:.9375rem;line-height:1.35;color:var(--muted);font-weight:500}
 .application-dialog .anex-application-price>.footer-price-status,.application-dialog .anex-application-price>.anex-budget-warning{grid-column:1/-1}
 .anex-budget-warning>strong{color:inherit;font:inherit;font-weight:700;letter-spacing:normal;white-space:normal}
 .quote-price-change>.anex-budget-warning{font-size:inherit}
@@ -3305,11 +3305,15 @@ body.mobile-bottom-suspended .mobile-bottom:not(:has(:focus-visible)) {visibilit
 @media(max-width:760px){
  #search-form>#catalog-error [data-action="retry-catalog"]{width:100%;white-space:normal}
 }
-.flight-summary .anex-segment{display:grid;gap:3px;overflow-wrap:anywhere;font-size:.875rem;line-height:1.4;font-weight:500;color:var(--ink)}
-.flight-summary .anex-segment+.anex-segment{border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
-.flight-summary .anex-leg-note{font-size:.8125rem;line-height:1.4;color:var(--muted)}
-.flight-summary .anex-schedule{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px;color:var(--muted)}
-.flight-summary .anex-schedule b{color:var(--ink);font-size:1rem;font-variant-numeric:tabular-nums;white-space:nowrap}
+:is(.flight-summary,.summary-flight-details) .anex-segment{display:grid;gap:3px;overflow-wrap:anywhere;font-size:.875rem;line-height:1.4;font-weight:500;color:var(--ink)}
+:is(.flight-summary,.summary-flight-details) .anex-segment+.anex-segment{border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
+:is(.flight-summary,.summary-flight-details) .anex-leg-note{font-size:.8125rem;line-height:1.4;color:var(--muted)}
+:is(.flight-summary,.summary-flight-details) .anex-schedule{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px;color:var(--muted)}
+:is(.flight-summary,.summary-flight-details) .anex-schedule b{color:var(--ink);font-size:1rem;font-variant-numeric:tabular-nums;white-space:nowrap}
+.anex-connection-alert{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 10px;padding:8px 10px;border-radius:10px;background:#fff8eb;color:#694618;font-size:.875rem;line-height:1.4;overflow-wrap:anywhere;min-width:0}
+.anex-connection-alert>strong{font-size:inherit;color:inherit;font-weight:650}
+.application-choice>.anex-connection-alert{margin-top:10px}
+.anex-pair-option:has(.anex-connection-alert) .flight-option-caption{margin-bottom:0}
 .anex-comparison{cursor:default;padding-bottom:4px}
 .anex-comparison .flight-option-heading{cursor:pointer;min-width:0}
 .anex-comparison .flight-option-caption{margin-bottom:0}

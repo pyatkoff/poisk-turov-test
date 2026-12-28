@@ -975,10 +975,13 @@ function searchDeliveryIncomplete(response){
 }
 // A confirmed catalogue omission does not prevent local refinement of
 // the visible hotels. Failed, pending and partial deliveries still own retry.
-function canRefineAvailableHotels(response){
+function onlyProfileOmissions(response){
  if(response.hotelProfiles!=='unavailable'||response.exactRefresh||response.retryRead||
     !Number.isSafeInteger(response.excludedOfferCount)||response.excludedOfferCount<1)return false;
- return !searchDeliveryIncomplete({...response,hotelProfiles:undefined})&&hotels.some(h=>h.offers?.length);
+ return !searchDeliveryIncomplete({...response,hotelProfiles:undefined});
+}
+function canRefineAvailableHotels(response){
+ return onlyProfileOmissions(response)&&hotels.some(h=>h.offers?.length);
 }
 function emptyCalendarContext(){
  if(data.scenario!=='live'||!data.observationScopeSupported(state.search,state.filters))return '';
@@ -1006,6 +1009,18 @@ function emptyResultsHTML(){
   emptySuggestions=recoverySuggestions(model);
   const intro=emptySuggestions.length?recoveryIntro(emptySuggestions):'<p>Попробуйте убрать одно из выбранных условий.</p>';
   return `<div class="empty recovery-empty" role="status">${icon('search')}<h3>Среди доступных туров нет совпадений</h3>${intro}${recoveryHTML(emptySuggestions,'results')}<p class="empty-preserved">Даты и состав туристов сохранятся. Новый поиск не нужен.</p><div class="empty-actions"><button class="secondary" data-action="reset">Сбросить фильтры</button><button class="text-button" data-action="edit-search">Изменить поиск</button></div></div>`;
+ }
+ // If no card is available the compact notice is hidden. Reuse its
+ // catalogue-only action here, after the available-hotel filter recovery.
+ const check=onlyProfileOmissions(response)&&profileCheckControl(response,response.excludedOfferCount);
+ if(check){
+  emptySuggestions=[];
+  const one=response.excludedOfferCount===1;
+  const title=one?'Карточка отеля пока недоступна':'Карточки отелей пока недоступны';
+  const tally=(chips.length?'До применения фильтров':'В поиске')+' — '+offerCountText(response.excludedOfferCount)+'.';
+  const action=check.button||(!response.canContinue?'<button class="secondary" data-action="retry-search">Повторить поиск</button>':'');
+  const message=response.profileCheck==='unchanged'?'Проверили ещё раз. Можно изменить условия или вернуться позже.':check.feedback||'Даты, туристы и фильтры сохранены.';
+  return `<div class="empty recovery-empty" role="status">${icon('info')}<h3>${title}</h3><p>${tally} ${message}</p>${action}</div>`;
  }
  if(searchDeliveryIncomplete(response)){emptySuggestions=[];return `<div class="empty recovery-empty" role="status">${icon('search')}<h3>${response.pending?'Подбираем туры по вашим условиям':response.hotelProfiles==='unavailable'?'Данные части отелей недоступны':'Поиск пока не завершён'}</h3><p>${response.pending?'Предложения появятся здесь по мере загрузки.':response.hotelProfiles==='unavailable'?'Часть найденных туров пока нельзя показать.':'Отсутствие результатов пока не означает, что подходящих туров нет.'}</p><p class="empty-preserved">Даты, туристы и фильтры сохранены.</p>${response.pending?'':response.canContinue?`<button class="secondary" data-action="continue-search">${response.retryRead?'Проверить результат':'Продолжить поиск'}</button>`:'<button class="secondary" data-action="retry-search">Повторить поиск</button>'}</div>`;}
  const ids=destinationIds(model.filters);
@@ -3423,11 +3438,11 @@ function applicationRouteHTML(departure,resort,country){
 function applicationLayoutHTML(recap,contact,more){
  return `<div class="application-layout application-summary application-review-card"><div class="application-recap">${recap}</div><div class="application-contact">${contact}</div><div class="application-more">${more}</div></div>`;
 }
-function providerApplicationBodyHTML(receipt,flights,hotelId,breakdown=''){
+function providerApplicationBodyHTML(receipt,flights,hotelId,breakdown='',routeNotice=''){
  const selected=selectedOffer;
  const receiptDeparture=receipt.offerRef&&receipt.offerRef===selected?.raw?.offerRef?(selected.origin||selected.search?.origin):'';
- const recap=`<section class="application-choice" aria-label="Выбранный тур"><h3>${esc(receipt.hotel)}</h3>${applicationRouteHTML(receipt.departure||receiptDeparture,receipt.resort,receipt.country)}<section class="chosen-stay"><p class="chosen-trip"><strong>${rangeText(receipt.day,addDays(receipt.day,receipt.nights))} · ${nightsText(receipt.nights)}</strong><span>${guestsText(receipt)}${receipt.ages.length?' · '+esc(childAgesLabel(receipt.ages,true)):''}</span></p><dl class="saved-stay-summary"><div><dt>Номер</dt><dd>${esc(receipt.room)}</dd></div><div><dt>Питание</dt><dd>${esc(receipt.meal)}</dd></div>${operatorLabel(receipt.operator)?`<div><dt>Оператор</dt><dd>${esc(receipt.operator)}</dd></div>`:''}</dl></section></section>${breakdown}`;
- const more=`${Number.isSafeInteger(hotelId)&&hotelId>0?`<button class="secondary" data-action="all-offers" data-id="${hotelId}">Другие туры этого отеля</button>`:''}${flights?`<details class="summary-flight-details" ${innerWidth>760?'open':''}><summary><span class="selected-flight-summary"><strong>${receipt.flights.length?'Выбранные рейсы':'Перелёт'}</strong>${receipt.flights.map(f=>`<span class="selected-flight-line"><strong>${f.direction==='0'?'Туда':f.direction==='1'?'Обратно':'Рейс'}</strong> · ${esc(f.name||'Название не указано поставщиком')}</span>`).join('')}</span></summary>${flights}</details>`:'<p class="saved-flight-fallback">Рейс уточнит менеджер.</p>'}${receipt.finalPriceVerified?'':'<p class="tour-selection-hint">Расчётная стоимость требует подтверждения оператором.</p>'}`;
+ const recap=`<section class="application-choice" aria-label="Выбранный тур"><h3>${esc(receipt.hotel)}</h3>${applicationRouteHTML(receipt.departure||receiptDeparture,receipt.resort,receipt.country)}<section class="chosen-stay"><p class="chosen-trip"><strong>${rangeText(receipt.day,addDays(receipt.day,receipt.nights))} · ${nightsText(receipt.nights)}</strong><span>${guestsText(receipt)}${receipt.ages.length?' · '+esc(childAgesLabel(receipt.ages,true)):''}</span></p><dl class="saved-stay-summary"><div><dt>Номер</dt><dd>${esc(receipt.room)}</dd></div><div><dt>Питание</dt><dd>${esc(receipt.meal)}</dd></div>${operatorLabel(receipt.operator)?`<div><dt>Оператор</dt><dd>${esc(receipt.operator)}</dd></div>`:''}</dl></section>${routeNotice}</section>${breakdown}`;
+ const more=`${Number.isSafeInteger(hotelId)&&hotelId>0?`<button class="secondary" data-action="all-offers" data-id="${hotelId}">Другие туры этого отеля</button>`:''}${flights?`<details class="summary-flight-details" ${innerWidth>760?'open':''}><summary><span class="selected-flight-summary"><strong>${receipt.flights.length?'Выбранные рейсы':'Перелёт'}</strong>${routeNotice?'':receipt.flights.map(f=>`<span class="selected-flight-line"><strong>${f.direction==='0'?'Туда':f.direction==='1'?'Обратно':'Рейс'}</strong> · ${esc(f.name||'Название не указано поставщиком')}</span>`).join('')}</span></summary>${flights}</details>`:'<p class="saved-flight-fallback">Рейс уточнит менеджер.</p>'}${receipt.finalPriceVerified?'':'<p class="tour-selection-hint">Расчётная стоимость требует подтверждения оператором.</p>'}`;
  return `${selectionStepsHTML(2,{flightDeferred:!receipt.flights.length,contactLabel:window.V2_CONFIG?.search3ContactMode==='messenger-only'||messengerAvailable(receipt)?'Связь':null})}${applicationLayoutHTML(recap,messengerContactHTML(receipt),more)}`;
 }
 function providerApplicationFooterHTML(receipt,listingPrice=null,budgetWarning=''){
@@ -3938,7 +3953,7 @@ function openAnexApplicationPreview(){
  if(receipt.finalPriceVerified===true){
   if(receipt.expiresAt*1000<=Date.now()){openAnexPackageQuote(selectedOffer,view.result);return;}
   window.AnyTourPublicAnalyticsV1?.provider(receipt);
-  showModal('anex-application',contactOnly?'Связь по туру':messengerAvailable(receipt)?'Связь по выбранному туру':'Заявка на тур',contactOnly||messengerAvailable(receipt)?'ВЫБРАННЫЙ ТУР':'ПРОВЕРКА БЕЗ ОТПРАВКИ',providerApplicationBodyHTML(receipt,receipt.flights.map(f=>`<p><strong>${f.direction==='0'?'Туда':'Обратно'}</strong><br>${esc(f.name)}</p>`).join(''),selectedTourHotel(selectedOffer)?.id),true);
+  showModal('anex-application',contactOnly?'Связь по туру':messengerAvailable(receipt)?'Связь по выбранному туру':'Заявка на тур',contactOnly||messengerAvailable(receipt)?'ВЫБРАННЫЙ ТУР':'ПРОВЕРКА БЕЗ ОТПРАВКИ',providerApplicationBodyHTML(receipt,receipt.flights.map(f=>`<p><strong>${f.direction==='0'?'Туда':'Обратно'}</strong><br>${anexLegHTML(f.name)}</p>`).join(''),selectedTourHotel(selectedOffer)?.id,'',anexAirportNotice(receipt.flights.map(f=>({direction:f.direction,label:f.name})))),true);
   $('#modal').classList.add('application-dialog');$('#modal-footer').hidden=false;$('#modal-footer').innerHTML=providerApplicationFooterHTML(receipt,selectedOffer?.total,anexBudgetWarningHTML(receipt.price));
   if(!contactOnly)window.AnyTourPrototypeLead.bindProviderApplication(receipt);bindMessenger();return;
  }
@@ -3981,6 +3996,29 @@ function anexSegments(label){
  const time=/^(?:[01]\d|2[0-3]):[0-5]\d(?:\+\d+)?$/;
  return segments.every(fields=>fields.length===6&&fields.every(Boolean)&&time.test(fields[2])&&time.test(fields[3]))?segments:null;
 }
+function anexAirportNotice(legs){
+ // A terminal suffix or a spelling change alone is not evidence of an
+ // airport transfer. Preserve the supplied labels and never infer timing.
+ const airport=value=>{
+  const label=value.trim().replace(/\s+/g,' ').toUpperCase();
+  if(/^(?:ПЕКИН,? )?(?:ДАСИН|DAXING|PKX)$/.test(label))return 'PKX';
+  if(/^(?:ПЕКИН,? )?(?:КАПИТАЛ|ШОУДУ|CAPITAL|PEK)$/.test(label))return 'PEK';
+  return '';
+ };
+ return legs.map((leg,i)=>{
+  const route=anexSegments(leg.label);
+  if(!route||route.length<2)return '';
+  return route.slice(1).map((next,n)=>{
+   const previous=route[n],arrival=previous[5].trim(),departure=next[4].trim();
+   if(!arrival||!departure||arrival.toLowerCase()===departure.toLowerCase())return '';
+   const a=airport(arrival),b=airport(departure);
+   if(a&&a===b)return '';
+   const change=!!(a&&b);
+   const direction=leg.direction==='0'?'Туда':leg.direction==='1'?'Обратно':i?'Обратно':'Туда';
+   return `<span class="anex-connection-alert${change?' anex-airport-change':''}"><strong>${direction} · ${change?'смена аэропорта':'проверьте стыковку'}</strong><span>${esc(arrival)} → ${esc(departure)}</span></span>`;
+  }).join('');
+ }).join('');
+}
 function anexConnection(segments,index){
  const previous=segments[index-1],next=segments[index],code=value=>value.replace(/\s+/g,'').toUpperCase();
  return previous&&previous[5]===next[4]&&/[1-9]/.test(previous[1])&&/[1-9]/.test(next[1])&&code(previous[1])!==code(next[1]);
@@ -4015,7 +4053,7 @@ function anexPairBriefs(choices){
 }
 function anexPairRowHTML(c,i,{brief,expanded,checked,disabled,priceHTML}){
  const route=c.legs.map((leg,n)=>`<span class="anex-package-leg"><strong>${n?'Обратно':'Туда'}</strong><small class="flight-option-leg">${anexLegHTML(leg.label)}</small></span>`).join('');
- const heading=`<input type="radio" name="anex-package-choice" value="${esc(c.choiceRef)}" ${checked?'checked':''} ${disabled?'disabled':''}><span><span class="flight-option-caption"><strong>Вариант ${i+1}</strong><em class="flight-option-selected">Выбрано</em></span>${brief?`<span class="anex-route-overview">${brief}</span>`:route}${priceHTML?`<small class="flight-option-price">${priceHTML}</small>`:''}</span>`;
+ const heading=`<input type="radio" name="anex-package-choice" value="${esc(c.choiceRef)}" ${checked?'checked':''} ${disabled?'disabled':''}><span><span class="flight-option-caption"><strong>Вариант ${i+1}</strong><em class="flight-option-selected">Выбрано</em></span>${anexAirportNotice(c.legs)}${brief?`<span class="anex-route-overview">${brief}</span>`:route}${priceHTML?`<small class="flight-option-price">${priceHTML}</small>`:''}</span>`;
  if(!brief)return `<label class="flight-option anex-pair-option"><div class="flight-option-heading">${heading}</div></label>`;
  return `<div class="flight-option anex-pair-option anex-comparison"><label class="flight-option-heading">${heading}</label><details class="anex-route-details" ${expanded?'open':''}><summary>Все рейсы маршрута</summary>${route}</details></div>`;
 }
@@ -4097,17 +4135,21 @@ function openAnexPackageQuote(o,result,error='',pending=false){
  const alternatives=recovery
   ?`<button type="button" class="primary anex-alternatives" data-action="all-offers" data-id="${h.id}" data-scope="${recovery}">${recovery==='other'?'Туры других операторов':'Другие туры в этом отеле'}</button>`:'';
  const route=failedPair?choices[0]:verified&&!view?.editing?result.choice:null;
- const flights=(recoverToResults?flightStatus:'')+(route?route.legs.map((leg,i)=>`<p><strong>${i?'Обратно':'Туда'}</strong><br>${anexLegHTML(leg.label)}</p>`).join('')
+ const flights=(recoverToResults?flightStatus:'')+(route?anexAirportNotice(route.legs)+route.legs.map((leg,i)=>`<p><strong>${i?'Обратно':'Туда'}</strong><br>${anexLegHTML(leg.label)}</p>`).join('')
    :choices.length?`${pending||error?'':`<p id="anex-flight-price-status">${esc(priceHint)}</p>`}<fieldset class="flight-options anex-package-options"><legend>Перелёт туда и обратно</legend>${rows.slice(0,3).join('')}${additional}</fieldset>`:'')
    +(recoverToResults||checkingPair?'':flightStatus);
  const content=providerTourBodyHTML(o,h,flights,price,choices.length>0,anexBudgetWarningHTML(price));
  showModal('anex-quote',verified?'Цена тура подтверждена':'Перелёт и цена тура','ANEX · АКТУАЛИЗАЦИЯ',content,true);
  $('#modal').classList.add('tour-dialog');const footer=$('#modal-footer');footer.hidden=false;
+ const calculateButton=`<button class="primary" data-action="anex-package-calculate" ${pending?'disabled':''}>Уточнить цену с этими рейсами</button>`;
  const backToOffers=`<button class="secondary" data-action="all-offers" data-id="${h.id}">К вариантам</button>`;
  if(waitingForFlights){
   footer.innerHTML=backToOffers;
  }else if(checkingPair){
   footer.innerHTML='<button class="primary" data-action="anex-package-calculate" disabled><span id="anex-package-status" role="status">Уточняем полную цену тура…</span></button>';
+ }else if(canCalculate&&!exhausted&&!pending&&!error&&!verified){
+  // Choosing a pair does not mean a calculation is already in progress.
+  footer.innerHTML=calculateButton;
  }else if(recoverToResults){
   const returnAction=`<button class="${alternatives?'secondary':'primary'}" data-action="return-to-results">К результатам поиска</button>`;
   const actions=alternatives?`<div class="anex-recovery-actions">${alternatives}${returnAction}</div>`:returnAction;
@@ -4116,7 +4158,7 @@ function openAnexPackageQuote(o,result,error='',pending=false){
    ?offerDetailFooterHTML({total:null,pricePending:true},actions,status)
    :`<div class="footer-total"><span>${priceLabel}</span><strong>${money(o.total)}</strong>${choices.length?'<small>Не удалось подтвердить полную цену тура.</small>':''}</div>${actions}`;
  }else{
-  footer.innerHTML=offerDetailFooterHTML({total:price,pricePending:price===null},verified?(repricing&&!view?.editing&&result.choices?.length>1?'<button class="secondary" data-action="edit-anex-flights">Изменить рейсы</button>':'')+`<button class="primary" data-action="anex-application-preview">${contactActionLabel(messengerAvailable(anexApplicationDraft)?'Продолжить':'К заявке')}</button>`:canCalculate&&!exhausted?`<button class="primary" data-action="anex-package-calculate" ${pending?'disabled':''}>Уточнить цену с этими рейсами</button>`:backToOffers,status);
+  footer.innerHTML=offerDetailFooterHTML({total:price,pricePending:price===null},verified?(repricing&&!view?.editing&&result.choices?.length>1?'<button class="secondary" data-action="edit-anex-flights">Изменить рейсы</button>':'')+`<button class="primary" data-action="anex-application-preview">${contactActionLabel(messengerAvailable(anexApplicationDraft)?'Продолжить':'К заявке')}</button>`:canCalculate&&!exhausted?calculateButton:backToOffers,status);
  }
  if(choices.length){$('#modal').classList.add('tour-flight-editing');syncDestinationViewport();}
  if(samePicker&&(repricing?view?.editing:pending||error)){
@@ -4508,12 +4550,23 @@ function terminalizeSearchForVerification(reason='verification'){
  searchResponse.pending=false;searchResponse.hotelProfiles=undefined;delete searchResponse.excludedOfferCount;searchResponse.canContinue=false;searchResponse.retryRead=false;searchResponse.phase='cancelled';searchResponse.stopReason=reason;
 }
 function stopSearch(){clearSearchTimers();terminalizeSearchForVerification('user');renderResults({keepFilters:true});}
+function profileCheckControl(r,count){
+ if(!count||!data.live||(!r.profileCheck&&!data.canRecheckMissingHotels?.()))return null;
+ const check=r.profileCheck;
+ const feedback=check==='failed'?'Не удалось проверить данные. Найденные туры сохранены.'
+  :check==='unchanged'?'Проверили ещё раз. Данные пока недоступны.'
+  :check==='updated'?'Часть карточек восстановлена.':null;
+ const button=feedback?'':`<button class="secondary" data-action="recheck-hotels" ${check?'disabled aria-busy="true"':''}>${check?'Проверяем данные…':'Проверить данные '+(count===1?'отеля':'отелей')}</button>`;
+ return {feedback,button};
+}
 async function recheckHotelCards(){
  const r=searchResponse;
- if(!data.live||r.pending||r.phase!=='complete'||r.profileCheck||r.exactRefresh||r.coverageGap
-  ||r.hotelProfiles!=='unavailable'||!(r.excludedOfferCount>0)||!data.canRecheckMissingHotels?.())return;
+ if(!data.live||r.profileCheck||!onlyProfileOmissions(r)||!data.canRecheckMissingHotels?.())return;
  r.profileCheck='loading';
- const redraw=()=>renderSearchStatus(renderedResultItems,renderedSearchStatus?.total||0);
+ const redraw=()=>{
+  if(!searchEditSession&&!renderedResultItems.length&&renderedSearchStatus?.response===r)renderResultCards(renderedResultItems);
+  renderSearchStatus(renderedResultItems,renderedSearchStatus?.total||0);
+ };
  redraw();
  let outcome;
  try{outcome=await data.recheckMissingHotels();}catch{outcome={status:'failed'};}
@@ -4572,13 +4625,10 @@ function renderSearchStatus(items,total){
    {id:'',markup:`<summary>${icon('info')}<strong>${progressive?'Туры найдены, поиск продолжается':esc(title)}</strong><span>${excluded?'Почему?':'Подробнее'}</span></summary>`},
    {id:'',markup:`<p>${esc(message)}</p>`}
   ];
-  if(excluded&&data.live&&(r.profileCheck||data.canRecheckMissingHotels?.())){
-   const check=r.profileCheck;
-   const feedback=check==='failed'?'Не удалось проверить данные. Найденные туры сохранены.'
-    :check==='unchanged'?'Проверили ещё раз. Данные пока недоступны.'
-    :check==='updated'?'Часть карточек восстановлена.':null;
-   if(feedback)entries[1]={id:'',markup:`<p role="status">${feedback}</p>`};
-   else entries.push({id:'',markup:`<div class="search-status-actions"><button class="secondary" data-action="recheck-hotels" ${check?'disabled aria-busy="true"':''}>${check?'Проверяем данные…':'Проверить данные '+(excluded===1?'отеля':'отелей')}</button></div>`});
+  const check=profileCheckControl(r,excluded);
+  if(check){
+   if(check.feedback)entries[1]={id:'',markup:`<p role="status">${check.feedback}</p>`};
+   else entries.push({id:'',markup:`<div class="search-status-actions">${check.button}</div>`});
   }else if(!excluded||continueAction){
    const edit='<button class="text-button" data-action="edit-search">Изменить поиск</button>';
    entries.push({id:'',markup:`<div class="search-status-actions">${resultLimit?edit+action:action+edit}</div>`});
