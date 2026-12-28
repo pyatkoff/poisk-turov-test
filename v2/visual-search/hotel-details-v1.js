@@ -223,7 +223,7 @@ function roomOfferDescription(o,price){
 function roomOfferPrice(listing){
  const current=context.selectedOffer,listingNote=cardPriceNote(listing);
  const price={total:listing.total,note:listingNote,pending:!!listing.pricePending};
- const unconfirmed=context.unconfirmedAnexQuote?.(listing);
+ const unconfirmed=context.unconfirmedOfferQuote?.(listing);
  if(unconfirmed)return {...price,note:unconfirmed,unconfirmed:true};
  if(listing.onlineCheckUnavailable||!current||current.key!==listing.key||current.raw!==listing.raw||!sameSelectedTourConditions(listing,current)||
   (current.quoteListingTotal||current.total)!==listing.total)return price;

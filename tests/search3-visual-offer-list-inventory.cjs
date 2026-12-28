@@ -232,7 +232,9 @@ function render(code,all,view,shortlist=false,reset=false,mount=false,precompute
  const expanded=rows.map((o,i)=>({...o,adults:2,ages:[],provider:'anex',raw:{anexKind:'concrete'},
   meal:'BB',room:i===5?'Junior Suite':'Deluxe',note:i===5?'other':'Цена из текущего поиска · требует подтверждения'}));
  const compare=read(expanded),firstPage=compare.get('#all-offers-list').html;
- assert.match(firstPage,/<strong>Deluxe<\/strong><\/p><p>.*BB/);
+ assert.match(firstPage,/<strong>Deluxe<\/strong>/);
+ assert.doesNotMatch(firstPage,/>BB<|✓ Выбран/);
+ assert.match(compare.get('.offer-list-context p').text,/ · BB$/);
  assert.match(firstPage,/Цена требует проверки/);
  assert.match(compare.get('#offer-price-note').text,/^Цены за двоих/);
  assert.doesNotMatch(read(expanded.map((o,i)=>i===5?{...o,meal:'AI'}:o)).get('#all-offers-list').html,/<strong>Deluxe/);
@@ -250,7 +252,9 @@ function render(code,all,view,shortlist=false,reset=false,mount=false,precompute
  for(const patch of [{meal:'Питание уточняется'},{meal:'Завтраки'},{nights:8}]){
   assert(plans(mixedPlans.map((o,i)=>i===23?{...o,...patch}:o)).hidden);
  }
- assert(plans(mixedPlans.map(o=>({...o,raw:{}}))).hidden);
+ const initialPlans=mixedPlans.map(o=>({...o,raw:{}}));
+ assert.match(plans(initialPlans).html,/Всё включено <span>3<\/span>/);
+ assert(plans(initialPlans.map(o=>({...o,search:{...o.search,to:'2027-02-08'}}))).hidden);
  const shared=read(rows),markup=shared.get('#all-offers-list').html;
  assert.match(shared.get('.offer-list-context p').text,/2027-02-06 → 2027-02-13 · 7/);
  assert.equal((markup.match(/class="offer grouped-offer shared-stay/g)||[]).length,4);
@@ -304,13 +308,30 @@ function render(code,all,view,shortlist=false,reset=false,mount=false,precompute
  const other={...refused,key:'other',operator:'Библио-Глобус',provider:'tourvisor',total:124625};
  const rows=[refused,group,alternative,other];
  const show=(items,selectedOffer=refused)=>render(source,items,{...baseView(),id:1},false,false,true,undefined,
-  {selectedOffer,unconfirmedAnexQuote:o=>o===refused?'ANEX не подтвердил цену':''}).snapshot.dom.find(([id])=>id==='#all-offers-list')[1].html;
+  {selectedOffer,unconfirmedOfferQuote:o=>o===refused?'ANEX не подтвердил цену':''}).snapshot.dom.find(([id])=>id==='#all-offers-list')[1].html;
  assert.match(show(rows),/data-action="other-operator" data-key="other"/);
  assert.match(show(rows),/>от 107904<\/strong>/);
  assert.doesNotMatch(show(rows),/>от (106159|108000|124625)</);
  assert.doesNotMatch(show(rows,null),/other-operator/);
  assert.doesNotMatch(show(rows.slice(0,3)),/other-operator/);
  assert.doesNotMatch(show([refused,other]),/other-operator/);
+}
+// Jomtien, first results: identical meals, an unresolved flight, and another
+// room that can still be selected. Keep both supplier totals intact.
+{
+ const one={...offer(0),adults:2,ages:[],provider:'tourvisor',hotelId:1,room:'deluxe room',operator:'Библио-Глобус',meal:'Завтраки',raw:{},total:216997,
+  day:'2027-02-18',returnDay:'2027-02-25',nights:7,search:{from:'2027-02-18',to:'2027-02-18',minNights:7,maxNights:7}};
+ const two={...one,key:'junior',raw:{},room:'junior suite',total:224271};
+ const result=render(source,[one,two],{...baseView(),id:1},false,false,true,undefined,{
+  selectedOffer:{...one,quoteErrorTerminal:true,flightCheckFailed:true},sameSelectedTourConditions:()=>true,
+  unconfirmedOfferQuote:o=>o===one?'Рейсы не подтверждены':''
+ });
+ const dom=new Map(result.snapshot.dom),markup=dom.get('#all-offers-list').html;
+ assert.match(dom.get('.offer-list-context p').text,/Завтраки$/);
+ assert.match(markup,/unconfirmed.*Рейсы не подтверждены.*216997.*Подробнее/);
+ assert.match(markup,/junior suite.*224271/);
+ assert.doesNotMatch(markup,/✓ Выбран|is-selected|Смотреть тур/);
+ assert.equal((markup.match(/class="secondary"/g)||[]).length,1);
 }
 // Equal visible conditions do not establish which service costs extra.
 // Preserve each exact offer and its full price without implying a surcharge.

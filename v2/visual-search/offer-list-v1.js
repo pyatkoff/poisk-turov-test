@@ -2,13 +2,13 @@
 (function(){
 'use strict';
 function create(context){
- const {$,$$,selectedOffer,sameSelectedTourConditions,retainedSelectionPrice,unconfirmedAnexQuote,data,appendGeneratedRoots,byId,cardPriceNote,unknownInfantCharge,dateText,durationText,mealLabel,displayMealLabel=mealLabel,esc,flightLabel,guestsText,hotelOffers,hotels,icon,innerWidth,mealNames,money,listingPriceText,needsRefresh,nightsText,offerActionLabel,offerCountText,offerGroupKey,offerMetaNote,offerRefinementFields,offerSearchContext,offerView,operatorLabel=name=>name,operatorBadge,paintGeneratedRoots,rangeText,rememberUIRoute,roomLabel=o=>o.room||'Номер уточняется',sharedOfferNote,selectionStepsHTML}=context;
+ const {$,$$,selectedOffer,sameSelectedTourConditions,retainedSelectionPrice,unconfirmedOfferQuote,data,appendGeneratedRoots,byId,cardPriceNote,unknownInfantCharge,dateText,durationText,mealLabel,displayMealLabel=mealLabel,esc,flightLabel,guestsText,hotelOffers,hotels,icon,innerWidth,mealNames,money,listingPriceText,needsRefresh,nightsText,offerActionLabel,offerCountText,offerGroupKey,offerMetaNote,offerRefinementFields,offerSearchContext,offerView,operatorLabel=name=>name,operatorBadge,paintGeneratedRoots,rangeText,rememberUIRoute,roomLabel=o=>o.room||'Номер уточняется',sharedOfferNote,selectionStepsHTML}=context;
 const offerRefinementLabels={departure:'Дата',flight:'Перелёт',room:'Номер',meal:'Питание'};
 const offerRefinementAny={departure:'Любая дата',flight:'Любой перелёт',room:'Любой номер',meal:'Любое питание'};
 let currentRefinementInventory;
 let currentInventory,currentCommonNote='',currentRowEntries=new Map();
 function offerRefinementLabel(field,value){return field==='departure'?dateText(value):field==='flight'?flightLabel({flight:value}):field==='meal'?displayMealLabel({meal:value}):field==='room'?roomLabel({room:value}):value;}
-// For a two-meal expansion the comparison belongs next to the rooms.
+// For two meal plans on the same itinerary the comparison belongs next to the rooms.
 // Both controls use the same local refinement and intersect the other filters.
 function renderOfferMealChoices(all){
  const node=$('#offer-meal-choices'),{values,counts}=currentRefinementInventory.get('meal');
@@ -16,7 +16,7 @@ function renderOfferMealChoices(all){
  // This is a list filter only. It never implies an upgrade of the same tour.
  const show=values.length===2&&values.every(value=>value&&!/уточняется/i.test(offerRefinementLabel('meal',value)))
   &&offerRefinementLabel('meal',values[0])!==offerRefinementLabel('meal',values[1])
-  &&(!offerView.meal||values.includes(offerView.meal))&&(currentInventory.expandedStay||all.some(row=>row.alternativeMeal));
+  &&(!offerView.meal||values.includes(offerView.meal))&&(currentInventory.sharedStay||all.some(row=>row.alternativeMeal));
  node.hidden=!show;
  node.innerHTML=show?['',...values].map(value=>{
   const label=value?offerRefinementLabel('meal',value):'Все',count=counts.get(value)||0;
@@ -108,17 +108,17 @@ function offerGroupScope(offers){
 function offerRowEntry(listing,commonNote){
  const active=!listing.onlineCheckUnavailable&&selectedOffer?.key===listing.key;
  const retained=active?retainedSelectionPrice(listing):null;
- const chosen=!!retained||(active&&listing.raw===selectedOffer.raw&&(listing.cached||!['anex','andromeda'].includes(listing.provider))
+ const unconfirmed=unconfirmedOfferQuote?.(listing);
+ const chosen=!unconfirmed&&(!!retained||(active&&listing.raw===selectedOffer.raw&&(listing.cached||!['anex','andromeda'].includes(listing.provider))
   &&sameSelectedTourConditions(listing,selectedOffer)&&(selectedOffer.quoteListingTotal||selectedOffer.total)===listing.total
-  &&!selectedOffer.loading&&!selectedOffer.flightsLoading&&!selectedOffer.pricePending);
+  &&!selectedOffer.loading&&!selectedOffer.flightsLoading&&!selectedOffer.pricePending));
  const o=chosen&&!retained?selectedOffer:listing,total=retained?.total??o.total;
- const unconfirmed=o.provider==='anex'&&unconfirmedAnexQuote?.(o);
- const actionLabel=unconfirmed?'Подробнее':chosen||data?.scenario==='snapshot'?'Смотреть тур':offerActionLabel(o);
+ const actionLabel=unconfirmed?'Подробнее':chosen||data?.scenario==='snapshot'?'Смотреть тур':o.provider==='anex'&&o.raw?.anexKind==='group_minimum'&&!o.onlineCheckUnavailable&&!o.cached?'Условия тура':offerActionLabel(o);
  const roomText=roomLabel(o),roomValue=roomText==='Номер уточняется'?'уточняется':roomText;
  const conditions=()=>{
   const meal=`<p>${icon('food')}${esc(displayMealLabel(o))}</p>`;
   const room=currentInventory.roomFirst?`<p><strong>${esc(roomText)}</strong></p>`:`<p>${namesRoom(roomValue)?'':'<span class="card-room-label">Номер</span> '}${esc(roomValue)}</p>`;
-  return currentInventory.roomFirst?room+meal:meal+room;
+  return currentInventory.commonMeal?room:currentInventory.roomFirst?room+meal:meal+room;
  };
  const status=retained?.note?` · ${esc(retained.note)}`:'';
  const operator=operatorLabel(o.operator);
@@ -147,8 +147,9 @@ function renderOfferList(reset=false,inventory=offerListInventory(),reuseRows=fa
   &&all.every(o=>o.day===first.day&&o.returnDay===first.returnDay&&o.nights===first.nights
    &&o.search?.from===o.day&&o.search.to===o.day&&o.search.minNights===o.nights&&o.search.maxNights===o.nights);
  // Compare rooms first only when the itinerary and meal match across every page.
- inventory.expandedStay=inventory.sharedStay&&all.some(o=>o.provider==='anex'&&o.raw?.anexKind==='concrete');
- inventory.roomFirst=inventory.expandedStay&&all.every(o=>o.meal===first.meal)&&all.some(o=>o.room!==first.room);
+ inventory.roomFirst=inventory.sharedStay&&!!first.meal&&all.every(o=>o.meal===first.meal)&&all.some(o=>o.room!==first.room);
+ const meal=inventory.roomFirst?displayMealLabel(first):'';
+ inventory.commonMeal=meal&&!/уточняется/i.test(meal)&&all.every(o=>displayMealLabel(o)===meal)?meal:'';
  const stay=()=>inventory.sharedStay
   ?`${dateText(first.day)} → ${dateText(first.returnDay)} · ${nightsText(first.nights)}`
   :`${offerSearchContext()} · ${durationText()}`;
@@ -164,7 +165,7 @@ function renderOfferList(reset=false,inventory=offerListInventory(),reuseRows=fa
  for(const name of ['departure','flight','room','meal','sort'])$('#offer-'+name).value=offerView[name];
  $('#offer-sort-label').hidden=new Set(filtered.map(o=>o.day)).size<2;
  const mealName=mealNames[offerView.meal];
- $('.offer-departure-filter').hidden=false;const localCount=['departure','flight','room','meal'].filter(k=>offerView[k]).length;$('.offer-reset').hidden=localCount+(offerView.withoutAnex?1:0)<2||!filtered.length;$('#offer-local-filter-count').textContent=localCount?'('+localCount+')':'';$('#offer-filter-summary').textContent=[offerView.departure?dateText(offerView.departure):'',offerView.flight?flightLabel({flight:offerView.flight}):'',offerView.room?roomLabel({room:offerView.room}):'',offerView.meal?displayMealLabel({meal:typeof mealName==='string'?mealName:offerView.meal}):''].filter(Boolean).join(' · ')||'Дата, перелёт, номер и питание';$('.offer-list-context p').textContent=`${stay()} · ${guestsText()}`;
+ $('.offer-departure-filter').hidden=false;const localCount=['departure','flight','room','meal'].filter(k=>offerView[k]).length;$('.offer-reset').hidden=localCount+(offerView.withoutAnex?1:0)<2||!filtered.length;$('#offer-local-filter-count').textContent=localCount?'('+localCount+')':'';$('#offer-filter-summary').textContent=[offerView.departure?dateText(offerView.departure):'',offerView.flight?flightLabel({flight:offerView.flight}):'',offerView.room?roomLabel({room:offerView.room}):'',offerView.meal?displayMealLabel({meal:typeof mealName==='string'?mealName:offerView.meal}):''].filter(Boolean).join(' · ')||'Дата, перелёт, номер и питание';$('.offer-list-context p').textContent=`${stay()} · ${guestsText()}${inventory.commonMeal?' · '+inventory.commonMeal:''}`;
  renderOfferRefinements(all);
  $('#modal-footer').hidden=true;$('#modal-footer').innerHTML='';rememberUIRoute();
  $('#offer-count').textContent=offerCountText(filtered.length);
@@ -182,7 +183,7 @@ function renderOfferList(reset=false,inventory=offerListInventory(),reuseRows=fa
  const page=sorted.slice(0,visible);
  const entries=page.map(o=>{let entry=currentRowEntries.get(o.key);if(!entry){entry=offerRowEntry(o,commonNote);currentRowEntries.set(o.key,entry);}return entry;});
  if(visible<sorted.length&&nextGroup)entries.push({offerKey:'more-'+nextGroup,markup:`<button class="text-button group-more" data-action="group-more" data-value="${esc(nextGroup)}">Показать ещё ${offerCountText(Math.min(8,sorted.length-visible))} ${icon('arrow')}</button>`});
- if(!offerView.withoutAnex&&selectedOffer?.provider==='anex'&&selectedOffer.hotelId===offerView.id&&unconfirmedAnexQuote?.(selectedOffer)){
+ if(!offerView.withoutAnex&&selectedOffer?.provider==='anex'&&selectedOffer.hotelId===offerView.id&&unconfirmedOfferQuote?.(selectedOffer)){
   const current=operatorLabel(selectedOffer.operator);
   const target=current&&page.findIndex(item=>{
    const name=operatorLabel(item.operator);
@@ -195,7 +196,7 @@ function renderOfferList(reset=false,inventory=offerListInventory(),reuseRows=fa
 function renderMoreGroup(key,shown,remove){const group=currentInventory?.groups.find(group=>group.key===key);if(!group||shown<0||shown>group.offers.length)return false;renderOfferList(false,currentInventory,true);rememberUIRoute();return true;}
 function renderOfferGroup(){return false;}
 function mountOfferList({all}){
- $('#modal-body').innerHTML=`${all.some(o=>!o.onlineCheckUnavailable&&!needsRefresh(o))?selectionStepsHTML(0):''}<div class="offer-list-context"><p></p><span>${icon('info')} <span id="offer-price-note"></span></span></div><details class="offer-filter-disclosure"><summary><span>Уточнить варианты <span id="offer-local-filter-count"></span></span><small class="sr-only" id="offer-filter-summary"></small></summary><div class="offer-controls"><label class="offer-departure-filter">Дата вылета<select id="offer-departure"><option value="">Все даты</option></select></label><label>Перелёт<select id="offer-flight"><option value="">Любой</option></select></label><label>Номер<select id="offer-room"><option value="">Любой</option></select></label><label>Питание<select id="offer-meal"><option value="">Любое</option></select></label></div></details><div id="offer-local-selected" class="offer-local-selected" aria-label="Условия выбора тура" hidden></div><div class="offer-list-toolbar"><span id="offer-count" aria-live="polite" tabindex="-1"></span><label id="offer-sort-label"><span class="sr-only">Сортировать туры</span><select id="offer-sort"><option value="price">Сначала дешевле</option><option value="date">По дате вылета</option></select></label></div><div id="offer-meal-choices" role="group" aria-label="Питание" hidden></div><button class="text-button offer-reset" data-action="reset-offer-filters" hidden>Сбросить фильтры туров</button><div id="all-offers-list"></div>`;
+ $('#modal-body').innerHTML=`${all.some(o=>!o.onlineCheckUnavailable&&!needsRefresh(o))?selectionStepsHTML(0):''}<div class="offer-list-context"><p></p><span>${icon('info')} <span id="offer-price-note"></span></span></div><details class="offer-filter-disclosure"><summary><span>Фильтры туров <span id="offer-local-filter-count"></span></span><small class="sr-only" id="offer-filter-summary"></small></summary><div class="offer-controls"><label class="offer-departure-filter">Дата вылета<select id="offer-departure"><option value="">Все даты</option></select></label><label>Перелёт<select id="offer-flight"><option value="">Любой</option></select></label><label>Номер<select id="offer-room"><option value="">Любой</option></select></label><label>Питание<select id="offer-meal"><option value="">Любое</option></select></label></div></details><div id="offer-local-selected" class="offer-local-selected" aria-label="Условия выбора тура" hidden></div><div class="offer-list-toolbar"><span id="offer-count" aria-live="polite" tabindex="-1"></span><label id="offer-sort-label"><span class="sr-only">Сортировать туры</span><select id="offer-sort"><option value="price">Сначала дешевле</option><option value="date">По дате вылета</option></select></label></div><div id="offer-meal-choices" role="group" aria-label="Питание" hidden></div><button class="text-button offer-reset" data-action="reset-offer-filters" hidden>Сбросить фильтры туров</button><div id="all-offers-list"></div>`;
 }
  return {renderOfferList:(reset,precomputed)=>{const inventory=offerListInventory(precomputed);
   if(!$('#offer-count'))mountOfferList(inventory);renderOfferList(reset,inventory);

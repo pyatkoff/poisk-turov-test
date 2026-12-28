@@ -511,6 +511,7 @@ function observe(source,s){
  for(const name of ['flightLabel','offerSearchContext','offerCountText','nightsText','operatorBadge','offerMetaNote','offerActionLabel','icon','mealLabel','offerRefinementRecovery'])ctx[name]=call(name,v=>name+':'+(v?.key??v?.operator??v?.meal??v??''));
  ctx.operatorLabel=name=>name;ctx.displayMealLabel=o=>Object.keys(o).length===1?o.meal||'Питание уточняется':ctx.mealLabel(o);ctx.roomLabel=o=>o.room||'Номер уточняется';
  ctx.listingPriceText=(o,total)=>ctx.money(total);
+ ctx.unconfirmedOfferQuote=()=>'';
  ctx.unknownInfantCharge=()=>false;
  ctx.sharedOfferNote=call('sharedOfferNote',()=>s.shared?'Общее примечание':'');
  ctx.byId=id=>node('#'+id);
@@ -940,7 +941,7 @@ const {JSDOM}=require('jsdom');
  // use the current presentation, including its shared-date marker and status.
  const pinnedCard=previousCard
   .replace("matchesResultSearch(selectedOffer)","searchKey(selectedOffer.search||{})===searchKey(state.search)")
-  .replace(" const unconfirmed=current&&unconfirmedAnexQuote(listing);\n if(unconfirmed)return unconfirmedCardHTML(h,listing,unconfirmed,currentVisible,offers[0]?.key===key);\n","")
+  .replace(" const unconfirmed=current&&unconfirmedOfferQuote(listing);\n if(unconfirmed)return unconfirmedCardHTML(h,listing,unconfirmed,currentVisible,offers[0]?.key===key);\n","")
   .replace("o.cached?'За '+guestsText(o):","")
   .replaceAll('${esc(displayMealLabel(o))}','${esc(mealLabel(o))}')
   .replace(" const price=current&&retainedSelectionPrice(listing);\n","")
@@ -1036,6 +1037,17 @@ const {JSDOM}=require('jsdom');
  const quote={type:'anex-quote',offer:direct,choice:'pair',result};
  vm.runInContext(source.match(/^const searchKey=[^\n]+/m)[0]+'\n'+source.match(/^function sameSelectedTourConditions[^\n]+/m)[0],status);
  status.selectedOffer=direct;status.state.search=search;
+ // Reopening the exact flight failure must never mark another date, price or room.
+ const failedTV={...direct,key:'flight-check',provider:'tourvisor',total:216997,quoteListingTotal:216997,raw:{},flightCheckFailed:true,quoteErrorTerminal:true};
+ status.retainedProviderView=()=>({type:'tourvisor-selection',offer:failedTV});
+ assert.equal(status.unconfirmedOfferQuote(failedTV),'Рейсы не подтверждены');
+ for(const patch of [{hotelId:1011},{raw:{}},{key:'new'},{cached:true},{total:216998},{room:'other room'},{day:'2027-02-19'},{onlineCheckUnavailable:true}]){
+  assert.equal(status.unconfirmedOfferQuote({...failedTV,...patch}),'');
+ }
+ for(const change of [{flightCheckFailed:false},{quoteErrorTerminal:false},{search:{...search,ages:[]}}]){
+  status.retainedProviderView=()=>({type:'tourvisor-selection',offer:{...failedTV,...change}});
+  assert.equal(status.unconfirmedOfferQuote(failedTV),'');
+ }
  const expanded={...direct,expandedFrom:vm.runInContext('searchKey(state.search)',status),
   search:{...search,from:direct.day,to:direct.day,minNights:direct.nights,maxNights:direct.nights}};
  assert(status.matchesResultSearch(expanded),'exact stay belongs to the original range');
@@ -1136,6 +1148,14 @@ const {JSDOM}=require('jsdom');
  const ctx=vm.createContext({esc,plainHotelText:value=>value||''});
  vm.runInContext(section(source,'function hotelHighlightsHTML(','function cardOpensRooms('),ctx);
  const highlights=hotel=>[...JSDOM.fragment(ctx.hotelHighlightsHTML(hotel)).querySelectorAll('li')].map(li=>li.textContent);
+ const intro='Состоит из двух одноэтажных зданий. В отеле нет оборудованных номеров для гостей с ограниченными физическими возможностями.';
+ const deposit='В отеле взимается депозит, обязательный, только наличными, только в батах.';
+ assert.equal(JSDOM.fragment(ctx.hotelHighlightsHTML({raw:{description:intro+' '+deposit}})).textContent,intro+' '+deposit);
+ const next='Дальше <img src=x> '+('Описание отеля и размещения '.repeat(7)).trim();
+ const long=JSDOM.fragment(ctx.hotelHighlightsHTML({raw:{description:intro+' '+deposit+' '+next}}));
+ assert(!long.querySelector('img'));
+ assert.equal(long.querySelector('details>span').textContent,next);
+ assert(long.querySelector('summary').textContent.includes(deposit));
  const stay='Количество номеров: 60\nЗаселение после 14:00:00\nВыезд до 12:00:00';
  assert.deepEqual(highlights({raw:{description:stay}}),['60 номеров','Заезд после 14:00','Выезд до 12:00']);
  for(const [count,unit] of [[1,'номер'],[2,'номера'],[11,'номеров'],[114,'номеров'],[121,'номер']]){
