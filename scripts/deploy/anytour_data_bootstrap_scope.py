@@ -419,6 +419,7 @@ RETIRE_AUTOMATIC_WRITERS_RELEASE = {
     'tests/anytour_data_bootstrap_delivery_test.py',
 }
 
+# PRICE 2315 exact paired pins remain validate-only, no publisher installation via bootstrap.
 SCOPED_PUBLISHER_PIN_RELEASE = {
     '.github/workflows/price-ready-independent.yml',
     '.github/workflows/collect-anytour-tours.yml',

@@ -9,8 +9,8 @@ import sys
 from urllib.error import URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-BUNDLE = "8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f"
-PREDECESSOR = "db66993c6831ec589aa122b86cc1c126ef5f53ca75399ef431045c7f974072d3"
+BUNDLE = "4b25e632686613092d537538d0821c7aab97bdaf2119f0cb8c79ba210f15184e"
+PREDECESSOR = "8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f"
 REPO = "pyatkoff/poisk-turov-test"
 HOOK = "/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php"
 RECORDS = {

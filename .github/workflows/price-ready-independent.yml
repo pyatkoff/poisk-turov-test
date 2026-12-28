@@ -65,7 +65,7 @@ jobs:
           if not found: raise SystemExit('host continuity mismatch')
           pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
           PY
-          test "$(sha256sum scripts/deploy/price_ready_relay.py | cut -d' ' -f1)" = cefb880427f1fcfa76a706888c250951921e45af912ef8f79803f9ddd8810972
+          test "$(sha256sum scripts/deploy/price_ready_relay.py | cut -d' ' -f1)" = 58dead6d2c3c019384c612b820ebf4245684ccb5766b3499e1e14934aacaeb5a
           python3 -I scripts/deploy/price_ready_relay.py write
   verifier:
     if: github.repository == 'pyatkoff/poisk-turov-test' && github.ref == 'refs/heads/main' && github.actor == 'pyatkoff' && github.run_attempt == 1 && (github.event.schedule == '7,12,22,27,37,42,52,57 * * * *' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'verify'))
@@ -105,6 +105,6 @@ jobs:
           if not found: raise SystemExit('host continuity mismatch')
           pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
           PY
-          test "$(sha256sum scripts/deploy/price_ready_relay.py | cut -d' ' -f1)" = cefb880427f1fcfa76a706888c250951921e45af912ef8f79803f9ddd8810972
+          test "$(sha256sum scripts/deploy/price_ready_relay.py | cut -d' ' -f1)" = 58dead6d2c3c019384c612b820ebf4245684ccb5766b3499e1e14934aacaeb5a
           python3 -I scripts/deploy/price_ready_relay.py verify
 

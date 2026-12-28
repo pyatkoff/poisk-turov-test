@@ -128,7 +128,7 @@ class ExistingCollectorHook(unittest.TestCase):
             calls = (work / 'calls').read_text().splitlines()
             self.assertEqual(len(calls), 5)
             self.assertEqual((work / 'delays').read_text().splitlines()[-2:], ['0', '330'])
-            env['VERIFY_BUNDLE'] = 'db66993c6831ec589aa122b86cc1c126ef5f53ca75399ef431045c7f974072d3'
+            env['VERIFY_BUNDLE'] = '8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f'
             self.assertEqual(run(), 0)
             self.assertIn(env['VERIFY_BUNDLE'], (work / 'calls').read_text().splitlines()[-1])
             env['VERIFY_BUNDLE'] = NativeWindowRouting.bundle
@@ -361,8 +361,8 @@ esac
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = '8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f'
-        self.assertEqual(source.count('ref: 1afb3b1389640cbaf074b107626cf331a4597657'), 2)
+        expected = '4b25e632686613092d537538d0821c7aab97bdaf2119f0cb8c79ba210f15184e'
+        self.assertEqual(source.count('ref: c10d4395bf9e768d14f5882c040ce2cf0b6d39bc'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -447,6 +447,7 @@ esac
             '1595166c9ed5816bedf7f9add0fdaeb8ad2053fa37105ec2fa8abf7d8125b28a',
             'db66993c6831ec589aa122b86cc1c126ef5f53ca75399ef431045c7f974072d3',
             '8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f',
+            '4b25e632686613092d537538d0821c7aab97bdaf2119f0cb8c79ba210f15184e',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -1326,7 +1327,7 @@ class NativeWindowRouting(unittest.TestCase):
     def test_native_minima_are_bound_and_cannot_recollect_or_publish(self):
         now = int(datetime.now(timezone.utc).timestamp())
         sha, grant = 'c' * 64, 'd' * 64
-        earlier = 'db66993c6831ec589aa122b86cc1c126ef5f53ca75399ef431045c7f974072d3'
+        earlier = '8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f'
         doc = dict(workflow_sha=self.head, policy_sha256=grant, bundle_sha256=self.bundle,
                    receipt_sha256=self.receipt, snapshot_sha256=sha, records=1043,
                    offers=312, unread=10, calculation_ms=38909)
@@ -1438,7 +1439,7 @@ class NativeWindowRouting(unittest.TestCase):
 
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = '8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f'
+    bundle = '4b25e632686613092d537538d0821c7aab97bdaf2119f0cb8c79ba210f15184e'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -2564,6 +2565,25 @@ ssh() {
         self.assertIn(adaptive_pin, source)
         verify(False, recipe=source.replace(adaptive_pin, '0' * 64))
         verify(False, recipe=source.replace('offset < 2700', 'offset < 3600'))
+        verify(False, recipe=source.replace('4b25e632686613092d537538d0821c7aab97bdaf2119f0cb8c79ba210f15184e', '0' * 64))
+        source = source.replace("'4b25e632686613092d537538d0821c7aab97bdaf2119f0cb8c79ba210f15184e',", '')
+        source = source.replace("          echo $kind, ' ', json_encode($fields + ['read_at'=>gmdate('c')], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;\n", "              echo $kind, ' ', json_encode($fields + ['read_at'=>gmdate('c')], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;\n", 1)
+        source = source.replace('          flush();\n', '              flush();\n', 1)
+        source = source.replace("          'hotel-price-timer-v1.php' => ['911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33', '0c37ae4ef5bc816923b9a09f4cbf990118427c1c3ec62d18f7e6a0689dd55e3a'],\n", "                  'hotel-price-timer-v1.php' => ['911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33', '0c37ae4ef5bc816923b9a09f4cbf990118427c1c3ec62d18f7e6a0689dd55e3a'],\n", 1)
+        source = source.replace("          'top500-daily-collector-v1.php' => ['86ec5596b6d8335c8dd5e4071735651f8229bff28ce913683a737cf58a26e079'],\n", "                  'top500-daily-collector-v1.php' => ['86ec5596b6d8335c8dd5e4071735651f8229bff28ce913683a737cf58a26e079'],\n", 1)
+        source = source.replace("          'monitor-price-hook.php' => [\n", "                  'monitor-price-hook.php' => [\n", 1)
+        source = source.replace('          $adaptive = [\n', '              $adaptive = [\n', 1)
+        source = source.replace('          $rank=array_replace($adaptive,[\n', '              $rank=array_replace($adaptive,[\n', 1)
+        source = source.replace("          if($collector===$rank['top500-daily-collector-v1.php'])$adaptive=$rank;\n", "              if($collector===$rank['top500-daily-collector-v1.php'])$adaptive=$rank;\n", 1)
+        source = source.replace("          $path=DATA.'/'.$name;clearstatcache(true,$path);\n", "              $path=DATA.'/'.$name;clearstatcache(true,$path);\n", 1)
+        source = source.replace("          if ($collector===$old && !in_array($name,['top500-daily-collector-v1.php','top500-monthly-plan-v1.php'],true)) {\n", "              if ($collector===$old && !in_array($name,['top500-daily-collector-v1.php','top500-monthly-plan-v1.php'],true)) {\n", 1)
+        source = source.replace("          if (file_exists($path)||is_link($path)) throw new RuntimeException('adaptive_mixed_tuple');\n", "                  if (file_exists($path)||is_link($path)) throw new RuntimeException('adaptive_mixed_tuple');\n", 1)
+        source = source.replace('          continue;\n', '                  continue;\n', 1)
+        source = source.replace("          $expected=$collector===$old && $name==='top500-monthly-plan-v1.php'?'1846b44cf46fd9977566f665bb3b4f39cfa746f51f829c67e0107d713dc832f2':($collector===$old?$old:$pin);\n", "              $expected=$collector===$old && $name==='top500-monthly-plan-v1.php'?'1846b44cf46fd9977566f665bb3b4f39cfa746f51f829c67e0107d713dc832f2':($collector===$old?$old:$pin);\n", 1)
+        source = source.replace("          if (realpath($path)!==$path || !is_file($path) || is_link($path) || hash_file('sha256',$path)!==$expected)\n", "              if (realpath($path)!==$path || !is_file($path) || is_link($path) || hash_file('sha256',$path)!==$expected)\n", 1)
+        source = source.replace("          throw new RuntimeException('adaptive_mixed_tuple');\n", "                  throw new RuntimeException('adaptive_mixed_tuple');\n", 1)
+        source = source.replace("          throw new RuntimeException('publisher_changed_during_observation');\n", "              throw new RuntimeException('publisher_changed_during_observation');\n", 1)
+        verify(True, recipe=source)
         verify(False, recipe=source.replace('8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f', '0' * 64))
         source = source.replace("'8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f',", '')
         source = source.replace('              // PRICE_RANK_SUCCESSOR_BEGIN\n', '              // PRICE_RANK_SUCCESSOR_BEGIN: exact tuple only.\n')
@@ -3056,7 +3076,7 @@ ssh() {
             self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = 'db66993c6831ec589aa122b86cc1c126ef5f53ca75399ef431045c7f974072d3'
+        prior = '8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)
