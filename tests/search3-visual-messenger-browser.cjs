@@ -305,6 +305,8 @@ async function tourvisorFailedPreparationJourney({browser,origin,base,output}){
    assert.match((await page.locator('#modal-footer .footer-total>strong').textContent()).replace(/\s/g,''),/90000/);
    const status=await page.locator('#messenger-status').textContent();assert.match(status,/телефону|выбору тура/);assert.doesNotMatch(status,/422|stay\.room|INT|PRIVATE|retained_fact_missing/);
    assert.equal(await page.locator('[data-action="messenger-open"]:disabled').count(),2);assert.equal(await page.locator('#messenger-check').isVisible(),false);
+   assert.equal(await page.locator('#messenger-methods>.modal-intro:not(#messenger-status)').isVisible(),false);
+   assert.equal(await page.locator('#messenger-methods [data-action="messenger-phone"].primary').innerText(),'Оставить номер');
    assert.equal(await page.locator('[name="phone"]').isVisible(),false);await capture('failed-methods',true);
    await page.locator('[data-action="messenger-phone"]').click();assert.equal(await page.locator('[name="phone"]').inputValue(),'70000001234');assert.equal(await page.locator('[name="comment"]').inputValue(),'Fictional failed-preparation draft');await capture('failed-phone');
    await page.locator('[data-action="messenger-other"]').click();

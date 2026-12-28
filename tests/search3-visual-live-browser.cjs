@@ -304,7 +304,14 @@ const boundedRepriceJourney=async(browser,origin,base,evidence)=>{
   const ref=n=>provider==='anex'?'anex_quote:'+String(n).repeat(64):'flight_'+String(n*2-1).repeat(32);
   const radio=n=>'[name="'+(provider==='anex'?'anex-package-choice':'andromeda-outbound')+'"][value="'+ref(n)+'"]';
   const price=async n=>assert.match((await page.locator('#modal-footer').textContent()).replace(/\s/g,''),new RegExp(String(100000+n*1000)));
-  const delta=page.locator('#modal-footer [data-anex-flight-price-change]');
+  const verifiedPackageOnly=async(current,previous)=>{
+   const footer=page.locator('#modal-footer .anex-application-price');
+   const shown=(await footer.innerText()).replace(/\s/gu,'');
+   assert(shown.includes(current+'₽')&&shown.includes('121000₽'));
+   assert(!shown.includes(previous+'₽'),'only the selected pair and the original listing are relevant');
+   assert.doesNotMatch(shown,/дороже|дешевле|послесменырейсов|доплат/iu);
+   assert.equal(await footer.locator('strong').count(),2);
+  };
   const captureAnexApplication=async stage=>{
    if(width!==430&&width!==1280)return;
    const height=handheld?932:720;
@@ -312,10 +319,10 @@ const boundedRepriceJourney=async(browser,origin,base,evidence)=>{
    try{
     assert.equal(await page.locator('#modal').evaluate(node=>node.scrollWidth>node.clientWidth+1),false);
     const total=await page.locator('.anex-application-price').boundingBox();
-    assert(total&&total.y>=0&&total.y+total.height<=height+1,'the confirmed amount and change fit the viewport');
+    assert(total&&total.y>=0&&total.y+total.height<=height+1,'the confirmed amount and original listing fit the viewport');
     if(stage==='changed'){
-     const change=await delta.boundingBox();
-     assert(change&&change.x>=0&&change.x+change.width<=width+1&&change.y+change.height<=height+1,'the change remains visible without scrolling');
+     const change=await page.locator('#modal-footer .anex-application-listing').boundingBox();
+     assert(change&&change.x>=0&&change.x+change.width<=width+1&&change.y+change.height<=height+1,'the original listing remains visible without scrolling');
     }
     await page.screenshot({path:path.join(evidence,`anex-application-flight-${stage}-${width}x${height}.png`),animations:'disabled',scale:'css'});
    }finally{await page.setViewportSize({width,height:900});}
@@ -384,7 +391,7 @@ const boundedRepriceJourney=async(browser,origin,base,evidence)=>{
    await page.locator(radio(1)).waitFor();await page.locator('[data-action="'+apply+'"]').click();await page.locator('[data-action="'+app+'"]').waitFor();await price(1);
    if(provider==='anex'){
     await page.locator('[data-action="'+app+'"]').click();
-    assert.equal(await delta.count(),0,'the first confirmed price has no previous pair');
+    await verifiedPackageOnly(101000,102000);
     await captureAnexApplication('initial');
     await page.locator('#modal-back').click();
     await page.locator('[data-action="'+edit+'"]').waitFor();
@@ -419,7 +426,7 @@ const boundedRepriceJourney=async(browser,origin,base,evidence)=>{
    }
    if(provider==='anex'){
     await page.locator('[data-action="'+app+'"]').click();
-    assert.equal((await delta.textContent()).replace(/\s+/gu,' ').trim(),'После смены рейсов на 1 000 ₽ дороже · было 101 000 ₽');
+    await verifiedPackageOnly(102000,101000);
     await price(2);
     assert.match(await page.locator('#modal-body').textContent(),/TEST ANEX PACKAGE 2 OUT/);
     await captureAnexApplication('changed');
@@ -440,7 +447,7 @@ const boundedRepriceJourney=async(browser,origin,base,evidence)=>{
    }
    const comparisonRequests=transport.calls.length-beforeComparison;assert.equal(comparisonRequests,0);
    await page.locator('[data-action="'+app+'"]').click();await chooseTelephoneIfOffered(page);await page.locator('#prototype-lead-form').waitFor();await price(1);assert.match(await page.locator('#modal-body').textContent(),new RegExp(provider==='anex'?'TEST ANEX PACKAGE 1 OUT':'TEST SAMO 1'));
-   if(provider==='anex')assert.equal((await delta.textContent()).replace(/\s+/gu,' ').trim(),'После смены рейсов на 1 000 ₽ дешевле · было 102 000 ₽');
+   if(provider==='anex')await verifiedPackageOnly(101000,102000);
    const applicationSummary=await providerApplicationFlightSummary(page,width,provider==='anex'?[`TEST ANEX PACKAGE 1 OUT · Москва SVO → Анталья AYT · ${day} 10:00`,`TEST ANEX PACKAGE 1 BACK · Анталья AYT → Москва SVO · ${back} 14:00`]:['TEST SAMO 1','TEST SAMO 2'],evidence,provider+'-reprice');
    const fields=await page.locator('#prototype-lead-form>.form-row').first().locator('label').evaluateAll(labels=>labels.map(el=>{const b=el.getBoundingClientRect();return{x:b.x,y:b.y,right:b.right,bottom:b.bottom};}));
    assert.equal(fields.length,2);if(width<=760)assert(fields[1].y>=fields[0].bottom-1,'contacts stack on mobile');else assert(fields[1].x>=fields[0].right-1,'contacts keep separate columns on desktop');

@@ -366,7 +366,15 @@ async function solePackagePriceScenario(mode,direct=false,repricing=false){
    assert(q('#modal-footer .anex-alternatives.primary'));
    assert(q('#modal-footer .secondary[data-action="return-to-results"]'));
    click('#modal-footer [data-action="all-offers"][data-id="501"]');
-   await wait(()=>q(tv));
+   await wait(()=>q('[data-action="include-anex"]'));
+   assert(d.activeElement.closest('.grouped-offer:not(.unconfirmed)'),'explicit alternatives focus a different offer');
+   assert(!q('#all-offers-list [data-key^="anex%3A"]'),'the failed provider is not shown as an alternative');
+   assert(!q(tv),'Tourvisor relays ANEX in this fixture and is not a different operator');
+   assert(q('#all-offers-list [data-key^="andromeda%3A"]'));
+   assert.equal(q('#offer-count').textContent,'1 тур');
+   click('[data-action="include-anex"]');await wait(()=>q(tv));
+   assert.equal(q('#offer-count').textContent,'3 тура');
+   assert.equal(transport.calls.length,total,'clearing the local operator scope does not run a new search');
    const key=q('#all-offers-list [data-action="offer"][data-key^="anex%3A"]').dataset.key;
    const checkList=()=>{
     const row=q(`#all-offers-list .grouped-offer[data-offer-key="${key}"]`);
@@ -375,7 +383,6 @@ async function solePackagePriceScenario(mode,direct=false,repricing=false){
     assert.doesNotMatch(q(tv).closest('.grouped-offer').textContent,refusal);
    };
    checkList();
-   assert(d.activeElement.closest('.grouped-offer:not(.unconfirmed)'),'explicit alternatives focus a different offer');
    assert.equal(transport.calls.length,total,'focus does not select or reserve an offer');
    click(tv);await settle();assert.doesNotMatch(q('#modal-body').textContent,refusal);
    click('#modal-back');await wait(()=>q(tv));checkList();
@@ -658,7 +665,8 @@ async function boundedRepriceScenario(provider,mode,width=390){
     click(radio(2));await wait(()=>q('[data-action="'+app+'"]'));price(2);comparison([1,2]);assert.equal(count(),2,'cached B2→2');
     click(radio(1));await wait(()=>q('[data-action="'+app+'"]'));price(1);comparison([1,2]);assert.equal(transport.calls.length,beforeComparison,'comparison and cached pair changes issue no request');
     click('[data-action="'+app+'"]');assert(q('#prototype-lead-form'));price(1);assert.match(q('#modal-body').textContent,new RegExp(provider==='anex'?'TEST ANEX PACKAGE 1 OUT':'TEST SAMO 1'));
-    const before=transport.calls.length;click('[data-action="close-modal"]');await settle();
+    const before=transport.calls.length;click('[data-action="close-modal"]');
+    await wait(()=>!q('#modal').open&&!w.history.state?.['anytour.prototype.v18.ui.v1']);
     returnedSelection(q,provider,101000);
     w.history.forward();await wait(()=>q('#modal').open&&q('#prototype-lead-form'));
     assert.equal(transport.calls.length,before,'fresh-cap application Forward reuses the current cached receipt');price(1);

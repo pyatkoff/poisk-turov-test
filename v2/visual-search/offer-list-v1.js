@@ -10,8 +10,9 @@ let currentInventory,currentCommonNote='',currentRowEntries=new Map();
 function offerRefinementLabel(field,value){return field==='departure'?dateText(value):field==='flight'?flightLabel({flight:value}):field==='meal'?displayMealLabel({meal:value}):field==='room'?roomLabel({room:value}):value;}
 function renderOfferRefinements(all){
  const host=$('#offer-local-selected');
- host.hidden=!offerRefinementFields.some(field=>offerView[field]);
- host.innerHTML=offerRefinementFields.filter(field=>offerView[field]).map(field=>{
+ const scope=offerView.withoutAnex?`<button type="button" class="active-filter" data-action="include-anex" aria-label="Показать также туры ANEX"><span>Без ANEX</span>${icon('x')}</button>`:'';
+ host.hidden=!scope&&!offerRefinementFields.some(field=>offerView[field]);
+ host.innerHTML=scope+offerRefinementFields.filter(field=>offerView[field]).map(field=>{
   const label=offerRefinementLabels[field],value=offerRefinementLabel(field,offerView[field]);
   const text=separator=>esc(value===label+' уточняется'||field==='room'&&namesRoom(value)?value:label+separator+value);
   return `<button type="button" class="active-filter" data-action="remove-offer-filter" data-field="${field}" aria-label="Убрать условие: ${text(' — ')}"><span>${text(': ')}</span>${icon('x')}</button>`;
@@ -129,7 +130,7 @@ function renderOfferList(reset=false,inventory=offerListInventory(),reuseRows=fa
  for(const name of ['departure','flight','room','meal','sort'])$('#offer-'+name).value=offerView[name];
  $('#offer-sort-label').hidden=new Set(filtered.map(o=>o.day)).size<2;
  const mealName=mealNames[offerView.meal];
- $('.offer-departure-filter').hidden=false;const localCount=['departure','flight','room','meal'].filter(k=>offerView[k]).length;$('.offer-reset').hidden=localCount<2||!filtered.length;$('#offer-local-filter-count').textContent=localCount?'('+localCount+')':'';$('#offer-filter-summary').textContent=[offerView.departure?dateText(offerView.departure):'',offerView.flight?flightLabel({flight:offerView.flight}):'',offerView.room?roomLabel({room:offerView.room}):'',offerView.meal?displayMealLabel({meal:typeof mealName==='string'?mealName:offerView.meal}):''].filter(Boolean).join(' · ')||'Дата, перелёт, номер и питание';$('.offer-list-context p').textContent=`${stay()} · ${guestsText()}`;
+ $('.offer-departure-filter').hidden=false;const localCount=['departure','flight','room','meal'].filter(k=>offerView[k]).length;$('.offer-reset').hidden=localCount+(offerView.withoutAnex?1:0)<2||!filtered.length;$('#offer-local-filter-count').textContent=localCount?'('+localCount+')':'';$('#offer-filter-summary').textContent=[offerView.departure?dateText(offerView.departure):'',offerView.flight?flightLabel({flight:offerView.flight}):'',offerView.room?roomLabel({room:offerView.room}):'',offerView.meal?displayMealLabel({meal:typeof mealName==='string'?mealName:offerView.meal}):''].filter(Boolean).join(' · ')||'Дата, перелёт, номер и питание';$('.offer-list-context p').textContent=`${stay()} · ${guestsText()}`;
  renderOfferRefinements(all);
  $('#modal-footer').hidden=true;$('#modal-footer').innerHTML='';rememberUIRoute();
  $('#offer-count').textContent=offerCountText(filtered.length);
@@ -147,7 +148,7 @@ function renderOfferList(reset=false,inventory=offerListInventory(),reuseRows=fa
  const page=sorted.slice(0,visible);
  const entries=page.map(o=>{let entry=currentRowEntries.get(o.key);if(!entry){entry=offerRowEntry(o,commonNote);currentRowEntries.set(o.key,entry);}return entry;});
  if(visible<sorted.length&&nextGroup)entries.push({offerKey:'more-'+nextGroup,markup:`<button class="text-button group-more" data-action="group-more" data-value="${esc(nextGroup)}">Показать ещё ${offerCountText(Math.min(8,sorted.length-visible))} ${icon('arrow')}</button>`});
- if(selectedOffer?.provider==='anex'&&selectedOffer.hotelId===offerView.id&&unconfirmedAnexQuote?.(selectedOffer)){
+ if(!offerView.withoutAnex&&selectedOffer?.provider==='anex'&&selectedOffer.hotelId===offerView.id&&unconfirmedAnexQuote?.(selectedOffer)){
   const current=operatorLabel(selectedOffer.operator);
   const target=current&&page.findIndex(item=>{
    const name=operatorLabel(item.operator);

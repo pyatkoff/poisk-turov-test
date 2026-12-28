@@ -92,6 +92,17 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  render(offer,null,'Цена не подтверждена');
  assert($('#modal-footer .primary.anex-alternatives[data-action="all-offers"]'));
  assert(!$('#modal-footer [data-action="anex-application-preview"]'));
+ assert.equal($('.anex-alternatives').dataset.scope,'all');
+ context.operatorLabel=name=>name==='Туроператор уточняется'?'':name;
+ const same={key:'same',day:'2027-01-26',provider:'tourvisor',operator:'ANEX'};
+ const separate={...same,key:'different',operator:'Библио-Глобус'};
+ context.hotelOffers=()=>[offer,same,{...same,key:'unknown',operator:'Туроператор уточняется'},{...separate,day:'2027-01-27'}];
+ render(offer,null,'Цена не подтверждена');
+ assert.equal($('.anex-alternatives').dataset.scope,'all','a different source, unknown brand or filtered-out tour cannot promise a different operator');
+ context.hotelOffers=()=>[offer,same,separate];
+ render(offer,null,'Цена не подтверждена');
+ assert.equal($('.anex-alternatives').dataset.scope,'other');
+ assert.equal($('.anex-alternatives').textContent,'Туры других операторов');
  render(offer,null,'',true);
  assert(!$('.anex-alternatives'),'checking a package is not a refusal');
  assert($('#anex-package-status progress:not([value])'),'initial flight check is indeterminate');

@@ -1558,6 +1558,10 @@ dialog.hotel-details-dialog #modal-footer{display:grid;grid-template-columns:min
 .offers-dialog .offer-filter-disclosure>summary{padding-inline:0;white-space:normal}
 .offers-dialog .offer-list-toolbar{grid-column:2;gap:8px;margin:0;min-height:44px}
 .offers-dialog #offer-count{white-space:nowrap}
+.offers-dialog #offer-local-selected:has([data-action="include-anex"]){margin:0}
+.offers-dialog:not(.tour-comparison-dialog) #modal-body>#offer-local-selected:has([data-action="include-anex"]:only-child){grid-column:1}
+.offers-dialog #offer-local-selected:has([data-action="include-anex"]:only-child)~.offer-list-toolbar:not(:has(#offer-sort-label:not([hidden]))){grid-column:2}
+.offers-dialog .offer-filter-disclosure:has(~ #offer-local-selected [data-action="include-anex"]){grid-column:1/-1}
 .offers-dialog .offer-filter-disclosure[open],
 .offers-dialog .offer-filter-disclosure:is([open],[hidden])~.offer-list-toolbar,
 .offers-dialog #offer-local-selected:not([hidden])~.offer-list-toolbar{grid-column:1/-1}
@@ -3157,6 +3161,12 @@ body.mobile-bottom-suspended .mobile-bottom:not(:has(:focus-visible)) {visibilit
 }
 /* The supported retained-tour contact choice uses the existing button tokens. */
 .messenger-entry h3{margin:0 0 12px}.messenger-methods{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:18px 0 12px}.messenger-methods>[data-action="messenger-open"]{min-width:0;min-height:52px}.messenger-methods .text-button{grid-column:1/-1;justify-self:center;min-height:52px}.messenger-entry [hidden],[data-messenger-phone-submit][hidden]{display:none!important}
+#messenger-methods.phone-alternative{display:flex;flex-direction:column}
+#messenger-methods.phone-alternative>.modal-intro:not(#messenger-status){display:none}
+#messenger-methods.phone-alternative #messenger-status{margin:0;line-height:1.45}
+#messenger-methods.phone-alternative .messenger-methods{order:1;margin:12px 0 0}
+#messenger-methods.phone-alternative [data-action="messenger-open"]:disabled{background:var(--surface,#f2f5fa);border:1px solid var(--line);color:var(--muted);opacity:1;cursor:default}
+#messenger-methods.phone-alternative [data-action="messenger-phone"]{grid-column:1/-1;min-height:48px}
 .messenger-entry[data-search3-public-contact="messenger-only"] .messenger-recovery-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
 .messenger-recovery-actions>.text-button{min-height:44px;max-width:100%;white-space:normal;text-align:left}
 @media(max-width:760px){

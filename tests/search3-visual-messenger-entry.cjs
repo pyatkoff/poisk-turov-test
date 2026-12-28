@@ -11,7 +11,8 @@ const defer=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve
 async function spin(check){for(let i=0;i<150;i++){if(check())return;await Promise.resolve();}throw Error('fixture did not settle');}
 function setup(route,{tv=false,manager=false,publicMode=false,review=false}={}){
   const input=tv?old.owner.tourvisorFixture(manager):old.owner.applicationFixture(true,'anex_quote:'+'c'.repeat(64)),calls=[],navigation=[],expiryDeadlines=[],buttons=[{disabled:true},{disabled:true}],submit={hidden:true},phoneInput={value:'',focuses:0,focus(){this.focuses++;}},nodes={
-    '#messenger-methods':{hidden:false},'#messenger-phone':{hidden:true},'#messenger-status':{textContent:''},'#messenger-check':{hidden:true,disabled:false},'[name="phone"]':phoneInput};
+    '#messenger-methods':{hidden:false,classList:{toggle:(name,on)=>{nodes['#messenger-methods'].fallback=on;}}},
+    '[data-action="messenger-phone"]':{className:'text-button'},'#messenger-phone':{hidden:true},'#messenger-status':{textContent:''},'#messenger-check':{hidden:true,disabled:false},'[name="phone"]':phoneInput};
   const scope={isConnected:true,querySelector:key=>nodes[key],querySelectorAll:()=>buttons},modal={open:true},body={scrollTop:0};
   const retained=tv?null:{type:'anex-quote',choice:input.application.choiceRef,pending:false,error:'',sealed:false,result:{state:'quote_verified',finalPrice:{amount:input.application.price}}};
   let ctx,observation;
@@ -257,6 +258,10 @@ test('Failed preparation shows a useful contact alternative without a misleading
   assert.ok(x.buttons.every(b=>b.disabled));assert.equal(x.nodes['#messenger-check'].hidden,true);
   assert.match(x.nodes['#messenger-status'].textContent,/телефону|выбору тура/);
   assert.doesNotMatch(x.nodes['#messenger-status'].textContent,/PRIVATE|422|stay\.room|retained_fact|INT/);
+  const fallback=!['forbidden','handoff_stale'].includes(code);
+  assert.equal(x.nodes['#messenger-methods'].fallback,fallback);
+  assert.equal(x.nodes['[data-action="messenger-phone"]'].className,fallback?'primary':'text-button');
+  if(fallback)assert.equal(x.nodes['[data-action="messenger-phone"]'].textContent,'Оставить номер');
   const before=x.calls.length;await x.test.check();assert.equal(x.calls.length,before,'no operation means no status or replacement preparation');
   x.test.phone(true);x.phoneInput.value='synthetic draft';x.test.phone(false);assert.equal(x.phoneInput.value,'synthetic draft');
   assert.deepEqual(x.navigation,[]);assert.equal(x.calls.some(c=>c.action==='handoff_create'),false);
