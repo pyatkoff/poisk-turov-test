@@ -361,8 +361,8 @@ esac
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = 'c5f1d1a957ff3b092e9e100262989d55e28cf5995bb53d114867e99333643665'
-        self.assertEqual(source.count('ref: bb590d648e9e5cf9d5ff7beb1c4e6eba651ba128'), 2)
+        expected = 'e09bf4e58602ef823c3766a24c23396ff7ffbb043032a71152a54d5d51e44c92'
+        self.assertEqual(source.count('ref: 870604935cba05dd2158a381ee5e14ab0f97f53f'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -442,7 +442,7 @@ esac
             'b9433412a6e8f73e068837cdce9993fad9e1831181be4356ea2767e20ebda837',
             'f7d511dc9a049c78e162dd02454a123a991265c37b80a12a45e9f9e16ab6e2ff',
             'ecec61ce2ebdb6dec34e2e77de0f1cd6dd2556ff8b66f56df23b9e103d3e383c',
-            'c5f1d1a957ff3b092e9e100262989d55e28cf5995bb53d114867e99333643665',
+            'e09bf4e58602ef823c3766a24c23396ff7ffbb043032a71152a54d5d51e44c92',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -1434,7 +1434,7 @@ class NativeWindowRouting(unittest.TestCase):
 
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = 'c5f1d1a957ff3b092e9e100262989d55e28cf5995bb53d114867e99333643665'
+    bundle = 'e09bf4e58602ef823c3766a24c23396ff7ffbb043032a71152a54d5d51e44c92'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -2553,8 +2553,8 @@ ssh() {
         self.assertIn(adaptive_pin, source)
         verify(False, recipe=source.replace(adaptive_pin, '0' * 64))
         verify(False, recipe=source.replace('offset < 2700', 'offset < 3600'))
-        verify(False, recipe=source.replace('c5f1d1a957ff3b092e9e100262989d55e28cf5995bb53d114867e99333643665', '0' * 64))
-        source = source.replace("'c5f1d1a957ff3b092e9e100262989d55e28cf5995bb53d114867e99333643665',", '')
+        verify(False, recipe=source.replace('e09bf4e58602ef823c3766a24c23396ff7ffbb043032a71152a54d5d51e44c92', '0' * 64))
+        source = source.replace("'e09bf4e58602ef823c3766a24c23396ff7ffbb043032a71152a54d5d51e44c92',", '')
         source = source.replace('                  if (AUTOMATIC && time()>=SLOT+60 && time()<SLOT+900\n', '                  // Warmup.\n                  if (AUTOMATIC && time()>=SLOT+60 && time()<SLOT+900\n')
         source = source.replace('                  if ($start>=SLOT-900 && $start<SLOT-840 && $start===$checkStart\n', '                  // Busy.\n                  // Fresh.\n                  if ($start>=SLOT-900 && $start<SLOT-840 && $start===$checkStart\n')
         verify(True, recipe=source)
