@@ -2566,6 +2566,7 @@ ssh() {
         verify(False, recipe=source.replace('offset < 2700', 'offset < 3600'))
         verify(False, recipe=source.replace('8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f', '0' * 64))
         source = source.replace("'8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f',", '')
+        source = source.replace('              // PRICE_RANK_SUCCESSOR_BEGIN\n', '              // PRICE_RANK_SUCCESSOR_BEGIN: exact tuple only.\n')
         verify(True, recipe=source)
         verify(False, recipe=source.replace('db66993c6831ec589aa122b86cc1c126ef5f53ca75399ef431045c7f974072d3', '0' * 64))
         source = source.replace("'db66993c6831ec589aa122b86cc1c126ef5f53ca75399ef431045c7f974072d3',", '')

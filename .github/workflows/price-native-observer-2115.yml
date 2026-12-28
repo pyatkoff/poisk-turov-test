@@ -135,7 +135,7 @@ jobs:
           $collectorPath = DATA.'/top500-daily-collector-v1.php';
           clearstatcache(true,$collectorPath);
           $collector = is_file($collectorPath) && realpath($collectorPath)===$collectorPath ? hash_file('sha256',$collectorPath) : null;
-              // PRICE_RANK_SUCCESSOR_BEGIN: exact tuple only.
+              // PRICE_RANK_SUCCESSOR_BEGIN
               $rank=array_replace($adaptive,[
           'top500-price-adaptive-v1.php'=>'bb241fd793d1dcf676eef41ac7b2028b2924c112f7079641cf6d98679f96839f',
           'top500-daily-collector-v1.php'=>'429ac708d5ae697965564d5eb2862fed46ecdfc84709832695577b552cb3060d',
