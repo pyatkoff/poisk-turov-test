@@ -506,6 +506,7 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
         raise ScopeError('mixed_reference_release')
     # Exact paired owner-exclusion publisher transition uses this same scope.
     # Mixed reader preparation uses the same exact validate-only scope.
+    # Compact activation remains validate-only until separate owner authorization and mixed-tail installer.
     # Read-only verification checkpoint batching uses the same exact validate-only scope.
     # READY renderer admission recovery uses the same exact validate-only scope.
     if changed == SCOPED_PUBLISHER_PIN_RELEASE and not deleted:
