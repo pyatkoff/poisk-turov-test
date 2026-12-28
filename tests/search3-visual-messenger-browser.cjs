@@ -350,7 +350,11 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
    const filename=`${scenario}${stage}-${width}x${height}.png`;await page.screenshot({path:path.join(output,filename)});shots.push({stage,file:filename,geometry});
    assert.equal(geometry.dialogOverflow,false,stage+' dialog overflow');assert.equal(geometry.bodyOverflow,false,stage+' body overflow');assert.equal(geometry.pageOverflow,false,stage+' page overflow');
    assert(geometry.footer.bottom<=height+1&&geometry.body.bottom<=geometry.footer.y+1,stage+' footer does not cover the body');
-   if(methods){assert(geometry.heading.y>=geometry.body.y-1&&geometry.heading.bottom<=geometry.body.bottom+1,stage+' shows the complete choice heading');assert.equal(geometry.bodyScroll,0,stage+' starts at the top of the choice');}
+   if(methods){
+    assert.equal(geometry.buttons.length,3,stage+' offers Telegram, MAX and phone');
+    assert(geometry.heading.height>0&&geometry.heading.y>=geometry.body.y-1&&geometry.heading.bottom<=geometry.body.bottom+1,stage+' shows the complete choice heading');
+    assert.equal(geometry.bodyScroll,0,stage+' starts at the top of the choice');
+   }
    if(methods)for(const button of geometry.buttons){
     assert(button.height>=44,stage+' each method has a44px target');
     assert(button.x>=geometry.body.x-1&&button.right<=geometry.body.right+1,stage+' method fits horizontally');
@@ -444,7 +448,11 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
    await verifyBudgetWarning(page.locator('#modal-body .quote-price-change').first());
    await capture('verified');
    await page.locator('[data-action="anex-application-preview"]').click();
-   await page.waitForFunction(()=>{const buttons=[...document.querySelectorAll('[data-action="messenger-open"]')];return buttons.length===2&&buttons.every(button=>!button.disabled);});
+   const waitForMessengers=()=>page.waitForFunction(()=>{
+    const buttons=[...document.querySelectorAll('#messenger-methods [data-action="messenger-open"]')];
+    return buttons.length===2&&buttons.every(button=>!button.disabled);
+   });
+   await waitForMessengers();
    assert.equal(await page.locator('#modal-title').textContent(),'Связь по выбранному туру');
    const price=page.locator('#modal-footer .anex-application-price');
    const checkPrice=async()=>{
@@ -549,7 +557,7 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
    await page.locator('[data-action="messenger-open"][data-platform="telegram"]').click();await waitFor(creating,'explicit CREATE');
    await page.locator('[data-action="messenger-phone"]').click();await page.locator('[data-action="messenger-other"]').click();
    await capture('pending-return',{methods:true});releaseCreate();
-   await page.waitForFunction(()=>{const buttons=[...document.querySelectorAll('[data-action="messenger-open"]')];return buttons.length===2&&buttons.every(button=>!button.disabled);});
+   await waitForMessengers();
    assert.equal(page.url().startsWith(origin+base),true,'the delayed reply cannot navigate after phone/back');assert.deepEqual(navigations,[]);
    await page.locator('[data-action="messenger-phone"]').click();
    assert.equal(await page.evaluate(element=>element===document.querySelector('[name="phone"]'),phone),true,'method changes retain the same actual form node');
@@ -559,7 +567,7 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
    const priorPhoneScroll=await page.locator('#modal-body').evaluate(el=>{el.scrollTop=83;return el.scrollTop;});if(width===1280)assert(priorPhoneScroll>0,'desktop regression starts in a scrolled telephone view');
    await page.locator('[data-action="close-modal"]').click();await page.waitForFunction(()=>!history.state?.['anytour.prototype.v18.ui.v1']);
    await page.goForward();await page.waitForFunction(()=>document.querySelector('#modal').open&&document.querySelector('#messenger-methods')&&!document.querySelector('#messenger-methods').hidden);
-   await checkPrice();await capture('history-forward',{methods:true});
+   await waitForMessengers();await checkPrice();await capture('history-forward',{methods:true});
    assert.equal(await page.locator('[name="phone"]').isVisible(),false,'Forward returns to the optional method choice');
    await page.locator('[data-action="messenger-phone"]').click();assert.equal(await page.locator('[name="phone"]').inputValue(),'+7 000 000-00-00');assert.equal(await page.locator('[name="consent"]').isChecked(),false);
    await page.locator('[data-action="messenger-other"]').click();

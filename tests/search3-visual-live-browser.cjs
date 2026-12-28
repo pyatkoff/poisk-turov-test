@@ -1298,16 +1298,31 @@ async function assertHotelFooterScrollRange(page,width){
  const returned=await overview();
  assert.equal(returned.maximum,top.maximum,'returning to the overview restores the original scroll range at width '+width);
 }
-const forwardProviderApplication=async(page,transport,room,price)=>{
+const forwardProviderApplication=async(page,transport,room,price,{phoneFallback=false}={})=>{
  const before=transport.calls.length;
  const scroll=await page.locator('#modal-body').evaluate(el=>{el.scrollTop=83;return el.scrollTop;});
  await page.locator('[data-action="close-modal"]').click();await page.waitForFunction(()=>!history.state?.['anytour.prototype.v18.ui.v1']);
  await page.evaluate(()=>history.forward());await page.waitForFunction(()=>document.querySelector('#modal').open&&document.querySelector('#prototype-lead-form'));
  const methods=page.locator('#messenger-methods'),restoredMethods=await methods.count()>0&&await methods.isVisible();
+ assert.equal(restoredMethods,phoneFallback,'Forward restores the contact mode for this receipt');
  if(restoredMethods){
-  const geometry=await methods.evaluate(el=>{const body=document.querySelector('#modal-body'),footer=document.querySelector('#modal-footer'),rect=n=>{const r=n.getBoundingClientRect();return {top:r.top,bottom:r.bottom,left:r.left,right:r.right};};return {body:rect(body),limit:Math.min(body.getBoundingClientRect().bottom,footer.getBoundingClientRect().top),scroll:body.scrollTop,heading:rect(el.querySelector('h3')),buttons:[...el.querySelectorAll('.messenger-methods button')].map(rect)};});
-  assert.equal(geometry.scroll,0,'Forward restores the new messenger choice at its top');assert.equal(geometry.buttons.length,3);
-  for(const box of [geometry.heading,...geometry.buttons])assert(box.top>=geometry.body.top-1&&box.bottom<=geometry.limit+1&&box.left>=geometry.body.left-1&&box.right<=geometry.body.right+1,'Forward shows the complete heading and three methods');
+  // This fixture returns signer_unavailable. The messenger browser journey
+  // separately checks Forward with all three methods available.
+  await page.locator('#messenger-methods.phone-alternative').waitFor();
+  const geometry=await methods.evaluate(el=>{
+   const body=document.querySelector('#modal-body'),footer=document.querySelector('#modal-footer');
+   const rect=node=>node.getBoundingClientRect().toJSON();
+   return {body:rect(body),limit:Math.min(rect(body).bottom,rect(footer).top),scroll:body.scrollTop,
+    heading:rect(el.querySelector('h3')),status:rect(el.querySelector('#messenger-status')),
+    phone:rect(el.querySelector('[data-action="messenger-phone"]'))};
+  });
+  assert.equal(geometry.scroll,0,'Forward restores the phone alternative at its top');
+  assert.equal(geometry.heading.height>0,page.viewportSize().width>760,'compact phones omit the secondary heading');
+  assert(geometry.phone.height>=44&&geometry.phone.width>=44,'callback target after Forward');
+  const boxes=[geometry.status,geometry.phone];
+  if(geometry.heading.height)boxes.push(geometry.heading);
+  for(const box of boxes)assert(box.width>0&&box.height>0&&box.top>=geometry.body.top-1&&box.bottom<=geometry.limit+1&&
+   box.left>=geometry.body.left-1&&box.right<=geometry.body.right+1,'Forward shows the full explanation and callback action');
   await chooseTelephoneIfOffered(page);await page.locator('#prototype-lead-form').waitFor();
  }
  assert((await page.locator('#modal-body').textContent()).includes(room));assert((await page.locator('#modal-footer').textContent()).replace(/\s/g,'').includes(price));
@@ -2758,7 +2773,7 @@ const terminalHotelRecovery=async(browser,origin,base,evidence)=>{
   await page.locator('[type="submit"][form="prototype-lead-form"]').click();
   await page.waitForFunction(()=>document.querySelector('#prototype-lead-form').dataset.checked==='1');
   assert.match(await page.locator('.lead-message').textContent(),/Подтверждённая стоимость/);
-  await forwardProviderApplication(page,transport,'ANEX CONCRETE','135678,9');
+  await forwardProviderApplication(page,transport,'ANEX CONCRETE','135678,9',{phoneFallback:true});
   await page.screenshot({path:path.join(evidence,`anex-package-application-${width}.png`)});
   assert.equal(transport.calls.filter(c=>c.action==='quote_start').length,1);assert.equal(transport.calls.filter(c=>c.action==='quote_calculate').length,1);
   await page.locator('[data-action="close-modal"]').click();await page.locator('[data-action="all-offers"][data-id="501"]').first().click();
@@ -3002,9 +3017,20 @@ const terminalHotelRecovery=async(browser,origin,base,evidence)=>{
   assert.equal(await movedMore.count(),1,'late cheaper offer moves the exact returning choice below the first two');
   assert(await movedMore.evaluate(el=>el.open),'Back reveals the exact returning offer after its position changes');
   assert(await movedOffer.evaluate(el=>document.activeElement===el));assert(await movedOffer.isVisible());
-  const returnedPosition=await movedOffer.evaluate(el=>({scroll:el.closest('#modal-body').scrollTop,top:el.getBoundingClientRect().top-el.closest('#modal-body').getBoundingClientRect().top}));
+  const returnedPosition=await movedOffer.evaluate(el=>{
+   const body=el.closest('#modal-body'),bounds=body.getBoundingClientRect(),button=el.getBoundingClientRect();
+   return {scroll:body.scrollTop,top:button.top-bounds.top,height:button.height,available:bounds.height,
+    tabs:body.querySelector('.hotel-section-nav').getBoundingClientRect().bottom-bounds.top,
+    hit:el.contains(document.elementFromPoint(button.x+button.width/2,button.bottom-1))};
+  });
   fs.writeFileSync(path.join(evidence,`hotel-moved-offer-anchor-${width}.json`),JSON.stringify({beforeContinue:movedOfferPosition,returned:returnedPosition},null,2));
-  assert(Math.abs(returnedPosition.top-movedOfferPosition.top)<2,'Back preserves the chosen offer viewport position after reordering');assert(returnedPosition.scroll>=movedOfferPosition.scroll);
+  // The selection footer can shrink the viewport. Only a clipped action moves
+  // above it, with the same 8px clearance as restoreModalStepFocus.
+  const lastTop=returnedPosition.available-returnedPosition.height;
+  const expectedTop=movedOfferPosition.top>lastTop?lastTop-8:movedOfferPosition.top;
+  assert(Math.abs(returnedPosition.top-expectedTop)<2,'Back preserves the anchor unless the footer would cover it');
+  assert(returnedPosition.top>=returnedPosition.tabs&&returnedPosition.top<=lastTop&&returnedPosition.hit,'the full action is visible and clickable above the footer');
+  assert(returnedPosition.scroll>=movedOfferPosition.scroll);
   await page.screenshot({path:path.join(evidence,`hotel-moved-offer-back-${width}.png`)});
   assert.equal(transport.calls.filter(c=>c.action==='search_start').length,beforeMovedOfferSearch+1);
   await page.locator('[data-action="close-modal"]').click();transport.state.samoRoom='SAMO STANDARD';

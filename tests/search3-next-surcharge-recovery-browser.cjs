@@ -113,7 +113,7 @@ async function sample(browser, server, paths, profile, output, failure) {
     const criteria = await summary.innerText();
     assert.match(criteria, /8 лет/);
     await activate(card.locator('[data-card-entry][data-action="offer"]'));
-    const choice = modal.locator('[data-action="select-hotel-offer"][data-key="' + offerKey + '"]');
+    const choice = modal.locator('.room-offer-choice [data-action="select-hotel-offer"][data-key="' + offerKey + '"]');
     await choice.waitFor({state: 'visible'});
     await page.evaluate(() => window.__allowAnexRecoveryTest());
     await activate(choice);
