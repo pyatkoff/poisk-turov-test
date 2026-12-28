@@ -27,8 +27,15 @@ const chooseTelephoneIfOffered=async page=>{
  if(await phone.count()){
   assert.equal(await phone.isVisible(),true,'optional telephone action is available');
   assert.equal(await page.locator('#prototype-lead-form').isVisible(),false,'telephone is not mandatory before choosing a method');
-  assert.equal(await page.locator('[data-action="messenger-open"][data-platform="telegram"]').isVisible(),true);
-  assert.equal(await page.locator('[data-action="messenger-open"][data-platform="max"]').isVisible(),true);
+  // The telephone fixture returns signer_unavailable. Wait for that response
+  // before checking the fallback so the initial preparation state cannot pass.
+  await page.locator('#messenger-methods.phone-alternative').waitFor();
+  assert.equal(await phone.innerText(),'Оставить номер');
+  assert.match(await page.locator('#messenger-status').textContent(),/телефону/);
+  for(const platform of ['telegram','max']){
+   const bot=page.locator(`[data-action="messenger-open"][data-platform="${platform}"]`);
+   assert.equal(await bot.isDisabled(),true);assert.equal(await bot.isVisible(),false);
+  }
   await phone.click();
  }
 };
@@ -1801,6 +1808,13 @@ const compactAnexJourney=async(browser,origin,base,evidence)=>{
  }
 };
 
+async function assertAnexReadyForCalculation(page){
+ const calculate=page.locator('#modal-footer [data-action="anex-package-calculate"]');
+ assert.equal(await calculate.textContent(),'Уточнить цену с этими рейсами');assert.equal(await calculate.isEnabled(),true);
+ assert.equal(await page.locator('#anex-flight-price-status').textContent(),'Выберите перелёт для расчёта полной цены тура.');
+ assert.equal(await page.locator('#modal-footer .footer-total').count(),0,'no confirmed total before the pair is priced');
+ return calculate;
+}
 const infantChargeQualification=async(browser,origin,base,evidence)=>{
  for(const width of [430,1280]){
   const transport=fixture(),errors=[],forbidden=[],context=await browser.newContext({viewport:{width,height:900}}),page=await context.newPage();
@@ -1848,7 +1862,7 @@ const infantChargeQualification=async(browser,origin,base,evidence)=>{
    assert.match(await infantRow.innerText(),/доплата за младенца уточняется/i);
    const listedAmount=infantRow.locator('.offer-price strong');
    assert.match(await listedAmount.getAttribute('aria-label'),/доплата за младенца уточняется/i);
-   assert.equal((await listedAmount.innerText()).replace(/\s/g,''),'121000₽');
+   assert.equal((await listedAmount.innerText()).replace(/\s/g,''),'от121000₽','group minimum must stay distinct from a confirmed offer');
    if(width===430)await infantRow.screenshot({path:path.join(evidence,'infant-offer-price-430.jpg'),quality:74});
    await infantRow.locator('[data-action="offer"]').click();
    const listingFooter=page.locator('#modal-footer .footer-total');
@@ -1878,10 +1892,10 @@ const infantChargeQualification=async(browser,origin,base,evidence)=>{
    await choose.click();await page.locator('[name="anex-package-choice"]').nth(1).waitFor();
    assert.equal(transport.calls.filter(c=>c.action==='offer').length,1);assert.equal(transport.calls.filter(c=>c.action==='quote_start').length,1);assert.equal(transport.calls.filter(c=>c.action==='quote_calculate').length,0,'multiple returned pairs never calculate automatically');
    assert.equal(await page.locator('[data-action="anex-application-preview"]').count(),0,'unknown whole-party price cannot open contacts');
-   assert.match(await page.locator('#modal-footer').textContent(),/Цена уточняется/);
+   const calculate=await assertAnexReadyForCalculation(page);
    await page.screenshot({path:path.join(evidence,`infant-inline-quote-choices-${width}.png`)});
    await page.locator('[name="anex-package-choice"]').nth(1).check();const choice=await page.locator('[name="anex-package-choice"]:checked').getAttribute('value');
-   await page.locator('[data-action="anex-package-calculate"]').click();await page.locator('[data-action="anex-application-preview"]').waitFor();
+   await calculate.click();await page.locator('[data-action="anex-application-preview"]').waitFor();
    assert.match((await page.locator('#modal-footer').textContent()).replace(/\s/g,''),/157594/);assert.match(await page.locator('#modal-body').textContent(),/Цена изменилась после проверки/);
    assert.match(await page.locator('#modal-footer').innerText(),/За всех туристов/);
    assert.match(await page.locator('#modal-body').textContent(),/TEST ANEX PACKAGE 2 OUT/);
@@ -1948,9 +1962,10 @@ const inlineHotelContactJourney=async(browser,origin,base,evidence)=>{
     assert.equal(await contacts.count(),0);assert.equal(count('quote_start'),0);await capture('estimate');
     await check.click();const choices=page.locator('[name="anex-package-choice"]');await choices.nth(1).waitFor();
     assert.equal(await contacts.count(),0);assert.equal(count('quote_start'),1);assert.equal(count('quote_calculate'),0);
-    assert.match(await page.locator('#modal-footer').textContent(),/Цена требует подтверждения/);await capture('flights');
+    const calculate=await assertAnexReadyForCalculation(page);
+    await capture('flights');
     await choices.nth(1).check();const choice=await choices.nth(1).getAttribute('value');
-    await page.locator('[data-action="anex-package-calculate"]').click();
+    await calculate.click();
     const proceed=page.locator('[data-action="anex-application-preview"]');await proceed.waitFor();
     assert.equal(count('quote_calculate'),1);assert.equal(transport.calls.find(call=>call.action==='quote_calculate').body.choice_ref,choice);
     assert.equal(await proceed.textContent(),'Выбрать способ связи');assert.deepEqual(transport.handoffPreparation,[]);
