@@ -1,0 +1,158 @@
+name: PRICE isolated expiry builder tests, no server access
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-expiry-builder-test-1316-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'b09771dc770f21a12c1a50d70826d703abd57ea3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: PHP lint and isolated synthetic projection cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          cat > hotel-price-expiry-projector.php <<'PHP_0'
+          <?php declare(strict_types=1);
+          /** Internal optional READY metadata; one public minimum, no database writes/reads.
+           * Raw immutable generation digest is verified before calling this function.
+           * No offer lifetime is renewed; malformed candidates never authorize a skip. */
+          function hpf_need(bool $ok):void {if(!$ok)throw new RuntimeException('frontier_invalid');}
+          function hpf_epoch(mixed $v):int {
+           hpf_need(is_string($v)&&strlen($v)===20);$t=strtotime($v);hpf_need($t!==false&&gmdate('Y-m-d\TH:i:s\Z',$t)===$v);return $t;
+          }
+          function hpf_validate(array $s,int $id,int $high,int $sourceEpoch,int $asOf):array {
+           hpf_need(($s['format']??null)==='anytour-hotel-monitor-prices-v1'&&($s['identityNamespace']??null)==='tourvisor'&&($s['source']??null)==='scheduled_monitor'&&($s['observationWindowHours']??null)===36&&($s['writes']??null)===0&&($s['supplierRequests']??null)===0&&($s['timeBasis']??null)==='database-relative; stored observation timezone is not asserted');
+           $scope=$s['scope']??null;$item=$s['item']??null;hpf_need(is_array($scope)&&is_array($item)&&($item['tourvisorHotelId']??null)===$id&&($item['state']??null)==='observed'&&is_array($item['offers']??null)&&array_keys($item['offers'])===[0]);
+           foreach(['departureId'=>1,'adults'=>2,'childrenCount'=>0,'currency'=>'RUB','nightsFrom'=>5,'nightsTo'=>14] as $k=>$v)hpf_need(($scope[$k]??null)===$v);
+           hpf_need(in_array($id,$scope['tourvisorHotelIds']??[],true));$url=parse_url((string)($s['sourceUrl']??''));hpf_need(is_array($url)&&($url['scheme']??null)==='https'&&($url['host']??null)==='anytoour.ru'&&($url['path']??null)==='/data/hotel-monitor-prices-read-v1.php'&&!isset($url['user'])&&!isset($url['pass'])&&!isset($url['port'])&&!isset($url['fragment']));
+           $o=$item['offers'][0];hpf_need(is_array($o));$g=hpf_epoch($s['generatedAt']??null);$e=hpf_epoch($o['expiresAt']??null);$age=$o['ageSecondsAtExport']??null;
+           hpf_need($g>=$sourceEpoch&&$g<=$asOf&&$g<$sourceEpoch+900&&is_int($age)&&$age>=0&&$age<129600&&$e>$g&&$e-$g<=min(900,129600-$age));
+           $obs=$o['observationId']??null;hpf_need(is_string($obs)&&preg_match('/\A[1-9][0-9]{0,18}\z/D',$obs)===1&&(string)(int)$obs===$obs&&(int)$obs<=$high);
+           $p=$o['price']??null;hpf_need((is_float($p)||is_int($p))&&is_finite((float)$p)&&$p>0&&abs($p*100-round($p*100))<0.00001);
+           foreach(['tourvisorHotelId'=>$id,'departureId'=>1,'adults'=>2,'childrenCount'=>0,'currency'=>'RUB','source'=>'scheduled_monitor','priceKind'=>'listing_observation','currentPriceVerified'=>false,'fullPackagePriceVerified'=>false,'fuelIncluded'=>null,'availabilityVerified'=>false] as $k=>$v)hpf_need(array_key_exists($k,$o)&&$o[$k]===$v);
+           $day=$o['departureDate']??null;hpf_need(is_string($day)&&preg_match('/\A\d{4}-\d{2}-\d{2}\z/D',$day)===1&&checkdate((int)substr($day,5,2),(int)substr($day,8,2),(int)substr($day,0,4))&&is_string($scope['dateFrom']??null)&&is_string($scope['dateTo']??null)&&$day>=$scope['dateFrom']&&$day<=$scope['dateTo']&&is_int($o['nights']??null)&&$o['nights']>=5&&$o['nights']<=14&&in_array($o['mealId']??null,[2,3,4,5,7,9],true)&&is_string($o['roomType']??null)&&trim($o['roomType'])!==''&&is_string($o['tourId']??null)&&trim($o['tourId'])!=='');
+           $identity=[];foreach(['tourvisorHotelId','tourId','searchId','observationId','departureId','countryId','departureDate','nights','adults','childrenCount','mealId','roomId','roomType','operatorId','price','fuelCharge','currency','observedAtRaw','source','priceKind'] as $k){hpf_need(array_key_exists($k,$o));$identity[$k]=$o[$k];}
+           $digest=hash('sha256',json_encode($identity,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));hpf_need(($o['recordId']??null)===$digest);return ['expires'=>$e,'generated'=>$g,'age'=>$age,'price'=>$p,'observation'=>$obs,'record'=>$digest,'scope'=>$scope];
+          }
+          function hpf_row(array $row,int $id,int $high,int $sourceEpoch,int $asOf):array {
+           if(($row[0]??null)!=='offer'||!is_string($row[4]??null))return $row;
+           try{$snap=json_decode($row[4],true,64,JSON_THROW_ON_ERROR);if(!is_array($snap)||!array_key_exists('expiryFrontier',$snap))return $row;}catch(Throwable $e){return $row;}
+           $frontier=$snap['expiryFrontier'];unset($snap['expiryFrontier']);$clean=$row;$clean[4]=json_encode($snap,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+           try{
+            $a=hpf_validate($snap,$id,$high,$sourceEpoch,$asOf);hpf_need($a['observation']===$row[1]&&$a['record']===$row[2]&&number_format((float)$a['price'],2,'.','')===$row[3]);
+            if($a['expires']>$asOf)return $clean; // never choose a higher price early
+            // Do not change the result merely because transport/generation TTL elapsed.
+            hpf_need($asOf<$sourceEpoch+900&&$a['age']>129600-900&&$a['expires']<$sourceEpoch+900);
+            hpf_need(is_array($frontier)&&array_keys($frontier)===['version','candidates']&&$frontier['version']===1&&is_array($frontier['candidates'])&&array_is_list($frontier['candidates'])&&count($frontier['candidates'])<=32);
+            $prev=$a;$seen=[$a['record']=>true];
+            foreach($frontier['candidates'] as $b){hpf_need(is_array($b)&&!array_key_exists('expiryFrontier',$b));$v=hpf_validate($b,$id,$high,$sourceEpoch,$asOf);
+             hpf_need($v['price']>=$prev['price']&&$v['expires']>$prev['expires']&&!isset($seen[$v['record']])&&$v['expires']<=$sourceEpoch+900&&$v['scope']['dateFrom']===$a['scope']['dateFrom']&&$v['scope']['dateTo']===$a['scope']['dateTo']);$seen[$v['record']]=true;$prev=$v;
+             if($v['expires']>$asOf)return ['offer',$v['observation'],$v['record'],number_format((float)$v['price'],2,'.',''),json_encode($b,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)];
+            }
+           }catch(Throwable $e){/* primary remains unchanged; existing consumer will mark expired/invalid unread */}
+           return $clean;
+          }
+          PHP_0
+          php -l hotel-price-expiry-projector.php
+          cat > hotel-price-expiry-projector-test.php <<'PHP_1'
+          <?php declare(strict_types=1);
+          require __DIR__.'/hotel-price-expiry-projector.php';
+          function yes(bool $ok,string $label):void{if(!$ok)throw new RuntimeException($label);}
+          $t=1798460000;$id=106;$gen=$t+5;$high=200;
+          function makeSnap(int $id,int $obs,int $price,int $g,int $e,int $age):array {
+           $o=['tourvisorHotelId'=>$id,'tourId'=>'t'.$obs,'searchId'=>'s','observationId'=>(string)$obs,'departureId'=>1,'countryId'=>2,'departureDate'=>'2027-01-15','nights'=>7,'adults'=>2,'childrenCount'=>0,'mealId'=>3,'roomId'=>1,'roomType'=>'standard','operatorId'=>2,'price'=>$price,'fuelCharge'=>null,'currency'=>'RUB','observedAtRaw'=>gmdate('Y-m-d H:i:s',$g-$age),'source'=>'scheduled_monitor','priceKind'=>'listing_observation'];$o['recordId']=hash('sha256',json_encode($o,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));$o['ageSecondsAtExport']=$age;$o['expiresAt']=gmdate('Y-m-d\TH:i:s\Z',$e);$o['currentPriceVerified']=false;$o['fullPackagePriceVerified']=false;$o['fuelIncluded']=null;$o['availabilityVerified']=false;
+           return ['format'=>'anytour-hotel-monitor-prices-v1','identityNamespace'=>'tourvisor','source'=>'scheduled_monitor','observationWindowHours'=>36,'writes'=>0,'supplierRequests'=>0,'timeBasis'=>'database-relative; stored observation timezone is not asserted','sourceUrl'=>'https://anytoour.ru/data/hotel-monitor-prices-read-v1.php?ids=106','generatedAt'=>gmdate('Y-m-d\TH:i:s\Z',$g),'scope'=>['tourvisorHotelIds'=>[$id],'departureId'=>1,'adults'=>2,'childrenCount'=>0,'currency'=>'RUB','nightsFrom'=>5,'nightsTo'=>14,'dateFrom'=>'2026-12-29','dateTo'=>'2027-11-30'],'item'=>['tourvisorHotelId'=>$id,'state'=>'observed','offers'=>[$o]]];
+          }
+          function rr(array $s):array{$o=$s['item']['offers'][0];return ['offer',$o['observationId'],$o['recordId'],number_format($o['price'],2,'.',''),json_encode($s,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)];}
+          $a=makeSnap($id,100,100000,$gen,$t+50,129550);$b=makeSnap($id,101,103000,$gen,$t+100,129500);$c=makeSnap($id,102,105000,$gen,$t+900,1000);
+          $a['expiryFrontier']=['version'=>1,'candidates'=>[$b,$c]];$r=rr($a);$pick=fn(array $r,int $now,int $h=200)=>hpf_row($r,$id,$h,$t,$now);
+          function obs(array $r):string{return $r[1];}
+          yes(obs($pick($r,$t+49))==='100','primary still fresh');yes(obs($pick($r,$t+50))==='101','boundary selects second');yes(obs($pick($r,$t+100))==='102','third after second expires');yes(obs($pick($r,$t+900))==='100','generation expires');yes(!isset(json_decode($pick($r,$t+20)[4],true)['expiryFrontier']),'private metadata stripped');yes(!isset(json_decode($pick($r,$t+60)[4],true)['expiryFrontier']),'private metadata stripped on fallback');
+          $bad=$a;$bad['expiryFrontier']['candidates'][0]['item']['offers'][0]['price']=1;yes(obs($pick(rr($bad),$t+50))==='100','invalid first skipped forbidden');yes(obs($pick(rr($bad),$t+49))==='100','valid primary unaffected');
+          $bad=$a;$bad['expiryFrontier']['candidates'][0]=makeSnap(107,101,103000,$gen,$t+100,129500);yes(obs($pick(rr($bad),$t+50))==='100','wrong hotel rejected');
+          $bad=$a;$bad['expiryFrontier']['candidates'][0]=makeSnap($id,101,99000,$gen,$t+100,129500);yes(obs($pick(rr($bad),$t+50))==='100','descending price rejected');
+          $bad=$a;$bad['expiryFrontier']['candidates'][0]=makeSnap($id,201,110000,$gen,$t+100,129500);yes(obs($pick(rr($bad),$t+50))==='100','high-water rejected');
+          $bad=$a;$bad['expiryFrontier']['candidates'][0]['item']['offers'][0]['expiresAt']=gmdate('Y-m-d\TH:i:s\Z',$t+500);yes(obs($pick(rr($bad),$t+50))==='100','expiry extension rejected');
+          $bad=$a;$bad['expiryFrontier']['candidates'][0]=makeSnap($id,101,103000,$gen,$t+49,129500);yes(obs($pick(rr($bad),$t+50))==='100','descending expiry rejected');
+          $bad=$a;$bad['expiryFrontier']['candidates'][0]['scope']['dateTo']='2027-02-01';yes(obs($pick(rr($bad),$t+50))==='100','different scope rejected');
+          $bad=$a;$bad['expiryFrontier']['candidates'][0]['sourceUrl']='https://evil@anytoour.ru/data/hotel-monitor-prices-read-v1.php';yes(obs($pick(rr($bad),$t+50))==='100','userinfo rejected');
+          $bad=$a;$bad['item']['offers'][0]['roomType']='';yes(obs($pick(rr($bad),$t+50))==='100','invalid primary cannot permit skip');
+          $old=$a;unset($old['expiryFrontier']);yes($pick(rr($old),$t+50)===rr($old),'legacy bytes unchanged');
+          yes($pick(['unread',null,null,null,null],$t+50)===['unread',null,null,null,null],'unknown unchanged');
+          echo "PRICE_EXPIRY_PROJECTOR_TEST_OK 18 checks\n";
+          PHP_1
+          php -l hotel-price-expiry-projector-test.php
+          cat > price-frontier-query.php <<'PHP_BUILD_0'
+          <?php declare(strict_types=1);
+          /** Exact same immutable source query, now retaining only the cheapest prefix
+           * and later-observed candidates which can become cheapest before the generation expires.
+           * No raw query is introduced in feed or publisher readers. */
+          function price_frontier_sql(int $count): string {
+           $sql=hpm2_receipt_offer_sql($count);
+           $old='FROM hotel_rows h JOIN tour_price_observations o ON o.id=h.id';
+           $gate='WHERE h.hotel_rank<=3 ORDER BY h.hotel_id,h.hotel_rank';
+           if(substr_count($sql,$old)!==1||substr_count($sql,$gate)!==1)throw new RuntimeException('frontier_contract');
+           $sql=str_replace($old,'FROM (SELECT r.*,MAX(r.observed_at) OVER (PARTITION BY r.hotel_id ORDER BY r.hotel_rank ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) prior_latest FROM hotel_rows r) h JOIN tour_price_observations o ON o.id=h.id',$sql);
+           $sql=str_replace($gate,'WHERE h.prior_latest IS NULL OR (h.observed_at>h.prior_latest AND h.prior_latest<=DATE_ADD(DATE_SUB(FROM_UNIXTIME(?),INTERVAL 36 HOUR),INTERVAL 900 SECOND)) ORDER BY h.hotel_id,h.hotel_rank',$sql);
+           return $sql;
+          }
+          function price_frontier_args(array $scope,int $epoch,int $highest):array {return [...hpm2_receipt_offer_args($scope,$epoch,$highest),$epoch];}
+          PHP_BUILD_0
+          php -l price-frontier-query.php
+          cat > hotel-price-expiry-builder.php <<'PHP_BUILD_1'
+          <?php declare(strict_types=1);
+          /** Optional private metadata on one selected READY row, using exact source
+           * high-water/epoch. No provider, no consumer lock, no changed public schema. */
+          require_once __DIR__.'/hotel-price-expiry-projector.php';
+          require_once __DIR__.'/price-frontier-query.php';
+          function hpf_near_expiry(array $entry,int $epoch):bool {
+           $s=$entry['snapshot']??null;if(!is_array($s))return false;$o=$s['item']['offers'][0]??null;if(!is_array($o))return false;
+           try{$age=$o['ageSecondsAtExport']??null;$e=hpf_epoch($o['expiresAt']??null);return is_int($age)&&$age>129600-900&&$e<$epoch+900;}catch(Throwable $x){return false;}
+          }
+          function hpf_frontier_read(PDO $db,array $scope,int $epoch,int $highest):array {
+           $version=(string)$db->query('SELECT VERSION()')->fetchColumn();$maria=stripos($version,'MariaDB')!==false;$key=$maria?'max_statement_time':'max_execution_time';$prior=$db->query('SELECT @@SESSION.'.$key)->fetchColumn();hpf_need(is_numeric($prior)&&(float)$prior>=0&&is_finite((float)$prior));$limit=$maria?6.0:6000;$short=(float)$prior>0?min((float)$prior,$limit):$limit;$fmt=static fn($x)=>$maria?number_format((float)$x,6,'.',''):(string)(int)$x;$db->exec('SET SESSION '.$key.'='.$fmt($short));
+           try{$q=$db->prepare(price_frontier_sql(count($scope['tourvisorHotelIds'])));$q->execute(price_frontier_args($scope,$epoch,$highest));$r=$q->fetchAll(PDO::FETCH_ASSOC);hpf_need(count($r)<=count($scope['tourvisorHotelIds'])*901);return $r;}finally{$db->exec('SET SESSION '.$key.'='.$fmt((float)$prior));}
+          }
+          /** Assemble a complete ordered prefix from the exact source's expiry frontier.
+           * Do not change the existing primary record or its original expiry. */
+          function hpf_attach_candidates(array $entry,array $payload,array $item,int $id,int $epoch,int $highest,int $now):array {
+           try{
+            $primary=$entry['snapshot'];$p=hpf_validate($primary,$id,$highest,$epoch,$now);$list=$item['offers']??null;hpf_need(is_array($list)&&array_is_list($list));$seen=false;$prev=$p;$alts=[];
+            foreach($list as $o){hpf_need(is_array($o));if(($o['recordId']??null)===$p['record']){$seen=true;continue;}if(!$seen)continue;
+             $expiry=min(hpf_epoch($o['expiresAt']??null),$epoch+900);if($expiry<=$prev['expires'])break; // cannot issue a later alternative beyond valid read horizon
+             $o['expiresAt']=gmdate('Y-m-d\TH:i:s\Z',$expiry);$one=$item;$one['offers']=[$o];unset($one['coverage'],$one['diagnostic']);$s=$payload+['item'=>$one];$v=hpf_validate($s,$id,$highest,$epoch,$now);hpf_need($v['price']>=$prev['price']&&$v['record']!==$prev['record']&&$v['expires']>$prev['expires']&&$v['scope']['dateFrom']===$p['scope']['dateFrom']&&$v['scope']['dateTo']===$p['scope']['dateTo']);$alts[]=$s;$prev=$v;if(count($alts)===32||$v['expires']===$epoch+900)break;
+            }
+            if($seen&&$alts)$entry['snapshot']['expiryFrontier']=['version'=>1,'candidates'=>$alts];
+           }catch(Throwable $x){/* do not alter primary or invent an absence */}
+           return $entry;
+          }
+          /** Explicit per-cycle budget. Prioritize earliest expiring minima. Existing
+           * final-build recovery and whole-generation write stay independent. */
+          function hpf_attach_bounded(PDO $db,array $entries,int $epoch,int $highest,array &$metrics):array {
+           $risk=[];foreach($entries as $id=>$v)if(hpf_near_expiry($v,$epoch))$risk[(int)$id]=hpf_epoch($v['snapshot']['item']['offers'][0]['expiresAt']);asort($risk,SORT_NUMERIC);$metrics=['risk'=>count($risk),'attempted'=>0,'with_alternative'=>0,'failed'=>0];$until=microtime(true)+24.0;
+           foreach(array_chunk(array_slice(array_keys($risk),0,24),6) as $group){if(microtime(true)>=$until)break;$metrics['attempted']+=count($group);try{
+            $scope0=$entries[$group[0]]['snapshot']['scope'];$query=['tourvisorHotelIds'=>$group,'departureId'=>1,'dateFrom'=>$scope0['dateFrom'],'dateTo'=>$scope0['dateTo']];$dbNow=(string)$db->query('SELECT NOW()')->fetchColumn();$scope=v2_hmp_request($query,substr($dbNow,0,10));$start=time();$rows=hpf_frontier_read($db,$scope,$epoch,$highest);$payload=hpm2_statement_payload($scope,$rows,$dbNow,$start,time());$by=[];foreach($payload['items'] as $x)$by[$x['tourvisorHotelId']]=$x;unset($payload['items'],$payload['ok']);$payload['sourceUrl']='https://anytoour.ru/data/hotel-monitor-prices-read-v1.php?'.http_build_query($query,'','&',PHP_QUERY_RFC3986);$now=time();foreach($group as $id){if(!isset($by[$id]))continue;$entries[$id]=hpf_attach_candidates($entries[$id],$payload,$by[$id],$id,$epoch,$highest,$now);if(isset($entries[$id]['snapshot']['expiryFrontier']))$metrics['with_alternative']++;}
+           }catch(Throwable $x){$metrics['failed']+=count($group);}}
+           return $entries;
+          }
+          PHP_BUILD_1
+          php -l hotel-price-expiry-builder.php
+          cat > hotel-price-expiry-builder-test.php <<'PHP_BUILD_2'
+          <?php declare(strict_types=1);
+          require __DIR__.'/hotel-price-expiry-projector-test.php';
+          require __DIR__.'/hotel-price-expiry-builder.php';
+          unset($a['expiryFrontier']);$entry=['snapshot'=>$a,'minimum'=>['price'=>100000]];$payload=$b;unset($payload['item']);$item=$b['item'];$item['offers']=[$a['item']['offers'][0],$b['item']['offers'][0],$c['item']['offers'][0]];
+          $make=fn(array $x)=>hpf_attach_candidates($entry,$payload,$x,$id,$t,$high,$t+20);
+          $res=$make($item);yes(count($res['snapshot']['expiryFrontier']['candidates']??[])===2,'two candidates retained');yes($res['snapshot']['item']===$a['item'],'one primary unchanged');yes($res['minimum']===$entry['minimum'],'minimum identity unchanged');yes(obs($pick(rr($res['snapshot']),$t+50))==='101','builder to reader second');yes(obs($pick(rr($res['snapshot']),$t+100))==='102','builder to reader third');
+          $wrong=$item;array_shift($wrong['offers']);yes($make($wrong)===$entry,'missing primary does not invent');$wrong=$item;$wrong['offers'][1]['price']=1;yes($make($wrong)===$entry,'bad candidate fails closed');
+          $wrong=$item;$wrong['offers'][2]['expiresAt']=gmdate('Y-m-d\TH:i:s\Z',$t+904);$res2=$make($wrong);yes(($res2['snapshot']['expiryFrontier']['candidates'][1]['item']['offers'][0]['expiresAt']??null)===gmdate('Y-m-d\TH:i:s\Z',$t+900),'bounded to generation expiry');
+          yes(hpf_near_expiry($entry,$t),'risk includes expiry');yes(!hpf_near_expiry(['snapshot'=>$c],$t),'ordinary long-lived offer not selected');
+          echo "PRICE_EXPIRY_BUILDER_TEST_OK 10 checks\n";
+          PHP_BUILD_2
+          php -l hotel-price-expiry-builder-test.php
+          php hotel-price-expiry-builder-test.php
