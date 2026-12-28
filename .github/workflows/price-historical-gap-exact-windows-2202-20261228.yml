@@ -1,0 +1,53 @@
+name: PRICE historical missing date exact single-window coverage, read only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-historical-gap-exact-windows-2202-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e3af81b4190df7f628577d2b194a487fc86d09db'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read exact prior comparable dates and individual search coverage
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
+          <?php declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          try{
+           $base='/var/www/anytoour/data';$data=$base.'/www/anytoour.ru/data';require_once $data.'/db-v1.php';$db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'4':'4000'));
+           $now=time();$targets=[109335=>'2027-01-31',2803=>'2027-03-26'];$rows=[];
+           foreach($targets as $id=>$date){
+            $q=$db->prepare("SELECT target_key,date_from,date_to,hotel_ids_json,search_id,status,observations_written,rows_received,UNIX_TIMESTAMP(started_at) started,UNIX_TIMESTAMP(finished_at) finished FROM tour_matrix_collection_attempts WHERE target_key LIKE ? AND departure_id=1 AND nights_from=5 AND nights_to=14 AND started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) ORDER BY id DESC LIMIT 201");
+            $q->execute(['single:'.$id.':1:%',$now-7*86400,$now]);$r=$q->fetchAll(PDO::FETCH_ASSOC);need(count($r)<=200,'attempt_bound');$cover=[];$other=[];$days=[];
+            foreach($r as $x){$h=json_decode($x['hotel_ids_json'],true,16,JSON_THROW_ON_ERROR);need(is_array($h)&&array_map('intval',$h)===[$id],'single_identity');$a=['from'=>$x['date_from'],'to'=>$x['date_to'],'status'=>$x['status'],'started'=>gmdate('c',(int)$x['started']),'finished'=>(int)$x['finished']?gmdate('c',(int)$x['finished']):null,'observations_written'=>(int)$x['observations_written'],'raw_rows'=>(int)$x['rows_received'],'search_id'=>$x['search_id']];$yes=$date>=$x['date_from']&&$date<=$x['date_to']&&in_array($x['status'],['success','empty'],true)&&(int)$x['search_id']>0&&(int)$x['finished']>0;if($yes)$cover[]=$a;else if(count($other)<8)$other[]=$a;}
+            $rows[$id]=['historical_departure'=>$date,'completed_individual_7d'=>count($cover),'exact_date_attempts'=>$cover,'other_single_attempts'=>$other,'exact_coverage'=>count($cover)>0];
+           }
+           $db->rollBack();echo 'PRICE_HISTORICAL_GAP_EXACT_WINDOWS '.json_encode(['at'=>gmdate('c',$now),'scope'=>$rows,'supplier_calls'=>0,'writes'=>0,'semantics'=>'Exact completed single-hotel coverage of previously saved comparable dates; no claim of market absence'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_HISTORICAL_GAP_EXACT_WINDOWS_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          PHP

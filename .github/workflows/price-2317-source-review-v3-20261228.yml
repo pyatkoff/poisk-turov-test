@@ -1,0 +1,109 @@
+name: PRICE isolated exact 2317 source and compatibility
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-2317-source-review-v3-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e3af81b4190df7f628577d2b194a487fc86d09db'
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: 1c3f2c56da774f7b7495509bc7d7068212be7229
+          path: predecessor
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: 146e1e0a9dbb4d4014a18e6ba76054c806e3b3cb
+          path: successor
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 56742162e6656f3d0e7f20981d0ed06f9ac7fe67
+          path: paired-base
+          persist-credentials: false
+      - name: Exact unchanged paired file modes
+        shell: bash
+        run: |
+          git -C paired-base ls-tree HEAD -- .github/workflows/collect-anytour-tours.yml .github/workflows/price-native-observer-2115.yml .github/workflows/price-ready-independent.yml scripts/deploy/anytour_data_bootstrap_scope.py scripts/deploy/native_ready_writer.py scripts/deploy/price_publication.sh scripts/deploy/price_publisher_relay.py scripts/deploy/price_ready_relay.py scripts/deploy/test_native_ready_writer.py tests/anytour_data_bootstrap_delivery_test.py tests/monitor_price_hook_workflow_test.py tests/published-expansion32-monitor-smoke.php
+      - name: Compare exact built source and isolated affected regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 predecessor/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/old.php"
+          python3 successor/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/new.php"
+          php -l "$RUNNER_TEMP/old.php"
+          php -l "$RUNNER_TEMP/new.php"
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import hashlib,json,pathlib,sys
+          root=pathlib.Path(sys.argv[1]);a=(root/'old.php').read_bytes();b=(root/'new.php').read_bytes();sha=lambda x:hashlib.sha256(x).hexdigest()
+          assert sha(a)=='c9e591ecc44c5c4bc8240e674c55692766eb20c9fdf463d61d0c587e95d54d10'
+          assert sha(b)=='6073c7f243df4139da0aec43f644c550e82b193a84dbc528984fe5cea8a61da2'
+          assert a[:a.index(b'function monitor_hook_prepare_history(')]==b[:b.index(b'function monitor_hook_prepare_history(')]
+          mark=b'function monitor_hook_prepare_history(';p=a.index(mark);q=b.index(mark)
+          print('PRICE_2317_DIRECT_BUNDLE_REVIEW '+json.dumps({'old':sha(a),'new':sha(b),'old_bytes':len(a),'new_bytes':len(b),'old_prefix_offset':p,'new_prefix_offset':q,'old_prefix_sha':sha(a[:p]),'new_prefix_sha':sha(b[:q]),'prefix_equal':a[:p]==b[:q],'post_writes':0,'supplier_calls':0}))
+          PY
+          cd successor/tools/direct_demand/operations
+          for f in test-telegram-two-old-refusals.php test-telegram-registered-native-receipt.php test-telegram-withdrawal.php test-monitor-price-observed-prior.php test-telegram-delivery-independent.php test-telegram-delivery-max-only.php test-telegram-delivery-race.php test-telegram-delivery-publisher.php test-telegram-observed-route.php test-telegram-delivery-routes.php test-telegram-delivery-journal.php test-monitor-price-ready-pass.php test-journal-delta-activation.php; do
+            echo "PRICE_2317_CASE $f"
+            php -l "$f"
+            if [[ "$f" == test-journal-delta-activation.php ]]; then php "$f" "$RUNNER_TEMP/new.php"; else php -d allow_url_fopen=0 -d error_reporting=-1 "$f"; fi
+          done
+          php -d allow_url_fopen=0 -d error_reporting=-1 test-ready-decision-order-integrated.php
+          echo PRICE_2317_ISOLATED_REVIEW_OK
+          cp "$RUNNER_TEMP/new.php" "$RUNNER_TEMP/price.php"
+          php -l "$RUNNER_TEMP/price.php"
+          php test-monitor-price-contract.php
+          php test-monitor-price-hook.php
+          php test-journal-delta-reader.php
+          php test-journal-delta-writer.php
+          php test-journal-delta-activation.php "$RUNNER_TEMP/price.php"
+          python3 test-monitor-price-expansion1000-prefix.py
+          python3 test-monitor-price-expansion877.py
+          python3 test-monitor-price-expansion1000.py
+          php test-monitor-price-delivery.php
+          php test-monitor-price-ready-pass.php
+          php -d allow_url_fopen=0 test-monitor-price-observed-prior.php
+          php test-monitor-price-ready-queue.php
+          php -d allow_url_fopen=0 -d error_reporting=-1 test-telegram-withdrawal.php
+          php -d allow_url_fopen=0 -d error_reporting=-1 test-telegram-delivery-independent.php
+          python3 test-monitor-price-hold-gate-diagnostic.py
+          php test-monitor-price-queue.php
+          php test-monitor-price-queue-integration.php
+          php -d error_reporting=-1 test-telegram-copy.php
+          php -d error_reporting=-1 test-telegram-price-history.php
+          php -d error_reporting=-1 test-telegram-price-preview.php
+          php -d error_reporting=-1 test-telegram-destination.php
+          php -d error_reporting=-1 test-telegram-delivery-journal.php
+          php -d error_reporting=-1 test-telegram-delivery-adapter.php
+          php -d error_reporting=-1 test-telegram-delivery-routes.php
+          php -d error_reporting=-1 test-telegram-delivery-race.php
+          php -d allow_url_fopen=0 -d error_reporting=-1 test-telegram-delivery-max-only.php
+          php -d allow_url_fopen=0 -d error_reporting=-1 test-telegram-delivery-faults.php
+          php -d allow_url_fopen=0 -d error_reporting=-1 test-telegram-delivery-channels.php
+          php -d allow_url_fopen=0 -d error_reporting=-1 test-telegram-delivery-publisher.php
+          php -d allow_url_fopen=0 -d error_reporting=-1 test-telegram-observed-route.php
+          php -d allow_url_fopen=0 -d error_reporting=-1 test-telegram-two-old-refusals.php
+          php -d allow_url_fopen=0 -d error_reporting=-1 test-telegram-registered-native-receipt.php
+          php -d error_reporting=-1 test-telegram-recovery14.php
+          php test-monitor-price-fifo.php
+          php test-monitor-price-verify-batch.php
+          php test-monitor-price-stale-public.php
+          php test-monitor-price-live-xml.php --telegram
+          php test-monitor-price-vitrine-adapter-v2.php
+          php test-monitor-price-minima.php
+          php test-monitor-price-expiry-plan.php
+          php test-monitor-price-expiry-transaction.php
+          php test-monitor-price-expiry.php
+          python3 test-monitor-price-original-recovery.py "$RUNNER_TEMP/price.php"
+          php test-monitor-price-reliability.php
+          php test-monitor-price-link.php
+          php test-monitor-price-tv1582-editor.php
+          php test-monitor-price-tv1582-history.php
+          echo PRICE_2317_FULL_PROVIDER_FREE_CI_OK
