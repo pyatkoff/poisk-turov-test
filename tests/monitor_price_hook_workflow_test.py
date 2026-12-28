@@ -128,7 +128,7 @@ class ExistingCollectorHook(unittest.TestCase):
             calls = (work / 'calls').read_text().splitlines()
             self.assertEqual(len(calls), 5)
             self.assertEqual((work / 'delays').read_text().splitlines()[-2:], ['0', '330'])
-            env['VERIFY_BUNDLE'] = 'ecec61ce2ebdb6dec34e2e77de0f1cd6dd2556ff8b66f56df23b9e103d3e383c'
+            env['VERIFY_BUNDLE'] = 'e09bf4e58602ef823c3766a24c23396ff7ffbb043032a71152a54d5d51e44c92'
             self.assertEqual(run(), 0)
             self.assertIn(env['VERIFY_BUNDLE'], (work / 'calls').read_text().splitlines()[-1])
             env['VERIFY_BUNDLE'] = NativeWindowRouting.bundle
@@ -361,8 +361,8 @@ esac
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = 'e09bf4e58602ef823c3766a24c23396ff7ffbb043032a71152a54d5d51e44c92'
-        self.assertEqual(source.count('ref: 870604935cba05dd2158a381ee5e14ab0f97f53f'), 2)
+        expected = 'c43d0a0e842fc69f63393cbcc6fa8943e08477abf4a8999e6c7f81b6d280c2b0'
+        self.assertEqual(source.count('ref: 5b8c79d8cbaba490606559626fab21880559a7e2'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -443,6 +443,7 @@ esac
             'f7d511dc9a049c78e162dd02454a123a991265c37b80a12a45e9f9e16ab6e2ff',
             'ecec61ce2ebdb6dec34e2e77de0f1cd6dd2556ff8b66f56df23b9e103d3e383c',
             'e09bf4e58602ef823c3766a24c23396ff7ffbb043032a71152a54d5d51e44c92',
+            'c43d0a0e842fc69f63393cbcc6fa8943e08477abf4a8999e6c7f81b6d280c2b0',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -1322,7 +1323,7 @@ class NativeWindowRouting(unittest.TestCase):
     def test_native_minima_are_bound_and_cannot_recollect_or_publish(self):
         now = int(datetime.now(timezone.utc).timestamp())
         sha, grant = 'c' * 64, 'd' * 64
-        earlier = 'ecec61ce2ebdb6dec34e2e77de0f1cd6dd2556ff8b66f56df23b9e103d3e383c'
+        earlier = 'e09bf4e58602ef823c3766a24c23396ff7ffbb043032a71152a54d5d51e44c92'
         doc = dict(workflow_sha=self.head, policy_sha256=grant, bundle_sha256=self.bundle,
                    receipt_sha256=self.receipt, snapshot_sha256=sha, records=1043,
                    offers=312, unread=10, calculation_ms=38909)
@@ -1434,7 +1435,7 @@ class NativeWindowRouting(unittest.TestCase):
 
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = 'e09bf4e58602ef823c3766a24c23396ff7ffbb043032a71152a54d5d51e44c92'
+    bundle = 'c43d0a0e842fc69f63393cbcc6fa8943e08477abf4a8999e6c7f81b6d280c2b0'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -2444,7 +2445,9 @@ ssh() {
             if raw is not None:
                 row = f'{utc(now)} NATIVE_SLOT_TERMINAL {raw}\n' if raw else ''
             logs += row * (2 if duplicate else 1)
-            self.write_records(self.window(observer_run_id=owner, expires_at=utc(now + 60)) if policy is None else policy)
+            # Each independent fixture gets 60 seconds. Keep the receipt cutoff and elapsed-time checks intact.
+            expiry = utc(int(datetime.now(timezone.utc).timestamp()) + 60)
+            self.write_records(self.window(observer_run_id=owner, expires_at=expiry) if policy is None else policy)
             records = json.loads(self.records.read_text())
             records.update({
                 f'{repo}/actions/runs/{origin}': upstream,
@@ -2558,6 +2561,14 @@ ssh() {
         self.assertIn(adaptive_pin, source)
         verify(False, recipe=source.replace(adaptive_pin, '0' * 64))
         verify(False, recipe=source.replace('offset < 2700', 'offset < 3600'))
+        verify(False, recipe=source.replace('c43d0a0e842fc69f63393cbcc6fa8943e08477abf4a8999e6c7f81b6d280c2b0', '0' * 64))
+        source = source.replace("'c43d0a0e842fc69f63393cbcc6fa8943e08477abf4a8999e6c7f81b6d280c2b0',", '')
+        before, tail = source.split('              // PRICE_RANK_SUCCESSOR_END\n')
+        body, after = tail.split('              // PRICE_ADAPTIVE_TUPLE_END\n')
+        source = (before + '              // PRICE_RANK_SUCCESSOR_END\n'
+                  + ''.join('    ' + line for line in body.splitlines(True))
+                  + '              // PRICE_ADAPTIVE_TUPLE_END\n' + after)
+        verify(True, recipe=source)
         verify(False, recipe=source.replace('e09bf4e58602ef823c3766a24c23396ff7ffbb043032a71152a54d5d51e44c92', '0' * 64))
         source = source.replace("'e09bf4e58602ef823c3766a24c23396ff7ffbb043032a71152a54d5d51e44c92',", '')
         source = source.replace('                  if (AUTOMATIC && time()>=SLOT+60 && time()<SLOT+900\n', '                  // Warmup.\n                  if (AUTOMATIC && time()>=SLOT+60 && time()<SLOT+900\n')
@@ -3030,7 +3041,7 @@ ssh() {
             self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = 'ecec61ce2ebdb6dec34e2e77de0f1cd6dd2556ff8b66f56df23b9e103d3e383c'
+        prior = 'e09bf4e58602ef823c3766a24c23396ff7ffbb043032a71152a54d5d51e44c92'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)

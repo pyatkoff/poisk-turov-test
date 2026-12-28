@@ -486,6 +486,13 @@ class BootstrapScopeTest(unittest.TestCase):
         self.assertEqual(result['reason'],'scoped_publisher_requires_exact_atomic_install')
         self.assertEqual(result['changed_paths'],12)
 
+    def test_telegram_counters_cannot_auto_install_the_paired_publisher(self):
+        paths = sorted(scope.SCOPED_PUBLISHER_PIN_RELEASE)
+        self.assertEqual(len(paths), 12)
+        self.assertEqual(scope.choose_scope('push', paths)['mode'], 'validate-only')
+        with self.assertRaises(scope.ScopeError):
+            scope.choose_scope('push', [p for p in paths if p != 'scripts/deploy/native_ready_writer.py'])
+
     def test_compact_activation_requires_atomic_install(self):
         paths=sorted(scope.SCOPED_PUBLISHER_PIN_RELEASE)
         result=scope.choose_scope('push',paths)
