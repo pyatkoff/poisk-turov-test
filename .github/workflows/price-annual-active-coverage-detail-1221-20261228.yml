@@ -1,0 +1,77 @@
+name: PRICE annual active catalogue coverage, read only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-annual-active-coverage-detail-1221-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'c02950f8047b4f03d571d1947c1f3d3a8e18321c'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Audit reference coverage across active countries and collection lanes
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php declare(strict_types=1);
+          // Metadata-only bounded audit; no collection, no supplier and no writes.
+          function need(bool $b,string $label):void{if(!$b)throw new RuntimeException($label);}
+          function pinned(string $p,string $hash):string{need(realpath($p)===$p&&!is_link($p)&&is_file($p)&&hash_file('sha256',$p)===$hash,'pin');return (string)file_get_contents($p);}
+          try{
+           $base='/var/www/anytoour/data';$dir=$base.'/hotel-price-monitor';$data=$base.'/www/anytoour.ru/data';
+           $src=pinned($data.'/top500-daily-collector-v1.php','d0c7acab5c07e03f6aa824465d00c65eef7f6711ca8c5c20dc03234895557ad4');
+           need(preg_match('/function top500_excluded_ids\(\):array \{return (\[[0-9,]+\]);\}/',$src,$m)===1,'exclude_contract');$ex=json_decode($m[1],true,8,JSON_THROW_ON_ERROR);need(count($ex)===241&&count(array_unique($ex))===241,'excluded');
+           $roster=json_decode(pinned($base.'/hotel-price-minima-v2/hotel-price-minima-roster-v2.json','62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a'),true,8,JSON_THROW_ON_ERROR)['all'];need(count($roster)===1589&&!array_diff($ex,$roster),'archive_scope');$active=array_values(array_diff($roster,$ex));need(count($active)===1348,'active_scope');$activeSet=array_fill_keys($active,true);$excludedSet=array_fill_keys($ex,true);
+           $cfg=json_decode(pinned($dir.'/annual-reference-cohorts-v1.json','0112631aa1b0438a0294122ea8a44e319be843d781faf7bb574d7835ff791585'),true,16,JSON_THROW_ON_ERROR);need(count($cfg['countries'])===15&&$cfg['anchor']==='2026-12-28'&&$cfg['end']==='2027-12-27','plan');
+           $windows=[];$start=new DateTimeImmutable($cfg['anchor']);$end=new DateTimeImmutable($cfg['end']);for($i=0;$i<18;$i++){$from=$start->modify('+'.($i*21).' days');$to=min($end,$from->modify('+20 days'));$windows[$from->format('Y-m-d').'|'.$to->format('Y-m-d')]=true;}need(count($windows)===18,'windows');
+           require_once $data.'/db-v1.php';$db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'5':'5000'));
+           $map=[];foreach(array_chunk($active,100) as $chunk){$q=$db->prepare('SELECT id,country_id FROM catalog_hotels WHERE is_active=1 AND id IN ('.implode(',',array_fill(0,count($chunk),'?')).')');$q->execute($chunk);foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$map[(int)$r['country_id']][(int)$r['id']]=true;}need(array_sum(array_map('count',$map))===1348,'active_map');
+           $countries=[];$ref=[];foreach($cfg['countries'] as $g){$id=(int)$g['id'];$known=$map[$id]??[];$ids=$g['reference_ids']?:array_keys($known);$ref[$id]=array_fill_keys($ids,true);$missing=array_diff_key($ref[$id],$known);$why=!$known?'no_active_country':(count($ids)>30?'needs_ranking':($missing?'roster_changed':(!$ids?'empty_cohort':null)));$countries[$id]=['country_id'=>$id,'country'=>$g['name'],'active_hotels'=>count($known),'reference_hotels'=>count($ids),'reference_outside_current_country'=>count($missing),'reference_refused_reason'=>$why,'windows'=>18,'attempted'=>0,'terminal_success'=>0,'terminal_empty'=>0,'partial_or_failed'=>0,'skipped_or_missing'=>0,'historic_scope_with_excluded'=>0];}
+           $q=$db->query("SELECT a.target_key,a.country_id,a.date_from,a.date_to,a.hotel_ids_json,a.status,a.rows_received,a.observations_written FROM tour_matrix_collection_attempts a JOIN (SELECT target_key,MAX(id) id FROM tour_matrix_collection_attempts WHERE target_key LIKE 'monthly:scout7:annual-reference-20261227-v1:%' OR target_key LIKE 'monthly:scout7:annual-country-20261227-v1:%' OR target_key LIKE 'monthly:scout7:annual-heldout-20261227-v1:%' GROUP BY target_key) recent ON recent.id=a.id LIMIT 601");
+           $attempts=$q->fetchAll(PDO::FETCH_ASSOC);need(count($attempts)<=600,'attempt_bound');$cells=[];$scopeMismatch=0;$heldout=[];$historic=0;
+           foreach($attempts as $a){$k=$a['target_key'];$c=(int)$a['country_id'];if(!isset($countries[$c]))continue;$ids=json_decode($a['hotel_ids_json'],true,16,JSON_THROW_ON_ERROR);if(!is_array($ids)){$scopeMismatch++;continue;}
+            if(str_contains($k,'annual-heldout-')){$heldout[]=['country_id'=>$c,'status'=>$a['status'],'rows'=>(int)$a['observations_written']];continue;}
+            if(str_contains($k,'annual-country-')&&!str_ends_with($k,':cheap30'))continue;
+            $parts=explode(':',$k);$key=($parts[4]??'').'|'.($parts[5]??'');if(!isset($windows[$key])){$scopeMismatch++;continue;}
+            $actual=array_fill_keys(array_map('intval',$ids),true);$activeActual=array_intersect_key($actual,$activeSet);
+            if(array_diff_key($ref[$c],$activeActual)||array_diff_key($activeActual,$ref[$c])){$scopeMismatch++;continue;}
+            $hist=!!array_intersect_key($actual,$excludedSet);$historic+=(int)$hist;
+            $cell=$c.'|'.$key;$status=$a['status'];$rank=in_array($status,['success','empty'],true)?2:1;
+            if(!isset($cells[$cell])||$rank>$cells[$cell]['rank'])$cells[$cell]=['country'=>$c,'status'=>$status,'historic'=>$hist,'rank'=>$rank];
+           }
+           foreach($cells as $rec){$c=$rec['country'];++$countries[$c]['attempted'];if($rec['status']==='success')++$countries[$c]['terminal_success'];elseif($rec['status']==='empty')++$countries[$c]['terminal_empty'];else ++$countries[$c]['partial_or_failed'];if($rec['historic'])++$countries[$c]['historic_scope_with_excluded'];}foreach($countries as &$g)$g['skipped_or_missing']=18-$g['attempted'];unset($g);
+           $p=$dir.'/last-collection.json';need(realpath($p)===$p&&!is_link($p)&&is_file($p),'receipt');$raw=file_get_contents($p,false,null,0,524289);need(strlen($raw)<=524288,'receipt_size');$receipt=json_decode($raw,true,32,JSON_THROW_ON_ERROR);$last=['state'=>$receipt['state']??null,'start'=>$receipt['started_at']??null,'finish'=>$receipt['finished_at']??null,'counts'=>array_intersect_key($receipt['result']??[],array_flip(['processed','logical_processed','failed','partial','observations_written']))];
+           if(($receipt['state']??null)==='collected'){
+            $s=strtotime($receipt['started_at']);$e=strtotime($receipt['finished_at']);need($s>0&&$e>=$s,'receipt_time');
+            $q=$db->prepare("SELECT target_key,hotel_ids_json,status,observations_written FROM tour_matrix_collection_attempts WHERE started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) ORDER BY id LIMIT 601");$q->execute([$s,$e]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);need(count($rows)<=600,'last_attempt_bound');$lanes=[];$excludedHits=0;
+            foreach($rows as $a){$k=$a['target_key'];$lane=str_contains($k,'annual-reference-')?'reference':(str_starts_with($k,'focus:annual-')?'focus':(str_contains($k,'annual-heldout-')?'heldout':(str_contains($k,'annual-country-')?'scout':(str_starts_with($k,'single:')?'single':'ordinary'))));$lanes[$lane]['attempts']=($lanes[$lane]['attempts']??0)+1;$lanes[$lane]['written']=($lanes[$lane]['written']??0)+(int)$a['observations_written'];$ids=json_decode($a['hotel_ids_json'],true,16);if(is_array($ids))$excludedHits+=count(array_intersect($ids,$ex));}
+            $last['lanes']=$lanes;$last['excluded_id_hits']=$excludedHits;
+           }
+           $db->rollBack();echo 'PRICE_ANNUAL_ACTIVE_COVERAGE '.json_encode(['at'=>gmdate('c'),'active'=>count($active),'excluded'=>count($ex),'windows_expected'=>270,'current_eligible_windows'=>18*count(array_filter($countries,static fn($g)=>$g['reference_refused_reason']===null)),'windows_attempted'=>count($cells),'scope_mismatches'=>$scopeMismatch,'historic_scope_count'=>$historic,'countries'=>array_values($countries),'heldout'=>$heldout,'last_collection'=>$last,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_ANNUAL_ACTIVE_COVERAGE_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
+
