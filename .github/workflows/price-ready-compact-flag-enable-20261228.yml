@@ -1,0 +1,202 @@
+name: Enable exact reversible compact marker, PRICE only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-ready-compact-flag-enable-20261228.yml']
+permissions:
+  contents: read
+  issues: read
+  actions: read
+concurrency:
+  group: anytour-price-publication
+  cancel-in-progress: false
+  queue: max
+jobs:
+  install:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'a2319d46abc7f4f39e0443049403b97cf54431c7'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Fetch exact reviewed PRICE source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: 02c1c17abb21d628a99266d4036e752a9e4abd45
+          persist-credentials: false
+      - name: Verify ordinary OFF-stage evidence and prepare read-only mixed reader
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=pyatkoff/poisk-turov-test
+          test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = 7a7be282d11be835fdca543c353b2b8af1a774bf
+          gh api "repos/$repo/actions/jobs/161699637363" | jq -e '.head_sha=="d49e51384ac507ae9924b686e40c3bf04c4cf6e9" and .run_id==52286640747 and .name=="install" and .run_attempt==1 and .conclusion=="success"' >/dev/null
+          gh api "repos/$repo/actions/jobs/161707195576" | jq -e '.head_sha=="a2319d46abc7f4f39e0443049403b97cf54431c7" and .run_id==52288883008 and .name=="read" and .run_attempt==1 and .conclusion=="success"' >/dev/null
+          gh api "repos/pyatkoff/max-search-bot/actions/runs/52282391856" | jq -e '.head_sha=="164f662536a90b533cf467ef8fd3c05cce0ab1ed" and .run_attempt==1 and .conclusion=="success"' >/dev/null
+          gh api "repos/$repo/actions/jobs/161684611355" | jq -e '.head_sha=="bd33b85e40a7db3b0c823f9ca70164a7146f1782" and .run_id==52282093098 and .name=="read" and .run_attempt==1 and .conclusion=="success"' >/dev/null
+          gh api "repos/$repo/actions/jobs/161687018011" | jq -e '.head_sha=="e5173c623e294feb3d08c1e74bce5c145b51a6ca" and .run_id==52282822692 and .name=="read" and .run_attempt==1 and .conclusion=="success"' >/dev/null
+          gh api "repos/$repo/actions/jobs/161689766339" | jq -e '.head_sha=="79193c98ec8f7f5a36519dc57979e3ba47e5c8bc" and .run_id==52283667183 and .name=="read" and .run_attempt==1 and .conclusion=="success"' >/dev/null
+          gh api "repos/$repo/actions/jobs/161684611355/logs" > "$RUNNER_TEMP/compact-natural-first.log"
+          gh api "repos/$repo/actions/jobs/161687018011/logs" > "$RUNNER_TEMP/compact-natural-second.log"
+          gh api "repos/$repo/actions/jobs/161689766339/logs" > "$RUNNER_TEMP/compact-natural-third.log"
+          gh api "repos/$repo/actions/jobs/161707195576/logs" > "$RUNNER_TEMP/compact-natural.log"
+          python3 - "$RUNNER_TEMP/compact-natural-first.log" "$RUNNER_TEMP/compact-natural-second.log" "$RUNNER_TEMP/compact-natural-third.log" "$RUNNER_TEMP/compact-natural.log" '2026-12-28T11:36:12.9687551+00:00' <<'PROOF'
+          import datetime as dt,json,pathlib,sys
+          MARK='PRICE_RENDERER_QUEUE_ATOMIC_SNAPSHOT '
+          B='c43d0a0e842fc69f63393cbcc6fa8943e08477abf4a8999e6c7f81b6d280c2b0'
+          INSTALL=dt.datetime.fromisoformat('2026-12-28T11:03:00+00:00')
+          PINS={'hook':B,'writer':'9c444a1db6e6b767fef6f0232b26a2ce2e6bda9da70b44ca91a0f3916fa6387d','relay':'4b08479e376158416107d5b0fb2af5222e68fb684b362122b68edb476807523c','clock':'370e53f4b9434170b6e36d8d09d1942698a967b94b392ff7943f85ab7659ba8b'}
+          def timestamp(x):return dt.datetime.fromisoformat(x)
+          def read_log(p):
+              rows=[json.loads(line.split(MARK,1)[1]) for line in pathlib.Path(p).read_text().splitlines() if MARK in line and line.split(MARK,1)[1].startswith('{')]
+              assert len(rows)==1
+              return rows[0]
+          def check(a):
+              w=a['writer'];v=a['verifier'];j=a['journal'];c=j['ready_cycle'];r=c['receipt'];m=j['mixed_tail']
+              assert all(a['pins'][k]==sha for k,sha in PINS.items()) and w['bundle']==v['bundle']==B
+              assert a['cron_sha256']=='6cba0f16a9605cd8049beaf417779d7eb04b4a7c2e1af923d07ffc16d9573ec8'
+              assert w['state'] in ('published','published_report_incomplete') and w.get('hook_error') is None
+              # The only tolerated unknown report field is the additional registration counter.
+              # It is not converted into zero. Terminal queue evidence is independently required.
+              counters=['primary_waiting','additional_waiting','xml_exact','telegram_existing','telegram_same_terms']
+              assert all(type(w[k]) is int and w[k]>=0 for k in counters)
+              # c43 omits both empty held and empty registration arrays. Keep them unknown; neither is an integrity proof.
+              for key in ('telegram_new_pending','additional_registered'):
+                  assert w[key] is None or (type(w[key]) is int and w[key]>=0)
+              assert (w['state']=='published') == all(w[key] is not None for key in ('telegram_new_pending','additional_registered'))
+              assert w['scanned_pairs']==1043 and w['offered']>=1043 and w['unread']==0 and w['xml_exact']>0
+              assert w['result_status'] in ('completed','partial') and w['result_status']==c['state']==j['state']
+              assert w['receipt']==r['receipt_sha256']==j['receipt_sha256'] and w['generation']==r['generation']
+              assert INSTALL<timestamp(w['started_at'])<=timestamp(r['started_at'])<=timestamp(c['finished_at'])<=timestamp(w['finished_at'])
+              assert INSTALL<timestamp(v['started_at'])<=timestamp(v['finished_at'])<=timestamp(a['at'])
+              assert timestamp(w['finished_at'])<=timestamp(a['at'])
+              assert v['state']=='verified' and v['exit_code']==0 and v['supplier_calls']==v['post_writes']==0
+              assert m['exact'] is True and m['physical_schema']==1 and m['delta_chain']==0 and m['physical_sha256']==m['logical_sha256'] and m['physical_bytes']==m['logical_bytes']
+              assert j['cache_lag_bytes']==0 and j['cache_bytes']==j['journal_bytes'] and j['pending'] is False and j['feed_batch'] is False and j['xml_pending'] is False
+              e=j['primary_pending_child_evidence'];assert (isinstance(e,dict) and e.get('complete_binding_exact',0)==j['telegram_pending']) or (e==[] and j['telegram_pending']==0)
+              assert j['primary_pending_checked_bound']==j['telegram_pending']
+              assert w['supplier_calls']==w['new_posts']==w['max_post_writes']==w['site_writes']==a['supplier_calls']==a['post_writes']==0
+              assert a['clocks']['ready-writer-clock.lock']==a['clocks']['ready-verifier-clock.lock']=='idle'
+              return r
+          def three(a,b,c):
+              one=check(a);two=check(b);three=check(c)
+              assert one['receipt_sha256']!=two['receipt_sha256'] and one['source_epoch']<two['source_epoch']
+              assert b['journal']['ready_cycle_previous']['receipt']['receipt_sha256']==one['receipt_sha256']
+              assert timestamp(a['writer']['finished_at'])<timestamp(b['writer']['started_at'])
+              assert a['journal']['cache_bytes']<b['journal']['cache_bytes'] and a['journal']['cache_lines']<b['journal']['cache_lines']
+              # Separate verifier must finish after each writer, but need not block the next writer.
+              assert timestamp(b['verifier']['started_at'])>=timestamp(a['writer']['finished_at'])
+              assert timestamp(c['verifier']['started_at'])>=timestamp(b['writer']['finished_at'])
+              assert timestamp(c['verifier']['started_at'])>timestamp(b['verifier']['started_at'])
+              assert c['journal']['cache_bytes']>=b['journal']['cache_bytes'] and c['journal']['cache_lines']>=b['journal']['cache_lines']
+              # Historical c43 evidence predates APP transition; both exact reviewed renderers supported.
+              assert c['pins']['renderer'] in ('f598f1066b7665e38b9aceae0a12b947035e0db3da45490d6d07969d18ac266e','e97b0c7ba3542c6813f5cd19002ea76932c168083262a5d3fcbed1023289c0d3')
+              print('PRICE_OFF_SUCCESSOR_TWO_TERMINAL_CYCLES',json.dumps({'first':one['receipt_sha256'],'second':two['receipt_sha256'],'latest':three['receipt_sha256'],'states':[a['writer']['result_status'],b['writer']['result_status'],c['writer']['result_status']],'report_states':[a['writer']['state'],b['writer']['state'],c['writer']['state']],'physical_bytes':[a['journal']['journal_bytes'],b['journal']['journal_bytes'],c['journal']['journal_bytes']]}))
+          
+          LATEST='1595166c9ed5816bedf7f9add0fdaeb8ad2053fa37105ec2fa8abf7d8125b28a'
+          LATEST_PINS={'hook':LATEST,'writer':'ede57ad0f54da7e688d2cee5027640962336b4b1f27770c6b99fff9f309bd33c','relay':'225e2e0e96e7a9f85a8fb0af6ce40b72f450a7f31acb1cf1b68b239ee7b40c4c','clock':'27f39f48291bf2134794bd42897f903a6204f4fde382b01873d6af5c6aeba718'}
+          def current(a,t):
+              w=a['writer'];v=a['verifier'];j=a['journal'];c=j['ready_cycle'];r=c['receipt'];m=j['mixed_tail']
+              assert all(a['pins'][k]==sha for k,sha in LATEST_PINS.items()) and w['bundle']==v['bundle']==LATEST
+              assert a['pins']['renderer']=='e97b0c7ba3542c6813f5cd19002ea76932c168083262a5d3fcbed1023289c0d3'
+              assert a['cron_sha256']=='6cba0f16a9605cd8049beaf417779d7eb04b4a7c2e1af923d07ffc16d9573ec8'
+              assert t<timestamp(w['started_at'])<=timestamp(r['started_at'])<=timestamp(c['finished_at'])<=timestamp(w['finished_at'])<=timestamp(a['at'])
+              assert t<timestamp(v['started_at'])<=timestamp(v['finished_at'])<=timestamp(a['at'])
+              assert w['state'] in ('published','published_report_incomplete') and w.get('hook_error') is None
+              counters=['primary_waiting','additional_waiting','xml_exact','telegram_existing','telegram_same_terms']
+              assert all(type(w[k]) is int and w[k]>=0 for k in counters)
+              for k in ('telegram_new_pending','additional_registered'):assert w[k] is None or (type(w[k]) is int and w[k]>=0)
+              assert (w['state']=='published') == all(w[k] is not None for k in ('telegram_new_pending','additional_registered'))
+              assert w['scanned_pairs']==1043 and w['offered']>=1043 and w['unread']==0 and w['xml_exact']>0
+              assert w['result_status'] in ('completed','partial') and w['result_status']==c['state']==j['state']
+              assert w['receipt']==r['receipt_sha256']==j['receipt_sha256'] and w['generation']==r['generation']
+              assert v['state']=='verified' and v['exit_code']==0 and v['supplier_calls']==v['post_writes']==0
+              # The sampled prepared checkpoint is immutable. It may lag an active append;
+              # activation itself takes the four existing locks and requires exact current
+              # prepared history, no global pending and a terminal receipt before marker rename.
+              assert m['exact'] is True and m['physical_schema']==1 and m['delta_chain']==0 and m['physical_sha256']==m['logical_sha256'] and m['physical_bytes']==m['logical_bytes']
+              assert type(j['cache_lag_bytes']) is int and j['cache_lag_bytes']>=0 and j['cache_bytes']+j['cache_lag_bytes']==j['journal_bytes']
+              assert j['pending'] is False and j['feed_batch'] is False and j['xml_pending'] is False
+              e=j['primary_pending_child_evidence'];assert (isinstance(e,dict) and e.get('complete_binding_exact',0)==j['telegram_pending']) or (e==[] and j['telegram_pending']==0)
+              assert j['primary_pending_checked_bound']==j['telegram_pending']
+              assert w['supplier_calls']==w['new_posts']==w['max_post_writes']==w['site_writes']==a['supplier_calls']==a['post_writes']==0
+              print('PRICE_OFF_CURRENT_SUCCESSOR_VERIFIED',json.dumps({'receipt':w['receipt'],'writer':w['state'],'cycle':c['state'],'cache_lag_bytes':j['cache_lag_bytes'],'writer_clock':a['clocks']['ready-writer-clock.lock'],'verifier_clock':a['clocks']['ready-verifier-clock.lock']}))
+          if __name__=='__main__':
+              three(read_log(sys.argv[1]),read_log(sys.argv[2]),read_log(sys.argv[3]))
+              current(read_log(sys.argv[4]),timestamp(sys.argv[5]))
+          PROOF
+          rm -f "$RUNNER_TEMP/compact-natural-first.log" "$RUNNER_TEMP/compact-natural-second.log" "$RUNNER_TEMP/compact-natural-third.log" "$RUNNER_TEMP/compact-natural.log"
+          python3 tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/monitor-price-hook.php"
+          test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' ' -f1)" = 1595166c9ed5816bedf7f9add0fdaeb8ad2053fa37105ec2fa8abf7d8125b28a
+          cat > "$RUNNER_TEMP/flag-body.php" <<'FLAG_BODY'
+          <?php
+          declare(strict_types=1);
+          // An explicit enable/disable has no authority over records, journal or provider.
+          function flagNeed(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function flagFile(string $p,string $sha):array{clearstatcache(true,$p);$st=@lstat($p);flagNeed(is_array($st)&&is_file($p)&&!is_link($p)&&realpath($p)===$p&&hash_file('sha256',$p)===$sha,'file_pin');return $st;}
+          function flagLock(string $p){clearstatcache(true,$p);$s=@lstat($p);flagNeed(is_array($s)&&is_file($p)&&!is_link($p)&&realpath($p)===$p,'lock_path');$fp=fopen($p,'rb');flagNeed(is_resource($fp),'lock_open');if(!flock($fp,LOCK_EX|LOCK_NB)){fclose($fp);throw new RuntimeException('lock_busy');}$o=fstat($fp);flagNeed($o['ino']===$s['ino']&&$o['dev']===$s['dev'],'lock_identity');return $fp;}
+          function flagState(string $p,int $owner):bool {clearstatcache(true,$p);if(!file_exists($p)&&!is_link($p))return false;$st=flagFile($p,'bb98a0c9c1a86695933e5eed7cb09bd359394580efed246c36feb65694273ea7');flagNeed(($st['mode']&0777)===0600&&$st['uid']===$owner&&$st['size']===35,'flag_identity');return true;}
+          function flagCron():string{exec('LC_ALL=C crontab -l 2>/dev/null',$lines,$rc);flagNeed($rc===0&&count($lines)===24,'cron_changed');return hash('sha256',implode("\n",$lines)."\n");}
+          function applyFlag(string $action,array $expected):void{
+           $base='/var/www/anytoour/data';$home=$base.'/hotel-price-monitor';$code=$home.'/native-ready-writer';$ops=$base.'/channel-post-operations';$data=$base.'/www/anytoour.ru/data';$jp=$ops.'/monitor-price-after-collection-v1.jsonl';$flag=$home.'/ready-compact-v1.flag';$bundle='1595166c9ed5816bedf7f9add0fdaeb8ad2053fa37105ec2fa8abf7d8125b28a';
+           flagNeed(in_array($action,['enable','disable'],true),'action');$st=@lstat($home);flagNeed(is_array($st)&&is_dir($home)&&!is_link($home)&&realpath($home)===$home&&($st['mode']&0777)===0700,'home_identity');
+           $hook=flagFile($data.'/monitor-price-hook.php',$bundle);$owner=$hook['uid'];flagNeed($st['uid']===$owner,'home_owner');
+           if($action==='enable'){flagFile($code.'/native_ready_writer.py','ede57ad0f54da7e688d2cee5027640962336b4b1f27770c6b99fff9f309bd33c');flagFile($code.'/price_ready_relay.py','225e2e0e96e7a9f85a8fb0af6ce40b72f450a7f31acb1cf1b68b239ee7b40c4c');flagFile($home.'/ready-verifier-clock.php','27f39f48291bf2134794bd42897f903a6204f4fde382b01873d6af5c6aeba718');}
+           $locks=[];$tmp=null;$changed=false;$park=null;$proof=null;$cron=$action==='enable'?flagCron():null;if($action==='enable')flagNeed($cron===$expected['cron_sha256'],'cron_changed');
+           try{
+             $lockPaths=$action==='enable'?[$home.'/ready-writer-clock.lock',$home.'/journal-prepare.lock',$home.'/ready-verifier-clock.lock',$jp]:[$home.'/ready-writer-clock.lock',$home.'/ready-verifier-clock.lock'];
+             $stop=hrtime(true)+120000000000;do{try{foreach($lockPaths as $name)$locks[]=flagLock($name);break;}catch(RuntimeException $e){foreach(array_reverse($locks)as $l){flock($l,LOCK_UN);fclose($l);}$locks=[];if($e->getMessage()!=='lock_busy'||hrtime(true)>=$stop)throw $e;sleep(5);}}while(true);
+             flagFile($data.'/monitor-price-hook.php',$bundle);$enabled=flagState($flag,$owner);
+             if($action==='enable'){
+               flagNeed(!$enabled,'already_enabled');flagFile($code.'/native_ready_writer.py','ede57ad0f54da7e688d2cee5027640962336b4b1f27770c6b99fff9f309bd33c');flagFile($code.'/price_ready_relay.py','225e2e0e96e7a9f85a8fb0af6ce40b72f450a7f31acb1cf1b68b239ee7b40c4c');flagFile($home.'/ready-verifier-clock.php','27f39f48291bf2134794bd42897f903a6204f4fde382b01873d6af5c6aeba718');
+               $journal=$locks[3];$j=fstat($journal);[$physical,$logical,$chain]=jdTail($journal,$j['size']);$state=json_decode($logical,true,128,JSON_THROW_ON_ERROR);$h=monitor_hook_prepared_history($journal,$jp,$bundle,$cursor);flagNeed(is_array($h)&&is_array($cursor)&&($h['state']??null)===$state&&($h['pin']['bytes']??null)===$j['size']&&($h['trailing_blank_lines']??null)===0&&($cursor['tv1582']??null)===null&&!isset($state['pending'])&&!isset($state['xml_pending'])&&!isset($state['feed_batch'])&&in_array($state['ready_cycle']['state']??null,['completed','partial'],true),'journal_nonterminal');
+               $gen=monitor_hook_journal_generation($journal,$jp);flagNeed(is_string($gen),'journal_generation');$proof=['journal_bytes'=>$j['size'],'cursor_pin'=>$h['pin'],'tail_physical'=>hash('sha256',$physical),'tail_logical'=>hash('sha256',$logical),'delta_chain'=>$chain,'pending_primary'=>count($state['telegram_pending']??[]),'pending_additional'=>count($state['telegram_ads']['pending']??[])];
+               $tmp=tempnam($home,'.ready-compact-stage-');flagNeed(is_string($tmp)&&dirname($tmp)===$home,'stage_path');$bytes="PRICE_READY_COMPACT_CHECKPOINTS_V1\n";flagNeed(file_put_contents($tmp,$bytes)===strlen($bytes)&&chmod($tmp,0600)&&flagState($tmp,$owner),'stage_flag');
+               flagNeed(!$enabled&&!flagState($flag,$owner)&&flagCron()===$cron&&monitor_hook_journal_generation($journal,$jp)===$gen,'activation_drift');
+               flagNeed(rename($tmp,$flag),'flag_rename');$tmp=null;$changed=true;flagNeed(flagState($flag,$owner)&&monitor_hook_journal_generation($journal,$jp)===$gen,'activation_readback');
+             }else{
+               // Disable needs no cursor/journal or collection prerequisite. Keep original marker as receipt, never delete data.
+               if($enabled){$park=$home.'/ready-compact-v1.flag.off.'.gmdate('YmdHis').'.'.bin2hex(random_bytes(6));flagNeed(!file_exists($park)&&!is_link($park)&&rename($flag,$park),'disable_rename');$changed=true;flagNeed(flagState($park,$owner)&&!flagState($flag,$owner),'disable_readback');}
+             }
+             echo 'PRICE_COMPACT_FLAG '.json_encode(['action'=>$action,'changed'=>$changed,'enabled'=>flagState($flag,$owner),'bundle'=>$bundle,'proof'=>$proof,'cron_unchanged'=>$action==='enable'?flagCron()===$cron:null,'cron_writes'=>0,'journal_writes'=>0,'post_writes'=>0,'supplier_calls'=>0,'feed_writes'=>0,'collector_lock_acquired'=>false],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";
+           }catch(Throwable $e){if($action==='enable'&&$changed&&flagState($flag,$owner)){$park=$home.'/ready-compact-v1.flag.refused.'.gmdate('YmdHis').'.'.bin2hex(random_bytes(6));flagNeed(!file_exists($park)&&rename($flag,$park)&&!flagState($flag,$owner),'rollback_flag');}throw $e;}finally{if(is_string($tmp)&&is_file($tmp))unlink($tmp);foreach(array_reverse($locks)as $l){flock($l,LOCK_UN);fclose($l);}}
+          }
+          FLAG_BODY
+          python3 - "$RUNNER_TEMP/monitor-price-hook.php" "$RUNNER_TEMP/flag-body.php" > "$RUNNER_TEMP/price-vitrine-install.php" <<'PYCODE'
+          import pathlib,hashlib,sys
+          bundle=pathlib.Path(sys.argv[1]).read_bytes();prefix=b'function monitor_hook_prepare_history('
+          assert bundle.index(prefix)==970393 and hashlib.sha256(bundle[:970393]).hexdigest()=='e033c2c0ba6d556626fd195be9a6a58816e5727ab6233d60cce2e3921d5130f6'
+          body=pathlib.Path(sys.argv[2]).read_bytes();head=b'<?php\ndeclare(strict_types=1);\n';assert body.startswith(head)
+          sys.stdout.buffer.write(bundle[:970393]);sys.stdout.buffer.write(body[len(head):])
+          sys.stdout.buffer.write(b"\ntry{applyFlag('enable',['cron_sha256'=>'6cba0f16a9605cd8049beaf417779d7eb04b4a7c2e1af923d07ffc16d9573ec8']);}catch(Throwable $e){fwrite(STDERR,'PRICE_COMPACT_FLAG_REFUSED '.(preg_match('/\\A[a-z_]+\\z/D',$e->getMessage())?$e->getMessage():'refused').\"\\n\");exit(2);}\n")
+          PYCODE
+          php -l "$RUNNER_TEMP/price-vitrine-install.php"
+      - name: Prepare verified host and switch only the exact compact checkpoint marker
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" "$RUNNER_TEMP/price-vitrine-install.php" "$RUNNER_TEMP/flag-body.php" "$RUNNER_TEMP/monitor-price-hook.php" "$RUNNER_TEMP/monitor-price-hook.php"' EXIT
+          test "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/main' --jq .object.sha)" = 7a7be282d11be835fdca543c353b2b8af1a774bf
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/price-vitrine-install.php"
