@@ -1,0 +1,89 @@
+name: Read active READY coverage and current availability
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-ready-rank-metadata-20261228.yml']
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  install:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '1693603f280d4cb429b7669baba3f24076fa4dbf'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify merged endpoint source and exact accepted CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=pyatkoff/poisk-turov-test
+          [[ "$(gh api "repos/$repo/commits/main" --jq .sha)" = 096f926daf41eb9ef1c34c88a128034b8b229d7d ]]
+          [[ "$(gh api "repos/$repo/pulls/5705" --jq .merged)" = true ]]
+          [[ "$(gh api "repos/$repo/actions/runs/52186629293" --jq '.head_sha+" "+.conclusion')" = "096f926daf41eb9ef1c34c88a128034b8b229d7d success" ]]
+          [[ "$(gh api "repos/$repo/contents/v2/data/hotel-offers-ready-single-v1.php?ref=096f926daf41eb9ef1c34c88a128034b8b229d7d" --jq .sha)" = 02064ddc3be3eb908cb2dc71d79e2d9e97123cd4 ]]
+          [[ "$(gh api "repos/$repo/contents/v2/data/hotel-offers-ready-single-read-v1.php?ref=096f926daf41eb9ef1c34c88a128034b8b229d7d" --jq .sha)" = d43b07a997c75164ee1cc44a7e63181096c61ab5 ]]
+          [[ "$(gh api "repos/$repo/actions/runs/52186629278" --jq '.head_sha+" "+.conclusion')" = "096f926daf41eb9ef1c34c88a128034b8b229d7d success" ]]
+          [[ "$(gh api "repos/$repo/actions/runs/52186629351" --jq '.head_sha+" "+.conclusion')" = "096f926daf41eb9ef1c34c88a128034b8b229d7d success" ]]
+      - name: Read exact current file hashes, public response codes and READY head
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php declare(strict_types=1);
+          function q(string $p,string $id):array{
+            $raw='';$h=curl_init('https://anytoour.ru/data/'.$p.'?ids='.rawurlencode($id));
+            curl_setopt_array($h,[CURLOPT_RETURNTRANSFER=>false,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>4,CURLOPT_TIMEOUT=>15,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_WRITEFUNCTION=>static function($h,$data)use(&$raw){if(strlen($raw)+strlen($data)>4000000)return 0;$raw.=$data;return strlen($data);}]);
+            $ok=curl_exec($h);$code=curl_getinfo($h,CURLINFO_RESPONSE_CODE);$errno=curl_errno($h);curl_close($h);
+            $d=json_decode($raw,true);
+            $counts=null;if($id==='telegram'&&$code===200&&($d['ok']??null)===true&&count($d['items']??[])===1589){
+              $excluded=[269,302,330,541,548,560,622,671,731,783,796,797,968,1672,1998,2026,2045,2061,2077,2413,2478,2693,2721,2822,2968,2980,2981,2986,2990,3006,3018,3021,3022,3027,3034,3726,3737,4262,4272,4283,4339,4403,7449,7458,7470,7856,7871,7889,7935,8017,8019,8020,8033,8094,8105,8169,9395,9401,11401,12117,12141,12201,13935,15799,15852,15857,15859,15862,17683,20963,22718,22785,22789,23253,23264,23723,23738,23755,23756,23760,24925,28505,28662,32213,32226,32412,33306,35036,36449,37172,37470,38640,40860,40880,40895,40897,40908,40913,41494,42534,42552,43743,44420,44984,45232,45287,45544,45733,46569,47185,47213,47460,47461,49176,49251,49287,50533,50546,50652,51931,52102,52256,53706,54709,55550,55569,55570,56471,57326,57332,57466,57631,58538,58676,60132,60163,60589,60787,60788,61602,61615,61633,62503,62505,62816,62819,63689,63901,64528,64555,64624,64632,64775,65251,66371,66375,66450,66611,66666,67048,68194,68663,69444,70050,70572,70778,71256,72910,74019,74110,74114,74122,74123,74239,74509,75658,75800,76208,77810,78456,78834,79974,80057,80074,80656,80748,80757,80856,81449,82422,82545,82631,82676,83059,97001,99319,99608,100893,102031,102191,102321,102527,102774,103021,103124,103272,103273,103396,103745,104035,104048,104626,108039,109149,109889,110940,111488,111489,112109,112365,112772,113096,113553,115812,115905,116451,116764,116893,121699,125787,126013,126101,126329,127009,127988,128830,129510,130774,131884,132315,158417];
+              if(count($excluded)!==241||hash('sha256',json_encode($excluded,JSON_THROW_ON_ERROR))!=='42bfab667a3c77644fc3e94abea253e7b8335a2a7f53dd4ccb666c0f86ec4f70')throw new RuntimeException('exclusions');
+              $counts=['active'=>['observed'=>0,'no_fresh_observation'=>0,'unread'=>0],'excluded'=>['observed'=>0,'no_fresh_observation'=>0,'unread'=>0]];$seen=[];
+              foreach($d['items'] as $x){$k=$x['tourvisorHotelId']??0;$state=$x['state']??null;if(!is_int($k)||$k<1||isset($seen[$k])||!isset($counts['active'][$state]))throw new RuntimeException('scope');$seen[$k]=true;$g=in_array($k,$excluded,true)?'excluded':'active';++$counts[$g][$state];}
+              if(array_sum($counts['active'])!==1348||array_sum($counts['excluded'])!==241)throw new RuntimeException('counts');
+            }
+            return ['status'=>$code,'curl_ok'=>$ok===true,'errno'=>$errno,'body_bytes'=>strlen($raw),'ok'=>$d['ok']??null,'generation'=>$d['readyGeneration']??null,'items'=>is_array($d['items']??null)?count($d['items']):null,'counts'=>$counts];
+          }
+          $r='/var/www/anytoour/data/www/anytoour.ru/data';$files=[];
+          foreach(['hotel-offers-ready-single-v1.php','hotel-offers-ready-single-read-v1.php','hotel-offers-ready-v2.php','hotel-offers-ready-v2-read.php'] as $name){$p=$r.'/'.$name;$files[$name]=realpath($p)===$p&&!is_link($p)&&is_file($p)?hash_file('sha256',$p):null;}
+          $out=['files'=>$files,'mass'=>q('hotel-offers-ready-v2-read.php','telegram'),'single_valid'=>q('hotel-offers-ready-single-read-v1.php','229'),'single_invalid'=>q('hotel-offers-ready-single-read-v1.php','all')];
+          try{require_once $r.'/db-v1.php';$db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$head=$db->query('SELECT v.generation_sha256,v.source_epoch,v.source_high_water,v.expected_hotels,v.state FROM hotel_price_minima_versions_v2 v JOIN hotel_price_minima_head_v2 h ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1')->fetch(PDO::FETCH_ASSOC);
+          $db->rollBack();$out['head']=['state'=>$head['state']??null,'generation'=>$head['generation_sha256']??null,'age'=>time()-(int)($head['source_epoch']??0),'expected'=>$head['expected_hotels']??null,'high_water'=>$head['source_high_water']??null];}catch(Throwable){$out['head']=['error'=>'unavailable'];}
+          $out['clocks']=[];foreach(['collector'=>'/var/www/anytoour/data/hotel-price-monitor/timer.lock','refresh'=>'/var/www/anytoour/data/hotel-price-minima-v2/.refresh.lock'] as $name=>$path){$idle=null;if(realpath($path)===$path&&!is_link($path)&&is_file($path)){$f=fopen($path,'rb');if(is_resource($f)){$idle=flock($f,LOCK_SH|LOCK_NB);if($idle)flock($f,LOCK_UN);fclose($f);}}$out['clocks'][$name]=$idle;}
+          // Lightweight metadata only. No raw offer scan, query text, locks, or provider call.
+          try{
+              $meta=$db->query("SELECT TABLE_ROWS,DATA_LENGTH,INDEX_LENGTH FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='tour_price_observations'")->fetch(PDO::FETCH_ASSOC);
+              $cols=[];foreach($db->query('SHOW COLUMNS FROM tour_price_observations')->fetchAll(PDO::FETCH_ASSOC) as $x)$cols[]=array_intersect_key($x,array_flip(['Field','Type','Null','Key']));
+              $idx=[];foreach($db->query('SHOW INDEX FROM tour_price_observations')->fetchAll(PDO::FETCH_ASSOC) as $x)$idx[]=array_intersect_key($x,array_flip(['Key_name','Seq_in_index','Column_name','Cardinality','Non_unique']));
+              $out['metadata']=['table'=>$meta,'columns'=>$cols,'indexes'=>$idx];
+          }catch(Throwable){$out['metadata']=['error'=>'unavailable'];}
+          try{
+              $queries=$db->query("SELECT TIME,STATE FROM information_schema.PROCESSLIST WHERE ID<>CONNECTION_ID() AND DB=DATABASE() AND INFO LIKE '%tour_price_observations%' AND INFO LIKE '%ROW_NUMBER%'")->fetchAll(PDO::FETCH_ASSOC);
+              $out['rank_queries']=array_map(static fn($v)=>['seconds'=>(int)$v['TIME'],'state'=>substr((string)$v['STATE'],0,80)],$queries);
+          }catch(Throwable){$out['rank_queries']=['error'=>'unavailable'];}
+          echo 'PRICE_ACTIVE_READY_READ '.json_encode($out+['writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          AUDIT_PHP
