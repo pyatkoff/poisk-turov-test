@@ -1,8 +1,9 @@
 <?php
 /** Exact owner-approved inactive monitoring exclusion successor; existing private focus module is read-only. */
-const HPOE_NEW=['top500-daily-collector-v1.php'=>'d0c7acab5c07e03f6aa824465d00c65eef7f6711ca8c5c20dc03234895557ad4'];
-const HPOE_BUNDLE='543b6f872afcb01a0d93df21b8ec3599904bf5559f75965c65a41fd0fbb4fe20';
-function hpoe_tuple(bool $successor):array{return $successor?array_replace(hppe_tuple(true),HPOE_NEW):hppe_tuple(true);}
+const HPOE_OLD=['top500-daily-collector-v1.php'=>'d0c7acab5c07e03f6aa824465d00c65eef7f6711ca8c5c20dc03234895557ad4'];
+const HPOE_NEW=['top500-daily-collector-v1.php'=>'90d5b295d6342b20cd6dc81d2c112974e2ae7de484500290180ef874146e72a6'];
+const HPOE_BUNDLE='7edea645a4470d5ba334ac1e8d65698d112402ebcddf55042e469eb72c89ea48';
+function hpoe_tuple(bool $successor):array{return $successor?array_replace(hppe_tuple(true),HPOE_NEW):array_replace(hppe_tuple(true),HPOE_OLD);}
 function hpoe_dependencies(string $data,string $private,int $uid,bool $successor):void{
  foreach(HM_DEPS+HCOV_DEPS as $name=>$digest){if(isset(HPA_OLD[$name]))continue;hm_check(hm_dependency_matches($name,$digest,hm_hash($data.'/'.$name)),'rank_dependency_changed');}
  hm_check(hm_hash(dirname($data).'/app/integrations/anex-search-mapping-registry.php')===HM_MATCH,'registry_changed');
@@ -13,7 +14,7 @@ function hpoe_dependencies(string $data,string $private,int $uid,bool $successor
 }
 function owner_exclusion_switch(string $mode,array $files):void{
  umask(0077);hm_check(PHP_SAPI==='cli'&&in_array($mode,['owner-exclusion-install','owner-exclusion-rollback'],true),'rank_scope');
- $install=$mode==='owner-exclusion-install';$expect=$install?HPOE_NEW:array_intersect_key(HPPE_NEW,HPOE_NEW);
+ $install=$mode==='owner-exclusion-install';$expect=$install?HPOE_NEW:HPOE_OLD;
  hm_check(array_keys($files)===array_keys(HPOE_NEW),'single_payload_scope');
  $data=HM_HOME.'/www/anytoour.ru/data';$private=HM_HOME.'/anytour-hotel-offers-v1';$timerDir=HM_HOME.'/hotel-price-monitor';$marker=$timerDir.'/price-plan-mode-v1';
  hm_check(realpath($data)===$data&&realpath($private)===$private&&realpath($timerDir)===$timerDir&&is_writable($data)
@@ -28,8 +29,8 @@ function owner_exclusion_switch(string $mode,array $files):void{
  // The publisher's journal and warm locks are intentionally not acquired.
  // Rank selection uses only the collector's existing exclusive timer/SQL locks.
  $backup=$private.'/rank-'.substr(HPOE_BUNDLE,0,12).'-'.bin2hex(random_bytes(12));hm_check(mkdir($backup,0700),'rank_backup');$entries=[];
- foreach(HPOE_NEW as $name=>$pin){$target=$install?$pin:HPPE_NEW[$name];hm_check(array_keys($files[$name])===[0,1]&&$files[$name][0]===$target,'single_input_pin');$body=base64_decode($files[$name][1],true);hm_check(is_string($body)&&hash('sha256',$body)===$target,'rank_encoding');
-   $before=$install?HPPE_NEW[$name]:$pin;$info=hpa_safe_file($data.'/'.$name,$before,$uid);$entries[$name]=['live'=>$data.'/'.$name,'before'=>$before,'after'=>$target,'bytes'=>$body,'mode'=>$info[2],'lint'=>true];}
+ foreach(HPOE_NEW as $name=>$pin){$target=$install?$pin:HPOE_OLD[$name];hm_check(array_keys($files[$name])===[0,1]&&$files[$name][0]===$target,'single_input_pin');$body=base64_decode($files[$name][1],true);hm_check(is_string($body)&&hash('sha256',$body)===$target,'rank_encoding');
+   $before=$install?HPOE_OLD[$name]:$pin;$info=hpa_safe_file($data.'/'.$name,$before,$uid);$entries[$name]=['live'=>$data.'/'.$name,'before'=>$before,'after'=>$target,'bytes'=>$body,'mode'=>$info[2],'lint'=>true];}
  try{
  $checkPlan=hpa_safe_file($planPath,'0112631aa1b0438a0294122ea8a44e319be843d781faf7bb574d7835ff791585',$uid);hm_check($checkPlan[2]===0600,'reference_plan_mode');
  $checkModule=hpa_safe_file($modulePath,'eedaea38455af6c9af262253536a6b722fed0538a42ef1c400d78a0654799efb',$uid);hm_check($checkModule[2]===0600,'focus_module_mode');
