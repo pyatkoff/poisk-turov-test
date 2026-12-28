@@ -1,0 +1,54 @@
+name: AnyTour actual entry and inbound traffic metadata diagnostic, read only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/max-entry-traffic-diagnostic-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'b2102896661bb99d28c5421a665495bc62f83d95'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Count bounded actual entry and customer inbound metadata, no contents
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $b,string $label):void{if(!$b)throw new RuntimeException($label);}
+          try{
+           $root='/var/www/anytoour/data/www/app.anytoour.ru';need(realpath($root)===$root&&chdir($root),'app_root');ob_start();try{require_once $root.'/config.php';require_once $root.'/services/ChannelPostRuntime.php';require_once $root.'/services/ChannelPostAdminService.php';$db=ConversationDb::connection();}finally{ob_end_clean();}
+           $db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'5':'5000'));
+           $out=[];foreach([24,168] as $hours){$since=$db->query('SELECT DATE_SUB(NOW(),INTERVAL '.$hours.' HOUR)')->fetchColumn();$q=$db->prepare("SELECT c.channel,COUNT(*) entries,COUNT(DISTINCT e.conversation_id) conversations,COALESCE(SUM(e.availability_reason=''),0) available FROM post_entries e JOIN conversations c ON c.id=e.conversation_id WHERE c.project_key='anytour' AND c.is_test=0 AND c.channel IN ('max','telegram') AND e.created_at>=? GROUP BY c.channel");$q->execute([$since]);$entries=$q->fetchAll(PDO::FETCH_ASSOC);$q->closeCursor();
+            $q=$db->prepare("SELECT c.channel,COUNT(*) customer_messages,COUNT(DISTINCT m.conversation_id) conversations FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.project_key='anytour' AND c.is_test=0 AND c.channel IN ('max','telegram') AND m.direction='inbound' AND m.sender_type='customer' AND m.channel=c.channel AND m.created_at>=? GROUP BY c.channel");$q->execute([$since]);$messages=$q->fetchAll(PDO::FETCH_ASSOC);$q->closeCursor();
+            $q=$db->prepare("SELECT ev.event_type,COUNT(*) events,COUNT(DISTINCT ev.conversation_id) conversations FROM conversation_events ev JOIN conversations c ON c.id=ev.conversation_id WHERE c.project_key='anytour' AND c.is_test=0 AND c.channel='max' AND ev.event_type IN ('bot_started','max2_hotel_entry_observed') AND ev.created_at>=? GROUP BY ev.event_type");$q->execute([$since]);$events=$q->fetchAll(PDO::FETCH_ASSOC);$q->closeCursor();
+            $frames=null;$q=$db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='max2_common_entry_frames_v2'");$present=(int)$q->fetchColumn()===1;$q->closeCursor();if($present){$q=$db->prepare("SELECT COUNT(*) frames,COUNT(DISTINCT conversation_id) conversations FROM max2_common_entry_frames_v2 WHERE project_key='anytour' AND platform='max' AND observed_at_unix>=?");$q->execute([time()-$hours*3600]);$frames=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();}
+            $out[(string)$hours]=['since_db'=>$since,'post_entries'=>$entries,'customer_inbound_metadata'=>$messages,'max_events'=>$events,'max2_entry_frames'=>$frames];}
+           $db->rollBack();echo 'MAX_TRAFFIC_DIAGNOSTIC '.json_encode(['at'=>gmdate('c'),'windows_hours'=>$out,'semantics'=>'AnyTour non-test conversation counts across actual channels; entries/starts are not ad attribution; messages metadata only, no texts or customer IDs. Empty channel grouping means no matching rows in that scope.','writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"MAX_TRAFFIC_DIAGNOSTIC_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
+
