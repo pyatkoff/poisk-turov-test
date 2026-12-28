@@ -1,0 +1,106 @@
+name: Benchmark identical READY rank queries on one idle snapshot
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-ready-ranked-query-idle-window-20261228.yml']
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  install:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '52b411e57f163ea3a1e247079009467489f340a1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify merged endpoint source and exact accepted CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=pyatkoff/poisk-turov-test
+          [[ "$(gh api "repos/$repo/commits/main" --jq .sha)" = 096f926daf41eb9ef1c34c88a128034b8b229d7d ]]
+          [[ "$(gh api "repos/$repo/pulls/5705" --jq .merged)" = true ]]
+          [[ "$(gh api "repos/$repo/actions/runs/52186629293" --jq '.head_sha+" "+.conclusion')" = "096f926daf41eb9ef1c34c88a128034b8b229d7d success" ]]
+          [[ "$(gh api "repos/$repo/contents/v2/data/hotel-offers-ready-single-v1.php?ref=096f926daf41eb9ef1c34c88a128034b8b229d7d" --jq .sha)" = 02064ddc3be3eb908cb2dc71d79e2d9e97123cd4 ]]
+          [[ "$(gh api "repos/$repo/contents/v2/data/hotel-offers-ready-single-read-v1.php?ref=096f926daf41eb9ef1c34c88a128034b8b229d7d" --jq .sha)" = d43b07a997c75164ee1cc44a7e63181096c61ab5 ]]
+          [[ "$(gh api "repos/$repo/actions/runs/52186629278" --jq '.head_sha+" "+.conclusion')" = "096f926daf41eb9ef1c34c88a128034b8b229d7d success" ]]
+          [[ "$(gh api "repos/$repo/actions/runs/52186629351" --jq '.head_sha+" "+.conclusion')" = "096f926daf41eb9ef1c34c88a128034b8b229d7d success" ]]
+      - name: Compare actual same-cutoff winners and timing, only when both clocks idle
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php declare(strict_types=1);
+          function need(bool $b,string $label):void{if(!$b)throw new RuntimeException($label);}
+          function planRows(array $x,array &$out):void{
+            if(isset($x['table_name']))$out[]=array_intersect_key($x,array_flip(['table_name','access_type','key','used_key_parts','rows','filtered']));
+            foreach($x as $v)if(is_array($v))planRows($v,$out);
+          }
+          try{
+            $base='/var/www/anytoour/data';$private=$base.'/hotel-price-minima-v2';$web=$base.'/www/anytoour.ru/data';
+            $source=$private.'/hotel-price-minima-query-v2.php';need(realpath($source)===$source&&!is_link($source)&&hash_file('sha256',$source)==='1282b906ee65bc77c58da6b38d654a5f18b1aa53547c266ba2c35ab97d49d737','query_pin');
+            require_once $source;require_once $web.'/db-v1.php'; 
+            $rosterFile=$private.'/hotel-price-minima-roster-v2.json';need(realpath($rosterFile)===$rosterFile&&!is_link($rosterFile)&&hash_file('sha256',$rosterFile)==='62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a','roster_pin');
+            $ids=json_decode(file_get_contents($rosterFile),true,8,JSON_THROW_ON_ERROR)['all'];need(count($ids)===1589,'roster');
+            // Observe an actual short idle window, without holding either lock, delaying a clock, or opening a DB transaction while waiting. One bounded observation only.
+            $startedWait=time();$idleWindow=false;
+            do{
+                $idleWindow=true;
+                foreach([$base.'/hotel-price-monitor/timer.lock',$private.'/.refresh.lock'] as $lock){need(realpath($lock)===$lock&&!is_link($lock)&&is_file($lock),'lock_identity');$f=fopen($lock,'rb');need(is_resource($f),'lock_read');$idle=flock($f,LOCK_SH|LOCK_NB);if($idle)flock($f,LOCK_UN);fclose($f);$idleWindow=$idleWindow&&$idle;}
+                if($idleWindow&&time()%300<=165)break;
+                $idleWindow=false; sleep(8);
+            }while(time()-$startedWait<300);
+            need($idleWindow,'idle_window_not_observed');
+            // Recheck immediately, before any database connection or heavy query.
+            foreach([$base.'/hotel-price-monitor/timer.lock',$private.'/.refresh.lock'] as $lock){$f=fopen($lock,'rb');need(is_resource($f),'lock_read');$idle=flock($f,LOCK_SH|LOCK_NB);if($idle)flock($f,LOCK_UN);fclose($f);need($idle,'clock_busy');}
+            need(time()%300<=165,'insufficient_idle_window');
+            echo 'PRICE_READY_RANK_IDLE '.json_encode(['at'=>time(),'wait_seconds'=>time()-$startedWait,'collector_idle'=>true,'refresh_idle'=>true,'writes'=>0],JSON_THROW_ON_ERROR)."\n";
+            $db=v2_data_db();
+            $db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');
+            $version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'45':'45000'));
+            $indexes=$db->query('SHOW INDEX FROM tour_price_observations')->fetchAll(PDO::FETCH_ASSOC);$seg=[];foreach($indexes as $r)if($r['Key_name']==='idx_price_segment')$seg[(int)$r['Seq_in_index']]=$r['Column_name'];ksort($seg);
+            need(array_values($seg)===['departure_id','hotel_id','nights','adults','children_count','meal_id','observed_at'],'index_changed');
+            $bounds=$db->query('SELECT UNIX_TIMESTAMP() epoch,COALESCE(MAX(id),0) high,DATE(NOW()) day FROM tour_price_observations')->fetch(PDO::FETCH_ASSOC);
+            $day=(string)$bounds['day'];$epoch=(int)$bounds['epoch'];$highest=(int)$bounds['high'];$d=new DateTimeImmutable($day,new DateTimeZone('UTC'));
+            $from=$d->modify('+1 day')->format('Y-m-d');$to=$d->modify('first day of this month')->modify('+12 months')->modify('-1 day')->format('Y-m-d');
+            $out=[];
+            foreach([0=>100] as $offset=>$n){
+               $group=array_slice($ids,$offset,$n);$scope=v2_hmp_request(['tourvisorHotelIds'=>$group,'departureId'=>1,'dateFrom'=>$from,'dateTo'=>$to],$day);
+               $old=hpm2_receipt_offer_sql(count($group));$src='FROM tour_price_observations o WHERE';$nights='o.nights BETWEEN 5 AND 14';need(substr_count($old,$src)===1&&substr_count($old,$nights)===1,'query_shape');
+               $new=str_replace([$src,$nights],['FROM tour_price_observations o FORCE INDEX (idx_price_segment) WHERE','o.nights IN (5,6,7,8,9,10,11,12,13,14)'],$old);
+               $args=hpm2_receipt_offer_args($scope,$epoch,$highest);$measured=[];
+               // Candidate first makes any second-read cache benefit favor baseline.
+               foreach(['candidate'=>$new,'old'=>$old] as $name=>$sql){
+                  $t=hrtime(true);$stmt=$db->prepare($sql);$stmt->execute($args);$rows=$stmt->fetchAll(PDO::FETCH_ASSOC);$ms=(int)round((hrtime(true)-$t)/1e6);
+                  foreach($rows as &$row){unset($row['observation_age_seconds'],$row['price_statement_epoch']);}unset($row);
+                  $measured[$name]=['ms'=>$ms,'rows'=>count($rows),'ordered_rows_sha256'=>hash('sha256',json_encode($rows,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR))];
+               }
+               need($measured['candidate']['ordered_rows_sha256']===$measured['old']['ordered_rows_sha256']&&$measured['candidate']['rows']===$measured['old']['rows'],'rank_mismatch');
+               $out[]=['offset'=>$offset,'group_count'=>count($group),'measurement'=>$measured,'exact_match'=>true];
+            }
+            $db->rollBack();echo 'PRICE_READY_RANK_BENCHMARK '.json_encode(['cutoff'=>$epoch,'high_water'=>$highest,'results'=>$out,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_READY_RANK_BENCHMARK_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
