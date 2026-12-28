@@ -173,6 +173,48 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  render(offer,{...result,choices:choices.slice(0,3),repricing:{enabled:false}});
  assert(!$('.anex-route-details'));assert.equal($$('.anex-segment').length,12);
  assert.doesNotMatch($('#anex-flight-price-status').textContent,/При смене варианта/);
+ // Two distinct ANEX prices may use the exact same public itinerary.
+ // Keep all choices, including nonadjacent ones, with their own quote IDs.
+ const night=back.replace('18:05','06:05');
+ const duplicate={...choices[0],choiceRef:'own-price',legs:[{label:out},{label:night}]};
+ const unpriced={...duplicate,choiceRef:'unpriced'};
+ const changedTimes={...duplicate,choiceRef:'other-time',legs:[{label:out.replace('23:55','22:40')},{label:night}]};
+ const otherCarrier={...duplicate,choiceRef:'carrier',legs:[{label:out.replace('AJet','Example <A>')},{label:night}]};
+ const unique={...duplicate,choiceRef:'pair-0'};
+ const matches=[unique,changedTimes,otherCarrier,choices[4],duplicate,unpriced];
+ context.data.anexPackagePrices=()=>[{choiceRef:'pair-0',finalPrice:{amount:100140}},{choiceRef:'own-price',finalPrice:{amount:99000}}];
+ view.choice='own-price';
+ const repeated={...result,choices:matches};
+ render(offer,repeated);
+ const radios=()=>$$('[name="anex-package-choice"]');
+ assert.equal($('.anex-package-options legend').textContent,'Расписания · 4 Варианты · 6');
+ assert.equal($$('.anex-itinerary').length,4);
+ assert.equal($$('.anex-same-schedule').length,2);
+ assert.deepEqual(radios().map(r=>r.value).sort(),matches.map(c=>c.choiceRef).sort());
+ assert.equal(selected(),'own-price');
+ assert.equal($('#modal-body a'),null);
+ const selectedRow=$('[name="anex-package-choice"]:checked').closest('.anex-same-schedule');
+ assert.equal(selectedRow.querySelector('.flight-option-price strong').textContent,'99000 ₽');
+ assert.equal($('.anex-shared-schedule .flight-option-price strong').textContent,'100140 ₽');
+ assert.equal($('[value="unpriced"]').closest('.flight-option').querySelector('.flight-option-price'),null);
+ const itinerary=$('#'+selectedRow.querySelector('input').getAttribute('aria-describedby'));
+ assert.match(itinerary.textContent,/06:00 → 10:25.*23:55 → 01:35\+1.*05:10 → 09:00.*06:05 → 21:35/);
+ assert.equal(itinerary.querySelectorAll('.anex-timed-leg').length,2);
+ assert.equal($$('.anex-timed-leg a').length,0);
+ assert.match($('[value="other-time"]').closest('.flight-option').textContent,/22:40/);
+ const nChanges=changes;
+ $('.anex-shared-schedule .anex-route-details summary').click();
+ assert.equal(selected(),'own-price');assert.equal(changes,nChanges,'no reprice on disclosure');
+ render(offer,repeated,'',true);
+ assert.equal(selected(),'own-price');
+ assert($('.anex-shared-schedule .anex-route-details').open);
+ assert(!$('.flight-option-price strong'),'no stale price while waiting');
+ const unknown=matches.map(c=>({...c,legs:[{label:'Рейс уточняется'},{label:night}]}));
+ render(offer,{...result,choices:unknown});
+ assert(!$('.anex-shared-schedule'),'unknown flights never count as a matching schedule');
+ render(offer,{...result,choices:matches.map(c=>({...c,legs:[{label:out.replace('06:00','00:00')},{label:back}]}))});
+ assert(!$('.anex-shared-schedule'),'placeholder times do not identify a schedule');
+
  dom.window.close();
  console.log('PASS ANEX comparison: 40 ordered pairs, independent detail disclosure, retained selection and safe fallback');
 }
