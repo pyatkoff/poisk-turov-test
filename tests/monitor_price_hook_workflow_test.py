@@ -2209,8 +2209,11 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
     def test_missing_check_does_not_consume_the_next_hourly_collection(self):
         reader = (ROOT / '.github/workflows/price-native-observer-2115.yml').read_text()
         self.assertIn('911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33', reader)
-        block = reader.split('// Warmup.',1)[1].split('\n',1)[1]
-        block = block.split('// Busy.',1)[0].replace('time()', '$now')
+        begin = 'if (AUTOMATIC && time()>=SLOT+60 && time()<SLOT+900'
+        end = 'if ($start>=SLOT-900 && $start<SLOT-840 && $start===$checkStart'
+        self.assertEqual(reader.count(begin), 1)
+        self.assertEqual(reader.count(end), 1)
+        block = (begin + reader.split(begin,1)[1]).split(end,1)[0].replace('time()', '$now')
         script = """
         const SLOT = 1798762500;
         function utcStamp($stamp) { return $stamp; }
@@ -2246,7 +2249,9 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
     @unittest.skipUnless(shutil.which('php'), 'requires PHP CLI')
     def test_only_matching_receipts_spanning_the_tick_can_cover_it(self):
         reader = (ROOT / '.github/workflows/price-native-observer-2115.yml').read_text()
-        block = reader.split('// Busy.',1)[1].split('\n',1)[1]
+        begin = 'if ($start>=SLOT-900 && $start<SLOT-840 && $start===$checkStart'
+        self.assertEqual(reader.count(begin), 1)
+        block = begin + reader.split(begin,1)[1]
         block = block.split('if ($checkStart>=SLOT+60',1)[0].replace('time()', '$now')
         script = """
         const SLOT = 1798762500;
