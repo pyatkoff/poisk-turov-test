@@ -1,0 +1,42 @@
+name: PRICE read current coordination claims only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-expiry-claims-1340-20261228.yml']
+permissions:
+  issues: read
+  pull-requests: read
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '1b4267163d5a77c494e078d432edddebeb58682d'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Fetch recent claim metadata from exact canonical queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import json,subprocess,re
+          repo='pyatkoff/poisk-turov-test'; issue=4709
+          def api(path):
+              return json.loads(subprocess.check_output(['gh','api',path],text=True,timeout=30))
+          base=f'repos/{repo}/issues/{issue}'
+          meta=api(base); n=meta['comments']; last=max(1,(n+99)//100)
+          rows=[]
+          for page in range(max(1,last-1),last+1):
+              rows+=api(base+f'/comments?per_page=100&page={page}')
+          focus=[]
+          for row in rows:
+              body=row.get('body','');
+              if re.search(r'PRICE|price|minima|vitrine|READY',body,re.I):
+                  # Only claim/coordination metadata plus short scoped first line, never full unrelated comments.
+                  head=next((x.strip() for x in body.splitlines() if x.strip()),'')
+                  focus.append({'id':row['id'],'created':row['created_at'],'updated':row['updated_at'],'title':head[:240]})
+          prs=api(f'repos/{repo}/pulls?state=open&per_page=100&sort=updated&direction=desc')
+          relevant=[{'number':p['number'],'title':p['title'],'draft':p['draft'],'head':p['head']['sha'],'base':p['base']['sha']} for p in prs if re.search(r'PRICE|price|minima|READY|vitrine',p['title'],re.I)]
+          print('PRICE_CLAIMS_READ '+json.dumps({'issue':issue,'comments':n,'read_recent':len(rows),'recent_price':focus[-12:],'open_price_prs':relevant,'open_prs_scanned':len(prs),'writes':0},ensure_ascii=False))
+          PY
