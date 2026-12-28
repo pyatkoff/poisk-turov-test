@@ -128,4 +128,31 @@ $lp=$engine->plan(1,$through,$ls,true);sync_need($lp['selected'][0]['patch']['de
 $db->exec("UPDATE catalog_hotel_details SET source_hash=REPEAT('0',64) WHERE hotel_id=9005");
 $lp=$engine->plan(1,$through,$ls,true);sync_need($lp['selected']===[] && $lp['held'][$legacy]['profile']==='SYNC_SOURCE_INTEGRITY','invalid-source-held');
 
+// Reproduce a saved HC-1 review receipt on the existing, hash-checked chain.
+$seedRaw=$rawFor(9006);
+$seedRaw['images']=[''];
+[$reviewed,$fresh]=$make(9006,$seedRaw);
+$cover='https://static.tourvisor.ru/hotel_pics/main400/9006.jpg';
+$db->exec("UPDATE catalog_hotels SET primary_image_url='$cover' WHERE id=9006");
+$media=$scopeFor($reviewed,9006,['images','primaryImage']);
+$fill=$engine->plan(1,$through,$media);
+$engine->apply('sync-cover-fixture',1,$through,$fill['planSha256'],$media);
+$receiptId=$db->query("SELECT id FROM anytour_hotel_sources WHERE namespace='profile_enrichment:legacy_saved_v1' AND anytour_hotel_id=$reviewed")->fetchColumn();
+$receipt=json_decode($db->query("SELECT source_json FROM anytour_hotel_sources WHERE id=$receiptId")->fetchColumn(),true,512,JSON_THROW_ON_ERROR);
+$receipt['cover_review']=['beforeSha256'=>hash('sha256','before'),'savedSha256'=>hash('sha256','saved'),
+    'photoSha256'=>hash('sha256','fixture'),'replaceRegional'=>false];
+$json=AnyTourProfileEnrichmentV1::json($receipt);
+$db->prepare('UPDATE anytour_hotel_sources SET source_json=?,source_sha256=? WHERE id=?')->execute([$json,hash('sha256',$json),$receiptId]);
+$fresh['images']=['https://img.example/other.jpg'];
+$fresh['common']['description']='New independent text';
+$saveRaw($fresh,'2026-09-25 11:00:00');
+$mixed=$scopeFor($reviewed,9006,['description','images','primaryImage']);
+$plan=$engine->plan(1,$through,$mixed,true);
+sync_need($plan['selected'][0]['patch']===['description'=>'New independent text'],'reviewed-pair-protected');
+$engine->apply('sync-after-review',1,$through,$plan['planSha256'],$mixed,true);
+$after=$readProfile($db,$reviewed)['profile'];
+sync_need($after['primaryImage']===$cover && $after['images']===[$cover],'reviewed-media-readback');
+$repeat=$engine->plan(1,$through,$media,true);
+sync_need($repeat['selected']===[] && count($repeat['held'][$reviewed])===2,'review-survives-intermediate-revision');
+
 echo "ANYTOUR_CONTENT_SYNC_OK checks=$checks legacy_default_preserved=1 object_content=1 imported_updates=1 manual_protected=1 full_gallery=240 supplier_calls=0\n";

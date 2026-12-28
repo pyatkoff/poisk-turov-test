@@ -54,6 +54,14 @@ $regional='https://static.tourvisor.ru/hotel_pics/reg-400/22.jpg';
 $real='https://static.tourvisor.ru/hotel_pics/4266/real.jpg';
 $projected=AnyTourCanonicalCatalog::publicProfile(['name'=>'AYSU TUNC HOTEL','primaryImage'=>$regional,'images'=>[$regional,$real]]);
 check($projected['primaryImage']===$real && $projected['images']===[$real], 'regional placeholder removed from public canonical projection');
+$mixed=['primaryImage'=>$regional,'images'=>['javascript:bad',null,$regional,$real,$real]];
+$clean=AnyTourCanonicalCatalog::publicProfile($mixed);
+check($clean['primaryImage']===$real && $clean['images']===[$real], 'only a safe hotel image can replace a regional cover');
+check($mixed['primaryImage']===$regional && count($mixed['images'])===5, 'read projection preserves raw provenance');
+$empty=AnyTourCanonicalCatalog::publicProfile(['primaryImage'=>$regional,'images'=>[$regional,'http://fixture.test/a.jpg']]);
+check($empty['primaryImage']===null && $empty['images']===[], 'no unsafe regional fallback');
+$long=array_map(static fn($id)=>"https://fixture.test/$id.jpg",range(1,120));
+check(AnyTourCanonicalCatalog::publicProfile(['images'=>$long])['images']===$long, 'canonical gallery is not limited to 100');
 $editorial=AnyTourCanonicalCatalog::publicProfile(['primaryImage'=>'https://fixture.test/our.jpg','images'=>['https://fixture.test/our.jpg',$regional]]);
 check($editorial['primaryImage']==='https://fixture.test/our.jpg' && $editorial['images']===['https://fixture.test/our.jpg'], 'real canonical primary preserved while placeholder gallery entry is hidden');
 

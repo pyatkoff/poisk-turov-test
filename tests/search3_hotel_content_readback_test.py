@@ -34,6 +34,18 @@ class ContentReadbackTest(unittest.TestCase):
         self.assertEqual(result["rows"][0]["anytourHotelId"], 901)
         self.assertEqual(result["rows"][0]["saved"]["imageReferenceCount"], 2)
 
+    def test_regional_cover_does_not_count_as_hotel_media(self):
+        saved, own = fixtures()
+        region = 'https://STATIC.tourvisor.ru/hotel_pics/reg-400/11.jpg?size=400'
+        saved['items'][0].update(primaryImage=region, images=[region])
+        own['items'][0].update(primaryImage=region, images=[region, 'https://fixture.invalid/a.jpg'])
+        row = self.result(saved, own)['rows'][0]
+        self.assertFalse(row['saved']['imageReferencesPresent'])
+        self.assertFalse(row['canonical']['primaryImagePresent'])
+        self.assertEqual(row['canonical']['imageReferenceCount'], 1)
+        self.assertTrue(row['saved']['regionalPlaceholderPresent'])
+        self.assertFalse(self.result()['rows'][0]['saved']['regionalPlaceholderPresent'])
+
     def test_existing_own_content_is_preserved_not_compared_as_equality(self):
         saved, own = fixtures()
         own["items"][0].update(description="Собственный проверенный текст", primaryImage="https://fixture.invalid/own.jpg")

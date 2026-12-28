@@ -16,7 +16,7 @@ import re
 import sys
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 ENDPOINT = "https://anytoour.ru/_preview/search3-local-candidate/data/hotel-details-read-v1.php"
@@ -109,10 +109,21 @@ def content(row: dict[str, Any]) -> dict[str, Any]:
             or any(not isinstance(value, str) for value in gallery)):
         raise InvalidSnapshot("content_field_shape")
     refs = {value.strip() for value in [primary, *gallery] if isinstance(value, str) and value.strip()}
+    # Older installed readers may still expose Tourvisor region thumbnails.
+    regional = set()
+    for ref in refs:
+        try:
+            url = urlsplit(ref)
+            if url.hostname == "static.tourvisor.ru" and re.match(r"^/hotel_pics/reg-[0-9]+(?:/|$)", url.path):
+                regional.add(ref)
+        except ValueError as exc:
+            raise InvalidSnapshot("invalid_media_url") from exc
+    refs -= regional
     return {
+        "regionalPlaceholderPresent": bool(regional),
         "descriptionPresent": bool(description and description.strip()),
         "descriptionCharacters": len((description or "").strip()),
-        "primaryImagePresent": bool(primary and primary.strip()),
+        "primaryImagePresent": bool(primary and primary.strip() in refs),
         "imageReferenceCount": len(refs),
         # These are nonempty references, NOT verified/decoded photographs.
         "imageReferencesPresent": bool(refs),

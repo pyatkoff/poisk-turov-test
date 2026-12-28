@@ -57,6 +57,14 @@ same($row, $before, 'DTO mapping leaves input unchanged');
 check(!isset($item['provider_token']) && !isset($item['price']) && !isset($item['tours']), 'No provider/offer/private fields');
 $unsafe = hotel_presentation_read_item(array_replace($row, ['primary_image_url' => 'javascript:alert(1)']));
 same($unsafe['primaryImage'], null, 'Unsafe stored primary is not returned');
+$region = 'https://static.tourvisor.ru/hotel_pics/reg-400/11.jpg';
+foreach ([[], [$region, $row['primary_image_url']]] as $gallery) {
+    $saved = hotel_presentation_read_item(array_replace($row, [
+        'primary_image_url' => $region, 'images_json' => json_encode($gallery),
+    ]));
+    same($saved['primaryImage'], null, 'Never attribute a regional or gallery URL to the stored primary');
+    same($saved['images'], $gallery ? [$row['primary_image_url']] : [], 'Only hotel gallery entries survive');
+}
 $large = array_replace($row, ['images_json' => json_encode(array_map(
     static fn(int $n): string => "https://images.example.test/$n.jpg", range(1, 120)))]);
 same(count(hotel_presentation_read_item($large)['images']), 100, 'Gallery remains bounded');

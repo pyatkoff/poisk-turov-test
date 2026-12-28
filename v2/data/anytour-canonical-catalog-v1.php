@@ -347,16 +347,12 @@ final class AnyTourCanonicalCatalog
     public static function publicProfile(array $profile): array
     {
         $images = is_array($profile['images'] ?? null) ? $profile['images'] : [];
-        $filtered = [];
-        foreach ($images as $raw) {
-            $url = v2_hotel_detail_https_url($raw);
-            if ($url !== null && v2_hotel_detail_is_regional_placeholder_url($url)) continue;
-            $filtered[] = $raw;
-        }
+        $filtered = v2_hotel_detail_images(['images' => $images], null);
         if (array_key_exists('images', $profile)) $profile['images'] = $filtered;
-        $primary = v2_hotel_detail_https_url($profile['primaryImage'] ?? null);
-        if ($primary !== null && v2_hotel_detail_is_regional_placeholder_url($primary)) {
-            $profile['primaryImage'] = $filtered[0] ?? null;
+        if (isset($profile['primaryImage'])) {
+            $primary = v2_hotel_detail_https_url($profile['primaryImage']);
+            $profile['primaryImage'] = $primary !== null && !v2_hotel_detail_is_regional_placeholder_url($primary)
+                ? $primary : ($filtered[0] ?? null);
         }
         return $profile;
     }

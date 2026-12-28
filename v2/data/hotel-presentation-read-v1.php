@@ -51,6 +51,8 @@ function hotel_presentation_read_item(array $row): array
 {
     // Reuse the existing pure media validator, not a second URL sanitizer.
     $primary = v2_hotel_detail_https_url($row['primary_image_url'] ?? null);
+    // Keep saved primary provenance distinct from the gallery used by HC-1.
+    if ($primary !== null && v2_hotel_detail_is_regional_placeholder_url($primary)) $primary = null;
     $images = v2_hotel_detail_images(['images' => array_merge(
         $primary === null ? [] : [$primary],
         hotel_details_read_json($row['images_json'] ?? null)
