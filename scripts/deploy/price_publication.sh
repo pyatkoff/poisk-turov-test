@@ -4,8 +4,8 @@ set -euo pipefail
 repo=pyatkoff/poisk-turov-test
 app=pyatkoff/max-search-bot
 test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
-bundle_sha=6073c7f243df4139da0aec43f644c550e82b193a84dbc528984fe5cea8a61da2
-previous_bundle_sha=c9e591ecc44c5c4bc8240e674c55692766eb20c9fdf463d61d0c587e95d54d10
+bundle_sha=2fa061453920d27d7f59ae39021907219159fe26948ac0526298ba653023c87c
+previous_bundle_sha=37368747aa1a79e20d25038a71d89493ba605bcce9a33833ac7c54af26f7d9d0
 handoff="$(gh api "repos/$app/issues/comments/7336465222")"
 standing="${PRICE_STANDING_SHA256:-}"
 [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -585,5 +585,5 @@ now="$(date -u +%s)"
 (( expiry > now && expiry <= now + max_window ))
 relay="$RUNNER_TEMP/price_publisher_relay.py"
 [[ -f "$relay" && ! -L "$relay" ]]
-test "$(sha256sum "$relay" | cut -d' ' -f1)" = 127f3a648883e9724a67cffdc4c8c5a9c605c5eb18e6b7e73a46dd9c2356d507
+test "$(sha256sum "$relay" | cut -d' ' -f1)" = 6a5be89d81bcfa5e29e274e374d91bf433d4a9f9bad704060ca529551a734bae
 PRICE_STANDING_SHA256="$standing" python3 -I "$relay" "$expiry" "$authority_revision" "$bundle_sha" </dev/null

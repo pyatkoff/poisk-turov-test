@@ -5629,6 +5629,150 @@ class Local46IdentityTest(unittest.TestCase):
         self.assertTrue(all(r['target_status']=='not_measured_no_bridge'for r in self.rows(result['empty']).values()))
 
 
+class Tv20CurrentReadTest(unittest.TestCase):
+    def setUp(self):
+        self.v = m.tv20_reader()
+        self.entry = load('tv20_entry', ROOT / 'scripts/deploy/int_server_executor_anex_secret_transport.py')
+        self.c = self.entry.core
+        self.env = dict(GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REF='refs/heads/main',
+                        GITHUB_WORKFLOW_REF=self.c.REPO+'/.github/workflows/int-server-executor.yml@refs/heads/main',
+                        GITHUB_REPOSITORY=self.c.REPO, GITHUB_SHA=CONTROL,
+                        GITHUB_ACTOR='pyatkoff', GITHUB_TRIGGERING_ACTOR='pyatkoff',
+                        GITHUB_RUN_ATTEMPT='1', INT_OWNER_COMMAND=self.v.BODY)
+        patch = mock.patch.dict(os.environ, self.env)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_exact_owner_event_and_both_heads(self):
+        v, c = self.v, self.c
+        event = {'inputs': {'owner_command': v.BODY}}
+        refs = {'/git/ref/heads/main': CONTROL, '/git/ref/heads/'+c.FEATURE: v.SOURCE}
+        with mock.patch.object(c, 'api_get', side_effect=lambda url, token: {'object': {'sha': refs[url]}}):
+            self.assertEqual(c.checked_event('token', event, CONTROL), v.COMMAND)
+            for ref in list(refs):
+                with mock.patch.dict(refs, {ref: 'c'*40}), self.assertRaises(ValueError):
+                    c.checked_event('token', event, CONTROL)
+        for k in self.env:
+            if k not in ('GITHUB_SHA', 'INT_OWNER_COMMAND'):
+                with mock.patch.dict(os.environ, {k: '2'}), self.assertRaises(ValueError):
+                    c.parse_command(v.BODY)
+        for body in (v.BODY+' 1', v.BODY+'\n', v.BODY.replace(v.SOURCE, SHA),
+                     v.BODY.replace(v.MODE,'install-runtime'), v.BODY.replace(v.OPERATION,OP)):
+            with mock.patch.dict(os.environ, {'INT_OWNER_COMMAND':body}), self.assertRaises(ValueError):
+                c.parse_command(body)
+        self.assertNotIn(v.MODE, self.entry.SUPPLIER_SLOT_MODES | self.entry.DIRECT_ANEX_MODES)
+        for changes in ({'url':'ignored'}, {'operation_id': OP}, {'mode':'install-runtime'}):
+            with self.assertRaises(ValueError):
+                m.activate(c, dict(v.COMMAND, **changes))
+
+    def test_dispatch_does_not_run_collectors_or_overwrite_reservation(self):
+        import base64, zlib
+        v, c = self.v, self.c
+        self.entry.match_retained.activate(c, c.parse_command(v.BODY))
+        self.assertLess(len(base64.b64encode(zlib.compress(c.REMOTE.encode(), 9))) + 100, 65536)
+        archive, files = c.bundle_source(SOURCE)
+        with tarfile.open(fileobj=io.BytesIO(archive)) as f:
+            self.assertEqual(sorted(f.getnames()), sorted([v.RUNNER, v.DB_FILE, 'manifest.json']))
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            db = home / v.DB_FILE
+            db.parent.mkdir(parents=True)
+            db.write_text('fixture')
+            with self.assertRaisesRegex(ValueError, 'source_drift'):
+                c.bundle_source(home)
+            site = home/'www/anytoour.ru'
+            (site/'_preview/search3-anex-candidate').mkdir(parents=True)
+            (site/'index.php').write_text('fixture')
+            (site/'data').mkdir()
+            (site/'data/db-v1.php').write_bytes((SOURCE / v.DB_FILE).read_bytes())
+            (site/'config.php').write_text('private-config-never-publish')
+            op = home/'.anytoour-int-executor'/v.OPERATION
+            fixture = home/'offline.tar.gz'
+            fixture.write_bytes(archive)
+            path = '/tmp/'+v.OPERATION+'-'+hashlib.sha256(archive).hexdigest()[:16]+'.tar.gz'
+            payload = dict(v.COMMAND, archive=path, manifest_sha256=hashlib.sha256(v.tv20_json(files)).hexdigest())
+
+            def execute(values):
+                # Substitute only the temporary archive location, keep the full input validation.
+                code = c.REMOTE.replace("archive=pathlib.Path(payload['archive'])", 'archive=pathlib.Path('+repr(str(fixture))+')')
+                script = home/'remote.py'
+                script.write_text(code)
+                p = subprocess.run([sys.executable, str(script)],
+                                   input=json.dumps(values), text=True, capture_output=True,
+                                   env={'HOME':td,'PATH':os.environ['PATH']}, check=True, timeout=15)
+                self.assertEqual(p.stderr, '')
+                self.assertNotIn('private-config-never-publish', p.stdout)
+                return json.loads(p.stdout)
+
+            self.assertEqual(execute(dict(payload, mode='install-runtime'))['reason'], 'tv20_payload')
+            self.assertFalse(op.exists())
+            blocked = execute(payload)
+            self.assertEqual(blocked['reason'], 'tv20_protected_drift')
+            self.assertFalse(c.completed_result(v.COMMAND, blocked))
+            prior = (op/'result.json').read_bytes()
+            self.assertEqual(execute(payload)['reason'], 'operation_exists_no_replay')
+            self.assertEqual((op/'result.json').read_bytes(), prior)
+            self.assertNotIn('before_db', blocked)
+
+    def test_cli_rejects_non_executor(self):
+        call = subprocess.run(['php', str(ROOT/self.v.RUNNER), 'extra'], capture_output=True, timeout=10)
+        self.assertEqual(call.returncode, 1)
+        self.assertEqual(call.stdout, b'')
+        self.assertRegex(call.stderr, rb'^LOCAL_TV20_CURRENT_READ_FAILED(_SCOPE)?\n$')
+
+    @unittest.skipUnless(os.environ.get('MATCH_RETAINED_NATIVE_CI')=='1', 'native PHP/MySQL in contract job')
+    def test_native_reader_and_closed_receipt(self):
+        v = self.v
+        env = dict(os.environ, LOCAL_PROFILE_TEST_DSN=os.environ['MATCH_RETAINED_TEST_DSN'],
+                   LOCAL_STAY_TEST_PASSWORD=os.environ['MATCH_RETAINED_TEST_PASSWORD'],
+                   LOCAL_PROFILE_SOURCE_ROOT=os.environ.get('LOCAL_PROFILE_SOURCE_ROOT', str(ROOT/'local-profile-source')))
+        call = subprocess.run(['php', str(ROOT/'tests/anytour_tv20_current_read_test.php')], env=env,
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(call.returncode, 0, call.stderr)
+        self.assertEqual(call.stderr, '')
+        content, terminal = call.stdout.splitlines()
+        self.assertTrue(content.startswith('TV20_ROWS='))
+        self.assertRegex(terminal, r'^ANYTOUR_TV20_CURRENT_READ_OK checks=[1-9][0-9]+ database=NATIVE_MYSQL$')
+        rows = json.loads(content.split('=', 1)[1])
+        fields = dict(schemaVersion=1, source='anytour-tv20-current-read-v1', state='completed_read_only',
+                      operationId=v.OPERATION, sourceSha=v.SOURCE, controlSha=CONTROL, observedAt=1,
+                      databaseSha256Before=v.DATABASE, databaseSha256After=v.DATABASE,
+                      protectedBefore=v.PROTECTED, protectedAfter=v.PROTECTED, supplierCalls=0, databaseWrites=0,
+                      profileWrites=0, mappingWrites=0, schemaWrites=0, automaticAccepts=0, importAllowed=False)
+        before = {'index.php': 'a'*64, 'v2/api-v2.php': None, 'v2/index.php': None, 'v2/lead-adapter-v2.php': None}
+
+        def receipt(r, **changes):
+            header = dict(fields, rowsSha256=hashlib.sha256(m.canonical(r)).hexdigest())
+            header.update(changes)
+            data = {'receipt': header, 'rows': r}
+            return dict(v.COMMAND, schema_version=1, status='complete', supplier_calls=0, database_writes=0,
+                        profile_writes=0, mapping_writes=0, schema_writes=0, booking_calls=0, lead_calls=0,
+                        production_before=before, production_after=before, production_unchanged=True,
+                        tv20=dict(data=data, fileSha256=hashlib.sha256(m.canonical(data)+b'\n').hexdigest()))
+
+        self.assertTrue(v.completed(v.COMMAND, receipt(rows), CONTROL))
+        for field, value in (('profileHashOk', False), ('snapshotHashOk', False), ('sources', []),
+                             ('revision', None), ('reverseTvId', 4307)):
+            inconsistent = copy.deepcopy(rows)
+            inconsistent[-1]['targets'][0][field] = value
+            self.assertFalse(v.completed(v.COMMAND, receipt(inconsistent), CONTROL), field)
+        no_local = copy.deepcopy(rows)
+        no_local[-1]['local'] = None
+        self.assertFalse(v.completed(v.COMMAND, receipt(no_local), CONTROL))
+        no_local[-1].update(conflict=True, controlOk=False)
+        self.assertTrue(v.completed(v.COMMAND, receipt(no_local), CONTROL))
+        for bad in (rows[:-1], list(reversed(rows)), [rows[1], *rows[1:]], [dict(rows[0], raw='private'), *rows[1:]]):
+            self.assertFalse(v.completed(v.COMMAND, receipt(bad), CONTROL))
+        for bad in ({'databaseWrites':False}, {'supplierCalls':1}, {'mappingWrites':1}, {'importAllowed':True},
+                    {'controlSha':SHA}, {'rowsSha256':'0'*64}, {'databaseSha256After':'0'*64}):
+            self.assertFalse(v.completed(v.COMMAND, receipt(rows, **bad), CONTROL))
+        for bad in ({'production_after':{}}, {'profile_writes':1}, {'unexpected':True}, {'schema_writes':True}):
+            self.assertFalse(v.completed(v.COMMAND, dict(receipt(rows), **bad), CONTROL))
+        broken = receipt(rows)
+        broken['tv20']['fileSha256']='a'*64
+        self.assertFalse(v.completed(v.COMMAND, broken, CONTROL))
+
+
 if __name__=='__main__':unittest.main()
 
 

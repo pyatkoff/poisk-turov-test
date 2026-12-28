@@ -128,7 +128,7 @@ class ExistingCollectorHook(unittest.TestCase):
             calls = (work / 'calls').read_text().splitlines()
             self.assertEqual(len(calls), 5)
             self.assertEqual((work / 'delays').read_text().splitlines()[-2:], ['0', '330'])
-            env['VERIFY_BUNDLE'] = 'c9e591ecc44c5c4bc8240e674c55692766eb20c9fdf463d61d0c587e95d54d10'
+            env['VERIFY_BUNDLE'] = '37368747aa1a79e20d25038a71d89493ba605bcce9a33833ac7c54af26f7d9d0'
             self.assertEqual(run(), 0)
             self.assertIn(env['VERIFY_BUNDLE'], (work / 'calls').read_text().splitlines()[-1])
             env['VERIFY_BUNDLE'] = NativeWindowRouting.bundle
@@ -361,8 +361,8 @@ esac
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = '6073c7f243df4139da0aec43f644c550e82b193a84dbc528984fe5cea8a61da2'
-        self.assertEqual(source.count('ref: 146e1e0a9dbb4d4014a18e6ba76054c806e3b3cb'), 2)
+        expected = '2fa061453920d27d7f59ae39021907219159fe26948ac0526298ba653023c87c'
+        self.assertEqual(source.count('ref: dcf0204e092b6f9e068f0610bd31ebc922e57e10'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -449,7 +449,8 @@ esac
             '8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f',
             '4b25e632686613092d537538d0821c7aab97bdaf2119f0cb8c79ba210f15184e',
             'c9e591ecc44c5c4bc8240e674c55692766eb20c9fdf463d61d0c587e95d54d10',
-            '6073c7f243df4139da0aec43f644c550e82b193a84dbc528984fe5cea8a61da2',
+            '37368747aa1a79e20d25038a71d89493ba605bcce9a33833ac7c54af26f7d9d0',
+            '2fa061453920d27d7f59ae39021907219159fe26948ac0526298ba653023c87c',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -1329,7 +1330,7 @@ class NativeWindowRouting(unittest.TestCase):
     def test_native_minima_are_bound_and_cannot_recollect_or_publish(self):
         now = int(datetime.now(timezone.utc).timestamp())
         sha, grant = 'c' * 64, 'd' * 64
-        earlier = 'c9e591ecc44c5c4bc8240e674c55692766eb20c9fdf463d61d0c587e95d54d10'
+        earlier = '37368747aa1a79e20d25038a71d89493ba605bcce9a33833ac7c54af26f7d9d0'
         doc = dict(workflow_sha=self.head, policy_sha256=grant, bundle_sha256=self.bundle,
                    receipt_sha256=self.receipt, snapshot_sha256=sha, records=1043,
                    offers=312, unread=10, calculation_ms=38909)
@@ -1441,7 +1442,7 @@ class NativeWindowRouting(unittest.TestCase):
 
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = '6073c7f243df4139da0aec43f644c550e82b193a84dbc528984fe5cea8a61da2'
+    bundle = '2fa061453920d27d7f59ae39021907219159fe26948ac0526298ba653023c87c'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -2567,10 +2568,38 @@ ssh() {
         self.assertIn(adaptive_pin, source)
         verify(False, recipe=source.replace(adaptive_pin, '0' * 64))
         verify(False, recipe=source.replace('offset < 2700', 'offset < 3600'))
-        verify(False, recipe=source.replace('6073c7f243df4139da0aec43f644c550e82b193a84dbc528984fe5cea8a61da2', '0' * 64))
-        source = source.replace("'6073c7f243df4139da0aec43f644c550e82b193a84dbc528984fe5cea8a61da2',", '')
+        verify(False, recipe=source.replace('2fa061453920d27d7f59ae39021907219159fe26948ac0526298ba653023c87c', '0' * 64))
+        source = source.replace("'2fa061453920d27d7f59ae39021907219159fe26948ac0526298ba653023c87c',", '')
         source_lines = source.splitlines(keepends=True)
+        self.assertEqual(source_lines[296], "          emit('NATIVE_SLOT_SUPERSEDED',['slot'=>gmdate('c',SLOT),'check_start'=>$check['started_at'],\n")
+        source_lines[296] = "                      emit('NATIVE_SLOT_SUPERSEDED',['slot'=>gmdate('c',SLOT),'check_start'=>$check['started_at'],\n"
+        self.assertEqual(source_lines[300], '          $currentBusy = sqlBusy($db);\n')
+        source_lines[300] = '                  $currentBusy = sqlBusy($db);\n'
+        self.assertEqual(source_lines[303], "          emit('NATIVE_SLOT_LOCK',['slot'=>gmdate('c',SLOT),'sql_busy'=>$busy]);\n")
+        source_lines[303] = "                      emit('NATIVE_SLOT_LOCK',['slot'=>gmdate('c',SLOT),'sql_busy'=>$busy]);\n"
+        self.assertEqual(source_lines[305], '          sleep(min(6,max(0,SLOT+HORIZON-time())));\n')
+        source_lines[305] = '                  sleep(min(6,max(0,SLOT+HORIZON-time())));\n'
         source = ''.join(source_lines)
+        verify(True, recipe=source)
+        verify(False, recipe=source.replace('37368747aa1a79e20d25038a71d89493ba605bcce9a33833ac7c54af26f7d9d0', '0' * 64))
+        source = source.replace("'37368747aa1a79e20d25038a71d89493ba605bcce9a33833ac7c54af26f7d9d0',", '')
+        source_lines = source.splitlines(keepends=True)
+        self.assertEqual(source_lines[231], "          throw new RuntimeException('native_terminal_evidence_mismatch');\n")
+        source_lines[231] = "                          throw new RuntimeException('native_terminal_evidence_mismatch');\n"
+        self.assertEqual(source_lines[239], "          emit('NATIVE_SLOT_TERMINAL',['started_at'=>$collection['started_at'],'finished_at'=>$collection['finished_at'],\n")
+        source_lines[239] = "                      emit('NATIVE_SLOT_TERMINAL',['started_at'=>$collection['started_at'],'finished_at'=>$collection['finished_at'],\n"
+        self.assertEqual(source_lines[250], "          throw new RuntimeException('unexpected_timer_state');\n")
+        source_lines[250] = "                          throw new RuntimeException('unexpected_timer_state');\n"
+        self.assertEqual(source_lines[265], "          emit('NATIVE_SLOT_CHECK_ONLY',['started_at'=>$check['started_at'],'finished_at'=>$check['finished_at'],\n")
+        source_lines[265] = "                      emit('NATIVE_SLOT_CHECK_ONLY',['started_at'=>$check['started_at'],'finished_at'=>$check['finished_at'],\n"
+        self.assertEqual(source_lines[281], "          emit('NATIVE_SLOT_COVERED',['slot'=>SLOT,'sql_busy'=>sqlBusy($db),'reason'=>'hourly_spacing']);\n")
+        source_lines[281] = "                          emit('NATIVE_SLOT_COVERED',['slot'=>SLOT,'sql_busy'=>sqlBusy($db),'reason'=>'hourly_spacing']);\n"
+        self.assertEqual(source_lines[291], "          emit('NATIVE_SLOT_COVERED',['slot'=>SLOT,'sql_busy'=>sqlBusy($db)]);\n")
+        source_lines[291] = "                          emit('NATIVE_SLOT_COVERED',['slot'=>SLOT,'sql_busy'=>sqlBusy($db)]);\n"
+        source = ''.join(source_lines)
+        verify(True, recipe=source)
+        verify(False, recipe=source.replace('90d5b295d6342b20cd6dc81d2c112974e2ae7de484500290180ef874146e72a6', '0' * 64))
+        source = source.replace(",'90d5b295d6342b20cd6dc81d2c112974e2ae7de484500290180ef874146e72a6'", '')
         verify(True, recipe=source)
         verify(False, recipe=source.replace('c9e591ecc44c5c4bc8240e674c55692766eb20c9fdf463d61d0c587e95d54d10', '0' * 64))
         source = source.replace("'c9e591ecc44c5c4bc8240e674c55692766eb20c9fdf463d61d0c587e95d54d10',", '')
@@ -3112,7 +3141,7 @@ ssh() {
             self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = 'c9e591ecc44c5c4bc8240e674c55692766eb20c9fdf463d61d0c587e95d54d10'
+        prior = '37368747aa1a79e20d25038a71d89493ba605bcce9a33833ac7c54af26f7d9d0'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)

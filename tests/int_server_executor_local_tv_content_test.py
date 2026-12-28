@@ -114,4 +114,169 @@ try{
     def test_lost_real_commit_ack_is_unknown_with_effects_preserved_and_no_retry(self):
         r=self.run_native('lost_ack');self.assertEqual(r['error'],'content_unknown_no_replay');self.assertEqual(r['calls'],[105]);self.assertEqual(r['read']['ready'],1);self.assertTrue(r['old_unchanged'])
 
+
+class Tv19Content(unittest.TestCase):
+    def setUp(self):
+        self.v = m.tv19()
+        self.w = ContentControl().wrapper()
+        self.c = self.w.core
+        self.source = Path(os.environ.get('LOCAL_TV19_SOURCE_ROOT',ROOT/'local-official11-source')).resolve()
+        self.env = dict(GITHUB_EVENT_NAME='workflow_dispatch',GITHUB_REF='refs/heads/main',
+            GITHUB_WORKFLOW_REF=self.c.REPO+'/.github/workflows/int-server-executor.yml@refs/heads/main',
+            GITHUB_REPOSITORY=self.c.REPO,GITHUB_SHA='b'*40,GITHUB_ACTOR='pyatkoff',GITHUB_TRIGGERING_ACTOR='pyatkoff',
+            GITHUB_RUN_ATTEMPT='1',INT_OWNER_COMMAND=self.v.BODY)
+        patch = mock.patch.dict(os.environ,self.env)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_owner_first_attempt_one_fixed_fill(self):
+        c,v = self.c,self.v
+        control = self.env['GITHUB_SHA']
+        refs = {'/git/ref/heads/main':control,'/git/ref/heads/'+c.LOCAL_PROFILE_SOURCE:v.SOURCE}
+        with mock.patch.object(c,'api_get',side_effect=lambda path,token: {'object':{'sha':refs[path]}}):
+            cmd = c.checked_event('token',{},control)
+            self.assertEqual(cmd,v.COMMAND)
+            refs['/git/ref/heads/'+c.LOCAL_PROFILE_SOURCE] = 'a'*40
+            with self.assertRaises(ValueError):
+                c.checked_event('token',{},control)
+        self.assertEqual((cmd['mode'],cmd['action'],cmd['provider_http_calls']),('local-tv-content-v1','fill',19))
+        for key in self.env:
+            if key != 'GITHUB_SHA':
+                with mock.patch.dict(os.environ,{key:'2'}),self.assertRaises(ValueError):
+                    c.parse_command(v.BODY)
+        for body in (v.BODY+' 1',v.BODY+'\n',v.BODY.replace(v.SOURCE,'d'*40),
+                     v.BODY.replace(v.MODE,'install-runtime'),v.BODY+' 4307'):
+            with mock.patch.dict(os.environ,{'INT_OWNER_COMMAND':body}),self.assertRaises(ValueError):
+                c.parse_command(body)
+        for patch in (dict(provider_http_calls=20),dict(mapping_writes=False),dict(ids=[78106])):
+            with self.assertRaises(ValueError):
+                m.activate(c,dict(cmd,**patch))
+
+    def test_remaining_is_bound_to_one_separate_operation_and_untouched_ids(self):
+        import hashlib
+        v,c = self.v,self.c
+        self.assertEqual(len(v.REMAINING_IDS),11)
+        self.assertEqual(v.IDS[8:],v.REMAINING_IDS)
+        with mock.patch.dict(os.environ,{'INT_OWNER_COMMAND':v.REMAINING_BODY}):
+            cmd = c.parse_command(v.REMAINING_BODY)
+            self.assertEqual(cmd,dict(v.COMMAND,operation_id=v.REMAINING,provider_http_calls=11))
+            self.assertEqual(cmd['action'],'fill')
+            for bad in (dict(provider_http_calls=19),dict(operation_id=v.OPERATION),dict(ids=[167580])):
+                with self.assertRaises(ValueError):
+                    m.activate(c,dict(cmd,**bad))
+            with mock.patch.dict(os.environ,{'GITHUB_RUN_ATTEMPT':'2'}),self.assertRaises(ValueError):
+                c.parse_command(v.REMAINING_BODY)
+            m.activate(c,cmd)
+            self.assertIn('tv11_parent(private / OPERATION, PARENT_SHA)',c.REMOTE)
+            self.assertIn(v.REMAINING,c.REMOTE)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            rows = [dict(id=i,attempted=n<8,outcome='http_404' if n<8 else 'deferred') for n,i in enumerate(v.IDS)]
+            receipt = dict(operation_id=v.OPERATION,source_sha=v.SOURCE,status='complete',supplier_calls=8,
+                           database_writes=3,tv19=dict(rows=rows,stop='three_errors'))
+            def save():
+                raw = json.dumps(receipt,sort_keys=True,separators=(',',':')).encode()
+                path = root/'result.json'
+                path.write_bytes(raw)
+                path.chmod(0o600)
+                return hashlib.sha256(raw).hexdigest()
+            digest = save()
+            (root/'167580-started.json').touch()
+            v.tv11_parent(root,digest)
+            with self.assertRaisesRegex(ValueError,'parent_drift'):
+                v.tv11_parent(root,v.PARENT_SHA)
+            rows[-1]['attempted'] = True
+            with self.assertRaisesRegex(ValueError,'parent_scope'):
+                v.tv11_parent(root,save())
+            rows[-1]['attempted'] = False
+            (root/'4394045-started.json').touch()
+            with self.assertRaisesRegex(ValueError,'prior_attempt'):
+                v.tv11_parent(root,save())
+
+    def test_real_transport_preflight_and_no_replay(self):
+        import base64, hashlib, sys, zlib
+        v,c = self.v,self.c
+        m.activate(c,c.parse_command(v.BODY))
+        self.assertLess(len(base64.b64encode(zlib.compress(c.REMOTE.encode(),9))) + 100,65536)
+        archive, files = c.bundle_source(self.source)
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            site = home/'www/anytoour.ru'
+            (site/'_preview/search3-anex-candidate').mkdir(parents=True)
+            (site/'index.php').write_text('fixture')
+            (site/'config.php').write_text('PRIVATE')
+            op = home/'.anytoour-int-executor'/v.OPERATION
+            fixture = home/'fixture.tar.gz'
+            fixture.write_bytes(archive)
+            path = '/tmp/'+v.OPERATION+'-'+hashlib.sha256(archive).hexdigest()[:16]+'.tar.gz'
+            manifest = hashlib.sha256(json.dumps(files,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+            payload = dict(v.COMMAND,archive=path,manifest_sha256=manifest,local_tv_content_control_sha='b'*40)
+            script = home/'remote.py'
+            script.write_text(c.REMOTE.replace("archive=pathlib.Path(payload['archive'])",'archive=pathlib.Path('+repr(str(fixture))+')'))
+            def execute(values):
+                p = subprocess.run([sys.executable,str(script)],input=json.dumps(values),text=True,capture_output=True,
+                                   env={'HOME':td,'PATH':os.environ['PATH']},check=True,timeout=15)
+                self.assertEqual(p.stderr,'')
+                self.assertNotIn('PRIVATE',p.stdout)
+                return json.loads(p.stdout)
+            self.assertEqual(execute(dict(payload,provider_http_calls=20))['reason'],'tv19_payload')
+            self.assertFalse(op.exists())
+            self.assertEqual(execute(payload)['reason'],'tv19_protected_drift')
+            before = (op/'result.json').read_bytes()
+            self.assertEqual(execute(payload)['reason'],'operation_exists_no_replay')
+            self.assertEqual((op/'result.json').read_bytes(),before)
+            (op/'source/v2/data/tourvisor-client-v1.php').write_text('unreviewed')
+            with self.assertRaisesRegex(ValueError,'source_drift'):
+                c.bundle_source(op/'source')
+
+    @unittest.skipUnless(os.environ.get('LOCAL_TV_SCHEMA_TEST_DSN'),'native MySQL required')
+    def test_native_facts_match_and_acquisition(self):
+        import copy
+        v = self.v
+        def native(task):
+            prefix = 'anytour_tv11_' if task in ('observed','native_read') else 'anytour_tv19_'
+            with tempfile.TemporaryDirectory() as directory:
+                r = subprocess.run(['php',str(ROOT/'tests'/(prefix+task+'_test.php')),str(self.source),directory],
+                                   text=True,capture_output=True,timeout=60)
+                self.assertEqual((r.returncode,r.stderr),(0,''),r.stderr)
+                return r.stdout
+        self.assertIn('TV19 facts checks',native('facts'))
+        self.assertIn('TV19_MATCH_EVIDENCE_OK',native('match_evidence'))
+        scenarios = [json.loads(s) for s in native('acquire').splitlines()]
+        self.assertEqual(len(scenarios),6)
+        self.assertIn('TV11 observed checks',native('observed'))
+        self.assertIn('ANYTOUR_TV11_NATIVE_READ_OK',native('native_read'))
+        control = self.env['GITHUB_SHA']
+        pair = [dict(tvId=i,catalog=None,local=None,fetchedAt=None,legacyOwnId=None,aliasOwnId=None,reverseOwnIds=[],
+                     targets=[],identities=[],decisions=[],mappings=[],exclusions=[],conflict=False) for i in (167580,78106)]
+        prod = {'index.php':'a'*64,'v2/index.php':None,'v2/api-v2.php':None,'v2/lead-adapter-v2.php':None}
+        for data in scenarios[4:]:
+            evidence = [dict(id=i,rows=0,keys=0,conflicts=0,otherTvIds=[],available=False) for i in v.NATIVE_IDS]
+            data.update(native=evidence,parentSha=v.PARENT_SHA,operation=v.REMAINING,source=v.SOURCE,control=control,
+                        database=v.DATABASE,observed=1)
+            terminal = dict(schema_version=1,operation_id=v.REMAINING,source_sha=v.SOURCE,mode=v.MODE,status='complete',
+                            database_writes=data['writes'],supplier_calls=data['attempted'],profile_writes=0,
+                            mapping_writes=0,schema_writes=0,booking_calls=0,lead_calls=0,tv11=data,
+                            production_before=prod,production_after=prod,production_unchanged=True)
+            self.assertTrue(v.completed(v.REMAINING_COMMAND,terminal,control))
+            self.assertFalse(v.completed(v.COMMAND,terminal,control))
+            for patch in (dict(parentSha='fake'),dict(attempted=12),dict(native=[]),dict(writes=0)):
+                self.assertFalse(v.completed(v.REMAINING_COMMAND,dict(terminal,tv11=dict(data,**patch)),control))
+            if data['discovery']:
+                broken = copy.deepcopy(terminal)
+                broken['tv11']['discovery'][0]['name']='https://example.test/invalid'
+                self.assertFalse(v.completed(v.REMAINING_COMMAND,broken,control))
+        for data in scenarios[:4]:
+            data.update(pair=pair,operation=v.OPERATION,source=v.SOURCE,control=control,database=v.DATABASE,observed=1)
+            result = dict(schema_version=1,operation_id=v.OPERATION,source_sha=v.SOURCE,mode=v.MODE,status='complete',
+                          database_writes=data['writes'],supplier_calls=data['attempted'],profile_writes=0,
+                          mapping_writes=0,schema_writes=0,booking_calls=0,lead_calls=0,tv19=data,
+                          production_before=prod,production_after=prod,production_unchanged=True)
+            self.assertTrue(v.completed(v.COMMAND,result,control))
+            for patch in (dict(id=4307),dict(fields=['images']),dict(rawSha='PRIVATE'),dict(extra=1)):
+                broken = copy.deepcopy(result)
+                broken['tv19']['rows'][0].update(patch)
+                self.assertFalse(v.completed(v.COMMAND,broken,control))
+            self.assertFalse(v.completed(v.COMMAND,dict(result,supplier_calls=20),control))
+
 if __name__=='__main__':unittest.main()

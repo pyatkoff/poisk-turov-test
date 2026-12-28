@@ -2,6 +2,7 @@
 from __future__ import annotations
 import ast
 import hashlib
+import importlib.util
 import io
 import json
 from pathlib import Path
@@ -25,11 +26,21 @@ BUNDLE_FILES=(*SOURCE_HASHES,*CONTROL_FILES)
 def need(value,reason):
     if not value:raise ValueError(reason)
 
+def tv19():
+    spec = importlib.util.spec_from_file_location('int_server_executor_local_tv19',
+        Path(__file__).with_name('int_server_executor_local_tv19.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def register_parser(core):
     original=core.parse_command
     def parse(body):
         if not body.startswith(core.PREFIX):return original(body)
         p=body[len(core.PREFIX):].split()
+        if {'int-andromeda-local-tv19-neos-20261228-v1','int-andromeda-local-tv11-remaining-20261228-v1'} & set(p):
+            return tv19().parse(core,body)
         if len(p)<2 or p[1]!=MODE:return original(body)
         need(len(p)==3 and p[2] in OPERATIONS,'local_tv_content_exact_operation')
         need(core.SHA_RE.fullmatch(p[0]) is not None,'source_sha')
@@ -122,6 +133,9 @@ REMOTE_DISPATCH=r'''    if mode=='local-tv-content-v1':
 '''
 
 def activate(core,command):
+    if command.get('operation_id') in ('int-andromeda-local-tv19-neos-20261228-v1',
+                                        'int-andromeda-local-tv11-remaining-20261228-v1'):
+        return tv19().activate(core,command)
     if command.get('mode')!=MODE:return
     expected=core.parse_command(core.PREFIX+' '.join([str(command.get('source_sha','')),MODE,str(command.get('operation_id',''))]))
     need(command==expected and all(type(command.get(k)) is int for k in ('provider_http_calls','old_profile_writes','mapping_writes','schema_writes')),'content_authorized_shape')
