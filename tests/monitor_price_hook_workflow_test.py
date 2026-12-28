@@ -290,7 +290,9 @@ esac
         checkout = checkout.split('\n      - ', 1)[0]
         self.assertIn('          sparse-checkout-cone-mode: false', checkout.splitlines())
         paths = re.findall(r'^            (/[^\n]+)$', checkout.split('sparse-checkout: |\n')[1], re.M)
-        self.assertEqual(len(paths), 38)
+        self.assertEqual(len(paths), 40)
+        self.assertIn("/tools/direct_demand/operations/monitor-price-journal-delta-codec.php", paths)
+        self.assertIn("/tools/direct_demand/operations/monitor-price-journal-delta-tail.php", paths)
         self.assertIn('/tools/direct_demand/operations/monitor-price-ready-pass.php', paths)
         self.assertIn("/tools/direct_demand/operations/monitor-price-minima.php", paths)
         self.assertIn("/tools/direct_demand/operations/monitor-price-vitrine-adapter-v2.php", paths)
@@ -299,7 +301,7 @@ esac
             self.assertIn(f"php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-{unit}.php", validation)
         for unit in ('queue', 'queue-integration', 'telegram-preflight', 'live-xml'):
             self.assertIn(f"php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-{unit}.php", validation)
-        self.assertEqual(len(set(paths)), 38)
+        self.assertEqual(len(set(paths)), 40)
         for name in ('monitor-price-vitrine-adapter-v2', 'monitor-price-minima', 'telegram-delivery-faults', 'telegram-delivery-max-only', 'monitor-price-fifo',
                      'monitor-price-verify-batch', 'telegram-delivery-routes',
                      'telegram-delivery-journal', 'telegram-delivery-race', 'telegram-delivery-adapter',
@@ -2206,8 +2208,8 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
     def test_missing_check_does_not_consume_the_next_hourly_collection(self):
         reader = (ROOT / '.github/workflows/price-native-observer-2115.yml').read_text()
         self.assertIn('911e0c8836b29b82049072f6c42665c1e4bd89fe2cb2b4050963a9093c9e7f33', reader)
-        block = reader.split('// First three ticks cannot collect.',1)[1].split('\n',1)[1]
-        block = block.split('// A collection holding timer.lock',1)[0].replace('time()', '$now')
+        block = reader.split('// Warmup.',1)[1].split('\n',1)[1]
+        block = block.split('// Busy.',1)[0].replace('time()', '$now')
         script = """
         const SLOT = 1798762500;
         function utcStamp($stamp) { return $stamp; }
@@ -2243,7 +2245,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
     @unittest.skipUnless(shutil.which('php'), 'requires PHP CLI')
     def test_only_matching_receipts_spanning_the_tick_can_cover_it(self):
         reader = (ROOT / '.github/workflows/price-native-observer-2115.yml').read_text()
-        block = reader.split('// A collection holding timer.lock',1)[1].split('\n',1)[1]
+        block = reader.split('// Busy.',1)[1].split('\n',1)[1]
         block = block.split('if ($checkStart>=SLOT+60',1)[0].replace('time()', '$now')
         script = """
         const SLOT = 1798762500;

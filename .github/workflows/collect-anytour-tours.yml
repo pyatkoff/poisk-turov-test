@@ -943,6 +943,8 @@ jobs:
             /tools/direct_demand/operations/monitor-price-hotel-xml-evidence.json
             /tools/direct_demand/operations/monitor-price-transferred-204-bindings.json
             /tools/direct_demand/operations/monitor-price-journal-preparation.php
+            /tools/direct_demand/operations/monitor-price-journal-delta-codec.php
+            /tools/direct_demand/operations/monitor-price-journal-delta-tail.php
             /tools/direct_demand/operations/monitor-price-native-policy.php
             /tools/direct_demand/operations/monitor-price-ready-pass.php
             /tools/direct_demand/operations/monitor-price-telegram-ads19.php
