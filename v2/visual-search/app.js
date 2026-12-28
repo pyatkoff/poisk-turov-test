@@ -983,6 +983,16 @@ function onlyProfileOmissions(response){
 function canRefineAvailableHotels(response){
  return onlyProfileOmissions(response)&&hotels.some(h=>h.offers?.length);
 }
+// The normal status notice disappears at zero matches, and the mobile
+// drawer owns a separate draft. Keep a single catalogue check in reach
+// when the traveller is looking for a hotel by name or resort.
+function nameSearchRecovery(model,response){
+ if(!model.filters.q?.trim())return null;
+ const count=response.excludedOfferCount,check=profileCheckControl(response,count);
+ if(!check)return null;
+ const text=check.feedback||'В общей выдаче '+offerCountText(count)+' без данных '+(count===1?'об отеле.':'об отелях.');
+ return {text,button:check.button};
+}
 function emptyCalendarContext(){
  if(data.scenario!=='live'||!data.observationScopeSupported(state.search,state.filters))return '';
  const from=state.selectedDate||state.search.from,to=state.selectedDate||state.search.to;
@@ -1007,7 +1017,9 @@ function emptyResultsHTML(){
  }
  if(chips.length&&canRefineAvailableHotels(response)){
   emptySuggestions=recoverySuggestions(model);
-  const intro=emptySuggestions.length?recoveryIntro(emptySuggestions):'<p>Попробуйте убрать одно из выбранных условий.</p>';
+  const check=nameSearchRecovery(model,response);
+  const intro=check?`<div class="name-search-recovery"><span>${check.text}</span>${check.button}</div>`
+   :(emptySuggestions.length?recoveryIntro(emptySuggestions):'<p>Попробуйте убрать одно из выбранных условий.</p>');
   return `<div class="empty recovery-empty" role="status">${icon('search')}<h3>Среди доступных туров нет совпадений</h3>${intro}${recoveryHTML(emptySuggestions,'results')}<p class="empty-preserved">Даты и состав туристов сохранятся. Новый поиск не нужен.</p><div class="empty-actions"><button class="secondary" data-action="reset">Сбросить фильтры</button><button class="text-button" data-action="edit-search">Изменить поиск</button></div></div>`;
  }
  // If no card is available the compact notice is hidden. Reuse its
@@ -1044,11 +1056,19 @@ function updateDrawerPreview(knownCount){
  paintGeneratedRoots($('#drawer-selected'),chips.map(c=>({id:'',markup:`<button class="active-filter" data-action="remove-draft-filter" data-key="${c.key}" data-value="${esc(c.value)}" aria-label="Убрать: ${esc(c.label)}">${esc(c.label)}${icon('x')}</button>`})));
  drawerSuggestions=count||pristine||incomplete?[]:recoverySuggestions(filterDraft);
  const visibleSuggestions=drawerSuggestions.slice(0,2);
- const recoveryBlocks=[recoveryIntro(visibleSuggestions),recoveryHTML(visibleSuggestions,'drawer')];
+ const check=refine&&!searchEditSession?nameSearchRecovery(filterDraft,response):'';
+ const recoveryBlocks=[check?`<p role="status">${check.text}</p>`:recoveryIntro(visibleSuggestions),recoveryHTML(visibleSuggestions,'drawer')];
  paintGeneratedRoots($('#drawer-recovery'),recoveryBlocks.filter(Boolean).map(markup=>({id:'',markup})));
  if(incomplete){$('#filter-preview-count').textContent=count?`${hotelCountText(count)} среди полученных предложений`:response.hotelProfiles==='loading'?'Загружаем данные отелей':'Результат поиска пока не подтверждён';$('#drawer-recovery').innerHTML=count?'':`<p>${response.pending?'Поиск ещё идёт. Условия можно сохранить и дождаться предложений.':response.hotelProfiles==='loading'?'Условия можно сохранить и дождаться предложений.':'Получены не все предложения. Условия можно сохранить без изменений.'}</p>`;}
  const canRecover=!count&&drawerSuggestions.length>0,button=$('#apply-filters');button.dataset.action=canRecover?'review-filter-recovery':'apply-filters';button.textContent=canRecover?'Как вернуть отели':pristine||!count?'Сохранить условия':`Показать отели (${count})`;button.setAttribute('aria-describedby','filter-preview-count');
  showFilterBudgetValidity(readBudgetFields($('#min-price'),$('#max-price')));
+ button.removeAttribute('aria-busy');
+ if(check&&!button.disabled){
+  const checking=response.profileCheck==='loading';
+  button.dataset.action=check.button?'recheck-hotels':'edit-hotel-query';
+  button.textContent=checking?'Проверяем данные…':check.button?'Проверить данные':'Изменить название';
+  if(checking){button.disabled=true;button.setAttribute('aria-busy','true');}
+ }
  if(searchEditSession){
   $('#filter-preview-count').textContent='Условия для нового поиска';
   $('#drawer-context').textContent=`${destinationLabel(currentDraftDestination())} · ${rangeText(draft.from,draft.to)} · ${durationText(draft)} · ${guestsText(draft)}`;
@@ -3998,10 +4018,19 @@ function anexLegHTML(label){
  const segments=anexSegments(label);
  if(!segments)return esc(label);
  return segments.map(([carrier,number,from,to,origin,destination],index)=>{
-  const transfer=anexConnection(segments,index);
   const overnight=to.endsWith('+1')&&!from.includes('+');
-  return `<span class="anex-segment">${transfer?'<span class="anex-leg-note">Пересадка</span>':''}<span class="anex-schedule"><b>${esc(from)} → ${esc(to)}</b> <span>${esc(carrier)} · ${esc(number)}</span></span><span>${esc(origin)} → ${esc(destination)}</span>${overnight?'<span class="anex-leg-note">Прилёт на следующий день</span>':''}</span>`;
+  return `<span class="anex-segment">${anexTransferNote(segments,index)}<span class="anex-schedule"><b>${esc(from)} → ${esc(to)}</b> <span>${esc(carrier)} · ${esc(number)}</span></span><span>${anexPlaceHTML(origin)} → ${anexPlaceHTML(destination)}</span>${overnight?'<span class="anex-leg-note">Прилёт на следующий день</span>':''}</span>`;
  }).join('');
+}
+// Presentation only. Keep the original labels for airport comparisons,
+// itinerary grouping and the exact flight data passed to the application.
+function anexPlaceHTML(value){
+ const parts=value.split(',').map(p=>p.trim());
+ if(parts.length!==2||!parts[0])return esc(value);
+ const [city,airport]=parts;
+ const normalized=s=>s.toLowerCase().replace(/[-\s]+/g,' ');
+ const name=airport.replace(/ (?:[A-ZА-Я]|\d{1,2})$/u,'');
+ return esc(normalized(city)===normalized(airport)||normalized(city)===normalized(name)?airport:value);
 }
 function anexSegments(label){
  const segments=String(label||'').split(' / ').map(row=>row.split(' · '));
@@ -4061,6 +4090,16 @@ function anexConnection(segments,index){
  const previous=segments[index-1],next=segments[index],code=value=>value.replace(/\s+/g,'').toUpperCase();
  return previous&&previous[5]===next[4]&&/[1-9]/.test(previous[1])&&/[1-9]/.test(next[1])&&code(previous[1])!==code(next[1]);
 }
+function anexTransferNote(segments,index,withAirport=false){
+ if(!anexConnection(segments,index))return '';
+ const arrival=segments[index-1][3],departure=segments[index][2];
+ // An earlier clock at the same stop is ambiguous without calendar dates.
+ // Never infer a day offset or a layover duration from the displayed times.
+ const unclear=arrival.length===5&&departure.length===5&&departure!=='00:00'&&departure<arrival;
+ const stop=withAirport?' · '+anexPlaceHTML(segments[index-1][5]):'';
+ const note=unclear?(withAirport?'<br><b>Уточните дату вылета</b>':' · <b>уточните дату вылета</b>'):'';
+ return `<span class="anex-leg-note">Пересадка${stop}${note}</span>`;
+}
 function anexRouteComparable(route){
  if(!route||route.length>2)return false;
  return route.every((segment,i)=>{
@@ -4077,9 +4116,9 @@ function anexPairOverview(legs,showCodes=false){
  if(!routes.every(anexRouteComparable)||!routes.some(route=>route.length===2))return '';
  return routes.map((route,i)=>{
   const first=route[0],last=route[route.length-1];
-  const via=route.length===2?`<span>Пересадка · ${esc(first[5])}</span>`:'';
+  const via=route.length===2?`<span>Пересадка · ${anexPlaceHTML(first[5])}</span>`:'';
   const codes=showCodes?`<span>${route.map(segment=>esc(segment[1])).join(' · ')}</span>`:'';
-  return `<span class="anex-route-brief"><span><strong>${i?'Обратно':'Туда'}</strong> <b>${esc(first[2])} → ${esc(last[3])}</b></span><span>${esc(first[4])} → ${esc(last[5])}</span>${via}${codes}</span>`;
+  return `<span class="anex-route-brief"><span><strong>${i?'Обратно':'Туда'}</strong> <b>${esc(first[2])} → ${esc(last[3])}</b></span><span>${anexPlaceHTML(first[4])} → ${anexPlaceHTML(last[5])}</span>${via}${codes}</span>`;
  }).join('');
 }
 function anexPairBriefs(choices){
@@ -4110,7 +4149,7 @@ function anexSegmentTimes(legs){
  const routes=legs.map(leg=>anexSegments(leg.label));
  if(routes.length!==2||!routes.every(r=>r?.length===2&&anexConnection(r,1)
   &&r.every(([,number,from,to])=>/[1-9]/.test(number)&&!from.includes('+')&&!from.startsWith('00:00')&&!to.startsWith('00:00')&&(!to.includes('+')||to.endsWith('+1')))))return '';
- return routes.map((route,i)=>`<span class="anex-timed-leg"><strong>${i?'Обратно':'Туда'}</strong><span>${esc(route[0][4])} → ${esc(route[1][5])}</span>${route.map(([carrier,number,from,to,,arrival],index)=>`<span class="anex-schedule"><b>${esc(from)} → ${esc(to)}</b> <span>${esc(carrier)} · ${esc(number)}</span></span>${index?'':`<span class="anex-leg-note">Пересадка · ${esc(arrival)}</span>`}`).join('')}</span>`).join('');
+ return routes.map((route,i)=>`<span class="anex-timed-leg"><strong>${i?'Обратно':'Туда'}</strong><span>${anexPlaceHTML(route[0][4])} → ${anexPlaceHTML(route[1][5])}</span>${route.map(([carrier,number,from,to],index)=>`<span class="anex-schedule"><b>${esc(from)} → ${esc(to)}</b> <span>${esc(carrier)} · ${esc(number)}</span></span>${index?'':anexTransferNote(route,1,true)}`).join('')}</span>`).join('');
 }
 function anexPairRowHTML(c,i,{brief,expanded,checked,disabled,priceHTML,sharedWith=null}){
  const shared=sharedWith!==null;
@@ -4649,6 +4688,7 @@ async function recheckHotelCards(){
  if(!data.live||r.profileCheck||!onlyProfileOmissions(r)||!data.canRecheckMissingHotels?.())return;
  r.profileCheck='loading';
  const redraw=()=>{
+  if(!searchEditSession&&filterDraft)updateDrawerPreview();
   if(!searchEditSession&&!renderedResultItems.length&&renderedSearchStatus?.response===r)renderResultCards(renderedResultItems);
   renderSearchStatus(renderedResultItems,renderedSearchStatus?.total||0);
  };
@@ -5005,6 +5045,7 @@ function handleResultFilterAction(action,b,id){
  case 'apply-meals':pickerFilters().meals=[...mealDraft];finishFilterPicker();break;
  case 'any-stars':state.filters.stars=[];syncFilters();break;
  case 'filters':if(!$('#search-form').hidden)openFormFilters();else openFilters();break;case 'close-filters':closeFilters();break;case 'apply-filters':closeFilters({apply:true});break;
+ case 'edit-hotel-query':if(filterDraft){$('#hotel-query').focus();$('#hotel-query').select();}break;
  case 'review-filter-recovery':if(filterDraft)jumpToFilterSection('drawer-recovery');break;
  case 'reset':if(filterDraft&&b.closest('#filter-panel')){filterDraft={filters:defaultFilters(),onlyFavorites:false,selectedDate:null};syncBudgetControls(filterDraft.filters);$('#hotel-query').value=filterDraft.filters.q;filterEdited(true)}else resetFilters();break;
  case 'all-hotels':state.onlyFavorites=false;renderResults();break;

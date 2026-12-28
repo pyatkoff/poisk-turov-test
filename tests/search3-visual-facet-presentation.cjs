@@ -448,7 +448,7 @@ console.log('PASS explicit mobile recovery: real retained filter owner/action sy
  const c=environment('<div id="drawer-context"></div><div id="drawer-selected"></div><div id="drawer-recovery"></div><div id="filter-preview-count"></div><input id="hotel-query" value="Azure"><input id="min-price"><input id="max-price" value="185000"><input id="price-range" type="range" max="200000"><button id="apply-filters"></button>');
  const model={filters:{q:'Azure',min:0,max:185000,meals:['Всё включено']}};
  Object.assign(c,{MutationObserver:c.dom.window.MutationObserver,generatedRootBindings:new WeakMap(),filterDraft:model,state:{search:{country:'4'},hasSearched:true,onlyFavorites:false},countryNames:{4:'Турция'},countMatchingHotels:m=>m.filters.max>=186400?1:0,filterChipData:()=>[{key:'price',value:'',label:'До 185 000 ₽'}],syncFilterResetState:()=>{},departureScopeText:()=> 'Москва',durationText:()=> '7 ночей',guestsText:()=> '2A+[0,8]',recoverySuggestions:()=>[{key:'budget',title:'Бюджет до 187 000 ₽',count:1,model:{...model,filters:{...model.filters,max:187000}}}],responseFor:()=>({phase:'complete'}),readBudgetFields:(low,high)=>({valid:true,min:Number(low.value)||0,max:high.value===''?null:Number(high.value)}),showFilterBudgetValidity:()=>{},searchEditSession:null,filterBudgetEdit:null,editingFilterModel:()=>c.filterDraft,budgetScale:()=>200000,budgetLabel:f=>'До '+f.max,searchKey:()=> 'scope',syncFilterSections:()=>{},rememberUIRoute:()=>{},structuredClone});
- context(c);vm.runInContext(functions(appSource,['parseGeneratedRoot','paintGeneratedRoots','recoveryIntro','recoveryHTML','searchDeliveryIncomplete','onlyProfileOmissions','profileCheckControl','canRefineAvailableHotels','updateDrawerPreview','editFilterBudget','syncBudgetControls','handleResultFilterChange','handleResultFilterAction']),c);
+ context(c);vm.runInContext(functions(appSource,['parseGeneratedRoot','paintGeneratedRoots','recoveryIntro','recoveryHTML','searchDeliveryIncomplete','onlyProfileOmissions','profileCheckControl','nameSearchRecovery','canRefineAvailableHotels','updateDrawerPreview','editFilterBudget','syncBudgetControls','handleResultFilterChange','handleResultFilterAction']),c);
  c.updateDrawerPreview();const recovery=c.$('[data-action="recover-filters"]'),chip=c.$('[data-action="remove-draft-filter"]');
  c.filterEdited=()=>c.updateDrawerPreview();
  c.$('#max-price').addEventListener('change',()=>c.handleResultFilterChange(c.$('#max-price')));
@@ -470,7 +470,7 @@ console.log('PASS explicit mobile recovery: real retained filter owner/action sy
  let response={phase:'complete',pending:false,providers:{tourvisor:'error',anex:'error'},sources:{tourvisor:{status:'error'},anex:{status:'error'}}},recoveryCalls=0;
  Object.assign(c,{state:{search:{country:'4'},hasSearched:true,onlyFavorites:false},data:{preview:false},filterDraft:model,searchEditSession:null,emptySuggestions:[],drawerSuggestions:[],generatedRootBindings:new WeakMap(),countryNames:{4:'Турция'},responseFor:()=>response,appliedFilterModel:()=>model,filterChipData:()=>[],destinationIds:model=>model.hotelIds||[],countMatchingHotels:()=>0,syncFilterResetState:()=>{},departureScopeText:()=> 'Москва',durationText:()=> '7 ночей',guestsText:()=> '2 взрослых',recoverySuggestions:()=>{recoveryCalls++;return [];},emptyCalendarContext:()=>'<strong>Сохранённая цена 93 562 ₽</strong>',readBudgetFields:()=>({min:0,max:null}),showFilterBudgetValidity:()=>{}});
  c.MutationObserver=c.dom.window.MutationObserver;
- context(c);vm.runInContext(functions(appSource,['parseGeneratedRoot','paintGeneratedRoots','recoveryIntro','recoveryHTML','searchDeliveryIncomplete','onlyProfileOmissions','profileCheckControl','canRefineAvailableHotels','resultDeliveryState','emptyResultsHTML','updateDrawerPreview']),c);
+ context(c);vm.runInContext(functions(appSource,['parseGeneratedRoot','paintGeneratedRoots','recoveryIntro','recoveryHTML','searchDeliveryIncomplete','onlyProfileOmissions','profileCheckControl','nameSearchRecovery','canRefineAvailableHotels','resultDeliveryState','emptyResultsHTML','updateDrawerPreview']),c);
  const scalarCount=c.countMatchingHotels;
  c.countMatchingHotels=()=>{throw Error('shared zero must not run a second count');};
  for(const providers of [{tourvisor:'error',anex:'error'},{tourvisor:'complete',anex:'error'},{tourvisor:'complete',anex:'partial'},{tourvisor:'complete',anex:'unknown'}]){
@@ -529,6 +529,31 @@ console.log('PASS explicit mobile recovery: real retained filter owner/action sy
  assert.match(only,/До применения фильтров — 1 тур/);
  assert.doesNotMatch(only,/retry-search|reset|93 562|Подходящих предложений пока нет/);
  c.hotels=[{offers:[{}]}];assert.doesNotMatch(c.emptyResultsHTML(),/recheck-hotels/,'local filter suggestions stay first');
+ const validateBudget=c.showFilterBudgetValidity;
+ c.showFilterBudgetValidity=()=>{c.$('#apply-filters').disabled=false;};
+ // A name filter can hide the very status that offered the missing-profile check.
+ for(const query of ['NEOS','BABA BEACH CLUB']){
+  model.filters.q=query;response={...inactive,excludedOfferCount:query==='NEOS'?1:20};
+  const html=c.emptyResultsHTML();
+  assert.equal((html.match(/data-action="recheck-hotels"/g)||[]).length,1);
+  assert.match(html,/В общей выдаче (1 тур без данных об отеле|20 туров без данных об отелях)/);
+  assert.match(html,/data-recovery-key="budget"/);
+  assert.doesNotMatch(html,/retry-search/);
+  c.updateDrawerPreview(0);
+  assert.equal(c.$('#apply-filters').dataset.action,'recheck-hotels');
+  response.profileCheck='loading';c.data.canRecheckMissingHotels=()=>false;
+  c.updateDrawerPreview(0);
+  assert(c.$('#apply-filters').disabled);
+  response.profileCheck='unchanged';c.updateDrawerPreview(0);
+  assert.match(c.$('#drawer-recovery').textContent,/Проверили ещё раз/);
+  assert.equal(c.$('#apply-filters').dataset.action,'edit-hotel-query');
+  assert.doesNotMatch(c.emptyResultsHTML(),/recheck-hotels|retry-search/);
+  assert.equal(model.filters.q,query);
+  c.data.canRecheckMissingHotels=()=>true;
+ }
+ response=inactive;c.updateDrawerPreview(1);assert(!c.$('#drawer-recovery').children.length);
+ model.filters.q=' ';assert.doesNotMatch(c.emptyResultsHTML(),/recheck-hotels/);
+ delete model.filters.q;c.showFilterBudgetValidity=validateBudget;
  c.hotels=[];c.filterChipData=()=>[];
  response={...inactive,excludedOfferCount:17};
  assert.match(c.emptyResultsHTML(),/Проверить данные отелей/);

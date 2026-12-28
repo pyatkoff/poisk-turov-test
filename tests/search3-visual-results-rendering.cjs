@@ -202,8 +202,12 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  assert.equal(itinerary.querySelectorAll('.anex-timed-leg').length,2);
  assert.equal($$('.anex-timed-leg a').length,0);
  assert.match($('[value="other-time"]').closest('.flight-option').textContent,/22:40/);
+ const warning='уточните дату вылета';
+ const noteCount=el=>el.textContent.toLowerCase().split(warning).length-1;
+ assert.equal(noteCount(itinerary),1,'an earlier onward clock is ambiguous only on the return connection');
  const nChanges=changes;
  $('.anex-shared-schedule .anex-route-details summary').click();
+ assert.equal(noteCount($('.anex-shared-schedule .anex-route-details')),1,'expanded route retains the warning');
  assert.equal(selected(),'own-price');assert.equal(changes,nChanges,'no reprice on disclosure');
  render(offer,repeated,'',true);
  assert.equal(selected(),'own-price');
@@ -215,6 +219,27 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  render(offer,{...result,choices:matches.map(c=>({...c,legs:[{label:out.replace('06:00','00:00')},{label:back}]}))});
  assert(!$('.anex-shared-schedule'),'placeholder times do not identify a schedule');
 
+ // Same-airport connection in the Egypt quotation. Segment dates are absent.
+ const leg=vm.runInContext('anexLegHTML',context);
+ const place=vm.runInContext('anexPlaceHTML',context);
+ assert.equal(place('Бангкок, Бангкок'),'Бангкок');
+ assert.equal(place('Абу-Даби, Абу-Даби A'),'Абу-Даби A');
+ assert.equal(place('Шарм Эль Шейх, Шарм-эль-Шейх 2'),'Шарм-эль-Шейх 2');
+ for(const name of ['Москва, Шереметьево C','Пекин, Пекин Дасин','Бангкок, Don Mueang 0','City, City Centre','<A>, Airport','A, A, B'])assert.equal(place(name),esc(name));
+ const repeatedCity=back.replaceAll('Сабиха Гёкчен','Абу-Даби, Абу-Даби A').replace('Шарм-эль-Шейх','Бангкок, Бангкок');
+ assert.match(leg(repeatedCity),/Бангкок → Абу-Даби A.*Абу-Даби A → Внуково/);
+ assert.doesNotMatch(leg(repeatedCity),/Бангкок, Бангкок|Абу-Даби, Абу-Даби/);
+ const egypt=back.replace('VF 275','VF 277').replace('18:05','00:45').replace('21:35','05:00');
+ const details=document.createElement('div');
+ details.innerHTML=leg(egypt);
+ assert.equal(noteCount(details),1);
+ assert.match(details.textContent,/09:00.*Пересадка.*уточните дату вылета.*00:45 → 05:00/);
+ assert.doesNotMatch(details.textContent,/\+1|следующий день|часов/);
+ for(const safe of [back,egypt.replace('00:45','00:45+1'),egypt.replace('09:00','09:00+1'),egypt.replace('00:45','00:00'),
+  egypt.replace('00:45','09:00'),egypt.replace('VF 277','VF 256'),egypt.replace('VF 277','VF 000'),
+  egypt.replace('00:45','2027-02-24 · 00:45'),egypt.replace('00:45 · 05:00 · Сабиха Гёкчен','00:45 · 05:00 · Другой аэропорт')]){
+  details.innerHTML=leg(safe);assert.equal(noteCount(details),0,safe);
+ }
  // Confirmed price changes remain visible next to the fixed purchase action.
  // Special cases keep the full warning in the body.
  view.editing=false;
