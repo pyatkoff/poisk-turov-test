@@ -500,6 +500,12 @@ class BootstrapScopeTest(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(scope.ScopeError):
                 scope.choose_scope('push', sorted(release - {path}))
 
+    def test_telegram_projection_pins_must_keep_the_complete_publisher_scope(self):
+        release = scope.SCOPED_PUBLISHER_PIN_RELEASE
+        for path in ('scripts/deploy/native_ready_writer.py', 'scripts/deploy/price_publication.sh'):
+            with self.subTest(path=path), self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push', sorted(release - {path}))
+
     def test_compact_activation_requires_atomic_install(self):
         paths=sorted(scope.SCOPED_PUBLISHER_PIN_RELEASE)
         result=scope.choose_scope('push',paths)
