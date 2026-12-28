@@ -435,6 +435,17 @@ final class AnyTourProfileEnrichmentV1
     private function snapshot(int $limit, string $through, ?array $scope = null): array
     {
         $rows = $this->rankedRows($through, $scope);
+        // Search3 reads through legacy_catalog. Recheck that exact bridge in the
+        // plan and apply snapshots, even when only filling previously empty images.
+        $reviewed = array_filter($scope ?? [], static fn(array $item): bool => isset($item['coverReview']));
+        if ($reviewed !== []) {
+            $targets = (new AnyTourCanonicalCatalog($this->pdo))->legacyTargets(array_column($reviewed, 'localHotelId'));
+            foreach ($reviewed as $item) {
+                if (($targets[$item['localHotelId']] ?? null) !== $item['anytourHotelId']) {
+                    throw new DomainException('HC1_COVER_TARGET_CHANGED');
+                }
+            }
+        }
         $selected = [];
         $scanned = 0;
         $fillableProfiles = 0;

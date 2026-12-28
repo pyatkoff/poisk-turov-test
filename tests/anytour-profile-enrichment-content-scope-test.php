@@ -158,6 +158,16 @@ foreach ($media['selected'] as $item) {
     hc1_need($item['patch']===['primaryImage'=>$url,'images'=>[$url]],'strict reviewed pair only');
 }
 $applyMedia=static fn(array $s)=>$engine->apply('hc1-reviewed-cover',3,$through,$media['planSha256'],$s);
+// Search3 resolves legacy_catalog, so a valid but stale local alias alone is insufficient.
+$move=$db->prepare("UPDATE anytour_hotel_sources SET anytour_hotel_id=? WHERE namespace='legacy_catalog' AND external_key='902'");
+$move->execute([$mediaScope[2]['anytourHotelId']]);
+hc1_reject(fn()=> $applyMedia($mediaScope),'HC1_COVER_TARGET_CHANGED');
+hc1_reject(fn()=> $engine->plan(3,$through,$mediaScope),'HC1_COVER_TARGET_CHANGED');
+$move->execute([$mediaScope[1]['anytourHotelId']]);
+$db->exec("UPDATE anytour_hotel_sources SET external_key='909' WHERE namespace='legacy_catalog' AND external_key='903'");
+hc1_reject(fn()=> $applyMedia($mediaScope),'HC1_COVER_TARGET_CHANGED');
+$db->exec("UPDATE anytour_hotel_sources SET external_key='903' WHERE namespace='legacy_catalog' AND external_key='909'");
+foreach ($mediaScope as $s) hc1_need($readProfile($db,$s['anytourHotelId'])===$initial[$s['localHotelId']],'no changes on bridge drift');
 $bad=$mediaScope; $bad[0]['coverReview']['photoSha256']=str_repeat('d',64);
 hc1_reject(fn()=> $applyMedia($bad),'PLAN_DRIFT');
 $bad=$mediaScope; $bad[0]['coverReview']['replaceRegional']=false;
