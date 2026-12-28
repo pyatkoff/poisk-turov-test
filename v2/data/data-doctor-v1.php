@@ -13,6 +13,12 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 
+$mode = $argv[1] ?? '--mode=full';
+if ($argc > 2 || !in_array($mode, ['--mode=full', '--mode=health', '--mode=report'], true)) {
+    fwrite(STDERR, "Usage: php data-doctor-v1.php [--mode=full|health|report]\n");
+    exit(64);
+}
+
 require_once __DIR__ . '/db-v1.php';
 
 $required = [
@@ -50,6 +56,9 @@ try {
             echo $table . "=MISSING\n";
             continue;
         }
+        if ($mode === '--mode=health') {
+            continue;
+        }
         $quoted = '`' . str_replace('`', '``', $table) . '`';
         $count = (int)$pdo->query("SELECT COUNT(*) FROM {$quoted}")->fetchColumn();
         echo $table . '=' . $count . "\n";
@@ -58,6 +67,21 @@ try {
     if ($missing !== []) {
         fwrite(STDERR, 'ANYTOUR_DATA_SCHEMA_INCOMPLETE: ' . implode(', ', $missing) . "\n");
         exit(2);
+    }
+
+    if ($mode === '--mode=health') {
+        $requiredIndexes = [
+            'tour_price_observations' => ['PRIMARY', 'uq_price_observation_fingerprint', 'idx_price_observed_at'],
+            'tour_price_daily' => ['PRIMARY', 'uq_price_daily_segment'],
+        ];
+        foreach ($requiredIndexes as $table => $expected) {
+            $rows = $pdo->query("SHOW INDEX FROM {$table}")->fetchAll(PDO::FETCH_ASSOC);
+            $absent = array_diff($expected, array_column($rows, 'Key_name'));
+            if ($absent !== []) {
+                fwrite(STDERR, 'ANYTOUR_DATA_SCHEMA_INCOMPLETE: ' . $table . ' indexes ' . implode(', ', $absent) . "\n");
+                exit(2);
+            }
+        }
     }
 
     echo "ANYTOUR_DATA_SCHEMA_OK\n";
