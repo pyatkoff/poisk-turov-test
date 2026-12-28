@@ -136,6 +136,19 @@ for(const [other,back,action] of [[false,false,'close-modal'],[true,false,'all-o
  assert(start>=0&&end>start);
  const leg=vm.runInNewContext(source.slice(start,end)+';anexLegHTML',{esc});
  const notice=vm.runInNewContext(source.slice(start,end)+';anexAirportNotice',{esc});
+ // The airports at either end of a holiday can differ without a change during a connection.
+ const outbound='Emirates · EK 130 · 09:55 · 18:00 · Домодедово · Дубай / Emirates · EK 374 · 22:20 · 07:30+1 · Дубай · Суварнабхуми Интернешнл';
+ const inbound='Flydubai · EK(FZ) 2174 · 11:10 · 15:10 · Дон Муанг Интернешнл · Дубай / Flydubai · EK(FZ) 2144 · 00:35 · 06:50 · Дубай · Внуково';
+ const trip=(out,back)=>notice([{label:out},{label:back}]);
+ const roundTrip=trip(outbound,inbound);
+ assert.match(roundTrip,/Разные аэропорты.*Бангкок.*прилёт — Суварнабхуми, вылет — Дон Муанг.*Москва.*вылет — Домодедово, прилёт — Внуково/);
+ assert.doesNotMatch(roundTrip,/стыковк|пересадк|трансфер|доплат|смена аэропорта/i);
+ assert.equal(notice([{direction:'1',label:inbound},{direction:'0',label:outbound}]),roundTrip);
+ assert.equal(notice([{direction:'0',label:inbound},{direction:'0',label:outbound}]),'');
+ assert.equal(trip(outbound,inbound.replace('Дон Муанг Интернешнл','BKK').replace('Внуково','Москва, Домодедово')),'');
+ assert.equal(trip(outbound.replace('Домодедово','Москва, Шереметьево C'),inbound.replace('Дон Муанг Интернешнл','Бангкок, Бангкок').replace('Внуково','SVO')),'');
+ assert.equal(trip(outbound.replace('09:55','—'),inbound),'');
+ assert.doesNotMatch(trip(outbound,inbound.replace('Внуково','<VKO>')),/Москва|VKO/);
  const viaBeijing='Air China · CA 804 · 00:20 · 06:05 · Суварнабхуми Интернешнл · Дасин / Air China · CA 753 · 11:30 · 15:05 · Капитал · Шереметьево';
  const changed=notice([{direction:'1',label:viaBeijing}]);
  assert.match(changed,/anex-airport-change.*Обратно · смена аэропорта.*Дасин → Капитал/);

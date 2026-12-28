@@ -65,7 +65,7 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
   rememberProviderView:(_,type,res)=>{view.result=res;},data:{anexPackagePrices:()=>[{choiceRef:'pair-0',finalPrice:{amount:100140}}]},
   providerTourBodyHTML:(_,hotel,flights)=>flights,showModal:(_,title,tag,content)=>{$('#modal-body').innerHTML=content;},
   unknownInfantCharge:()=>false,anexBudgetWarningHTML:()=>'',offerDetailFooterHTML:(_,actions)=>actions,money:n=>n+' ₽',syncDestinationViewport:()=>{}};
- const {render,overview}=vm.runInNewContext(section(app,'function anexLegHTML(','async function loadAnexPackageQuote(')+';({render:openAnexPackageQuote,overview:anexPairOverview})',context);
+ const {render,overview}=vm.runInNewContext(section(app,'const offerCountText=','const offerSearchContext=')+section(app,'function anexLegHTML(','async function loadAnexPackageQuote(')+';({render:openAnexPackageQuote,overview:anexPairOverview})',context);
  const selected=()=>$('[name="anex-package-choice"]:checked').value;
  let changes=0;
  document.addEventListener('change',()=>changes++);
@@ -102,7 +102,23 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  context.hotelOffers=()=>[offer,same,separate];
  render(offer,null,'Цена не подтверждена');
  assert.equal($('.anex-alternatives').dataset.scope,'other');
- assert.equal($('.anex-alternatives').textContent,'Туры других операторов');
+ assert.equal($('.anex-alternatives').textContent,'Показать 1 тур');
+ assert.match($('.anex-search-price').textContent,/Цена из поиска за всех.*100751 ₽/);
+ assert.doesNotMatch($('#modal-footer').textContent,/₽/,'the ANEX listing price must stay separate from the alternatives action');
+ assert.equal($('.anex-other-tours span').textContent,'Библио-Глобус · 1 тур');
+ route.meal='HB';
+ const match={...separate,meal:'HB'};
+ context.hotelOffers=()=>[offer,same,match,{...match,key:'k2'},{...match,key:'k3',meal:'AI',operator:'Another'}];
+ render(offer,null,'Цена не подтверждена');
+ assert.equal($('.anex-other-tours span').textContent,'Библио-Глобус · 2 тура');
+ route.meal='';
+ render(offer,null,'Цена не подтверждена');
+ assert.equal($('.anex-other-tours span').textContent,'Другие операторы · 3 тура');
+ context.hotelOffers=()=>[offer,{...separate,operator:'<i>brand</i>'}];
+ render(offer,null,'Цена не подтверждена');
+ assert.equal($('.anex-other-tours span').textContent,'<i>brand</i> · 1 тур');
+ assert(!$('.anex-other-tours i'));
+
  render(offer,null,'',true);
  assert(!$('.anex-alternatives'),'checking a package is not a refusal');
  assert($('#anex-package-status progress:not([value])'),'initial flight check is indeterminate');
