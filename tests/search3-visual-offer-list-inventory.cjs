@@ -4,6 +4,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const root=path.resolve(__dirname,'../v2/visual-search');
 const source=fs.readFileSync(path.join(root,'offer-list-v1.js'),'utf8');
 const app=fs.readFileSync(path.join(root,'app.js'),'utf8');
+const priceOwner=app.match(/^function isAnexMinimum.*\nfunction listingPriceText.*$/m)[0];
+const listingPriceText=vm.runInNewContext(priceOwner+'\nlistingPriceText',{money:String});
 const keySource=app.match(/const offerGroupKey=[^;]+;/)?.[0];
 const noteSource=app.match(/const sharedOfferNote=[\s\S]*?};/)?.[0];
 assert(keySource&&noteSource,'use the actual unchanged application collaborators');
@@ -210,7 +212,7 @@ function render(code,all,view,shortlist=false,reset=false,mount=false,precompute
   paintGeneratedRoots:(container,entries)=>{container.innerHTML=entries.map(entry=>entry.markup).join('');},appendGeneratedRoots:(container,entries)=>{appendCalls++;container.innerHTML=container.innerHTML.replace(/<button class="text-button group-more"[\s\S]*?<\/button>$/,'')+entries.map(entry=>entry.markup).join('');return true;},
   retainedSelectionPrice:()=>null,
   sharedOfferNote:input=>{assert.strictEqual(input,currentRows,'shared note uses current all, not filtered/group rows');noteCalls++;noteVisits+=input.length;return helpers.sharedOfferNote(input);},offerMetaNote:o=>o.note,
-  mealLabel:o=>o.meal,flightLabel:o=>o.flight,needsRefresh:()=>false,unknownInfantCharge:helpers.unknownInfantCharge,cardPriceNote:()=>'',dateText:String,nightsText:String,offerCountText:String,money:String,rangeText:(a,b)=>a+'/'+b,durationText:()=>'',guestsText:()=>'',icon:()=>'',offerActionLabel:()=>{rowMarkupCalls++;return '';},offerSearchContext:()=>'',operatorBadge:String,selectionStepsHTML:()=>'',rememberUIRoute:()=>events.push('route'),renderComparisonFooter:()=>events.push('comparison'),setComparisonQuotes:values=>events.push(['quotes',values.map(o=>o.key)])};
+  mealLabel:o=>o.meal,flightLabel:o=>o.flight,needsRefresh:()=>false,unknownInfantCharge:helpers.unknownInfantCharge,cardPriceNote:()=>'',dateText:String,nightsText:String,offerCountText:String,money:String,listingPriceText,rangeText:(a,b)=>a+'/'+b,durationText:()=>'',guestsText:()=>'',icon:()=>'',offerActionLabel:()=>{rowMarkupCalls++;return '';},offerSearchContext:()=>'',operatorBadge:String,selectionStepsHTML:()=>'',rememberUIRoute:()=>events.push('route'),renderComparisonFooter:()=>events.push('comparison'),setComparisonQuotes:values=>events.push(['quotes',values.map(o=>o.key)])};
  Object.assign(context,collaborators);
  const sandbox={window:{}};vm.createContext(sandbox);vm.runInContext(code,sandbox);
  const api=sandbox.window.AnyTourOfferList.create(context);api.renderOfferList(reset,precomputed);
@@ -246,6 +248,22 @@ function render(code,all,view,shortlist=false,reset=false,mount=false,precompute
  assert.doesNotMatch(filtered.get('#all-offers-list').html,/shared-stay/);
  assert.match(read([rows[0]]).get('#all-offers-list').html,/offer-departure/);
  console.log('PASS identical itinerary once, different day, return or nights retain each stay across pages and filters');
+}
+// The recovery shortcut can only target a currently rendered, different operator.
+{
+ const refused={...offer(0),key:'refused',hotelId:1,provider:'anex',operator:'ANEX',total:106159,raw:{anexKind:'concrete'}};
+ const group={...refused,key:'group',total:107904,raw:{anexKind:'group_minimum'}};
+ const alternative={...refused,key:'next',total:108000};
+ const other={...refused,key:'other',operator:'Библио-Глобус',provider:'tourvisor',total:124625};
+ const rows=[refused,group,alternative,other];
+ const show=(items,selectedOffer=refused)=>render(source,items,{...baseView(),id:1},false,false,true,undefined,
+  {selectedOffer,unconfirmedAnexQuote:o=>o===refused?'ANEX не подтвердил цену':''}).snapshot.dom.find(([id])=>id==='#all-offers-list')[1].html;
+ assert.match(show(rows),/data-action="other-operator" data-key="other"/);
+ assert.match(show(rows),/>от 107904<\/strong>/);
+ assert.doesNotMatch(show(rows),/>от (106159|108000|124625)</);
+ assert.doesNotMatch(show(rows,null),/other-operator/);
+ assert.doesNotMatch(show(rows.slice(0,3)),/other-operator/);
+ assert.doesNotMatch(show([refused,other]),/other-operator/);
 }
 // Equal visible conditions do not establish which service costs extra.
 // Preserve each exact offer and its full price without implying a surcharge.

@@ -22,7 +22,7 @@ const largeRoomInventory=100;
 const bedroomForms={one:'спальня',few:'спальни',many:'спален',other:'спальни'};
 const bedroomCountRules=new Intl.PluralRules('ru');
 function create(context){
-const {$,$$,data,hotels,modalType,plainHotelText,esc,hotelOffers,mealLabel,displayMealLabel=mealLabel,roomLabel=o=>o.room||'Номер уточняется',dateText,nightsText,flightLabel,guestsText,money,icon,offerCountText,cardPriceNote,sameSelectedTourConditions,selectedPriceStatus,needsRefresh,operatorLabel=name=>name,operatorBadge,syncHotelOfferSelection,observeHotelRoomChoices,syncHotelSectionNavigation,rememberUIRoute,ratingValue,ratingText,departureScopeText,durationText}=context;
+const {$,$$,data,hotels,modalType,plainHotelText,esc,hotelOffers,mealLabel,displayMealLabel=mealLabel,roomLabel=o=>o.room||'Номер уточняется',dateText,nightsText,flightLabel,guestsText,money,listingPriceText,icon,offerCountText,cardPriceNote,sameSelectedTourConditions,selectedPriceStatus,needsRefresh,operatorLabel=name=>name,operatorBadge,syncHotelOfferSelection,observeHotelRoomChoices,syncHotelSectionNavigation,rememberUIRoute,ratingValue,ratingText,departureScopeText,durationText}=context;
 function hotelTextExcerpt(text,limit){
  if(text.length<=limit)return {start:text,rest:''};
  const space=text.lastIndexOf(' ',limit),cut=space>limit/2?space:limit;
@@ -187,7 +187,7 @@ async function loadRoomLayouts(section,button){
 }
 function roomOfferChoiceHTML(o,{common={},sharedPriceNote='',priceInfo=roomOfferPrice(o),layoutId=null}={}){
  const selected=context.hotelOfferDraft?.hotelId===o.hotelId&&context.hotelOfferDraft?.key===o.key;
- const meal=esc(displayMealLabel(o)),key=esc(o.key),price=priceInfo.pending?'Цена уточняется':money(priceInfo.total);
+ const meal=esc(displayMealLabel(o)),key=esc(o.key),price=priceInfo.pending?'Цена уточняется':listingPriceText(o,priceInfo.total);
  const description=esc(roomOfferDescription(o,price));
  const action=roomOfferActionLabel(selected,o,priceInfo);
  const note=priceInfo.note;
@@ -275,7 +275,7 @@ function syncRoomPrices(cards,offers,roomPrices=roomPriceInventory(offers)){
    const price=prices.get(row.dataset.offerKey);if(!price)continue;
    groupMinimum=Math.min(groupMinimum,price.pending?NaN:price.total);
    const panel=row.querySelector('.hotel-room-price'),amount=panel.querySelector('strong');
-   const copy=price.pending?'Цена уточняется':money(price.total);
+   const copy=price.pending?'Цена уточняется':listingPriceText(price.offer,price.total);
    if(amount.textContent!==copy)amount.textContent=copy;
    const description=roomOfferDescription(price.offer,copy),details=row.querySelector('[data-action="offer"]'),choose=row.querySelector('[data-action="select-hotel-offer"]');
    if(details.getAttribute('aria-label')!=='Подробности тура: '+description)details.setAttribute('aria-label','Подробности тура: '+description);

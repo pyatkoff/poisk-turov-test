@@ -2167,9 +2167,12 @@
         const body={action:choiceRef?'quote_calculate':'quote_start',generation:identity.epoch,search_ref:identity.searchRef,
           offer_ref:identity.offerRef,local_hotel_id:identity.localId,...(choiceRef?{choice_ref:choiceRef}:{})};
         const response=await fetch(url.href,{method:'POST',credentials:'same-origin',cache:'no-store',signal:controller.signal,
-          headers:{'Content-Type':'application/json','X-Requested-With':'AnyTourSearch3'},body:JSON.stringify(body)});
-        const payload=await response.json().catch(()=>null);
-        if(controller.signal.aborted||identity.epoch!==generation)throw new Error('Проверка прервана. Повторный запрос автоматически не выполняется.');
+          headers:{'Content-Type':'application/json','X-Requested-With':'AnyTourSearch3'},body:JSON.stringify(body)}).catch(()=>null);
+        const payload=response&&await response.json().catch(()=>null);
+        // Browser errors can contain technical details. A lost reply leaves the supplier operation unresolved.
+        if(identity.epoch!==generation)throw new Error('Проверка прервана. Повторный запрос автоматически не выполняется.');
+        if(controller.signal.aborted||!response)throw new Error((controller.signal.aborted
+          ?'Время ожидания ответа ANEX истекло.':'Не удалось получить ответ ANEX.')+' Повторный запрос не отправлен.');
         const capability=quoteRepricing(payload?.data?.repricing);
         if(choiceRef&&receipt.repricing?.enabled&&response.ok&&payload?.ok===true
           &&payload.data?.status==='quote_selection_locked'&&payload.data.provider==='anex'

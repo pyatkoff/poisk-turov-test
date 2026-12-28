@@ -1716,6 +1716,38 @@ test('Andromeda rejection preserves bounded supplier facts through the browser d
   assert.equal(h.andromedaQuoteCalls.length,phase==='continuation'?2:1,'diagnostics add no requests or retries');
  }
 });
+test('ANEX quote transport errors show safe text, clear the timer and cannot replay',async()=>{
+ for(const mode of ['network','timeout','late','stopped']){
+  const gate=defer();let signal;
+  const h=harness({anex:async(body,requestSignal)=>{
+   if(body.action==='quote_start'){
+    signal=requestSignal;
+    if(mode!=='late')signal.addEventListener('abort',()=>gate.reject(new DOMException('PRIVATE_ABORT','AbortError')),{once:true});
+    return gate.promise;
+   }
+   const data=body.action==='search'?directAnex(body):body.action==='expand'?expandedAnex(body):currentAnexConcrete(body);
+   return {response:{ok:true,status:200,json:async()=>data}};
+  }});
+  canonicalMeals(h);await h.start();await h.poll();
+  const group=h.latest().flatMap(row=>row.offers).find(o=>o.provider==='anex');
+  const offer=(await h.data.expandAnexGroup(group)).offers[0];await h.data.verifyAnexConcrete(offer);
+  const pending=h.data.verifyAnexPackage(offer).catch(e=>e);
+  const timer=[...h.timers.values()].find(t=>t.delay===65000);assert.ok(timer);
+  if(mode==='network')gate.reject(new TypeError('Failed to fetch PRIVATE_URL'));
+  else if(mode==='stopped')h.data.stop();
+  else{
+   timer.fn();
+   if(mode==='late')gate.resolve({response:{ok:true,status:200,json:async()=>({ok:true,data:{status:'quote_unknown'}})}});
+  }
+  const error=await pending;
+  assert.equal(signal.aborted,mode!=='network');
+  assert.match(error.message,mode==='stopped'?/Проверка прервана/:mode==='network'?/Не удалось получить ответ ANEX/:/Время ожидания ответа ANEX истекло/);
+  assert.doesNotMatch(error.message+JSON.stringify(h.quoteWarnings),/PRIVATE|Failed to fetch|AbortError/);
+  assert.ok(![...h.timers.values()].includes(timer));
+  if(mode!=='stopped')assert.equal(await h.data.verifyAnexPackage(offer).catch(e=>e),error);
+  assert.equal(h.anexCalls.filter(c=>c.action==='quote_start').length,1);
+ }
+});
 test('ordinary ANEX quote failure preserves only fixed reasons without a diagnostic request or replay',async()=>{
  for(const reason of ['ANEX_QUOTE_IDENTITY_UNCONFIRMED','ANEX_QUOTE_HTTP_ERROR','ANEX_QUOTE_SUPPLIER_REJECTED',
   'ANEX_QUOTE_UNKNOWN','ANEX_QUOTE_HTTP_ERROR private sid secret','ANEX_TOKEN_PRIVATE']){

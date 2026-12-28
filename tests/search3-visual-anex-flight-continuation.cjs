@@ -358,7 +358,9 @@ async function solePackagePriceScenario(mode,direct=false,repricing=false){
     assert.equal(button.textContent.trim(),'Подробнее');
     assert(!button.disabled);
    };
-   click('#modal-body [data-action="all-offers"][data-id="501"]');
+   assert(q('#modal-footer .anex-alternatives.primary'));
+   assert(q('#modal-footer .secondary[data-action="return-to-results"]'));
+   click('#modal-footer [data-action="all-offers"][data-id="501"]');
    await wait(()=>q(tv));
    const key=q('#all-offers-list [data-action="offer"][data-key^="anex%3A"]').dataset.key;
    const checkList=()=>{
@@ -368,6 +370,8 @@ async function solePackagePriceScenario(mode,direct=false,repricing=false){
     assert.doesNotMatch(q(tv).closest('.grouped-offer').textContent,refusal);
    };
    checkList();
+   assert(d.activeElement.closest('.grouped-offer:not(.unconfirmed)'),'explicit alternatives focus a different offer');
+   assert.equal(transport.calls.length,total,'focus does not select or reserve an offer');
    click(tv);await settle();assert.doesNotMatch(q('#modal-body').textContent,refusal);
    click('#modal-back');await wait(()=>q(tv));checkList();
    click(`#all-offers-list [data-action="offer"][data-key="${key}"]`);await waitForRefusal();

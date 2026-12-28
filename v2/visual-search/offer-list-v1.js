@@ -2,7 +2,7 @@
 (function(){
 'use strict';
 function create(context){
- const {$,$$,selectedOffer,sameSelectedTourConditions,retainedSelectionPrice,unconfirmedAnexQuote,data,appendGeneratedRoots,byId,cardPriceNote,unknownInfantCharge,dateText,durationText,mealLabel,displayMealLabel=mealLabel,esc,flightLabel,guestsText,hotelOffers,hotels,icon,innerWidth,mealNames,money,needsRefresh,nightsText,offerActionLabel,offerCountText,offerGroupKey,offerMetaNote,offerRefinementFields,offerSearchContext,offerView,operatorLabel=name=>name,operatorBadge,paintGeneratedRoots,rangeText,rememberUIRoute,roomLabel=o=>o.room||'Номер уточняется',sharedOfferNote,selectionStepsHTML}=context;
+ const {$,$$,selectedOffer,sameSelectedTourConditions,retainedSelectionPrice,unconfirmedAnexQuote,data,appendGeneratedRoots,byId,cardPriceNote,unknownInfantCharge,dateText,durationText,mealLabel,displayMealLabel=mealLabel,esc,flightLabel,guestsText,hotelOffers,hotels,icon,innerWidth,mealNames,money,listingPriceText,needsRefresh,nightsText,offerActionLabel,offerCountText,offerGroupKey,offerMetaNote,offerRefinementFields,offerSearchContext,offerView,operatorLabel=name=>name,operatorBadge,paintGeneratedRoots,rangeText,rememberUIRoute,roomLabel=o=>o.room||'Номер уточняется',sharedOfferNote,selectionStepsHTML}=context;
 const offerRefinementLabels={departure:'Дата',flight:'Перелёт',room:'Номер',meal:'Питание'};
 const offerRefinementAny={departure:'Любая дата',flight:'Любой перелёт',room:'Любой номер',meal:'Любое питание'};
 let currentRefinementInventory;
@@ -97,7 +97,7 @@ function offerRowEntry(listing,commonNote){
   const note=unconfirmed||(commonNote||retained?.note?'':offerMetaNote(o));
   return flight||badge||note?`<div class="offer-flight-details">${flight}${badge}${note?`<small>${esc(note)}</small>`:''}</div>`:'';
  };
- const priceText=()=>retained?.expired?'Требует проверки':money(total);
+ const priceText=()=>retained?.expired?'Требует проверки':listingPriceText(o,total);
  const shared=currentInventory.sharedStay;
  const badge=chosen?`<span class="offer-selected" role="status">✓ Выбран${status}</span>`:'';
  const dates=()=>shared?'':`<div class="offer-departure"><strong>${dateText(o.day)} → ${dateText(o.returnDay)} · ${nightsText(o.nights)}</strong>${badge}</div>`;
@@ -144,8 +144,17 @@ function renderOfferList(reset=false,inventory=offerListInventory(),reuseRows=fa
   visible+=Math.min(4,offers.length)+Math.max(0,limit-4);
   if(!nextGroup&&offers.length>limit)nextGroup=key;
  }
- const entries=sorted.slice(0,visible).map(o=>{let entry=currentRowEntries.get(o.key);if(!entry){entry=offerRowEntry(o,commonNote);currentRowEntries.set(o.key,entry);}return entry;});
+ const page=sorted.slice(0,visible);
+ const entries=page.map(o=>{let entry=currentRowEntries.get(o.key);if(!entry){entry=offerRowEntry(o,commonNote);currentRowEntries.set(o.key,entry);}return entry;});
  if(visible<sorted.length&&nextGroup)entries.push({offerKey:'more-'+nextGroup,markup:`<button class="text-button group-more" data-action="group-more" data-value="${esc(nextGroup)}">Показать ещё ${offerCountText(Math.min(8,sorted.length-visible))} ${icon('arrow')}</button>`});
+ if(selectedOffer?.provider==='anex'&&selectedOffer.hotelId===offerView.id&&unconfirmedAnexQuote?.(selectedOffer)){
+  const current=operatorLabel(selectedOffer.operator);
+  const target=current&&page.findIndex(item=>{
+   const name=operatorLabel(item.operator);
+   return name&&name!==current;
+  });
+  if(target>=3)entries.unshift({offerKey:'other-operator',markup:`<button type="button" class="text-button operator-shortcut" data-action="other-operator" data-key="${esc(page[target].key)}">К турам других операторов ${icon('arrow')}</button>`});
+ }
  const host=$('#all-offers-list');if(entries.length)paintGeneratedRoots(host,entries,true,'offerKey');else host.innerHTML=`<div class="destination-empty offer-recovery-empty"><h3>Нет такого сочетания</h3>${offerRefinementRecovery(all)}<button class="text-button" data-action="reset-offer-filters">Сбросить все условия выбора тура</button></div>`;
 }
 function renderMoreGroup(key,shown,remove){const group=currentInventory?.groups.find(group=>group.key===key);if(!group||shown<0||shown>group.offers.length)return false;renderOfferList(false,currentInventory,true);rememberUIRoute();return true;}

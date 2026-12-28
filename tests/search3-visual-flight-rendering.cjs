@@ -40,7 +40,7 @@ const routes = (html, end) => {
   assert.ok(start >= 0 && stop > start, 'expected existing route wrapper');
   return html.slice(start, stop);
 };
-function checkReopenedPrices(api, candidate, helpers) {
+function checkReopenedPrices(api, candidate, helpers, legacy) {
   const offer = {tour: {id: 'reopened'}, quoteListingTotal: 120000, total: 130000,
     flightChoiceId: '1', variants: [candidate, alternative]};
   const labels = (checked, listing) => {
@@ -52,9 +52,10 @@ function checkReopenedPrices(api, candidate, helpers) {
     assert.deepEqual(labels(checked, offer.quoteListingTotal), ['Без доплаты', '+6543.50 ₽ к туру']);
   }
   assert.deepEqual(labels({value: 0}, 123456.5), ['Без доплаты', '+6543.50 ₽ к туру']);
-  assert.deepEqual(labels(undefined, 0), ['На 6543.50 ₽ дешевле выбранного', 'Выбрано']);
+  assert.deepEqual(labels(undefined, 0), [legacy ? 'На 6543.50 ₽ дешевле выбранного' : '', 'Выбрано']);
+  if (!legacy) assert.deepEqual(labels(null, undefined), ['', 'Выбрано']);
 }
-function collect(code) {
+function collect(code, legacy = false) {
   const window = {};
   vm.runInNewContext(code, {window}, {filename: sourcePath});
   const api = window.AnyTourFlightPickerV18;
@@ -69,7 +70,7 @@ function collect(code) {
       fuelText(offer) {fuelCalls.push([offer.tour.id, offer.flightChoiceId]); return 'уточняется';}
     };
     if (name === 'same-carrier') {
-      checkReopenedPrices(api, candidate, helpers);
+      checkReopenedPrices(api, candidate, helpers, legacy);
       priceCalls.length = 0; fuelCalls.length = 0;
     }
     const summary = api.pairSummary(candidate, helpers);
@@ -108,10 +109,16 @@ function collect(code) {
       assert.ok(html.includes('data-flight-index="0"')); assert.ok(html.includes('data-flight-index="1"'));
       assert.equal(html.includes('value="0" checked'), selected === '0');
       assert.equal(html.includes('value="1" checked'), selected === '1');
-      assert.equal(priceCalls.length, selected === '0' || selected === '1' ? 3 : 2);
+      const expected = offer.variants.map(pair => [name, pair.testTotal]);
+      const selectedCall = expected[selected];
+      if (legacy && selectedCall) expected.unshift(selectedCall);
+      assert.deepEqual(priceCalls, expected, 'one price lookup per option, in provider order');
+      // Keep the historical record of the now redundant selected-pair lookup
+      // only in the comparison snapshot, after checking every real call.
+      const pinnedCalls = !legacy && selectedCall ? [selectedCall, ...priceCalls] : [...priceCalls];
       assert.deepEqual(fuelCalls, [[name, '0'], [name, '1']]);
       if (name === 'escaped-labels') assert.ok(!html.includes('<script>'));
-      output.push({name, selected, html, selection: api.selectionSummary(offer, selected), priceCalls: [...priceCalls], fuelCalls: [...fuelCalls]});
+      output.push({name, selected, html, selection: api.selectionSummary(offer, selected), priceCalls: pinnedCalls, fuelCalls: [...fuelCalls]});
     }
   }
   return output;
@@ -245,9 +252,9 @@ const output = collect(source);
 if (process.argv[2]) {
   assert.equal(process.argv[2], '--compare', 'expected --compare /path/to/exact-baseline.js');
   assert.ok(process.argv[3], 'baseline path required');
-  const baseline = collect(fs.readFileSync(process.argv[3], 'utf8'));
-  assert.deepEqual(output, baseline, 'rendered bytes or price/fuel invocation facts changed');
-  console.log(`PASS: all ${output.length} rendering records byte-identical to the exact baseline.`);
+  const baseline = collect(fs.readFileSync(process.argv[3], 'utf8'), true);
+  assert.deepEqual(output, baseline, 'rendered bytes or normalized price/fuel invocation facts changed');
+  console.log(`PASS: all ${output.length} normalized rendering records match the baseline.`);
 }
 console.log(`PASS: ${cases.length} pair cases / ${output.length} rendering records; picker/summary route parity, indices, escaping, price/fuel invocation facts; provider HTTP=0, real leads=0.`);
 console.log('SHA256:', crypto.createHash('sha256').update(JSON.stringify(output)).digest('hex'));

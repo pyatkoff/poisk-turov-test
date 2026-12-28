@@ -18,6 +18,10 @@ const moneyFormat=new Intl.NumberFormat('ru-RU',{minimumFractionDigits:1});
  vm.runInContext(source.match(/^const unknownInfantCharge=.*$/m)[0]+'\n'+status+footer,scope);
  const listing={provider:'anex',adults:2,ages:[1],total:121000,raw:{infantCharge:{status:'unknown'}}};
  const preview=scope.offerDetailFooterHTML(listing,'',scope.selectedPriceStatus(listing));
+ const group={...listing,raw:{...listing.raw,anexKind:'group_minimum'}};
+ assert.match(scope.offerDetailFooterHTML(group,'',scope.selectedPriceStatus(group)),/Цена из поиска<\/span><strong>от 121000 ₽/);
+ assert.equal(scope.listingPriceText({...group,provider:'tourvisor'}),'121000 ₽');
+ assert.equal(scope.listingPriceText({...group,raw:{anexKind:'concrete'}}),'121000 ₽');
  assert.match(preview,/Цена из поиска<\/span><strong>121000 ₽/);
  assert.match(preview,/Доплата за младенца уточняется/);assert.doesNotMatch(preview,/за всех/i);
  const verified=scope.offerDetailFooterHTML({total:157594},'','Подтверждённая цена');
@@ -166,7 +170,7 @@ assert.notDeepEqual(records(source.replace(flightGuard,'${flightSummaryHTML(o)}'
 assert.notDeepEqual(records(source.replace(flightGuard,"${unavailable?'':flightSummaryHTML(o)}")),actual,'terminal-only flight actions mutation detected');
 assert.notDeepEqual(records(source.replace('value?.quoteErrorTerminal===true||','false||')),actual,'terminal action mutation detected');
 assert.notDeepEqual(records(source.replace("o.provider==='tourvisor'&&!o.loading&&!o.flightsLoading","o.provider==='tourvisor'&&!o.flightsLoading")),actual,'retained selection guard mutation detected');
-assert.notDeepEqual(records(source.replace("${o.pricePending?'Цена уточняется':money(o.total)}","${money(o.total)}")),actual,'pending price disclosure mutation detected');
+assert.notDeepEqual(records(source.replace("${o.pricePending?'Цена уточняется':listingPriceText(o)}","${listingPriceText(o)}")),actual,'pending price disclosure mutation detected');
 console.log(`PASS offer rendering: ${actual.length} states, approved presentation and exact terminal-flight policy; actual digest ${digest}; supplier/lead HTTP 0`);
 
 // Execute the actual asynchronous loader against controlled supplier responses.

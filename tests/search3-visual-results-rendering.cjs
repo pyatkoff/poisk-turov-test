@@ -64,7 +64,7 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  const context={document,$,$$,esc,modalType:'anex-quote',selectedOffer:offer,selectedTourHotel:()=>({}),retainedProviderView:()=>view,
   rememberProviderView:(_,type,res)=>{view.result=res;},data:{anexPackagePrices:()=>[{choiceRef:'pair-0',finalPrice:{amount:100140}}]},
   providerTourBodyHTML:(_,hotel,flights)=>flights,showModal:(_,title,tag,content)=>{$('#modal-body').innerHTML=content;},
-  anexBudgetWarningHTML:()=>'',offerDetailFooterHTML:(_,actions)=>actions,money:n=>n+' ₽',syncDestinationViewport:()=>{}};
+  unknownInfantCharge:()=>false,anexBudgetWarningHTML:()=>'',offerDetailFooterHTML:(_,actions)=>actions,money:n=>n+' ₽',syncDestinationViewport:()=>{}};
  const {render,overview}=vm.runInNewContext(section(app,'function anexLegHTML(','async function loadAnexPackageQuote(')+';({render:openAnexPackageQuote,overview:anexPairOverview})',context);
  const selected=()=>$('[name="anex-package-choice"]:checked').value;
  let changes=0;
@@ -75,6 +75,13 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  context.hotelOffers=()=>[offer];
  render(offer,null,'Цена не подтверждена');
  assert(!$('.anex-alternatives'),'single offer has no alternative');
+ assert($('#modal-footer .primary[data-action="return-to-results"]'));
+ assert.doesNotMatch($('#modal-footer').textContent,/Не удалось подтвердить/,'the failure is explained once');
+ context.unknownInfantCharge=()=>true;
+ render(offer,null,'Цена не подтверждена');
+ assert.match($('#modal-footer').textContent,/доплата за младенца уточняется/);
+ assert.doesNotMatch($('#modal-footer').textContent,/за всех/);
+ context.unknownInfantCharge=()=>false;
  assert($('#modal-footer [data-action="return-to-results"]'));
  context.hotelOffers=()=>[offer,{key:'other',room:'Sea View',day:'2027-01-26'}];
  const route={id:501,room:'Standard',departure:'2027-01-26'};
@@ -83,7 +90,7 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
  assert(!$('.anex-alternatives'),'returning to one filtered room must not promise a different one');
  route.room='';
  render(offer,null,'Цена не подтверждена');
- assert($('.anex-alternatives[data-action="all-offers"]'));
+ assert($('#modal-footer .primary.anex-alternatives[data-action="all-offers"]'));
  assert(!$('#modal-footer [data-action="anex-application-preview"]'));
  render(offer,null,'',true);
  assert(!$('.anex-alternatives'),'checking a package is not a refusal');
@@ -345,6 +352,7 @@ function observe(source,s){
  ctx.offerRefinementLabel=call('offerRefinementLabel',(field,value)=>field+':'+value);
  for(const name of ['flightLabel','offerSearchContext','offerCountText','nightsText','operatorBadge','offerMetaNote','offerActionLabel','icon','mealLabel','offerRefinementRecovery'])ctx[name]=call(name,v=>name+':'+(v?.key??v?.operator??v?.meal??v??''));
  ctx.operatorLabel=name=>name;ctx.displayMealLabel=o=>Object.keys(o).length===1?o.meal||'Питание уточняется':ctx.mealLabel(o);ctx.roomLabel=o=>o.room||'Номер уточняется';
+ ctx.listingPriceText=(o,total)=>ctx.money(total);
  ctx.unknownInfantCharge=()=>false;
  ctx.sharedOfferNote=call('sharedOfferNote',()=>s.shared?'Общее примечание':'');
  ctx.byId=id=>node('#'+id);
