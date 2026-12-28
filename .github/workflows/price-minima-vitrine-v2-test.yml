@@ -3,12 +3,18 @@ on:
   pull_request:
     paths:
       - 'v2/data/hotel-price-minima-*-v2.*'
+      - 'v2/data/hotel-price-expiry-*.php'
+      - 'v2/data/price-frontier-query.php'
+      - 'v2/data/hotel-offers-ready-*.php'
       - 'tests/hotel-price-minima-*'
       - '.github/workflows/price-minima-vitrine-v2-test.yml'
   push:
     branches: [main]
     paths:
       - 'v2/data/hotel-price-minima-*-v2.*'
+      - 'v2/data/hotel-price-expiry-*.php'
+      - 'v2/data/price-frontier-query.php'
+      - 'v2/data/hotel-offers-ready-*.php'
       - 'tests/hotel-price-minima-*'
       - '.github/workflows/price-minima-vitrine-v2-test.yml'
 permissions:
@@ -42,9 +48,14 @@ jobs:
           php -l v2/data/hotel-price-minima-store-v2.php
           php -l v2/data/hotel-price-minima-reader-v2.php
           php -l v2/data/hotel-offers-ready-v2.php
+          php -l v2/data/hotel-offers-ready-single-v1.php
+          php -l v2/data/hotel-price-expiry-projector.php
+          php -l v2/data/hotel-price-expiry-builder.php
+          php -l v2/data/price-frontier-query.php
           php -l scripts/deploy/install_price_minima_vitrine.php
           php -l v2/data/hotel-price-minima-shadow-v2.php
-          (cd tests && python3 -m unittest anytour_data_bootstrap_delivery_test.BootstrapScopeTest.test_price_vitrine_push_never_invokes_generic_schema anytour_data_bootstrap_delivery_test.BootstrapScopeTest.test_vitrine_manual_dispatch_requires_exact_review anytour_data_bootstrap_delivery_test.BootstrapScopeTest.test_stable_ready_reader_requires_exact_reviewed_install)
+          (cd tests && python3 -m unittest anytour_data_bootstrap_delivery_test.BootstrapScopeTest.test_price_vitrine_push_never_invokes_generic_schema anytour_data_bootstrap_delivery_test.BootstrapScopeTest.test_vitrine_manual_dispatch_requires_exact_review anytour_data_bootstrap_delivery_test.BootstrapScopeTest.test_stable_ready_reader_requires_exact_reviewed_install anytour_data_bootstrap_delivery_test.BootstrapScopeTest.test_expiry_frontier_requires_exact_reader_first_install)
           php tests/hotel-price-minima-store-v2-test.php
           python3 tests/hotel-price-minima-receipt-bound-test.py
           php tests/hotel-price-minima-mysql-v2-test.php
+          php tests/hotel-price-minima-expiry-reader-test.php

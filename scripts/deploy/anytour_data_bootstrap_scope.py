@@ -385,6 +385,31 @@ READY_SINGLE_READER_FILES = {
 }
 READY_SINGLE_READER_RELEASE = READY_SINGLE_READER_FILES | READY_FEED_CONTROL
 
+# Expiry frontier source may validate as one exact cohort only. No generic
+# data bootstrap, schema changes or producer activation is authorized by push.
+PRICE_EXPIRY_FRONTIER_RELEASE = {
+    '.github/workflows/price-minima-vitrine-v2-test.yml',
+    'scripts/deploy/anytour_data_bootstrap_scope.py',
+    'tests/anytour_data_bootstrap_delivery_test.py',
+    'tests/hotel-price-minima-expiry-builder-test.php',
+    'tests/hotel-price-minima-expiry-frontier-test.php',
+    'tests/hotel-price-minima-expiry-reader-test.php',
+    'v2/data/hotel-offers-ready-single-v1.php',
+    'v2/data/hotel-offers-ready-v2.php',
+    'v2/data/hotel-price-expiry-builder.php',
+    'v2/data/hotel-price-expiry-projector.php',
+    'v2/data/hotel-price-minima-store-v2.php',
+    'v2/data/price-frontier-query.php',
+}
+PRICE_EXPIRY_FRONTIER_NEW_FILES = {
+    'v2/data/hotel-price-expiry-projector.php',
+    'v2/data/hotel-price-expiry-builder.php',
+    'v2/data/price-frontier-query.php',
+    'tests/hotel-price-minima-expiry-frontier-test.php',
+    'tests/hotel-price-minima-expiry-builder-test.php',
+    'tests/hotel-price-minima-expiry-reader-test.php',
+}
+
 RETIRE_AUTOMATIC_WRITERS_RELEASE = {
     '.github/workflows/collect-anytour-tours.yml',
     '.github/workflows/price-ready-independent.yml',
@@ -524,6 +549,11 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
                 'changed_paths':len(changed),'deleted_paths':0}
     if changed & {'.github/workflows/price-ready-independent.yml','tests/test_price_ready_relay.py'} and changed & {'.github/workflows/collect-anytour-tours.yml','scripts/deploy/anytour_data_bootstrap_scope.py'}:
         raise ScopeError('mixed_retirement_release')
+    if changed == PRICE_EXPIRY_FRONTIER_RELEASE and not deleted:
+        return {'mode':'validate-only','reason':'expiry_frontier_requires_reviewed_reader_first_install',
+                'changed_paths':len(changed),'deleted_paths':0}
+    if changed & PRICE_EXPIRY_FRONTIER_NEW_FILES:
+        raise ScopeError('mixed_expiry_frontier_release')
     if changed == READY_SINGLE_READER_RELEASE and not deleted:
         return {'mode':'validate-only','reason':'single_ready_reader_requires_reviewed_install',
                 'changed_paths':len(changed),'deleted_paths':0}

@@ -397,6 +397,18 @@ class BootstrapScopeTest(unittest.TestCase):
         with self.assertRaises(scope.ScopeError):
             scope.choose_scope('push',paths,['.github/workflows/price-ready-independent.yml'])
 
+    def test_expiry_frontier_requires_exact_reader_first_install(self):
+        paths = sorted(scope.PRICE_EXPIRY_FRONTIER_RELEASE)
+        result = scope.choose_scope('push', paths)
+        self.assertEqual(result['mode'], 'validate-only')
+        self.assertEqual(result['reason'], 'expiry_frontier_requires_reviewed_reader_first_install')
+        for mixed in (paths + ['v2/data/db-v1.php'], paths + ['v2/data/schema-v1.sql'],
+                      sorted(scope.PRICE_EXPIRY_FRONTIER_NEW_FILES), paths[1:]):
+            with self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push', mixed)
+        with self.assertRaises(scope.ScopeError):
+            scope.choose_scope('push', paths, ['v2/data/hotel-price-expiry-projector.php'])
+
     def test_single_ready_reader_requires_exact_reviewed_install(self):
         changed = sorted(scope.READY_SINGLE_READER_RELEASE)
         result = scope.choose_scope('push', changed)

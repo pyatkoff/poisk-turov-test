@@ -1,0 +1,10 @@
+<?php declare(strict_types=1);
+require __DIR__.'/hotel-price-minima-expiry-frontier-test.php';
+require __DIR__.'/../v2/data/hotel-price-expiry-builder.php';
+unset($a['expiryFrontier']);$entry=['snapshot'=>$a,'minimum'=>['price'=>100000]];$payload=$b;unset($payload['item']);$item=$b['item'];$item['offers']=[$a['item']['offers'][0],$b['item']['offers'][0],$c['item']['offers'][0]];
+$make=fn(array $x)=>hpf_attach_candidates($entry,$payload,$x,$id,$t,$high,$t+20);
+$res=$make($item);yes(count($res['snapshot']['expiryFrontier']['candidates']??[])===2,'two candidates retained');yes($res['snapshot']['item']===$a['item'],'one primary unchanged');yes($res['minimum']===$entry['minimum'],'minimum identity unchanged');yes(obs($pick(rr($res['snapshot']),$t+50))==='101','builder to reader second');yes(obs($pick(rr($res['snapshot']),$t+100))==='102','builder to reader third');
+$wrong=$item;array_shift($wrong['offers']);yes($make($wrong)===$entry,'missing primary does not invent');$wrong=$item;$wrong['offers'][1]['price']=1;yes($make($wrong)===$entry,'bad candidate fails closed');
+$wrong=$item;$wrong['offers'][2]['expiresAt']=gmdate('Y-m-d\TH:i:s\Z',$t+904);$res2=$make($wrong);yes(($res2['snapshot']['expiryFrontier']['candidates'][1]['item']['offers'][0]['expiresAt']??null)===gmdate('Y-m-d\TH:i:s\Z',$t+900),'bounded to generation expiry');
+yes(hpf_near_expiry($entry,$t),'risk includes expiry');yes(!hpf_near_expiry(['snapshot'=>$c],$t),'ordinary long-lived offer not selected');
+echo "PRICE_EXPIRY_BUILDER_TEST_OK 10 checks\n";
