@@ -128,7 +128,7 @@ class ExistingCollectorHook(unittest.TestCase):
             calls = (work / 'calls').read_text().splitlines()
             self.assertEqual(len(calls), 5)
             self.assertEqual((work / 'delays').read_text().splitlines()[-2:], ['0', '330'])
-            env['VERIFY_BUNDLE'] = '1595166c9ed5816bedf7f9add0fdaeb8ad2053fa37105ec2fa8abf7d8125b28a'
+            env['VERIFY_BUNDLE'] = 'db66993c6831ec589aa122b86cc1c126ef5f53ca75399ef431045c7f974072d3'
             self.assertEqual(run(), 0)
             self.assertIn(env['VERIFY_BUNDLE'], (work / 'calls').read_text().splitlines()[-1])
             env['VERIFY_BUNDLE'] = NativeWindowRouting.bundle
@@ -361,8 +361,8 @@ esac
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = 'db66993c6831ec589aa122b86cc1c126ef5f53ca75399ef431045c7f974072d3'
-        self.assertEqual(source.count('ref: b6df8a9f05c6b5eafb89009c6b1cec24ae11de2d'), 2)
+        expected = '8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f'
+        self.assertEqual(source.count('ref: 1afb3b1389640cbaf074b107626cf331a4597657'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -446,6 +446,7 @@ esac
             'c43d0a0e842fc69f63393cbcc6fa8943e08477abf4a8999e6c7f81b6d280c2b0',
             '1595166c9ed5816bedf7f9add0fdaeb8ad2053fa37105ec2fa8abf7d8125b28a',
             'db66993c6831ec589aa122b86cc1c126ef5f53ca75399ef431045c7f974072d3',
+            '8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -1325,7 +1326,7 @@ class NativeWindowRouting(unittest.TestCase):
     def test_native_minima_are_bound_and_cannot_recollect_or_publish(self):
         now = int(datetime.now(timezone.utc).timestamp())
         sha, grant = 'c' * 64, 'd' * 64
-        earlier = '1595166c9ed5816bedf7f9add0fdaeb8ad2053fa37105ec2fa8abf7d8125b28a'
+        earlier = 'db66993c6831ec589aa122b86cc1c126ef5f53ca75399ef431045c7f974072d3'
         doc = dict(workflow_sha=self.head, policy_sha256=grant, bundle_sha256=self.bundle,
                    receipt_sha256=self.receipt, snapshot_sha256=sha, records=1043,
                    offers=312, unread=10, calculation_ms=38909)
@@ -1437,7 +1438,7 @@ class NativeWindowRouting(unittest.TestCase):
 
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = 'db66993c6831ec589aa122b86cc1c126ef5f53ca75399ef431045c7f974072d3'
+    bundle = '8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -2563,6 +2564,9 @@ ssh() {
         self.assertIn(adaptive_pin, source)
         verify(False, recipe=source.replace(adaptive_pin, '0' * 64))
         verify(False, recipe=source.replace('offset < 2700', 'offset < 3600'))
+        verify(False, recipe=source.replace('8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f', '0' * 64))
+        source = source.replace("'8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f',", '')
+        verify(True, recipe=source)
         verify(False, recipe=source.replace('db66993c6831ec589aa122b86cc1c126ef5f53ca75399ef431045c7f974072d3', '0' * 64))
         source = source.replace("'db66993c6831ec589aa122b86cc1c126ef5f53ca75399ef431045c7f974072d3',", '')
         source = source.replace("          foreach ($files as $name=>$expected) {\n              $path = DATA.'/'.$name;clearstatcache(true,$path);if (realpath($path)!==$path || !is_file($path) || is_link($path)) throw new RuntimeException('installed_file_changed_'.$name);$digest = hash_file('sha256',$path);if (!in_array($digest,$expected,true)) throw new RuntimeException('installed_file_changed_'.$name);$digests[$name] = $digest;\n          }\n", "          foreach ($files as $name=>$expected) {\n              $path = DATA.'/'.$name;\n              clearstatcache(true,$path);\n              if (realpath($path)!==$path || !is_file($path) || is_link($path))\n                  throw new RuntimeException('installed_file_changed_'.$name);\n              $digest = hash_file('sha256',$path);\n              if (!in_array($digest,$expected,true))\n                  throw new RuntimeException('installed_file_changed_'.$name);\n              $digests[$name] = $digest;\n          }\n")
@@ -3051,7 +3055,7 @@ ssh() {
             self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = '1595166c9ed5816bedf7f9add0fdaeb8ad2053fa37105ec2fa8abf7d8125b28a'
+        prior = 'db66993c6831ec589aa122b86cc1c126ef5f53ca75399ef431045c7f974072d3'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)

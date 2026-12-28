@@ -512,6 +512,8 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
     # Telegram delivery counters and the compact journal share this exact paired release.
     # Both XML readers must stay paired with the READY publisher during pin rotation.
     # This includes a change in the precise set of visible Telegram destinations.
+    # The expiry frontier publisher pins the same reader-first optional helper;
+    # this remains an exact scoped installer, not a generic bootstrap.
     if changed == SCOPED_PUBLISHER_PIN_RELEASE and not deleted:
         return {'mode':'validate-only','reason':'scoped_publisher_requires_exact_atomic_install','changed_paths':len(changed),'deleted_paths':0}
     if changed == STABLE_PUBLISHER_PIN_RELEASE and not deleted:
