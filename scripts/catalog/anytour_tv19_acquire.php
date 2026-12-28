@@ -9,6 +9,9 @@ final class AnyTourTv19
     public const REMAINING = 'int-andromeda-local-tv11-remaining-20261228-v1';
     public const REMAINING_IDS = [4235327,4267844,4274384,4363076,4363097,4363394,4364867,4364870,4364891,4393382,4394045];
     public const PARENT_SHA = 'ce3c83ab2d983527f397727aee07cbafeaa5c70125f93a6c0918fac34d223b08';
+    public const TAIL = 'int-andromeda-local-tv8-tail-20261228-v1';
+    public const TAIL_IDS = [4363076,4363097,4363394,4364867,4364870,4364891,4393382,4394045];
+    public const TAIL_PARENT_SHA = '6351e4110cd8523f76090c5aa6bdadb3f0133f1f79887826b199eff4c5dd177a';
     public const SOURCE = '1a664d9d8e100af79731ce352238cee0931345e9';
     public const DATABASE = '4cd52b85a632855e79a5fafbe4e425d1c3c6a51dba2c995e0a43f976fbc25f1d';
     // From 52397546113, in request order. TV4307 was complete.
@@ -90,8 +93,33 @@ final class AnyTourTv19
         return compact('local','catalog','cache','hold');
     }
 
+    private static function ids(bool $followup, bool $tail): array
+    {
+        $all = array_keys(self::SCOPE);
+        if (!$followup && !$tail) return $all;
+        self::need(!($followup && $tail) && self::REMAINING_IDS === array_slice($all,8) && count(self::REMAINING_IDS) === 11);
+        if ($followup) return self::REMAINING_IDS;
+        self::need(self::TAIL_IDS === array_slice(self::REMAINING_IDS,3) && count(self::TAIL_IDS) === 8);
+        return self::TAIL_IDS;
+    }
+
+    private static function verifyParent(string $parent, string $sha, array $ids): void
+    {
+        $result = $parent.'/result.json';
+        clearstatcache(true);
+        self::need(realpath($parent) === $parent && is_file($result) && !is_link($result)
+            && stat($result)['nlink'] === 1 && (fileperms($result) & 0777) === 0600
+            && filesize($result) <= 131072 && hash_file('sha256',$result) === $sha);
+        foreach ($ids as $id) {
+            foreach (['started','response','result'] as $suffix) {
+                $marker = $parent.'/'.$id.'-'.$suffix.'.json';
+                self::need(!file_exists($marker) && !is_link($marker));
+            }
+        }
+    }
+
     /** Fetching, validation, COMMIT and post-commit failures are deliberately separate. */
-    public static function run(PDO $db, string $dir, callable $fetch, bool $followup = false): array
+    public static function run(PDO $db, string $dir, callable $fetch, bool $followup = false, bool $tail = false): array
     {
         self::$phase = 'lock';
         self::need(!$db->inTransaction() && (int)$db->query("SELECT GET_LOCK('anytour-local-tv-daily',0)")->fetchColumn() === 1);
@@ -104,8 +132,7 @@ final class AnyTourTv19
             $reader = new LocalTvCatalogV1($db);
             self::$phase = 'plan';
             $plan = [];
-            $ids = $followup ? self::REMAINING_IDS : array_keys(self::SCOPE);
-            if ($followup) self::need($ids === array_slice(array_keys(self::SCOPE),8) && count($ids) === 11);
+            $ids = self::ids($followup,$tail);
             foreach ($ids as $id) $plan[$id] = self::plan($db,$id);
             self::store($dir.'/before.json',$plan);
             foreach ($plan as $id=>$p) {
@@ -213,8 +240,10 @@ final class AnyTourTv19
         umask(0077);
         $home = getenv('HOME');
         $operation = getenv('LOCAL_TV_OPERATION');
-        self::need(in_array($operation,[self::OPERATION,self::REMAINING],true));
+        self::need(in_array($operation,[self::OPERATION,self::REMAINING,self::TAIL],true));
         $followup = $operation === self::REMAINING;
+        $tail = $operation === self::TAIL;
+        $ids = self::ids($followup,$tail);
         $dir = $home.'/.anytoour-int-executor/'.$operation;
         $site = $home.'/www/anytoour.ru';
         $stage = $dir.'/source';
@@ -226,6 +255,9 @@ final class AnyTourTv19
         $reservation = json_decode(file_get_contents($dir.'/reservation.json'),true,8,JSON_THROW_ON_ERROR);
         self::need($reservation['operation_id'] === $operation && $reservation['source_sha'] === self::SOURCE
             && $reservation['mode'] === 'local-tv-content-v1' && time()-$reservation['reserved_at'] < 120);
+        self::$phase = 'parent';
+        if ($followup || $tail) self::verifyParent(dirname($dir).'/'.self::OPERATION,self::PARENT_SHA,$ids);
+        if ($tail) self::verifyParent(dirname($dir).'/'.self::REMAINING,self::TAIL_PARENT_SHA,$ids);
         self::$phase = 'connect';
         $_SERVER['DOCUMENT_ROOT'] = $site;
         require $site.'/data/db-v1.php';
@@ -234,16 +266,9 @@ final class AnyTourTv19
         require $stage.'/v2/data/tourvisor-client-v1.php';
         require $stage.'/v2/data/local-tv-catalog-v1.php';
         if ($followup) {
-            $parent = dirname($dir).'/'.self::OPERATION;
-            self::need(realpath($parent) === $parent && !is_link($parent.'/result.json')
-                && hash_file('sha256',$parent.'/result.json') === self::PARENT_SHA);
-            foreach (self::REMAINING_IDS as $id) {
-                $marker = $parent.'/'.$id.'-started.json';
-                self::need(!file_exists($marker) && !is_link($marker));
-            }
             require __DIR__.'/anytour_tv11_native_read.php';
             require __DIR__.'/anytour_tv11_observed.php';
-        } else {
+        } elseif (!$tail) {
             require __DIR__.'/anytour_tv19_match_evidence.php';
         }
         require __DIR__.'/anytour_tv19_facts.php';
@@ -254,14 +279,15 @@ final class AnyTourTv19
             && !$db->query("SELECT 1 FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE()
                 AND EVENT_OBJECT_TABLE='local_tv_hotels'")->fetchColumn());
         self::$phase = 'match';
-        $evidence = $followup
-            ? ['native'=>AnyTourTv11NativeRead::read($db),'parentSha'=>self::PARENT_SHA]
-            : ['pair'=>AnyTourTv19MatchEvidence::read($db)];
+        $evidence = match ($operation) {
+            self::TAIL => ['parentSha'=>self::TAIL_PARENT_SHA],
+            self::REMAINING => ['native'=>AnyTourTv11NativeRead::read($db),'parentSha'=>self::PARENT_SHA],
+            self::OPERATION => ['pair'=>AnyTourTv19MatchEvidence::read($db)],
+        };
         self::$phase = 'provider';
         self::need(v2_data_tv_max_attempts() === 1 && v2_data_tv_http_attempt_count() === 0
             && function_exists('mb_strtolower') && function_exists('mb_strlen')
             && function_exists('curl_init') && v2_data_tourvisor_token() !== '');
-        $ids = $followup ? self::REMAINING_IDS : array_keys(self::SCOPE);
         $data = self::run($db,$dir,static function(int $id) use ($ids): array {
             static $previous = 0;
             self::need(v2_data_tv_max_attempts() === 1 && v2_data_tv_http_attempt_count() < count($ids)
@@ -270,14 +296,17 @@ final class AnyTourTv19
             if ($remaining > 0) usleep((int)ceil($remaining/1000));
             $previous = hrtime(true);
             return v2_data_tv_get('/hotels/'.$id);
-        },$followup);
+        },$followup,$tail);
         self::need($data['attempted'] === v2_data_tv_http_attempt_count());
         $data += $evidence;
         self::need(self::binding($db) === $binding);
         self::$phase = 'receipt';
         $data += ['operation'=>$operation,'source'=>self::SOURCE,'control'=>$control,
             'database'=>self::DATABASE,'observed'=>time()];
-        echo self::store($dir.($followup ? '/tv11.json' : '/tv19.json'),$data);
+        $receipt = match ($operation) {
+            self::TAIL => '/tv8.json', self::REMAINING => '/tv11.json', self::OPERATION => '/tv19.json',
+        };
+        echo self::store($dir.$receipt,$data);
     }
 }
 
