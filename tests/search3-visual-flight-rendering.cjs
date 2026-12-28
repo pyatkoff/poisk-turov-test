@@ -135,6 +135,12 @@ function collect(code, legacy = false) {
   const uncertain=vm.runInNewContext(appSource.slice(appSource.indexOf('function tourvisorFlightUncertain('),appSource.indexOf('function canExplainFlightPrice('))+';tourvisorFlightUncertain',{window:w});
   const overnight=(date,time='08:20 +1',from='31.03.2027')=>uncertain({provider:'tourvisor'},pair([segment({number:'SU270',departure:{time:'19:20',date:from},arrival:{time,date}})],[segment()]));
   assert.equal(overnight('01.04.2027'),false);
+  for(const [date,time,confirmed] of [['01.04.2027','08:20 +1',true],['2027-04-01','08:20+1',true],['31.03.2027','08:20 +1',false],['','08:20 +1',false],['01.04.2027','25:20 +1',false]]) {
+    const nightPair=pair([segment({number:'SU270',departure:{time:'19:20',date:'31.03.2027'},arrival:{time,date}})],[segment()]);
+    host.innerHTML=w.AnyTourFlightDisplayV1.pairRoutes(nightPair,helpers);
+    assert.equal(!!host.querySelector('.flight-arrival-next sup'),confirmed);
+    assert.equal(host.querySelector('strong').textContent,'19:20 → '+(confirmed?'08:20 +1':time));
+  }
   assert.equal(overnight('2027-01-01','08:20+1','20261231'),false);
   for(const date of ['31.03.2027','02.04.2027','','32.03.2027'])assert.equal(overnight(date),true);
   for(const time of ['25:00 +1','08:55+2','08:00 +1?'])assert.equal(overnight('01.04.2027',time),true);

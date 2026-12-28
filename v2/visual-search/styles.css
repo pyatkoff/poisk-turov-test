@@ -2254,6 +2254,8 @@ dialog.hotel-details-dialog:has(.hotel-section-nav [data-target="hotel-rooms-hea
 .flight-option{background:#fff}
 .flight-option:has(input:checked){background:#f6f8ff;border-color:var(--brand);box-shadow:0 0 0 1px var(--brand)}
 .flight-compact-leg strong{color:var(--ink);font-variant-numeric:tabular-nums;letter-spacing:-.025em}
+.flight-arrival-next{white-space:nowrap}
+.flight-arrival-next sup{font-size:.62em;line-height:0;vertical-align:super;letter-spacing:normal}
 .chosen-flight-allowances{color:var(--muted)}
 .hotel-data-note{background:#f5f7fa;border-color:transparent}
 
@@ -2532,6 +2534,7 @@ dialog.tour-dialog,dialog.application-dialog{width:min(1000px,calc(100% - 40px))
  .tour-overview{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)}
  .tour-overview .flight-compact-routes{grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));align-items:start}
  .tour-overview .flight-route-stops{flex-basis:100%}
+ .tour-overview .chosen-flight-pair:has(.flight-arrival-next) .flight-compact-leg strong{font-size:1.25rem}
 }
 .tour-dialog .flight-summary .secondary{min-height:44px;padding:10px 14px;font-size:.875rem;line-height:1.4;white-space:normal}
 .tour-dialog .flight-summary .secondary svg{display:none}

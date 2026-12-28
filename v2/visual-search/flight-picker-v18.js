@@ -66,7 +66,11 @@
     const placeholder = hasPlaceholder(segments);
     const stops = segments.length === 1 ? 'Без пересадок' : `${segments.length - 1} ${segments.length === 2 ? 'пересадка' : 'пересадки'}`;
     const connections = segments.slice(0,-1).map((segment, i) => {const arrival = text(segment.arrival?.port), departure = text(segments[i + 1].departure?.port);return arrival && departure && arrival === departure ? arrival : [arrival || 'Аэропорт прилёта уточняется', departure || 'Аэропорт вылета уточняется'].join(' / ');});
-    return `<div class="flight-compact-leg"><div class="flight-leg-meta"><span class="flight-direction">${label}</span><span class="flight-route-date">${routeDates(d.date,a.date,esc)}</span><span class="flight-route-stops">${esc(stops)}</span></div><strong>${esc(placeholder ? 'Время уточняется' : (d.time || '—') + ' → ' + (a.time || '—'))}</strong><small class="flight-route-airports">${esc(text(d.port) || 'Аэропорт уточняется')} → ${esc(text(a.port) || 'Аэропорт уточняется')}</small>${connections.length?`<small class="flight-route-connection">${connections.length===1?'Пересадка':'Пересадки'}: ${esc(connections.join('; '))}</small>`:''}${showCarrier?`<small class="flight-route-carrier">${esc(carriersFor(segments, helpers) || 'Авиакомпания уточняется')}</small>`:''}</div>`;
+    const arrival = /^(?:[01]\d|2[0-3]):[0-5]\d ?\+1$/.test(a.time) && nextDayArrival(last)
+      ? `<span class="flight-arrival-next">${esc(a.time.slice(0,5))}<sup title="Прилёт на следующий день"> +1</sup></span>`
+      : esc(a.time || '—');
+    const times = placeholder ? 'Время уточняется' : esc(d.time || '—') + ' → ' + arrival;
+    return `<div class="flight-compact-leg"><div class="flight-leg-meta"><span class="flight-direction">${label}</span><span class="flight-route-date">${routeDates(d.date,a.date,esc)}</span><span class="flight-route-stops">${esc(stops)}</span></div><strong>${times}</strong><small class="flight-route-airports">${esc(text(d.port) || 'Аэропорт уточняется')} → ${esc(text(a.port) || 'Аэропорт уточняется')}</small>${connections.length?`<small class="flight-route-connection">${connections.length===1?'Пересадка':'Пересадки'}: ${esc(connections.join('; '))}</small>`:''}${showCarrier?`<small class="flight-route-carrier">${esc(carriersFor(segments, helpers) || 'Авиакомпания уточняется')}</small>`:''}</div>`;
   }
   // The picker and the selected summary share exactly the same route markup.
   function pairRoutes(pair, helpers) {
