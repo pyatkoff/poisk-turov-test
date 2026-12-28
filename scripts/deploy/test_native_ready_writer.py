@@ -13,7 +13,7 @@ class Test(unittest.TestCase):
  def policy(self):return {'user':{'login':'pyatkoff','id':226193297},'body':'PRICE_READY_POLICY '+json.dumps({'state':'active','expires_at':'2099-01-01T00:00:00Z'})}
  def result(self):return {'native_receipt_read':False,'mode':'independent_ready_publication','new_posts':0,'supplier_calls':0,'site_writes':0,'ok':True,'ready_receipt':{'receipt_sha256':'b'*64,'generation':'c'*64},'scanned_pairs':2,'plan_offers':2,'held_pairs':0,'plan_unread':0,'channel_delivery':{'xml':{'confirmed':[1,2]},'telegram':{'existing':[1],'unchanged_terms':[],'held':{'2':'telegram_readback_pending'}},'max':{'post_writes':0}},'telegram_ads':{'registered':[],'waiting':0}}
  def test_exact_owner_exclusion_publisher_pair(self):
-    self.assertEqual(w.BUNDLE, 'f7d511dc9a049c78e162dd02454a123a991265c37b80a12a45e9f9e16ab6e2ff')
+    self.assertEqual(w.BUNDLE, 'ecec61ce2ebdb6dec34e2e77de0f1cd6dd2556ff8b66f56df23b9e103d3e383c')
     self.assertEqual(w.relay.BUNDLE,w.BUNDLE)
     self.assertEqual(w.sha_file(w.Path(w.relay.__file__).resolve(),65536),w.RELAY_SHA)
  def test_fresh_each_callback(self):
