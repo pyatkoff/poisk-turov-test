@@ -1,0 +1,102 @@
+name: PRICE authorized expiry reader-first exact install
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-expiry-reader-first-install-1410-20261228.yml']
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  install:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'd1491264d1d0a7e76d19756830300f731bc2994b'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: f95ee5c3f214902dabc2b95b0240cde44843956f
+          persist-credentials: false
+      - name: Exact merged source and CI plus approved 3-file reader package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          main=f95ee5c3f214902dabc2b95b0240cde44843956f
+          repo=pyatkoff/poisk-turov-test
+          test "$(git rev-parse HEAD)" = "$main"
+          test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$main"
+          gh api "repos/$repo/pulls/5717" | jq -e --arg sha "$main" '.merged==true and .merge_commit_sha==$sha and .head.sha=="bcc477e53c06732e65c5f3fb8a50f747e9e03d77"' >/dev/null
+          for id in 52311599090 52311599084 52311599049 52311599062 52311599133; do
+            gh api "repos/$repo/actions/runs/$id" | jq -e --arg sha "$main" '.head_sha==$sha and .head_branch=="main" and .event=="push" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          done
+          umask 077
+          cat > "$RUNNER_TEMP/reader-install.php" <<'PHP_CODE'
+          <?php declare(strict_types=1);
+          /** Scoped reader-first package. No DB, scheduler, journal, publisher or network operations.
+           * Do not invoke until the user authorized exact source, CI and a fresh preflight. */
+          function rfNeed(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function rfPin(string $path,string $sha):array{clearstatcache(true,$path);rfNeed(realpath($path)===$path&&!is_link($path)&&is_file($path)&&hash_file('sha256',$path)===$sha,'predecessor_changed');$st=stat($path);rfNeed(is_array($st)&&$st['uid']===1012&&$st['gid']===1012,'file_owner');return $st;}
+          function rfStage(string $private,string $bytes,string $sha,int $mode):string {
+           $tmp=tempnam($private,'.expiry-stage-');rfNeed(is_string($tmp)&&dirname($tmp)===$private&&!is_link($tmp),'stage_path');
+           try{rfNeed(file_put_contents($tmp,$bytes)===strlen($bytes)&&chmod($tmp,0600)&&hash_file('sha256',$tmp)===$sha,'stage_bytes');exec('/usr/bin/php -l '.escapeshellarg($tmp).' 2>&1',$out,$rc);rfNeed($rc===0,'stage_lint');rfNeed(chmod($tmp,$mode),'stage_mode');$s=stat($tmp);rfNeed($s['uid']===1012&&$s['gid']===1012&&($s['mode']&0777)===$mode,'stage_owner');return $tmp;}catch(Throwable $e){if(is_file($tmp))unlink($tmp);throw $e;}
+          }
+          function rfInstall(array $payload):void {
+           rfNeed(PHP_SAPI==='cli'&&function_exists('posix_geteuid')&&posix_geteuid()===1012&&posix_getegid()===1012,'uid');
+           $root='/var/www/anytoour/data/hotel-price-minima-v2';$data='/var/www/anytoour/data/www/anytoour.ru/data';foreach([$root,$data] as $p)rfNeed(realpath($p)===$p&&!is_link($p)&&is_dir($p),'directory');rfNeed(stat($root)['dev']===stat($data)['dev'],'different_filesystem');
+           $files=[
+            'projector'=>[$root.'/hotel-price-expiry-projector.php',null,'2153fb8df94fee7b3538192a926f377de98ce9fe4999d30e93fbcca924e546a4',0600],
+            'bulk'=>[$data.'/hotel-offers-ready-v2.php','463670f2005a71a02db6f37712f734ddd46249c7e47c4ad35c62ab9771a4be29','64fa8fb363bd6889741ed159e866027b3b1051bca302a08ed8e798e0b1e21506',0644],
+            'single'=>[$data.'/hotel-offers-ready-single-v1.php','3cd545b2b010203f4cca76c59797c7bf12286d58470fdb62ba15e398f4b331de','6e796375a9509e3d00f3a6ae4c336dbbabdf9593c8b6518e4d88c0730b9340bb',0644]];
+           rfNeed(array_keys($payload)===array_keys($files),'scope');
+           $stable=[$root.'/hotel-price-minima-reader-v2.php'=>'2decd30b4ea2721f03418a85b91fa501f6d4f60a5c45522c558ad54cfb7af430',$root.'/hotel-price-minima-store-v2.php'=>'a5ed40b98eced1c5d7574a84e1d0f667712ea609d1678d976e54ce6b3aab6a47',$root.'/.installed.json'=>'6f03830462a66b6ebd80dde42aa7816744f13ca0e3964188bb8d13147b035b4e'];foreach($stable as $p=>$sha)rfPin($p,$sha);
+           $backup=$root.'/expiry-reader-first-backup-20261228-v1';rfNeed(!file_exists($backup)&&!is_link($backup)&&mkdir($backup,0700),'backup_exists');
+           $stages=[];$oldBytes=[];$changed=[];
+           try {
+            foreach($files as $key=>[$path,$before,$after,$mode]){$bytes=base64_decode($payload[$key]??'',true);rfNeed(is_string($bytes)&&strlen($bytes)<100000&&hash('sha256',$bytes)===$after,'candidate_bytes');if($before===null){rfNeed(!file_exists($path)&&!is_link($path),'helper_exists');}else{$s=rfPin($path,$before);rfNeed(($s['mode']&0777)===$mode,'old_file_mode');$oldBytes[$key]=file_get_contents($path);rfNeed(file_put_contents($backup.'/'.$key.'.php',$oldBytes[$key])===strlen($oldBytes[$key])&&chmod($backup.'/'.$key.'.php',0600)&&hash_file('sha256',$backup.'/'.$key.'.php')===$before,'backup');}$stages[$key]=rfStage($root,$bytes,$after,$mode);}
+            // New helper first; old/new public readers are compatible while the builder still writes legacy rows.
+            foreach($stable as $p=>$sha)rfPin($p,$sha);
+            foreach($files as $key=>[$path,$before,$after,$mode]){if($before===null){rfNeed(!file_exists($path)&&!is_link($path)&&link($stages[$key],$path),'helper_publish');$changed[]=$key;unlink($stages[$key]);}else{rfPin($path,$before);rfNeed(rename($stages[$key],$path),'atomic_publish');$changed[]=$key;}rfPin($path,$after);}
+            foreach($stable as $p=>$sha)rfPin($p,$sha);
+            echo 'PRICE_EXPIRY_READ_FIRST_INSTALLED '.json_encode(['at'=>gmdate('c'),'changed'=>array_combine(array_keys($files),array_column($files,2)),'builder_unchanged'=>true,'db_writes'=>0,'post_writes'=>0,'feed_writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+           }catch(Throwable $e){foreach(array_reverse($changed) as $key){[$path,$before,$after,$mode]=$files[$key];rfPin($path,$after);if($before===null){rfNeed(unlink($path),'rollback_helper');}else{$tmp=rfStage($root,$oldBytes[$key],$before,$mode);rfNeed(rename($tmp,$path),'rollback_file');rfPin($path,$before);}}throw $e;
+           }finally{foreach($stages as $tmp)if(is_file($tmp)&&!is_link($tmp))unlink($tmp);}
+          }
+          PHP_CODE
+          test "$(sha256sum "$RUNNER_TEMP/reader-install.php" | cut -d' ' -f1)" = 0388b0c8c40948053439a15e5015ed215e4647e7ee96a75a93bda5722bc63465
+          python3 - "$RUNNER_TEMP/reader-install.php" <<'PY'
+          import base64,hashlib,json,pathlib,sys
+          expected={'projector':('v2/data/hotel-price-expiry-projector.php','2153fb8df94fee7b3538192a926f377de98ce9fe4999d30e93fbcca924e546a4'),'bulk':('v2/data/hotel-offers-ready-v2.php','64fa8fb363bd6889741ed159e866027b3b1051bca302a08ed8e798e0b1e21506'),'single':('v2/data/hotel-offers-ready-single-v1.php','6e796375a9509e3d00f3a6ae4c336dbbabdf9593c8b6518e4d88c0730b9340bb')}
+          payload={}
+          for key,(name,sha) in expected.items():
+              data=pathlib.Path(name).read_bytes();assert hashlib.sha256(data).hexdigest()==sha;payload[key]=base64.b64encode(data).decode()
+          with pathlib.Path(sys.argv[1]).open('a') as f:f.write("\ntry{rfInstall(json_decode('"+json.dumps(payload,separators=(',',':'))+"',true,8,JSON_THROW_ON_ERROR));}catch(Throwable $e){fwrite(STDERR,'PRICE_EXPIRY_READ_FIRST_REFUSED '.(preg_match('/\\A[a-z_]+\\z/D',$e->getMessage())?$e->getMessage():'refused').\"\\n\");exit(2);}\n")
+          PY
+          php -l "$RUNNER_TEMP/reader-install.php"
+      - name: Install only reviewed helper and two readers, no runtime owner coupling
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" "$RUNNER_TEMP/reader-install.php" ' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/reader-install.php"
