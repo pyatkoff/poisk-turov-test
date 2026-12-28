@@ -518,6 +518,13 @@ class BootstrapScopeTest(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(scope.ScopeError):
                 scope.choose_scope('push', sorted(release - {path}))
 
+    def test_expiry_frontier_publisher_pin_is_exact_and_validate_only(self):
+        release = scope.SCOPED_PUBLISHER_PIN_RELEASE
+        self.assertEqual(scope.choose_scope('push', sorted(release))['mode'], 'validate-only')
+        for path in ('scripts/deploy/price_ready_relay.py', 'scripts/deploy/native_ready_writer.py'):
+            with self.subTest(path=path), self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push', sorted(release - {path}))
+
     def test_compact_activation_requires_atomic_install(self):
         paths=sorted(scope.SCOPED_PUBLISHER_PIN_RELEASE)
         result=scope.choose_scope('push',paths)
