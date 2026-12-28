@@ -202,8 +202,15 @@ after25004ms (cURL28, HTTP0, zero received bytes). Its sealed UNKNOWN context is
 consumed/no-replay. This identifies the existing flat25s client ceiling, not a
 supplier-wide outage or evidence that a longer wait will necessarily succeed.
 
-Only transports now has a45s native cURL ceiling. Start, SetTransport and calcfull
-keep25s ceilings; connection setup stays capped at10s. One monotonic60s budget
+The original October change raised only transports to 45s. Two different starts
+observed on 27 December timed out at 25,003ms and 25,004ms. Both receipts
+recorded cURL 28, HTTP 0 and zero received bytes. The start ceiling is now 30s,
+at most half the operation budget on the wire. In the offline transport fixture,
+a simulated 26s response can reach envelope validation and a 31s response times
+out. Neither case retries. Only a fresh case after installation can show whether
+this helps the actual supplier. The separate search timeout belongs to the
+read client. SetTransport and calcfull retain 25s ceilings. Connection setup
+stays capped at 10s. One monotonic 60s budget
 begins before pacing on the client's first request and is shared by all its
 sequential stages. Each native call uses the smaller of its stage ceiling and
 the remaining budget in milliseconds. An exhausted budget opens no cURL handle
