@@ -1,0 +1,56 @@
+name: PRICE isolated final builder installer lint and refusal
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-expiry-builder-install-lint-1423-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'fed265eb7d86b0dddb7c7a77fbc1edb8bd4a8020'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Lint exact candidate without production or credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          cat > builder-install.php <<'PHP'
+          <?php declare(strict_types=1);
+          /** Final independent producer activation. Uses only existing refresh lock; no
+           * database/supplier/cron/publisher/journal calls. Never invoke before reader
+           * and native publisher acceptance. Exact owner approved #5717/#2314/#5719. */
+          function bNeed(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function bPin(string $path,string $sha):array{clearstatcache(true,$path);bNeed(realpath($path)===$path&&!is_link($path)&&is_file($path)&&hash_file('sha256',$path)===$sha,'file_pin');$s=stat($path);bNeed(is_array($s)&&$s['uid']===1012&&$s['gid']===1012,'file_owner');return $s;}
+          function bStage(string $root,string $bytes,string $sha,bool $php):string{$tmp=tempnam($root,'.frontier-final-stage-');bNeed(is_string($tmp)&&dirname($tmp)===$root&&!is_link($tmp),'stage_path');try{bNeed(file_put_contents($tmp,$bytes)===strlen($bytes)&&chmod($tmp,0600)&&hash_file('sha256',$tmp)===$sha,'stage_bytes');clearstatcache(true,$tmp);$s=bPin($tmp,$sha);bNeed(($s['mode']&0777)===0600,'stage_mode');if($php){exec('/usr/bin/php -l '.escapeshellarg($tmp).' 2>&1',$out,$rc);bNeed($rc===0,'stage_lint');}return $tmp;}catch(Throwable $e){if(is_file($tmp))unlink($tmp);throw $e;}}
+          function bInstall(array $payload):void{
+           bNeed(PHP_SAPI==='cli'&&function_exists('posix_geteuid')&&posix_geteuid()===1012&&posix_getegid()===1012,'uid');
+           $base='/var/www/anytoour/data';$root=$base.'/hotel-price-minima-v2';$data=$base.'/www/anytoour.ru/data';$home=$base.'/hotel-price-monitor';$code=$home.'/native-ready-writer';foreach([$root,$data,$home,$code] as $p)bNeed(realpath($p)===$p&&!is_link($p)&&is_dir($p),'directory');
+           $stable=[
+            $root.'/hotel-price-expiry-projector.php'=>'2153fb8df94fee7b3538192a926f377de98ce9fe4999d30e93fbcca924e546a4',
+            $root.'/hotel-price-minima-reader-v2.php'=>'2decd30b4ea2721f03418a85b91fa501f6d4f60a5c45522c558ad54cfb7af430',
+            $data.'/hotel-offers-ready-v2.php'=>'64fa8fb363bd6889741ed159e866027b3b1051bca302a08ed8e798e0b1e21506',
+            $data.'/hotel-offers-ready-single-v1.php'=>'6e796375a9509e3d00f3a6ae4c336dbbabdf9593c8b6518e4d88c0730b9340bb',
+            $data.'/monitor-price-hook.php'=>'8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f',
+            $code.'/native_ready_writer.py'=>'0cbbc20a6647e4a37d334042bfc2cad339f0ad9e8e2cf0906d3e62edf6042de1',
+            $code.'/price_ready_relay.py'=>'cefb880427f1fcfa76a706888c250951921e45af912ef8f79803f9ddd8810972',
+            $home.'/ready-verifier-clock.php'=>'284ebb09a0524da4c0a66e45f3c435d9ed90b2001866273e6414d669c9304ef2'];
+           $oldStore='a5ed40b98eced1c5d7574a84e1d0f667712ea609d1678d976e54ce6b3aab6a47';$newStore='de5cc88623c9bd5e5f474bfb2c31424eddaf9132afbe8de47a0a1cb4df874a3d';$oldMarker='6f03830462a66b6ebd80dde42aa7816744f13ca0e3964188bb8d13147b035b4e';$newMarker='8fe989b4ba9287b789bd5c2cc2d77c92a441e54f47501960b49f159d1ca29793';
+           $files=['query'=>[$root.'/price-frontier-query.php',null,'a5320131961ab132b87eabd042893834e5783316159161f2e3c36ee9ecefe5a8',true],'builder'=>[$root.'/hotel-price-expiry-builder.php',null,'78b965cc5f28e402a0fab366059a2889bcc6421b6ede023c77b1e1a555b7e7d1',true],'store'=>[$root.'/hotel-price-minima-store-v2.php',$oldStore,$newStore,true],'marker'=>[$root.'/.installed.json',$oldMarker,$newMarker,false]];
+           bNeed(array_keys($payload)===['query','builder','store'],'scope');$lockPath=$root.'/.refresh.lock';clearstatcache(true,$lockPath);$before=lstat($lockPath);bNeed(is_array($before)&&realpath($lockPath)===$lockPath&&!is_link($lockPath)&&is_file($lockPath),'lock_identity');$lock=fopen($lockPath,'rb');bNeed(is_resource($lock),'lock_open');$stages=$oldBytes=$changed=[];
+           try{$deadline=hrtime(true)+120000000000;while(!flock($lock,LOCK_EX|LOCK_NB)){bNeed(hrtime(true)<$deadline,'refresh_busy');sleep(3);}$held=fstat($lock);bNeed($held['ino']===$before['ino']&&$held['dev']===$before['dev'],'lock_changed');
+            foreach($stable as $f=>$sha)bPin($f,$sha);$flag=$home.'/ready-compact-v1.flag';bPin($flag,'bb98a0c9c1a86695933e5eed7cb09bd359394580efed246c36feb65694273ea7');bPin($files['store'][0],$oldStore);bPin($files['marker'][0],$oldMarker);
+            $marker=json_decode(file_get_contents($files['marker'][0]),true,8,JSON_THROW_ON_ERROR);$names=['hotel-price-minima-query-v2.php','hotel-price-minima-roster-v2.json','hotel-price-minima-schema-v2.sql','hotel-price-minima-shadow-v2.php','hotel-price-minima-store-v2.php'];bNeed($marker['state']==='installed_shadow_only'&&array_keys($marker['files'])===$names&&$marker['bundle']==='610a8896de47b202811eca6adefb675d3017919d4b22367b8f5e024db112ae43'&&hash_equals($marker['bundle'],hash('sha256',implode(' ',array_values($marker['files'])))),'marker_contract');foreach($marker['files'] as $name=>$sha)bPin($root.'/'.$name,$sha);$marker['files']['hotel-price-minima-store-v2.php']=$newStore;$marker['bundle']=hash('sha256',implode(' ',array_values($marker['files'])));bNeed($marker['bundle']==='1d0ff13e34181e1c6673b55a3efdde9606a1b35fa8293cec3d2c852d7586d173','marker_bundle');$payload['marker']=base64_encode(json_encode($marker,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n");
+            $backup=$root.'/expiry-frontier-final-backup-20261228-v1';bNeed(!file_exists($backup)&&!is_link($backup)&&mkdir($backup,0700),'backup_exists');
+            foreach($files as $key=>[$path,$beforeSha,$afterSha,$php]){$bytes=base64_decode($payload[$key]??'',true);bNeed(is_string($bytes)&&strlen($bytes)<100000&&hash('sha256',$bytes)===$afterSha,'candidate_bytes');if($beforeSha===null)bNeed(!file_exists($path)&&!is_link($path),'helper_exists');else{bPin($path,$beforeSha);$oldBytes[$key]=file_get_contents($path);bNeed(file_put_contents($backup.'/'.$key,$oldBytes[$key])===strlen($oldBytes[$key])&&chmod($backup.'/'.$key,0600)&&hash_file('sha256',$backup.'/'.$key)===$beforeSha,'backup');}$stages[$key]=bStage($root,$bytes,$afterSha,$php);}
+            foreach($stable as $f=>$sha)bPin($f,$sha);
+            foreach($files as $key=>[$path,$beforeSha,$afterSha,$php]){if($beforeSha===null){bNeed(!file_exists($path)&&!is_link($path)&&link($stages[$key],$path),'helper_publish');$changed[]=$key;unlink($stages[$key]);}else{bPin($path,$beforeSha);bNeed(rename($stages[$key],$path),'atomic_publish');$changed[]=$key;}bPin($path,$afterSha);}
+            foreach($stable as $f=>$sha)bPin($f,$sha);foreach($marker['files'] as $name=>$sha)bPin($root.'/'.$name,$sha);
+            echo 'PRICE_EXPIRY_BUILDER_INSTALLED '.json_encode(['at'=>gmdate('c'),'changed'=>array_combine(array_keys($files),array_column($files,2)),'new_marker_bundle'=>$marker['bundle'],'db_writes'=>0,'post_writes'=>0,'feed_writes'=>0,'supplier_calls'=>0,'collector_lock_acquired'=>false,'publisher_lock_acquired'=>false,'cron_unchanged'=>true],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+           }catch(Throwable $e){foreach(array_reverse($changed) as $key){[$path,$beforeSha,$afterSha,$php]=$files[$key];bPin($path,$afterSha);if($beforeSha===null)bNeed(unlink($path),'rollback_helper');else{$tmp=bStage($root,$oldBytes[$key],$beforeSha,$php);bNeed(rename($tmp,$path),'rollback_file');bPin($path,$beforeSha);}}throw $e;}finally{foreach($stages as $f)if(is_file($f)&&!is_link($f))unlink($f);flock($lock,LOCK_UN);fclose($lock);}
+          }
+          PHP
+          test "$(sha256sum builder-install.php | cut -d' ' -f1)" = 4ca77b478148889470543e03b00b18ea702d7bf86e6763913a9c9091788e7770
+          php -l builder-install.php
+          php -r 'require "builder-install.php"; if(function_exists("posix_geteuid")&&posix_geteuid()===1012)throw new RuntimeException("unexpected synthetic uid"); try{bInstall([]);}catch(RuntimeException $e){if($e->getMessage()==="uid"){echo "PRICE_BUILDER_INSTALL_REFUSAL_OK\n";exit(0);}throw $e;}throw new RuntimeException("bad guard");'
