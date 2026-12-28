@@ -1,0 +1,72 @@
+name: PRICE query-only release preflight (no writes)
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-ready-rank-install-preflight-approved-20261228.yml']
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  install:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ca6393612ccb8811386acc5497c58918d598400a'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify merged endpoint source and exact accepted CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=pyatkoff/poisk-turov-test
+          [[ "$(gh api "repos/$repo/commits/main" --jq .sha)" = f76fc2667ddaf98c6152d39526b22b1534e8211c ]]
+          gh api "repos/$repo/pulls/5706" | jq -e '.merged==true and .merge_commit_sha=="f76fc2667ddaf98c6152d39526b22b1534e8211c" and .head.sha=="b4c3f07b3c6e01878dd44d33bf69af34271f93a7"' >/dev/null
+          for run in 52258635629 52258635412 52258635421; do
+            gh api "repos/$repo/actions/runs/$run" | jq -e '.head_sha=="f76fc2667ddaf98c6152d39526b22b1534e8211c" and .status=="completed" and .conclusion=="success"' >/dev/null
+          done
+      - name: Read current installed marker, immutable dependencies and clock state
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php declare(strict_types=1);
+          $root='/var/www/anytoour/data/hotel-price-minima-v2';$web='/var/www/anytoour/data/www/anytoour.ru/data';$marker=$root.'/.installed.json';
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          try{
+              need(realpath($root)===$root&&!is_link($root)&&(fileperms($root)&077)===0,'root');
+              need(realpath($marker)===$marker&&!is_link($marker)&&is_file($marker)&&(fileperms($marker)&077)===0,'marker');
+              $raw=file_get_contents($marker,false,null,0,4097);need(is_string($raw)&&strlen($raw)<=4096,'marker_bytes');
+              $m=json_decode($raw,true,8,JSON_THROW_ON_ERROR);
+              $names=['hotel-price-minima-query-v2.php','hotel-price-minima-roster-v2.json','hotel-price-minima-schema-v2.sql','hotel-price-minima-shadow-v2.php','hotel-price-minima-store-v2.php'];
+              need(($m['state']??null)==='installed_shadow_only'&&array_keys($m['files']??[])===$names&&hash_equals($m['bundle'],hash('sha256',implode(' ',array_values($m['files'])))),'marker_scope');
+              $actual=[];foreach($names as $n){$f=$root.'/'.$n;need(realpath($f)===$f&&!is_link($f)&&is_file($f)&&(fileperms($f)&077)===0,'file_identity');$actual[$n]=hash_file('sha256',$f);}
+              need($actual===$m['files'],'file_pin');
+              $consumers=[];foreach(['hotel-price-minima-reader-v2.php'=>$root,'hotel-offers-ready-v2.php'=>$web,'hotel-offers-ready-single-v1.php'=>$web,'hotel-offers-ready-v2-read.php'=>$web,'hotel-offers-ready-single-read-v1.php'=>$web,'monitor-price-hook.php'=>$web] as $n=>$p){$f=$p.'/'.$n;need(realpath($f)===$f&&!is_link($f)&&is_file($f),'consumer_identity');$consumers[$n]=hash_file('sha256',$f);}
+              $lines=[];$rc=0;exec('/usr/bin/env LC_ALL=C crontab -l 2>/dev/null',$lines,$rc);need($rc===0&&count(array_filter($lines,fn($s)=>str_contains($s,'hotel-price-minima-v2')))===1,'timer_scope');
+              $clocks=[];foreach(['collector'=>'/var/www/anytoour/data/hotel-price-monitor/timer.lock','refresh'=>$root.'/.refresh.lock'] as $k=>$path){need(realpath($path)===$path&&!is_link($path)&&is_file($path),'lock_path');$f=fopen($path,'rb');need(is_resource($f),'lock_read');$idle=flock($f,LOCK_SH|LOCK_NB);if($idle)flock($f,LOCK_UN);fclose($f);$clocks[$k]=$idle;}
+              // No DB or rank reads, no changes.
+              echo 'PRICE_RANK_INSTALL_PREFLIGHT '.json_encode(['marker_sha256'=>hash('sha256',$raw),'marker'=>$m,'files'=>$actual,'consumers'=>$consumers,'cron_sha256'=>hash('sha256',implode("\n",$lines)."\n"),'clocks'=>$clocks,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_RANK_INSTALL_PREFLIGHT_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
