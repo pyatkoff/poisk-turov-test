@@ -493,6 +493,13 @@ class BootstrapScopeTest(unittest.TestCase):
         with self.assertRaises(scope.ScopeError):
             scope.choose_scope('push', [p for p in paths if p != 'scripts/deploy/native_ready_writer.py'])
 
+    def test_ready_publisher_pin_rotation_never_installs_a_mixed_reader(self):
+        release = scope.SCOPED_PUBLISHER_PIN_RELEASE
+        self.assertEqual(scope.choose_scope('push', sorted(release))['mode'], 'validate-only')
+        for path in ('scripts/deploy/price_ready_relay.py', '.github/workflows/price-native-observer-2115.yml'):
+            with self.subTest(path=path), self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push', sorted(release - {path}))
+
     def test_compact_activation_requires_atomic_install(self):
         paths=sorted(scope.SCOPED_PUBLISHER_PIN_RELEASE)
         result=scope.choose_scope('push',paths)

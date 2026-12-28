@@ -510,6 +510,7 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
     # Read-only verification checkpoint batching uses the same exact validate-only scope.
     # READY renderer admission recovery uses the same exact validate-only scope.
     # Telegram delivery counters and the compact journal share this exact paired release.
+    # Both XML readers must stay paired with the READY publisher during pin rotation.
     if changed == SCOPED_PUBLISHER_PIN_RELEASE and not deleted:
         return {'mode':'validate-only','reason':'scoped_publisher_requires_exact_atomic_install','changed_paths':len(changed),'deleted_paths':0}
     if changed == STABLE_PUBLISHER_PIN_RELEASE and not deleted:
