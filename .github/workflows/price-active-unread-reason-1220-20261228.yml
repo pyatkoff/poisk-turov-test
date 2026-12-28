@@ -1,0 +1,63 @@
+name: PRICE active READY unread reason, read only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-active-unread-reason-1220-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '63a383b2b9bbde882212dd514ac5562714b04f8d'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Reconstruct immutable observed READY generation and isolate missing rows
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php declare(strict_types=1);
+          // Reconstruct exact observed READY generation using only the immutable published source.
+          // No collector, supplier, writer, or customer data.
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function pin(string $p,string $hash):void{need(realpath($p)===$p&&!is_link($p)&&is_file($p)&&hash_file('sha256',$p)===$hash,'pin');}
+          try{
+           $base='/var/www/anytoour/data';$data=$base.'/www/anytoour.ru/data';$root=$base.'/hotel-price-minima-v2';
+           pin($root.'/hotel-price-minima-reader-v2.php','2decd30b4ea2721f03418a85b91fa501f6d4f60a5c45522c558ad54cfb7af430');pin($root.'/hotel-price-minima-roster-v2.json','62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a');pin($data.'/hotel-offers-ready-v2.php','463670f2005a71a02db6f37712f734ddd46249c7e47c4ad35c62ab9771a4be29');
+           require $data.'/hotel-offers-ready-v2.php';require $data.'/hotel-offers-core-v1.php';require $root.'/hotel-price-minima-reader-v2.php';require $data.'/db-v1.php';
+           $ids=json_decode(file_get_contents($root.'/hotel-price-minima-roster-v2.json'),true,8,JSON_THROW_ON_ERROR)['all'];need(count($ids)===1589,'archive');
+           // Only immutable canonical exclusion set, from exact installed reader-independent renderer.
+           $renderer=$base.'/www/app.anytoour.ru/services/HotelOfferFeed.php';pin($renderer,'e97b0c7ba3542c6813f5cd19002ea76932c168083262a5d3fcbed1023289c0d3');$s=file_get_contents($renderer);need(preg_match('/OWNER_EXCLUDED\s*=\s*(\[[0-9,]+\])/',$s,$m)===1,'excluded_contract');$ex=json_decode($m[1],true,8,JSON_THROW_ON_ERROR);$active=array_fill_keys(array_diff($ids,$ex),true);need(count($active)===1348,'active');
+           $db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'5':'5000'));
+           $want='04a61531ab774aab21d780ad76bf0d0aa7561f94dd0516b4eb3542094dc3c506';$now=strtotime('2026-12-28T12:18:17Z');$q=$db->prepare('SELECT generation_sha256,source_epoch,roster_sha256,expected_hotels,state FROM hotel_price_minima_versions_v2 WHERE generation_sha256=?');$q->execute([$want]);$head=$q->fetch(PDO::FETCH_ASSOC);$historical=is_array($head)&&($head['state']??null)==='ready';
+           if(!$historical){$head=$db->query('SELECT v.generation_sha256,v.source_epoch,v.roster_sha256,v.expected_hotels,v.state FROM hotel_price_minima_head_v2 h JOIN hotel_price_minima_versions_v2 v ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1')->fetch(PDO::FETCH_ASSOC);$now=time();}
+           need(is_array($head),'unavailable');$rows=hpm2_reader_read_ready($db,$head['generation_sha256'],$ids);$result=hotel_ready_projection('telegram',hotel_offers_catalogue(),$ids,$head,$rows,$now);
+           $unread=[];$stateCounts=[];$noFresh=[];foreach($result['items'] as $x){$id=(int)$x['tourvisorHotelId'];if(!isset($active[$id]))continue;$state=$x['state'];$stateCounts[$state]=($stateCounts[$state]??0)+1;if($state==='no_fresh_observation')$noFresh[]=$id;if($state!=='unread')continue;$r=$rows[$id];$why='stored_unread';if($r[0]==='offer'){$z=json_decode($r[4],true,64,JSON_THROW_ON_ERROR);$o=$z['item']['offers'][0]??[];$expiry=strtotime($o['expiresAt']??'');$gen=strtotime($z['generatedAt']??'');$age=$o['ageSecondsAtExport']??null;$why=($expiry&&$expiry<=$now)?'expired_at_projection':((is_int($age)&&$gen&&$age+$now-$gen>=129600)?'age_expired_at_projection':'offer_projection_other');$unread[]=['id'=>$id,'reason'=>$why,'expiry_utc'=>$expiry?gmdate('c',$expiry):null,'source_age_seconds'=>(int)$now-(int)$head['source_epoch']];}else $unread[]=['id'=>$id,'reason'=>$why];}
+           // Compare only missing active hotels against this most recent normal collection's target scopes.
+           $p=$base.'/hotel-price-monitor/last-collection.json';$raw=file_get_contents($p,false,null,0,524289);need(strlen($raw)<=524288,'receipt');$receipt=json_decode($raw,true,32,JSON_THROW_ON_ERROR);$gapTargeted=0;$gapWritten=0;$gapTargets=[];$unreadTargets=[];
+           if(($receipt['state']??null)==='collected'&&$noFresh){$a=strtotime($receipt['started_at']);$b=strtotime($receipt['finished_at']);need($a>0&&$b>=$a,'receipt_time');$q=$db->prepare("SELECT hotel_ids_json,observations_written FROM tour_matrix_collection_attempts WHERE started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) ORDER BY id LIMIT 601");$q->execute([$a,$b]);$attempts=$q->fetchAll(PDO::FETCH_ASSOC);need(count($attempts)<=600,'attempt_bound');$set=array_fill_keys($noFresh,true);$uSet=array_fill_keys(array_column($unread,'id'),true);foreach($attempts as $t){$h=json_decode($t['hotel_ids_json'],true,16);if(!is_array($h))continue;foreach(array_intersect_key(array_fill_keys($h,true),$set) as $id=>$x){$gapTargets[$id]=true;if((int)$t['observations_written']>0)$gapWritten++;}foreach(array_intersect_key(array_fill_keys($h,true),$uSet) as $id=>$x)$unreadTargets[$id]=true;}$gapTargeted=count($gapTargets);}
+           $db->rollBack();echo 'PRICE_UNREAD_REASON '.json_encode(['at'=>gmdate('c'),'historical_exact_generation'=>$historical,'generation'=>$head['generation_sha256'],'projection_time'=>gmdate('c',$now),'source_epoch'=>gmdate('c',(int)$head['source_epoch']),'active_states'=>$stateCounts,'unread'=>$unread,'last_collect_start'=>$receipt['started_at']??null,'last_collect_finish'=>$receipt['finished_at']??null,'no_fresh_targeted_in_last_collect'=>$gapTargeted,'unread_targeted_in_last_collect'=>count($unreadTargets),'scope_coverage_note'=>'Group requested IDs only; written rows may be for other hotels, not individual availability.','writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_UNREAD_REASON_REFUSED ".(preg_match('/\A[a-z_]+z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
+
