@@ -1,0 +1,87 @@
+name: PRICE Telegram local integrity check, result only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-ready-telegram-five-readonly-52295496298-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '50ef592bec5d321fa5bd952e48ba2cf2de7cdb3c'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Confirm untouched version and classify previous READY window without edits
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function regular(string $p):array{$s=lstat($p);need(is_array($s)&&realpath($p)===$p&&!is_link($p)&&is_file($p),'file_identity');return $s;}
+          function digest(string $p):string{regular($p);return hash_file('sha256',$p);}
+          ini_set('display_errors','0');
+          try{
+            $base='/var/www/anytoour/data';$data=$base.'/www/anytoour.ru/data';$app=$base.'/www/app.anytoour.ru';$home=$base.'/hotel-price-monitor';$code=$home.'/native-ready-writer';
+            $writerLock=$home.'/ready-writer-clock.lock';regular($writerLock);
+            $fp=fopen($writerLock,'rb');need(is_resource($fp),'lock');
+            $end=hrtime(true)+85000000000;
+            do{
+              $idle=flock($fp,LOCK_SH|LOCK_NB);
+              if($idle)break;
+              usleep(1000000);
+            }while(hrtime(true)<$end);
+            need($idle,'busy');
+            $pins=['hook'=>[$data.'/monitor-price-hook.php','1595166c9ed5816bedf7f9add0fdaeb8ad2053fa37105ec2fa8abf7d8125b28a'],'renderer'=>[$app.'/services/HotelOfferFeed.php','e97b0c7ba3542c6813f5cd19002ea76932c168083262a5d3fcbed1023289c0d3'],'rewrite'=>[$app.'/feed/.htaccess','35701adf209d24a330a2691e2c68898b0cad87b7308894b16d1519bbd57c14c6'],'endpoint'=>[$app.'/feed/hotel-offers.php','4f299d0f633546daf44769ddd2019a518aab98fac6276f0a5962fa0a5cf91fa5'],'writer'=>[$code.'/native_ready_writer.py','ede57ad0f54da7e688d2cee5027640962336b4b1f27770c6b99fff9f309bd33c'],'relay'=>[$code.'/price_ready_relay.py','225e2e0e96e7a9f85a8fb0af6ce40b72f450a7f31acb1cf1b68b239ee7b40c4c'],'clock'=>[$home.'/ready-verifier-clock.php','27f39f48291bf2134794bd42897f903a6204f4fde382b01873d6af5c6aeba718'],'app_authority'=>[$code.'/native_ready_app.py','601321660a00386c46b423b5bd24c1485061dc07737ad59ef3ef7c2e1b9f56ff']];
+            $actual=[];foreach($pins as $name=>[$p,$sha]){$actual[$name]=digest($p);need($actual[$name]===$sha,'pin_'.$name);}
+            $journal=$base.'/channel-post-operations/monitor-price-after-collection-v1.jsonl';$js=regular($journal);$cache=$journal.'.prepared-v1.json';$cs=regular($cache);$f=fopen($cache,'rb');need(is_resource($f),'cache_open');$fs=fstat($f);need(is_array($fs)&&$fs['ino']===$cs['ino']&&$fs['dev']===$cs['dev']&&$fs['size']<=16000000,'cache_replaced_before_open');$cacheRaw=stream_get_contents($f,16000001);$after=fstat($f);fclose($f);need(is_array($after)&&$after['size']===$fs['size']&&$after['ino']===$fs['ino']&&$after['dev']===$fs['dev']&&is_string($cacheRaw)&&strlen($cacheRaw)===$fs['size']&&substr($cacheRaw,64,1)==="\n"&&hash('sha256',substr($cacheRaw,65))===substr($cacheRaw,0,64),'cache_integrity');$cacheJson=json_decode(substr($cacheRaw,65),true,128,JSON_THROW_ON_ERROR);$cursor=$cacheJson['cursor']??[];need(($cacheJson['schema']??null)===2&&($cacheJson['bundle_sha256']??null)===$pins['hook'][1]&&is_array($cursor['last']??null)&&is_int($cursor['bytes']??null)&&is_int($cursor['lines']??null)&&($cursor['trailingBlankLines']??null)===0,'cache_identity');$j=$cursor['last'];$c=$j['ready_cycle']??[];$jnow=regular($journal);need($jnow['dev']===$js['dev']&&$jnow['ino']===$js['ino']&&$jnow['size']>=$cursor['bytes'],'journal_identity_or_rollback');
+            $flag=$home.'/ready-compact-v1.flag';clearstatcache(true,$flag);$fs=regular($flag);need($fs['size']===35&&($fs['mode']&0777)===0600&&$fs['uid']===fileowner($data.'/monitor-price-hook.php')&&digest($flag)==='bb98a0c9c1a86695933e5eed7cb09bd359394580efed246c36feb65694273ea7','compact_on');
+            need($cursor['bytes']===$jnow['size'] && ($j['schema']??null)===1 && in_array($c['state']??null,['partial','completed','started'],true),'state');
+            need(!isset($j['pending'])&&!isset($j['feed_batch'])&&!isset($j['xml_pending']),'pending');
+            need(!array_diff(array_keys($j['telegram_withdrawal']??[]),[342,2948,2984,7898,12170,22836,22940,37165,42509,118713]),'changed');
+            $h=fopen($journal,'rb');need(is_resource($h),'journal');
+            $st=fstat($h);need($st['ino']===$js['ino']&&$st['dev']===$js['dev']&&$st['size']===$cursor['bytes'],'cursor');
+            $n=min(8000000,$st['size']);need(fseek($h,$st['size']-$n)===0,'seek');
+            $last=stream_get_contents($h,$n);fclose($h);need(strlen($last)===$n&&str_ends_with($last,"\n"),'tail');
+            $i=strrpos(substr($last,0,-1),"\n");need($i!==false,'line');
+            need(json_decode(substr($last,$i+1),true,128,JSON_THROW_ON_ERROR)===$j,'mismatch');
+            need(regular($journal)['size']===$cursor['bytes'],'busy');
+            $reader=$home.'/ready-writer-clock-last.json';need(regular($reader)['size']<=8192,'bounds');
+            $runtime=json_decode(file_get_contents($reader,false,null,0,8193),true,32,JSON_THROW_ON_ERROR);
+            $backup=$base.'/channel-post-operations/before-telegram-five-db66993c6831ec589aa122b86cc1c126ef5f53ca75399ef431045c7f974072d3';
+            need(!file_exists($backup)&&!is_link($backup),'backup');
+            need(($runtime['bundle']??null)===$pins['hook'][1],'bundle');
+            need(($c['verify_bundle']??null)===$pins['hook'][1],'source');
+            $r=$c['receipt'];$id=$r['receipt_sha256'];unset($r['receipt_sha256']);
+            need($c['id']==='ready-v2:'.$id&&hash('sha256',json_encode($r,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR))===$id,'receipt');
+            $start=strtotime($r['started_at']);$deadline=$r['deadline'];
+            need($r['kind']==='ready-generation-v2'&&$r['scope_sha256']==='39b80117e272c96636579d0a5920304f2f68b1c3b40917f3143f70d25845a4ad'&&is_int($deadline)&&$deadline<=$start+900&&$r['admit_until']===$deadline-60&&$start<=time(),'time');
+            $verdict=($c['state']==='started')?(time()>=$deadline?'EXPIRED':'OPEN'):'TERMINAL';
+            $expected=[342,2948,2984,7898,12170,22940,37165,42509,118713];
+            foreach($expected as $id)need(isset($j['telegram_withdrawal'][$id]['confirmed']),'confirmed');
+            flock($fp,LOCK_UN);fclose($fp);
+          }catch(Throwable $e){exit(2);}
+          echo "PRICE_TELEGRAM_CHECK_OK\nPRICE_TELEGRAM_WINDOW_".$verdict."\n";
+          PHP
