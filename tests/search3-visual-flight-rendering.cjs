@@ -233,6 +233,12 @@ const output = collect(source);
 }
 {
   const app = fs.readFileSync(path.resolve(__dirname, '../v2/visual-search/app.js'), 'utf8');
+  const detailsSource=app.slice(app.indexOf('function finalFlightDetailsHTML('),app.indexOf('\n}',app.indexOf('function finalFlightDetailsHTML('))+2);
+  const describe=new Function('savedFlightLegs','savedFlightSummaryHTML','contactFlightAllowance','messengerContactOnly','innerWidth','esc',detailsSource+';return finalFlightDetailsHTML;')(
+    o=>o.map(times=>({times})),()=>'',()=>'',()=>false,390,x=>x);
+  assert.equal((describe(['Время уточняется','Время уточняется']).match(/уточняется/g)||[]).length,1);
+  assert.match(describe(['— → —','08:00 → 11:45']),/Туда · время уточняется.*Обратно 08:00 → 11:45/);
+  assert.match(describe(['00:00 → 05:30','Расписание уточняется']),/Туда 00:00 → 05:30.*Обратно · время уточняется/);
   const start = app.indexOf('function contactFlightAllowance('), end = app.indexOf('function finalFlightDetailsHTML(', start);
   assert.ok(start >= 0 && end > start);
   const window = {};

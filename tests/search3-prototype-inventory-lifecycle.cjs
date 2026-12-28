@@ -1822,6 +1822,43 @@ test('ordinary ANEX failures log only fixed stages and bounded HTTP statuses wit
   assert.doesNotMatch(h.quoteWarnings.join(''),/private|secret|PRIVATE|response body/);
  }
 });
+test('ANEX shows temporary unavailability only for the current package supplier 502 or 503 and never repeats it',async()=>{
+ const message='Расчёт ANEX временно недоступен. Цена и наличие требуют уточнения.';
+ const choice='anex_quote:'+'d'.repeat(64);
+ for(const [stage,override,specific=false] of [
+  ['start',{},true],['transports',{},true],['SetTransport',{},true],['calcfull',{},true],
+  ['start',{reason:'ANEX_QUOTE_TRANSPORT_ERROR'}],['start',{supplier_http_status:'503'}],['start',{supplier_http_status:502},true],['start',{supplier_http_status:401}],
+  ['start',{provider:'other'}],['start',{generation:-1}],['start',{search_ref:'foreign'}],['calcfull',{offer_ref:'foreign'}],
+  ['start',{final_price_verified:true}],['start',{selection_state:'preview_only'}],['start',{status:'quote_unknown'}],
+  ['start',{failure_stage:'calcfull'}],['calcfull',{failure_stage:'start'}],['start',{failure_stage:'unknown'}],
+  ['start',{outer:true}]
+ ]){
+  const pair=['SetTransport','calcfull'].includes(stage);
+  const h=harness({anex:async body=>{
+   const identity={provider:'anex',generation:body.generation,search_ref:body.search_ref,offer_ref:body.offer_ref,
+    selection_state:'disabled',final_price_verified:false,offer:null};
+   const failed=body.action===(pair?'quote_calculate':'quote_start');
+   const data={...identity,status:'quote_failed',reason:'ANEX_QUOTE_HTTP_ERROR',failure_stage:stage,
+    supplier_http_status:503,repricing:{enabled:false,max_pairs:3,used_pairs:pair?1:0,remaining_pairs:0},...override};
+   const value=body.action==='search'?directAnex(body):body.action==='expand'?expandedAnex(body):
+    body.action==='offer'?currentAnexConcrete(body):failed?{ok:true,data}:{ok:true,data:{...identity,status:'quote_choices',
+     choices:[{choice_ref:choice,legs:[{label:'OUT'},{label:'BACK'}]}]}};
+   const outer=failed&&override.outer;
+   return {response:{ok:!outer,status:outer?503:200,json:async()=>value}};
+  }});
+  canonicalMeals(h);await h.start();await h.poll();
+  const group=h.latest().flatMap(row=>row.offers).find(o=>o.provider==='anex');
+  const concrete=(await h.data.expandAnexGroup(group)).offers[0];await h.data.verifyAnexConcrete(concrete);
+  if(pair)assert.equal((await h.data.verifyAnexPackage(concrete)).state,'quote_choices');
+  const before=h.anexCalls.length;
+  const error=await h.data.verifyAnexPackage(concrete,pair?choice:null).catch(e=>e);
+  if(specific)assert.equal(error.message,message);
+  else assert.match(error.message,/ANEX не подтвердил/);
+  assert.equal(await h.data.verifyAnexPackage(concrete).catch(e=>e),error);
+  assert.equal(h.data.anexPackagePrices(concrete).length,0);
+  assert.equal(h.anexCalls.length,before+1);
+ }
+});
 test('ANEX ordinary rejection distinguishes fixed response states without exposing response content',async()=>{
  for(const status of ['quote_unavailable','quote_expired','quote_unknown','quote_selection_locked','expired','mismatch','not_loaded',
   'identity_unresolved','identity_changed','not_available','quote_choices','quote_verified','PRIVATE_SESSION_STATUS',null,{private:'secret'}]){

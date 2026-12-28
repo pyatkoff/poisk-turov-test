@@ -27,9 +27,9 @@ function create(refresh){
   &&root.V2_CONFIG?.search3FormOnly===true&&root.V2_CONFIG?.search3PublicEntry==='live'&&['/','/index.php'].includes(pathname);
  if(!publicEntry&&!homeEntry&&pathname!==path.slice(0,-1)&&!pathname.startsWith(path)&&pathname!==visualPath.slice(0,-1)&&!pathname.startsWith(visualPath))return null;
  if(typeof refresh!=='function')throw new TypeError('Renderer callback required');
- let lifecycleGeneration=0;
+ let lifecycleGeneration=0,recheck=null;
  let epoch=0,raw=[],options={},links=new Map(),profiles=new Map(),anchors=new Map(),storedOffers=new Map(),legacyOffers=new Map(),legacyStates=new Map(),missing=new Set(),failed=new Set(),pending=new Set(),workers=new Set(),profileReads=new Map(),retryBatches=[],splitBudget=32;
- function reset(){epoch++;workers.forEach(task=>task.controller.abort());profileReads.forEach(read=>{if(!read.started)read.resolve(null);});workers=new Set();profileReads=new Map();pending=new Set();links=new Map();profiles=new Map();anchors=new Map();storedOffers=new Map();legacyOffers=new Map();legacyStates=new Map();missing=new Set();failed=new Set();retryBatches=[];splitBudget=32;raw=[];options={};}
+ function reset(){epoch++;recheck?.cancel();recheck=null;workers.forEach(task=>task.controller.abort());profileReads.forEach(read=>{if(!read.started)read.resolve(null);});workers=new Set();profileReads=new Map();pending=new Set();links=new Map();profiles=new Map();anchors=new Map();storedOffers=new Map();legacyOffers=new Map();legacyStates=new Map();missing=new Set();failed=new Set();retryBatches=[];splitBudget=32;raw=[];options={};}
  function checkedProfile(rawProfile){const p=profile(rawProfile),previous=profiles.get(id(p.id));if(previous&&p.revision===previous.revision&&JSON.stringify(p)!==JSON.stringify(previous))throw new Error('Conflicting profile revision');return previous&&p.revision<previous.revision?previous:p;}
  function putProfile(rawProfile){const p=checkedProfile(rawProfile);profiles.set(id(p.id),p);return p;}
  async function readProfile(anytourHotelId){
@@ -127,23 +127,57 @@ function create(refresh){
   splitBudget-=2;
   retryBatches.push(requested.slice(0,middle),requested.slice(middle));
  }
+ // A terminal absence is not a transport failure. Keep the last immutable
+ // projection and reread only its missing keys once, on explicit request.
+ function missingBatch(){
+  if(!availability({counts:true}).excludedOfferCount)return [];
+  const ids=wantedLegacyIds().filter(missingProfile);
+  return ids.length<=100?ids:[];
+ }
+ function canRecheckMissing(){return !recheck&&missingBatch().length>0;}
+ function recheckMissing(signal){
+  if(recheck||signal?.aborted)return Promise.resolve('stale');
+  const ids=missingBatch();
+  if(!ids.length)return Promise.resolve('stale');
+  return new Promise(resolve=>{
+   const check={ids,controller:new AbortController(),started:false,done:false,status:'stale',
+    finish(status){
+     if(check.done)return;
+     check.done=true;signal?.removeEventListener('abort',check.cancel);resolve(status);
+    },
+    cancel(){check.controller.abort();check.finish('stale');}
+   };
+   recheck=check;signal?.addEventListener('abort',check.cancel,{once:true});pump();
+  });
+ }
  function pump(){
   // nextBatch consumes split work; do not dequeue it until a worker is free.
   while(workers.size<2){
-   const requested=nextBatch();if(!requested.length)break;
-   const current=requested,generation=epoch,controller=new AbortController(),task={controller};workers.add(task);current.forEach(key=>pending.add(key));
+   const requested=nextBatch();
+   const check=!requested.length&&recheck&&!recheck.started&&!recheck.done?recheck:null;
+   if(!requested.length&&!check)break;
+   if(check)check.started=true;
+   const current=check?check.ids:requested,generation=epoch,controller=check?.controller||new AbortController(),task={controller};workers.add(task);current.forEach(key=>pending.add(key));
    const timer=setTimeout(()=>controller.abort(),15000),query=new URLSearchParams({catalog:'anytour'});current.forEach(key=>query.append('legacyHotelIds[]',key));
-   Promise.resolve().then(()=>{const fetcher=root.V2Runtime&&root.V2Runtime.fetch||root.fetch.bind(root);return fetcher(endpoint+'?'+query.toString(),{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'},signal:controller.signal});}).then(response=>{if(!response.ok)throw new Error('Catalogue HTTP '+response.status);return response.json();}).then(payload=>{
-    if(generation!==epoch)return;if(controller.signal.aborted)throw new Error('Catalogue timeout');
+   Promise.resolve().then(()=>{
+    if(check?.done)throw new Error('Cancelled catalogue check');
+    const fetcher=root.V2Runtime&&root.V2Runtime.fetch||root.fetch.bind(root);
+    return fetcher(endpoint+'?'+query.toString(),{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'},signal:controller.signal});
+   }).then(response=>{if(!response.ok)throw new Error('Catalogue HTTP '+response.status);return response.json();}).then(payload=>{
+    if(generation!==epoch||check?.done)return;if(controller.signal.aborted)throw new Error('Catalogue timeout');
+    if(check&&current.join(',')!==missingBatch().join(','))return;
     const validated=checkedBatch(payload,current),checked=validated.checked;
     validated.prepared.forEach(p=>profiles.set(id(p.id),p));checked.links.forEach((own,old)=>links.set(old,own));checked.missing.forEach(key=>missing.add(key));
+    if(check)check.status=checked.links.size?'updated':'unchanged';
    }).catch(error=>{
     if(generation!==epoch)return;
+    if(check){check.status='failed';return;}
     if(error&&error.name==='Search3CanonicalBatchValidationError')isolateInvalidBatch(current);
     else current.forEach(key=>failed.add(key));
    }).finally(()=>{
     clearTimeout(timer);if(generation!==epoch)return;workers.delete(task);current.forEach(key=>pending.delete(key));
-    try{refresh();}finally{if(generation===epoch)pump();}
+    // The adapter publishes a single result and its revised union together.
+    try{if(check)check.finish(check.status);else refresh();}finally{if(generation===epoch)pump();}
    });
   }
   // Current result descriptions take the next free slot before waiting favourites.
@@ -210,7 +244,7 @@ function create(refresh){
   lifecycleGeneration=generation;reset();
  }
  root.addEventListener('v2:search-started',resetForSearch);root.addEventListener('v2:search-reset',resetForSearch);
- const api={read(list,opts){raw=list.slice();options=Object.assign({},opts);pump();return project();},readProfile,source:()=>raw,options:()=>options,details:h=>profiles.get(id(h&&h.anytourHotelId))||null,availability,status,reset,upsertHotel:putProfile,upsertOffer,upsertLegacyOffer,setLegacyHotelState,clearOffers,refresh:requestRefresh};activeOwner=api;return api;
+ const api={read(list,opts){raw=list.slice();options=Object.assign({},opts);pump();return project();},readProfile,source:()=>raw,options:()=>options,details:h=>profiles.get(id(h&&h.anytourHotelId))||null,availability,canRecheckMissing,recheckMissing,status,reset,upsertHotel:putProfile,upsertOffer,upsertLegacyOffer,setLegacyHotelState,clearOffers,refresh:requestRefresh};activeOwner=api;return api;
 }
 root.Search3CanonicalProfilesV1=Object.freeze({create,current:()=>activeOwner});
 })(window);

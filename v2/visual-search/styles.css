@@ -2347,6 +2347,7 @@ dialog.hotel-details-dialog:has(.hotel-section-nav [data-target="hotel-rooms-hea
 /* Terminal partial search stays discoverable without blocking the first result. */
 #search-more:not([hidden]){display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 24px;margin-top:16px}
 #search-more .search-status-top{flex:1 1 400px;margin:0}
+.search-status-compact p+.search-status-actions{margin-top:10px}
 #search-more .search-status-actions{margin:0}
 @media(min-width:761px){#price-calendar:not([hidden]){margin-bottom:14px}}
 @media(max-width:760px){#search-more .search-status-actions{width:100%}}

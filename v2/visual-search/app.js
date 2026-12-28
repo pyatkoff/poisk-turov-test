@@ -3631,7 +3631,9 @@ function contactFlightAllowance(pair,field,label){
 }
 function finalFlightDetailsHTML(o,pair){
  const legs=savedFlightLegs(o);if(!legs.length)return savedFlightSummaryHTML(o);
- const summary=legs.map((leg,i)=>`<span>${i?'Обратно':'Туда'} ${esc(leg.times)}</span>`).join(' ');
+ const unknown=leg=>['Время уточняется','Расписание уточняется','— → —'].includes(leg.times);
+ const summary=legs.length===2&&legs.every(unknown)?'<span>Время вылета уточняется</span>'
+  :legs.map((leg,i)=>`<span>${i?'Обратно':'Туда'} ${unknown(leg)?'· время уточняется':esc(leg.times)}</span>`).join(' ');
  const baggage=contactFlightAllowance(pair,'baggage','Багаж'),carryOn=contactFlightAllowance(pair,'carryOn','Ручная кладь');
  return `<details class="summary-flight-details" ${innerWidth>760&&!(messengerContactOnly()&&data.live)?'open':''}><summary><span>Рейсы и багаж</span><small class="summary-flight-times">${summary}<span class="selected-flight-line">${esc(baggage)} · ${esc(carryOn)}</span></small></summary>${savedFlightSummaryHTML(o)}</details>`;
 }
@@ -4480,6 +4482,26 @@ function terminalizeSearchForVerification(reason='verification'){
  searchResponse.pending=false;searchResponse.hotelProfiles=undefined;delete searchResponse.excludedOfferCount;searchResponse.canContinue=false;searchResponse.retryRead=false;searchResponse.phase='cancelled';searchResponse.stopReason=reason;
 }
 function stopSearch(){clearSearchTimers();terminalizeSearchForVerification('user');renderResults({keepFilters:true});}
+async function recheckHotelCards(){
+ const r=searchResponse;
+ if(!data.live||r.pending||r.phase!=='complete'||r.profileCheck||r.exactRefresh||r.coverageGap
+  ||r.hotelProfiles!=='unavailable'||!(r.excludedOfferCount>0)||!data.canRecheckMissingHotels?.())return;
+ r.profileCheck='loading';
+ const redraw=()=>renderSearchStatus(renderedResultItems,renderedSearchStatus?.total||0);
+ redraw();
+ let outcome;
+ try{outcome=await data.recheckMissingHotels();}catch{outcome={status:'failed'};}
+ if(r!==searchResponse||r.phase!=='complete'||r.pending||r.profileCheck!=='loading'||outcome.status==='stale'){
+  if(r.profileCheck==='loading')delete r.profileCheck;
+  if(r===searchResponse&&!r.pending)redraw();
+  return;
+ }
+ r.profileCheck=outcome.status;
+ if(outcome.status==='updated'&&outcome.restored>0){
+  toast('Добавлено в результаты поиска · '+offerCountText(outcome.restored));
+ }
+ redraw();
+}
 function renderSearchStatus(items,total){
  const r=searchResponse,node=$('#search-status'),more=$('#search-more'),exactMatch=r.exactRefreshTarget&&items.some(item=>item.offers.some(o=>!needsRefresh(o)&&sameSelectedTourConditions(o,r.exactRefreshTarget))),noCurrent=r.phase==='complete'&&r.exactRefresh&&!r.hotelProfiles&&!exactMatch;
  const details=node.querySelector('details'),focused=document.activeElement,summaryFocused=node.querySelector('summary')===focused,focusedAction=node.contains(focused)?focused?.dataset.action:null,continueFocused=more.contains(focused)&&focused?.dataset.action==='continue-search';
@@ -4508,12 +4530,14 @@ function renderSearchStatus(items,total){
  const excluded=!partialError&&!partialDelivery?omitted:0;
  const refining=omitted&&(state.selectedDate||state.onlyFavorites||state.filters&&filterCount()>0);
  const countLabel=omitted?offerCountText(omitted)+(omitted%10===1&&omitted%100!==11?' не показан':' не показаны'):'';
+ const resultLimit=providerFailure&&r.sources?.tourvisor?.status==='error'
+  &&r.sources.tourvisor.failure?.stage==='results'&&r.sources.tourvisor.failure.code==='response_limit';
  const timedOut=providerFailure&&r.sources?.anex?.status==='error'&&r.sources.anex.failure?.stage==='search'&&r.sources.anex.failure.code==='supplier_timeout';
- const omission=omitted&&!excluded?' '+countLabel+' из-за отсутствия данных об отеле.'+(refining?' Число указано до применения фильтров.':''):'';
+ const omission=omitted&&!excluded?' '+countLabel+(omitted===1?' из-за отсутствия данных об отеле.':' из-за нехватки данных об отелях.')+(refining?' Число указано до применения фильтров.':''):'';
  const title=r.coverageGap?'Условия стали шире поиска':failed?'Туры не загрузились':noCurrent?'Актуальные варианты пока не найдены':r.pending?(r.continued?'Продолжаем поиск':'Ищем туры'):providerPending?(items.length?'Туры найдены, поиск продолжается':'Ищем туры'):fallback?'Показаны сохранённые туры':retained?'Найденные туры сохранены':r.phase==='cancelled'?'Поиск остановлен':partialError?'Получены не все предложения':partialDelivery?'Получена часть предложений':excluded?(refining?'Во всём поиске · ':'')+countLabel:profileUnavailable?'Данные части отелей недоступны':unconfirmed?'Статус поиска требует проверки':'Поиск не завершён';
  const available=items.length?'Уже найденные туры доступны для выбора.':receivedToursOutsideFilters
   ?'В полученной части нет туров с выбранными фильтрами.':'Отсутствие результатов пока не означает, что подходящих туров нет.';
- const message=r.coverageGap?r.message:failed?'Даты, туристы и фильтры сохранены. '+(r.canContinue?(r.retryRead?'Можно проверить результат предыдущего запроса.':'Можно продолжить поиск.'):'Попробуйте ещё раз.'):noCurrent?'Тот же тур — город вылета, отель, дата, ночи, состав туристов, номер, размещение, питание, туроператор и тип перелёта — пока не найден. Другие предложения ниже показаны только как альтернативы и не заменяют сохранённый выбор.':r.pending?(r.message?.startsWith('Получаем предложения · ')?'Предложения добавляются по мере получения.':r.message||'Предложения добавляются по мере получения.'):providerPending?(items.length?'Часть предложений ещё загружается. Уже найденные туры доступны ниже.':'Предложения добавляются по мере получения.'):fallback?(r.message||'База сейчас не отвечает. Ниже показаны сохранённые предложения; цену и наличие нужно проверить.'):retained?'Вы открыли условия тура. Найденные предложения и фильтры сохранены — можно продолжить выбор.':r.phase==='cancelled'?'Полученные предложения сохранены. Новый запрос начнётся только по нажатию «Повторить поиск».':partialError?(timedOut?'Один из туроператоров не ответил вовремя.':'Часть предложений сейчас недоступна.')+omission+' '+available:partialDelivery?(r.canContinue?(r.retryRead?'Чтобы проверить результат предыдущего запроса, нажмите «Проверить результат». ':'Чтобы запросить ещё варианты, нажмите «Продолжить поиск». '):'Получена только часть предложений. ')+available+omission:excluded?(excluded===1?'Для этого тура недоступна карточка отеля.':'Для этих туров недоступны карточки отелей.')+(refining?' Число указано до применения фильтров.':' Остальные предложения можно выбирать.'):profileUnavailable?'Показаны туры по отелям с доступными данными.':unconfirmed?'Не удалось подтвердить полноту выдачи. '+available:r.message||'Поиск можно повторить с выбранными условиями.';
+ const message=r.coverageGap?r.message:failed&&resultLimit?'Слишком много предложений. Выберите курорт или отель и запустите поиск снова.':failed?'Даты, туристы и фильтры сохранены. '+(r.canContinue?(r.retryRead?'Можно проверить результат предыдущего запроса.':'Можно продолжить поиск.'):'Попробуйте ещё раз.'):noCurrent?'Тот же тур — город вылета, отель, дата, ночи, состав туристов, номер, размещение, питание, туроператор и тип перелёта — пока не найден. Другие предложения ниже показаны только как альтернативы и не заменяют сохранённый выбор.':r.pending?(r.message?.startsWith('Получаем предложения · ')?'Предложения добавляются по мере получения.':r.message||'Предложения добавляются по мере получения.'):providerPending?(items.length?'Часть предложений ещё загружается. Уже найденные туры доступны ниже.':'Предложения добавляются по мере получения.'):fallback?(r.message||'База сейчас не отвечает. Ниже показаны сохранённые предложения; цену и наличие нужно проверить.'):retained?'Вы открыли условия тура. Найденные предложения и фильтры сохранены — можно продолжить выбор.':r.phase==='cancelled'?'Полученные предложения сохранены. Новый запрос начнётся только по нажатию «Повторить поиск».':partialError&&resultLimit?'Из-за большого числа предложений загрузилась только часть туров. '+(items.length?'Уточните курорт или отель.':available)+omission:partialError?(timedOut?'Один из туроператоров не ответил вовремя.':'Часть предложений сейчас недоступна.')+omission+' '+available:partialDelivery?(r.canContinue?(r.retryRead?'Чтобы проверить результат предыдущего запроса, нажмите «Проверить результат». ':'Чтобы запросить ещё варианты, нажмите «Продолжить поиск». '):'Получена только часть предложений. ')+available+omission:excluded?(excluded===1?'Для этого тура недоступна карточка отеля.':'Для этих туров недоступны карточки отелей.')+(refining?' Число указано до применения фильтров.':' Остальные предложения можно выбирать.'):profileUnavailable?'Показаны туры по отелям с доступными данными.':unconfirmed?'Не удалось подтвердить полноту выдачи. '+available:r.message||'Поиск можно повторить с выбранными условиями.';
  if(node.classList.contains('search-status-compact')){
   const compact=details||document.createElement('details');
   if(!details){compact.open=!!focusedAction;node.replaceChildren(compact);}
@@ -4522,11 +4546,21 @@ function renderSearchStatus(items,total){
    {id:'',markup:`<summary>${icon('info')}<strong>${progressive?'Туры найдены, поиск продолжается':esc(title)}</strong><span>${excluded?'Почему?':'Подробнее'}</span></summary>`},
    {id:'',markup:`<p>${esc(message)}</p>`}
   ];
-  if(!excluded||continueAction)entries.push({id:'',markup:`<div class="search-status-actions">${action}<button class="text-button" data-action="edit-search">Изменить поиск</button></div>`});
+  if(excluded&&data.live&&(r.profileCheck||data.canRecheckMissingHotels?.())){
+   const check=r.profileCheck;
+   const feedback=check==='failed'?'Не удалось проверить данные. Найденные туры сохранены.'
+    :check==='unchanged'?'Проверили ещё раз. Данные пока недоступны.'
+    :check==='updated'?'Часть карточек восстановлена.':null;
+   if(feedback)entries[1]={id:'',markup:`<p role="status">${feedback}</p>`};
+   else entries.push({id:'',markup:`<div class="search-status-actions"><button class="secondary" data-action="recheck-hotels" ${check?'disabled aria-busy="true"':''}>${check?'Проверяем данные…':'Проверить данные '+(excluded===1?'отеля':'отелей')}</button></div>`});
+  }else if(!excluded||continueAction){
+   const edit='<button class="text-button" data-action="edit-search">Изменить поиск</button>';
+   entries.push({id:'',markup:`<div class="search-status-actions">${resultLimit?edit+action:action+edit}</div>`});
+  }
   paintGeneratedRoots(compact,entries);
   if(document.activeElement===focused)return;
   if(summaryFocused)compact.querySelector('summary').focus({preventScroll:true});
-  else if(['continue-search','stop-search','retry-search','edit-search'].includes(focusedAction)){
+  else if(['continue-search','stop-search','retry-search','edit-search','recheck-hotels'].includes(focusedAction)){
    const target=node.querySelector(`[data-action="${focusedAction}"]`)||(progressive?node.querySelector('[data-action="stop-search"]'):node.querySelector('summary'));target.focus({preventScroll:true});
   }
   return;
@@ -4617,6 +4651,7 @@ const searchLifecycle=window.AnyTourPrototypeSearchLifecycleV1.create({
  currentKey:()=>searchKey(state.search),
  onResults:mergeSearchResults,
  afterEvent(event,response){
+  if(event?.type==='loading')delete response.profileCheck;
   const pendingStatus=response.pending&&(event?.type==='provider'||event?.type==='progress');
   const receivedResults=event?.type==='results';
   const profileChanged=receivedResults&&response.hotelProfiles!==event.hotelProfiles;
@@ -4847,6 +4882,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');
  case 'choose-flight':openFlightPicker();break;case 'apply-flight':applyFlightPair();break;
  case 'select-anex-tour':if(selectedOffer)refreshLiveHotel(selectedOffer.hotelId,{selectFlights:true});break;
  case 'retry-flight-picker':if(modalType==='flights')renderFlightPicker();break;
+ case 'recheck-hotels':recheckHotelCards();break;
  case 'retry-search':if(!searchResponse.pending)runSearch({retain:true,exactRefresh:searchResponse.exactRefresh});break;
  case 'continue-search':if(!searchResponse.pending&&searchResponse.canContinue)data.continueSearch();break;
  case 'stop-search':stopSearch();break;

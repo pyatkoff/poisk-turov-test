@@ -175,6 +175,23 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
   assert.match(notice().querySelector('p').textContent,/карточк/);
   assert.equal(notice().querySelector('[data-action="retry-search"]'),null);
  }
+ context.data.canRecheckMissingHotels=()=>true;
+ context.searchResponse.excludedOfferCount=1;render();
+ const check=()=>notice().querySelector('[data-action="recheck-hotels"]');
+ assert.equal(check().textContent,'Проверить данные отеля');assert.equal(notice().querySelector('[data-action="retry-search"]'),null);
+ context.searchResponse.canContinue=true;context.searchResponse.excludedOfferCount=33;render();
+ assert.equal(check().textContent,'Проверить данные отелей');
+ assert(d.querySelector('#search-more [data-action="continue-search"]'));
+ context.searchResponse.profileCheck='loading';render();assert(check().disabled);
+ context.searchResponse.profileCheck='unchanged';render();assert(!check());assert.match(notice().textContent,/Данные пока недоступны/);
+ assert.equal(notice().querySelectorAll('p').length,1);
+ context.searchResponse.profileCheck='failed';render();assert(!check());assert.match(notice().textContent,/Найденные туры сохранены/);
+ delete context.searchResponse.profileCheck;context.searchResponse.canContinue=false;
+ context.searchResponse.providers.tourvisor='error';context.searchResponse.sources={tourvisor:{status:'error',failure:{stage:'results',code:'response_limit'}}};
+ render();assert(!check());assert.match(notice().textContent,/большого числа предложений/);
+ assert.match(notice().textContent,/33 тура не показаны/);assert.doesNotMatch(notice().textContent,/response_limit|Tourvisor/);
+ context.searchResponse.sources={};context.searchResponse.providers.tourvisor='complete';
+ delete context.data.canRecheckMissingHotels;
  context.state.onlyFavorites=true;context.searchResponse.excludedOfferCount=1;render();
  assert.match(notice().querySelector('summary').textContent,/Во всём поиске · 1 тур не показан/);
  assert.match(notice().querySelector('p').textContent,/до применения фильтров/);
