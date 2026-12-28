@@ -2163,7 +2163,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
         self.assertNotIn('Collect AnyTour tour observations', reader)
         self.assertNotIn('  schedule:', reader)
         self.assertNotIn(': write', reader)
-        scheduled = reader.split('      - name: Wait for the specified minute',1)[1]
+        scheduled = reader.split('      - name: Wait\n',1)[1]
         scheduled = textwrap.dedent(scheduled.split('        run: |\n',1)[1].split('      - name: ',1)[0])
         repo = self.env['GITHUB_REPOSITORY']
         path = '.github/workflows/build-anytour-hot.yml'
@@ -2306,7 +2306,7 @@ raise SystemExit(int(os.environ['DIAGNOSTIC_EXIT']))
 
     def test_busy_slots_never_authorize_delivery_or_extend_the_schedule(self):
         reader=(ROOT / '.github/workflows/price-native-observer-2115.yml').read_text()
-        step=reader.split('      - name: Read the exact slot',1)[1]
+        step=reader.split('      - name: Slot\n',1)[1]
         run=textwrap.dedent(step.split('        run: |\n',1)[1].split('      - name: ',1)[0])
         shell=r"""
 date() { cat "$HOME/clock"; }
@@ -2355,7 +2355,7 @@ ssh() {
 
     def test_registered_reader_skips_only_recent_or_covered_ticks(self):
         reader = (ROOT / '.github/workflows/price-native-observer-2115.yml').read_text()
-        run = reader.split('      - name: Read the exact slot',1)[1]
+        run = reader.split('      - name: Slot\n',1)[1]
         run = textwrap.dedent(run.split('        run: |\n',1)[1].split('      - name: ',1)[0])
         shell = r"""
 date() { cat "$HOME/clock"; }
