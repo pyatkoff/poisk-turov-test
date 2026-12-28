@@ -479,6 +479,13 @@ class BootstrapScopeTest(unittest.TestCase):
         self.assertEqual(result['reason'],'scoped_publisher_requires_exact_atomic_install')
         self.assertEqual(result['changed_paths'],12)
 
+    def test_readonly_verifier_batching_requires_atomic_install(self):
+        paths=sorted(scope.SCOPED_PUBLISHER_PIN_RELEASE)
+        result=scope.choose_scope('push',paths)
+        self.assertEqual(result['mode'],'validate-only')
+        self.assertEqual(result['reason'],'scoped_publisher_requires_exact_atomic_install')
+        self.assertEqual(result['changed_paths'],12)
+
     def test_owner_exclusion_requires_exact_validation_only_scope(self):
         paths=sorted(scope.OWNER_EXCLUSION_RELEASE)
         self.assertEqual(scope.choose_scope('push',paths)['mode'],'validate-only')

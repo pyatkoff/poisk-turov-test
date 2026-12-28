@@ -10,8 +10,8 @@ import price_ready_relay as relay
 HOME=Path('/var/www/anytoour/data/hotel-price-monitor')
 HOOK=Path(relay.HOOK)
 # exact approved source after paired release; installer updates both pins together
-BUNDLE='b9433412a6e8f73e068837cdce9993fad9e1831181be4356ea2767e20ebda837'
-RELAY_SHA='ed2482cc4ba46e1aea62aadbbffad28fcca0cc2e018fc050d981c3d32e7d8db2'
+BUNDLE='f7d511dc9a049c78e162dd02454a123a991265c37b80a12a45e9f9e16ab6e2ff'
+RELAY_SHA='a891baf590f2f8205c547300ca0fb41d0267051d6bd986be234a426ee905ced9'
 
 def sha_file(path, limit):
     s=path.lstat();require(stat.S_ISREG(s.st_mode) and not path.is_symlink() and path.resolve()==path and s.st_size<=limit,'NATIVE_FILE_IDENTITY')
