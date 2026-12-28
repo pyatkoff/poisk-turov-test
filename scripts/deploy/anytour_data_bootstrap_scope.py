@@ -509,6 +509,7 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
     # Compact activation remains validate-only until separate owner authorization and mixed-tail installer.
     # Read-only verification checkpoint batching uses the same exact validate-only scope.
     # READY renderer admission recovery uses the same exact validate-only scope.
+    # Telegram delivery counters and the compact journal share this exact paired release.
     if changed == SCOPED_PUBLISHER_PIN_RELEASE and not deleted:
         return {'mode':'validate-only','reason':'scoped_publisher_requires_exact_atomic_install','changed_paths':len(changed),'deleted_paths':0}
     if changed == STABLE_PUBLISHER_PIN_RELEASE and not deleted:
