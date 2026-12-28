@@ -1,0 +1,113 @@
+name: PRICE isolated READY decision order contract shadow
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-ready-decision-order-shadow-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '5565a7d74cc1818e03c9c624feb210a60d993092'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Validate source-only decision order contract (no network or credentials)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          cat > ready-decision-transition.php <<'PHP_CODE'
+          <?php declare(strict_types=1);
+          /**
+           * SOURCE-ONLY contract prototype. NOT a publisher, capability, or production caller.
+           * Inputs must come from the trusted READY reader, already verified current registry
+           * and append-only journal, never from browser/provider/manifest supplied fields.
+           * Caller performs all existing route, text, photo/button, provider and authority checks.
+           * This compares decision order, NOT observation order; only exact newer READY
+           * selections may replace a different still-valid record. Native/legacy remain strict.
+           */
+          function pdNeed(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function pdSha(mixed $v):bool{return is_string($v)&&preg_match('/\A[a-f0-9]{64}\z/D',$v)===1;}
+          function pdHash(array $v):string{return hash('sha256',json_encode($v,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));}
+          function pdTime(mixed $s):int{pdNeed(is_string($s)&&strlen($s)===20,'decision_clock');$n=strtotime($s);pdNeed(is_int($n)&&gmdate('Y-m-d\TH:i:s\Z',$n)===$s,'decision_clock');return $n;}
+          function pdSelection(array $r,int $id,int $now):void{
+           pdNeed(($r['hotel']??null)===$id&&($r['state']??null)==='offer'&&pdSha($r['record']??null)&&pdSha($r['terms']??null),'selection_identity');
+           pdNeed((is_int($r['price']??null)||is_float($r['price']??null))&&is_finite((float)$r['price'])&&$r['price']>0,'selection_price');
+           pdNeed(is_int($r['observed']??null)&&$r['observed']<=$now&&$r['observed']>$now-129600&&is_int($r['expires']??null)&&$r['expires']>$now+65&&$r['expires']<=$r['observed']+129600,'selection_expired');
+           pdNeed(is_int($r['source_epoch']??null)&&$r['source_epoch']<=$now&&$r['source_epoch']>$now-900&&$r['expires']<=$r['source_epoch']+900&&pdSha($r['generation']??null)&&pdSha($r['revision']??null),'selection_source');
+          }
+          function pdDecision(array $prior,array $candidate,array $receipt,array $pinnedMarks,array $fresh,array $path,int $now):array {
+           $id=$candidate['hotel']??null;pdNeed(is_int($id)&&$id>0,'route_identity');
+           pdNeed(($receipt['kind']??null)==='ready-generation-v2'&&($receipt['schema']??null)===1&&pdSha($receipt['receipt_sha256']??null),'receipt_kind');
+           $sha=$receipt['receipt_sha256'];$unsigned=$receipt;unset($unsigned['receipt_sha256']);pdNeed(hash_equals($sha,pdHash($unsigned)),'receipt_digest');
+           $start=pdTime($receipt['started_at']??null);pdNeed(is_int($receipt['admit_until']??null)&&is_int($receipt['deadline']??null)&&$start<=$now&&$now<$receipt['admit_until']&&$receipt['admit_until']===$receipt['deadline']-60&&$receipt['deadline']<=$receipt['source_epoch']+900,'receipt_deadline');
+           pdNeed(is_array($pinnedMarks)&&count($pinnedMarks)>0&&count($pinnedMarks)<=1589&&pdSha($receipt['record_marks_sha256']??null)&&hash_equals($receipt['record_marks_sha256'],pdHash($pinnedMarks)),'receipt_marks');
+           $ids=array_keys($pinnedMarks);foreach($ids as $scopeId)pdNeed(is_int($scopeId)&&$scopeId>0,'receipt_scope');sort($ids,SORT_NUMERIC);pdNeed(pdSha($receipt['scope_sha256']??null)&&hash_equals($receipt['scope_sha256'],pdHash($ids)),'receipt_scope');
+           pdSelection($candidate,$id,$now);pdSelection($fresh,$id,$now);
+           pdNeed($candidate['generation']===$receipt['generation']&&$candidate['source_epoch']===$receipt['source_epoch'],'receipt_generation');
+           $mark=$pinnedMarks[$id]??null;pdNeed(is_array($mark)&&count($mark)===4&&$mark[0]==='offer'&&$mark[1]===$candidate['record']&&$mark[2]===($candidate['price']??null)&&pdTime($mark[3])===$candidate['observed'],'receipt_selection');
+           foreach(['hotel','record','terms','price','observed','generation','source_epoch','revision'] as $k)pdNeed(array_key_exists($k,$candidate)&&array_key_exists($k,$fresh)&&$candidate[$k]===$fresh[$k],'fresh_selection_changed');
+           // The fresh export may shorten, but never renew, the signed expiry for this decision.
+           pdNeed($fresh['expires']<=$candidate['expires']&&is_int($fresh['as_of']??null)&&$fresh['as_of']>=$start&&$fresh['as_of']<=$now&&$now-$fresh['as_of']<=10,'fresh_as_of');
+           pdNeed(($prior['state']??null)==='verified'&&($prior['hotel']??null)===$id&&pdSha($prior['record']??null)&&pdSha($prior['terms']??null)&&is_int($prior['confirmed_at']??null)&&$start>$prior['confirmed_at'],'prior_decision_order');
+           // For an independently verified successor, mere age order is NOT authority;
+           // record and visible terms must both differ. Existing same-terms freshness
+           // refresh policy remains in its strict-observation path.
+           pdNeed($candidate['record']!==$prior['record']&&$candidate['terms']!==$prior['terms'],'same_record_or_terms');
+           pdNeed(($path['unresolved']??null)===false&&($path['channel']??null)==='telegram'&&($path['hotel']??null)===$id&&pdSha($path['prior_digest']??null)&&hash_equals($path['prior_digest'],pdHash($prior)),'prior_unresolved');
+           foreach(['url','publication','version','caption_hash','photo_hash','button_hash'] as $k)pdNeed(array_key_exists($k,$prior)&&array_key_exists($k,$path)&&$prior[$k]===$path[$k],'route_changed');
+           pdNeed(is_int($path['publication'])&&$path['publication']>0&&is_int($path['version'])&&$path['version']>0&&preg_match('~\Ahttps://t[.]me/(anytour|any_toour)/[1-9][0-9]*\z~D',$path['url'])===1&&pdSha($path['caption_hash'])&&pdSha($path['photo_hash'])&&pdSha($path['button_hash']),'route_identity');
+           pdNeed(($path['public_registry_exact']??null)===true&&($path['registry_recheck_at']??0)>=$start&&$path['registry_recheck_at']<=$now&&$now-$path['registry_recheck_at']<=10,'route_recheck');
+           return ['kind'=>'ready-verified-decision-supersession-v1','receipt'=>$sha,'generation'=>$candidate['generation'],'revision'=>$candidate['revision'],'decision_at'=>$start,'actual_as_of'=>$fresh['as_of'],'hotel'=>$id,'record'=>$candidate['record'],'terms'=>$candidate['terms'],'observed'=>$candidate['observed'],'expires'=>$fresh['expires'],'prior'=>pdHash($prior),'publication'=>$path['publication'],'version'=>$path['version'],'url'=>$path['url']];
+          }
+          PHP_CODE
+          test "$(sha256sum ready-decision-transition.php | cut -d' ' -f1)" = 96cecce70d3fff1f3d9d2591919f80f17ec892715ad9ae6a694b281b7a32985e
+          php -l ready-decision-transition.php
+          cat > test-ready-decision-transition.php <<'PHP_CODE'
+          <?php declare(strict_types=1);
+          require __DIR__.'/ready-decision-transition.php';
+          function sx(string $x):string{return hash('sha256',$x);}
+          function fx(int $observed,bool $sameGen=false):array {
+           $n=1798472400;$id=4446;$start=$n-4;$source=$sameGen?$n-300:$n-60;
+           $prior=['state'=>'verified','hotel'=>$id,'record'=>sx('prior'),'terms'=>sx('prior_terms'),'observed'=>$n-100,'confirmed_at'=>$n-10,'url'=>'https://t.me/anytour/1','publication'=>42,'version'=>73,'caption_hash'=>sx('caption'),'photo_hash'=>sx('photo'),'button_hash'=>sx('button')];
+           $candidate=['hotel'=>$id,'state'=>'offer','record'=>sx('candidate'),'terms'=>sx('terms'),'price'=>727763,'observed'=>$observed,'expires'=>$n+300,'generation'=>sx('gen'),'source_epoch'=>$source,'revision'=>sx('after-expiry')];
+           $marks=[$id=>['offer',$candidate['record'],$candidate['price'],gmdate('Y-m-d\TH:i:s\Z',$observed)]];$receipt=['schema'=>1,'kind'=>'ready-generation-v2','generation'=>$candidate['generation'],'source_epoch'=>$source,'scope_sha256'=>pdHash([$id]),'record_marks_sha256'=>pdHash($marks),'started_at'=>gmdate('Y-m-d\TH:i:s\Z',$start),'admit_until'=>$n+240,'deadline'=>$n+300];$receipt['receipt_sha256']=pdHash($receipt);
+           $fresh=$candidate+['as_of'=>$n];$path=array_intersect_key($prior,array_flip(['url','publication','version','caption_hash','photo_hash','button_hash']))+['unresolved'=>false,'channel'=>'telegram','hotel'=>$id,'prior_digest'=>pdHash($prior),'public_registry_exact'=>true,'registry_recheck_at'=>$n];return [$prior,$candidate,$receipt,$marks,$fresh,$path,$n];
+          }
+          function seal(array &$x):void{unset($x[2]['receipt_sha256']);$x[2]['receipt_sha256']=pdHash($x[2]);}
+          $passed=[];$n=1798472400;foreach(['newer'=>$n-80,'equal'=>$n-100,'older'=>$n-101,'same_generation_after_expiry'=>$n-150]as $name=>$observed){$x=fx($observed,$name==='same_generation_after_expiry');$v=pdDecision(...$x);pdNeed($v['observed']===$observed&&$v['expires']===$x[4]['expires'],'unexpected');$passed[]=$name;}
+          $refused=[];$scenarios=[
+           'native_receipt'=>fn(&$x)=>$x[2]['kind']='native-collector',
+           'tampered_receipt'=>fn(&$x)=>$x[2]['started_at']='2026-12-28T15:40:00Z',
+           'expired_admission'=>function(&$x){$x[2]['admit_until']=$x[6];$x[2]['deadline']=$x[6]+60;seal($x);},
+           'different_mark'=>fn(&$x)=>$x[3][4446][1]=sx('different'),
+           'wrong_scope'=>function(&$x){$x[2]['scope_sha256']=sx('wrong');seal($x);},
+           'fresh_record_disagrees'=>fn(&$x)=>$x[4]['record']=sx('different'),
+           'fresh_revision_disagrees'=>fn(&$x)=>$x[4]['revision']=sx('different'),
+           'fresh_generation_disagrees'=>fn(&$x)=>$x[4]['generation']=sx('different'),
+           'fresh_terms_disagree'=>fn(&$x)=>$x[4]['terms']=sx('different'),
+           'fresh_observation_disagrees'=>fn(&$x)=>$x[4]['observed']++,
+           'fresh_expiry_increased'=>fn(&$x)=>$x[4]['expires']++,
+           'raw_ttl_expired'=>fn(&$x)=>$x[1]['observed']=$x[6]-129600,
+           'unread'=>fn(&$x)=>$x[4]['state']='unread',
+           'older_decision'=>function(&$x){$x[2]['started_at']=gmdate('Y-m-d\TH:i:s\Z',$x[0]['confirmed_at']-1);seal($x);},
+           'unknown_pending'=>fn(&$x)=>$x[5]['unresolved']=true,
+           'prior_hash_changed'=>fn(&$x)=>$x[5]['prior_digest']=sx('other'),
+           'registry_version_changed'=>fn(&$x)=>$x[5]['version']++,
+           'caption_changed'=>fn(&$x)=>$x[5]['caption_hash']=sx('other'),
+           'photo_changed'=>fn(&$x)=>$x[5]['photo_hash']=sx('other'),
+           'button_changed'=>fn(&$x)=>$x[5]['button_hash']=sx('other'),
+           'wrong_url'=>fn(&$x)=>$x[5]['url']='https://t.me/anytour/2',
+           'wrong_hotel'=>fn(&$x)=>$x[5]['hotel']=999,
+           'stale_recheck'=>fn(&$x)=>$x[5]['registry_recheck_at']=$x[6]-20,
+           'prior_unverified'=>fn(&$x)=>$x[0]['state']='started',
+           'same_record'=>function(&$x){$x[0]['record']=$x[1]['record'];$x[5]['prior_digest']=pdHash($x[0]);},
+           'same_terms'=>function(&$x){$x[0]['terms']=$x[1]['terms'];$x[5]['prior_digest']=pdHash($x[0]);},
+           'fresh_asof_stale'=>fn(&$x)=>$x[4]['as_of']=$x[6]-20,
+           'public_not_exact'=>fn(&$x)=>$x[5]['public_registry_exact']=false,
+          ];foreach($scenarios as $name=>$mutate){$x=fx($n-101);$mutate($x);try{pdDecision(...$x);throw new LogicException('unexpected accepted '.$name);}catch(RuntimeException $e){$refused[$name]=$e->getMessage();}}
+          echo 'PRICE_DECISION_ORDER_SHADOW '.json_encode(['allowed'=>$passed,'refused'=>$refused,'post_writes'=>0,'supplier_calls'=>0,'source_only'=>true],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";
+          PHP_CODE
+          test "$(sha256sum test-ready-decision-transition.php | cut -d' ' -f1)" = 216b11f96abda17badabe38b45c31e5ee81afe29ad014d6a23e4c1ecd944eddd
+          php -l test-ready-decision-transition.php
+          php test-ready-decision-transition.php
