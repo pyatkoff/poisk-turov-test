@@ -1,0 +1,63 @@
+name: MAX170 active roster in-memory feed shadow (no publication)
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/max170-feed-combined-shadow-0038-20261229.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '0159eef3ea8e7a7afa56325d283ee3ce56f5d352'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: tools/price-max170-shadow-active
+      - name: Validate exact shadow input (not a release gate)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/max170-shadow.php" <<'PY'
+          from pathlib import Path
+          import base64,sys,hashlib
+          p=Path('tools/price-max170-shadow-active');s=(p/'shadow-active170.php').read_text()
+          files={'@RENDERER@':('HotelOfferFeed.php','06eea0eb2d2951af3c11225832a6d2c37402fd251b59d1b418ee64245b2d4402'),'@HELPER@':('Max190FeedSupplement.php','7853678bf43c688cd39805f37d7d847eec86c2e656d0ac311d088fe3a9e2a517'),'@DATA@':('max190-feed-supplement.json','f51fbfc3fd31cbd488498927b65a49e9fcfae09e4886863b134553097b351827')}
+          for key,(name,pin) in files.items():
+              raw=(p/name).read_bytes();assert hashlib.sha256(raw).hexdigest()==pin and s.count(key)==1;s=s.replace(key,base64.b64encode(raw).decode())
+          Path(sys.argv[1]).write_text(s)
+          PY
+          php -l "$RUNNER_TEMP/max170-shadow.php"
+          php tools/price-max170-shadow-active/test-active170.php
+      - name: Read true archive templates and one READY snapshot, render in memory only
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/max170-shadow.php"
+          rm -f -- "$RUNNER_TEMP/max170-shadow.php"
