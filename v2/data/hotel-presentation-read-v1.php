@@ -46,13 +46,16 @@ function hotel_details_read_text(mixed $value): ?string
     return $text === '' ? null : $text;
 }
 
-/** Same DTO for individual cards and batches; no supplier-content fallback. */
-function hotel_presentation_read_item(array $row): array
+/** Optional regional URLs are private seed evidence, never part of the DTO. */
+function hotel_presentation_read_item(array $row, ?array &$regionalPrimaries = null): array
 {
     // Reuse the existing pure media validator, not a second URL sanitizer.
     $primary = v2_hotel_detail_https_url($row['primary_image_url'] ?? null);
     // Keep saved primary provenance distinct from the gallery used by HC-1.
-    if ($primary !== null && v2_hotel_detail_is_regional_placeholder_url($primary)) $primary = null;
+    if ($primary !== null && v2_hotel_detail_is_regional_placeholder_url($primary)) {
+        if ($regionalPrimaries !== null) $regionalPrimaries[(int)$row['id']] = $primary;
+        $primary = null;
+    }
     $images = v2_hotel_detail_images(['images' => array_merge(
         $primary === null ? [] : [$primary],
         hotel_details_read_json($row['images_json'] ?? null)
@@ -86,7 +89,7 @@ function hotel_presentation_read_item(array $row): array
 }
 
 /** One bounded SELECT against the current local catalogue; request order preserved. */
-function hotel_presentation_read_many(PDO $pdo, array $hotelIds): array
+function hotel_presentation_read_many(PDO $pdo, array $hotelIds, ?array &$regionalPrimaries = null): array
 {
     $ids = hotel_presentation_read_ids($hotelIds);
     $placeholders = implode(',', array_fill(0, count($ids), '?'));
@@ -104,7 +107,7 @@ function hotel_presentation_read_many(PDO $pdo, array $hotelIds): array
     if (!$stmt->execute()) throw new RuntimeException('Could not read local hotels');
     $byId = [];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-        $byId[(int)$row['id']] = hotel_presentation_read_item($row);
+        $byId[(int)$row['id']] = hotel_presentation_read_item($row, $regionalPrimaries);
     }
     $items = $missing = [];
     foreach ($ids as $id) {

@@ -60,6 +60,18 @@ check($clean['primaryImage']===$real && $clean['images']===[$real], 'only a safe
 check($mixed['primaryImage']===$regional && count($mixed['images'])===5, 'read projection preserves raw provenance');
 $empty=AnyTourCanonicalCatalog::publicProfile(['primaryImage'=>$regional,'images'=>[$regional,'http://fixture.test/a.jpg']]);
 check($empty['primaryImage']===null && $empty['images']===[], 'no unsafe regional fallback');
+$savedRow=[
+    'id'=>7001,'name'=>'Fixture','country_id'=>1,'country_name'=>'Fixture country','region_id'=>null,
+    'subregion_id'=>null,'category'=>null,'rating'=>null,'hotel_type'=>null,'latitude'=>null,'longitude'=>null,
+    'primary_image_url'=>$regional,'images_json'=>json_encode([$regional,$real]),'description'=>'Fixture','status'=>'success',
+];
+$regionalPrimaries=[];
+$saved=hotel_presentation_read_item($savedRow,$regionalPrimaries);
+check($regionalPrimaries===[7001=>$regional] && $saved===hotel_presentation_read_item($savedRow), 'regional evidence stays outside the saved DTO');
+$seeded=AnyTourCanonicalCatalog::initialProfile($saved);
+check(AnyTourCanonicalCatalog::publicProfile($seeded)['primaryImage']===$real, 'public cover uses safe gallery after saved regional cover is hidden');
+check($saved['primaryImage']===null && $seeded['primaryImage']===null, 'public fallback never changes source or seed');
+check(AnyTourCanonicalCatalog::publicProfile(['primaryImage'=>null,'images'=>[$regional]])['primaryImage']===null, 'no fallback without a hotel photo');
 $long=array_map(static fn($id)=>"https://fixture.test/$id.jpg",range(1,120));
 check(AnyTourCanonicalCatalog::publicProfile(['images'=>$long])['images']===$long, 'canonical gallery is not limited to 100');
 $editorial=AnyTourCanonicalCatalog::publicProfile(['primaryImage'=>'https://fixture.test/our.jpg','images'=>['https://fixture.test/our.jpg',$regional]]);
@@ -246,6 +258,40 @@ $other->rollBack();
 check($catalog->seed([8001,8002],$rollbackPlan['source_sha256'])['created']===2, 'seed proceeds after lock released');
 $pdo->beginTransaction(); rejects(fn()=>$catalog->plan([7001]), 'nested caller transaction rejected');
 check($pdo->inTransaction(), 'caller transaction not committed'); $pdo->rollBack();
+
+// Recreate the historical source bytes and revision-one profiles before regional filtering.
+$regionalIds=[8001,8002];
+$regionalTargets=$catalog->legacyTargets($regionalIds);
+$ordinaryBatch=['namespace'=>'legacy_catalog','requestedIds'=>$regionalIds]+hotel_presentation_read_many($pdo,$regionalIds);
+check($rollbackPlan['source_sha256']===hash('sha256',AnyTourCanonicalCatalog::json($ordinaryBatch)), 'ordinary plan hash stays byte-compatible');
+$pdo->prepare('UPDATE catalog_hotels SET primary_image_url=? WHERE id IN (8001,8002)')->execute([$regional]);
+$setSeed=$pdo->prepare("UPDATE anytour_hotel_sources SET source_json=?,source_sha256=? WHERE namespace='legacy_catalog' AND external_key=?");
+$readSeeds=static fn()=>$pdo->query("SELECT external_key,source_json,source_sha256,last_seen_at FROM anytour_hotel_sources
+    WHERE namespace='legacy_catalog' AND external_key IN ('8001','8002') ORDER BY external_key")->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
+foreach (hotel_presentation_read_many($pdo,$regionalIds)['items'] as $old) {
+    check($old['primaryImage']===null, 'saved primary remains empty when regional');
+    $old['primaryImage']=$regional;
+    $seedJson=AnyTourCanonicalCatalog::json($old);
+    $setSeed->execute([$seedJson,hash('sha256',$seedJson),(string)$old['id']]);
+    $profileJson=AnyTourCanonicalCatalog::json(AnyTourCanonicalCatalog::initialProfile($old));
+    $placeholderWrite->execute([$profileJson,hash('sha256',$profileJson),$regionalTargets[$old['id']]]);
+}
+$historical=$readSeeds();
+$regionalPlan=$catalog->plan($regionalIds);
+$same=$catalog->seed($regionalIds,$regionalPlan['source_sha256']);
+check($same['unchanged']===2 && $same['source_snapshots_refreshed']===0 && $readSeeds()===$historical, 'filter alone preserves historical source bytes and hashes');
+$pdo->exec("UPDATE catalog_hotels SET primary_image_url='https://static.tourvisor.ru/hotel_pics/reg-400/23.jpg' WHERE id=8002");
+rejects(fn()=>$catalog->seed($regionalIds,$regionalPlan['source_sha256']), 'different hidden regional URL invalidates the plan');
+$pdo->exec('UPDATE catalog_hotels SET primary_image_url=NULL WHERE id=8002');
+rejects(fn()=>$catalog->seed($regionalIds,$regionalPlan['source_sha256']), 'actual removal of a regional URL invalidates the plan');
+check($readSeeds()===$historical, 'plan drift leaves historical seeds untouched');
+$pdo->exec("UPDATE catalog_hotels SET name='Changed name' WHERE id=8001");
+$changedPlan=$catalog->plan($regionalIds);
+$changed=$catalog->seed($regionalIds,$changedPlan['source_sha256']);
+$refreshed=$readSeeds();
+check($changed['source_snapshots_refreshed']===2, 'real name change and actual cover removal refresh their sources');
+check(json_decode($refreshed[8001]['source_json'],true)['name']==='Changed name' &&
+    json_decode($refreshed[8002]['source_json'],true)['primaryImage']===null, 'fresh snapshots contain current saved fields');
 
 // Meaningful batch: 1000 saved hotels, not a micro demo, with deterministic repeat.
 $insert=$pdo->prepare('INSERT INTO catalog_hotels (id,name) VALUES (?,?)');

@@ -80,7 +80,7 @@ final class LocalTvCatalogV1
         $text = html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $text = preg_replace('/[\x{200B}-\x{200D}\x{FEFF}]/u', '', $text) ?? $text;
         $text = trim(preg_replace('/[\t\r ]+/u', ' ', $text) ?? $text);
-        return $text === '' ? null : $text;
+        return preg_match('/[^\s\p{Z}]/u', $text) === 1 ? $text : null;
     }
 
     private static function present(mixed $value): bool
@@ -356,6 +356,7 @@ final class LocalTvCatalogV1
         $this->begin(); $committing=false;
         try {
             $r = $this->locked($id);
+            if (in_array($r['state'],['excluded','generic'],true)) throw new DomainException('protected_catalog_state');
             if ($r['source_fetched_at'] !== null && $r['source_fetched_at'] > $fetchedAt) {
                 $this->pdo->commit(); return ['changed'=>false,'reason'=>'older_source_preserved'];
             }
@@ -385,7 +386,8 @@ final class LocalTvCatalogV1
     public function fail(int $id, string $reason, string $now): void
     {
         $retry = (new DateTimeImmutable(self::time($now),new DateTimeZone('UTC')))->modify('+1 day')->format('Y-m-d H:i:s');
-        $q = $this->pdo->prepare("UPDATE local_tv_hotels SET state='retry',next_attempt_at=?,last_error=? WHERE id=?");
+        $q = $this->pdo->prepare("UPDATE local_tv_hotels SET state='retry',next_attempt_at=?,last_error=?
+            WHERE id=? AND state NOT IN ('excluded','generic')");
         $q->execute([$retry,mb_substr(str_replace(["\n","\r"],' ',$reason),0,1000),$id]);
     }
 
@@ -483,7 +485,6 @@ final class LocalTvCatalogV1
                     if ((int)$existing['tv_id']!==$tvId || $existing['snapshot_sha256']!==hash('sha256',$snapshot)) {
                         throw new DomainException('legacy_changed_after_migration_requires_review');
                     }
-                    $this->pdo->commit(); continue;
                 }
                 $profile = json_decode($old['profile_json'],true,512,JSON_THROW_ON_ERROR);
                 $imported = []; $originKnown = false;
@@ -503,28 +504,39 @@ final class LocalTvCatalogV1
                 }
                 // A known enrichment receipt proves only its changed fields.
                 // Untouched manual fields stay protected even when another field was imported.
-                $cursor=$old['profile_sha256'];$revision=(int)$old['revision'];$visited=[];
+                $cursor=$old['profile_sha256'];$revision=(int)$old['revision'];$visited=[];$reviewedCover=false;
                 while($revision>1){
                     $receipts=[];
                     foreach($sources as $s){
                         if(!in_array($s['namespace'],['profile_sync:retained_tv_v1','profile_enrichment:legacy_saved_v1'],true))continue;
                         $receipt=json_decode($s['source_json'],true,512,JSON_THROW_ON_ERROR);
-                        if(($receipt['canonical_hotel_id']??null)===(int)$oldId
+                        $via=$s['namespace']==='profile_sync:retained_tv_v1'?'profile_sync_imported_v1':'profile_fill_missing_v1';
+                        if($s['acquired_via']===$via && $s['external_key']===($oldId.':'.$revision)
+                            && ($receipt['canonical_hotel_id']??null)===(int)$oldId
                             &&($receipt['accepted_local_hotel_id']??null)===$tvId
                             &&($receipt['result_profile_sha256']??null)===$cursor
                             &&($receipt['result_revision']??null)===$revision)$receipts[]=$receipt;
                     }
                     if(count($receipts)!==1||isset($visited[$cursor]))break;
                     $visited[$cursor]=true;$receipt=$receipts[0];
+                    if (array_key_exists('cover_review',$receipt)) $reviewedCover=true;
                     foreach(($receipt['fields_updated']??$receipt['fields_filled']??[])as $field){
                         if(is_string($field))self::setPath($imported,$field,self::pathValue($profile,$field));
                     }
                     $cursor=$receipt['previous_profile_sha256']??'';$revision--;
                 }
                 $manual = json_decode($target['manual_json'],true,512,JSON_THROW_ON_ERROR); $held = [];
+                if ($existing) {
+                    // Report pre-fix links without overwriting subsequent manual edits.
+                    if ($reviewedCover && (!array_key_exists('images',$manual) || !array_key_exists('primaryImage',$manual))) {
+                        throw new DomainException('legacy_reviewed_media_unprotected');
+                    }
+                    $this->pdo->commit(); continue;
+                }
                 foreach (self::leaves($profile) as $field=>$value) {
                     if (in_array(explode('.',$field)[0],['id','catalog','revision','detailsAvailable','detailsFetchedAt'],true)) continue;
-                    if (!$originKnown || self::json($value)!==self::json(self::pathValue($imported,$field))) {
+                    $reviewedMedia=$reviewedCover && in_array($field,['primaryImage','images'],true);
+                    if ($reviewedMedia || !$originKnown || self::json($value)!==self::json(self::pathValue($imported,$field))) {
                         if (array_key_exists($field,$manual) && self::json($manual[$field])!==self::json($value)) {
                             throw new DomainException('conflicting_legacy_field:' . $field);
                         }
@@ -603,7 +615,7 @@ final class LocalTvCatalogV1
         }
         $cutoff=(new DateTimeImmutable($now,new DateTimeZone('UTC')))->modify('-'.$freshDays.' days')->format('Y-m-d H:i:s');
         $q=$this->pdo->prepare("SELECT id,state,source_fetched_at FROM local_tv_hotels
-            WHERE state<>'generic' AND (next_attempt_at IS NULL OR next_attempt_at<=?) AND (state<>'ready' OR source_fetched_at<?)
+            WHERE state NOT IN ('generic','excluded') AND (next_attempt_at IS NULL OR next_attempt_at<=?) AND (state<>'ready' OR source_fetched_at<?)
             ORDER BY CASE WHEN state='ready' THEN 1 ELSE 0 END,pending_since,id LIMIT $limit");
         $q->execute([$now,$cutoff]); $pending=$q->fetchAll(PDO::FETCH_ASSOC);
         $report=['selected'=>count($pending),'filled'=>0,'retainedSource'=>0,'fetchedSource'=>0,'httpRequests'=>0,
@@ -693,6 +705,12 @@ final class LocalTvCatalogV1
                 'description','primaryImage','images','photoDetails','hotelInformation','descriptionSections',
                 'coordinates','address','place','build','repair','square']));
             $profile['images']=v2_hotel_detail_images(['images'=>$profile['images']??[]],null);
+            if (isset($profile['photoDetails'])) {
+                // Captions must refer to the effective gallery, including a reviewed override.
+                $visible=array_fill_keys($profile['images'],true);
+                $profile['photoDetails']=array_values(array_filter((array)$profile['photoDetails'],
+                    static fn($photo)=>is_string($photo['url']??null) && isset($visible[$photo['url']])));
+            }
             $primary=v2_hotel_detail_https_url($profile['primaryImage']??null);
             $profile['primaryImage']=$primary!==null&&!v2_hotel_detail_is_regional_placeholder_url($primary)?$primary:($profile['images'][0]??null);
             $profile += ['id'=>(int)$r['id'],'catalog'=>'local-tv','revision'=>(int)$r['revision'],

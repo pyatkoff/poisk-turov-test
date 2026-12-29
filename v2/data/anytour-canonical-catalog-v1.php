@@ -116,14 +116,19 @@ final class AnyTourCanonicalCatalog
 
     private function sourceBatch(array $ids): array
     {
-        $items = $missing = [];
+        $items = $missing = $regionalPrimaries = [];
         foreach (array_chunk($ids, HOTEL_PRESENTATION_READ_LIMIT) as $chunk) {
-            $part = hotel_presentation_read_many($this->pdo, $chunk);
+            $part = hotel_presentation_read_many($this->pdo, $chunk, $regionalPrimaries);
             array_push($items, ...$part['items']);
             array_push($missing, ...$part['missingIds']);
         }
         $batch = ['namespace' => self::LEGACY_NAMESPACE, 'requestedIds' => $ids,
             'items' => $items, 'missingIds' => $missing];
+        // Bind hidden cover changes to the plan without changing ordinary batch hashes.
+        if ($regionalPrimaries) {
+            ksort($regionalPrimaries, SORT_NUMERIC);
+            $batch['regionalPrimaries'] = $regionalPrimaries;
+        }
         return [$batch, hash('sha256', self::json($batch))];
     }
 
@@ -259,6 +264,14 @@ final class AnyTourCanonicalCatalog
                     $id = (int)$existing['anytour_hotel_id'];
                     $profileHash = $existing['profile_sha256'];
                     $revision = (int)$existing['revision']; $active = (int)$existing['is_active'];
+                    // Historical seeds included a regional URL now hidden by the saved DTO.
+                    // Preserve the revision chain only if the same stored URL recreates the exact old hash.
+                    if (isset($batch['regionalPrimaries'][$key]) && $existing['source_sha256'] !== $sourceHash) {
+                        $prior = self::json(array_replace($source, ['primaryImage' => $batch['regionalPrimaries'][$key]]));
+                        if (hash_equals($existing['source_sha256'], hash('sha256', $prior))) {
+                            $sourceHash = $existing['source_sha256'];
+                        }
+                    }
                     if ($existing['source_sha256'] !== $sourceHash) {
                         // Source refresh never modifies an existing canonical profile, even blank fields.
                         $refresh->execute([$sourceJson, $sourceHash, $key, $id]); $changed++;
@@ -349,7 +362,7 @@ final class AnyTourCanonicalCatalog
         $images = is_array($profile['images'] ?? null) ? $profile['images'] : [];
         $filtered = v2_hotel_detail_images(['images' => $images], null);
         if (array_key_exists('images', $profile)) $profile['images'] = $filtered;
-        if (isset($profile['primaryImage'])) {
+        if (array_key_exists('primaryImage', $profile)) {
             $primary = v2_hotel_detail_https_url($profile['primaryImage']);
             $profile['primaryImage'] = $primary !== null && !v2_hotel_detail_is_regional_placeholder_url($primary)
                 ? $primary : ($filtered[0] ?? null);

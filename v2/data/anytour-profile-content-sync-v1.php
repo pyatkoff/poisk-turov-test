@@ -89,9 +89,17 @@ trait AnyTourProfileContentSyncV1
             $via = $r['namespace'] === self::SYNC_NAMESPACE ? self::SYNC_ACQUIRED_VIA : self::PROVENANCE_ACQUIRED_VIA;
             if ($r['acquired_via'] !== $via) throw new DomainException('SYNC_PROVENANCE_KIND');
             $p = self::syncJson($r);
-            if (($p['canonical_hotel_id'] ?? null) !== $own || ($p['accepted_local_hotel_id'] ?? null) !== $local
+            if ((int)$r['anytour_hotel_id'] !== $own || !is_int($p['result_revision'] ?? null)
+                || $r['external_key'] !== ($own . ':' . $p['result_revision'])
+                || ($p['canonical_hotel_id'] ?? null) !== $own || ($p['accepted_local_hotel_id'] ?? null) !== $local
                 || !is_string($p['result_profile_sha256'] ?? null) || !is_string($p['previous_profile_sha256'] ?? null)) {
                 throw new DomainException('SYNC_PROVENANCE_IDENTITY');
+            }
+            $updates = $r['namespace'] === self::SYNC_NAMESPACE || ($p['cover_review']['replaceRegional'] ?? false) === true;
+            $fields = $p[$updates ? 'fields_updated' : 'fields_filled'] ?? null;
+            if (($p['schema_version'] ?? null) !== 1 || !is_array($fields) || !array_is_list($fields) || !$fields
+                || count(array_filter($fields, 'is_string')) !== count($fields)) {
+                throw new DomainException('SYNC_PROVENANCE_KIND');
             }
             $byResult[$p['result_profile_sha256']][] = [$p, $r['source_sha256']];
         }

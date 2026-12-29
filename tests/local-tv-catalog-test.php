@@ -283,11 +283,70 @@ foreach ([920003,920004] as $protectedId) {
 }
 $emptyResult=array_replace($observed,['id'=>920005]);
 $c->discover([$emptyResult],'user_search',$oldTime);
-foreach ([['name'=>' '],['country'=>null],['region'=>['id'=>41,'name'=>'Resort','countryId'=>9]],
+foreach ([['name'=>' '],['name'=>'&nbsp;'],['country'=>['id'=>4,'name'=>'&#8239;']],
+    ['country'=>null],['region'=>['id'=>41,'name'=>'Resort','countryId'=>9]],
     ['region'=>null,'subRegion'=>['id'=>410,'name'=>'District']]] as $invalid) {
     $c->discover([array_replace($emptyResult,$invalid)],'user_search',$now);
 }
 local_same($discoveryRow(920005)['discovery_json'],'[]','Older, blank and inconsistent observations rejected');
+$c->discover([$emptyResult],'user_search',$now);
+local_same($c->read([920005])['items'][0]['name'],$observed['name'],'Empty entities never block later identification');
+
+// Exclusion remains authoritative even if a stale worker already selected the row.
+$prior=$discoveryRow(920004);
+$c->fail(920004,'delayed failure',$now);
+local_same($discoveryRow(920004),$prior,'Failed refresh never requeues an excluded hotel');
+local_bad(static fn()=>$c->saveSource(920004,local_card(920004),$now),'Late payload cannot re-enable an excluded hotel');
+local_same($discoveryRow(920004),$prior,'Excluded hotel remains unchanged');
+
+// HC-1 covers can be filled from blank or replace a regional placeholder. Both
+// must survive a later text-only revision, migration and the next retained card.
+foreach ([false,true] as $replace) {
+    $tv=$replace?930002:930001; $own=$replace?602:601;
+    $c->discover([['id'=>$tv]],'user_search',$oldTime);
+    if ($replace) $c->saveSource($tv,local_card($tv),$oldTime);
+    $seed=['id'=>$tv,'name'=>'Reviewed fixture '.$tv,'primaryImage'=>$replace?'https://static.tourvisor.ru/hotel_pics/reg-400/40.jpg':null,'images'=>[]];
+    $json=LocalTvCatalogV1::json($seed);
+    $insertSource->execute([$own,'legacy_catalog',(string)$tv,'saved_catalog',$json,hash('sha256',$json),$oldTime,$oldTime]);
+    $profile=AnyTourCanonicalCatalog::initialProfile($seed);
+    $cover="https://fixture.example.test/$tv/reviewed.jpg";
+    foreach ([2,3] as $rev) {
+        $before=hash('sha256',LocalTvCatalogV1::json($profile));
+        if ($rev===2) {
+            $profile['primaryImage']=$cover; $profile['images']=[$cover];
+            $ns='profile_enrichment:legacy_saved_v1'; $via='profile_fill_missing_v1';
+            $proof=['cover_review'=>['replaceRegional'=>$replace],($replace?'fields_updated':'fields_filled')=>['images','primaryImage']];
+        } else {
+            $profile['description']='Imported text';
+            $ns='profile_sync:retained_tv_v1'; $via='profile_sync_imported_v1';
+            $proof=['fields_updated'=>['description']];
+        }
+        $bytes=LocalTvCatalogV1::json($profile);
+        $json=LocalTvCatalogV1::json($proof+['schema_version'=>1,'canonical_hotel_id'=>$own,'accepted_local_hotel_id'=>$tv,
+            'previous_profile_sha256'=>$before,'result_profile_sha256'=>hash('sha256',$bytes),'result_revision'=>$rev]);
+        $insertSource->execute([$own,$ns,"$own:$rev",$via,$json,hash('sha256',$json),$oldTime,$oldTime]);
+    }
+    $insertOld->execute([$own,$bytes,hash('sha256',$bytes),3,1]);
+    local_same($c->migrateLinks($now)['transferred'],1,'Reviewed link migrated');
+    $migrated=$c->read([$own],true)['items'][0];
+    local_same([$migrated['primaryImage'],$migrated['images']],[$cover,[$cover]],'Review overrides pre-existing supplier gallery');
+    $raw=LocalTvCatalogV1::json(local_card($tv));
+    $cacheInsert->execute([$tv,$raw,hash('sha256',$raw),$now]);
+    local_same($c->dailyRetained(3000)['httpRequests'],0,'Review survives offline refresh');
+    $after=$c->read([$tv])['items'][0];
+    local_same([$after['primaryImage'],$after['images']],[$cover,[$cover]],'Reviewed pair survives newer gallery');
+    local_same($after['photoDetails'],[],'No captions or URLs from displaced photos');
+    local_same($after['description'],'Описание отеля','Unreviewed text can still update');
+    local_same($discoveryRow($tv)['source_json'],$raw,'Complete supplier facts retained privately');
+    $c->migrateLinks($now);
+    local_same($c->read([$tv])['items'][0],$after,'Repeat migration leaves reviewed content and revision unchanged');
+    if ($replace) {
+        $pdo->exec("UPDATE local_tv_hotels SET manual_json='{}' WHERE id=$tv");
+        $unprotected=$discoveryRow($tv);
+        local_same($c->migrateLinks($now)['issues'][$own],'legacy_reviewed_media_unprotected','Detect pre-fix link without protection');
+        local_same($discoveryRow($tv),$unprotected,'Old link requires explicit review before repair');
+    }
+}
 
 // Additional actual DB/API snapshots match the fictional LIVE fixture's old501 -> TV101.
 if(getenv('LOCAL_TV_TEST_EXPORT')){
@@ -317,6 +376,12 @@ try {
     };
     [$status,$body,$headers]=$request('tourvisorHotelIds[]=700001');local_same($status,200,'Real content HTTP read succeeds');
     local_same($body['items'][0],$c->read([700001])['items'][0],'SQL and API projection parity');
+    [$status,$reviewedBody]=$request('oldLocalHotelIds[]=601');
+    local_same($status,200,'Reviewed profile can be read via its existing local link');
+    $publicCover=$reviewedBody['items'][0];
+    local_same([$publicCover['primaryImage'],$publicCover['images'],$publicCover['photoDetails']],
+        ['https://fixture.example.test/930001/reviewed.jpg',['https://fixture.example.test/930001/reviewed.jpg'],[]],
+        'HTTP presents only reviewed media after retained refresh');
     [$status,$genericBody]=$request('tourvisorHotelIds[]=900002');local_same($status,200,'Generic product HTTP read succeeds');
     local_same($genericBody['items'][0],$retainedGeneric,'Generic product SQL and API projection parity');
     local_need(str_contains($headers,'no-store'),'Reopening must reread current content without paid search');

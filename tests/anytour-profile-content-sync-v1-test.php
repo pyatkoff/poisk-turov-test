@@ -147,6 +147,19 @@ $fresh['images']=['https://img.example/other.jpg'];
 $fresh['common']['description']='New independent text';
 $saveRaw($fresh,'2026-09-25 11:00:00');
 $mixed=$scopeFor($reviewed,9006,['description','images','primaryImage']);
+$db->exec("UPDATE anytour_hotel_sources SET external_key='99:42' WHERE id=$receiptId");
+$blocked=$engine->plan(1,$through,$mixed,true);
+sync_need($blocked['selected']===[] && $blocked['held'][$reviewed]['profile']==='SYNC_PROVENANCE_IDENTITY','wrong-receipt-key-held');
+$db->exec("UPDATE anytour_hotel_sources SET external_key='$reviewed:2' WHERE id=$receiptId");
+$replaceReceipt=$db->prepare('UPDATE anytour_hotel_sources SET source_json=?,source_sha256=? WHERE id=?');
+foreach (['schema_version','fields_filled'] as $required) {
+    $broken=$receipt; unset($broken[$required]);
+    $badJson=AnyTourProfileEnrichmentV1::json($broken);
+    $replaceReceipt->execute([$badJson,hash('sha256',$badJson),$receiptId]);
+    $blocked=$engine->plan(1,$through,$mixed,true);
+    sync_need($blocked['selected']===[] && $blocked['held'][$reviewed]['profile']==='SYNC_PROVENANCE_KIND','incomplete-receipt-held-'.$required);
+}
+$replaceReceipt->execute([$json,hash('sha256',$json),$receiptId]);
 $plan=$engine->plan(1,$through,$mixed,true);
 sync_need($plan['selected'][0]['patch']===['description'=>'New independent text'],'reviewed-pair-protected');
 $engine->apply('sync-after-review',1,$through,$plan['planSha256'],$mixed,true);
