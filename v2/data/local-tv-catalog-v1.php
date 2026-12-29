@@ -440,6 +440,17 @@ final class LocalTvCatalogV1
         return $this->persistSource($id,$payload,$fetchedAt,$guard);
     }
 
+    /** Reconstruct the initial database projection for a read-only integrity check.
+     * Only valid for an originally empty source slot, before any subsequent refresh.
+     */
+    public static function initialSourceValues(int $id, array $payload): array
+    {
+        if (array_is_list($payload)) throw new DomainException('source_identity_or_empty_response');
+        $normalized=self::normalize($payload,self::tvId($id));
+        return ['content_json'=>self::json(self::merge([],$normalized['content'])),
+            'source_absent_json'=>self::json($normalized['absent'])];
+    }
+
     private function verifyLockedSource(callable $guard, array $before, ?array $updated): void
     {
         $expected=$updated ?? $before;

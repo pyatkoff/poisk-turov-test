@@ -701,6 +701,10 @@ $result=$c->saveVerifiedSource(970001,$retained,$now,$verify);
 local_same([$calls,$result['changed'],$result['revision']],[['pending','ready'],true,3],'One admitted import and one revision');
 $verified=$discoveryRow(970001);
 $raw=LocalTvCatalogV1::json($retained);
+$projection=LocalTvCatalogV1::initialSourceValues(970001,$retained);
+local_same($projection,['content_json'=>$verified['content_json'],'source_absent_json'=>$verified['source_absent_json']],
+    'A fresh verified row can be reconstructed without a write');
+local_bad(static fn()=>LocalTvCatalogV1::initialSourceValues(970001,[$retained]),'The projection also requires one object');
 local_same([$verified['source_json'],$verified['source_sha256'],$verified['source_fetched_at'],$verified['manual_json']],
     [$raw,hash('sha256',$raw),$now,$pending['manual_json']],'Keep original source, acquisition time and exact manual JSON');
 $view=$c->read([970001])['items'][0];
