@@ -89,9 +89,17 @@ trait AnyTourProfileContentSyncV1
             $via = $r['namespace'] === self::SYNC_NAMESPACE ? self::SYNC_ACQUIRED_VIA : self::PROVENANCE_ACQUIRED_VIA;
             if ($r['acquired_via'] !== $via) throw new DomainException('SYNC_PROVENANCE_KIND');
             $p = self::syncJson($r);
-            if (($p['canonical_hotel_id'] ?? null) !== $own || ($p['accepted_local_hotel_id'] ?? null) !== $local
+            if ((int)$r['anytour_hotel_id'] !== $own || !is_int($p['result_revision'] ?? null)
+                || $r['external_key'] !== ($own . ':' . $p['result_revision'])
+                || ($p['canonical_hotel_id'] ?? null) !== $own || ($p['accepted_local_hotel_id'] ?? null) !== $local
                 || !is_string($p['result_profile_sha256'] ?? null) || !is_string($p['previous_profile_sha256'] ?? null)) {
                 throw new DomainException('SYNC_PROVENANCE_IDENTITY');
+            }
+            $updates = $r['namespace'] === self::SYNC_NAMESPACE || ($p['cover_review']['replaceRegional'] ?? false) === true;
+            $fields = $p[$updates ? 'fields_updated' : 'fields_filled'] ?? null;
+            if (($p['schema_version'] ?? null) !== 1 || !is_array($fields) || !array_is_list($fields) || !$fields
+                || count(array_filter($fields, 'is_string')) !== count($fields)) {
+                throw new DomainException('SYNC_PROVENANCE_KIND');
             }
             $byResult[$p['result_profile_sha256']][] = [$p, $r['source_sha256']];
         }
@@ -101,6 +109,9 @@ trait AnyTourProfileContentSyncV1
             if (($p['result_revision'] ?? null) !== $revision || $revision <= 1) throw new DomainException('SYNC_PROVENANCE_REVISION');
             $stamp = self::syncTime($p['details_fetched_at'] ?? null);
             if ($stamp !== null && ($time === null || $stamp > $time)) $time = $stamp;
+            // HC-1 reviewed the pair together. Follow the actual revision chain,
+            // including any later text-only syncs, never unrelated source rows.
+            if (array_key_exists('cover_review', $p)) $proof['reviewedCover'] = true;
             $proof['receipts'][] = $sha; $cursor = $p['previous_profile_sha256']; --$revision;
         }
         if (!in_array($cursor, $baseHashes, true) || $revision !== 1) throw new DomainException('SYNC_UNPROVEN_OR_MANUAL_PROFILE');
@@ -181,6 +192,10 @@ trait AnyTourProfileContentSyncV1
                 $source = self::syncFacts($saved[$local], $details[$local] ?? [], $local, $proof['notBefore'], $through);
                 $patch = []; $retained = [];
                 foreach ($scope[$own]['fields'] as $field) {
+                    if (isset($proof['reviewedCover']) && in_array($field, ['primaryImage','images'], true)) {
+                        $retained[$field] = 'reviewed_cover_preserved';
+                        continue;
+                    }
                     if (isset($source['held'][$field])) { $retained[$field] = $source['held'][$field]; continue; }
                     $value = $source['facts'][$field] ?? null;
                     if (!self::syncPresent($value)) { $retained[$field] = 'source_missing_preserved'; continue; }

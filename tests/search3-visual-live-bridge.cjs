@@ -75,7 +75,7 @@ function modalViewportRegressions(){
 }
 function approvedPriceOriginRegressions(){
  const app=source('visual-search/app.js'),a=app.indexOf('function quotePriceChangeHTML('),b=app.indexOf('function chosenStayHTML(',a);
- assert(a>0&&b>a);const code=app.slice(a,b),box=new JSDOM('',{runScripts:'outside-only'}),win=box.window;
+ assert(a>0&&b>a);const code=app.slice(app.indexOf('function tourvisorFlightUncertain('),app.indexOf('function cardFlightStatus('))+app.slice(a,b),box=new JSDOM('',{runScripts:'outside-only'}),win=box.window;
  win.eval(`const data={amount:v=>typeof v==='number'&&Number.isFinite(v)&&v>0?v:null};const money=v=>String(v);const flightPairFor=o=>o.flightChoiceId===0?o.variants?.[0]:null;${code}\nwindow.priceOrigin=quotePriceChangeHTML;window.applicationBreakdown=applicationPriceBreakdownHTML;window.estimateBreakdown=anexEstimateBreakdownHTML;`);
  const offer={quoteListingTotal:186400,tour:{price:195400},total:196700,flightChoiceId:0,variants:[{}]},render=(extra={},checked)=>checked===undefined?win.priceOrigin({...offer,...extra}):win.priceOrigin({...offer,...extra},false,checked);
  const both=render();for(const n of [186400,195400,196700])assert(both.includes(n));assert.match(both,/Цена с выбранным перелётом/);
@@ -85,7 +85,11 @@ function approvedPriceOriginRegressions(){
  const footer=extra=>win.priceOrigin({...offer,...extra},true,undefined,true);
  assert.match(both,/Этот тур в поиске 186400 → после проверки 195400/);
  assert.match(both,/С выбранной парой 196700/);
- assert.match(footer({}),/На 10300 дороже · Этот тур в поиске 186400 · После проверки 195400/);
+ assert.match(footer({}),/Этот тур в поиске 186400 · После проверки 195400/);
+ assert.doesNotMatch(footer({}),/10300|дороже|дешевле/,'a reprice and a flight change are not a single surcharge');
+ const checkedRuble=footer({quoteListingTotal:100348,tour:{price:100349},total:100349});
+ assert.match(checkedRuble,/Этот тур в поиске 100348/);
+ assert.doesNotMatch(checkedRuble,/дороже|дешевле|доплат|[+]1\b/,'a checked price change is not a flight surcharge');
  assert.match(footer({total:186400}),/После проверки 195400/);
  assert.doesNotMatch(footer({total:186400}),/На 0/);
  const noCheckedPrice={tour:null,total:186400};
@@ -99,15 +103,19 @@ function approvedPriceOriginRegressions(){
   win.document.body.innerHTML=win.applicationBreakdown(current);
   return Object.fromEntries([...win.document.querySelectorAll('[data-price-part]')].map(row=>[row.dataset.pricePart,row.querySelector('dd').textContent]));
  };
- assert.deepEqual(composition({}),{tour:'186400',operator:'+9000',flight:'+1300',total:'196700'});
+ assert.deepEqual(composition({}),{tour:'186400',operator:'195400',flight:'+1300',total:'196700'});
  assert.deepEqual(composition({quoteListingTotal:169500,tour:{price:169500},total:170800,variants:[{price:170800,fuelCharge:2500}]}),
   {tour:'169500',flight:'+1300',total:'170800'},'a reported fuel charge is not added to a selected pair total');
  assert.deepEqual(composition({tour:{price:184400},total:186400,variants:[{price:186400}]}),
-  {tour:'186400',operator:'−2000',flight:'+2000',total:'186400'},'offsetting changes remain distinct');
+  {tour:'186400',operator:'184400',flight:'+2000',total:'186400'},'offsetting changes remain distinct');
  assert.deepEqual(composition({total:185400,variants:[{price:185400}]}),
-  {tour:'186400',operator:'+9000',flight:'−10000',total:'185400'});
+  {tour:'186400',operator:'195400',flight:'−10000',total:'185400'});
  assert.equal(composition({total:195400,variants:[{price:195400}]}).flight,'Без доплаты');
- assert.deepEqual(composition({flightChoiceId:null,total:195400}),{tour:'186400',operator:'+9000',total:'195400'});
+ assert.deepEqual(composition({flightChoiceId:null,total:195400}),{tour:'186400',total:'195400'});
+ assert.doesNotMatch(win.document.body.textContent,/доплат|[+−]|дороже|дешевле/,'unexplained repricing shows the two actual totals');
+ win.AnyTourFlightPickerUIV1={priceDifferenceAvailable:()=>false};
+ assert.deepEqual(composition({}),{tour:'186400',operator:'195400',flight:'Тариф уточняется',total:'196700'});
+ delete win.AnyTourFlightPickerUIV1;
  for(const missing of [{tour:null},{quoteListingTotal:null},{variants:[{}]},{variants:[{price:150000}]},
   {pricePending:true},{priceAcceptancePending:true},{loading:true},{quoteError:'unavailable'},{tour:{price:195400,currency:'USD'}}]){
   assert.deepEqual(composition(missing),{},'unknown price components must not be inferred');
@@ -128,7 +136,7 @@ function approvedPriceOriginRegressions(){
 approvedPriceOriginRegressions();
 modalViewportRegressions();
 function searchDeliveryPresentationRegressions(){
- const app=source('visual-search/app.js'),start=app.indexOf('function renderSearchStatus(items,total){'),end=app.indexOf('\nfunction prepareSearchRun(',start);
+ const app=source('visual-search/app.js'),start=app.indexOf('function profileCheckControl(r,count){'),end=app.indexOf('\nfunction prepareSearchRun(',start);
  assert(start>0&&end>start,'one current search status owner');
  const rootsStart=app.indexOf('const generatedRootBindings='),rootsEnd=app.indexOf('function appendGeneratedRoots(',rootsStart);
  assert(rootsStart>0&&rootsEnd>rootsStart,'one generated root painter');
@@ -308,7 +316,15 @@ async function terminalAnexExpansionRegressions(){
   win.fetch=async(url,options={})=>{assert(!/lead|booking/.test(String(url)),'no real lead transport');const value=await t.json(url,options);return new Response(JSON.stringify(value),{status:value.ok===false?502:200,headers:{'Content-Type':'application/json'}});};
   for(const file of scripts){let code=source(file);if(file==='visual-search/app.js'){const marker='async function restoreURLHotel(){';assert.equal(code.split(marker).length,2);code=code.replace(marker,'window.__expansion=()=>({offer:selectedOffer,type:modalType});\n'+marker);}win.eval(code);}
   const until=async fn=>{for(let i=0;i<100;i++){if(fn())return;await new Promise(resolve=>setTimeout(resolve,30));}throw Error('ANEX expansion timeout '+outcome+'/'+width);};
-  let key;const open=()=>{tap('[data-action="all-offers"][data-id="501"]');const button=get('#modal-body [data-action="offer"][data-key^="anex%3A"]');assert(button);key=button.dataset.key;button.click();};
+  let key;const open=()=>{
+   tap('[data-action="all-offers"][data-id="501"]');
+   // The nine cheaper TV rows now precede the ANEX minimum, even across pages.
+   const selector='#modal-body [data-action="offer"][data-key^="anex%3A"]';
+   assert.equal(get(selector),null);const before=t.calls.length;
+   tap('#modal-body [data-action="group-more"]');
+   assert.equal(t.calls.length,before,'revealing the next prices is local');
+   const button=get(selector);assert(button);key=button.dataset.key;button.click();
+  };
   const expansions=()=>t.calls.filter(c=>c.action==='expand').length;
   try{
    await until(()=>!get('.search-submit').disabled);tap('.search-submit');await until(()=>get('[data-action="all-offers"][data-id="501"]')&&get('#search-status').hidden);open();
@@ -1177,7 +1193,8 @@ async function pickerRetainedDraftRegressions(){
  assert(q('.hotel-room-card[data-room="STANDARD SEA VIEW"]')&&(q('.hotel-room-card[data-room="STANDARD SEA VIEW"]').tagName!=='DETAILS'||q('.hotel-room-card[data-room="STANDARD SEA VIEW"]').open));
  if(roomExpandable)assert.equal(d.activeElement,q('.hotel-room-card[data-room="STANDARD SEA VIEW"]>summary'));else assert(q('.hotel-room-card[data-room="STANDARD SEA VIEW"] [data-action="select-hotel-offer"][data-key="tourvisor%3Avisual-tv-101"]'),'flat room retains the same exact action without an expand step');
  const mealChoice=q('#hotel-room-meal');assert(mealChoice,'late different meal creates the existing meal filter');
- mealChoice.value='Завтраки';mealChoice.dispatchEvent(new w.Event('change',{bubbles:true}));assert.equal(q('#hotel-room-count').textContent,'Номера: 1 · Туры: 1');
+ mealChoice.value='Завтраки';mealChoice.dispatchEvent(new w.Event('change',{bubbles:true}));assert.equal(q('#hotel-room-count').textContent,'1 тур');
+ assert.equal(d.querySelectorAll('#modal-body .hotel-room-card').length,1,'breakfast narrows the late inventory to one room');
 
  assert.match(q('#hotel-detail-offers').dataset.key,/^andromeda%3A/);click('#hotel-detail-offers');assert.match(q('#modal-body').textContent,/SAMO STANDARD/);
  assert.equal(starts(),beforeHotelSearch+1);click('[data-action="close-modal"]');await settle();

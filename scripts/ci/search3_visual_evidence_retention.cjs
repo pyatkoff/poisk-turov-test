@@ -9,7 +9,7 @@ function fitsWithoutPngRecompression(directory) {
   .filter(entry=>entry.isFile())
   .map(entry=>fs.statSync(path.join(entry.parentPath,entry.name)).size)
   .sort((a,b)=>b-a);
- const parts=[0,0,0,0,0];
+ const parts=Array(6).fill(0);
  // Mirror the packer's largest-first allocation with 1 MiB per part left
  // for the later receipt, manifests and calendar archive.
  for(const size of sizes){

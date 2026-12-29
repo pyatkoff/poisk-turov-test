@@ -7,6 +7,7 @@ const appSource=fs.readFileSync(__dirname+'/../v2/visual-search/app.js','utf8');
 const panelSource=fs.readFileSync(__dirname+'/../v2/visual-search/filter-panel-v1.js','utf8');
 let source=appSource+'\n'+panelSource;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const {mealFilterLabel,mealFieldText}=vm.runInNewContext(appSource.slice(appSource.indexOf('const mealLabel='),appSource.indexOf('const matchesMeal='))+'({mealFilterLabel,mealFieldText})',{data:{}});
 const declarationCache=new Map();
 function functions(source,names){let declarations=declarationCache.get(source);if(!declarations){const selected=[];function walk(node){if(!node||typeof node!=='object')return;if(node.type==='FunctionDeclaration'&&node.id?.name)selected.push(node);for(const value of Object.values(node))if(Array.isArray(value))value.forEach(walk);else if(value&&typeof value==='object')walk(value);}walk(acorn.parse(source,{ecmaVersion:'latest'}));declarations=selected;declarationCache.set(source,declarations);}return declarations.filter(n=>names.includes(n.id.name)).map(n=>source.slice(n.start,n.end)).join('\n');}
 function context(c){
@@ -182,7 +183,7 @@ console.log(`PASS filter/destination presentation: ${actual.length} original DOM
 }
 {
  const c=environment('<div id="host">'+['','AI','BB'].map(value=>'<label class="meal-option"><input value="'+value+'"><span class="meal-hotel-count">99</span></label>').join('')+'<p id="meal-no-match"></p><p id="meal-selection-status"></p><strong id="meal-result-preview"></strong></div>');let current={filters:{meals:['AI']}},selectedCount=7,scalarCalls=0;
- Object.assign(c,{mealDraft:['AI'],state:{search:{}},responseFor:()=>({phase:'complete'}),mealPreviewModel:()=>current,countFacetOptions:(model,group,values,selectedInventory)=>{selectedInventory.count=selectedCount;return new Map(values.map(value=>[value,value==='AI'?3:0]));},countMatchingHotels:model=>{scalarCalls++;return model.filters.meals.length?5:9;},hotelCountText:n=>n+' отелей'});
+ Object.assign(c,{mealFilterLabel,mealDraft:['AI'],state:{search:{}},responseFor:()=>({phase:'complete'}),mealPreviewModel:()=>current,countFacetOptions:(model,group,values,selectedInventory)=>{selectedInventory.count=selectedCount;return new Map(values.map(value=>[value,value==='AI'?3:0]));},countMatchingHotels:model=>{scalarCalls++;return model.filters.meals.length?5:9;},hotelCountText:n=>n+' отелей'});
  context(c);vm.runInContext(functions(source,['updateMealCounts','updateMealPicker']),c);assert.equal(c.updateMealCounts(),7,'meal inventory exposes selected-model count');
  assert.deepEqual(c.$$('.meal-hotel-count').map(span=>span.textContent),['9','3','0'],'any/known/unavailable meal counts');
  c.updateMealPicker(selectedCount);assert.equal(scalarCalls,1,'same-call picker consumes the selected inventory; only any-meal count stays scalar');assert.equal(c.$('#meal-result-preview').textContent,'7 отелей · по загруженной выдаче');
@@ -196,7 +197,7 @@ console.log(`PASS filter/destination presentation: ${actual.length} original DOM
 {
  const labels={AI:'Всё включено',UAI:'Ультра всё включено',BB:'Завтраки',HB:'Полупансион',FB:'Полный пансион',RO:'Без питания'};
  const c=environment('<dialog id="modal"><div id="modal-body"></div><div id="modal-footer"></div></dialog>');
- Object.assign(c,{mealNames:Object.fromEntries(Object.values(labels).map(label=>[label,label])),
+ Object.assign(c,{mealFilterLabel,mealNames:Object.fromEntries(Object.values(labels).map(label=>[label,label])),
   pickerFilters:()=>({meals:['Завтраки']}),boundedHistoryStrings:()=>null,boundedHistoryText:()=>'',mealPreviewModel:()=>null,
   compareMealLabels:(a,b)=>a.localeCompare(b,'ru'),showModal:(_type,_title,_kicker,body)=>{c.$('#modal-body').innerHTML=body;}});
  context(c);vm.runInContext(functions(source,['openMeals','updateMealCounts','updateMealPicker']),c);
@@ -212,6 +213,15 @@ console.log(`PASS filter/destination presentation: ${actual.length} original DOM
  assert.deepEqual(matches('неизвестный код'),[]);assert.equal(c.$('#meal-no-match').hidden,false);
  assert.equal(matches('').length,6);assert.equal(c.$('#meal-no-match').hidden,true);
  assert.deepEqual(c.$$('.meal-option input:checked').map(input=>input.value),['Завтраки'],'search preserves the active selection');
+ c.mealNames['On Request']='On Request';
+ c.pickerFilters=()=>({meals:['On Request']});
+ c.openMeals();
+ assert.deepEqual(matches('уточняется'),['On Request'],'search matches the visible Russian meal label');
+ assert.equal(c.$('.meal-option input:checked').value,'On Request');
+ assert.equal(c.$('#meal-selection-status').textContent,'Питание уточняется');
+ assert.doesNotMatch(c.$('#modal').textContent,/on request/i);
+ assert.equal(mealFieldText(['On Request']),'Уточняется');
+ assert.equal(mealFieldText(['Завтраки','Upon Request']),'Завтраки · Upon Request');
  c.dom.window.close();
 }
 {
@@ -223,7 +233,7 @@ console.log(`PASS filter/destination presentation: ${actual.length} original DOM
  const c=environment('<div id="host"></div>'),model={filters:{stars:[4]}};
  Object.assign(c,{hotels:[{country:'4',stars:2},{country:'4',stars:3}],state:{search:{country:'4'}},countFacetOptions:(model,group,values)=>new Map(values.map(value=>[value,value===2?5:0]))});
  context(c);vm.runInContext(functions(source,['filterStarOptions','filterStarButtons']),c);c.$('#host').innerHTML=c.filterStarButtons(model);
- assert.deepEqual(c.$$('button').map(button=>[button.dataset.value,button.getAttribute('aria-pressed'),button.querySelector('small')?.textContent||'']),[['0','false',''],['3','false','0'],['4','true','0'],['5','false','0']],'selected unavailable star stays visible');
+ assert.deepEqual(c.$$('button').map(button=>[button.dataset.value,button.getAttribute('aria-pressed'),button.querySelector('small')?.textContent||'']),[['0','false',''],['2','false','5'],['3','false','0'],['4','true','0'],['5','false','0']],'selected unavailable star stays visible');
  c.dom.window.close();
 }
 {
@@ -234,7 +244,7 @@ console.log(`PASS filter/destination presentation: ${actual.length} original DOM
  assert.equal(inventories,1,'one complete star inventory per filter refresh');
  assert.equal(countryReads,100,'one canonical star option country pass per filter refresh');
  assert.equal(starReads,100,'one canonical star option value pass per filter refresh');
- assert.deepEqual(c.$$('.star-options button').map(button=>[button.dataset.value,button.getAttribute('aria-pressed'),button.querySelector('small')?.textContent||'']),[['0','false',''],['3','false','0'],['4','false','0'],['5','true','0']],'batched star inventory retains available and selected-unavailable buttons');
+ assert.deepEqual(c.$$('.star-options button').map(button=>[button.dataset.value,button.getAttribute('aria-pressed'),button.querySelector('small')?.textContent||'']),[['0','false',''],['2','false','3'],['3','false','0'],['4','false','0'],['5','true','0']],'batched star inventory retains available and selected-unavailable buttons');
  c.dom.window.close();
 }
 {
@@ -379,9 +389,23 @@ console.log('PASS filter root reconciliation: unchanged roots/descendants retain
  const filters={q:'',min:0,max:null,stars:[],meals:[],resorts:[],operators:[],amenities:[],rating:false};
  Object.assign(c,{window:{},MutationObserver:c.dom.window.MutationObserver,state:{search:{country:'4'},hasSearched:true},data:{scenario:'fixture'},hotels:[{country:'4',stars:2}],filterDraft:null,innerWidth:390,
   editingFilterModel:()=>c.filterDraft||{filters},currentFilterBudgetEdit:()=>null,readBudgetFields:()=>({valid:true}),budgetLabel:()=> 'Без лимита',countMatchingHotels:()=>1,countFacetOptions:(model,group,values)=>new Map(values.map(value=>[value,1])),amenityNames:new Map(),searchKey:()=> 'scope',budgetScale:()=>100000,mealNames:{},ratingValue:()=>null,hotelPlaces:()=>[],operators:Array.from({length:8},(_,i)=>'Оператор '+i),syncFilterResetState:()=>{},showFilterBudgetValidity:()=>{}});
- context(c);vm.runInContext(functions(appSource,['compareMealLabels']),c);vm.runInContext(panelSource,c);const panel=c.window.AnyTourFilterPanelV1.create(c);
+ Object.assign(c,{mealFilterLabel,mealNames:{'On Request':'On Request'}});
+ context(c);vm.runInContext(functions(appSource,['compareMealLabels','filterChipData']),c);vm.runInContext(panelSource,c);const panel=c.window.AnyTourFilterPanelV1.create(c);
  c.countFacetOptions=(model,group,values,selection)=>{if(selection)selection.count=model.filters.q?0:1;return new Map(values.map(value=>[value,1]));};
- assert.equal(panel.renderFilters(),undefined,'desktop render does not calculate a draft count');assert.deepEqual(c.$$('.star-options button').map(b=>b.dataset.value),['0','3','4','5']);
+ assert.equal(panel.renderFilters(),undefined,'desktop render does not calculate a draft count');assert.deepEqual(c.$$('.star-options button').map(b=>b.dataset.value),['0','2','3','4','5']);
+ c.hotels.push({country:'4',stars:0});panel.renderFilters();
+ const categoryValues=()=>c.$$('.star-options button').map(b=>b.dataset.value);
+ assert.deepEqual(categoryValues(),['0','2','3','4','5','unrated']);
+ assert.equal(c.$('.star-options [data-value="0"]').textContent,'Любая');
+ assert.match(c.$('.star-options [data-value="unrated"]').getAttribute('aria-label'),/^Без категории — 1 /);
+ filters.stars=[0,2];panel.updateFacetCounts();
+ assert.deepEqual(c.$$('.star-options [aria-pressed=true]').map(b=>b.dataset.value),['2','unrated']);
+ assert.equal(c.filterChipData({filters:{...filters,flight:[]}})[0].label,'Без категории');
+ filters.stars=[];
+ assert.equal(c.$('.filter-meals [value="On Request"]+span').textContent,'Питание уточняется');
+ const [chip]=c.filterChipData({filters:{...filters,meals:['On Request'],flight:[]}});
+ assert.equal(chip.value,'On Request');
+ assert.equal(chip.label,'Питание уточняется');
  c.hotels=[{country:'4',stars:5}];panel.renderFilters();assert.deepEqual(c.$$('.star-options button').map(b=>b.dataset.value),['0','3','4','5'],'replacement hotel inventory is read by the retained owner');
  c.filterDraft={filters:{...filters,q:'Новый запрос',stars:[5]}};assert.equal(panel.renderFilters(),0,'the rendered draft returns the selected count from the grouped canonical pass');assert.equal(c.$('#hotel-query').value,'Новый запрос','replacement draft reaches presentation');
  const input=c.$('[data-facet-search="operators"]');input.value='Оператор 7';input.dispatchEvent(new c.dom.window.Event('input',{bubbles:true}));assert.equal(panel.facetQueries.get('operators'),'Оператор 7','real owner input listener records the query');
@@ -424,7 +448,7 @@ console.log('PASS explicit mobile recovery: real retained filter owner/action sy
  const c=environment('<div id="drawer-context"></div><div id="drawer-selected"></div><div id="drawer-recovery"></div><div id="filter-preview-count"></div><input id="hotel-query" value="Azure"><input id="min-price"><input id="max-price" value="185000"><input id="price-range" type="range" max="200000"><button id="apply-filters"></button>');
  const model={filters:{q:'Azure',min:0,max:185000,meals:['Всё включено']}};
  Object.assign(c,{MutationObserver:c.dom.window.MutationObserver,generatedRootBindings:new WeakMap(),filterDraft:model,state:{search:{country:'4'},hasSearched:true,onlyFavorites:false},countryNames:{4:'Турция'},countMatchingHotels:m=>m.filters.max>=186400?1:0,filterChipData:()=>[{key:'price',value:'',label:'До 185 000 ₽'}],syncFilterResetState:()=>{},departureScopeText:()=> 'Москва',durationText:()=> '7 ночей',guestsText:()=> '2A+[0,8]',recoverySuggestions:()=>[{key:'budget',title:'Бюджет до 187 000 ₽',count:1,model:{...model,filters:{...model.filters,max:187000}}}],responseFor:()=>({phase:'complete'}),readBudgetFields:(low,high)=>({valid:true,min:Number(low.value)||0,max:high.value===''?null:Number(high.value)}),showFilterBudgetValidity:()=>{},searchEditSession:null,filterBudgetEdit:null,editingFilterModel:()=>c.filterDraft,budgetScale:()=>200000,budgetLabel:f=>'До '+f.max,searchKey:()=> 'scope',syncFilterSections:()=>{},rememberUIRoute:()=>{},structuredClone});
- context(c);vm.runInContext(functions(appSource,['parseGeneratedRoot','paintGeneratedRoots','recoveryIntro','recoveryHTML','searchDeliveryIncomplete','updateDrawerPreview','editFilterBudget','syncBudgetControls','handleResultFilterChange','handleResultFilterAction']),c);
+ context(c);vm.runInContext(functions(appSource,['parseGeneratedRoot','paintGeneratedRoots','recoveryIntro','recoveryHTML','searchDeliveryIncomplete','onlyProfileOmissions','profileCheckControl','nameSearchRecovery','canRefineAvailableHotels','updateDrawerPreview','editFilterBudget','syncBudgetControls','handleResultFilterChange','handleResultFilterAction']),c);
  c.updateDrawerPreview();const recovery=c.$('[data-action="recover-filters"]'),chip=c.$('[data-action="remove-draft-filter"]');
  c.filterEdited=()=>c.updateDrawerPreview();
  c.$('#max-price').addEventListener('change',()=>c.handleResultFilterChange(c.$('#max-price')));
@@ -446,13 +470,14 @@ console.log('PASS explicit mobile recovery: real retained filter owner/action sy
  let response={phase:'complete',pending:false,providers:{tourvisor:'error',anex:'error'},sources:{tourvisor:{status:'error'},anex:{status:'error'}}},recoveryCalls=0;
  Object.assign(c,{state:{search:{country:'4'},hasSearched:true,onlyFavorites:false},data:{preview:false},filterDraft:model,searchEditSession:null,emptySuggestions:[],drawerSuggestions:[],generatedRootBindings:new WeakMap(),countryNames:{4:'Турция'},responseFor:()=>response,appliedFilterModel:()=>model,filterChipData:()=>[],destinationIds:model=>model.hotelIds||[],countMatchingHotels:()=>0,syncFilterResetState:()=>{},departureScopeText:()=> 'Москва',durationText:()=> '7 ночей',guestsText:()=> '2 взрослых',recoverySuggestions:()=>{recoveryCalls++;return [];},emptyCalendarContext:()=>'<strong>Сохранённая цена 93 562 ₽</strong>',readBudgetFields:()=>({min:0,max:null}),showFilterBudgetValidity:()=>{}});
  c.MutationObserver=c.dom.window.MutationObserver;
- context(c);vm.runInContext(functions(appSource,['parseGeneratedRoot','paintGeneratedRoots','recoveryIntro','recoveryHTML','searchDeliveryIncomplete','emptyResultsHTML','updateDrawerPreview']),c);
+ context(c);vm.runInContext(functions(appSource,['parseGeneratedRoot','paintGeneratedRoots','recoveryIntro','recoveryHTML','searchDeliveryIncomplete','onlyProfileOmissions','profileCheckControl','nameSearchRecovery','canRefineAvailableHotels','resultDeliveryState','emptyResultsHTML','updateDrawerPreview']),c);
  const scalarCount=c.countMatchingHotels;
  c.countMatchingHotels=()=>{throw Error('shared zero must not run a second count');};
  for(const providers of [{tourvisor:'error',anex:'error'},{tourvisor:'complete',anex:'error'},{tourvisor:'complete',anex:'partial'},{tourvisor:'complete',anex:'unknown'}]){
   response={phase:'complete',pending:false,providers,sources:{}};
   const html=c.emptyResultsHTML();assert.doesNotMatch(html,/Попробуйте другие даты|Выбрать другие даты|Подходящих предложений пока нет|93 562/,'incomplete delivery never claims unavailable tours or advertises date recovery/calendar prices');
-  assert.match(html,/Отсутствие результатов пока не означает/);assert.match(html,/Даты, туристы и фильтры сохранены/);
+  if(Object.values(providers).includes('error'))assert.equal(html,'','one failed-delivery notice above the cards owns the retry action');
+  else{assert.match(html,/Отсутствие результатов пока не означает/);assert.match(html,/Даты, туристы и фильтры сохранены/);}
   c.updateDrawerPreview(0);assert.doesNotMatch(c.$('#filter-preview-count').textContent,/туров нет/);assert.equal(c.$('#drawer-recovery .recovery-choice'),null);assert.equal(c.$('#apply-filters').textContent,'Сохранить условия');
  }
  assert.equal(recoveryCalls,0,'failed/partial/unknown source data cannot justify changing correct conditions');
@@ -469,11 +494,83 @@ console.log('PASS explicit mobile recovery: real retained filter owner/action sy
  assert.equal(recoveryCalls,0,'Pending/unavailable profiles cannot justify modifying the applied filters');
  c.countMatchingHotels=scalarCount;
  response={phase:'complete',pending:false,providers:{tourvisor:'error',anex:'error'},sources:{},canContinue:true,retryRead:true};
- const retained=c.emptyResultsHTML();assert.match(retained,/data-action="continue-search"/);assert.match(retained,/Проверить результат/);assert.doesNotMatch(retained,/data-action="retry-search"/,'retained read must not turn into a fresh supplier start');
+ assert.equal(c.emptyResultsHTML(),'','search status owns the single retained read action when delivery fails');
  response={phase:'complete',pending:false,providers:{tourvisor:'complete',anex:'complete'},sources:{}};
  assert.match(c.emptyResultsHTML(),/Подходящих предложений пока нет/,'confirmed successful empty retains the existing date/filter recovery');
  c.updateDrawerPreview();assert.match(c.$('#filter-preview-count').textContent,/туров нет/);
  assert.equal(c.$('#drawer-recovery').children.length,0,'no recovery leaves no empty wrapper or prompt');
+ // A missing profile must not prevent recovery among successfully read hotels.
+ const savedRecovery={filterChipData:c.filterChipData,hotels:c.hotels,recoverySuggestions:c.recoverySuggestions};
+ const completeResponse=response;
+ const selected={key:'stars',label:'2 ★',value:'2'};
+ c.filterChipData=()=>[selected];c.hotels=[{offers:[{total:72000}]}];
+ c.recoverySuggestions=()=>[{key:'budget',title:'Бюджет до 72 000 ₽',count:1,model}];
+ response={phase:'complete',pending:false,providers:{tourvisor:'complete',anex:'complete'},sources:{},hotelProfiles:'unavailable',excludedOfferCount:1};
+ const recovered=c.emptyResultsHTML();
+ assert.match(recovered,/Среди доступных туров нет совпадений/);
+ assert.match(recovered,/data-recovery-key="budget"/);
+ assert.match(recovered,/data-action="reset"/);
+ assert.doesNotMatch(recovered,/Повторить поиск|Сохранённая цена/);
+ c.updateDrawerPreview(0);
+ assert.match(c.$('#filter-preview-count').textContent,/Среди доступных туров/);
+ assert.equal(c.$('#apply-filters').dataset.action,'review-filter-recovery');
+ assert.ok(c.$('#drawer-recovery [data-recovery-key="budget"]'));
+ for(const patch of [{pending:true},{databaseError:true},{exactRefresh:true},{coverageGap:true},{retryRead:true},{providers:{tourvisor:'partial'}},{providers:{anex:'error'}},{excludedOfferCount:0},{excludedOfferCount:1.5}]){
+  assert.equal(c.canRefineAvailableHotels({...response,...patch}),false);
+ }
+ c.hotels=[{offers:[]}];assert.equal(c.canRefineAvailableHotels(response),false);
+ // A terminal catalogue omission can leave the entire result empty.
+ // The compact status is then hidden and the empty card owns this action.
+ const inactive=response;
+ c.data.live=true;c.data.canRecheckMissingHotels=()=>true;
+ c.offerCountText=n=>n+(n===1?' тур':' туров');
+ const only=c.emptyResultsHTML();
+ assert.equal((only.match(/data-action="recheck-hotels"/g)||[]).length,1);
+ assert.match(only,/До применения фильтров — 1 тур/);
+ assert.doesNotMatch(only,/retry-search|reset|93 562|Подходящих предложений пока нет/);
+ c.hotels=[{offers:[{}]}];assert.doesNotMatch(c.emptyResultsHTML(),/recheck-hotels/,'local filter suggestions stay first');
+ const validateBudget=c.showFilterBudgetValidity;
+ c.showFilterBudgetValidity=()=>{c.$('#apply-filters').disabled=false;};
+ // A name filter can hide the very status that offered the missing-profile check.
+ for(const query of ['NEOS','BABA BEACH CLUB']){
+  model.filters.q=query;response={...inactive,excludedOfferCount:query==='NEOS'?1:20};
+  const html=c.emptyResultsHTML();
+  assert.equal((html.match(/data-action="recheck-hotels"/g)||[]).length,1);
+  assert.match(html,/В общей выдаче (1 тур без данных об отеле|20 туров без данных об отелях)/);
+  assert.match(html,/data-recovery-key="budget"/);
+  assert.doesNotMatch(html,/retry-search/);
+  c.updateDrawerPreview(0);
+  assert.equal(c.$('#apply-filters').dataset.action,'recheck-hotels');
+  response.profileCheck='loading';c.data.canRecheckMissingHotels=()=>false;
+  c.updateDrawerPreview(0);
+  assert(c.$('#apply-filters').disabled);
+  response.profileCheck='unchanged';c.updateDrawerPreview(0);
+  assert.match(c.$('#drawer-recovery').textContent,/Проверили ещё раз/);
+  assert.equal(c.$('#apply-filters').dataset.action,'edit-hotel-query');
+  assert.doesNotMatch(c.emptyResultsHTML(),/recheck-hotels|retry-search/);
+  assert.equal(model.filters.q,query);
+  c.data.canRecheckMissingHotels=()=>true;
+ }
+ response=inactive;c.updateDrawerPreview(1);assert(!c.$('#drawer-recovery').children.length);
+ model.filters.q=' ';assert.doesNotMatch(c.emptyResultsHTML(),/recheck-hotels/);
+ delete model.filters.q;c.showFilterBudgetValidity=validateBudget;
+ c.hotels=[];c.filterChipData=()=>[];
+ response={...inactive,excludedOfferCount:17};
+ assert.match(c.emptyResultsHTML(),/Проверить данные отелей/);
+ response.profileCheck='loading';c.data.canRecheckMissingHotels=()=>false;
+ assert.match(c.emptyResultsHTML(),/disabled aria-busy="true"/);
+ for(const check of ['unchanged','failed','updated']){
+  response.profileCheck=check;
+  assert.doesNotMatch(c.emptyResultsHTML(),/recheck-hotels/);
+  assert.match(c.emptyResultsHTML(),/Повторить поиск/);
+ }
+ response=inactive;assert.doesNotMatch(c.emptyResultsHTML(),/recheck-hotels/);
+ c.data.canRecheckMissingHotels=()=>true;
+ for(const patch of [{hotelProfiles:'loading'},{pending:true},{databaseError:true},{exactRefresh:true},{coverageGap:true},{retryRead:true},{providers:{tourvisor:'partial'}},{providers:{anex:'error'}},{excludedOfferCount:0},{excludedOfferCount:1.5}]){
+  response={...inactive,...patch};assert.doesNotMatch(c.emptyResultsHTML(),/recheck-hotels/);
+ }
+ delete c.data.live;delete c.data.canRecheckMissingHotels;delete c.offerCountText;
+ Object.assign(c,savedRecovery);response=completeResponse;
  console.log('PASS failed-source zero results: criteria retained, no false availability/calendar/date recovery; successful empty preserved');
 
  // Compare the choices a visitor sees on the results page and in the filter drawer.

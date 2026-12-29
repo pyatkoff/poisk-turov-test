@@ -33,18 +33,30 @@ module.exports = async function captureCanonicalNextJourney(page, output, viewpo
   await frame('results');
 
   await action(page.locator('#hotel-900001 h3 [data-action="hotel-details"]'));
-  const room=page.locator('#modal[open] [data-action="select-hotel-offer"][data-key="demo-flight-24"]');
+  const roomCard=page.locator('#modal[open] .room-offer-choice[data-offer-key="demo-flight-24"]');
+  const room=roomCard.locator('[data-action="select-hotel-offer"][data-key="demo-flight-24"]');
   await room.waitFor();
   await room.scrollIntoViewIfNeeded();
-  const roomCard=page.locator('#modal[open] .room-offer-choice[data-offer-key="demo-flight-24"]');
   const roomFlightAction=roomCard.locator('[data-action="hotel-flights"]');
-  assert.equal(await roomFlightAction.textContent(),'Выбрать рейсы · необязательно');
+  assert.equal(await room.getAttribute('aria-pressed'),'false','opening the hotel title does not select a tour');
+  assert.equal(await roomFlightAction.count(),0,'the optional flight choice belongs to the selected tour');
   await frame('hotel');
 
   await action(room);
   const application=page.locator('#modal[open] .application-review-card');
   await application.waitFor();
   const footer=page.locator('#modal-footer .footer-total>strong');
+  assert.equal(await value(footer),186400);
+  const retained=room.and(page.locator('[aria-pressed="true"]'));
+  const continueTour=page.locator('#modal[open] #hotel-detail-offers[data-action="continue-hotel-offer"]');
+  const reopenApplication=async()=>{
+    await action(continueTour);
+    await application.waitFor();
+  };
+  await action(page.locator('#messenger-entry [data-action="modal-back"]'));
+  await retained.waitFor();
+  assert.equal(await roomFlightAction.textContent(),'Выбрать рейсы · необязательно');
+  await reopenApplication();
   assert.equal(await value(footer),186400);
   const contactFlights=page.locator('#modal[open] [data-action="contact-flights"]');
   await action(contactFlights);
@@ -80,7 +92,6 @@ module.exports = async function captureCanonicalNextJourney(page, output, viewpo
   await frame('price');
 
   await action(page.locator('#messenger-entry [data-action="modal-back"]'));
-  const retained=page.locator('#modal[open] [data-action="select-hotel-offer"][data-key="demo-flight-24"][aria-pressed="true"]');
   await retained.waitFor();
   assert.equal(await roomFlightAction.textContent(),'Изменить рейсы');
   const roomTotal=page.locator('#modal[open] #hotel-detail-min');
@@ -97,11 +108,6 @@ module.exports = async function captureCanonicalNextJourney(page, output, viewpo
   };
   const alternate=page.locator('#tour-flight-options [name="flight-pair"][value="1"]');
   const applyFlights=page.locator('#modal[open] [data-action="apply-flight"]');
-  const continueTour=page.locator('#modal[open] #hotel-detail-offers[data-action="continue-hotel-offer"]');
-  const reopenApplication=async()=>{
-    await action(continueTour);
-    await application.waitFor();
-  };
 
   const checked=await openRoomFlights();
   await checked.scrollIntoViewIfNeeded();

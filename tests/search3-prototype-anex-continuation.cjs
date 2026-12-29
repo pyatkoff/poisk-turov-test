@@ -42,7 +42,7 @@ function harness(){
  sandbox.window=root;
  const anchor='  root.AnyTourPrototypeData=Object.freeze({';
  assert.equal(source.split(anchor).length,2,'canonical export anchor');
- const instrument=`  root.__test={applyDirectAnex,applyDirectAndromeda,enrichAnex,continueSearch,pollSearch,stop,
+ const instrument=`  root.__test={installMealPlans,applyDirectAnex,applyDirectAndromeda,enrichAnex,continueSearch,pollSearch,stop,
  available:typeof anexContinuationAvailable==='function'?anexContinuationAvailable:()=>false,
 set(run,callback){activeSearch=run;generation=run.generation;searchId=run.searchId;raw=[];context=${JSON.stringify({country:'4',adults:2,ages:[],origin:'Москва',from:params.dateFrom,to:params.dateTo,minNights:7,maxNights:7})};notify=callback;},
 offers(){return project(owner.read(raw,{}),context).flatMap(h=>h.offers);},
@@ -293,6 +293,59 @@ test('local guard hints do not reject an expansion with an exact surviving concr
  });
  const expanded=await h.expand();assert.equal(expanded.offers.length,1);assert.equal(expanded.offers[0].raw.offerRef,offerRef(2));
  assert.equal(expanded.offers[0].raw.finalPriceVerified,false);assert.equal(h.calls.length,1);assert.deepEqual(h.warnings,[]);assert.equal(h.apiCalls.length,0);
+});
+async function mealExpansion(tours,filters={},mapped=false){
+ const h=harness(),p=page();h.run.anexSessionCurrent=true;h.t.expansionCatalog();
+ const plans=[{id:3,code:'half-board',nameRu:'Полупансион',nativeIds:mapped?['HB']:[]},
+  {id:7,code:'all-inclusive',nameRu:'Всё включено',nativeIds:mapped?['AI']:[]}];
+ assert(h.t.installMealPlans({ok:true,source:'anytour-search-meal-v1',provider:'anex',scopeKey:'global',
+  available:mapped,revision:'a'.repeat(64),plans},'anex'));
+ Object.assign(p.hotels[0].tours[0],{kind:'group_minimum',meal:'HB'});
+ h.run.filters=filters;await h.initial(p);
+ const [group]=h.t.offers();assert.equal(group.mealPlanId,3);
+ h.setFetch(async(url,body)=>{
+  const response=page(1,'available',tours.map((_,i)=>i+2));
+  response.hotels[0].tours.forEach((row,i)=>Object.assign(row,tours[i]));
+  return {ok:true,data:{...expandIdentity(body),status:'expanded',hotels:response.hotels}};
+ });
+ return {...h,group,expand:()=>h.root.AnyTourPrototypeData.expandAnexGroup(group)};
+}
+test('ANEX expansion separates known alternative meals in one response and keeps selected offers intact',async()=>{
+ for(const mapped of [true,false]){
+  const rows=Array.from({length:36},(_,i)=>({meal:i%2?'HB':'AI',flight_type:'regular',price:{amount:String(105636+i),currency:'RUB'}}));
+  const h=await mealExpansion(rows,{},mapped),result=await h.expand();
+  assert.equal(result.offers.length,18);assert.equal(result.otherMeals.length,18);
+  for(const [list,id,offset] of [[result.offers,3,1],[result.otherMeals,7,0]])list.forEach((o,i)=>{
+   assert.equal(o.mealPlanId,id);assert.equal(o.raw.offerRef,offerRef(2+2*i+offset));assert.equal(o.total,105636+2*i+offset);
+   assert.equal(o.hotelId,h.group.hotelId);assert.equal(o.raw.searchRef,h.group.raw.searchRef);assert.equal(o.day,h.group.day);
+   assert.equal(o.nights,h.group.nights);assert.equal(o.adults,h.group.adults);assert.equal(o.raw.anexKind,'concrete');
+   assert.equal(o.raw.anexSessionCurrent,true);assert.equal(o.raw.finalPriceVerified,false);assert.equal(o.raw.selectionEnabled,false);
+  });
+  assert.equal(h.group.raw.anexKind,'group_minimum');assert.deepEqual(h.calls.map(c=>c.body.action),['expand']);assert.equal(h.apiCalls.length,0);
+ }
+});
+test('ANEX alternatives require an exact stay, known plan and original meal, flight and price scope',async()=>{
+ const rows=[{meal:'HB'},{meal:'AI'},{meal:'AI',checkin:'2026-10-11'},{meal:'AI special'},{meal:'UNKNOWN'},{meal:''},
+  {meal:'AI',flight_type:'regular'},{meal:'AI',price:{amount:'100001',currency:'RUB'}},{meal:'AI',price:{amount:'99999',currency:'RUB'}}];
+ for(const meals of [[],['Полупансион'],['Полупансион','Всё включено']]){
+  const h=await mealExpansion(rows,{meals,flight:['charter'],min:100000,max:100000}),result=await h.expand();
+  assert.deepEqual(Array.from(result.offers,o=>o.raw.offerRef),[offerRef(2)]);
+  assert.deepEqual(Array.from(result.otherMeals,o=>o.raw.offerRef),meals.length===1?[]:[offerRef(3)]);
+  assert.equal(h.calls.length,1);
+ }
+});
+test('ANEX alternatives never replace missing selected meals or bypass party, identity or price guards',async()=>{
+ for(const [rows,guard] of [
+  [[{meal:'AI'},{meal:'HB unknown'}],'selected_meal'],
+  [[{meal:'HB'},{meal:'AI',children:1}],'offer_scope'],
+  [[{meal:'HB'},{meal:'AI',offer_ref:offerRef(2)}],'offer_scope'],
+  [[{meal:'HB'},{meal:'AI',search_ref:'f'.repeat(32)}],'tour_identity'],
+  [[{meal:'HB'},{meal:'AI',price:{amount:'1',currency:'USD'}}],'amount']
+ ]){
+  const h=await mealExpansion(rows);let failure;
+  await assert.rejects(h.expand(),e=>{failure=e;return e.retryable===false&&e.searchFailure.clientGuard===guard;});
+  await assert.rejects(h.expand(),e=>e===failure);assert.equal(h.calls.length,1);
+ }
 });
 test('unreadable success and lost transport remain local unknown with no raw error or fake backend status',async()=>{
  for(const response of [null,{ok:true}]){

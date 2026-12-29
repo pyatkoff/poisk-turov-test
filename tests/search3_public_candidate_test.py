@@ -353,6 +353,41 @@ vm.runInNewContext(fs.readFileSync(path.join(root,'visual-search/fixture-data.js
                     with self.assertRaisesRegex(RuntimeError, "unknown shared UI owner"):
                         self.tool.check_collisions(git, candidate, bad, owners, [source], True)
 
+    def test_responsive_home_requires_both_exact_owners_and_keeps_main_photo(self) -> None:
+        class MetadataOnlyGit:
+            @staticmethod
+            def metadata(entry):
+                return entry
+
+        owners = {name: "v2/" + name for name in self.tool.RESPONSIVE_HOME}
+        paths = list(owners.values())
+        main, candidate = {}, {}
+        for name, (before, after) in self.tool.RESPONSIVE_HOME.items():
+            path = owners[name]
+            main[path] = {"mode": "100644", "blob_sha": before}
+            candidate[path] = {"mode": "100644", "blob_sha": after}
+            self.assertEqual(self.git("rev-parse", self.candidate_sha + ":" + path), after)
+
+        def check(shared=True, current_owners=owners):
+            return self.tool.check_collisions(MetadataOnlyGit(), candidate, main, current_owners, paths, shared)
+
+        self.assertEqual(check(), {PUBLIC_ROUTE, "home-v1.php"})
+        with self.assertRaises(RuntimeError):
+            check(False)
+        for name, path in owners.items():
+            with self.subTest(missing=name), self.assertRaises(RuntimeError):
+                check(current_owners={key: value for key, value in owners.items() if key != name})
+            for side, tree in (("main", main), ("candidate", candidate)):
+                for key, value in (("mode", "100755"), ("blob_sha", "b" * 40)):
+                    with self.subTest(name=name, side=side, key=key):
+                        saved = tree[path]
+                        tree[path] = {**saved, key: value}
+                        try:
+                            with self.assertRaises(RuntimeError):
+                                check()
+                        finally:
+                            tree[path] = saved
+
     def test_shared_ui_unknown_predecessors_and_canonical_logo_drift_are_refused(self) -> None:
         for target in (*self.tool.SHARED_UI_PREDECESSORS, "home-hero-v1.jpg", "site-path-v1.php"):
             with self.subTest(unknown_owner=target):

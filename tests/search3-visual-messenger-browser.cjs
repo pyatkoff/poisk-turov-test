@@ -9,7 +9,7 @@ const waitFor=(promise,label)=>new Promise((resolve,reject)=>{const timer=setTim
 const digest=value=>crypto.createHash('sha256').update(value).digest('hex');
 // Accepted HTTP interface only. The native fictional fixture supplies DTOs;
 // these retained records never come from a DOM or a submitted browser price.
-function privateTVFixture(transport,origin,{minimum=false}={}){
+function privateTVFixture(transport,origin,{minimum=false,emptyFlights=false}={}){
  const calls=[],members=new Map(),checked=new Map(),pairs=new Map(),observations=new Map(),generation=37,search_ref='d'.repeat(32),csrf='a'.repeat(64);let params;
  const pin=(ref,choice_ref)=>({provider:'tourvisor',generation,search_ref,offer_ref:ref,local_hotel_id:members.get(ref).hotelId,choice_ref});
  const native=async(action,fields={})=>{
@@ -45,7 +45,7 @@ function privateTVFixture(transport,origin,{minimum=false}={}){
     if(minimum)data={...data,price:90000,operator:{name:'FUN&SUN'}};
     checked.set(body.offer_ref,{tour:plain(data),expiresAt:Math.floor(Date.now()/1000)+600});extra={selector:pin(body.offer_ref,'manager-deferred'),record_sha256:'a'.repeat(64)};
    }else if(action==='tv_flights'){
-    data=await native('flights',{tourId:member.tourId});extra.choices=data.map((value,index)=>({index,choice_ref:'tourvisor_pair:'+digest(JSON.stringify(value))}));
+    data=emptyFlights?[]:await native('flights',{tourId:member.tourId});extra.choices=data.map((value,index)=>({index,choice_ref:'tourvisor_pair:'+digest(JSON.stringify(value))}));
     pairs.set(body.offer_ref,new Map(extra.choices.map(p=>[p.choice_ref,plain(data[p.index])])));
    }else if(action==='tv_select'){
     assert(checked.has(body.offer_ref));assert(body.choice_ref==='manager-deferred'||pairs.get(body.offer_ref)?.has(body.choice_ref));extra={selector:pin(body.offer_ref,body.choice_ref),record_sha256:'b'.repeat(64)};
@@ -71,8 +71,9 @@ function privateTVFixture(transport,origin,{minimum=false}={}){
 
 async function tourvisorJourney({browser,origin,base,output}){
  const records=[],key='tourvisor%3Avisual-tv-101';
- for(const width of [430,1280])for(const expireOnContact of [false,true]){
-  const height=width===1280?720:expireOnContact?932:900,transport=fixture(),tv=privateTVFixture(transport,origin,{minimum:true}),calls=[],errors=[],forbidden=[],navigations=[],shots=[];
+ for(const width of [430,1280])for(const scenario of ['', 'expiry-', 'empty-']){
+  const expireOnContact=scenario==='expiry-',emptyFlights=scenario==='empty-';
+  const height=width===1280?720:expireOnContact?932:900,transport=fixture(),tv=privateTVFixture(transport,origin,{minimum:true,emptyFlights}),calls=[],errors=[],forbidden=[],navigations=[],shots=[];
   const touch=expireOnContact&&width===430;
   const context=await browser.newContext({viewport:{width,height},hasTouch:touch,isMobile:touch,deviceScaleFactor:touch?3:1}),page=await context.newPage();
   if(expireOnContact)await page.clock.install();
@@ -88,7 +89,7 @@ async function tourvisorJourney({browser,origin,base,output}){
    });
    assert.equal(geometry.overflow,false,stage+' fits the viewport');assert(geometry.footer.height===0&&['rooms','returned-offers'].includes(stage)||geometry.footer.bottom<=height+1&&geometry.body.bottom<=geometry.footer.y+1,stage+' footer leaves the content available');
    if(methods)for(const b of geometry.buttons){assert(b.height>=44);assert(b.x>=geometry.body.x-1&&b.right<=geometry.body.right+1);assert(b.y>=geometry.body.y-1&&b.bottom<=geometry.body.bottom+1,stage+' methods are visible');}
-   const file=`tv-${expireOnContact?'expiry-':''}${stage}-${width}x${height}.png`;await page.screenshot({path:path.join(output,file)});shots.push({stage,file,geometry});
+   const file=`tv-${scenario}${stage}-${width}x${height}.png`;await page.screenshot({path:path.join(output,file)});shots.push({stage,file,geometry});
   };
   try{
    await page.route('**/*',async route=>{
@@ -161,6 +162,26 @@ async function tourvisorJourney({browser,origin,base,output}){
    assert.equal(tv.calls.filter(c=>c.action==='tv_tour').length,1);assert.equal(tv.calls.some(c=>c.action==='tv_flights'),false);
    const first=calls.find(c=>c.action==='handoff_freeze').body;assert.equal(first.choice_ref,'manager-deferred');assert.equal(first.local_hotel_id,101);
    assert.equal(calls.some(c=>c.action==='handoff_create'),false,'contact entry never CREATEs');
+   if(emptyFlights){
+    // A successful but empty inventory is distinct from a failed TV request.
+    const originalAmount=await amount();
+    await page.locator('[data-action="contact-flights"]').click();
+    await page.locator('.application-flight-overview').getByText(/Оператор пока не передал рейсы/).waitFor();
+    await ready();
+    assert.equal(await amount(),originalAmount);
+    assert.equal(await page.locator('[data-action="contact-flights"]').count(),0);
+    assert.equal(tv.calls.filter(c=>c.action==='tv_flights').length,1);
+    assert.equal(tv.calls.filter(c=>c.action==='tv_tour').length,1);
+    assert.equal(calls.some(c=>c.action==='handoff_create'),false);
+    assert.deepEqual(calls.filter(c=>c.action==='handoff_freeze').at(-1).body,first);
+    await capture('deferred-contact');
+    releaseCreate();
+    await Promise.all([page.waitForURL(links.telegram),page.locator('[data-action="messenger-open"][data-platform="telegram"]').click()]);
+    assert.deepEqual(navigations,[links.telegram]);assert.equal(calls.filter(c=>c.action==='handoff_create').length,1);
+    assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);
+    records.push({provider:'tourvisor',scenario:'empty-flights',width,height,flightCalls:1,createCalls:1,externalNavigationIntercepted:1,shots});
+    continue;
+   }
    await page.locator('[data-action="messenger-phone"]').click();await page.locator('[name="phone"]').fill('70000001234');await page.locator('[name="comment"]').fill('Fictional TV family draft');await page.locator('[name="consent"]').click();
    const phone=await page.locator('[name="phone"]').elementHandle();await capture('manager-phone');await page.locator('[data-action="messenger-other"]').click();await capture('methods-return',true);
    await page.locator('[data-action="messenger-phone"]').click();assert.equal(await page.evaluate(el=>el===document.querySelector('[name="phone"]'),phone),true);assert.equal(await page.locator('[name="consent"]').isChecked(),true);
@@ -191,6 +212,18 @@ async function tourvisorJourney({browser,origin,base,output}){
     await page.locator('#all-offers-list [data-key="'+key+'"]').waitFor({state:'visible'});
     await capture('returned-offers');
     assert.deepEqual(plain({tv:tv.calls,requests:transport.calls,handoff:calls}),before,'expiry and recovery are passive');
+    const previous=page.locator('#all-offers-list [data-key="'+key+'"]');
+    assert.match(await previous.getAttribute('aria-label'),/Требует проверки/);
+    await previous.click();
+    const renew=page.locator('#modal-footer [data-action="refresh-expired-tour"]');
+    await renew.waitFor();assert.equal(await amount(),'Требует проверки');
+    assert.equal(await page.locator('[data-action="confirm-tour"]').count(),0,'expired selection cannot reopen a dead contact');
+    await capture('expired-details');
+    await page.locator('#modal .modal-header [data-action="close-modal"]').click();
+    const selection=page.locator('.current-card-selection');
+    assert.equal(await selection.locator('.card-selection-price strong').textContent(),'Требует проверки');
+    await selection.locator('[data-card-selection]').click();await renew.waitFor();
+    assert.deepEqual(plain({tv:tv.calls,requests:transport.calls,handoff:calls}),before,'reopening never refreshes or resubmits an expired quote');
     assert.equal(page.url(),search);assert.deepEqual(navigations,[]);assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);
     records.push({provider:'tourvisor',scenario:'expired-contact',width,height,touch,priceDeadline,amountBefore:'133500.5',enabledBefore:2,enabledAfter:0,searchPreserved:true,createCalls:0,shots});
     continue;
@@ -206,7 +239,7 @@ async function tourvisorJourney({browser,origin,base,output}){
    await Promise.all([page.waitForURL(links.max),page.locator('[data-action="messenger-open"][data-platform="max"]').click()]);assert.deepEqual(navigations,[links.max]);
    assert.equal(calls.filter(c=>c.action==='handoff_create').length,1);assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);
    records.push({provider:'tourvisor',width,height,party:{adults:3,enteredChildAges:[12,0],requestChildAges:[0,12]},managerAmount:'90000',pairAmount:'133500.5',managerSelector:first,pairSelector:pairFreeze,actions:tv.calls.map(c=>c.action),rootTVSearchQuoteHTTP:0,quoteCalls:1,flightCalls:1,selectCalls:2,createCalls:1,draftRetained:true,consentResetOnPair:true,lateNavigationCancelled:true,externalNavigationIntercepted:1,shots});
-  }catch(error){await page.screenshot({path:path.join(output,`tv-${expireOnContact?'expiry-':''}failure-${width}.png`)}).catch(()=>{});fs.writeFileSync(path.join(output,`tv-${expireOnContact?'expiry-':''}failure-${width}.json`),JSON.stringify({message:error.message,errors,forbidden,calls,tv:tv.calls,shots},null,2));throw error;}
+  }catch(error){await page.screenshot({path:path.join(output,`tv-${scenario}failure-${width}.png`)}).catch(()=>{});fs.writeFileSync(path.join(output,`tv-${scenario}failure-${width}.json`),JSON.stringify({message:error.message,errors,forbidden,calls,tv:tv.calls,shots},null,2));throw error;}
   finally{releaseCreate();await context.close();}
  }
  return records;
@@ -226,10 +259,11 @@ async function tourvisorFailedPreparationJourney({browser,origin,base,output}){
   const capture=async(stage,methods=false)=>{
    const geometry=await page.locator('#modal').evaluate(el=>{
     const box=n=>{const r=n.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,height:r.height};},body=el.querySelector('#modal-body'),footer=el.querySelector('#modal-footer');
-    return {overflow:el.scrollWidth>el.clientWidth+1||body.scrollWidth>body.clientWidth+1||document.documentElement.scrollWidth>innerWidth,body:box(body),footer:box(footer),status:box(el.querySelector('#messenger-status')),buttons:[...el.querySelectorAll('#messenger-methods .messenger-methods button')].map(box)};
+    return {overflow:el.scrollWidth>el.clientWidth+1||body.scrollWidth>body.clientWidth+1||document.documentElement.scrollWidth>innerWidth,body:box(body),footer:box(footer),status:box(el.querySelector('#messenger-status')),buttons:[...el.querySelectorAll('#messenger-methods .messenger-methods button')].filter(n=>n.getClientRects().length).map(box)};
    });
    assert.equal(geometry.overflow,false,stage+' fits the viewport');assert(geometry.footer.bottom<=height+1&&geometry.body.bottom<=geometry.footer.y+1,stage+' footer leaves content available');
    if(methods){
+    assert.equal(geometry.buttons.length,stage.startsWith('failed-')?1:3,stage+' shows only relevant actions');
     for(const b of geometry.buttons){assert(b.height>=44);assert(b.x>=geometry.body.x-1&&b.right<=geometry.body.right+1);assert(b.y>=geometry.body.y-1&&b.bottom<=geometry.body.bottom+1,stage+' methods remain visible');}
     assert(geometry.status.y>=geometry.body.y-1&&geometry.status.bottom<=geometry.body.bottom+1,stage+' complete failure guidance remains visible');
    }
@@ -272,6 +306,8 @@ async function tourvisorFailedPreparationJourney({browser,origin,base,output}){
    assert.match((await page.locator('#modal-footer .footer-total>strong').textContent()).replace(/\s/g,''),/90000/);
    const status=await page.locator('#messenger-status').textContent();assert.match(status,/телефону|выбору тура/);assert.doesNotMatch(status,/422|stay\.room|INT|PRIVATE|retained_fact_missing/);
    assert.equal(await page.locator('[data-action="messenger-open"]:disabled').count(),2);assert.equal(await page.locator('#messenger-check').isVisible(),false);
+   assert.equal(await page.locator('#messenger-methods>.modal-intro:not(#messenger-status)').isVisible(),false);
+   assert.equal(await page.locator('#messenger-methods [data-action="messenger-phone"].primary').innerText(),'Оставить номер');
    assert.equal(await page.locator('[name="phone"]').isVisible(),false);await capture('failed-methods',true);
    await page.locator('[data-action="messenger-phone"]').click();assert.equal(await page.locator('[name="phone"]').inputValue(),'70000001234');assert.equal(await page.locator('[name="comment"]').inputValue(),'Fictional failed-preparation draft');await capture('failed-phone');
    await page.locator('[data-action="messenger-other"]').click();
@@ -314,7 +350,11 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
    const filename=`${scenario}${stage}-${width}x${height}.png`;await page.screenshot({path:path.join(output,filename)});shots.push({stage,file:filename,geometry});
    assert.equal(geometry.dialogOverflow,false,stage+' dialog overflow');assert.equal(geometry.bodyOverflow,false,stage+' body overflow');assert.equal(geometry.pageOverflow,false,stage+' page overflow');
    assert(geometry.footer.bottom<=height+1&&geometry.body.bottom<=geometry.footer.y+1,stage+' footer does not cover the body');
-   if(methods){assert(geometry.heading.y>=geometry.body.y-1&&geometry.heading.bottom<=geometry.body.bottom+1,stage+' shows the complete choice heading');assert.equal(geometry.bodyScroll,0,stage+' starts at the top of the choice');}
+   if(methods){
+    assert.equal(geometry.buttons.length,3,stage+' offers Telegram, MAX and phone');
+    assert(geometry.heading.height>0&&geometry.heading.y>=geometry.body.y-1&&geometry.heading.bottom<=geometry.body.bottom+1,stage+' shows the complete choice heading');
+    assert.equal(geometry.bodyScroll,0,stage+' starts at the top of the choice');
+   }
    if(methods)for(const button of geometry.buttons){
     assert(button.height>=44,stage+' each method has a44px target');
     assert(button.x>=geometry.body.x-1&&button.right<=geometry.body.right+1,stage+' method fits horizontally');
@@ -408,14 +448,18 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
    await verifyBudgetWarning(page.locator('#modal-body .quote-price-change').first());
    await capture('verified');
    await page.locator('[data-action="anex-application-preview"]').click();
-   await page.waitForFunction(()=>{const buttons=[...document.querySelectorAll('[data-action="messenger-open"]')];return buttons.length===2&&buttons.every(button=>!button.disabled);});
+   const waitForMessengers=()=>page.waitForFunction(()=>{
+    const buttons=[...document.querySelectorAll('#messenger-methods [data-action="messenger-open"]')];
+    return buttons.length===2&&buttons.every(button=>!button.disabled);
+   });
+   await waitForMessengers();
    assert.equal(await page.locator('#modal-title').textContent(),'Связь по выбранному туру');
    const price=page.locator('#modal-footer .anex-application-price');
    const checkPrice=async()=>{
-    assert.equal(await price.locator(':scope > span').textContent(),'Подтверждённая цена за всех');
+    assert.equal(await price.locator(':scope > span').textContent(),'Итого за всех');
     assert.match((await price.locator(':scope > strong').textContent()).replace(/\s/g,''),/143071₽/);
-    assert.match((await price.locator('.anex-application-listing').textContent()).replace(/\s/g,''),/Предварительнаяценаввыдаче121000₽/);
-    assert.equal(await price.locator('.footer-price-status').textContent(),'ANEX подтвердил общую цену тура с перелётом.');
+    assert.match((await price.locator('.anex-application-listing').textContent()).replace(/\s/g,''),/Ценавпоиске121000₽/);
+    assert.equal(await price.locator('.footer-price-status').textContent(),'ANEX подтвердил цену с перелётом.');
    };
    await checkPrice();
    assert.match(await page.locator('.selection-steps li').last().textContent(),/Связь/);
@@ -494,12 +538,26 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
    await page.locator('[data-action="messenger-phone"]').click();await page.locator('[name="phone"]').fill('+7 000 000-00-00');
    assert.equal(await page.locator('[type="submit"][form="prototype-lead-form"]').isVisible(),true);assert.equal(await page.locator('[name="consent"]').isChecked(),false);
    const phone=await page.locator('[name="phone"]').elementHandle();await capture('phone');
+   if(width===430){
+    for(const viewport of [{width:320,height:640},{width:360,height:720},{width,height}]){
+     await page.setViewportSize(viewport);
+     await page.waitForFunction(()=>document.querySelector('#modal').clientWidth===innerWidth);
+     const state=await page.locator('#modal').evaluate(modal=>{
+      const rect=selector=>modal.querySelector(selector).getBoundingClientRect();
+      const total=rect('.anex-application-price'),button=rect('[data-messenger-phone-submit]'),footer=rect('#modal-footer');
+      const amount=modal.querySelector('.anex-application-price>strong');
+      return {stacked:total.bottom<=button.top&&button.width>=total.width-1,oneLine:amount.offsetHeight<=parseFloat(getComputedStyle(amount).lineHeight)+1,
+       fits:footer.bottom<=innerHeight+1&&button.bottom<=footer.bottom&&footer.width<=innerWidth+1};
+     });
+     assert.deepEqual(state,{stacked:true,oneLine:true,fits:true},'the phone action leaves space for both prices at '+viewport.width);
+    }
+   }
    await page.locator('[data-action="messenger-other"]').click();
    assert.equal(await page.locator('[name="phone"]').isVisible(),false);await capture('methods-return',{methods:true});
    await page.locator('[data-action="messenger-open"][data-platform="telegram"]').click();await waitFor(creating,'explicit CREATE');
    await page.locator('[data-action="messenger-phone"]').click();await page.locator('[data-action="messenger-other"]').click();
    await capture('pending-return',{methods:true});releaseCreate();
-   await page.waitForFunction(()=>{const buttons=[...document.querySelectorAll('[data-action="messenger-open"]')];return buttons.length===2&&buttons.every(button=>!button.disabled);});
+   await waitForMessengers();
    assert.equal(page.url().startsWith(origin+base),true,'the delayed reply cannot navigate after phone/back');assert.deepEqual(navigations,[]);
    await page.locator('[data-action="messenger-phone"]').click();
    assert.equal(await page.evaluate(element=>element===document.querySelector('[name="phone"]'),phone),true,'method changes retain the same actual form node');
@@ -509,7 +567,7 @@ module.exports=async function messengerJourney({browser,origin,base,evidence}){
    const priorPhoneScroll=await page.locator('#modal-body').evaluate(el=>{el.scrollTop=83;return el.scrollTop;});if(width===1280)assert(priorPhoneScroll>0,'desktop regression starts in a scrolled telephone view');
    await page.locator('[data-action="close-modal"]').click();await page.waitForFunction(()=>!history.state?.['anytour.prototype.v18.ui.v1']);
    await page.goForward();await page.waitForFunction(()=>document.querySelector('#modal').open&&document.querySelector('#messenger-methods')&&!document.querySelector('#messenger-methods').hidden);
-   await checkPrice();await capture('history-forward',{methods:true});
+   await waitForMessengers();await checkPrice();await capture('history-forward',{methods:true});
    assert.equal(await page.locator('[name="phone"]').isVisible(),false,'Forward returns to the optional method choice');
    await page.locator('[data-action="messenger-phone"]').click();assert.equal(await page.locator('[name="phone"]').inputValue(),'+7 000 000-00-00');assert.equal(await page.locator('[name="consent"]').isChecked(),false);
    await page.locator('[data-action="messenger-other"]').click();

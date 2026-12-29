@@ -32,7 +32,7 @@ function injectedEncoder(encode){
  vm.runInNewContext(fs.readFileSync(file,'utf8'),{module,Buffer,console,require:name=>name==='node:zlib'?{...zlib,deflate:encode,deflateSync:()=>{throw Error('Synchronous encoding bypassed the bounded worker pair');}}:require(name)},{filename:file});
  return module.exports;
 }
-function verifyBoundedPackaging(){
+async function verifyBoundedPackaging(){
  const workflow=fs.readFileSync(path.join(__dirname,'../.github/workflows/search3-visual-migration.yml'),'utf8');
  const start=workflow.indexOf('      - name: Package complete visual acceptance in bounded parts\n');
  const uploads=workflow.indexOf('      - name: Retain visual bridge acceptance part 01\n',start);
@@ -41,11 +41,11 @@ function verifyBoundedPackaging(){
  assert(python,'exercise the actual workflow packer');
  const code=python[1].replace(/^          /gm,'');
  assert(code.includes('limit = 24 * 1024 * 1024'),'each evidence part retains its 24 MiB cap');
- assert(code.includes('parts = [[] for _ in range(5)]'),'only five bounded parts are available');
+ assert(code.includes('parts = [[] for _ in range(6)]'),'the workflow offers six bounded parts');
  assert(code.includes('sizes[index] + overhead >= 31 * 1024 * 1024'),'transfer headroom remains enforced');
  const uploadBlock=workflow.slice(uploads,workflow.indexOf('  visual-migration:\n',uploads));
  const carriers=[...uploadBlock.matchAll(/      - name: Retain visual bridge acceptance part (\d{2})\n([\s\S]*?)(?=      - name:|$)/g)];
- assert.deepEqual(carriers.map(row=>row[1]),['01','02','03','04','05']);
+ assert.deepEqual(carriers.map(row=>row[1]),['01','02','03','04','05','06']);
  for(const [,id,body]of carriers)for(const required of [
   `steps.acceptance-parts.outputs.part${id} == 'true'`,
   'uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',
@@ -56,8 +56,8 @@ function verifyBoundedPackaging(){
  const directory=folder('bounded-parts'),source=path.join(directory,'visual-live-evidence'),names=[];
  fs.mkdirSync(path.join(source,'public-review'),{recursive:true});
  const write=(name,bytes)=>{fs.writeFileSync(path.join(source,name),bytes);names.push(name);};
- // Opaque files supply >96 MiB; valid PNG and JSON fixtures must also survive.
- for(let i=0;i<5;i++)write('payload-'+i+'.bin',Buffer.alloc(20*1024*1024,i+1));
+ // Opaque files supply >120 MiB; valid PNG and JSON fixtures must also survive.
+ for(let i=0;i<6;i++)write('payload-'+i+'.bin',Buffer.alloc(21*1024*1024,i+1));
  write('public-review/frame.png',screenshot().bytes);write('public-review/receipt.json',Buffer.from('{"review":true}\n'));write('receipt.json',Buffer.from('{"complete":true}\n'));
  const expected=new Map(names.map(name=>{const bytes=fs.readFileSync(path.join(source,name));return [name,{bytes:bytes.length,sha256:sha(bytes)}];}));
  function run(name){
@@ -66,9 +66,16 @@ function verifyBoundedPackaging(){
    env:{...process.env,RUNNER_TEMP:runner,GITHUB_OUTPUT:path.join(runner,'outputs'),ACCEPTANCE_SOURCE_SHA:'a'.repeat(40),GITHUB_RUN_ID:'123',GITHUB_RUN_ATTEMPT:'1'}});
   return {runner,result,target:path.join(runner,'visual-acceptance-parts')};
  }
- const accepted=run('fits-five');assert.equal(accepted.result.status,0,accepted.result.stderr);
+ // The browser owner and the uploader must agree that this volume fits.
+ const ownerDir=folder('six-part-owner');
+ for(let i=0;i<6;i++)fs.linkSync(path.join(source,'payload-'+i+'.bin'),path.join(ownerDir,'payload-'+i+'.bin'));
+ const frame=screenshot().bytes;
+ fs.writeFileSync(path.join(ownerDir,'frame.png'),frame);
+ await injectedEncoder(()=>{throw Error('The sixth part should avoid unnecessary PNG recompression');})(ownerDir);
+ assert(fs.readFileSync(path.join(ownerDir,'frame.png')).equals(frame));
+ const accepted=run('fits-six');assert.equal(accepted.result.status,0,accepted.result.stderr);
  const indexBytes=fs.readFileSync(path.join(accepted.target,'part-01/acceptance-index.json')),index=JSON.parse(indexBytes);
- assert.equal(index.file_count,expected.size);assert(index.total_bytes>4*24*1024*1024);assert.equal(index.parts.length,5);
+ assert.equal(index.file_count,expected.size);assert(index.total_bytes>5*24*1024*1024);assert.equal(index.parts.length,6);
  assert.equal(index.source_sha,'a'.repeat(40));assert.equal(index.run_id,'123');assert.equal(index.run_attempt,'1');
  assert.deepEqual(index.files.map(row=>row.path).sort(),[...expected.keys()].sort());
  assert.equal(new Set(index.files.map(row=>row.path)).size,expected.size);
@@ -81,13 +88,13 @@ function verifyBoundedPackaging(){
   const original=fs.readFileSync(path.join(source,row.path)),retained=fs.readFileSync(path.join(accepted.target,'part-'+row.part+'/evidence',row.path));
   assert.equal(sha(original),expected.get(row.path).sha256);assert(retained.equals(original),'exact evidence bytes: '+row.path);
  }
- assert.deepEqual(fs.readFileSync(path.join(accepted.runner,'outputs'),'utf8').trim().split('\n'),['01','02','03','04','05'].map(id=>'part'+id+'=true'));
- write('payload-5.bin',Buffer.alloc(20*1024*1024,6));
- const overflow=run('six-parts');assert.notEqual(overflow.result.status,0);assert.match(overflow.result.stderr,/Complete acceptance evidence exceeds five bounded parts/);assert(!fs.existsSync(overflow.target));assert(!fs.existsSync(path.join(overflow.runner,'outputs')));
- for(let i=0;i<6;i++)fs.unlinkSync(path.join(source,'payload-'+i+'.bin'));
+ assert.deepEqual(fs.readFileSync(path.join(accepted.runner,'outputs'),'utf8').trim().split('\n'),['01','02','03','04','05','06'].map(id=>'part'+id+'=true'));
+ write('payload-6.bin',Buffer.alloc(21*1024*1024,7));
+ const overflow=run('seven-parts');assert.notEqual(overflow.result.status,0);assert.match(overflow.result.stderr,/Complete acceptance evidence exceeds six bounded parts/);assert(!fs.existsSync(overflow.target));assert(!fs.existsSync(path.join(overflow.runner,'outputs')));
+ for(let i=0;i<7;i++)fs.unlinkSync(path.join(source,'payload-'+i+'.bin'));
  const oversized=path.join(source,'oversized.bin'),fd=fs.openSync(oversized,'w');fs.ftruncateSync(fd,24*1024*1024+1);fs.closeSync(fd);
- const overLimit=run('oversized-file');assert.notEqual(overLimit.result.status,0);assert.match(overLimit.result.stderr,/Complete acceptance evidence exceeds five bounded parts/);assert(!fs.existsSync(overLimit.target));assert(!fs.existsSync(path.join(overLimit.runner,'outputs')));
- console.log('PASS five-part evidence carrier: >96 MiB, all paths/digests/bytes and indexes retained; 24 MiB cap and overflow refusal; upload 01–05');
+ const overLimit=run('oversized-file');assert.notEqual(overLimit.result.status,0);assert.match(overLimit.result.stderr,/Complete acceptance evidence exceeds six bounded parts/);assert(!fs.existsSync(overLimit.target));assert(!fs.existsSync(path.join(overLimit.runner,'outputs')));
+ console.log('PASS six-part evidence carrier: >120 MiB, all paths/digests/bytes and indexes retained; 24 MiB cap and overflow refusal; upload 01–06');
 }
 (async()=>{
  try{
@@ -142,7 +149,7 @@ function verifyBoundedPackaging(){
   const {parse}=require('../scripts/build/search3-js/node_modules/acorn'),ast=parse(fs.readFileSync(path.join(__dirname,'search3-visual-live-browser.cjs'),'utf8'),{ecmaVersion:'latest'}),calls=[];
   function walk(node,parent){if(!node||typeof node!=='object')return;if(node.type==='CallExpression'&&node.callee.type==='Identifier'&&node.callee.name==='retainLosslessPngEvidence')calls.push({node,parent});for(const value of Object.values(node))if(Array.isArray(value)){for(const child of value)walk(child,node);}else if(value&&typeof value==='object')walk(value,node);}
   walk(ast,null);assert.equal(calls.length,1);assert.equal(calls[0].parent.type,'AwaitExpression','asynchronous archive completion is part of the browser gate');
-  verifyBoundedPackaging();
+  await verifyBoundedPackaging();
   console.log('PASS lossless evidence retention: filtered pixels/chunks/CRC/digests/JSON; root+messenger bytes; corruption and bounded asynchronous failure propagation');
  }finally{fs.rmSync(temporary,{recursive:true,force:true});}
 })().catch(error=>{console.error(error);process.exitCode=1;});

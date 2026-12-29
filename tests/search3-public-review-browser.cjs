@@ -134,7 +134,7 @@ const server=http.createServer((req,res)=>{
     await page.locator('#hotel-900001').scrollIntoViewIfNeeded();await capture('card');
     const firstPhotoStart=performance.now();
     await page.locator('#hotel-900001 h3 [data-action="hotel-details"]').click();
-    const choose=page.locator('[data-action="select-hotel-offer"][data-key="demo-flight-24"]');
+    const choose=page.locator('.room-offer-choice [data-action="select-hotel-offer"][data-key="demo-flight-24"]');
     const profilePhotos=page.locator('.hotel-profile-photo');
     const leadPhoto=profilePhotos.first().locator('img');
     assert.equal(await leadPhoto.getAttribute('loading'),'eager');

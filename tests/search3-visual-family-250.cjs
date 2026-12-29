@@ -78,7 +78,9 @@ function firstScreen() {
   return {title:title.textContent,titleFits:ink.width>0&&ink.left>=back.right-1&&ink.right<=close.left+1&&ink.top>=0&&ink.bottom<=innerHeight,
     scroll:document.querySelector('#modal-body').scrollTop,hotel:box('.application-review-heading strong'),
     stay:box('.application-review-stay'),party:box('.application-review-heading small'),
-    base:box('.application-price-breakdown dd'),total:box('.application-price-breakdown [data-price-part="total"] dd'),
+    base:box('.application-price-breakdown [data-price-part="tour"] dd'),
+    flight:box('.application-price-breakdown [data-price-part="flight"] dd'),
+    total:box('#modal-footer .footer-total > strong'),
     telegram:box('[data-action="messenger-open"][data-platform="telegram"]'),max:box('[data-action="messenger-open"][data-platform="max"]')};
 }
 
@@ -128,8 +130,8 @@ async function family250(driver,engine,size,root,html,output,summaryFirst=false)
     await choose(selected+' [name="flight-pair"][value="1"]');
     await choose('#hotel-detail-offers');
     await wait(ready);
-    const amounts=await read("Array.from(document.querySelectorAll('.application-price-breakdown dd'),e=>Number(e.textContent.replace(/\\D/g,'')))");
-    assert.deepEqual(amounts,[basePrice,supplement,basePrice+supplement]);
+    const parts=await read("Array.from(document.querySelectorAll('.application-price-breakdown [data-price-part]'),e=>[e.dataset.pricePart,e.querySelector('dt').textContent.trim(),e.querySelector('dd').textContent.replace(/\\s/g,'')])");
+    assert.deepEqual(parts,[['tour','Тур в поиске',basePrice+'₽'],['flight','Выбранный перелёт','+'+supplement+'₽']]);
     assert.equal(price(await text(totalSelector)),basePrice+supplement);
     const layout=await read('('+firstScreen.toString()+')()');
     assert.equal(layout.title,'Связь по выбранному туру');
@@ -137,7 +139,8 @@ async function family250(driver,engine,size,root,html,output,summaryFirst=false)
     assert.equal(layout.scroll,0,'measure the initial application viewport');
     assert.ok(layout.hotel.visible&&layout.stay.visible&&layout.total.visible&&layout.telegram.visible&&layout.max.visible,JSON.stringify(layout));
     if(size[0]===430){
-      if(summaryFirst)assert.ok(layout.total.bottom<=layout.telegram.top&&layout.stay.bottom<=layout.telegram.top&&layout.party.visible,JSON.stringify(layout));
+      if(summaryFirst)assert.ok(layout.base.visible&&layout.flight.visible&&layout.flight.bottom<=layout.telegram.top&&
+        layout.stay.bottom<=layout.telegram.top&&layout.party.visible&&layout.max.bottom<=layout.total.top,JSON.stringify(layout));
       else assert.ok(layout.telegram.bottom<layout.hotel.top,JSON.stringify(layout));
     }else assert.ok(layout.hotel.right<=layout.telegram.left,JSON.stringify(layout));
     if(output)await driver.screenshot(path.join(output,engine+'-family-total.png'));

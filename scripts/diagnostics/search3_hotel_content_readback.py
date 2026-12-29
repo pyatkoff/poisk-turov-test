@@ -16,7 +16,7 @@ import re
 import sys
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 ENDPOINT = "https://anytoour.ru/_preview/search3-local-candidate/data/hotel-details-read-v1.php"
@@ -100,6 +100,15 @@ def validate(payload: Any, requested: list[int], canonical: bool) -> dict[int, d
     return mapped
 
 
+def regional_image(value: str) -> bool:
+    """Match the regional thumbnail rule from v2_hotel_detail_is_regional_placeholder_url."""
+    try:
+        parts = urlsplit(value)
+        return parts.hostname == "static.tourvisor.ru" and bool(re.match(r"^/hotel_pics/reg-[0-9]+(?:/|$)", parts.path))
+    except ValueError as exc:
+        raise InvalidSnapshot("invalid_image_reference") from exc
+
+
 def content(row: dict[str, Any]) -> dict[str, Any]:
     """Inspect the existing sanitized DTO; do not create another media sanitizer."""
     description, primary, gallery = row.get("description"), row.get("primaryImage"), row.get("images", [])
@@ -109,10 +118,13 @@ def content(row: dict[str, Any]) -> dict[str, Any]:
             or any(not isinstance(value, str) for value in gallery)):
         raise InvalidSnapshot("content_field_shape")
     refs = {value.strip() for value in [primary, *gallery] if isinstance(value, str) and value.strip()}
+    regional = {url for url in refs if regional_image(url)}
+    refs -= regional
     return {
+        "regionalPlaceholderCount": len(regional),
         "descriptionPresent": bool(description and description.strip()),
         "descriptionCharacters": len((description or "").strip()),
-        "primaryImagePresent": bool(primary and primary.strip()),
+        "primaryImagePresent": bool(primary and primary.strip() in refs),
         "imageReferenceCount": len(refs),
         # These are nonempty references, NOT verified/decoded photographs.
         "imageReferencesPresent": bool(refs),

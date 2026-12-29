@@ -191,9 +191,11 @@ const server=http.createServer(async(req,res)=>{
      assert(geometry.guests.height>=48&&geometry.guests.height<=(children?68:56),label+' tourists remain a compact full-width action');
      assert(Math.abs(geometry.guests.x-geometry.primary.x)<=1&&Math.abs(geometry.guests.width-geometry.primary.width)<=1,'tourists retain a full-width touch area');
      assert(geometry.guestValue.x>=geometry.guestLabel.right-1,'tourist label and selected composition share a horizontal row');
-     assert(geometry.budget.height>=44&&geometry.budget.height<=56,'default budget is a compact secondary action');
-     assert(Math.abs(geometry.budgetLabel.y-geometry.budgetValue.y)<=1&&geometry.budgetValue.x>=geometry.budgetLabel.right-1&&geometry.budgetArrow.x>=geometry.budgetValue.right-1,'default budget label, value and arrow occupy one separate horizontal row');
-     assert(geometry.budget.y>=geometry.meal.bottom-1&&geometry.submit.y>=geometry.budget.bottom-1,'secondary budget stays after meal and before Find');
+     const {budget,meal,budgetLabel,budgetValue,budgetArrow,submit}=geometry;
+     assert(budget.height>=48&&budget.height<=64&&Math.abs(budget.height-meal.height)<=1,'compact secondary fields have equal heights');
+     assert(Math.abs(budget.x+budget.width-geometry.primary.right)<=1&&Math.abs(meal.x-geometry.primary.x)<=1,'secondary fields align with both edges of the primary trip controls');
+     assert(Math.abs(budgetLabel.x-budgetValue.x)<=1&&budgetValue.y>=budgetLabel.bottom-1&&budgetArrow.x>=Math.max(budgetLabel.right,budgetValue.right)-1,'budget value stays under its label, clear of the arrow');
+     assert(Math.abs(budget.y-meal.y)<=1&&budget.x>=meal.right+8&&submit.y>=budget.bottom+8,'meal and budget share the row above Find');
     }
     for(const selector of ['#search-form [data-action="guests"]','#quick-budget']){
      const control=page.locator(selector);await control.scrollIntoViewIfNeeded();
@@ -215,6 +217,14 @@ const server=http.createServer(async(req,res)=>{
     await page.locator('#modal-footer [data-action="modal-back"]').click();await prepared;await ready();
    };
    const total=async()=>Number((await page.locator('#modal-footer .footer-total>strong').textContent()).replace(/[^0-9,.-]/g,'').replace(',','.'));
+   const checkContactPrice=async(expected,parts)=>{
+    assert.equal(await total(),expected);
+    const displayed=await page.locator('#modal-footer .summary-price>strong').textContent();
+    assert.equal((await page.locator('#modal').textContent()).split(displayed).length,2,'only the footer shows the contact total');
+    assert.equal(await page.locator('#messenger-methods h3').textContent(),'Выберите мессенджер');
+    const rows=await page.locator('.application-recap [data-price-part]').evaluateAll(nodes=>nodes.map(row=>[row.dataset.pricePart,row.querySelector('dd').textContent.replace(/\s/g,'')]));
+    assert.deepEqual(rows,parts,'only the distinct search price and explained flight adjustment precede the total');
+   };
    page.on('pageerror',error=>errors.push(error.message));
    page.on('request',request=>network.push({method:request.method(),path:new URL(request.url()).pathname}));
    try{
@@ -317,6 +327,9 @@ const server=http.createServer(async(req,res)=>{
     await page.locator('.hotel-card h3 [data-action="hotel-details"]').first().click();await page.locator('#hotel-room-count').waitFor();
     const row=()=>page.locator('.room-offer-choice[data-offer-key="tourvisor%3Avisual-tv-101"]');
     await row().locator('[data-action="select-hotel-offer"]').click();await ready();await noPhone();
+    await checkContactPrice(120000,[]);
+    assert.match(await page.locator('.application-recap').textContent(),/Цена как в поиске/);
+    assert.equal(await page.locator('.application-flight-overview [role="status"]').textContent(),'Рейс уточнит менеджер.');
     assert.equal(handoffs.some(row=>row.action==='handoff_create'),false,'entering contact only prepares');
     const privateCount=action=>tv.calls.filter(row=>row.action===action).length;
     assert.equal(privateCount('tv_flights'),0,'contact starts before flight inventory is read');
@@ -337,6 +350,7 @@ const server=http.createServer(async(req,res)=>{
     // unknown CREATE exercise below then keeps that operation through return.
     frozen=undefined;operationState='prepared';
     await page.locator('#hotel-detail-offers').click();await ready();await noPhone();
+    await checkContactPrice(133500.5,[['tour','120000₽'],['flight','+13500,5₽']]);
     assert.equal(await total(),133500.5);assert.deepEqual(frozen.observation.trip.childAges,[0,12]);
     assert.equal(frozen.observation.trip.adults,3);assert.equal(frozen.observation.price.amount,'133500.5');
     assert.equal(frozen.observation.flights.state,'selected');assert.equal(frozen.observation.flights.outward.length,1);assert.equal(frozen.observation.flights.inward.length,1);
@@ -364,6 +378,7 @@ const server=http.createServer(async(req,res)=>{
     assert.match(frozen.observation.flights.outward[0].label,/TEST201/,'Cancel keeps the previously applied flight');
     await choose('0');frozen=undefined;operationState='prepared';
     await page.locator('[data-action="apply-flight"]').click();await ready();await noPhone();
+    await checkContactPrice(120000,[['flight','Бездоплаты']]);
     assert.equal(await total(),120000);assert.equal(frozen.observation.price.amount,'120000');
     assert.deepEqual(frozen.observation.stay,acceptedStay,'changing flights retains room, meal and operator');
     assert.deepEqual(frozen.observation.trip,acceptedTrip,'changing flights retains dates and the complete family');

@@ -40,6 +40,24 @@ async function reply(ctx,index,value,status=200){ctx.calls[index].resolve({ok:st
  await reply(ctx,0,response([210,212],{210:21},[212]));
  assert.deepEqual(plain(ctx.owner.availability()),{loading:false,error:false,excluded:true},'Missing profiles do not keep a spinner');
  assert.equal(ctx.owner.read([h(210),h(212)],{}).length,1,'Missing profiles do not hide the valid result');
+ const counted=()=>plain(ctx.owner.availability({counts:true}));
+ assert.deepEqual(counted(),{loading:false,error:false,excluded:true,excludedOfferCount:1});
+ const native={id:212,tours:[{id:'one'},{id:'one'},{id:'two'}]},known={id:210,tours:[{id:'two'}]};
+ ctx.owner.upsertLegacyOffer(212,{id:'one',provider:'tourvisor'},{source:'cache'});
+ ctx.owner.upsertLegacyOffer(212,{id:'one',provider:'anex'},{source:'direct-anex'});
+ ctx.owner.read([known,native],{});
+ assert.equal(counted().excludedOfferCount,2,'count distinct provider offers not already visible');
+ ctx.owner.read([known],{});assert.equal(counted().excludedOfferCount,2);
+ ctx.owner.clearOffers('cache');ctx.owner.clearOffers('direct-anex');
+ assert.deepEqual(counted(),{loading:false,error:false,excluded:false});
+ for(const rows of [[native,{...h(213),mappingStatus:'pending'}],[{id:212,tours:[{id:'one'},{}]}]]){
+  ctx.owner.read(rows,{});
+  assert.deepEqual(counted(),{loading:false,error:false,excluded:true},'withhold counts with incomplete identities');
+ }
+ ctx.owner.read([known,native],{});
+ ctx.owner.upsertOffer(21,{id:'direct',provider:'anex'},{legacyHotelId:212,source:'direct-anex'});
+ assert.deepEqual(counted(),{loading:false,error:false,excluded:false});
+ assert.equal(ctx.calls.length,1);
  ctx.owner.reset();
  assert.deepEqual(plain(ctx.owner.availability()),{loading:false,error:false,excluded:false},'Reset clears prior profile state');
  let abortProfile;
@@ -53,6 +71,59 @@ async function reply(ctx,index,value,status=200){ctx.calls[index].resolve({ok:st
  stalled.owner.reset();
  const bad=[{...h(1),mappingStatus:'pending'}, {...h(2,'andromeda'),mappingStatus:'conflict'}, {...h(3,'anex'),mappingStatus:undefined}, {...h(4),id:'04'}, {...h(5),id:0}, {...h(6),id:Number.MAX_SAFE_INTEGER+1}, {...h(7),provider:'unknown'}];
  check(ctx.owner.read(bad,{}).length===0,'Unconfirmed identities withheld');await tick();check(ctx.calls.length===1,'No requests for unresolved supplier IDs');
+ // The only explicit recheck uses already accepted legacy keys. A pending
+ // recheck preserves every displayed row and must never consult a supplier.
+ for(const outcome of ['found','absent','failure','foreign','conflict','reset','superseded','cancelled']){
+  ctx=setup();const rows=[h(210),h(212),h(215,'anex')];
+  ctx.owner.read(rows,{});await tick();await reply(ctx,0,response([210,212,215],{210:21},[212,215]));
+  assert(ctx.owner.canRecheckMissing());
+  const controller=new AbortController(),check=ctx.owner.recheckMissing(controller.signal);
+  await tick();assert(!ctx.owner.canRecheckMissing());
+  assert.equal(await ctx.owner.recheckMissing(),'stale');
+  assert.equal(ctx.calls.length,2);
+  assert.equal(ctx.calls[1].url,'/_preview/search3-local-candidate/data/hotel-details-read-v1.php?catalog=anytour&legacyHotelIds%5B%5D=212&legacyHotelIds%5B%5D=215');
+  assert.equal(ctx.calls[1].options.cache,'no-store');
+  assert.equal(ctx.owner.read(rows,{})[0].tours[0],rows[0].tours[0]);
+  assert.equal(counted().excludedOfferCount,2);
+  if(outcome==='cancelled')controller.abort();
+  if(outcome==='reset')ctx.owner.reset();
+  if(outcome==='superseded')ctx.owner.read(rows.slice(0,2),{});
+  const payload=outcome==='absent'?response([212,215],{},[212,215])
+   :outcome==='foreign'?response([212,215],{212:22,999:23})
+   :outcome==='conflict'?response([212,215],{212:22,215:21},[],[p(22),{...p(21),name:'Revision drift'}])
+   :response([212,215],{212:22},[215]);
+  await reply(ctx,1,payload,outcome==='failure'?503:200);
+  assert.equal(await check,outcome==='found'?'updated':outcome==='absent'?'unchanged':['reset','superseded','cancelled'].includes(outcome)?'stale':'failed');
+  assert.equal(ctx.calls.length,2,'no splits or automatic retries during manual recheck');
+  if(outcome==='reset'){assert.equal(ctx.owner.source().length,0);assert(ctx.calls[1].options.signal.aborted);continue;}
+  const cards=ctx.owner.read(ctx.owner.source(),{});
+  assert.equal(cards.length,outcome==='found'?2:1);
+  assert.equal(cards[0].tours[0],rows[0].tours[0]);
+  if(outcome==='found'){assert.equal(cards[1].tours[0],rows[1].tours[0]);assert.equal(cards[1].name,'Own 22');}
+  assert.equal(counted().excludedOfferCount,['found','superseded'].includes(outcome)?1:2);
+  assert(!ctx.owner.canRecheckMissing());ctx.owner.reset();
+ }
+ ctx=setup();
+ const missingMany=Array.from({length:101},(_,index)=>h(1400+index));
+ ctx.owner.read(missingMany,{});await tick();
+ for(const [index,batch] of [[0,missingMany.slice(0,100)],[1,missingMany.slice(100)]]){
+  const keys=batch.map(hotel=>hotel.id);await reply(ctx,index,response(keys,{},keys));
+ }
+ assert(!ctx.owner.canRecheckMissing(),'no silent truncation to the first hundred');
+ assert.equal(await ctx.owner.recheckMissing(),'stale');assert.equal(ctx.calls.length,2);ctx.owner.reset();
+ ctx=setup();ctx.owner.read([h(212)],{});await tick();await reply(ctx,0,response([212],{},[212]));
+ const occupied=[ctx.owner.readProfile(2001),ctx.owner.readProfile(2002)];
+ const queuedCheck=ctx.owner.recheckMissing();await tick();
+ assert.equal(ctx.calls.length,3,'recheck shares two worker slots with standalone profiles');
+ ctx.owner.reset();assert.equal(await queuedCheck,'stale');
+ for(const i of [1,2])await reply(ctx,i,{ok:true,catalog:'anytour',source:'anytour-canonical-catalog',item:p(2000+i)});
+ await Promise.all(occupied);assert.equal(ctx.calls.length,3,'cancelled waiting check does not issue a request');
+ ctx=setup();ctx.owner.read([native],{});await tick();await reply(ctx,0,response([212],{},[212]));
+ ctx.owner.read([native,h(211)],{});await tick();
+ assert.deepEqual(counted(),{loading:true,error:false,excluded:true});
+ await reply(ctx,1,{},503);
+ assert.deepEqual(counted(),{loading:false,error:true,excluded:true});
+ ctx.owner.reset();
  ctx=setup();ctx.owner.read([h(102)],{});await tick();ctx.events['v2:search-reset']();ctx.owner.read([h(106)],{});await tick();
  await reply(ctx,0,response([102],{102:1}));check(ctx.changes===0&&ctx.calls[0].options.signal.aborted,'Stale reply cannot refresh');
  await reply(ctx,1,response([106],{106:2}));check(ctx.owner.read([h(106)],{})[0].anytourHotelId===2,'Current generation resolves');ctx.owner.reset();
