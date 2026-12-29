@@ -583,15 +583,17 @@ class BootstrapScopeTest(unittest.TestCase):
         normalized=re.sub(rb'(?m)^( +(?:slot=|const SLOT = ))[0-9]{10}(;?)$',rb'\1<slot>\2',normalized)
         normalized=re.sub(rb"(github\.event\.before == )'[0-9a-f]{40}'",rb"\1'<parent>'",normalized)
         digest=hashlib.sha256(normalized).hexdigest()
-        self.assertEqual(digest,'a6dac8416c05c7433890ab5c6d2330dcdab13c5aa7311e0b9bf4eed8451012e1')
+        self.assertEqual(digest,'58d7a60b507d204bd84091ea59a3ee8e790a575635103d8c024d3364d01d4ef5')
         receptor=(ROOT/'.github/workflows/collect-anytour-tours.yml').read_text()
         self.assertIn("'"+digest+"'",receptor)
+        self.assertIn("'a6dac8416c05c7433890ab5c6d2330dcdab13c5aa7311e0b9bf4eed8451012e1'",receptor)
         self.assertIn("'60ae7e62becf0d73957fc25778259549a24add2fa736f487f125654b2952cb25'",receptor)
         self.assertIn("'185b3a2df48091294003b780ae373273a363761b77f1863d5bcf4ac81391a9fe'",receptor)
         self.assertIn("'ca283a54fd3406d7d3acda2b6c53999d06141e0681925ea9b23a049a73fa3951'",receptor)
         reader_digest=hashlib.sha256(observer).hexdigest()
-        self.assertEqual(reader_digest,'b0aed40e6d02b8754f4b0aaff39efe864e2ad1ae175a5d6c35b41f3420cd8d6b')
+        self.assertEqual(reader_digest,'339589d05abcde786c866726a0243611253daab66986cfd9b2e3ba3aeddd81ef')
         self.assertIn('"$reader" = '+reader_digest,receptor)
+        self.assertIn('"$reader" = b0aed40e6d02b8754f4b0aaff39efe864e2ad1ae175a5d6c35b41f3420cd8d6b',receptor)
         self.assertIn('"$reader" = d40ced3debee1d0c59beb24b197411a3eef00c60d8672aa48522b9037a0a686b',receptor)
         self.assertIn('"$reader" = b0f74fd829c1b3358e53f401574f8ba03ef979bc3bae88f8b82fc2b9c26f5842',receptor)
         self.assertIn('"$reader" = 145559d384a427a2143b729703582a65805661c978e48e791b57a731995b4fb6',receptor)
@@ -686,6 +688,9 @@ class BootstrapScopeTest(unittest.TestCase):
                 scope.choose_scope('push', paths + [extra])
         with self.assertRaises(scope.ScopeError):
             scope.choose_scope('push', paths, ['scripts/deploy/price_publication.sh'])
+        for deleted in paths:
+            with self.subTest(deleted=deleted), self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push', paths, [deleted])
 
     def test_compact_activation_requires_atomic_install(self):
         paths=sorted(scope.SCOPED_PUBLISHER_PIN_RELEASE)
