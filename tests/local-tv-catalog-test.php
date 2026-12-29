@@ -352,12 +352,96 @@ foreach ([601=>false,602=>true,603=>false,604=>true] as $own=>$replace) {
     $c->migrateLinks($now);
     local_same($c->read([$tv])['items'][0],$after,'Repeat migration leaves reviewed content and revision unchanged');
     if ($replace) {
+        $later='https://fixture.example.test/later.jpg';
+        $c->setManualFields($tv,['images.0'=>$later],$after['revision']);
+        $prior=$discoveryRow($tv);
+        local_same($c->migrateLinks($now)['issues'][$own],'conflicting_legacy_field:images.0','Existing reviewed link still reports a nested gallery edit');
+        local_same($discoveryRow($tv),$prior,'A conflict on an existing link never rewrites it');
+        local_same($c->read([$own],true)['items'][0]['images'],[$later],'Subsequent editor choice stays visible');
         $pdo->exec("UPDATE local_tv_hotels SET manual_json='{}' WHERE id=$tv");
         $unprotected=$discoveryRow($tv);
         local_same($c->migrateLinks($now)['issues'][$own],'legacy_reviewed_media_unprotected','Detect pre-fix link without protection');
         local_same($discoveryRow($tv),$unprotected,'Old link requires explicit review before repair');
     }
 }
+
+// Ordinary editorial changes also become manual fields on migration, even without an HC-1 receipt.
+$editor='https://fixture.example.test/editor.jpg';
+$legacyPhoto='https://fixture.example.test/legacy.jpg';
+foreach ([605=>'images.0',606=>'hotelInformation.services',607=>'images.0'] as $own=>$path) {
+    $tv=940000+$own;
+    $c->discover([['id'=>$tv]],'user_search',$now);
+    $seed=['id'=>$tv,'name'=>'Edited fixture','images'=>[],'services'=>[]];
+    $json=LocalTvCatalogV1::json($seed);
+    $insertSource->execute([$own,'legacy_catalog',(string)$tv,'saved_catalog',$json,hash('sha256',$json),$now,$now]);
+    $profile=AnyTourCanonicalCatalog::initialProfile($seed);
+    if ($own===605) $profile['images']=[$legacyPhoto];
+    else $profile['hotelInformation']['services']['child']='Edited legacy text';
+    $json=LocalTvCatalogV1::json($profile);
+    $insertOld->execute([$own,$json,hash('sha256',$json),2,1]);
+    $c->setManualFields($tv,[$path=>$own===606?['child'=>'LOCAL text']:$editor],1);
+    $prior=$discoveryRow($tv);
+    $migration=$c->migrateLinks($now);
+    if ($own!==607) {
+        local_same($migration['issues'][$own],'conflicting_legacy_field:'.$path,'Reject either direction of a manual path overlap');
+        local_same($discoveryRow($tv),$prior,'Conflicting ordinary transfer changes no bytes');
+        local_same($c->read([$own],true)['missingIds'],[$own],'Conflicting ordinary transfer creates no link');
+        continue;
+    }
+    local_same($migration['transferred'],1,'Unchanged imported images do not conflict with an edited photo');
+    $item=$c->read([$own],true)['items'][0];
+    local_same([$item['images'],$item['hotelInformation']['services']['child']],[[$editor],'Edited legacy text'],'Disjoint edits coexist');
+    foreach ([['images'=>[$legacyPhoto]],['images.0'=>$editor],['images'=>[$legacyPhoto]]] as $edit) {
+        $c->setManualFields($tv,$edit,$item['revision']);
+        $item=$c->read([$own],true)['items'][0];
+        local_same($item['images'],$edit['images']??[$editor],'Latest editor action wins across nested and whole gallery changes');
+        $ordered=json_decode($discoveryRow($tv)['manual_json'],true,512,JSON_THROW_ON_ERROR);
+        local_same(array_key_last($ordered),array_key_first($edit),'Last explicit override is applied last');
+    }
+    $prior=$discoveryRow($tv);
+    local_same($c->migrateLinks($now)['transferred'],0,'Existing links are not transferred again');
+    local_same($discoveryRow($tv),$prior,'Repeat preserves later editorial changes');
+}
+
+// A matching TV key and a valid payload hash do not resolve a contradictory country ID.
+$early='2020-01-01 00:00:00';
+$foreignCard=static fn(int $id)=>array_replace(local_card($id,false),['name'=>'Other hotel','country'=>['id'=>6,'name'=>'Elsewhere']]);
+foreach ([940101,940102] as $id) {
+    $c->discover([['id'=>$id]],'user_search',$early);
+    $c->saveSource($id,local_card($id,false),$oldTime);
+    $c->setManualFields($id,['primaryImage'=>$editor,'images'=>[$editor]],2);
+    $card=$id===940101?$foreignCard($id):['id'=>$id,'name'=>'Renamed hotel','country'=>['id'=>'4','name'=>'Different label']];
+    $raw=LocalTvCatalogV1::json($card);
+    $cacheInsert->execute([$id,$raw,hash('sha256',$raw),$now]);
+}
+$prior=$discoveryRow(940101);
+$report=$c->dailyRetained(2);
+local_same($report['skipped'],[940101=>'source_country_conflict'],'Retained country conflict is reported');
+local_same([$report['filled'],$report['retainedSource'],$report['httpRequests']],[1,1,0],'Only the compatible retained card was saved');
+local_same($discoveryRow(940101),$prior,'Conflicting refresh preserves profile, evidence, revision and state');
+local_same($c->dailyRetained(1)['skipped'],[940101=>'source_country_conflict'],'Repeated conflicting cache remains held');
+local_same($discoveryRow(940101),$prior,'Repeat requires no error state write');
+local_same($c->read([940102])['items'][0]['name'],'Renamed hotel','Same country ID permits renaming');
+$c->saveSource(940102,['id'=>940102,'name'=>'Sparse update'],'2026-10-11 00:00:00');
+local_same($c->read([940102])['items'][0]['country']['id'],'4','An absent country does not conflict with or erase the existing one');
+
+$c->discover([['id'=>940103,'country'=>['id'=>4]],['id'=>940104]],'user_search',$early);
+$c->setManualFields(940104,['country.id'=>'4','images'=>[$editor]],1);
+$raw=LocalTvCatalogV1::json($foreignCard(940103));
+$cacheInsert->execute([940103,$raw,hash('sha256',$raw),$now]);
+$beforeDaily=[$discoveryRow(940103),$discoveryRow(940104)];
+$report=$c->daily($foreignCard,2,1,$now);
+local_same($report['errors'],[940103=>'source_country_conflict',940104=>'source_country_conflict'],'Daily checks both discovery and manual country IDs');
+local_same([$report['httpRequests'],$report['filled'],$report['retainedSource'],$report['fetchedSource']],[1,0,0,0],'Count the synthetic fetch only, no conflicting fills');
+local_same([$discoveryRow(940103),$discoveryRow(940104)],$beforeDaily,'Country conflicts never schedule a retry or mutate the row');
+
+$c->discover([['id'=>940105,'country'=>['id'=>4]]],'user_search','2019-01-01 00:00:00');
+$raw=LocalTvCatalogV1::json(local_card(940105,false));
+$cacheInsert->execute([940105,$raw,hash('sha256',$raw),$now]);
+$fault->loseCommit=true;
+try { $faultCatalogue->dailyRetained(1); throw new RuntimeException('Lost retained ACK was hidden'); }
+catch (RuntimeException $e) { local_same($e->getMessage(),'source_commit_unknown','An uncertain commit is never a skipped conflict'); }
+local_same($discoveryRow(940105)['state'],'ready','Unknown outcome is checked by reading the saved row');
 
 // Additional actual DB/API snapshots match the fictional LIVE fixture's old501 -> TV101.
 if(getenv('LOCAL_TV_TEST_EXPORT')){

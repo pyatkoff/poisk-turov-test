@@ -49,7 +49,7 @@ final class AnyTourProfileEnrichmentV1
         if (!array_is_list($targets) || $targets === [] || count($targets) > ($syncImported ? self::MAX_BATCH : 20) || count($targets) !== $limit) {
             throw new InvalidArgumentException('ANYTOUR_PROFILE_ENRICH_CONTENT_SCOPE');
         }
-        $scope = []; $localIds = [];
+        $scope = []; $localIds = []; $reviewedPhotos = [];
         foreach ($targets as $target) {
             $hasReview = !$syncImported && is_array($target) && array_key_exists('coverReview', $target);
             $keys = ['anytourHotelId','localHotelId','fields'];
@@ -81,6 +81,11 @@ final class AnyTourProfileEnrichmentV1
                     || !self::officialSha($review['photoSha256']) || !is_bool($review['replaceRegional'])) {
                     throw new InvalidArgumentException('ANYTOUR_PROFILE_ENRICH_CONTENT_SCOPE_COVER');
                 }
+                // Different hotel URLs may still resolve to the same reviewed file.
+                if (isset($reviewedPhotos[$review['photoSha256']])) {
+                    throw new InvalidArgumentException('HC1_COVER_DUPLICATE_PHOTO');
+                }
+                $reviewedPhotos[$review['photoSha256']] = true;
                 $scope[$own]['coverReview'] = $review;
             }
             $localIds[$local] = true;
@@ -403,6 +408,37 @@ final class AnyTourProfileEnrichmentV1
         return $seed['region']['id'];
     }
 
+    /** A matching URL pair alone cannot attest to the reviewed bytes. */
+    private static function assertCoverReplay(array $review, array $proof, array $records, array $seed, int $regionId): void
+    {
+        // syncOrigin returns verified receipts from the current revision back to the seed.
+        // Ignore unrelated history and later text edits. Stop at the last media change.
+        $byHash = array_column($records, null, 'source_sha256');
+        foreach ($proof['receipts'] as $index => $hash) {
+            $record = $byHash[$hash];
+            $receipt = self::syncJson($record);
+            // syncOrigin validated the required list. Never let a second, contradictory
+            // list override its meaning or let an invalid review pass as a text edit.
+            if (array_key_exists('fields_updated', $receipt) && array_key_exists('fields_filled', $receipt)) break;
+            $fields = $receipt['fields_updated'] ?? $receipt['fields_filled'];
+            if (!array_key_exists('cover_review', $receipt) && !array_intersect(['images','primaryImage'], $fields)) continue;
+            $expected = $review + ['seedSha256'=>$proof['seedSha256']];
+            if ($review['replaceRegional']) {
+                $expected['regionId'] = $regionId;
+            } else {
+                $expected['receipts'] = array_slice($proof['receipts'], $index + 1);
+            }
+            if ($record['namespace'] !== self::PROVENANCE_NAMESPACE || $fields !== ['images','primaryImage']
+                || !self::syncEqual($receipt['cover_review'] ?? null, $expected)) break;
+            if ($review['replaceRegional']) {
+                if ($receipt['result_revision'] !== 2 || self::syncTime($receipt['details_fetched_at'] ?? null) === null) break;
+                self::withoutImportedRegion($seed, $regionId);
+            }
+            return;
+        }
+        throw new DomainException('HC1_COVER_REVIEW_MISMATCH');
+    }
+
     /** Bind the reviewed saved snapshot and the caller's offline photo digest. No URL lookup or media download. */
     private function reviewedCover(array $review, array $row, array $profile, array $saved, string $through): ?array
     {
@@ -451,7 +487,10 @@ final class AnyTourProfileEnrichmentV1
         // syncOrigin established a unique, hash-checked legacy_catalog record.
         $seed = json_decode(array_column($records, 'source_json', 'namespace')['legacy_catalog'], true, 512, JSON_THROW_ON_ERROR);
         $regionId = self::coverRegionId($seed, $saved, $profile);
-        if ($samePair) return null;
+        if ($samePair) {
+            self::assertCoverReplay($review, $proof, $records, $seed, $regionId);
+            return null;
+        }
         if (!$review['replaceRegional']) {
             return $review + ['seedSha256'=>$proof['seedSha256'],'receipts'=>$proof['receipts']];
         }

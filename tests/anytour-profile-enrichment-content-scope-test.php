@@ -39,6 +39,11 @@ $coverReview=['beforeSha256'=>str_repeat('a',64),'savedSha256'=>str_repeat('b',6
     'photoSha256'=>str_repeat('c',64),'replaceRegional'=>true];
 $pair=$target(101,1,['primaryImage','images'])+['coverReview'=>$coverReview];
 hc1_need($normalize([$pair],1)[1]['coverReview']===$coverReview,'explicit photo evidence');
+$other = $target(202,2,['images','primaryImage']) + ['coverReview'=>array_replace($coverReview,
+    ['beforeSha256'=>hash('sha256','other before'),'savedSha256'=>hash('sha256','other saved'),'replaceRegional'=>false])];
+hc1_reject(fn()=> $normalize([$pair,$other],2),'HC1_COVER_DUPLICATE_PHOTO');
+$other['coverReview']['photoSha256']=hash('sha256','different photo');
+hc1_need(count($normalize([$other,$pair],2))===2,'distinct reviewed photos allowed');
 foreach ([['coverReview'=>null],['fields'=>['images']],['fields'=>['primaryImage','images','description']]] as $change) {
     hc1_reject(fn()=> $normalize([array_replace($pair,$change)],1),'CONTENT_SCOPE_COVER');
 }
@@ -148,7 +153,7 @@ foreach ([901,902,903] as $local) {
     $db->exec("UPDATE catalog_hotel_details SET images_json=NULL WHERE hotel_id=$local");
     if ($local===903) $db->exec("DELETE FROM catalog_hotel_details WHERE hotel_id=$local");
     $saved=hotel_presentation_read_many($db,[$local])['items'][0];
-    $seed=$saved; $seed['description']=$local===902 ? null : 'Keep imported text';
+    $seed=$saved; $seed['description']=$local===903 ? 'Keep imported text' : null;
     $seed['primaryImage']=$local===901 ? $regional : null;
     $seed['images']=$local===901 ? [$regional] : [];
     $profile=AnyTourCanonicalCatalog::initialProfile($seed);
@@ -183,6 +188,10 @@ foreach ($media['selected'] as $item) {
     hc1_need($item['patch']===['primaryImage'=>$url,'images'=>[$url]],'strict reviewed pair only');
 }
 $applyMedia=static fn(array $s)=>$engine->apply('hc1-reviewed-cover',3,$through,$media['planSha256'],$s);
+$duplicate=$mediaScope;
+$duplicate[2]['coverReview']['photoSha256']=$mediaScope[0]['coverReview']['photoSha256'];
+hc1_reject(fn()=> $engine->plan(3,$through,$duplicate),'HC1_COVER_DUPLICATE_PHOTO');
+hc1_reject(fn()=> $applyMedia($duplicate),'HC1_COVER_DUPLICATE_PHOTO');
 // Search3 resolves legacy_catalog, so a valid but stale local alias alone is insufficient.
 $move=$db->prepare("UPDATE anytour_hotel_sources SET anytour_hotel_id=? WHERE namespace='legacy_catalog' AND external_key='902'");
 $move->execute([$mediaScope[2]['anytourHotelId']]);
@@ -278,6 +287,54 @@ $history=$db->query("SELECT source_json,source_sha256 FROM anytour_hotel_sources
 $review=json_decode($history[1]['source_json'],true,64,JSON_THROW_ON_ERROR)['cover_review'];
 hc1_need($review['seedSha256']===$emptySeed && $review['receipts']===[$history[0]['source_sha256']],'empty cover bound to import and text revision');
 hc1_need($engine->plan(3,$through,$mediaScope)['selected']===[],'repeat has no writes');
+// The same URL can serve different bytes. Require the exact review in the active chain.
+$afterMedia = $db->query("SELECT id,revision,profile_sha256 FROM anytour_hotels ORDER BY id")->fetchAll();
+$afterSources = $db->query("SELECT id,source_sha256 FROM anytour_hotel_sources ORDER BY id")->fetchAll();
+foreach ($mediaScope as $i=>$entry) {
+    foreach (['photoSha256','beforeSha256','replaceRegional'] as $key) {
+        $changed=$mediaScope;
+        $changed[$i]['coverReview'][$key]=$key==='replaceRegional'
+            ? !$entry['coverReview'][$key] : hash('sha256','changed '.$key);
+        hc1_reject(fn()=> $engine->plan(3,$through,$changed),'HC1_COVER_REVIEW_MISMATCH');
+        hc1_reject(fn()=> $applyMedia($changed),'HC1_COVER_REVIEW_MISMATCH');
+    }
+}
+hc1_need($db->query("SELECT id,revision,profile_sha256 FROM anytour_hotels ORDER BY id")->fetchAll()===$afterMedia
+    && $db->query("SELECT id,source_sha256 FROM anytour_hotel_sources ORDER BY id")->fetchAll()===$afterSources,
+    'rejected reviews left all profiles and provenance intact');
+$repeat=$engine->plan(3,$through,array_reverse($mediaScope));
+$noOp=$engine->apply('hc1-reviewed-repeat',3,$through,$repeat['planSha256'],$mediaScope);
+hc1_need($repeat['selected']===[] && $noOp['profileWrites']===0 && $noOp['provenanceWrites']===0,
+    'exact repeat remains idempotent');
+// A newer text receipt does not invalidate the earlier reviewed photo.
+$laterText=[$target(901,$own,['description'])];
+$textPlan=$engine->plan(1,$through,$laterText);
+$textFill=$engine->apply('hc1-after-photo',1,$through,$textPlan['planSha256'],$laterText);
+hc1_need($textFill['fieldCounts']===['description'=>1]
+    && $engine->plan(3,$through,$mediaScope)['selected']===[],'review survives a later text-only revision');
+// An otherwise consistent pair written without review must not be certified on replay.
+$receiptChange=$db->prepare("UPDATE anytour_hotel_sources SET source_json=?,source_sha256=?
+    WHERE namespace='profile_enrichment:legacy_saved_v1' AND external_key=?");
+$withoutReview=json_decode($history[1]['source_json'],true,64,JSON_THROW_ON_ERROR);
+$ambiguous=$withoutReview;
+$ambiguous['fields_updated']=$ambiguous['fields_filled'];
+$ambiguous['fields_filled']=['description'];
+$receiptChange->execute([AnyTourProfileEnrichmentV1::json($ambiguous),$hcHash($ambiguous),$emptyId.':3']);
+hc1_reject(fn()=> $engine->plan(3,$through,$mediaScope),'HC1_COVER_REVIEW_MISMATCH');
+$falseRepair=$withoutReview;
+$falseRepair['fields_updated']=$falseRepair['fields_filled'];
+unset($falseRepair['fields_filled'],$falseRepair['cover_review']['receipts']);
+$falseRepair['cover_review']['replaceRegional']=true;
+$falseRepair['cover_review']['regionId']=40;
+$changed=$mediaScope;
+$changed[1]['coverReview']['replaceRegional']=true;
+$receiptChange->execute([AnyTourProfileEnrichmentV1::json($falseRepair),$hcHash($falseRepair),$emptyId.':3']);
+hc1_reject(fn()=> $engine->plan(3,$through,$changed),'HC1_COVER_REVIEW_MISMATCH');
+unset($withoutReview['cover_review']);
+$receiptChange->execute([AnyTourProfileEnrichmentV1::json($withoutReview),$hcHash($withoutReview),$emptyId.':3']);
+hc1_reject(fn()=> $engine->plan(3,$through,$mediaScope),'HC1_COVER_REVIEW_MISMATCH');
+$receiptChange->execute([$history[1]['source_json'],$history[1]['source_sha256'],$emptyId.':3']);
+hc1_need($engine->plan(3,$through,$mediaScope)['selected']===[],'restored proof permits exact repeat');
 $db->exec('UPDATE catalog_hotels SET subregion_id=NULL WHERE id=901');
 $bad=$mediaScope;
 $bad[0]['coverReview']['savedSha256']=$hcHash(hotel_presentation_read_many($db,[901])['items'][0]);
