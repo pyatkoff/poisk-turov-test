@@ -466,4 +466,6 @@ $repeat=$engine->plan(2,$through,$nativeScope);
 $noop=$engine->apply('hc1-native-repeat',2,$through,$repeat['planSha256'],$nativeScope);
 hc1_need(!$repeat['selected'] && !$noop['profileWrites'] && !$noop['provenanceWrites'],'exact native replay is a no-op');
 hc1_reject(fn()=> $applyNative($nativeScope),'PLAN_DRIFT');
+// Run in the same disposable database, after the legacy scope and its EXPLAIN checks.
+require __DIR__.'/anytour-reviewed-native-link-test.php';
 echo 'HC1_SCOPE_MYSQL_OK checks=' . $checked . "\n";

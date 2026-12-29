@@ -41,6 +41,26 @@ final class AnyTourProfileEnrichmentV1
 
     public function __construct(private PDO $pdo) {}
 
+    /** Only the admitted LOCAL caller can attest the signed-off photo set and the retained
+     * source clock. It must recheck the separate MATCH receipt inside both transactions. */
+    private ?Closure $linkedProof = null;
+
+    public static function forAcceptedLink(PDO $pdo, Closure $verifyAndRead): self
+    {
+        $instance=new self($pdo);
+        $instance->linkedProof=$verifyAndRead;
+        return $instance;
+    }
+
+    private function checkLinkedScope(?array $scope): void
+    {
+        if ($this->linkedProof===null) return;
+        if (!$scope || count($scope)!==1
+            || (reset($scope)['coverReview']['nativeGallery']['sourceKind']??null)!=='linked_local_tv_v1') {
+            throw new DomainException('HC1_LINK_SINGLE');
+        }
+    }
+
     /** Opt-in HC-1 scope; null alone retains the original all-field demand queue. */
     private static function contentScope(?array $targets, int $limit, bool $syncImported = false): ?array
     {
@@ -89,6 +109,7 @@ final class AnyTourProfileEnrichmentV1
                 $hashes = [$review['photoSha256']];
                 if ($native) {
                     $hashes = self::nativePhotoHashes($review['nativeGallery'], $local, $review['photoSha256']);
+                    if (isset($review['nativeGallery']['sourceKind']) && $limit!==1) throw new DomainException('HC1_LINK_SINGLE');
                     $raw = $review['nativeGallery']['rawSha256'];
                     if (isset($nativeSources[$raw])) throw new InvalidArgumentException('HC1_COVER_DUPLICATE_SOURCE');
                     $nativeSources[$raw] = true;
@@ -109,7 +130,14 @@ final class AnyTourProfileEnrichmentV1
     /** The admitted caller verifies the native response and photo bytes offline. */
     private static function nativePhotoHashes(mixed $gallery, int $local, string $cover): array
     {
-        if (!is_array($gallery) || !self::exactKeys($gallery, ['rawSha256','observedAt','images'])
+        $keys = ['rawSha256','observedAt','images'];
+        if (is_array($gallery) && ($gallery['sourceKind']??null)==='linked_local_tv_v1') {
+            if (!self::officialSha($gallery['receiptSha256']??null) || !self::officialSha($gallery['historySha256']??null)) {
+                throw new InvalidArgumentException('HC1_COVER_LINK_PROOF');
+            }
+            array_push($keys,'sourceKind','receiptSha256','historySha256');
+        }
+        if (!is_array($gallery) || !self::exactKeys($gallery, $keys)
             || !self::officialSha($gallery['rawSha256']) || !is_int($gallery['observedAt'])
             || $gallery['observedAt'] < 1 || $gallery['observedAt'] > 253402300799
             || !is_array($gallery['images']) || !array_is_list($gallery['images'])
@@ -194,6 +222,7 @@ final class AnyTourProfileEnrichmentV1
             'anytour_catalog_control','anytour_hotels','anytour_hotel_sources',
             'catalog_hotels','catalog_hotel_details','tour_price_observations',
         ];
+        if ($this->linkedProof!==null) array_push($wanted,'local_tv_hotels','local_tv_legacy_links');
         $quoted = "'" . implode("','", $wanted) . "'";
         $rows = $this->pdo->query("SELECT TABLE_NAME,ENGINE,TABLE_TYPE FROM information_schema.TABLES
             WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ($quoted)")->fetchAll(PDO::FETCH_ASSOC);
@@ -485,6 +514,92 @@ final class AnyTourProfileEnrichmentV1
         throw new DomainException('HC1_COVER_REVIEW_MISMATCH');
     }
 
+    /** An undated legacy DTO supplies no clock. A linked, retained native observation can
+     * independently attest the exact gallery only after both registry directions agree. */
+    private function linkedObservation(int $own, int $local, array $saved, array $gallery, array $row): bool
+    {
+        require_once __DIR__.'/local-tv-catalog-v1.php';
+        $fail = static function (): never { throw new DomainException('HC1_COVER_LINKED_NATIVE'); };
+        if ($this->linkedProof===null || !$this->pdo->inTransaction()) $fail();
+        $proof=($this->linkedProof)($this->pdo,$own,$local,$gallery);
+        if (!is_array($proof) || !$this->pdo->inTransaction() || ($proof['approved']??null)!==true
+            || ($proof['receiptSha256']??null)!==$gallery['receiptSha256']
+            || ($proof['observedAt']??null)!==$gallery['observedAt']
+            || !self::syncEqual($proof['images']??null,$gallery['images'])
+            || !is_string($proof['bytes']??null) || strlen($proof['bytes'])>1048576
+            || hash('sha256',$proof['bytes'])!==$gallery['rawSha256']) $fail();
+        $q = $this->pdo->prepare('SELECT old_local_id,tv_id,snapshot_json,snapshot_sha256,SHA2(snapshot_json,256) snapshot_hash
+            FROM local_tv_legacy_links WHERE old_local_id=? OR tv_id=? LIMIT 2');
+        $q->execute([$own,$local]);
+        $links = $q->fetchAll(PDO::FETCH_ASSOC);
+        if (count($links)!==1 || (int)$links[0]['old_local_id']!==$own || (int)$links[0]['tv_id']!==$local
+            || $links[0]['snapshot_hash']!==$links[0]['snapshot_sha256'] || $links[0]['snapshot_sha256']!==$gallery['historySha256']) $fail();
+        $snapshot=json_decode($links[0]['snapshot_json'],true,64,JSON_THROW_ON_ERROR);
+        $origin=$snapshot['profile']??[];
+        $records=$snapshot['sources']??[];
+        if (($origin['id']??null)!==$own || ($origin['revision']??null)!==1 || ($origin['is_active']??null)!==1
+            || !is_array($records) || count($records)!==2
+            || hash('sha256',$origin['profile_json']??'')!==($origin['profile_sha256']??null)) $fail();
+        $sources=array_column($records,null,'namespace');
+        foreach (['legacy_catalog','anytour_local_id'] as $key) {
+            $r=$sources[$key]??[];
+            if (($r['external_key']??null)!==(string)$local
+                || hash('sha256',$r['source_json']??'')!==($r['source_sha256']??null)) $fail();
+        }
+        $alias=json_decode($sources['anytour_local_id']['source_json'],true,16,JSON_THROW_ON_ERROR);
+        if (($alias['canonical_hotel_id']??null)!==$own || ($alias['accepted_local_hotel_id']??null)!==$local
+            || ($alias['derived_from_source_sha256']??null)!==$sources['legacy_catalog']['source_sha256']) $fail();
+        $q=$this->pdo->prepare("SELECT manual_json,revision FROM local_tv_hotels WHERE id=? AND state='pending'
+            AND content_json='{}' AND source_json IS NULL AND source_sha256 IS NULL AND source_fetched_at IS NULL
+            AND source_absent_json='[]' AND next_attempt_at IS NULL AND last_error IS NULL");
+        $q->execute([$local]);
+        $source=$q->fetch(PDO::FETCH_ASSOC);
+        $urls=array_column($gallery['images'],'url');
+        $next=(new LocalTvCatalogV1($this->pdo))->read([$own],true)['items'][0]??[];
+        if (!$source || ($next['id']??null)!==$local) $fail();
+        $fresh=$source['manual_json']==='{}' && (int)$source['revision']===1
+            && $next['images']===[] && $next['primaryImage']===null;
+        $pair=['primaryImage'=>$urls[0],'images'=>$urls];
+        $published=(int)$source['revision']===2 && $source['manual_json']===LocalTvCatalogV1::json($pair)
+            && $next['images']===$urls && $next['primaryImage']===$urls[0];
+        if (!$fresh && !$published) $fail();
+
+        // Compare both exact original source rows, including membership and history. On replay
+        // allow only the HC-1 receipt verified by syncOrigin() and assertCoverReplay() below.
+        $q=$this->pdo->prepare('SELECT namespace,external_key,acquired_via,source_json,source_sha256,first_seen_at,last_seen_at
+            FROM anytour_hotel_sources WHERE anytour_hotel_id=? ORDER BY namespace,external_key LIMIT 4');
+        $q->execute([$own]);
+        $current=$q->fetchAll(PDO::FETCH_ASSOC);
+        $originals=array_values(array_filter($current,static fn(array $r): bool => $r['namespace']!==self::PROVENANCE_NAMESPACE));
+        if (!self::syncEqual($originals,$records) || count($current)!==($published?3:2)
+            || (int)$row['revision']!==($published?2:1)) $fail();
+        $expectedJson=$origin['profile_json'];
+        if ($published) {
+            $initial=json_decode($expectedJson,true,64,JSON_THROW_ON_ERROR);
+            $expectedJson=self::json(self::applyPatch($initial,$pair));
+        }
+        if ($row['profile_json']!==$expectedJson) $fail();
+        $body=json_decode($proof['bytes'],true,128,JSON_THROW_ON_ERROR);
+        if (!is_array($body) || (string)($body['id']??'')!==(string)$local
+            || !is_string($body['name']??null) || strtoupper(trim($body['name']))!==strtoupper(trim($saved['name']))
+            || (string)($body['country']['id']??'')!==(string)$saved['country']['id']
+            || (string)($body['region']['id']??'')!==(string)($saved['region']['id']??0)) $fail();
+        $photos = [$body['primaryImage']??null,$body['picturelink']??null];
+        if (!is_array($body['images']??null) || !array_is_list($body['images'])) $fail();
+        foreach ($body['images'] as $item) {
+            if (is_array($item)) {
+                $photos[] = $item['url']??null;
+                $photos[] = $item['src']??null;
+            } else $photos[] = $item;
+        }
+        $allowed = [];
+        foreach ($photos as $photo) {
+            if (is_string($photo) && trim($photo)===$photo && ($url=v2_hotel_detail_https_url($photo))!==null) $allowed[$url]=true;
+        }
+        foreach ($gallery['images'] as $image) if (!isset($allowed[$image['url']])) $fail();
+        return $published;
+    }
+
     /** Bind the reviewed saved snapshot and the caller's offline photo digest. No URL lookup or media download. */
     private function reviewedCover(array $review, array $row, array $profile, array $saved, string $through): ?array
     {
@@ -507,12 +622,18 @@ final class AnyTourProfileEnrichmentV1
         if ($gallery !== null) {
             $observed = gmdate('Y-m-d H:i:s', $gallery['observedAt']);
             if (($saved['country']['id'] ?? null) !== 1) throw new DomainException('HC1_COVER_NATIVE_COUNTRY');
+            if (($gallery['sourceKind']??null)==='linked_local_tv_v1') {
+                if ($stamp !== null || $review['replaceRegional'] || $observed > $through) throw new DomainException('HC1_COVER_NATIVE_TIME');
+                $nextPublished=$this->linkedObservation($id,$local,$saved,$gallery,$row);
+                $stamp=$observed;
+            }
             if ($stamp === null || $observed < $stamp || $observed > $through) {
                 throw new DomainException('HC1_COVER_NATIVE_TIME');
             }
             $images = array_column($gallery['images'], 'url');
         }
         $samePair = ($profile['primaryImage'] ?? null) === $images[0] && ($profile['images'] ?? null) === $images;
+        if (isset($nextPublished) && $nextPublished!==$samePair) throw new DomainException('HC1_LINK_PARTIAL');
         if (!$samePair) {
             // Hash the unfiltered projection. publicProfile() would hide the regional value being reviewed.
             $before = array_merge($profile, ['id'=>$id,'catalog'=>'anytour','revision'=>(int)$row['revision']]);
@@ -666,6 +787,7 @@ final class AnyTourProfileEnrichmentV1
     {
         $limit = self::limit($requestedLimit);
         $scope = self::contentScope($contentScope, $limit, $syncImported);
+        $this->checkLinkedScope($scope);
         $through = self::utc($demandThrough);
         $this->assertSchema();
         if ($this->pdo->inTransaction()) throw new RuntimeException('ANYTOUR_PROFILE_ENRICH_CALLER_TRANSACTION');
@@ -809,6 +931,7 @@ final class AnyTourProfileEnrichmentV1
         $operation = self::operation($operation);
         $limit = self::limit($requestedLimit);
         $scope = self::contentScope($contentScope, $limit, $syncImported);
+        $this->checkLinkedScope($scope);
         $through = self::utc($demandThrough);
         if (!preg_match('/\A[a-f0-9]{64}\z/D', $expectedPlanSha256)) {
             throw new InvalidArgumentException('ANYTOUR_PROFILE_ENRICH_PLAN_SHA');
@@ -835,6 +958,26 @@ final class AnyTourProfileEnrichmentV1
                 ];
             }
 
+            $one=$snapshot['selected'][0];
+            $gallery=$one['coverReview']['nativeGallery']??null;
+            $linked=($gallery['sourceKind']??null)==='linked_local_tv_v1';
+            if ($linked) {
+                $own=$one['anytourHotelId'];
+                $tv=$one['localHotelId'];
+                $urls=array_column($gallery['images'],'url');
+                $manual=LocalTvCatalogV1::json(['primaryImage'=>$urls[0],'images'=>$urls]);
+                if ($syncImported || $limit!==1 || ($one['patch']['images']??null)!==$urls
+                    || ($one['patch']['primaryImage']??null)!==$urls[0] || count($one['patch'])!==2
+                    || $this->pdo->query("SELECT 1 FROM information_schema.TRIGGERS WHERE EVENT_OBJECT_SCHEMA=DATABASE()
+                        AND EVENT_OBJECT_TABLE IN ('anytour_hotels','anytour_hotel_sources','local_tv_hotels') LIMIT 1")->fetchColumn()) {
+                    throw new DomainException('HC1_LINK_PLAN');
+                }
+                // Same field policy as LOCAL19. Never create a link, copy the raw response or change state.
+                $save=$this->pdo->prepare("UPDATE local_tv_hotels SET manual_json=?,revision=revision+1
+                    WHERE id=? AND state='pending' AND revision=1 AND manual_json='{}' AND source_json IS NULL");
+                $save->execute([$manual,$tv]);
+                if ($save->rowCount()!==1) throw new DomainException('HC1_LINK_DRIFT');
+            }
             $lock = $this->pdo->prepare('SELECT profile_json,profile_sha256,revision,is_active FROM anytour_hotels WHERE id=? FOR UPDATE');
             $update = $this->pdo->prepare('UPDATE anytour_hotels SET profile_json=?,profile_sha256=?,revision=?,updated_at=UTC_TIMESTAMP()
                 WHERE id=? AND profile_sha256=? AND revision=? AND is_active=1');
@@ -920,8 +1063,15 @@ final class AnyTourProfileEnrichmentV1
                 ];
                 ++$profilesUpdated;
             }
+            if ($linked) {
+                $next=(new LocalTvCatalogV1($this->pdo))->read([$own],true)['items'][0]??[];
+                if (($next['id']??null)!==$tv || $next['images']!==$urls || $next['primaryImage']!==$urls[0]
+                    || $next['contentState']!=='pending' || $next['detailsFetchedAt']!==null) {
+                    throw new DomainException('HC1_LINK_READBACK');
+                }
+            }
             ksort($fieldCounts, SORT_STRING);
-            $this->pdo->commit();
+            if (!$this->pdo->commit()) throw new RuntimeException('ANYTOUR_PROFILE_ENRICH_COMMIT_UNKNOWN');
         } catch (Throwable $error) {
             if ($this->pdo->inTransaction()) $this->pdo->rollBack();
             throw $error;
@@ -946,7 +1096,18 @@ final class AnyTourProfileEnrichmentV1
                 throw new RuntimeException('ANYTOUR_PROFILE_ENRICH_POSTCOMMIT_PROVENANCE');
             }
         }
-        return [
+        if ($linked) {
+            $readback=(new AnyTourCanonicalCatalog($this->pdo))->readLegacyProfiles([$tv])['items'][0]??[];
+            $next=(new LocalTvCatalogV1($this->pdo))->read([$own],true)['items'][0]??[];
+            if (($readback['id']??null)!==$own || ($next['id']??null)!==$tv
+                || ($readback['images']??null)!==array_column($gallery['images'],'url')
+                || ($readback['images']??null)!==($next['images']??null)
+                || ($readback['primaryImage']??null)!==$gallery['images'][0]['url']
+                || ($readback['primaryImage']??null)!==($next['primaryImage']??null)) {
+                throw new RuntimeException('HC1_LINK_POSTCOMMIT_UNKNOWN');
+            }
+        }
+        return (!$linked ? [] : ['legacyLinkWrites'=>0,'localTvProfilesUpdated'=>1]) + [
             'status'=>'committed_verified','operation'=>$operation,'planSha256'=>$expectedPlanSha256,
             'demandThrough'=>$through,'profilesUpdated'=>$profilesUpdated,'fieldsFilled'=>$fieldsFilled,'fieldCounts'=>$fieldCounts,
             'profileWrites'=>$profilesUpdated,'provenanceWrites'=>$profilesUpdated,
