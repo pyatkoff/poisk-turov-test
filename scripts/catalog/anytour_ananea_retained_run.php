@@ -5,7 +5,7 @@ if (PHP_SAPI!=='cli') { http_response_code(404); exit; }
 
 final class AnaneaRetainedRunner
 {
-    private const SOURCE='2cc66950650d649ddf9f5cd503330dd000aabda6';
+    private const SOURCE='d8a6f0e3956a20472cefcefe512030adde389e93';
     private const OP='int-andromeda-local-ananea-retained-20261229-v1';
     private const DATABASE='4cd52b85a632855e79a5fafbe4e425d1c3c6a51dba2c995e0a43f976fbc25f1d';
     private const APPROVAL='13bbc6cc8891df28d452dc84898a3e31ceeeda709542f1cfd3bdc93a682c225f';

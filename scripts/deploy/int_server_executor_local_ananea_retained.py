@@ -10,7 +10,7 @@ spec = importlib.util.spec_from_file_location('ananea_photos', Path(__file__).wi
 photos = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(photos)
 common, encoded = photos.common, photos.encoded
-SOURCE, MODE, DATABASE = '2cc66950650d649ddf9f5cd503330dd000aabda6', common.MODE, common.DATABASE
+SOURCE, MODE, DATABASE = 'd8a6f0e3956a20472cefcefe512030adde389e93', common.MODE, common.DATABASE
 OPERATION = 'int-andromeda-local-ananea-retained-20261229-v1'
 BODY = '/run-int-server-v1 ' + ' '.join((SOURCE,MODE,OPERATION))
 COMMAND = dict(source_sha=SOURCE, mode=MODE, operation_id=OPERATION, action='apply',
@@ -18,7 +18,7 @@ COMMAND = dict(source_sha=SOURCE, mode=MODE, operation_id=OPERATION, action='app
 RUNNER, WRITER = 'scripts/catalog/anytour_ananea_retained_run.php', 'scripts/catalog/anytour_ananea_retained.php'
 FILES = {k:v for k,v in photos.FILES.items() if k!=photos.RUNNER}
 FILES.update({
-    RUNNER: 'fc2146df95ed02e1ce9ffcee8d3fcb68401ea8032c9ac227addf315a493142d1',
+    RUNNER: '5e3d054c2e3c67191728d431a86fee76b5993db18debade812fc5c9e6d0e54ea',
     WRITER: '6c96e988f6457c0f2074c54346c11848c78fcb3eccf317570869ce7f40fa908c',
     'v2/data/local-tv-catalog-v1.php': 'af8d35dc59fc387c4e3ed6c7ec243339e969fdc766b19d398e0bffb7f43e79a7',
 })
