@@ -556,13 +556,15 @@ class BootstrapScopeTest(unittest.TestCase):
         normalized=re.sub(rb'(?m)^( +(?:slot=|const SLOT = ))[0-9]{10}(;?)$',rb'\1<slot>\2',normalized)
         normalized=re.sub(rb"(github\.event\.before == )'[0-9a-f]{40}'",rb"\1'<parent>'",normalized)
         digest=hashlib.sha256(normalized).hexdigest()
-        self.assertEqual(digest,'185b3a2df48091294003b780ae373273a363761b77f1863d5bcf4ac81391a9fe')
+        self.assertEqual(digest,'a73d9287c998ef628a684484ca6557cfdf444f2d94e2f3678d2c0f1c19234d60')
         receptor=(ROOT/'.github/workflows/collect-anytour-tours.yml').read_text()
         self.assertIn("'"+digest+"'",receptor)
+        self.assertIn("'185b3a2df48091294003b780ae373273a363761b77f1863d5bcf4ac81391a9fe'",receptor)
         self.assertIn("'ca283a54fd3406d7d3acda2b6c53999d06141e0681925ea9b23a049a73fa3951'",receptor)
         reader_digest=hashlib.sha256(observer).hexdigest()
-        self.assertEqual(reader_digest,'b0f74fd829c1b3358e53f401574f8ba03ef979bc3bae88f8b82fc2b9c26f5842')
+        self.assertEqual(reader_digest,'274047b3ef0649259c88db68c7359dcb2ead162150389f5227e6276bea620fca')
         self.assertIn('"$reader" = '+reader_digest,receptor)
+        self.assertIn('"$reader" = b0f74fd829c1b3358e53f401574f8ba03ef979bc3bae88f8b82fc2b9c26f5842',receptor)
         self.assertIn('"$reader" = 145559d384a427a2143b729703582a65805661c978e48e791b57a731995b4fb6',receptor)
 
 
