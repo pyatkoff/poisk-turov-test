@@ -251,7 +251,25 @@ function v2_visual_search_replace(string $html, string $old, string $new): strin
     return str_replace($old, $new, $html);
 }
 
-function v2_visual_search_public_asset_url(string $ref, array $config): string
+// A single render can check the same file for a projection, a preload and
+// a script URL. Share only immutable file identities within this render.
+// A deployment or rollback may atomically switch an asset between checks.
+function v2_visual_asset_digest(string $path, array &$versions): string
+{
+    clearstatcache(true, $path);
+    $info = stat($path);
+    $key = null;
+    if ($info && $info['dev'] && $info['ino'] && $info['nlink'] === 1 && !is_link($path)) {
+        $key = implode(':', [$info['dev'], $info['ino'], $info['size'], $info['mtime'], $info['ctime']]);
+        if (isset($versions[$key])) return $versions[$key];
+    }
+    $digest = hash_file('sha256', $path);
+    if ($digest === false) throw new RuntimeException('Cannot read Search3 asset.');
+    if ($key !== null) $versions[$key] = $digest;
+    return $digest;
+}
+
+function v2_visual_search_public_asset_url(string $ref, array $config, array &$versions): string
 {
     $path = __DIR__ . '/' . $ref;
     if (!preg_match('/^\.\.?\/[\w.\/-]+$/D', $ref) || str_contains($ref, '/../') || !is_file($path)) {
@@ -261,7 +279,7 @@ function v2_visual_search_public_asset_url(string $ref, array $config): string
     $prefix = substr($resourceBase, 0, -strlen('/visual-search/'));
     $url = str_starts_with($ref, './') ? $resourceBase . substr($ref, 2) : $prefix . '/' . substr($ref, 3);
     $extension = strtolower(pathinfo($ref, PATHINFO_EXTENSION));
-    if (in_array($extension, ['js', 'css'], true)) $url .= '?v=' . substr(hash_file('sha256', $path), 0, 12);
+    if (in_array($extension, ['js', 'css'], true)) $url .= '?v=' . substr(v2_visual_asset_digest($path, $versions), 0, 12);
     return $url;
 }
 
@@ -314,7 +332,7 @@ function v2_visual_search_first_paint(string $html): string
 }
 
 // A mixed deployment or rollback must keep working with the complete graph.
-function v2_visual_variant(string $parent, string $variant, array $dependencies = [], string $scope = 'home'): bool
+function v2_visual_variant(string $parent, string $variant, array $dependencies = [], string $scope = 'home', array &$versions = []): bool
 {
     $file = __DIR__ . '/' . $variant;
     if (!is_file($file) || is_link($file) || !is_readable($file)) return false;
@@ -322,7 +340,7 @@ function v2_visual_variant(string $parent, string $variant, array $dependencies 
     foreach (array_merge([$parent], $dependencies) as $name) {
         $path = __DIR__ . '/' . $name;
         if (!is_file($path) || !is_readable($path)) return false;
-        $hashes[] = hash_file('sha256', $path);
+        $hashes[] = v2_visual_asset_digest($path, $versions);
     }
     $proof = '/* Search3 ' . $scope . ' ' . implode(' ', $hashes) . ' */' . "\n";
     return file_get_contents($file, false, null, 0, strlen($proof)) === $proof;
@@ -330,12 +348,12 @@ function v2_visual_variant(string $parent, string $variant, array $dependencies 
 
 // Specialize only the clean search. All other routes and mixed releases
 // keep the independent, versioned stylesheet links.
-function v2_visual_search_result_styles(string $html, array $config): ?string
+function v2_visual_search_result_styles(string $html, array $config, array &$versions): ?string
 {
     if (!v2_visual_variant('entry-app-v1.js', 'result-styles-v1.js',
-            ['home-form-v1.css', 'home-mobile-v1.css', 'styles.css', 'mobile-controls-v1.css'], 'resultstyles')
+            ['home-form-v1.css', 'home-mobile-v1.css', 'styles.css', 'mobile-controls-v1.css'], 'resultstyles', $versions)
         || !v2_visual_variant('initial-form-v1.css', 'entry-styles-v1.css',
-            ['entry-app-v1.js', 'result-styles-v1.js', 'home-form-v1.css', 'home-mobile-v1.css'], 'entrystyles')) return null;
+            ['entry-app-v1.js', 'result-styles-v1.js', 'home-form-v1.css', 'home-mobile-v1.css'], 'entrystyles', $versions)) return null;
     $path = __DIR__ . '/entry-styles-v1.css';
     if (filesize($path) > 95000) return null;
     $css = file_get_contents($path);
@@ -343,9 +361,9 @@ function v2_visual_search_result_styles(string $html, array $config): ?string
         || preg_match('~url\((?!/visual-search/assets/|"data:image/svg\+xml,%3Csvg)~i', $css)) return null;
     $parts = explode('/* Search3 base */', substr($css, strpos($css, "\n") + 1));
     if (count($parts) !== 2 || !$parts[0] || !$parts[1]) return null;
-    $full = v2_visual_search_public_asset_url('./styles.css', $config);
-    $mobile = v2_visual_search_public_asset_url('./mobile-controls-v1.css', $config);
-    $module = v2_visual_search_public_asset_url('./result-styles-v1.js', $config);
+    $full = v2_visual_search_public_asset_url('./styles.css', $config, $versions);
+    $mobile = v2_visual_search_public_asset_url('./mobile-controls-v1.css', $config, $versions);
+    $module = v2_visual_search_public_asset_url('./result-styles-v1.js', $config, $versions);
     foreach ([$full, $mobile] as $url) {
         $hint = '<link rel="preload" as="style" href="' . $url . '">';
         $sheet = '<link rel="stylesheet" href="' . $url . '">';
@@ -411,6 +429,7 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
     $html = file_get_contents(__DIR__ . '/index.html');
     if ($html === false) throw new RuntimeException('Search3 HTML is unavailable.');
     $graph = v2_visual_search_graph($mode, $html);
+    $versions = [];
     $handoffAssets = [];
     if ($mode === 'public-review'
         && ($config['publicBase'] ?? null) === '/_preview/search3-next-candidate/poisk-turov/'
@@ -419,7 +438,9 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
         if (($config['entry'] ?? null) === 'home') {
             $searchOnly = ['./flight-picker-v18.js', './preview-lead.js', './filter-panel-v1.js'];
             $graph = array_values(array_diff($graph, $searchOnly));
-            $handoffAssets = array_map(fn($ref) => v2_visual_search_public_asset_url($ref, $config), $searchOnly);
+            foreach ($searchOnly as $ref) {
+                $handoffAssets[] = v2_visual_search_public_asset_url($ref, $config, $versions);
+            }
         }
     }
     if ($mode === 'public-live' && ($config['entry'] ?? null) === 'home') {
@@ -435,7 +456,7 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
         && ($config['publicBase'] ?? null) === '/poisk-turov/'
         && ($config['leadApi'] ?? null) === '/_preview/search3-next-candidate/preview-lead-disabled.php'
         && v2_visual_variant('../prototype-search/lead.js', 'public-contact-v1.js',
-            ['./app.js', './public-config-v1.js', './live-bridge.js'], 'messenger')) {
+            ['./app.js', './public-config-v1.js', './live-bridge.js'], 'messenger', $versions)) {
         $index = array_search('../prototype-search/lead.js', $graph, true);
         if ($index !== false) {
             $graph[$index] = './public-contact-v1.js';
@@ -502,7 +523,7 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
             $formScript = $lightEntry ? 'search-form-v1.js' : 'home-form-v1.js';
             $catalogScript = $lightEntry ? 'search-data-v1.js' : 'home-data-v1.js';
             $formOnly = ($cleanRoute === '/' || $lightEntry)
-                && v2_visual_variant('app.js', $formScript, [], $scope);
+                && v2_visual_variant('app.js', $formScript, [], $scope, $versions);
             $dataIndex = array_search($dataScript, $graph, true);
             $dependencies = ['./' . $formScript, '../prototype-search/search-lifecycle-v1.js', './live-bridge.js'];
             if ($lightEntry) {
@@ -513,15 +534,15 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
             $profiles = '../search3-canonical-profiles-v1.js';
             $lazyProfiles = $formOnly && $cleanRoute === '/' && $dataIndex !== false
                 && in_array($profiles, $graph, true)
-                && v2_visual_variant($dataScript, $catalogScript, [...$dependencies, $profiles], $scope);
+                && v2_visual_variant($dataScript, $catalogScript, [...$dependencies, $profiles], $scope, $versions);
             $compactData = $lazyProfiles || ($formOnly && $dataIndex !== false
-                && v2_visual_variant($dataScript, $catalogScript, $dependencies, $scope));
+                && v2_visual_variant($dataScript, $catalogScript, $dependencies, $scope, $versions));
             $standalone = $lightEntry && $compactData;
-            if ($cleanRoute === '/' && v2_visual_variant('styles.css', 'home-form-v1.css')) {
+            if ($cleanRoute === '/' && v2_visual_variant('styles.css', 'home-form-v1.css', versions: $versions)) {
                 $html = v2_visual_search_replace($html, 'href="./styles.css"', 'href="./home-form-v1.css"');
                 // Only this form navigates to a different document for results.
                 // Keep the full controls sheet on mismatched or older builds.
-                if ($formOnly && v2_visual_variant('mobile-controls-v1.css', 'home-mobile-v1.css')) {
+                if ($formOnly && v2_visual_variant('mobile-controls-v1.css', 'home-mobile-v1.css', versions: $versions)) {
                     $html = v2_visual_search_replace($html, 'href="./mobile-controls-v1.css"', 'href="./home-mobile-v1.css"');
                 }
             }
@@ -552,7 +573,7 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
         // executed path must change together. Keep the original in every package.
         if ($mode === 'public-live' && $cleanRoute === '/poisk-turov/' && !$standalone
             && ($config['publicBase'] ?? null) === $cleanRoute
-            && v2_visual_variant($dataScript, 'public-data-v1.js', ['./public-config-v1.js'], 'publicdata')) {
+            && v2_visual_variant($dataScript, 'public-data-v1.js', ['./public-config-v1.js'], 'publicdata', $versions)) {
             $index = array_search($dataScript, $graph, true);
             if ($index !== false) {
                 $dataScript = './public-data-v1.js';
@@ -566,7 +587,7 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
             && $dataScript === './public-data-v1.js' && end($graph) === './app.js'
             && in_array('./public-contact-v1.js', $graph, true) && !array_diff($deferredContact, $graph)
             && v2_visual_variant('app.js', 'public-app-v1.js',
-                ['./public-config-v1.js', './live-bridge.js', $dataScript, './public-contact-v1.js', ...$deferredContact, './tour-view-v1.js'], 'liveapp')) {
+                ['./public-config-v1.js', './live-bridge.js', $dataScript, './public-contact-v1.js', ...$deferredContact, './tour-view-v1.js'], 'liveapp', $versions)) {
             $graph = array_values(array_diff($graph, $deferredContact));
             $app = './public-app-v1.js';
             $graph[count($graph) - 1] = $app;
@@ -669,14 +690,14 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
         $html = v2_visual_search_replace($html, '</head>', '<link rel="canonical" href="https://anytoour.ru/poisk-turov/">' . "\n</head>");
     }
     $html = preg_replace_callback('/\b(src|href|data-offer-list-src|data-hotel-details-src|data-flight-picker-src)="(\.\.?\/[^"?]+\.([a-zA-Z0-9]+))"/',
-        function ($match) use ($public, $config) {
+        function ($match) use ($public, $config, &$versions) {
             $ref = $match[2]; $extension = strtolower($match[3]);
             $path = __DIR__ . '/' . $ref;
             if (!$public) {
                 if (!in_array($extension, ['js', 'css'], true) || !is_file($path)) return $match[0];
                 return $match[1] . '="' . $ref . '?v=' . substr(hash_file('sha256', $path), 0, 12) . '"';
             }
-            return $match[1] . '="' . v2_visual_search_public_asset_url($ref, $config) . '"';
+            return $match[1] . '="' . v2_visual_search_public_asset_url($ref, $config, $versions) . '"';
         }, $html);
     if (($emptyEntry && $cleanRoute === '/poisk-turov/') || ($receive ?? false)) {
         // The installed header can own the same immutable artwork. Deduplicate
@@ -709,15 +730,15 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
         // the complete graph, without a second navigation on submit.
         $critical = str_contains($html, '<style data-search3-initial>');
         $progressive = $critical && !$standalone && $app === './public-app-v1.js'
-            && v2_visual_variant('public-app-v1.js', 'entry-app-v1.js', ['./filter-panel-v1.js', './result-view-v1.js'], 'entryapp');
+            && v2_visual_variant('public-app-v1.js', 'entry-app-v1.js', ['./filter-panel-v1.js', './result-view-v1.js'], 'entryapp', $versions);
         if ($progressive) {
-            $panel = v2_visual_search_public_asset_url('./filter-panel-v1.js', $config);
+            $panel = v2_visual_search_public_asset_url('./filter-panel-v1.js', $config, $versions);
             $html = v2_visual_search_replace($html, '<script src="' . $panel . '" defer></script>', '');
-            $fullApp = v2_visual_search_public_asset_url('./public-app-v1.js', $config);
-            $entryApp = v2_visual_search_public_asset_url('./entry-app-v1.js', $config);
+            $fullApp = v2_visual_search_public_asset_url('./public-app-v1.js', $config, $versions);
+            $entryApp = v2_visual_search_public_asset_url('./entry-app-v1.js', $config, $versions);
             $html = str_replace('"' . $fullApp . '"', '"' . $entryApp . '"', $html);
         }
-        $inline = $progressive ? v2_visual_search_result_styles($html, $config) : null;
+        $inline = $progressive ? v2_visual_search_result_styles($html, $config, $versions) : null;
         if ($inline !== null) {
             $html = $inline;
             // Parallelise the default city and country reads, just like home.
@@ -728,9 +749,9 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
             }
         } elseif ($critical && ($standalone || $progressive)) {
             foreach (['styles.css' => 'home-form-v1.css', 'mobile-controls-v1.css' => 'home-mobile-v1.css'] as $name => $form) {
-                if (!v2_visual_variant($name, $form)) continue;
-                $full = v2_visual_search_public_asset_url('./' . $name, $config);
-                $compact = v2_visual_search_public_asset_url('./' . $form, $config);
+                if (!v2_visual_variant($name, $form, versions: $versions)) continue;
+                $full = v2_visual_search_public_asset_url('./' . $name, $config, $versions);
+                $compact = v2_visual_search_public_asset_url('./' . $form, $config, $versions);
                 $html = str_replace('href="' . $full . '"', 'href="' . $compact . '"', $html);
                 if ($progressive) {
                     $link = '<link rel="stylesheet" href="' . $compact . '"';
