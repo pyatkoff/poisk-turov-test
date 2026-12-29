@@ -424,6 +424,18 @@ class BootstrapScopeTest(unittest.TestCase):
         with self.assertRaises(scope.ScopeError):
             scope.choose_scope('push',paths,['.github/workflows/price-ready-independent.yml'])
 
+    def test_frontier_boundary_requires_exact_builder_install(self):
+        paths = sorted(scope.PRICE_FRONTIER_BOUNDARY_RELEASE)
+        result = scope.choose_scope('push', paths)
+        self.assertEqual(result['mode'], 'validate-only')
+        self.assertEqual(result['reason'], 'frontier_boundary_requires_reviewed_builder_install')
+        for mixed in (paths + ['v2/data/db-v1.php'], paths + ['v2/data/schema-v1.sql'],
+                      paths + ['v2/data/hotel-offers-ready-v2.php'], paths[1:]):
+            with self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push', mixed)
+        with self.assertRaises(scope.ScopeError):
+            scope.choose_scope('push', paths, ['v2/data/hotel-price-expiry-builder.php'])
+
     def test_expiry_frontier_requires_exact_reader_first_install(self):
         paths = sorted(scope.PRICE_EXPIRY_FRONTIER_RELEASE)
         result = scope.choose_scope('push', paths)

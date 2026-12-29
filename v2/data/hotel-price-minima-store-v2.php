@@ -302,7 +302,7 @@ function hpm2_build_entries(PDO $db,array $ids,int $epoch,int $highest,?array &$
             'minimum'=>['tourvisor_hotel_id'=>$id,'record_id'=>$offer['recordId'],'price'=>$offer['price']]];
     }
     // The optional expiry package is installed reader-first; a missing or mismatched helper cannot stall the normal 5-minute build.
-    $frontierPins=['hotel-price-expiry-projector.php'=>'2153fb8df94fee7b3538192a926f377de98ce9fe4999d30e93fbcca924e546a4','hotel-price-expiry-builder.php'=>'78b965cc5f28e402a0fab366059a2889bcc6421b6ede023c77b1e1a555b7e7d1','price-frontier-query.php'=>'a5320131961ab132b87eabd042893834e5783316159161f2e3c36ee9ecefe5a8'];
+    $frontierPins=['hotel-price-expiry-projector.php'=>'2153fb8df94fee7b3538192a926f377de98ce9fe4999d30e93fbcca924e546a4','hotel-price-expiry-builder.php'=>'abdb471de573080a8b767d69ee7e6d76b4600e88c47a58b138a71ea2445196b9','price-frontier-query.php'=>'a5320131961ab132b87eabd042893834e5783316159161f2e3c36ee9ecefe5a8'];
     $frontierReady=true;foreach($frontierPins as $file=>$digest){$path=__DIR__.'/'.$file;if(realpath($path)!==$path||is_link($path)||!is_file($path)||hash_file('sha256',$path)!==$digest){$frontierReady=false;break;}}
     if($frontierReady){require_once __DIR__.'/hotel-price-expiry-builder.php';$frontierMetrics=[];$entries=hpf_attach_bounded($db,$entries,$epoch,$highest,$frontierMetrics);$telemetry['expiry_frontier']=$frontierMetrics;}else $telemetry['expiry_frontier']=['package_ready'=>false];
     return $entries;
