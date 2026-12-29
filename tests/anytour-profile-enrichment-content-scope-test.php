@@ -54,6 +54,24 @@ foreach ([$regional.'?x=1',str_replace('/40.', '/41.', $regional),'https://own.e
     hc1_reject(fn()=> $remove->invoke(null,['primaryImage'=>$candidate,'images'=>[$candidate]],40),'NOT_SOLE_REGION');
 }
 hc1_reject(fn()=> $remove->invoke(null,['primaryImage'=>$regional,'images'=>[$regional,'https://img.example/2.jpg']],40),'NOT_SOLE_REGION');
+$regionId=new ReflectionMethod(AnyTourProfileEnrichmentV1::class,'coverRegionId');
+$geo=['name'=>'Sample hotel','country'=>['id'=>4,'name'=>'Country'],'region'=>['id'=>40,'name'=>'Coast'],
+    'subRegion'=>['id'=>401,'name'=>'Bay']];
+$ownGeo=AnyTourCanonicalCatalog::initialProfile($geo);
+hc1_need($regionId->invoke(null,$geo,$geo,$ownGeo)===40,'use proven region ID despite canonical ID removal');
+foreach (['country','region','subRegion'] as $field) {
+    $changed=$geo; ++$changed[$field]['id'];
+    hc1_reject(fn()=> $regionId->invoke(null,$geo,$changed,$ownGeo),'COVER_GEOGRAPHY_CHANGED');
+    $changed=$geo; $changed[$field]['name']='Other';
+    hc1_reject(fn()=> $regionId->invoke(null,$geo,$changed,$ownGeo),'COVER_GEOGRAPHY_CHANGED');
+    hc1_reject(fn()=> $regionId->invoke(null,$geo,$geo,AnyTourCanonicalCatalog::initialProfile($changed)),'COVER_GEOGRAPHY_CHANGED');
+    $changed=$geo; $changed[$field]['id']=0;
+    hc1_reject(fn()=> $regionId->invoke(null,$changed,$changed,$ownGeo),'COVER_GEOGRAPHY_CHANGED');
+}
+$noBay=$geo; $noBay['subRegion']=null;
+hc1_need($regionId->invoke(null,$noBay,$noBay,AnyTourCanonicalCatalog::initialProfile($noBay))===40,'optional subregion absent throughout');
+hc1_reject(fn()=> $regionId->invoke(null,$geo,$noBay,$ownGeo),'COVER_GEOGRAPHY_CHANGED');
+hc1_reject(fn()=> $regionId->invoke(null,$noBay,$geo,$ownGeo),'COVER_GEOGRAPHY_CHANGED');
 if (getenv('HC1_SCOPE_PURE_ONLY')==='1') {
     echo 'HC1_SCOPE_PURE_OK checks=' . $checked . "\n";
     exit(0);
@@ -191,6 +209,17 @@ $bad=$mediaScope;
 $bad[0]['coverReview']['savedSha256']=$hcHash(hotel_presentation_read_many($db,[901])['items'][0]);
 hc1_reject(fn()=> $applyMedia($bad),'SOURCE_CHANGED');
 $db->exec("UPDATE catalog_hotels SET primary_image_url='".$hcImage(901)."' WHERE id=901");
+// Freshly hashing the saved DTO cannot authorize changed dictionary IDs, even with identical labels.
+foreach ([0=>901,1=>902] as $index=>$local) {
+    foreach (['country_id'=>4,'region_id'=>40,'subregion_id'=>401] as $field=>$originalId) {
+        $db->exec("UPDATE catalog_hotels SET $field=$field+1 WHERE id=$local");
+        $bad=$mediaScope;
+        $bad[$index]['coverReview']['savedSha256']=$hcHash(hotel_presentation_read_many($db,[$local])['items'][0]);
+        hc1_reject(fn()=> $engine->plan(3,$through,$bad),'COVER_GEOGRAPHY_CHANGED');
+        hc1_reject(fn()=> $applyMedia($bad),'COVER_GEOGRAPHY_CHANGED');
+        $db->exec("UPDATE catalog_hotels SET $field=$originalId WHERE id=$local");
+    }
+}
 $change=$db->prepare("UPDATE anytour_hotel_sources SET source_sha256=? WHERE namespace='legacy_catalog' AND anytour_hotel_id=?");
 $seedHash=$db->query("SELECT source_sha256 FROM anytour_hotel_sources WHERE namespace='legacy_catalog' AND anytour_hotel_id=$own")->fetchColumn();
 $change->execute([str_repeat('0',64),$own]);
@@ -249,5 +278,10 @@ $history=$db->query("SELECT source_json,source_sha256 FROM anytour_hotel_sources
 $review=json_decode($history[1]['source_json'],true,64,JSON_THROW_ON_ERROR)['cover_review'];
 hc1_need($review['seedSha256']===$emptySeed && $review['receipts']===[$history[0]['source_sha256']],'empty cover bound to import and text revision');
 hc1_need($engine->plan(3,$through,$mediaScope)['selected']===[],'repeat has no writes');
+$db->exec('UPDATE catalog_hotels SET subregion_id=NULL WHERE id=901');
+$bad=$mediaScope;
+$bad[0]['coverReview']['savedSha256']=$hcHash(hotel_presentation_read_many($db,[901])['items'][0]);
+hc1_reject(fn()=> $engine->plan(3,$through,$bad),'COVER_GEOGRAPHY_CHANGED');
+$db->exec('UPDATE catalog_hotels SET subregion_id=401 WHERE id=901');
 hc1_reject(fn()=> $applyMedia($mediaScope),'PLAN_DRIFT');
 echo 'HC1_SCOPE_MYSQL_OK checks=' . $checked . "\n";
