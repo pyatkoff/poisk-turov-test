@@ -1,0 +1,107 @@
+name: PRICE draft 2323 live typed primary planner, read only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-2323-live-primary-planner-v3-20261229.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'aadd743c3ae1c54cb5c438d8de253abf7cdd15d4'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: 847e270dce1ad944b96bc26b1a1e6a37b75f5174
+          path: candidate
+          persist-credentials: false
+      - name: Read exact prior and current operation receipts without edits
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          python3 candidate/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/candidate.php"
+          test "$(sha256sum "$RUNNER_TEMP/candidate.php" | cut -d' ' -f1)" = e5648ec4c4c28a732eeacae4fb47a3c7f1c63d976bdf3ecad062d25daadd3c21
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import pathlib,sys
+          p=pathlib.Path(sys.argv[1]);s=(p/'candidate.php').read_text();m="if(in_array($argv[1]??null,['--ready-write','--ready-write-native-scoped','--verify-ready'],true)){"
+          assert s.count(m)==1
+          prefix=s.split(m)[0]
+          assert prefix.startswith('<?php')
+          (p/'candidate-definitions.php').write_text(prefix)
+          PY
+          cat > "$RUNNER_TEMP/shadow-common.php" <<'SHADOW'
+          function shadowNeed(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function shadowState():array {
+            $base='/var/www/anytoour/data';$hook=$base.'/www/anytoour.ru/data/monitor-price-hook.php';
+            shadowNeed(realpath($hook)===$hook&&!is_link($hook)&&hash_file('sha256',$hook)==='53a2130629b1d58b3ecf7d942e326ae23980dfb95951f6f31d47d93d4d2c3447','installed_pin');
+            $journal=$base.'/channel-post-operations/monitor-price-after-collection-v1.jsonl';$cache=$journal.'.prepared-v1.json';
+            shadowNeed(realpath($cache)===$cache&&!is_link($cache)&&filesize($cache)<16000000,'cache_identity');
+            $raw=file_get_contents($cache);shadowNeed(is_string($raw)&&substr($raw,64,1)==="\n"&&hash('sha256',substr($raw,65))===substr($raw,0,64),'cache_sha');
+            $v=json_decode(substr($raw,65),true,128,JSON_THROW_ON_ERROR);
+            shadowNeed(($v['schema']??null)===2&&($v['bundle_sha256']??null)==='53a2130629b1d58b3ecf7d942e326ae23980dfb95951f6f31d47d93d4d2c3447'&&is_array($v['cursor']['last']??null)&&filesize($journal)===$v['cursor']['bytes'],'cache_bundle');
+            return $v['cursor']['last'];
+          }
+          function shadowReason(Throwable $e):string {return preg_match('/\A[a-z_]{1,90}\z/D',$e->getMessage())?$e->getMessage():'read_failed';}
+          SHADOW
+          cat > "$RUNNER_TEMP/shadow-plan.php" <<'SHADOW'
+          try {
+           $j=shadowState();$app='/var/www/anytoour/data/www/app.anytoour.ru';$data='/var/www/anytoour/data/www/anytoour.ru/data';shadowNeed(realpath($app)===$app&&chdir($app),'app_root');
+           ob_start();try{require_once $app.'/config.php';require_once $app.'/services/ChannelPostRuntime.php';require_once $app.'/services/ChannelPostAdminService.php';require_once $app.'/services/ChannelPostEntryService.php';require_once $app.'/services/ChannelPostButtonTransport.php';$rdb=ConversationDb::connection();}finally{ob_end_clean();}
+           $rdb->exec('SET TRANSACTION READ ONLY');$rdb->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$registry=new ChannelPostRegistryService($rdb);
+           require_once $data.'/db-v1.php';$db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$now=time();define('PRICE_SEPARATE_VERIFY',true);define('PRICE_TG_ADS_ENABLED',true);
+           shadowNeed(monitor_price_live_mode(true)==='both','renderer_pin');
+           $ids=[2514,2553,2602,2688,4499];$current=price_vitrine_db_snapshot($db,$ids,$now);$candidate=[];$cases=[];foreach($ids as $id){$min=$current['entries'][$id]['minimum']??null;$last=$j['telegram_confirmed'][$id]??null;
+            if(!is_array($min)||!is_array($last)||($last['record_id']??null)===$min['record_id']){$cases[$id]=['skip'=>'no_distinct_current_selection'];continue;}
+            $old=hook_journal(monitor_price_operation($min));if(!is_array($old)||($old['complete']??false)!==true){$cases[$id]=['skip'=>'target_not_historical_terminal'];continue;}
+            $candidate[]=$id;}
+           if(!$candidate){$db->rollBack();$rdb->rollBack();echo 'PRICE_2323_LIVE_READONLY_SHADOW '.json_encode(['at'=>gmdate('c'),'generation'=>$current['generation'],'candidates'=>0,'cases'=>$cases,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";exit;}
+           $prepared=price_ready_pass_prepare($candidate,$now,$now+600,static fn($ids,$n)=>price_vitrine_db_snapshot($db,$ids,$n));$receipt=$prepared['receipt'];$db->rollBack();
+           $bundle='e5648ec4c4c28a732eeacae4fb47a3c7f1c63d976bdf3ecad062d25daadd3c21';$state=price_ready_pass_begin($j,$receipt,$bundle,$now);[$roster]=price_minima_roster(true);$lookup=array_column($roster,null,'tourvisor_hotel_id');$cache=[];$deadline=min($receipt['admit_until'],time()+180);hook_route_feeds($cache,$deadline);
+           [$xml,$tg,$all]=TelegramDelivery::read($deadline);$items=array_column($xml['items'],null,'tourvisorHotelId');shadowNeed(($xml['readyGeneration']??null)===$receipt['generation'],'generation_moved');
+           foreach($candidate as $id){$case=['accepted'=>false];try{$min=$prepared['entries'][$id]['minimum'];$snapshot=$prepared['entries'][$id]['snapshot'];$row=$lookup[$id];$gate=null;
+            if(isset($state['holds'][$id])){$at=delivery_legacy_scope($state,$row,$receipt,static fn($r)=>monitor_hook_apply_telegram_redirect($r),$gate);$case['hold_gate']=$gate;shadowNeed(is_int($at)&&delivery_distinct_observation($state['holds'][$id],$at,$min),'legacy_scope');}
+            $row=hook_route_row($row,$cache,static fn(int $pub)=>delivery_route_publication($id,$pub,$state['telegram_ads']??[]));$case['original']=$row['posts']['telegram'];$case['ad_route']=$tg[$id]['url']??null;$case['same_route']=$case['original']===$case['ad_route'];
+            shadowNeed(isset($tg[$id],$all[$id],$items[$id])&&$tg[$id]===$all[$id]&&TelegramDeliveryRoutes::adRoute($id,$tg[$id]['url']),'live_feed');
+            price_vitrine_telegram_item($id,['snapshot'=>$snapshot,'minimum'=>$min],$items[$id],$xml['generatedAt'],time());
+            $prior=null;$context=hook_context($row,$registry,null,true,$prior);$p=$context['telegram'];$case['publication_type']=gettype($p['publication_id']);$case['version_type']=gettype($p['version_id']);
+            $target=hook_journal(monitor_price_operation($min));$text=monitor_hook_draft($row['templates']['telegram'],$min);$old=$p['snapshot']['text'];
+            $transition=price_ready_reselection_transition($state,$receipt,$min,$row,$p,$prior,$target,$text,$bundle,time());shadowNeed(is_array($transition),'typed_proof');
+            $case['transition_operation']=$transition['operation'];$case['prior_record']=$transition['proof']['prior_record'];$case['target_record']=$min['record_id'];
+            $r=['tourvisor_hotel_id'=>$id,'channel_texts'=>['telegram'=>['old_text'=>$old,'new_text'=>$text,'old_text_sha256'=>hash('sha256',$old),'new_text_sha256'=>hash('sha256',$text),'expected_version_id'=>(int)$p['version_id'],'expected_post_url'=>$row['posts']['telegram']]]];
+            $input=['operation'=>$transition['operation'],'price_basis'=>'scheduled_monitor_result','telegram_reselection'=>$transition['proof'],'feed_binding'=>$row['feed_binding'],'rows'=>[$r]];
+            shadowNeed(monitor_price_reselection_manifest($input,$min,time(),static fn($op)=>hook_journal($op))===$transition['operation'],'child_manifest');
+            $plan=['publication_id'=>(int)$p['publication_id'],'version_id'=>(int)$p['version_id'],'mid'=>$p['external_message_id'],'url'=>$row['posts']['telegram'],'old'=>hash('sha256',$old),'target'=>hash('sha256',$text),'photo'=>hook_attempt_photo($p['snapshot']),'button'=>ChannelPostButtonTransport::buttonUrl($p)];
+            shadowNeed(hook_attempt_post_readback($registry,'telegram',$plan,$min['record_id'],null,$deadline)==='old','public_prior');
+            $again=$registry->publication($plan['publication_id']);shadowNeed(price_ready_reselection_transition($state,$receipt,$min,$row,$again,$prior,$target,$text,$bundle,time())===$transition,'current_prior_changed');
+            $case['typed_path_absent']=!file_exists('/var/www/anytoour/data/channel-post-operations/'.$transition['operation'])&&!is_link('/var/www/anytoour/data/channel-post-operations/'.$transition['operation']);shadowNeed($case['typed_path_absent'],'typed_existing');
+            $case['accepted']=true;$case['photo_button_preserved']=true;$case['current_price']=$min['price'];
+           }catch(Throwable $e){$case['reason']=shadowReason($e);}$cases[$id]=$case;}
+           $rdb->rollBack();echo 'PRICE_2323_LIVE_READONLY_SHADOW '.json_encode(['at'=>gmdate('c'),'generation'=>$receipt['generation'],'candidates'=>count($candidate),'cases'=>$cases,'writes'=>0,'supplier_calls'=>0,'semantics'=>'Current READY, both feeds, exact original and child manifest, public preimage read-only; no actual edit or permit'],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){echo 'PRICE_2323_LIVE_READONLY_REFUSED '.json_encode(['reason'=>shadowReason($e),'writes'=>0,'supplier_calls'=>0])."\n";exit(2);}
+          SHADOW
+          cat "$RUNNER_TEMP/candidate-definitions.php" "$RUNNER_TEMP/shadow-common.php" "$RUNNER_TEMP/shadow-plan.php" > "$RUNNER_TEMP/actual-plan.php"
+          php -l "$RUNNER_TEMP/actual-plan.php"
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/actual-plan.php"
