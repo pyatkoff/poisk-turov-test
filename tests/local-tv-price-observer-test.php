@@ -75,6 +75,9 @@ PHP);
         'scheduled', 'user', 'hot', 'no_tour', 'off', 'demo', 'ci',
         'get_ci', 'header_ci', 'other_source', 'local_exception',
         'invalid_db_clock', 'price_caps', 'missing_context', 'regional_photo', 'hotel_photo', 'invalid_photo',
+        'foreign_photo','foreign_country','bad_country','mixed_country','fake_host','foreign_gallery',
+        'query_suffix','photo_array','generic','photo_fallback','float_id',
+        'regional_fallback','empty_fallback','country_parent_conflict','invalid_name',
     ];
     foreach ($cases as $scenario) {
         $_GET = [];
@@ -98,7 +101,23 @@ PHP);
         $hotels = [['id' => 1006, 'tours' => $scenario === 'no_tour' ? [] : [$tour]]];
         if ($scenario === 'regional_photo') $hotels[0]['picturelink']='//static.tourvisor.ru/hotel_pics/reg-400/11.jpg';
         if ($scenario === 'invalid_photo') $hotels[0]['picturelink']='https://user@fixture.invalid/picture.jpg';
-        if ($scenario === 'hotel_photo') $hotels[0]['picturelink']='https://static.tourvisor.ru/hotel_pics/main400/1006.jpg';
+        $cover='https://static.tourvisor.ru/hotel_pics/main400/1006.jpg';
+        if (in_array($scenario,['hotel_photo','demo','ci','get_ci','header_ci','other_source'],true)) $hotels[0]['picturelink']=$cover;
+        if ($scenario === 'foreign_photo') $hotels[0]['picturelink']='https://static.tourvisor.ru/hotel_pics/main400/1007.jpg';
+        if ($scenario === 'foreign_country') $hotels[0]+=['picturelink'=>$cover,'country'=>['id'=>6]];
+        if ($scenario === 'bad_country') $hotels[0]+=['picturelink'=>$cover,'country'=>['id'=>4.0]];
+        if ($scenario === 'mixed_country') $hotels[0]+=['picturelink'=>$cover,'country'=>['id'=>4],'countryId'=>6];
+        if ($scenario === 'fake_host') $hotels[0]['picturelink']='https://static.tourvisor.ru.example.test/hotel_pics/main400/1006.jpg';
+        if ($scenario === 'foreign_gallery') $hotels[0]['picturelink']='https://static.tourvisor.ru/hotel_pics/verybig/1/test-1006.jpg';
+        if ($scenario === 'query_suffix') $hotels[0]['picturelink']=$cover.'?next=1007';
+        if ($scenario === 'photo_array') $hotels[0]['picturelink']=[$cover];
+        if ($scenario === 'generic') $hotels[0]+=['name'=>'Фортуна 4*','picturelink'=>$cover];
+        if ($scenario === 'photo_fallback') $hotels[0]+=['picture'=>$cover,'country'=>['id'=>'4']];
+        if ($scenario === 'empty_fallback') $hotels[0]+=['picturelink'=>'','picture'=>$cover];
+        if ($scenario === 'regional_fallback') $hotels[0]+=['picturelink'=>'https://static.tourvisor.ru/hotel_pics/reg-400/1.jpg','picture'=>$cover];
+        if ($scenario === 'country_parent_conflict') $hotels[0]+=['picturelink'=>$cover,'region'=>['id'=>5,'countryId'=>6]];
+        if ($scenario === 'invalid_name') $hotels[0]+=['picturelink'=>$cover,'name'=>['name'=>'Fortuna 4*']];
+        if ($scenario === 'float_id') { $hotels[0]['id']=1006.0; $hotels[0]['picturelink']=$cover; }
         if ($scenario === 'price_caps') {
             $context['maxHotels'] = 1;
             $context['maxTours'] = 1;
@@ -126,8 +145,13 @@ PHP);
         local_price_check($error === ($scenario === 'invalid_db_clock' ? 'Invalid database observation clock' : null),
             $scenario . ': unexpected observer error');
         $prices = $db->writes['prices'] ?? [];
-        local_price_check(count($db->writes['photos'] ?? []) === ($scenario === 'hotel_photo' ? 1 : 0),
+        $acceptPhoto=in_array($scenario,['hotel_photo','photo_fallback','regional_fallback','empty_fallback'],true);
+        local_price_check(count($db->writes['photos'] ?? []) === ($acceptPhoto ? 1 : 0),
             $scenario . ': only an actual hotel picture may update the saved cover');
+        if ($acceptPhoto) {
+            local_price_check($db->writes['photos'][0]===['url'=>$cover,'seen'=>$db->clock,'id'=>1006,'country'=>4],
+                $scenario . ': wrong hotel, photo or observation time');
+        }
         $expectPrice = !in_array($scenario, ['no_tour', 'invalid_db_clock', 'missing_context'], true);
         local_price_check(count($prices) === ($expectPrice ? 1 : 0), $scenario . ': wrong price write count');
         if ($expectPrice) {
