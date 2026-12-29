@@ -423,7 +423,7 @@ class Tv19Content(unittest.TestCase):
 
 
 class GalleryContent(unittest.TestCase):
-    """A separate two-profile operation may consume only the fixed native parent."""
+    """Two independent operations, each reserved once, with an exact private handoff."""
 
     def setUp(self):
         self.v = m.gallery()
@@ -431,38 +431,51 @@ class GalleryContent(unittest.TestCase):
         self.core = wrapper.core
         self.root = ROOT
         self.control = 'b'*40
+        self.review = '1'*64
+        self.commit = dict(self.v.COMMAND,review_sha256=self.review)
+        self.body = self.v.BODY+' '+self.review
         env = dict(GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REF='refs/heads/main',
                    GITHUB_WORKFLOW_REF=self.core.REPO+'/.github/workflows/int-server-executor.yml@refs/heads/main',
                    GITHUB_REPOSITORY=self.core.REPO, GITHUB_SHA=self.control, GITHUB_ACTOR='pyatkoff',
-                   GITHUB_TRIGGERING_ACTOR='pyatkoff', GITHUB_RUN_ATTEMPT='1', INT_OWNER_COMMAND=self.v.BODY)
+                   GITHUB_TRIGGERING_ACTOR='pyatkoff', GITHUB_RUN_ATTEMPT='1', INT_OWNER_COMMAND=self.body)
         patch = mock.patch.dict(os.environ, env)
         patch.start()
         self.addCleanup(patch.stop)
 
-    def test_apply_owner_and_release_only(self):
+    def test_reconcile_and_commit_owner_and_release_only(self):
         c, v = self.core, self.v
         self.assertEqual(v.PARENT, m.cover3().OPERATION)
-        self.assertEqual(v.OPERATION, 'int-andromeda-local-cover3-gallery-20261229-v1')
+        self.assertEqual(v.PREVIOUS, 'int-andromeda-local-cover3-gallery-20261229-v1')
+        self.assertEqual(v.PREVIOUS_SHA,'e0565f218ff74cbc1d4a205bb2623c906d45a226a80bb22e4c836fcba127a634')
+        self.assertEqual(v.OPERATION_CHECK, 'int-andromeda-local-gallery-reconcile-20261229-v1')
+        self.assertEqual(v.OPERATION, 'int-andromeda-local-gallery-plan-commit-20261229-v1')
         self.assertEqual(v.COMMAND, dict(operation_id=v.OPERATION, source_sha=v.SOURCE, mode=m.MODE,
             action='apply', old_profile_writes=2, provider_http_calls=0, mapping_writes=0, schema_writes=0))
-        refs = {'/git/ref/heads/main':self.control, '/git/ref/heads/'+c.LOCAL_PROFILE_SOURCE:v.SOURCE}
-        with mock.patch.object(c,'api_get',side_effect=lambda path,token: {'object':{'sha':refs[path]}}):
-            self.assertEqual(c.checked_event('token',{},self.control),v.COMMAND)
-            refs['/git/ref/heads/'+c.LOCAL_PROFILE_SOURCE] = m.cover3().SOURCE
-            with self.assertRaises(ValueError):
-                c.checked_event('token',{},self.control)
-        for key in ('GITHUB_ACTOR','GITHUB_TRIGGERING_ACTOR','GITHUB_RUN_ATTEMPT','GITHUB_REF',
-                    'GITHUB_WORKFLOW_REF','GITHUB_EVENT_NAME','GITHUB_REPOSITORY','INT_OWNER_COMMAND'):
-            with mock.patch.dict(os.environ,{key:'2'}), self.assertRaises(ValueError):
-                c.parse_command(v.BODY)
-        for body in (v.BODY+' 151010', v.BODY+'\n', v.BODY.replace(v.SOURCE, 'e'*40),
-                     v.BODY.replace(m.MODE, 'local-tv-seed-v1'), v.BODY+' '+v.PARENT):
-            with mock.patch.dict(os.environ,{'INT_OWNER_COMMAND':body}), self.assertRaises(ValueError):
+        self.assertEqual(v.COMMAND_CHECK,dict(v.COMMAND,operation_id=v.OPERATION_CHECK,action='read',old_profile_writes=0))
+        for body, cmd in ((self.body,self.commit),(v.BODY_CHECK,v.COMMAND_CHECK)):
+            refs = {'/git/ref/heads/main':self.control, '/git/ref/heads/'+c.LOCAL_PROFILE_SOURCE:v.SOURCE}
+            with mock.patch.dict(os.environ,INT_OWNER_COMMAND=body), \
+                 mock.patch.object(c,'api_get',side_effect=lambda path,token: {'object':{'sha':refs[path]}}):
+                self.assertEqual(c.checked_event('token',{},self.control),cmd)
+                refs['/git/ref/heads/'+c.LOCAL_PROFILE_SOURCE] = m.cover3().SOURCE
+                with self.assertRaises(ValueError):
+                    c.checked_event('token',{},self.control)
+                for key in ('GITHUB_ACTOR','GITHUB_TRIGGERING_ACTOR','GITHUB_RUN_ATTEMPT','GITHUB_REF',
+                            'GITHUB_WORKFLOW_REF','GITHUB_EVENT_NAME','GITHUB_REPOSITORY','INT_OWNER_COMMAND'):
+                    with mock.patch.dict(os.environ,{key:'2'}), self.assertRaises(ValueError):
+                        c.parse_command(body)
+                for patch in (dict(provider_http_calls=1),dict(mapping_writes=False),dict(action='fill'),
+                              dict(review_sha256='d'*64),dict(old_profile_writes=3),dict(ids=[151010])):
+                    with self.assertRaises(ValueError):
+                        m.activate(c,dict(cmd,**patch))
+        for body in (v.BODY,v.BODY+' 151010',self.body+'\n',self.body.replace(v.SOURCE,'e'*40),
+                     self.body.replace(m.MODE,'local-tv-seed-v1'),v.BODY+' '+v.PARENT,
+                     v.BODY_CHECK+' '+self.review,v.BODY.replace(v.OPERATION,v.PREVIOUS),
+                     v.BODY+'  '+self.review,v.BODY+' '+'B'*64,self.body+'0',self.body[:-1]):
+            with mock.patch.dict(os.environ,INT_OWNER_COMMAND=body), self.assertRaises(ValueError):
                 c.parse_command(body)
-        for patch in (dict(provider_http_calls=1),dict(mapping_writes=False),dict(action='fill'),
-                      dict(old_profile_writes=3),dict(ids=[151010])):
-            with self.assertRaises(ValueError):
-                m.activate(c,dict(v.COMMAND,**patch))
+        with self.assertRaises(ValueError):
+            m.activate(c,v.COMMAND)
 
     def test_gallery_manifest_and_release_binding(self):
         import hashlib, io, tarfile
@@ -542,7 +555,7 @@ class GalleryContent(unittest.TestCase):
             protected = {f:hashlib.sha256((site/f).read_bytes()).hexdigest() for f in v.PROTECTED}
             with mock.patch.object(m,'gallery',return_value=v), mock.patch.object(v,'FILES',fixture_files), \
                  mock.patch.object(v,'PROTECTED',protected):
-                m.activate(c,c.parse_command(v.BODY))
+                m.activate(c,c.parse_command(self.body))
                 self.assertLess(len(base64.b64encode(zlib.compress(c.REMOTE.encode(),9))) + 100,65536)
                 self.assertIn('curl_exec,curl_multi_exec',c.REMOTE)
                 self.assertIn('allow_url_fopen=0',c.REMOTE)
@@ -555,7 +568,7 @@ class GalleryContent(unittest.TestCase):
             fixture.write_bytes(archive)
             path = '/tmp/'+v.OPERATION+'-'+hashlib.sha256(archive).hexdigest()[:16]+'.tar.gz'
             manifest = hashlib.sha256(json.dumps(files,sort_keys=True,separators=(',',':')).encode()).hexdigest()
-            payload = dict(v.COMMAND,archive=path,manifest_sha256=manifest,local_tv_content_control_sha=self.control)
+            payload = dict(self.commit,archive=path,manifest_sha256=manifest,local_tv_content_control_sha=self.control)
             script = home/'remote.py'
             script.write_text(c.REMOTE.replace("archive=pathlib.Path(payload['archive'])",'archive=pathlib.Path('+repr(str(fixture))+')'))
 
@@ -575,41 +588,164 @@ class GalleryContent(unittest.TestCase):
             self.assertEqual((op/'result.json').read_bytes(),before)
             self.assertEqual((parent/'result.json').read_text(),'invalid native receipt')
 
-    def test_gallery_strict_two_readbacks(self):
-        import copy
+    def terminal(self, reading=False):
+        import hashlib
         v = self.v
         self.assertEqual([(i,t[0]) for i,t in v.TARGETS.items()],[(151784,15847),(162300,4286)])
         rows = [dict(id=tv,ownId=own,revision=rev,tvRevision=tvrev,rawSha256=raw,count=count,
                      mediaSha256=media,profileSha256=str(n+1)*64,readback=True)
                 for n,(tv,(own,rev,tvrev,raw,count,media)) in enumerate(v.TARGETS.items())]
-        data = dict(operation=v.OPERATION,source=v.SOURCE,control=self.control,database=v.DATABASE,observed=1798563000,
-                    planSha256='e'*64,writes=6,rows=rows,
+        if reading:
+            for row in rows:
+                row.update(revision=row['revision']-1,tvRevision=row['tvRevision']-1,
+                           profileSha256=v.PROFILE_BEFORE[row['id']])
+        op = v.OPERATION_CHECK if reading else v.OPERATION
+        n = 0 if reading else len(v.TARGETS)
+        data = dict(operation=op,source=v.SOURCE,control=self.control,database=v.DATABASE,observed=1798563000,
+                    through=1798562999,previousBackup=False,snapshotSha256='c'*64,
+                    planSha256='e'*64,writes=3*n,rows=rows,
                     matchEvidence=dict(id=151010,ownId=7300,canonicalE7=[272567326,338318095],nativeE7=None,
                         rawSha256='43b94b22ac84bc77450eec2920ca3b400a9bad553c0136e209f8aa77b9d00575',importAllowed=False))
         production = {'index.php':'d'*64,'v2/index.php':None,'v2/api-v2.php':None,'v2/lead-adapter-v2.php':None}
-        result = dict(schema_version=1,operation_id=v.OPERATION,source_sha=v.SOURCE,mode=v.MODE,status='complete',
-                      database_writes=6,supplier_calls=0,profile_writes=2,provenance_writes=2,local_tv_writes=2,
+        result = dict(schema_version=1,operation_id=op,source_sha=v.SOURCE,mode=v.MODE,status='complete',
+                      database_writes=3*n,supplier_calls=0,profile_writes=n,provenance_writes=n,local_tv_writes=n,
+                      gallery_sha256=hashlib.sha256(v.gallery_encoded(data)).hexdigest(),
                       mapping_writes=0,schema_writes=0,booking_calls=0,lead_calls=0,gallery=data,
                       production_before=production,production_after=production,production_unchanged=True)
-        self.assertTrue(v.completed(v.COMMAND,result,self.control))
+        if not reading:
+            result['review_sha256'] = self.review
+        return result
+
+    def test_gallery_strict_two_readbacks(self):
+        import copy
+        v = self.v
+        result = self.terminal()
+        data = result['gallery']
+        rows = data['rows']
+        self.assertTrue(v.completed(self.commit,result,self.control))
+        self.assertFalse(v.completed(v.COMMAND,result,self.control))
+        self.assertFalse(v.completed(v.COMMAND_CHECK,result,self.control))
         for edit in (dict(id=162300),dict(ownId=4286),dict(rawSha256='0'*64),dict(importAllowed=True),
                      dict(nativeE7=[0,0]),dict(nativeE7=[True,340000000]),dict(nativeE7='PRIVATE'),
                      dict(canonicalE7=[272567320,338318095]),dict(address='PRIVATE')):
             bad = copy.deepcopy(result)
             bad['gallery']['matchEvidence'].update(edit)
-            self.assertFalse(v.completed(v.COMMAND,bad,self.control))
+            self.assertFalse(v.completed(self.commit,bad,self.control))
         for edit in (dict(id=151010),dict(ownId=7300),dict(revision=1),dict(tvRevision=3),dict(count=0),
                      dict(readback=1),dict(mediaSha256='0'*64),dict(rawSha256='1'*64),dict(raw='PRIVATE'),
                      dict(profileSha256='https://example.test/private'),dict(count=True)):
             bad = copy.deepcopy(result)
             bad['gallery']['rows'][0].update(edit)
-            self.assertFalse(v.completed(v.COMMAND,bad,self.control))
+            self.assertFalse(v.completed(self.commit,bad,self.control))
         for edit in (dict(writes=7),dict(planSha256='bad'),dict(rows=rows[:1]),dict(rows=rows[::-1]),
-                     dict(control='a'*40),dict(operation=v.PARENT),dict(extra='PRIVATE')):
-            self.assertFalse(v.completed(v.COMMAND,dict(result,gallery=dict(data,**edit)),self.control))
+                     dict(control='a'*40),dict(operation=v.PARENT),dict(extra='PRIVATE'),
+                     dict(snapshotSha256='bad'),dict(through=data['observed']+1),dict(previousBackup=1)):
+            self.assertFalse(v.completed(self.commit,dict(result,gallery=dict(data,**edit)),self.control))
         for edit in (dict(supplier_calls=1),dict(mapping_writes=False),dict(database_writes=0),
-                     dict(profile_writes=0),dict(production_after={}),dict(status='unknown_no_replay')):
-            self.assertFalse(v.completed(v.COMMAND,dict(result,**edit),self.control))
+                     dict(profile_writes=0),dict(production_after={}),dict(status='unknown_no_replay'),
+                     dict(review_sha256='0'*64),dict(gallery_sha256=self.review),dict(gallery_sha256='bad')):
+            self.assertFalse(v.completed(self.commit,dict(result,**edit),self.control))
+
+    def test_gallery_read_terminal_rejects_effects_and_changes(self):
+        import copy, hashlib
+        v = self.v
+        terminal = self.terminal(True)
+        check = lambda result: v.completed(v.COMMAND_CHECK,result,self.control)
+        self.assertTrue(check(terminal))
+        self.assertFalse(v.completed(self.commit,terminal,self.control))
+        for edit in (dict(database_writes=1),dict(local_tv_writes=2),dict(provenance_writes=2),
+                     dict(review_sha256=self.review),dict(gallery_sha256='a'*64)):
+            self.assertFalse(check(dict(terminal,**edit)))
+        for edit in (dict(revision=3),dict(tvRevision=4),dict(profileSha256='f'*64),dict(count=0)):
+            bad = copy.deepcopy(terminal)
+            bad['gallery']['rows'][0].update(edit)
+            bad['gallery_sha256'] = hashlib.sha256(v.gallery_encoded(bad['gallery'])).hexdigest()
+            self.assertFalse(check(bad))
+
+    def test_gallery_private_handoff_before_php_and_timeout_redaction(self):
+        import hashlib
+        v = self.v
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            def store(path, raw):
+                path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+                path.write_bytes(raw)
+                path.chmod(0o600)
+                return hashlib.sha256(raw).hexdigest()
+            def encode(obj):
+                return json.dumps(obj,sort_keys=True,separators=(',',':')).encode()
+
+            read = self.terminal(True)
+            commit = self.terminal()
+            checkdir, commitdir = root/v.OPERATION_CHECK, root/v.OPERATION
+            original = store(root/v.PARENT/'result.json',b'native')
+            previous = store(root/v.PREVIOUS/'result.json',b'previous')
+            php = mock.Mock()
+            now = 1798563000
+            scope = dict(private=root, project=root, op=checkdir, operation=v.OPERATION_CHECK,
+                reservation={'reserved_at':now-1}, before=read['production_before'], time=mock.Mock(time=lambda:now),
+                GALLERY_CONTROL=self.control,GALLERY_COMMAND=v.COMMAND_CHECK,
+                PARENT_SHA=original,PREVIOUS_SHA=previous, gallery_protected=mock.Mock(),
+                fail=lambda reason: (_ for _ in ()).throw(RuntimeError(reason)),
+                safe_file=lambda p,size:p.is_file() and p.stat().st_size<=size,
+                subprocess=mock.Mock(run=php,TimeoutExpired=subprocess.TimeoutExpired))
+            def runner(cmd, **kwargs):
+                env = kwargs['env']
+                self.assertEqual(env['LOCAL_GALLERY_OPERATION'],v.operation)
+                self.assertEqual(env['LOCAL_GALLERY_REVIEW'],v.GALLERY_COMMAND.get('review_sha256',''))
+                self.assertEqual(env['LOCAL_GALLERY_CONTROL'],self.control)
+                self.assertEqual(env['LOCAL_GALLERY_SOURCE'],v.SOURCE)
+                receipt = read if v.operation == v.OPERATION_CHECK else commit
+                raw = v.gallery_encoded(receipt['gallery'])
+                store(v.op/'gallery.json',raw)
+                return subprocess.CompletedProcess(cmd,0,raw,b'')
+
+            with mock.patch.dict(vars(v),scope):
+                for msg, expected in ((b'HC1_DRIFT','hc1_drift'),(b'HC1_SECRET','php'),
+                                      (b'APPROVAL','approval'),(b'READONLY','readonly'),
+                                      (b'RECONCILE','reconcile'),(b'TIME','time'),(b'PLAN\nPRIVATE','php')):
+                    php.return_value = subprocess.CompletedProcess([],1,b'',b'GALLERY_FAILED_'+msg+b'\n')
+                    with self.assertRaisesRegex(RuntimeError,'^gallery_'+expected+'_no_replay$'):
+                        v.gallery_execute(root)
+                php.side_effect = subprocess.TimeoutExpired('PRIVATE',300)
+                with self.assertRaisesRegex(RuntimeError,'^gallery_timeout_no_replay$'):
+                    v.gallery_execute(root)
+                php.side_effect = runner
+                data, sha = v.gallery_execute(root)
+                self.assertEqual((data,sha),(read['gallery'],read['gallery_sha256']))
+                v.op, v.operation = commitdir, v.OPERATION
+                v.GALLERY_COMMAND = dict(v.COMMAND,review_sha256=sha)
+                php.reset_mock()
+                terminal = checkdir/'result.json'
+                raw = encode(read)
+                store(terminal,raw)
+                with mock.patch.object(v,'PREVIOUS_SHA','f'*64), self.assertRaisesRegex(RuntimeError,'previous_drift'):
+                    v.gallery_execute(root)
+                with mock.patch.dict(v.GALLERY_COMMAND,review_sha256='f'*64), self.assertRaisesRegex(RuntimeError,'review_sha'):
+                    v.gallery_execute(root)
+                for altered in (dict(read,status='unknown_no_replay'),dict(read,database_writes=1),
+                                dict(read,gallery_sha256='f'*64),dict(read,source_sha='a'*40)):
+                    store(terminal,encode(altered))
+                    with self.assertRaisesRegex(RuntimeError,'review_mismatch'):
+                        v.gallery_execute(root)
+                store(terminal,raw+b'\n')
+                with self.assertRaisesRegex(RuntimeError,'review_mismatch'):
+                    v.gallery_execute(root)
+                store(terminal,raw)
+                with mock.patch.object(v,'GALLERY_CONTROL','a'*40), self.assertRaisesRegex(RuntimeError,'review_mismatch'):
+                    v.gallery_execute(root)
+                for now in (1798562999,1798566599):
+                    with self.assertRaisesRegex(RuntimeError,'review_stale'):
+                        v.gallery_execute(root)
+                now = 1798563000
+                php.assert_not_called()
+                data, digest = v.gallery_execute(root)
+                self.assertEqual((data,digest),(commit['gallery'],commit['gallery_sha256']))
+                self.assertEqual(terminal.read_bytes(),raw)
+                php.assert_called_once()
+                commit['gallery']['snapshotSha256'] = 'd'*64
+                with self.assertRaisesRegex(RuntimeError,'invalid_receipt_no_replay'):
+                    v.gallery_execute(root)
 
     def test_gallery_offline_php(self):
         php = ['php','-d','disable_functions=curl_exec,curl_multi_exec','-d','allow_url_fopen=0',
