@@ -546,6 +546,32 @@ class BootstrapScopeTest(unittest.TestCase):
         self.assertEqual(result['reason'],'scoped_publisher_requires_exact_atomic_install')
         self.assertEqual(result['changed_paths'],12)
 
+    def test_preexpiry_single_fallback_exact_scope(self):
+        changed=sorted(scope.PREEXPIRY_SINGLE_FALLBACK_RELEASE)
+        result=scope.choose_scope('push',changed)
+        self.assertEqual(result['mode'],'validate-only')
+        self.assertEqual(result['reason'],'preexpiry_single_fallback_requires_exact_reviewed_install')
+        observer=(ROOT/'.github/workflows/price-native-observer-2115.yml').read_bytes()
+        normalized=re.sub(rb'(?m)^name: .*$',b'name: <observer>',observer)
+        normalized=re.sub(rb'(?m)^( +(?:slot=|const SLOT = ))[0-9]{10}(;?)$',rb'\1<slot>\2',normalized)
+        normalized=re.sub(rb"(github\.event\.before == )'[0-9a-f]{40}'",rb"\1'<parent>'",normalized)
+        digest=hashlib.sha256(normalized).hexdigest()
+        self.assertEqual(digest,'185b3a2df48091294003b780ae373273a363761b77f1863d5bcf4ac81391a9fe')
+        receptor=(ROOT/'.github/workflows/collect-anytour-tours.yml').read_text()
+        self.assertIn("'"+digest+"'",receptor)
+        self.assertIn("'ca283a54fd3406d7d3acda2b6c53999d06141e0681925ea9b23a049a73fa3951'",receptor)
+        reader_digest=hashlib.sha256(observer).hexdigest()
+        self.assertEqual(reader_digest,'b0f74fd829c1b3358e53f401574f8ba03ef979bc3bae88f8b82fc2b9c26f5842')
+        self.assertIn('"$reader" = '+reader_digest,receptor)
+        self.assertIn('"$reader" = 145559d384a427a2143b729703582a65805661c978e48e791b57a731995b4fb6',receptor)
+
+
+        for mixed in (changed+['v2/data/db-v1.php'],changed+['v2/data/schema-v1.sql'],changed+['.github/workflows/build-anytour-hot.yml'],changed[1:]):
+            with self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push',mixed)
+        with self.assertRaises(scope.ScopeError):
+            scope.choose_scope('push',changed,['v2/data/top500-daily-collector-v1.php'])
+
     def test_owner_exclusion47_exact_scope(self):
         paths=sorted(scope.OWNER_EXCLUSION47_RELEASE)
         result=scope.choose_scope('push',paths)

@@ -16,12 +16,14 @@ ADJACENT={'top500-daily-collector-v1.php':'ea70217177c93a002c6f2c9d0bb42dca60d3f
 PREEXPIRY={'top500-daily-collector-v1.php':'c570423d7b2523fac6c5964a16f2038f717f548dcc20dc639df1ef7171f50394'}
 OLD241={'top500-daily-collector-v1.php':'d0c7acab5c07e03f6aa824465d00c65eef7f6711ca8c5c20dc03234895557ad4'}
 NEW={'top500-daily-collector-v1.php':'90d5b295d6342b20cd6dc81d2c112974e2ae7de484500290180ef874146e72a6'}
+FALLBACK={'top500-daily-collector-v1.php':'4548a76505ad74c02edc8ed010c3d624e7d50e45b72e9ed6140582f7ab0c22f9'}
+FALLBACK_BUNDLE='ab4a89ac215428e618dd89890d6ead21ad4188eca9bfd8dc3c67baccd48ed2b2'
 BUNDLE='7edea645a4470d5ba334ac1e8d65698d112402ebcddf55042e469eb72c89ea48'
 sha=lambda x:hashlib.sha256(x).hexdigest()
 class OwnerExclusion(unittest.TestCase):
  def test_exact_one_file(self):
     old=dict(delivery.ADAPTIVE_PINS,**RANK,**{}) ; old.update(SINGLE);old.update(YIELD);old.update(SCOUT);old.update(REFERENCE);old.update(FOCUS);old.update(SHADOW);old.update(GAPHINT);old.update(ADJACENT);old.update(PREEXPIRY);old.update(OLD241);new=dict(old,**NEW)
-    self.assertEqual({name:sha((ROOT/'v2/data'/name).read_bytes()) for name in new},new)
+    self.assertEqual({name:sha((ROOT/'v2/data'/name).read_bytes()) for name in new},dict(new,**FALLBACK))
     self.assertEqual(sum(old[name]!=new[name] for name in old),1);self.assertEqual(sha(' '.join(new.values()).encode()),BUNDLE)
     source=(ROOT/'scripts/deploy/switch_price_owner_exclusion.php').read_text();self.assertIn(BUNDLE,source)
     for forbidden in ('monitor-price-after-collection-v1.jsonl','journal-prepare.lock','--ready-write','--native-receipt','crontab','focus_module_write','focus_module_create'):
@@ -33,4 +35,16 @@ class OwnerExclusion(unittest.TestCase):
  def test_php_tuple(self):
     code='require $argv[1]+"/scripts/deploy/install_hotel_monitor.php";require $argv[1]+"/scripts/deploy/switch_hotel_coverage.php";require $argv[1]+"/scripts/deploy/switch_price_adaptive.php";require $argv[1]+"/scripts/deploy/switch_price_rank_successor.php";require $argv[1]+"/scripts/deploy/switch_price_single_recovery.php";require $argv[1]+"/scripts/deploy/switch_price_single_yield.php";require $argv[1]+"/scripts/deploy/switch_price_scout_pilot.php";require $argv[1]+"/scripts/deploy/switch_price_reference.php";require $argv[1]+"/scripts/deploy/switch_price_focus.php";require $argv[1]+"/scripts/deploy/switch_price_focus_shadow.php";require $argv[1]+"/scripts/deploy/switch_price_gap_hint.php";require $argv[1]+"/scripts/deploy/switch_price_focus_adjacent.php";require $argv[1]+"/scripts/deploy/switch_price_preexpiry.php";require $argv[1]+"/scripts/deploy/switch_price_owner_exclusion.php";echo json_encode([hpoe_tuple(false),hpoe_tuple(true)]);'.replace('+','.')
     old,new=json.loads(subprocess.check_output(['php','-r',code,str(ROOT)]));self.assertEqual(old,dict(dict(dict(dict(dict(dict(delivery.ADAPTIVE_PINS,**RANK),**SINGLE),**YIELD),**SCOUT),**REFERENCE),**FOCUS)|SHADOW|GAPHINT|ADJACENT|PREEXPIRY|OLD241);self.assertEqual(new,dict(old,**NEW))
+    fallback_code=code.replace('echo json_encode([hpoe_tuple(false),hpoe_tuple(true)]);','require $argv[1]."/scripts/deploy/switch_price_preexpiry_single_fallback.php";echo json_encode([hpsf_tuple(false),hpsf_tuple(true)]);')
+    predecessor,successor=json.loads(subprocess.check_output(['php','-r',fallback_code,str(ROOT)]))
+    self.assertEqual(predecessor,new);self.assertEqual(successor,dict(new,**FALLBACK))
+    self.assertEqual(sum(predecessor[k]!=successor[k] for k in predecessor),1)
+    self.assertEqual(sha(' '.join(successor.values()).encode()),FALLBACK_BUNDLE)
+    installer=(ROOT/'scripts/deploy/switch_price_preexpiry_single_fallback.php').read_text()
+    self.assertIn(FALLBACK_BUNDLE,installer)
+    for forbidden in ('monitor-price-after-collection-v1.jsonl','journal-prepare.lock','--ready-write','--native-receipt','crontab','focus_module_write','focus_module_create'):
+        self.assertNotIn(forbidden,installer)
+    self.assertIn("GET_LOCK('anytour_top500_monthly_v1',0)",installer)
+    self.assertIn("hm_lock($timerDir.'/timer.lock')",installer)
+
 if __name__=='__main__':unittest.main()

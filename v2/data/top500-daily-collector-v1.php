@@ -930,9 +930,55 @@ function top500_preexpiry_scope_overlap(array $a,array $b):bool{
  return !$ah||!$bh||array_intersect($ah,$bh)!==[];
 }
 
+/** A narrowly admitted fallback for a hotel that would lose its last price
+ * before the next hourly pass. The ordinary calendar supplies its country
+ * and date membership; the usual singleton queue supplies physical admission.
+ * At most one fallback replaces unretained breadth in final ranking. */
+function top500_preexpiry_single_candidates(array $plan,array $active,array $risk,array $attempts,int $now):array{
+    $from=DateTimeImmutable::createFromFormat('!Y-m-d',$plan['date_from']??'');
+    $to=DateTimeImmutable::createFromFormat('!Y-m-d',$plan['date_to']??'');
+    if(!$from||!$to||$from->format('Y-m-d')!==($plan['date_from']??null)||$to->format('Y-m-d')!==($plan['date_to']??null)||$to<$from||$from->diff($to)->days>366||count($risk)>30)return [];
+    $allowed=array_fill_keys($active,true);$out=[];
+    foreach($risk as $r){
+        if(!is_array($r))continue;
+        $id=$r['hotel']??null;$date=$r['date']??null;$expiry=$r['expires']??null;$snapshot=$r['snapshot']??null;
+        if(!is_int($id)||!isset($allowed[$id])||isset($out[$id])||!is_string($date)||!is_int($expiry)||$expiry<=$now||$expiry>$now+3600||!is_int($snapshot)||$snapshot>$now||$snapshot<$now-900)continue;
+        $day=DateTimeImmutable::createFromFormat('!Y-m-d',$date);if(!$day||$day->format('Y-m-d')!==$date||$day<$from||$day>$to)continue;
+        $offset=intdiv($from->diff($day)->days,21)*21;$f=$from->modify('+'.$offset.' days');$last=min($to,$f->modify('+20 days'));$lo=$f->format('Y-m-d');$hi=$last->format('Y-m-d');
+        $group=null;
+        foreach($plan['targets']??[] as $g)if(top500_preexpiry_scope_covers($g,$id,$date)){
+            if(!is_int($g['country_id']??null)||$g['country_id']<1||($group!==null&&($group['country_id']!==$g['country_id']||($group['region_id']??null)!==($g['region_id']??null)))){ $group=null;break; }
+            $group=$g;
+        }
+        if($group===null)continue;
+        // A pending/unknown singleton for this hotel or an overlapping pending
+        // physical group is never replaced by a newly manufactured search.
+        foreach($attempts as $a){
+            if((int)($a['departure_id']??0)!==1||($a['criterion']??null)!=='hotel_batch')continue;
+            $ids=json_decode((string)($a['hotel_ids_json']??''),true);
+            $sameSingle=str_starts_with((string)($a['target_key']??''),"single:$id:");
+            $terminal=in_array($a['status']??null,['success','empty'],true);
+            if($sameSingle&&(!is_array($ids)||$ids!==[$id]))continue 2;
+            if(!is_array($ids)&&!$terminal&&(int)($a['country_id']??0)===$group['country_id']
+               &&($a['date_from']??'')<=$hi&&($a['date_to']??'')>=$lo)continue 2;
+            if(!is_array($ids)||!in_array($id,$ids,true))continue;
+            $single=$sameSingle&&count($ids)===1;
+            if($single){
+                if(!$terminal||(int)($a['finished_epoch']??0)<1||(int)$a['finished_epoch']>$now||(int)$a['finished_epoch']>=$now-86400)continue 2;
+            }elseif(!$terminal&&is_string($a['date_from']??null)&&is_string($a['date_to']??null)&&$a['date_from']<=$hi&&$a['date_to']>=$lo)continue 2;
+        }
+        $key="single:$id:1:{$group['country_id']}:$lo:$hi";
+        $target=array_replace($group,['target_key'=>$key,'hotel_ids'=>[$id],'date_from'=>$lo,'date_to'=>$hi,'month'=>substr($lo,0,7)]);
+        $due=v2_top500_monthly_queue([$target],$attempts,$now,24);
+        if(count($due['targets'])!==1||!array_key_exists('resume_search_id',$due['targets'][0])||$due['targets'][0]['resume_search_id']!==null)continue;
+        $target=v2_top500_execution_targets($due['targets'])[0];
+        $out[$id]=array_replace($target,['_adaptive_lane'=>'preexpiry_single']);
+    }
+    return array_values($out);
+}
 /** Post-allocation priority. Exact physical due scopes are already admitted by the planner. */
-function top500_preexpiry_final_rank(array $selected,array $due,array $risk,array $protectedKeys,array $gaps,int $budget,int $now):array {
-    $before=$selected;$changes=[];$inserted=[];
+function top500_preexpiry_final_rank(array $selected,array $due,array $risk,array $protectedKeys,array $gaps,int $budget,int $now,array $singleDue=[]):array {
+    $before=$selected;$changes=[];$inserted=[];$oneFallback=false;
     if(count($selected)>$budget||$budget!==100||count($risk)>30||count(array_unique(array_column($selected,'target_key')))!==count($selected))return ['targets'=>$before,'changes'=>[]];
     $protected=array_fill_keys($protectedKeys,true);
     $risk=array_values(array_filter($risk,static function($r)use($now){return is_array($r)&&is_int($r['hotel']??null)&&$r['hotel']>0&&is_string($r['date']??null)&&preg_match('/\A\d{4}-\d{2}-\d{2}\z/D',$r['date'])&&is_int($r['expires']??null)&&$r['expires']>$now&&$r['expires']<=$now+21600&&is_int($r['snapshot']??null)&&$r['snapshot']<=$now&&$r['snapshot']>=$now-900;}));
@@ -946,16 +992,22 @@ function top500_preexpiry_final_rank(array $selected,array $due,array $risk,arra
         if(isset($gaps[$id]))continue;
         foreach($selected as $t)if(top500_preexpiry_scope_covers($t,$id,$date))continue 2;
         $keys=array_fill_keys(array_column($selected,'target_key'),true);
-        foreach($due as $t){
-            $key=$t['target_key']??null;if(!$isDue($t)||isset($keys[$key])||isset($protected[$key])||!top500_preexpiry_scope_covers($t,$id,$date))continue;
+        foreach(array_merge($due,$singleDue) as $t){
+            $key=$t['target_key']??null;$fallback=($t['_adaptive_lane']??null)==='preexpiry_single';
+            if($fallback){
+                if($oneFallback||$r['expires']>$now+3600||($t['hotel_ids']??null)!==[$id]||!str_starts_with((string)$key,"single:$id:1:")||!array_key_exists('resume_search_id',$t)||$t['resume_search_id']!==null)continue;
+                foreach($selected as $s)if(str_starts_with((string)($s['target_key']??''),"single:$id:"))continue 2;
+            }elseif(!$isDue($t))continue;
+            if(isset($keys[$key])||isset($protected[$key])||!top500_preexpiry_scope_covers($t,$id,$date))continue;
             foreach($selected as $s)if(top500_preexpiry_scope_overlap($t,$s))continue 2;
             $drop=null;
             for($i=count($selected)-1;$i>=0;--$i){$s=$selected[$i];if(!$isBreadth($s)||isset($protected[$s['target_key']])||array_intersect_key(array_flip($s['hotel_ids']),$gaps))continue;$drop=$i;break;}
             if($drop===null)continue;
             $old=$selected[$drop]['target_key'];array_splice($selected,$drop,1);
             $offset=count($selected);foreach($selected as $i=>$s)if($isBreadth($s)&&!isset($inserted[$s['target_key']])){$offset=$i;break;}
-            $t=array_replace($t,['_adaptive_lane'=>'breadth','_adaptive_parent'=>$key]);
+            $t=array_replace($t,['_adaptive_lane'=>$fallback?'preexpiry_single':'breadth','_adaptive_parent'=>$key]);
             array_splice($selected,$offset,0,[$t]);$protected[$key]=true;$inserted[$key]=true;
+            if($fallback)$oneFallback=true;
             $changes[]=['hotel'=>$id,'date'=>$date,'key'=>$key,'replaced'=>$old];break;
         }
     }
@@ -1154,7 +1206,8 @@ try {
         try{
             $risk=v2_top500_price_bounded_read($pdo,fn()=>top500_preexpiry_risk($pdo,$catalogue,$now,$deadline));
             $protected=[];foreach(['displaced_ordinary','restored_ordinary'] as $k)foreach($focusAllocation[$k]??[] as $x){if(is_array($x)&&is_string($x['key']??null))$protected[]=$x['key'];elseif(is_string($x))$protected[]=$x;}
-            $ranked=top500_preexpiry_final_rank($passTargets,$executionTargets,$risk??[],$protected,$catalogueGaps,$budget,$now);
+            $fallback=top500_preexpiry_single_candidates($plan,$activeCatalogue,$risk??[],$attempts,$now);
+            $ranked=top500_preexpiry_final_rank($passTargets,$executionTargets,$risk??[],$protected,$catalogueGaps,$budget,$now,$fallback);
             $passTargets=$ranked['targets'];$preexpiry=$ranked['changes'];
             echo 'TOP500_PREEXPIRY '.json_encode(['candidates'=>$risk===null?null:count($risk),'selected'=>$preexpiry,'budget'=>$budget],JSON_THROW_ON_ERROR)."\n";
         }catch(Throwable $e){if($e->getMessage()==='price_rank_read_timeout_restore_failed')throw $e;fwrite(STDERR,"TOP500_PREEXPIRY_UNAVAILABLE\n");}

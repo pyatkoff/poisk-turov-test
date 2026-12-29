@@ -2569,6 +2569,23 @@ ssh() {
         verify(False, recipe=source.replace(adaptive_pin, '0' * 64))
         verify(False, recipe=source.replace('offset < 2700', 'offset < 3600'))
         verify(False, recipe=source.replace('53a2130629b1d58b3ecf7d942e326ae23980dfb95951f6f31d47d93d4d2c3447', '0' * 64))
+        # Reconstruct the previously admitted observer byte-for-byte before
+        # replaying historical publisher-only recipe fixtures. Do not admit
+        # combinations of new collector and old publisher that never existed.
+        self.assertIn(",'"+adaptive_pin+"'", source)
+        source = source.replace(",'"+adaptive_pin+"'", '', 1)
+        previous_lines = source.splitlines(keepends=True)
+        for index in (125,133,137,141,144,152,161,164,199,200,201,204,210,211,212,213,214):
+            self.assertTrue(previous_lines[index].startswith('          '))
+            self.assertFalse(previous_lines[index].startswith('              '))
+            previous_lines[index] = '    ' + previous_lines[index]
+        source = ''.join(previous_lines)
+        normalized = re.sub(rb'(?m)^name: .*$', b'name: <observer>', source.encode())
+        normalized = re.sub(rb'(?m)^( +(?:slot=|const SLOT = ))[0-9]{10}(;?)$', rb'\1<slot>\2', normalized)
+        normalized = re.sub(rb"(github\.event\.before == )'[0-9a-f]{40}'", rb"\1'<parent>'", normalized)
+        self.assertEqual(hashlib.sha256(normalized).hexdigest(),
+                         'ca283a54fd3406d7d3acda2b6c53999d06141e0681925ea9b23a049a73fa3951')
+        verify(True, recipe=source)
         source = source.replace("'53a2130629b1d58b3ecf7d942e326ae23980dfb95951f6f31d47d93d4d2c3447',", '')
         source_lines = source.splitlines(keepends=True)
         self.assertEqual(source_lines[296], "          emit('NATIVE_SLOT_SUPERSEDED',['slot'=>gmdate('c',SLOT),'check_start'=>$check['started_at'],\n")
