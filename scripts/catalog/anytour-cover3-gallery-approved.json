@@ -1,0 +1,64 @@
+{
+  "targets": [
+    {
+      "anytourHotelId": 15847,
+      "localHotelId": 151784,
+      "fields": [
+        "images",
+        "primaryImage"
+      ],
+      "coverReview": {
+        "beforeSha256": "066eef7b0cb2de60c67434ca7b552c511eafaa6269fd5e00547ff945202495f1",
+        "savedSha256": "0fe2200fbc467a32e99d1662e3f845a0d53a5b2560c3cfb1c64715eea13df090",
+        "photoSha256": "3f791d573eb8a9cd1459c6c1a8aae03bc9ff69aa672e5c920c2c1c9d7e3cee49",
+        "replaceRegional": false,
+        "nativeGallery": {
+          "rawSha256": "2ef01fd5a4fa3207375d37be2d53bf91750318a7f8ecf0db704ce826e3688098",
+          "observedAt": 1798562451,
+          "images": [
+            {
+              "url": "https://static.tourvisor.ru/hotel_pics/verybig/1/151784-27668005.jpg",
+              "sha256": "3f791d573eb8a9cd1459c6c1a8aae03bc9ff69aa672e5c920c2c1c9d7e3cee49"
+            },
+            {
+              "url": "https://static.tourvisor.ru/hotel_pics/verybig/1/151784-27667903.jpg",
+              "sha256": "c03176b47cb6791a4b5d48c3afb3740501642d4e16b4ef6f04151717bfc3b8c7"
+            },
+            {
+              "url": "https://static.tourvisor.ru/hotel_pics/verybig/1/151784-27668006.jpg",
+              "sha256": "af0b057e24010fee4f288083b932e919a42c7201229e095578e86786aa3b4a33"
+            },
+            {
+              "url": "https://static.tourvisor.ru/hotel_pics/verybig/1/151784-27668007.jpg",
+              "sha256": "f5c20446ba31425d07650b3ccebbe88cdc300156bdb07fd6a133b0d26de9ec55"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "anytourHotelId": 4286,
+      "localHotelId": 162300,
+      "fields": [
+        "images",
+        "primaryImage"
+      ],
+      "coverReview": {
+        "beforeSha256": "db5e9fc3dc6b6956a3076e59baf78ed547d751815e90687044476885905b1ea1",
+        "savedSha256": "e7bfbac5f13ed6696a3e84f00e92b2cb8b0558637f696768cfaae8d4e1730db7",
+        "photoSha256": "776b4cd90c9ee9f6ea82551efeaae6df7ba33d0ed5ae61ae6ecac088abcda0e3",
+        "replaceRegional": true,
+        "nativeGallery": {
+          "rawSha256": "9993cd1277f8a9e651c10a12696d412a27a3ff2eb2df1644d437492012bf0db4",
+          "observedAt": 1798562451,
+          "images": [
+            {
+              "url": "https://static.tourvisor.ru/hotel_pics/verybig/1/162300-95007100.jpg",
+              "sha256": "776b4cd90c9ee9f6ea82551efeaae6df7ba33d0ed5ae61ae6ecac088abcda0e3"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

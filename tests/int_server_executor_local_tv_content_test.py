@@ -421,4 +421,209 @@ class Tv19Content(unittest.TestCase):
                 self.assertFalse(v.completed(v.COMMAND,broken,control))
             self.assertFalse(v.completed(v.COMMAND,dict(result,supplier_calls=20),control))
 
+
+class GalleryContent(unittest.TestCase):
+    """A separate two-profile operation may consume only the fixed native parent."""
+
+    def setUp(self):
+        self.v = m.gallery()
+        wrapper = ContentControl().wrapper()
+        self.core = wrapper.core
+        self.root = ROOT
+        self.control = 'b'*40
+        env = dict(GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REF='refs/heads/main',
+                   GITHUB_WORKFLOW_REF=self.core.REPO+'/.github/workflows/int-server-executor.yml@refs/heads/main',
+                   GITHUB_REPOSITORY=self.core.REPO, GITHUB_SHA=self.control, GITHUB_ACTOR='pyatkoff',
+                   GITHUB_TRIGGERING_ACTOR='pyatkoff', GITHUB_RUN_ATTEMPT='1', INT_OWNER_COMMAND=self.v.BODY)
+        patch = mock.patch.dict(os.environ, env)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_apply_owner_and_release_only(self):
+        c, v = self.core, self.v
+        self.assertEqual(v.PARENT, m.cover3().OPERATION)
+        self.assertEqual(v.OPERATION, 'int-andromeda-local-cover3-gallery-20261229-v1')
+        self.assertEqual(v.COMMAND, dict(operation_id=v.OPERATION, source_sha=v.SOURCE, mode=m.MODE,
+            action='apply', old_profile_writes=2, provider_http_calls=0, mapping_writes=0, schema_writes=0))
+        refs = {'/git/ref/heads/main':self.control, '/git/ref/heads/'+c.LOCAL_PROFILE_SOURCE:v.SOURCE}
+        with mock.patch.object(c,'api_get',side_effect=lambda path,token: {'object':{'sha':refs[path]}}):
+            self.assertEqual(c.checked_event('token',{},self.control),v.COMMAND)
+            refs['/git/ref/heads/'+c.LOCAL_PROFILE_SOURCE] = m.cover3().SOURCE
+            with self.assertRaises(ValueError):
+                c.checked_event('token',{},self.control)
+        for key in ('GITHUB_ACTOR','GITHUB_TRIGGERING_ACTOR','GITHUB_RUN_ATTEMPT','GITHUB_REF',
+                    'GITHUB_WORKFLOW_REF','GITHUB_EVENT_NAME','GITHUB_REPOSITORY','INT_OWNER_COMMAND'):
+            with mock.patch.dict(os.environ,{key:'2'}), self.assertRaises(ValueError):
+                c.parse_command(v.BODY)
+        for body in (v.BODY+' 151010', v.BODY+'\n', v.BODY.replace(v.SOURCE, 'e'*40),
+                     v.BODY.replace(m.MODE, 'local-tv-seed-v1'), v.BODY+' '+v.PARENT):
+            with mock.patch.dict(os.environ,{'INT_OWNER_COMMAND':body}), self.assertRaises(ValueError):
+                c.parse_command(body)
+        for patch in (dict(provider_http_calls=1),dict(mapping_writes=False),dict(action='fill'),
+                      dict(old_profile_writes=3),dict(ids=[151010])):
+            with self.assertRaises(ValueError):
+                m.activate(c,dict(v.COMMAND,**patch))
+
+    def test_gallery_manifest_and_release_binding(self):
+        import hashlib, io, tarfile
+        v = self.v
+        release = {'v2/data/'+n+'-v1.php' for n in (
+            'anytour-profile-enrichment','anytour-profile-content-sync','anytour-profile-official-review',
+            'anytour-canonical-catalog','hotel-presentation-read','hotel-details','local-tv-catalog')}
+        self.assertEqual(set(v.FILES), release | {v.RUNNER,v.APPROVED,'scripts/catalog/anytour_cover3_current_read.php',
+                                                  'scripts/catalog/anytour_cover3_acquire.php'})
+        for path,sha in v.FILES.items():
+            self.assertRegex(sha, r'^[0-9a-f]{64}$')
+            if path not in release:
+                self.assertEqual(hashlib.sha256((self.root/path).read_bytes()).hexdigest(),sha)
+        raw = (self.root/v.APPROVED).read_bytes()
+        v.check_approved(raw)
+        doc = json.loads(raw)
+        doc['targets'][0]['coverReview']['nativeGallery']['images'][0]['url'] = 'https://fixture.invalid/changed.jpg'
+        with self.assertRaisesRegex(ValueError,'gallery_approval_mismatch'):
+            v.check_approved(json.dumps(doc).encode())
+        # CI has only a historical LOCAL checkout. It must not pass as the new release.
+        with self.assertRaises(ValueError):
+            v.bundle_source(SOURCE)
+        actual = os.environ.get('LOCAL_GALLERY_SOURCE_ROOT')
+        if actual:
+            archive,files = v.bundle_source(actual)
+            self.assertEqual(files,v.FILES)
+            with tarfile.open(fileobj=io.BytesIO(archive),mode='r:gz') as tar:
+                self.assertEqual(set(tar.getnames()),set(files)|{'manifest.json'})
+                for f,sha in files.items():
+                    self.assertEqual(hashlib.sha256(tar.extractfile(f).read()).hexdigest(),sha)
+
+    def test_gallery_exact_approval_and_regional_exception(self):
+        v = self.v
+        raw = (self.root/v.APPROVED).read_bytes()
+        for i,expected in enumerate((False,True)):
+            review = json.loads(raw)['targets'][i]['coverReview']
+            self.assertIs(review['replaceRegional'],expected)
+            for depth,edit in (
+                    (0,dict(fields=['images','primaryImage','description'])),(0,dict(localHotelId=151010)),
+                    (0,dict(anytourHotelId=7300)),(0,dict(extra='PRIVATE')),
+                    (1,dict(replaceRegional=not expected)),(1,dict(replaceRegional=int(expected))),
+                    (1,dict(beforeSha256='0'*64)),(1,dict(savedSha256='0'*64)),(1,dict(photoSha256='0'*64)),
+                    (2,dict(rawSha256='0'*64)),(2,dict(observedAt=1798562451.0)),(2,dict(observedAt=1798562452)),
+                    (3,dict(sha256='bad')),(3,dict(extra='PRIVATE')),(3,dict(url='https://example.test/region.jpg'))):
+                doc = json.loads(raw)
+                row = doc['targets'][i]
+                gallery = row['coverReview']['nativeGallery']
+                (row,row['coverReview'],gallery,gallery['images'][0])[depth].update(edit)
+                with self.assertRaisesRegex(ValueError,'gallery_approval_mismatch'):
+                    v.check_approved(json.dumps(doc).encode())
+
+    def test_gallery_reserved_on_first_failure_no_replay(self):
+        import base64, hashlib, sys, zlib
+        c, v = self.core, self.v
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            site = home/'www/anytoour.ru'
+            (site/'_preview/search3-anex-candidate').mkdir(parents=True)
+            (site/'index.php').write_text('fixture')
+            (site/'config.php').write_text('PRIVATE')
+            (site/'data').mkdir()
+            (site/'data/db-v1.php').write_text('test database marker')
+            private = home/'.anytoour-int-executor'
+            parent = private/v.PARENT
+            parent.mkdir(parents=True,mode=0o700)
+            (parent/'result.json').write_text('invalid native receipt')
+            (parent/'result.json').chmod(0o600)
+            op = private/v.OPERATION
+            # Exercise the real transport up to the bad parent using only inert fixture bytes.
+            release = home/'release'
+            (release/'v2/data').mkdir(parents=True)
+            fixture_files = v.FILES.copy()
+            for f in fixture_files:
+                if f.startswith('v2/'):
+                    (release/f).write_bytes(f.encode())
+                    fixture_files[f] = hashlib.sha256(f.encode()).hexdigest()
+            protected = {f:hashlib.sha256((site/f).read_bytes()).hexdigest() for f in v.PROTECTED}
+            with mock.patch.object(m,'gallery',return_value=v), mock.patch.object(v,'FILES',fixture_files), \
+                 mock.patch.object(v,'PROTECTED',protected):
+                m.activate(c,c.parse_command(v.BODY))
+                self.assertLess(len(base64.b64encode(zlib.compress(c.REMOTE.encode(),9))) + 100,65536)
+                self.assertIn('curl_exec,curl_multi_exec',c.REMOTE)
+                self.assertIn('allow_url_fopen=0',c.REMOTE)
+                archive, files = c.bundle_source(release)
+                test_file = release/'v2/data/anytour-profile-enrichment-v1.php'
+                test_file.write_text('unreviewed')
+                with self.assertRaisesRegex(ValueError,'gallery_source_drift'):
+                    c.bundle_source(release)
+            fixture = home/'fixture.tar.gz'
+            fixture.write_bytes(archive)
+            path = '/tmp/'+v.OPERATION+'-'+hashlib.sha256(archive).hexdigest()[:16]+'.tar.gz'
+            manifest = hashlib.sha256(json.dumps(files,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+            payload = dict(v.COMMAND,archive=path,manifest_sha256=manifest,local_tv_content_control_sha=self.control)
+            script = home/'remote.py'
+            script.write_text(c.REMOTE.replace("archive=pathlib.Path(payload['archive'])",'archive=pathlib.Path('+repr(str(fixture))+')'))
+
+            def execute(values):
+                p = subprocess.run([sys.executable,str(script)],input=json.dumps(values),text=True,capture_output=True,
+                                   env={'HOME':td,'PATH':os.environ['PATH']},check=True,timeout=15)
+                self.assertEqual(p.stderr,'')
+                self.assertNotIn('PRIVATE',p.stdout)
+                return json.loads(p.stdout)
+
+            for edit in (dict(provider_http_calls=False),dict(mapping_writes=1),dict(action='fill')):
+                self.assertEqual(execute(dict(payload,**edit))['reason'],'gallery_payload')
+                self.assertFalse(op.exists())
+            self.assertEqual(execute(payload)['reason'],'gallery_parent_drift')
+            before = (op/'result.json').read_bytes()
+            self.assertEqual(execute(payload)['reason'],'operation_exists_no_replay')
+            self.assertEqual((op/'result.json').read_bytes(),before)
+            self.assertEqual((parent/'result.json').read_text(),'invalid native receipt')
+
+    def test_gallery_strict_two_readbacks(self):
+        import copy
+        v = self.v
+        self.assertEqual([(i,t[0]) for i,t in v.TARGETS.items()],[(151784,15847),(162300,4286)])
+        rows = [dict(id=tv,ownId=own,revision=rev,tvRevision=tvrev,rawSha256=raw,count=count,
+                     mediaSha256=media,profileSha256=str(n+1)*64,readback=True)
+                for n,(tv,(own,rev,tvrev,raw,count,media)) in enumerate(v.TARGETS.items())]
+        data = dict(operation=v.OPERATION,source=v.SOURCE,control=self.control,database=v.DATABASE,observed=1798563000,
+                    planSha256='e'*64,writes=6,rows=rows,
+                    matchEvidence=dict(id=151010,ownId=7300,canonicalE7=[272567326,338318095],nativeE7=None,
+                        rawSha256='43b94b22ac84bc77450eec2920ca3b400a9bad553c0136e209f8aa77b9d00575',importAllowed=False))
+        production = {'index.php':'d'*64,'v2/index.php':None,'v2/api-v2.php':None,'v2/lead-adapter-v2.php':None}
+        result = dict(schema_version=1,operation_id=v.OPERATION,source_sha=v.SOURCE,mode=v.MODE,status='complete',
+                      database_writes=6,supplier_calls=0,profile_writes=2,provenance_writes=2,local_tv_writes=2,
+                      mapping_writes=0,schema_writes=0,booking_calls=0,lead_calls=0,gallery=data,
+                      production_before=production,production_after=production,production_unchanged=True)
+        self.assertTrue(v.completed(v.COMMAND,result,self.control))
+        for edit in (dict(id=162300),dict(ownId=4286),dict(rawSha256='0'*64),dict(importAllowed=True),
+                     dict(nativeE7=[0,0]),dict(nativeE7=[True,340000000]),dict(nativeE7='PRIVATE'),
+                     dict(canonicalE7=[272567320,338318095]),dict(address='PRIVATE')):
+            bad = copy.deepcopy(result)
+            bad['gallery']['matchEvidence'].update(edit)
+            self.assertFalse(v.completed(v.COMMAND,bad,self.control))
+        for edit in (dict(id=151010),dict(ownId=7300),dict(revision=1),dict(tvRevision=3),dict(count=0),
+                     dict(readback=1),dict(mediaSha256='0'*64),dict(rawSha256='1'*64),dict(raw='PRIVATE'),
+                     dict(profileSha256='https://example.test/private'),dict(count=True)):
+            bad = copy.deepcopy(result)
+            bad['gallery']['rows'][0].update(edit)
+            self.assertFalse(v.completed(v.COMMAND,bad,self.control))
+        for edit in (dict(writes=7),dict(planSha256='bad'),dict(rows=rows[:1]),dict(rows=rows[::-1]),
+                     dict(control='a'*40),dict(operation=v.PARENT),dict(extra='PRIVATE')):
+            self.assertFalse(v.completed(v.COMMAND,dict(result,gallery=dict(data,**edit)),self.control))
+        for edit in (dict(supplier_calls=1),dict(mapping_writes=False),dict(database_writes=0),
+                     dict(profile_writes=0),dict(production_after={}),dict(status='unknown_no_replay')):
+            self.assertFalse(v.completed(v.COMMAND,dict(result,**edit),self.control))
+
+    def test_gallery_offline_php(self):
+        php = ['php','-d','disable_functions=curl_exec,curl_multi_exec','-d','allow_url_fopen=0',
+               '-d','serialize_precision=-1']
+        with tempfile.TemporaryDirectory() as home:
+            env = {'HOME':home,'PATH':os.environ['PATH'],'LOCAL_GALLERY_CONTROL':self.control,
+                   'LOCAL_GALLERY_SOURCE':self.v.SOURCE}
+            rejected = subprocess.run([*php,str(ROOT/self.v.RUNNER)],env=env,capture_output=True,timeout=10)
+            self.assertEqual((rejected.returncode,rejected.stdout,rejected.stderr),(1,b'',b'GALLERY_FAILED_SCOPE\n'))
+            self.assertFalse(list(Path(home).iterdir()))
+        r = subprocess.run([*php,str(ROOT/'tests/anytour_cover3_gallery_test.php'),str(SOURCE)],
+                           text=True,capture_output=True,timeout=60)
+        self.assertEqual((r.returncode,r.stderr),(0,''),r.stderr)
+        self.assertIn('COVER3_GALLERY_OFFLINE_OK',r.stdout)
+
+
 if __name__=='__main__':unittest.main()

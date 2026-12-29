@@ -27,6 +27,15 @@ def need(value,reason):
     if not value:raise ValueError(reason)
 
 COVER3 = 'int-andromeda-local-cover3-native-20261229-v1'
+GALLERY = 'int-andromeda-local-cover3-gallery-20261229-v1'
+
+
+def gallery():
+    spec = importlib.util.spec_from_file_location('int_server_executor_local_gallery',
+        Path(__file__).with_name('int_server_executor_local_gallery.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def cover3():
@@ -55,6 +64,8 @@ def register_parser(core):
     def parse(body):
         if not body.startswith(core.PREFIX):return original(body)
         p=body[len(core.PREFIX):].split()
+        if GALLERY in p:
+            return gallery().parse(core,body)
         if COVER3 in p:
             return cover3().parse(core,body)
         if FIXED_FILLS.intersection(p):
@@ -151,6 +162,8 @@ REMOTE_DISPATCH=r'''    if mode=='local-tv-content-v1':
 '''
 
 def activate(core,command):
+    if command.get('operation_id') == GALLERY:
+        return gallery().activate(core,command)
     if command.get('operation_id') == COVER3:
         return cover3().activate(core,command)
     if command.get('operation_id') in FIXED_FILLS:
