@@ -1,0 +1,53 @@
+name: PRICE exact owner5 installed readback only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-owner5-installed-readback-2342-20261229.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '89d3a9d3160786ee595cb1e19cd93b4328732b20'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read exact natural collector receipt and persisted targets
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $b,string $label):void{if(!$b)throw new RuntimeException($label);}
+          try{
+           $base='/var/www/anytoour/data';$dir=$base.'/hotel-price-monitor';$data=$base.'/www/anytoour.ru/data';
+           $status=[];foreach(['last-check','last-collection','last-error','last-prepare'] as $name){$p=$dir.'/'.$name.'.json';if(!is_file($p)||is_link($p)||realpath($p)!==$p){$status[$name]=null;continue;}$raw=file_get_contents($p,false,null,0,524289);need(is_string($raw)&&strlen($raw)<=524288,'receipt_bound');$j=json_decode($raw,true,32,JSON_THROW_ON_ERROR);$status[$name]=['mtime'=>gmdate('c',filemtime($p)),'started_at'=>$j['started_at']??null,'finished_at'=>$j['finished_at']??null,'state'=>$j['state']??null,'exit'=>$j['exit']??null,'counts'=>array_intersect_key($j['result']??[],array_flip(['processed','logical_processed','failed','partial','observations_written']))];}echo 'PRICE_TIMER_STATUS '.json_encode(['at'=>gmdate('c'),'status'=>$status,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+           $p=$data.'/top500-daily-collector-v1.php';need(realpath($p)===$p&&!is_link($p)&&hash_file('sha256',$p)==='754d444f1300ba613e3ca0753e0ded4916113c21572da65c3b5dc10f292ab82f','collector_pin');
+           $expected=json_decode('{"db-v1.php":"c1c841d38c62845bc36e559183da17e0411c1c5bdd909517ffc02b5fbb1e2f13","hotel-offers-ids-v1.json":"5b84ee86e689d780af568b99b3ae4caa88af9f5346b37498c68d351b2adabae4","top500-daily-plan-v1.php":"46120c3291653f60c47faeedb572eb3eac30e0595b3cc30e806a1e2225850627","seasonal-page-gap-plan-v1.php":"84d033ff6afd003c9ada3bddd911283e1929e32dacfecc1e2c97bb48edb65654","top-hotels-v1.php":"c4e4b224d6f0156972d743a8ab9210558ef42766f8f2496d36a0b6a9d0cef21b","top500-anex-priority-v1.php":"6b8711e1854a5c8b8143337df2e758741353051cd649b4817bf071b433e5427b","hotel-price-timer-v1.php":"0c37ae4ef5bc816923b9a09f4cbf990118427c1c3ec62d18f7e6a0689dd55e3a","top500-daily-collector-v1.php":"754d444f1300ba613e3ca0753e0ded4916113c21572da65c3b5dc10f292ab82f","top500-monthly-plan-v1.php":"bf58f13d2ba4ad550aece58e45925fe8d012eb41f22ef3d629dc1322a87387c1","published-hotels-monitor-v1.php":"9fd82f9f9243620404916b097c79eea6e2e2febb292984bab2d19cbbf334ebae","hotel-offers-core-v1.php":"26db3ea3ba956265087877fdbd3595033dfdeea991908fc2002b491c8101a88e","hotel-monitor-prices-v1.php":"d5d4734d997711ba0e98b530116aa8efee98efef8d9a21b963824f9f3702e9a9","price-observer-v1.php":"3ed587a7641bb03eae3ea336d689c19b2de11ee8527c22baf100436c99fc9ad0","tourvisor-client-v1.php":"f669434c2b0bf6af0a68684d02eea964173f2d3c0408e49b94db9606e8273a17","local-tv-catalog-v1.php":"13e5be2bc1e4cedace0717cbefe2dcf4c507a7583e6c7bd733e1f1bccfba9b92","hotel-details-v1.php":"137bbf53ef87fab50505ecd41a075cb5f571193480da7f0e3face51190c0f77f","top500-price21-plan-v1.php":"72f2926587a7b66f7946b95e72a0528f231814ec7eb9f40220bc7055ae177b4b","top500-price-adaptive-v1.php":"bb241fd793d1dcf676eef41ac7b2028b2924c112f7079641cf6d98679f96839f","top500-price-raw-rank-v1.php":"3f6531dde2c070a795c252d03446c86397f0ebd1c250e2c0426c11bb01ad32f4","top500-price-runtime-v1.php":"679fde7759bf18dbd25b7ae5286dd39adca0c8b7a9effc7c27af0ed7cfcbe262"}',true,32,JSON_THROW_ON_ERROR);$actual=[];$mismatch=[];foreach($expected as $name=>$sha){$path=$data.'/'.$name;$ok=realpath($path)===$path&&!is_link($path)&&is_file($path);$actual[$name]=['sha256'=>$ok?hash_file('sha256',$path):null,'nlink'=>$ok?stat($path)['nlink']:null];if($actual[$name]['sha256']!==$sha||$actual[$name]['nlink']!==1)$mismatch[]=$name;}echo 'PRICE_LEAD90_CURRENT_PINS '.json_encode(['at'=>gmdate('c'),'pins'=>$actual,'mismatch'=>$mismatch,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";need(count($mismatch)===0,'dependency_pin');
+           $reader=$data.'/hotel-offers-ready-single-v1.php';$root=$base.'/hotel-price-minima-v2';need(realpath($reader)===$reader&&!is_link($reader)&&hash_file('sha256',$reader)==='c8b219ea6b662db0904d3af7156d7d3698a1ebfda6a4ee72555c62fb85a58512','reader_pin');need(hash_file('sha256',$root.'/.installed.json')==='d794ccb2fa450e353e4b0e5f735b50fb9a3bff13da25694b78751e2840e7877d','marker_pin');
+           require_once $reader;require_once $data.'/db-v1.php';$roster=hotel_ready_single_roster();$ids=hotel_ready_single_owner_exclusions();need(count($ids)===293&&hash('sha256',json_encode($ids,JSON_THROW_ON_ERROR))==='e47ec1cfe45bbb902a52eb2d0540137dbaa8f55072399db3bcfe24132f3034cb'&&count($roster['active'])===1296&&count($roster['archive'])===1589&&count($roster['archived_routes'])===52&&!array_diff([2803,22940,24744,28668,109335],$roster['archived_routes']),'owner_scope');
+           $db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$now=time();$tg=hotel_ready_db($db,'telegram',$now);$map=[];foreach($tg['items'] as $x)$map[$x['tourvisorHotelId']]=$x;$states=[];foreach($roster['active'] as $id){need(isset($map[$id]),'scope');$state=$map[$id]['state'];$states[$state]=($states[$state]??0)+1;}$arch=[];foreach([2803,22940,24744,28668,109335] as $id){$x=hotel_ready_single_db($db,$id,$now)['items'][0];$arch[$id]=['state'=>$x['state'],'offers'=>count($x['offers'])];need($x['offers']===[],'archive_price');}
+           $db->rollBack();echo 'PRICE_OWNER5_READBACK '.json_encode(['at'=>gmdate('c',$now),'generation'=>$tg['readyGeneration'],'states'=>$states,'active'=>count($roster['active']),'archive'=>count($roster['archive']),'excluded'=>count($ids),'new_archived'=>$arch,'collector_sha256'=>hash_file('sha256',$data.'/top500-daily-collector-v1.php'),'reader_sha256'=>hash_file('sha256',$reader),'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_OWNER5_READBACK_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
