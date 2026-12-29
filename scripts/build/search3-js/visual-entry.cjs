@@ -170,6 +170,21 @@ const privateBindingAssets=new Set(['visual-search/app.js','tour-controller-v4.j
 // The full 132/1000-flight oracle extracts the real normalizer from served code.
 // Its entry/boundary declarations are observed instrumentation, not private names.
 const observedBindings={'prototype-search/data.js':['andromedaPoint','normalizeAndromedaQuote']};
+// Constructing a presentation loader only allocates a closure. Calling that
+// closure still loads a script. Let Terser drop unused constructions on the
+// navigation forms only, and keep the original behaviour on any shape drift.
+function formLoaderHints(code){
+ const tree=require('acorn').parse(code,{ecmaVersion:2022});
+ const name='createPresentationLoader';
+ if(!privateFunctionBindings(tree).includes(name))return [];
+ const body=tree.body.at(-1)?.expression?.callee?.body?.body;
+ const factory=body?.find(n=>n.type==='FunctionDeclaration'&&n.id.name===name);
+ if(!factory||factory.body.body.length!==2)return [];
+ const returned=factory.body.body[1];
+ if(returned.type!=='ReturnStatement'||returned.argument?.type!=='ArrowFunctionExpression')return [];
+ const prefix=code.slice(factory.start,returned.argument.start);
+ return prefix==='function createPresentationLoader(owner,source,errors,async=false){\n let load=null;\n return '?[name]:[];
+}
 // A clean LIVE home can only navigate to results. Specialize that single
 // constant in the same closure, then let Terser discard unreachable owners.
 // Do not specialize API, URL, party, price or tracking predicates. The public
@@ -187,7 +202,7 @@ async function homeForm(code,appHash,privateNames=[],standalone=false){
  assert.equal(code.split(calendar).length,2,'calendar route guard changed');
  const input=require('./live-views.cjs').modalForm(code).replace(calendar,'const omitCalendarPrices='+!standalone+';').replace(binding,`if(!(${condition}))return;const homeFormOnly=true;`);
  const result=await terser.minify(input,{
-  compress:{defaults:false,dead_code:true,unused:true,join_vars:true,sequences:true,if_return:true,keep_fnames:true,evaluate:true,conditionals:true,booleans:true,passes:4,reduce_vars:true,side_effects:true},
+  compress:{defaults:false,dead_code:true,unused:true,join_vars:true,sequences:true,if_return:true,keep_fnames:true,evaluate:true,conditionals:true,booleans:true,passes:4,reduce_vars:true,side_effects:true,pure_funcs:formLoaderHints(input)},
   mangle:{toplevel:false,eval:false,properties:false},keep_fnames:keepNames,keep_classnames:true,
   format:{comments:/^!|@(?:license|preserve|cc_on)|copyright|source(?:mapping)?url/i,quote_style:0,keep_numbers:true}
  });

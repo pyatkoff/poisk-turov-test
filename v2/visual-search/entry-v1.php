@@ -162,6 +162,14 @@ function v2_visual_search_home_styles(array $tags): ?array
             $css = str_replace('url(./assets/', 'url(/visual-search/assets/', $css);
             if (preg_match('~url\((?!/visual-search/assets/|"data:image/svg\+xml,%3Csvg)~i', $css)) return null;
         }
+        // The home shell repeats the three Inter faces already present in
+        // the embedded form. Only skip an exact match after URL rebasing
+        // and normalization of the shell printer's whitespace.
+        if ($file === 'home-v1.css' && preg_match('~\A(?:@font-face \{[^{}]+\}\n){3}~', $css, $faces)) {
+            $compact = str_replace(["\n  ", "\n", 'face {', ';}', ': ', 'url(./visual-search/'],
+                ['', '', 'face{', '}', ':', 'url(/visual-search/'], $faces[0]);
+            if (str_contains($tags[0], $compact)) $css = substr($css, strlen($faces[0]));
+        }
         $style = '<style data-search3-sheet="' . $url . '">' . $css . '</style>';
         if ($index < 3) $tags[$index] = $style;
         else $shell .= $style;
@@ -382,12 +390,27 @@ function v2_visual_search_result_styles(string $html, array $config, array &$ver
     if (is_file($header) && !is_link($header) && is_readable($header) && filesize($header) <= 8192) {
         $text = file_get_contents($header);
         if ($text && !preg_match('~<|@import|url\s*\(|\\\\~i', $text)) {
-            $url = '/site-header-v2.css?v=' . substr(hash('sha256', $text), 0, 12);
+            $digest = hash('sha256', $text);
+            $url = '/site-header-v2.css?v=' . substr($digest, 0, 12);
             $promise = '<link rel="preload" as="style" href="' . $url . '">';
             $sheet = '<link rel="stylesheet" href="' . $url . '">';
             if (substr_count($html, $promise) === 1 && substr_count($html, $sheet) === 1) {
                 $html = str_replace($promise, '', $html);
-                $html = str_replace($sheet, '<style data-search3-header="' . $url . '">' . $text . '</style>', $html);
+                $embedded = '<style data-search3-header="' . $url . '">' . $text . '</style>';
+                // Both approved headers contain the exact rule sequence
+                // extracted for first paint. Keep one complete copy after
+                // the form styles, still in the head before any visible DOM.
+                $tail = substr($parts[0], -4274);
+                if (in_array($digest, [
+                    '63ce25e14ec66ed24dba597e6ca94d0821f51889eaa22b778dfd791bce6e07ba',
+                    'f0009423c54e0077a4aa5209c34482761175bbd93c96d9fd1418e3c9bb1d683e',
+                ], true) && hash('sha256', $tail) === 'ddfff345791905f224ae1c1cb35f0c053e47bd033e320d52426f4d79cf49d7a7'
+                    && substr_count($html, $tail) === 1) {
+                    $html = str_replace([$tail, $sheet], '', $html);
+                    $base .= $embedded;
+                } else {
+                    $html = str_replace($sheet, $embedded, $html);
+                }
             }
         }
     }
@@ -632,6 +655,16 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
                 $attributes .= ' data-search3-start="1"';
                 if ($combined) $attributes .= ' data-search3-combined="1"';
                 if ($standalone) $attributes .= ' data-search3-standalone="1"';
+            }
+            // Pass only the versions used by the live receiver. No requests
+            // are made until an enabled field is opened on the landing form.
+            if ($src === './public-bootstrap-v1.js' && $mode === 'public-live' && $emptyEntry
+                && $cleanRoute === '/' && $dataScript === './home-data-v1.js' && $app === './home-form-v1.js'
+                && ($config['publicBase'] ?? null) === '/poisk-turov/'
+                && v2_visual_variant('../prototype-search/data.js', 'public-data-v1.js', ['./public-config-v1.js'], 'publicdata', $versions)) {
+                $style = v2_visual_search_public_asset_url('./styles.css', $config, $versions);
+                $data = v2_visual_search_public_asset_url('./public-data-v1.js', $config, $versions);
+                $attributes .= ' data-search3-result-hints="' . $style . ' ' . $data . '"';
             }
             if ($src === './public-bootstrap-v1.js' && $handoffAssets) {
                 $attributes .= ' data-search3-handoff-prefetch="' . htmlspecialchars(implode(' ', $handoffAssets), ENT_QUOTES, 'UTF-8') . '"';

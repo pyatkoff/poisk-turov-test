@@ -245,6 +245,26 @@ class HomePaintTest(unittest.TestCase):
         self.assertEqual(inline.count(embedded), 1)
         self.assertGreater(inline.index(embedded), inline.index("data-search3-base"))
         self.assertLess(inline.index(url(data)), inline.index(url(entry)))
+        # Known compiled header rules move to the head exactly once. An
+        # altered extract must retain both copies in their original positions.
+        backup = [f.read_bytes() for f in (header, critical, base)]
+        try:
+            header.write_bytes((public.ROOT / "v2/site-header-v2.css").read_bytes())
+            source = (public.ROOT / "v2/visual-search/initial-form-v1.css").read_text()
+            tail = source[source.index(":root{--at-header-height:"):]
+            self.assertEqual(len(tail.encode()), 4274)
+            critical.write_text(critical.read_text().replace(styles[2].split("?v=")[1], digest(header)[:12]))
+            for suffix in (tail, tail + " "):
+                entry_sheet = variant("entry-styles-v1.css", "entrystyles", critical, entry, module, form, controls)
+                entry_sheet.write_text(entry_sheet.read_text() + suffix + "/* Search3 base */.form{}")
+                doc = search()
+                self.assertEqual(doc.count("data-search3-header="), 1)
+                self.assertGreater(doc.index("data-search3-header="), doc.index("data-search3-base"))
+                self.assertEqual(doc.index("data-search3-header=") < doc.index("</head>"), suffix == tail)
+                self.assertEqual(doc.count(":root{--at-header-height:"), 1 if suffix == tail else 2)
+        finally:
+            for path, body in zip((header, critical, base), backup):
+                path.write_bytes(body)
         for bad in ["@import 'changed';", "body{background:url(x)}", "/*</style>*/", "a" * 8193]:
             original_header, original_pins = header.read_bytes(), critical.read_text()
             try:
@@ -365,6 +385,22 @@ class HomePaintTest(unittest.TestCase):
         self.assertIn("/visual-search/home-data-v1.js?", lazy)
         self.assertNotIn("/search3-canonical-profiles-v1.js?", lazy)
         self.assertIn("/search3-canonical-profiles-v1.js?", self.home("origin=1", "/?origin=1"))
+        # These are inert versions for a deliberate picker click. The
+        # default form does not load either results file as a dependency.
+        target = self.site.visual / "public-data-v1.js"
+        config = self.site.visual / "public-config-v1.js"
+        versions = " ".join(hashlib.sha256(path.read_bytes()).hexdigest() for path in (data, config))
+        target.write_text("/* Search3 publicdata " + versions + " */\n")
+        hinted = self.home()
+        names = ["/visual-search/" + path.name + "?v=" + hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+                 for path in (self.site.visual / "styles.css", target)]
+        self.assertIn('data-search3-result-hints="' + " ".join(names) + '"', hinted)
+        self.assertNotIn(names[1], public.Page(hinted).scripts)
+        self.assertNotIn(names[1], links(hinted, rel="preload"))
+        self.assertNotIn("data-search3-result-hints", self.site.render()[0])
+        self.assertNotIn("data-search3-result-hints", self.home("origin=1", "/?origin=1"))
+        target.write_text("/* stale */")
+        self.assertNotIn("data-search3-result-hints", self.home())
         for owner in (app, form, data, lifecycle, bridge, profiles):
             with self.subTest(owner=owner.name):
                 original = owner.read_bytes()
@@ -413,6 +449,26 @@ class HomePaintTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("body{color:navy}", changed)
         self.assertNotEqual(changed, fast)
+
+    def test_inline_home_only_removes_matching_font_definitions(self):
+        visual = self.site.visual
+        root = public.ROOT / "v2"
+        shell = (root / "home-v1.css").read_text()
+        (self.site.root / "home-v1.css").write_text(shell)
+        faces = "".join(shell.split("}\n")[i] + "}\n" for i in range(3))
+        compact = faces.replace("\n  ", "").replace("\n", "").replace("face {", "face{")
+        compact = compact.replace(";}", "}").replace(": ", ":").replace("./visual-search/assets/", "./assets/")
+        for name, parent, body in (("home-form-v1.js", "app.js", ""), ("home-mobile-v1.css", "mobile-controls-v1.css", ""),
+                                   ("home-form-v1.css", "styles.css", compact)):
+            pin = hashlib.sha256((visual / parent).read_bytes()).hexdigest()
+            (visual / name).write_text("/* Search3 home " + pin + " */\n" + body)
+        inline = self.home()
+        self.assertFalse(links(inline, rel="preload", **{"as": "font"}))
+        self.assertEqual(inline.count("inter-cyrillic.woff2"), 1)
+        self.assertNotIn(faces, inline)
+        (self.site.root / "home-v1.css").write_text(shell.replace("100 900", "100 800", 1))
+        self.assertIn("100 800", self.home())
+        self.assertEqual(self.home().count("inter-cyrillic.woff2"), 2)
 
     def test_mobile_controls_variant_requires_matched_form_and_clean_home(self):
         def stamp(name, parent):
