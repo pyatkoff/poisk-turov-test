@@ -24,7 +24,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = Path(os.environ.get("LOCAL_TV_CAPTURE_SOURCE_ROOT", str(ROOT / "local-tv-capture-source")))
-DAILY_SOURCE_SHA = "4473719a21b10633fcdc506fb007ad3496282f4b"
+DAILY_SOURCE_SHA = "1e5f19caf4364e1fa2d75e04be7a2fa8c63acf65"
 STAT_FIELDS = ("st_dev", "st_ino", "st_mode", "st_nlink", "st_size",
                "st_mtime_ns", "st_ctime_ns", "st_uid", "st_gid")
 
@@ -211,6 +211,15 @@ if args and args[0] == '-r':
 
 
 class CopyOwnerPins(unittest.TestCase):
+    def test_both_maintenance_paths_use_the_reviewed_main_migration(self):
+        migration = "v2/data/migrate-hotel-media-v1.php"
+        self.assertEqual(hashlib.sha256((ROOT / migration).read_bytes()).hexdigest(),
+                         "6c4f8d8c53e4eb0adf83f7bb06261aa64a217194fbd27470575772de3b528bf9")
+        for path in ("scripts/deploy/tour_maintenance.sh", ".github/workflows/sync-anytour-catalog.yml"):
+            script = (ROOT / path).read_text()
+            self.assertRegex(script, rf"(?m)^ +{re.escape(migration)} ")
+            self.assertNotIn("local-tv-source/" + migration, script)
+
     def test_both_daily_copy_owners_pin_one_exact_reviewed_source_and_never_run_on_push(self):
         for name in ("collect-hotel-details.yml", "collect-anytour-tours.yml"):
             text=(ROOT / ".github/workflows" / name).read_text()
