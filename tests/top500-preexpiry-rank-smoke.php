@@ -58,3 +58,66 @@ need(!top500_preexpiry_single_candidates(array_replace($plan,['targets'=>[]]),$a
 $twoRisk=$risk;$twoRisk[1]['expires']=$now+1800;$two=top500_preexpiry_single_candidates($plan,$active,$twoRisk,[],$now);need(count($two)===2,'two possible candidates');
 $x=top500_preexpiry_final_rank($groups,[],$twoRisk,[],[902=>true],100,$now,$two);need(count($x['changes'])===1&&$x['changes'][0]['hotel']===8096,'max one fallback');
 echo "PRICE_PREEXPIRY_SINGLE_FALLBACK_OK 15 controls, 100-slot budget unchanged\n";
+$empty=top500_preexpiry_advisory_witness([],[],[],[],[],[8096],[]);
+need($empty===['state'=>'available','candidates'=>0,'single_candidates'=>0,'selected'=>0],'empty is not unavailable');
+$unavailable=top500_preexpiry_advisory_witness(null,[],[],[],[],[8096],[]);
+need($unavailable===['state'=>'unavailable','candidates'=>null,'single_candidates'=>null,'selected'=>0],'unavailable is not empty');
+$selection=top500_preexpiry_final_rank($groups,[],$risk,[],[902=>true],100,$now,$fallback);
+$allActive=array_merge([8096,901,902,903],range(20000,20096));
+$witness=top500_preexpiry_advisory_witness($risk,$fallback,$selection['changes'],$groups,$selection['targets'],$allActive,[]);
+need($witness['selected']===1&&$witness['selected_risk'][0]['expires']===$risk[0]['expires']&&$witness['selected_risk'][0]['snapshot']===$now,'exact expiry witness');
+need($witness['coverage']===['before'=>100,'after'=>100,'lost_ids'=>[20096],'gained_ids'=>[8096]],'exact displaced coverage');
+$shared=$groups;$shared[0]['hotel_ids'][]=20096;$selectedShared=$selection['targets'];$selectedShared[0]['hotel_ids'][]=20096;
+$witness=top500_preexpiry_advisory_witness($risk,$fallback,$selection['changes'],$shared,$selectedShared,$allActive,[]);
+need($witness['coverage']['lost_ids']===[]&&$witness['coverage']['gained_ids']===[8096],'overlap coverage not counted as lost');
+$shared[0]['hotel_ids'][]=999999;$selectedShared[0]['hotel_ids'][]=999999;
+$witness=top500_preexpiry_advisory_witness($risk,$fallback,$selection['changes'],$shared,$selectedShared,$allActive,[999999]);
+need($witness['coverage']['lost_ids']===[20096]&&$witness['coverage']['gained_ids']===[8096],'excluded target filtered exactly');
+$bad=$selection['changes'];$bad[0]['date']='2027-01-01';
+need(top500_preexpiry_advisory_witness($risk,$fallback,$bad,$groups,$selection['targets'],$allActive,[])['witness']==='unavailable','mismatched risk refused');
+echo "PRICE_PREEXPIRY_ADVISORY_WITNESS_OK 7 controls\n";
+// Actual first late renewal 7455: previous canonical start 10:15:01 UTC;
+// old price expires 11:15:47, 46 seconds beyond former one-hour cutoff.
+$earlyNow=1798539301;$earlyRisk=[['hotel'=>7455,'date'=>'2027-10-13','expires'=>1798542947,'snapshot'=>$earlyNow]];
+$earlyPlan=['date_from'=>'2026-12-30','date_to'=>'2027-11-30','targets'=>[group('monthly:cal7455',[7455,7456],'2027-10-06','2027-10-19',16)]];
+$early=top500_preexpiry_single_candidates($earlyPlan,[7455,7456],$earlyRisk,[],$earlyNow);
+need(count($early)===1&&$early[0]['target_key']==='single:7455:1:16:2027-09-29:2027-10-19','actual previous-cycle date admitted');
+$actualQueue=$groups;$actualQueue[0]['resume_search_id']=42;$result=top500_preexpiry_final_rank($actualQueue,[],$earlyRisk,[],[902=>true],100,$earlyNow,$early);
+need(count($result['targets'])===100&&count($result['changes'])===1&&$result['targets'][0]===$actualQueue[0]&&$result['targets'][1]['target_key']===$early[0]['target_key'],'resumed first, one rescue before other fresh work');
+$remaining=array_values(array_filter($result['targets'],fn($t)=>$t['target_key']!==$early[0]['target_key']));
+need($remaining===array_slice($actualQueue,0,99),'non-rescue order untouched');
+$bound=$earlyRisk;$bound[0]['expires']=$earlyNow+5400;need(count(top500_preexpiry_single_candidates($earlyPlan,[7455,7456],$bound,[],$earlyNow))===1,'90min inclusive');
+$bound[0]['expires']++;need(!top500_preexpiry_single_candidates($earlyPlan,[7455,7456],$bound,[],$earlyNow),'90min plus1 not eligible');
+need(!top500_preexpiry_final_rank($actualQueue,[],$bound,[],[902=>true],100,$earlyNow,$early)['changes'],'ranking independently enforces bound');
+echo "PRICE_PREEXPIRY_LEAD90_OK 6 controls, retained order and budget preserved\n";
+foreach([3600,5340] as $seconds){$testRisk=$earlyRisk;$testRisk[0]['expires']=$earlyNow+$seconds;
+ $candidates=top500_preexpiry_single_candidates($earlyPlan,[7455,7456],$testRisk,[],$earlyNow);
+ need(count($candidates)===1,'lead boundary '.$seconds);
+ $rank=top500_preexpiry_final_rank($actualQueue,[],$testRisk,[],[902=>true],100,$earlyNow,$candidates);
+ need(count($rank['changes'])===1&&count($rank['targets'])===100,'lead boundary full rank '.$seconds);
+}
+$already=$actualQueue;$already[1]=group('monthly:price21:existing7455',[7455,7456],'2027-10-06','2027-10-19',16,'breadth');
+need(!top500_preexpiry_final_rank($already,[],$earlyRisk,[],[902=>true],100,$earlyNow,$early)['changes'],'already covered no replacement');
+$twoEarly=$earlyRisk;$twoEarly[]=['hotel'=>7456,'date'=>'2027-10-13','expires'=>$earlyNow+4000,'snapshot'=>$earlyNow];$both=top500_preexpiry_single_candidates($earlyPlan,[7455,7456],$twoEarly,[],$earlyNow);need(count($both)===2,'two candidates');
+$allProtected=array_column($actualQueue,'target_key');need(!top500_preexpiry_final_rank($actualQueue,[],$twoEarly,$allProtected,[902=>true],100,$earlyNow,$both)['changes'],'two risks cannot take protected slot');
+echo "PRICE_PREEXPIRY_LEAD90_BOUNDARY_OK 7 controls\n";
+// Two observed expiry epochs in the same hour. Actual prior queue is not available;
+// this is a controlled two-cycle capacity test, not a reconstruction of past actions.
+$twoWindowNow=1798539301;
+$twoWindowPlan=['date_from'=>'2026-12-30','date_to'=>'2027-11-30','targets'=>[
+ group('monthly:cal7455',[7455,7456],'2027-10-06','2027-10-19',16),
+ group('monthly:cal2244',[2244,2245],'2027-07-01','2027-07-07',4),
+]];
+$twoWindowRisk=[['hotel'=>7455,'date'=>'2027-10-13','expires'=>1798542947,'snapshot'=>$twoWindowNow],['hotel'=>2244,'date'=>'2027-07-05','expires'=>1798543336,'snapshot'=>$twoWindowNow]];
+$twoWindowActive=[7455,7456,2244,2245];
+$firstCandidates=top500_preexpiry_single_candidates($twoWindowPlan,$twoWindowActive,$twoWindowRisk,[],$twoWindowNow);
+need(count($firstCandidates)===2,'two upcoming actual-expiry epochs admitted');
+$first=top500_preexpiry_final_rank($actualQueue,[],$twoWindowRisk,[],[902=>true],100,$twoWindowNow,$firstCandidates);
+need(count($first['targets'])===100&&array_column($first['changes'],'hotel')===[7455],'earliest expiry and at most one fallback');
+$nextNow=$twoWindowNow+3600;$laterRisk=$twoWindowRisk[1];$laterRisk['snapshot']=$nextNow;
+$secondCandidates=top500_preexpiry_single_candidates($twoWindowPlan,$twoWindowActive,[$laterRisk],[],$nextNow);
+$second=top500_preexpiry_final_rank($actualQueue,[],[$laterRisk],[],[902=>true],100,$nextNow,$secondCandidates);
+need(count($second['targets'])===100&&array_column($second['changes'],'hotel')===[2244],'second can be rescued next cycle if first renewed and no other constraint');
+need($second['targets'][1]['hotel_ids']===[2244],'second starts immediately after retained');
+$late=$laterRisk;$late['expires']=$nextNow;need(!top500_preexpiry_single_candidates($twoWindowPlan,$twoWindowActive,[$late],[],$nextNow),'expired risk is not a preexpiry rescue');
+echo "PRICE_PREEXPIRY_TWO_CYCLE_OK 5 controls; capacity unchanged, no guarantee of supplier response\n";

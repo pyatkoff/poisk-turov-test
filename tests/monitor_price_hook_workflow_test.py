@@ -2570,6 +2570,20 @@ ssh() {
         verify(False, recipe=source.replace(adaptive_pin, '0' * 64))
         verify(False, recipe=source.replace('offset < 2700', 'offset < 3600'))
         verify(False, recipe=source.replace('1d41f74aa78eb5a0b7864013c56f0f9a4e0d2021b55c14278906c0bfa679cade', '0' * 64))
+        # Exact lead90 recipe -> previously admitted installed collector recipe, not a synthetic mixed version.
+        self.assertEqual(source.count(",'"+adaptive_pin+"'"),1)
+        source=source.replace(",'"+adaptive_pin+"'",'',1)
+        lead_lines=source.splitlines(keepends=True)
+        for index in (225, 226, 233, 234, 249, 251, 253):
+            self.assertTrue(lead_lines[index].startswith(' '*10));self.assertFalse(lead_lines[index].startswith(' '*11))
+            lead_lines[index]=' '*12+lead_lines[index]
+        source=''.join(lead_lines)
+        normalized=re.sub(rb'(?m)^name: .*$',b'name: <observer>',source.encode())
+        normalized=re.sub(rb'(?m)^( +(?:slot=|const SLOT = ))[0-9]{10}(;?)$',rb'\1<slot>\2',normalized)
+        normalized=re.sub(rb"(github\.event\.before == )'[0-9a-f]{40}'",rb"\1'<parent>'",normalized)
+        self.assertEqual(hashlib.sha256(normalized).hexdigest(),'60ae7e62becf0d73957fc25778259549a24add2fa736f487f125654b2952cb25')
+        verify(True,recipe=source)
+        adaptive_pin='4548a76505ad74c02edc8ed010c3d624e7d50e45b72e9ed6140582f7ab0c22f9'
         # Recheck the exact prior observer before walking older collector versions.
         self.assertEqual(source.count("'1d41f74aa78eb5a0b7864013c56f0f9a4e0d2021b55c14278906c0bfa679cade',"), 1)
         source = source.replace("'1d41f74aa78eb5a0b7864013c56f0f9a4e0d2021b55c14278906c0bfa679cade',", '')
