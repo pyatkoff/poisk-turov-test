@@ -686,4 +686,16 @@ try {
         file_put_contents(getenv('LOCAL_TV_TEST_EXPORT').'.updated',LocalTvCatalogV1::json($request('oldLocalHotelIds[]=501')[1]));
     }
 }finally{if(is_resource($server)){proc_terminate($server);proc_close($server);}}
+if ($native) {
+    // Keep observer doubles and temporary MySQL tables out of the parent connection.
+    $env=$cliEnv;
+    $env['ANYTOUR_LOCAL_TV_CATALOG_ENABLED']='0';
+    foreach (['local-tv-price-observer-test.php'=>'LOCAL_PRICE_OBSERVER_OK ', 'local-tv-media-mysql.php'=>'LOCAL_MEDIA_MYSQL_OK'] as $file=>$receipt) {
+        $test=proc_open([PHP_BINARY,__DIR__.'/'.$file],
+            [0=>['file','/dev/null','r'],1=>['pipe','w'],2=>STDERR],$pipes,null,$env);
+        $result=stream_get_contents($pipes[1]); fclose($pipes[1]);
+        local_need(proc_close($test)===0 && str_starts_with($result,$receipt),$file.' failed: '.$result);
+        echo $result;
+    }
+}
 echo 'LOCAL_TV_CATALOG_OK checks='.$checks.' database='.($native?'NATIVE_MYSQL':'REAL_SQLITE').' http=REAL_LOCAL supplier_calls=0 production_writes=0' . "\n";

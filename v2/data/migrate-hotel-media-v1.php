@@ -24,16 +24,23 @@ try {
     $backfilled = 0;
     $tables = array_map('strval', $pdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN));
     if (in_array('hot_tours_current', $tables, true)) {
+        // Only one byte-exact main400 URL can qualify per hotel. Take its latest
+        // observation in the same country, never the date of an unrelated row.
         $sql = "UPDATE catalog_hotels h
                 JOIN (
-                    SELECT hotel_id, MAX(picture_url) AS picture_url, MAX(fetched_at) AS fetched_at
+                    SELECT hotel_id, country_id, picture_url, MAX(fetched_at) AS fetched_at
                     FROM hot_tours_current
-                    WHERE picture_url IS NOT NULL AND TRIM(picture_url)<>''
-                    GROUP BY hotel_id
-                ) src ON src.hotel_id=h.id
+                    WHERE picture_url IS NOT NULL AND fetched_at IS NOT NULL
+                      AND hotel_id>0 AND country_id>0
+                      AND CAST(picture_url AS BINARY)=CAST(CONCAT('https://static.tourvisor.ru/hotel_pics/main400/',hotel_id,'.jpg') AS BINARY)
+                      AND LOWER(hotel_name) NOT REGEXP '^[^[:alnum:]]*(fortuna|roulette|фортуна|рулетка)([^[:alnum:]]|$)'
+                    GROUP BY hotel_id,country_id,picture_url
+                ) src ON src.hotel_id=h.id AND src.country_id=h.country_id
                 SET h.primary_image_url=src.picture_url,
-                    h.image_updated_at=COALESCE(src.fetched_at,NOW())
-                WHERE h.primary_image_url IS NULL OR TRIM(h.primary_image_url)=''";
+                    h.image_updated_at=src.fetched_at
+                WHERE h.is_active=1 AND h.image_updated_at IS NULL
+                  AND LOWER(h.name) NOT REGEXP '^[^[:alnum:]]*(fortuna|roulette|фортуна|рулетка)([^[:alnum:]]|$)'
+                  AND (h.primary_image_url IS NULL OR CHAR_LENGTH(TRIM(h.primary_image_url))=0)";
         $backfilled = (int)$pdo->exec($sql);
     }
 

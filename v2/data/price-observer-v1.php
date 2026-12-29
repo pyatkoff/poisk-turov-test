@@ -30,15 +30,25 @@ function v2_price_observer_text($value, int $max = 255): string
     return mb_substr(trim((string)$value), 0, $max, 'UTF-8');
 }
 
-function v2_price_observer_image_url($value): ?string
+/** A search thumbnail may fill a blank cover only when it explicitly identifies this TV hotel. */
+function v2_price_observer_image_url(array $hotel, int $hotelId, int $countryId): ?string
 {
-    $url = trim((string)$value);
-    if ($url === '') return null;
-    if (str_starts_with($url, '//')) $url = 'https:' . $url;
-    if (str_starts_with($url, 'http://')) $url = 'https://' . substr($url, 7);
-    if (!str_starts_with($url, 'https://') || strlen($url) > 1024) return null;
-    if (v2_hotel_detail_https_url($url) === null || v2_hotel_detail_is_regional_placeholder_url($url)) return null;
-    return $url;
+    $expected = "https://static.tourvisor.ru/hotel_pics/main400/$hotelId.jpg";
+    $url = $hotel['picturelink'] ?? null;
+    if ($url !== $expected) $url = $hotel['picture'] ?? null;
+    if ($url !== $expected) return null;
+    if (!in_array($hotel['id'], [$hotelId, (string)$hotelId], true)
+        || (isset($hotel['name']) && !is_string($hotel['name']))
+        || v2_hotel_detail_is_generic_product_name($hotel['name'] ?? null)) return null;
+    foreach (['country','countryId'] as $key) {
+        if (!array_key_exists($key, $hotel)) continue;
+        $id = $hotel[$key];
+        if ($key === 'country' && is_array($id)) $id = $id['id'] ?? null;
+        if (!in_array($id, [$countryId, (string)$countryId], true)) return null;
+    }
+    if (isset($hotel['region']['countryId'])
+        && !in_array($hotel['region']['countryId'], [$countryId, (string)$countryId], true)) return null;
+    return $url; // Never derive a URL for a row that did not supply it.
 }
 
 function v2_price_observer_child_signature(array $ages): string
@@ -93,10 +103,10 @@ function v2_data_observe_search_results(array $hotels, array $context): array
     $pdo = v2_data_db();
     // Registration is independent of tour-price validity, observation caps and
     // temporary history retention. Rollout stays opt-in until schema/readback.
-    if (LocalTvCatalogV1::enabled()
-        && in_array($context['source'] ?? 'user_search',['user_search','scheduled_monitor','hot_tours'],true)
+    $realObservation = in_array($context['source'] ?? 'user_search',['user_search','scheduled_monitor','hot_tours'],true)
         && empty($context['ci_test']) && empty($context['demo'])
-        && empty($_GET['ci_test']) && empty($_SERVER['HTTP_X_ANYTOUR_CI'])) {
+        && empty($_GET['ci_test']) && empty($_SERVER['HTTP_X_ANYTOUR_CI']);
+    if (LocalTvCatalogV1::enabled() && $realObservation) {
         try {
             (new LocalTvCatalogV1($pdo))->discover($hotels,$source,gmdate('Y-m-d H:i:s'));
         } catch (Throwable $e) {
@@ -120,12 +130,17 @@ function v2_data_observe_search_results(array $hotels, array $context): array
     // Media persistence is deliberately fail-open so a not-yet-migrated production
     // database can still accept price observations during a rolling deploy.
     $photoStmt = null;
-    try {
-        $photoStmt = $pdo->prepare("UPDATE catalog_hotels
-            SET primary_image_url=:url,image_updated_at=:seen
-            WHERE id=:id AND (primary_image_url IS NULL OR primary_image_url='' OR primary_image_url<>:url_compare)");
-    } catch (Throwable $e) {
-        $photoStmt = null;
+    if ($realObservation && in_array($context['countryId'], [$contextCountryId, (string)$contextCountryId], true)) {
+        try {
+            $photoStmt = $pdo->prepare("UPDATE catalog_hotels
+                SET primary_image_url=:url,image_updated_at=:seen
+                WHERE id=:id AND country_id=:country AND is_active=1
+                  AND LOWER(name) NOT REGEXP '^[^[:alnum:]]*(fortuna|roulette|фортуна|рулетка)([^[:alnum:]]|$)'
+                  AND image_updated_at IS NULL
+                  AND (primary_image_url IS NULL OR CHAR_LENGTH(TRIM(primary_image_url))=0)");
+        } catch (Throwable $e) {
+            $photoStmt = null;
+        }
     }
 
     $written = 0;
@@ -141,11 +156,13 @@ function v2_data_observe_search_results(array $hotels, array $context): array
         $subregionId = v2_price_observer_id($hotel['subRegion'] ?? $hotel['subregion'] ?? null);
         $tours = is_array($hotel['tours'] ?? null) ? $hotel['tours'] : [];
 
-        $imageUrl = v2_price_observer_image_url($hotel['picturelink'] ?? $hotel['picture'] ?? null);
-        if ($imageUrl !== null && $photoStmt instanceof PDOStatement) {
+        if ($photoStmt instanceof PDOStatement) {
             try {
-                $photoStmt->execute(['url'=>$imageUrl,'seen'=>$observedAt,'id'=>$hotelId,'url_compare'=>$imageUrl]);
-                if ($photoStmt->rowCount() > 0) $imagesCaptured++;
+                $imageUrl = v2_price_observer_image_url($hotel, $hotelId, $contextCountryId);
+                if ($imageUrl !== null) {
+                    $photoStmt->execute(['url'=>$imageUrl,'seen'=>$observedAt,'id'=>$hotelId,'country'=>$contextCountryId]);
+                    if ($photoStmt->rowCount() > 0) $imagesCaptured++;
+                }
             } catch (Throwable $e) {
                 // Image persistence must never block price collection.
             }
