@@ -80,7 +80,7 @@ function top500_daily_persist(PDO $pdo, array $hotels, callable $observe, ?float
         if($rows>1000)return $observe();
     }
     if($rows<2||$pdo->inTransaction())return $observe();
-    if($deadline===null){
+    if($deadline===null||$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='mysql'){
         if(!$pdo->beginTransaction())throw new RuntimeException('observation_transaction_unavailable');
         try{$result=$observe();if(!$pdo->commit())throw new RuntimeException('observation_commit_failed');return $result;}
         finally{if($pdo->inTransaction())$pdo->rollBack();}
@@ -103,10 +103,17 @@ function top500_daily_persist(PDO $pdo, array $hotels, callable $observe, ?float
                 if(!$pdo->inTransaction()||!$pdo->commit())throw new RuntimeException('observation_commit_failed');
                 return $result;
             }catch(Throwable $e){
-                $rolled=false;
-                if($pdo->inTransaction())$rolled=$pdo->rollBack()&&!$pdo->inTransaction();
                 $driver=$e instanceof PDOException?(int)($e->errorInfo[1]??0):0;
-                if($phase!=='observe'||!$rolled||!in_array($driver,[1205,1213],true)||$attempt!==0||$deadline-microtime(true)<8)throw $e;
+                $rolled=false;
+                if($pdo->inTransaction()){
+                    try{$rolled=$pdo->rollBack()&&!$pdo->inTransaction();}
+                    catch(Throwable $rollbackError){
+                        if($pdo->inTransaction())throw $rollbackError;
+                    }
+                }
+                // A server-side deadlock can already have discarded the transaction
+                // (even if PDO still reports it active). Do not replay 1213.
+                if($phase!=='observe'||!$rolled||$driver!==1205||$attempt!==0||$deadline-microtime(true)<8)throw $e;
                 // The exact fetched payload is still owned by the caller.
                 // No provider calls, no retry of uncertain commits.
                 usleep(250000);

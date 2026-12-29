@@ -76,6 +76,7 @@ try{
  marker($dir.'/child-result');
  $childResult=trim(file_get_contents($dir.'/child-result'));
  check($codes===[1213]&&$childResult==='no_deadlock','native_deadlock_victim_not_worker');
+ echo 'native 1213 diagnostic calls='.$calls.' error='.(is_object($error)?get_class($error).':'.$error->getMessage():'none').' timeout='.$p->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn().' active='.($p->inTransaction()?1:0)."\n";
  check($calls===1&&$error instanceof PDOException,'native_1213_no_uncertain_replay');
  check((int)$p->query('SELECT COUNT(*) FROM persist_fixture WHERE id=2')->fetchColumn()===0,'native_1213_no_partial_commit');
  check((int)$p->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn()===7&&!$p->inTransaction(),'native_1213_restore');
