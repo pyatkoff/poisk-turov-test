@@ -455,6 +455,7 @@ RETIRE_AUTOMATIC_WRITERS_RELEASE = {
 # PRICE 2316 exact paired pins remain validate-only; no publisher installation via bootstrap.
 # PRICE 2319 exact paired pins remain validate-only; no publisher installation via bootstrap.
 # PRICE 2317 exact paired pins remain validate-only; no publisher installation via bootstrap.
+# Telegram route compatibility uses the existing exact publisher transition.
 SCOPED_PUBLISHER_PIN_RELEASE = {
     '.github/workflows/price-ready-independent.yml',
     '.github/workflows/collect-anytour-tours.yml',
