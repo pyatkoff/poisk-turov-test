@@ -161,6 +161,39 @@ final class LocalTvCatalogV1
             'hotelInformation'=>[]];
     }
 
+    /** Only main400 names the TV hotel. A gallery filename may contain an unrelated asset ID. */
+    private static function photoUrl(mixed $value, int $tvId): ?string
+    {
+        $url = v2_hotel_detail_https_url($value);
+        if ($url === null) return null;
+        $parts = parse_url($url);
+        if (strtolower(rtrim($parts['host'], '.')) !== 'static.tourvisor.ru') return $url;
+        $path = rawurldecode($parts['path'] ?? '');
+        if (preg_match('~(?:^|/)[.]{1,2}(?:/|$)|//|\\\\~', $path)) return null;
+        if (preg_match('~^/hotel_pics/reg-[0-9]+(?:/|$)~i', $path)) return null;
+        if (preg_match('~^/hotel_pics/main400(?:/|$)~i', $path)
+            && strcasecmp($path, "/hotel_pics/main400/$tvId.jpg") !== 0) return null;
+        // A fragment never reaches the photo server.
+        return explode('#', $url, 2)[0];
+    }
+
+    /** Do not let a conflicting override hide an existing cover. Explicit clears remain possible. */
+    private static function checkMediaEdit(string $path, mixed $value, int $tvId): void
+    {
+        if (!in_array(explode('.', $path)[0], ['primaryImage','images'], true)) return;
+        if ($path === 'images') {
+            $photos = $value ?? [];
+            if (!is_array($photos) || !array_is_list($photos)) throw new DomainException('invalid_hotel_photo');
+        } elseif ($path === 'primaryImage' || preg_match('/^images[.](?:0|[1-9][0-9]*)$/D', $path)) {
+            $photos = [$value];
+        } else {
+            throw new DomainException('invalid_hotel_photo');
+        }
+        foreach ($photos as $photo) {
+            if ($photo !== null && $photo !== '' && self::photoUrl($photo, $tvId) === null) throw new DomainException('invalid_hotel_photo');
+        }
+    }
+
     /** Full decoded response is retained separately, including unknown fields and photo captions. */
     public static function normalize(array $payload, int $expectedId): array
     {
@@ -171,13 +204,16 @@ final class LocalTvCatalogV1
         $n = v2_hotel_detail_normalized($hotel);
         $gallery = []; $seen = [];
         foreach ((array)($hotel['images'] ?? []) as $image) {
-            $url = v2_hotel_detail_https_url(is_array($image) ? ($image['url'] ?? $image['src'] ?? null) : $image);
-            if ($url === null || v2_hotel_detail_is_regional_placeholder_url($url) || isset($seen[$url])) continue;
+            $url = is_array($image)
+                ? (self::photoUrl($image['url'] ?? null, $expectedId) ?? self::photoUrl($image['src'] ?? null, $expectedId))
+                : self::photoUrl($image, $expectedId);
+            if ($url === null || isset($seen[$url])) continue;
             $seen[$url] = true;
             $gallery[] = ['url' => $url, 'caption' => self::text(is_array($image) ? ($image['caption'] ?? $image['description'] ?? null) : null)];
         }
-        $primary = v2_hotel_detail_https_url($hotel['primaryImage'] ?? $hotel['picturelink'] ?? null);
-        if ($primary !== null && !v2_hotel_detail_is_regional_placeholder_url($primary) && !isset($seen[$primary])) {
+        $primary = self::photoUrl($hotel['primaryImage'] ?? null, $expectedId)
+            ?? self::photoUrl($hotel['picturelink'] ?? null, $expectedId);
+        if ($primary !== null && !isset($seen[$primary])) {
             array_unshift($gallery, ['url'=>$primary,'caption'=>null]);
         }
         $images = array_column($gallery, 'url');
@@ -189,7 +225,7 @@ final class LocalTvCatalogV1
             'region'=>$hotel['region'] ?? null,'subRegion'=>$hotel['subRegion'] ?? null,
             'category'=>$n['category'],'rating'=>$n['rating'],
             'description'=>self::text($hotel['common']['description'] ?? null),
-            'primaryImage'=>$primary !== null && !v2_hotel_detail_is_regional_placeholder_url($primary) ? $primary : ($images[0] ?? null),
+            'primaryImage'=>$primary ?? ($images[0] ?? null),
             'images'=>$images,'photoDetails'=>$gallery,'hotelInformation'=>$info,
             'coordinates'=>$n['latitude'] !== null && $n['longitude'] !== null
                 ? ['latitude'=>$n['latitude'],'longitude'=>$n['longitude']] : null,
@@ -238,7 +274,12 @@ final class LocalTvCatalogV1
             $discovery = array_intersect_key($hotel, array_flip(['name','country','region','subRegion','category']));
             $count += $this->register($id, $now, $now, $discovery);
             if (v2_hotel_detail_is_generic_product_name($hotel['name'] ?? null)) {
-                $this->saveGenericProduct($id,$hotel,null);
+                try {
+                    $this->saveGenericProduct($id,$hotel,null);
+                } catch (DomainException $e) {
+                    // Keep the observation clock and process the remaining results.
+                    if ($e->getMessage() !== 'source_country_conflict') throw $e;
+                }
             }
         }
         return $count;
@@ -391,11 +432,18 @@ final class LocalTvCatalogV1
             $r = $this->locked($id);
             if (in_array($r['state'],['excluded','generic'],true)) throw new DomainException('protected_catalog_state');
             if ($r['source_fetched_at'] !== null && $r['source_fetched_at'] > $fetchedAt) {
-                $this->pdo->commit(); return ['changed'=>false,'reason'=>'older_source_preserved'];
+                $committing=true; $this->pdo->commit(); return ['changed'=>false,'reason'=>'older_source_preserved'];
             }
             $current = json_decode($r['content_json'],true,512,JSON_THROW_ON_ERROR);
             self::checkSourceCountry($r,$current,$normalized['content']);
-            $content = self::merge($current,$normalized['content']);
+            $fresh = $normalized['content'];
+            // normalize() also creates a one-photo list from a standalone cover.
+            // Repeating that cover without a gallery cannot retire the other photos.
+            if ($fresh['primaryImage'] !== null && empty(v2_hotel_detail_object($payload)['images'])
+                && in_array($fresh['primaryImage'], (array)($current['images'] ?? []), true)) {
+                unset($fresh['images'], $fresh['photoDetails']);
+            }
+            $content = self::merge($current,$fresh);
             $json = self::json($content);
             $changed = $json !== $r['content_json'] || $hash !== $r['source_sha256'] || $r['state'] !== 'ready';
             $revision = (int)$r['revision'] + ($changed ? 1 : 0);
@@ -441,11 +489,13 @@ final class LocalTvCatalogV1
         $this->begin(); $committing=false;
         try {
             $r=$this->locked($id);
-            if ($r['state']==='generic') { $this->pdo->commit(); return false; }
             // Never reinterpret a concrete source or any manual/imported content.
             if (!in_array($r['state'],['pending','retry'],true) || $r['source_json']!==null || $r['content_json']!=='{}' || $r['manual_json']!=='{}') {
-                $this->pdo->commit(); return false;
+                $committing=true; $this->pdo->commit(); return false;
             }
+            // A pending observation can already identify a country. Check the
+            // original node, since genericContent() converts or drops invalid IDs.
+            self::checkSourceCountry($r,[],v2_hotel_detail_object($payload));
             $revision=(int)$r['revision']+1;
             $q=$this->pdo->prepare("UPDATE local_tv_hotels SET content_json=?,manual_json=?,source_json=?,source_sha256=?,
                 source_fetched_at=?,source_absent_json=?,revision=?,state='generic',next_attempt_at=NULL,last_error=NULL WHERE id=?");
@@ -479,6 +529,7 @@ final class LocalTvCatalogV1
                 if (!is_string($path) || !preg_match('/^(?:name|country|region|subRegion|category|rating|description|primaryImage|images|photoDetails|coordinates|address|place|build|repair|square|hotelInformation)(?:\.[A-Za-z0-9_]+)*$/D',$path)) {
                     throw new InvalidArgumentException('Invalid manual content field');
                 }
+                self::checkMediaEdit($path,$value,$id);
                 // read() applies paths in order. A later edit must also win when
                 // the same path was saved before its parent or child.
                 unset($manual[$path]);
@@ -597,6 +648,7 @@ final class LocalTvCatalogV1
                         if (array_key_exists($field,$manual) && self::json($manual[$field])!==self::json($value)) {
                             throw new DomainException('conflicting_legacy_field:' . $field);
                         }
+                        self::checkMediaEdit($field,$value,$tvId);
                         $manual[$field]=$value; $held[]=$field;
                     }
                 }
@@ -643,22 +695,28 @@ final class LocalTvCatalogV1
             if (!hash_equals($r['source_hash'],hash('sha256',$r['raw_json']))) {
                 $report['skipped'][(string)$id]='retained_hash'; continue;
             }
+            $generic=false;
             try {
                 $payload=json_decode($r['raw_json'],true,512,JSON_THROW_ON_ERROR);
                 if (!is_array($payload)) throw new DomainException('invalid_retained_card');
                 self::time($r['fetched_at']); self::normalize($payload,$id);
             } catch (Throwable $e) {
                 $reason=$e instanceof DomainException?$e->getMessage():'invalid_retained_card';
-                if ($reason==='generic_accommodation_product' && $this->saveGenericProduct($id,$payload,$r['fetched_at'])) {
-                    $report['genericProducts'][(string)$id]=$reason; $report['filled']++; $report['retainedSource']++;
-                } else {
-                    $report['skipped'][(string)$id]=$reason;
+                if ($reason!=='generic_accommodation_product') {
+                    $report['skipped'][(string)$id]=$reason; continue;
                 }
-                continue;
+                $generic=true;
             }
             // Unknown COMMIT or readback propagates; neither it nor an error UPDATE is retried.
             try {
-                $this->saveSource($id,$payload,$r['fetched_at']);
+                if ($generic) {
+                    if (!$this->saveGenericProduct($id,$payload,$r['fetched_at'])) {
+                        $report['skipped'][(string)$id]='generic_accommodation_product'; continue;
+                    }
+                    $report['genericProducts'][(string)$id]='generic_accommodation_product';
+                } else {
+                    $this->saveSource($id,$payload,$r['fetched_at']);
+                }
             } catch (DomainException $e) {
                 if ($e->getMessage() !== 'source_country_conflict') throw $e;
                 $report['skipped'][(string)$id]=$e->getMessage();
@@ -683,12 +741,14 @@ final class LocalTvCatalogV1
         $q->execute([$now,$cutoff]); $pending=$q->fetchAll(PDO::FETCH_ASSOC);
         $report=['selected'=>count($pending),'filled'=>0,'retainedSource'=>0,'fetchedSource'=>0,'httpRequests'=>0,
             'errors'=>[],'sourceAbsent'=>[],'genericProducts'=>[],'budgetDeferred'=>0];
-        $read=$this->pdo->prepare('SELECT raw_json,source_hash,fetched_at FROM catalog_hotel_details WHERE hotel_id=?');
+        // A failed refresh can leave the prior bytes and hash next to a newer timestamp.
+        $read=$this->pdo->prepare("SELECT raw_json,source_hash,fetched_at FROM catalog_hotel_details WHERE hotel_id=? AND status='success'");
         foreach ($pending as $row) {
             $id=(int)$row['id'];
             try {
                 $read->execute([$id]); $retained=$read->fetch(PDO::FETCH_ASSOC); $payload=null; $generic=false;
-                if ($retained && is_string($retained['raw_json']) && is_string($retained['source_hash'])
+                if ($retained && ($row['source_fetched_at']===null || $retained['fetched_at']>$row['source_fetched_at'])
+                    && is_string($retained['raw_json']) && is_string($retained['source_hash'])
                     && hash_equals($retained['source_hash'],hash('sha256',$retained['raw_json']))) {
                     try {
                         $candidate=json_decode($retained['raw_json'],true,512,JSON_THROW_ON_ERROR);
@@ -699,7 +759,7 @@ final class LocalTvCatalogV1
                             self::genericContent($candidate,$id); $generic=true;
                         }
                         self::time($retained['fetched_at']);
-                        if ($row['source_fetched_at']===null || $retained['fetched_at']>$row['source_fetched_at']) $payload=$candidate;
+                        $payload=$candidate;
                     } catch (Throwable) { $payload=null; $generic=false; }
                 }
                 $usingRetained=$payload!==null;
@@ -715,19 +775,21 @@ final class LocalTvCatalogV1
                     }
                     if (!$generic) $report['fetchedSource']++;
                 }
-                if ($generic) {
-                    if (!$this->saveGenericProduct($id,$payload,$fetched)) throw new DomainException('generic_product_protected');
-                    $report['filled']++; $report['genericProducts'][(string)$id]='generic_accommodation_product';
-                    if ($usingRetained) $report['retainedSource']++;
-                    continue;
-                }
                 try {
+                    if ($generic) {
+                        if (!$this->saveGenericProduct($id,$payload,$fetched)) {
+                            $report['errors'][(string)$id]='generic_product_protected'; continue;
+                        }
+                        $report['filled']++; $report['genericProducts'][(string)$id]='generic_accommodation_product';
+                        if ($usingRetained) $report['retainedSource']++;
+                        continue;
+                    }
                     $result=$this->saveSource($id,$payload,$fetched);
                 } catch (DomainException $e) {
                     if ($e->getMessage()!=='source_country_conflict') throw $e;
                     // Preserve the request count but reject this source like an
                     // identity mismatch. Neither retry nor demote the saved hotel.
-                    if (!$usingRetained) $report['fetchedSource']--;
+                    if (!$usingRetained && !$generic) $report['fetchedSource']--;
                     $report['errors'][(string)$id]=$e->getMessage();
                     continue;
                 }
@@ -735,7 +797,8 @@ final class LocalTvCatalogV1
                 if ($usingRetained) $report['retainedSource']++;
                 if (!empty($result['sourceAbsent'])) $report['sourceAbsent'][(string)$id]=$result['sourceAbsent'];
             } catch (Throwable $e) {
-                if (in_array($e->getMessage(),['post_commit_readback_unknown','source_commit_unknown'],true)) throw $e;
+                if (in_array($e->getMessage(),['post_commit_readback_unknown','source_commit_unknown',
+                    'generic_commit_unknown','generic_post_commit_readback_unknown'],true)) throw $e;
                 $report['errors'][(string)$id]=$e->getMessage();
                 try { $this->fail($id,$e->getMessage(),$now); }
                 catch (Throwable) { throw new RuntimeException('error_state_save_unknown',0,$e); }
@@ -776,15 +839,24 @@ final class LocalTvCatalogV1
             $profile=array_intersect_key($profile,array_flip(['name','country','region','subRegion','category','rating',
                 'description','primaryImage','images','photoDetails','hotelInformation','descriptionSections',
                 'coordinates','address','place','build','repair','square']));
-            $profile['images']=v2_hotel_detail_images(['images'=>$profile['images']??[]],null);
+            // Existing rows may predate the write guard. Never compare the URL to the legacy ID.
+            $tvId=(int)$r['id'];
+            $images=[];
+            foreach ((array)($profile['images']??[]) as $photo) {
+                $url=self::photoUrl($photo,$tvId);
+                if ($url!==null) $images[$url]=true;
+            }
+            $profile['images']=array_keys($images);
             if (isset($profile['photoDetails'])) {
                 // Captions must refer to the effective gallery, including a reviewed override.
-                $visible=array_fill_keys($profile['images'],true);
-                $profile['photoDetails']=array_values(array_filter((array)$profile['photoDetails'],
-                    static fn($photo)=>is_string($photo['url']??null) && isset($visible[$photo['url']])));
+                $details=[];
+                foreach ((array)$profile['photoDetails'] as $photo) {
+                    $url=self::photoUrl($photo['url']??null,$tvId);
+                    if ($url!==null && isset($images[$url])) $details[$url] ??= ['url'=>$url]+$photo;
+                }
+                $profile['photoDetails']=array_values($details);
             }
-            $primary=v2_hotel_detail_https_url($profile['primaryImage']??null);
-            $profile['primaryImage']=$primary!==null&&!v2_hotel_detail_is_regional_placeholder_url($primary)?$primary:($profile['images'][0]??null);
+            $profile['primaryImage']=self::photoUrl($profile['primaryImage']??null,$tvId) ?? ($profile['images'][0]??null);
             $profile += ['id'=>(int)$r['id'],'catalog'=>'local-tv','revision'=>(int)$r['revision'],
                 'detailsAvailable'=>$r['state']==='ready' && $r['source_json']!==null,
                 'detailsFetchedAt'=>$r['state']==='ready'?$r['source_fetched_at']:null,
