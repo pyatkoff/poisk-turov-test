@@ -134,17 +134,28 @@ local_need(in_array('images',$partial['sourceAbsent'],true),'Source absence stay
 
 class LocalCommitUnknownPDO extends PDO {
     public bool $loseCommit=false;
+    public bool $falseCommit=false;
     public bool $loseReadback=false;
+    public bool $loseVerifiedReadback=false;
     public int $retryWrites=0;
     public function prepare(string $query,array $options=[]): PDOStatement|false {
         if (str_starts_with($query,"UPDATE local_tv_hotels SET state='retry'")) $this->retryWrites++;
+        if ($this->loseVerifiedReadback && !$this->inTransaction() && $query==='SELECT * FROM local_tv_hotels WHERE id=?') {
+            $this->loseVerifiedReadback=false;
+            throw new RuntimeException('fixture_lost_verified_readback');
+        }
         if ($this->loseReadback && str_starts_with($query,'SELECT content_json,manual_json,source_json,source_sha256,')) {
             $this->loseReadback=false;
             throw new RuntimeException('fixture_lost_readback');
         }
         return parent::prepare($query,$options);
     }
-    public function commit(): bool { $result=parent::commit();if($this->loseCommit){$this->loseCommit=false;throw new RuntimeException('fixture_lost_commit_ack');}return $result; }
+    public function commit(): bool {
+        $result=parent::commit();
+        if($this->loseCommit){$this->loseCommit=false;throw new RuntimeException('fixture_lost_commit_ack');}
+        if($this->falseCommit){$this->falseCommit=false;return false;}
+        return $result;
+    }
 }
 $fault=new LocalCommitUnknownPDO($dsn,$native?'root':null,$native?(getenv('LOCAL_TV_TEST_PASSWORD')?:''):null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
 $faultCatalogue=new LocalTvCatalogV1($fault);$fault->loseCommit=true;
@@ -639,6 +650,76 @@ if(getenv('LOCAL_TV_TEST_EXPORT')){
     $json=LocalTvCatalogV1::json($browserSeed);$insertSource->execute([501,'legacy_catalog','101','saved_catalog',$json,hash('sha256',$json),$now,$now]);
     $c->migrateLinks($now);$c->saveSource(101,local_card(101),$now);
     $c->setManualFields(101,['description'=>'LOCAL версия 1: ручное описание отеля'],$c->read([101])['items'][0]['revision']);
+}
+
+// One admitted retained source, preserving the editor's five photos and the older observation.
+$c->discover([['id'=>970001,'country'=>['id'=>4]]],'user_search',$oldTime);
+$photos=array_map(static fn($n)=>$mediaRoot.'verybig/1/970001-'.$n.'.jpg',range(1,10));
+$approved=[$photos[0],$photos[2],$photos[5],$photos[9],$photos[8]];
+$c->setManualFields(970001,['primaryImage'=>$approved[0],'images'=>$approved],1);
+$pending=$discoveryRow(970001);
+$retained=local_card(970001);
+$retained['images']=array_map(static fn($url)=>['url'=>$url,'caption'=>'Fixture'],$photos);
+$retained['primaryImage']=$photos[1];
+$allow=static fn(PDO $db,array $before,?array $updated): bool=>true;
+foreach ([[],[$retained,local_card(970002)],local_card(970002),array_replace($retained,['country'=>['id'=>6]])] as $invalid) {
+    local_bad(static fn()=>$c->saveVerifiedSource(970001,$invalid,$now,$allow),'Require a single matching source');
+    local_same($discoveryRow(970001),$pending,'No change after rejecting an invalid source');
+}
+foreach (["state='retry'","source_sha256='".str_repeat('a',64)."'","content_json='{\"name\":\"old\"}'"] as $stale) {
+    $pdo->exec("UPDATE local_tv_hotels SET $stale WHERE id=970001");
+    $changedRow=$discoveryRow(970001);
+    local_bad(static fn()=>$c->saveVerifiedSource(970001,$retained,$now,$allow),'Only untouched source slots are eligible');
+    local_same($discoveryRow(970001),$changedRow,'A prior source or different state is never replaced');
+    $pdo->exec("UPDATE local_tv_hotels SET state='pending',source_sha256=NULL,content_json='{}' WHERE id=970001");
+}
+foreach (['before','truthy','before_drift','after','throw','after_drift'] as $case) {
+    $calls=[];
+    $deny=static function(PDO $db,array $before,?array $updated) use ($case,&$calls) {
+        $stage=$updated===null?'before':'after';
+        $calls[]=$stage;
+        if ($case===$stage) return false;
+        if ($case==='truthy') return 1;
+        if ($case==='throw' && $updated!==null) throw new DomainException('fixture_rejected');
+        if ($case===$stage.'_drift') $db->exec("UPDATE local_tv_hotels SET manual_json='{}' WHERE id=970001");
+        return true;
+    };
+    local_bad(static fn()=>$c->saveVerifiedSource(970001,$retained,$now,$deny),'Guard must return exactly true without drift');
+    local_same($calls,in_array($case,['before','truthy','before_drift'],true)?['before']:['before','after'],'Reject at the correct stage');
+    local_need(!$pdo->inTransaction(),'A rejected import releases the transaction');
+    local_same($discoveryRow(970001),$pending,'Rejecting the import rolls back the full row including manual edits');
+}
+$calls=[];
+$verify=static function(PDO $db,array $before,?array $updated) use ($pdo,$pending,$discoveryRow,&$calls): bool {
+    local_need($db===$pdo && $db->inTransaction(),'Both checks share the locked transaction');
+    local_same($before,$pending,'Both checks receive the original complete row');
+    local_same($updated??$before,$discoveryRow(970001),'Guard sees the complete stored row at each stage');
+    $calls[]=$updated['state']??$before['state'];
+    return true;
+};
+$result=$c->saveVerifiedSource(970001,$retained,$now,$verify);
+local_same([$calls,$result['changed'],$result['revision']],[['pending','ready'],true,3],'One admitted import and one revision');
+$verified=$discoveryRow(970001);
+$raw=LocalTvCatalogV1::json($retained);
+$projection=LocalTvCatalogV1::initialSourceValues(970001,$retained);
+local_same($projection,['content_json'=>$verified['content_json'],'source_absent_json'=>$verified['source_absent_json']],
+    'A fresh verified row can be reconstructed without a write');
+local_bad(static fn()=>LocalTvCatalogV1::initialSourceValues(970001,[$retained]),'The projection also requires one object');
+local_same([$verified['source_json'],$verified['source_sha256'],$verified['source_fetched_at'],$verified['manual_json']],
+    [$raw,hash('sha256',$raw),$now,$pending['manual_json']],'Keep original source, acquisition time and exact manual JSON');
+$view=$c->read([970001])['items'][0];
+local_same([$view['contentState'],$view['detailsAvailable'],$view['primaryImage'],$view['images'],count($view['photoDetails'])],
+    ['ready',true,$approved[0],$approved,5],'Only the five reviewed photos remain visible in manual order');
+local_bad(static fn()=>$c->saveVerifiedSource(970001,$retained,$now,$allow),'A ready row cannot be imported again');
+local_same($discoveryRow(970001),$verified,'A repeated import leaves the full ready row untouched');
+foreach ([970002=>['loseCommit','source_commit_unknown'],970003=>['falseCommit','source_commit_unknown'],
+          970004=>['loseVerifiedReadback','post_commit_readback_unknown']] as $id=>[$faultMode,$message]) {
+    $c->discover([['id'=>$id]],'user_search',$oldTime);
+    $fault->$faultMode=true;
+    try { $faultCatalogue->saveVerifiedSource($id,['id'=>$id,'name'=>'Fixture'],$now,$allow);
+        throw new RuntimeException('Unknown verified import outcome was hidden'); }
+    catch (RuntimeException $e) { local_same($e->getMessage(),$message,'Report an unknown outcome without retrying'); }
+    local_same([$fault->retryWrites,$discoveryRow($id)['state']],[0,'ready'],'No retry write after an uncertain import');
 }
 
 // Real local HTTP endpoint against the same saved fixture, including namespace/isolation guards.
