@@ -1,0 +1,538 @@
+name: PRICE Telegram verifier - install private clock
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-tg-verifier-clock-1609-20261229.yml']
+permissions:
+  contents: read
+jobs:
+  install:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'f9adf0dc2dc6112c2ff6049445f86335d3a97275'
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - name: Verify the exact candidate offline without deployment credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          mkdir verifier-test
+          cd verifier-test
+          cat > original.php <<'EXACT_FILE'
+          <?php
+          declare(strict_types=1);
+          // Server-native verifier; no writer arguments or GitHub credentials.
+          function readyVerifyReceipt(string $stdout,int $exit,string $start,string $finish,string $pin):array {
+              $prefix='MONITOR_POST_FEED_RESULT=';$lines=array_values(array_filter(explode("\n",$stdout),static fn($l)=>str_starts_with($l,$prefix)));
+              $out=['schema'=>1,'started_at'=>$start,'finished_at'=>$finish,'bundle'=>$pin,'exit_code'=>$exit,'state'=>'invalid_result','supplier_calls'=>0,'post_writes'=>0,'site_writes'=>0];
+              if(count($lines)!==1)return $out;
+              try{$x=json_decode(substr($lines[0],strlen($prefix)),true,64,JSON_THROW_ON_ERROR);}catch(Throwable){return $out;}
+              if(!is_array($x)||($x['mode']??null)!=='telegram_ready_verification'||($x['native_receipt_read']??null)!==false||($x['supplier_calls']??null)!==0||($x['new_posts']??null)!==0||($x['site_writes']??null)!==0||($x['updated_pairs']??null)!==0||($x['scanned_pairs']??null)!==0)return $out;
+              if(($x['ok']??null)!==true||$exit!==0){$out['state']=($x['error']??null)==='hook_already_running'?'publisher_busy':'failed';return $out;}
+              if(($x['ready_verification_only']??null)!==true)return $out;
+              $v=$x['telegram_verification']??[];$a=$x['telegram_ads']??[];
+              $ids=array_unique(array_merge(array_keys($v['verified']??[]),$a['confirmed']??[]));
+              if(array_filter($ids,static fn($id)=>!is_int($id)||$id<1)||!is_int($v['pending']??null)||$v['pending']<0||!is_int($v['checked']??null)||$v['checked']<0)return $out;
+              $out['state']='verified';$out['verified_count']=count($ids);$out['primary_pending']=$v['pending'];$out['additional_pending']=$a['pending']??null;$out['checked']=$v['checked'];return $out;
+          }
+          function readyVerifyClock(string $pin):int {
+              $dir='/var/www/anytoour/data/hotel-price-monitor';$hook='/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php';
+              if(realpath($dir)!==$dir||realpath($hook)!==$hook||is_link($hook)||!is_file($hook)||hash_file('sha256',$hook)!==$pin)return 2;
+              umask(0077);$lockpath=$dir.'/ready-verifier-clock.lock';if(is_link($lockpath))return 2;$lock=fopen($lockpath,'c+b');if(!is_resource($lock))return 2;
+              try{if(!flock($lock,LOCK_EX|LOCK_NB))return 0;$ls=lstat($lockpath);$fs=fstat($lock);if(!is_array($ls)||$ls['ino']!==$fs['ino']||$ls['dev']!==$fs['dev'])return 2;
+                  $start=gmdate('c');$output=tmpfile();if(!is_resource($output))return 2;
+                  $d=[0=>['file','/dev/null','r'],1=>$output,2=>['file','/dev/null','a']];
+                  $p=proc_open(['/usr/bin/env','-u','ANYTOUR_MONITOR_COLLECTION_STARTED_AT','-u','ANYTOUR_MONITOR_COLLECTOR_RUN_ID','/usr/bin/php',$hook,'--verify-ready'],$d,$pipes);
+                  if(!is_resource($p)){fclose($output);return 2;}$code=proc_close($p);rewind($output);$stdout=stream_get_contents($output,2097153);fclose($output);
+                  $result=readyVerifyReceipt(is_string($stdout)&&strlen($stdout)<=2097152?$stdout:'',$code,$start,gmdate('c'),$pin);
+                  $raw=json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";$dst=$dir.'/ready-verifier-clock-last.json';
+                  if(is_link($dst))return 2;$tmp=tempnam($dir,'.ready-verify-');if(!is_string($tmp)||dirname($tmp)!==$dir)return 2;
+                  try{if(file_put_contents($tmp,$raw)!==strlen($raw)||!chmod($tmp,0600)||!rename($tmp,$dst))return 2;}finally{if(is_file($tmp))unlink($tmp);}
+                  return in_array($result['state'],['verified','publisher_busy'],true)?0:2;
+              }finally{flock($lock,LOCK_UN);fclose($lock);}
+          }
+          if(realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__){exit(readyVerifyClock('22d2a8488456003e2912b912e7bf93ac23f74c72e26bcb99e19d9019e199943b'));}
+          EXACT_FILE
+          echo 'f652dffc75b2a75548c675d1e8814011c74a2dac63f0d2a067b5c172381dee49  original.php' | sha256sum -c -
+          cat > ready-verifier-clock.php <<'EXACT_FILE'
+          <?php
+          declare(strict_types=1);
+          // Server-native verifier; no writer arguments or GitHub credentials.
+          function readyVerifyReceipt(string $stdout,int $exit,string $start,string $finish,string $pin):array {
+              $prefix='MONITOR_POST_FEED_RESULT=';$lines=array_values(array_filter(explode("\n",$stdout),static fn($l)=>str_starts_with($l,$prefix)));
+              $out=['schema'=>1,'started_at'=>$start,'finished_at'=>$finish,'bundle'=>$pin,'exit_code'=>$exit,'state'=>'invalid_result','supplier_calls'=>0,'post_writes'=>0,'site_writes'=>0];
+              if(count($lines)!==1)return $out;
+              try{$x=json_decode(substr($lines[0],strlen($prefix)),true,64,JSON_THROW_ON_ERROR);}catch(Throwable){return $out;}
+              if(!is_array($x)||($x['mode']??null)!=='telegram_ready_verification'||($x['native_receipt_read']??null)!==false||($x['supplier_calls']??null)!==0||($x['new_posts']??null)!==0||($x['site_writes']??null)!==0||($x['updated_pairs']??null)!==0||($x['scanned_pairs']??null)!==0)return $out;
+              if(($x['ok']??null)!==true||$exit!==0||array_key_exists('error',$x)){
+                  // Only the pre-journal refusal can be repeated. A partial verifier may have written evidence.
+                  $busy=$exit===2&&($x['ok']??null)===false&&($x['error']??null)==='hook_already_running'
+                      &&($x['result_status']??null)==='blocked'&&($x['updates']??null)===[]&&($x['verified_ids']??null)===[]
+                      &&!array_intersect(['ready_verification_only','telegram_verification','telegram_ads','channel_delivery','ready_receipt'],array_keys($x));
+                  $out['state']=$busy?'publisher_busy':'failed';return $out;
+              }
+              if(($x['ready_verification_only']??null)!==true)return $out;
+              $v=$x['telegram_verification']??[];$a=$x['telegram_ads']??[];
+              if(!is_array($v)||!is_array($a)||!is_array($v['verified']??[])||!is_array($a['confirmed']??[])
+                  ||(array_key_exists('pending',$a)&&(!is_int($a['pending'])||$a['pending']<0)))return $out;
+              $ids=array_unique(array_merge(array_keys($v['verified']??[]),$a['confirmed']??[]));
+              if(array_filter($ids,static fn($id)=>!is_int($id)||$id<1)||!is_int($v['pending']??null)||$v['pending']<0||!is_int($v['checked']??null)||$v['checked']<0)return $out;
+              $out['state']='verified';$out['verified_count']=count($ids);$out['primary_pending']=$v['pending'];$out['additional_pending']=$a['pending']??null;$out['checked']=$v['checked'];return $out;
+          }
+          // The native writer replaces its private heartbeat only after the journal is released.
+          // Read that signal without touching the writer lock, journal, or any external service.
+          function readyWriterFinished(string $path,string $pin,int $first):?int {
+              clearstatcache(true,$path);$s=@lstat($path);
+              if(!$s||($s['mode']&0177777)!==0100600||$s['uid']!==fileowner(__FILE__)||$s['nlink']!==1
+                  ||$s['size']>8192||realpath($path)!==$path)return null;
+              $raw=@file_get_contents($path,false,null,0,8193);
+              clearstatcache(true,$path);$after=@lstat($path);
+              if(!is_string($raw)||strlen($raw)!==$s['size']||!$after||$s['dev']!==$after['dev']||$s['ino']!==$after['ino'])return null;
+              $w=json_decode($raw,true,16);
+              if(($w['schema']??null)!==1||($w['bundle']??null)!==$pin||($w['state']??null)!=='published'
+                  ||($w['scanned_pairs']??null)!==1043||!in_array($w['result_status']??null,['partial','completed'],true))return null;
+              foreach(['new_posts','supplier_calls','max_post_writes','site_writes'] as $k)if(($w[$k]??null)!==0)return null;
+              foreach(['receipt','generation','record_marks_sha256'] as $k)
+                  if(!is_string($w[$k]??null)||!preg_match('/\A[a-f0-9]{64}\z/D',$w[$k]))return null;
+              foreach(['started_at','finished_at'] as $k){
+                  $v=$w[$k]??null;
+                  if(!is_string($v)||!preg_match('/\A20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?[+-]\d\d:\d\d\z/D',$v))return null;
+                  try{$t=new DateTimeImmutable($v);}catch(Throwable){return null;}
+                  if(DateTimeImmutable::getLastErrors())return null;
+                  $ts[$k]=$t->getTimestamp();
+              }
+              $slot=intdiv($first-60,300)*300+60;
+              if($ts['started_at']<$slot||$ts['started_at']>=$slot+60)return null;
+              return $ts['started_at']<$first&&$ts['finished_at']>$first?$ts['finished_at']:null;
+          }
+          function readyWaitForPublisher(string $dir,string $pin,int $first):bool {
+              // Native clock slots: writer at 01/06/...; verifier at 04/09/... UTC.
+              $slot=intdiv($first-60,300)*300+60;
+              if($first<$slot+180||$first>=$slot+240)return false;
+              $limit=hrtime(true)+150000000000;
+              while(hrtime(true)<$limit){
+                  sleep(2);
+                  $done=readyWriterFinished($dir.'/ready-writer-clock-last.json',$pin,$first);
+                  $now=time();
+                  if($now<$first||$now-$first>=150||hrtime(true)>=$limit)return false;
+                  if($done===null)continue;
+                  if($done>$now)return false;
+                  if($done===$now)continue;
+                  // Reserve at least 100 s for the next writer. If the preceding cycle spanned
+                  // the next slot, give the writer clock its first 6 s undisturbed.
+                  if($done<$slot+302)return $now<=$slot+200;
+                  if($now>=$slot+306)return true;
+              }
+              return false;
+          }
+          function readyVerifyClock(string $pin):int {
+              $dir='/var/www/anytoour/data/hotel-price-monitor';$hook='/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php';
+              if(realpath($dir)!==$dir||realpath($hook)!==$hook||is_link($hook)||!is_file($hook)||hash_file('sha256',$hook)!==$pin)return 2;
+              umask(0077);$lockpath=$dir.'/ready-verifier-clock.lock';if(is_link($lockpath))return 2;$lock=fopen($lockpath,'c+b');if(!is_resource($lock))return 2;
+              try{if(!flock($lock,LOCK_EX|LOCK_NB))return 0;$ls=lstat($lockpath);$fs=fstat($lock);if(!is_array($ls)||$ls['ino']!==$fs['ino']||$ls['dev']!==$fs['dev'])return 2;
+                  $first=time();$wait=0;
+                  for($attempt=1;$attempt<=2;$attempt++){
+                      if($attempt===2){
+                          clearstatcache(true);$ls=@lstat($lockpath);
+                          if(!$ls||$ls['ino']!==$fs['ino']||$ls['dev']!==$fs['dev']||realpath($lockpath)!==$lockpath
+                              ||realpath($hook)!==$hook||!is_file($hook)||hash_file('sha256',$hook)!==$pin)return 2;
+                          $now=time();$slot=intdiv($first-60,300)*300+60;
+                          $done=readyWriterFinished($dir.'/ready-writer-clock-last.json',$pin,$first);
+                          if($now<$first||$now-$first>=150||$done===null||$done>=$now
+                              ||($done<$slot+302?$now>$slot+200:$now<$slot+306)){
+                              $attempt=1;break;
+                          }
+                      }
+                      $start=gmdate('c');$output=tmpfile();if(!is_resource($output))return 2;
+                      $d=[0=>['file','/dev/null','r'],1=>$output,2=>['file','/dev/null','a']];
+                      $p=proc_open(['/usr/bin/env','-u','ANYTOUR_MONITOR_COLLECTION_STARTED_AT','-u','ANYTOUR_MONITOR_COLLECTOR_RUN_ID','/usr/bin/php',$hook,'--verify-ready'],$d,$pipes);
+                      if(!is_resource($p)){fclose($output);return 2;}$code=proc_close($p);rewind($output);$stdout=stream_get_contents($output,2097153);fclose($output);
+                      $result=readyVerifyReceipt(is_string($stdout)&&strlen($stdout)<=2097152?$stdout:'',$code,$start,gmdate('c'),$pin);
+                      if($attempt!==1||$result['state']!=='publisher_busy')break;
+                      $retry=readyWaitForPublisher($dir,$pin,$first);$wait=time()-$first;if(!$retry)break;
+                  }
+                  if($attempt===2||$result['state']==='publisher_busy'){
+                      $result['finished_at']=gmdate('c');
+                      $result['initial_started_at']=gmdate('c',$first);$result['attempts']=$attempt;
+                      $result['busy_wait_seconds']=$wait;$result['busy_recovered']=$result['state']==='verified';
+                  }
+                  $raw=json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";$dst=$dir.'/ready-verifier-clock-last.json';
+                  if(is_link($dst))return 2;$tmp=tempnam($dir,'.ready-verify-');if(!is_string($tmp)||dirname($tmp)!==$dir)return 2;
+                  try{if(file_put_contents($tmp,$raw)!==strlen($raw)||!chmod($tmp,0600)||!rename($tmp,$dst))return 2;}finally{if(is_file($tmp))unlink($tmp);}
+                  return in_array($result['state'],['verified','publisher_busy'],true)?0:2;
+              }finally{flock($lock,LOCK_UN);fclose($lock);}
+          }
+          if(realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__){exit(readyVerifyClock('22d2a8488456003e2912b912e7bf93ac23f74c72e26bcb99e19d9019e199943b'));}
+          EXACT_FILE
+          echo '6596f47f4652f988ff5b37690ea8582d537072b6696eac361786ecd85c85862f  ready-verifier-clock.php' | sha256sum -c -
+          cat > test.py <<'EXACT_FILE'
+          """Private offline harness. Stub only the clock and the hook paths, no production processes."""
+          import base64, datetime as dt, fcntl, hashlib, json, os, re, shutil, subprocess, tempfile
+          from pathlib import Path
+          base=Path(__file__).resolve().parent
+          live=(base/'original.php').read_bytes()
+          deploy=base/'provenance.yml'
+          if deploy.exists():
+              assert base64.b64decode(re.search("payload\\['clock'\\]='(.*?)'",deploy.read_text())[1]) == live
+          assert hashlib.sha256(live).hexdigest()=='f652dffc75b2a75548c675d1e8814011c74a2dac63f0d2a067b5c172381dee49'
+          php=shutil.which('php') or '/workspace/.cloud-onboarding/bin/php'
+          proto=(base/'ready-verifier-clock.php').read_text()
+          pin='22d2a8488456003e2912b912e7bf93ac23f74c72e26bcb99e19d9019e199943b'
+          assert proto.count(pin)==1
+          subprocess.run([php,'-l',str(base/'ready-verifier-clock.php')],check=True)
+          child="""<?php
+          if($argv!==[__FILE__,'--verify-ready']||getenv('ANYTOUR_MONITOR_COLLECTION_STARTED_AT')!==false||getenv('ANYTOUR_MONITOR_COLLECTOR_RUN_ID')!==false)exit(55);
+          $i=(int)@file_get_contents('attempt');
+          file_put_contents('attempt',strval(1+$i));
+          [$line,$status]=json_decode(file_get_contents('cases'),true)[$i];
+          echo $line;
+          exit($status);
+          """
+          sha=hashlib.sha256(child.encode()).hexdigest()
+          utc=dt.timezone.utc
+          ref=dt.datetime.fromisoformat('2026-12-29T15:44:01+00:00')
+          def stamp(seconds):return (ref+dt.timedelta(seconds=seconds,microseconds=500000)).isoformat()
+          published=dict(schema=1,bundle=sha,state='published',started_at=stamp(-179),finished_at=stamp(122),scanned_pairs=1043,new_posts=0,supplier_calls=0,max_post_writes=0,site_writes=0,result_status='partial',receipt='b'*64,generation='c'*64,record_marks_sha256='e'*64)
+          common=dict(mode='telegram_ready_verification',native_receipt_read=False,updated_pairs=0,scanned_pairs=0,site_writes=0,new_posts=0,supplier_calls=0,verified_ids=[],updates=[])
+          busy=dict(common,ok=False,result_status='blocked',error='hook_already_running')
+          ok=dict(common,ok=True,result_status='partial',ready_verification_only=True,telegram_verification={'verified':{'1423599':True,'5421798':True},'pending':1,'checked':5},telegram_ads={'confirmed':[1423599,6248111],'pending':2})
+          def result(value,code=2):return ('MONITOR_POST_FEED_RESULT='+json.dumps(value)+'\n',code)
+          b=result(busy)
+          v=result(ok,0)
+          def run(name,expected='publisher_busy',attempts=1,cases=(b,v),when=122,w=published,flag='',offset=0):
+              with tempfile.TemporaryDirectory(dir=base) as tmp:
+                  dest=Path(tmp)
+                  (dest/'hook.php').write_text(child)
+                  (dest/'cases').write_text(json.dumps(cases))
+                  hb=dest/'ready-writer-clock-last.json'
+                  hb.write_text(json.dumps(dict(published,started_at=stamp(-479),finished_at=stamp(-300))))
+                  hb.chmod(0o600)
+                  pending=dest/'next'
+                  pending.write_text(w if isinstance(w,str) else json.dumps(w))
+                  pending.chmod(0o600 if flag!='mode' else 0o644)
+                  if flag=='symlink':
+                      pending.rename(dest/'elsewhere')
+                      pending.symlink_to(dest/'elsewhere')
+                  if flag=='hardlink':os.link(pending,dest/'copy')
+                  if flag=='held':
+                      lock=(dest/'ready-verifier-clock.lock').open('ab')
+                      fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                  stub="""$t=0;
+          function offlineTime(){return ((int)getenv('FIRST'))+$GLOBALS['t'];}
+          function offlineSleep($n){
+              global $t;$t+=$n;
+              if($t>=getenv('WHEN')&&file_exists('next')){
+                  rename('next','ready-writer-clock-last.json');
+                  if(getenv('FLAG')==='pin')file_put_contents('hook.php',' ',FILE_APPEND);
+                  if(getenv('FLAG')==='lock'){rename('ready-verifier-clock.lock','old');touch('ready-verifier-clock.lock');}
+              }
+          }
+          function offlineMonotonic(){return $GLOBALS['t']*(getenv('FLAG')==='stall'?100000000000:1000000000);}
+          """
+                  code=proto.replace(pin,sha).replace('/var/www/anytoour/data/hotel-price-monitor',tmp).replace('/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php',str(dest/'hook.php')).replace("'/usr/bin/php'","'"+php+"'")
+                  code=re.sub(r'\btime\(\)','offlineTime()',code).replace('hrtime(true)','offlineMonotonic()').replace('sleep(2)','offlineSleep(2)').replace("gmdate('c')","gmdate('c',offlineTime())")
+                  code=code.replace('declare(strict_types=1);','declare(strict_types=1);\n'+stub)
+                  assert '/var/www/' not in code
+                  prog=dest/'run.php'
+                  prog.write_text(code)
+                  env=dict(os.environ,FIRST=str(int(ref.timestamp())+offset),WHEN=str(when),FLAG=flag,ANYTOUR_MONITOR_COLLECTION_STARTED_AT='invalid',ANYTOUR_MONITOR_COLLECTOR_RUN_ID='invalid')
+                  p=subprocess.run([php,prog.name],cwd=tmp,capture_output=True,env=env,timeout=4)
+                  assert not p.stdout and not p.stderr,(name,p.stdout,p.stderr)
+                  assert p.returncode==(0 if expected in ('verified','publisher_busy','duplicate') else 2),(name,p.returncode)
+                  got=int((dest/'attempt').read_text()) if (dest/'attempt').exists() else 0
+                  assert got==attempts,(name,got,attempts)
+                  receipt=dest/'ready-verifier-clock-last.json'
+                  if flag=='held':lock.close()
+                  if expected in ('duplicate','abort'):
+                      assert not receipt.exists()
+                  else:
+                      assert receipt.stat().st_mode & 0o777 ==0o600
+                      raw=receipt.read_text()
+                      for item in ['1423599','5421798','6248111','hook_already_running']: assert item not in raw
+                      data=json.loads(raw)
+                      assert data['state']==expected and data.get('attempts',1)==attempts,(name,data)
+                      if expected=='verified':
+                          assert (data['verified_count'],data['primary_pending'],data['additional_pending'],data['checked'])==(3,1,2,5)
+                          if attempts==2:
+                              assert data['busy_recovered'] is True
+                              assert dt.datetime.fromisoformat(data['started_at'])>dt.datetime.fromisoformat(w['finished_at'])
+                              assert dt.datetime.fromisoformat(data['initial_started_at'])==ref
+                      if 'busy_wait_seconds' in data:assert 0<=data['busy_wait_seconds']<=150
+                  print('OK',name)
+          run('regular','verified',1,(v,))
+          run('overlap recorded 15:41:02 to 15:46:03','verified',2)
+          run('earlier finish','verified',2,when=10,w=dict(published,finished_at=stamp(10)))
+          run('late first attempt, reserve next writer',when=52,w=dict(published,finished_at=stamp(52)))
+          run('earlier slot not allowed',offset=-30)
+          run('writer on boundary',when=118,w=dict(published,finished_at=stamp(118)))
+          run('writer finishes after budget',when=160,w=dict(published,finished_at=stamp(160)))
+          run('stale writer',when=500)
+          run('other writer only',w=dict(published,started_at=stamp(2)))
+          run('unknown pin',w=dict(published,bundle='a'*64))
+          run('writer refused',w=dict(published,state='refused'))
+          run('writer incomplete',w=dict(published,state='published_report_incomplete'))
+          run('unsafe counters',w=dict(published,new_posts=1))
+          run('other roster',w=dict(published,scanned_pairs=220))
+          run('bad timestamp',w=dict(published,finished_at='next week'))
+          run('bad writer shape',w='invalid')
+          run('oversized',w='a'*8193)
+          for flag in ('mode','symlink','hardlink','stall'):run(flag,flag=flag)
+          for flag in ('pin','lock'):run(flag,'abort',flag=flag)
+          run('already running','duplicate',0,flag='held')
+          run('second also busy',attempts=2,cases=(b,b,v))
+          run('second fails','failed',2,(b,result(dict(busy,error='unexpected')),v))
+          for key,value in [('ok',True),('updates',[1]),('telegram_ads',{}),('telegram_verification',{}),('ready_verification_only',True),('channel_delivery',{}),('ready_receipt',{}),('error','unexpected'),('result_status','partial')]:
+              run('ineligible '+key,'failed',cases=(result(dict(busy,**{key:value})),v))
+          for key,value in [('site_writes',1),('updated_pairs',1),('mode','independent_ready_publication'),('native_receipt_read',True)]:
+              run('unsafe '+key,'invalid_result',cases=(result(dict(busy,**{key:value})),v))
+          for rc in (0,1,3,255):run('exit '+str(rc),'failed',cases=(result(busy,rc),v))
+          run('duplicate receipts','invalid_result',cases=((b[0]+b[0],2),v))
+          run('invalid result','invalid_result',cases=(('malformed',2),v))
+
+          run('invalid day',w=dict(published,started_at='2026-02-31T12:05:45+00:00'))
+          run('malformed receipt',w=dict(published,receipt='abc'))
+          run('old same second',w=dict(published,finished_at=stamp(0)))
+          run('outside writer slot',w=dict(published,started_at=stamp(-478)))
+          run('late writer start',w=dict(published,started_at=stamp(-60)))
+          run('future timestamp',when=2,w=dict(published,finished_at=stamp(120)))
+          run('too close to next writer',when=20,w=dict(published,finished_at=stamp(20)))
+          run('bad generation',w=dict(published,generation=''))
+          run('writer reports supplier',w=dict(published,supplier_calls=1))
+          run('malformed ads','invalid_result',1,(result(dict(ok,telegram_ads={'pending':-1}),0),))
+          run('malformed verifier','invalid_result',1,(result(dict(ok,telegram_verification={'verified':'x'}),0),))
+          run('timezone +03:00','verified',2,w=dict(published,**{k:dt.datetime.fromisoformat(published[k]).astimezone(dt.timezone(dt.timedelta(hours=3))).isoformat() for k in ['started_at','finished_at']}))
+          EXACT_FILE
+          echo 'b8148f9bb06a97ad8e25bfd556006dafbb78d0e63fdf9a7aba8554219e8739cf  test.py' | sha256sum -c -
+          python3 -IB test.py | tee result.txt
+          test "$(grep -c '^OK ' result.txt)" = 57
+          echo 'PRICE_CLOCK_TEST {"passed":57,"sha256":"6596f47f4652f988ff5b37690ea8582d537072b6696eac361786ecd85c85862f"}'
+      - name: Back up and replace the verifier clock only, then observe normal checks
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
+          <?php
+          declare(strict_types=1);
+          // No process invocation except read-only crontab -l and offline PHP lint.
+          const PREV='f652dffc75b2a75548c675d1e8814011c74a2dac63f0d2a067b5c172381dee49';
+          const NEXT='6596f47f4652f988ff5b37690ea8582d537072b6696eac361786ecd85c85862f';
+          const BUNDLE='22d2a8488456003e2912b912e7bf93ac23f74c72e26bcb99e19d9019e199943b';
+          const WRITER='728ff0758c47455ea94ff0bc4a430810c6473851d6e1fad94ada5b4e34f6b369';
+          const RELAY='a1b7038cf8a5c9e5b2e18db3502840a1e9fa41cf46b57993e800832772d08109';
+          const CRON='6cba0f16a9605cd8049beaf417779d7eb04b4a7c2e1af923d07ffc16d9573ec8';
+          const ROOT='/var/www/anytoour/data';
+          const HOME=ROOT.'/hotel-price-monitor';
+          const CLOCK=HOME.'/ready-verifier-clock.php';
+          const SAVE=HOME.'/before-verify-wait-'.NEXT;
+          const HOOK=ROOT.'/www/anytoour.ru/data/monitor-price-hook.php';
+          const WR=HOME.'/native-ready-writer';
+          const LOCK=HOME.'/ready-verifier-clock.lock';
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function regular(string $p):array{
+              clearstatcache(true,$p);$s=@lstat($p);
+              need(is_array($s)&&realpath($p)===$p&&($s['mode']&0170000)===0100000&&$s['nlink']===1,'file_identity');
+              return $s;
+          }
+          function identity(string $path,int $mode):array{
+              $s=regular($path);
+              need($s['uid']===fileowner(HOME)&&($s['mode']&07777)===$mode,'private_mode');
+              return $s;
+          }
+          function checkPins(string $pin):void{
+              clearstatcache(true);
+              need(realpath(HOME)===HOME&&is_dir(HOME)&&(fileperms(HOME)&07777)===0700,'home');
+              foreach([HOOK=>BUNDLE,WR.'/native_ready_writer.py'=>WRITER,WR.'/price_ready_relay.py'=>RELAY,CLOCK=>$pin] as $path=>$expected){
+                  $st=regular($path);need($st['size']<=2000000&&hash_file('sha256',$path)===$expected,'installed_pin');
+              }
+              identity(CLOCK,0700);regular(LOCK);regular(HOME.'/ready-writer-clock.lock');
+              $lines=[];exec('/usr/bin/env LC_ALL=C crontab -l 2>/dev/null',$lines,$rc);
+              need($rc===0&&count($lines)===24&&hash('sha256',implode("\n",$lines)."\n")===CRON
+                  &&in_array('4,9,14,19,24,29,34,39,44,49,54,59 * * * * /usr/bin/php '.CLOCK,$lines,true),'schedule');
+              need((int)ini_get('max_execution_time')===0&&PHP_INT_SIZE===8&&PHP_VERSION_ID>=80100,'php_cli');
+          }
+          function sample(string $role):array{
+              $p=HOME.'/ready-'.$role.'-clock-last.json';identity($p,0600);
+              $raw=file_get_contents($p,false,null,0,8193);need(is_string($raw)&&strlen($raw)<=8192,'heartbeat');
+              $x=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
+              need($x['schema']===1&&$x['bundle']===BUNDLE,'heartbeat_pin');
+              $a=(float)(new DateTimeImmutable($x['started_at']))->format('U.u');
+              $b=(float)(new DateTimeImmutable($x['finished_at']))->format('U.u');
+              need($a>0&&$b>=$a&&$b<=time()+1,'heartbeat_time');
+              $x['start']=$a;$x['end']=$b;
+              return $x;
+          }
+          function checked(array $x,array $keys):bool{
+              foreach($keys as $k)if(!is_int($x[$k]??null)||$x[$k]<0||$x[$k]>100000)return false;
+              return true;
+          }
+          function writerOK(array $x):bool{
+              if(($x['state']??null)!=='published'||$x['scanned_pairs']!==1043||!in_array($x['result_status'],['partial','completed'],true))return false;
+              foreach(['supplier_calls','new_posts','max_post_writes','site_writes'] as $k)if($x[$k]!==0)return false;
+              foreach(['receipt','generation','record_marks_sha256'] as $k)if(!is_string($x[$k]??null)||!preg_match('/\A[a-f0-9]{64}\z/D',$x[$k]))return false;
+              return checked($x,['offered','unread','held','primary_waiting','additional_waiting','telegram_new_pending']);
+          }
+          function verifierOK(array $x):bool{
+              if(($x['state']??null)!=='verified')return false;
+              foreach(['exit_code','supplier_calls','post_writes','site_writes'] as $k)if($x[$k]!==0)return false;
+              return checked($x,['verified_count','primary_pending','checked'])&&array_key_exists('additional_pending',$x)
+                  &&($x['additional_pending']===null||checked($x,['additional_pending']));
+          }
+          function originalState():array{
+              checkPins(PREV);
+              need(!file_exists(SAVE)&&!is_link(SAVE),'backup_exists');
+              $a=sample('writer');$b=sample('verifier');
+              need(writerOK($a)&&$a['end']>=time()-750,'writer_not_current');
+              need(verifierOK($b)&&$b['end']>=time()-750,'verifier_not_current');
+              return ['at'=>gmdate('c'),'ready'=>true,'active_clock'=>PREV,'candidate'=>NEXT,'cron_pinned'=>true,
+                  'writer_end'=>gmdate('c',(int)$a['end']),'verifier_end'=>gmdate('c',(int)$b['end']),
+                  'primary_pending'=>$b['primary_pending'],'additional_pending'=>$b['additional_pending'],'new_posts'=>$a['new_posts']];
+          }
+          function failClosed(Throwable $e):void{
+              $reason=$e instanceof RuntimeException && preg_match('/\A[a-z_]{1,48}\z/D',$e->getMessage())?$e->getMessage():'invalid_state';
+              echo "PRICE_CLOCK_STOP ".$reason.PHP_EOL;exit(2);
+          }
+          umask(0077);
+          set_error_handler(static function(int $n,string $m){if((error_reporting()&$n)!==0)throw new RuntimeException('system_error');return true;});
+          function backupOK():void{
+              clearstatcache(true);
+              need(realpath(SAVE)===SAVE&&is_dir(SAVE)&&fileowner(SAVE)===fileowner(HOME)&&(fileperms(SAVE)&07777)===0700,'backup_dir');
+              identity(SAVE.'/clock.php',0600);
+              need(hash_file('sha256',SAVE.'/clock.php')===PREV,'backup_pin');
+          }
+          function storeClock(string $p,string $bytes,string $expected,int $mode):void{
+              need(hash('sha256',$bytes)===$expected,'unexpected_payload');
+              $f=fopen($p,'xb');need(is_resource($f),'new_file');
+              try{
+                  need(fwrite($f,$bytes)===strlen($bytes)&&fflush($f)&&chmod($p,$mode)&&fsync($f),'write');
+              }finally{fclose($f);}
+              identity($p,$mode);
+              need(hash_file('sha256',$p)===$expected,'stage_pin');
+          }
+          function stageClock(string $raw,string $hash):string{
+              $p=HOME.'/.verify-clock-'.bin2hex(random_bytes(16));
+              storeClock($p,$raw,$hash,0700);
+              $lines=[];exec('/usr/bin/php -n -l '.escapeshellarg($p).' 2>/dev/null',$lines,$rc);
+              need($rc===0,'syntax');return $p;
+          }
+          function installClock(string $raw):int{
+              $when=strtotime('2026-12-29T16:06:28+00:00');
+              need($when>0&&time()>=$when&&time()-$when<=1200,'expired');
+              need(hash('sha256',$raw)===NEXT&&substr_count($raw,BUNDLE)===1,'source');
+              originalState();
+              // Yield to the scheduled verifier near its minute boundary, before taking any lock.
+              $phase=(time()+60)%300;
+              if($phase>=290||$phase<=5)sleep($phase>=290?307-$phase:7-$phase);
+              $s=regular(LOCK);$l=fopen(LOCK,'rb');
+              need(is_resource($l)&&flock($l,LOCK_EX|LOCK_NB),'clock_busy');
+              $stage=null;$active=false;
+              try{
+                  $a=fstat($l);$b=regular(LOCK);
+                  need($a['ino']===$b['ino']&&$s['ino']===$a['ino']&&$a['dev']===$b['dev'],'lock_changed');
+                  originalState();
+                  $old=identity(CLOCK,0700);
+                  $bytes=file_get_contents(CLOCK);
+                  need(hash('sha256',$bytes)===PREV,'clock_drift');
+                  need(mkdir(SAVE,0700),'backup_create');
+                  storeClock(SAVE.'/clock.php',$bytes,PREV,0600);backupOK();
+                  $stage=stageClock($raw,NEXT);
+                  checkPins(PREV);
+                  $last=identity(CLOCK,0700);
+                  need($last['ino']===$old['ino']&&$last['dev']===$old['dev']&&regular(LOCK)['ino']===$a['ino'],'clock_drift');
+                  need(rename($stage,CLOCK),'install_failed');$active=true;$stage=null;
+                  checkPins(NEXT);backupOK();
+                  return time();
+              }catch(Throwable $e){
+                  if($active){
+                      backupOK();
+                      $stage=stageClock(file_get_contents(SAVE.'/clock.php'),PREV);
+                      identity(CLOCK,0700);
+                      need(hash_file('sha256',CLOCK)===NEXT&&regular(LOCK)['ino']===$a['ino'],'rollback_drift');
+                      need(rename($stage,CLOCK),'rollback_refused');$stage=null;
+                      need(hash_file('sha256',CLOCK)===PREV,'rollback_pin');
+                      echo "PRICE_CLOCK_ROLLED_BACK ".PREV.PHP_EOL;
+                  }
+                  throw $e;
+              }finally{
+                  if(is_string($stage)&&is_file($stage)&&!is_link($stage)&&in_array(hash_file('sha256',$stage),[PREV,NEXT],true))unlink($stage);
+                  flock($l,LOCK_UN);fclose($l);
+              }
+          }
+          try{
+              $cutoff=installClock(base64_decode('PD9waHAKZGVjbGFyZShzdHJpY3RfdHlwZXM9MSk7Ci8vIFNlcnZlci1uYXRpdmUgdmVyaWZpZXI7IG5vIHdyaXRlciBhcmd1bWVudHMgb3IgR2l0SHViIGNyZWRlbnRpYWxzLgpmdW5jdGlvbiByZWFkeVZlcmlmeVJlY2VpcHQoc3RyaW5nICRzdGRvdXQsaW50ICRleGl0LHN0cmluZyAkc3RhcnQsc3RyaW5nICRmaW5pc2gsc3RyaW5nICRwaW4pOmFycmF5IHsKICAgICRwcmVmaXg9J01PTklUT1JfUE9TVF9GRUVEX1JFU1VMVD0nOyRsaW5lcz1hcnJheV92YWx1ZXMoYXJyYXlfZmlsdGVyKGV4cGxvZGUoIlxuIiwkc3Rkb3V0KSxzdGF0aWMgZm4oJGwpPT5zdHJfc3RhcnRzX3dpdGgoJGwsJHByZWZpeCkpKTsKICAgICRvdXQ9WydzY2hlbWEnPT4xLCdzdGFydGVkX2F0Jz0+JHN0YXJ0LCdmaW5pc2hlZF9hdCc9PiRmaW5pc2gsJ2J1bmRsZSc9PiRwaW4sJ2V4aXRfY29kZSc9PiRleGl0LCdzdGF0ZSc9PidpbnZhbGlkX3Jlc3VsdCcsJ3N1cHBsaWVyX2NhbGxzJz0+MCwncG9zdF93cml0ZXMnPT4wLCdzaXRlX3dyaXRlcyc9PjBdOwogICAgaWYoY291bnQoJGxpbmVzKSE9PTEpcmV0dXJuICRvdXQ7CiAgICB0cnl7JHg9anNvbl9kZWNvZGUoc3Vic3RyKCRsaW5lc1swXSxzdHJsZW4oJHByZWZpeCkpLHRydWUsNjQsSlNPTl9USFJPV19PTl9FUlJPUik7fWNhdGNoKFRocm93YWJsZSl7cmV0dXJuICRvdXQ7fQogICAgaWYoIWlzX2FycmF5KCR4KXx8KCR4Wydtb2RlJ10/P251bGwpIT09J3RlbGVncmFtX3JlYWR5X3ZlcmlmaWNhdGlvbid8fCgkeFsnbmF0aXZlX3JlY2VpcHRfcmVhZCddPz9udWxsKSE9PWZhbHNlfHwoJHhbJ3N1cHBsaWVyX2NhbGxzJ10/P251bGwpIT09MHx8KCR4WyduZXdfcG9zdHMnXT8/bnVsbCkhPT0wfHwoJHhbJ3NpdGVfd3JpdGVzJ10/P251bGwpIT09MHx8KCR4Wyd1cGRhdGVkX3BhaXJzJ10/P251bGwpIT09MHx8KCR4WydzY2FubmVkX3BhaXJzJ10/P251bGwpIT09MClyZXR1cm4gJG91dDsKICAgIGlmKCgkeFsnb2snXT8/bnVsbCkhPT10cnVlfHwkZXhpdCE9PTB8fGFycmF5X2tleV9leGlzdHMoJ2Vycm9yJywkeCkpewogICAgICAgIC8vIE9ubHkgdGhlIHByZS1qb3VybmFsIHJlZnVzYWwgY2FuIGJlIHJlcGVhdGVkLiBBIHBhcnRpYWwgdmVyaWZpZXIgbWF5IGhhdmUgd3JpdHRlbiBldmlkZW5jZS4KICAgICAgICAkYnVzeT0kZXhpdD09PTImJigkeFsnb2snXT8/bnVsbCk9PT1mYWxzZSYmKCR4WydlcnJvciddPz9udWxsKT09PSdob29rX2FscmVhZHlfcnVubmluZycKICAgICAgICAgICAgJiYoJHhbJ3Jlc3VsdF9zdGF0dXMnXT8/bnVsbCk9PT0nYmxvY2tlZCcmJigkeFsndXBkYXRlcyddPz9udWxsKT09PVtdJiYoJHhbJ3ZlcmlmaWVkX2lkcyddPz9udWxsKT09PVtdCiAgICAgICAgICAgICYmIWFycmF5X2ludGVyc2VjdChbJ3JlYWR5X3ZlcmlmaWNhdGlvbl9vbmx5JywndGVsZWdyYW1fdmVyaWZpY2F0aW9uJywndGVsZWdyYW1fYWRzJywnY2hhbm5lbF9kZWxpdmVyeScsJ3JlYWR5X3JlY2VpcHQnXSxhcnJheV9rZXlzKCR4KSk7CiAgICAgICAgJG91dFsnc3RhdGUnXT0kYnVzeT8ncHVibGlzaGVyX2J1c3knOidmYWlsZWQnO3JldHVybiAkb3V0OwogICAgfQogICAgaWYoKCR4WydyZWFkeV92ZXJpZmljYXRpb25fb25seSddPz9udWxsKSE9PXRydWUpcmV0dXJuICRvdXQ7CiAgICAkdj0keFsndGVsZWdyYW1fdmVyaWZpY2F0aW9uJ10/P1tdOyRhPSR4Wyd0ZWxlZ3JhbV9hZHMnXT8/W107CiAgICBpZighaXNfYXJyYXkoJHYpfHwhaXNfYXJyYXkoJGEpfHwhaXNfYXJyYXkoJHZbJ3ZlcmlmaWVkJ10/P1tdKXx8IWlzX2FycmF5KCRhWydjb25maXJtZWQnXT8/W10pCiAgICAgICAgfHwoYXJyYXlfa2V5X2V4aXN0cygncGVuZGluZycsJGEpJiYoIWlzX2ludCgkYVsncGVuZGluZyddKXx8JGFbJ3BlbmRpbmcnXTwwKSkpcmV0dXJuICRvdXQ7CiAgICAkaWRzPWFycmF5X3VuaXF1ZShhcnJheV9tZXJnZShhcnJheV9rZXlzKCR2Wyd2ZXJpZmllZCddPz9bXSksJGFbJ2NvbmZpcm1lZCddPz9bXSkpOwogICAgaWYoYXJyYXlfZmlsdGVyKCRpZHMsc3RhdGljIGZuKCRpZCk9PiFpc19pbnQoJGlkKXx8JGlkPDEpfHwhaXNfaW50KCR2WydwZW5kaW5nJ10/P251bGwpfHwkdlsncGVuZGluZyddPDB8fCFpc19pbnQoJHZbJ2NoZWNrZWQnXT8/bnVsbCl8fCR2WydjaGVja2VkJ108MClyZXR1cm4gJG91dDsKICAgICRvdXRbJ3N0YXRlJ109J3ZlcmlmaWVkJzskb3V0Wyd2ZXJpZmllZF9jb3VudCddPWNvdW50KCRpZHMpOyRvdXRbJ3ByaW1hcnlfcGVuZGluZyddPSR2WydwZW5kaW5nJ107JG91dFsnYWRkaXRpb25hbF9wZW5kaW5nJ109JGFbJ3BlbmRpbmcnXT8/bnVsbDskb3V0WydjaGVja2VkJ109JHZbJ2NoZWNrZWQnXTtyZXR1cm4gJG91dDsKfQovLyBUaGUgbmF0aXZlIHdyaXRlciByZXBsYWNlcyBpdHMgcHJpdmF0ZSBoZWFydGJlYXQgb25seSBhZnRlciB0aGUgam91cm5hbCBpcyByZWxlYXNlZC4KLy8gUmVhZCB0aGF0IHNpZ25hbCB3aXRob3V0IHRvdWNoaW5nIHRoZSB3cml0ZXIgbG9jaywgam91cm5hbCwgb3IgYW55IGV4dGVybmFsIHNlcnZpY2UuCmZ1bmN0aW9uIHJlYWR5V3JpdGVyRmluaXNoZWQoc3RyaW5nICRwYXRoLHN0cmluZyAkcGluLGludCAkZmlyc3QpOj9pbnQgewogICAgY2xlYXJzdGF0Y2FjaGUodHJ1ZSwkcGF0aCk7JHM9QGxzdGF0KCRwYXRoKTsKICAgIGlmKCEkc3x8KCRzWydtb2RlJ10mMDE3Nzc3NykhPT0wMTAwNjAwfHwkc1sndWlkJ10hPT1maWxlb3duZXIoX19GSUxFX18pfHwkc1snbmxpbmsnXSE9PTEKICAgICAgICB8fCRzWydzaXplJ10+ODE5Mnx8cmVhbHBhdGgoJHBhdGgpIT09JHBhdGgpcmV0dXJuIG51bGw7CiAgICAkcmF3PUBmaWxlX2dldF9jb250ZW50cygkcGF0aCxmYWxzZSxudWxsLDAsODE5Myk7CiAgICBjbGVhcnN0YXRjYWNoZSh0cnVlLCRwYXRoKTskYWZ0ZXI9QGxzdGF0KCRwYXRoKTsKICAgIGlmKCFpc19zdHJpbmcoJHJhdyl8fHN0cmxlbigkcmF3KSE9PSRzWydzaXplJ118fCEkYWZ0ZXJ8fCRzWydkZXYnXSE9PSRhZnRlclsnZGV2J118fCRzWydpbm8nXSE9PSRhZnRlclsnaW5vJ10pcmV0dXJuIG51bGw7CiAgICAkdz1qc29uX2RlY29kZSgkcmF3LHRydWUsMTYpOwogICAgaWYoKCR3WydzY2hlbWEnXT8/bnVsbCkhPT0xfHwoJHdbJ2J1bmRsZSddPz9udWxsKSE9PSRwaW58fCgkd1snc3RhdGUnXT8/bnVsbCkhPT0ncHVibGlzaGVkJwogICAgICAgIHx8KCR3WydzY2FubmVkX3BhaXJzJ10/P251bGwpIT09MTA0M3x8IWluX2FycmF5KCR3WydyZXN1bHRfc3RhdHVzJ10/P251bGwsWydwYXJ0aWFsJywnY29tcGxldGVkJ10sdHJ1ZSkpcmV0dXJuIG51bGw7CiAgICBmb3JlYWNoKFsnbmV3X3Bvc3RzJywnc3VwcGxpZXJfY2FsbHMnLCdtYXhfcG9zdF93cml0ZXMnLCdzaXRlX3dyaXRlcyddIGFzICRrKWlmKCgkd1ska10/P251bGwpIT09MClyZXR1cm4gbnVsbDsKICAgIGZvcmVhY2goWydyZWNlaXB0JywnZ2VuZXJhdGlvbicsJ3JlY29yZF9tYXJrc19zaGEyNTYnXSBhcyAkaykKICAgICAgICBpZighaXNfc3RyaW5nKCR3WyRrXT8/bnVsbCl8fCFwcmVnX21hdGNoKCcvXEFbYS1mMC05XXs2NH1cei9EJywkd1ska10pKXJldHVybiBudWxsOwogICAgZm9yZWFjaChbJ3N0YXJ0ZWRfYXQnLCdmaW5pc2hlZF9hdCddIGFzICRrKXsKICAgICAgICAkdj0kd1ska10/P251bGw7CiAgICAgICAgaWYoIWlzX3N0cmluZygkdil8fCFwcmVnX21hdGNoKCcvXEEyMFxkXGQtXGRcZC1cZFxkVFxkXGQ6XGRcZDpcZFxkKD86XC5cZHsxLDZ9KT9bKy1dXGRcZDpcZFxkXHovRCcsJHYpKXJldHVybiBudWxsOwogICAgICAgIHRyeXskdD1uZXcgRGF0ZVRpbWVJbW11dGFibGUoJHYpO31jYXRjaChUaHJvd2FibGUpe3JldHVybiBudWxsO30KICAgICAgICBpZihEYXRlVGltZUltbXV0YWJsZTo6Z2V0TGFzdEVycm9ycygpKXJldHVybiBudWxsOwogICAgICAgICR0c1ska109JHQtPmdldFRpbWVzdGFtcCgpOwogICAgfQogICAgJHNsb3Q9aW50ZGl2KCRmaXJzdC02MCwzMDApKjMwMCs2MDsKICAgIGlmKCR0c1snc3RhcnRlZF9hdCddPCRzbG90fHwkdHNbJ3N0YXJ0ZWRfYXQnXT49JHNsb3QrNjApcmV0dXJuIG51bGw7CiAgICByZXR1cm4gJHRzWydzdGFydGVkX2F0J108JGZpcnN0JiYkdHNbJ2ZpbmlzaGVkX2F0J10+JGZpcnN0PyR0c1snZmluaXNoZWRfYXQnXTpudWxsOwp9CmZ1bmN0aW9uIHJlYWR5V2FpdEZvclB1Ymxpc2hlcihzdHJpbmcgJGRpcixzdHJpbmcgJHBpbixpbnQgJGZpcnN0KTpib29sIHsKICAgIC8vIE5hdGl2ZSBjbG9jayBzbG90czogd3JpdGVyIGF0IDAxLzA2Ly4uLjsgdmVyaWZpZXIgYXQgMDQvMDkvLi4uIFVUQy4KICAgICRzbG90PWludGRpdigkZmlyc3QtNjAsMzAwKSozMDArNjA7CiAgICBpZigkZmlyc3Q8JHNsb3QrMTgwfHwkZmlyc3Q+PSRzbG90KzI0MClyZXR1cm4gZmFsc2U7CiAgICAkbGltaXQ9aHJ0aW1lKHRydWUpKzE1MDAwMDAwMDAwMDsKICAgIHdoaWxlKGhydGltZSh0cnVlKTwkbGltaXQpewogICAgICAgIHNsZWVwKDIpOwogICAgICAgICRkb25lPXJlYWR5V3JpdGVyRmluaXNoZWQoJGRpci4nL3JlYWR5LXdyaXRlci1jbG9jay1sYXN0Lmpzb24nLCRwaW4sJGZpcnN0KTsKICAgICAgICAkbm93PXRpbWUoKTsKICAgICAgICBpZigkbm93PCRmaXJzdHx8JG5vdy0kZmlyc3Q+PTE1MHx8aHJ0aW1lKHRydWUpPj0kbGltaXQpcmV0dXJuIGZhbHNlOwogICAgICAgIGlmKCRkb25lPT09bnVsbCljb250aW51ZTsKICAgICAgICBpZigkZG9uZT4kbm93KXJldHVybiBmYWxzZTsKICAgICAgICBpZigkZG9uZT09PSRub3cpY29udGludWU7CiAgICAgICAgLy8gUmVzZXJ2ZSBhdCBsZWFzdCAxMDAgcyBmb3IgdGhlIG5leHQgd3JpdGVyLiBJZiB0aGUgcHJlY2VkaW5nIGN5Y2xlIHNwYW5uZWQKICAgICAgICAvLyB0aGUgbmV4dCBzbG90LCBnaXZlIHRoZSB3cml0ZXIgY2xvY2sgaXRzIGZpcnN0IDYgcyB1bmRpc3R1cmJlZC4KICAgICAgICBpZigkZG9uZTwkc2xvdCszMDIpcmV0dXJuICRub3c8PSRzbG90KzIwMDsKICAgICAgICBpZigkbm93Pj0kc2xvdCszMDYpcmV0dXJuIHRydWU7CiAgICB9CiAgICByZXR1cm4gZmFsc2U7Cn0KZnVuY3Rpb24gcmVhZHlWZXJpZnlDbG9jayhzdHJpbmcgJHBpbik6aW50IHsKICAgICRkaXI9Jy92YXIvd3d3L2FueXRvb3VyL2RhdGEvaG90ZWwtcHJpY2UtbW9uaXRvcic7JGhvb2s9Jy92YXIvd3d3L2FueXRvb3VyL2RhdGEvd3d3L2FueXRvb3VyLnJ1L2RhdGEvbW9uaXRvci1wcmljZS1ob29rLnBocCc7CiAgICBpZihyZWFscGF0aCgkZGlyKSE9PSRkaXJ8fHJlYWxwYXRoKCRob29rKSE9PSRob29rfHxpc19saW5rKCRob29rKXx8IWlzX2ZpbGUoJGhvb2spfHxoYXNoX2ZpbGUoJ3NoYTI1NicsJGhvb2spIT09JHBpbilyZXR1cm4gMjsKICAgIHVtYXNrKDAwNzcpOyRsb2NrcGF0aD0kZGlyLicvcmVhZHktdmVyaWZpZXItY2xvY2subG9jayc7aWYoaXNfbGluaygkbG9ja3BhdGgpKXJldHVybiAyOyRsb2NrPWZvcGVuKCRsb2NrcGF0aCwnYytiJyk7aWYoIWlzX3Jlc291cmNlKCRsb2NrKSlyZXR1cm4gMjsKICAgIHRyeXtpZighZmxvY2soJGxvY2ssTE9DS19FWHxMT0NLX05CKSlyZXR1cm4gMDskbHM9bHN0YXQoJGxvY2twYXRoKTskZnM9ZnN0YXQoJGxvY2spO2lmKCFpc19hcnJheSgkbHMpfHwkbHNbJ2lubyddIT09JGZzWydpbm8nXXx8JGxzWydkZXYnXSE9PSRmc1snZGV2J10pcmV0dXJuIDI7CiAgICAgICAgJGZpcnN0PXRpbWUoKTskd2FpdD0wOwogICAgICAgIGZvcigkYXR0ZW1wdD0xOyRhdHRlbXB0PD0yOyRhdHRlbXB0KyspewogICAgICAgICAgICBpZigkYXR0ZW1wdD09PTIpewogICAgICAgICAgICAgICAgY2xlYXJzdGF0Y2FjaGUodHJ1ZSk7JGxzPUBsc3RhdCgkbG9ja3BhdGgpOwogICAgICAgICAgICAgICAgaWYoISRsc3x8JGxzWydpbm8nXSE9PSRmc1snaW5vJ118fCRsc1snZGV2J10hPT0kZnNbJ2RldiddfHxyZWFscGF0aCgkbG9ja3BhdGgpIT09JGxvY2twYXRoCiAgICAgICAgICAgICAgICAgICAgfHxyZWFscGF0aCgkaG9vaykhPT0kaG9va3x8IWlzX2ZpbGUoJGhvb2spfHxoYXNoX2ZpbGUoJ3NoYTI1NicsJGhvb2spIT09JHBpbilyZXR1cm4gMjsKICAgICAgICAgICAgICAgICRub3c9dGltZSgpOyRzbG90PWludGRpdigkZmlyc3QtNjAsMzAwKSozMDArNjA7CiAgICAgICAgICAgICAgICAkZG9uZT1yZWFkeVdyaXRlckZpbmlzaGVkKCRkaXIuJy9yZWFkeS13cml0ZXItY2xvY2stbGFzdC5qc29uJywkcGluLCRmaXJzdCk7CiAgICAgICAgICAgICAgICBpZigkbm93PCRmaXJzdHx8JG5vdy0kZmlyc3Q+PTE1MHx8JGRvbmU9PT1udWxsfHwkZG9uZT49JG5vdwogICAgICAgICAgICAgICAgICAgIHx8KCRkb25lPCRzbG90KzMwMj8kbm93PiRzbG90KzIwMDokbm93PCRzbG90KzMwNikpewogICAgICAgICAgICAgICAgICAgICRhdHRlbXB0PTE7YnJlYWs7CiAgICAgICAgICAgICAgICB9CiAgICAgICAgICAgIH0KICAgICAgICAgICAgJHN0YXJ0PWdtZGF0ZSgnYycpOyRvdXRwdXQ9dG1wZmlsZSgpO2lmKCFpc19yZXNvdXJjZSgkb3V0cHV0KSlyZXR1cm4gMjsKICAgICAgICAgICAgJGQ9WzA9PlsnZmlsZScsJy9kZXYvbnVsbCcsJ3InXSwxPT4kb3V0cHV0LDI9PlsnZmlsZScsJy9kZXYvbnVsbCcsJ2EnXV07CiAgICAgICAgICAgICRwPXByb2Nfb3BlbihbJy91c3IvYmluL2VudicsJy11JywnQU5ZVE9VUl9NT05JVE9SX0NPTExFQ1RJT05fU1RBUlRFRF9BVCcsJy11JywnQU5ZVE9VUl9NT05JVE9SX0NPTExFQ1RPUl9SVU5fSUQnLCcvdXNyL2Jpbi9waHAnLCRob29rLCctLXZlcmlmeS1yZWFkeSddLCRkLCRwaXBlcyk7CiAgICAgICAgICAgIGlmKCFpc19yZXNvdXJjZSgkcCkpe2ZjbG9zZSgkb3V0cHV0KTtyZXR1cm4gMjt9JGNvZGU9cHJvY19jbG9zZSgkcCk7cmV3aW5kKCRvdXRwdXQpOyRzdGRvdXQ9c3RyZWFtX2dldF9jb250ZW50cygkb3V0cHV0LDIwOTcxNTMpO2ZjbG9zZSgkb3V0cHV0KTsKICAgICAgICAgICAgJHJlc3VsdD1yZWFkeVZlcmlmeVJlY2VpcHQoaXNfc3RyaW5nKCRzdGRvdXQpJiZzdHJsZW4oJHN0ZG91dCk8PTIwOTcxNTI/JHN0ZG91dDonJywkY29kZSwkc3RhcnQsZ21kYXRlKCdjJyksJHBpbik7CiAgICAgICAgICAgIGlmKCRhdHRlbXB0IT09MXx8JHJlc3VsdFsnc3RhdGUnXSE9PSdwdWJsaXNoZXJfYnVzeScpYnJlYWs7CiAgICAgICAgICAgICRyZXRyeT1yZWFkeVdhaXRGb3JQdWJsaXNoZXIoJGRpciwkcGluLCRmaXJzdCk7JHdhaXQ9dGltZSgpLSRmaXJzdDtpZighJHJldHJ5KWJyZWFrOwogICAgICAgIH0KICAgICAgICBpZigkYXR0ZW1wdD09PTJ8fCRyZXN1bHRbJ3N0YXRlJ109PT0ncHVibGlzaGVyX2J1c3knKXsKICAgICAgICAgICAgJHJlc3VsdFsnZmluaXNoZWRfYXQnXT1nbWRhdGUoJ2MnKTsKICAgICAgICAgICAgJHJlc3VsdFsnaW5pdGlhbF9zdGFydGVkX2F0J109Z21kYXRlKCdjJywkZmlyc3QpOyRyZXN1bHRbJ2F0dGVtcHRzJ109JGF0dGVtcHQ7CiAgICAgICAgICAgICRyZXN1bHRbJ2J1c3lfd2FpdF9zZWNvbmRzJ109JHdhaXQ7JHJlc3VsdFsnYnVzeV9yZWNvdmVyZWQnXT0kcmVzdWx0WydzdGF0ZSddPT09J3ZlcmlmaWVkJzsKICAgICAgICB9CiAgICAgICAgJHJhdz1qc29uX2VuY29kZSgkcmVzdWx0LEpTT05fVEhST1dfT05fRVJST1J8SlNPTl9VTkVTQ0FQRURfU0xBU0hFUykuIlxuIjskZHN0PSRkaXIuJy9yZWFkeS12ZXJpZmllci1jbG9jay1sYXN0Lmpzb24nOwogICAgICAgIGlmKGlzX2xpbmsoJGRzdCkpcmV0dXJuIDI7JHRtcD10ZW1wbmFtKCRkaXIsJy5yZWFkeS12ZXJpZnktJyk7aWYoIWlzX3N0cmluZygkdG1wKXx8ZGlybmFtZSgkdG1wKSE9PSRkaXIpcmV0dXJuIDI7CiAgICAgICAgdHJ5e2lmKGZpbGVfcHV0X2NvbnRlbnRzKCR0bXAsJHJhdykhPT1zdHJsZW4oJHJhdyl8fCFjaG1vZCgkdG1wLDA2MDApfHwhcmVuYW1lKCR0bXAsJGRzdCkpcmV0dXJuIDI7fWZpbmFsbHl7aWYoaXNfZmlsZSgkdG1wKSl1bmxpbmsoJHRtcCk7fQogICAgICAgIHJldHVybiBpbl9hcnJheSgkcmVzdWx0WydzdGF0ZSddLFsndmVyaWZpZWQnLCdwdWJsaXNoZXJfYnVzeSddLHRydWUpPzA6MjsKICAgIH1maW5hbGx5e2Zsb2NrKCRsb2NrLExPQ0tfVU4pO2ZjbG9zZSgkbG9jayk7fQp9CmlmKHJlYWxwYXRoKCRfU0VSVkVSWydTQ1JJUFRfRklMRU5BTUUnXT8/JycpPT09X19GSUxFX18pe2V4aXQocmVhZHlWZXJpZnlDbG9jaygnMjJkMmE4NDg4NDU2MDAzZTI5MTJiOTEyZTdiZjkzYWMyM2Y3NGM3MmUyNmJjYjk5ZTE5ZDkwMTllMTk5OTQzYicpKTt9Cg==',true));
+              echo 'PRICE_CLOCK_INSTALLED '.json_encode(['at'=>gmdate('c',$cutoff),'installed'=>true,'candidate'=>NEXT,'backup'=>PREV,
+                  'cron_unchanged'=>true,'post_writes'=>0,'manual_invocations'=>0,'journal_reads'=>0],JSON_THROW_ON_ERROR).PHP_EOL;
+              flush();
+          }catch(Throwable $e){failClosed($e);}
+          // Read only the current authenticated cache. The append-only journal is stat'ed, never opened.
+          function snapshotCounts():?array{
+              $j=ROOT.'/channel-post-operations/monitor-price-after-collection-v1.jsonl';
+              $c=$j.'.prepared-v1.json';
+              $a=regular($j);$s=regular($c);need($s['size']<=16000000,'cache_size');
+              $raw=file_get_contents($c,false,null,0,16000001);
+              $t=regular($c);$b=regular($j);
+              if($a['ino']!==$b['ino']||$s['ino']!==$t['ino']||$a['size']!==$b['size'])return null;
+              need(strlen($raw)===$s['size']&&substr($raw,64,1)==="\n"&&hash('sha256',substr($raw,65))===substr($raw,0,64),'cache_integrity');
+              $x=json_decode(substr($raw,65),true,128,JSON_THROW_ON_ERROR);
+              $u=$x['cursor'];$tail=$u['last'];
+              need($x['schema']===2&&$x['bundle_sha256']===BUNDLE&&$u['trailingBlankLines']===0&&is_array($tail)
+                  &&is_array($tail['telegram_ads']??null)&&is_array($tail['telegram_pending']??[])&&is_array($tail['telegram_ads']['pending']??[]),'cache_shape');
+              if($u['bytes']!==$b['size'])return null;
+              return ['primary_pending'=>count($tail['telegram_pending']??[]),'additional_pending'=>count($tail['telegram_ads']['pending']??[])];
+          }
+          try{
+              checkPins(NEXT);backupOK();
+              $limit=hrtime(true)+650000000000;
+              $matched=null;$seen=[];$last=null;
+              do{
+                  $w=sample('writer');$v=sample('verifier');
+                  if(writerOK($w)&&$w['end']>$cutoff)$seen[$w['finished_at']]=$w;
+                  if(verifierOK($v)&&$v['start']>$cutoff){
+                      foreach($seen as $x)if($x['end']<=$v['start'])$matched=$x;
+                      if($matched!==null){
+                          $counts=snapshotCounts();
+                          if($counts!==null){
+                              $last=[$matched,$v,$counts];
+                              if(array_sum($counts)===0)break;
+                          }
+                      }
+                  }
+                  sleep(7);
+              }while(hrtime(true)<$limit);
+              checkPins(NEXT);backupOK();
+              need($last!==null,'no_matching_cycle');
+              [$a,$b,$q]=$last;
+              need($b['start']>=$a['end']&&$b['start']>$cutoff,'clock_order');
+              $attempts=$b['attempts']??1;
+              need(in_array($attempts,[1,2],true),'unexpected_retry_count');
+              $out=['at'=>gmdate('c'),'candidate'=>NEXT,'backup_verified'=>true,'cron_unchanged'=>true,
+                  'writer_started'=>gmdate('c',(int)$a['start']),'writer_ended'=>gmdate('c',(int)$a['end']),
+                  'verifier_started'=>gmdate('c',(int)$b['start']),'verifier_ended'=>gmdate('c',(int)$b['end']),
+                  'active_writer'=>true,'active_verifier'=>true,'verified_count'=>$b['verified_count'],
+                  'attempts'=>$attempts,'busy_recovered'=>($b['busy_recovered']??false)===true,
+                  'wait_seconds'=>is_int($b['busy_wait_seconds']??null)?$b['busy_wait_seconds']:0,'unread'=>$a['unread'],
+                  'new_posts'=>$a['new_posts'],'verifier_post_writes'=>$b['post_writes'],'supplier_calls'=>$a['supplier_calls']]+$q;
+              echo 'PRICE_CLOCK_VERIFIED '.json_encode($out,JSON_THROW_ON_ERROR).PHP_EOL;
+          }catch(Throwable $e){failClosed($e);}
+          PHP
