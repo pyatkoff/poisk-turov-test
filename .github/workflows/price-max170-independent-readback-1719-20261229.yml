@@ -1,0 +1,163 @@
+name: PRICE 2331 verified backup and independent READY readback, read only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-max170-independent-readback-1719-20261229.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e6a6f15c64530c6b58d78630fa3cab9a7a26056c'
+    runs-on: ubuntu-latest
+    timeout-minutes: 11
+    steps:
+      - name: Verify private backup, then match the installed writer and verifier heartbeats
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          timeout -k 3s 640s ssh -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
+          <?php
+          declare(strict_types=1);
+          // No producer, DB, journal or provider access. Never print raw receipts.
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function sha(mixed $v):bool{return is_string($v)&&preg_match('/\A[a-f0-9]{64}\z/D',$v)===1;}
+          function bytesOf(string $p,int $max,?int $private=null):string{
+              clearstatcache(true,$p);$s=lstat($p);
+              need(is_array($s)&&realpath($p)===$p&&($s['mode']&0170000)===0100000&&!is_link($p)&&$s['size']>0&&$s['size']<=$max,'file_identity');
+              if($private!==null)need(($s['mode']&0777)===0600&&$s['uid']===$private&&$s['nlink']===1,'backup_mode');
+              $f=fopen($p,'rb');need(is_resource($f),'file_open');
+              try{
+                  $a=fstat($f);need(is_array($a)&&$a['dev']===$s['dev']&&$a['ino']===$s['ino']&&$a['size']===$s['size'],'read_drift');
+                  $raw=stream_get_contents($f,$max+1);need(is_string($raw)&&strlen($raw)===$s['size'],'read_drift');return $raw;
+              }finally{fclose($f);}
+          }
+          function checkPins(array $paths,array $new,string $backup,array $old):void{
+              foreach($new as $k=>$h)need(hash('sha256',bytesOf($paths[$k],2000000))===$h,'installed_pin');
+              clearstatcache(true,$backup);$d=lstat($backup);
+              need(is_array($d)&&is_dir($backup)&&!is_link($backup)&&realpath($backup)===$backup&&($d['mode']&0777)===0700,'backup_dir');
+              foreach($old as $k=>$h)need(hash('sha256',bytesOf($backup.'/'.$k,2000000,$d['uid']))===$h,'backup_pin');
+              $raw=bytesOf($backup.'/cursor',16000000,$d['uid']);
+              need(substr($raw,64,1)==="\n"&&hash('sha256',substr($raw,65))===substr($raw,0,64),'cursor_integrity');
+              $x=json_decode(substr($raw,65),true,128,JSON_THROW_ON_ERROR);
+              $c=$x['cursor']??null;
+              need(($x['schema']??null)===2&&($x['bundle_sha256']??null)===$old['hook']&&sha($x['pin']??null)
+                  &&is_array($c)&&is_int($c['bytes']??null)&&$c['bytes']>0&&is_int($c['lines']??null)&&$c['lines']>0
+                  &&($c['trailingBlankLines']??null)===0&&($c['last']['ready_cycle']['verify_bundle']??null)===$old['hook']
+                  &&is_string($x['generation']??null)&&preg_match('/\A[0-9]+:[0-9]+:'.$c['bytes'].':/D',$x['generation'])===1,'cursor_proof');
+          
+              $checkpoint=bytesOf($backup.'/checkpoint',5000000,$d['uid']);
+              $receipt=json_decode(bytesOf($backup.'/receipt.json',16384,$d['uid']),true,16,JSON_THROW_ON_ERROR);
+              need($receipt['old']===$old['hook']&&$receipt['new']===$new['hook']&&$receipt['journal']['cache_sha256']===hash('sha256',$raw)&&$receipt['journal']['logical_tail_sha256']===hash('sha256',$checkpoint)&&json_decode($checkpoint,true,128,JSON_THROW_ON_ERROR)===$c['last'],'cursor_proof');
+          }
+          function clockRead(string $p):array{
+              clearstatcache(true,$p);if(!is_file($p))return [];
+              try{$x=json_decode(bytesOf($p,8192),true,16,JSON_THROW_ON_ERROR);}
+              catch(RuntimeException $e){if($e->getMessage()==='read_drift')return [];throw $e;}
+              return is_array($x)?$x:[];
+          }
+          function stamp(mixed $v):float{
+              if(!is_string($v)||preg_match('/\A20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)\z/D',$v)!==1)return 0;
+              try{return (float)(new DateTimeImmutable($v))->format('U.u');}catch(Throwable){return 0;}
+          }
+          function isRecentClock(array $v,string $bundle,float $after):bool{
+              $a=stamp($v['started_at']??null);$b=stamp($v['finished_at']??null);
+              return ($v['schema']??null)===1&&($v['bundle']??null)===$bundle&&$a>=$after&&$b>=$a&&$b<=time()+2&&$b>=time()-1000;
+          }
+          function countOk(array $x,string $k):bool{return is_int($x[$k]??null)&&$x[$k]>=0&&$x[$k]<=100000;}
+          function published(array $w):bool{
+              if(($w['state']??null)!=='published'||($w['scanned_pairs']??null)!==1043)return false;
+              foreach(['receipt','generation','record_marks_sha256'] as $k)if(!sha($w[$k]??null))return false;
+              foreach(['offered','held','unread','primary_waiting','additional_waiting','additional_registered','xml_exact','telegram_existing','telegram_same_terms','telegram_new_pending'] as $k)if(!countOk($w,$k))return false;
+              foreach(['new_posts','supplier_calls','max_post_writes','site_writes'] as $k)if(($w[$k]??null)!==0)return false;
+              return in_array($w['result_status']??null,['partial','completed'],true);
+          }
+          function verified(array $v):bool{
+              if(($v['state']??null)!=='verified')return false;
+              foreach(['exit_code','supplier_calls','post_writes','site_writes'] as $k)if(($v[$k]??null)!==0)return false;
+              foreach(['primary_pending','verified_count','checked'] as $k)if(!countOk($v,$k))return false;
+              return array_key_exists('additional_pending',$v)&&($v['additional_pending']===null||countOk($v,'additional_pending'));
+          }
+          function stateOf(array $x):string{
+              $s=$x['state']??null;
+              return in_array($s,['published','published_report_incomplete','writer_or_verifier_busy','owner_policy_inactive','refused','verified','invalid_result','publisher_busy','failed'],true)?$s:'unavailable';
+          }
+          function why(array $w):string{
+              $s=$w['hook_error']??$w['reason']??'';
+              return in_array($s,['NATIVE_MAIN_CHANGED','NATIVE_SCOPE_CHANGED','NATIVE_SCOPE_LOCAL','NATIVE_HOOK','NATIVE_LOCAL_RELAY','NATIVE_AUTHORITY_OR_RESULT','NATIVE_RESULT_UNVERIFIED','hook_already_running','hook_ready_receipt_changed','hook_ready_pass_busy','ready_pass_source_expired','ready_pass_policy_expired','hook_journal_preparation_required','hook_runtime_changed_stop'],true)?$s:'unspecified';
+          }
+          try{
+              $home='/var/www/anytoour/data/hotel-price-monitor';$code=$home.'/native-ready-writer';
+              $paths=['hook'=>'/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php','writer'=>$code.'/native_ready_writer.py','relay'=>$code.'/price_ready_relay.py','clock'=>$home.'/ready-verifier-clock.php'];
+              $old=json_decode('{"hook":"22d2a8488456003e2912b912e7bf93ac23f74c72e26bcb99e19d9019e199943b","writer":"728ff0758c47455ea94ff0bc4a430810c6473851d6e1fad94ada5b4e34f6b369","relay":"a1b7038cf8a5c9e5b2e18db3502840a1e9fa41cf46b57993e800832772d08109","clock":"6596f47f4652f988ff5b37690ea8582d537072b6696eac361786ecd85c85862f"}',true,4,JSON_THROW_ON_ERROR);$new=json_decode('{"hook":"6aeb7df81b3e66d79e635c13580f03fcb579d6beded0213ff8f0be24fd5952be","writer":"da5c193b8a2c2572740cc1f2fa5e0f5e116a4b1ba1031533b97687c89a19f325","relay":"8558bc88f0288d3841547201fcd078fbbfcbe2b924f315e8802ff77146cb92b5","clock":"98912196a0d6ec4747c726f175faca5fd601e01077a73d6d56f63c421a88c443"}',true,4,JSON_THROW_ON_ERROR);
+              $backup='/var/www/anytoour/data/channel-post-operations/before-2331-publisher-'.$new['hook'];
+              $after=stamp('2026-12-29T17:19:06+00:00');need($after>0&&$after<=time()+5,'cutoff');
+              checkPins($paths,$new,$backup,$old);
+              $limit=hrtime(true)+620000000000;
+              $writers=[];$matched=null;$v=[];$w=[];$lastW=[];$lastV=[];
+              do{
+                  // Keep completed cycles in memory. A newer writer may start or rotate
+                  // its heartbeat before we read the independent verifier's last result.
+                  $a=clockRead($home.'/ready-writer-clock-last.json');
+                  $b=clockRead($home.'/ready-verifier-clock-last.json');
+                  if($a)$lastW=$a;
+                  if($b)$lastV=$b;
+                  if(isRecentClock($a,$new['hook'],$after)){
+                      $w=$a;
+                      if(published($a))$writers[$a['finished_at']]=$a;
+                  }
+                  if(isRecentClock($b,$new['hook'],$after))$v=$b;
+                  if(verified($v)){
+                      foreach($writers as $candidate){
+                          $finished=stamp($candidate['finished_at']);
+                          if($finished<=stamp($v['started_at'])&&($matched===null||$finished>stamp($matched['finished_at'])))$matched=$candidate;
+                      }
+                  }
+                  if($matched!==null)break;
+                  $left=$limit-hrtime(true);if($left<1000000000)break;
+                  sleep(min(8,intdiv($left,1000000000)));
+              }while(hrtime(true)<$limit);
+              checkPins($paths,$new,$backup,$old);
+              $ok=$matched!==null;
+              $summary=$matched??$w;
+              $out=['at'=>gmdate('c'),'backup_verified'=>true,'backup_files'=>7,'writer_current'=>!empty($w),'verifier_current'=>!empty($v),
+                  'published'=>published($summary),'verified'=>verified($v),'readback_after'=>$ok,'ok'=>$ok,
+                  'writer_last'=>stateOf($lastW),'verifier_last'=>stateOf($lastV),'writer_reason'=>why($w),
+                  'newer_writer_seen'=>$ok&&stamp($w['finished_at'])>stamp($matched['finished_at']),
+                  'pass_partial'=>($summary['result_status']??null)==='partial',
+                  'cycle_start_utc'=>$summary?gmdate('c',(int)stamp($summary['started_at'])):null,
+                  'cycle_finish_utc'=>$summary?gmdate('c',(int)stamp($summary['finished_at'])):null,
+                  'verify_start_utc'=>$v?gmdate('c',(int)stamp($v['started_at'])):null,
+                  'verify_finish_utc'=>$v?gmdate('c',(int)stamp($v['finished_at'])):null];
+              foreach(['scanned_pairs','held','unread','offered','primary_waiting','additional_waiting','additional_registered','xml_exact','telegram_existing','telegram_same_terms','telegram_new_pending','new_posts','supplier_calls','max_post_writes','site_writes'] as $k)$out[$k]=countOk($summary,$k)?$summary[$k]:null;
+              foreach(['verified_count','checked','primary_pending','additional_pending'] as $k)$out[$k]=countOk($v,$k)?$v[$k]:null;
+              $out['additional_pending_reported']=countOk($v,'additional_pending');
+              $out['verifier_post_writes']=countOk($v,'post_writes')?$v['post_writes']:null;
+              echo 'PRICE_PUBLIC_CHECK '.json_encode($out,JSON_THROW_ON_ERROR).PHP_EOL;
+              if(!$ok)exit(2);
+          }catch(Throwable $e){
+              $reason=$e->getMessage();
+              if(!in_array($reason,['file_identity','file_open','backup_mode','installed_pin','backup_dir','backup_pin','read_drift','cursor_integrity','cursor_proof','cutoff'],true))$reason='invalid_data';
+              echo "PRICE_PUBLIC_CHECK_REFUSED ".$reason.PHP_EOL;exit(2);
+          }
+          PHP
