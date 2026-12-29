@@ -654,6 +654,14 @@ class BootstrapScopeTest(unittest.TestCase):
             with self.assertRaises(scope.ScopeError):scope.choose_scope('push',paths+[extra])
         with self.assertRaises(scope.ScopeError):scope.choose_scope('push',paths,['v2/data/top500-daily-collector-v1.php'])
 
+    def test_owner_exclusion5_exact_scope(self):
+        paths=sorted(scope.OWNER_EXCLUSION5_RELEASE)
+        result=scope.choose_scope('push',paths)
+        self.assertEqual(result['mode'],'validate-only')
+        self.assertEqual(result['reason'],'owner_exclusion5_requires_exact_reviewed_install')
+        self.assertEqual(result['changed_paths'],12)
+        with self.assertRaises(scope.ScopeError):scope.choose_scope('push',paths[:-1])
+
     def test_owner_exclusion47_exact_scope(self):
         paths=sorted(scope.OWNER_EXCLUSION47_RELEASE)
         result=scope.choose_scope('push',paths)

@@ -2582,6 +2582,20 @@ ssh() {
         self.assertIn(adaptive_pin, source)
         verify(False, recipe=source.replace(adaptive_pin, '0' * 64))
         verify(False, recipe=source.replace('offset < 2700', 'offset < 3600'))
+        # The extra owner exclusions add only the exact collector digest and whitespace compaction.
+        self.assertEqual(source.count(",'"+adaptive_pin+"'"),1)
+        source=source.replace(",'"+adaptive_pin+"'",'',1)
+        lines=source.splitlines(keepends=True)
+        for index,indent in {293: 22, 294: 18, 295: 18, 297: 26, 298: 22, 299: 18, 301: 18, 302: 22, 304: 18}.items():
+            self.assertEqual(len(lines[index])-len(lines[index].lstrip()),10)
+            lines[index]=' '*indent+lines[index].lstrip()
+        source=''.join(lines)
+        prior=re.sub(rb'(?m)^name: .*$',b'name: <observer>',source.encode())
+        prior=re.sub(rb'(?m)^( +(?:slot=|const SLOT = ))[0-9]{10}(;?)$',rb'\1<slot>\2',prior)
+        prior=re.sub(rb"(github\.event\.before == )'[0-9a-f]{40}'",rb"\1'<parent>'",prior)
+        self.assertEqual(hashlib.sha256(prior).hexdigest(),'0cfdd0a0908ac1d0b99dbdd8294679c5d4916cb3ab269008f8fe862486e18203')
+        verify(True,recipe=source)
+        adaptive_pin='d4e06f442d4b3af2720f37eb3367aa81744e8b36855d3a449199e3ce492c45fb'
         # The priced XML publisher adds one exact pin to the previous read-only recipe.
         self.assertEqual(source.count("'3fb0bc81c98723c18eab340e686755355262517415d60b69e552c9530acfdb66',"), 1)
         source = source.replace("'3fb0bc81c98723c18eab340e686755355262517415d60b69e552c9530acfdb66',", '')

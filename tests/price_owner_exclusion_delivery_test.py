@@ -22,12 +22,14 @@ LEAD90={'top500-daily-collector-v1.php':'83ce7ff22a804cc37513e2beb2a191771c07474
 LEAD90_BUNDLE='2f05f8f83940fd136e344e5574cc3d875eb521f604ff32ecc0a61481ae92cb0d'
 PERSISTENCE={'top500-daily-collector-v1.php':'d4e06f442d4b3af2720f37eb3367aa81744e8b36855d3a449199e3ce492c45fb'}
 PERSISTENCE_BUNDLE='9cda1eb47e58cc967856d907ba0a482b347d353398211ae9301ea4bf26327dec'
+OWNER5={'top500-daily-collector-v1.php':'754d444f1300ba613e3ca0753e0ded4916113c21572da65c3b5dc10f292ab82f'}
+OWNER5_BUNDLE='9e74c7e43b5869a0a60c7d2887cd8fac98657378631be980a5def699cd3984ce'
 BUNDLE='7edea645a4470d5ba334ac1e8d65698d112402ebcddf55042e469eb72c89ea48'
 sha=lambda x:hashlib.sha256(x).hexdigest()
 class OwnerExclusion(unittest.TestCase):
  def test_exact_one_file(self):
     old=dict(delivery.ADAPTIVE_PINS,**RANK,**{}) ; old.update(SINGLE);old.update(YIELD);old.update(SCOUT);old.update(REFERENCE);old.update(FOCUS);old.update(SHADOW);old.update(GAPHINT);old.update(ADJACENT);old.update(PREEXPIRY);old.update(OLD241);new=dict(old,**NEW)
-    self.assertEqual({name:sha((ROOT/'v2/data'/name).read_bytes()) for name in new},dict(new,**PERSISTENCE))
+    self.assertEqual({name:sha((ROOT/'v2/data'/name).read_bytes()) for name in new},dict(new,**OWNER5))
     self.assertEqual(sum(old[name]!=new[name] for name in old),1);self.assertEqual(sha(' '.join(new.values()).encode()),BUNDLE)
     source=(ROOT/'scripts/deploy/switch_price_owner_exclusion.php').read_text();self.assertIn(BUNDLE,source)
     for forbidden in ('monitor-price-after-collection-v1.jsonl','journal-prepare.lock','--ready-write','--native-receipt','crontab','focus_module_write','focus_module_create'):
@@ -73,5 +75,13 @@ class OwnerExclusion(unittest.TestCase):
         self.assertNotIn(forbidden,installer)
     self.assertIn("GET_LOCK('anytour_top500_monthly_v1',0)",installer)
     self.assertIn("hm_lock($timerDir.'/timer.lock')",installer)
+
+    owner5_code=lock_code.replace('echo json_encode([hplr_tuple(false),hplr_tuple(true)]);','require $argv[1]."/scripts/deploy/switch_price_owner_exclusion5.php";echo json_encode([hpo5_tuple(false),hpo5_tuple(true)]);')
+    previous,current=json.loads(subprocess.check_output(['php','-r',owner5_code,str(ROOT)]))
+    self.assertEqual(previous,successor);self.assertEqual(current,dict(successor,**OWNER5))
+    self.assertEqual(sum(previous[k]!=current[k] for k in previous),1)
+    self.assertEqual(sha(' '.join(current.values()).encode()),OWNER5_BUNDLE)
+    installer=(ROOT/'scripts/deploy/switch_price_owner_exclusion5.php').read_text()
+    self.assertIn(OWNER5_BUNDLE,installer);self.assertIn('e47ec1cfe45bbb902a52eb2d0540137dbaa8f55072399db3bcfe24132f3034cb',installer)
 
 if __name__=='__main__':unittest.main()

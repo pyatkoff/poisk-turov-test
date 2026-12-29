@@ -3,7 +3,8 @@ declare(strict_types=1);
 require_once __DIR__.'/hotel_offers_ready_projection_test.php';
 require_once __DIR__.'/../v2/data/hotel-offers-ready-single-v1.php';
 $roster=hotel_ready_single_roster();
-readyAssert(count($roster['archive'])===1589&&count($roster['active'])===1301&&count($roster['legacy_routes'])===1348&&count($roster['archived_routes'])===47&&count(array_intersect($roster['active'],hotel_ready_single_owner_exclusions()))===0);
+readyAssert(count($roster['archive'])===1589&&count($roster['active'])===1296&&count($roster['legacy_routes'])===1348&&count($roster['archived_routes'])===52&&count(array_intersect($roster['active'],hotel_ready_single_owner_exclusions()))===0);
+readyAssert(!array_diff([2803,22940,24744,28668,109335],$roster['archived_routes'])&&!array_intersect([2803,22940,24744,28668,109335],$roster['active']));
 $id=229;readyAssert(in_array($id,$extra,true)&&hotel_ready_single_request(['ids'=>'229'])===229);
 foreach([[],['ids'=>'all'],['ids'=>['229']],['ids'=>'0229'],['ids'=>'229','post'=>'x'],['ids'=>(string)hotel_ready_single_exclusions()[0]],['ids'=>'999999999']] as $bad){
   try{hotel_ready_single_request($bad);throw new LogicException('invalid_single_scope');}catch(InvalidArgumentException){}
@@ -40,7 +41,7 @@ foreach($roster['archived_routes'] as $archivedId){
 foreach(hotel_ready_single_exclusions() as $oldExcluded){
   try{hotel_ready_single_request(['ids'=>(string)$oldExcluded]);throw new LogicException('archived_scope');}catch(InvalidArgumentException){}
 }
-echo "SINGLE_SCOPE_1301_CONTRACT_OK 1301 active identities; 47 preserved legacy cards without commercial prices; 241 previous exclusions unchanged\n";
+echo "SINGLE_SCOPE_1296_CONTRACT_OK 1296 active identities; 52 preserved legacy cards without commercial prices; 241 previous exclusions unchanged\n";
 $db=new PDO('sqlite::memory:');$db->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);
 $db->exec('CREATE TABLE hotel_price_minima_versions_v2 (generation_sha256 TEXT PRIMARY KEY, source_epoch INTEGER, source_high_water INTEGER, roster_sha256 TEXT,payload_sha256 TEXT,expected_hotels INTEGER,state TEXT)');
 $db->exec('CREATE TABLE hotel_price_minima_head_v2 (singleton INTEGER PRIMARY KEY,generation_sha256 TEXT)');

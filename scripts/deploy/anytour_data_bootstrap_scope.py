@@ -181,6 +181,20 @@ OWNER_EXCLUSION_RELEASE = {
     'scripts/deploy/switch_price_owner_exclusion.php',
     'tests/price_owner_exclusion_delivery_test.py',
 }
+OWNER_EXCLUSION5_RELEASE = {
+    'v2/data/top500-daily-collector-v1.php',
+    'v2/data/hotel-offers-ready-single-v1.php',
+    'tests/top500-owner-exclusion-smoke.php',
+    'tests/hotel_offers_ready_single_test.php',
+    'tests/price_adaptive_delivery_test.py',
+    'tests/price_owner_exclusion_delivery_test.py',
+    '.github/workflows/price-native-observer-2115.yml',
+    '.github/workflows/collect-anytour-tours.yml',
+    'tests/monitor_price_hook_workflow_test.py',
+    'scripts/deploy/switch_price_owner_exclusion5.php',
+    'scripts/deploy/anytour_data_bootstrap_scope.py',
+    'tests/anytour_data_bootstrap_delivery_test.py',
+}
 OWNER_EXCLUSION47_RELEASE = {
     'v2/data/top500-daily-collector-v1.php',
     'tests/top500-owner-exclusion-smoke.php',
@@ -602,11 +616,13 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
         return {'mode':'validate-only','reason':'preexpiry_single_fallback_requires_exact_reviewed_install','changed_paths':len(changed),'deleted_paths':0}
     if 'scripts/deploy/switch_price_preexpiry_single_fallback.php' in changed:
         raise ScopeError('mixed_preexpiry_single_fallback_release')
+    if changed == OWNER_EXCLUSION5_RELEASE and not deleted:
+        return {'mode':'validate-only','reason':'owner_exclusion5_requires_exact_reviewed_install','changed_paths':len(changed),'deleted_paths':0}
     if changed == OWNER_EXCLUSION47_RELEASE and not deleted:
         return {'mode':'validate-only','reason':'owner_exclusion_requires_exact_reviewed_install','changed_paths':len(changed),'deleted_paths':0}
     if changed == OWNER_EXCLUSION_RELEASE and not deleted:
         return {'mode':'validate-only','reason':'owner_exclusion_requires_exact_reviewed_install','changed_paths':len(changed),'deleted_paths':0}
-    if changed & {'scripts/deploy/switch_price_owner_exclusion.php','tests/price_owner_exclusion_delivery_test.py','tests/top500-owner-exclusion-smoke.php'}:
+    if changed & {'scripts/deploy/switch_price_owner_exclusion5.php','scripts/deploy/switch_price_owner_exclusion.php','tests/price_owner_exclusion_delivery_test.py','tests/top500-owner-exclusion-smoke.php'}:
         raise ScopeError('mixed_owner_exclusion_release')
     if changed == PREEXPIRY_RELEASE and not deleted:
         return {'mode':'validate-only','reason':'preexpiry_requires_exact_reviewed_install','changed_paths':len(changed),'deleted_paths':0}

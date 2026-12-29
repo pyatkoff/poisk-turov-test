@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 /** Single-card read of the existing immutable READY generation. Active commercial
- * scope is 1301 hotels; 47 newly archived cards retain the legacy route only. No ranking,
+ * scope is 1296 hotels; 52 newly archived cards retain the legacy route only. No ranking,
  * provider search, writes, public-feed or publisher dependency. Mass readers
  * retain their full-generation payload verification unchanged. */
 require_once __DIR__.'/hotel-offers-core-v1.php';
@@ -13,13 +13,13 @@ function hotel_ready_single_exclusions():array{
         &&hash('sha256',json_encode($ids,JSON_THROW_ON_ERROR))==='42bfab667a3c77644fc3e94abea253e7b8335a2a7f53dd4ccb666c0f86ec4f70','active_scope');
     return $ids;
 }
-/** Immutable owner-approved delta; same sorted 288-ID digest as collector and feed. */
+/** Immutable owner-approved delta; same sorted 293-ID digest as collector and feed. */
 function hotel_ready_single_owner_exclusions():array{
     $legacy=hotel_ready_single_exclusions();
-    $delta=[342,738,1028,1258,1465,1554,2948,2984,4369,7898,9228,12170,13841,16943,22771,23721,27647,33311,37165,42509,43537,44442,47466,65249,66558,66561,69130,76121,76125,82106,103130,103222,103733,108372,109849,110555,111414,112751,113292,113788,116757,118713,125550,126102,126756,128156,143790];
+    $delta=[342,738,1028,1258,1465,1554,2803,2948,2984,4369,7898,9228,12170,13841,16943,22771,22940,23721,24744,27647,28668,33311,37165,42509,43537,44442,47466,65249,66558,66561,69130,76121,76125,82106,103130,103222,103733,108372,109335,109849,110555,111414,112751,113292,113788,116757,118713,125550,126102,126756,128156,143790];
     $ids=array_values(array_unique(array_merge($legacy,$delta)));sort($ids,SORT_NUMERIC);
-    hotel_ready_need(count($delta)===47&&!array_intersect($legacy,$delta)&&count($ids)===288
-        &&hash('sha256',json_encode($ids,JSON_THROW_ON_ERROR))==='35d02d26c4baafa404d80ad7a0e21df363823de43f73dd041c1a494ed000a516','owner_scope');
+    hotel_ready_need(count($delta)===52&&!array_intersect($legacy,$delta)&&count($ids)===293
+        &&hash('sha256',json_encode($ids,JSON_THROW_ON_ERROR))==='e47ec1cfe45bbb902a52eb2d0540137dbaa8f55072399db3bcfe24132f3034cb','owner_scope');
     return $ids;
 }
 function hotel_ready_single_roster():array{
@@ -31,7 +31,7 @@ function hotel_ready_single_roster():array{
     $legacyRoutes=array_values(array_diff($all,hotel_ready_single_exclusions()));
     $active=array_values(array_diff($all,$exclude));
     $archivedRoutes=array_values(array_diff($legacyRoutes,$active));
-    hotel_ready_need(count($active)===1301&&count($legacyRoutes)===1348&&count($archivedRoutes)===47,'active_roster');
+    hotel_ready_need(count($active)===1296&&count($legacyRoutes)===1348&&count($archivedRoutes)===52,'active_roster');
     return $result=['archive'=>$all,'active'=>$active,'legacy_routes'=>$legacyRoutes,'archived_routes'=>$archivedRoutes];
 }
 function hotel_ready_single_request(array $query):int{
