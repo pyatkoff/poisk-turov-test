@@ -2,8 +2,8 @@
 declare(strict_types=1);
 require_once __DIR__.'/../v2/data/top500-daily-collector-v1.php';
 function must(bool $ok):void{if(!$ok)throw new RuntimeException('fixture');}
-$ex=top500_excluded_ids();must(count($ex)===288&&count(array_unique($ex))===288&&hash('sha256',json_encode($ex))==='35d02d26c4baafa404d80ad7a0e21df363823de43f73dd041c1a494ed000a516');
-$a=$ex[0];$b=$ex[1];$keep=999999;
+$ex=top500_excluded_ids();must(count($ex)===293&&count(array_unique($ex))===293&&hash('sha256',json_encode($ex))==='e47ec1cfe45bbb902a52eb2d0540137dbaa8f55072399db3bcfe24132f3034cb');
+$a=2803;$b=22940;must(!array_diff([2803,22940,24744,28668,109335],$ex));$keep=999999;
 $t=['criterion'=>'hotel_batch','hotel_ids'=>[$a,$keep],'target_key'=>'old','month'=>'2027-01','date_from'=>'2027-01-01','date_to'=>'2027-01-07','departure_id'=>1,'country_id'=>1];
 $other=array_replace($t,['hotel_ids'=>[$b],'target_key'=>'old2']);
 $untouched=array_replace($t,['hotel_ids'=>[$keep+1],'target_key'=>'old3']);

@@ -595,9 +595,10 @@ class BootstrapScopeTest(unittest.TestCase):
         normalized=re.sub(rb'(?m)^( +(?:slot=|const SLOT = ))[0-9]{10}(;?)$',rb'\1<slot>\2',normalized)
         normalized=re.sub(rb"(github\.event\.before == )'[0-9a-f]{40}'",rb"\1'<parent>'",normalized)
         digest=hashlib.sha256(normalized).hexdigest()
-        self.assertEqual(digest,'0cfdd0a0908ac1d0b99dbdd8294679c5d4916cb3ab269008f8fe862486e18203')
+        self.assertEqual(digest,'bc0b3fefe34687febdb84ffa4a90c44f39b941009bab6f5781ea37492e3aa057')
         receptor=(ROOT/'.github/workflows/collect-anytour-tours.yml').read_text()
         self.assertIn("'"+digest+"'",receptor)
+        self.assertIn("'0cfdd0a0908ac1d0b99dbdd8294679c5d4916cb3ab269008f8fe862486e18203'",receptor)
         self.assertIn("'22121cc4334794974de9b5fc59f62be19f2318e657039923f8e53af17bd07946'",receptor)
         self.assertIn("'ec47524b93374482dee78a0a1b22e04e0c5b43a83e239df4aaa147792b107c0f'",receptor)
         self.assertIn('"$reader" = 3c37a4a7697146d6968daeddae4e37722c48dc33765a26f6d20c3a158d6686fc',receptor)
@@ -607,8 +608,9 @@ class BootstrapScopeTest(unittest.TestCase):
         self.assertIn("'185b3a2df48091294003b780ae373273a363761b77f1863d5bcf4ac81391a9fe'",receptor)
         self.assertIn("'ca283a54fd3406d7d3acda2b6c53999d06141e0681925ea9b23a049a73fa3951'",receptor)
         reader_digest=hashlib.sha256(observer).hexdigest()
-        self.assertEqual(reader_digest,'766d09dc687c65a73e3681732a25b086fc08fe58a06272815b748dbf02b9ab67')
+        self.assertEqual(reader_digest,'b9ab1d3067df472f4ea98b40ed310b2692e482be01e9d3ed853f4a0613a5d4b8')
         self.assertIn('"$reader" = '+reader_digest,receptor)
+        self.assertIn('"$reader" = 766d09dc687c65a73e3681732a25b086fc08fe58a06272815b748dbf02b9ab67',receptor)
         self.assertIn('"$reader" = b3ce01e76e6ac2cd08d1a5b409f31b578cca638122148ed2b96522c6b4790517',receptor)
         self.assertIn('"$reader" = 339589d05abcde786c866726a0243611253daab66986cfd9b2e3ba3aeddd81ef',receptor)
         self.assertIn('"$reader" = b0aed40e6d02b8754f4b0aaff39efe864e2ad1ae175a5d6c35b41f3420cd8d6b',receptor)
@@ -653,6 +655,14 @@ class BootstrapScopeTest(unittest.TestCase):
         for extra in ('v2/data/schema-v1.sql','v2/data/db-v1.php','scripts/deploy/switch_price_preexpiry_single_fallback.php'):
             with self.assertRaises(scope.ScopeError):scope.choose_scope('push',paths+[extra])
         with self.assertRaises(scope.ScopeError):scope.choose_scope('push',paths,['v2/data/top500-daily-collector-v1.php'])
+
+    def test_owner_exclusion5_exact_scope(self):
+        paths=sorted(scope.OWNER_EXCLUSION5_RELEASE)
+        result=scope.choose_scope('push',paths)
+        self.assertEqual(result['mode'],'validate-only')
+        self.assertEqual(result['reason'],'owner_exclusion5_requires_exact_reviewed_install')
+        self.assertEqual(result['changed_paths'],12)
+        with self.assertRaises(scope.ScopeError):scope.choose_scope('push',paths[:-1])
 
     def test_owner_exclusion47_exact_scope(self):
         paths=sorted(scope.OWNER_EXCLUSION47_RELEASE)
