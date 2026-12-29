@@ -399,12 +399,17 @@ class HomePaintTest(unittest.TestCase):
                 return body, info["status"]
 
         self.assertEqual(visit(), ("", 304))
+        compressed = tag[:-1] + '-gzip"'
+        self.assertEqual(visit(match=compressed), ("", 304))
+        self.assertEqual(visit(match=compressed, cookie=True), (fast, 200))
+        self.assertEqual(visit(match=compressed, query="country=4")[1], 200)
         for args in ({"match": ""}, {"match": 'W/"old"'}, {"method": "POST"}, {"auth": True}, {"cookie": True}):
             self.assertEqual(visit(**args), (fast, 200))
         self.assertEqual(visit(query="country=4")[1], 200)
         css = self.site.visual / "home-form-v1.css"
         css.write_text(css.read_text() + "body{color:navy}")
         changed, status = visit()
+        self.assertEqual(visit(match=compressed), (changed, 200))
         self.assertEqual(status, 200)
         self.assertIn("body{color:navy}", changed)
         self.assertNotEqual(changed, fast)

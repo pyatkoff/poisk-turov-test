@@ -391,11 +391,17 @@ function v2_visual_search_fresh_form(string $route): bool
 
 function v2_visual_search_validate_form(string $html): bool
 {
-    $tag = 'W/"' . hash('sha256', $html) . '"';
+    $hash = hash('sha256', $html);
+    $tag = 'W/"' . $hash . '"';
+    // The production compression filter adds -gzip on 200, but not on 304.
+    // Keep that exact validator on revalidation of the same anonymous HTML.
+    $match = trim($_SERVER['HTTP_IF_NONE_MATCH'] ?? '');
+    $gzipTag = 'W/"' . $hash . '-gzip"';
+    if ($match === $gzipTag) $tag = $gzipTag;
     header('Cache-Control: private, max-age=60, must-revalidate');
     header('Vary: Cookie, Authorization', false);
     header('ETag: ' . $tag);
-    if (trim($_SERVER['HTTP_IF_NONE_MATCH'] ?? '') !== $tag) return false;
+    if ($match !== $tag) return false;
     http_response_code(304);
     return true;
 }
