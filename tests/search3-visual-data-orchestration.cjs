@@ -575,7 +575,7 @@ async function selectedHotelRestoration(){
  const submitDisabledRules=[...app.matchAll(/^\s*\$\('\.search-submit'\)\.disabled=([^;]+);$/gm)];
  assert.equal(submitDisabledRules.length,1,'one current Search3 submit readiness assignment');
  const rhs=submitDisabledRules[0][1];
- const disabled=(regionsMissing=false,homeNavigationPending=false)=>vm.runInNewContext(rhs,{...context,place:selected,catalogReady:true,regionsMissing,homeNavigationPending,data:{preview:false}});
+ const disabled=(regionsMissing=false,homeNavigationPending=false)=>vm.runInNewContext(rhs,{...context,place:selected,ids:context.destinationIds(selected),catalogReady:true,regionsMissing,homeNavigationPending,data:{preview:false}});
  assert.equal(disabled(),true,'one unresolved selected hotel blocks broad or partial supplier search');
  context.data.restoreHotel=async(id,country)=>{calls.push([id,country]);return {id,country,legacyIds:[String(id+5000)]};};
  await context.restoreURLHotel();assert.equal(disabled(),false,'successful explicit retry restores submit');

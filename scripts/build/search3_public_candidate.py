@@ -45,7 +45,7 @@ OLD_ROUTE_CORRECTION_BLOB = "e15a18cf3330ae0799c27c2a7c7c638163a62f6a"
 # Tie the decision to both file pairs; never install the release JPEG over MAIN.
 RESPONSIVE_HOME = {
     # target: (existing MAIN blob, candidate blob)
-    "home-v1.php": ("060e273199b858d96d9913a014d4984569c6df79", "290234f161f3380aa626902b8205db622777c6c1"),
+    "home-v1.php": ("060e273199b858d96d9913a014d4984569c6df79", "73660884af9fbadb17503cd7209b9c0b2aa4a6dc"),
     "home-hero-v1.jpg": ("5bf213f51829c89cb884db031477a016a0990006", "491f34e8759d5dd563707e7247f1efc55f04e992"),
 }
 # These shared runtime contracts are deliberately served from main, even when

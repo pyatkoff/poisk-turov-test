@@ -84,6 +84,7 @@ if (!$homeRevalidate && isset($homeSearch['shellStyles']) && !headers_sent()
     @media (min-width:761px) {#search-form .field-control>[data-icon]{flex:0 0 18px}}
     @media (max-width:760px) {
       #search-form .field-control>[data-icon]{display:none}
+<?php if (str_contains($homeSearch['form'] ?? '', '<details class="home-search-more">')): ?>
       .at-home-page #search-form .search-secondary #quick-meal {
         grid-column:1/-1;grid-template:auto / auto minmax(0,1fr) auto;align-content:center;
         min-height:48px;column-gap:8px;padding:8px 10px
@@ -92,6 +93,7 @@ if (!$homeRevalidate && isset($homeSearch['shellStyles']) && !headers_sent()
         grid-area:1/2;text-align:right;white-space:normal;overflow-wrap:anywhere
       }
       .at-home-page #search-form .search-secondary #quick-meal .chevron {grid-area:1/3}
+<?php endif; ?>
     }
   </style>
 </head>
