@@ -1,0 +1,53 @@
+name: PRICE 4960 expiry exact natural scope, read only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-4960-expiry-exact-ledger-20261229.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '76b8a4e3088c5150d3a7956d1be0b9cc06e9afc1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read exact natural collector receipt and persisted targets
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $b,string $label):void{if(!$b)throw new RuntimeException($label);}
+          try{
+           $base='/var/www/anytoour/data';$dir=$base.'/hotel-price-monitor';$data=$base.'/www/anytoour.ru/data';
+           $p=$data.'/top500-daily-collector-v1.php';need(realpath($p)===$p&&!is_link($p)&&hash_file('sha256',$p)==='4548a76505ad74c02edc8ed010c3d624e7d50e45b72e9ed6140582f7ab0c22f9','collector_pin');
+           require_once $data.'/db-v1.php';$db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'4':'4000'));
+           $out=[];foreach([['12:15:01','12:33:41'],['13:15:01','13:37:05']] as [$a,$b]){$start=strtotime('2026-12-29T'.$a.'Z');$finish=strtotime('2026-12-29T'.$b.'Z');$rows=[];
+            foreach(['started_at','finished_at'] as $field){$q=$db->prepare("SELECT id,target_key,criterion,hotel_ids_json,UNIX_TIMESTAMP(started_at) started,UNIX_TIMESTAMP(finished_at) finished,status,date_from,date_to,observations_written,search_id FROM tour_matrix_collection_attempts WHERE $field BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) ORDER BY id LIMIT 601");$q->execute([$start,$finish]);$batch=$q->fetchAll(PDO::FETCH_ASSOC);need(count($batch)<=600,'attempt_bound');foreach($batch as $r)$rows[$r['id']]=$r;}need(count($rows)<=600,'union_bound');
+            $m=[];$unknown=0;foreach($rows as $r){$list=json_decode($r['hotel_ids_json']??'',true);if(!is_array($list)||!array_is_list($list)||!$list){++$unknown;continue;}if(!in_array(4960,array_map('intval',$list),true))continue;$m[]=['key'=>$r['target_key'],'start'=>gmdate('c',(int)$r['started']),'finish'=>(int)$r['finished']?gmdate('c',(int)$r['finished']):null,'from'=>$r['date_from'],'to'=>$r['date_to'],'status'=>$r['status'],'observations_written'=>(int)$r['observations_written'],'includes_risk_date'=>$r['date_from']<='2027-02-04'&&$r['date_to']>='2027-02-04'];}
+            $out[]=['start'=>gmdate('c',$start),'finish'=>gmdate('c',$finish),'ledger_rows'=>count($rows),'unknown_scope_rows'=>$unknown,'matched'=>$m];}
+           $q=$db->prepare("SELECT target_key,date_from,date_to,status,UNIX_TIMESTAMP(started_at) started_epoch,UNIX_TIMESTAMP(finished_at) finished_epoch,observations_written FROM tour_matrix_collection_attempts WHERE target_key LIKE ? AND started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) AND departure_id=1 AND criterion='hotel_batch' ORDER BY id DESC LIMIT 50");$q->execute(['single:4960:%',strtotime('2026-12-28T13:15:01Z'),strtotime('2026-12-29T13:15:01Z')]);$single=$q->fetchAll(PDO::FETCH_ASSOC);need(count($single)<50,'history_bound');$db->rollBack();echo 'PRICE_4960_EXACT_LEDGER '.json_encode(['at'=>gmdate('c'),'hotel'=>4960,'risk_date'=>'2027-02-04','windows'=>$out,'singleton_attempts_before_1315'=>$single,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_4960_LEDGER_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
