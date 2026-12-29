@@ -1,0 +1,601 @@
+name: PRICE TG collision preflight aggregate only, read only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-tg-caption-proof-1419-20261229.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '774e973af76887a6ddb01babe5336be5772c6ecc'
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - name: Count existing Telegram verification outcomes locally
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function regular(string $p):array{$s=lstat($p);need(is_array($s)&&realpath($p)===$p&&!is_link($p)&&is_file($p),'file_identity');return $s;}
+          function digest(string $p):string{regular($p);return hash_file('sha256',$p);}
+          function small(string $p,int $max):?array{if(!is_file($p))return null;$s=regular($p);need($s['size']<=$max,'read_bound');$bytes=file_get_contents($p,false,null,0,$max+1);need(is_string($bytes)&&strlen($bytes)===$s['size'],'read_drift');return json_decode($bytes,true,64,JSON_THROW_ON_ERROR);}
+          // Shadow-only prototype. No I/O or production caller.
+          function jdRaw(array $v):string{return json_encode($v,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";}
+          function jdNeed(bool $ok):void{if(!$ok)throw new RuntimeException('journal_delta_invalid');}
+          function jdDiff(mixed $a,mixed $b):?array{
+              if($a===$b)return null;
+              if(!is_array($a)||!is_array($b))return ['v',$b];
+              $remove=[];$changes=[];$keys=[];
+              foreach($a as $k=>$v){if(!array_key_exists($k,$b))$remove[]=$k;else $keys[]=$k;}
+              foreach($b as $k=>$v){
+                  if(!array_key_exists($k,$a)){$keys[]=$k;$changes[]=[$k,['v',$v]];}
+                  elseif(($p=jdDiff($a[$k],$v))!==null)$changes[]=[$k,$p];
+              }
+              $order=$keys===array_keys($b)?null:array_keys($b);
+              return ['a',$remove,$changes,$order];
+          }
+          function jdApply(mixed $a,?array $p,int $depth=0):mixed{
+              jdNeed($depth<128);
+              if($p===null)return $a;
+              if(($p[0]??null)==='v'){jdNeed(count($p)===2&&array_key_exists(1,$p));return $p[1];}
+              jdNeed(($p[0]??null)==='a'&&count($p)===4&&is_array($a)&&is_array($p[1])&&is_array($p[2])&&($p[3]===null||is_array($p[3])));
+              foreach($p[1] as $k){jdNeed((is_int($k)||is_string($k))&&array_key_exists($k,$a));unset($a[$k]);}
+              $seen=[];
+              foreach($p[2] as $kv){jdNeed(is_array($kv)&&count($kv)===2&&(is_int($kv[0])||is_string($kv[0]))&&is_array($kv[1]));[$k,$v]=$kv;jdNeed(!isset($seen[$k]));$seen[$k]=true;$a[$k]=jdApply($a[$k]??null,$v,$depth+1);}
+              if($p[3]!==null){$o=[];foreach($p[3] as $k){jdNeed((is_int($k)||is_string($k))&&array_key_exists($k,$a)&&!array_key_exists($k,$o));$o[$k]=$a[$k];}jdNeed(count($o)===count($a));$a=$o;}
+              return $a;
+          }
+          function jdEncode(string $prev,string $next):string{
+              jdNeed(strlen($prev)<=5000000&&strlen($next)<=5000000&&str_ends_with($prev,"\n")&&str_ends_with($next,"\n"));
+              $a=json_decode($prev,true,128,JSON_THROW_ON_ERROR);$b=json_decode($next,true,128,JSON_THROW_ON_ERROR);
+              jdNeed(is_array($a)&&is_array($b)&&($a['schema']??null)===1&&($b['schema']??null)===1);
+              $p=jdDiff($a,$b);$raw=jdRaw(['schema'=>2,'kind'=>'delta','prev'=>hash('sha256',$prev),'next'=>hash('sha256',$next),'patch'=>$p]);
+              // Never emit any non-identical reconstruction. Legacy full checkpoint is fallback.
+              return strlen($raw)<strlen($next)&&jdRaw(jdApply($a,$p))===$next?$raw:$next;
+          }
+          function jdDecode(string $prev,string $raw):string{
+              jdNeed(strlen($prev)<=5000000&&strlen($raw)<=5000000&&str_ends_with($prev,"\n")&&str_ends_with($raw,"\n"));
+              $d=json_decode($raw,true,128,JSON_THROW_ON_ERROR);jdNeed(is_array($d));
+              if(($d['schema']??null)===1)return $raw;
+              jdNeed(array_keys($d)===['schema','kind','prev','next','patch']&&$d['schema']===2&&$d['kind']==='delta'&&is_string($d['prev'])&&is_string($d['next'])&&hash_equals(hash('sha256',$prev),$d['prev'])&&($d['patch']===null||is_array($d['patch'])));
+              $a=json_decode($prev,true,128,JSON_THROW_ON_ERROR);jdNeed(is_array($a)&&($a['schema']??null)===1);
+              $out=jdRaw(jdApply($a,$d['patch']));jdNeed(strlen($out)<=5000000&&hash_equals(hash('sha256',$out),$d['next']));return $out;
+          }
+          
+          
+          // Bounded backwards anchor lookup; unchanged caller lock required.
+          // The last physical row and the full logical row are returned separately.
+          function jdSnapshotTail($fp,int $size,int $maxBytes=16777216,int $maxDeltas=15):array {
+              jdNeed(is_resource($fp)&&$size>0&&$maxDeltas>=1&&$maxDeltas<=15&&$maxBytes<=16777216);
+              $pos=ftell($fp);jdNeed(is_int($pos));
+              try{
+                  $offset=max(0,$size-$maxBytes);jdNeed(fseek($fp,$offset)===0);
+                  $raw=stream_get_contents($fp,$size-$offset);jdNeed(is_string($raw)&&strlen($raw)===$size-$offset&&str_ends_with($raw,"\n"));
+                  $head=0;if($offset>0){$at=strpos($raw,"\n");jdNeed($at!==false);$head=$at+1;}
+                  $end=strlen($raw);$rev=[];$anchor=null;$physical=null;
+                  while($end>$head&&count($rev)<=$maxDeltas){
+                      $prior=strrpos(substr($raw,0,$end-1),"\n");$start=max($head,$prior===false?0:$prior+1);
+                      $line=substr($raw,$start,$end-$start);jdNeed(strlen($line)<=5000000);
+                      $physical??=$line;$row=json_decode($line,true,128,JSON_THROW_ON_ERROR);jdNeed(is_array($row));
+                      if(($row['schema']??null)===1){$anchor=$line;break;}
+                      jdNeed(($row['schema']??null)===2&&($row['kind']??null)==='delta');
+                      $rev[]=$line;$end=$start;
+                  }
+                  jdNeed(is_string($anchor)&&is_string($physical)&&count($rev)<=$maxDeltas);
+                  foreach(array_reverse($rev)as $line)$anchor=jdDecode($anchor,$line);
+                  return [$physical,$anchor,count($rev)];
+              }finally{jdNeed(fseek($fp,$pos)===0);}
+          }
+          function jdSampleLogical(?string $prev,string $raw):?string{
+              $row=json_decode($raw,true,128,JSON_THROW_ON_ERROR);
+              jdNeed(is_array($row)&&in_array($row['schema']??null,[1,2],true));
+              if($row['schema']===1)return $raw;
+              jdNeed(($row['kind']??null)==='delta');
+              return $prev===null?null:jdDecode($prev,$raw);
+          }
+          
+          final class TelegramPriceRoster
+          {
+              public const DIGEST='d0b2e770fa646e8f4e96e042e3bd360c50c4ee7fd7a098b138527ffd9351f1fd';
+              public const GROUPS=['fastfill279'=>279,'step3_227'=>227,'wave1_20'=>20,'xml12'=>12];
+              public const CONFLICTS=[228,516,877,1554,1654,2077,3726,3737];
+
+              public static function decode(string $raw): array
+              {
+                  if(hash('sha256',$raw)!==self::DIGEST)throw new RuntimeException('telegram_538_manifest');
+                  $rows=json_decode($raw,true,6,JSON_THROW_ON_ERROR);
+                  $result=$urls=$buttons=$photos=[];
+                  $counts=array_fill_keys(array_keys(self::GROUPS),0);
+                  foreach($rows as $item){
+                      [$tv,$cid,$mid,$group,$publication,$version,$text,$button,$photo]=$item;
+                      $channel=match($cid){6=>'anytour',10=>'any_toour'};
+                      $url='https://t.me/'.$channel.'/'.$mid;
+                      if(count($item)!==9 || !is_int($tv) || $tv<=0 || !is_int($mid) || $mid<=0
+                          || !isset($counts[$group]) || ($cid===10)!==($group==='fastfill279')
+                          || isset($urls[$url]) || isset($buttons[$button]) || isset($photos[$photo]) || isset($result[$tv])
+                          || in_array($tv,self::CONFLICTS,true))throw new RuntimeException('telegram_538_route');
+                      $result[$tv]=compact('tv','cid','mid','group','url','publication','version','text','button','photo');
+                      $urls[$url]=$buttons[$button]=$photos[$photo]=true;
+                      ++$counts[$group];
+                  }
+                  if($counts!==self::GROUPS)throw new RuntimeException('telegram_538_count');
+                  return $result;
+              }
+
+          }
+          final class TelegramFastfillPublic
+          {
+              private static function check(bool $ok): void
+              {
+                  if (!$ok) throw new RuntimeException('fastfill_public_mismatch');
+              }
+
+              private static function units(string $s): int
+              {
+                  return intdiv(strlen(mb_convert_encoding($s, 'UTF-16LE', 'UTF-8')), 2);
+              }
+
+              /** Parse actual Telegram formatting. The <i class="emoji"><b>…</b></i> wrappers carry no style. */
+              private static function append(DOMNode $node, string &$text, array &$entities, bool $inside = false): void
+              {
+                  if ($node instanceof DOMText) {
+                      $text .= $node->data;
+                      return;
+                  }
+                  self::check($node instanceof DOMElement);
+                  $tag = $node->tagName;
+                  if ($tag === 'br') {
+                      $text .= "\n";
+                      return;
+                  }
+                  if ($tag === 'i' && $node->getAttribute('class') === 'emoji') {
+                      $child = $node->firstChild;
+                      self::check($node->childNodes->length === 1 && $child instanceof DOMElement
+                          && $child->tagName === 'b' && $child->childNodes->length === 1 && $child->firstChild instanceof DOMText
+                          && preg_match('/\A(?:\p{Extended_Pictographic}|\p{Regional_Indicator})[\p{Extended_Pictographic}\p{Regional_Indicator}\x{FE0F}\x{200D}\x{1F3FB}-\x{1F3FF}]*\z/uD', $child->textContent) === 1);
+                      $text .= $child->textContent;
+                      return;
+                  }
+                  self::check(!$inside && in_array($tag, ['b', 'strong', 'a'], true));
+                  $offset = self::units($text);
+                  foreach ($node->childNodes as $child) self::append($child, $text, $entities, true);
+                  $length = self::units($text) - $offset;
+                  self::check($length > 0);
+                  $entity = ['type'=>$tag === 'a' ? 'text_link' : 'bold','offset'=>$offset,'length'=>$length];
+                  if ($tag === 'a') $entity['url'] = $node->getAttribute('href');
+                  $entities[] = $entity;
+              }
+
+              public static function read(string $html, string $mid, string $url, string $label): array
+              {
+                  self::check(strlen($html) <= 4000000 && preg_match('/^[1-9][0-9]{0,9}$/D', $mid) === 1
+                      && preg_match('~^https://t\.me/anyru_bot\?start=p_[A-Za-z0-9_-]{24}$~D', $url) === 1
+                      && $label === '✈️ Узнать стоимость тура' && mb_check_encoding($html, 'UTF-8'));
+                  $doc = new DOMDocument();
+                  self::check(@$doc->loadHTML('<?xml encoding="UTF-8">'.$html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING));
+                  $xpath = new DOMXPath($doc);
+                  $posts = $xpath->query('//*[@data-post="any_toour/'.$mid.'"]');
+                  self::check($posts->length === 1);
+                  $root = $posts->item(0);
+                  $one = static function (string $name) use ($xpath, $root): DOMElement {
+                      $nodes = $xpath->query('.//*[contains(concat(" ",normalize-space(@class)," ")," tgme_widget_message_'.$name.' ")]', $root);
+                      self::check($nodes->length === 1 && $nodes->item(0) instanceof DOMElement);
+                      return $nodes->item(0);
+                  };
+                  $button = $one('inline_button');
+                  self::check($button->tagName === 'a' && $button->getAttribute('href') === $url
+                      && trim($button->textContent) === $label);
+                  $photo = $one('photo_wrap');
+                  self::check($photo->tagName === 'a' && $photo->getAttribute('href') === 'https://t.me/any_toour/'.$mid
+                      && preg_match('~(?:^|\s)([0-9]{5,22}) [0-9]+_[0-9]+(?:$|\s)~D', $photo->getAttribute('class'), $m) === 1);
+                  return self::caption($one('text')) + ['photo'=>$m[1]];
+              }
+
+              public static function caption(DOMElement $node): array
+              {
+                  $text = '';
+                  $entities = [];
+                  foreach ($node->childNodes as $child) self::append($child, $text, $entities);
+                  self::check($text !== '' && self::units($text) <= 1024);
+                  return ['caption'=>$text, 'caption_entities'=>$entities];
+              }
+          }
+
+          const TG279_CURRENT_TEXT = [
+              772=>'bc5c8b205f6bd10a984dd54058a251fb4fd47078b2d779825fae299803a2cc78',
+              2822=>'6c0626519d4860d767688263c3d6d98e66012e89ce6314109ee11c30de5516b9',
+              4355=>'12a0759368b0376b759e9ee1a300a2560c839c9248279799c66a11b494d60aa2',
+              7899=>'bc3eeab6e5165dac197827dd3a01701886b77a34efc56146c7c6e2cc788b7eb2',
+              8033=>'ff8f9a62a490f402da41d4e252068cbfbe69c5c304db15c523b8239a12564dfe',
+              78929=>'00317e841d4f27afdeabb5bd8cde96d8a581ac869af0195b265cf2024496b31d',
+              129941=>'992a60a2e92d3215d9dc795a8bb045347f81d48c2cc7677611f7166367a938bb',
+              134103=>'5054132e393a07fcb26618caeb6ba0592bf382473aaa6d84b0c858992a7dab2a',
+              159358=>'f1ca60adaa3c6f1cb18119d9159d2eed6ac1683634f34e54c15bf6991f1ab209',
+          ];
+
+          function tg279Need(bool $ok, string $reason): void
+          {
+              if (!$ok) throw new RuntimeException('tg279_'.$reason);
+          }
+
+          function tg279Units(string $text): int
+          {
+              return intdiv(strlen(mb_convert_encoding($text, 'UTF-16LE', 'UTF-8')), 2);
+          }
+
+          function tg279Hash(array $value): string
+          {
+              return hash('sha256',json_encode($value,JSON_THROW_ON_ERROR));
+          }
+
+          function tg279Epoch(string $iso): int
+          {
+              $time = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s\Z', $iso, new DateTimeZone('UTC'));
+              tg279Need($time !== false && $time->format('Y-m-d\TH:i:s\Z') === $iso, 'clock');
+              return $time->getTimestamp();
+          }
+
+          function tg279Canonical(array $list): array
+          {
+              tg279Need(array_is_list($list), 'markup');
+              foreach ($list as &$x) {
+                  tg279Need(is_array($x),'markup');
+                  ksort($x,SORT_STRING);
+              }
+              return $list;
+          }
+
+          function tg279Event(int $tv, string $record, int $mid): string
+          {
+              return 'commercial-monitor-price-h'.$tv.'-'.$record.':telegram:'.$mid;
+          }
+
+          /** A return to a historical record is a new edit of the current immutable
+           * publication version. Re-reading that same transition keeps the same event. */
+          function tg279TransitionEvent(int $tv,string $record,int $mid,int $publication,int $from):string
+          {
+              return 'fastfill-v2:'.$publication.':'.$from.':'.$tv.':'.$mid.':'.$record;
+          }
+
+          /** Legacy receipts lack event_from_version. Never downgrade a typed receipt. */
+          function tg279ReceiptEvent(array $spec,array $receipt,array $metadata):bool
+          {
+              $tv=$spec['tv'];$mid=$spec['mid'];$record=$receipt['record_id'];
+              $event=$metadata['source_event_id']??null;
+              if(!array_key_exists('event_from_version',$receipt))return $event===tg279Event($tv,$record,$mid);
+              $from=$receipt['event_from_version'];
+              return is_int($from) && $from>=$spec['version'] && $from<$receipt['version_id']
+                  && $event===tg279TransitionEvent($tv,$record,$mid,$spec['publication'],$from);
+          }
+
+          function tg279Source(array $spec, array $row, string $photo): string
+          {
+              return tg279Hash([$spec['tv'],$spec['url'],(int)$row['publication_id'],(int)$row['version_id'],
+                  (int)$row['config_version'],$row['source_key'],(int)$row['source_id'],$row['snapshot_json'],
+                  $row['receipt_json'],hash('sha256',$row['start_payload']),$photo]);
+          }
+
+          final class TelegramDeliveryJournal
+          {
+              // A previous observation is not the authority for a live lock. Only these
+              // statuses are re-evaluated, and the original lock and journal are read again.
+              private const TEMPORARY=['native_telegram_pending','native_telegram_verify',
+                  'native_holds','registry_unavailable','ads_pending'];
+
+              private static function digest(mixed $v):bool
+              {
+                  return is_string($v) && preg_match('/\A[0-9a-f]{64}\z/D',$v)===1;
+              }
+
+              private static function registry(array $s,array $row):bool
+              {
+                  $pub=$row['publication_id']??null;
+                  $version=$row['version_id']??null;
+                  return in_array($row['busy']??null,[0,'0'],true) && ($row['state']??null)==='sent'
+                      && !isset($row['claim_token']) && !isset($row['claimed_at'])
+                      && ($row['platform']??null)==='telegram'
+                      && (string)($row['post_channel_id']??'')===(string)$s['cid']
+                      && (string)($row['channel_id']??'')===($s['cid']===6?'-1001845835645':'-1002262666616')
+                      && (string)($row['external_message_id']??'')===(string)$s['mid']
+                      && in_array($row['channel_active']??null,[1,'1'],true)
+                      && in_array($row['source_active']??null,[1,'1'],true)
+                      && (int)$pub>0 && (string)(int)$pub===(string)$pub
+                      && (int)$version>0 && (string)(int)$version===(string)$version
+                      && (!isset($s['publication']) || $s['publication']===(int)$pub);
+              }
+
+              /** Only confirmations produced by the appropriate post editor can replace
+               * an initial pin. Source hash and markup get a second check in *Current(). */
+              private static function confirmed(array $s,array $row,array $r):bool
+              {
+                  $tv=$s['tv']; $pub=(int)$row['publication_id']; $ver=(int)$row['version_id'];
+                  if(($r['tv']??null)!==$tv || ($r['mid']??null)!==$s['mid'] || ($r['publication_id']??null)!==$pub
+                      || $ver<=($s['version']??0) || !self::digest($r['source_hash']??null) || !self::digest($r['plan_hash']??null)
+                      || !self::digest($r['record_id']??null) || !is_string($r['observed_at']??null)
+                      || tg279Epoch($r['observed_at'])>time()+60)return false;
+                  $snap=json_decode($row['snapshot_json'],true,64,JSON_THROW_ON_ERROR);
+                  $meta=$snap['metadata']??null;
+                  $observed=$s['cid']===6 && is_array($meta) && tg259ObservedPrior($row,$meta,$r);
+                  if(($snap['post_url']??null)!==$s['url'] || (!$observed && ($meta['observation_kind']??null)!=='authorized_admin_content_edit')
+                      || !is_string($snap['text']??null))return false;
+                  if(($r['state']??null)==='withdrawn')return tgAdBlank($s,$row,$r);
+                  $parts=explode("\n\n💰 ",$snap['text']);
+                  if(count($parts)!==2 || hash('sha256',$parts[0])!==($s['base']??$s['text'])
+                      || (array_key_exists('terms_sha256',$r) && $r['terms_sha256']!==hash('sha256','💰 '.$parts[1])))return false;
+                  if($s['cid']===10)return ($r['state']??null)==='confirmed' && ($r['version_id']??null)===$ver
+                      && ($meta['monitor_price_basis']??null)==='scheduled_monitor_result'
+                      && ($meta['monitor_price_record_id']??null)===$r['record_id']
+                      && ($meta['monitor_price_observed_at_relative']??null)===$r['observed_at']
+                      && tg279ReceiptEvent($s,$r,$meta);
+                  return ($r['state']??null)==='verified' && ($r['platform']??null)==='telegram'
+                      && ($r['url']??null)===$s['url'] && ($r['new_version']??null)===$ver
+                      && is_int($r['version']??null) && $r['version']>0 && $r['version']<$ver
+                      && is_int($r['at']??null) && $r['at']>0 && intdiv($r['at'],1000)<=time()
+                      && self::digest($r['binding_sha256']??null) && ($r['next_hash']??null)===hash('sha256',$snap['text'])
+                      && ($observed || ($meta['source_event_id']??null)==='promoted-price:'.$pub.':'.$r['at']);
+              }
+              private static function decisionSuperseded(array $s,array $prior,array $next):bool
+              {
+                  try{
+                      $d=$next['decision_order']??null;
+                      $priorVersion=$prior[$s['cid']===6?'new_version':'version_id']??null;
+                      $at=$d['prior_verified_at']??null;
+                      $priorClock=$s['cid']===6?(is_int($prior['at']??null)?intdiv($prior['at'],1000):null):($prior['verified_at']??null);
+                      // Older CID10 receipts have no journal clock. The exact prior
+                      // provider edit timestamp was checked before the durable intent.
+                      $clockMatches=$s['cid']===10&&$priorClock===null
+                          || (is_int($priorClock)&&is_int($at)&&$at>=$priorClock);
+                      $start=is_array($d)?strtotime($d['decision_at']??''):false;
+                      return is_array($d)&&($d['kind']??null)==='ready-verified-decision-order-v1'
+                          && ($prior['state']??null)===($s['cid']===6?'verified':'confirmed')
+                          && ($d['prior']??null)===tg279Hash($prior)
+                          && ($d['record']??null)===$next['record_id'] && ($d['terms']??null)===($next['terms_sha256']??null)
+                          && self::digest($d['receipt']??null)&&self::digest($d['generation']??null)&&self::digest($d['revision']??null)
+                          && is_int($priorVersion)&&($d['publication']??null)===$next['publication_id']&&($d['version']??null)===$priorVersion
+                          && $clockMatches&&is_int($at)&&$at>=tg279Epoch($prior['observed_at'])
+                          &&is_int($start)&&gmdate('c',$start)===$d['decision_at']&&$start>$at
+                          && ($d['observed_at']??null)===$next['observed_at']
+                          && tg279Epoch($d['live_expires_at'])<=tg279Epoch($d['expires_at'])
+                          && tg279Epoch($d['live_expires_at'])>$start;
+                  }catch(Throwable $e){return false;}
+              }
+
+              /** Read-only. A Telegram edit succeeded, but its old event key identified
+               * an earlier version of this very caption. Never resubmit the edit or
+               * replace its evidence. Only the internal event key may change. */
+              public static function collisionPlan(array $s,array $prior,array $intent,array $plan,array $reply):array
+              {
+                  $tv=$s['tv'];$mid=$s['mid'];$pub=$s['publication'];$from=$plan['version_id']??null;
+                  $m=TelegramDeliveryStore::checkedMessage($s,$plan,$reply);
+                  $d=$intent['decision_order']??null;
+                  $at=intdiv($intent['at'],1000);
+                  tg279Need($s['cid']===10 && $s['group']==='fastfill279' && !isset($s['hold'])
+                      && !array_diff(array_keys($intent),['tv','url','publication_id','plan','terms_sha256','amount','at','receipt','replacement','decision_order'])
+                      && $intent['tv']===$tv && $intent['url']===$s['url'] && $intent['publication_id']===$pub
+                      && $intent['plan']===$plan['hash'] && $pub===$plan['publication_id'] && is_int($from)
+                      && ($prior['state']??null)==='confirmed' && $prior['version_id']===$from
+                      && $prior['record_id']!==$plan['record_id'] && !isset($plan['kind']) && self::digest($plan['record_id'])
+                      && $plan['source_event_id']===tg279Event($tv,$plan['record_id'],$mid)
+                      && is_array($d) && $intent['replacement']===tg279Hash($prior)
+                      && $d['receipt']===$intent['receipt'] && $d['expires_at']===$plan['expires_at']
+                      && self::decisionSuperseded($s,$prior,$plan+['decision_order'=>$d,'terms_sha256'=>$intent['terms_sha256']])
+                      && strtotime($d['decision_at'])<=$at && $at<tg279Epoch($d['live_expires_at'])
+                      && $m['edit_date']>=$at-5 && $m['edit_date']<=$at+120,'collision_context');
+                  $parts=explode("\n\n💰 ",$plan['caption']);
+                  tg279Need(count($parts)===2 && hash('sha256','💰 '.$parts[1])===$intent['terms_sha256']
+                      && hash('sha256',$parts[0])===(TG279_CURRENT_TEXT[$tv]??$s['text']),'collision_caption');
+                  unset($plan['hash']);
+                  $plan['source_event_id']=tg279TransitionEvent($tv,$plan['record_id'],$mid,$pub,$from);
+                  $plan['hash']=tg279Hash($plan);
+                  return $plan;
+              }
+
+              /** Compare the historical A, superseded B, verified Telegram response,
+               * public A and the registry. A restarted writer may only recognize the
+               * exact immediate successor. A different version stays pending. */
+              public static function collisionState(PDO $db,array $s,array $row,array $prior,array $plan,array $reply,string $html):string
+              {
+                  $from=$plan['version_id'];$pub=$s['publication'];$id=(int)$row['version_id'];
+                  $legacy=tg279Event($s['tv'],$plan['record_id'],$s['mid']);
+                  tg279Need(self::registry($s,$row) && $row['bot_key']==='anyru_bot' && $row['source_key']==='tg_anytour_msk'
+                      && $row['bot_url']==='https://t.me/anyru_bot' && (int)$row['config_version']===2
+                      && $plan['source_event_id']===tg279TransitionEvent($s['tv'],$plan['record_id'],$s['mid'],$pub,$from),'collision_registry');
+                  $p=TelegramFastfillPublic::read($html,(string)$s['mid'],'https://t.me/anyru_bot?start='.$row['start_payload'],$row['button_text']);
+                  tg279Need($p['caption']===$plan['caption'] && $p['photo']===$plan['photo']
+                      && tg279Canonical($p['caption_entities'])===tg279Canonical($plan['caption_entities']),'collision_public');
+                  $q=$db->prepare("SELECT a.id AS old_id,a.snapshot_json AS original,b.snapshot_json AS before_body,b.receipt_json AS before_receipt,
+                      b.version_number AS before_number,v.version_number AS current_number,n.version_id AS typed_id,pp.observed_revision_ms AS clock_ms
+                      FROM post_publications pp JOIN post_observations o ON o.publication_id=pp.id AND o.source_event_key=?
+                      JOIN post_versions a ON a.publication_id=pp.id AND a.id=o.version_id AND a.state='sent'
+                      JOIN post_versions b ON b.publication_id=pp.id AND b.id=? AND b.state='sent'
+                      JOIN post_versions v ON v.publication_id=pp.id AND v.id=pp.current_version_id AND v.state='sent'
+                      LEFT JOIN post_observations n ON n.publication_id=pp.id AND n.source_event_key=?
+                      WHERE pp.id=? AND v.id=? AND pp.post_channel_id=10 AND pp.external_message_id=? LIMIT 2");
+                  $q->execute([hash('sha256',$legacy),$from,hash('sha256',$plan['source_event_id']),$pub,$id,(string)$s['mid']]);
+                  $rows=$q->fetchAll(PDO::FETCH_ASSOC);$q->closeCursor();
+                  tg279Need(count($rows)===1 && (int)$rows[0]['old_id']<$from && $from<=$id,'collision_history');
+                  $h=$rows[0];$old=json_decode($h['original'],true,64,JSON_THROW_ON_ERROR);
+                  $before=array_replace($row,['version_id'=>$from,'snapshot_json'=>$h['before_body'],'receipt_json'=>$h['before_receipt']]);
+                  $stamp=$reply['data']['result']['edit_date']*1000;
+                  tg279Need(($old['metadata']['source_event_id']??null)===$legacy && $old['text']===$p['caption']
+                      && $old['post_url']===$s['url'] && ($old['attachments'][0]['file_unique_id']??null)===$plan['media']
+                      && $old['keyboard']===$plan['reply_markup']['inline_keyboard']
+                      && tg279Canonical($old['markup'])===tg279Canonical($plan['caption_entities'])
+                      && self::confirmed($s,$before,$prior) && $prior['source_hash']===$plan['source_hash']
+                      && $plan['source_hash']===tg279Source($s,$before,$p['photo']),'collision_binding');
+                  if($id===$from){
+                      tg279Need($h['typed_id']===null && (int)$h['clock_ms']<$stamp,'collision_clock');
+                      return 'unregistered';
+                  }
+                  tg279Need((int)$h['current_number']===(int)$h['before_number']+1 && (int)$h['typed_id']===$id
+                      && (int)$h['clock_ms']===$stamp,'collision_successor');
+                  throw new RuntimeException('already_registered');
+                  return 'registered';
+              }
+
+          }
+          final class TelegramDeliveryStore
+          {
+              private const CHANNELS=[6=>['anytour','-1001845835645'],10=>['any_toour','-1002262666616']];
+              private const ROOT='/var/www/anytoour/data/channel-post-operations';
+              private const MAX_BYTES=262144;
+
+
+              public static function records(PDO $db,array $scope):array
+              {
+                  tg279Need(!$db->inTransaction() && $db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql','telegram_transaction');
+                  $db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+                  $db->beginTransaction();
+                  try{
+                      $result=self::registryRows($db,$scope);
+                      tg279Need(count($result)===count($scope),'telegram_missing_publication');
+                      foreach($result as $tv=>$rows)tg279Need(array_keys($rows)===[0]&&isset($scope[$tv]),'telegram_ambiguous');
+                      $db->commit();
+                      return $result;
+                  }finally{if($db->inTransaction())$db->rollBack();}
+              }
+
+              private static function registryRows(PDO $pdo, array $scope): array
+              {
+                  tg279Need($pdo->inTransaction(),'telegram_transaction');
+                  $records = [];
+                  foreach (self::CHANNELS as $cid => [$channel,$provider]) {
+                      $mids = [];
+                      foreach ($scope as $row) if ($row['cid'] === $cid) $mids[(string)$row['mid']] = $row['tv'];
+                      if (!$mids)continue;
+                      $marks = implode(',', array_fill(0, count($mids), '?'));
+                      $sql = "SELECT pp.id AS publication_id, pp.post_channel_id, pp.external_message_id, pp.start_payload, pp.source_id,
+                         pc.config_version,pc.canonical_bot_username,pc.button_text,pc.channel_id,pc.platform,pc.source_id AS channel_source, pc.bot_key, pc.bot_url, pc.is_enabled AS channel_active,
+                         s.is_active AS source_active, s.source_key, v.id AS version_id, v.state, v.snapshot_json, v.receipt_json,
+                         EXISTS(SELECT 1 FROM post_versions h WHERE h.publication_id=pp.id AND
+                            (h.state IN ('claimed','write_started','unknown') OR h.claim_token IS NOT NULL OR h.claimed_at IS NOT NULL)) AS busy
+                         FROM post_publications pp JOIN post_channels pc ON pc.id=pp.post_channel_id
+                         JOIN projects pr ON pr.id=pc.project_id JOIN conversation_sources s ON s.id=pc.source_id AND s.project_id=pc.project_id
+                         JOIN post_versions v ON v.id=pp.current_version_id AND v.publication_id=pp.id
+                         WHERE pr.project_key='anytour' AND pc.platform='telegram' AND pc.id=? AND pc.channel_id=?
+                         AND pp.external_message_id IN ($marks) LIMIT 600";
+                      $st = $pdo->prepare($sql);
+                      $st->execute([$cid, $provider, ...array_map('strval', array_keys($mids))]);
+                      $n=0;
+                      while ($p = $st->fetch(PDO::FETCH_ASSOC)) {
+                          tg279Need(++$n < 600 && isset($mids[$p['external_message_id']]),'telegram_registry_count');
+                          $records[$mids[$p['external_message_id']]][] = $p;
+                      }
+                      $st->closeCursor();
+                  }
+                  return $records;
+              }
+
+              public static function checkedMessage(array $s,array $plan,array $reply):array
+              {
+                  [$name,$channel]=self::CHANNELS[$s['cid']];
+                  $m=$reply['data']['result']??null;
+                  $expected=$plan['hash'];unset($plan['hash']);
+                  tg279Need(tg279Hash($plan)===$expected && $plan['tv']===$s['tv'] && $s['mid']===$plan['mid']
+                      && ($reply['http']??0)===200 && ($reply['data']['ok']??null)===true
+                      && ($reply['transport_error']??false)===false && is_array($m)
+                      && ($m['chat']['type']??'')==='channel' && (string)($m['chat']['id']??'')===$channel
+                      && ($m['chat']['username']??null)===$name && ($m['message_id']??null)===$s['mid']
+                      && is_int($m['edit_date']??null) && $m['edit_date']>0 && empty($m['media_group_id'])
+                      && empty($m['has_media_spoiler']) && empty($m['show_caption_above_media'])
+                      && ($m['caption']??null)===$plan['caption'] && is_array($m['photo']??null)
+                      && in_array($plan['media'],array_column($m['photo'],'file_unique_id'),true)
+                      && tg279Canonical($m['caption_entities']??[])===tg279Canonical($plan['caption_entities'])
+                      && array_keys($m['reply_markup']??[])===['inline_keyboard']
+                      && array_keys($m['reply_markup']['inline_keyboard'])===[0]
+                      && tg279Canonical($m['reply_markup']['inline_keyboard'][0])===tg279Canonical($plan['reply_markup']['inline_keyboard'][0]),
+                      'telegram_response_unverified');
+                  if(isset($s['previous_price']))tg218NativePhoto($m,$plan['media']);
+                  return $m;
+              }
+
+          }
+          for($attempt=0;$attempt<5;$attempt++){
+          clearstatcache();
+          try{
+            $base='/var/www/anytoour/data';$data=$base.'/www/anytoour.ru/data';$app=$base.'/www/app.anytoour.ru';$home=$base.'/hotel-price-monitor';$code=$home.'/native-ready-writer';
+            $pins=['hook'=>[$data.'/monitor-price-hook.php','1d41f74aa78eb5a0b7864013c56f0f9a4e0d2021b55c14278906c0bfa679cade'],'renderer'=>[$app.'/services/HotelOfferFeed.php','d81aea39f8eb4aeb84c2b437ddaab97197a6df39377dc51a40bfee829884736a'],'rewrite'=>[$app.'/feed/.htaccess','35701adf209d24a330a2691e2c68898b0cad87b7308894b16d1519bbd57c14c6'],'endpoint'=>[$app.'/feed/hotel-offers.php','4f299d0f633546daf44769ddd2019a518aab98fac6276f0a5962fa0a5cf91fa5'],'writer'=>[$code.'/native_ready_writer.py','dd2970791c3fb1b995b6866716272e45cc32504198bc76547a5106eac7b9c1d9'],'relay'=>[$code.'/price_ready_relay.py','753e130dca65ec85cb237d562a07a675b576271199afdee62debf4879b36e189'],'clock'=>[$home.'/ready-verifier-clock.php','d989b8fa6d4a4e286548929c95f7bde6236613ff057e4302616f5e3329d1168b'],'app_authority'=>[$code.'/native_ready_app.py','601321660a00386c46b423b5bd24c1485061dc07737ad59ef3ef7c2e1b9f56ff']];
+            $actual=[];foreach($pins as $name=>[$p,$sha]){$actual[$name]=digest($p);need($actual[$name]===$sha,'pin_'.$name);}
+            $writer=small($home.'/ready-writer-clock-last.json',8192);$verifier=small($home.'/ready-verifier-clock-last.json',8192);
+            // The producer atomically renames the prepared cursor. Read the immutable opened inode,
+            // verify its content hash, and label its position versus the append-only journal.
+            // No lock or writer wait; an older complete checkpoint is not a terminal receipt.
+            $journal=$base.'/channel-post-operations/monitor-price-after-collection-v1.jsonl';$js=regular($journal);$cache=$journal.'.prepared-v1.json';$cs=regular($cache);$f=fopen($cache,'rb');need(is_resource($f),'cache_open');$fs=fstat($f);need(is_array($fs)&&$fs['ino']===$cs['ino']&&$fs['dev']===$cs['dev']&&$fs['size']<=16000000,'cache_replaced_before_open');$cacheRaw=stream_get_contents($f,16000001);$after=fstat($f);fclose($f);need(is_array($after)&&$after['size']===$fs['size']&&$after['ino']===$fs['ino']&&$after['dev']===$fs['dev']&&is_string($cacheRaw)&&strlen($cacheRaw)===$fs['size']&&substr($cacheRaw,64,1)==="\n"&&hash('sha256',substr($cacheRaw,65))===substr($cacheRaw,0,64),'cache_integrity');$cacheJson=json_decode(substr($cacheRaw,65),true,128,JSON_THROW_ON_ERROR);$cursor=$cacheJson['cursor']??[];need(($cacheJson['schema']??null)===2&&($cacheJson['bundle_sha256']??null)===$pins['hook'][1]&&is_array($cursor['last']??null)&&is_int($cursor['bytes']??null)&&is_int($cursor['lines']??null)&&($cursor['trailingBlankLines']??null)===0,'cache_identity');$j=$cursor['last'];$c=$j['ready_cycle']??[];$jnow=regular($journal);need($jnow['dev']===$js['dev']&&$jnow['ino']===$js['ino']&&$jnow['size']>=$cursor['bytes'],'journal_identity_or_rollback');
+            $flag=$home.'/ready-compact-v1.flag';$fs=regular($flag);need($fs['size']===35&&($fs['mode']&0777)===0600&&$fs['uid']===fileowner($data.'/monitor-price-hook.php')&&digest($flag)==='bb98a0c9c1a86695933e5eed7cb09bd359394580efed246c36feb65694273ea7','compact_flag_identity');
+                // Reconstruct the exact newest physical checkpoint at the pinned cursor, even when append-only writer advances.
+                $h=fopen($journal,'rb');need(is_resource($h),'mixed_tail_open');try{$st=fstat($h);need(is_array($st)&&$st['ino']===$jnow['ino']&&$st['dev']===$jnow['dev']&&$st['size']>=$cursor['bytes'],'mixed_tail_inode');
+                  [$physical,$logical,$chain]=jdSnapshotTail($h,$cursor['bytes']);
+                  need(json_decode($logical,true,128,JSON_THROW_ON_ERROR)===$j,'mixed_tail_logical_mismatch');
+                }finally{fclose($h);unset($physical,$logical);}
+          need($jnow['size']===$cursor['bytes'],'cursor_changed');
+          $ads=$j['telegram_ads'];
+          $hook=file_get_contents($pins['hook'][0]);
+          need(hash('sha256',$hook)===$actual['hook'],'bundle');
+          $prefix='return $rows??=self::decode(gzdecode(base64_decode("';
+          $start=strpos($hook,$prefix,strpos($hook,'final class TelegramPriceRoster'));need(is_int($start),'roster');
+          $pos=$start+strlen($prefix);
+          $roster=TelegramPriceRoster::decode(gzdecode(base64_decode(substr($hook,$pos,strpos($hook,'"',$pos)-$pos),true),400000));
+          $reader=$app.'/services/PromotedHotelPriceWriter.php';
+          $sz=regular($reader)['size'];need(in_array(sha1('blob '.$sz.chr(0).file_get_contents($reader)),['3f0eab4a96af1396bf45b4df6174c9514f9d4537','a2459c55163e51d28e1a01ab2c83ce3f4a15c69f'],true),'reader');
+          require_once $reader;
+          need(count($ads['pending'])<=30&&chdir($app)&&realpath($app)===$app,'app');
+          $dbFile=$app.'/services/ConversationDb.php';
+          need(digest($dbFile)==='8a3c8ef5625aaa24294ba5b9799613920a51a0355c431d0d629662b887652fe1','module');
+          ob_start();try{require_once $app.'/config.php';require_once $dbFile;}finally{ob_end_clean();}
+          $db=ConversationDb::connection();need(!$db->inTransaction()&&$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql','db');
+          $a=['reviewed'=>0,'confirmed_old_key'=>0,'with_order'=>0,'matched_prior'=>0,'needs_registration'=>0,'held'=>0,'other'=>0,'no_edit'=>true];
+          foreach($ads['pending'] as $tv=>$intent){
+           $s=$roster[$tv]??null;
+           if(($s['cid']??null)!==10 || isset($intent['registered'])||!isset($intent['evidence'])||$intent['at']>(time()-1800)*1000)continue;
+           $a['reviewed']++;
+           if(isset($ads['held'][$tv])||isset($j['holds'][$tv])||isset($j['telegram_pending'][$tv])||isset($j['telegram_verify'][$tv])){$a['held']++;continue;}
+           try{
+            $sha=$intent['evidence'];unset($intent['evidence'],$intent['checked']);
+            $p=$base.'/channel-post-operations/price-telegram-'.tg279Hash($intent).'.json';
+            $stat=regular($p);need(($stat['mode']&0777)===0600&&$stat['nlink']===1&&$stat['size']<262144,'bound');
+            $raw=file_get_contents($p,false,null,0,262144);need(is_string($raw)&&hash('sha256',$raw)===$sha,'receipt');
+            [$plan,$response]=json_decode($raw,true,64,JSON_THROW_ON_ERROR);
+            if($plan['source_event_id']===tg279Event($tv,$plan['record_id'],$s['mid']))$a['confirmed_old_key']++;
+            if(isset($intent['decision_order']))$a['with_order']++;
+            $prior=$ads['confirmed'][$tv];if(tg279Hash($prior)===($intent['replacement']??null))$a['matched_prior']++;
+            $typed=TelegramDeliveryJournal::collisionPlan($s,$prior,$intent,$plan,$response);
+            $html=PromotedHotelPriceWriter::publicBytes('https://t.me/s/any_toour/'.$s['mid'],2600000);
+            $row=TelegramDeliveryStore::records($db,[$tv=>$s])[$tv][0];
+            $db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+            $db->beginTransaction();
+            try{
+             if(TelegramDeliveryJournal::collisionState($db,$s,$row,$prior,$typed,$response,$html)==='unregistered')$a['needs_registration']++;
+            }finally{if($db->inTransaction())$db->rollBack();}
+           }catch(Throwable $e){
+            $r=$e->getMessage();
+            if(in_array($r,['tg279_collision_context','tg279_collision_caption','tg279_collision_registry','tg279_collision_public','tg279_collision_history','tg279_collision_binding','tg279_collision_clock','fastfill_public_mismatch','tg279_telegram_response_unverified','public_http_read_failed'],true))$a[$r]=($a[$r]??0)+1;
+            else $a['other']++;
+           }
+          }
+          echo 'PRICE_PUBLIC_PROOF '.json_encode($a,JSON_THROW_ON_ERROR).PHP_EOL;
+          exit(0);}catch(Throwable $e){if($attempt<4&&in_array($e->getMessage(),['cursor_changed','cycle_running','cache_replaced_before_open'],true)){sleep(10);continue;}fwrite(STDERR,"PRICE_PUBLIC_CHECK_REFUSED\n");exit(2);}}
+          PHP
