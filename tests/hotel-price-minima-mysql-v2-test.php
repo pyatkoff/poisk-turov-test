@@ -44,6 +44,24 @@ $cut=time()-10;$high=100;$departure=gmdate('Y-m-d',time()+8*86400);$from=gmdate(
 foreach([[1,1,'t',100000,$cut-100],[2,1,'t',120000,$cut-30],[3,2,'r2',110000,$cut-50],[5,3,'future',1,$cut+1],[101,4,'late_commit',2,$cut-1]] as $r)$stmt->execute([$r[0],$departure,...array_slice($r,1)]);
 $q=$db->prepare(hpm2_receipt_offer_sql(1));$q->execute([106,1,$from,$to,$cut,$cut,$high]);
 yes(array_map('intval',array_column($q->fetchAll(PDO::FETCH_ASSOC),'id'))===[3,2],'actual MySQL rank and cutoff');
+
+// Boundary query keeps the original highwater/upper time and excludes the
+// expired exact observation AFTER exact-product dedupe. An older version of
+// the same tour (id1) cannot reappear when the latest id2 is excluded.
+require_once __DIR__.'/../v2/data/hotel-price-expiry-builder.php';
+$boundaryScope=v2_hmp_request(['tourvisorHotelIds'=>[106],'departureId'=>1,'dateFrom'=>$from,'dateTo'=>$to],gmdate('Y-m-d'));
+yes(hpf_boundary_args($boundaryScope,$cut,$high,$cut+1,['2'])===[106,1,$from,$to,$cut+1,$cut,$high,'2'],'exact fixed boundary cutoff and seen id');
+$q=$db->prepare(hpf_boundary_sql(1));$q->execute(hpf_boundary_args($boundaryScope,$cut,$high,$cut+1,['2']));
+yes(array_map('intval',array_column($q->fetchAll(PDO::FETCH_ASSOC),'id'))===[3],'expired latest record exclusion cannot resurrect older same tour or admit late data');
+$q=$db->prepare(hpf_boundary_sql(2));$q->execute(hpf_boundary_args($boundaryScope,$cut,$high,$cut+1,['2','3']));
+yes($q->fetchAll(PDO::FETCH_ASSOC)===[],'all exact identities excluded means no candidate');
+$priorTimeout=$db->query('SELECT @@SESSION.max_execution_time')->fetchColumn();
+$br=hpf_boundary_read($db,$boundaryScope,$cut,$high,$cut+1,['2'],hrtime(true)+6000000000);
+yes(array_map('intval',array_column($br,'id'))===[3]&&$db->query('SELECT @@SESSION.max_execution_time')->fetchColumn()===$priorTimeout,'boundary actual SQL and session timeout restored');
+bad(fn()=>hpf_boundary_args($boundaryScope,$cut,$high,$cut+900,['2']));
+bad(fn()=>hpf_boundary_args($boundaryScope,$cut,$high,$cut+1,['101']));
+bad(fn()=>hpf_boundary_args($boundaryScope,$cut,$high,$cut+1,['2','2']));
+
 $stmt->execute([201,$departure,5,'higher_id',3,$cut+4]);
 $current=hpm2_materialize_current($db,$db,$ids);
 yes(($current['state']??null)==='ready'&&$current['offered']===1,'actual independent materialization');
@@ -147,5 +165,5 @@ yes(hpmSchedulePlan($priorCron,$cronEntry)===$priorCron.$cronEntry."\n",'existin
 yes(hpmSchedulePlan($priorCron.$cronEntry."\n",$cronEntry)===$priorCron.$cronEntry."\n",'idempotent cron schedule');
 bad(fn()=>hpmSchedulePlan($priorCron."*/1 * * * * hotel-price-minima-v2 invalid\n",$cronEntry));
 bad(fn()=>hpmSchedulePlan($priorCron.$cronEntry."\n".$cronEntry."\n",$cronEntry));
-echo "PRICE_MINIMA_MYSQL_SHADOW_OK 38 checks, independent consumer ABI and snapshot, ready head, actual cutoff SQL\n";
+echo "PRICE_MINIMA_MYSQL_SHADOW_OK 45 checks, independent consumer ABI and snapshot, ready head, actual cutoff and frontier SQL\n";
 

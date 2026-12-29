@@ -469,6 +469,15 @@ PRICE_EXPIRY_FRONTIER_RELEASE = {
     'v2/data/hotel-price-minima-store-v2.php',
     'v2/data/price-frontier-query.php',
 }
+PRICE_FRONTIER_BOUNDARY_RELEASE = {
+    'v2/data/hotel-price-expiry-builder.php',
+    'v2/data/hotel-price-minima-store-v2.php',
+    'tests/hotel-price-minima-expiry-builder-test.php',
+    'tests/hotel-price-minima-mysql-v2-test.php',
+    'scripts/deploy/anytour_data_bootstrap_scope.py',
+    'tests/anytour_data_bootstrap_delivery_test.py',
+}
+
 PRICE_EXPIRY_FRONTIER_NEW_FILES = {
     'v2/data/hotel-price-expiry-projector.php',
     'v2/data/hotel-price-expiry-builder.php',
@@ -643,6 +652,9 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
                 'changed_paths':len(changed),'deleted_paths':0}
     if changed & {'.github/workflows/price-ready-independent.yml','tests/test_price_ready_relay.py'} and changed & {'.github/workflows/collect-anytour-tours.yml','scripts/deploy/anytour_data_bootstrap_scope.py'}:
         raise ScopeError('mixed_retirement_release')
+    if changed == PRICE_FRONTIER_BOUNDARY_RELEASE and not deleted:
+        return {'mode':'validate-only','reason':'frontier_boundary_requires_reviewed_builder_install',
+                'changed_paths':len(changed),'deleted_paths':0}
     if changed == PRICE_EXPIRY_FRONTIER_RELEASE and not deleted:
         return {'mode':'validate-only','reason':'expiry_frontier_requires_reviewed_reader_first_install',
                 'changed_paths':len(changed),'deleted_paths':0}
