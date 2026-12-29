@@ -1,0 +1,511 @@
+name: MAX170 XML pre
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/max170-xml-precheck-1745-20261229.yml']
+permissions:
+  contents: read
+concurrency:
+  group: anytour-price-publication
+  cancel-in-progress: false
+  queue: max
+jobs:
+  gate:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e7a95f7b9984aa0ec8c15a25d3dd73f6218bed2c'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Exact MAX170 pre and aggregate readback
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d opcache.enable_cli=0 -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          // No include of the publisher entry point. The generator inserts only reader functions
+          // from the exact selected hook. CLI mode is fixed in the reviewed payload.
+          ini_set('display_errors','0');ini_set('log_errors','0');umask(0077);
+          const BASE='/var/www/anytoour/data';
+          const APP=BASE.'/www/app.anytoour.ru';
+          const HOME170=BASE.'/hotel-price-monitor';
+          const JOURNAL=BASE.'/channel-post-operations/monitor-price-after-collection-v1.jsonl';
+          const ADMIT=HOME170.'/max170-feed-admission-v1.json';
+          const GRANT64='eyJzY2hlbWEiOjEsImtpbmQiOiJtYXgxNzAtZmVlZC1hZG1pc3Npb24tdjEiLCJjaGFubmVscyI6WyJtYXgiLCJhbGwiXSwic291cmNlIjoicmVhZHktMTU4OSIsInJldGFpbmVkIjoxNzAsImV4Y2x1ZGVkIjoyMCwiY2Fub25pY2FsX3NoYTI1NiI6IjQzZGQzNDYzOWY4MWQ2YWRmNGQ4MjAyNjhkZTFmMGY2ZjIwMmNjNmFiZjAzMDhjNzkzMjE4YTk4OWEzMWMwNDQiLCJzdXBwbGVtZW50X3NoYTI1NiI6ImY1MWZiZmMzZmQzMWNiZDQ4ODQ5ODkyN2I2NWE0OWU5ZmNmYWUwOWU0ODg2ODYzYjEzNDU1MzA5N2IzNTE4MjciLCJoZWxwZXJfc2hhMjU2IjoiMWNiYWEyZWU4OWEyNzIwMDc0MmZkZTk5NTcxNzJiODZlZTU5NGY5ZjIxMTMwNWZlM2VjMGFjNDRkMjNmNDE3MSIsIm93bmVyX2V4Y2x1c2lvbl9zaGEyNTYiOiIzNWQwMmQyNmM0YmFhZmE0MDRkODBhZDdhMGUyMWRmMzYzODIzZGU0M2Y3M2RkMDQxYzFhNDk0ZWQwMDBhNTE2In0K';
+          const GATE64='ZnVuY3Rpb24gbW9uaXRvcl9wcmljZV9yZXF1aXJlKGJvb2wgJG9rLHN0cmluZyAkcmVhc29uKTp2b2lkIHsKICAgIGlmKCEkb2spdGhyb3cgbmV3IFJ1bnRpbWVFeGNlcHRpb24oJHJlYXNvbik7Cn0KZnVuY3Rpb24gbW9uaXRvcl9wcmljZV9saXZlX21vZGUoYm9vbCAkcmVxdWlyZVJlYWR5PWZhbHNlKTpzdHJpbmcgewogICAgJHJvb3Q9Z2V0Y3dkKCk7CiAgICAkcm91dGU9JHJvb3QuJy9mZWVkLy5odGFjY2Vzcyc7CiAgICBjbGVhcnN0YXRjYWNoZSh0cnVlLCRyb3V0ZSk7CiAgICBpZighZmlsZV9leGlzdHMoJHJvdXRlKSYmIWlzX2xpbmsoJHJvdXRlKSlyZXR1cm4gJ3N0YXRpYyc7CiAgICAvLyBNYXRjaCBjb21wbGV0ZSByZWxlYXNlcy4gQSBtaXggaXMgdW5zYWZlIGV2ZW4gaWYgZXZlcnkgZmlsZSBpcyBrbm93bi4KICAgICRtYXg9WwogICAgICAgICdmZWVkLy5odGFjY2Vzcyc9PicxZDEwY2E5ODk2YjM3NGNmNTMyYjQyYWI3NDgzOTdhMzFmYTVlZTI1YTk1MWJjMWFlMjdjZTdhZDMzZDExMzdmJywKICAgICAgICAnZmVlZC9ob3RlbC1vZmZlcnMucGhwJz0+Jzg2NmJkZTVhMjA0OWY4NWViNjQwM2MzNjExMTUxZGJjMjZiNmY2OGYyZjkyZWZkZGUwZDljNzEwZDFiNjNmM2UnLAogICAgICAgICdzZXJ2aWNlcy9Ib3RlbE9mZmVyRmVlZC5waHAnPT4nZjAxZjY2MTg3NGYyYzE1NTcyMzUzMDJhMGIyODQ4OTBlOGVlZGVhMmI4YjliZThmOGFkYjljMDBjYzY2NDU5YicsCiAgICBdOwogICAgJGJvdGg9WwogICAgICAgICdmZWVkLy5odGFjY2Vzcyc9PiczNTcwMWFkZjIwOWQyNGEzMzBhMjY5MWUyYzY4ODk4YjBjYWQ4N2I3MzA4ODk0YjE2ZDE1MTliYmQ1N2MxNGM2JywKICAgICAgICAnZmVlZC9ob3RlbC1vZmZlcnMucGhwJz0+JzRmMjk5ZDBmNjMzNTQ2ZGFmNDQ3NjlkZGQyMDE5YTUxOGFhYjk4ZmFjNjI3NmYwYTU5NjJmYTBhNWNmOTFmYTUnLAogICAgICAgICdzZXJ2aWNlcy9Ib3RlbE9mZmVyRmVlZC5waHAnPT4nYTQ5ZmI3MGIxZjcxMTEyMzg3ZmQ1ZmRjYjU0YWVjODlhODkzODRiMzc1OTA3NTEwMzJmMWQ1MjZlM2Q2NDI5ZicsCiAgICBdOwogICAgLy8gT25seSB0aGUgcmV2aWV3ZWQgUkVBRFkgZW5kcG9pbnQgcmVuZGVyZXIsIHdpdGggdGhlIGV4YWN0IGV4aXN0aW5nIGJvdGgtY2hhbm5lbCBydWxlcy4KICAgICRib3RoUmVhZHk9JGJvdGg7CiAgICAkYm90aFJlYWR5WydzZXJ2aWNlcy9Ib3RlbE9mZmVyRmVlZC5waHAnXT0nYmRjMTVhNjFhYTlhN2NhYjA1MGRhZWMzNjM0ZTE1Y2QyOTY4MGQyM2U5MzJiMDRiZjNlNTRkMGI2NTNiZmI5MSc7CiAgICAkYm90aEV4Y2x1ZGVkPSRib3RoUmVhZHk7JGJvdGhFeGNsdWRlZFsnc2VydmljZXMvSG90ZWxPZmZlckZlZWQucGhwJ109J2Y1OThmMTA2NmI3NjY1ZTM4YjlhY2VhZTBhMTJiOTQ3MDM1ZTBkYjNkYTQ1NDkwZDZkMDc5NjlkMThhYzI2NmUnOwogICAgJGJvdGhPcmlnaW5hbHM9JGJvdGhFeGNsdWRlZDskYm90aE9yaWdpbmFsc1snc2VydmljZXMvSG90ZWxPZmZlckZlZWQucGhwJ109J2U5N2IwYzdiYTM1NDJjNjgxM2Y1Y2QxOTAwMmVhNzY5MzJjMTY4MDgzMjYyYTVkM2ZjYmVkMTAyMzI4OWMwZDMnOwogICAgJGJvdGhGaWx0ZXJlZD0kYm90aE9yaWdpbmFsczskYm90aEZpbHRlcmVkWydzZXJ2aWNlcy9Ib3RlbE9mZmVyRmVlZC5waHAnXT0nMGU3OTM1ZmJkMzYwNDBkZjkxOTVjNmFkOTUzNTA1MzlhOGVkNDY1MGY3YWI5MjcxODA5MjJjZGFiNWFmMWI0ZSc7CiAgICAkZGVwbG95ZWQ9W107CiAgICBmb3JlYWNoKGFycmF5X2tleXMoJG1heCkgYXMgJGZpbGUpewogICAgICAgICRwYXRoPSRyb290LicvJy4kZmlsZTsKICAgICAgICBjbGVhcnN0YXRjYWNoZSh0cnVlLCRwYXRoKTsKICAgICAgICBtb25pdG9yX3ByaWNlX3JlcXVpcmUocmVhbHBhdGgoJHBhdGgpPT09JHBhdGgmJiFpc19saW5rKCRwYXRoKSYmaXNfZmlsZSgkcGF0aCkKICAgICAgICAgICAgJiZmaWxlc2l6ZSgkcGF0aCk8MjYyMTQ0LCdob29rX3B1YmxpY19mZWVkX3JlYWRiYWNrX3BlbmRpbmcnKTsKICAgICAgICAkZGVwbG95ZWRbJGZpbGVdPWhhc2hfZmlsZSgnc2hhMjU2JywkcGF0aCk7CiAgICB9CiAgICAkYm90aFJlY292ZXJlZD0kYm90aEZpbHRlcmVkOwogICAgJGJvdGhSZWNvdmVyZWRbJ3NlcnZpY2VzL0hvdGVsT2ZmZXJGZWVkLnBocCddPSc1ZjlhYjhjNGMwZjRkOTYzN2M5ZjE5OTc4MTRhNWM3NDA1Yjk3OWYwY2ViNzdhMmE5ZDVjNzE1MDNlZDcxMjUzJzsKICAgICRleGNsdWRlZDQ3PSRib3RoRmlsdGVyZWQ7JGV4Y2x1ZGVkNDdbJ3NlcnZpY2VzL0hvdGVsT2ZmZXJGZWVkLnBocCddPScxM2VjMjBiNzAwMDc3ODQ5YWRjNDYzMDZkMGFiMzhkYmUzYmI3YTU5MDM1NDkwODY5OWY1Y2RmMzFkYTM5YzAwJzsKICAgIC8vIE9yaWdpbmFsIHBvc3RzIGZvciB0aGUgdmVyaWZpZWQgYmxvY2tlZCBjb3BpZXMuIEJvdGggcmVuZGVyZXJzIHJldGFpbiBhbGwgMjg4IGV4Y2x1c2lvbnMuCiAgICAkb3JpZ2luYWxzNDc9JGV4Y2x1ZGVkNDc7CiAgICAkb3JpZ2luYWxzNDdbJ3NlcnZpY2VzL0hvdGVsT2ZmZXJGZWVkLnBocCddPSdkODFhZWEzOWY4ZWI0YWViODRjMmI0MzdkZGFhYjk3MTk3YTZkZjM5Mzc3ZGM1MWE0MGJmZWU4Mjk4ODQ3MzZhJzsKICAgIC8vIFRoZSBvcHQtaW4gaXMgZXZhbHVhdGVkIG9ubHkgYnkgdGhlIGV4YWN0IHJlbmRlcmVyLiBCb3RoIE9GRiBhbmQgT04KICAgIC8vIHJlcXVpcmUgdGhlIGVudGlyZSBmaXZlLWZpbGUgcmVsZWFzZSwgbmV2ZXIgYSBwYXJ0aWFsIGZpbGUgdHJhbnNmZXIuCiAgICAkbmV4dD0kYm90aDsKICAgICRuZXh0WydmZWVkL2hvdGVsLW9mZmVycy5waHAnXT0nMTY5M2JmODdhMDI5ZTZlNmVmMmNkNzJjNWRiN2I3YmY3NGVhNjU5OWQzZDVlMDVhOTI1MmJkMDEwNGEzYWJhNic7CiAgICAkbmV4dFsnc2VydmljZXMvSG90ZWxPZmZlckZlZWQucGhwJ109JzlmZTJlM2M3OGYwMGU5ZDQ1NjNkMjcwZTg5MDkxN2YzZWZhZWNlYzlhYWIwNzhlMzI2YjNiYzFjOTc0ZDE0ODYnOwogICAgJHN1cHBsZW1lbnQ9JGRlcGxveWVkPT09JG5leHQ7CiAgICBmb3JlYWNoKFsKICAgICAgICAnc2VydmljZXMvTWF4MTkwRmVlZFN1cHBsZW1lbnQucGhwJz0+JzFjYmFhMmVlODlhMjcyMDA3NDJmZGU5OTU3MTcyYjg2ZWU1OTRmOWYyMTEzMDVmZTNlYzBhYzQ0ZDIzZjQxNzEnLAogICAgICAgICdyZXNvdXJjZXMvbWF4MTkwLWZlZWQtc3VwcGxlbWVudC5qc29uJz0+J2Y1MWZiZmMzZmQzMWNiZDQ4ODQ5ODkyN2I2NWE0OWU5ZmNmYWUwOWU0ODg2ODYzYjEzNDU1MzA5N2IzNTE4MjcnLAogICAgXSBhcyAkZmlsZT0+JGRpZ2VzdCl7CiAgICAgICAgJHBhdGg9JHJvb3QuJy8nLiRmaWxlOwogICAgICAgIGNsZWFyc3RhdGNhY2hlKHRydWUsJHBhdGgpOwogICAgICAgIG1vbml0b3JfcHJpY2VfcmVxdWlyZSgkc3VwcGxlbWVudAogICAgICAgICAgICA/IHJlYWxwYXRoKCRwYXRoKT09PSRwYXRoJiYhaXNfbGluaygkcGF0aCkmJmlzX2ZpbGUoJHBhdGgpJiZmaWxlc2l6ZSgkcGF0aCk8MjYyMTQ0JiZoYXNoX2ZpbGUoJ3NoYTI1NicsJHBhdGgpPT09JGRpZ2VzdAogICAgICAgICAgICA6ICFmaWxlX2V4aXN0cygkcGF0aCkmJiFpc19saW5rKCRwYXRoKSwnaG9va19wdWJsaWNfZmVlZF9yZWFkYmFja19wZW5kaW5nJyk7CiAgICB9CiAgICAkZXh0ZW5kZWQ9JGRlcGxveWVkPT09JGV4Y2x1ZGVkNDcgfHwgJGRlcGxveWVkPT09JG9yaWdpbmFsczQ3IHx8ICRzdXBwbGVtZW50OwogICAgJGZpbHRlcmVkPSRkZXBsb3llZD09PSRib3RoRmlsdGVyZWR8fCRkZXBsb3llZD09PSRib3RoUmVjb3ZlcmVkfHwkZXh0ZW5kZWQ7CiAgICAkb3JpZ2luYWxzPSRkZXBsb3llZD09PSRib3RoT3JpZ2luYWxzfHwkZmlsdGVyZWQ7CiAgICBtb25pdG9yX3ByaWNlX3JlcXVpcmUoJGRlcGxveWVkPT09JG1heHx8JGRlcGxveWVkPT09JGJvdGh8fCRkZXBsb3llZD09PSRib3RoUmVhZHl8fCRkZXBsb3llZD09PSRib3RoRXhjbHVkZWR8fCRvcmlnaW5hbHMsJ2hvb2tfcHVibGljX2ZlZWRfcmVhZGJhY2tfcGVuZGluZycpOwogICAgLy8gUkVBRFkgd3JpdGVycyBzaGFyZSB0aGUgc2FtZSBjb21wbGV0ZS1yZWxlYXNlIHdoaXRlbGlzdC4gRG8gbm90IGR1cGxpY2F0ZSByZW5kZXJlciBkaWdlc3RzIGluIGNhbGxlcnMuCiAgICBtb25pdG9yX3ByaWNlX3JlcXVpcmUoISRyZXF1aXJlUmVhZHl8fCRkZXBsb3llZD09PSRib3RoUmVhZHl8fCRkZXBsb3llZD09PSRib3RoRXhjbHVkZWR8fCRvcmlnaW5hbHMsJ2hvb2tfcmVhZHlfcHVibGljX3JlbmRlcmVyX3JlcXVpcmVkJyk7CiAgICAvLyBCaW5kIHRoaXMgcHJvY2VzcyB0byB0aGUgZXhhY3QgcmVuZGVyZXIgYmVmb3JlIHF1ZXVlIHNlbGVjdGlvbiwgaW5jbHVkaW5nIGFjdGl2aXR5IHJlYWRzLgogICAgaWYoJG9yaWdpbmFscyl7CiAgICAgICAgJHJlYWRlcj0kcm9vdC4nL3NlcnZpY2VzL0hvdGVsT2ZmZXJGZWVkLnBocCc7CiAgICAgICAgcmVxdWlyZV9vbmNlICRyZWFkZXI7CiAgICAgICAgbW9uaXRvcl9wcmljZV9yZXF1aXJlKChuZXcgXFJlZmxlY3Rpb25DbGFzcyhIb3RlbE9mZmVyRmVlZDo6Y2xhc3MpKS0+Z2V0RmlsZU5hbWUoKT09PSRyZWFkZXIKICAgICAgICAgICAgJiYgZGVmaW5lZChIb3RlbE9mZmVyRmVlZDo6Y2xhc3MuJzo6VEVMRUdSQU1fT1JJR0lOQUxTJykKICAgICAgICAgICAgJiYgbWV0aG9kX2V4aXN0cyhIb3RlbE9mZmVyRmVlZDo6Y2xhc3MsJ2V4cGFuZGVkRW5hYmxlZCcpPT09JHN1cHBsZW1lbnQsJ2hvb2tfcHVibGljX2ZlZWRfcmVhZGJhY2tfcGVuZGluZycpOwogICAgICAgIGlmKCFkZWZpbmVkKCdQUklDRV9UR19PUklHSU5BTFMnKSl7CiAgICAgICAgICAgIG1vbml0b3JfcHJpY2VfcmVxdWlyZSghZGVmaW5lZCgnUFJJQ0VfVEdfSElERV9DT05GTElDVFMnKSwnaG9va19wdWJsaWNfZmVlZF9yZWFkYmFja19wZW5kaW5nJyk7CiAgICAgICAgICAgIGRlZmluZSgnUFJJQ0VfVEdfT1JJR0lOQUxTJyxIb3RlbE9mZmVyRmVlZDo6VEVMRUdSQU1fT1JJR0lOQUxTKTsKICAgICAgICAgICAgaWYoJGZpbHRlcmVkKWRlZmluZSgnUFJJQ0VfVEdfSElERV9DT05GTElDVFMnLHRydWUpOwogICAgICAgICAgICBpZigkZXh0ZW5kZWQpZGVmaW5lKCdQUklDRV9UR19FWENMVVNJT040NycsdHJ1ZSk7CiAgICAgICAgfQogICAgICAgIG1vbml0b3JfcHJpY2VfcmVxdWlyZShQUklDRV9UR19PUklHSU5BTFM9PT1Ib3RlbE9mZmVyRmVlZDo6VEVMRUdSQU1fT1JJR0lOQUxTLCdob29rX3B1YmxpY19mZWVkX3JlYWRiYWNrX3BlbmRpbmcnKTsKICAgIH1lbHNlIG1vbml0b3JfcHJpY2VfcmVxdWlyZSghZGVmaW5lZCgnUFJJQ0VfVEdfT1JJR0lOQUxTJyksJ2hvb2tfcHVibGljX2ZlZWRfcmVhZGJhY2tfcGVuZGluZycpOwogICAgbW9uaXRvcl9wcmljZV9yZXF1aXJlKGRlZmluZWQoJ1BSSUNFX1RHX0hJREVfQ09ORkxJQ1RTJyk9PT0oJGZpbHRlcmVkKSwnaG9va19wdWJsaWNfZmVlZF9yZWFkYmFja19wZW5kaW5nJyk7CiAgICBtb25pdG9yX3ByaWNlX3JlcXVpcmUoZGVmaW5lZCgnUFJJQ0VfVEdfRVhDTFVTSU9ONDcnKT09PSgkZXh0ZW5kZWQpLCdob29rX3B1YmxpY19mZWVkX3JlYWRiYWNrX3BlbmRpbmcnKTsKICAgIC8vIEEgd29ya2VyIGNhbm5vdCByZWxvYWQgYSBQSFAgY2xhc3Mgb3Igc3dpdGNoIGNhdGFsb2d1ZSBtaWR3YXkgdGhyb3VnaCBhIGJhdGNoLgogICAgJGFjdGl2ZT0kc3VwcGxlbWVudCYmSG90ZWxPZmZlckZlZWQ6OmV4cGFuZGVkRW5hYmxlZCgpOwogICAgaWYoIWRlZmluZWQoJ1BSSUNFX01BWDE3MF9BQ1RJVkUnKSlkZWZpbmUoJ1BSSUNFX01BWDE3MF9BQ1RJVkUnLCRhY3RpdmUpOwogICAgbW9uaXRvcl9wcmljZV9yZXF1aXJlKFBSSUNFX01BWDE3MF9BQ1RJVkU9PT0kYWN0aXZlLCdob29rX3B1YmxpY19mZWVkX3JlYWRiYWNrX3BlbmRpbmcnKTsKICAgIHJldHVybiAkZGVwbG95ZWQ9PT0kbWF4PydtYXgnOidib3RoJzsKfQoKICAgIGlmKG1vbml0b3JfcHJpY2VfbGl2ZV9tb2RlKHRydWUpIT09J2JvdGgnfHwhZGVmaW5lZCgnUFJJQ0VfVEdfRVhDTFVTSU9ONDcnKXx8Y291bnQoUFJJQ0VfVEdfT1JJR0lOQUxTKSE9PTIyfHwhZGVmaW5lZCgnUFJJQ0VfTUFYMTcwX0FDVElWRScpKWV4aXQoMik7CiAgICBlY2hvIFBSSUNFX01BWDE3MF9BQ1RJVkU/J29uJzonb2ZmJzs=';
+          const CONFIG64='eyJtb2RlIjoicHJlIiwiaGVhZCI6ImJkZTc1YjBlMDkzMmQ0MGZlNmU1NTNkYzM2ZDMxMzE0MDk1YmJiYWIiLCJtb25pdG9yIjp7Imhvb2siOiI2YWViN2RmODFiM2U2NmQ3OWU2MzVjMTM1ODBmMDNmY2I1NzlkNmJlZGVkMDIxM2ZmOGYwYmUyNGZkNTk1MmJlIiwid3JpdGVyIjoiZGE1YzE5M2I4YTJjMjU3Mjc0MGNjMWYyZmE1ZTBmNWUxMTZhNGIxYmExMDMxNTMzYjk3Njg3Yzg5YTE5ZjMyNSIsImNsb2NrIjoiOTg5MTIxOTZhMGQ2ZWM0NzQ3YzcyNmYxNzVmYWNhNWZkNjAxZTAxMDc3YTczZDZkNTZmNjNjNDIxYTg4YzQ0MyIsInJlbGF5IjoiODU1OGJjODhmMDI4OGQzODQxNTQ3MjAxZmNkMDc4ZmJiZmNiZTJiOTI0ZjMxNWU4ODAyZmY3NzE0NmNiOTJiNSIsImNvbGxlY3RvciI6IjgzY2U3ZmYyMmE4MDRjYzM3NTEzZTJiZWIyYTE5MTc3MWMwNzQ3NGUyZWFmNGZmNDA4ZjQyNTI2YzVkMjM5NWMiLCJyZWFkZXIiOiI2MDEzMjE2NjBhMDAzODZjNDZiNDIzYjViZDI0YzE0ODUwNjFkYzA3NzM3YWQ1OWVmM2VmN2MyZTFiOWY1NmZmIn0sImFwcCI6eyJmZWVkL2hvdGVsLW9mZmVycy5waHAiOiIxNjkzYmY4N2EwMjllNmU2ZWYyY2Q3MmM1ZGI3YjdiZjc0ZWE2NTk5ZDNkNWUwNWE5MjUyYmQwMTA0YTNhYmE2IiwicmVzb3VyY2VzL21heDE5MC1mZWVkLXN1cHBsZW1lbnQuanNvbiI6ImY1MWZiZmMzZmQzMWNiZDQ4ODQ5ODkyN2I2NWE0OWU5ZmNmYWUwOWU0ODg2ODYzYjEzNDU1MzA5N2IzNTE4MjciLCJzZXJ2aWNlcy9Ib3RlbE9mZmVyRmVlZC5waHAiOiI5ZmUyZTNjNzhmMDBlOWQ0NTYzZDI3MGU4OTA5MTdmM2VmYWVjZWM5YWFiMDc4ZTMyNmIzYmMxYzk3NGQxNDg2Iiwic2VydmljZXMvTWF4MTkwRmVlZFN1cHBsZW1lbnQucGhwIjoiMWNiYWEyZWU4OWEyNzIwMDc0MmZkZTk5NTcxNzJiODZlZTU5NGY5ZjIxMTMwNWZlM2VjMGFjNDRkMjNmNDE3MSIsInRlc3RzL3J1bl9kZXBsb3lfbW9uaXRvcl9sb2NrX3JlZ3Jlc3Npb24ucHkiOiI3YjEyYjkyNTA1NjZhNjM3MTFkZWJiMGY4M2JhM2YzZjdjYjc4ZjAxMWI2OTIzOTE1NjQwNzAyN2UwNzcxM2ViIiwidGVzdHMvdGVzdC1ob3RlbC1vZmZlci1tYXgxNzAucGhwIjoiMWFkMWUxN2U1NTdhN2M1NDZiYTEyY2QwMmZmZmI0MzU3YTE0YTMwMTliMmEwNDFhYzE4ZWFlMGQxYzkyZDM3YiIsInRvb2xzL2RlcGxveV9ob3RlbF9jYXRhbG9ndWVfZ3VhcmQuc2giOiI4ZGZjNjcyMzdkYzVjNjY0ZDEyYTgyZjNmMTc4MDI1MDI0YTgxNWU5YjE5OGIyYjE0NDg4OGRmZjYyODI1NWNmIiwiZmVlZC8uaHRhY2Nlc3MiOiIzNTcwMWFkZjIwOWQyNGEzMzBhMjY5MWUyYzY4ODk4YjBjYWQ4N2I3MzA4ODk0YjE2ZDE1MTliYmQ1N2MxNGM2IiwicmVzb3VyY2VzL21heDItY29tbW9uLXYyL3N1cHBsZW1lbnQtdjE5MC5qc29uIjoiNDNkZDM0NjM5ZjgxZDZhZGY0ZDgyMDI2OGRlMWYwZjZmMjAyY2M2YWJmMDMwOGM3OTMyMThhOTg5YTMxYzA0NCJ9LCJ0ZW1wbGF0ZXMiOnsidGVsZWdyYW0iOiI1OWRkYTE3NmZlZWE0YjJhMDM2OWQyZDJkYmI5Nzg4OTY5ZjgyMjE0NjcxOTNhMjA4ZTdiYzZiZjljMTE2ZmM4IiwibWF4IjoiMjc2ZTZiNWU3M2E3OTFlZTcyNzhjMjRhMjYwZTJkNWEzYzM2MTQ0YWUzNTEzZWViYjBkODQyODJhMzM4NmYzMiIsImFsbCI6ImY5M2E4ODZjMDNiNGMzOTg4YTdlZmY5NjlkZTU5YmMxZDM1OTE2Y2JiZDljZTg5YjExMTIxNGZhNDE0NzNjMmYifSwib3duZXIiOiIiLCJ0aWNrZXQiOiIiLCJyZWYiOiI4MTY0MzU5ZWJhOWE2MzNmM2YyNWQ3NDNlNTM0Mzg2ZWNmZmU2MjJmIiwicnVudGltZSI6eyJpbnRlZ3JhdGlvbnMvQ2hhbm5lbFBvc3RBcGlUcmFuc3BvcnQucGhwIjoiMTM5OGFjOTA4ZmNlODBkMjMzOTUwZjA5ODg1ODZiNzUxMmFjMzllMSIsIm1pZ3JhdGlvbnMvMDMzX2NoYW5uZWxfcG9zdF9jb250ZXh0LnNxbCI6IjA1MzA0NTgwMzBhNGJmZTZiNmNjNTVkMWU1ZTQ0MTc0NWMyOWI5NDciLCJtaWdyYXRpb25zLzAzNl9jaGFubmVsX3Bvc3RfbWVtYmVyX2RlbGl2ZXJ5LnNxbCI6IjFiZGE0NjNlNTJiMzMxMzBhZDEyNzUyZGRlZjRlZTVjOTI2OTljMDUiLCJtaWdyYXRpb25zLzA0MF9jaGFubmVsX3Bvc3RfcmVjb25jaWxpYXRpb24uc3FsIjoiMGYyNGI4MzhlYWNkNDUzMzNjNWFkZTlhMjk5MWQwNjA0ODhjNjAzNSIsInNlcnZpY2VzL0NoYW5uZWxQb3N0QWRtaW5TZXJ2aWNlLnBocCI6ImI4MGVlZmM4MDEwNTRiZmU2ZmRiNThlYzM0NWVjZGY2ODdiMmU4OWEiLCJzZXJ2aWNlcy9DaGFubmVsUG9zdEF1dG9tYXRpb25TZXJ2aWNlLnBocCI6IjlmMTMxZmI1MTRjYzAyNjFhMWU4NWZlYmJhMGE1MTZiZTNlYWZiOTEiLCJzZXJ2aWNlcy9DaGFubmVsUG9zdEJ1dHRvblRyYW5zcG9ydC5waHAiOiI5NjczMjA1N2RhNzY1YTgzM2RmMzM5ZTQxYTJjNDcwZWFlZGNlYzBhIiwic2VydmljZXMvQ2hhbm5lbFBvc3RFbnRyeVNlcnZpY2UucGhwIjoiNjc0OTU0MjRmZGY0MTViNDg5MjQwZTcxMTVlOWVmZWRmYjFkNWMzYiIsInNlcnZpY2VzL0NoYW5uZWxQb3N0TWF4QWxidW1SZWNvdmVyeS5waHAiOiJkZTI2NmNkMDY4NTg3Y2MzYjJmZjgzZjMwOGE5NjZlYTY2ODg3YTA0Iiwic2VydmljZXMvQ2hhbm5lbFBvc3RNZWRpYVNlcnZpY2UucGhwIjoiYzllNjNjMjUyYWU4MTkxMjFkZWY1ZmFkYTI4NWExNDI4MzE0NGRlNyIsInNlcnZpY2VzL0NoYW5uZWxQb3N0TWVtYmVyRGVsaXZlcnlTZXJ2aWNlLnBocCI6IjIwYzFkNzk4NDg5OGIyYTU5OTZhNWY5ZTIwZTRkMmQ4YzIwYjQ3NzgiLCJzZXJ2aWNlcy9DaGFubmVsUG9zdFJlY29uY2lsaWF0aW9uU2VydmljZS5waHAiOiI5YWI1ZWI4YWY2NDlhN2RkMTA3OTA3MWJkMDg2ZjUxNWYxZmZiNzc1Iiwic2VydmljZXMvQ2hhbm5lbFBvc3RSZWNvbmNpbGlhdGlvblN0YXRlLnBocCI6ImQ5NTgzY2VjYTgwZDE0MjRhNDRhZGUzNTYxYzIxMjgyYTIzYTUyZjAiLCJzZXJ2aWNlcy9DaGFubmVsUG9zdFJlZ2lzdHJ5U2VydmljZS5waHAiOiI3YTE1N2Y2MjI2YmFhNDNkMDMwZDZiZGE2NWRkMmM4M2JjYWIyNGEzIiwic2VydmljZXMvQ2hhbm5lbFBvc3RSdW50aW1lLnBocCI6IjJmMWRkOWI3NzQ3NGZkYmFhOTJmMDQwMmYzYjBhYTE3MGM1OTU0NzQiLCJzZXJ2aWNlcy9DaGFubmVsUG9zdFRlbGVncmFtQWxidW0ucGhwIjoiZmFhMWExNGJjMjc5YTRhZjMzOTM2MjgyMTI2YmYwZDQ2ZTM0MzA0MCIsInNlcnZpY2VzL0NoYW5uZWxQb3N0V2ViaG9va0NvbmZpZ1NlcnZpY2UucGhwIjoiZDVmZGNiMDU2MDg4ZjFlM2E1NDFiNDA0NjMyNWQ5N2VlZjY0MTdkOSIsInNlcnZpY2VzL0NvbnZlcnNhdGlvbkRiLnBocCI6ImJiNjI4MWZhZjU1YWNhN2JlZWFlN2Y4YTU3Mzg5ZDE5NzUxOTM2ZjciLCJzZXJ2aWNlcy9NYXhUbHNDb25maWcucGhwIjoiMDMyYzAyMTFlZTNmMzljNmYwZDI3YzY2OWFiZDViNDY3ZTMyMWRlYSIsInNlcnZpY2VzL01heFRyYW5zcG9ydC5waHAiOiI5NDAxYWUwNzg3Nzc5OTk3ZmUyZmEzOTk4MzdlMTg3ODlkMTdjYTBlIiwic2VydmljZXMvUHJvamVjdENvbmZpZy5waHAiOiI2M2MxN2M4MTAzNDEyZjhjZmY4Y2RjYzRiYmIwNjJlNzQ0MTA2YWY5Iiwic2VydmljZXMvQ29udmVyc2F0aW9uUmVjb3JkQ2xvY2sucGhwIjoiOGYxZDViOWE0ODg4MTc0YTA4Njc0MDg1OTRhMTY0ZmM3NzZkZGJlNCIsInNlcnZpY2VzL1Byb2plY3RDb25maWd1cmF0aW9uLnBocCI6IjA3MDE5ZDQ3M2M1ODhlMzM4NmFjZTQyOTc3ZGI5MzA5MmU4MTEyZTMifX0=';
+          function monitor_price_surface_blob(bool $monitor,string $path,string $pin,string $actual):bool {
+              if(!$monitor || $path!=='services/ChannelPostRegistryService.php')return $actual===$pin;
+              return $pin==='7a157f6226baa43d030d6bda65dd2c83bcab24a3'
+                  && ($actual===$pin || $actual==='2e27216ae957b206d57094fbbc66a00a626e5ba1');
+          }
+
+          function monitor_hook_journal_generation($stream, string $path): ?string
+          {
+              if (!is_resource($stream) || !is_executable('/usr/bin/stat')) {
+                  return null;
+              }
+              clearstatcache(true, $path);
+              $named = lstat($path);
+              $opened = fstat($stream);
+              if (!is_array($named) || !is_array($opened) || is_link($path)
+                  || $named['dev'] !== $opened['dev'] || $named['ino'] !== $opened['ino']) {
+                  return null;
+              }
+              // GNU stat includes sub-second mtime and ctime, unlike PHP fstat().
+              $cmd = ['/usr/bin/stat', '-L', '--printf=%d:%i:%s:%y:%z', '--', $path];
+              $proc = proc_open($cmd, [0=>['file','/dev/null','r'],1=>['pipe','w'],2=>['file','/dev/null','a']],
+                  $pipes, null, ['LC_ALL'=>'C','TZ'=>'UTC']);
+              if (!is_resource($proc)) {
+                  return null;
+              }
+              $generation = stream_get_contents($pipes[1], 256);
+              fclose($pipes[1]);
+              if (proc_close($proc) !== 0 || !is_string($generation) || strlen($generation) >= 256) {
+                  return null;
+              }
+              $prefix = $opened['dev'].':'.$opened['ino'].':'.$opened['size'].':';
+              if (!str_starts_with($generation, $prefix)
+                  || preg_match('/\.\d{9} \+0000:[0-9 -]+:\d{2}:\d{2}\.\d{9} \+0000\z/D', $generation) !== 1) {
+                  return null;
+              }
+              return $generation;
+          }
+
+          function monitor_load_cursor($stream, string $path, string $bundleSha): ?array
+          {
+              $generation = monitor_hook_journal_generation($stream, $path);
+              if ($generation === null) {
+                  return null;
+              }
+              $cache = $path.'.prepared-v1.json';
+              clearstatcache(true, $cache);
+              if (!is_file($cache) || is_link($cache)) {
+                  return null;
+              }
+              $file = fopen($cache, 'rb');
+              if (!is_resource($file)) {
+                  return null;
+              }
+              try {
+                  $opened = fstat($file);
+                  $named = lstat($cache);
+                  $journal = fstat($stream);
+                  if (!is_array($opened) || !is_array($named) || !is_array($journal)
+                      || $opened['ino'] !== $named['ino'] || $opened['dev'] !== $named['dev']
+                      || $opened['uid'] !== $journal['uid'] || ($opened['mode'] & 0777) !== 0600
+                      || $opened['size'] < 1 || $opened['size'] > 16000000) {
+                      return null;
+                  }
+                  try {
+                      $raw = stream_get_contents($file, 16000000);
+                      if (strlen($raw) !== $opened['size'] || substr($raw,64,1) !== "\n"
+                          || !hash_equals(hash('sha256',substr($raw,65)),substr($raw,0,64))) return null;
+                      $value = json_decode(substr($raw,65), true, 128, JSON_THROW_ON_ERROR);
+                  } catch (JsonException|TypeError) {
+                      return null;
+                  }
+                  $cursor = $value['cursor'] ?? null;
+                  if (($value['schema'] ?? null) !== 2 || ($value['php'] ?? null) !== PHP_VERSION_ID
+                      || ($value['bundle_sha256'] ?? null) !== $bundleSha
+                      || ($value['generation'] ?? null) !== $generation
+                      || !is_array($cursor) || array_keys($cursor) !== array_keys(monitor_history_cursor())
+                      || !is_int($cursor['bytes']) || $cursor['bytes'] < 0 || $cursor['bytes'] > $journal['size']
+                      || !is_int($cursor['lines']) || !is_int($cursor['trailingBlankLines'])
+                      || !is_array($cursor['attempted']) || !is_string($cursor['hash'])
+                      || monitor_hook_journal_generation($stream,$path) !== $generation) return null;
+                  // Only the engine's exact SHA-256 layout, no arbitrary objects or references.
+                  $encoded = base64_decode($cursor['hash'],true);
+                  if (!is_string($encoded) || strlen($encoded)>512 ||
+                      !preg_match('/\AO:11:"HashContext":5:\{i:0;s:6:"sha256";i:1;i:0;i:2;a:11:\{(?:i:[0-9];i:-?[0-9]{1,10};){10}i:10;s:64:".{64}";\}i:3;i:2;i:4;a:0:\{\}\}\z/sD',$encoded)) return null;
+                  try {
+                      $ctx = unserialize($encoded,['allowed_classes'=>[HashContext::class],'max_depth'=>3]);
+                      if (!$ctx instanceof HashContext || serialize($ctx)!==$encoded
+                          || hash_final(hash_copy($ctx))!==($value['pin']??null)) return null;
+                      $cursor['hash']=$ctx;
+                      return $cursor;
+                  } catch (Throwable) {
+                      return null;
+                  }
+              } finally {
+                  fclose($file);
+              }
+          }
+
+          function monitor_history_cursor():array {
+              $hash=hash_init('sha256');$bytes=0;$lines=0;$last=null;$trailingBlankLines=0;$attempted=[];
+              $tv1582=null;$tv1582ClosedCycle=null;$tv1582Hold=null;
+              return compact('hash', 'bytes', 'lines', 'last', 'trailingBlankLines', 'attempted', 'tv1582', 'tv1582ClosedCycle', 'tv1582Hold');
+          }
+
+          function monitor_hook_prepared_history($stream,string $path,string $bundleSha,?array &$cursor=null):?array
+          {
+              $cursor=monitor_load_cursor($stream,$path,$bundleSha);
+              return $cursor!==null && $cursor['bytes']===fstat($stream)['size'] ? monitor_history_result($cursor) : null;
+          }
+
+          function monitor_history_result(array $cursor):array {
+              $result=['state'=>$cursor['last'],'attempted_runs'=>$cursor['attempted'],
+                  'pin'=>['sha256'=>hash_final(hash_copy($cursor['hash'])),'bytes'=>$cursor['bytes'],'lines'=>$cursor['lines']],
+                  'trailing_blank_lines'=>$cursor['trailingBlankLines']];
+              if($cursor['tv1582']!==null)$result['tv1582']=$cursor['tv1582'];
+              return $result;
+          }
+
+          function jdRaw(array $v):string{return json_encode($v,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";}
+
+          function jdNeed(bool $ok):void{if(!$ok)throw new RuntimeException('journal_delta_invalid');}
+
+          function jdApply(mixed $a,?array $p,int $depth=0):mixed{
+              jdNeed($depth<128);
+              if($p===null)return $a;
+              if(($p[0]??null)==='v'){jdNeed(count($p)===2&&array_key_exists(1,$p));return $p[1];}
+              jdNeed(($p[0]??null)==='a'&&count($p)===4&&is_array($a)&&is_array($p[1])&&is_array($p[2])&&($p[3]===null||is_array($p[3])));
+              foreach($p[1] as $k){jdNeed((is_int($k)||is_string($k))&&array_key_exists($k,$a));unset($a[$k]);}
+              $seen=[];
+              foreach($p[2] as $kv){jdNeed(is_array($kv)&&count($kv)===2&&(is_int($kv[0])||is_string($kv[0]))&&is_array($kv[1]));[$k,$v]=$kv;jdNeed(!isset($seen[$k]));$seen[$k]=true;$a[$k]=jdApply($a[$k]??null,$v,$depth+1);}
+              if($p[3]!==null){$o=[];foreach($p[3] as $k){jdNeed((is_int($k)||is_string($k))&&array_key_exists($k,$a)&&!array_key_exists($k,$o));$o[$k]=$a[$k];}jdNeed(count($o)===count($a));$a=$o;}
+              return $a;
+          }
+
+          function jdDecode(string $prev,string $raw):string{
+              jdNeed(strlen($prev)<=5000000&&strlen($raw)<=5000000&&str_ends_with($prev,"\n")&&str_ends_with($raw,"\n"));
+              $d=json_decode($raw,true,128,JSON_THROW_ON_ERROR);jdNeed(is_array($d));
+              if(($d['schema']??null)===1)return $raw;
+              jdNeed(array_keys($d)===['schema','kind','prev','next','patch']&&$d['schema']===2&&$d['kind']==='delta'&&is_string($d['prev'])&&is_string($d['next'])&&hash_equals(hash('sha256',$prev),$d['prev'])&&($d['patch']===null||is_array($d['patch'])));
+              $a=json_decode($prev,true,128,JSON_THROW_ON_ERROR);jdNeed(is_array($a)&&($a['schema']??null)===1);
+              $out=jdRaw(jdApply($a,$d['patch']));jdNeed(strlen($out)<=5000000&&hash_equals(hash('sha256',$out),$d['next']));return $out;
+          }
+
+          function jdTail($fp,int $size,int $maxBytes=16777216,int $maxDeltas=15):array {
+              jdNeed(is_resource($fp)&&$size>0&&$maxDeltas>=1&&$maxDeltas<=15&&$maxBytes<=16777216);
+              $pos=ftell($fp);jdNeed(is_int($pos));
+              try{
+                  $offset=max(0,$size-$maxBytes);jdNeed(fseek($fp,$offset)===0);
+                  $raw=stream_get_contents($fp,$size-$offset+1);jdNeed(is_string($raw)&&strlen($raw)===$size-$offset&&str_ends_with($raw,"\n"));
+                  $head=0;if($offset>0){$at=strpos($raw,"\n");jdNeed($at!==false);$head=$at+1;}
+                  $end=strlen($raw);$rev=[];$anchor=null;$physical=null;
+                  while($end>$head&&count($rev)<=$maxDeltas){
+                      $prior=strrpos(substr($raw,0,$end-1),"\n");$start=max($head,$prior===false?0:$prior+1);
+                      $line=substr($raw,$start,$end-$start);jdNeed(strlen($line)<=5000000);
+                      $physical??=$line;$row=json_decode($line,true,128,JSON_THROW_ON_ERROR);jdNeed(is_array($row));
+                      if(($row['schema']??null)===1){$anchor=$line;break;}
+                      jdNeed(($row['schema']??null)===2&&($row['kind']??null)==='delta');
+                      $rev[]=$line;$end=$start;
+                  }
+                  jdNeed(is_string($anchor)&&is_string($physical)&&count($rev)<=$maxDeltas);
+                  foreach(array_reverse($rev)as $line)$anchor=jdDecode($anchor,$line);
+                  return [$physical,$anchor,count($rev)];
+              }finally{jdNeed(fseek($fp,$pos)===0);}
+          }
+
+          final class Halt170 extends RuntimeException {}
+          function ensure170(bool $ok,string $why):void{if(!$ok)throw new Halt170($why);}
+          function exact170(string $path):array{
+              clearstatcache(true,$path);$st=@lstat($path);
+              ensure170($st&&($st['mode']&0170000)===0100000&&!is_link($path)&&realpath($path)===$path,'path_changed');return $st;
+          }
+          function identity170(array $s):string{return implode(':',[$s['dev'],$s['ino'],$s['uid'],$s['mode'],$s['nlink']]);}
+          function bytes170(string $p,int $max):string{
+              $s=exact170($p);ensure170($s['size']>0&&$s['size']<=$max,'read_bound');
+              $b=file_get_contents($p,false,null,0,$max+1);
+              ensure170(is_string($b)&&strlen($b)===$s['size']&&identity170($s)===identity170(exact170($p)),'read_drift');return $b;
+          }
+          function acquire170(array $names):array{
+              $until=hrtime(true)+90000000000;
+              do{
+                  $list=[];
+                  foreach($names as $p){
+                      $s=exact170($p);$h=fopen($p,'rb');ensure170(is_resource($h),'lock_open');
+                      if(!flock($h,LOCK_EX|LOCK_NB)){fclose($h);break;}
+                      ensure170(identity170($s)===identity170(fstat($h)),'lock_drift');$list[]=$h;
+                  }
+                  if(count($list)===count($names))return $list;
+                  foreach(array_reverse($list) as $h){flock($h,LOCK_UN);fclose($h);}
+                  ensure170(hrtime(true)<$until,'release_busy');sleep(5);
+              }while(true);
+          }
+          function command170(array $args,string $reason):string{
+              $cmd=implode(' ',array_map('escapeshellarg',$args));
+              exec('GIT_OPTIONAL_LOCKS=0 LC_ALL=C '.$cmd.' 2>/dev/null',$out,$status);
+              ensure170($status===0,$reason);return implode("\n",$out);
+          }
+          function git170(array $args):string{
+              return command170(array_merge(['git','-c','core.fsmonitor=false','-c','core.untrackedCache=false'],$args),'app_git');
+          }
+          function pinned170(array $cfg):string{
+              ensure170(realpath(APP)===APP&&chdir(APP),'app_path');
+              clearstatcache(true,HOME170);$home=lstat(HOME170);
+              ensure170(realpath(HOME170)===HOME170&&$home['mode']===0040700&&$home['uid']===fileowner(APP.'/services/HotelOfferFeed.php'),'private_directory');
+              ensure170(git170(['rev-parse','HEAD'])===$cfg['head']&&git170(['status','--porcelain','--untracked-files=no'])==='','app_changed');
+              git170(['merge-base','--is-ancestor',$cfg['ref'],'HEAD']);
+              $required=$cfg['runtime'];$got=explode("\n",git170(array_merge(['hash-object','--'],array_keys($required))));
+              ensure170(count($got)===23&&count($required)===23,'runtime_shape');
+              foreach(array_keys($required)as $i=>$file)ensure170(monitor_price_surface_blob(true,$file,$required[$file],$got[$i]),'runtime_changed');
+              git170(array_merge(['ls-files','--error-unmatch','--'],array_keys($cfg['app'])));
+              foreach($cfg['app']as $file=>$pin)ensure170(hash('sha256',bytes170(APP.'/'.$file,500000))===$pin,'app_file_changed');
+              foreach($cfg['templates']as $name=>$pin)ensure170(hash('sha256',bytes170(APP.'/feed/hotel-posts-'.$name.'.xml',4000000))===$pin,'template_changed');
+              $data=BASE.'/www/anytoour.ru/data';$code=HOME170.'/native-ready-writer';
+              $paths=['hook'=>$data.'/monitor-price-hook.php','writer'=>$code.'/native_ready_writer.py','clock'=>HOME170.'/ready-verifier-clock.php','relay'=>$code.'/price_ready_relay.py','collector'=>$data.'/top500-daily-collector-v1.php','reader'=>$code.'/native_ready_app.py'];
+              foreach($paths as $key=>$path){
+                  $body=bytes170($path,$key==='collector'?8000000:2000000);
+                  ensure170(hash('sha256',$body)===$cfg['monitor'][$key],'monitor_'.$key);
+                  if(in_array($key,['writer','relay','clock'],true))ensure170(str_contains($body,$cfg['monitor']['hook']),'publisher_binding');
+                  if($key==='writer')ensure170(str_contains($body,$cfg['monitor']['relay']),'relay_binding');
+              }
+              $flag=HOME170.'/ready-compact-v1.flag';$s=exact170($flag);
+              ensure170($s['mode']===0100600&&$s['uid']===$home['uid']&&hash('sha256',bytes170($flag,35))==='bb98a0c9c1a86695933e5eed7cb09bd359394580efed246c36feb65694273ea7','compact_flag');
+              $cron=command170(['crontab','-l'],'cron_read');
+              ensure170($cron!=='','cron_absent');
+              return hash('sha256',json_encode([$home['dev'],$home['ino'],$home['uid'],$cfg['app'],$cfg['templates'],$cfg['head'],$cfg['monitor'],hash('sha256',$cron),hash('sha256',GRANT64)],JSON_THROW_ON_ERROR));
+          }
+          function checkMode170(bool $on):void{
+              // One fresh process per gate. A loaded publisher is deliberately unable to switch mode.
+              $probe=base64_decode(GATE64,true);
+              $p=proc_open([PHP_BINARY,'-d','display_errors=0','-d','log_errors=0','-d','opcache.enable_cli=0','-r',$probe],
+                  [['file','/dev/null','r'],['pipe','w'],['file','/dev/null','a']],$pipes,APP);
+              ensure170(is_resource($p),'hook_gate_start');$answer=stream_get_contents($pipes[1],32);fclose($pipes[1]);
+              ensure170(proc_close($p)===0&&$answer===($on?'on':'off')&&HotelOfferFeed::expandedEnabled()===$on,'hook_gate');
+          }
+          function state170(array $cfg,array $names,array $locks):array{
+              foreach($names as $i=>$name)ensure170(identity170(exact170($name))===identity170(fstat($locks[$i])),'locked_path_changed');
+              $j=$locks[3];$hook=$cfg['monitor']['hook'];
+              $g=monitor_hook_journal_generation($j,JOURNAL);ensure170(is_string($g),'journal_generation');
+              $cache=JOURNAL.'.prepared-v1.json';$digest=hash('sha256',bytes170($cache,16000000));
+              $history=monitor_hook_prepared_history($j,JOURNAL,$hook,$cursor);
+              $size=fstat($j)['size'];
+              ensure170(is_array($history)&&($history['pin']['bytes']??null)===$size&&($history['trailing_blank_lines']??null)===0,'journal_cache');
+              [, $raw]=jdTail($j,$size);$state=json_decode($raw,true,128,JSON_THROW_ON_ERROR);$cycle=$state['ready_cycle']??[];
+              ensure170($history['state']===$state&&($state['schema']??null)===1&&!isset($state['pending'])&&!isset($state['feed_batch'])&&!isset($state['xml_pending'])
+                  &&($cycle['verify_bundle']??null)===$hook&&in_array($cycle['state']??null,['partial','completed'],true),'journal_nonterminal');
+              $counts=['primary'=>count($state['telegram_pending']??[]),'additional'=>count($state['telegram_ads']['pending']??[])];
+              unset($history,$cursor,$state,$raw);
+              foreach(['writer','verifier']as $name){
+                  $p=HOME170.'/ready-'.$name.'-clock-last.json';$beat=json_decode(bytes170($p,8192),true,16,JSON_THROW_ON_ERROR);
+                  $start=strtotime($beat['started_at']??'');$end=strtotime($beat['finished_at']??'');
+                  ensure170(($beat['schema']??null)===1&&($beat['bundle']??null)===$hook&&$start>0&&$end>=$start&&$end>=time()-1000&&$end<=time()+1,'heartbeat_'.$name);
+                  if($name==='writer'){
+                      ensure170(($beat['state']??null)==='published'&&($beat['scanned_pairs']??null)===1043
+                          &&is_string($beat['receipt']??null)&&$beat['receipt']===($cycle['receipt']['receipt_sha256']??null)
+                          &&($beat['generation']??null)===($cycle['receipt']['generation']??null),'writer_receipt');
+                      $zeros=['new_posts','supplier_calls','site_writes','max_post_writes'];
+                  }else{
+                      ensure170(($beat['state']??null)==='verified','verifier_receipt');$zeros=['exit_code','supplier_calls','site_writes','post_writes'];
+                  }
+                  foreach($zeros as $z)ensure170(($beat[$z]??null)===0,'unexpected_writes');
+                  $beats[$name]=hash('sha256',json_encode($beat,JSON_THROW_ON_ERROR));
+              }
+              return [$g,$digest,$counts,$beats];
+          }
+          function readHttp170(string $name,bool $head):array{
+              ensure170(in_array($name,['max','all','telegram'],true),'request_scope');
+              $c=curl_init('https://app.anytoour.ru/feed/hotel-posts-'.$name.'.xml');$b='';$headers=[];
+              ensure170($c!==false&&curl_setopt_array($c,[CURLOPT_FOLLOWLOCATION=>false,CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_PROXY=>'',
+                  CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_CONNECTTIMEOUT=>3,CURLOPT_TIMEOUT=>9,
+                  CURLOPT_HTTPHEADER=>['Cache-Control: no-cache','Accept: application/xml'],CURLOPT_NOBODY=>$head,
+                  CURLOPT_HEADERFUNCTION=>static function($ch,$line)use(&$headers){
+                      if(str_starts_with($line,'HTTP/'))$headers=[];
+                      elseif(str_contains($line,':')){
+                          [$k,$v]=explode(':',$line,2);$k=strtolower(trim($k));
+                          if(str_starts_with($k,'x-anytour-'))$headers[$k][]=trim($v);
+                      }
+                      return strlen($line);
+                  },
+                  CURLOPT_WRITEFUNCTION=>static function($ch,$bytes)use(&$b){if(strlen($b)+strlen($bytes)>4000000)return 0;$b.=$bytes;return strlen($bytes);}
+              ]),'https_init');
+              $ok=curl_exec($c);$status=curl_getinfo($c,CURLINFO_RESPONSE_CODE);$type=curl_getinfo($c,CURLINFO_CONTENT_TYPE);curl_close($c);
+              ensure170($ok===true&&$status===200&&preg_match('~^application/xml(?:;|$)~i',(string)$type)===1&&($head?$b==='':$b!==''),'public_unavailable');
+              return [$b,$headers];
+          }
+          function public170(string $name,bool $on,array $snapshot,?string $rev,string $template):void{
+              foreach([false,true]as $head){
+                  [$b,$h]=readHttp170($name,$head);
+                  $mx=$name==='max'&&!$on?$snapshot['revision']:$snapshot['maxRevision'];
+                  foreach(['price'=>$name!=='telegram'?$mx:null,'telegram'=>$name!=='max'?$snapshot['revision']:null,
+                      'max-supplement'=>$on&&$name!=='telegram'?$rev:null]as $field=>$value){
+                      $got=$h['x-anytour-'.$field.'-revision']??null;
+                      ensure170($got===($value===null?null:[$value]),'public_revision');
+                  }
+                  if(!$head)ensure170(HotelOfferFeed::verify($template,$b,'hotel-posts-'.$name.'.xml',$snapshot,time()),'public_body');
+              }
+          }
+          function offers170(string $body):array{
+              ensure170(preg_match_all('~<offer id="((?:max|tg)_[0-9]+)">.*?</offer>~s',$body,$matches)>0,'offers');
+              $out=array_combine($matches[1],$matches[0]);ensure170(count($out)===count($matches[0]),'duplicate_offer');return $out;
+          }
+          function full170(bool $on,int $deadline):array{
+              ensure170(hrtime(true)<$deadline,'deadline');
+              try{$tg=HotelOfferFeed::snapshot(8,true);$mx=HotelOfferFeed::snapshot(8,false);}
+              catch(Throwable){throw new Halt170('ready_unavailable');}
+              ensure170(isset($tg['readyGeneration'])&&$tg['readyGeneration']===($mx['readyGeneration']??null)&&$tg['maxRevision']===$mx['revision'],'snapshot_drift');
+              $rev=HotelOfferFeed::max190Revision($tg);
+              $projection=new ReflectionMethod(HotelOfferFeed::class,'renderInternal');
+              $prices=[];foreach($tg['items'] as $r)$prices['max_'.$r['tourvisorHotelId']]=$r['offers'][0]['price']??null;
+              $now=time();$seen=null;$summary=[];
+              foreach(['max'=>1131,'all'=>2428,'telegram'=>1297] as $name=>$n){
+                  ensure170(hrtime(true)<$deadline,'deadline');
+                  $file='hotel-posts-'.$name.'.xml';$template=bytes170(APP.'/feed/'.$file,4000000);
+                  $legacy=$name==='max'?$mx:$tg;
+                  $a=$projection->invoke(null,$template,$file,$legacy,$now,false);
+                  $b=$projection->invoke(null,$template,$file,$tg,$now,$name!=='telegram');
+                  $old=offers170($a);$new=offers170($b);
+                  ensure170(count($old)===$n&&!array_diff_assoc($old,$new),'legacy_drift');
+                  $extra=array_diff_key($new,$old);$count=count($extra);
+                  ensure170($count===($name==='telegram'?0:170),'scope');
+                  if($name==='telegram')ensure170($a===$b,'tg_drift');
+                  else{
+                      if($seen===null)$seen=$extra;else ensure170($seen===$extra,'max_all_drift');
+                      $priced=0;
+                      foreach($extra as $key=>$data){
+                          ensure170(str_starts_with($key,'max_')&&array_key_exists($key,$prices),'binding');
+                          $ok=preg_match('~<price>([0-9]+(?:\.[0-9]{1,2})?)</price>~',$data,$m);
+                          ensure170($prices[$key]===null?($ok===0&&!str_contains($data,'<price>')):($ok===1&&(float)$m[1]===(float)$prices[$key]),'amount');
+                          $priced+=$ok;
+                      }
+                      $summary['added_priced']=$priced;
+                  }
+                  $summary[$name]=$on?count($new):count($old);
+                  unset($old,$new,$extra,$a,$b);
+                  public170($name,$on,$on?$tg:$legacy,$rev,$template);
+              }
+              ensure170(hrtime(true)<$deadline,'deadline');$summary['get_head']=6;
+              return $summary;
+          }
+          function proof170(bool $on):array{
+              clearstatcache(true,ADMIT);
+              if(!$on){
+                  ensure170(!file_exists(ADMIT)&&!is_link(ADMIT)&&!@lstat(ADMIT),'admission_exists');return [];
+              }
+              $s=exact170(ADMIT);
+              ensure170($s['mode']===0100600&&$s['uid']===fileowner(HOME170)&&$s['nlink']===1
+                  &&bytes170(ADMIT,512)===base64_decode(GRANT64,true),'admission_changed');
+              return $s;
+          }
+          function owned170(array $s):string{
+              // Match subsecond mtime and ctime as well as digest, owner and inode. A
+              // newly installed identical file must not inherit an older rollback.
+              $f=fopen(ADMIT,'rb');ensure170(is_resource($f),'owner_open');
+              try{
+                  $g=monitor_hook_journal_generation($f,ADMIT);
+                  ensure170(is_string($g)&&identity170($s)===identity170(fstat($f)),'owner_generation');
+                  return hash('sha256',implode('|',['max170-v1',identity170($s),$g,GRANT64]));
+              }finally{fclose($f);}
+          }
+          function remove170($fd,bool $complete):bool{
+              if(!is_resource($fd))return false;
+              try{
+                  $named=exact170(ADMIT);$opened=fstat($fd);
+                  if(identity170($named)!==identity170($opened)||$named['nlink']!==1||$named['mode']!==0100600||$named['uid']!==fileowner(HOME170))return false;
+                  $expected=base64_decode(GRANT64,true);rewind($fd);$actual=stream_get_contents($fd,513);
+                  if(!is_string($actual)||$named['size']!==strlen($actual)||($complete?$actual!==$expected:!str_starts_with($expected,$actual)))return false;
+                  if(identity170(exact170(ADMIT))!==identity170($opened)||!unlink(ADMIT))return false;
+                  proof170(false);return true;
+              }catch(Throwable){return false;}
+          }
+          function audit170(bool $on,int $deadline):array{
+              checkMode170($on);
+              for($i=0;;$i++){
+                  try{return full170($on,$deadline);}
+                  catch(Halt170 $e){
+                      // A second read is safe. Never repeat a file creation or withdrawal.
+                      if($i>0||!in_array($e->getMessage(),['snapshot_drift','public_revision'],true)||hrtime(true)>=$deadline)throw $e;
+                  }
+              }
+          }
+          function ticket170(int $when,string $binding):string{return $when.'.'.hash('sha256','max170|'.$binding.'|'.$when);}
+          function report170(array $fields):void{echo 'MAX170_SWITCH '.json_encode($fields,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";flush();}
+          function execute170():int{
+              ignore_user_abort(true);
+              $cfg=json_decode(base64_decode(CONFIG64,true),true,64,JSON_THROW_ON_ERROR);$mode=$cfg['mode'];
+              $result=['mode'=>$mode,'ok'=>false,'created'=>false,'removed'=>false,'db_writes'=>0,'posts'=>0,'phase'=>'initial'];
+              $locks=[];$fd=null;$armed=$complete=false;
+              // Keep an open descriptor until confirmation or undo. Never unlink a replaced path.
+              register_shutdown_function(static function()use(&$armed,&$fd,&$complete){
+                  if($armed){$ok=remove170($fd,$complete);echo 'MAX170_INTERRUPTED '.($ok?'REMOVED':'CHECK_REQUIRED')."\n";}
+              });
+              try{
+                  if(function_exists('pcntl_async_signals')&&function_exists('pcntl_signal')){
+                      // exit reaches the descriptor-bound shutdown cleanup even during a read.
+                      pcntl_async_signals(true);
+                      foreach([SIGHUP,SIGINT,SIGTERM] as $signal)pcntl_signal($signal,static function():void{exit(2);});
+                  }
+                  ensure170(PHP_SAPI==='cli'&&in_array($mode,['pre','activate','verify','rollback'],true),'scope');
+                  $names=[HOME170.'/ready-writer-clock.lock',HOME170.'/journal-prepare.lock',HOME170.'/ready-verifier-clock.lock',JOURNAL];
+                  $locks=acquire170($names);$deadline=hrtime(true)+110000000000;
+                  $result['phase']='locked';
+                  $binding=pinned170($cfg);$on=$mode==='verify'||$mode==='rollback';$s=proof170($on);
+                  require_once APP.'/services/HotelOfferFeed.php';
+                  if($mode==='rollback'){
+                      // No outbound dependency or heartbeat is required to withdraw a known, exact grant.
+                      ensure170(hash_equals(owned170($s),$cfg['owner']),'owner_mismatch');
+                      $fd=fopen(ADMIT,'rb');ensure170(is_resource($fd)&&identity170($s)===identity170(fstat($fd))&&remove170($fd,true),'rollback_refused');
+                      $result['removed']=true;$on=false;
+                  }
+                  $result['phase']=$mode==='rollback'?'rollback_public':($on?'verify_public':'preflight');
+                  if($mode!=='rollback'){
+                      $state=state170($cfg,$names,$locks);
+                      $result['pending']=$state[2];
+                  }
+                  $before=audit170($on,$deadline);
+                  $result['proof']=$before;
+                  ensure170($binding===pinned170($cfg),'deployment_changed');proof170($on);
+                  if($mode!=='rollback')ensure170(state170($cfg,$names,$locks)===$state,'state_changed');
+                  if($mode==='activate'){
+                      $when=(int)$cfg['ticket'];
+                      ensure170($when<=time()&&time()-$when<=900&&hash_equals(ticket170($when,$binding),$cfg['ticket']),'preflight_ticket');
+                      $result['phase']='admit';
+                      ensure170(hrtime(true)+35000000000<$deadline,'activation_window');
+                      $bytes=base64_decode(GRANT64,true);
+                      ensure170(function_exists('fsync')&&is_string($bytes)&&strlen($bytes)===471,'grant_format');
+                      // x+b is O_EXCL. A short or incomplete write cannot enable anything:
+                      // the installed endpoint requires an exact byte count and the entire digest.
+                      $fd=@fopen(ADMIT,'x+b');ensure170(is_resource($fd),'create_refused');
+                      $armed=true;$result['created']=true;
+                      ensure170(fwrite($fd,$bytes)===strlen($bytes)&&fflush($fd)&&fsync($fd),'create_incomplete');$complete=true;
+                      $s=proof170(true);ensure170(identity170($s)===identity170(fstat($fd)),'activation_race');
+                      $result['owner']=owned170($s);
+                      report170(['mode'=>'activate','phase'=>'provisional','owner'=>$result['owner'],'ok'=>false]);
+                      $result['phase']='activated_public';
+                      $result['proof']=audit170(true,$deadline);
+                      ensure170(hash_equals(owned170(proof170(true)),$result['owner'])&&$binding===pinned170($cfg)
+                          &&state170($cfg,$names,$locks)===$state,'terminal_changed');
+                  }
+                  if($mode==='pre')$result['ticket']=ticket170(time(),$binding);
+                  $result['phase']='confirmed';$result['ok']=true;$armed=false;
+              }catch(Throwable $e){
+                  $result['reason']=$e instanceof Halt170?$e->getMessage():'validation_failed';
+                  if($armed){
+                      $result['removed']=remove170($fd,$complete);$armed=false;
+                      if($result['removed']){
+                          try{$result['rollback_proof']=audit170(false,hrtime(true)+35000000000);}
+                          catch(Throwable){$result['rollback_unverified']=true;}
+                      }else $result['manual_check']=true;
+                  }
+              }finally{
+                  if(is_resource($fd))fclose($fd);
+                  foreach(array_reverse($locks)as $h){flock($h,LOCK_UN);fclose($h);}
+              }
+              $result['at']=gmdate('c');report170($result);return $result['ok']?0:2;
+          }
+          exit(execute170());
+          AUDIT_PHP
