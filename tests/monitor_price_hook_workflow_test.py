@@ -128,7 +128,7 @@ class ExistingCollectorHook(unittest.TestCase):
             calls = (work / 'calls').read_text().splitlines()
             self.assertEqual(len(calls), 5)
             self.assertEqual((work / 'delays').read_text().splitlines()[-2:], ['0', '330'])
-            env['VERIFY_BUNDLE'] = '53a2130629b1d58b3ecf7d942e326ae23980dfb95951f6f31d47d93d4d2c3447'
+            env['VERIFY_BUNDLE'] = '1d41f74aa78eb5a0b7864013c56f0f9a4e0d2021b55c14278906c0bfa679cade'
             self.assertEqual(run(), 0)
             self.assertIn(env['VERIFY_BUNDLE'], (work / 'calls').read_text().splitlines()[-1])
             env['VERIFY_BUNDLE'] = NativeWindowRouting.bundle
@@ -361,8 +361,8 @@ esac
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = '1d41f74aa78eb5a0b7864013c56f0f9a4e0d2021b55c14278906c0bfa679cade'
-        self.assertEqual(source.count('ref: 2fc34f6892e478bf24ccc0caaedd7be93bdb8947'), 2)
+        expected = '1de48697914d5856bccba2ff965d294127c16994c5f13079d7f4791d4b2b0dfb'
+        self.assertEqual(source.count('ref: 5071c9ad59b7578a9f245e25c4e49afa43096b5e'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -452,6 +452,7 @@ esac
             '37368747aa1a79e20d25038a71d89493ba605bcce9a33833ac7c54af26f7d9d0',
             '53a2130629b1d58b3ecf7d942e326ae23980dfb95951f6f31d47d93d4d2c3447',
             '1d41f74aa78eb5a0b7864013c56f0f9a4e0d2021b55c14278906c0bfa679cade',
+            '1de48697914d5856bccba2ff965d294127c16994c5f13079d7f4791d4b2b0dfb',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -1331,7 +1332,7 @@ class NativeWindowRouting(unittest.TestCase):
     def test_native_minima_are_bound_and_cannot_recollect_or_publish(self):
         now = int(datetime.now(timezone.utc).timestamp())
         sha, grant = 'c' * 64, 'd' * 64
-        earlier = '53a2130629b1d58b3ecf7d942e326ae23980dfb95951f6f31d47d93d4d2c3447'
+        earlier = '1d41f74aa78eb5a0b7864013c56f0f9a4e0d2021b55c14278906c0bfa679cade'
         doc = dict(workflow_sha=self.head, policy_sha256=grant, bundle_sha256=self.bundle,
                    receipt_sha256=self.receipt, snapshot_sha256=sha, records=1043,
                    offers=312, unread=10, calculation_ms=38909)
@@ -1443,7 +1444,7 @@ class NativeWindowRouting(unittest.TestCase):
 
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = '1d41f74aa78eb5a0b7864013c56f0f9a4e0d2021b55c14278906c0bfa679cade'
+    bundle = '1de48697914d5856bccba2ff965d294127c16994c5f13079d7f4791d4b2b0dfb'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -2569,6 +2570,27 @@ ssh() {
         self.assertIn(adaptive_pin, source)
         verify(False, recipe=source.replace(adaptive_pin, '0' * 64))
         verify(False, recipe=source.replace('offset < 2700', 'offset < 3600'))
+        verify(False, recipe=source.replace('1de48697914d5856bccba2ff965d294127c16994c5f13079d7f4791d4b2b0dfb', '0' * 64))
+        source = source.replace("'1de48697914d5856bccba2ff965d294127c16994c5f13079d7f4791d4b2b0dfb',", '')
+        source_lines = source.splitlines(keepends=True)
+        self.assertEqual(source_lines[230], '          if ($finish<$start || $finish>time() || $checkStart<$start || ($checkStart===$start && !hash_equals($checkHash,$collectionHash)))\n')
+        source_lines[230] = '                      if ($finish<$start || $finish>time() || $checkStart<$start || ($checkStart===$start && !hash_equals($checkHash,$collectionHash)))\n'
+        self.assertEqual(source_lines[236], "          if (AUTOMATIC && $busy) throw new RuntimeException('terminal_sql_busy');\n")
+        source_lines[236] = "                      if (AUTOMATIC && $busy) throw new RuntimeException('terminal_sql_busy');\n"
+        self.assertEqual(source_lines[247], "          if ($checkStart>=SLOT && $checkStart<SLOT+60 && !isset($check['result'])) {\n")
+        source_lines[247] = "                  if ($checkStart>=SLOT && $checkStart<SLOT+60 && !isset($check['result'])) {\n"
+        self.assertEqual(source_lines[285], '          if ($start>=SLOT-900 && $start<SLOT-840 && $start===$checkStart\n')
+        source_lines[285] = '                  if ($start>=SLOT-900 && $start<SLOT-840 && $start===$checkStart\n'
+        self.assertEqual(source_lines[286], '          && hash_equals($checkHash,$collectionHash) && time()<SLOT+900) {\n')
+        source_lines[286] = '                      && hash_equals($checkHash,$collectionHash) && time()<SLOT+900) {\n'
+        self.assertEqual(source_lines[288], '          if ($finish>=SLOT && $finish<=time()) {\n')
+        source_lines[288] = '                      if ($finish>=SLOT && $finish<=time()) {\n'
+        source = ''.join(source_lines)
+        previous_recipe = re.sub(rb'(?m)^name: .*$', b'name: <observer>', source.encode())
+        previous_recipe = re.sub(rb'(?m)^( +(?:slot=|const SLOT = ))[0-9]{10}(;?)$', rb'\1<slot>\2', previous_recipe)
+        previous_recipe = re.sub(rb"(github\.event\.before == )'[0-9a-f]{40}'", rb"\1'<parent>'", previous_recipe)
+        self.assertEqual(hashlib.sha256(previous_recipe).hexdigest(),'005e7a3cb696d3a21eaf0f9c8eb388341178a38944d16d2b6d38601a9b7db251')
+        verify(True, recipe=source)
         verify(False, recipe=source.replace('1d41f74aa78eb5a0b7864013c56f0f9a4e0d2021b55c14278906c0bfa679cade', '0' * 64))
         # Exact lead90 recipe -> previously admitted installed collector recipe, not a synthetic mixed version.
         self.assertEqual(source.count(",'"+adaptive_pin+"'"),1)
@@ -3183,7 +3205,7 @@ ssh() {
             self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = '53a2130629b1d58b3ecf7d942e326ae23980dfb95951f6f31d47d93d4d2c3447'
+        prior = '1d41f74aa78eb5a0b7864013c56f0f9a4e0d2021b55c14278906c0bfa679cade'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)

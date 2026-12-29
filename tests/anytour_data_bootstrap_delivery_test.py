@@ -583,14 +583,16 @@ class BootstrapScopeTest(unittest.TestCase):
         normalized=re.sub(rb'(?m)^( +(?:slot=|const SLOT = ))[0-9]{10}(;?)$',rb'\1<slot>\2',normalized)
         normalized=re.sub(rb"(github\.event\.before == )'[0-9a-f]{40}'",rb"\1'<parent>'",normalized)
         digest=hashlib.sha256(normalized).hexdigest()
-        self.assertEqual(digest,'005e7a3cb696d3a21eaf0f9c8eb388341178a38944d16d2b6d38601a9b7db251')
+        self.assertEqual(digest,'a6dac8416c05c7433890ab5c6d2330dcdab13c5aa7311e0b9bf4eed8451012e1')
         receptor=(ROOT/'.github/workflows/collect-anytour-tours.yml').read_text()
         self.assertIn("'"+digest+"'",receptor)
+        self.assertIn("'60ae7e62becf0d73957fc25778259549a24add2fa736f487f125654b2952cb25'",receptor)
         self.assertIn("'185b3a2df48091294003b780ae373273a363761b77f1863d5bcf4ac81391a9fe'",receptor)
         self.assertIn("'ca283a54fd3406d7d3acda2b6c53999d06141e0681925ea9b23a049a73fa3951'",receptor)
         reader_digest=hashlib.sha256(observer).hexdigest()
-        self.assertEqual(reader_digest,'d89482dcb7c86c09bdeb829938f9aae93dc13c34ff41ad97444dbb8fe1678c31')
+        self.assertEqual(reader_digest,'b0aed40e6d02b8754f4b0aaff39efe864e2ad1ae175a5d6c35b41f3420cd8d6b')
         self.assertIn('"$reader" = '+reader_digest,receptor)
+        self.assertIn('"$reader" = d40ced3debee1d0c59beb24b197411a3eef00c60d8672aa48522b9037a0a686b',receptor)
         self.assertIn('"$reader" = b0f74fd829c1b3358e53f401574f8ba03ef979bc3bae88f8b82fc2b9c26f5842',receptor)
         self.assertIn('"$reader" = 145559d384a427a2143b729703582a65805661c978e48e791b57a731995b4fb6',receptor)
 
@@ -642,6 +644,33 @@ class BootstrapScopeTest(unittest.TestCase):
         self.assertEqual(result['mode'],'validate-only')
         self.assertEqual(result['reason'],'scoped_publisher_requires_exact_atomic_install')
         self.assertEqual(result['changed_paths'],12)
+
+    def test_primary_reselection_publisher_pin_requires_exact_scope(self):
+        paths=sorted(scope.SCOPED_PUBLISHER_PIN_RELEASE)
+        result=scope.choose_scope('push',paths)
+        self.assertEqual(result['mode'],'validate-only')
+        self.assertEqual(result['reason'],'scoped_publisher_requires_exact_atomic_install')
+        self.assertEqual(result['changed_paths'],12)
+
+    def test_publisher_pin_subsets_cannot_fall_through_to_schema(self):
+        # An absent ready-independent pin used to select the generic schema path.
+        paths = sorted(scope.SCOPED_PUBLISHER_PIN_RELEASE)
+        runtime = {'scripts/deploy/price_publisher_relay.py',
+                   'scripts/deploy/price_publication.sh',
+                   'scripts/deploy/price_ready_relay.py',
+                   'scripts/deploy/native_ready_writer.py'}
+        for mask in range(1, 1 << len(paths)):
+            changed = {path for index, path in enumerate(paths) if mask & (1 << index)}
+            if not changed & runtime:
+                continue
+            if changed in (scope.SCOPED_PUBLISHER_PIN_RELEASE, scope.STABLE_PUBLISHER_PIN_RELEASE):
+                self.assertEqual(scope.choose_scope('push', sorted(changed))['mode'], 'validate-only')
+            else:
+                with self.subTest(changed=sorted(changed)), self.assertRaises(scope.ScopeError):
+                    scope.choose_scope('push', sorted(changed))
+        for path in paths:
+            with self.subTest(deleted=path), self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push', paths, [path])
 
     def test_expiry_frontier_publisher_pin_is_exact_and_validate_only(self):
         release = scope.SCOPED_PUBLISHER_PIN_RELEASE
