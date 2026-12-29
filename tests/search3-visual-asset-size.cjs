@@ -36,6 +36,17 @@ for(const file of manifest.css.files){
  assert.equal(served.toString(),expected,file.target+' only the permitted cascade reduction');
  if(full)assert.equal(compactFormDeclarations(expected),expected,'full sheet optimization is stable');
 }
+// The public site keeps its already compact header. The offline LIVE builder
+// retains MAIN's readable header. Check each whole trio, just as PHP does.
+{
+ const [full,mobile,header]=manifest.css.files;
+ const critical=fs.readFileSync(path.join(root,'visual-search/initial-form-v1.css'),'utf8');
+ const lines=critical.split('\n',2);
+ for(const owner of [header.sha256,header.source_sha256]){
+  const trio=[full.sha256,mobile.sha256,owner].map(h=>h.slice(0,12)).join(' ');
+  assert(lines.includes('/* Search3 '+trio+' */'),'missing verified first paint CSS trio '+trio);
+ }
+}
 for(const key of ['raw','served','gzip_before','gzip_after'])assert.equal(manifest.css.totals.initial[key],manifest.css.files.reduce((sum,file)=>sum+file[key],0),'initial CSS totals include the canonical shared header transfer');
 assert(manifest.css.totals.initial.served<manifest.css.totals.initial.raw,'actual initial stylesheet bytes reduced');
 assert(manifest.css.totals.initial.gzip_after<manifest.css.totals.initial.gzip_before,'actual stylesheet local gzip reduced');
