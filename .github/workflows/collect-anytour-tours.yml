@@ -49,6 +49,7 @@ on:
       - '.github/workflows/collect-anytour-tours.yml'
       - 'tests/local_tv_capture_workflow_test.py'
       - 'tests/monitor_price_hook_workflow_test.py'
+      - 'tests/price_schedule_validation_budget_test.py'
       - 'tools/price-tv1582-readback/**'
       - 'scripts/deploy/collect_anytour_shared_helpers.sh'
       - 'scripts/deploy/price_publication.sh'
@@ -104,6 +105,7 @@ on:
       - '.github/workflows/collect-anytour-tours.yml'
       - 'tests/local_tv_capture_workflow_test.py'
       - 'tests/monitor_price_hook_workflow_test.py'
+      - 'tests/price_schedule_validation_budget_test.py'
       - 'tools/price-tv1582-readback/**'
       - 'scripts/deploy/collect_anytour_shared_helpers.sh'
       - 'scripts/deploy/price_publication.sh'
@@ -211,6 +213,7 @@ jobs:
           grep -Fq "'expires-hours'), 72, 72, 168" v2/data/build-seo-offer-snapshots-v1.php
           grep -Fq 'segmentFingerprint' v2/data/build-seo-offer-snapshots-v1.php
           grep -Fq 'hotelImage' v2/data/build-seo-offer-snapshots-v1.php
+          python3 tests/price_schedule_validation_budget_test.py
           echo ANYTOUR_TOP500_MONTHLY_TOOLING_OK
 
   validate:
@@ -229,8 +232,10 @@ jobs:
       contents: read
       actions: read
     runs-on: ubuntu-latest
-    # Allow for cold checkout in CI only. Live receipt validation keeps its original deadline.
-    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 6 || 3 }}
+    # Scheduled maintenance may need the same cold full validation as CI when
+    # unrelated main changes did not produce an exact PRICE push proof.
+    # Live receipt validation keeps its original three-minute deadline.
+    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'schedule') && 6 || 3 }}
     steps:
       # A maintenance tick must not occupy the publication queue without a window.
       # This hint grants nothing. The publisher selects and revalidates the live grant.
