@@ -229,7 +229,7 @@ class PublicCandidateTest(unittest.TestCase):
         self.assertFalse((self.review / "site" / public_data).exists())
         data_variant = "visual-search/home-data-v1.js"
         owners = ["prototype-search/data.js", variant, "prototype-search/search-lifecycle-v1.js",
-                  "visual-search/live-bridge.js"]
+                  "visual-search/live-bridge.js", "search3-canonical-profiles-v1.js"]
         pins = " ".join(self.tool.file_metadata(site / path)["sha256"] for path in owners)
         self.assertTrue((site / data_variant).read_text().startswith("/* Search3 home " + pins + " */\n"))
         self.assertEqual(self.tool.file_metadata(site / data_variant)["sha256"], compiled_home["data"]["sha256"])
