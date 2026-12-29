@@ -128,6 +128,7 @@ try{
             source=source.replace('c570423d7b2523fac6c5964a16f2038f717f548dcc20dc639df1ef7171f50394',sha(b'preexpiry:top500-daily-collector-v1.php'))
             source=source.replace('d0c7acab5c07e03f6aa824465d00c65eef7f6711ca8c5c20dc03234895557ad4',sha(b'owner-exclusion:top500-daily-collector-v1.php'))
             source=source.replace('90d5b295d6342b20cd6dc81d2c112974e2ae7de484500290180ef874146e72a6',sha(b'owner-exclusion47:top500-daily-collector-v1.php'))
+            source=source.replace('4548a76505ad74c02edc8ed010c3d624e7d50e45b72e9ed6140582f7ab0c22f9',sha(b'preexpiry-single-fallback:top500-daily-collector-v1.php'))
             script=path/'observer.php';script.write_text("<?php\nconst DATA = "+repr(str(data))+";\n"+source+"\nverifyInstalledFiles();\n")
             def verify(ok):
                 result=subprocess.run(['php',str(script)],capture_output=True)
@@ -149,6 +150,7 @@ try{
             (data/'top500-daily-collector-v1.php').write_text('preexpiry:top500-daily-collector-v1.php');verify(True)
             (data/'top500-daily-collector-v1.php').write_text('owner-exclusion:top500-daily-collector-v1.php');verify(True)
             (data/'top500-daily-collector-v1.php').write_text('owner-exclusion47:top500-daily-collector-v1.php');verify(True)
+            (data/'top500-daily-collector-v1.php').write_text('preexpiry-single-fallback:top500-daily-collector-v1.php');verify(True)
             (data/'top500-daily-collector-v1.php').write_text('focus:top500-daily-collector-v1.php');verify(True)
             (data/'top500-price-adaptive-v1.php').write_text('new:top500-price-adaptive-v1.php');verify(False)
             (data/'top500-price-adaptive-v1.php').write_text('rank:top500-price-adaptive-v1.php')

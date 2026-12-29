@@ -546,6 +546,17 @@ class BootstrapScopeTest(unittest.TestCase):
         self.assertEqual(result['reason'],'scoped_publisher_requires_exact_atomic_install')
         self.assertEqual(result['changed_paths'],12)
 
+    def test_preexpiry_single_fallback_exact_scope(self):
+        changed=sorted(scope.PREEXPIRY_SINGLE_FALLBACK_RELEASE)
+        result=scope.choose_scope('push',changed)
+        self.assertEqual(result['mode'],'validate-only')
+        self.assertEqual(result['reason'],'preexpiry_single_fallback_requires_exact_reviewed_install')
+        for mixed in (changed+['v2/data/db-v1.php'],changed+['v2/data/schema-v1.sql'],changed+['.github/workflows/collect-anytour-tours.yml'],changed[1:]):
+            with self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push',mixed)
+        with self.assertRaises(scope.ScopeError):
+            scope.choose_scope('push',changed,['v2/data/top500-daily-collector-v1.php'])
+
     def test_owner_exclusion47_exact_scope(self):
         paths=sorted(scope.OWNER_EXCLUSION47_RELEASE)
         result=scope.choose_scope('push',paths)
