@@ -396,6 +396,14 @@ READY_SINGLE_READER_FILES = {
     '.github/workflows/hotel-offers-ready-single.yml',
 }
 READY_SINGLE_READER_RELEASE = READY_SINGLE_READER_FILES | READY_FEED_CONTROL
+# Narrow roster-only successor. It can validate source, never install or
+# trigger generic bootstrap; exact reviewed single-reader installation remains separate.
+READY_SINGLE_ROSTER_RELEASE = {
+    'v2/data/hotel-offers-ready-single-v1.php',
+    'tests/hotel_offers_ready_single_test.php',
+    'scripts/deploy/anytour_data_bootstrap_scope.py',
+    'tests/anytour_data_bootstrap_delivery_test.py',
+}
 
 # Expiry frontier source may validate as one exact cohort only. No generic
 # data bootstrap, schema changes or producer activation is authorized by push.
@@ -572,6 +580,9 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
                 'changed_paths':len(changed),'deleted_paths':0}
     if changed & PRICE_EXPIRY_FRONTIER_NEW_FILES:
         raise ScopeError('mixed_expiry_frontier_release')
+    if changed == READY_SINGLE_ROSTER_RELEASE and not deleted:
+        return {'mode':'validate-only','reason':'single_ready_roster_requires_exact_reviewed_install',
+                'changed_paths':len(changed),'deleted_paths':0}
     if changed == READY_SINGLE_READER_RELEASE and not deleted:
         return {'mode':'validate-only','reason':'single_ready_reader_requires_reviewed_install',
                 'changed_paths':len(changed),'deleted_paths':0}
@@ -732,4 +743,5 @@ def main():
 
 if __name__ == '__main__':
     sys.exit(main())
+
 
