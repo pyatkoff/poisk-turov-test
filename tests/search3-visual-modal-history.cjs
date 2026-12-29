@@ -29,7 +29,7 @@ function observe(source,s,{requiresInventory=true}={}){
   classList:{contains:()=>!!s.filterOpen,toggle:()=>{}},style:{overflow:'initial'}
  };nodes.set(key,n);return n;}
  const collaborators=['cancelVerification','enterUIHistory','hydrate','syncDestinationViewport','rememberUIRoute','leaveUIHistory','cancelDestinationLookup','restorePageReturn','renderResultCards','renderRealOffer','restoreProviderView','openAndromedaApplicationPreview','openAnexApplicationPreview','renderOfferList','renderFavorites','refreshSavedTourControls','syncHotelSectionNavigation'];
- ctx={$:node,$$:selector=>[node(selector+'[0]'),node(selector+'[1]')],Math,Number,String,Array,Set,JSON,
+ ctx={homeFormOnly:false,$:node,$$:selector=>[node(selector+'[0]'),node(selector+'[1]')],Math,Number,String,Array,Set,JSON,
   renderedResultItems:[],hotelDetailsView:null,hotelOfferDraft:null,modalType:s.current||'offer',modalHistory:[],restoringModal:!!s.restoring,selectedOffer:savedOffer,gallery:savedGallery,actionTrigger:node('trigger'),selectionGeneration:10,offerView:s.noOfferView?null:{id:7},closeInlineSearchPicker:()=>{},
   calendarRequest:{abort:()=>record('calendarAbort')},calendarObserver:{disconnect:()=>record('calendarDisconnect')},hotelRoomObserver:{disconnect:()=>record('roomDisconnect')},
   hotels:[{id:7}],hotelOffers:hotel=>{assert.equal(hotel,ctx.hotels[0]);inventoryReads++;return inventory;},
@@ -98,7 +98,9 @@ function records(source,options){return scenarios.map(s=>{const result=observe(s
 let retainedSource=source;
 for(const [current,retained] of [
  ['m.close();syncDestinationViewport();document.body.style.overflow=','m.close();document.body.style.overflow='],
- ['restoreModalStepFocus(previous);syncDestinationViewport();','restoreModalStepFocus(previous);'],
+ // The home-only early return has its own sync. This trace exercises the results path.
+ ['restoreModalStepFocus(previous);syncDestinationViewport();\n syncHotelSectionNavigation();',
+  'restoreModalStepFocus(previous);\n syncHotelSectionNavigation();'],
  ['updateModalBack();syncDestinationViewport();\n}','updateModalBack();\n}']
 ]){assert.equal(retainedSource.split(current).length,2,'one intentional viewport-sync call site');retainedSource=retainedSource.replace(current,retained);}
 retainedSource=retainedSource.replace('renderResultCards(renderedResultItems,{selectionOnly:true});','');
@@ -124,7 +126,16 @@ assert.deepEqual(projected,retained,'all original modal observations remain unch
 const digest=crypto.createHash('sha256').update(JSON.stringify(projected)).digest('hex'),i=process.argv.indexOf('--compare');
 if(i>=0)assert.deepEqual(projected,records(fs.readFileSync(process.argv[i+1],'utf8'),{requiresInventory:false}),'retained modal before/after observable traces');
 assert.equal(actual.length,68,'retained 67 modal cases plus applied-pair hotel Back regression');
-if(!process.argv.includes('--capture'))assert.equal(digest,'b63e1cb92a5126b1fcd7d1507c2eb49108fd3b69eafad6d868a7c6be80ca0e3f','retained modal observations plus intentional passive hotel-room restoration fix');
+// Static icon placeholders are hydrated at startup. Modal markup already
+// contains its SVG, so opening one no longer scans the whole result page.
+// Reinsert exactly that call into the historical trace to keep the old pin.
+assert(!projected.some(row=>row.result.trace.some(step=>step[0]==='hydrate')));
+const priorIcons=records(retainedSource.replace('delete m.dataset.quoteExpired;syncDestinationViewport();',
+ 'delete m.dataset.quoteExpired;hydrate();syncDestinationViewport();'));
+const priorDigest=crypto.createHash('sha256').update(JSON.stringify(priorIcons)).digest('hex');
+for(const row of priorIcons)row.result.trace=row.result.trace.filter(step=>step[0]!=='hydrate');
+assert.deepEqual(projected,priorIcons,'only the redundant document scan was removed');
+if(!process.argv.includes('--capture'))assert.equal(priorDigest,'b63e1cb92a5126b1fcd7d1507c2eb49108fd3b69eafad6d868a7c6be80ca0e3f','retained modal observations plus intentional passive hotel-room restoration fix');
 const result=name=>actual.find(r=>r.name===name).result;
 assert.equal(result('show:true:dates:false').identities.snapshotOfferIsCurrent,true);
 assert.equal(result('show:true:dates:false').identities.snapshotGalleryIsOriginal,false);
@@ -190,8 +201,12 @@ const routeStart=source.indexOf('function reopenUIRoute(route){'),routeEnd=sourc
 for(const mode of ['current','retained','missing','foreign','loading','flights-loading','expired','empty','other']){
  const raw={},offer={key:'exact-tv',raw},saved={...offer,variants:[{}]},route={type:'flights',key:'exact-tv',flightChoiceId:'0',view:{query:'AAA'},scroll:83},opened=[];
  if(mode==='foreign')saved.raw={};if(mode==='loading')saved.loading=true;if(mode==='flights-loading')saved.flightsLoading=true;if(mode==='empty')saved.variants=[];
- const ctx={hotels:[],selectedOffer:mode==='retained'?null:mode==='other'?{key:'other',raw:{},variants:[{}]}:saved,offerFromKey:key=>mode==='missing'?null:key===offer.key?offer:null,retainedProviderView:()=>mode==='retained'?{offer:saved}:null,needsRefresh:o=>{assert.strictEqual(o,saved);return mode==='expired';},openFlightPicker:value=>opened.push(value)};
+ const ctx={homeFormOnly:false,hotels:[],selectedOffer:mode==='retained'?null:mode==='other'?{key:'other',raw:{},variants:[{}]}:saved,offerFromKey:key=>mode==='missing'?null:key===offer.key?offer:null,retainedProviderView:()=>mode==='retained'?{offer:saved}:null,needsRefresh:o=>{assert.strictEqual(o,saved);return mode==='expired';},openFlightPicker:value=>opened.push(value)};
  vm.createContext(ctx);vm.runInContext(source.slice(source.indexOf('function terminalOfferQuote('),source.indexOf('function offerQuoteFailure('))+source.slice(routeStart,routeEnd),ctx);const valid=['current','retained'].includes(mode);assert.equal(ctx.reopenUIRoute(route),valid,mode+' history guard');assert.equal(opened.length,valid?1:0);if(valid){assert.strictEqual(opened[0],route);assert.strictEqual(ctx.selectedOffer,saved);}
+ ctx.homeFormOnly=true;
+ assert.equal(ctx.reopenUIRoute(route),false,'home cannot restore a result flight');
+ assert.equal(ctx.reopenUIRoute({type:'filters'}),false,'home cannot restore a result drawer');
+ assert.equal(opened.length,valid?1:0);
 }
 console.log('PASS passive flight history: exact retained offer/raw inventory only; missing/foreign/loading/expired/empty/other rejected; supplier and lead HTTP0');
 

@@ -26,6 +26,35 @@
   if(unknown.length)return fail('unknown_parameters',unknown);
   return Object.freeze({ok:true,namespace});
  }
+ // Only a whole-country search with the default departure can reuse the
+ // form snapshot. Filters outside this list need the complete dictionaries.
+ function formHandoff(input){
+  if(input.get('scenario')!=='live'||input.get('searched')!=='1'||input.get('origin')!=='Москва'
+    ||!/^\d{4}-\d\d-\d\d$/.test(input.get('from'))||!/^\d{4}-\d\d-\d\d$/.test(input.get('to'))
+    ||!positive(input.get('country')))return false;
+  const keys=['scenario','origin','country','from','to','minNights','maxNights','adults','ages','searched','stars','min','max',...attribution];
+  return [...input.keys()].every(k=>keys.includes(k)&&input.getAll(k).length===1);
+ }
+ // Start before the data adapter only for complete, current form values.
+ // Partial or edited URLs still follow normal restoration and error handling.
+ function completeForm(input,today){
+  const inspection=inspect(input);
+  if(!inspection.ok||inspection.namespace!=='next'||!formHandoff(input))return false;
+  const first=Date.UTC(today.getFullYear(),today.getMonth(),today.getDate()+1),day=86400000;
+  const from=Date.parse(input.get('from')),to=Date.parse(input.get('to'));
+  if(!(from>=first&&from<=to&&to<=first+180*day&&to-from<=21*day)
+     ||new Date(from).toISOString().slice(0,10)!==input.get('from')||new Date(to).toISOString().slice(0,10)!==input.get('to'))return false;
+  const low=input.get('minNights'),high=input.get('maxNights');
+  if(!positive(low)||!positive(high)||+high>28||+low>+high||high-low>10||!/^[1-6]$/.test(input.get('adults')))return false;
+  const ages=input.get('ages');
+  if(ages===null||ages!==''&&!/^(?:[0-9]|1[0-7])(?:,(?:[0-9]|1[0-7])){0,2}$/.test(ages))return false;
+  if(input.has('stars')){
+   const stars=input.get('stars').split('|');
+   if(stars.some(s=>s!=='unrated'&&!/^[1-5]$/.test(s))||new Set(stars).size!==stars.length)return false;
+  }
+  for(const key of ['min','max'])if(input.has(key)&&input.get(key)!=='0'&&!positive(input.get(key)))return false;
+  return !input.has('max')||Number(input.get('min'))<=Number(input.get('max'));
+ }
  function fromLegacy(query,catalog){
   const input=new URLSearchParams(query),output=new URLSearchParams();
   const modern=nextKeys.filter(key=>input.has(key));if(modern.length)return fail('next_namespace',modern);
@@ -68,5 +97,5 @@
   const autoSearch=input.has('from')&&input.has('country')&&explicit.some(key=>input.has(key));
   return Object.freeze({ok:true,query:output.toString(),autoSearch});
  }
- root.AnyTourPublicSearchURLV1=Object.freeze({fromLegacy,inspect});
+ root.AnyTourPublicSearchURLV1=Object.freeze({fromLegacy,inspect,formHandoff,completeForm});
 })(typeof window==='undefined'?globalThis:window);

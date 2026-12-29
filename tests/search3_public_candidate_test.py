@@ -200,6 +200,76 @@ class PublicCandidateTest(unittest.TestCase):
         self.assertFalse(manifest["network_used"])
         self.assertFalse(manifest["published"])
         self.assertEqual(len(manifest["live_graph"]), 22)
+        source = SOURCE_ROOT / "v2/visual-search"
+        compiled_home = json.loads((self.live / "compiler-output.json").read_text())["home"]
+        variant = "visual-search/home-form-v1.js"
+        self.assertEqual(compiled_home["target"], variant)
+        self.assertEqual(self.tool.file_metadata(site / variant)["sha256"], compiled_home["sha256"])
+        app = self.tool.file_metadata(site / "visual-search/app.js")
+        self.assertTrue((site / variant).read_text().startswith("/* Search3 home " + app["sha256"] + " */\n"))
+        self.assertLess((site / variant).stat().st_size, app["size"] * 0.65)
+        self.assertEqual((site / variant).read_bytes(), (self.live / "overlay" / variant).read_bytes())
+        self.assertFalse((self.review / "site" / variant).exists())
+        contact = "visual-search/public-contact-v1.js"
+        self.assertEqual(self.tool.file_metadata(site / contact)["sha256"],
+                         json.loads((self.live / "compiler-output.json").read_text())["contact"]["sha256"])
+        self.assertEqual((site / contact).read_bytes(), (self.live / "overlay" / contact).read_bytes())
+        self.assertFalse((self.review / "site" / contact).exists())
+        standalone = compiled_home["standalone"]
+        for descriptor in (standalone, standalone["data"]):
+            resource = descriptor["target"]
+            self.assertEqual(self.tool.file_metadata(site / resource)["sha256"], descriptor["sha256"])
+            self.assertEqual((site / resource).read_bytes(), (self.live / "overlay" / resource).read_bytes())
+            self.assertFalse((self.review / "site" / resource).exists())
+        public_data = "visual-search/public-data-v1.js"
+        owners = ["prototype-search/data.js", "visual-search/public-config-v1.js"]
+        pins = " ".join(self.tool.file_metadata(site / path)["sha256"] for path in owners)
+        self.assertTrue((site / public_data).read_text().startswith("/* Search3 publicdata " + pins + " */\n"))
+        self.assertEqual((site / public_data).read_bytes(), (self.live / "overlay" / public_data).read_bytes())
+        self.assertFalse((self.review / "site" / public_data).exists())
+        data_variant = "visual-search/home-data-v1.js"
+        owners = ["prototype-search/data.js", variant, "prototype-search/search-lifecycle-v1.js",
+                  "visual-search/live-bridge.js"]
+        pins = " ".join(self.tool.file_metadata(site / path)["sha256"] for path in owners)
+        self.assertTrue((site / data_variant).read_text().startswith("/* Search3 home " + pins + " */\n"))
+        self.assertEqual(self.tool.file_metadata(site / data_variant)["sha256"], compiled_home["data"]["sha256"])
+        self.assertLess((site / data_variant).stat().st_size, (site / owners[0]).stat().st_size * 0.4)
+        self.assertEqual((site / data_variant).read_bytes(), (self.live / "overlay" / data_variant).read_bytes())
+        self.assertFalse((self.review / "site" / data_variant).exists())
+        sheet = "visual-search/home-form-v1.css"
+        styles = self.tool.file_metadata(site / "visual-search/styles.css")
+        self.assertTrue((site / sheet).read_text().startswith("/* Search3 home " + styles["sha256"] + " */\n"))
+        self.assertEqual(self.tool.file_metadata(site / sheet)["sha256"], compiled_home["styles"]["sha256"])
+        self.assertEqual((site / sheet).read_bytes(), (self.live / "overlay" / sheet).read_bytes())
+        self.assertFalse((self.review / "site" / sheet).exists())
+        small_sheet = (site / sheet).read_text()
+        self.assertIn(".destination-hotel-copy>.hotel-stars{", small_sheet)
+        self.assertIn(".destination-keyboard .destination-hotel-copy>.hotel-stars{", small_sheet)
+        self.assertNotIn(".hotel-card-meta .hotel-stars", small_sheet)
+        mobile = "visual-search/home-mobile-v1.css"
+        owner = self.tool.file_metadata(site / "visual-search/mobile-controls-v1.css")
+        self.assertTrue((site / mobile).read_text().startswith("/* Search3 home " + owner["sha256"] + " */\n"))
+        self.assertEqual(self.tool.file_metadata(site / mobile)["sha256"], compiled_home["mobileStyles"]["sha256"])
+        self.assertEqual((site / mobile).read_bytes(), (self.live / "overlay" / mobile).read_bytes())
+        self.assertFalse((self.review / "site" / mobile).exists())
+        hero = "home-hero-v1-680.jpg"
+        if manifest["shared_ui"]["enabled"] and (SOURCE_ROOT / "v2" / hero).is_file():
+            self.assertEqual((site / hero).read_bytes(), (SOURCE_ROOT / "v2" / hero).read_bytes())
+            self.assertLess((site / hero).stat().st_size, (site / "home-hero-v1.jpg").stat().st_size)
+            for size, limit in [(680, 26000), (1100, 70000)]:
+                avif = f"home-hero-v1-{size}.avif"
+                self.assertEqual((site / avif).read_bytes(), (SOURCE_ROOT / "v2" / avif).read_bytes())
+                self.assertEqual((site / avif).read_bytes()[4:12], b"ftypavif")
+                self.assertLess((site / avif).stat().st_size, limit)
+                self.assertFalse((self.review / "site" / avif).exists())
+        for name in ("inter-home-v1.woff2", "inter-home-ru-v1.woff2", "inter-form-v1.woff2"):
+            font = "visual-search/assets/" + name
+            self.assertEqual((site / font).read_bytes(), (SOURCE_ROOT / "v2" / font).read_bytes())
+            self.assertEqual((site / font).read_bytes(), (self.live / "overlay" / font).read_bytes())
+            self.assertFalse((self.review / "site" / font).exists())
+        self.assertTrue((site / "visual-search/assets/inter-LICENSE.txt").is_file())
+        critical = "visual-search/initial-form-v1.css"
+        self.assertEqual((site / critical).read_bytes(), (SOURCE_ROOT / "v2" / critical).read_bytes())
         self.assertEqual(manifest["graph"]["initial"], manifest["live_graph"])
         self.assertEqual(manifest["live_graph"][:3],
                          ["./public-config-v1.js", "../runtime-v3.js", "../analytics-v4.js"])

@@ -41,11 +41,11 @@ OLD_ROUTE = "v2/poisk-turov-old/index.php"
 OLD_ROUTE_PREDECESSOR_BLOB = "f32aaf03833be6123da10d93b3136098709ce19f"
 OLD_ROUTE_CORRECTION_BLOB = "e15a18cf3330ae0799c27c2a7c7c638163a62f6a"
 # MAIN c2383bb4 already owns the homepage and its full-size JPEG. The
-# reviewed PHP change wraps the existing image in a responsive <picture>.
+# selected PHP wraps the image in <picture> and aligns mobile fields.
 # Tie the decision to both file pairs; never install the release JPEG over MAIN.
 RESPONSIVE_HOME = {
     # target: (existing MAIN blob, candidate blob)
-    "home-v1.php": ("060e273199b858d96d9913a014d4984569c6df79", "c33ffaabe48a83f8366cbf8ae396d4a71325aaa1"),
+    "home-v1.php": ("060e273199b858d96d9913a014d4984569c6df79", "290234f161f3380aa626902b8205db622777c6c1"),
     "home-hero-v1.jpg": ("5bf213f51829c89cb884db031477a016a0990006", "491f34e8759d5dd563707e7247f1efc55f04e992"),
 }
 # These shared runtime contracts are deliberately served from main, even when
@@ -151,9 +151,26 @@ def candidate_paths(graph: dict, roles: dict, source_tree: dict, resolver,
                  if set(labels) & {"static_asset", "font_license"})
     paths.update({"v2/visual-search/index.php", "v2/visual-search/entry-v1.php",
                   "v2/visual-search/index.html", OLD_ROUTE})
+    # Optional on older pinned revisions. This extract is inlined by the live
+    # renderer only when the served stylesheets match its three content pins.
+    first_paint = "v2/visual-search/initial-form-v1.css"
+    if profile == "live" and first_paint in source_tree:
+        paths.add(first_paint)
+    # The optional subset is referenced from PHP, outside the CSS inventory.
+    if profile == "live":
+        for name in ("inter-home-v1.woff2", "inter-home-ru-v1.woff2", "inter-form-v1.woff2"):
+            ui_font = "v2/visual-search/assets/" + name
+            if ui_font in source_tree:
+                paths.add(ui_font)
     if graph.get("shared_header"):
         paths.update(graph["shared_header"]["php_dependencies"])
         paths.update(SHARED_HOME_PATHS)
+        # Match the existing <picture> source on 1x desktop screens. The
+        # original JPEG remains owned by MAIN, including on high-density screens.
+        if profile == "live":
+            for cover in ("home-hero-v1-680.jpg", "home-hero-v1-680.avif", "home-hero-v1-1100.avif"):
+                if "v2/" + cover in source_tree:
+                    paths.add("v2/" + cover)
     # These are the local demo photos returned by the fixed family adapter.
     # Snapshot hotels use the captured HTTPS URLs; journey-only photos are not
     # part of either allowed build profile. The test executes the served adapter.
@@ -355,6 +372,35 @@ def build(args) -> dict:
                 if relative in replacements:
                     row["before"] = baseline[relative]
                 groups["replaced" if relative in replacements else "added"].append(row)
+            if args.profile == "live" and compiled.get("home"):
+                for target, parent, home in (
+                    ("visual-search/home-form-v1.js", "visual-search/app.js", compiled["home"]),
+                    ("visual-search/home-form-v1.css", "visual-search/styles.css", compiled["home"]["styles"]),
+                    ("visual-search/home-mobile-v1.css", "visual-search/mobile-controls-v1.css", compiled["home"]["mobileStyles"]),
+                    ("visual-search/public-contact-v1.js", "prototype-search/lead.js", compiled["contact"]),
+                    ("visual-search/public-data-v1.js", "prototype-search/data.js", compiled["liveData"]),
+                    ("visual-search/public-app-v1.js", "visual-search/app.js", compiled["liveApp"]),
+                    ("visual-search/entry-app-v1.js", "visual-search/app.js", compiled["entryApp"]),
+                    ("visual-search/result-view-v1.js", "visual-search/app.js", compiled["resultView"]),
+                    ("visual-search/entry-styles-v1.css", "visual-search/styles.css", compiled["entryStyles"]),
+                    ("visual-search/result-styles-v1.js", "visual-search/styles.css", compiled["resultStyles"]),
+                    ("visual-search/tour-view-v1.js", "visual-search/app.js", compiled["tourView"]),
+                    ("visual-search/home-data-v1.js", "prototype-search/data.js", compiled["home"]["data"]),
+                    ("visual-search/search-form-v1.js", "visual-search/app.js", compiled["home"]["standalone"]),
+                    ("visual-search/search-data-v1.js", "prototype-search/data.js", compiled["home"]["standalone"]["data"]),
+                ):
+                    need(home["target"] == target and home["source"] == parent
+                         and target not in baseline and not (site / target).exists()
+                         and "v2/" + target not in source_tree, "public variant owner collision")
+                    artifact = source / "v2" / target
+                    need(artifact.is_file() and not artifact.is_symlink()
+                         and file_metadata(artifact)["sha256"] == home["sha256"]
+                         and git.metadata(source_tree["v2/" + parent])["sha256"] == home["source_sha256"],
+                         "unverified compiled public variant")
+                    shutil.copy2(artifact, site / target)
+                    groups["added"].append({"path": target, "source_path": "v2/" + parent,
+                                            "source": git.metadata(source_tree["v2/" + parent]),
+                                            "served": file_metadata(site / target)})
             write_blob(git, source_tree, PUBLIC_WRAPPER, site / PUBLIC_ROUTE)
             groups["replaced"].append({"path": PUBLIC_ROUTE, "source_path": PUBLIC_WRAPPER,
                                        "source": git.metadata(source_tree[PUBLIC_WRAPPER]),

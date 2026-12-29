@@ -43,6 +43,7 @@
     if (!Array.isArray(request.hotelIds) || request.hotelIds.map(String).join(',') !== legacyIds.join(',')) {
       throw new Error('Exact hotel calendar identity unavailable');
     }
+    const meals = source.requireOfferMeals?.();
     const response = await fetch('/_preview/search3-local-candidate/data/search3-local-results-read-v1.php', {
       method: 'POST', credentials: 'same-origin', cache: 'no-store', signal,
       headers: {'Content-Type': 'application/json', 'X-Requested-With': 'AnyTourSearch3'},
@@ -74,6 +75,8 @@
         tours: group.offers.map(offer => offer.tour)
       };
     });
+    if (meals && source.needsOfferMeals(list)) await meals;
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     const rows = source.project(list, scope);
     if (!Array.isArray(rows) || rows.some(row => Number(row?.id) !== hotelId)) throw new Error('База вернула другой отель.');
     // Date-scoped observations are not a complete hotel identity resolution.

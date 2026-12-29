@@ -23,12 +23,29 @@ for(const [file,metadata] of files){
 const resourcePath=ref=>new URL(ref,'http://artifact.invalid/visual-search/index.html').pathname;
 const initial=manifest.graph.initial.map(resourcePath),lazy=Object.values(manifest.graph.on_demand).map(resourcePath);
 const homeStylePaths=new Set(['/design-system-v2.css','/home-v1.css','/site-footer-v1.css']);
-const staticPaths=new Set([...initial,...lazy,...manifest.graph.styles.map(resourcePath),
+// The package still contains all 22 owners for rollback. The verified
+// messenger path uses the compiled reset export in place of the phone form.
+const phone=['/lead-search-context.js','/visual-search/lead-runtime-v1.js','/prototype-search/lead.js'];
+const contactPath='/visual-search/public-contact-v1.js';
+const publicDataPath='/visual-search/public-data-v1.js';
+const liveAppPath='/visual-search/public-app-v1.js',tourViewPath='/visual-search/tour-view-v1.js';
+const split=files.has(liveAppPath)&&files.has(tourViewPath);
+if(split)lazy.push(tourViewPath);
+const contactOwners=['/prototype-search/messenger-context-v1.js','/prototype-search/messenger-flow-v1.js'];
+const bundled=split&&contactOwners.every(name=>fs.readFileSync(path.join(site,tourViewPath),'utf8').includes(fs.readFileSync(path.join(site,name),'utf8')));
+const liveInitial=initial.filter(f=>!phone.slice(0,2).includes(f)&&!(bundled&&contactOwners.includes(f))).map(f=>f===phone[2]?contactPath:
+ f==='/prototype-search/data.js'&&files.has(publicDataPath)?publicDataPath:
+ f==='/visual-search/app.js'&&split?liveAppPath:f);
+assert.equal(liveInitial.length,bundled?18:20);
+const homeVariants=['/visual-search/home-form-v1.js','/visual-search/home-data-v1.js','/visual-search/home-form-v1.css','/visual-search/home-mobile-v1.css'];
+const searchVariants=['/visual-search/search-form-v1.js','/visual-search/search-data-v1.js'];
+const staticPaths=new Set([...initial,...liveInitial,contactPath,...homeVariants,...searchVariants.filter(file=>files.has(file)),...lazy,...manifest.graph.styles.map(resourcePath),
  ...[...files.keys()].filter(file=>file.startsWith('/visual-search/assets/')),
- ...(manifest.shared_ui?.enabled?['/images/logo.svg',...homeStylePaths,'/home-hero-v1.jpg']:[])]);
+ ...(manifest.shared_ui?.enabled?['/images/logo.svg',...homeStylePaths,'/home-hero-v1.jpg',
+   ...['/home-hero-v1-680.jpg','/home-hero-v1-680.avif','/home-hero-v1-1100.avif'].filter(f=>files.has(f))]:[])]);
 if(manifest.shared_ui?.enabled)assert.equal(files.get('/images/logo.svg')?.sha256,
  '3c033c7697dbb8879f6a867f659a7964efc180518f92655391c289b74ce2e049','verified immutable canonical logo');
-assert.equal(initial.length,22);assert.equal(lazy.length,3);
+assert.equal(initial.length,22);assert.equal(lazy.length,split?4:3);
 for(const file of staticPaths){
  const metadata=files.get(file);assert(metadata,'resource must be inventoried: '+file);
  const target=path.join(site,file),bytes=fs.readFileSync(target);
@@ -79,7 +96,7 @@ function faviconResponse(url,method){
  faviconReceipt.requests.push({path:url.pathname,query:url.search});saveFavicons();return response;
 }
 function render(route,query=''){
- const php='$_SERVER["SCRIPT_NAME"]=$argv[2];$_SERVER["HTTP_HOST"]="anytoour.ru";$_SERVER["DOCUMENT_ROOT"]=$argv[3];$_SERVER["REQUEST_URI"]=$argv[2].($argv[4]!==""?"?".$argv[4]:"");parse_str($argv[4],$_GET);ob_start();register_shutdown_function(function(){echo json_encode(["status"=>http_response_code()?:200,"body"=>ob_get_clean()],JSON_THROW_ON_ERROR);});require $argv[1];';
+ const php='$_SERVER["SCRIPT_NAME"]=$argv[2];$_SERVER["HTTP_HOST"]="anytoour.ru";$_SERVER["DOCUMENT_ROOT"]=$argv[3];$_SERVER["REQUEST_URI"]=$argv[2].($argv[4]!==""?"?".$argv[4]:"");$_SERVER["QUERY_STRING"]=$argv[4];parse_str($argv[4],$_GET);ob_start();register_shutdown_function(function(){echo json_encode(["status"=>http_response_code()?:200,"body"=>ob_get_clean()],JSON_THROW_ON_ERROR);});require $argv[1];';
  return JSON.parse(execFileSync('php',['-n','-d','allow_url_fopen=0','-d','allow_url_include=0','-d','display_errors=stderr',
   '-r',php,path.join(site,homeRoutes.has(route)?'index.php':'poisk-turov/index.php'),route,site,query],{encoding:'utf8',timeout:10000}));
 }
@@ -120,7 +137,7 @@ const server=http.createServer(async(req,res)=>{
   const bytes=fs.readFileSync(path.join(site,url.pathname)),metadata=files.get(url.pathname),extension=path.extname(url.pathname);
   assert.equal(sha(bytes),metadata.sha256,'served bytes changed: '+url.pathname);
   if(extension==='.js'||extension==='.css')assert.equal(url.searchParams.get('v'),metadata.sha256.slice(0,homeStylePaths.has(url.pathname)?16:12),'PHP binds served asset hash');
-  const types={'.js':'application/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.woff2':'font/woff2'};
+  const types={'.js':'application/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.avif':'image/avif','.woff2':'font/woff2'};
   assert(types[extension],'no executable dependency is served as a static asset');served.add(url.pathname);
   res.writeHead(200,{'Content-Type':types[extension]}).end(bytes);
  }catch(error){failures.push(error.message);res.writeHead(500).end('Offline LIVE fixture failure.');}
@@ -141,7 +158,7 @@ const server=http.createServer(async(req,res)=>{
    const context=await browser.newContext({viewport:{width,height},serviceWorkers:'block'}),page=await context.newPage();page.setDefaultTimeout(10000);
    await context.addInitScript(()=>{window.dataLayer=[];});
    const csrf='a'.repeat(64),intPath='/_preview/search3-anex-candidate/api-anex-search3-preview.php';
-   const dataPaths=new Set(['/api-v2.php','/data/departures-v1.php','/data/hotel-search-v1.php',
+   const dataPaths=new Set(['/api-v2.php','/data/departures-v1.php','/data/search3-meal-catalog-read-v1.php','/data/hotel-search-v1.php',
     '/_preview/search3-local-candidate/data/search3-destination-read-v1.php',
     '/_preview/search3-local-candidate/data/search3-local-results-read-v1.php',
     '/_preview/search3-local-candidate/data/hotel-details-read-v1.php',
@@ -205,6 +222,10 @@ const server=http.createServer(async(req,res)=>{
     (receipt.formGeometry??=[]).push({label,...geometry});
    };
    const noPhone=async()=>assert.equal(await page.locator('#modal form,#modal [name="phone"],#modal input[type="tel"],#modal [type="submit"],#modal [data-action="messenger-phone"],#modal [data-messenger-phone-submit]').count(),0,'public contact has no phone fallback');
+   // Keep the first mobile selection pending until the visitor has actually
+   // chosen a room. Only one request should serve warm-up and the click.
+   let releaseView;
+   const holdView=split&&width===430?new Promise(resolve=>{releaseView=resolve;}):null;
    const ready=()=>page.waitForFunction(()=>{const b=[...document.querySelectorAll('#messenger-entry [data-action="messenger-open"]')];return b.length===2&&b.every(el=>!el.disabled);});
    const cancelFlightDraft=async()=>{
     const choice=handoffs.filter(row=>row.action==='handoff_freeze').at(-1).body.choice_ref;
@@ -232,6 +253,7 @@ const server=http.createServer(async(req,res)=>{
      const request=route.request(),url=new URL(request.url());
      try{
       assert.equal(url.origin,origin,'external supplier/bot/analytics requests are forbidden');
+      if(url.pathname===tourViewPath&&holdView)await holdView;
       const favicon=faviconResponse(url,request.method());if(favicon){await route.fulfill(favicon);return;}
       if(request.method()==='GET'&&(publicRoutes.has(url.pathname)||staticPaths.has(url.pathname))){await route.continue();return;}
       if(url.pathname==='/test-photo.svg'&&request.method()==='GET'){
@@ -316,17 +338,34 @@ const server=http.createServer(async(req,res)=>{
     assert.deepEqual(handoffs,[],'initial family persistence never prepares a messenger handoff');
     const initialOperations=transport.calls.filter(call=>/^(search(?:_.*)?|continue|tour|flights|quote(?:_.*)?|offer|lead(?:_.*)?)$/.test(call.action)||/api-anex-|api-andromeda-|quote|lead/.test(call.url));
     assert.deepEqual(initialOperations,[],'no supplier search, quote, offer or lead precedes the explicit Find action');
+    assert(!network.some(r=>r.path===tourViewPath),'no selected view on the empty form');
     receipt.initialParty={adults:3,childAges:[0,12],reloadPreserved:true,cancelPreserved:true,searchSubmits:0};
     await compactForm('initial-family-restored',true);
     await page.locator('#search').scrollIntoViewIfNeeded();await capture('initial-family-restored');
     await page.locator('.search-submit').click();await page.locator('.hotel-card').first().waitFor();
     await page.waitForFunction(()=>{const node=document.querySelector('#search-status');return node.hidden||node.classList.contains('search-status-compact');});
     assert.equal(new URL(page.url()).searchParams.get('yclid'),'offline-public-live');
+    if(bundled)assert(!network.some(r=>r.path===tourViewPath||contactOwners.includes(r.path)),'no contact code before a hotel or offer is opened');
+    const warmedList=bundled&&page.waitForRequest(req=>new URL(req.url()).pathname===tourViewPath);
     await page.locator('[data-action="all-offers"][data-id="501"]').first().click();await page.locator('#all-offers-list').waitFor();
+    if(bundled){
+     await page.locator('#all-offers-list .grouped-offer').first().waitFor({state:'attached'});
+     await warmedList;
+     const paths=network.map(item=>item.path);
+     const list=paths.indexOf('/visual-search/offer-list-v1.js');
+     assert(list>=0&&paths.indexOf(tourViewPath)>list,'load the offer list before warming the selected tour');
+    }
     await page.locator('#modal .modal-header [data-action="close-modal"]').click();await page.waitForFunction(()=>!document.querySelector('#modal').open);
     await page.locator('.hotel-card h3 [data-action="hotel-details"]').first().click();await page.locator('#hotel-room-count').waitFor();
     const row=()=>page.locator('.room-offer-choice[data-offer-key="tourvisor%3Avisual-tv-101"]');
-    await row().locator('[data-action="select-hotel-offer"]').click();await ready();await noPhone();
+    await row().locator('[data-action="select-hotel-offer"]').click();
+    if(holdView){
+     assert.equal(network.filter(r=>r.path===tourViewPath).length,1);
+     assert.equal(await page.evaluate(()=>!!window.AnyTourSelectedViewV1),false);
+     releaseView();
+    }
+    await ready();await noPhone();
+    if(split)assert.equal(network.filter(r=>r.path===tourViewPath).length,1);
     await checkContactPrice(120000,[]);
     assert.match(await page.locator('.application-recap').textContent(),/Цена как в поиске/);
     assert.equal(await page.locator('.application-flight-overview [role="status"]').textContent(),'Рейс уточнит менеджер.');
@@ -412,15 +451,17 @@ const server=http.createServer(async(req,res)=>{
     const actionsBefore=tv.calls.length;await page.locator('#messenger-entry [data-action="modal-back"]').click();await row().waitFor({state:'visible'});
     assert.equal(await row().getAttribute('aria-current'),'true');assert.equal(tv.calls.length,actionsBefore,'return does not requote or change selection');
     await capture('retained-tour');
-    for(const file of [...initial,...lazy])assert(served.has(file),'actual journey loaded '+file);
+    for(const file of [...liveInitial,...lazy])assert(served.has(file),'actual journey loaded '+file);
+    if(bundled)for(const file of contactOwners)assert(!served.has(file),'no duplicate contact scripts');
+    for(const file of phone)assert(!served.has(file),'messenger-only route must skip '+file);
     const events=await page.evaluate(()=>Array.isArray(window.dataLayer)?window.dataLayer.map(row=>row.v2_event):[]);
     assert(events.includes('search_started'),'retained main analytics observes the public search');
     assert(!events.includes('lead_submitted'),'a handoff transition is never counted as delivery');
     assert.deepEqual(errors,[]);assert.deepEqual(forbidden,[]);assert.deepEqual(failures,[]);
     receipt.status='passed';receipt.runtime=config;receipt.finalOperation=operation;receipt.wholePartyAmount='120000';
-    receipt.privateTVActions=tv.calls.map(row=>row.action);receipt.analyticsEvents=events;receipt.loadedGraph=[...served].filter(file=>initial.includes(file)||lazy.includes(file));save();
+    receipt.privateTVActions=tv.calls.map(row=>row.action);receipt.analyticsEvents=events;receipt.loadedGraph=[...served].filter(file=>liveInitial.includes(file)||lazy.includes(file));save();
    }catch(error){receipt.status='failed';receipt.error=error.message;receipt.errors=errors;receipt.forbidden=forbidden;save();await page.screenshot({path:path.join(output,'failure-'+width+'.png')});throw error;}
-   finally{await context.close();}
+   finally{releaseView?.();await context.close();}
   }
   await require('./search3-public-home-browser.cjs')({browser,origin,manifest,manifestSHA256:sha(manifestBytes),files,staticPaths,publicRoutes,output,failures,faviconResponse,
    launchHistoryBrowser:()=>chromium.launch({headless:true,timeout:20000,ignoreDefaultArgs:['--disable-back-forward-cache']})});

@@ -4,8 +4,9 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {fixture,trip,hotelCatalogue}=require('./search3-visual-live-fixture.cjs');
 const {privateTVFixture}=require('./search3-visual-messenger-browser.cjs');
+const light=require('./search3-public-light-browser.cjs');
 const intPath='/_preview/search3-anex-candidate/api-anex-search3-preview.php';
-const dataPaths=new Set(['/api-v2.php','/data/departures-v1.php','/data/hotel-search-v1.php',
+const dataPaths=new Set(['/api-v2.php','/data/departures-v1.php','/data/search3-meal-catalog-read-v1.php','/data/hotel-search-v1.php',
  '/_preview/search3-local-candidate/data/search3-destination-read-v1.php',
  '/_preview/search3-local-candidate/data/search3-local-results-read-v1.php',
  '/_preview/search3-local-candidate/data/hotel-details-read-v1.php',
@@ -130,11 +131,11 @@ module.exports=async function publicHomeJourney({browser,origin,manifest,manifes
   servedHashes:Object.fromEntries(assetNames.map(name=>{assert(files.has(name),name+' is inventoried');return [name,files.get(name).sha256];})),
   supplierHTTP:0,botHTTP:0,realLeads:0,installed:false,physicalDevice:false,cases:[],status:'running'};
  const save=()=>fs.writeFileSync(path.join(directory,'receipt-home.json'),JSON.stringify(receipt,null,2)+'\n');save();
- async function runCase(owner,{viewport,platform=null,historyCache=false,selectedPair=false,retained='fresh'}){
+ async function runCase(owner,{viewport,platform=null,historyCache=false,selectedPair=false,retained='fresh',standalone=false}){
   const variant=historyCache?'-warm':selectedPair?'-pair':retained==='fresh'?'':'-'+retained;
-  const id=(platform?platform+variant:(historyCache?'history-cache':'form'))+'-'+viewport.width+'x'+viewport.height;
+  const id=(platform?platform+variant:(standalone?'standalone':historyCache?'history-cache':'form'))+'-'+viewport.width+'x'+viewport.height;
   const transport=fixture(),tv=privateTVFixture(transport,origin,{minimum:selectedPair}),errors=[],consoleErrors=[],forbidden=[],network=[],navigations=[],documentCommits=[],handoffs=[],externalNavigations=[];
-  const checkApplication=Boolean(platform)||!historyCache&&[430,1280].includes(viewport.width);
+  const checkApplication=!standalone&&(Boolean(platform)||!historyCache&&[430,1280].includes(viewport.width));
   transport.state.wideFacets=true;
   const csrf='a'.repeat(64),links={telegram:'https://t.me/Any_tour_bot?start=home_fixture_only',max:'https://max.ru/id9704048781_bot?start=home_fixture_only'};
   let frozen,returning=false;
@@ -173,7 +174,12 @@ module.exports=async function publicHomeJourney({browser,origin,manifest,manifes
    row.stages.push({name,file,...value});save();
    await page.screenshot({path:path.join(directory,file)});checkGeometry(value,id+' '+name,home);
   };
+  function finish(){
+   assert.deepEqual(forbidden,[]);assert.deepEqual(errors,[]);assert.deepEqual(consoleErrors,[]);assert.deepEqual(failures,[]);
+   row.status='passed';save();
+  }
   async function submit(nights,expected){
+   const beforeCalls=transport.calls.length;
    const beforeNavigation=documentCommits.filter(url=>new URL(url).pathname==='/poisk-turov/').length;
    const beforeDocumentId=await page.evaluate(()=>window.__homeDocumentId);
    const beforeDocuments=network.filter(request=>request.document&&request.path==='/poisk-turov/').length;
@@ -184,6 +190,11 @@ module.exports=async function publicHomeJourney({browser,origin,manifest,manifes
    await Promise.all([page.waitForURL(url=>url.pathname==='/poisk-turov/'),response('tv_search'),response('search'),doubleSubmit(page)]);
    await page.waitForFunction(()=>Number(window.AnyTourPrototypeData?.searchId)>0&&window.dataLayer?.some(row=>row.v2_event==='search_complete'));
    checkTrip(page.url(),nights,true);
+   // This one-day family trip has 4★ and 5★ filters. It needs one base
+   // price window. Observations cannot match hotel categories exactly.
+   const prices=transport.calls.slice(beforeCalls).filter(c=>c.url.endsWith('/search3-local-results-read-v1.php'));
+   assert.equal(prices.filter(c=>c.body.params).length,1,'one base calendar read per family search');
+   assert.equal(prices.filter(c=>c.action==='price_calendar').length,0,'no broader prices for a star-filtered trip');
    assert.equal(documentCommits.filter(url=>new URL(url).pathname==='/poisk-turov/').length-beforeNavigation,1,'double submit commits one receiver document');
    assert.notEqual(await page.evaluate(()=>window.__homeDocumentId),beforeDocumentId,'the receiver has a new document identity');
    assert.equal(network.filter(request=>request.document&&request.path==='/poisk-turov/').length-beforeDocuments,1,'double submit requests one receiver document');
@@ -204,7 +215,9 @@ module.exports=async function publicHomeJourney({browser,origin,manifest,manifes
       await route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="700" height="500"><rect fill="#bacad5" width="700" height="500"/></svg>'});return;
      }
      const body=request.postData()?JSON.parse(request.postData()):{},action=url.searchParams.get('action')||body.action;let value;
-     if(url.pathname===intPath){
+     if(standalone&&url.pathname===light.catalogPath&&action==='form_start'){
+      value=await light.formStart(request,url);row.formStarts=(row.formStarts||0)+1;
+     }else if(url.pathname===intPath){
       value=await tv.handle(action,body,request.method());
       if(value===undefined&&String(action).startsWith('handoff_')){
        assert(checkApplication,'contact preparation is allowed only in the expected walkthrough');handoffs.push({action,body});
@@ -232,10 +245,18 @@ module.exports=async function publicHomeJourney({browser,origin,manifest,manifes
         if(returning)await new Promise(resolve=>setTimeout(resolve,300));
        }
       value=await transport.json(request.url(),{body:request.postData()});
+      if(standalone&&action==='price_calendar'){
+       // The shared fixture has one observed day. Adjacent months have no observations.
+       value.data.series=value.data.series.filter(point=>point.date>=body.dateFrom&&point.date<=body.dateTo);
+      }
      }
      await route.fulfill({contentType:'application/json',body:JSON.stringify(value)});
     }catch(error){forbidden.push(error.message);await route.abort().catch(()=>{});}
    });
+   if(standalone){
+    await light.journey({page,origin,viewport,row,transport,tv,counts,privateRequests,capture});
+    finish();return;
+   }
    const initial=new URLSearchParams({...trip,scenario:'live',searched:'1',yclid:'offline-public-home',utm_source:'native-live-fixture',utm_medium:'fixture'});
    await page.goto(origin+'/?'+initial);await readyHome(page);
    await page.waitForFunction(()=>{
@@ -244,10 +265,13 @@ module.exports=async function publicHomeJourney({browser,origin,manifest,manifes
    });
    const coverSrc=await page.locator('.home-hero-image img').evaluate(image=>image.currentSrc);
    const coverRequests=network.filter(request=>request.path==='/home-hero-v1.jpg').length;
+   const compactRequests=network.filter(request=>request.path==='/home-hero-v1-680.jpg').length;
    const narrow=viewport.width<=760;
-   assert.equal(coverRequests,narrow?0:1,'download the full-size cover only where the cover is visible');
+   const compact=!narrow&&staticPaths.has('/home-hero-v1-680.jpg')&&await page.evaluate(()=>matchMedia('(max-resolution: 1dppx)').matches);
+   assert.equal(coverRequests,!narrow&&!compact?1:0,'only high-density desktops need the full-size cover when both are available');
+   assert.equal(compactRequests,compact?1:0,'1x desktop loads only the compact cover');
    assert.equal(coverSrc.startsWith('data:image/gif;'),narrow,'mobile uses the inline placeholder, desktop keeps the cover');
-   row.coverImage={fullSizeRequestsAtFirstOpen:coverRequests,inlinePlaceholder:narrow};
+   row.coverImage={fullSizeRequestsAtFirstOpen:coverRequests,compactRequests,inlinePlaceholder:narrow};
    assert.deepEqual(counts(transport,tv),{tv:0,anex:0});assert.equal(privateRequests(),0,'HOME searched=1 starts no private supplier preparation');
    await capture('initial',true);await chooseFamily(page);
    assert.match(await page.locator('#guests-label').textContent(),/3 взр.*2 реб/);
@@ -443,8 +467,7 @@ module.exports=async function publicHomeJourney({browser,origin,manifest,manifes
      await capture('retained-hotels',true);
     }
    }
-   assert.deepEqual(forbidden,[]);assert.deepEqual(errors,[]);assert.deepEqual(consoleErrors,[]);assert.deepEqual(failures,[]);
-   row.status='passed';save();
+   finish();
   }catch(error){
    row.status='failed';row.error=error.stack||error.message;
    row.generationCounts=counts(transport,tv);
@@ -456,6 +479,7 @@ module.exports=async function publicHomeJourney({browser,origin,manifest,manifes
  let historyBrowser;
  try{
    const cases=[
+    ...light.cases(viewports),
     ...viewports.map(viewport=>({viewport})),
     ...['telegram','max'].map(platform=>({viewport:{width:430,height:932},platform})),
     {viewport:{width:1280,height:720},platform:'max',selectedPair:true},

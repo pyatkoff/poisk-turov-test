@@ -57,7 +57,7 @@ function observe(source,s){
  for(const month of ['2026-10-01','2026-11-01','2026-12-01'])ctx.calendarLoads.set(month,s.phase||'complete');
  ctx.destinationIds=f=>f?.hotelIds?.length?f.hotelIds:f?.hotelId?[f.hotelId]:[];
  ctx.dateContext.filters=structuredClone(ctx.state.filters);ctx.dateText=day=>String(day);
- const homeMode=source.match(/^const homeFormOnly=[^\n]+/m)?.[0]||'';
+ const homeMode=source.match(/^const (?:homeFormOnly|omitCalendarPrices)=[^\n]+/gm)?.join('\n')||'';
  vm.createContext(ctx);vm.runInContext(homeMode+'\n'+owner(source,s.kind),ctx);let result;
  if(s.kind==='capture')result=ctx.uiRoute();
  else if(s.kind==='restore')result=ctx.reopenUIRoute({type:s.type,key:'o1',id:7,outbound:'choice',inbound:'choice',choice:'choice',scroll:s.invalidScroll?-1:83});

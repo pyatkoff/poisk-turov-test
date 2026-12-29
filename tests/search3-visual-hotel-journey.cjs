@@ -89,11 +89,13 @@ function verifyResultCardEntry(){
   assert.strictEqual(c.selectedOffer,previous,'entry does not mint or overwrite a quote, flight choice or browser price');
  }
  const room={open:false},other={open:false},more={setAttribute:(name,value)=>{more[name]=value;}},key='clicked-second';
+ const steps=[];
  const row={dataset:{offerKey:key},closest:selector=>selector==='.room-overview'?room:selector==='.hotel-room-more'?more:null};
  const hotel={id:7,offers:[{key:'first',provider:'tourvisor'},{key,provider:'tourvisor'}]};
  const c={window:{V2_CONFIG:{},AnyTourHotelDetails:{create(){}}},data:{},hotelDetailsRequest:0,hotelDetailsView:{id:7,restored:{entryOfferKey:key}},selectedOffer:null,hotels:[hotel],modalType:'hotel-details',
   $:selector=>selector==='#modal'?{open:true}:null,$$:selector=>selector==='.room-offer-choice'?[{dataset:{offerKey:'first'},closest:()=>other},row]:[],
-  hotelDetailsOwner:()=>({openHotelDetails:()=>hotel.offers}),captureOfferInventory:(hotel,offers)=>({hotel,offers}),renderHotelRooms(){},rememberUIRoute(){},positionHotelRooms:anchor=>assert.strictEqual(anchor,row,'scroll to the same offer that was opened')};
+  hotelDetailsOwner:(save=c.rememberUIRoute)=>({openHotelDetails:()=>{save();return hotel.offers;}}),captureOfferInventory:(hotel,offers)=>({hotel,offers}),renderHotelRooms(){},
+  rememberUIRoute(){steps.push('history');},positionHotelRooms(anchor){assert.strictEqual(anchor,row,'scroll to the same offer that was opened');steps.push('position');}};
  vm.createContext(c);vm.runInContext(priceOwner+slice('function openHotelDetails(id,','function positionHotelRooms('),c);c.renderHotelDetails();
  assert.equal(room.open,true,'the clicked room is expanded after the lazy hotel owner renders');assert.equal(other.open,false,'other rooms are not expanded');assert.equal(more.open,'','clicked tail offer is not hidden in More');
  // Opening the list anchors the clicked offer without marking an unverified room as chosen.
@@ -103,6 +105,23 @@ function verifyResultCardEntry(){
  room.open=false;delete more.open;c.openHotelDetails(7,{entryOfferKey:key});
  assert.equal(c.hotelOfferDraft,null);assert.equal(c.hotelDetailsView.entryKey,key,'the clicked offer is an entry anchor until a room is chosen');assert.equal(c.selectionGeneration,5);
  assert.equal(room.open,true);assert.equal(more.open,'');assert.equal(c.hotelDetailsView.roomEntryPending,false);
+ assert.deepEqual(steps,['position','history','position','history'],'do not measure the collapsed layout to save an intermediate history state');
+ // Simulate fresh rows with no selected price. The untouched row deliberately
+ // has no controls and the quoted amount cannot be rewritten.
+ for(const provider of ['tourvisor','anex']){
+  const previews=[],price=Object.freeze({textContent:'от 90 000 ₽'});
+  const clicked={dataset:{offerKey:key},append:el=>previews.push(el),querySelector:s=>s==='.hotel-room-price>strong'?price:null};
+  const fresh={hotelDetailsView:{entryKey:key},hotelOfferDraft:null,$:()=>null,$$:()=>[{dataset:{offerKey:'other'}},clicked],
+   document:{createElement:()=>({dataset:{}})},unconfirmedOfferQuote:()=>false,needsRefresh:()=>false,terminalOfferQuote:()=>false,
+   hotelOfferCheckActive:()=>false,hasSelectedHotelFlights:()=>false,esc:s=>s};
+  vm.runInNewContext(slice('function syncHotelFlightSelection(','function selectHotelFlight(')+slice('function syncHotelOfferSelection(','function observeHotelRoomChoices('),fresh);
+  fresh.syncHotelOfferSelection(7,[{key:'other'},{key,provider}],{roomPrices:{}});
+  assert.equal(previews.length,Number(provider==='tourvisor'));
+  if(previews.length){
+   assert.match(previews[0].innerHTML,/data-action="hotel-flights" data-key="clicked-second"/);
+   assert.equal(previews[0].dataset.listingPrice,price.textContent);
+  }
+ }
  let top=null;
  const body={scrollTop:0,clientHeight:380,getBoundingClientRect:()=>({top:10}),scrollTo:position=>{top=position.top;}};
  c.$=selector=>({'#modal-body':body,'#hotel-rooms-heading':{getBoundingClientRect:()=>({top:100})},'.hotel-section-nav':{offsetHeight:40}})[selector];
@@ -111,6 +130,58 @@ function verifyResultCardEntry(){
  c.positionHotelRooms(anchor(150,290));assert.equal(top,34,'a nearby selected offer keeps the section heading in view');
  c.positionHotelRooms(anchor(1000,1550));assert(top>=1000-10-56&&1550-10-top<=body.clientHeight,'the action of a long tail offer is visible');
  console.log('PASS exact TV and ANEX result-card rooms entry; selected key, room and scroll target agree; supplier calls0');
+}
+async function verifyRoomReveal(){
+ const code=priceOwner+slice('function openHotelDetails(id,','function positionHotelRooms(')+slice('function showModal(','function closeModal(');
+ for(const mode of ['warm','cold','retry','closed','render-error','cold-error']){
+  let failures=mode==='render-error'?2:mode==='cold-error'?1:0;
+  const steps=[],gate=deferred(),noop=()=>{},owner={create:noop},key='card-offer';
+  const hotel={id:7,name:'Hotel',offers:[{key,provider:'tourvisor',hotelId:7}]};
+  const body={set scrollTop(value){
+   assert(modal.open,'do not flush layout on a closed dialog');
+   assert.equal(value,0);
+  }},loading={},row={dataset:{offerKey:key},closest:()=>null};
+  const modal={open:false,dataset:{},classList:{add:noop,toggle:noop},showModal(){
+   assert(!this.open);assert.equal(c.document.body.style.overflow,'hidden');this.open=true;
+   steps.push(body.innerHTML.includes('room-offer-choice')?'show rows':'show shell');
+  }};
+  const nodes={'#modal':modal,'#modal-title':{focus:()=>steps.push('focus')},'#modal-kicker':{},
+   '#modal-footer':{},'#modal-body':body,'#hotel-details-load':mode==='render-error'?null:loading};
+  const c={window:{AnyTourHotelDetails:['warm','render-error'].includes(mode)?owner:null},document:{body:{style:{}}},data:{},hotels:[hotel],
+   $:s=>nodes[s],$$:s=>s==='.room-offer-choice'?[row]:[],hotelDetailsView:null,hotelDetailsRequest:0,hotelOfferDraft:null,
+   selectedOffer:null,homeFormOnly:false,modalType:'',modalHistory:[],restoringModal:false,hotelRoomObserver:null,
+   enterUIHistory:noop,closeInlineSearchPicker:noop,updateModalBack:noop,hydrate:()=>assert.fail('static icons were already mounted at startup'),syncDestinationViewport:noop,
+   queueMicrotask,rememberUIRoute:noop,refreshProviderQuoteExpiry:noop,captureOfferInventory:noop,loadHotelDetails:()=>gate.promise,
+   hotelDetailsOwner:()=>({openHotelDetails(id,state){
+    assert.equal(id,7);assert.equal(state.preferredOfferKey,key);
+    if(failures-- > 0)throw Error('mount failed');
+    body.innerHTML='<div class="room-offer-choice"></div>';steps.push('mount');return hotel.offers;
+   }}),
+   positionHotelRooms(anchor){assert(modal.open);assert.equal(anchor,row);steps.push('position');}};
+  vm.runInNewContext(code,c);c.openHotelDetails(7,{entryOfferKey:key});
+  if(mode==='warm'){
+   assert.deepEqual(steps,['mount','show rows','focus','position']);continue;
+  }
+  if(mode==='render-error'){
+   assert(modal.open);assert.match(body.innerHTML,/retry-hotel-details/);
+   c.renderHotelDetails();assert.match(body.innerHTML,/retry-hotel-details/);
+   c.renderHotelDetails();
+   assert.deepEqual(steps,['show shell','focus','mount','position']);continue;
+  }
+  assert.deepEqual(steps,['show shell','focus']);assert.match(body.innerHTML,/hotel-details-load/);
+  assert.match(loading.innerHTML,/role="status"/);
+  if(mode==='closed')modal.open=false;
+  if(mode==='retry'){
+   gate.reject(Error('offline'));await new Promise(resolve=>setImmediate(resolve));
+   assert.match(loading.innerHTML,/retry-hotel-details/);
+   c.window.AnyTourHotelDetails=owner;c.renderHotelDetails();
+  }else{
+   c.window.AnyTourHotelDetails=owner;gate.resolve(owner);await new Promise(resolve=>setImmediate(resolve));
+  }
+  if(mode==='cold-error'){assert.match(loading.innerHTML,/retry-hotel-details/);c.renderHotelDetails();}
+  assert.deepEqual(steps,mode==='closed'?['show shell','focus']:['show shell','focus','mount','position']);
+ }
+ console.log('PASS warm rooms mounted before reveal, cold loading shell, retry and late close');
 }
 async function verifyChoiceComposition(){
  const {c,listing,nodes,calls}=setup();
@@ -305,6 +376,7 @@ async function run(){
  {const {c,calls}=setup('anex');await c.refreshLiveHotel(1);assert.equal(calls.verify,1);assert.equal(calls.additional,1);assert.equal(calls.offerScreens,0,'current/additional checks stay inline');assert.equal(calls.flights,0);assert.equal(c.anexApplicationDraft.price,199300);assert.equal(c.anexApplicationDraft.finalPriceVerified,false,'calculated estimate never becomes verified');assert.equal(calls.contacts,0,'changed estimate needs a deliberate continue');await c.refreshLiveHotel(1);assert.equal(calls.verify,1);assert.equal(calls.additional,1,'return reuses the retained result');}
  {const {c,calls,views,listing}=setup('anex');views.set('one',{offer:listing,type:'anex-current',result:{state:'current'},error:'UNKNOWN',pending:false});await c.refreshLiveHotel(1);assert.equal(calls.verify,0);assert.equal(calls.additional,0,'an UNKNOWN current result is never retried automatically');}
  verifyResultCardEntry();
+ await verifyRoomReveal();
  await verifyAndromedaRoomQuote();
  await verifyChoiceComposition();
  await verifyTerminalRecovery();

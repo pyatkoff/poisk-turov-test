@@ -21,7 +21,7 @@
     app.addEventListener('load',()=>{if(form.isConnected)prefetch(filter);},{once:true});
    }
    let scheduled=false;
-   const ready=()=>!button.disabled&&form.getAttribute('aria-busy')!=='true';
+   const ready=()=>!form.hasAttribute('data-search3-early')&&!button.disabled&&form.getAttribute('aria-busy')!=='true';
    const observer=new root.MutationObserver(()=>{
     if(scheduled||!ready())return;
     scheduled=true;
@@ -42,7 +42,7 @@
   error.fallback=base.replace(/poisk-turov\/$/,'poisk-turov-old/')+(query?'?'+new URLSearchParams(query).toString():'')+String(root.location?.hash||'');
   return error;
  }
- async function prepare(data,{query='',origin='Москва',startDay,endDay}={}){
+ async function loadCatalog(data,query,origin,initialRead=false){
   if(!selected||root.AnyTourPublicConfigV1.valid!==true)throw reject('public_config',query);
   const mapper=root.AnyTourPublicSearchURLV1;
   if(!mapper||typeof mapper.inspect!=='function')throw reject('public_url_owner',query);
@@ -54,11 +54,189 @@
   if(departureId!==null&&(!/^[1-9]\d*$/.test(departureId)||!Number.isSafeInteger(Number(departureId))))throw reject('departure_unmapped',query);
   // The data owner resolves a native departure before it loads that departure's countries.
   let catalog;
-  try{catalog=await data.init(requestedOrigin,departureId===null?{}:{departureId});}
+  const options=departureId===null?{}:{departureId};
+  if(initialRead&&inspection.namespace==='next'&&root.AnyTourPublicConfigV1.readForm
+    &&query===root.location.search&&!root.location.hash&&!root.history?.state
+    &&mapper.formHandoff?.(input))options.formHandoff=true;
+  try{catalog=await data.init(requestedOrigin,options);}
   catch(error){if(error?.code==='PUBLIC_DEPARTURE_UNMAPPED')throw reject('departure_unmapped',query);throw error;}
   if(!catalog)return null;
   if(!Array.isArray(catalog.departures)||!Array.isArray(catalog.countries))throw reject('catalog_required',query);
   if(!legacy&&input.has('origin')&&catalog.origin!==input.get('origin'))throw reject('departure_unmapped',query);
+  return {catalog,mapper,input,inspection,legacy};
+ }
+ // A clean form has no saved filters, selected hotel or URL to restore.
+ // Starting it needs the checked catalog and the canonical lifecycle, but
+ // not the renderer for hotel cards, flights and contacts.
+ let initial=null,detachPreview=null,running=null,homeQuery='';
+ const live=root.AnyTourPrototypeData;
+ const home=cfg.search3FormOnly===true;
+ const emptyPath=home&&root.AnyTourPublicConfigV1?.entry!=='search'?'/':'/poisk-turov/';
+ const emptyPage=()=>root.location.pathname===emptyPath
+  &&!root.location.search&&!root.location.hash&&!root.history?.state;
+ function initialDates({from,to}){
+  const day=(value,month)=>new Intl.DateTimeFormat('ru-RU',{day:'numeric',month,timeZone:'UTC'})
+   .format(new Date(value+'T12:00:00Z')).replace('.','');
+  if(from.slice(0,7)===to.slice(0,7))return (from===to?'':Number(from.slice(8))+'–')+day(to,'long');
+  const label=value=>day(value,'short')+(from.slice(0,4)===to.slice(0,4)?'':' '+value.slice(0,4));
+  return label(from)+' — '+label(to);
+ }
+ function leaveHome(search,stars){
+  const input=new URLSearchParams({scenario:live.scenario,...search,ages:search.ages.join(',')});
+  if(stars.length)input.set('stars',stars.join('|'));
+  const query='?'+input.toString(),target=new URL(cfg.search3PublicBase,root.location.origin);
+  input.delete('stars');input.set('searched','1');
+  if(stars.length)input.set('stars',stars.join('|'));
+  target.search=input.toString();
+  root.history.replaceState(null,'',query);
+  homeQuery=query;
+  try{root.location.assign(target.href);}
+  catch(error){
+   homeQuery='';root.history.replaceState(null,'',emptyPath);
+   throw error;
+  }
+  // Navigation can discard the home script before rememberDestination()
+  // runs. Only a whole country can be chosen at this point.
+  try{
+   const key='anytour.prototype.v18.destinations.v1';
+   const rows=JSON.parse(root.localStorage.getItem(key)||'[]');
+   const recent=Array.isArray(rows)?rows.filter(row=>row&&Array.isArray(row.resorts)
+    &&(row.country!==search.country||row.resorts.length||row.hotelId||row.hotelIds?.length)):[];
+   const place={country:search.country,resorts:[],hotelId:0,hotelIds:[]};
+   root.localStorage.setItem(key,JSON.stringify([place,...recent.slice(0,2)]));
+  }catch{} // Storage is optional and cannot invalidate a successful navigation.
+ }
+ function startRun(form,search,stars){
+  const key=JSON.stringify([search.origin,search.country,search.from,search.to,search.minNights,search.maxNights,search.adults,search.ages]);
+  const response={key,phase:'loading',operators:[],pending:true,exactRefresh:false};
+  const filters={stars},run={search,filters,response,latest:null};
+  // This is the same lifecycle that app.js will bind. Keep only the most
+  // recent full inventory, including the original offer receipt references.
+  const meta=()=>({searchId:live.searchId,resultsCount:run.latest?.hotels.length||0});
+  run.options={
+   form,data:live,events:root.document,canSubmit:()=>false,supplierFilters:()=>filters,
+   prepare:()=>({search,filters,response}),currentKey:()=>key,
+   onResults:event=>{run.latest=event;},
+   afterEvent:event=>root.AnyTourPublicAnalyticsV1.event(event,response,meta()),
+   afterStart:()=>root.AnyTourPublicAnalyticsV1.start(response,meta()),
+   afterFailure:error=>root.AnyTourPublicAnalyticsV1.failure(error,response,meta())
+  };
+  run.lifecycle=root.AnyTourPrototypeSearchLifecycleV1.create(run.options);
+  running=run;
+  run.lifecycle.run();
+ }
+ function attachLifecycle(options){
+  if(!running)return root.AnyTourPrototypeSearchLifecycleV1.create(options);
+  const run=running;
+  // Do not switch callbacks until the form and search state have been
+  // restored. In particular, a synchronous 'complete' must not be replayed.
+  run.attach=()=>Object.assign(run.options,options);
+  return run.lifecycle;
+ }
+ function previewForm({catalog,inspection}){
+  if(!initial||inspection.namespace!=='empty'||initial.query||!emptyPage())return;
+  const form=root.document.querySelector?.('#search-form[data-search3-empty][aria-busy="true"]');
+  const start=root.AnyTourSearch3StartV1;
+  if(!form||!start?.claimed||start.stalled)return;
+  const departure=form.querySelector('#departure-button'),destination=form.querySelector('#country');
+  const current=catalog.countries.find(row=>String(row.id)===live.initialSearch.country)
+    ||catalog.countries.find(row=>live.text(row)==='Турция')||catalog.countries[0];
+  if(!departure||!destination||!current)return;
+  const country=live.text(current);
+  form.querySelector('#origin-label').textContent=catalog.origin;
+  form.querySelector('#destination-label').textContent=country;
+  departure.setAttribute('aria-label','Город вылета: '+catalog.origin);
+  destination.setAttribute('aria-label','Направление: '+country);
+  departure.disabled=destination.disabled=false;
+  const doc=root.document,button=form.querySelector('.search-submit');
+  const search={...live.initialSearch,origin:catalog.origin,country:String(current.id)};
+  const analyticsScript=script?.nextElementSibling;
+  const pickers=[...form.querySelectorAll('button.search-field,button.quick-field')];
+  let intent=null,sent=false,ready=false;
+  function enable(){
+   if(!initial||!emptyPage()||start.stalled||!button||!form.isConnected||!start.stars)return;
+   if(!home&&(!root.AnyTourPrototypeSearchLifecycleV1||!root.AnyTourPublicAnalyticsV1))return;
+   // The server placeholder "Выбрать даты" must never authorize an unseen trip.
+   if(search.adults!==2||search.ages.length||search.minNights!==7||search.maxNights!==7)return;
+   form.querySelector('#dates-label').textContent=initialDates(search);
+   form.setAttribute('data-search3-early','');
+   form.setAttribute('aria-busy','false');
+   for(const node of pickers)node.disabled=false;
+   ready=true;button.disabled=!!intent;
+  }
+  function submit(event){
+   event.preventDefault();
+   if(sent||!ready||!initial||button.disabled||event.submitter!==button||intent||!emptyPage()||start.stalled)return;
+   sent=true;
+   const stars=start.stars();
+   form.setAttribute('aria-busy','true');
+   for(const node of form.querySelectorAll('button'))node.disabled=true;
+   button.textContent=home?'Открываем поиск…':'Ищем туры…';
+   if(!home){startRun(form,search,stars);return;}
+   try{leaveHome(search,stars);}
+   catch{
+    sent=false;form.setAttribute('aria-busy','false');button.textContent='Повторить переход';
+    for(const node of form.querySelectorAll('.search-field,.quick-field,#quick-stars button,.search-submit'))node.disabled=false;
+   }
+  }
+  // Keep the most recent request to open a picker. Never synthesize a click.
+  function cancel(){
+   if(!intent)return;
+   intent.caption.textContent=intent.label;
+   intent.button.removeAttribute('aria-busy');
+   intent=null;
+   if(ready&&!sent)button.disabled=false;
+  }
+  function select(event){
+   if(sent)return;
+   const previous=intent?.button;
+   cancel();
+   const target=event.target.closest?.('button');
+   if(target===previous||!pickers.includes(target)||target.disabled||!emptyPage())return;
+   const caption=target.querySelector('.field-label,span');
+   intent={button:target,caption,label:caption.textContent};
+   caption.textContent='Открываем…';
+   target.setAttribute('aria-busy','true');
+   if(ready)button.disabled=true;
+  }
+  doc.addEventListener('click',select,true);
+  doc.addEventListener('keydown',cancel,true);
+  doc.addEventListener('visibilitychange',cancel);
+  form.addEventListener('submit',submit);
+  detachPreview=()=>{
+   analyticsScript?.removeEventListener('load',enable);
+   doc.removeEventListener('click',select,true);
+   doc.removeEventListener('keydown',cancel,true);
+   doc.removeEventListener('visibilitychange',cancel);
+   form.removeEventListener('submit',submit);
+   const picker=intent?.button.dataset.action;
+   cancel();
+   if(ready){
+    form.removeAttribute('data-search3-early');
+    button.disabled=true;button.textContent='Найти туры';
+   }
+   return picker;
+  };
+  if(!home&&!root.AnyTourPublicAnalyticsV1)analyticsScript?.addEventListener('load',enable,{once:true});
+  else enable();
+ }
+ if(cfg.search3PublicEntry==='live'&&live?.live===true){
+  const query=root.location.search,origin=live.initialSearch.origin;
+  const pending=loadCatalog(live,query,origin,true);
+  initial={query,origin,pending};
+  pending.then(result=>{if(result)previewForm(result);}).catch(()=>{}); // prepare awaits the original promise.
+ }
+ async function prepare(data,{query='',origin='Москва',startDay,endDay}={}){
+  const first=initial,picker=detachPreview?.();initial=null;detachPreview=null;
+  const same=first&&data===live&&origin===first.origin;
+  const leaving=same&&home&&homeQuery&&query===homeQuery;
+  let loaded=await (same&&(query===first.query||leaving)?first.pending:loadCatalog(data,query,origin));
+  if(leaving&&loaded){
+   const input=new URLSearchParams(query);
+   loaded={...loaded,input,inspection:loaded.mapper.inspect(input)};
+  }
+  if(!loaded)return null;
+  const {catalog,mapper,input,inspection,legacy}=loaded;
   let converted=null;
   if(legacy){
    converted=mapper.fromLegacy(input,{...catalog,text:data.text,startDay,endDay});
@@ -72,8 +250,21 @@
   if(cfg.search3PublicEntry==='review')output.set('scenario',cfg.search3ReviewScenario);
   if(converted?.autoSearch)output.set('searched','1');
   if(cfg.search3FormOnly===true)output.delete('searched');
-  return Object.freeze({catalog,query:output.toString(),rewrite:legacy||cfg.search3PublicEntry==='review'||cfg.search3FormOnly===true&&input.has('searched'),
+  const clean=first&&data===live&&!first.query&&!query&&origin===first.origin&&!root.location.search&&!root.location.hash&&!root.history?.state;
+  return Object.freeze({catalog,...(clean&&picker?{picker}:{}),query:output.toString(),rewrite:legacy||cfg.search3PublicEntry==='review'||cfg.search3FormOnly===true&&input.has('searched'),
    autoSearch:cfg.search3FormOnly!==true&&(converted?converted.autoSearch:output.get('searched')==='1'),namespace:inspection.namespace});
  }
- root.AnyTourPublicBootstrapV1=Object.freeze({selected,prepare});
+ function cancelPreview(failed=false){
+  detachPreview?.();
+  detachPreview=null;
+  if(failed&&running){running.lifecycle.invalidate();live.stop();}
+ }
+ function takeRun(){
+  const run=running;running=null;
+  if(!run)return null;
+  run.attach();
+  return {search:run.search,stars:run.filters.stars,response:run.response,latest:run.latest};
+ }
+ root.AnyTourPublicBootstrapV1=Object.freeze({selected,prepare,cancelPreview,attachLifecycle,takeRun,
+  get navigating(){return !!homeQuery;},get started(){return !!running;}});
 })(window);

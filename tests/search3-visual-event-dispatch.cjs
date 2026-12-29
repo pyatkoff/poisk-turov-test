@@ -19,7 +19,8 @@ function eventOwner(source) {
   // their retirement the next live owner is keyboard handling. Keep the old
   // delimiter for --compare so both versions execute the same three listeners.
   const legacyEnd = source.indexOf("matchMedia('(max-width:760px)')", start);
-  const keyboardEnd = source.indexOf("document.addEventListener('keydown'", start);
+  const galleryBlock = source.indexOf("if(!homeFormOnly){\ndocument.addEventListener('keydown'", start);
+  const keyboardEnd = galleryBlock >= start ? galleryBlock : source.indexOf("document.addEventListener('keydown'", start);
   const end = legacyEnd >= start && legacyEnd < keyboardEnd ? legacyEnd : keyboardEnd;
   assert(start > 0 && end > start, 'real event owner boundaries');
   return source.slice(start, end);

@@ -7,13 +7,18 @@ No production configuration, supplier operation or application is used.
 from __future__ import annotations
 
 import hashlib
+import http.client
 from html.parser import HTMLParser
 import json
+import os
+from unittest.mock import patch
 from pathlib import Path
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,6 +26,8 @@ PHP = shutil.which("php")
 BASELINE = ROOT / "tests/fixtures/search3-preview-entry-before-public.php"
 BOOT = """
 $_SERVER['SCRIPT_NAME'] = $argv[2];
+$_SERVER['QUERY_STRING'] = $argv[3];
+$_SERVER['REQUEST_URI'] = $argv[5];
 $_SERVER['HTTP_HOST'] = 'anytoour.ru';
 $_SERVER['DOCUMENT_ROOT'] = $argv[4];
 parse_str($argv[3], $_GET);
@@ -88,13 +95,327 @@ class PublicEntryTest(unittest.TestCase):
     def profile(self, profile="review", scenario="family", **extra):
         (self.visual / "public-build.json").write_text(json.dumps({"schemaVersion": 1, "profile": profile, "scenario": scenario, **extra}))
 
-    def render(self, entry=None, route="/poisk-turov/", query=""):
+    def render(self, entry=None, route="/poisk-turov/", query="", uri=None):
+        if uri is None:
+            uri = route + ("?" + query if query else "")
         result = subprocess.run([
             PHP, "-d", "allow_url_fopen=0", "-d", "allow_url_include=0", "-d", "display_errors=stderr",
-            "-r", BOOT, str(entry or self.root / "poisk-turov/index.php"), route, query, str(self.docroot),
+            "-r", BOOT, str(entry or self.root / "poisk-turov/index.php"), route, query, str(self.docroot), uri,
         ], text=True, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout, json.loads(result.stderr)
+
+    def test_only_clean_anonymous_live_html_revalidates(self):
+        # The CLI SAPI does not expose response headers. Serve only this isolated
+        # fixture on loopback to verify both the real status and the response body.
+        self.profile("live")
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        server = subprocess.Popen([
+            PHP, "-n", "-d", "allow_url_fopen=0", "-d", "allow_url_include=0",
+            "-S", f"127.0.0.1:{port}", "-t", str(self.root),
+        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(server.wait, timeout=5)
+        self.addCleanup(server.terminate)
+
+        def fetch(path="/poisk-turov/", method="GET", **headers):
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            try:
+                connection.request(method, path, headers={"Host": "anytoour.ru", **headers})
+                response = connection.getresponse()
+                if response.getheader("ETag"):
+                    self.assertEqual(response.getheader("Vary"), "Cookie, Authorization")
+                return (response.status, response.getheader("Cache-Control"),
+                        response.getheader("ETag"), response.read())
+            finally:
+                connection.close()
+
+        for _ in range(100):
+            self.assertIsNone(server.poll(), "fixture server exited")
+            try:
+                first = fetch()
+                break
+            except ConnectionRefusedError:
+                time.sleep(0.02)
+        else:
+            self.fail("fixture server unavailable")
+        tag = 'W/"' + hashlib.sha256(first[3]).hexdigest() + '"'
+        self.assertIn(b"data-search3-empty", first[3])
+        self.assertEqual(first[:3], (200, "private, max-age=60, must-revalidate", tag))
+        match = {"If-None-Match": tag}
+        self.assertEqual(fetch(**match), (304, "private, max-age=60, must-revalidate", tag, b""))
+        self.assertEqual(fetch(**{"If-None-Match": 'W/"outdated"'}), first)
+        for override in [
+            {"path": "/poisk-turov/?searched=1"}, {"path": "/poisk-turov/index.php"},
+            {"method": "POST"}, {"method": "HEAD"}, {"Cookie": "session=test"},
+            {"Authorization": "Basic dGVzdDp0ZXN0"},
+        ]:
+            with self.subTest(override=override):
+                self.assertEqual(fetch(**override, **match)[:3], (200, "no-store", None))
+        site = self.root / "site_conf.php"
+        for policy in ["Set-Cookie: session=test", "Cache-Control: no-store", "Pragma: no-cache"]:
+            site.write_text(f"<?php header('{policy}');")
+            self.assertEqual(fetch(**match)[:3], (200, "no-store", None))
+        site.write_text("<?php")
+        (self.visual / "app.js").write_text("/* changed dependency */")
+        changed = fetch(**match)
+        self.assertEqual(changed[:2], (200, "private, max-age=60, must-revalidate"))
+        self.assertNotEqual(changed[2], tag)
+        self.assertNotEqual(changed[3], first[3])
+        self.profile("review")
+        self.assertEqual(fetch(**match)[:3], (200, "no-store", None))
+        (self.visual / "public-build.json").write_text("invalid")
+        self.assertEqual(fetch(**match)[:3], (503, "no-store", None))
+
+    def install_home(self):
+        for name in ("home-entry-v1.php", "home-v1.php", "site-footer-v1.php", "assets.php",
+                     "bundle-manifest-v1.php", "form-defaults.php"):
+            shutil.copyfile(ROOT / "v2" / name, self.root / name)
+    @patch.dict(os.environ, {"ANYTOUR_SEARCH3_FORM_START_V1": "0"})
+    def test_departures_preload_only_on_clean_live_home_and_search(self):
+        self.install_home()
+        expected = {"rel": "preload", "as": "fetch", "href": "/data/departures-v1.php", "crossorigin": "anonymous"}
+        for route, entry in (("/", self.root / "home-entry-v1.php"), ("/poisk-turov/", None)):
+            for profile, prefix, query, uri, preload in (
+                ("live", "", "", route, True),
+                ("live", "", "from=33&country=1&q=sea", route + "?from=33&country=1&q=sea", False),
+                ("live", "", "origin=Москва", route, False),
+                ("live", "", "", route + "?unknown=1", False),
+                ("live", "", "", route + "index.php", False),
+                ("review", "", "", route, False),
+                ("review", "/_preview/search3-site-candidate", "", "/_preview/search3-site-candidate" + route, False),
+            ):
+                with self.subTest(profile=profile, uri=uri, query=query):
+                    self.profile(profile)
+                    html, status = self.render(entry, prefix + route + "index.php", query, uri)
+                    self.assertEqual(status["status"], 200)
+                    page = Page(html)
+                    hints = [attrs for tag, attrs in page.nodes if tag == "link" and attrs.get("as") == "fetch"]
+                    self.assertEqual(hints, [expected] if preload else [])
+                    self.assertEqual(page.resources.count(expected["href"]), int(preload))
+                    scripts = [a["href"] for t, a in page.nodes if t == "link" and a.get("as") == "script"]
+                    critical = [src for src in page.scripts if src and src.startswith(("/visual-search/app.js?", "/prototype-search/data.js?"))]
+                    self.assertCountEqual(scripts, critical if preload else [])
+                    starters = [a for t, a in page.nodes if "data-search3-start" in a]
+                    self.assertEqual(len(starters), int(preload))
+                    self.assertNotIn("data-search3-combined", html)
+                    self.assertEqual("<style data-search3-home>" in html, preload and route == "/")
+                    if preload:
+                        self.assertEqual(starters[0]["data-search3-start"], "1")
+                        self.assertTrue(starters[0]["src"].startswith("/visual-search/public-config-v1.js?v="))
+                        self.assertIn("defer", starters[0])
+                        executable = [a.get("src") for t, a in page.nodes
+                                      if t == "script" and a.get("type") != "application/ld+json"]
+                        self.assertEqual(executable[0], starters[0]["src"])
+                        self.assertTrue(all(executable), "no inline bootstrap scripts")
+                        self.assertEqual(executable.count(starters[0]["src"]), 1)
+                    marked = [(t, a) for t, a in page.nodes if "data-search3-empty" in a]
+                    self.assertEqual([t for t, a in marked], ["script", "form"] if preload else [])
+                    if preload:
+                        self.assertEqual(len(scripts), 2)
+                        self.assertTrue(marked[0][1]["src"].startswith("/prototype-search/data.js?v="))
+                        self.assertEqual(marked[1][1]["aria-busy"], "true")
+                        self.assertEqual(marked[1][1]["id"], "search-form")
+                        self.assertEqual(html.count('id="search-form"'), 1)
+                        self.assertIn('id="destination-label">Загрузка…<', html)
+                        config = next(src for src in page.scripts if src and src.startswith("/visual-search/public-config-v1.js?"))
+                        self.assertLess(page.resources.index(expected["href"]), page.resources.index(config))
+
+    def test_meal_catalog_preload_requires_clean_live_form_and_all_local_readers(self):
+        self.install_home()
+        self.profile("live")
+        # Exercise the actual inlined home and search branches. Both reorder script hints.
+        for name in ("design-system-v2.css", "home-v1.css", "site-footer-v1.css"):
+            (self.root / name).write_text("/* " + name + " */")
+        for name, owner in (("home-form-v1.js", "app.js"), ("home-form-v1.css", "styles.css"),
+                            ("home-mobile-v1.css", "mobile-controls-v1.css")):
+            digest = hashlib.sha256((self.visual / owner).read_bytes()).hexdigest()
+            (self.visual / name).write_text("/* Search3 home " + digest + " */\n")
+        original = Page(self.render()[0])
+        pins = [a["href"].split("?v=")[1] for t, a in original.nodes if t == "link" and a.get("rel") == "stylesheet"]
+        self.assertEqual(len(pins), 3)
+        (self.visual / "initial-form-v1.css").write_text("/* Search3 " + " ".join(pins) + " */body{color:black}")
+        data = self.root / "data"
+        data.mkdir(exist_ok=True)
+        files = [data / name for name in ("db-v1.php", "anytour-search-meal-catalog-v1.php", "search3-meal-catalog-read-v1.php")]
+        for path in files:
+            path.write_text("<?php throw new RuntimeException('No database reads during rendering');")
+        url = "/data/search3-meal-catalog-read-v1.php"
+        # A file at the expected URL is not sufficient. In particular older
+        # versions may convert numeric identifiers to numbers in JSON.
+        with patch.dict(os.environ, {"ANYTOUR_SEARCH3_FORM_START_V1": "0"}):
+            for route, entry in (("/", self.root / "home-entry-v1.php"), ("/poisk-turov/", None)):
+                unverified, _ = self.render(entry, route + "index.php", "", route)
+                self.assertNotIn(url, unverified)
+                self.assertNotIn("data-search3-meals", unverified)
+        shutil.copyfile(ROOT / "v2" / url.lstrip("/"), files[-1])
+        hint = {"rel": "preload", "as": "fetch", "href": url, "crossorigin": "anonymous"}
+        destination = "/_preview/search3-local-candidate/data/search3-destination-read-v1.php?action="
+        for route, entry in (("/", self.root / "home-entry-v1.php"), ("/poisk-turov/", None)):
+            for profile, flag, query, missing in (
+                ("live", "0", "", None), ("live", "1", "", None), ("review", "0", "", None),
+                ("live", "0", "country=4", None), ("live", "0", "country=4&searched=1", None),
+                *(("live", "0", "", path) for path in files),
+            ):
+                with self.subTest(route=route, profile=profile, flag=flag, query=query, missing=missing):
+                    self.profile(profile)
+                    if missing:
+                        missing.rename(missing.with_suffix(".off"))
+                    try:
+                        with patch.dict(os.environ, {"ANYTOUR_SEARCH3_FORM_START_V1": flag}):
+                            html, status = self.render(entry, route + "index.php", query, route + ("?" + query if query else ""))
+                    finally:
+                        if missing:
+                            missing.with_suffix(".off").rename(missing)
+                    self.assertEqual(status["status"], 200)
+                    page = Page(html)
+                    clean = profile == "live" and not query
+                    enabled = clean and flag == "0" and not missing
+                    self.assertEqual(page.resources.count(url), int(enabled))
+                    marked = [(t, a) for t, a in page.nodes if "data-search3-meals" in a]
+                    self.assertEqual(html.count("data-search3-meals"), int(enabled))
+                    if not clean:
+                        self.assertFalse(marked)
+                        continue
+                    starter = [(t, a) for t, a in page.nodes if "data-search3-start" in a]
+                    self.assertEqual(len(starter), 1)
+                    tag, config = starter[0]
+                    self.assertEqual(tag, "script")
+                    self.assertEqual(config["data-search3-start"], "1")
+                    self.assertTrue(config["src"].startswith("/visual-search/public-config-v1.js?v="))
+                    self.assertEqual(marked, starter if enabled else [])
+                    if enabled:
+                        self.assertEqual(config["data-search3-meals"], "1")
+                        self.assertEqual(page.nodes.count(("link", hint)), 1)
+                    fetches = [a["href"] for t, a in page.nodes if t == "link" and a.get("as") == "fetch"]
+                    expected = ["/data/departures-v1.php"] + ([url] if enabled else [])
+                    if route == "/":
+                        expected.append(destination + "countries&departureId=1")
+                    self.assertEqual(fetches, [destination + "form_start"] if flag == "1" else expected)
+                    if not enabled:
+                        continue
+                    self.assertEqual(page.scripts.count(config["src"]), 1)
+                    self.assertEqual(html.count('as="script" href="' + config["src"] + '"'), 1)
+                    if route == "/":
+                        self.assertIn("data-search3-sheet=", html)
+                        self.assertLess(html.index(url), html.index("data-search3-sheet="))
+                        self.assertLess(html.index(url), html.index('as="script"'))
+                        self.assertLess(html.index(config["src"]), html.index("data-search3-sheet="))
+
+    def test_combined_read_requires_server_opt_in_and_clean_live_entry(self):
+        self.install_home()
+        url = "/_preview/search3-local-candidate/data/search3-destination-read-v1.php?action=form_start"
+        for route, entry in (("/", self.root / "home-entry-v1.php"), ("/poisk-turov/", None)):
+            for profile, flag, query, enabled in (
+                ("live", "1", "", True), ("live", "true", "", False),
+                ("live", "1", "country=4", False), ("review", "1", "", False),
+                ("live", "0", "ANYTOUR_SEARCH3_FORM_START_V1=1", False),
+            ):
+                with self.subTest(route=route, profile=profile, flag=flag, query=query):
+                    self.profile(profile)
+                    with patch.dict(os.environ, {"ANYTOUR_SEARCH3_FORM_START_V1": flag}):
+                        html, status = self.render(entry, route + "index.php", query, route + ("?" + query if query else ""))
+                    self.assertEqual(status["status"], 200)
+                    page = Page(html)
+                    self.assertEqual(page.resources.count(url), int(enabled))
+                    marked = [a for t, a in page.nodes if "data-search3-combined" in a]
+                    self.assertEqual(len(marked), int(enabled))
+                    if enabled:
+                        hints = [a for t, a in page.nodes if t == "link" and a.get("as") == "fetch"]
+                        self.assertEqual(hints, [{"rel": "preload", "as": "fetch", "href": url, "crossorigin": "anonymous"}])
+                        self.assertNotIn("/data/departures-v1.php", page.resources)
+                        self.assertTrue(marked[0]["src"].startswith("/visual-search/public-config-v1.js?v="))
+                        self.assertEqual(marked[0]["data-search3-combined"], "1")
+                        self.assertEqual(marked[0]["data-search3-start"], "1")
+                        self.assertIn("defer", marked[0])
+
+    def test_results_capability_never_preloads_a_catalog(self):
+        self.install_home()
+        for profile, flag, query, route, active in (
+            ("live", "1", "country=4&searched=1", "/poisk-turov/", True),
+            ("live", "0", "country=4&searched=1", "/poisk-turov/", True),
+            ("review", "1", "country=4&searched=1", "/poisk-turov/", False),
+            ("live", "1", "searched=1", "/", False),
+            ("live", "1", "searched=10", "/poisk-turov/", False),
+            ("live", "1", "unsearched=1", "/poisk-turov/", False),
+        ):
+            with self.subTest(route=route, profile=profile, flag=flag, query=query):
+                self.profile(profile)
+                entry = self.root / "home-entry-v1.php" if route == "/" else None
+                with patch.dict(os.environ, {"ANYTOUR_SEARCH3_FORM_START_V1": flag}):
+                    html, status = self.render(entry, route + "index.php", query, route + "?" + query)
+                self.assertEqual(status["status"], 200)
+                page = Page(html)
+                marked = [a for t, a in page.nodes if "data-search3-receive" in a]
+                self.assertEqual(len(marked), int(active))
+                if active:
+                    self.assertTrue(marked[0]["src"].startswith("/visual-search/public-config-v1.js?v="))
+                    self.assertEqual(page.scripts[0], marked[0]["src"])
+                    self.assertEqual(marked[0]["data-search3-receive"], "1" if flag == "1" else "separate")
+                    # The receiver waits for the adjacent deferred mapper, before data.js.
+                    tag, mapper = page.nodes[page.nodes.index(("script", marked[0])) + 1]
+                    self.assertEqual(tag, "script")
+                    self.assertIn("defer", mapper)
+                    self.assertTrue(mapper["src"].startswith("/visual-search/public-url-v1.js?v="))
+                    self.assertEqual(page.scripts.count(mapper["src"]), 1)
+                self.assertNotIn("form_start", html)
+                self.assertNotIn('as="fetch"', html)
+                self.assertNotIn("data-search3-start", html)
+
+    def test_first_paint_uses_current_styles_on_empty_search_only(self):
+        self.profile("live")
+        path = self.visual / "initial-form-v1.css"
+
+        def search(query=""):
+            uri = "/poisk-turov/" + ("?" + query if query else "")
+            html, status = self.render(query=query, uri=uri)
+            self.assertEqual(status["status"], 200)
+            return html
+
+        original = search()
+        links = [a["href"] for t, a in Page(original).nodes if t == "link" and a.get("rel") == "stylesheet"]
+        self.assertEqual(len(links), 3)
+        pins = " ".join(link.split("?v=")[1] for link in links)
+        self.assertNotIn("data-search3-initial", original)
+        prefix = "/* Search3 " + pins + " */"
+        path.write_text(prefix + "body{color:black}")
+        fast = search()
+        self.assertIn("<style data-search3-initial>", fast.split("</head>")[0])
+        for kind in ("fetch", "script"):
+            self.assertLess(fast.index(f'as="{kind}"'), fast.index("<style data-search3-initial>"))
+        self.assertNotIn('rel="stylesheet"', fast.split("</head>")[0])
+        page = Page(fast)
+        self.assertEqual([a["href"] for t, a in page.nodes if t == "link" and a.get("as") == "style"], links)
+        self.assertEqual([a["href"] for t, a in page.nodes if t == "link" and a.get("rel") == "stylesheet"], links)
+        self.assertLess(fast.index("</form>"), fast.index('rel="stylesheet"'))
+        self.assertEqual(page.scripts, Page(original).scripts)
+        scripts = [a for t, a in page.nodes if t == "script" and a.get("src")]
+        self.assertIn("data-search3-start", scripts[0])
+        self.assertNotIn("defer", scripts[0])
+        self.assertTrue(all("defer" in a for a in scripts[1:]))
+        self.assertEqual(fast.count('as="script" href="' + page.scripts[0] + '"'), 1)
+        self.assertLess(fast.index("</form>"), fast.index('src="' + page.scripts[0] + '"'))
+        self.assertLess(fast.index('src="' + page.scripts[-1] + '"'), fast.index('rel="stylesheet"'))
+        self.assertTrue(all("defer" in a for t, a in Page(original).nodes if t == "script" and a.get("src")))
+        self.assertNotIn("data-search3-initial", search("country=4"))
+        other = "/* Search3 " + " ".join(["a" * 12] * 3) + " */"
+        for first, second in [(prefix, other), (other, prefix)]:
+            path.write_text(first + "\n" + second + "\nbody{color:black}")
+            pair = search()
+            self.assertIn("<style data-search3-initial>", pair)
+            self.assertEqual(pair.count(prefix), 1)
+            self.assertNotIn(other, pair)
+        mixed = pins.split()
+        mixed[0] = "a" * 12
+        path.write_text(other + "\n/* Search3 " + " ".join(mixed) + " */\nbody{color:black}")
+        self.assertEqual(search(), original)
+        for bad in ["stale", prefix + "</style>", prefix + "a" * 40001]:
+            path.write_text(bad)
+            self.assertEqual(search(), original)
+        path.write_text(prefix + "body{color:black}")
+        (self.visual / "styles.css").write_text("body{color:red}")
+        self.assertNotIn("data-search3-initial", search())
 
     def test_review_profile_controls_graph_and_visible_disclosure_not_query(self):
         trap = "<?php throw new RuntimeException('Review must not load production configuration');"
@@ -125,6 +446,96 @@ class PublicEntryTest(unittest.TestCase):
                 self.assertEqual(html.count('type="button" data-action="top" aria-current="page"'), 2)
                 self.assertEqual(len(page.scripts), len(set(page.scripts)))
 
+    def test_public_data_pins_both_sources_and_the_matching_preload(self):
+        target = self.visual / "public-data-v1.js"
+        owners = [self.root / "prototype-search/data.js", self.visual / "public-config-v1.js"]
+        pins = " ".join(hashlib.sha256(path.read_bytes()).hexdigest() for path in owners)
+        target.write_text("/* Search3 publicdata " + pins + " */\n'use strict';\n")
+        self.assertNotIn("public-data-v1.js", self.render()[0])
+        self.profile("live")
+        uri = "/poisk-turov/"
+        for query in ("", "country=4&searched=1"):
+            html, status = self.render(query=query, uri=uri + ("?" + query if query else ""))
+            self.assertEqual(status["status"], 200)
+            self.assertNotIn("/prototype-search/data.js?", html)
+            src, = [s for s in Page(html).scripts if s.startswith("/visual-search/public-data-v1.js?")]
+            self.assertEqual(html.count(src), 1 if query else 2)
+            if not query:
+                self.assertIn('src="' + src + '" data-search3-empty="1"', html)
+                self.assertIn('as="script" href="' + src + '"', html)
+        for owner in owners:
+            original = owner.read_bytes()
+            try:
+                owner.write_bytes(original + b"\n")
+                html = self.render(uri=uri)[0]
+                self.assertNotIn("public-data-v1.js", html)
+                self.assertEqual(html.count("/prototype-search/data.js?"), 2)
+            finally:
+                owner.write_bytes(original)
+
+    def test_split_controller_requires_matching_public_graph_and_tour_view(self):
+        def stamp(name, scope, owners):
+            target = self.visual / name
+            pins = " ".join(hashlib.sha256(path.read_bytes()).hexdigest() for path in owners)
+            target.write_text("/* Search3 " + scope + " " + pins + " */\n'use strict';\n")
+            return target
+
+        app, config, bridge, view = [self.visual / name for name in
+                                     ("app.js", "public-config-v1.js", "live-bridge.js", "tour-view-v1.js")]
+        view.write_text("window.AnyTourSelectedViewV1={};")
+        adapter = stamp("public-data-v1.js", "publicdata", [self.root / "prototype-search/data.js", config])
+        contact = stamp("public-contact-v1.js", "messenger", [self.root / "prototype-search/lead.js", app, config, bridge])
+        messenger = [self.root / ("prototype-search/messenger-" + key + "-v1.js") for key in ("context", "flow")]
+        owners = [app, config, bridge, adapter, contact, *messenger, view]
+        stamp("public-app-v1.js", "liveapp", owners)
+        self.assertNotIn("public-app-v1.js", self.render()[0])
+        self.profile("live")
+        for query in ("", "country=4&searched=1"):
+            html, status = self.render(query=query, uri="/poisk-turov/" + ("?" + query if query else ""))
+            self.assertEqual(status["status"], 200)
+            self.assertEqual(html.count("/visual-search/public-app-v1.js?"), 1 if query else 2)
+            self.assertNotIn("/visual-search/app.js?", html)
+            self.assertNotIn("tour-view-v1.js", html)
+            self.assertNotIn("/prototype-search/messenger-", html)
+        for owner in owners:
+            original = owner.read_bytes()
+            try:
+                owner.write_bytes(original + b"\n")
+                html = self.render(uri="/poisk-turov/")[0]
+                self.assertNotIn("public-app-v1.js", html)
+                self.assertEqual(html.count("/prototype-search/messenger-"), 2)
+                self.assertEqual(html.count("/visual-search/app.js?"), 2)
+            finally:
+                owner.write_bytes(original)
+
+    def test_compact_contact_only_on_matched_public_live_search(self):
+        contact = self.visual / "public-contact-v1.js"
+        owners = [self.root / "prototype-search/lead.js", self.visual / "app.js",
+                  self.visual / "public-config-v1.js", self.visual / "live-bridge.js"]
+        pins = " ".join(hashlib.sha256(path.read_bytes()).hexdigest() for path in owners)
+        contact.write_text("/* Search3 messenger " + pins + " */\n'use strict';\n")
+        self.assertNotIn("public-contact-v1.js", self.render()[0])
+        self.profile("live")
+        full = ["prototype-search/lead.js", "visual-search/lead-runtime-v1.js", "lead-search-context.js"]
+        for query in ("", "country=4&searched=1"):
+            page = Page(self.render(query=query)[0])
+            self.assertEqual(len(page.scripts), 20)
+            names = [src.split("?")[0].lstrip("/") for src in page.scripts]
+            self.assertFalse(set(names).intersection(full))
+            self.assertEqual(names.count("visual-search/public-contact-v1.js"), 1)
+            self.assertLess(names.index("visual-search/public-contact-v1.js"), names.index("visual-search/live-bridge.js"))
+            for key in ("context", "flow"):
+                self.assertIn("prototype-search/messenger-" + key + "-v1.js", names)
+        for owner in owners:
+            with self.subTest(owner=owner.name):
+                saved = owner.read_bytes()
+                owner.write_bytes(saved + b"\n")
+                markup = self.render()[0]
+                self.assertNotIn("public-contact-v1.js", markup)
+                for name in full:
+                    self.assertIn("/" + name + "?", markup)
+                owner.write_bytes(saved)
+
     def test_canonical_header_navigation_and_search_controls(self):
         for profile, prefix in (("live", ""), ("review", "/_preview/search3-site-candidate")):
             with self.subTest(profile=profile):
@@ -151,6 +562,33 @@ class PublicEntryTest(unittest.TestCase):
                 styles = [attrs["href"] for tag, attrs in page.nodes if tag == "link" and attrs.get("rel") == "stylesheet"]
                 self.assertEqual(len(styles), 3)
                 self.assertTrue(styles[-1].startswith(prefix + "/site-header-v2.css?v="))
+
+    def test_shared_logo_needs_identical_canonical_files(self):
+        self.profile("live")
+        logo = ROOT / "v2/visual-search/assets/anytour-logo.svg"
+        footer = self.visual / "assets/anytour-logo.svg"
+        header = self.root / "images/logo.svg"
+        header.parent.mkdir(exist_ok=True)
+        for f in (header, footer):
+            shutil.copyfile(logo, f)
+        html, _ = self.render()
+        self.assertEqual(html.count('src="/images/logo.svg"'), 2)
+        hint = '<link rel="preload" as="image" href="/images/logo.svg" fetchpriority="high">'
+        self.assertEqual(html.count(hint), 1)
+        self.assertLess(html.index(hint), html.index('</head>'))
+        self.assertNotIn(hint, self.render(query='country=4')[0])
+        handoff = "country=4&searched=1"
+        self.assertNotIn(hint, self.render(query=handoff)[0])
+        self.assertEqual(self.render(query=handoff)[0].count('src="/images/logo.svg"'), 2)
+        for query in ("searched=10", "unsearched=1"):
+            self.assertIn('src="/visual-search/assets/anytour-logo.svg"', self.render(query=query)[0])
+        for f in (header, footer):
+            f.write_bytes(f.read_bytes() + b"\n")
+            self.assertNotIn(hint, self.render()[0])
+            self.assertIn('src="/visual-search/assets/anytour-logo.svg"', self.render()[0])
+            self.assertIn('src="/visual-search/assets/anytour-logo.svg"', self.render(query=handoff)[0])
+            shutil.copyfile(logo, f)
+        self.assertIn('src="/visual-search/assets/anytour-logo.svg"', self.render(query="country=4")[0])
 
     def test_ordinary_header_retains_routes_phone_cta_and_preview_prefix(self):
         source = """

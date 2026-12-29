@@ -98,8 +98,103 @@ function v2_visual_search_public_config(array $build, string $prefix, string $en
     return $config;
 }
 
+// Shared by the landing form and its results so navigation reuses the same
+// cached fonts. The UI uses 400–900. Other ranges retain the original
+// Inter faces. No preload here: styles and form data should keep priority.
+function v2_visual_search_ui_font(bool $home, bool $reuseForm = false): string
+{
+    $file = __DIR__ . '/assets/inter-home-v1.woff2';
+    if (!is_file($file) || is_link($file) || !is_readable($file)
+        || hash_file('sha256', $file) !== '39cffe548e832aca05351689c60d7fbd881995736379e591247e30bfd7e98bac') {
+        return $home ? 'body.at-home-page{--at-font:Inter,sans-serif}' : '';
+    }
+    $target = $home ? 'body.at-home-page' : 'html body,body.form-visible.results-pristine-active';
+    $face = '@font-face{font-family:InterHome;font-style:normal;font-weight:400 900;font-display:swap;';
+    $cyrillic = __DIR__ . '/assets/inter-home-ru-v1.woff2';
+    $ru = '';
+    if (is_file($cyrillic) && !is_link($cyrillic) && is_readable($cyrillic)
+        && hash_file('sha256', $cyrillic) === '4712501d9db7d54d6f12d77da68fec4dfa4ea3590a24f9165387bbcc57d4cde0') {
+        $ru = $face . 'src:url(/visual-search/assets/inter-home-ru-v1.woff2) format("woff2");'
+            . 'unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}';
+    }
+    // The form, Latin hotel names and the help text can share this face.
+    // Keep the original range as fallback for rare symbols or a partial rollout.
+    $form = '';
+    $subset = __DIR__ . '/assets/inter-form-v1.woff2';
+    if ($reuseForm && is_file($subset) && !is_link($subset) && is_readable($subset)
+        && hash_file('sha256', $subset) === '198315cff7e3b05a6e07d1e024509b1617a2e8284231876b891d49d626e6c4fd') {
+        $form = $face . 'src:url(/visual-search/assets/inter-form-v1.woff2) format("woff2");'
+            . 'unicode-range:U+0020-0021,U+0025-003A,U+003F,U+0041-005A,U+0061-007A,U+007C,'
+            . 'U+00A0,U+00A9,U+00AB,U+00B0,U+00B7,U+00BB,U+2009,U+2013-2014,U+2026,U+203A,U+2212}';
+    }
+    return $ru . $face
+        . 'src:url(/visual-search/assets/inter-home-v1.woff2) format("woff2");'
+        . 'unicode-range:U+0020-007E,U+00A0,U+00A9,U+00AB,U+00B0,U+00B7,U+00BB,U+2000-206F,'
+        . 'U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}'
+        . $form . $target . '{--at-font:InterHome,Inter,sans-serif;font-family:var(--at-font)}';
+}
+
+function v2_visual_search_default_countries_hint(): string
+{
+    return '<link rel="preload" as="fetch" href="/_preview/search3-local-candidate/data/'
+        . 'search3-destination-read-v1.php?action=countries&amp;departureId=1" crossorigin="anonymous">';
+}
+
+// Only the clean LIVE homepage has this compiled set. Keep the existing
+// stylesheet links on older packages, unknown CSS or a partial rollout.
+// The homepage's own sheets follow the form overrides in the cascade.
+function v2_visual_search_home_styles(array $tags): ?array
+{
+    $files = ['visual-search/home-form-v1.css', 'visual-search/home-mobile-v1.css', 'site-header-v2.css',
+        'design-system-v2.css', 'home-v1.css', 'site-footer-v1.css'];
+    $shell = '';
+    foreach ($files as $index => $file) {
+        $path = dirname(__DIR__) . '/' . $file;
+        if (!is_file($path) || is_link($path) || !is_readable($path) || filesize($path) > 90000) return null;
+        $css = file_get_contents($path);
+        if (!$css || str_contains($css, '<') || stripos($css, '@import') !== false) return null;
+        $version = substr(hash('sha256', $css), 0, $index < 3 ? 12 : 16);
+        $url = '/' . $file . '?v=' . $version;
+        if ($index < 3 && ($tags[$index] ?? '') !== '<link rel="stylesheet" href="' . $url . '">') return null;
+        // Only the form font URLs move to a different directory. Reject a
+        // new relative reference until its resolution is checked explicitly.
+        if (str_starts_with($file, 'visual-search/')) {
+            $css = str_replace('url(./assets/', 'url(/visual-search/assets/', $css);
+            if (preg_match('~url\((?!/visual-search/assets/|"data:image/svg\+xml,%3Csvg)~i', $css)) return null;
+        }
+        $style = '<style data-search3-sheet="' . $url . '">' . $css . '</style>';
+        if ($index < 3) $tags[$index] = $style;
+        else $shell .= $style;
+    }
+    // Start the catalogue immediately. On phones the cover is hidden, so
+    // let the form use that bandwidth. Desktop keeps its original discovery
+    // order after the sheets. Only one media condition can match at a time.
+    if (str_starts_with($tags[3] ?? '', '<link rel="preload" as="fetch"')) {
+        $mealHint = str_starts_with($tags[4] ?? '', '<link rel="preload" as="fetch" href="/data/search3-meal-catalog-read-v1.php"');
+        $hints = array_splice($tags, 3, $mealHint ? 2 : 1);
+        // A hint for the default Moscow form only. The actual request still
+        // selects the validated city ID from departures, so a changed ID can
+        // only miss this hint. The combined endpoint already supplies countries.
+        if (str_contains($hints[0], 'href="/data/departures-v1.php"')) {
+            $hints[] = v2_visual_search_default_countries_hint();
+        }
+        foreach ($tags as $tag) {
+            if (preg_match('~^<script src="(/visual-search/public-config-v1\.js\?v=[a-f0-9]{12})" ~', $tag, $config)) {
+                $hints[] = '<link rel="preload" as="script" href="' . $config[1] . '" fetchpriority="high">';
+                break;
+            }
+        }
+        for ($i = 3; str_starts_with($tags[$i] ?? '', '<link rel="preload" as="script"'); $i++) {
+            $hints[] = substr($tags[$i], 0, -1) . ' media="(max-width: 760px)">';
+            $tags[$i] = substr($tags[$i], 0, -1) . ' media="(min-width: 761px)">';
+        }
+        array_unshift($tags, ...$hints);
+    }
+    return [$tags, $shell];
+}
+
 /** Reuse the exact Search3 form, dialogs and script graph inside the home shell. */
-function v2_visual_search_home_parts(array $config, array $siteParams = []): array
+function v2_visual_search_home_parts(array $config, array $siteParams = [], bool $inlineStyles = false): array
 {
     $prefix = substr((string)($config['publicBase'] ?? ''), 0, -strlen('/poisk-turov/'));
     $script = (string)($_SERVER['SCRIPT_NAME'] ?? '');
@@ -127,12 +222,24 @@ function v2_visual_search_home_parts(array $config, array $siteParams = []): arr
     // Price observations belong to the result page. Home supplies search conditions only.
     $form = preg_replace('/<details class="demo-note preview-disclosure">.*?<\/details>/s', '', $form);
     if ($form === null) throw new RuntimeException('Search3 home disclosure source drift.');
-    preg_match_all('/<link\b[^>]*rel="stylesheet"[^>]*>|<script\b[^>]*src="[^"]+"[^>]*><\/script>/', $head[1], $assets);
+    preg_match_all('/<link\b[^>]*(?:rel="stylesheet"|rel="preload" as="(?:fetch|script)")[^>]*>|<script\b[^>]*src="[^"]+"[^>]*><\/script>/', $head[1], $assets);
     $before = preg_replace('/<a\b[^>]*class="skip"[^>]*>.*?<\/a>|<header\b.*?<\/header>/s', '', $body[1]);
     $after = preg_replace('/<footer\b.*?<\/footer>/s', '', $body[3]);
     if (!$assets[0] || $before === null || $after === null) throw new RuntimeException('Search3 home support source drift.');
+    $shell = null;
+    if ($inlineStyles && $prefix === '' && $config['profile'] === 'live' && str_contains($form, ' data-search3-empty')) {
+        $styles = v2_visual_search_home_styles($assets[0]);
+        if ($styles !== null) [$assets[0], $shell] = $styles;
+    }
     return [
-        'head' => implode("\n", $assets[0]),
+        'shellStyles' => $shell,
+        'head' => implode("\n", $assets[0]) . (str_contains($form, ' data-search3-empty')
+            ? '<style data-search3-home>' . v2_visual_search_ui_font(true, true)
+                // Keep the hero, search, directions and all pickers eager. Native
+                // containment lets lower sections be laid out near the viewport.
+                . '@media(max-width:760px){.at-home-page :is(.home-season-grid,#how,#contacts,.ds2-site-footer)'
+                . '{content-visibility:auto;contain-intrinsic-block-size:auto 540px}'
+                . '.at-home-page .ds2-site-footer{contain-intrinsic-block-size:auto 900px}}</style>' : ''),
         'form' => $form,
         'support' => '<div hidden inert data-home-search-support>' . $before . substr($body[2], $boundary) . '</div>' . $after,
     ];
@@ -158,6 +265,141 @@ function v2_visual_search_public_asset_url(string $ref, array $config): string
     return $url;
 }
 
+// The three full stylesheets still load in parallel and in their original
+// cascade order. Body links let the browser paint the form first, while
+// holding deferred scripts until the complete page styles are available.
+// A missing or stale extract falls back to the ordinary blocking head.
+function v2_visual_search_first_paint(string $html): string
+{
+    $file = __DIR__ . '/initial-form-v1.css';
+    if (!is_file($file) || !is_readable($file)) return $html;
+    $style = file_get_contents($file);
+    if (!$style || strlen($style) > 40000 || str_contains($style, '<')) return $html;
+    $count = preg_match_all('~<link rel="stylesheet" href="/(?:visual-search/)?[\w-]+\.css\?v=([a-f0-9]{12})">~', $html, $matches);
+    if ($count !== 3) return $html;
+    // The installed site and the isolated package can contain equivalent
+    // sheets with different hashes. Match a complete verified trio, never
+    // individual files from different builds. Inline a single stamp.
+    $stamp = '/* Search3 ' . implode(' ', $matches[1]) . ' */';
+    if (preg_match('~\A(/\* Search3 [a-f0-9]{12} [a-f0-9]{12} [a-f0-9]{12} \*/)\n'
+        . '(/\* Search3 [a-f0-9]{12} [a-f0-9]{12} [a-f0-9]{12} \*/)\n~', $style, $pair)) {
+        if ($stamp !== $pair[1] && $stamp !== $pair[2]) return $html;
+        $style = $stamp . "\n" . substr($style, strlen($pair[0]));
+    } elseif (!str_starts_with($style, $stamp)) {
+        return $html;
+    }
+    $links = implode('', $matches[0]);
+    if (substr_count($html, $links) !== 1 || substr_count($html, '</body>') !== 1) return $html;
+    $hints = str_replace('rel="stylesheet"', 'rel="preload" as="style"', $links);
+    // hydrate() swaps these spans for 18px icons, hidden on phones.
+    $style .= 'body.form-visible.results-pristine-active{font-family:Inter,sans-serif;--at-font:Inter,sans-serif}'
+        . '@media(min-width:761px){#search-form .field-control>[data-icon]{flex:0 0 18px}}'
+        . '@media(max-width:760px){#search-form .field-control>[data-icon]{display:none}}';
+    // Discover the catalog and script hints before the inline CSS block.
+    $html = str_replace($links, $hints, $html);
+    $html = str_replace('</head>', '<style data-search3-initial>' . $style . '</style></head>', $html);
+    // On the ordinary empty search only, start the catalog after the
+    // form exists but before the full sheets can hold up deferred scripts.
+    // Preload the same external owner in the head. All other owners keep
+    // their original order and defer semantics. Never move a results entry.
+    if (preg_match('~(<script src="(/visual-search/public-config-v1\.js\?v=[a-f0-9]{12})" [^>]+ data-search3-start="1" defer></script>)'
+        . '((?:\s*<script src="/[^"]+\.js\?v=[a-f0-9]{12}"[^>]* defer></script>)+)~', $html, $scripts)
+        && (str_contains($scripts[3], 'src="/visual-search/app.js?v=')
+            || str_contains($scripts[3], 'src="/visual-search/public-app-v1.js?v='))) {
+        $hint = '<link rel="preload" as="script" href="' . $scripts[2] . '" fetchpriority="high">';
+        $html = str_replace($scripts[0], $hint, $html);
+        $links = str_replace(' defer></script>', '></script>', $scripts[1]) . $scripts[3] . $links;
+    }
+    return str_replace('</body>', $links . '</body>', $html);
+}
+
+// A mixed deployment or rollback must keep working with the complete graph.
+function v2_visual_variant(string $parent, string $variant, array $dependencies = [], string $scope = 'home'): bool
+{
+    $file = __DIR__ . '/' . $variant;
+    if (!is_file($file) || is_link($file) || !is_readable($file)) return false;
+    $hashes = [];
+    foreach (array_merge([$parent], $dependencies) as $name) {
+        $path = __DIR__ . '/' . $name;
+        if (!is_file($path) || !is_readable($path)) return false;
+        $hashes[] = hash_file('sha256', $path);
+    }
+    $proof = '/* Search3 ' . $scope . ' ' . implode(' ', $hashes) . ' */' . "\n";
+    return file_get_contents($file, false, null, 0, strlen($proof)) === $proof;
+}
+
+// Specialize only the clean search. All other routes and mixed releases
+// keep the independent, versioned stylesheet links.
+function v2_visual_search_result_styles(string $html, array $config): ?string
+{
+    if (!v2_visual_variant('entry-app-v1.js', 'result-styles-v1.js',
+            ['home-form-v1.css', 'home-mobile-v1.css', 'styles.css', 'mobile-controls-v1.css'], 'resultstyles')
+        || !v2_visual_variant('initial-form-v1.css', 'entry-styles-v1.css',
+            ['entry-app-v1.js', 'result-styles-v1.js', 'home-form-v1.css', 'home-mobile-v1.css'], 'entrystyles')) return null;
+    $path = __DIR__ . '/entry-styles-v1.css';
+    if (filesize($path) > 95000) return null;
+    $css = file_get_contents($path);
+    if (!$css || str_contains($css, '<') || str_contains($css, "\r") || stripos($css, '@import') !== false
+        || preg_match('~url\((?!/visual-search/assets/|"data:image/svg\+xml,%3Csvg)~i', $css)) return null;
+    $parts = explode('/* Search3 base */', substr($css, strpos($css, "\n") + 1));
+    if (count($parts) !== 2 || !$parts[0] || !$parts[1]) return null;
+    $full = v2_visual_search_public_asset_url('./styles.css', $config);
+    $mobile = v2_visual_search_public_asset_url('./mobile-controls-v1.css', $config);
+    $module = v2_visual_search_public_asset_url('./result-styles-v1.js', $config);
+    foreach ([$full, $mobile] as $url) {
+        $hint = '<link rel="preload" as="style" href="' . $url . '">';
+        $sheet = '<link rel="stylesheet" href="' . $url . '">';
+        if (substr_count($html, $hint) !== 1 || substr_count($html, $sheet) !== 1) return null;
+        $html = str_replace([$hint, $sheet], '', $html);
+    }
+    // Preserve the critical font and icon overrides after the generated prefix.
+    $html = preg_replace_callback('~(<style data-search3-initial>[^\n]*\n)[^<]*?(?=body\.form-visible\.results-pristine-active\{font-family:Inter,sans-serif;)~',
+        static fn($match) => $match[1] . $parts[0], $html, 1, $count);
+    if ($count !== 1) return null;
+    $base = '<style data-search3-base data-style-module="' . $module . '" data-full-sheet="' . $full
+        . '" data-full-mobile="' . $mobile . '">' . $parts[1] . '</style>';
+    // The verified critical trio includes the site header. Keep the final
+    // sheet at the same cascade position and avoid a separate request.
+    $header = dirname(__DIR__) . '/site-header-v2.css';
+    if (is_file($header) && !is_link($header) && is_readable($header) && filesize($header) <= 8192) {
+        $text = file_get_contents($header);
+        if ($text && !preg_match('~<|@import|url\s*\(|\\\\~i', $text)) {
+            $url = '/site-header-v2.css?v=' . substr(hash('sha256', $text), 0, 12);
+            $promise = '<link rel="preload" as="style" href="' . $url . '">';
+            $sheet = '<link rel="stylesheet" href="' . $url . '">';
+            if (substr_count($html, $promise) === 1 && substr_count($html, $sheet) === 1) {
+                $html = str_replace($promise, '', $html);
+                $html = str_replace($sheet, '<style data-search3-header="' . $url . '">' . $text . '</style>', $html);
+            }
+        }
+    }
+    return v2_visual_search_replace($html, '</head>', $base . '</head>');
+}
+
+// Only anonymous, empty forms can reuse the public shell for a minute.
+// Vary also separates a subsequent authenticated navigation in the same
+// browser. No result, URL parameters, user state or API response is cached.
+function v2_visual_search_fresh_form(string $route): bool
+{
+    return ($_SERVER['REQUEST_METHOD'] ?? '') === 'GET'
+        && ($_SERVER['REQUEST_URI'] ?? '') === $route
+        && ($_SERVER['QUERY_STRING'] ?? '') === ''
+        && !isset($_SERVER['HTTP_COOKIE']) && !isset($_SERVER['HTTP_AUTHORIZATION'])
+        && !isset($_SERVER['REDIRECT_HTTP_AUTHORIZATION']) && !isset($_SERVER['PHP_AUTH_USER'])
+        && !isset($_SERVER['REMOTE_USER']) && session_status() !== PHP_SESSION_ACTIVE;
+}
+
+function v2_visual_search_validate_form(string $html): bool
+{
+    $tag = 'W/"' . hash('sha256', $html) . '"';
+    header('Cache-Control: private, max-age=60, must-revalidate');
+    header('Vary: Cookie, Authorization', false);
+    header('ETag: ' . $tag);
+    if (trim($_SERVER['HTTP_IF_NONE_MATCH'] ?? '') !== $tag) return false;
+    http_response_code(304);
+    return true;
+}
+
 function v2_visual_search_render(string $mode, array $config = [], array $siteParams = []): string
 {
     $html = file_get_contents(__DIR__ . '/index.html');
@@ -181,6 +423,19 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
             '../prototype-search/messenger-context-v1.js', '../prototype-search/messenger-flow-v1.js',
         ]));
     }
+    // Only the verified public messenger route can omit the phone form.
+    // Preview, review, unavailable or stale variants keep the full graph.
+    if ($mode === 'public-live' && ($config['entry'] ?? 'search') === 'search'
+        && ($config['publicBase'] ?? null) === '/poisk-turov/'
+        && ($config['leadApi'] ?? null) === '/_preview/search3-next-candidate/preview-lead-disabled.php'
+        && v2_visual_variant('../prototype-search/lead.js', 'public-contact-v1.js',
+            ['./app.js', './public-config-v1.js', './live-bridge.js'], 'messenger')) {
+        $index = array_search('../prototype-search/lead.js', $graph, true);
+        if ($index !== false) {
+            $graph[$index] = './public-contact-v1.js';
+            $graph = array_values(array_diff($graph, ['../lead-search-context.js', './lead-runtime-v1.js']));
+        }
+    }
     $public = str_starts_with($mode, 'public-');
     $live = str_ends_with($mode, '-live');
     if ($public && ($config['profile'] ?? null) !== ($live ? 'live' : 'review')) {
@@ -194,14 +449,162 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
     $html = v2_visual_search_replace($html, '<header class="header" data-site-header-slot></header>', $header);
     $html = v2_visual_search_replace($html, 'class="brand footer-brand" href="/"',
         'class="brand footer-brand" href="' . htmlspecialchars(v2_site_href('/'), ENT_QUOTES, 'UTF-8') . '"');
+    $emptyEntry = false;
+    $standalone = false;
+    $dataScript = '../prototype-search/data.js';
     if ($mode !== 'preview-offline') {
         $tags = [];
+        // Match loadDepartures()'s same-origin fetch. Links with parameters
+        // must pass the public URL checks before starting any catalog read.
+        $cleanRoute = ($config['entry'] ?? null) === 'home' ? '/' : '/poisk-turov/';
+        if ($mode === 'public-live' && ($config['publicBase'] ?? null) === '/poisk-turov/'
+            && ($_SERVER['REQUEST_URI'] ?? null) === $cleanRoute && ($_SERVER['QUERY_STRING'] ?? '') === '') {
+            $emptyEntry = true;
+            // The local reader is shipped independently. Older sites keep the existing preload.
+            $formPath = '/_preview/search3-local-candidate/data/search3-destination-read-v1.php?action=form_start';
+            $combined = getenv('ANYTOUR_SEARCH3_FORM_START_V1', true) === '1';
+            $tags[] = '<link rel="preload" as="fetch" href="' . ($combined ? $formPath : '/data/departures-v1.php')
+                . '" crossorigin="anonymous">';
+            // A mixed install can still have just the private POST reader.
+            // Never preload this on a deep link or alongside form_start.
+            // Match the audited reader, including its response validation and
+            // string IDs. A legacy installation should use just one POST.
+            $meals = false;
+            if (!$combined) {
+                $dataDir = dirname(__DIR__) . '/data/';
+                $reader = $dataDir . 'search3-meal-catalog-read-v1.php';
+                $meals = true;
+                foreach ([$reader, $dataDir . 'db-v1.php', $dataDir . 'anytour-search-meal-catalog-v1.php'] as $file) {
+                    if (!is_file($file) || is_link($file) || !is_readable($file)) {
+                        $meals = false;
+                        break;
+                    }
+                }
+                $meals = $meals && hash_file('sha256', $reader) === '6b412955b43bed889f4ef4e71f6a3503a57e8a14b07c8af460c2d6a5a0b4c18f';
+            }
+            if ($meals) {
+                $tags[] = '<link rel="preload" as="fetch" href="/data/search3-meal-catalog-read-v1.php" crossorigin="anonymous">';
+            }
+            // A compiled home form is optional. Reject a stale derivative if
+            // the app changed independently (mixed release or rollback).
+            $app = './app.js';
+            // An empty standalone entry can use the navigation-only form.
+            // Never mix a partial set with a document that owns a search.
+            $lightEntry = $cleanRoute === '/poisk-turov/' && $combined
+                && getenv('ANYTOUR_SEARCH3_LIGHT_ENTRY_V1', true) === '1';
+            $scope = $lightEntry ? 'standalone' : 'home';
+            $formScript = $lightEntry ? 'search-form-v1.js' : 'home-form-v1.js';
+            $catalogScript = $lightEntry ? 'search-data-v1.js' : 'home-data-v1.js';
+            $formOnly = ($cleanRoute === '/' || $lightEntry)
+                && v2_visual_variant('app.js', $formScript, [], $scope);
+            $dataIndex = array_search($dataScript, $graph, true);
+            $dependencies = ['./' . $formScript, '../prototype-search/search-lifecycle-v1.js', './live-bridge.js'];
+            if ($lightEntry) {
+                array_push($dependencies, './public-config-v1.js', './public-bootstrap-v1.js', '../search3-local-db-provider-v1.js');
+            }
+            // Only a matching navigation-only catalogue can restore a hotel
+            // on demand. Older projections still need the eager profile owner.
+            $profiles = '../search3-canonical-profiles-v1.js';
+            $lazyProfiles = $formOnly && $cleanRoute === '/' && $dataIndex !== false
+                && in_array($profiles, $graph, true)
+                && v2_visual_variant($dataScript, $catalogScript, [...$dependencies, $profiles], $scope);
+            $compactData = $lazyProfiles || ($formOnly && $dataIndex !== false
+                && v2_visual_variant($dataScript, $catalogScript, $dependencies, $scope));
+            $standalone = $lightEntry && $compactData;
+            if ($cleanRoute === '/' && v2_visual_variant('styles.css', 'home-form-v1.css')) {
+                $html = v2_visual_search_replace($html, 'href="./styles.css"', 'href="./home-form-v1.css"');
+                // Only this form navigates to a different document for results.
+                // Keep the full controls sheet on mismatched or older builds.
+                if ($formOnly && v2_visual_variant('mobile-controls-v1.css', 'home-mobile-v1.css')) {
+                    $html = v2_visual_search_replace($html, 'href="./mobile-controls-v1.css"', 'href="./home-mobile-v1.css"');
+                }
+            }
+            if ($formOnly && ($cleanRoute === '/' || $standalone)) {
+                $app = './' . $formScript;
+                $graph[count($graph) - 1] = $app;
+                // The separate results document owns inventory, receipts, result filters and goals.
+                $unused = [
+                    '../prototype-search/calendar-exact-hotel-v1.js', '../prototype-search/source-receipt-v1.js',
+                    './filter-panel-v1.js', './public-analytics-v1.js',
+                ];
+                if (!$standalone) $unused[] = '../search3-local-db-provider-v1.js';
+                if ($compactData) {
+                    if ($lazyProfiles) $unused[] = $profiles;
+                    $dataScript = './' . $catalogScript;
+                    $graph[$dataIndex] = $dataScript;
+                    array_push($unused, '../lead-search-context.js', './lead-runtime-v1.js', '../prototype-search/lead.js');
+                }
+                if ($standalone) {
+                    array_push($unused, '../prototype-search/hotel-popularity-v1.js', './flight-picker-v18.js',
+                        '../prototype-search/messenger-context-v1.js', '../prototype-search/messenger-flow-v1.js',
+                        './public-contact-v1.js');
+                }
+                $graph = array_values(array_diff($graph, $unused));
+            }
+        }
+        // Specialize the regular public search only. Both the preloaded and the
+        // executed path must change together. Keep the original in every package.
+        if ($mode === 'public-live' && $cleanRoute === '/poisk-turov/' && !$standalone
+            && ($config['publicBase'] ?? null) === $cleanRoute
+            && v2_visual_variant($dataScript, 'public-data-v1.js', ['./public-config-v1.js'], 'publicdata')) {
+            $index = array_search($dataScript, $graph, true);
+            if ($index !== false) {
+                $dataScript = './public-data-v1.js';
+                $graph[$index] = $dataScript;
+            }
+        }
+        $deferredContact = ['../prototype-search/messenger-context-v1.js', '../prototype-search/messenger-flow-v1.js'];
+        // A missing/stale tour view must never strand a visitor after a search.
+        // Validate every parent before changing either the script or its preload.
+        if ($mode === 'public-live' && $cleanRoute === '/poisk-turov/' && !$standalone
+            && $dataScript === './public-data-v1.js' && end($graph) === './app.js'
+            && in_array('./public-contact-v1.js', $graph, true) && !array_diff($deferredContact, $graph)
+            && v2_visual_variant('app.js', 'public-app-v1.js',
+                ['./public-config-v1.js', './live-bridge.js', $dataScript, './public-contact-v1.js', ...$deferredContact, './tour-view-v1.js'], 'liveapp')) {
+            $graph = array_values(array_diff($graph, $deferredContact));
+            $app = './public-app-v1.js';
+            $graph[count($graph) - 1] = $app;
+        }
+        if ($emptyEntry) {
+            // Start the two largest scripts early. Keep execution in the official defer order.
+            foreach ($cleanRoute === '/poisk-turov/' ? [$dataScript, $app] : [$app, $dataScript] as $priority) {
+                $tags[] = '<link rel="preload" as="script" href="' . $priority . '" fetchpriority="high">';
+            }
+        }
+        // A results link must pass the URL mapper before any catalog request.
+        // Give the live receiver the capability, never a speculative preload.
+        $query = (string)($_SERVER['QUERY_STRING'] ?? '');
+        $receive = $mode === 'public-live' && $cleanRoute === '/poisk-turov/'
+            && ($config['publicBase'] ?? null) === $cleanRoute
+            && ($_SERVER['REQUEST_URI'] ?? null) === $cleanRoute . '?' . $query
+            && preg_match('/(?:^|&)searched=1(?:&|$)/D', $query);
+        if ($receive) {
+            // Validate the query immediately after config. The mapper must
+            // complete before the one-shot handoff can start reading data.
+            $graph = array_values(array_diff($graph, ['./public-url-v1.js']));
+            array_splice($graph, 1, 0, ['./public-url-v1.js']);
+        }
         foreach ($graph as $src) {
             $attributes = $src === '../prototype-search/config.js'
                 ? ' data-local-tv-catalog="enabled" data-search3-messenger="enabled" data-search3-tv-session="enabled"' : '';
+            if ($emptyEntry && $src === $dataScript) {
+                $attributes = ' data-search3-empty="1"';
+            }
             if ($src === './public-config-v1.js') {
                 $json = json_encode($config, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
                 $attributes = ' data-search3-public-config="' . htmlspecialchars($json, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
+            }
+            if ($receive && $src === './public-config-v1.js') {
+                // A stale client only understands "1". Use a distinct marker for
+                // sites with the ordinary city, country and meal readers.
+                $source = getenv('ANYTOUR_SEARCH3_FORM_START_V1', true) === '1' ? '1' : 'separate';
+                $attributes .= ' data-search3-receive="' . $source . '"';
+            }
+            if ($emptyEntry && $src === './public-config-v1.js') {
+                if ($meals) $attributes .= ' data-search3-meals="1"';
+                $attributes .= ' data-search3-start="1"';
+                if ($combined) $attributes .= ' data-search3-combined="1"';
+                if ($standalone) $attributes .= ' data-search3-standalone="1"';
             }
             if ($src === './public-bootstrap-v1.js' && $handoffAssets) {
                 $attributes .= ' data-search3-handoff-prefetch="' . htmlspecialchars(implode(' ', $handoffAssets), ENT_QUOTES, 'UTF-8') . '"';
@@ -223,6 +626,24 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
             }
         }
     }
+    if ($emptyEntry) {
+        // Match the hydrated layout before the first script runs. Dates use the
+        // visitor's local clock and country identity must come from the catalogue.
+        if ($cleanRoute === '/poisk-turov/') {
+            $html = v2_visual_search_replace($html, '<body', '<body class="form-visible results-pristine-active"');
+            $html = v2_visual_search_replace($html, 'class="results-section wrap"', 'class="results-section wrap results-pristine"');
+        }
+        $html = v2_visual_search_replace($html, '<form id="search-form" class="search-box">',
+            '<form id="search-form" class="search-box" aria-busy="true" data-search3-empty>');
+        $html = v2_visual_search_replace($html, 'id="destination-label">Турция<', 'id="destination-label">Загрузка…<');
+        $html = v2_visual_search_replace($html, 'id="dates-label"><', 'id="dates-label">Выбрать даты<');
+        $html = v2_visual_search_replace($html, 'id="nights-label"><', 'id="nights-label">7 ночей<');
+        $html = v2_visual_search_replace($html, 'id="guests-label"><', 'id="guests-label">2 взрослых<');
+        $html = preg_replace_callback('~<form id="search-form".*?</form>~s', static function ($match) {
+            return preg_replace('~<button type="button"(?=[^>]* data-action="(?:departure|destination|dates|nights|guests|any-stars|star|meals|budget)")~',
+                '<button type="button" disabled', $match[0]);
+        }, $html);
+    }
     if ($public) {
         $html = v2_visual_search_replace($html,
             '<span class="private-badge"><span class="status-dot"></span> Версия для проверки</span>', '');
@@ -241,7 +662,7 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
         }
         $html = v2_visual_search_replace($html, '</head>', '<link rel="canonical" href="https://anytoour.ru/poisk-turov/">' . "\n</head>");
     }
-    return preg_replace_callback('/\b(src|href|data-offer-list-src|data-hotel-details-src|data-flight-picker-src)="(\.\.?\/[^"?]+\.([a-zA-Z0-9]+))"/',
+    $html = preg_replace_callback('/\b(src|href|data-offer-list-src|data-hotel-details-src|data-flight-picker-src)="(\.\.?\/[^"?]+\.([a-zA-Z0-9]+))"/',
         function ($match) use ($public, $config) {
             $ref = $match[2]; $extension = strtolower($match[3]);
             $path = __DIR__ . '/' . $ref;
@@ -251,4 +672,78 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
             }
             return $match[1] . '="' . v2_visual_search_public_asset_url($ref, $config) . '"';
         }, $html);
+    if (($emptyEntry && $cleanRoute === '/poisk-turov/') || ($receive ?? false)) {
+        // The installed header can own the same immutable artwork. Deduplicate
+        // only if both files are the canonical logo and the header uses it.
+        $logoHash = '3c033c7697dbb8879f6a867f659a7964efc180518f92655391c289b74ce2e049';
+        $headerLogo = dirname(__DIR__) . '/images/logo.svg';
+        if (str_contains($html, 'src="/images/logo.svg"') && is_file($headerLogo) && is_readable($headerLogo)
+            && hash_file('sha256', $headerLogo) === $logoHash
+            && hash_file('sha256', __DIR__ . '/assets/anytour-logo.svg') === $logoHash) {
+            $html = str_replace('src="/visual-search/assets/anytour-logo.svg"', 'src="/images/logo.svg"', $html);
+            // The first visible image follows the inline form CSS. Discover it
+            // in the first HTML chunk and reuse the exact header URL twice.
+            if ($emptyEntry && $cleanRoute === '/poisk-turov/' && !str_contains($html, 'href="/images/logo.svg"')) {
+                $html = v2_visual_search_replace($html, '<link rel="icon"',
+                    '<link rel="preload" as="image" href="/images/logo.svg" fetchpriority="high"><link rel="icon"');
+            }
+        }
+    }
+    if ($emptyEntry && $cleanRoute === '/poisk-turov/') {
+        $html = v2_visual_search_first_paint($html);
+        if ($standalone) {
+            // The navigation-only form hides the empty results placeholder.
+            // Keep the same top edge before and after the JS takes control.
+            $html = v2_visual_search_replace($html, '</head>',
+                '<style>body.results-pristine-active>main{justify-content:flex-start}</style></head>');
+        }
+        // A clean form has no active result surfaces. Use the smaller
+        // controller only with its matching renderer and the verified first
+        // paint sheet. Deep links, incomplete releases and rollbacks keep
+        // the complete graph, without a second navigation on submit.
+        $critical = str_contains($html, '<style data-search3-initial>');
+        $progressive = $critical && !$standalone && $app === './public-app-v1.js'
+            && v2_visual_variant('public-app-v1.js', 'entry-app-v1.js', ['./filter-panel-v1.js', './result-view-v1.js'], 'entryapp');
+        if ($progressive) {
+            $panel = v2_visual_search_public_asset_url('./filter-panel-v1.js', $config);
+            $html = v2_visual_search_replace($html, '<script src="' . $panel . '" defer></script>', '');
+            $fullApp = v2_visual_search_public_asset_url('./public-app-v1.js', $config);
+            $entryApp = v2_visual_search_public_asset_url('./entry-app-v1.js', $config);
+            $html = str_replace('"' . $fullApp . '"', '"' . $entryApp . '"', $html);
+        }
+        $inline = $progressive ? v2_visual_search_result_styles($html, $config) : null;
+        if ($inline !== null) {
+            $html = $inline;
+            // Parallelise the default city and country reads, just like home.
+            // A combined snapshot or a link with parameters needs no hint.
+            if ($emptyEntry && !$combined) {
+                $html = v2_visual_search_replace($html, '<style data-search3-initial>',
+                    v2_visual_search_default_countries_hint() . '<style data-search3-initial>');
+            }
+        } elseif ($critical && ($standalone || $progressive)) {
+            foreach (['styles.css' => 'home-form-v1.css', 'mobile-controls-v1.css' => 'home-mobile-v1.css'] as $name => $form) {
+                if (!v2_visual_variant($name, $form)) continue;
+                $full = v2_visual_search_public_asset_url('./' . $name, $config);
+                $compact = v2_visual_search_public_asset_url('./' . $form, $config);
+                $html = str_replace('href="' . $full . '"', 'href="' . $compact . '"', $html);
+                if ($progressive) {
+                    $link = '<link rel="stylesheet" href="' . $compact . '"';
+                    $html = v2_visual_search_replace($html, $link . '>', $link . ' data-result-sheet="' . $full . '">');
+                }
+            }
+        }
+    }
+    if ($mode === 'public-live' && ($config['entry'] ?? 'search') === 'search'
+        && ($config['publicBase'] ?? null) === '/poisk-turov/') {
+        // Reuse the landing font across the document change. Only uncached
+        // result pages vary by this hint. Keep cold deep links on one Latin face.
+        $fromHome = ($receive ?? false) && ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '') === 'same-origin'
+            && explode('?', $_SERVER['HTTP_REFERER'] ?? '', 2)[0] === 'https://' . ($_SERVER['HTTP_HOST'] ?? '') . '/';
+        $font = v2_visual_search_ui_font(false, $emptyEntry || $fromHome);
+        if ($font !== '') {
+            $before = str_contains($html, '<style data-search3-base ') ? '<style data-search3-base ' : '</head>';
+            $html = v2_visual_search_replace($html, $before, '<style data-search3-font>' . $font . '</style>' . $before);
+        }
+    }
+    return $html;
 }

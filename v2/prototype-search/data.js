@@ -424,7 +424,7 @@
     const coded=normalized.match(/^(RO|BB|HB|FB|AI|UAI|ALL)\s*(?:[-—:]\s*|\s+).+$/);
     return coded?mealAliases[coded[1]]:null;
   }
-  function mealIndexes(){
+  function mealLabels(){
     const mealById=new Map(),mealByLabel=new Map(),nativeIdsByLabel=new Map();let mealFindInvalidAt=Infinity;
     for(let index=0,length=catalog.meals.length;index<length;index++){
       const row=catalog.meals[index];if(row==null)mealFindInvalidAt=Math.min(mealFindInvalidAt,index);
@@ -438,6 +438,9 @@
         }
       }
     }
+    return {mealById,mealByLabel,nativeIdsByLabel,mealFindInvalidAt};
+  }
+  function planIndexes(){
     const planById=new Map(),plansByNative=new Map(),plansByName=new Map();let planFindInvalidAt=Infinity,planFilterInvalid=false;
     for(let index=0,length=catalog.mealPlans.length;index<length;index++){
       const present=index in catalog.mealPlans,plan=catalog.mealPlans[index];
@@ -453,8 +456,9 @@
         }
       }
     }
-    return {mealById,mealByLabel,nativeIdsByLabel,mealFindInvalidAt,planById,plansByNative,plansByName,planFindInvalidAt,planFilterInvalid};
+    return {planById,plansByNative,plansByName,planFindInvalidAt,planFilterInvalid};
   }
+  function mealIndexes(){return {...mealLabels(),...planIndexes()};}
   function indexedMeal(value,indexes){
     const label=text(value).trim(),byId=value?.id?indexes.mealById.get(String(value.id)):null,byLabel=indexes.mealByLabel.get(label.toLocaleLowerCase('ru-RU'));
     const record=!byId?byLabel:!byLabel||byId.index<=byLabel.index?byId:byLabel;
@@ -464,7 +468,7 @@
     for(const candidate of candidates){const alias=mealAlias(candidate);if(alias)return alias;}
     return candidates.find(candidate=>!(/^[A-Z]{1,7}\+?$/).test(candidate))||candidates[0]||'';
   }
-  function meal(value){return indexedMeal(value,mealIndexes());}
+  function meal(value){return indexedMeal(value,mealLabels());}
   function installMealPlans(payload,provider='tourvisor'){
     if(!['tourvisor','anex'].includes(provider)||!payload||payload.ok!==true||payload.source!=='anytour-search-meal-v1'||payload.provider!==provider||payload.scopeKey!=='global'
       ||typeof payload.available!=='boolean'||!Array.isArray(payload.plans)||payload.plans.length>1000)return false;
@@ -514,7 +518,7 @@
       ||catalog.mealPlans.some(row=>row?.code===plan.code&&row.id!==plan.id))return null;
     return Object.freeze({id:plan.id,code:plan.code,nameRu:plan.nameRu,source,revision:snapshot.revision});
   }
-  function supplierMealNativeId(value,indexes=mealIndexes()){
+  function supplierMealNativeId(value,indexes=mealLabels()){
     const direct=value&&typeof value==='object'?String(value.id??''):'';
     if(/^[1-9][0-9]*$/.test(direct))return direct;
     const candidates=[text(value),text(value?.fullName),text(value?.russianName)].map(v=>v.trim()).filter(Boolean);
@@ -564,21 +568,30 @@
     }
     return false;
   }
+  // The same photo lists arrive on each supplier and LOCAL update. Reuse
+  // only canonical HTTPS strings, never a relative path or the gallery itself.
+  const verifiedPhotos=new Set();
   const image = value => {
     const raw=typeof value === 'object' && value ? value.url || value.src : value;
+    if(verifiedPhotos.has(raw))return raw;
     if(typeof raw!=='string'||!raw.trim())return '';
     try {
       const url=new URL(raw,root.location.href);
       // Old profiles may still carry a resort thumbnail in place of a hotel photo.
       if(url.hostname==='static.tourvisor.ru'&&/^\/hotel_pics\/reg-[0-9]+(?:\/|$)/.test(url.pathname))return '';
+      if(url.protocol==='https:'&&url.href===raw&&raw.length<=512&&verifiedPhotos.size<8192)verifiedPhotos.add(raw);
       return ['https:', 'http:'].includes(url.protocol)?url.href:'';
     } catch { return ''; }
   };
-  async function destinationCatalog(action,params={},signal){
+  async function destinationCatalog(action,params={},signal,cache='no-store',early=null){
     const query=new URLSearchParams({action});Object.entries(params).forEach(([key,value])=>{if(value!==''&&value!==null&&value!==undefined)query.set(key,String(value));});
-    const response=await fetch(local+'data/search3-destination-read-v1.php?'+query.toString(),{credentials:'same-origin',cache:'no-store',signal,headers:{Accept:'application/json'}});
-    const payload=await response.json().catch(()=>null);
-    if(!response.ok||payload?.ok!==true||payload.source!=='anytour-destination-identities-v1'||payload.provider!=='tourvisor'||!Array.isArray(payload.items))throw new Error('Канонический справочник направлений временно недоступен.');
+    let payload;
+    if(early)payload=await early;
+    else{
+      const response=await fetch(local+'data/search3-destination-read-v1.php?'+query.toString(),{credentials:'same-origin',cache,signal,headers:{Accept:'application/json'}});
+      if(response.ok)payload=await response.json().catch(()=>null);
+    }
+    if(payload?.ok!==true||payload.source!=='anytour-destination-identities-v1'||payload.provider!=='tourvisor'||!Array.isArray(payload.items))throw new Error('Канонический справочник направлений временно недоступен.');
     return payload.items;
   }
   function tourvisorIds(row){
@@ -638,8 +651,8 @@
     return {regionIds:unique(regionIds),subregionIds:unique(subregionIds)};
   }
   function supplierScope(filters = {}, hotelIds = []) {
-    const indexes=mealIndexes();
     const selectedMeal=filters.meals?.length===1?String(filters.meals[0]||'').trim():'';
+    const indexes=selectedMeal&&planIndexes();
     if(selectedMeal&&indexes.planFilterInvalid)throw new TypeError('Invalid canonical meal plan row');
     const selectedPlans=selectedMeal?indexes.plansByName.get(selectedMeal)||[]:[];
     if(selectedMeal&&selectedPlans.length!==1)throw new Error('Выберите питание из канонического справочника.');
@@ -888,6 +901,7 @@
     return entropy[0]>>>2;
   }
   function stop(){
+    verifiedPhotos.clear();
     localContentAttempted.clear();
     localContentQueue.length=0;
     clearCalendarWindows();generation=generation<2147483647?generation+1:searchGenerationSeed()+1;clearTimeout(timer);timer=null;
@@ -920,7 +934,7 @@
     const bytes=await subtle.digest('SHA-256',new Encoder().encode(value));
     return Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,'0')).join('');
   }
-  async function directAnexOffer(hotel,tour,run,p,seen,onReject){
+  async function directAnexOffer(hotel,tour,run,p,seen,onReject,meals={}){
     if(!tour||typeof tour!=='object'||!tour.price||tour.price.currency!=='RUB'
       ||typeof tour.price.amount!=='string'||!(/^(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,2})?$/).test(tour.price.amount)
       ||Number(tour.price.amount)<=0)throw anexProjectionError('amount','Invalid ANEX price');
@@ -937,9 +951,14 @@
         throw anexProjectionError('infant_charge','Invalid ANEX infant charge');
       infantCharge=Object.freeze({status:'unknown',amount:null,includedInSearchPrice:null});
     }
-    const total=Number(tour.price.amount),mealName=meal(tour.meal)||'Питание уточняется',plan=providerMealPlan(tour.meal,'anex');
+    // A legacy catalogue can arrive between digest batches. Reuse its
+    // display indexes only within this page and while the same rows apply.
+    if(meals.rows!==catalog.meals){
+      meals.rows=catalog.meals;meals.indexes=mealLabels();meals.selected=null;
+    }
+    const total=Number(tour.price.amount),mealName=indexedMeal(tour.meal,meals.indexes)||'Питание уточняется',plan=providerMealPlan(tour.meal,'anex');
     if(p.priceFrom&&total<Number(p.priceFrom)||p.priceTo&&total>Number(p.priceTo)){onReject?.('amount');return null;}
-    const selectedMeals=(run.filters.meals||[]).map(meal).filter(Boolean);
+    const selectedMeals=meals.selected??=(run.filters.meals||[]).map(value=>indexedMeal(value,meals.indexes)).filter(Boolean);
     if(selectedMeals.length&&!selectedMeals.includes(mealName)){onReject?.('selected_meal');return null;}
     const flight=String(tour.flight_type||'').toLowerCase(),offerIdentityDigest=await digestRef(offerRef);
     return {id:offerRef,offerRef,offerIdentityDigest,searchRef,provider:'anex',price:total,date:day,nights,
@@ -1012,7 +1031,7 @@
     if(page===1?!!previous:(!previous||previous.pagesRead!==page-1||previous.searchRef!==data.search_ref
       ||previous.continuation?.next_page!==page||previous.requestedPage!==page||!continuation
       ||data.page!==page||data.pages_read!==1||data.first_page_only!==false||run.anexWindowsTotal!==total))throw new Error('Invalid ANEX page sequence');
-    const seenHotels=new Set(),seenOffers=new Set();let receivedOffers=0;
+    const seenHotels=new Set(),seenOffers=new Set(),meals={};let receivedOffers=0;
     for(const hotel of data.hotels){
       if(!hotel||!Number.isSafeInteger(hotel.local_id)||hotel.local_id<1||seenHotels.has(hotel.local_id)
         ||hotel.catalog?.source!=='tourvisor'||Number(hotel.catalog?.hotel_id)!==hotel.local_id
@@ -1020,9 +1039,10 @@
       seenHotels.add(hotel.local_id);receivedOffers+=hotel.tours.length;
     }
     if(receivedOffers>300)throw new Error('Invalid ANEX result size');
+    if(data.hotels.length&&run.anexMeals){await run.anexMeals;if(!current(run))return null;}
     const prepared=data.hotels.length?await prepareDirectPage(run,data.hotels,(hotel,tour)=>{
       if(tour.search_ref!==data.search_ref)throw new Error('Invalid ANEX search identity');
-      return directAnexOffer(hotel,tour,run,p,seenOffers);
+      return directAnexOffer(hotel,tour,run,p,seenOffers,undefined,meals);
     }):[];
     if(!current(run))return null;
     // Existing first-page cap is retained; each explicit page has the same cap.
@@ -1173,6 +1193,7 @@
     return normalized;
   }
   async function prepareDirectPage(run,hotels,normalize){
+    if(run.meals&&needsOfferMeals(hotels,true))await run.meals;
     const prepared=[],pending=[];
     // Stay within the validated page. Source order also determines duplicate
     // checks and publication order, regardless of when individual digests finish.
@@ -1455,6 +1476,7 @@
         const rows=await tvNative(run,'search_results',{searchId:run.searchId,limit:complete||run.continued?5000:25});
         if(!current(run))return;
         if(!Array.isArray(rows))throw new Error('Не удалось прочитать предложения.');
+        if(run.meals&&needsOfferMeals(rows)){await run.meals;if(!current(run))return;}
         raw=rows;run.lastProgress=progress;run.lastRead=Date.now();publish();if(!current(run))return;
       }
       if(complete){
@@ -1497,7 +1519,11 @@
   async function search(s, callback, hotelIds=[], filters={}) {
     const {run,params:p}=prepareSearchRun(s,callback,hotelIds,filters,false);
     callback({type:'loading'});if(!current(run))return;
-    if(run.tv){try{await tvToken();if(!current(run))return;}catch(error){await searchError(run,error);return;}}
+    // Both suppliers start without waiting for the offer dictionaries.
+    run.meals=requireOfferMeals();
+    const token=run.tv&&tvToken();
+    run.anexMeals=requireAnexMeals();
+    if(token){try{await token;if(!current(run))return;}catch(error){await searchError(run,error);return;}}
     run.andromeda=enrichAndromeda(run,p);
     run.anex=enrichAnex(run,p);
     notify({type:'provider',provider:'tourvisor',status:'loading'});if(!current(run))return;
@@ -1588,9 +1614,11 @@
         if(typeof onWindow==='function')onWindow(structuredClone(rows),{from:scope.from,to:scope.to,cached:true});
         continue;
       }
+      const meals=requireOfferMeals();
       const data=await db(scope,signal,[],queryFilters),parsed=root.AnyTourLocalDbProviderV1.parse(data);
-      if(signal?.aborted)throw new DOMException('Aborted','AbortError');
       const list=parsed.hotels.map(g=>({...g.hotel,anytourHotelId:g.anytourHotelId,canonicalLegacyIds:[...new Set(g.offers.map(o=>o.legacyHotelId))],tours:g.offers.map(o=>o.tour)}));
+      if(meals&&needsOfferMeals(list))await meals;
+      if(signal?.aborted)throw new DOMException('Aborted','AbortError');
       const rows=project(list,scope);result.push(...rows);
       if(version===calendarVersion)retainCalendarWindow(key,rows,data,now);
       if(version===calendarVersion&&typeof onWindow==='function')onWindow(structuredClone(rows),{from:scope.from,to:scope.to,cached:false});
@@ -1600,7 +1628,7 @@
   function observationMealPlans(filters={}) {
     const labels=filters.meals||[];
     if(!Array.isArray(labels)||labels.length>20)return null;
-    const ids=[],indexes=mealIndexes();
+    const ids=[],indexes=labels.length&&planIndexes();
     for(const label of labels){
       if(indexes.planFilterInvalid)throw new TypeError('Invalid canonical meal plan row');
       const matches=indexes.plansByName.get(label)||[];
@@ -1672,9 +1700,21 @@
     if(failed.length===settled.length)throw failed[0].reason;
     return {...snapshot,partial:failed.length>0};
   }
-  async function loadDepartures() {
-    let rows=catalog.departures;
-    try{const response=await fetch('/data/departures-v1.php',{credentials:'same-origin'});const data=await response.json();if(response.ok&&data.ok&&Array.isArray(data.items))rows=data.items;}catch{}
+  // Local catalogue outages must surface as the existing retry or optional
+  // dictionary fallback. Do not retry failed supplier operations here.
+  const catalogSignal=()=>root.AbortSignal?.timeout?.(5000);
+  async function readLocalDepartures(){
+    try{
+      const response=await fetch('/data/departures-v1.php',{credentials:'same-origin',signal:catalogSignal()});
+      const data=await response.json();
+      if(response.ok&&data.ok&&Array.isArray(data.items))return data.items;
+    }catch{}
+    return null;
+  }
+  async function loadDepartures(localRows,early){
+    let rows=await localRows||catalog.departures;
+    // Do not turn a timed-out local boot into another serial API wait.
+    if(!rows?.length&&early?.expired)throw new Error('Не удалось загрузить города вылета.');
     if(!Array.isArray(rows)||!rows.length)rows=await rt.api('departures',{departureCountryId:1});
     if(!Array.isArray(rows)||!rows.length)throw new Error('Не удалось загрузить города вылета.');
     catalog.departures=rows;
@@ -1682,7 +1722,7 @@
   async function readMealPlans(provider) {
     try{
       const response=await fetch(local+'data/search3-local-results-read-v1.php',{
-        method:'POST',credentials:'same-origin',cache:'no-store',
+        method:'POST',credentials:'same-origin',cache:'no-store',signal:catalogSignal(),
         headers:{Accept:'application/json','Content-Type':'application/json','X-Requested-With':'AnyTourSearch3'},
         body:JSON.stringify({action:'meal_catalog',provider,scopeKey:'global'})
       });
@@ -1692,26 +1732,99 @@
     return null;
   }
   let catalogGeneration=0,catalogBootstrap=null;
-  const publicHomeForm=()=>root.AnyTourPublicConfigV1?.valid===true&&root.AnyTourPublicConfigV1.entry==='home'&&root.V2_CONFIG?.search3FormOnly===true;
+  const publicHomeForm=()=>root.AnyTourPublicConfigV1?.valid===true&&root.V2_CONFIG?.search3FormOnly===true
+    &&(root.AnyTourPublicConfigV1.entry==='home'||root.AnyTourPublicConfigV1.entry==='search'&&root.location.pathname==='/poisk-turov/');
+  async function loadLegacyMeals(owner=null){
+    try{
+      const rows=await rt.api('meals',{},owner?{timeout:5000}:undefined);
+      if((!owner||owner===offerMeals)&&Array.isArray(rows))catalog.meals=rows;
+    }catch{}
+  }
+  // The empty form needs canonical choices only. Start local reads as soon
+  // as the adapter is available, even when later deferred scripts are slow.
+  const emptyRoute=()=>root.AnyTourPublicConfigV1?.valid===true&&root.V2_CONFIG?.search3PublicEntry==='live'
+    &&root.location.pathname===(root.AnyTourPublicConfigV1.entry==='home'&&publicHomeForm()?'/':'/poisk-turov/')&&!root.location.search&&!root.location.hash
+    &&!root.history?.state;
+  const cleanDocument=root.document?.currentScript?.dataset?.search3Empty==='1'&&emptyRoute();
+  let warm=null,offerMeals=null;
+  function primeEmptyForm(){
+    const start=root.AnyTourSearch3StartV1;
+    const early=start?.take?.();
+    if(!start)root.AnyTourSearch3StartV1={claimed:true};
+    warm=formReads(early,emptyRoute);
+  }
+  function formReads(early,current){
+    const departures=early?.departures??readLocalDepartures();
+    const plans=early?early.plans.then(payload=>payload?.ok===true&&payload.data?{ok:true,...payload.data}:null):readMealPlans('tourvisor');
+    const countries=departures.then(rows=>{
+      const city=rows?.find(row=>text(row)==='Москва')||rows?.[0];
+      if(!city||!current())return null;
+      const key=String(city.id);
+      if(!/^[1-9]\d*$/.test(key))return null;
+      // The public endpoint sets a private TTL per city. Only the initial
+      // read can reuse it. A retry or a changed origin always bypasses it.
+      const response=early?.city===key?early.countries:null;
+      const request=destinationCatalog('countries',{departureId:key},response?undefined:catalogSignal(),'default',response);
+      request.catch(()=>{}); // init may consume the result after it has settled.
+      return {key,request};
+    });
+    countries.catch(()=>{});
+    return {departures,plans,countries,get expired(){return early?.expired===true;}};
+  }
+  // The offer dictionaries are independent. In particular a slow ANEX
+  // crosswalk must not delay the Tourvisor results or a local calendar.
+  function requireOfferMeals(){
+    const owner=offerMeals;
+    if(!owner)return null;
+    return owner.legacy??=loadLegacyMeals(owner).finally(()=>{owner.settled=true;});
+  }
+  // Prefer an unambiguous canonical plan. A label-only TV offer may still
+  // need the legacy dictionary for its native ID and the selected filter.
+  function needsOfferMeals(hotels,direct=false){
+    if(!offerMeals||offerMeals.settled||!hotels.length)return false;
+    const indexes=direct?null:mealIndexes();
+    return hotels.some(hotel=>hotel.tours?.some(tour=>{
+      if(direct)return !mealAlias(text(tour.meal).trim());
+      return !mealPlan(tour,undefined,indexes);
+    }));
+  }
+  function requireAnexMeals(){
+    const owner=offerMeals;
+    if(!owner)return null;
+    return owner.anex??=readMealPlans('anex').then(anex=>{
+      if(owner===offerMeals&&!installMealPlans(anex,'anex'))providerMealPlans.delete('anex');
+    });
+  }
   function init(origin='Москва',options={}) {
+    const homeForm=publicHomeForm();
+    // Older links can name meals by a supplier label absent from the built-in aliases.
+    const savedMeals=homeForm?new URLSearchParams(root.location.search).get('meals'):null;
+    const defaultCity=origin==='Москва'&&!Object.hasOwn(options,'departureId');
+    const empty=cleanDocument&&emptyRoute()&&defaultCity;
+    const receive=defaultCity&&options.formHandoff===true&&!homeForm&&!catalogBootstrap&&root.AnyTourPublicConfigV1?.readForm;
+    const early=receive?formReads(receive(),()=>true):warm;
+    warm=null;
+    const delayOffers=!homeForm&&(empty||!!receive);
+    const needsLegacy=homeForm?savedMeals?.split('|').some(value=>value.trim()&&!mealAlias(value.trim())):!delayOffers;
     if(!catalogBootstrap){
-      const departures=loadDepartures();
-      // The public HOME form reads canonical names. Offer normalization and
-      // the other meal mappings belong to the document that receives its search.
-      const homeForm=publicHomeForm();
-      // Older links can name meals by a supplier label absent from the built-in aliases.
-      const savedMeals=homeForm?new URLSearchParams(root.location.search).get('meals'):null;
-      const needsLegacy=!homeForm||savedMeals?.split('|').some(value=>value.trim()&&!mealAlias(value.trim()));
-      const plans=Promise.all([readMealPlans('tourvisor'),homeForm?null:readMealPlans('anex')]);
+      const departures=loadDepartures(early?.departures??readLocalDepartures(),early);
+      const plans=Promise.all([early?.plans??readMealPlans('tourvisor'),homeForm||delayOffers?null:readMealPlans('anex')]);
+      // A failed departure must release the bootstrap even if a plan read hangs.
       const meals=(needsLegacy?departures:Promise.resolve()).then(async()=>{
-        if(needsLegacy){
-          try{const rows=await rt.api('meals',{});if(Array.isArray(rows))catalog.meals=rows;}catch{}
-        }
+        if(needsLegacy)await loadLegacyMeals();
         const [tourvisor,anex]=await plans;
         if(!installMealPlans(tourvisor)){catalog.mealPlans=[];catalog.mealPlanAvailable=false;catalog.mealPlanRevision=null;}
         if(!installMealPlans(anex,'anex'))providerMealPlans.delete('anex');
       });
-      catalogBootstrap={departures,meals};
+      catalogBootstrap={departures,meals,needsLegacy,early,delayOffers};
+    }else if(needsLegacy&&!catalogBootstrap.needsLegacy){
+      // A replacement HOME link can require the legacy dictionary. Only add
+      // that missing read, reusing departures and the canonical meal plans.
+      catalogBootstrap.needsLegacy=true;
+      const extra=catalogBootstrap.delayOffers?readMealPlans('anex'):null;
+      catalogBootstrap.delayOffers=false;
+      catalogBootstrap.meals=Promise.all([catalogBootstrap.meals,catalogBootstrap.departures.then(()=>loadLegacyMeals()),extra])
+        .then(([,,anex])=>{if(anex)installMealPlans(anex,'anex');});
     }
     return countries(origin,options);
   }
@@ -1726,9 +1839,12 @@
       departure=matches[0];
     }else departure=catalog.departures.find(x=>text(x)===origin)||catalog.departures[0];
     const key=String(departure.id);
+    const early=bootstrap?.early?await bootstrap.early.countries:null;
+    if(run!==catalogGeneration)return null;
     let request=countryRequests.get(key);
     if(!request){
-      request=destinationCatalog('countries',{departureId:departure.id}).finally(()=>countryRequests.delete(key));
+      const read=early?.key===key?early.request:destinationCatalog('countries',{departureId:departure.id},catalogSignal());
+      request=read.finally(()=>countryRequests.delete(key));
       countryRequests.set(key,request);
     }
     return {rows:await request,departure};
@@ -1759,6 +1875,7 @@
         if(Array.isArray(regions)&&previous?.tourvisorIds?.length===1&&String(previous.tourvisorIds[0])===row.tourvisorIds[0])cachedRegions[row.id]=regions;
       }
     }
+    if(bootstrap)offerMeals=bootstrap.delayOffers?{}:null;
     catalog.countries=items;catalog.regions=cachedRegions;regionRequests.clear();return {departures:catalog.departures,countries:items,origin:text(departure)};
   }
   async function savedHotels(ids,s){if(!owner)return[];const rows=await Promise.allSettled(ids.slice(0,20).map(id=>owner.readProfile(id)));return rows.filter(r=>r.status==='fulfilled'&&r.value).map(r=>hotel({...r.value,anytourHotelId:r.value.id},s));}
@@ -2671,5 +2788,6 @@ flightSelectionRequired:pending,flights:Object.freeze(flights),expiresAt:value.e
     if(!['number','string'].includes(typeof value)||String(value).trim()==='')return null;
     const n=Number(value);return Number.isFinite(n)&&n>=0?n:null;
   }
-  root.AnyTourPrototypeData=Object.freeze({init,countries,regions,search,resumeCached,continueSearch,canRecheckMissingHotels,recheckMissingHotels,stop,calendar,calendarPrices,observedCalendar,observationScopeSupported,expandAnexGroup,verifyAnexConcrete,verifyAnexAdditional,verifyAnexFlights,verifyAnexPackage,anexPackagePrices,messengerHandoff,verifyAndromeda,hasAndromedaQuoteAttempt,quote,flights,leadSession,tourvisorHandoffSelection,params,supplierScope,supplierScopeCovered,sameScope,project,amount,date,text,meal,mealPlan,stayLabel,operator,variantPrice,fuel,savedHotels,lookupHotels,restoreHotel,catalog,refreshHotelContent,readRoomLayouts,hotelPresentation:hotel,get searchId(){return searchId;},get currentSupplierScope(){return currentSupplierScope;}});
+  if(cleanDocument)primeEmptyForm();
+  root.AnyTourPrototypeData=Object.freeze({init,countries,regions,requireOfferMeals,needsOfferMeals,search,resumeCached,continueSearch,canRecheckMissingHotels,recheckMissingHotels,stop,calendar,calendarPrices,observedCalendar,observationScopeSupported,expandAnexGroup,verifyAnexConcrete,verifyAnexAdditional,verifyAnexFlights,verifyAnexPackage,anexPackagePrices,messengerHandoff,verifyAndromeda,hasAndromedaQuoteAttempt,quote,flights,leadSession,tourvisorHandoffSelection,params,supplierScope,supplierScopeCovered,sameScope,project,amount,date,text,meal,mealPlan,stayLabel,operator,variantPrice,fuel,savedHotels,lookupHotels,restoreHotel,catalog,refreshHotelContent,readRoomLayouts,hotelPresentation:hotel,get searchId(){return searchId;},get currentSupplierScope(){return currentSupplierScope;}});
 })(window);

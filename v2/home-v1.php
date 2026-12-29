@@ -21,11 +21,36 @@ $homeSearch = null;
 try {
     $homeBuild = v2_visual_search_public_build(__DIR__ . '/visual-search/public-build.json');
     $homeConfig = v2_visual_search_public_config($homeBuild, $homePrefix, 'home');
-    $homeSearch = v2_visual_search_home_parts($homeConfig, $homeSiteParams);
+    $homeSearch = v2_visual_search_home_parts($homeConfig, $homeSiteParams, true);
 } catch (Throwable $error) {
     http_response_code(503);
 }
 function home_e($value): string { return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8'); }
+// Only use a derivative of the installed artwork. A mixed installation
+// or a replacement of either original must keep the original JPEG.
+$homeSources = [];
+if (isset($homeSearch['shellStyles'])) {
+    foreach ([
+        ['home-hero-v1-680.jpg', '842743a8423a6ccb', 'home-hero-v1-680.avif', '5b49e53cf8fe463f', '(max-resolution: 1dppx)'],
+        ['home-hero-v1.jpg', '1968129469a1f348', 'home-hero-v1-1100.avif', '8c12cbc0a017feab', '(resolution > 1dppx)'],
+    ] as [$jpeg, $jpegPin, $avif, $avifPin, $density]) {
+        if (v2_asset_content_version(__DIR__ . '/' . $jpeg) === $jpegPin
+            && v2_asset_content_version(__DIR__ . '/' . $avif) === $avifPin) {
+            $homeSources['(min-width: 761px) and ' . $density] = home_e(v2_asset($avif));
+        }
+    }
+}
+// A fresh empty LIVE form contains no results or visitor-specific state.
+$homeRevalidate = isset($homeSearch['shellStyles']) && $homePrefix === ''
+    && ($homeBuild['profile'] ?? null) === 'live'
+    && function_exists('v2_visual_search_fresh_form')
+    && v2_visual_search_fresh_form('/')
+    && !headers_sent() && !ob_get_length() && ob_start();
+if (!$homeRevalidate && isset($homeSearch['shellStyles']) && !headers_sent()
+    && !preg_grep('/^(?:Cache-Control|Expires|Pragma):/i', headers_list())) {
+    // Stay out of shared caches even when an existing session opts out.
+    header('Cache-Control: no-store');
+}
 ?><!doctype html>
 <html lang="ru">
 <head>
@@ -43,11 +68,32 @@ function home_e($value): string { return htmlspecialchars((string)$value, ENT_QU
   <meta property="og:url" content="<?=$homeCanonical?>">
   <meta property="og:locale" content="ru_RU">
   <script type="application/ld+json"><?=json_encode($homeSchema,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)?></script>
+  <?php foreach ($homeSources as $media => $cover): ?>
+  <link rel="preload" as="image" type="image/avif" media="<?=home_e($media)?>" href="<?=$cover?>" fetchpriority="high">
+  <?php endforeach; ?>
   <?= $homeSearch['head'] ?? '' ?>
+  <?php if (isset($homeSearch['shellStyles'])): ?>
+  <?= $homeSearch['shellStyles'] ?>
+  <?php else: ?>
   <link rel="stylesheet" href="<?=home_e(v2_asset('design-system-v2.css'))?>">
   <?php if ($homeSearch === null): ?><link rel="stylesheet" href="<?=home_e(v2_asset('site-header-v2.css'))?>"><?php endif; ?>
   <link rel="stylesheet" href="<?=home_e(v2_asset('home-v1.css'))?>">
   <link rel="stylesheet" href="<?=home_e(v2_asset('site-footer-v1.css'))?>">
+  <?php endif; ?>
+  <style>
+    @media (min-width:761px) {#search-form .field-control>[data-icon]{flex:0 0 18px}}
+    @media (max-width:760px) {
+      #search-form .field-control>[data-icon]{display:none}
+      .at-home-page #search-form .search-secondary #quick-meal {
+        grid-column:1/-1;grid-template:auto / auto minmax(0,1fr) auto;align-content:center;
+        min-height:48px;column-gap:8px;padding:8px 10px
+      }
+      .at-home-page #search-form .search-secondary #quick-meal strong {
+        grid-area:1/2;text-align:right;white-space:normal;overflow-wrap:anywhere
+      }
+      .at-home-page #search-form .search-secondary #quick-meal .chevron {grid-area:1/3}
+    }
+  </style>
 </head>
 <body class="at-home-page">
 <a class="home-skip" href="#home-content">Перейти к содержанию</a>
@@ -62,6 +108,9 @@ function home_e($value): string { return htmlspecialchars((string)$value, ENT_QU
       <div class="home-hero-image">
         <picture>
           <source media="(max-width: 760px)" srcset="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">
+          <?php foreach ($homeSources as $media => $cover): ?>
+            <source type="image/avif" media="<?=home_e($media)?>" srcset="<?=$cover?>">
+          <?php endforeach; ?>
           <?php if (is_file(__DIR__ . '/home-hero-v1-680.jpg')): ?>
             <source media="(min-width: 761px) and (max-resolution: 1dppx)" srcset="<?=home_e(v2_asset('home-hero-v1-680.jpg'))?>">
           <?php endif; ?>
@@ -104,3 +153,12 @@ function home_e($value): string { return htmlspecialchars((string)$value, ENT_QU
 <?= $homeSearch['support'] ?? '' ?>
 </body>
 </html>
+<?php
+if ($homeRevalidate) {
+    $renderedHome = ob_get_clean();
+    $existingPolicy = preg_grep('/^(?:Cache-Control|Expires|Pragma|Set-Cookie|ETag|Last-Modified|Content-Length|Location):/i', headers_list());
+    if (!$existingPolicy && !headers_sent() && (http_response_code() ?: 200) === 200) {
+        if (v2_visual_search_validate_form($renderedHome)) return;
+    }
+    echo $renderedHome;
+}

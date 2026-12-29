@@ -1,0 +1,27 @@
+/* Only present while the compact form owns the page. A late result must
+   not show an unstyled sticky summary above the applied conditions. */
+/* The browser can paint the form before the rest of main has arrived.
+   Keep the same top edge as the complete document during streaming. */
+body.results-pristine-active>main {justify-content:flex-start}
+.results-pristine-active #compact-search {display:none}
+.results-pristine-active .search-collapsed>.wrap {padding:16px 20px;background:white;color:#182431;border:1px solid #dce3ee;border-radius:16px}
+.results-pristine-active .applied-main {display:flex;align-items:center;gap:14px 28px}
+.applied-route {flex:1;min-width:0}
+.applied-route strong {display:block;font-size:17px;overflow-wrap:anywhere}
+.applied-route strong span {margin:0 6px;color:var(--brand)}
+.applied-route .summary-icon {display:none}
+.applied-trip {display:flex;gap:12px 24px;margin:0}
+.applied-trip dd {margin:2px 0 0;font-weight:600}
+.applied-trip dt,.applied-route small {font-size:13px;color:var(--muted)}
+main>.results-wait {display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;margin:20px auto;color:#42516a;font-size:16px;line-height:1.55;text-align:center}
+main>.results-wait:not(:has(button))::before {content:"";width:16px;height:16px;border:2px solid #cfd8fa;border-right-color:var(--brand);border-radius:50%}
+@keyframes search3-wait {to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:no-preference) {main>.results-wait::before {animation:search3-wait .85s linear infinite}}
+main>.results-wait button {min-height:44px;padding:8px 16px;border:1px solid var(--brand);border-radius:10px;color:var(--brand);background:white}
+@media (max-width:980px) {
+ .results-pristine-active .applied-main {flex-wrap:wrap;gap:10px}
+ .applied-trip {order:2;width:100%;justify-content:space-between;gap:10px;font-size:14px;flex-wrap:wrap}
+ .applied-main>.secondary {font-size:13px;min-height:44px;padding:8px 10px}
+ .results-pristine-active .search-collapsed>.wrap {padding:14px}
+ .applied-route strong {font-size:15px}
+}

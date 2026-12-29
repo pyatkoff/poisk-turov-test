@@ -8,6 +8,10 @@ const app=fs.readFileSync(path.resolve(__dirname,'../v2/visual-search/app.js'),'
 const source=app+'\n'+section(cold,'function offerListInventory(','function mountOfferList(');
 const copy=x=>JSON.parse(JSON.stringify(x));
 const esc=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function resultHandlers(ctx){
+ const status=section(source,'function applyInventoryStatus(','const searchLifecycle=');
+ return vm.runInContext(status+'\n({'+section(source,' afterEvent(event,response){',' afterFailure')+'})',ctx);
+}
 function section(source,first,last){const a=source.indexOf(first),b=source.indexOf(last,a);assert(a>=0&&b>a,'actual owner boundaries');return source.slice(a,b);}
 // Recover only the initial cover, within this exact hotel's photo list.
 {
@@ -581,7 +585,7 @@ function observe(source,s){
   if(s.emptyProgressive){
    Object.assign(ctx,{updateSearchUI:call('updateSearchUI'),refreshCalendarPrices:call('refreshCalendarPrices'),renderGallery:call('renderGallery')});
    ctx.emptyResultsHTML=call('emptyResultsHTML',()=>ctx.searchResponse.pending?'<empty loading>':'<empty complete>');
-   const handlers=vm.runInContext('({'+section(source,' afterEvent(event,response){',' afterFailure')+'})',ctx);
+   const handlers=resultHandlers(ctx);
    const event=type=>handlers.afterEvent({type},ctx.searchResponse);
    const count=name=>trace.filter(entry=>entry[0]===name).length;
    ctx.hotels=[];ctx.searchResponse={key:'current',pending:true,phase:'loading'};trace.length=0;
@@ -610,19 +614,29 @@ function observe(source,s){
    const wrapper=node('#messenger-return button[form="search-form"]'),lookup=ctx.$;
    let retainedSubmit=false;
    ctx.$=selector=>selector===wrapper.id&&!retainedSubmit?null:lookup(selector);
-   const handlers=vm.runInContext('({'+section(source,' afterEvent(event,response){',' afterFailure')+'})',ctx);
+   const frames=[];
+   ctx.compactSearchFrame=0;
+   ctx.requestAnimationFrame=callback=>frames.push(callback);
+   vm.runInContext(section(source,'function scheduleCompactSearch()', 'if(!homeFormOnly){\naddEventListener'),ctx);
+   const handlers=resultHandlers(ctx);
    const receive=(type='results')=>{
     trace.length=0;
     handlers.afterEvent({type},ctx.searchResponse);
     return trace.map(row=>row[0]);
    };
    const simple=receive();
-   for(const name of ['results','renderCalendarStrip','renderFilters','updateCompactSearch'])assert(simple.includes(name),name+' is still refreshed');
+   for(const name of ['results','renderCalendarStrip','renderFilters'])assert(simple.includes(name),name+' is still refreshed');
+   assert(!simple.includes('updateCompactSearch'),'do not measure the sticky bar during a card write');
+   receive();
+   assert.equal(frames.length,1,'coalesce two updates before paint');
+   frames.shift()();
+   assert.equal(trace.filter(row=>row[0]==='updateCompactSearch').length,1,'the sticky bar is measured on the next frame');
    assert(!simple.includes('updateSearchUI'),'ordinary live inventory does not rewrite a hidden draft');
    ctx.innerWidth=430;
    const closedMobile=receive();
    assert(closedMobile.includes('cardHTML'),'the closed mobile drawer does not delay cards');
    assert(!closedMobile.includes('renderFilters'),'the closed mobile drawer postpones facet presentation');
+   assert.equal(frames.length,1);frames.shift()();
    ctx.filterDraft={};
    const openMobile=receive();
    assert(openMobile.includes('renderFilters'),'progressive results refresh the open mobile drawer');
@@ -643,14 +657,15 @@ function observe(source,s){
     ['review mode',()=>{ctx.data.live=false;},()=>{ctx.data.live=true;}]
    ]){
     open();const updated=receive();assert(updated.includes('updateSearchUI'),name+' preserves the form owner');
-    assert(!updated.includes('updateCompactSearch'),name+' uses the full form owner');close();
+    assert(!updated.includes('updateCompactSearch'),name+' uses the full form owner');
+    assert.equal(frames.length,0,name+' does not schedule another measurement');close();
    }
    assert(receive('loading').includes('updateSearchUI'),'search start still refreshes the form');
   }
   if(s.progressive){
    Object.assign(ctx,{updateSearchUI:call('updateSearchUI'),refreshCalendarPrices:call('refreshCalendarPrices'),renderGallery:call('renderGallery')});
    // Both retained arrow and current method syntax share this named owner boundary.
-   const handlers=vm.runInContext('({'+section(source,' afterEvent(event,response){',' afterFailure')+'})',ctx);
+   const handlers=resultHandlers(ctx);
    const event=type=>handlers.afterEvent({type},ctx.searchResponse);
    const count=name=>trace.filter(entry=>entry[0]===name).length;
    ctx.searchResponse={key:'current',pending:true};trace.length=0;
