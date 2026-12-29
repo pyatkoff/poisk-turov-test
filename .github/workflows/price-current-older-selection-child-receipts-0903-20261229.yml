@@ -1,0 +1,83 @@
+name: PRICE exact installed old-selection child receipt diagnosis, read only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-current-older-selection-child-receipts-0903-20261229.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'f73019a602903d55f713acf1bcd41875188959d5'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: 59b3bbcd50c4a59543cd7477cab461e656cbb361
+          path: candidate
+          persist-credentials: false
+      - name: Read exact prior and current operation receipts without edits
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          python3 candidate/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/candidate.php"
+          test "$(sha256sum "$RUNNER_TEMP/candidate.php" | cut -d' ' -f1)" = 53a2130629b1d58b3ecf7d942e326ae23980dfb95951f6f31d47d93d4d2c3447
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import pathlib,sys
+          p=pathlib.Path(sys.argv[1]);s=(p/'candidate.php').read_text();m="if(in_array($argv[1]??null,['--ready-write','--ready-write-native-scoped','--verify-ready'],true)){"
+          assert s.count(m)==1
+          prefix=s.split(m)[0]
+          assert prefix.startswith('<?php')
+          (p/'candidate-definitions.php').write_text(prefix)
+          PY
+          cat > "$RUNNER_TEMP/shadow-common.php" <<'SHADOW'
+          function shadowNeed(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function shadowState():array {
+            $base='/var/www/anytoour/data';$hook=$base.'/www/anytoour.ru/data/monitor-price-hook.php';
+            shadowNeed(realpath($hook)===$hook&&!is_link($hook)&&hash_file('sha256',$hook)==='53a2130629b1d58b3ecf7d942e326ae23980dfb95951f6f31d47d93d4d2c3447','installed_pin');
+            $journal=$base.'/channel-post-operations/monitor-price-after-collection-v1.jsonl';$cache=$journal.'.prepared-v1.json';
+            shadowNeed(realpath($cache)===$cache&&!is_link($cache)&&filesize($cache)<16000000,'cache_identity');
+            $raw=file_get_contents($cache);shadowNeed(is_string($raw)&&substr($raw,64,1)==="\n"&&hash('sha256',substr($raw,65))===substr($raw,0,64),'cache_sha');
+            $v=json_decode(substr($raw,65),true,128,JSON_THROW_ON_ERROR);
+            shadowNeed(($v['schema']??null)===2&&($v['bundle_sha256']??null)==='53a2130629b1d58b3ecf7d942e326ae23980dfb95951f6f31d47d93d4d2c3447'&&is_array($v['cursor']['last']??null)&&filesize($journal)===$v['cursor']['bytes'],'cache_bundle');
+            return $v['cursor']['last'];
+          }
+          function shadowReason(Throwable $e):string {return preg_match('/\A[a-z_]{1,90}\z/D',$e->getMessage())?$e->getMessage():'read_failed';}
+          SHADOW
+          cat > "$RUNNER_TEMP/shadow-plan.php" <<'SHADOW'
+          try {
+           $j=shadowState();$data='/var/www/anytoour/data/www/anytoour.ru/data';require_once $data.'/hotel-offers-ready-single-v1.php';require_once $data.'/db-v1.php';$db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');
+           $now=time();$tg=hotel_ready_db($db,'telegram',$now);$items=array_column($tg['items'],null,'tourvisorHotelId');$out=[];
+           $ids=[2514,2553,2602,2688,4499];foreach($ids as $id){$case=['hotel'=>$id];try{$last=$j['telegram_confirmed'][$id]??null;$offer=$items[$id]['offers'][0]??null;shadowNeed(is_array($offer)&&is_array($last)&&is_string($offer['recordId']??null)&&preg_match('/\A[a-f0-9]{64}\z/D',$offer['recordId']),'current_record');
+            $old=$last['record_id']??null;shadowNeed(is_string($old)&&preg_match('/\A[a-f0-9]{64}\z/D',$old),'prior_record');$case+=['generation'=>$tg['readyGeneration'],'current_record'=>$offer['recordId'],'current_amount'=>$offer['price'],'current_observed'=>$offer['observedAtRaw'],'current_expiry'=>$offer['expiresAt'],'journal_record'=>$old,'journal_amount'=>$last['price'],'journal_observed'=>$last['observed_at'],'journal_at'=>$last['at']??null,'primary_pending'=>isset($j['telegram_pending'][$id]),'primary_verify'=>isset($j['telegram_verify'][$id]),'native_hold'=>$j['holds'][$id]['reason']??null,'additional_pending'=>isset($j['telegram_ads']['pending'][$id]),'old_observation'=>strtotime($offer['observedAtRaw'])<=strtotime($last['observed_at']),'same_record'=>$offer['recordId']===$old];
+            foreach(['target'=>$offer['recordId'],'prior'=>$old] as $kind=>$record){$journal=hook_journal('commercial-monitor-price-h'.$id.'-'.$record);$case[$kind.'_operation']=['exists'=>$journal!==null,'complete'=>is_array($journal)&&($journal['complete']??false)===true,'fields'=>is_array($journal)?array_keys($journal):[],'operation'=>is_array($journal)?($journal['operation']??null):null,'manifest_sha'=>is_array($journal)?($journal['manifest_hash']??null):null];}
+            $case['existing_guard_would_return_without_edit']=!$case['same_record']&&$case['target_operation']['complete']&&!$case['primary_pending']&&!$case['primary_verify'];
+           }catch(Throwable $e){$case['reason']=shadowReason($e);}$out[]=$case;}
+           $db->rollBack();echo 'PRICE_OLDER_SELECTION_OPERATION_PROOF '.json_encode(['at'=>gmdate('c',$now),'generation'=>$tg['readyGeneration'],'cases'=>$out,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){echo 'PRICE_OLDER_SELECTION_OPERATION_REFUSED '.json_encode(['reason'=>shadowReason($e),'writes'=>0,'supplier_calls'=>0])."\n";exit(2);}
+          SHADOW
+          cat "$RUNNER_TEMP/candidate-definitions.php" "$RUNNER_TEMP/shadow-common.php" "$RUNNER_TEMP/shadow-plan.php" > "$RUNNER_TEMP/actual-plan.php"
+          php -l "$RUNNER_TEMP/actual-plan.php"
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/actual-plan.php"
