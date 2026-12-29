@@ -177,5 +177,118 @@ class ReviewedPhotos(unittest.TestCase):
                 self.assertFalse(v.completed(v.COMMAND,dict(result,**change),self.control))
 
 
+class RetainedSource(unittest.TestCase):
+    def setUp(self):
+        SingleLink.setUp(self)
+        self.v=base.m.ananea_retained()
+        os.environ['INT_OWNER_COMMAND']=self.v.BODY
+
+    def test_owner_only_no_supplier_or_link_change(self):
+        v,c=self.v,self.c
+        self.assertEqual(c.parse_command(v.BODY),v.COMMAND)
+        for key,bad in (('GITHUB_RUN_ATTEMPT','2'),('GITHUB_TRIGGERING_ACTOR','bot'),('GITHUB_ACTOR','bot'),
+                        ('GITHUB_EVENT_NAME','issue_comment'),('GITHUB_REF','refs/heads/test')):
+            with mock.patch.dict(os.environ,{key:bad}),self.assertRaises(ValueError):
+                c.parse_command(v.BODY)
+        for body in (v.BODY+' ',v.BODY+' 151010',v.BODY.replace(v.SOURCE,v.photos.SOURCE)):
+            with mock.patch.dict(os.environ,INT_OWNER_COMMAND=body),self.assertRaises(ValueError):
+                c.parse_command(body)
+        for key,bad in (('provider_http_calls',1),('local_tv_writes',True),('mapping_writes',1),
+                        ('old_profile_writes',1),('schema_writes',1),('action','read')):
+            with self.assertRaises(ValueError):
+                base.m.activate(c,dict(v.COMMAND,**{key:bad}))
+        for name in (v.RUNNER,v.WRITER):
+            subprocess.run(['php','-l',str(base.ROOT/name)],check=True,capture_output=True,timeout=10)
+        r=subprocess.run(['php',str(base.ROOT/v.RUNNER)],capture_output=True,timeout=10)
+        self.assertEqual((r.returncode,r.stdout,r.stderr),(1,b'',b'ANANEA_RETAINED_FAILED_scope\n'))
+
+    def test_private_stage_and_reserved_replay(self):
+        v=self.v
+        control={v.RUNNER,v.WRITER,v.photos.APPROVED,v.photos.GUARDS,v.common.RUNNER}
+        self.assertNotIn(v.photos.RUNNER,v.FILES)
+        self.assertEqual(v.PROTECTED,v.photos.PROTECTED)
+        self.assertNotEqual(v.FILES['v2/data/local-tv-catalog-v1.php'],v.PROTECTED['data/local-tv-catalog-v1.php'])
+        runner=(base.ROOT/v.RUNNER).read_text()
+        for pin in (v.SOURCE,v.DATABASE,v.EVIDENCE['photosSha256'],v.EVIDENCE['selectionSha256'],v.OPERATION):
+            self.assertIn(pin,runner)
+        self.assertEqual(v.PARENTS[v.photos.OPERATION+'/photos.json'],v.EVIDENCE['photosSha256'])
+        with tempfile.TemporaryDirectory() as td:
+            release=os.environ.get('LOCAL_ANANEA_RETAINED_SOURCE_ROOT')
+            self.source=Path(release or td)
+            overrides={}
+            if not release:
+                # The contract job has the earlier schema checkout. Substitute release files only.
+                for name in set(v.FILES)-control:
+                    path=self.source/name
+                    path.parent.mkdir(parents=True,exist_ok=True)
+                    path.write_bytes(('fixture '+name).encode())
+                    overrides[name]=hashlib.sha256(path.read_bytes()).hexdigest()
+            with mock.patch.object(base.m,'ananea_retained',return_value=v),mock.patch.dict(v.FILES,overrides):
+                base.Tv19Content.transport_preflight(self,v.BODY,v.COMMAND,'ananea','v2/data/local-tv-catalog-v1.php')
+                with mock.patch.dict(v.FILES,{v.WRITER:'f'*64}),self.assertRaisesRegex(ValueError,'source_drift'):
+                    v.bundle_source(self.source)
+        self.assertIn('data=execute_retained(stage)',self.c.REMOTE)
+        for call in ('execute_photos(stage)','execute_link(stage)','gallery_execute(stage)'):
+            self.assertNotIn(call,self.c.REMOTE)
+
+    def test_synthetic_source_with_reviewed_gallery(self):
+        release=os.environ.get('LOCAL_ANANEA_RETAINED_SOURCE_ROOT')
+        source=Path(release) if release else base.SOURCE
+        test=base.ROOT/'tests/anytour_ananea_retained_test.php'
+        result=subprocess.run(['php','-d','allow_url_fopen=0',str(test),str(source.resolve(strict=True))],
+                              capture_output=True,timeout=10)
+        self.assertEqual((result.returncode,result.stdout,result.stderr),(0,b'RETAINED_SOURCE_OK\n',b''))
+
+    def test_prior_proof_and_uncertain_outcomes(self):
+        v=self.v
+        proof=dict(originSha256=v.EVIDENCE['originSha256'],nextSha256=v.EVIDENCE['beforeNextSha256'],
+                   canonicalSha256=v.EVIDENCE['canonicalSha256'],sourceRawSha256=v.EVIDENCE['sourceRawSha256'])
+        name=v.photos.OPERATION+'/photos.json'
+        for stage,writes in (('prior_proof',0),('already_ready',0),('retained_preflight',0),
+                             ('transaction','unknown'),('source_commit_unknown','unknown'),
+                             ('post_commit_readback_unknown',1),('receipt',1)):
+            with self.subTest(stage=stage):
+                raw=v.encoded(proof if stage!='prior_proof' else dict(proof,originSha256='0'*64))
+                result=dict(database_writes=0,local_tv_writes=0,status='reserved')
+                def stop(reason):
+                    raise ValueError(reason)
+                reply=subprocess.CompletedProcess([],1,b'',('ANANEA_RETAINED_FAILED_'+stage+'\n').encode())
+                process=mock.Mock()
+                process.run.return_value=reply
+                scope=dict(private=Path('/fixture'),project=Path('/fixture'),CONTROL=self.control,result=result,
+                           PARENTS={name:hashlib.sha256(raw).hexdigest()},protected=lambda:None,subprocess=process,
+                           sealed_bytes=lambda *args:raw,fail=stop)
+                with mock.patch.dict(vars(v),scope),self.assertRaisesRegex(ValueError,'^retained_'+stage):
+                    v.execute_retained(Path('/fixture'))
+                self.assertEqual(process.run.call_count,0 if stage=='prior_proof' else 1)
+                self.assertEqual((result['database_writes'],result['local_tv_writes']),(writes,writes))
+                if writes==0 and stage!='prior_proof':
+                    self.assertEqual(result['status'],'blocked')
+
+    def test_receipt_requires_one_next_write_only(self):
+        v=self.v
+        proof=dict(v.EVIDENCE,nextSha256='1'*64,backupSha256='2'*64,contentSha256='3'*64,
+                   revision=2,tvRevision=3,photos=5,id=151010,ownId=7300,linksChanged=0,profileWrites=0,
+                   localTvWrites=1,provenanceWrites=0,writes=1,state='ready',observedAt=1798562452,
+                   triggerVisibility=True,unmodifiedImport=True,readback=True,through=1798572200,
+                   status='committed_verified',operation=v.OPERATION,source=v.SOURCE,control=self.control,
+                   observed=1798572210,database=v.DATABASE)
+        prod={'index.php':'d'*64,'v2/index.php':None,'v2/api-v2.php':None,'v2/lead-adapter-v2.php':None}
+        for patch in ({},{'readback':1},{'photos':4},{'triggerVisibility':False},{'unmodifiedImport':False},
+                      {'through':1798571200},{'linksChanged':1},{'linkReceiptSha256':'f'*64},{'sourceRawSha256':'f'*64},
+                      {'nextSha256':v.EVIDENCE['beforeNextSha256']},{'profileWrites':1},{'tvRevision':4},{'state':'pending'},
+                      {'originSha256':'d'*64},{'observedAt':1798572100},{'extra':True},{'control':'e'*40}):
+            data=dict(proof,**patch)
+            result=dict(schema_version=1,operation_id=v.OPERATION,source_sha=v.SOURCE,mode=v.MODE,status='complete',
+                        database_writes=1,profile_writes=0,local_tv_writes=1,provenance_writes=0,mapping_writes=0,
+                        schema_writes=0,supplier_calls=0,booking_calls=0,lead_calls=0,production_before=prod,
+                        production_after=prod,production_unchanged=True,retained=data,
+                        retained_sha256=hashlib.sha256(v.encoded(data)).hexdigest())
+            self.assertEqual(v.completed(v.COMMAND,result,self.control),not patch)
+            for change in (dict(database_writes=True),dict(supplier_calls=1),dict(mapping_writes=1),
+                           dict(retained_sha256='0'*64),dict(status='unknown_no_replay')):
+                self.assertFalse(v.completed(v.COMMAND,dict(result,**change),self.control))
+
+
 if __name__=='__main__':
     unittest.main()

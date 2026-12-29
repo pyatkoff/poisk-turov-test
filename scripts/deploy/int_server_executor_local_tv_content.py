@@ -27,11 +27,20 @@ def need(value,reason):
     if not value:raise ValueError(reason)
 
 COVER3 = 'int-andromeda-local-cover3-native-20261229-v1'
+ANANEA_RETAINED = 'int-andromeda-local-ananea-retained-20261229-v1'
 ANANEA_PHOTOS = 'int-andromeda-local-ananea-photos-20261229-v1'
 ANANEA_LINK = 'int-andromeda-local-ananea-link-20261229-v1'
 ANANEA = 'int-andromeda-local-ananea-identity-20261229-v1'
 GALLERY = frozenset(('int-andromeda-local-gallery-reconcile-20261229-v1',
                      'int-andromeda-local-gallery-plan-commit-20261229-v1'))
+
+
+def ananea_retained():
+    spec = importlib.util.spec_from_file_location('int_server_executor_local_ananea_retained',
+        Path(__file__).with_name('int_server_executor_local_ananea_retained.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def ananea_photos():
@@ -92,6 +101,8 @@ def register_parser(core):
     def parse(body):
         if not body.startswith(core.PREFIX):return original(body)
         p=body[len(core.PREFIX):].split()
+        if ANANEA_RETAINED in p:
+            return ananea_retained().parse(core,body)
         if ANANEA_PHOTOS in p:
             return ananea_photos().parse(core,body)
         if ANANEA_LINK in p:
@@ -196,6 +207,8 @@ REMOTE_DISPATCH=r'''    if mode=='local-tv-content-v1':
 '''
 
 def activate(core,command):
+    if command.get('operation_id') == ANANEA_RETAINED:
+        return ananea_retained().activate(core,command)
     if command.get('operation_id') == ANANEA_PHOTOS:
         return ananea_photos().activate(core,command)
     if command.get('operation_id') == ANANEA_LINK:
