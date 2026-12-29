@@ -26,6 +26,12 @@ hc1_need($normalize(null,250)===null,'null is the only default queue selector');
 $normalized=$normalize([$b,$a],2);
 hc1_need(array_keys($normalized)===[1,2],'stable ID order');
 hc1_need($normalized[1]['fields']===['description','images','primaryImage'],'stable field order');
+$rankedSql=new ReflectionMethod(AnyTourProfileEnrichmentV1::class,'rankedSql');
+$scopedSql=$rankedSql->invoke(null,$normalized);
+hc1_need(str_contains($scopedSql,'FROM tour_price_observations WHERE hotel_id IN (101,202) AND observed_at<=:through GROUP BY hotel_id')
+    && str_contains($scopedSql,'AND h.id IN (1,2)'),'restrict demand by local IDs before grouping, profiles by own IDs');
+hc1_need($rankedSql->invoke(null,null)===str_replace(['hotel_id IN (101,202) AND ',' AND h.id IN (1,2)'],'',$scopedSql),
+    'unscoped demand query differs only by the two filters');
 foreach ([[],[$a,$a],[$a,$target(101,3,['images'])],[$a+['extra'=>1]],
     [$target(101,1,[])],[$target(101,1,['images','images'])],[$target(101,1,['rating'])],
     [$target(101,1,['hotelInformation.meals'])],[$target(101,1,[null])],
@@ -136,7 +142,21 @@ $h6=$insertHotel($db,$p6); $insertAlias($db,606,$h6);
 $insertCatalog($db,606,'HC1 own content','Do not overwrite','https://img.example/606.jpg',[],[],'OTHER MEAL','OTHER ROOM');
 $scope=[$target(505,$h5,['primaryImage','images','description']),$target(606,$h6,['primaryImage','images','description'])];
 $untouched=$readProfile($db,$h3);
+$emptyDemand=$engine->plan(2,$through,$scope);
+$observe($db,303,'user_search','2026-09-17 20:59:00',100);
+$observe($db,505,'user_search','2026-09-17 21:00:01',1);
+hc1_need($engine->plan(2,$through,$scope)===$emptyDemand,'outside scope and after cutoff leave the plan unchanged');
+$observe($db,505,'scheduled_monitor','2026-09-17 20:00:00',2);
+$observe($db,505,'user_search','2026-09-17 21:00:00',1);
+hc1_reject(fn()=> $engine->apply('hc1-demand-drift',2,$through,$emptyDemand['planSha256'],$scope),'ANYTOUR_PROFILE_ENRICH_PLAN_DRIFT');
+$explain=$db->prepare('EXPLAIN '.$rankedSql->invoke(null,$normalize($scope,2)));
+$explain->execute(['through'=>'2026-09-17 21:00:00']);
+$demandAccess=array_column($explain->fetchAll(PDO::FETCH_ASSOC),null,'table')['tour_price_observations']??[];
+hc1_need(($demandAccess['key']??null)==='ix_hotel_seen' && in_array($demandAccess['type'],['ref','range'],true),
+    'scoped demand uses the fixture hotel index without a full scan');
 $plan=$engine->plan(2,$through,$scope);
+hc1_need($plan['selected'][0]['demand']===['userSearches'=>1,'observations'=>3,'lastSeenAt'=>'2026-09-17 21:00:00'],
+    'demand retains all sources and includes the exact cutoff');
 hc1_need($plan['writes']===0 && count($plan['selected'])===1,'only exact fillable target, not demand leader');
 hc1_need($plan['selected'][0]['anytourHotelId']===$h5,'selected exact own ID');
 hc1_need(array_keys($plan['selected'][0]['patch'])===['description','primaryImage','images'],'only three content fields');

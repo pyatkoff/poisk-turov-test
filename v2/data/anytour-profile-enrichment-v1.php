@@ -367,11 +367,13 @@ final class AnyTourProfileEnrichmentV1
      * recent observation, then canonical ID. `through` freezes the demand boundary so
      * a live search arriving between plan and apply cannot silently change the batch.
      */
-    private function rankedRows(string $through, ?array $scope = null): array
+    private static function rankedSql(?array $scope): string
     {
-        // IDs were strictly validated as positive integers; never interpolate caller text.
+        // contentScope() validated both ID sets. Filter observations before grouping
+        // by the leading column of idx_price_hotel_date, not by the canonical IDs.
         $scopeSql = $scope === null ? '' : ' AND h.id IN (' . implode(',', array_keys($scope)) . ')';
-        $sql = "SELECT h.id AS anytour_hotel_id,h.profile_json,h.profile_sha256,h.revision,
+        $demandSql = $scope === null ? '' : 'hotel_id IN (' . implode(',', array_column($scope, 'localHotelId')) . ') AND ';
+        return "SELECT h.id AS anytour_hotel_id,h.profile_json,h.profile_sha256,h.revision,
                        CAST(s.external_key AS CHAR) AS local_id,s.acquired_via AS alias_acquired_via,
                        s.source_json AS alias_source_json,s.source_sha256 AS alias_source_sha256,
                        COALESCE(d.user_search_count,0) AS user_search_count,
@@ -381,12 +383,16 @@ final class AnyTourProfileEnrichmentV1
                 LEFT JOIN (
                     SELECT hotel_id,SUM(source='user_search') AS user_search_count,
                            COUNT(*) AS observation_count,MAX(observed_at) AS last_seen_at
-                    FROM tour_price_observations WHERE observed_at<=:through GROUP BY hotel_id
+                    FROM tour_price_observations WHERE {$demandSql}observed_at<=:through GROUP BY hotel_id
                 ) d ON d.hotel_id=CAST(s.external_key AS UNSIGNED)
                 WHERE h.is_active=1{$scopeSql}
                 ORDER BY user_search_count DESC,observation_count DESC,
                          (d.last_seen_at IS NULL) ASC,d.last_seen_at DESC,h.id ASC";
-        $stmt = $this->pdo->prepare($sql);
+    }
+
+    private function rankedRows(string $through, ?array $scope = null): array
+    {
+        $stmt = $this->pdo->prepare(self::rankedSql($scope));
         $stmt->execute(['through'=>$through]);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
         if ($scope !== null && count($rows) !== count($scope)) {
