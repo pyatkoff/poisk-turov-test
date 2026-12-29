@@ -2,7 +2,7 @@
 // Presentation compatibility only: data, requests, identity and money belong to the canonical adapter.
 (() => {
  const canonical=window.AnyTourPrototypeData,lead=window.AnyTourPrototypeLead;
- if(!canonical||!lead)throw new Error('Не удалось загрузить поиск. Обновите страницу.');
+ if(!canonical||(!lead&&canonical.navigationOnly!==true))throw new Error('Не удалось загрузить поиск. Обновите страницу.');
  const runtime=window.V2Runtime;
  if(runtime&&typeof runtime.on==='function')runtime.on('flights',(_data,response)=>{
   let value;
@@ -18,7 +18,7 @@
   describe:{value:()=> 'Живой поиск: Tourvisor и прямой ANEX. Календарь — ранее найденные цены. Чтобы передать выбранный тур менеджеру, перейдите в Telegram или MAX и запустите бота. Бронирование и оплата на сайте не выполняются.'}
  });
  window.AnyTourPrototypeData=Object.freeze(bridge);
- window.AnyTourPrototypeLead=Object.freeze({...lead,
+ if(lead)window.AnyTourPrototypeLead=Object.freeze({...lead,
   canApply:o=>!!o?.tour&&o.provider==='tourvisor'&&!o.cached&&!o.loading&&!o.quoteError&&!o.flightsLoading&&!o.pricePending&&Number.isFinite(Number(o.total))&&Number(o.total)>0,
   unavailableMarkup:()=>'<section class="tour-recording-limit"><h3>Проверьте предложение</h3><p>Цена и наличие тура должны быть актуализированы. Рейс можно оставить менеджеру.</p></section>'
  });

@@ -1,0 +1,224 @@
+'use strict';
+// The clean page owns editing, transport, inventory merging and analytics.
+// Keep the original synchronous renderer intact on results and deep links.
+const actions=[
+ 'createResultPanel','renderReadyResults',
+ 'renderResultCards','renderCalendarStrip','renderActive','renderSearchStatus',
+ 'renderMoreResultCards','renderFavorites','openAllOffers','renderOfferList',
+ 'renderHotelDetails','openHotelDetails','renderGallery','refreshOpenHotelRooms',
+ 'refreshOpenOfferList','syncHotelOfferSelection','openGallery','openFavorites',
+ 'refreshProviderQuoteExpiry',
+ 'handleResultFilterInput','handleResultFilterAction','handleResultFilterChange',
+ 'editFilterBudget','openFilters','closeFilters','updateDrawerPreview','recheckHotelCards',
+ 'syncResultCalendarDisclosure','stepGallery','showCardPhoto','failCardPhoto',
+ 'renderRefinedOfferList','renderHotelRooms','syncHotelSectionNavigation','positionHotelRooms',
+ 'restoreProviderHistoryRoute','restoreHotelDetailStep','reopenResultRoute','restoreProviderView',
+ 'selectedTourHotel','handleOfferChoiceChange','handleOfferRefinementChange',
+ 'retainedSelectionPrice','selectedPriceStatus','matchesResultSearch','flightDecisionText',
+ 'legHTML','anexApplicationReceipt','andromedaApplicationReceipt','andromedaQuoteCurrent',
+ 'offerFromKey','deferHotelFlight','offerDetailFooterHTML',
+ 'renderMoreOfferGroup','renderOfferGroup','confirmTour',
+ 'calendarStripEntries','refreshSavedView','toggleFavorite'
+];
+
+// Printed inside the public controller by splitResults. Do not retain a
+// supplier event or duplicate a search while waiting for presentation.
+// The canonical data adapter continues merging providers independently.
+function resultController(version,url,count,connect,install){
+ let views,pending,ready,waiting,displayed;
+ const read=createPresentationLoader(
+  ()=>window.AnyTourResultViewV1?.version===version?window.AnyTourResultViewV1:null,
+  ()=>url,{timeout:'Results timeout',missing:'Results version mismatch',failed:'Results unavailable'},true);
+ const sheets=new Map();
+ function sheet(old){
+  if(sheets.has(old))return sheets.get(old);
+  const loaded=new Promise((resolve,reject)=>{
+   const node=document.createElement('link');
+   const timer=setTimeout(()=>done(false),15000);
+   function done(ok){
+    clearTimeout(timer);
+    node.onload=node.onerror=null;
+    if(ok)resolve(()=>{node.media='all';old.remove();});
+    else{node.remove();sheets.delete(old);reject(new Error('Results stylesheet unavailable'));}
+   }
+   node.rel='stylesheet';
+   node.media='not all';
+   node.onload=()=>done(true);
+   node.onerror=()=>done(false);
+   node.href=old.dataset.resultSheet;
+   old.after(node);
+  });
+  sheets.set(old,loaded);
+  return loaded;
+ }
+ // Only the pinned inline form has a matching style module. Stage both
+ // sheets before showing hotels. Old pages keep their ordinary link loader.
+ const base=$('style[data-search3-base]');
+ const moduleURL=base?.dataset.styleModule;
+ const expand=moduleURL&&createPresentationLoader(
+  ()=>window.AnyTourResultStylesV1?.url===new URL(moduleURL,location.href).href?window.AnyTourResultStylesV1:null,
+  ()=>moduleURL,{timeout:'Styles timeout',missing:'Styles version mismatch',failed:'Styles unavailable'},true);
+ async function expanded(){
+  let node;
+  try{
+   const module=await expand();
+   const css=module.expand(base.textContent);
+   const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(css));
+   if(Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('')!==module.sha)throw Error('Style mismatch');
+   node=document.createElement('style');
+   node.media='not all';node.dataset.search3Expanded='';node.textContent=css;
+   base.after(node);
+   if(!node.sheet?.cssRules.length)throw Error('Styles blocked');
+   return ()=>{node.media='all';base.remove();};
+  }catch{
+   // Stale styles, CSP or a failed module must not strand the search.
+   node?.remove();
+   return external();
+  }
+ }
+ const fallback=[];
+ async function external(){
+  if(!fallback.length){
+   for(const url of [base.dataset.fullSheet,base.dataset.fullMobile]){
+    const link=document.createElement('link');
+    link.dataset.resultSheet=url;
+    (fallback.at(-1)||base).after(link);fallback.push(link);
+   }
+  }
+  const done=await Promise.all(fallback.map(sheet));
+  return ()=>{for(const activate of done)activate();base.remove();};
+ }
+ let prepared;
+ function styles(){
+  if(!prepared)prepared=expanded().catch(error=>{prepared=null;throw error;});
+  return prepared;
+ }
+ // Await all siblings even on failure. Retry only missing resources.
+ function prepare(){
+  if(!pending){
+   const links=expand?[styles()]:Array.from(document.querySelectorAll('link[rel=stylesheet][data-result-sheet]'),sheet);
+   pending=Promise.allSettled([read(),...links]).then(results=>{
+    const missed=results.find(r=>r.status==='rejected');
+    if(missed)throw missed.reason;
+    return ready=results.map(r=>r.value);
+   }).catch(error=>{pending=null;throw error;});
+  }
+  return pending;
+ }
+ // Pointer or keyboard intent may bring presentation forward. No inventory
+ // or price request can run here. Keep the compact cascade until submission.
+ function intent(ev){
+  if(!ev.isTrusted||pending||document.hidden||navigator.connection?.saveData
+     ||['slow-2g','2g'].includes(navigator.connection?.effectiveType))return;
+  prepare().catch(()=>{});
+ }
+ const button=$('#search-form .search-submit');
+ for(const event of ['pointerenter','pointerdown','focus'])button.addEventListener(event,intent);
+ // An explicit choice in the form gives a head start even on touch screens.
+ // Waiting for the search click alone can put a cold transfer on its path.
+ function choice(ev){
+  if(ev.target.closest?.('#quick-stars button,#search-form .search-field,#search-form .quick-field'))intent(ev);
+  if(pending)document.removeEventListener('click',choice,true);
+ }
+ document.addEventListener('click',choice,true);
+ function mount([renderer,...activate]){
+  const next=connect(renderer.create);
+  install(next[0]());
+  for(const apply of activate)apply();
+  views=next;
+ }
+ function load(){return prepare().then(mount);}
+ function show(failed=false){
+  if(waiting)return;
+  const message=document.createElement('div');
+  message.className='wrap picker-caption results-wait';
+  message.setAttribute('role','status');
+  message.textContent='Подбираем туры…';
+  $('#results').before(message);
+  waiting=message;
+  function paint(){
+   // The submit handler may have focused the empty section before the
+   // document was tall enough to scroll. Realign only if it still owns focus.
+   const active=document.activeElement;
+   const focused=message.contains(active)||active===document.body||active===$('#results');
+   message.remove();waiting=null;
+   renderResults(mobileRunOptions(searchResponse));
+   updateSearchUI();
+   if(focused&&!modalType&&!searchEditSession)focusSubmittedResults();
+  }
+  function retry(){
+   message.textContent='Не удалось загрузить список отелей. ';
+   const button=document.createElement('button');
+   button.type='button';button.className='text-button';button.textContent='Повторить';
+   button.onclick=()=>{
+    button.disabled=true;
+    load().then(paint,retry);
+   };
+   message.append(button);
+  }
+  if(failed)retry();else load().then(paint,retry);
+ }
+ function beforeResults(options){
+  if(views)return false;
+  const pristine=!state.hasSearched&&!state.onlyFavorites;
+  // An intentional edit can finish loading the whole view before submit.
+  // Leave the URL, summary, focus and UI refresh to the regular renderer.
+  let failed=false;
+  if(!pristine&&!waiting&&ready){
+   try{mount(ready);return false;}catch{failed=true;}
+  }
+  if(!options.keepEmptyURL)updateURL();
+  if(!waiting||displayed!==searchResponse){
+   displayed=searchResponse;
+   // During the handoff the empty layout keeps the drawer and sort controls
+   // hidden. The temporary status is separate from the results subtree.
+   renderResultHeadings([],0,true);
+   updateNav();
+   if(!pristine){renderSummary();show(failed);}
+  }
+  refreshResultPickerPreviews();
+  return true;
+ }
+ // No result surface exists before the first paint. Selection-only refreshes,
+ // modal teardown and visibility checks can then safely do nothing.
+ return [beforeResults,...Array.from({length:count-1},(_,i)=>(...args)=>views&&(0,views[i+1])(...args))];
+}
+
+// The filter owner previously installed observers while the drawer was
+// still hidden. Bind it once alongside the result list. Only passive resize
+// and draft star changes can touch panel methods before the first result.
+function deferPanel(code,replaceOnce){
+ const fields='facetQueries,expandedFilterSections,syncFilterSections,setFilterSectionOpen,applyFacetSearch,updateFacetCounts,settleFilterRoots,renderFilterNavigation,jumpToFilterSection,renderFilters';
+ const begin='const {'+fields+'}=homeFormOnly?{}:window.AnyTourFilterPanelV1.create({';
+ const wrappers=fields.split(',').slice(2).map(key=>key+'=(...args)=>resultPanel?.'+key+'(...args)');
+ const prefix='let resultPanel,facetQueries,expandedFilterSections;const '+wrappers.join(',')+';';
+ code=replaceOnce(code,begin,prefix+'function createResultPanel(){return window.AnyTourFilterPanelV1.create({');
+ const end='getHotels:()=>hotels,getFilterDraft:()=>filterDraft,getViewportWidth:()=>innerWidth\n});';
+ return replaceOnce(code,end,end+'}');
+}
+async function splitResults({start,app,compact,partition,replaceOnce,hash,panel}){
+ start=deferPanel(start,replaceOnce);
+ // On this empty LIVE route only, beforeResults owns every pre-mount
+ // transition. The full list sort and paint are needed only after mount.
+ start=replaceOnce(start,'function renderResults(options={}){',
+  'function renderResults(options={}){if(!beforeResults(options))renderReadyResults(options);}\nfunction renderReadyResults(options){');
+ // Include controller references in the partition graph. Its real arguments
+ // (view hash and bindings) only become available after partitioning.
+ const anchor='const popularity=window.AnyTourHotelPopularityV1;';
+ const marker='void ('+resultController.toString()+');';
+ start=replaceOnce(start,anchor,marker+'\n'+anchor);
+ const {core,bind,args,moved}=await partition(start,actions);
+ const version=hash(JSON.stringify([hash(app),hash(panel),bind,args,actions]));
+ const view=panel+'\n;\n'+await compact("'use strict';window.AnyTourResultViewV1=Object.freeze({version:'"+version+"',create:"+bind+"});");
+ const url="visualResource('result-view-v1.js')+'?v="+hash(view).slice(0,12)+"'";
+ const install='panel=>{resultPanel=panel;({facetQueries,expandedFilterSections}=panel);}';
+ const controller='const [beforeResults,'+actions.slice(1).join(',')+']=('+resultController.toString()+')("'+version+'",'+url+','+actions.length+',create=>create('+args+'),'+install+');';
+ let initial=replaceOnce(core,marker,controller);
+ // The traveller may open the editor during loading. In that case the
+ // regular renderer deliberately leaves the previous cards untouched.
+ // If no cards have ever been painted, cancel must paint that snapshot.
+ initial=replaceOnce(initial,'updateSearchUI();collapseSearch();renderFilters();updateURL();',
+  'updateSearchUI();collapseSearch();if(saved&&!renderedSearchStatus)renderResults();else{renderFilters();updateURL();}');
+ return {app:'/* Search3 entryapp '+hash(app)+' '+hash(panel)+' '+hash(view)+' */\n'+await compact(initial),view,version,moved:[...moved]};
+}
+module.exports={splitResults};

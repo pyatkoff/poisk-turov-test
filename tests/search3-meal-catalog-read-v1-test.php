@@ -11,7 +11,8 @@ $check = static function (bool $ok, string $name) use (&$checks): void {
 
 $check(str_contains($source, "catalogue('tourvisor', 'global')"), 'exact Tourvisor global authority');
 $check(str_contains($source, "'source' => AnyTourSearchMealCatalogV1::SOURCE"), 'source contract');
-$check(str_contains($source, "'nativeIds' => array_keys(\$ids)"), 'native IDs exposed');
+$check(str_contains($source, "'nativeIds' => \$native") && !str_contains($source, 'array_keys('), 'native IDs remain strings');
+$check(str_contains($source, 'Cache-Control: no-store') && str_contains($source, 'Cache-Control: private, max-age=60'), 'cache policy');
 $check(str_contains($source, "'id' => \$id") && str_contains($source, "'code' => \$code") && str_contains($source, "'nameRu' => trim(\$name)"), 'canonical plan identity exposed');
 $check(!preg_match('/\b(?:INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP|TRUNCATE|CREATE)\b/i', preg_replace('/\/\*.*?\*\/|\/\/.*$/ms', '', $source)), 'endpoint contains no SQL mutation');
 $check(!str_contains($source, '$_POST') && !str_contains($source, '$_REQUEST'), 'no mutable request payload');

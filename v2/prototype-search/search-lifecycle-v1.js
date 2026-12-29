@@ -80,8 +80,10 @@
 
   function create(options = {}) {
     const form = options.form, data = options.data, events = options.events;
+    // A homepage form can commit a navigation, never start supplier work.
+    const navigationOnly = data?.navigationOnly === true;
     if (!form || typeof form.addEventListener !== 'function'
-      || !data || typeof data.search !== 'function'
+      || !data || (navigationOnly ? typeof options.commit !== 'function' : typeof data.search !== 'function')
       || typeof options.prepare !== 'function'
       || typeof options.currentKey !== 'function') throw new Error('Prototype search lifecycle dependencies are unavailable.');
 
@@ -105,6 +107,7 @@
     };
 
     const run = (runOptions = {}) => {
+      if (navigationOnly) return false;
       const prepared = options.prepare(runOptions);
       if (!prepared) return false;
       const response = prepared.response;

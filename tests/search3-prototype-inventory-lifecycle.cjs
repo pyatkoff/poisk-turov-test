@@ -99,7 +99,7 @@ function unmappedAnexMealCatalogue(){
  return {source:'anytour-search-meal-v1',provider:'anex',scopeKey:'global',available:false,revision:hash('unmapped-anex-catalogue-fixture'),
   plans:definitions.map(([code,nameRu],index)=>({id:index+1,code,nameRu,nativeIds:[]}))};
 }
-function harness({database,api,onEvent,native,anex,andromedaQuote,observations,departures,destinations,mealCatalogue,localContent,clock=()=>Date.now(),browserCrypto=crypto.webcrypto}={}){
+function harness({emptyPublic=false,publicResults=live,URLClass=URL,database,api,onEvent,native,anex,andromedaQuote,observations,departures,destinations,mealCatalogue,localContent,clock=()=>Date.now(),browserCrypto=crypto.webcrypto}={}){
  const events=[],calls=[],dbBodies=[],nativeCalls=[],anexCalls=[],andromedaQuoteCalls=[],quoteFailures=[],quoteWarnings=[],searchLogs=[],observationCalls=[],mealCatalogCalls=[],destinationCalls=[],localContentCalls=[],timers=new Map();let timerId=0,readIndex=0,currentId=0;
  const fetch=async(url,options={})=>{
   const target=new URL(url,'https://anytoour.ru/');
@@ -130,6 +130,17 @@ function harness({database,api,onEvent,native,anex,andromedaQuote,observations,d
    return {ok:true,json:async()=>directAndromeda(body,{empty:true})};
   }
   if(target.pathname==='/_preview/search3-anex-candidate/api-anex-search3-preview.php'){
+   if(emptyPublic){
+    const action=target.searchParams.get('action')||JSON.parse(options.body).action;
+    if(action.startsWith('tv_')){
+     calls.push({action});
+     const provider='tourvisor',csrf=hash('fictional-token');
+     const data={tv_search:{searchId:9001},tv_status:{status:'complete',progress:100},tv_results:publicResults()}[action];
+     const reply=action==='tv_token'?{ok:true,provider,csrf}:{ok:true,data:{provider,generation:1,search_ref:'c'.repeat(32),data,
+      offers:[{offer_ref:'tourvisor:'+hash('tourvisor:tour:fictional-live-0'),local_hotel_id:101}]}};
+     return {ok:true,status:200,text:async()=>JSON.stringify(reply)};
+    }
+   }
    assert.ok(anex,'unexpected direct ANEX request');
    assert.equal(options.method,'POST');assert.equal(options.credentials,'same-origin');assert.equal(options.cache,'no-store');
    assert.equal(JSON.stringify(options.headers),JSON.stringify({'Content-Type':'application/json','X-Requested-With':'AnyTourSearch3'}));
@@ -190,14 +201,21 @@ function harness({database,api,onEvent,native,anex,andromedaQuote,observations,d
  }};
  const win={V2Runtime:runtime,location:new URL('https://anytoour.ru/_preview/search3-local-candidate/prototype-search/'),fetch,crypto:browserCrypto,TextEncoder,setTimeout:(fn,delay)=>{const id=++timerId;timers.set(id,{fn,delay});return id;},clearTimeout:id=>timers.delete(id)};
  if(native||anex||andromedaQuote||localContent){win.V2_CONFIG={};if(native)win.V2_CONFIG.andromedaApi='/_preview/search3-anex-candidate/api-andromeda-search3-preview.php';if(anex)win.V2_CONFIG.anexApi='/_preview/search3-anex-candidate/api-anex-search3-preview.php';if(andromedaQuote)win.V2_CONFIG.andromedaQuoteApi='/_preview/search3-anex-candidate/api-andromeda-quote-preview.php';if(localContent)win.V2_CONFIG.localTvCatalogEnabled=true;}
+ if(emptyPublic){
+  win.location=new URL('/poisk-turov/',win.location);
+  win.document={currentScript:{dataset:{search3Empty:'1'}}};
+  win.AnyTourPublicConfigV1={valid:true,profile:'live',entry:'search'};
+  win.V2_CONFIG={...win.V2_CONFIG,search3PublicEntry:'live',search3TVSessionEnabled:true};
+ }
  const bus=new EventTarget();win.addEventListener=bus.addEventListener.bind(bus);win.removeEventListener=bus.removeEventListener.bind(bus);win.dispatchEvent=bus.dispatchEvent.bind(bus);
  win.CustomEvent=class extends Event{constructor(type,{detail}){super(type);this.detail=detail;}};
  win.console={warn:message=>message.startsWith('[AnyTour search] ')?searchLogs.push(message):quoteWarnings.push(message),info:message=>searchLogs.push(message)};
  win.addEventListener('anytour:quote-failure',event=>quoteFailures.push(event.detail));
- const sandbox={window:win,fetch,URL,URLSearchParams,AbortController,DOMException,structuredClone,console,crypto:crypto.webcrypto,TextEncoder,Date:class extends Date{static now(){return clock();}},setTimeout:win.setTimeout,clearTimeout:win.clearTimeout};
+ const sandbox={window:win,fetch,URL:URLClass,URLSearchParams,AbortController,DOMException,structuredClone,console,crypto:crypto.webcrypto,TextEncoder,Date:class extends Date{static now(){return clock();}},setTimeout:win.setTimeout,clearTimeout:win.clearTimeout};
  vm.createContext(sandbox);
  for(const name of ['search3-canonical-profiles-v1.js','search3-local-db-provider-v1.js','prototype-search/data.js'])vm.runInContext(fs.readFileSync(path.join(rootDir,'v2',name),'utf8'),sandbox,{filename:name});
- const data=win.AnyTourPrototypeData;data.catalog.departures.push({id:1,name:'Москва'});data.catalog.countries.push({id:4,name:'Турция',tourvisorIds:['4']});
+ const data=win.AnyTourPrototypeData;
+ if(!emptyPublic){data.catalog.departures.push({id:1,name:'Москва'});data.catalog.countries.push({id:4,name:'Турция',tourvisorIds:['4']});}
  const start=async(filters={min:0,max:null})=>{await data.search(structuredClone(trip),event=>{events.push(event);onEvent?.(event,data);},[],filters);await flush();};
  const resume=async(filters={min:0,max:null})=>{await data.resumeCached(structuredClone(trip),event=>{events.push(event);onEvent?.(event,data);},[],filters);await flush();};
  const poll=async()=>{const entry=[...timers].find(([,value])=>value.delay<=2500);assert.ok(entry,'pending poll required');timers.delete(entry[0]);await entry[1].fn();await flush();};
@@ -213,6 +231,21 @@ function localContentPayload(ids,{missing=[],revision=1,name='LOCAL'}={}){
   links:present.map(id=>({oldLocalId:id,tourvisorHotelId:id+1000})),missingIds:[...missing]};
 }
 const contentReadIds=h=>h.localContentCalls.map(call=>[...call.ids]);
+test('hotel photos reuse validated absolute URLs across inventory updates only within a search',()=>{
+ const first='https://static.tourvisor.ru/hotel_pics/verybig/1/test.jpg',second=first+'?v=2';
+ let count=0;
+ const {data}=harness({URLClass:class extends URL{constructor(url,base){super(url,base);if(url===first)count++;}}});
+ const hotel={id:501,primaryImage:first,images:[{url:first},{src:second},'javascript:void(0)',
+  'https://static.tourvisor.ru/hotel_pics/reg-12/map.jpg','/new.jpg']};
+ const view=()=>data.hotelPresentation(hotel,trip).photos;
+ const photos=view();
+ assert.deepEqual([...photos],[first,second,'https://anytoour.ru/new.jpg']);
+ photos.length=0;
+ hotel.images[1].src=first+'?v=3';
+ assert.deepEqual([...view()],[first,first+'?v=3','https://anytoour.ru/new.jpg']);
+ assert.equal(count,1,'one URL parse for the cover, its duplicate and a repeated profile');
+ data.stop();view();assert.equal(count,2,'a different search starts with an empty cache');
+});
 const contentHotel=(h,id)=>h.data.hotelPresentation({id,name:'BEFORE '+id,tours:[]},trip);
 test('pending LOCAL content batches share overlapping IDs and preserve each caller result',async()=>{
  const gate=defer();let settled=false;
@@ -469,6 +502,60 @@ function canonicalMeals(h){
   {id:8,code:'ultra-all-inclusive',nameRu:'Ультра всё включено',nativeIds:['9']});
  h.data.catalog.mealPlanAvailable=true;
 }
+test('known TV native meal and empty projections do not wait on the legacy menu',async()=>{
+ const legacy=defer(),rows=live();rows[0].tours[0].meal={id:7,name:'Premium AI'};
+ const h=harness({emptyPublic:true,publicResults:()=>rows,anex:()=>{},
+  departures:()=>[{id:1,name:'Москва'}],api:action=>action==='meals'?legacy.promise:undefined,
+  mealCatalogue:body=>canonicalMealCatalogue(body.provider)
+ });
+ await h.data.init();await h.start();
+ assert.equal(h.data.needsOfferMeals([]),false);
+ assert.equal(h.data.needsOfferMeals([{tours:[]}]),false);
+ assert.equal(h.data.needsOfferMeals(live()),true);
+ const polling=h.poll();
+ try{
+  await waitFor(()=>h.providers().includes('tourvisor'),'TV offers must publish with a canonical native ID');
+  assert.equal(h.latest().flatMap(row=>row.offers).find(o=>o.provider==='tourvisor').mealPlanId,7);
+ }finally{legacy.resolve([{id:7,name:'AI'}]);}
+ await polling;
+});
+test('empty public form warms local choices once and both searches start before offer dictionaries resolve',async()=>{
+ const cities=defer(),legacy=defer(),anexPlans=defer();
+ let cityReads=0;
+ const h=harness({emptyPublic:true,anex:()=>{},
+  departures:()=>{cityReads++;return cities.promise;},
+  api:action=>action==='meals'?legacy.promise:undefined,
+  mealCatalogue:body=>body.provider==='anex'?anexPlans.promise:canonicalMealCatalogue(body.provider)
+ });
+ const plans=()=>h.mealCatalogCalls.map(call=>call.body.provider);
+ await flush();
+ assert.equal(cityReads,1);
+ assert.deepEqual(plans(),['tourvisor']);
+ assert.equal(h.destinationCalls.length,0);
+ cities.resolve([{id:1,name:'Москва'}]);
+ await flush();
+ assert.deepEqual(h.destinationCalls.map(call=>call.params.departureId),['1'],'countries start before app init');
+ assert.equal((await h.data.init()).origin,'Москва');
+ assert.equal(cityReads,1);assert.equal(h.destinationCalls.length,1);
+ assert.deepEqual(plans(),['tourvisor']);assert.equal(h.calls.length,0);assert.equal(h.anexCalls.length,0);
+ const starting=h.start();
+ await flush();
+ assert.deepEqual(plans(),['tourvisor','anex']);
+ assert.deepEqual(h.calls.map(call=>call.action),['meals','tv_token','tv_search']);
+ assert.deepEqual(h.anexCalls.map(call=>call.action),['search']);
+ await starting;
+ const polling=h.poll();
+ await flush();
+ assert.equal(h.calls.at(-1).action,'tv_results');
+ assert.equal(h.latest().length,0,'legacy labels are needed only at projection');
+ legacy.resolve([{id:7,name:'AI'}]);
+ await waitFor(()=>h.providers().includes('tourvisor'),'TV offers must publish while ANEX mapping is pending');
+ assert.deepEqual(h.providers(),['tourvisor']);
+ anexPlans.resolve(canonicalMealCatalogue('anex'));
+ await polling;
+ assert.deepEqual(h.providers(),['anex','tourvisor']);
+ for(const offer of h.latest().flatMap(row=>row.offers))assert.equal(offer.mealPlanId,7);
+});
 test('cold init overlaps independent catalogues and only the latest origin becomes ready',async()=>{
  const cities=defer(),meals=defer(),plans=defer(),oldCountries=defer();
  let cityReads=0;
@@ -2197,9 +2284,6 @@ test('accepted LOCAL stay labels survive actual tour selection without changing 
  assert.equal(JSON.stringify(raw),original);
 });
 
-(async()=>{for(const [name,fn]of tests){await fn();console.log('PASS',name);}console.log('SEARCH3_PROTOTYPE_INVENTORY_LIFECYCLE_OK',tests.length);})().catch(error=>{console.error(error);process.exitCode=1;});
-
-
 test('meal calendar requests exact canonical plans and refuses mismatched historical minima',async()=>{
  const h=harness({database:(i,p)=>snapshot(p,[]),observations:q=>observed(q,q.mealPlanIds.length?120000:50000)});
  await h.data.init();
@@ -2214,3 +2298,16 @@ test('meal calendar requests exact canonical plans and refuses mismatched histor
  const rejected=await bad.data.calendarPrices(trip,trip.from,trip.to,signal,{meals:['Всё включено']});
  assert.equal(rejected.observations.length,0);assert.equal(rejected.partial,true);
 });
+
+// An unresolved fixture promise alone does not keep the Node event loop alive.
+let pendingTest;
+const incomplete=()=>{console.error('Unfinished inventory test:',pendingTest);process.exitCode=1;};
+process.once('beforeExit',incomplete);
+(async()=>{
+ for(const [name,fn] of tests){
+  pendingTest=name;
+  await fn();
+  console.log('PASS',name);
+ }
+ console.log('SEARCH3_PROTOTYPE_INVENTORY_LIFECYCLE_OK',tests.length);
+})().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>process.off('beforeExit',incomplete));

@@ -13,7 +13,7 @@ const homeModeOwner=source=>{const declaration=source.match(/^const homeFormOnly
  context.window={};vm.createContext(context);
  const summaryStart=source.indexOf('function calendarSelectionPhase(){'),summaryEnd=source.indexOf('function openCalendar(){',summaryStart);
  assert(summaryStart>=0&&summaryEnd>summaryStart,'actual selected-price owner and dependencies');
- vm.runInContext(homeModeOwner(source)+extract('dateRangeError')+'\n'+source.slice(summaryStart,summaryEnd),context);
+ vm.runInContext(homeModeOwner(source)+source.match(/^const omitCalendarPrices=[^\n]+/m)[0]+'\n'+extract('dateRangeError')+'\n'+source.slice(summaryStart,summaryEnd),context);
  const render=()=>{vm.runInContext('renderDateSelectionPrice()',context);return node.innerHTML;};
  assert.match(render(),/ещё не загружена/,'unobserved mobile month is not an empty result');
  context.calendarLoads.set('2026-10-01','loading');

@@ -9,7 +9,7 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
 const resizeStart="window.addEventListener('resize',()=>{\n";
 const resizeResultCalendar=section(source,resizeStart," if(innerWidth>1100").slice(resizeStart.length);
 function setResultCalendarWidth(context,width){
- context.innerWidth=width;
+ context.homeFormOnly=false;context.innerWidth=width;
  vm.runInContext(resizeResultCalendar,context);
 }
 // Freeze the real clock, but retain native local calendar fields in each zone.
