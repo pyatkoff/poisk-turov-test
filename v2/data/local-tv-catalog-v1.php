@@ -348,6 +348,39 @@ final class LocalTvCatalogV1
         return $r;
     }
 
+    private static function countryId(array $profile): ?int
+    {
+        $id = $profile['country']['id'] ?? null;
+        return is_int($id) || is_string($id) ? v2_hotel_detail_int($id) : null;
+    }
+
+    /** Check the locked row before merging new facts with preserved photos and text. */
+    private static function checkSourceCountry(array $row, array $content, array ...$incoming): void
+    {
+        $country = null;
+        foreach ($incoming as $source) {
+            $node = $source['country'] ?? null;
+            if (!self::present($node)) continue;
+            if (!is_array($node) || array_is_list($node)) throw new DomainException('source_country_conflict');
+            // Sparse values are ignored by merge(). A malformed nonempty ID would overwrite a good one.
+            if (!self::present($node['id'] ?? null)) continue;
+            $id = self::countryId($source);
+            if ($id === null || ($country !== null && $id !== $country)) throw new DomainException('source_country_conflict');
+            $country = $id;
+        }
+        if ($country === null) return;
+        $discovery = json_decode($row['discovery_json'],true,512,JSON_THROW_ON_ERROR);
+        $manual = json_decode($row['manual_json'],true,512,JSON_THROW_ON_ERROR);
+        $override = [];
+        foreach ($manual as $path=>$value) {
+            if ($path === 'country' || $path === 'country.id') self::setPath($override,$path,$value);
+        }
+        foreach ([$discovery,$content,$override] as $known) {
+            $id = self::countryId($known);
+            if ($id !== null && $id !== $country) throw new DomainException('source_country_conflict');
+        }
+    }
+
     /** The raw response and effective content commit together; readback is outside COMMIT. */
     public function saveSource(int $id, array $payload, string $fetchedAt): array
     {
@@ -360,7 +393,9 @@ final class LocalTvCatalogV1
             if ($r['source_fetched_at'] !== null && $r['source_fetched_at'] > $fetchedAt) {
                 $this->pdo->commit(); return ['changed'=>false,'reason'=>'older_source_preserved'];
             }
-            $content = self::merge(json_decode($r['content_json'],true,512,JSON_THROW_ON_ERROR),$normalized['content']);
+            $current = json_decode($r['content_json'],true,512,JSON_THROW_ON_ERROR);
+            self::checkSourceCountry($r,$current,$normalized['content']);
+            $content = self::merge($current,$normalized['content']);
             $json = self::json($content);
             $changed = $json !== $r['content_json'] || $hash !== $r['source_sha256'] || $r['state'] !== 'ready';
             $revision = (int)$r['revision'] + ($changed ? 1 : 0);
@@ -444,6 +479,9 @@ final class LocalTvCatalogV1
                 if (!is_string($path) || !preg_match('/^(?:name|country|region|subRegion|category|rating|description|primaryImage|images|photoDetails|coordinates|address|place|build|repair|square|hotelInformation)(?:\.[A-Za-z0-9_]+)*$/D',$path)) {
                     throw new InvalidArgumentException('Invalid manual content field');
                 }
+                // read() applies paths in order. A later edit must also win when
+                // the same path was saved before its parent or child.
+                unset($manual[$path]);
                 $manual[$path]=$value;
             }
             $q=$this->pdo->prepare('UPDATE local_tv_hotels SET manual_json=?,revision=revision+1 WHERE id=?');
@@ -487,7 +525,7 @@ final class LocalTvCatalogV1
                     }
                 }
                 $profile = json_decode($old['profile_json'],true,512,JSON_THROW_ON_ERROR);
-                $imported = []; $originKnown = false;
+                $seed = []; $imported = []; $originKnown = false;
                 foreach ($sources as $s) {
                     if (!hash_equals($s['source_sha256'],hash('sha256',$s['source_json']))) throw new DomainException('legacy_source_integrity');
                     if ($s['namespace']==='legacy_catalog' && $s['acquired_via']==='saved_catalog') {
@@ -526,33 +564,43 @@ final class LocalTvCatalogV1
                     $cursor=$receipt['previous_profile_sha256']??'';$revision--;
                 }
                 $manual = json_decode($target['manual_json'],true,512,JSON_THROW_ON_ERROR); $held = [];
-                // Manual paths are applied in insertion order. Appending a whole
-                // gallery after images.0 would silently discard the editor's photo.
-                if ($reviewedCover) {
-                    foreach (array_keys($manual) as $path) {
-                        if (str_starts_with($path,'images.') || str_starts_with($path,'primaryImage.')) {
-                            throw new DomainException('conflicting_legacy_field:' . $path);
-                        }
-                    }
-                }
                 if ($existing) {
                     // Report pre-fix links without overwriting subsequent manual edits.
+                    if ($reviewedCover) {
+                        foreach (array_keys($manual) as $path) {
+                            if (str_starts_with($path,'images.') || str_starts_with($path,'primaryImage.')) {
+                                throw new DomainException('conflicting_legacy_field:' . $path);
+                            }
+                        }
+                    }
                     if ($reviewedCover && (!array_key_exists('images',$manual) || !array_key_exists('primaryImage',$manual))) {
                         throw new DomainException('legacy_reviewed_media_unprotected');
                     }
                     $this->pdo->commit(); continue;
                 }
+                // initialProfile() omits dictionary IDs. Keep the original country
+                // as evidence even when only an edited gallery would be transferred.
+                $current = json_decode($target['content_json'],true,512,JSON_THROW_ON_ERROR);
+                self::checkSourceCountry($target, $current, $seed, $profile);
+                $manualPaths = array_keys($manual);
                 foreach (self::leaves($profile) as $field=>$value) {
                     if (in_array(explode('.',$field)[0],['id','catalog','revision','detailsAvailable','detailsFetchedAt'],true)) continue;
                     $reviewedMedia=$reviewedCover && in_array($field,['primaryImage','images'],true);
                     if ($reviewedMedia || !$originKnown || self::json($value)!==self::json(self::pathValue($imported,$field))) {
+                        // Only transferred fields can shadow an editor's path,
+                        // e.g. images after images.0 or a child of a manual block.
+                        foreach ($manualPaths as $path) {
+                            if (str_starts_with($path,$field.'.') || str_starts_with($field,$path.'.')) {
+                                throw new DomainException('conflicting_legacy_field:' . $path);
+                            }
+                        }
                         if (array_key_exists($field,$manual) && self::json($manual[$field])!==self::json($value)) {
                             throw new DomainException('conflicting_legacy_field:' . $field);
                         }
                         $manual[$field]=$value; $held[]=$field;
                     }
                 }
-                $content = self::merge($profile,json_decode($target['content_json'],true,512,JSON_THROW_ON_ERROR));
+                $content = self::merge($profile,$current);
                 $q=$this->pdo->prepare('INSERT INTO local_tv_legacy_links
                     (old_local_id,tv_id,snapshot_json,snapshot_sha256,migration_issues_json,migrated_at) VALUES (?,?,?,?,?,?)');
                 $q->execute([$oldId,$tvId,$snapshot,hash('sha256',$snapshot),self::json(['preservedFields'=>$held,'originKnown'=>$originKnown]),$now]);
@@ -609,7 +657,13 @@ final class LocalTvCatalogV1
                 continue;
             }
             // Unknown COMMIT or readback propagates; neither it nor an error UPDATE is retried.
-            $this->saveSource($id,$payload,$r['fetched_at']);
+            try {
+                $this->saveSource($id,$payload,$r['fetched_at']);
+            } catch (DomainException $e) {
+                if ($e->getMessage() !== 'source_country_conflict') throw $e;
+                $report['skipped'][(string)$id]=$e->getMessage();
+                continue;
+            }
             $report['filled']++; $report['retainedSource']++;
         }
         return $report+$this->counts();
@@ -667,7 +721,16 @@ final class LocalTvCatalogV1
                     if ($usingRetained) $report['retainedSource']++;
                     continue;
                 }
-                $result=$this->saveSource($id,$payload,$fetched);
+                try {
+                    $result=$this->saveSource($id,$payload,$fetched);
+                } catch (DomainException $e) {
+                    if ($e->getMessage()!=='source_country_conflict') throw $e;
+                    // Preserve the request count but reject this source like an
+                    // identity mismatch. Neither retry nor demote the saved hotel.
+                    if (!$usingRetained) $report['fetchedSource']--;
+                    $report['errors'][(string)$id]=$e->getMessage();
+                    continue;
+                }
                 $report['filled']++;
                 if ($usingRetained) $report['retainedSource']++;
                 if (!empty($result['sourceAbsent'])) $report['sourceAbsent'][(string)$id]=$result['sourceAbsent'];
