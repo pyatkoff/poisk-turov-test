@@ -1,0 +1,129 @@
+name: Install reviewed PRICE single card active roster 5731
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-single-active-roster-install-5731-20261229.yml']
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  install:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'f1e9df75d7272d060604fd8dc40411f374e00a11'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify the exact owner-approved merged source and CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=pyatkoff/poisk-turov-test
+          [[ "$(gh api "repos/$repo/commits/main" --jq .sha)" = 830e94a2c0e8b88f0a1f8ee8b86fb12f19336deb ]]
+          [[ "$(gh api "repos/$repo/pulls/5731" --jq '.merged|tostring')" = true ]]
+          [[ "$(gh api "repos/$repo/pulls/5731" --jq '.head.sha+" "+.merge_commit_sha')" = "01f3a8fece00e9c3cec85ca8a6edb92970a00473 830e94a2c0e8b88f0a1f8ee8b86fb12f19336deb" ]]
+          [[ "$(gh api "repos/$repo/contents/v2/data/hotel-offers-ready-single-v1.php?ref=830e94a2c0e8b88f0a1f8ee8b86fb12f19336deb" --jq .sha)" = 283f6c6a7bbd52b9902897cd86660ba4549c194f ]]
+          for run in 52425843865 52425843907 52425843967 52425843876; do
+            [[ "$(gh api "repos/$repo/actions/runs/$run" --jq '.head_sha+" "+.conclusion+" "+(.run_attempt|tostring)')" = "830e94a2c0e8b88f0a1f8ee8b86fb12f19336deb success 1" ]]
+          done
+          [[ "$(gh api "repos/$repo/actions/runs/52425625655" --jq '.head_sha+" "+.conclusion+" "+(.run_attempt|tostring)')" = "f1e9df75d7272d060604fd8dc40411f374e00a11 success 1" ]]
+      - name: Install only the reviewed single-card reader with rollback and public parity
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
+          <?php declare(strict_types=1);
+          // Exact owner-approved #5731 single-file release; no collection, feeds, posts or DB writes.
+          function n(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function pin(string $p,string $sha):array{clearstatcache(true,$p);n(realpath($p)===$p&&!is_link($p)&&is_file($p)&&hash_file('sha256',$p)===$sha,'file_pin');$st=stat($p);n(is_array($st)&&$st['uid']===1012&&$st['gid']===1012,'file_owner');return $st;}
+          function stage(string $root,string $bytes,string $sha,int $mode):string{
+           $p=tempnam($root,'.single-roster-stage-');n(is_string($p)&&dirname($p)===$root&&!is_link($p),'stage_path');
+           try{n(file_put_contents($p,$bytes)===strlen($bytes)&&chmod($p,$mode),'stage_bytes');$st=pin($p,$sha);n(($st['mode']&0777)===$mode,'stage_mode');exec('/usr/bin/php -l '.escapeshellarg($p).' 2>&1',$out,$rc);n($rc===0,'stage_lint');return $p;}catch(Throwable $e){if(is_file($p)&&!is_link($p))unlink($p);throw $e;}
+          }
+          function readApi(string $name,string $ids,int $limit,int $status=200):array{
+           $raw='';$h=curl_init('https://anytoour.ru/data/'.$name.'?ids='.rawurlencode($ids));n($h!==false,'curl_unavailable');
+           curl_setopt_array($h,[CURLOPT_RETURNTRANSFER=>false,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>4,CURLOPT_TIMEOUT=>8,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_WRITEFUNCTION=>static function($h,$buf)use(&$raw,$limit){if(strlen($raw)+strlen($buf)>$limit)return 0;$raw.=$buf;return strlen($buf);}]);
+           $ok=curl_exec($h);$code=curl_getinfo($h,CURLINFO_RESPONSE_CODE);curl_close($h);n($ok===true&&$code===$status,'public_status');$v=json_decode($raw,true,32,JSON_THROW_ON_ERROR);n(is_array($v),'public_json');return $v;
+          }
+          function mass():array{
+           $m=readApi('hotel-offers-ready-v2-read.php','telegram',4000000);
+           n(($m['ok']??null)===true&&($m['writes']??null)===0&&($m['supplierRequests']??null)===0&&($m['catalogueVersion']??null)==='hotel-1589-v1'&&count($m['items']??[])===1589&&preg_match('/\A[a-f0-9]{64}\z/D',(string)($m['readyGeneration']??''))===1,'mass_contract');
+           return $m;
+          }
+          function compareApi(array $m,array $roster):?array{
+           $items=[];foreach($m['items'] as $x){$id=$x['tourvisorHotelId']??0;n(is_int($id)&&$id>0&&!isset($items[$id]),'mass_identity');$items[$id]=$x;}
+           $fresh=[];$absence=null;foreach($roster['active'] as $id){$x=$items[$id]??null;n(is_array($x),'mass_missing');if(($x['state']??null)==='observed'&&count($x['offers']??[])===1&&strtotime($x['offers'][0]['expiresAt']??'')>time()+45){$fresh[]=$id;}elseif(($x['state']??null)==='no_fresh_observation'&&$x['offers']===[])$absence??=$id;}
+           n(count($fresh)>=2,'fresh_samples');$samples=['active_first'=>$fresh[0],'active_last'=>$fresh[count($fresh)-1],'archive_first'=>$roster['archived_routes'][0],'archive_last'=>$roster['archived_routes'][46]];if($absence!==null)$samples['active_absence']=$absence;
+           $out=[];foreach($samples as $group=>$id){
+            $s=readApi('hotel-offers-ready-single-read-v1.php',(string)$id,65536);if(($s['readyGeneration']??null)!==$m['readyGeneration'])return null;
+            n(($s['ok']??null)===true&&($s['catalogueVersion']??null)==='hotel-active-1348-v1'&&($s['writes']??null)===0&&($s['supplierRequests']??null)===0&&($s['scope']['tourvisorHotelIds']??null)===[$id]&&count($s['items']??[])===1&&($s['items'][0]['tourvisorHotelId']??null)===$id,'single_contract');
+            $a=$items[$id];$b=$s['items'][0];$archived=str_starts_with($group,'archive_');
+            if($archived){$expected=$a['state']==='observed'?'unread':$a['state'];n($b['state']===$expected&&$b['offers']===[],'archive_contract');}
+            else {if($a['state']==='observed'&&strtotime($a['offers'][0]['expiresAt'])<=time())return null;n($a['state']===$b['state']&&count($a['offers'])===count($b['offers']),'state_mismatch');if($a['offers']){$aa=$a['offers'][0];$bb=$b['offers'][0];n(($aa['ageSecondsAtExport']-$bb['ageSecondsAtExport'])===(strtotime($m['generatedAt'])-strtotime($s['generatedAt'])),'age_mismatch');unset($aa['ageSecondsAtExport'],$bb['ageSecondsAtExport']);n($aa===$bb,'offer_mismatch');}}
+            $out[$group]=['hotel'=>$id,'state'=>$b['state']];
+           }
+           return ['generation'=>$m['readyGeneration'],'samples'=>$out,'active'=>count($roster['active']),'archived_routes'=>count($roster['archived_routes'])];
+          }
+          function install(string $encoded):void{
+           n(PHP_SAPI==='cli'&&function_exists('posix_geteuid')&&posix_geteuid()===1012&&posix_getegid()===1012,'uid');
+           $base='/var/www/anytoour/data';$root=$base.'/hotel-price-minima-v2';$data=$base.'/www/anytoour.ru/data';
+           foreach([$root,$data] as $dir)n(realpath($dir)===$dir&&!is_link($dir)&&is_dir($dir),'directory');
+           $target=$data.'/hotel-offers-ready-single-v1.php';$beforeSha='6e796375a9509e3d00f3a6ae4c336dbbabdf9593c8b6518e4d88c0730b9340bb';$afterSha='12d1c0dc2c99551a0254d7fb72b91834a89b6772d113cf8de5f69b8c69f26203';
+           $stable=[$data.'/hotel-offers-ready-v2.php'=>'64fa8fb363bd6889741ed159e866027b3b1051bca302a08ed8e798e0b1e21506',
+            $data.'/hotel-offers-ready-single-read-v1.php'=>'43efe1bab85bbdcb4ebfb25ddf8c98cbe3c05b432205df2f162d19c24283fd39',
+            $data.'/hotel-offers-core-v1.php'=>'26db3ea3ba956265087877fdbd3595033dfdeea991908fc2002b491c8101a88e',
+            $data.'/db-v1.php'=>'c1c841d38c62845bc36e559183da17e0411c1c5bdd909517ffc02b5fbb1e2f13',
+            $data.'/hotel-offers-ready-v2-read.php'=>'97e898e3a27f3cd1fe6f0a360f912c03992d75013bb354ce74b15821b157a629',
+            $root.'/.installed.json'=>'8fe989b4ba9287b789bd5c2cc2d77c92a441e54f47501960b49f159d1ca29793',
+            $root.'/hotel-price-expiry-projector.php'=>'2153fb8df94fee7b3538192a926f377de98ce9fe4999d30e93fbcca924e546a4'];
+           $bytes=base64_decode($encoded,true);n(is_string($bytes)&&strlen($bytes)<32000&&hash('sha256',$bytes)===$afterSha,'candidate_bytes');
+           $oldStat=pin($target,$beforeSha);$mode=$oldStat['mode']&0777;n($mode===0644||$mode===0600,'original_mode');
+           foreach($stable as $p=>$sha)pin($p,$sha);mass(); // original public endpoint healthy before touching it
+           $lockPath=$root.'/.refresh.lock';$before=lstat($lockPath);n(is_array($before)&&realpath($lockPath)===$lockPath&&!is_link($lockPath)&&is_file($lockPath),'lock_identity');$lock=fopen($lockPath,'rb');n(is_resource($lock),'lock_open');
+           $staged=null;$oldBytes='';$changed=false;$held=false;$backup=$root.'/single-roster-backup-5731-20261229';
+           try{
+            $until=hrtime(true)+30000000000;while(!flock($lock,LOCK_EX|LOCK_NB)){n(hrtime(true)<$until,'refresh_busy');sleep(2);}$held=true;$locked=fstat($lock);n($locked['ino']===$before['ino']&&$locked['dev']===$before['dev'],'lock_changed');
+            $cur=pin($target,$beforeSha);n($cur['ino']===$oldStat['ino']&&$cur['dev']===$oldStat['dev'],'concurrent_change');foreach($stable as $p=>$sha)pin($p,$sha);
+            n(!file_exists($backup)&&!is_link($backup)&&mkdir($backup,0700),'backup_exists');
+            $oldBytes=file_get_contents($target);n(is_string($oldBytes)&&hash('sha256',$oldBytes)===$beforeSha,'backup_source');
+            $backupFile=$backup.'/hotel-offers-ready-single-v1.php';n(file_put_contents($backupFile,$oldBytes)===strlen($oldBytes)&&chmod($backupFile,0600),'backup_write');pin($backupFile,$beforeSha);
+            $staged=stage($root,$bytes,$afterSha,$mode);n(stat($staged)['dev']===$cur['dev'],'atomic_fs');
+            pin($target,$beforeSha);n(rename($staged,$target),'atomic_publish');$staged=null;$changed=true;pin($target,$afterSha);
+            require_once $target;$roster=hotel_ready_single_roster();n(count($roster['active'])===1301&&count($roster['archived_routes'])===47&&count(hotel_ready_single_owner_exclusions())===288,'installed_scope');
+            // Release the materializer lock before any network read; no writer or collector lock.
+            flock($lock,LOCK_UN);$held=false;
+            $out=compareApi(mass(),$roster);if($out===null)$out=compareApi(mass(),$roster);n($out!==null,'generation_changed_twice');
+            foreach(['all','0',(string)hotel_ready_single_exclusions()[0]] as $bad)n((readApi('hotel-offers-ready-single-read-v1.php',$bad,1024,400)['ok']??null)===false,'bad_scope_admitted');
+            pin($target,$afterSha);foreach($stable as $p=>$sha)pin($p,$sha);
+            echo 'PRICE_SINGLE_ROSTER_INSTALLED '.json_encode($out+['at'=>gmdate('c'),'file_sha256'=>$afterSha,'previous_sha256'=>$beforeSha,'other_files_unchanged'=>true,'db_writes'=>0,'supplier_calls'=>0,'post_writes'=>0,'feed_writes'=>0,'cron_unchanged'=>true],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";
+           }catch(Throwable $e){
+            if($changed){if(!$held){$until=hrtime(true)+30000000000;while(!flock($lock,LOCK_EX|LOCK_NB)){n(hrtime(true)<$until,'rollback_refresh_busy');sleep(2);}$held=true;}
+             pin($target,$afterSha);pin($backup.'/hotel-offers-ready-single-v1.php',$beforeSha);
+             $rollback=stage($root,$oldBytes,$beforeSha,$mode);n(rename($rollback,$target),'rollback_publish');pin($target,$beforeSha);fwrite(STDERR,"PRICE_SINGLE_ROSTER_ROLLED_BACK\n");}
+            throw $e;
+           }finally{if(is_string($staged)&&is_file($staged)&&!is_link($staged))unlink($staged);if($held)flock($lock,LOCK_UN);fclose($lock);}
+          }
+          try{install('PD9waHAKZGVjbGFyZShzdHJpY3RfdHlwZXM9MSk7Ci8qKiBTaW5nbGUtY2FyZCByZWFkIG9mIHRoZSBleGlzdGluZyBpbW11dGFibGUgUkVBRFkgZ2VuZXJhdGlvbi4gQWN0aXZlIGNvbW1lcmNpYWwKICogc2NvcGUgaXMgMTMwMSBob3RlbHM7IDQ3IG5ld2x5IGFyY2hpdmVkIGNhcmRzIHJldGFpbiB0aGUgbGVnYWN5IHJvdXRlIG9ubHkuIE5vIHJhbmtpbmcsCiAqIHByb3ZpZGVyIHNlYXJjaCwgd3JpdGVzLCBwdWJsaWMtZmVlZCBvciBwdWJsaXNoZXIgZGVwZW5kZW5jeS4gTWFzcyByZWFkZXJzCiAqIHJldGFpbiB0aGVpciBmdWxsLWdlbmVyYXRpb24gcGF5bG9hZCB2ZXJpZmljYXRpb24gdW5jaGFuZ2VkLiAqLwpyZXF1aXJlX29uY2UgX19ESVJfXy4nL2hvdGVsLW9mZmVycy1jb3JlLXYxLnBocCc7CnJlcXVpcmVfb25jZSBfX0RJUl9fLicvaG90ZWwtb2ZmZXJzLXJlYWR5LXYyLnBocCc7CgpmdW5jdGlvbiBob3RlbF9yZWFkeV9zaW5nbGVfZXhjbHVzaW9ucygpOmFycmF5ewogICAgJGlkcz1bMjY5LDMwMiwzMzAsNTQxLDU0OCw1NjAsNjIyLDY3MSw3MzEsNzgzLDc5Niw3OTcsOTY4LDE2NzIsMTk5OCwyMDI2LDIwNDUsMjA2MSwyMDc3LDI0MTMsMjQ3OCwyNjkzLDI3MjEsMjgyMiwyOTY4LDI5ODAsMjk4MSwyOTg2LDI5OTAsMzAwNiwzMDE4LDMwMjEsMzAyMiwzMDI3LDMwMzQsMzcyNiwzNzM3LDQyNjIsNDI3Miw0MjgzLDQzMzksNDQwMyw3NDQ5LDc0NTgsNzQ3MCw3ODU2LDc4NzEsNzg4OSw3OTM1LDgwMTcsODAxOSw4MDIwLDgwMzMsODA5NCw4MTA1LDgxNjksOTM5NSw5NDAxLDExNDAxLDEyMTE3LDEyMTQxLDEyMjAxLDEzOTM1LDE1Nzk5LDE1ODUyLDE1ODU3LDE1ODU5LDE1ODYyLDE3NjgzLDIwOTYzLDIyNzE4LDIyNzg1LDIyNzg5LDIzMjUzLDIzMjY0LDIzNzIzLDIzNzM4LDIzNzU1LDIzNzU2LDIzNzYwLDI0OTI1LDI4NTA1LDI4NjYyLDMyMjEzLDMyMjI2LDMyNDEyLDMzMzA2LDM1MDM2LDM2NDQ5LDM3MTcyLDM3NDcwLDM4NjQwLDQwODYwLDQwODgwLDQwODk1LDQwODk3LDQwOTA4LDQwOTEzLDQxNDk0LDQyNTM0LDQyNTUyLDQzNzQzLDQ0NDIwLDQ0OTg0LDQ1MjMyLDQ1Mjg3LDQ1NTQ0LDQ1NzMzLDQ2NTY5LDQ3MTg1LDQ3MjEzLDQ3NDYwLDQ3NDYxLDQ5MTc2LDQ5MjUxLDQ5Mjg3LDUwNTMzLDUwNTQ2LDUwNjUyLDUxOTMxLDUyMTAyLDUyMjU2LDUzNzA2LDU0NzA5LDU1NTUwLDU1NTY5LDU1NTcwLDU2NDcxLDU3MzI2LDU3MzMyLDU3NDY2LDU3NjMxLDU4NTM4LDU4Njc2LDYwMTMyLDYwMTYzLDYwNTg5LDYwNzg3LDYwNzg4LDYxNjAyLDYxNjE1LDYxNjMzLDYyNTAzLDYyNTA1LDYyODE2LDYyODE5LDYzNjg5LDYzOTAxLDY0NTI4LDY0NTU1LDY0NjI0LDY0NjMyLDY0Nzc1LDY1MjUxLDY2MzcxLDY2Mzc1LDY2NDUwLDY2NjExLDY2NjY2LDY3MDQ4LDY4MTk0LDY4NjYzLDY5NDQ0LDcwMDUwLDcwNTcyLDcwNzc4LDcxMjU2LDcyOTEwLDc0MDE5LDc0MTEwLDc0MTE0LDc0MTIyLDc0MTIzLDc0MjM5LDc0NTA5LDc1NjU4LDc1ODAwLDc2MjA4LDc3ODEwLDc4NDU2LDc4ODM0LDc5OTc0LDgwMDU3LDgwMDc0LDgwNjU2LDgwNzQ4LDgwNzU3LDgwODU2LDgxNDQ5LDgyNDIyLDgyNTQ1LDgyNjMxLDgyNjc2LDgzMDU5LDk3MDAxLDk5MzE5LDk5NjA4LDEwMDg5MywxMDIwMzEsMTAyMTkxLDEwMjMyMSwxMDI1MjcsMTAyNzc0LDEwMzAyMSwxMDMxMjQsMTAzMjcyLDEwMzI3MywxMDMzOTYsMTAzNzQ1LDEwNDAzNSwxMDQwNDgsMTA0NjI2LDEwODAzOSwxMDkxNDksMTA5ODg5LDExMDk0MCwxMTE0ODgsMTExNDg5LDExMjEwOSwxMTIzNjUsMTEyNzcyLDExMzA5NiwxMTM1NTMsMTE1ODEyLDExNTkwNSwxMTY0NTEsMTE2NzY0LDExNjg5MywxMjE2OTksMTI1Nzg3LDEyNjAxMywxMjYxMDEsMTI2MzI5LDEyNzAwOSwxMjc5ODgsMTI4ODMwLDEyOTUxMCwxMzA3NzQsMTMxODg0LDEzMjMxNSwxNTg0MTddOwogICAgaG90ZWxfcmVhZHlfbmVlZChjb3VudCgkaWRzKT09PTI0MSYmY291bnQoYXJyYXlfdW5pcXVlKCRpZHMpKT09PTI0MQogICAgICAgICYmaGFzaCgnc2hhMjU2Jyxqc29uX2VuY29kZSgkaWRzLEpTT05fVEhST1dfT05fRVJST1IpKT09PSc0MmJmYWI2NjdhM2M3NzY0NGZjM2U5NGFiZWEyNTNlN2I4MzM1YTJhN2Y1M2RkNGNjYjY2NmMwZjg2ZWM0ZjcwJywnYWN0aXZlX3Njb3BlJyk7CiAgICByZXR1cm4gJGlkczsKfQovKiogSW1tdXRhYmxlIG93bmVyLWFwcHJvdmVkIGRlbHRhOyBzYW1lIHNvcnRlZCAyODgtSUQgZGlnZXN0IGFzIGNvbGxlY3RvciBhbmQgZmVlZC4gKi8KZnVuY3Rpb24gaG90ZWxfcmVhZHlfc2luZ2xlX293bmVyX2V4Y2x1c2lvbnMoKTphcnJheXsKICAgICRsZWdhY3k9aG90ZWxfcmVhZHlfc2luZ2xlX2V4Y2x1c2lvbnMoKTsKICAgICRkZWx0YT1bMzQyLDczOCwxMDI4LDEyNTgsMTQ2NSwxNTU0LDI5NDgsMjk4NCw0MzY5LDc4OTgsOTIyOCwxMjE3MCwxMzg0MSwxNjk0MywyMjc3MSwyMzcyMSwyNzY0NywzMzMxMSwzNzE2NSw0MjUwOSw0MzUzNyw0NDQ0Miw0NzQ2Niw2NTI0OSw2NjU1OCw2NjU2MSw2OTEzMCw3NjEyMSw3NjEyNSw4MjEwNiwxMDMxMzAsMTAzMjIyLDEwMzczMywxMDgzNzIsMTA5ODQ5LDExMDU1NSwxMTE0MTQsMTEyNzUxLDExMzI5MiwxMTM3ODgsMTE2NzU3LDExODcxMywxMjU1NTAsMTI2MTAyLDEyNjc1NiwxMjgxNTYsMTQzNzkwXTsKICAgICRpZHM9YXJyYXlfdmFsdWVzKGFycmF5X3VuaXF1ZShhcnJheV9tZXJnZSgkbGVnYWN5LCRkZWx0YSkpKTtzb3J0KCRpZHMsU09SVF9OVU1FUklDKTsKICAgIGhvdGVsX3JlYWR5X25lZWQoY291bnQoJGRlbHRhKT09PTQ3JiYhYXJyYXlfaW50ZXJzZWN0KCRsZWdhY3ksJGRlbHRhKSYmY291bnQoJGlkcyk9PT0yODgKICAgICAgICAmJmhhc2goJ3NoYTI1NicsanNvbl9lbmNvZGUoJGlkcyxKU09OX1RIUk9XX09OX0VSUk9SKSk9PT0nMzVkMDJkMjZjNGJhYWZhNDA0ZDgwYWQ3YTBlMjFkZjM2MzgyM2RlNDNmNzNkZDA0MWMxYTQ5NGVkMDAwYTUxNicsJ293bmVyX3Njb3BlJyk7CiAgICByZXR1cm4gJGlkczsKfQpmdW5jdGlvbiBob3RlbF9yZWFkeV9zaW5nbGVfcm9zdGVyKCk6YXJyYXl7CiAgICBzdGF0aWMgJHJlc3VsdD1udWxsOwogICAgaWYoJHJlc3VsdCE9PW51bGwpcmV0dXJuICRyZXN1bHQ7CiAgICAkYWxsPWhvdGVsX29mZmVyc190ZWxlZ3JhbV9jYXRhbG9ndWUoaG90ZWxfb2ZmZXJzX2NhdGFsb2d1ZSgpKTsKICAgICRleGNsdWRlPWhvdGVsX3JlYWR5X3NpbmdsZV9vd25lcl9leGNsdXNpb25zKCk7CiAgICBob3RlbF9yZWFkeV9uZWVkKGNvdW50KCRhbGwpPT09MTU4OSYmIWFycmF5X2RpZmYoJGV4Y2x1ZGUsJGFsbCksJ2FyY2hpdmVfcm9zdGVyJyk7CiAgICAkbGVnYWN5Um91dGVzPWFycmF5X3ZhbHVlcyhhcnJheV9kaWZmKCRhbGwsaG90ZWxfcmVhZHlfc2luZ2xlX2V4Y2x1c2lvbnMoKSkpOwogICAgJGFjdGl2ZT1hcnJheV92YWx1ZXMoYXJyYXlfZGlmZigkYWxsLCRleGNsdWRlKSk7CiAgICAkYXJjaGl2ZWRSb3V0ZXM9YXJyYXlfdmFsdWVzKGFycmF5X2RpZmYoJGxlZ2FjeVJvdXRlcywkYWN0aXZlKSk7CiAgICBob3RlbF9yZWFkeV9uZWVkKGNvdW50KCRhY3RpdmUpPT09MTMwMSYmY291bnQoJGxlZ2FjeVJvdXRlcyk9PT0xMzQ4JiZjb3VudCgkYXJjaGl2ZWRSb3V0ZXMpPT09NDcsJ2FjdGl2ZV9yb3N0ZXInKTsKICAgIHJldHVybiAkcmVzdWx0PVsnYXJjaGl2ZSc9PiRhbGwsJ2FjdGl2ZSc9PiRhY3RpdmUsJ2xlZ2FjeV9yb3V0ZXMnPT4kbGVnYWN5Um91dGVzLCdhcmNoaXZlZF9yb3V0ZXMnPT4kYXJjaGl2ZWRSb3V0ZXNdOwp9CmZ1bmN0aW9uIGhvdGVsX3JlYWR5X3NpbmdsZV9yZXF1ZXN0KGFycmF5ICRxdWVyeSk6aW50ewogICAgaWYoYXJyYXlfa2V5cygkcXVlcnkpIT09WydpZHMnXXx8IWlzX3N0cmluZygkcXVlcnlbJ2lkcyddKXx8IXByZWdfbWF0Y2goJy9cQVsxLTldWzAtOV17MCw4fVx6L0QnLCRxdWVyeVsnaWRzJ10pKQogICAgICAgIHRocm93IG5ldyBJbnZhbGlkQXJndW1lbnRFeGNlcHRpb24oJ3Njb3BlJyk7CiAgICAkaWQ9KGludCkkcXVlcnlbJ2lkcyddOwogICAgaWYoIWluX2FycmF5KCRpZCxob3RlbF9yZWFkeV9zaW5nbGVfcm9zdGVyKClbJ2xlZ2FjeV9yb3V0ZXMnXSx0cnVlKSl0aHJvdyBuZXcgSW52YWxpZEFyZ3VtZW50RXhjZXB0aW9uKCdzY29wZScpOwogICAgcmV0dXJuICRpZDsKfQpmdW5jdGlvbiBob3RlbF9yZWFkeV9zaW5nbGVfaGVhZChhcnJheSAkaGVhZCxhcnJheSAkYXJjaGl2ZSxpbnQgJG5vdyk6dm9pZHsKICAgICRnZW5lcmF0aW9uPSRoZWFkWydnZW5lcmF0aW9uX3NoYTI1NiddPz9udWxsOyRlcG9jaD0oaW50KSgkaGVhZFsnc291cmNlX2Vwb2NoJ10/PzApOwogICAgaG90ZWxfcmVhZHlfbmVlZCgoJGhlYWRbJ3N0YXRlJ10/P251bGwpPT09J3JlYWR5JyYmaXNfc3RyaW5nKCRnZW5lcmF0aW9uKSYmcHJlZ19tYXRjaCgnL1xBW2EtZjAtOV17NjR9XHovRCcsJGdlbmVyYXRpb24pPT09MQogICAgICAgICYmKGludCkoJGhlYWRbJ2V4cGVjdGVkX2hvdGVscyddPz8wKT09PTE1ODkmJmNvdW50KCRhcmNoaXZlKT09PTE1ODkmJiRlcG9jaDw9JG5vdyYmJGVwb2NoPiRub3ctOTAwCiAgICAgICAgJiZpc19zdHJpbmcoJGhlYWRbJ3BheWxvYWRfc2hhMjU2J10/P251bGwpJiZwcmVnX21hdGNoKCcvXEFbYS1mMC05XXs2NH1cei9EJywkaGVhZFsncGF5bG9hZF9zaGEyNTYnXSk9PT0xCiAgICAgICAgJiZoYXNoX2VxdWFscyhoYXNoKCdzaGEyNTYnLGpzb25fZW5jb2RlKCRhcmNoaXZlLEpTT05fVEhST1dfT05fRVJST1IpKSwoc3RyaW5nKSgkaGVhZFsncm9zdGVyX3NoYTI1NiddPz8nJykpLCdzaW5nbGVfaGVhZCcpOwp9CmZ1bmN0aW9uIGhvdGVsX3JlYWR5X3NpbmdsZV9yb3coUERPICRkYixhcnJheSAkaGVhZCxpbnQgJGlkKTphcnJheXsKICAgICRxPSRkYi0+cHJlcGFyZSgnU0VMRUNUIHRvdXJ2aXNvcl9ob3RlbF9pZCxzdGF0ZSxvYnNlcnZhdGlvbl9pZCxyZWNvcmRfaWQscHJpY2Usc25hcHNob3RfanNvbiBGUk9NIGhvdGVsX3ByaWNlX21pbmltYV9pdGVtc192MiBXSEVSRSBnZW5lcmF0aW9uX3NoYTI1Nj0/IEFORCB0b3Vydmlzb3JfaG90ZWxfaWQ9PyBMSU1JVCAyJyk7CiAgICAkcS0+ZXhlY3V0ZShbJGhlYWRbJ2dlbmVyYXRpb25fc2hhMjU2J10sJGlkXSk7JHJvd3M9JHEtPmZldGNoQWxsKFBETzo6RkVUQ0hfQVNTT0MpOwogICAgaG90ZWxfcmVhZHlfbmVlZChjb3VudCgkcm93cyk9PT0xJiYoaW50KSRyb3dzWzBdWyd0b3Vydmlzb3JfaG90ZWxfaWQnXT09PSRpZCwnc2luZ2xlX3JvdycpOwogICAgJHI9JHJvd3NbMF07JHN0YXRlPSRyWydzdGF0ZSddOwogICAgaWYoaW5fYXJyYXkoJHN0YXRlLFsndW5yZWFkJywnbm9fZnJlc2hfb2JzZXJ2YXRpb24nXSx0cnVlKSl7CiAgICAgICAgaG90ZWxfcmVhZHlfbmVlZCgkclsnb2JzZXJ2YXRpb25faWQnXT09PW51bGwmJiRyWydyZWNvcmRfaWQnXT09PW51bGwmJiRyWydwcmljZSddPT09bnVsbCYmJHJbJ3NuYXBzaG90X2pzb24nXT09PW51bGwsJ3NpbmdsZV9hYnNlbmNlJyk7CiAgICAgICAgcmV0dXJuIFskc3RhdGUsbnVsbCxudWxsLG51bGwsbnVsbF07CiAgICB9CiAgICBob3RlbF9yZWFkeV9uZWVkKCRzdGF0ZT09PSdvZmZlcicmJmlzX251bWVyaWMoJHJbJ29ic2VydmF0aW9uX2lkJ10pJiYoaW50KSRyWydvYnNlcnZhdGlvbl9pZCddPjAKICAgICAgICAmJihpbnQpJHJbJ29ic2VydmF0aW9uX2lkJ108PShpbnQpJGhlYWRbJ3NvdXJjZV9oaWdoX3dhdGVyJ10mJmlzX3N0cmluZygkclsncmVjb3JkX2lkJ10pJiZwcmVnX21hdGNoKCcvXEFbYS1mMC05XXs2NH1cei9EJywkclsncmVjb3JkX2lkJ10pPT09MQogICAgICAgICYmaXNfbnVtZXJpYygkclsncHJpY2UnXSkmJmlzX3N0cmluZygkclsnc25hcHNob3RfanNvbiddKSwnc2luZ2xlX21pbmltdW0nKTsKICAgIHJldHVybiBbJ29mZmVyJywoc3RyaW5nKSRyWydvYnNlcnZhdGlvbl9pZCddLCRyWydyZWNvcmRfaWQnXSxudW1iZXJfZm9ybWF0KChmbG9hdCkkclsncHJpY2UnXSwyLCcuJywnJyksJHJbJ3NuYXBzaG90X2pzb24nXV07Cn0KZnVuY3Rpb24gaG90ZWxfcmVhZHlfc2luZ2xlX3Byb2plY3Rpb24oaW50ICRpZCxhcnJheSAkaGVhZCxhcnJheSAkcm93LGludCAkbm93KTphcnJheXsKICAgICRyb3N0ZXI9aG90ZWxfcmVhZHlfc2luZ2xlX3Jvc3RlcigpOwogICAgaG90ZWxfcmVhZHlfbmVlZChpbl9hcnJheSgkaWQsJHJvc3RlclsnbGVnYWN5X3JvdXRlcyddLHRydWUpLCdzaW5nbGVfc2NvcGUnKTsKICAgIGhvdGVsX3JlYWR5X3NpbmdsZV9oZWFkKCRoZWFkLCRyb3N0ZXJbJ2FyY2hpdmUnXSwkbm93KTsKICAgIC8vIFJldXNlIHRoZSBzYW1lIG9mZmVyIGlkZW50aXR5IGFuZCBleHBpcnkgY2hlY2tlciBhcyB0aGUgbWFzcyBmZWVkcy4gVGhpcwogICAgLy8gdmVyaWZpZXMgdGhlIHNlbGVjdGVkIHJvdywgbm90IHRoZSBhZ2dyZWdhdGUgcGF5bG9hZCBvZiBhbGwgb3RoZXIgcm93cy4KICAgICRzY29wZT1ob3RlbF9vZmZlcnNfc2NvcGUoJG5vdyxbJGlkXSk7JHA9aG90ZWxfcmVhZHlfaXRlbXMoWyRpZF0sWyRpZD0+JHJvd10sJHNjb3BlLCRub3csJGhlYWQpOwogICAgLy8gQXJjaGl2ZWQgcm91dGVzIHJlbWFpbiBhZGRyZXNzYWJsZS4gVmFsaWRhdGUgdGhlIHJvdyBmaXJzdDsgcHJlc2VydmUgdHJ1ZQogICAgLy8gYWJzZW5jZS91bmtub3duLCBidXQgbmV2ZXIgZXhwb3NlIGEgbmV3bHkgb2JzZXJ2ZWQgY29tbWVyY2lhbCBwcmljZSBmb3IgYW4KICAgIC8vIG93bmVyLWV4Y2x1ZGVkIGhvdGVsLiBVbmtub3duIGlzIG5vdCBhIGNsYWltIHRoYXQgdGhlIG1hcmtldCBoYXMgbm8gdG91cnMuCiAgICBpZihpbl9hcnJheSgkaWQsJHJvc3RlclsnYXJjaGl2ZWRfcm91dGVzJ10sdHJ1ZSkmJiRwWydpdGVtcyddWzBdWydzdGF0ZSddPT09J29ic2VydmVkJykKICAgICAgICAkcD1ob3RlbF9yZWFkeV9pdGVtcyhbJGlkXSxbJGlkPT5bJ3VucmVhZCcsbnVsbCxudWxsLG51bGwsbnVsbF1dLCRzY29wZSwkbm93LCRoZWFkKTsKICAgIC8vIGNhdGFsb2d1ZVZlcnNpb24gaXMgYSBsZWdhY3kgY2xpZW50IHdpcmUgZGlzY3JpbWluYXRvciwgTk9UIGFjdGl2ZSBjb3VudC4KICAgIHJldHVybiBbJ29rJz0+dHJ1ZSwnZm9ybWF0Jz0+J2FueXRvdXItaG90ZWwtbW9uaXRvci1wcmljZXMtdjEnLCdnZW5lcmF0ZWRBdCc9PmdtZGF0ZSgnWS1tLWRcVEg6aTpzXFonLCRub3cpLAogICAgICAgICdzY29wZSc9PiRzY29wZSwnaWRlbnRpdHlOYW1lc3BhY2UnPT4ndG91cnZpc29yJywnc291cmNlJz0+J3NjaGVkdWxlZF9tb25pdG9yJywnb2JzZXJ2YXRpb25XaW5kb3dIb3Vycyc9PjM2LAogICAgICAgICd0aW1lQmFzaXMnPT4nZGF0YWJhc2UtcmVsYXRpdmU7IHN0b3JlZCBvYnNlcnZhdGlvbiB0aW1lem9uZSBpcyBub3QgYXNzZXJ0ZWQnLCdzdXBwbGllclJlcXVlc3RzJz0+MCwnd3JpdGVzJz0+MCwKICAgICAgICAnaXRlbXMnPT4kcFsnaXRlbXMnXSwnbWlzc2luZ1NlbWFudGljcyc9Pid1bmtub3duX25vdF9ub190b3VycycsJ2F1dG9tYXRpY0Rpc3BhdGNoJz0+ZmFsc2UsCiAgICAgICAgJ2NhdGFsb2d1ZVZlcnNpb24nPT4naG90ZWwtYWN0aXZlLTEzNDgtdjEnLCdyZXZpc2lvbic9PiRwWydyZXZpc2lvbiddLCdyZWFkeUdlbmVyYXRpb24nPT4kaGVhZFsnZ2VuZXJhdGlvbl9zaGEyNTYnXSwndW5yZWFkSWRzJz0+JHBbJ3VucmVhZElkcyddXTsKfQpmdW5jdGlvbiBob3RlbF9yZWFkeV9zaW5nbGVfZGIoUERPICRkYixpbnQgJGlkLGludCAkbm93KTphcnJheXsKICAgIGhvdGVsX3JlYWR5X2xvYWRfZXhwaXJ5X3Byb2plY3RvcigpOyRyb3N0ZXI9aG90ZWxfcmVhZHlfc2luZ2xlX3Jvc3RlcigpO2hvdGVsX3JlYWR5X25lZWQoaW5fYXJyYXkoJGlkLCRyb3N0ZXJbJ2xlZ2FjeV9yb3V0ZXMnXSx0cnVlKSwnc2luZ2xlX3Njb3BlJyk7CiAgICAvLyBSZWFkIHRoZSBjb21taXR0ZWQgaGVhZCBleGFjdGx5IG9uY2UgdGhlbiBvbmUgaW5kZXhlZCBpdGVtIG9mIHRoYXQgaW1tdXRhYmxlIGdlbmVyYXRpb24uCiAgICAkaGVhZD0kZGItPnF1ZXJ5KCdTRUxFQ1Qgdi5nZW5lcmF0aW9uX3NoYTI1Nix2LnNvdXJjZV9lcG9jaCx2LnNvdXJjZV9oaWdoX3dhdGVyLHYucm9zdGVyX3NoYTI1Nix2LnBheWxvYWRfc2hhMjU2LHYuZXhwZWN0ZWRfaG90ZWxzLHYuc3RhdGUgRlJPTSBob3RlbF9wcmljZV9taW5pbWFfdmVyc2lvbnNfdjIgdiBKT0lOIGhvdGVsX3ByaWNlX21pbmltYV9oZWFkX3YyIGggT04gaC5nZW5lcmF0aW9uX3NoYTI1Nj12LmdlbmVyYXRpb25fc2hhMjU2IFdIRVJFIGguc2luZ2xldG9uPTEnKS0+ZmV0Y2goUERPOjpGRVRDSF9BU1NPQyk7CiAgICBob3RlbF9yZWFkeV9uZWVkKGlzX2FycmF5KCRoZWFkKSwndW5hdmFpbGFibGUnKTtob3RlbF9yZWFkeV9zaW5nbGVfaGVhZCgkaGVhZCwkcm9zdGVyWydhcmNoaXZlJ10sJG5vdyk7CiAgICByZXR1cm4gaG90ZWxfcmVhZHlfc2luZ2xlX3Byb2plY3Rpb24oJGlkLCRoZWFkLGhvdGVsX3JlYWR5X3NpbmdsZV9yb3coJGRiLCRoZWFkLCRpZCksJG5vdyk7Cn0K');}catch(Throwable $e){fwrite(STDERR,'PRICE_SINGLE_ROSTER_RELEASE_REFUSED '.(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          PHP
