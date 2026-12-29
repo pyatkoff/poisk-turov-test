@@ -361,8 +361,8 @@ esac
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = 'e5648ec4c4c28a732eeacae4fb47a3c7f1c63d976bdf3ecad062d25daadd3c21'
-        self.assertEqual(source.count('ref: 847e270dce1ad944b96bc26b1a1e6a37b75f5174'), 2)
+        expected = 'abc644231cb8994739596c25e1396342d66a02b09fb2c3b01e727e5a36d5c2d0'
+        self.assertEqual(source.count('ref: 0bd9f74ddbed0898f64098d97ff06a447b0a936e'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -451,7 +451,7 @@ esac
             'c9e591ecc44c5c4bc8240e674c55692766eb20c9fdf463d61d0c587e95d54d10',
             '37368747aa1a79e20d25038a71d89493ba605bcce9a33833ac7c54af26f7d9d0',
             '53a2130629b1d58b3ecf7d942e326ae23980dfb95951f6f31d47d93d4d2c3447',
-            'e5648ec4c4c28a732eeacae4fb47a3c7f1c63d976bdf3ecad062d25daadd3c21',
+            'abc644231cb8994739596c25e1396342d66a02b09fb2c3b01e727e5a36d5c2d0',
             'd60ea6c0a675be91a60d596bde5dcf3b83a3374d9ec5e07bcfb56ef8bf57cbc5',
             '8bbc181322a61cf4760794b2c7b0ff9f25293f83552951d128a46bf8bca29226',
             '5d0ad7446867ec65d0a6dd3d631221f4e61b8c7bd8c3be822d3d6f16b58a39dd',
@@ -1443,7 +1443,7 @@ class NativeWindowRouting(unittest.TestCase):
 
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = 'e5648ec4c4c28a732eeacae4fb47a3c7f1c63d976bdf3ecad062d25daadd3c21'
+    bundle = 'abc644231cb8994739596c25e1396342d66a02b09fb2c3b01e727e5a36d5c2d0'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -2569,8 +2569,8 @@ ssh() {
         self.assertIn(adaptive_pin, source)
         verify(False, recipe=source.replace(adaptive_pin, '0' * 64))
         verify(False, recipe=source.replace('offset < 2700', 'offset < 3600'))
-        verify(False, recipe=source.replace('e5648ec4c4c28a732eeacae4fb47a3c7f1c63d976bdf3ecad062d25daadd3c21', '0' * 64))
-        source = source.replace("'e5648ec4c4c28a732eeacae4fb47a3c7f1c63d976bdf3ecad062d25daadd3c21',", '')
+        verify(False, recipe=source.replace('abc644231cb8994739596c25e1396342d66a02b09fb2c3b01e727e5a36d5c2d0', '0' * 64))
+        source = source.replace("'abc644231cb8994739596c25e1396342d66a02b09fb2c3b01e727e5a36d5c2d0',", '')
         source_lines = source.splitlines(keepends=True)
         self.assertEqual(source_lines[240], "          'state'=>$collection['state'],'exit'=>$collection['exit'],'duration_seconds'=>$finish-$start,'original_sha256'=>$collectionHash,\n")
         source_lines[240] = "                          'state'=>$collection['state'],'exit'=>$collection['exit'],'duration_seconds'=>$finish-$start,'original_sha256'=>$collectionHash,\n"
