@@ -26,6 +26,17 @@ BUNDLE_FILES=(*SOURCE_HASHES,*CONTROL_FILES)
 def need(value,reason):
     if not value:raise ValueError(reason)
 
+COVER3 = 'int-andromeda-local-cover3-native-20261229-v1'
+
+
+def cover3():
+    spec = importlib.util.spec_from_file_location('int_server_executor_local_cover3',
+        Path(__file__).with_name('int_server_executor_local_cover3.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def tv19():
     spec = importlib.util.spec_from_file_location('int_server_executor_local_tv19',
         Path(__file__).with_name('int_server_executor_local_tv19.py'))
@@ -44,6 +55,8 @@ def register_parser(core):
     def parse(body):
         if not body.startswith(core.PREFIX):return original(body)
         p=body[len(core.PREFIX):].split()
+        if COVER3 in p:
+            return cover3().parse(core,body)
         if FIXED_FILLS.intersection(p):
             return tv19().parse(core,body)
         if len(p)<2 or p[1]!=MODE:return original(body)
@@ -138,6 +151,8 @@ REMOTE_DISPATCH=r'''    if mode=='local-tv-content-v1':
 '''
 
 def activate(core,command):
+    if command.get('operation_id') == COVER3:
+        return cover3().activate(core,command)
     if command.get('operation_id') in FIXED_FILLS:
         return tv19().activate(core,command)
     if command.get('mode')!=MODE:return
