@@ -349,6 +349,33 @@ class BootstrapDeliveryTest(unittest.TestCase):
 
 
 class BootstrapScopeTest(unittest.TestCase):
+    def test_scheduled_hotel_media_delivery_never_runs_schema_on_push(self):
+        paths = {
+            '.github/workflows/collect-anytour-tours.yml',
+            '.github/workflows/collect-hotel-details.yml',
+            'scripts/deploy/anytour_data_bootstrap_scope.py',
+            'scripts/deploy/switch_hotel_coverage.php',
+            'tests/anytour_data_bootstrap_delivery_test.py',
+            'tests/hotel_coverage_release_test.py',
+            'tests/local_tv_capture_workflow_test.py',
+            'tests/monitor_price_hook_workflow_test.py',
+            'v2/data/migrate-hotel-media-v1.php',
+        }
+        self.assertEqual(scope.choose_scope('push', sorted(paths)), {
+            'mode': 'validate-only', 'reason': 'scheduled_hotel_media_delivery',
+            'changed_paths': 9, 'deleted_paths': 0,
+        })
+        for path in paths:
+            with self.subTest(missing=path), self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push', sorted(paths - {path}))
+            with self.subTest(deleted=path), self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push', sorted(paths), [path])
+        for mixed in (['v2/data/migrate-hotel-media-v1.php'],
+                      sorted(paths | {'v2/data/schema-v1.sql'}),
+                      sorted(paths | {'v2/data/db-v1.php'})):
+            with self.assertRaisesRegex(scope.ScopeError, 'mixed_hotel_media_delivery'):
+                scope.choose_scope('push', mixed)
+
     def test_price_delivery_checks_receipt_and_sends_only_the_pair(self):
         block = copy_step(ROOT / '.github/workflows/bootstrap-anytour-data.yml')
         with tempfile.TemporaryDirectory() as work:
