@@ -242,6 +242,78 @@ class Tv19Content(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'parent_scope'):
                     v.tv8_parent(root,save(bad))
 
+    def test_cover3_dispatch_and_sealed_transport(self):
+        v, c = m.cover3(), self.c
+        with mock.patch.dict(os.environ, {'INT_OWNER_COMMAND':v.BODY}):
+            refs = {'/git/ref/heads/main': self.env['GITHUB_SHA'],
+                    '/git/ref/heads/'+c.LOCAL_PROFILE_SOURCE: v.SOURCE}
+            with mock.patch.object(c,'api_get',side_effect=lambda path,token: {'object':{'sha':refs[path]}}):
+                self.assertEqual(c.checked_event('token',{},self.env['GITHUB_SHA']), v.COMMAND)
+                refs['/git/ref/heads/'+c.LOCAL_PROFILE_SOURCE]='c'*40
+                with self.assertRaises(ValueError):
+                    c.checked_event('token',{},self.env['GITHUB_SHA'])
+            for k in ('GITHUB_ACTOR','GITHUB_TRIGGERING_ACTOR','GITHUB_RUN_ATTEMPT','GITHUB_REF',
+                      'GITHUB_WORKFLOW_REF','GITHUB_EVENT_NAME','INT_OWNER_COMMAND'):
+                with mock.patch.dict(os.environ,{k:'2'}),self.assertRaises(ValueError):
+                    c.parse_command(v.BODY)
+            for patch in (dict(provider_http_calls=4),dict(mapping_writes=False),dict(ids=[151010])):
+                with self.assertRaises(ValueError):
+                    m.activate(c,dict(v.COMMAND,**patch))
+            self.source = SOURCE
+            self.transport_preflight(v.BODY,v.COMMAND,'cover3')
+
+    def test_cover3_receipt_fails_closed(self):
+        import copy
+        v, control = m.cover3(), self.env['GITHUB_SHA']
+        runtime = {name: '4'*64 for name in ('price-observer-v1.php','local-tv-catalog-v1.php','migrate-hotel-media-v1.php')}
+        data = dict(operation=v.OPERATION, source=v.SOURCE, control=control, database=v.DATABASE, observed=100,
+                    runtimeBefore=runtime, runtimeAfter=runtime,
+                    writes=0, importAllowed=False, scope=[dict(id=k, state='eligible', stable=True) for k in v.IDENTITY],
+                    native=dict(attempted=3, stop=None, rows=[
+                        dict(id=k, observedAt=99, rawSha256='1'*64, nameSha256=name, countryId=1, regionId=region,
+                             attempted=True, outcome='verified', photos=[f'https://static.tourvisor.ru/hotel_pics/main400/{k}.jpg'])
+                        for k,(region,name) in v.IDENTITY.items()]))
+        production = {'index.php':'d'*64,'v2/index.php':None,'v2/api-v2.php':None,'v2/lead-adapter-v2.php':None}
+        result = dict(schema_version=1, operation_id=v.OPERATION, source_sha=v.SOURCE, mode=v.MODE,
+                      status='complete', database_writes=0, supplier_calls=3, profile_writes=0,
+                      mapping_writes=0, schema_writes=0, booking_calls=0, lead_calls=0, cover3_native=data,
+                      production_before=production, production_after=production, production_unchanged=True)
+        self.assertTrue(v.completed(v.COMMAND,result,control))
+        for change in (dict(id=151010),dict(countryId=True),dict(regionId=6),dict(outcome='changed'),
+                       dict(nameSha256='a'*64),dict(arbitrary='data'),dict(observedAt=101),
+                       dict(photos=['https://static.tourvisor.ru/hotel_pics/main400/151010.jpg']),
+                       dict(photos=['https://static.tourvisor.ru/hotel_pics/reg-400/6.jpg']),
+                       dict(photos=['https://static.tourvisor.ru/hotel_pics/verybig/1/shores-fantazia-77079334.jpg']),
+                       dict(photos=['https://static.tourvisor.ru/hotel_pics/verybig/1/test.jpg?secret']),
+                       dict(photos=['https://example.com/hotel_pics/main400/151784.jpg'])):
+            bad = copy.deepcopy(result)
+            bad['cover3_native']['native']['rows'][0].update(change)
+            self.assertFalse(v.completed(v.COMMAND,bad,control))
+        self.assertFalse(v.completed(v.COMMAND,dict(result, supplier_calls=4),control))
+        self.assertFalse(v.completed(v.COMMAND,dict(result, database_writes=False),control))
+        data['scope'][-1]['state']='cooldown'
+        self.assertFalse(v.completed(v.COMMAND,result,control))
+        data['native']['rows'].pop()
+        data['native']['attempted']=result['supplier_calls']=2
+        self.assertTrue(v.completed(v.COMMAND,result,control))
+        data['native']['rows'][0].update(outcome='http_429',photos=[],rawSha256=None,
+                                         nameSha256=None,countryId=None,regionId=None)
+        data['native']['stop']='provider_stop'
+        self.assertFalse(v.completed(v.COMMAND,result,control))
+        data['native']['rows'][1].update(outcome='deferred',photos=[],rawSha256=None,
+                                         nameSha256=None,countryId=None,regionId=None,observedAt=None,attempted=False)
+        data['native']['attempted']=result['supplier_calls']=1
+        self.assertTrue(v.completed(v.COMMAND,result,control))
+
+    @unittest.skipUnless(os.environ.get('LOCAL_TV_SCHEMA_TEST_DSN'),'native MySQL required')
+    def test_cover3_native_offline(self):
+        for suffix,expected in [('acquire','COVER3_ACQUIRE_OK'),('native','COVER3_NATIVE_OFFLINE_OK')]:
+            r = subprocess.run(['php','-d','disable_functions=curl_exec,curl_multi_exec','-d','allow_url_fopen=0',
+                                str(ROOT/f'tests/anytour_cover3_{suffix}_test.php'),str(SOURCE)],
+                               text=True,capture_output=True,timeout=60)
+            self.assertEqual((r.returncode,r.stderr),(0,''),r.stderr)
+            self.assertIn(expected,r.stdout)
+
     def test_real_transport_preflight_and_no_replay(self):
         self.transport_preflight(self.v.BODY,self.v.COMMAND)
 
@@ -249,7 +321,7 @@ class Tv19Content(unittest.TestCase):
         with mock.patch.dict(os.environ,{'INT_OWNER_COMMAND':self.v.TAIL_BODY}):
             self.transport_preflight(self.v.TAIL_BODY,self.v.TAIL_COMMAND)
 
-    def transport_preflight(self,body,command):
+    def transport_preflight(self,body,command,prefix='tv19'):
         import base64, hashlib, sys, zlib
         v,c = self.v,self.c
         m.activate(c,c.parse_command(body))
@@ -275,9 +347,9 @@ class Tv19Content(unittest.TestCase):
                 self.assertEqual(p.stderr,'')
                 self.assertNotIn('PRIVATE',p.stdout)
                 return json.loads(p.stdout)
-            self.assertEqual(execute(dict(payload,provider_http_calls=20))['reason'],'tv19_payload')
+            self.assertEqual(execute(dict(payload,provider_http_calls=20))['reason'],prefix+'_payload')
             self.assertFalse(op.exists())
-            self.assertEqual(execute(payload)['reason'],'tv19_protected_drift')
+            self.assertEqual(execute(payload)['reason'],prefix+'_protected_drift')
             before = (op/'result.json').read_bytes()
             self.assertEqual(execute(payload)['reason'],'operation_exists_no_replay')
             self.assertEqual((op/'result.json').read_bytes(),before)
