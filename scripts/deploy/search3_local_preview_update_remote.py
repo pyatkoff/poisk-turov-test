@@ -19,7 +19,7 @@ REQUIRED=('index.php','search-page-v2.php','poisk-turov/index.php','assets.php',
 OPTIONAL=('robots.txt','sitemap.xml','.htaccess','seo-config.php','seo-launch-slice-v1.php','_preview/search3-anex-candidate/api-andromeda-search3-preview.php','_preview/search3-anex-candidate/app/integrations/andromeda-selected-offer.php')
 INVARIANTS={'production_lead_delivery':False,'preview_metrika_counter':0,'production_document_root_bootstrap':False,'external_consultant_widget':False,'production_metrika_changes':False,'production_api_path':'/api-v2.php','preview_lead_path':ROUTE+'preview-lead-disabled.php'}
 
-# One reviewed composition, never a general patch path. The full archive is
+# Fixed reviewed compositions, never a general patch path. The full archive is
 # reconstructed on the runner; the existing server transaction stays unchanged.
 COMPOSITION='catalog-schema-cache-v1'
 CATALOG_TRANSFORM='local-catalog-schema-cache-v1'
@@ -44,11 +44,45 @@ AFTER_HELPER_SHA256='734b94c2962a89ec8b28977013e836b0ede5b804cf648090a98e11fcc1d
 AFTER_HELPER_SIZE=9157
 CANDIDATE_INVENTORY_SHA256='4d47f0464b28026e3d8f7d2294d4302a3871db7c621f5c2d075d8c0d70e57366'
 
-def donor_artifact_controls():
+MEDIA_COMPOSITION='catalog-media-read-v1'
+MEDIA_TRANSFORM='local-catalog-media-read-v1'
+MEDIA_SOURCE_SHA='0341f6f9922be910c2040ac0ca1929632842ff38'
+MEDIA_SOURCE_TREE='ac2f640a082b94fa1610981f9b0cf756cda1daeb'
+MEDIA_RELEASE_SHA='11bd57bdd30b314b6a7a19d4beae10058ce3b6e3'
+MEDIA_BUILD_RUN=52419636166
+MEDIA_ARTIFACT_ID=18101799418
+MEDIA_ZIP_SHA256='aea30a42b27ce55304a4956cc5a71da5f520799a526eda21ef1acd90b5c43ce3'
+MEDIA_PREVIOUS_RUN=45283427069
+MEDIA_INVENTORY_SHA256='b0f3bfc4447acb7d3c8e9bb8acd1c9559b27928132892189a32bb7acf995ab10'
+MEDIA_DELTA=(
+    {'path':'data/anytour-canonical-catalog-v1.php',
+     'before_sha256':'9a346940e84fa1eac3e20e9cee024dc4741448c9c2453421dc04bc38946c5129','before_size':20648,
+     'after_sha256':'c5c4a4865064a350777703746e612d1630379f1bea3e543a12861509263f6d6d','after_size':22389},
+    {'path':'data/hotel-presentation-read-v1.php',
+     'before_sha256':'17c9c1ea19de0d86bf6d2d4f13426a8a0cbf232686abd63ec1db5414ccc3d9a3','before_size':5495,
+     'after_sha256':'da34a28ebc20457ce62baa139cdac43540979a33a5c67af02d78adda923cfe31','after_size':5868},
+    {'path':'data/hotel-details-v1.php',
+     'before_sha256':'401990a74e46d3294e6370f5da6ce134200f9a69f9287f15383074b782c62411','before_size':6295,
+     'after_sha256':'137bbf53ef87fab50505ecd41a075cb5f571193480da7f0e3face51190c0f77f','after_size':6688},
+)
+
+def donor_artifact_controls(mode=COMPOSITION):
+    if mode==MEDIA_COMPOSITION:
+        return {'manifest_sha256':'ec1cc4671726abe3a9ec2d828cf207aa675ec2b13a061ec44ae3f83333bad23d',
+                'payload_sha256':'932e89efb0511c934a68a753f68254a5571f8b3b3139ee80d1a022c9e99325c1',
+                'archive_sha256':'90e50aa0343c02d22dcdf3689ea04dd97841d21398052a29e5df13f2f15eb4b2',
+                'file_count':863}
+    need(mode==COMPOSITION,'unknown_composition')
     return {'manifest_sha256':DONOR_MANIFEST_SHA256,'payload_sha256':DONOR_CHECKSUMS_SHA256,
             'archive_sha256':DONOR_ARCHIVE_SHA256,'file_count':DONOR_FILE_COUNT}
 
-def composition_record():
+def composition_record(mode=COMPOSITION):
+    if mode==MEDIA_COMPOSITION:
+        return {'mode':mode,
+                'predecessor':{'source_sha':DONOR_SOURCE_SHA,'source_tree_sha':DONOR_SOURCE_TREE,
+                               'deploy_run':MEDIA_PREVIOUS_RUN,'inventory_sha256':CANDIDATE_INVENTORY_SHA256},
+                'delta':[dict(change) for change in MEDIA_DELTA]}
+    need(mode==COMPOSITION,'unknown_composition')
     return {'mode':COMPOSITION,
             'predecessor':{'source_sha':BASE_SOURCE_SHA,'source_tree_sha':BASE_SOURCE_TREE,
                            'deploy_run':BASE_DEPLOY_RUN,'inventory_sha256':BASE_INVENTORY_SHA256,
@@ -57,33 +91,51 @@ def composition_record():
                      'before_size':BEFORE_HELPER_SIZE,'after_sha256':AFTER_HELPER_SHA256,
                      'after_size':AFTER_HELPER_SIZE}}
 
+def catalog_transform(mode):
+    need(mode in (COMPOSITION,MEDIA_COMPOSITION),'unknown_composition')
+    return MEDIA_TRANSFORM if mode==MEDIA_COMPOSITION else CATALOG_TRANSFORM
+
+def require_media_mode(q):
+    if q.get('preview_target','local')=='local' and q.get('source_sha')==MEDIA_SOURCE_SHA:
+        need(q.get('composition')==MEDIA_COMPOSITION,'explicit_media_mode_required')
+
 def catalog_request(q,complete=True):
-    need(q.get('composition')==COMPOSITION and q.get('preview_target','local')=='local',
+    mode=q.get('composition')
+    need(mode in (COMPOSITION,MEDIA_COMPOSITION) and q.get('preview_target','local')=='local',
          'catalog_composition_local_only')
-    need(q.get('source_sha')==DONOR_SOURCE_SHA and q.get('previous_source_sha')==BASE_SOURCE_SHA
-         and q.get('build_run')==DONOR_BUILD_RUN and q.get('artifact_id')==DONOR_ARTIFACT_ID,
+    if mode==MEDIA_COMPOSITION:
+        need(q.get('release_sha')==MEDIA_RELEASE_SHA,'catalog_media_release')
+        source,tree,build,artifact,zip_hash=MEDIA_SOURCE_SHA,MEDIA_SOURCE_TREE,MEDIA_BUILD_RUN,MEDIA_ARTIFACT_ID,MEDIA_ZIP_SHA256
+    else:
+        source,tree,build,artifact,zip_hash=DONOR_SOURCE_SHA,DONOR_SOURCE_TREE,DONOR_BUILD_RUN,DONOR_ARTIFACT_ID,DONOR_ZIP_SHA256
+    need(q.get('source_sha')==source and q.get('previous_source_sha')==composition_record(mode)['predecessor']['source_sha']
+         and q.get('build_run')==build and q.get('artifact_id')==artifact,
          'catalog_composition_pins')
     if complete:
-        need(q.get('source_tree')==DONOR_SOURCE_TREE and q.get('source_ZIP_sha256')==DONOR_ZIP_SHA256
+        need(q.get('source_tree')==tree and q.get('source_ZIP_sha256')==zip_hash
              and q.get('file_count')==833,'catalog_composition_payload_pins')
-        need(q.get('donor_artifact_controls')==donor_artifact_controls(),
+        need(q.get('donor_artifact_controls')==donor_artifact_controls(mode),
              'catalog_composition_donor_controls')
 
 def catalog_predecessor(q,before):
     if 'composition' not in q: return
     catalog_request(q)
     owner=before.get('owner')
+    previous=composition_record(q['composition'])['predecessor']
     need(isinstance(owner,dict) and owner.get('status')=='published'
-         and owner.get('source')==BASE_SOURCE_SHA and type(owner.get('run')) is int
-         and owner.get('run')==BASE_DEPLOY_RUN
-         and before.get('target')==owner.get('digest')==BASE_INVENTORY_SHA256,
+         and owner.get('source')==previous['source_sha'] and type(owner.get('run')) is int
+         and owner.get('run')==previous['deploy_run']
+         and before.get('target')==owner.get('digest')==previous['inventory_sha256'],
          'catalog_exact_predecessor')
+    if q['composition']==MEDIA_COMPOSITION:
+        need(owner.get('transform')==CATALOG_TRANSFORM and owner.get('composition')==composition_record(),
+             'catalog_predecessor_provenance')
 
 def expected_owner(q,files):
     owner={'run':q['deploy_run'],'source':q['source_sha'],
            'digest':digest(json_bytes(files)),'status':'activated'}
     if 'composition' in q:
-        owner.update(transform=CATALOG_TRANSFORM,composition=composition_record())
+        owner.update(transform=catalog_transform(q['composition']),composition=composition_record(q['composition']))
     return owner
 
 def select_target(target='local'):
@@ -128,6 +180,7 @@ def safe_extract(archive,target):
                 dest.chmod(0o644)
 def validate(q):
     need(q.get('preview_target','local')==TARGET,'wrong_preview_target')
+    require_media_mode(q)
     for k in ('source_sha','source_tree','release_sha','previous_source_sha'): need(isinstance(q.get(k),str) and re.fullmatch('[0-9a-f]{40}',q[k]),'invalid_'+k)
     for k in ('artifact_id','build_run','deploy_run'): need(type(q.get(k)) is int and 0<q[k]<10**15,'invalid_'+k)
     for k in ('archive_sha256','manifest_sha256','payload_sha256','source_ZIP_sha256'): need(isinstance(q.get(k),str) and re.fullmatch('[0-9a-f]{64}',q[k]),'invalid_'+k)
@@ -137,12 +190,12 @@ def verify(root,q):
     validate(q); mb=(root/'control/manifest.json').read_bytes(); cb=(root/'control/payload.sha256').read_bytes(); need(digest(mb)==q['manifest_sha256'] and digest(cb)==q['payload_sha256'],'control_hash'); m=json.loads(mb)
     need(m.get('schema_version')==1 and m.get('target')==NAMESPACE+'-preview' and m.get('route')==ROUTE and m.get('source_sha')==q['source_sha'] and m.get('source_tree_sha')==q['source_tree'],'manifest_identity'); need(m.get('invariants')==INVARIANTS,'manifest_invariants')
     composite='composition' in q
-    need(m.get('composition')==composition_record() if composite else 'composition' not in m,
+    need(m.get('composition')==composition_record(q['composition']) if composite else 'composition' not in m,
          'composition_identity')
     if composite:
-        need(m.get('donor_artifact_controls')==donor_artifact_controls(),
+        need(m.get('donor_artifact_controls')==donor_artifact_controls(q['composition']),
              'composition_donor_controls')
-    transform=CATALOG_TRANSFORM if composite else route_transform(f['path'] for f in m['files'])
+    transform=catalog_transform(q['composition']) if composite else route_transform(f['path'] for f in m['files'])
     need(m.get('derived_from')=={'artifact_id':q['artifact_id'],'build_run':q['build_run'],'ZIP_sha256':q['source_ZIP_sha256'],'transform':transform},'derivation_identity')
     expected={}
     for f in m['files']:
@@ -152,9 +205,17 @@ def verify(root,q):
         need(expected.get(HELPER_PATH)==AFTER_HELPER_SHA256
              and (root/'payload'/HELPER_PATH).stat().st_size==AFTER_HELPER_SIZE,
              'catalog_helper_after')
-        predecessor={**expected,HELPER_PATH:BEFORE_HELPER_SHA256}
+        catalog_files=dict(expected)
+        if q['composition']==MEDIA_COMPOSITION:
+            need(digest(json_bytes(expected))==MEDIA_INVENTORY_SHA256,'catalog_media_inventory')
+            for change in MEDIA_DELTA:
+                path=change['path']
+                need(expected.get(path)==change['after_sha256']
+                     and (root/'payload'/path).stat().st_size==change['after_size'],'catalog_media_after')
+                catalog_files[path]=change['before_sha256']
+        predecessor={**catalog_files,HELPER_PATH:BEFORE_HELPER_SHA256}
         need(digest(json_bytes(predecessor))==BASE_INVENTORY_SHA256
-             and digest(json_bytes(expected))==CANDIDATE_INVENTORY_SHA256,
+             and digest(json_bytes(catalog_files))==CANDIDATE_INVENTORY_SHA256,
              'catalog_complement_changed')
     need(all(p not in expected for p in ('config.php','api.php','api-v2.php','lead-adapter.php','lead-adapter-v2.php','lead-bridge-v1.php','lead-receiver-v1.php')),'protected_payload_endpoint')
     need(all(p in expected for p in ('.htaccess','preview-lead-disabled.php','search-page-v2.php','data/hotel-details-read-v1.php','data/hotel-presentation-read-v1.php','poisk-turov/index.php')),'missing_guard_or_catalog')
