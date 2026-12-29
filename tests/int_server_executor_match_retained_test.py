@@ -5629,10 +5629,10 @@ class Local46IdentityTest(unittest.TestCase):
         self.assertTrue(all(r['target_status']=='not_measured_no_bridge'for r in self.rows(result['empty']).values()))
 
 
-class Tv20CurrentReadTest(unittest.TestCase):
+class FixedCurrentReadContract:
     def setUp(self):
-        self.v = m.tv20_reader()
-        self.entry = load('tv20_entry', ROOT / 'scripts/deploy/int_server_executor_anex_secret_transport.py')
+        self.v = self.reader()
+        self.entry = load(self.label+'_entry', ROOT / 'scripts/deploy/int_server_executor_anex_secret_transport.py')
         self.c = self.entry.core
         self.env = dict(GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REF='refs/heads/main',
                         GITHUB_WORKFLOW_REF=self.c.REPO+'/.github/workflows/int-server-executor.yml@refs/heads/main',
@@ -5690,7 +5690,7 @@ class Tv20CurrentReadTest(unittest.TestCase):
             fixture = home/'offline.tar.gz'
             fixture.write_bytes(archive)
             path = '/tmp/'+v.OPERATION+'-'+hashlib.sha256(archive).hexdigest()[:16]+'.tar.gz'
-            payload = dict(v.COMMAND, archive=path, manifest_sha256=hashlib.sha256(v.tv20_json(files)).hexdigest())
+            payload = dict(v.COMMAND, archive=path, manifest_sha256=hashlib.sha256(m.canonical(files)).hexdigest())
 
             def execute(values):
                 # Substitute only the temporary archive location, keep the full input validation.
@@ -5704,10 +5704,10 @@ class Tv20CurrentReadTest(unittest.TestCase):
                 self.assertNotIn('private-config-never-publish', p.stdout)
                 return json.loads(p.stdout)
 
-            self.assertEqual(execute(dict(payload, mode='install-runtime'))['reason'], 'tv20_payload')
+            self.assertEqual(execute(dict(payload, mode='install-runtime'))['reason'], self.label+'_payload')
             self.assertFalse(op.exists())
             blocked = execute(payload)
-            self.assertEqual(blocked['reason'], 'tv20_protected_drift')
+            self.assertEqual(blocked['reason'], self.label+'_protected_drift')
             self.assertFalse(c.completed_result(v.COMMAND, blocked))
             prior = (op/'result.json').read_bytes()
             self.assertEqual(execute(payload)['reason'], 'operation_exists_no_replay')
@@ -5718,7 +5718,12 @@ class Tv20CurrentReadTest(unittest.TestCase):
         call = subprocess.run(['php', str(ROOT/self.v.RUNNER), 'extra'], capture_output=True, timeout=10)
         self.assertEqual(call.returncode, 1)
         self.assertEqual(call.stdout, b'')
-        self.assertRegex(call.stderr, rb'^LOCAL_TV20_CURRENT_READ_FAILED(_SCOPE)?\n$')
+        self.assertRegex(call.stderr, rb'^LOCAL_'+self.label.upper().encode()+rb'_CURRENT_READ_FAILED(_SCOPE)?\n$')
+
+
+class Tv20CurrentReadTest(FixedCurrentReadContract, unittest.TestCase):
+    reader = staticmethod(m.tv20_reader)
+    label = 'tv20'
 
     @unittest.skipUnless(os.environ.get('MATCH_RETAINED_NATIVE_CI')=='1', 'native PHP/MySQL in contract job')
     def test_native_reader_and_closed_receipt(self):
@@ -5771,6 +5776,85 @@ class Tv20CurrentReadTest(unittest.TestCase):
         broken = receipt(rows)
         broken['tv20']['fileSha256']='a'*64
         self.assertFalse(v.completed(v.COMMAND, broken, CONTROL))
+
+
+class Cover3CurrentReadTest(FixedCurrentReadContract, unittest.TestCase):
+    reader = staticmethod(m.cover3_reader)
+    label = 'cover3'
+
+    def test_exact_three_pairs_and_no_mode_crossover(self):
+        v = self.v
+        self.assertEqual(v.PAIRS, ((151010, 7300), (151784, 15847), (162300, 4286)))
+        old = m.tv20_reader()
+        self.assertNotEqual(v.OPERATION, old.OPERATION)
+        for changes in (dict(operation_id=old.OPERATION), dict(mode=old.MODE), dict(source_sha=SHA)):
+            with self.assertRaises(ValueError):
+                m.activate(self.c, dict(v.COMMAND, **changes))
+        self.assertEqual(self.c.parse_command(v.BODY), v.COMMAND)
+
+    @unittest.skipUnless(os.environ.get('MATCH_RETAINED_NATIVE_CI')=='1', 'native PHP/MySQL in contract job')
+    def test_native_reader_and_closed_receipt(self):
+        v = self.v
+        env = dict(os.environ, LOCAL_PROFILE_TEST_DSN=os.environ['MATCH_RETAINED_TEST_DSN'],
+                   LOCAL_STAY_TEST_PASSWORD=os.environ['MATCH_RETAINED_TEST_PASSWORD'],
+                   LOCAL_PROFILE_SOURCE_ROOT=os.environ.get('LOCAL_PROFILE_SOURCE_ROOT', str(ROOT/'local-profile-source')))
+        call = subprocess.run(['php', str(ROOT/'tests/anytour_cover3_current_read_test.php')], env=env,
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(call.returncode, 0, call.stderr)
+        self.assertEqual(call.stderr, '')
+        content, terminal = call.stdout.splitlines()
+        self.assertTrue(content.startswith('COVER3_ROWS='))
+        self.assertRegex(terminal, r'^ANYTOUR_COVER3_CURRENT_READ_OK checks=[1-9][0-9]+ database=NATIVE_MYSQL$')
+        rows = json.loads(content.split('=', 1)[1])
+        files = {'price-observer-v1.php':'a'*64, 'local-tv-catalog-v1.php':None,
+                 'migrate-hotel-media-v1.php':'b'*64}
+        fields = dict(schemaVersion=1, source='anytour-cover3-current-read-v1', state='completed_read_only',
+                      operationId=v.OPERATION, sourceSha=v.SOURCE, controlSha=CONTROL, observedAt=1,
+                      databaseSha256Before=v.DATABASE, databaseSha256After=v.DATABASE,
+                      protectedBefore=v.PROTECTED, protectedAfter=v.PROTECTED, supplierCalls=0, databaseWrites=0,
+                      profileWrites=0, mappingWrites=0, schemaWrites=0, automaticAccepts=0, importAllowed=False,
+                      runtimeBefore=files, runtimeAfter=files)
+        before = {'index.php': 'a'*64, 'v2/api-v2.php': None, 'v2/index.php': None, 'v2/lead-adapter-v2.php': None}
+
+        def receipt(r, **changes):
+            header = dict(fields, rowsSha256=hashlib.sha256(m.canonical(r)).hexdigest())
+            header.update(changes)
+            data = {'receipt': header, 'rows': r}
+            return dict(v.COMMAND, schema_version=1, status='complete', supplier_calls=0, database_writes=0,
+                        profile_writes=0, mapping_writes=0, schema_writes=0, booking_calls=0, lead_calls=0,
+                        production_before=before, production_after=before, production_unchanged=True,
+                        cover3=dict(data=data, fileSha256=hashlib.sha256(m.canonical(data)+b'\n').hexdigest()))
+
+        good = receipt(rows)
+        v.cover3_validate(good['cover3']['data'], CONTROL)
+        self.assertTrue(v.completed(v.COMMAND, good, CONTROL))
+        self.assertFalse(v.completed(m.tv20_reader().COMMAND, good, CONTROL))
+        for bad in (rows[:-1], list(reversed(rows)), [rows[1], *rows[1:]], [dict(rows[0], raw='private'), *rows[1:]],
+                    [dict(rows[0], ownId=151010), *rows[1:]], [dict(rows[0], conflict=False, reverseOwnIds=[]), *rows[1:]]):
+            self.assertFalse(v.completed(v.COMMAND, receipt(bad), CONTROL))
+        for key in ('profile', 'catalog', 'match', 'local'):
+            bad = copy.deepcopy(rows)
+            bad[0][key]['raw'] = 'private'
+            self.assertFalse(v.completed(v.COMMAND, receipt(bad), CONTROL))
+        self.assertFalse(rows[1]['conflict'])
+        for key, changes in (('catalog', {'active':False}), ('profile', {'revision':1}),
+                             ('profile', {'beforeSha256':None})):
+            bad = copy.deepcopy(rows)
+            bad[1][key].update(changes)
+            self.assertFalse(v.completed(v.COMMAND, receipt(bad), CONTROL))
+        bad = copy.deepcopy(rows)
+        next(s for s in bad[1]['sources'] if s['revision2'])['revision2Ok'] = False
+        self.assertFalse(v.completed(v.COMMAND, receipt(bad), CONTROL))
+        for bad in ({'databaseWrites':False}, {'supplierCalls':1}, {'mappingWrites':1}, {'importAllowed':True},
+                    {'controlSha':SHA}, {'rowsSha256':'0'*64}, {'databaseSha256After':'0'*64},
+                    {'runtimeAfter':{**files, 'price-observer-v1.php':'c'*64}},
+                    {'runtimeAfter':{}, 'runtimeBefore':{}},
+                    {'runtimeAfter':dict(files, private=None), 'runtimeBefore':dict(files, private=None)}):
+            self.assertFalse(v.completed(v.COMMAND, receipt(rows, **bad), CONTROL))
+        for bad in ({'production_after':{}}, {'profile_writes':1}, {'unexpected':True}, {'schema_writes':True}):
+            self.assertFalse(v.completed(v.COMMAND, dict(receipt(rows), **bad), CONTROL))
+        good['cover3']['fileSha256']='a'*64
+        self.assertFalse(v.completed(v.COMMAND, good, CONTROL))
 
 
 if __name__=='__main__':unittest.main()

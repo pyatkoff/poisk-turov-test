@@ -285,13 +285,22 @@ def continuation_policy(cohort):
     return catalogue_snapshot()[1].get(cohort,NEXT_SCOPE)
 
 
-def tv20_reader():
-    path = Path(__file__).with_name('int_server_executor_match_tv20.py')
-    spec = importlib.util.spec_from_file_location('int_server_executor_match_tv20', path)
-    need(spec is not None and spec.loader is not None, 'tv20_module')
+def _fixed_reader(name):
+    module_name = 'int_server_executor_match_' + name
+    path = Path(__file__).with_name(module_name + '.py')
+    spec = importlib.util.spec_from_file_location(module_name, path)
+    need(spec is not None and spec.loader is not None, name + '_module')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def tv20_reader():
+    return _fixed_reader('tv20')
+
+
+def cover3_reader():
+    return _fixed_reader('cover3')
 
 
 def register_parser(core):
@@ -300,6 +309,8 @@ def register_parser(core):
         if not body.startswith(core.PREFIX):
             return original(body)
         parts = body[len(core.PREFIX):].split()
+        if 'match-cover3-current-v1' in parts or 'int-andromeda-match-cover3-current-20261229-v1' in parts:
+            return cover3_reader().parse(core, body)
         if 'match-tv20-current-v1' in parts or 'int-andromeda-match-tv20-current-20261228-v1' in parts:
             return tv20_reader().parse(core, body)
         if ((len(parts) >= 3 and parts[2] == LOCAL46_IDENTITY['operation_id'])
@@ -2376,6 +2387,9 @@ def completed_result(command, result, control_sha):
 
 
 def activate(core, command):
+    if (command.get('mode') == 'match-cover3-current-v1'
+            or command.get('operation_id') == 'int-andromeda-match-cover3-current-20261229-v1'):
+        return cover3_reader().activate(core, command)
     if (command.get('mode') == 'match-tv20-current-v1'
             or command.get('operation_id') == 'int-andromeda-match-tv20-current-20261228-v1'):
         return tv20_reader().activate(core, command)
