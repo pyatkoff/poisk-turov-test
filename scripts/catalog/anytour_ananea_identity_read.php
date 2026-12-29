@@ -154,6 +154,21 @@ final class AnyTourAnaneaIdentityRead
         return compact('identities','anex');
     }
 
+    /** Use the identical schema, evidence and resolver checks in the caller's SERIALIZABLE transaction. */
+    public static function insideTransaction(PDO $db): array
+    {
+        self::need($db->inTransaction());
+        self::schema($db);
+        $snapshot=self::sources($db)+self::providers($db);
+        self::need($db->inTransaction());
+        return $snapshot;
+    }
+
+    public static function fingerprint(array $snapshot): string
+    {
+        return hash('sha256',self::json($snapshot));
+    }
+
     public static function read(PDO $db): array
     {
         self::$phase='TRANSACTION';
