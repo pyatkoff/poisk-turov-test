@@ -116,16 +116,20 @@
   }
   // Only the live, separate bootstrap can reuse this public dictionary.
   // Never store the no-store response, user choices or supplier search data.
-  // The only browser state is the last confirmation time for this exact
+  // Only confirmation and invalidation timestamps are kept for this exact
   // revision. Changed mappings always go through the normal live adapter.
   function confirmedPlans(){
    const revision='8642f4bcdb78685f31e3caba9668be157dd267cb964e49e197f193b8ccd8ee18';
    const key='anytour.search3.meals.'+revision;
    const now=Date.now();
+   // Invalidate separately so a slower, older response from a second tab
+   // cannot reinstate the mapping even if both reads started on a miss.
+   const invalid=key+'!';
    let store,stamp;
    try{
     store=root.localStorage;
     stamp=Number(store.getItem(key));
+    if(!(Number(store.getItem(invalid))<stamp))stamp=0;
    }catch{return readPlans();}
    // The reviewed, global projection is generated from the local catalogue
    // in server order. Native IDs stay strings. Never derive them from labels.
@@ -148,7 +152,10 @@
     try{
      if(reply?.ok===true&&reply.data?.revision===revision&&JSON.stringify(reply.data)===JSON.stringify(data))
       store.setItem(key,String(now));
-     else if(stamp)store.removeItem(key);
+     else{
+      store.removeItem(key);
+      store.setItem(invalid,String(Date.now()));
+     }
     }catch{}
     return reply;
    });

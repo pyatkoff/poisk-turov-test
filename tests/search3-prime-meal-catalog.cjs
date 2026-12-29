@@ -118,13 +118,27 @@ async function repeatedVisits(){
  }
  const mismatch={...data,revision:'a'.repeat(64)};
  await visit({clock:160000,post:()=>reply({ok:true,data:mismatch})},true,mismatch);
- assert.equal(local.size,0);
+ assert.ok(!local.has(key));
  const changed={...data,plans:rows.slice(1)};
  await visit({post:()=>reply({ok:true,data:changed})},true,changed);
- assert.equal(local.size,0);
+ assert.ok(!local.has(key));
+ // Neither arrival order may resurrect a mapping rejected by another tab.
+ for(const slowMatch of [false,true]){
+  local.clear();
+  const slow=hold(),second={clock:100001};
+  const v=visit({post:()=>slow.wait},true,slowMatch?data:mismatch);
+  await turn();
+  if(slowMatch)await visit({...second,post:()=>reply({ok:true,data:mismatch})},true,mismatch);
+  else await visit(second);
+  slow.release(reply({ok:true,data:slowMatch?data:mismatch}));
+  await v;
+  await visit({clock:100002});
+  await visit({clock:100003},false);
+ }
+ local.clear();
  await visit({storage:{getItem(){throw Error('blocked');}}});
  await visit({storage:{getItem(){return null;},setItem(){throw Error('quota');}}});
- assert.equal(local.size,0);
+ assert.ok(!local.has(key));
 }
 (async()=>{
  await repeatedVisits();
