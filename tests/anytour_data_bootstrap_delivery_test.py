@@ -583,16 +583,18 @@ class BootstrapScopeTest(unittest.TestCase):
         normalized=re.sub(rb'(?m)^( +(?:slot=|const SLOT = ))[0-9]{10}(;?)$',rb'\1<slot>\2',normalized)
         normalized=re.sub(rb"(github\.event\.before == )'[0-9a-f]{40}'",rb"\1'<parent>'",normalized)
         digest=hashlib.sha256(normalized).hexdigest()
-        self.assertEqual(digest,'ec47524b93374482dee78a0a1b22e04e0c5b43a83e239df4aaa147792b107c0f')
+        self.assertEqual(digest,'22121cc4334794974de9b5fc59f62be19f2318e657039923f8e53af17bd07946')
         receptor=(ROOT/'.github/workflows/collect-anytour-tours.yml').read_text()
         self.assertIn("'"+digest+"'",receptor)
+        self.assertIn("'ec47524b93374482dee78a0a1b22e04e0c5b43a83e239df4aaa147792b107c0f'",receptor)
+        self.assertIn('"$reader" = 3c37a4a7697146d6968daeddae4e37722c48dc33765a26f6d20c3a158d6686fc',receptor)
         self.assertIn("'58d7a60b507d204bd84091ea59a3ee8e790a575635103d8c024d3364d01d4ef5'",receptor)
         self.assertIn("'a6dac8416c05c7433890ab5c6d2330dcdab13c5aa7311e0b9bf4eed8451012e1'",receptor)
         self.assertIn("'60ae7e62becf0d73957fc25778259549a24add2fa736f487f125654b2952cb25'",receptor)
         self.assertIn("'185b3a2df48091294003b780ae373273a363761b77f1863d5bcf4ac81391a9fe'",receptor)
         self.assertIn("'ca283a54fd3406d7d3acda2b6c53999d06141e0681925ea9b23a049a73fa3951'",receptor)
         reader_digest=hashlib.sha256(observer).hexdigest()
-        self.assertEqual(reader_digest,'3c37a4a7697146d6968daeddae4e37722c48dc33765a26f6d20c3a158d6686fc')
+        self.assertEqual(reader_digest,'b3ce01e76e6ac2cd08d1a5b409f31b578cca638122148ed2b96522c6b4790517')
         self.assertIn('"$reader" = '+reader_digest,receptor)
         self.assertIn('"$reader" = 339589d05abcde786c866726a0243611253daab66986cfd9b2e3ba3aeddd81ef',receptor)
         self.assertIn('"$reader" = b0aed40e6d02b8754f4b0aaff39efe864e2ad1ae175a5d6c35b41f3420cd8d6b',receptor)
@@ -606,6 +608,16 @@ class BootstrapScopeTest(unittest.TestCase):
                 scope.choose_scope('push',mixed)
         with self.assertRaises(scope.ScopeError):
             scope.choose_scope('push',changed,['v2/data/top500-daily-collector-v1.php'])
+
+    def test_persistence_lock_scope(self):
+        paths=sorted(scope.PERSISTENCE_LOCK_RELEASE)
+        self.assertEqual(len(paths),11)
+        self.assertEqual(scope.choose_scope('push',paths)['reason'],'persistence_lock_requires_exact_reviewed_install')
+        for path in paths:
+            with self.assertRaises(scope.ScopeError):scope.choose_scope('push',sorted(set(paths)-{path}))
+        for extra in ('v2/data/db-v1.php','v2/data/schema-v1.sql','scripts/deploy/switch_price_preexpiry_lead90.php'):
+            with self.assertRaises(scope.ScopeError):scope.choose_scope('push',paths+[extra])
+        with self.assertRaises(scope.ScopeError):scope.choose_scope('push',paths,['v2/data/top500-daily-collector-v1.php'])
 
     def test_preexpiry_lead90_scope(self):
         paths=sorted(scope.PREEXPIRY_LEAD90_RELEASE)

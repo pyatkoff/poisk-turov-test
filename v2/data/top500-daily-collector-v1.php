@@ -69,24 +69,67 @@ function top500_monthly_attempts(PDO $pdo): array
 
 // Bound the transaction to one logical target, never across supplier calls.
 // Large targets keep their existing per-row commits to limit lock duration.
-function top500_daily_persist(PDO $pdo, array $hotels, callable $observe): array
+/** Small, explicitly rolled-back result batches may be persisted once more,
+ * never re-fetch the supplier. Large autocommit or ambiguous commit outcomes
+ * are never replayed. Keep the lock wait bounded and restore session settings. */
+function top500_daily_persist(PDO $pdo, array $hotels, callable $observe, ?float $deadline=null): array
 {
-    $rows = 0;
-    foreach ($hotels as $hotel) {
-        $rows += is_array($hotel['tours']??null) ? count($hotel['tours']) : 0;
-        if ($rows>1000) return $observe();
+    $rows=0;
+    foreach($hotels as $hotel){
+        $rows+=is_array($hotel['tours']??null)?count($hotel['tours']):0;
+        if($rows>1000)return $observe();
     }
-    if ($rows<2 || $pdo->inTransaction()) return $observe();
-    if (!$pdo->beginTransaction()) throw new RuntimeException('observation_transaction_unavailable');
+    if($rows<2||$pdo->inTransaction())return $observe();
+    if($deadline===null||$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='mysql'){
+        if(!$pdo->beginTransaction())throw new RuntimeException('observation_transaction_unavailable');
+        try{$result=$observe();if(!$pdo->commit())throw new RuntimeException('observation_commit_failed');return $result;}
+        finally{if($pdo->inTransaction())$pdo->rollBack();}
+    }
+    $previous=$pdo->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn();
+    if(!is_numeric($previous)||(int)$previous<1||(int)$previous>1073741824)
+        throw new RuntimeException('persistence_lock_timeout_unavailable');
+    $previous=(int)$previous;
+    $bounded=min($previous,3);
     try {
-        $result = $observe();
-        if (!$pdo->commit()) throw new RuntimeException('observation_commit_failed');
-        return $result;
-    } finally {
-        if ($pdo->inTransaction()) $pdo->rollBack();
+        if($pdo->exec('SET SESSION innodb_lock_wait_timeout='.$bounded)===false
+            ||(int)$pdo->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn()!==$bounded)
+            throw new RuntimeException('persistence_lock_timeout_unavailable');
+        for($attempt=0;$attempt<2;$attempt++){
+            if(!$pdo->beginTransaction())throw new RuntimeException('observation_transaction_unavailable');
+            $phase='observe';
+            try {
+                $result=$observe();
+                $phase='commit';
+                if(!$pdo->inTransaction()||!$pdo->commit())throw new RuntimeException('observation_commit_failed');
+                return $result;
+            }catch(Throwable $e){
+                $driver=$e instanceof PDOException?(int)($e->errorInfo[1]??0):0;
+                $rolled=false;
+                if($pdo->inTransaction()){
+                    try{$rolled=$pdo->rollBack()&&!$pdo->inTransaction();}
+                    catch(Throwable $rollbackError){
+                        if($pdo->inTransaction())throw $rollbackError;
+                    }
+                }
+                // A server-side deadlock can already have discarded the transaction
+                // (even if PDO still reports it active). Do not replay 1213.
+                if($phase!=='observe'||!$rolled||$driver!==1205||$attempt!==0||$deadline-microtime(true)<8)throw $e;
+                // The exact fetched payload is still owned by the caller.
+                // No provider calls, no retry of uncertain commits.
+                usleep(250000);
+            }
+        }
+        throw new LogicException('persistence_retry_unreachable');
+    }finally{
+        try{
+            if($pdo->inTransaction()&&!$pdo->rollBack())throw new RuntimeException('persistence_rollback_unconfirmed');
+            if($pdo->inTransaction())throw new RuntimeException('persistence_rollback_unconfirmed');
+            $pdo->exec('SET SESSION innodb_lock_wait_timeout='.$previous);
+            if((int)$pdo->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn()!==$previous)
+                throw new RuntimeException('persistence_lock_timeout_restore_failed');
+        }catch(Throwable $e){throw new RuntimeException('persistence_lock_timeout_restore_failed',0,$e);}
     }
 }
-
 
 /** A collector copied without the approved reader must keep the original schedule. */
 function top500_offers_catalogue(int $departureId): array
@@ -1339,13 +1382,14 @@ try {
                 // Disjoint member hotel sets: each returned hotel is observed once.
                 // Retain the total per-search 50,000-tour write envelope.
                 if($trusted!==[]&&$remainingTours>0){
-                    $observed=top500_daily_persist($pdo,$trusted,fn()=>v2_data_observe_search_results($trusted,['searchId'=>$searchId,'departureId'=>(int)$member['departure_id'],'countryId'=>(int)$member['country_id'],'adults'=>2,'childs'=>[],'currency'=>'RUB','source'=>'scheduled_monitor','maxHotels'=>5000,'maxTours'=>$remainingTours]));
+                    $observed=top500_daily_persist($pdo,$trusted,fn()=>v2_data_observe_search_results($trusted,['searchId'=>$searchId,'departureId'=>(int)$member['departure_id'],'countryId'=>(int)$member['country_id'],'adults'=>2,'childs'=>[],'currency'=>'RUB','source'=>'scheduled_monitor','maxHotels'=>5000,'maxTours'=>$remainingTours]),$deadline);
                     $memberWritten[$key]=(int)($observed['written']??0);$writtenTotal+=$memberWritten[$key];
                     $remainingTours-=max(0,(int)($observed['seen']??0));
                 }
             }
             if($gapAudit!==null){$accepted=array_map('intval',array_keys($trustedGap));sort($accepted,SORT_NUMERIC);$gapAudit['trusted_gap_ids']=$accepted;$gapAudit['persisted_observations_total']=array_sum($memberWritten);$gapAudit['single_filter']=$singleAudit;$gapAttemptEvidence[]=$gapAudit;}
         }catch(Throwable $e){
+            if($e->getMessage()==='persistence_lock_timeout_restore_failed')throw $e;
             foreach($attemptIds as $key=>$attemptId)top500_daily_attempt_finish($pdo,$attemptId,'failure',$searchId,$memberRows[$key],$memberWritten[$key],$e->getMessage());
             $failed++;
             if($lane!==null){++$laneActual[$lane]['failed'];$laneActual[$lane]['returned_hotel_rows']+=array_sum($memberRows);

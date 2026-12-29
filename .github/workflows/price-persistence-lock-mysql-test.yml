@@ -1,0 +1,47 @@
+name: PRICE isolated native persistence lock proof
+on:
+  pull_request:
+    paths:
+      - 'v2/data/top500-daily-collector-v1.php'
+      - 'tests/top500-persistence-lock-mysql-test.php'
+      - '.github/workflows/price-persistence-lock-mysql-test.yml'
+permissions:
+  contents: read
+jobs:
+  disposable-db:
+    if: github.repository == 'pyatkoff/poisk-turov-test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: mysql8
+            image: mysql:8.0
+            admin: mysqladmin
+          - engine: mariadb1011
+            image: mariadb:10.11
+            admin: mariadb-admin
+    services:
+      mysql:
+        image: ${{ matrix.image }}
+        env:
+          MYSQL_ROOT_PASSWORD: price-persist-ci-only
+          MYSQL_DATABASE: price_persist_fixture
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="${{ matrix.admin }} ping -h localhost -pprice-persist-ci-only"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Validate exact collector persistence on disposable native locks
+        env:
+          PRICE_PERSISTENCE_DISPOSABLE_CI: '1'
+        run: |
+          set -euo pipefail
+          php -l v2/data/top500-daily-collector-v1.php
+          php -l tests/top500-persistence-lock-mysql-test.php
+          php tests/top500-persistence-lock-mysql-test.php
