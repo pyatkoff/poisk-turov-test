@@ -146,6 +146,12 @@ class PublicEntryTest(unittest.TestCase):
         match = {"If-None-Match": tag}
         self.assertEqual(fetch(**match), (304, "private, max-age=60, must-revalidate", tag, b""))
         self.assertEqual(fetch(**{"If-None-Match": 'W/"outdated"'}), first)
+        # The public compression filter adds a suffix to the opaque weak ETag.
+        compressed = tag[:-1] + '-gzip"'
+        gzip_match = {"If-None-Match": compressed, "Accept-Encoding": "gzip"}
+        self.assertEqual(fetch(**gzip_match), (304, first[1], compressed, b""))
+        for other in (tag[:-1] + '-gzip-gzip"', tag[:-1] + '-other"', 'W/"outdated-gzip"', '*'):
+            self.assertEqual(fetch(**{"If-None-Match": other}), first)
         for override in [
             {"path": "/poisk-turov/?searched=1"}, {"path": "/poisk-turov/index.php"},
             {"method": "POST"}, {"method": "HEAD"}, {"Cookie": "session=test"},
@@ -153,6 +159,7 @@ class PublicEntryTest(unittest.TestCase):
         ]:
             with self.subTest(override=override):
                 self.assertEqual(fetch(**override, **match)[:3], (200, "no-store", None))
+                self.assertEqual(fetch(**override, **gzip_match)[:3], (200, "no-store", None))
         site = self.root / "site_conf.php"
         for policy in ["Set-Cookie: session=test", "Cache-Control: no-store", "Pragma: no-cache"]:
             site.write_text(f"<?php header('{policy}');")
@@ -160,6 +167,7 @@ class PublicEntryTest(unittest.TestCase):
         site.write_text("<?php")
         (self.visual / "app.js").write_text("/* changed dependency */")
         changed = fetch(**match)
+        self.assertEqual(fetch(**gzip_match), changed)
         self.assertEqual(changed[:2], (200, "private, max-age=60, must-revalidate"))
         self.assertNotEqual(changed[2], tag)
         self.assertNotEqual(changed[3], first[3])
