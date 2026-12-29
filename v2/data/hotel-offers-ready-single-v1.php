@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
-/** Single-card read of the existing immutable READY generation. No ranking,
+/** Single-card read of the existing immutable READY generation. Active commercial
+ * scope is 1301 hotels; 47 newly archived cards retain the legacy route only. No ranking,
  * provider search, writes, public-feed or publisher dependency. Mass readers
  * retain their full-generation payload verification unchanged. */
 require_once __DIR__.'/hotel-offers-core-v1.php';
@@ -12,21 +13,32 @@ function hotel_ready_single_exclusions():array{
         &&hash('sha256',json_encode($ids,JSON_THROW_ON_ERROR))==='42bfab667a3c77644fc3e94abea253e7b8335a2a7f53dd4ccb666c0f86ec4f70','active_scope');
     return $ids;
 }
+/** Immutable owner-approved delta; same sorted 288-ID digest as collector and feed. */
+function hotel_ready_single_owner_exclusions():array{
+    $legacy=hotel_ready_single_exclusions();
+    $delta=[342,738,1028,1258,1465,1554,2948,2984,4369,7898,9228,12170,13841,16943,22771,23721,27647,33311,37165,42509,43537,44442,47466,65249,66558,66561,69130,76121,76125,82106,103130,103222,103733,108372,109849,110555,111414,112751,113292,113788,116757,118713,125550,126102,126756,128156,143790];
+    $ids=array_values(array_unique(array_merge($legacy,$delta)));sort($ids,SORT_NUMERIC);
+    hotel_ready_need(count($delta)===47&&!array_intersect($legacy,$delta)&&count($ids)===288
+        &&hash('sha256',json_encode($ids,JSON_THROW_ON_ERROR))==='35d02d26c4baafa404d80ad7a0e21df363823de43f73dd041c1a494ed000a516','owner_scope');
+    return $ids;
+}
 function hotel_ready_single_roster():array{
     static $result=null;
     if($result!==null)return $result;
     $all=hotel_offers_telegram_catalogue(hotel_offers_catalogue());
-    $exclude=hotel_ready_single_exclusions();
+    $exclude=hotel_ready_single_owner_exclusions();
     hotel_ready_need(count($all)===1589&&!array_diff($exclude,$all),'archive_roster');
+    $legacyRoutes=array_values(array_diff($all,hotel_ready_single_exclusions()));
     $active=array_values(array_diff($all,$exclude));
-    hotel_ready_need(count($active)===1348,'active_roster');
-    return $result=['archive'=>$all,'active'=>$active];
+    $archivedRoutes=array_values(array_diff($legacyRoutes,$active));
+    hotel_ready_need(count($active)===1301&&count($legacyRoutes)===1348&&count($archivedRoutes)===47,'active_roster');
+    return $result=['archive'=>$all,'active'=>$active,'legacy_routes'=>$legacyRoutes,'archived_routes'=>$archivedRoutes];
 }
 function hotel_ready_single_request(array $query):int{
     if(array_keys($query)!==['ids']||!is_string($query['ids'])||!preg_match('/\A[1-9][0-9]{0,8}\z/D',$query['ids']))
         throw new InvalidArgumentException('scope');
     $id=(int)$query['ids'];
-    if(!in_array($id,hotel_ready_single_roster()['active'],true))throw new InvalidArgumentException('scope');
+    if(!in_array($id,hotel_ready_single_roster()['legacy_routes'],true))throw new InvalidArgumentException('scope');
     return $id;
 }
 function hotel_ready_single_head(array $head,array $archive,int $now):void{
@@ -52,11 +64,17 @@ function hotel_ready_single_row(PDO $db,array $head,int $id):array{
 }
 function hotel_ready_single_projection(int $id,array $head,array $row,int $now):array{
     $roster=hotel_ready_single_roster();
-    hotel_ready_need(in_array($id,$roster['active'],true),'single_scope');
+    hotel_ready_need(in_array($id,$roster['legacy_routes'],true),'single_scope');
     hotel_ready_single_head($head,$roster['archive'],$now);
     // Reuse the same offer identity and expiry checker as the mass feeds. This
     // verifies the selected row, not the aggregate payload of all other rows.
     $scope=hotel_offers_scope($now,[$id]);$p=hotel_ready_items([$id],[$id=>$row],$scope,$now,$head);
+    // Archived routes remain addressable. Validate the row first; preserve true
+    // absence/unknown, but never expose a newly observed commercial price for an
+    // owner-excluded hotel. Unknown is not a claim that the market has no tours.
+    if(in_array($id,$roster['archived_routes'],true)&&$p['items'][0]['state']==='observed')
+        $p=hotel_ready_items([$id],[$id=>['unread',null,null,null,null]],$scope,$now,$head);
+    // catalogueVersion is a legacy client wire discriminator, NOT active count.
     return ['ok'=>true,'format'=>'anytour-hotel-monitor-prices-v1','generatedAt'=>gmdate('Y-m-d\TH:i:s\Z',$now),
         'scope'=>$scope,'identityNamespace'=>'tourvisor','source'=>'scheduled_monitor','observationWindowHours'=>36,
         'timeBasis'=>'database-relative; stored observation timezone is not asserted','supplierRequests'=>0,'writes'=>0,
@@ -64,7 +82,7 @@ function hotel_ready_single_projection(int $id,array $head,array $row,int $now):
         'catalogueVersion'=>'hotel-active-1348-v1','revision'=>$p['revision'],'readyGeneration'=>$head['generation_sha256'],'unreadIds'=>$p['unreadIds']];
 }
 function hotel_ready_single_db(PDO $db,int $id,int $now):array{
-    hotel_ready_load_expiry_projector();$roster=hotel_ready_single_roster();hotel_ready_need(in_array($id,$roster['active'],true),'single_scope');
+    hotel_ready_load_expiry_projector();$roster=hotel_ready_single_roster();hotel_ready_need(in_array($id,$roster['legacy_routes'],true),'single_scope');
     // Read the committed head exactly once then one indexed item of that immutable generation.
     $head=$db->query('SELECT v.generation_sha256,v.source_epoch,v.source_high_water,v.roster_sha256,v.payload_sha256,v.expected_hotels,v.state FROM hotel_price_minima_versions_v2 v JOIN hotel_price_minima_head_v2 h ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1')->fetch(PDO::FETCH_ASSOC);
     hotel_ready_need(is_array($head),'unavailable');hotel_ready_single_head($head,$roster['archive'],$now);

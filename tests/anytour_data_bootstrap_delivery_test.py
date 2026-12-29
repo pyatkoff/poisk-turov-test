@@ -409,6 +409,20 @@ class BootstrapScopeTest(unittest.TestCase):
         with self.assertRaises(scope.ScopeError):
             scope.choose_scope('push', paths, ['v2/data/hotel-price-expiry-projector.php'])
 
+    def test_single_ready_roster_requires_exact_reviewed_install(self):
+        changed = sorted(scope.READY_SINGLE_ROSTER_RELEASE)
+        result = scope.choose_scope('push', changed)
+        self.assertEqual(result['mode'], 'validate-only')
+        self.assertEqual(result['reason'], 'single_ready_roster_requires_exact_reviewed_install')
+        for mixed in (changed + ['v2/data/db-v1.php'], changed + ['v2/data/schema-v1.sql'],
+                      changed + ['v2/data/hotel-offers-ready-single-read-v1.php'],
+                      changed + ['v2/data/hotel-offers-ready-v2.php'],
+                      [p for p in changed if p != 'tests/hotel_offers_ready_single_test.php']):
+            with self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push', mixed)
+        with self.assertRaises(scope.ScopeError):
+            scope.choose_scope('push', changed, ['v2/data/hotel-offers-ready-single-v1.php'])
+
     def test_single_ready_reader_requires_exact_reviewed_install(self):
         changed = sorted(scope.READY_SINGLE_READER_RELEASE)
         result = scope.choose_scope('push', changed)
@@ -752,4 +766,5 @@ if __name__ == '__main__':
             print('OFFLINE_TRANSPORT_REFUSED: ' + str(error), file=sys.stderr)
             sys.exit(44)
     unittest.main()
+
 
