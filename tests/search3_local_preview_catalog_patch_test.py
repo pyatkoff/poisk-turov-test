@@ -32,6 +32,20 @@ def request():
         **patch.donor_artifact_controls()}
 
 
+def media_request():
+    return {'composition': remote.MEDIA_COMPOSITION, 'operation': 'update',
+        'source_sha': remote.MEDIA_SOURCE_SHA, 'source_tree': remote.MEDIA_SOURCE_TREE,
+        'release_sha': remote.MEDIA_RELEASE_SHA, 'previous_source_sha': patch.DONOR_SOURCE_SHA,
+        'artifact_id': remote.MEDIA_ARTIFACT_ID, 'build_run': remote.MEDIA_BUILD_RUN,
+        'deploy_run': 999999, 'attempt': 1, **remote.donor_artifact_controls(remote.MEDIA_COMPOSITION)}
+
+
+def media_predecessor_owner():
+    return {'run': 45283427069, 'source': patch.DONOR_SOURCE_SHA,
+        'digest': patch.CANDIDATE_INVENTORY_SHA256, 'status': 'published',
+        'transform': remote.CATALOG_TRANSFORM, 'composition': remote.composition_record()}
+
+
 def source_tree():
     entries = [{'path': name, 'mode': '100644', 'type': 'blob', 'sha': sha, 'size': 1}
                for name, sha in patch.RECIPE_BLOBS.items()]
@@ -73,6 +87,56 @@ class OfflineContracts(unittest.TestCase):
                 patch.checked_request({**request(), key: value}, patch.DONOR_ZIP_SHA256)
         with self.assertRaises(ValueError):
             patch.checked_request(request(), '0' * 64)
+
+    def test_media_pins_reject_other_donors_and_replays(self):
+        q = media_request()
+        self.assertEqual(q['source_sha'], '0341f6f9922be910c2040ac0ca1929632842ff38')
+        self.assertEqual(q['source_tree'], 'ac2f640a082b94fa1610981f9b0cf756cda1daeb')
+        self.assertEqual(q['release_sha'], '11bd57bdd30b314b6a7a19d4beae10058ce3b6e3')
+        self.assertEqual((q['build_run'], q['artifact_id'], q['file_count']), (52419636166, 18101799418, 863))
+        self.assertEqual(remote.MEDIA_ZIP_SHA256, 'aea30a42b27ce55304a4956cc5a71da5f520799a526eda21ef1acd90b5c43ce3')
+        self.assertEqual(remote.MEDIA_INVENTORY_SHA256, 'b0f3bfc4447acb7d3c8e9bb8acd1c9559b27928132892189a32bb7acf995ab10')
+        patch.checked_request(q, remote.MEDIA_ZIP_SHA256)
+        for key in ('composition', 'source_sha', 'source_tree', 'release_sha', 'previous_source_sha',
+                    'build_run', 'artifact_id', 'file_count', 'manifest_sha256', 'payload_sha256', 'archive_sha256'):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                patch.checked_request({**q, key: request()[key]}, remote.MEDIA_ZIP_SHA256)
+        for key, value in [('attempt', 2), ('operation', 'create'), ('preview_target', 'next'),
+                           ('source_ZIP_sha256', patch.DONOR_ZIP_SHA256)]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                patch.checked_request({**q, key: value}, remote.MEDIA_ZIP_SHA256)
+        with self.assertRaises(ValueError):
+            patch.checked_request(q, patch.DONOR_ZIP_SHA256)
+
+    def test_media_requires_the_exact_published_catalog_predecessor(self):
+        q = {**media_request(), 'source_ZIP_sha256': remote.MEDIA_ZIP_SHA256, 'file_count': 833,
+             'donor_artifact_controls': remote.donor_artifact_controls(remote.MEDIA_COMPOSITION)}
+        owner = media_predecessor_owner()
+        before = {'owner': owner, 'target': owner['digest']}
+        remote.catalog_predecessor(q, before)
+        for key, value in [('status', 'activated'), ('source', patch.BASE_SOURCE_SHA), ('run', patch.BASE_DEPLOY_RUN),
+                           ('digest', patch.BASE_INVENTORY_SHA256), ('transform', remote.MEDIA_TRANSFORM),
+                           ('composition', None), ('composition', remote.composition_record(remote.MEDIA_COMPOSITION))]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                remote.catalog_predecessor(q, {**before, 'owner': {**owner, key: value}})
+        with self.assertRaises(ValueError):
+            remote.catalog_predecessor(q, {**before, 'target': remote.MEDIA_INVENTORY_SHA256})
+        with self.assertRaises(ValueError):
+            remote.catalog_predecessor({**q, 'donor_artifact_controls': patch.donor_artifact_controls()}, before)
+        with self.assertRaisesRegex(ValueError, 'explicit_media_mode_required'):
+            remote.validate({key: value for key, value in q.items() if key != 'composition'})
+
+    def test_media_delta_is_fresh_and_limited_to_three_php_files(self):
+        record = remote.composition_record(remote.MEDIA_COMPOSITION)
+        delta = record['delta']
+        self.assertEqual(record['predecessor']['deploy_run'], 45283427069)
+        self.assertEqual(record['predecessor']['inventory_sha256'], patch.CANDIDATE_INVENTORY_SHA256)
+        self.assertCountEqual([row['path'] for row in delta], ['data/anytour-canonical-catalog-v1.php',
+            'data/hotel-presentation-read-v1.php', 'data/hotel-details-v1.php'])
+        pristine = copy.deepcopy(record)
+        delta[0]['path'] = '../elsewhere'
+        delta.pop()
+        self.assertEqual(remote.composition_record(remote.MEDIA_COMPOSITION), pristine)
 
     def test_predecessor_tree_metadata_is_bounded_and_fixed(self):
         api = MetadataAPI(); result = patch.source_entries(api)
@@ -194,20 +258,20 @@ def native_suite():
             from search3_preview_publish import Github, prepare_zip
             import search3_local_preview as original_local
             raw_api = Github(os.environ.get('GH_TOKEN', ''))
-            run = raw_api.get('/actions/runs/' + str(patch.DONOR_BUILD_RUN))
+            run = raw_api.get('/actions/runs/' + str(remote.MEDIA_BUILD_RUN))
             self.assertEqual((run['head_sha'], run['run_attempt'], run['event'], run['status'], run['conclusion']),
-                (patch.DONOR_SOURCE_SHA, 1, 'pull_request', 'completed', 'success'))
+                (remote.MEDIA_SOURCE_SHA, 1, 'pull_request', 'completed', 'success'))
             self.assertEqual(run['path'], '.github/workflows/build-search3-whole-site-preview.yml')
-            commit = raw_api.get('/git/commits/' + patch.DONOR_SOURCE_SHA)
-            self.assertEqual(commit['tree']['sha'], patch.DONOR_SOURCE_TREE)
-            meta = raw_api.get('/actions/artifacts/' + str(patch.DONOR_ARTIFACT_ID))
+            commit = raw_api.get('/git/commits/' + remote.MEDIA_SOURCE_SHA)
+            self.assertEqual(commit['tree']['sha'], remote.MEDIA_SOURCE_TREE)
+            meta = raw_api.get('/actions/artifacts/' + str(remote.MEDIA_ARTIFACT_ID))
             self.assertFalse(meta['expired'])
-            self.assertEqual(meta['workflow_run']['id'], patch.DONOR_BUILD_RUN)
-            self.assertEqual(meta['workflow_run']['head_sha'], patch.DONOR_SOURCE_SHA)
-            self.assertEqual(meta['name'], f'search3-site-preview-{patch.DONOR_SOURCE_SHA}-{patch.DONOR_BUILD_RUN}-1')
-            self.assertEqual(meta['digest'], 'sha256:' + patch.DONOR_ZIP_SHA256)
-            packed = raw_api.download(patch.DONOR_ARTIFACT_ID)
-            self.assertEqual(patch.digest(packed), patch.DONOR_ZIP_SHA256)
+            self.assertEqual(meta['workflow_run']['id'], remote.MEDIA_BUILD_RUN)
+            self.assertEqual(meta['workflow_run']['head_sha'], remote.MEDIA_SOURCE_SHA)
+            self.assertEqual(meta['name'], f'search3-site-preview-{remote.MEDIA_SOURCE_SHA}-{remote.MEDIA_BUILD_RUN}-1')
+            self.assertEqual(meta['digest'], 'sha256:' + remote.MEDIA_ZIP_SHA256)
+            packed = raw_api.download(remote.MEDIA_ARTIFACT_ID)
+            self.assertEqual(patch.digest(packed), remote.MEDIA_ZIP_SHA256)
 
             class RecordedAPI:
                 def __init__(self): self.calls = []; self.values = {}
@@ -218,26 +282,70 @@ def native_suite():
 
             api = RecordedAPI()
             with tempfile.TemporaryDirectory(prefix='catalog-native-') as work:
-                root = Path(work); q = request()
+                root = Path(work); q = media_request()
                 q['deploy_run'] = int(os.environ.get('GITHUB_RUN_ID', '999999'))
-                prepare_zip(packed, q, patch.DONOR_SOURCE_TREE, patch.DONOR_ZIP_SHA256, root / 'original')
+                prepare_zip(packed, q, remote.MEDIA_SOURCE_TREE, remote.MEDIA_ZIP_SHA256, root / 'original')
                 original = root / 'original/release'; remote.select_target('local')
-                ready, archive = patch.derive(original, root / 'candidate', q, patch.DONOR_ZIP_SHA256, api)
-                self.assertEqual(len(api.calls), 52)
-                again, second = patch.derive(original, root / 'second', q, patch.DONOR_ZIP_SHA256, api)
-                self.assertEqual(len(api.calls), 104)
+                ready, archive = patch.derive(original, root / 'candidate', q, remote.MEDIA_ZIP_SHA256, api)
+                calls = list(api.calls)
+                self.assertEqual(len(calls), 55)
+                blobs = [api.values[path] for path in calls if path.startswith('/git/blobs/')]
+                self.assertEqual(len({blob['sha'] for blob in blobs}), 53)
+                self.assertEqual(sum(blob['size'] for blob in blobs), 1314561)
+                again, second = patch.derive(original, root / 'second', q, remote.MEDIA_ZIP_SHA256, api)
+                self.assertCountEqual(api.calls, calls * 2)
                 self.assertEqual(ready, again); self.assertEqual(archive, second)
                 files = remote.verify(root / 'candidate', ready)
                 self.assertEqual(len(files), 833)
-                self.assertEqual(patch.digest(patch.json_bytes(files)), patch.CANDIDATE_INVENTORY_SHA256)
-                predecessor = {**files, patch.HELPER_PATH: patch.BEFORE_HELPER_SHA256}
-                self.assertEqual(patch.digest(patch.json_bytes(predecessor)), patch.BASE_INVENTORY_SHA256)
-                self.assertEqual(ready['donor_artifact_controls'], patch.donor_artifact_controls())
-                original_local.render_checks(root / 'candidate')
+                self.assertEqual(patch.digest(patch.json_bytes(files)), remote.MEDIA_INVENTORY_SHA256)
+                self.assertEqual(ready['donor_artifact_controls'], remote.donor_artifact_controls(remote.MEDIA_COMPOSITION))
+                self.assertEqual(files[patch.HELPER_PATH], patch.AFTER_HELPER_SHA256)
+
+                # Reconstruct the last published payload independently from the recorded
+                # Git blobs. The schema-cache helper already belongs to that deployment.
                 tree = api.values['/git/trees/' + patch.BASE_SOURCE_TREE + '?recursive=1']
-                row = next(x for x in tree['tree'] if x['path'] == 'v2/' + patch.HELPER_PATH)
-                old_helper = patch.decode_blob(api.values['/git/blobs/' + row['sha']], row)
-                self.assertEqual(patch.digest(old_helper), patch.BEFORE_HELPER_SHA256)
+                rows = {row['path']: row for row in tree['tree']}
+                previous = root / 'previous'
+                shutil.copytree(root / 'candidate/payload', previous / 'payload')
+                record = remote.composition_record(remote.MEDIA_COMPOSITION)
+                for change in record['delta']:
+                    path = change['path']
+                    row = rows['v2/' + path]
+                    old = patch.decode_blob(api.values['/git/blobs/' + row['sha']], row)
+                    new = (root / 'candidate/payload' / path).read_bytes()
+                    self.assertEqual((patch.digest(old), len(old)), (change['before_sha256'], change['before_size']))
+                    self.assertEqual((patch.digest(new), len(new)), (change['after_sha256'], change['after_size']))
+                    self.assertEqual(new, (original / 'payload' / path).read_bytes())
+                    (previous / 'payload' / path).write_bytes(old)
+                predecessor = patch.inventory(previous / 'payload')
+                self.assertEqual(set(predecessor), set(files))
+                self.assertCountEqual([path for path in files if files[path] != predecessor[path]],
+                                      [change['path'] for change in record['delta']])
+                self.assertEqual(patch.digest(patch.json_bytes(predecessor)), patch.CANDIDATE_INVENTORY_SHA256)
+                row = rows['v2/' + patch.HELPER_PATH]
+                helper = patch.decode_blob(api.values['/git/blobs/' + row['sha']], row)
+                self.assertEqual(patch.digest(helper), patch.BEFORE_HELPER_SHA256)
+                base = {**predecessor, patch.HELPER_PATH: patch.digest(helper)}
+                self.assertEqual(patch.digest(patch.json_bytes(base)), patch.BASE_INVENTORY_SHA256)
+                original_local.render_checks(previous)
+                original_local.render_checks(root / 'candidate')
+
+                # Even self-consistent controls must not admit a fourth changed file.
+                other = root / 'second'
+                path = 'search-page-v2.php'
+                with (other / 'payload' / path).open('ab') as out:
+                    out.write(b'\n')
+                forged = patch.inventory(other / 'payload')
+                manifest = json.loads((other / 'control/manifest.json').read_bytes())
+                row = next(item for item in manifest['files'] if item['path'] == path)
+                row.update(sha256=forged[path], size=row['size'] + 1)
+                mb = patch.json_bytes(manifest)
+                cb = ''.join(f'{forged[n]}  ./{n}\n' for n in sorted(forged)).encode()
+                (other / 'control/manifest.json').write_bytes(mb)
+                (other / 'control/payload.sha256').write_bytes(cb)
+                with self.assertRaisesRegex(ValueError, 'catalog_media_inventory'):
+                    remote.verify(other, {**again, 'manifest_sha256': patch.digest(mb),
+                                          'payload_sha256': patch.digest(cb)})
 
                 for rollback in (False, True):
                     site_root = root / ('rollback-fixture' if rollback else 'complete-fixture') / 'anytoour.ru'
@@ -247,11 +355,8 @@ def native_suite():
                         path = site_root / name; path.parent.mkdir(parents=True, exist_ok=True)
                         path.write_text('protected:' + name)
                     site = remote.Site(site_root)
-                    shutil.copytree(root / 'candidate/payload', site.target)
-                    (site.target / patch.HELPER_PATH).write_bytes(old_helper)
-                    site.owner.write_bytes(patch.json_bytes({'run': patch.BASE_DEPLOY_RUN,
-                        'source': patch.BASE_SOURCE_SHA, 'digest': patch.BASE_INVENTORY_SHA256,
-                        'status': 'published'}))
+                    shutil.copytree(previous / 'payload', site.target)
+                    site.owner.write_bytes(patch.json_bytes(media_predecessor_owner()))
                     before = site.snapshot()
                     fd, name = tempfile.mkstemp(prefix='search3-local-update.', suffix='.tar.gz', dir='/tmp')
                     os.close(fd); upload = Path(name); upload.write_bytes(archive)
@@ -259,7 +364,11 @@ def native_suite():
                         staged = {**ready, 'archive': name, 'before': before}
                         activation = site.activate_update(staged)
                         self.assertEqual(activation['files'], 833)
-                        self.assertEqual(site.snapshot()['target'], patch.CANDIDATE_INVENTORY_SHA256)
+                        expected = {'source': remote.MEDIA_SOURCE_SHA, 'run': q['deploy_run'],
+                            'digest': remote.MEDIA_INVENTORY_SHA256, 'transform': remote.MEDIA_TRANSFORM,
+                            'composition': record, 'status': 'activated'}
+                        self.assertEqual(site.snapshot()['owner'], expected)
+                        self.assertEqual(site.snapshot()['target'], remote.MEDIA_INVENTORY_SHA256)
                         self.assertEqual(site.protected(), before['protected'])
                         result = site.finish_update(staged, rollback)
                         if rollback:
@@ -267,16 +376,18 @@ def native_suite():
                             self.assertEqual(site.snapshot(), before)
                         else:
                             self.assertEqual(result['status'], 'published')
-                            self.assertEqual(site.snapshot()['owner']['composition'], patch.composition_record())
+                            self.assertEqual(site.snapshot()['owner'], {**expected, 'status': 'published'})
+                            self.assertEqual(site.snapshot()['target'], remote.MEDIA_INVENTORY_SHA256)
+                            self.assertEqual(site.protected(), before['protected'])
                             backup = site.receipt(staged) / 'previous-payload'
-                            self.assertEqual(patch.digest(patch.json_bytes(patch.inventory(backup))),
-                                             patch.BASE_INVENTORY_SHA256)
+                            self.assertEqual(patch.inventory(backup), predecessor)
                     finally:
                         upload.unlink(missing_ok=True)
                 print(json.dumps({'status': 'CATALOG_PATCH_NATIVE_PASS', 'files': 833,
-                    'predecessor_get_calls_per_composition': 52, 'compositions_equal': True,
+                    'predecessor_get_calls_per_composition': len(calls), 'compositions_equal': True,
                     'base_inventory_sha256': patch.BASE_INVENTORY_SHA256,
-                    'candidate_inventory_sha256': patch.CANDIDATE_INVENTORY_SHA256,
+                    'predecessor_inventory_sha256': patch.CANDIDATE_INVENTORY_SHA256,
+                    'candidate_inventory_sha256': remote.MEDIA_INVENTORY_SHA256,
                     'candidate_archive_sha256': ready['archive_sha256'],
                     'candidate_manifest_sha256': ready['manifest_sha256'],
                     'candidate_payload_sha256': ready['payload_sha256'],

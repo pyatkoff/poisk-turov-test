@@ -18,7 +18,7 @@ import zipfile
 
 from search3_local_preview import derive, render_checks, live_checks, REPO, RELEASE
 from search3_local_preview_update_remote import (inventory, json_bytes, need,
-    COMPOSITION, catalog_request, catalog_predecessor, composition_record)
+    COMPOSITION, MEDIA_COMPOSITION, require_media_mode, catalog_request, catalog_predecessor, composition_record)
 
 PREFIX = '/update-search3-local-preview '
 NEXT_PREFIX = '/update-search3-next-preview '
@@ -56,9 +56,9 @@ def checked_request(event, env):
          and 'pull_request' not in issue, 'coordination_only')
     need(isinstance(body, str) and body.startswith(prefix) and '\n' not in body and '\r' not in body, 'command_syntax')
     parts = body[len(prefix):].split(' ')
-    composition = len(parts) == 6
-    if composition:
-        need(prefix == PREFIX and parts[-1] == COMPOSITION, 'catalog_composition_local_only')
+    composition = parts[-1] if len(parts) == 6 else None
+    if composition is not None:
+        need(prefix == PREFIX and composition in (COMPOSITION, MEDIA_COMPOSITION), 'catalog_composition_local_only')
         parts = parts[:-1]
     need(len(parts) == 5 and all(re.fullmatch('[0-9a-f]{40}', x) for x in (parts[0], parts[1], parts[4]))
          and all(re.fullmatch('[1-9][0-9]{0,14}', x) for x in parts[2:4]), 'exact_pins')
@@ -66,9 +66,10 @@ def checked_request(event, env):
     q = {**({'preview_target':'next'} if prefix==NEXT_PREFIX else {}), 'source_sha': parts[0], 'release_sha': parts[1], 'build_run': int(parts[2]),
             'artifact_id': int(parts[3]), 'previous_source_sha': parts[4],
             'deploy_run': int(env['GITHUB_RUN_ID']), 'attempt': 1, 'operation': 'update'}
-    if composition:
-        q['composition'] = COMPOSITION
+    if composition is not None:
+        q['composition'] = composition
         catalog_request(q, complete=False)
+    require_media_mode(q)
     return q
 
 
@@ -123,6 +124,38 @@ def canonical_live_checks():
             'canonical_profile_name': profile['name'], 'canonical_images': len(profile['images']),
             'legacy_route_catalog_module': False, 'new_route_catalog_module': True}
 
+def media_readback():
+    """Read only the three known LOCAL catalog links, without supplier calls."""
+    from search3_preview_publish import http
+    route = '/_preview/search3-local-candidate/data/hotel-details-read-v1.php?catalog=anytour'
+    pairs = {151010: 7300, 151784: 15847, 162300: 4286}
+    status, text = http(route + ''.join('&legacyHotelIds%5B%5D=' + str(x) for x in pairs))
+    need(status == 200, 'media_read_failed')
+    data = json.loads(text)
+    need(data.get('ok') is True and data.get('source') == 'anytour-canonical-catalog'
+         and data.get('catalog') == 'anytour' and data.get('requestedLegacyIds') == list(pairs)
+         and data.get('missingLegacyIds') == [] and data.get('links') == [
+             {'legacyHotelId': old, 'anytourHotelId': new} for old, new in pairs.items()],
+         'media_links_changed')
+    items = data.get('items')
+    need(isinstance(items, list) and len(items) == 3 and {item['id'] for item in items} == set(pairs.values()),
+         'media_profiles_changed')
+    return data
+
+
+def expected_media_readback():
+    # Refuse stale assumptions before activation. Only the regional fallback may disappear.
+    expected = media_readback()
+    region = 'https://static.tourvisor.ru/hotel_pics/reg-400/6.jpg'
+    for item in expected['items']:
+        queen = item['id'] == 4286
+        need(item['primaryImage'] == (region if queen else None) and item['images'] == ([region] if queen else []),
+             'media_preimage_changed')
+        if queen:
+            item.update(primaryImage=None, images=[])
+    return expected
+
+
 def publish():
     from search3_preview_publish import prepare_zip, command, http
     q, api, tree, zip_hash = authorized()
@@ -155,8 +188,10 @@ def publish():
                 'source_artifact': q['artifact_id'], 'derived_artifact': int(artifact_id),
                 'status': 'checked_update_not_published'}
     if 'composition' in q:
-        evidence.update(composition=composition_record(),
-                        changed_payload_files=[composition_record()['delta']['path']],
+        record = composition_record(q['composition'])
+        changes = record['delta'] if q['composition'] == MEDIA_COMPOSITION else [record['delta']]
+        evidence.update(composition=record,
+                        changed_payload_files=[change['path'] for change in changes],
                         staged_payload_files=q['file_count'])
     host = os.environ['PREVIEW_HOST']; user = os.environ['PREVIEW_USER']
     need(re.fullmatch('[A-Za-z0-9][A-Za-z0-9.-]*', host) and re.fullmatch('[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}', user), 'SSH_identity')
@@ -192,6 +227,8 @@ def publish():
              and owner.get('source') == q['previous_source_sha'] and owner.get('digest') == before.get('target'),
              'published_predecessor_mismatch')
         catalog_predecessor(q, before)
+        if q.get('composition') == MEDIA_COMPOSITION:
+            expected_media = expected_media_readback()
         need(api.get('/git/ref/heads/' + RELEASE)['object']['sha'] == q['release_sha'], 'release_changed_before_activation')
         need(api.get('/git/ref/heads/main')['object']['sha'] == os.environ['GITHUB_SHA'], 'main_changed_before_activation')
         q['archive'] = remote('upload', {})['archive']
@@ -200,6 +237,9 @@ def publish():
         attempted = True; evidence['activation'] = remote('activate-update', q)
         evidence.update(live_target(files))
         if q.get('preview_target')!='next': evidence.update(canonical_live_checks())
+        if q.get('composition') == MEDIA_COMPOSITION:
+            need(media_readback() == expected_media, 'media_readback_mismatch')
+            evidence.update(canonical_links_unchanged=3, regional_fallbacks_removed=1)
         evidence['completion'] = remote('complete-update', q)
         evidence.update(status='published_update', production_unchanged=True, existing_preview_unchanged=True,
                         predecessor_retained=True)

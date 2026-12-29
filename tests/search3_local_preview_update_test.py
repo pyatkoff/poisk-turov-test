@@ -1,5 +1,6 @@
 """Offline tests for the separate fixed-target local-preview update transaction."""
 import copy, json, os, sys, tempfile, unittest
+from unittest.mock import patch
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts/deploy'))
 import search3_local_preview as base
@@ -98,6 +99,58 @@ class CatalogCompositionContracts(unittest.TestCase):
     def catalog_command(self):
         return (pub.PREFIX+remote.DONOR_SOURCE_SHA+' '+'b'*40+' '+str(remote.DONOR_BUILD_RUN)
                 +' '+str(remote.DONOR_ARTIFACT_ID)+' '+remote.BASE_SOURCE_SHA+' '+remote.COMPOSITION)
+    def test_media_requires_the_exact_local_command_and_explicit_mode(self):
+        args = [remote.MEDIA_SOURCE_SHA, remote.MEDIA_RELEASE_SHA, str(remote.MEDIA_BUILD_RUN),
+                str(remote.MEDIA_ARTIFACT_ID), remote.DONOR_SOURCE_SHA, remote.MEDIA_COMPOSITION]
+        event = copy.deepcopy(self.event)
+        event['comment']['body'] = pub.PREFIX + ' '.join(args)
+        q = pub.checked_request(event, self.env)
+        self.assertEqual(q['composition'], remote.MEDIA_COMPOSITION)
+        self.assertEqual(q['previous_source_sha'], remote.DONOR_SOURCE_SHA)
+        for i, value in enumerate(['a'*40, 'b'*40, '456', '789', PREVIOUS, remote.COMPOSITION]):
+            changed = args.copy()
+            changed[i] = value
+            event['comment']['body'] = pub.PREFIX + ' '.join(changed)
+            with self.subTest(field=i), self.assertRaises(ValueError):
+                pub.checked_request(event, self.env)
+        event['comment']['body'] = pub.PREFIX + ' '.join(args[:-1])
+        with self.assertRaisesRegex(ValueError, 'explicit_media_mode_required'):
+            pub.checked_request(event, self.env)
+        with self.assertRaisesRegex(ValueError, 'explicit_media_mode_required'):
+            remote.validate({**self.q, 'source_sha': remote.MEDIA_SOURCE_SHA})
+        event['issue']['number'] = pub.NEXT_COORDINATION_ISSUE
+        event['comment']['body'] = pub.NEXT_PREFIX + ' '.join(args)
+        with self.assertRaisesRegex(ValueError, 'catalog_composition_local_only'):
+            pub.checked_request(event, self.env)
+        event['comment']['body'] = pub.NEXT_PREFIX + ' '.join(args[:-1])
+        self.assertEqual(pub.checked_request(event, self.env)['preview_target'], 'next')
+
+    @patch('search3_preview_publish.http')
+    def test_media_readback_requires_the_same_links_and_exact_regional_preimage(self, http):
+        pairs = [(151010, 7300), (151784, 15847), (162300, 4286)]
+        clean = {'ok': True, 'source': 'anytour-canonical-catalog', 'catalog': 'anytour',
+                 'requestedLegacyIds': [x for x, _ in pairs], 'missingLegacyIds': [],
+                 'links': [{'legacyHotelId': x, 'anytourHotelId': y} for x, y in pairs],
+                 'items': [{'id': y, 'revision': 1, 'primaryImage': None, 'images': []} for _, y in pairs]}
+        before = copy.deepcopy(clean)
+        region = 'https://static.tourvisor.ru/hotel_pics/reg-400/6.jpg'
+        before['items'][2].update(primaryImage=region, images=[region])
+        http.return_value = (200, json.dumps(before))
+        self.assertEqual(pub.expected_media_readback(), clean)
+        http.assert_called_once_with('/_preview/search3-local-candidate/data/hotel-details-read-v1.php?catalog=anytour'
+            '&legacyHotelIds%5B%5D=151010&legacyHotelIds%5B%5D=151784&legacyHotelIds%5B%5D=162300')
+        changed = copy.deepcopy(before)
+        changed['items'][2]['images'].append('hotel.jpg')
+        for data in [clean, changed, {**before, 'items': before['items'][:-1]},
+                     {**before, 'missingLegacyIds': [151010]}, {**before, 'links': []},
+                     {**before, 'catalog': 'other'}]:
+            http.return_value = (200, json.dumps(data))
+            with self.assertRaises(ValueError):
+                pub.expected_media_readback()
+        http.return_value = (503, '')
+        with self.assertRaisesRegex(ValueError, 'media_read_failed'):
+            pub.media_readback()
+
     def catalog_request(self):
         return {**self.q,'source_sha':remote.DONOR_SOURCE_SHA,'source_tree':remote.DONOR_SOURCE_TREE,
                 'build_run':remote.DONOR_BUILD_RUN,'artifact_id':remote.DONOR_ARTIFACT_ID,

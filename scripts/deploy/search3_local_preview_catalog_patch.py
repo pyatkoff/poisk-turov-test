@@ -1,8 +1,8 @@
-"""One fixed LOCAL composition from authenticated Git blobs and donor bytes.
+"""Fixed LOCAL compositions from authenticated Git blobs and donor bytes.
 
 The original 833-file predecessor is reconstructed and checked against its
 native SOURCE controls, LOCAL archive, and observed installed inventory before
-one reviewed helper is replaced. No fetched source code is executed, no expired
+the helper and, for the media update, the reviewed readers are applied. No expired
 artifact is downloaded, and this module has no command or server entry point.
 """
 from __future__ import annotations
@@ -66,9 +66,12 @@ def git_blob(data):
 
 def checked_request(q, zip_digest):
     remote.catalog_request(q, complete=False)
-    need(q.get('source_tree') == DONOR_SOURCE_TREE and zip_digest == DONOR_ZIP_SHA256,
+    media = q['composition'] == remote.MEDIA_COMPOSITION
+    expected_tree = remote.MEDIA_SOURCE_TREE if media else DONOR_SOURCE_TREE
+    expected_zip = remote.MEDIA_ZIP_SHA256 if media else DONOR_ZIP_SHA256
+    need(q.get('source_tree') == expected_tree and zip_digest == expected_zip,
          'catalog_donor_identity')
-    for key, expected in donor_artifact_controls().items():
+    for key, expected in donor_artifact_controls(q['composition']).items():
         need(type(q.get(key)) is type(expected) and q[key] == expected, 'catalog_donor_controls')
     for key in ('build_run', 'artifact_id', 'deploy_run'):
         need(type(q.get(key)) is int and 0 < q[key] < 10**15, 'catalog_request_integer')
@@ -76,7 +79,7 @@ def checked_request(q, zip_digest):
          'catalog_request_no_replay')
     need(isinstance(q.get('release_sha'), str) and re.fullmatch('[0-9a-f]{40}', q['release_sha']),
          'catalog_release_pin')
-    need('source_ZIP_sha256' not in q or q['source_ZIP_sha256'] == DONOR_ZIP_SHA256,
+    need('source_ZIP_sha256' not in q or q['source_ZIP_sha256'] == expected_zip,
          'catalog_donor_ZIP')
     need(remote.TARGET == 'local', 'catalog_local_only')
 
@@ -195,7 +198,8 @@ def verify_base(root, ready, archive):
     return files
 
 
-def recover_base(donor, staging, api):
+def recover_base(donor, staging, api, mode=COMPOSITION):
+    need(mode in (COMPOSITION, remote.MEDIA_COMPOSITION), 'unknown_composition')
     entries = source_entries(api)
     pool = {}
     for path in sorted((donor / 'payload').rglob('*')):
@@ -203,7 +207,8 @@ def recover_base(donor, staging, api):
         if path.is_file():
             data = path.read_bytes(); pool.setdefault(git_blob(data), data)
     missing = [x for x in entries if x['sha'] not in pool]
-    need(len(missing) == MISSING_BLOB_COUNT and sum(x['size'] for x in missing) == MISSING_BLOB_BYTES,
+    scope = (53, 1_314_561) if mode == remote.MEDIA_COMPOSITION else (MISSING_BLOB_COUNT, MISSING_BLOB_BYTES)
+    need((len(missing), sum(x['size'] for x in missing)) == scope,
          'catalog_recovery_scope')
     def fetch(entry):
         return entry['sha'], decode_blob(api.get('/git/blobs/' + entry['sha']), entry)
@@ -242,6 +247,8 @@ def pack(root, files):
 
 def derive(source_release, output, request, zip_digest, api):
     checked_request(request, zip_digest)
+    mode = request['composition']
+    record = composition_record(mode)
     source_release = Path(source_release); output = Path(output)
     need(source_release.is_dir() and not source_release.is_symlink()
          and not output.exists() and not output.is_symlink(), 'catalog_work_paths')
@@ -253,7 +260,7 @@ def derive(source_release, output, request, zip_digest, api):
     need(len(helper) == AFTER_HELPER_SIZE and digest(helper) == AFTER_HELPER_SHA256,
          'catalog_donor_helper')
     with tempfile.TemporaryDirectory(prefix='.catalog-recover-', dir=output.parent) as work:
-        base, before = recover_base(source_release, Path(work), api)
+        base, before = recover_base(source_release, Path(work), api, mode)
         shutil.copytree(base, output)
     (output / 'payload' / HELPER_PATH).write_bytes(helper)
     files = inventory(output / 'payload')
@@ -261,11 +268,27 @@ def derive(source_release, output, request, zip_digest, api):
          and {n for n in files if files[n] != before[n]} == {HELPER_PATH}
          and digest(json_bytes(files)) == CANDIDATE_INVENTORY_SHA256,
          'catalog_complement_changed')
+    if mode == remote.MEDIA_COMPOSITION:
+        # The helper is already installed. Only the three readers may differ from that inventory.
+        installed = files
+        for change in record['delta']:
+            path = change['path']
+            target = output / 'payload' / path
+            need(installed.get(path) == change['before_sha256'] and target.stat().st_size == change['before_size'],
+                 'catalog_media_preimage')
+            content = (source_release / 'payload' / path).read_bytes()
+            need(digest(content) == change['after_sha256'] and len(content) == change['after_size'],
+                 'catalog_media_donor')
+            target.write_bytes(content)
+        files = inventory(output / 'payload')
+        need(set(files) == set(installed) and {n for n in files if files[n] != installed[n]}
+             == {change['path'] for change in record['delta']}
+             and digest(json_bytes(files)) == remote.MEDIA_INVENTORY_SHA256, 'catalog_media_complement_changed')
     manifest = json.loads((output / 'control/manifest.json').read_bytes())
-    manifest.update(source_sha=DONOR_SOURCE_SHA, source_tree_sha=DONOR_SOURCE_TREE,
-        derived_from={'artifact_id': DONOR_ARTIFACT_ID, 'build_run': DONOR_BUILD_RUN,
-                      'ZIP_sha256': DONOR_ZIP_SHA256, 'transform': TRANSFORM},
-        composition=composition_record(), donor_artifact_controls=donor_artifact_controls(),
+    manifest.update(source_sha=request['source_sha'], source_tree_sha=request['source_tree'],
+        derived_from={'artifact_id': request['artifact_id'], 'build_run': request['build_run'],
+                      'ZIP_sha256': zip_digest, 'transform': remote.catalog_transform(mode)},
+        composition=record, donor_artifact_controls=donor_artifact_controls(mode),
         files=[{'path': n, 'sha256': h, 'size': (output / 'payload' / n).stat().st_size}
                for n, h in files.items()], file_count=FILE_COUNT)
     mb = json_bytes(manifest); cb = ''.join(f'{files[n]}  ./{n}\n' for n in sorted(files)).encode()
@@ -273,6 +296,6 @@ def derive(source_release, output, request, zip_digest, api):
     archive = pack(output, files)
     ready = {**request, 'source_ZIP_sha256': zip_digest, 'archive_sha256': digest(archive),
              'manifest_sha256': digest(mb), 'payload_sha256': digest(cb), 'file_count': FILE_COUNT,
-             'donor_artifact_controls': donor_artifact_controls()}
+             'donor_artifact_controls': donor_artifact_controls(mode)}
     remote.verify(output, ready)
     return ready, archive
