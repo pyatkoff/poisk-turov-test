@@ -105,6 +105,17 @@ COVERAGE_LOCAL_PINS = {
     'scripts/deploy/anytour_data_bootstrap_scope.py',
     'tests/hotel_coverage_release_test.py',
 }
+# The scheduled jobs deliver the media migration from MAIN and the two
+# writers from their pinned checkout. A push must never bootstrap the DB.
+HOTEL_MEDIA_MIGRATION = 'v2/data/migrate-hotel-media-v1.php'
+HOTEL_MEDIA_DELIVERY = COVERAGE_LOCAL_PINS | {
+    HOTEL_MEDIA_MIGRATION,
+    '.github/workflows/collect-anytour-tours.yml',
+    '.github/workflows/collect-hotel-details.yml',
+    'tests/anytour_data_bootstrap_delivery_test.py',
+    'tests/local_tv_capture_workflow_test.py',
+    'tests/monitor_price_hook_workflow_test.py',
+}
 COVERAGE_TOOLS = {
     'scripts/deploy/switch_hotel_coverage.php',
     'tests/hotel_coverage_release_test.py',
@@ -533,6 +544,10 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
     deleted = checked_paths(deleted_paths)
     need(bool(changed), 'empty_change_set')
     need(deleted <= changed, 'inconsistent_deleted_paths')
+    if HOTEL_MEDIA_MIGRATION in changed:
+        need(changed == HOTEL_MEDIA_DELIVERY and not deleted, 'mixed_hotel_media_delivery')
+        return {'mode': 'validate-only', 'reason': 'scheduled_hotel_media_delivery',
+                'changed_paths': len(changed), 'deleted_paths': 0}
     if changed == READY_FEED_CONTROL | {'scripts/deploy/install_hotel_monitor.php','tests/hotel_monitor_release_test.py','scripts/deploy/switch_hotel_coverage.php','scripts/deploy/switch_price_adaptive.php'} and not deleted:
         return {'mode':'validate-only','reason':'reviewed_timer_dependency_compatibility',
                 'changed_paths':len(changed),'deleted_paths':0}

@@ -573,7 +573,7 @@ esac
     def test_observer_deploy_uses_single_reviewed_source(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
         production = with_worker(source, CALC).split('  collect-production:', 1)[1]
-        self.assertIn('ref: 4473719a21b10633fcdc506fb007ad3496282f4b', production)
+        self.assertIn('ref: 1e5f19caf4364e1fa2d75e04be7a2fa8c63acf65', production)
         self.assertIn('            local-tv-source/v2/data/price-observer-v1.php \\\n', production)
         self.assertNotIn('            v2/data/price-observer-v1.php \\\n', production)
         self.assertEqual(production.count('            local-tv-source/v2/data/price-observer-v1.php \\\n'), 1)

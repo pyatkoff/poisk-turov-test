@@ -9,10 +9,10 @@ const HCOV_DEPS = [
     'hotel-offers-core-v1.php'=>'26db3ea3ba956265087877fdbd3595033dfdeea991908fc2002b491c8101a88e',
     'hotel-monitor-prices-v1.php'=>'d5d4734d997711ba0e98b530116aa8efee98efef8d9a21b963824f9f3702e9a9',
     // The production maintenance jobs install these four files from LOCAL
-    // 4473719a21b10633fcdc506fb007ad3496282f4b, not from main. Do not mix builds.
-    'price-observer-v1.php'=>'7112b84b7de1ddc901663f48bacc120c6f870b41ea7b39ba2b472e94a8564ae5',
+    // 1e5f19caf4364e1fa2d75e04be7a2fa8c63acf65, not from main. Do not mix builds.
+    'price-observer-v1.php'=>'3ed587a7641bb03eae3ea336d689c19b2de11ee8527c22baf100436c99fc9ad0',
     'tourvisor-client-v1.php'=>'f669434c2b0bf6af0a68684d02eea964173f2d3c0408e49b94db9606e8273a17',
-    'local-tv-catalog-v1.php'=>'9dc60eb39100126d97307b83083d6a1b190cfdf8f684a18af47d8edd87b1c3b5',
+    'local-tv-catalog-v1.php'=>'13e5be2bc1e4cedace0717cbefe2dcf4c507a7583e6c7bd733e1f1bccfba9b92',
     'hotel-details-v1.php'=>'137bbf53ef87fab50505ecd41a075cb5f571193480da7f0e3face51190c0f77f',
 ];
 

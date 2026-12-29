@@ -21,9 +21,9 @@ import deliver_hotel_offers as delivery
 
 HEAD = 'a'*40
 LOCAL = {
-    'price-observer-v1.php': '7112b84b7de1ddc901663f48bacc120c6f870b41ea7b39ba2b472e94a8564ae5',
+    'price-observer-v1.php': '3ed587a7641bb03eae3ea336d689c19b2de11ee8527c22baf100436c99fc9ad0',
     'tourvisor-client-v1.php': 'f669434c2b0bf6af0a68684d02eea964173f2d3c0408e49b94db9606e8273a17',
-    'local-tv-catalog-v1.php': '9dc60eb39100126d97307b83083d6a1b190cfdf8f684a18af47d8edd87b1c3b5',
+    'local-tv-catalog-v1.php': '13e5be2bc1e4cedace0717cbefe2dcf4c507a7583e6c7bd733e1f1bccfba9b92',
     'hotel-details-v1.php': '137bbf53ef87fab50505ecd41a075cb5f571193480da7f0e3face51190c0f77f',
 }
 UPDATE = 'hotel-offers-coverage-update'
@@ -217,7 +217,7 @@ class Authorization(unittest.TestCase):
             with self.assertRaises(scope.ScopeError):
                 scope.choose_scope('push',files+[extra])
         for workflow in ('collect-anytour-tours.yml','collect-hotel-details.yml'):
-            self.assertIn('ref: 4473719a21b10633fcdc506fb007ad3496282f4b',
+            self.assertIn('ref: 1e5f19caf4364e1fa2d75e04be7a2fa8c63acf65',
                           (ROOT/'.github/workflows'/workflow).read_text())
 
     def test_dispatch_requires_the_reviewed_target_and_owner(self):
