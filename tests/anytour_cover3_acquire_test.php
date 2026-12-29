@@ -32,11 +32,19 @@ $root->exec("CREATE DATABASE $name CHARACTER SET utf8mb4");
 try {
     $db=new PDO(str_replace(';charset=',";dbname=$name;charset=",$server),'root',$password,$options);
     cover3Assert($db->query('SELECT DATABASE()')->fetchColumn()===$name);
-    $db->exec('CREATE TABLE local_tv_hotels(id BIGINT PRIMARY KEY,next_attempt_at DATETIME) ENGINE=InnoDB');
-    $db->exec('INSERT INTO local_tv_hotels VALUES(151784,NULL),(162300,NULL),(151010,NULL)');
+    $db->exec('CREATE TABLE local_tv_hotels(id BIGINT PRIMARY KEY,next_attempt_at DATETIME,manual_json TEXT NOT NULL) ENGINE=InnoDB');
+    $db->exec("INSERT INTO local_tv_hotels VALUES(151784,NULL,'[]'),(162300,NULL,'{}'),(151010,NULL,'{}')");
     $pins=(new ReflectionClass(AnyTourCover3Acquire::class))->getConstant('BASELINE');
     cover3Assert(array_keys($pins)===[151784,162300,151010]);
     cover3Assert(AnyTourCover3Acquire::plan($db,$pins)===array_fill_keys(array_keys($pins),'eligible'));
+    $edit=$db->prepare('UPDATE local_tv_hotels SET manual_json=? WHERE id=151784');
+    foreach (['{"images":[]}','{"primaryImage":null}','{"images.0":null}','{"photoDetails":[]}', 'null', 'broken'] as $value) {
+        $edit->execute([$value]);
+        cover3Assert(AnyTourCover3Acquire::plan($db,$pins)===
+            [151784=>'manual_hold',162300=>'eligible',151010=>'eligible']);
+    }
+    $edit->execute(['{"description":"fixture"}']);
+    cover3Assert(AnyTourCover3Acquire::plan($db,$pins)[151784]==='eligible');
     $db->exec("UPDATE local_tv_hotels SET next_attempt_at='2099-12-30 12:00:00' WHERE id=151010");
     $pins[162300]=str_repeat('f',64);
     cover3Assert(AnyTourCover3Acquire::plan($db,$pins)===[151784=>'eligible',162300=>'changed_hold',151010=>'cooldown']);

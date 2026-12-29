@@ -17,7 +17,7 @@ COMMAND = dict(source_sha=SOURCE, mode=MODE, operation_id=OPERATION, action='fil
                provider_http_calls=3, old_profile_writes=0, mapping_writes=0, schema_writes=0)
 RUNNER = 'scripts/catalog/anytour_cover3_acquire.php'
 FILES = {
-    RUNNER: '6463cc0cdb2bfbc2c95444a5a56c18bfd813849ead92bf6d870517168a2764ce',
+    RUNNER: '97a06b27b56a204a3f7514c6542651400787259942e9197568b4699f5c814d3d',
     'scripts/catalog/anytour_cover3_native.php': '9513ccffea161a077ffe49cb9623c7f40f332cd202d750877363d04f270c04f7',
     'scripts/catalog/anytour_cover3_current_read.php': '6fbe2e17381467a405cfc104305fc70544ea719e18823c2d87aeb1e417f01d79',
     'v2/data/tourvisor-client-v1.php': 'f669434c2b0bf6af0a68684d02eea964173f2d3c0408e49b94db9606e8273a17',
@@ -92,7 +92,7 @@ def cover3_validate(data, control):
     for tv, item in zip(IDENTITY, data['scope']):
         fields(item, 'id state stable')
         check(number(item['id']) and item['id'] == tv and type(item['stable']) is bool
-              and item['state'] in ('eligible', 'cooldown', 'changed_hold'))
+              and item['state'] in ('eligible', 'cooldown', 'changed_hold', 'manual_hold'))
         if item['state'] == 'eligible':
             eligible.append(tv)
     native = data['native']

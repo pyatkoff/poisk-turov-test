@@ -50,13 +50,30 @@ final class AnyTourCover3Acquire
 
     public static function plan(PDO $db, array $digests): array
     {
-        $check=$db->prepare('SELECT next_attempt_at FROM local_tv_hotels WHERE id=?');
+        $check=$db->prepare('SELECT next_attempt_at,manual_json FROM local_tv_hotels WHERE id=?');
         $plan=[];
         foreach (self::BASELINE as $id=>$baseline) {
             $check->execute([$id]);
-            $cooldown=$check->fetchColumn();
-            $plan[$id]=($digests[$id]??null)!==$baseline || $cooldown===false ? 'changed_hold'
-                : ($cooldown!==null && $cooldown>gmdate('Y-m-d H:i:s') ? 'cooldown' : 'eligible');
+            $row=$check->fetch(PDO::FETCH_ASSOC);
+            if (!$row || ($digests[$id]??null)!==$baseline) {
+                $plan[$id]='changed_hold';
+                continue;
+            }
+            $manual=json_decode($row['manual_json'],true,32);
+            // Empty and null manual overrides are intentional. Never infer permission
+            // from public manualFields or from the presence of unrelated manual text.
+            if (!is_array($manual) || ($manual && array_is_list($manual))) {
+                $plan[$id]='manual_hold';
+                continue;
+            }
+            foreach (array_keys($manual) as $path) {
+                if (!is_string($path) || in_array(explode('.',$path,2)[0],['images','primaryImage','photoDetails'],true)) {
+                    $plan[$id]='manual_hold';
+                    continue 2;
+                }
+            }
+            $cooldown=$row['next_attempt_at'];
+            $plan[$id]=$cooldown!==null && $cooldown>gmdate('Y-m-d H:i:s') ? 'cooldown' : 'eligible';
         }
         return $plan;
     }
@@ -76,9 +93,10 @@ final class AnyTourCover3Acquire
             self::need(array_column($data['rows'],'id')===$ids);
             self::$phase='readback';
             $after=self::digests(anytour_cover3_current_read($db));
+            $end=self::plan($db,$after);
             $scope=[];
             foreach ($plan as $id=>$state) {
-                $scope[]=['id'=>$id,'state'=>$state,'stable'=>$before[$id]===$after[$id]];
+                $scope[]=['id'=>$id,'state'=>$state,'stable'=>$before[$id]===$after[$id] && $state===$end[$id]];
             }
             return ['scope'=>$scope,'native'=>$data];
         } finally {
