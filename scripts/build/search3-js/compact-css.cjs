@@ -53,7 +53,7 @@ const excludedHomeClasses = new Set([
   'filter-section-toggle', 'filter-section-nav', 'filter-section-title', 'filter-section-value',
   'filter-section-values', 'filter-section-chevron', 'filter-operator-group', 'filter-group',
   'drawer-overview', 'drawer-trigger', 'mobile-filter-footer', 'active-filters', 'active-filter',
-  'filter-hint', 'filter-search', 'filter-budget-error', 'filter-operator-context',
+  'range', 'filter-hint', 'filter-search', 'filter-budget-error', 'filter-operator-context',
   'filter-destination-note', 'filter-other-heading', 'check-row', 'price-inputs', 'star-options', 'facet-more',
   // The result price strip lives in #price-calendar. The date picker uses
   // .month-day and .calendar-minimum, and the budget picker reuses .chip.
@@ -96,6 +96,14 @@ const excludedHomeClasses = new Set([
   'preview-disclosure', 'search-demo-label'
 ]);
 
+// Only these adjacent siblings are known to share a results-only
+// ancestor. Keep any selector that may reach a separate form component.
+const resultSiblings = new Set([
+  '.best-tour-meta span+span:before',
+  '.search-status-compact p+.search-status-actions',
+  '.starting-price>.starting-from+strong'
+]);
+
 function compactHomeCSS(code) {
   // Never apply the specialization to the full shared stylesheet.
   if (!/^\/\* Search3 home [0-9a-f]{64} \*\/\n/.test(code)) return code;
@@ -104,7 +112,8 @@ function compactHomeCSS(code) {
     // Test only immediate nodes, never arguments of :not(), :is() or :has().
     // A following sibling may be a different component, so keep its rule.
     const nodes = selector.children.toArray();
-    if (nodes.some(n => n.type === 'Combinator' && ![' ', '>'].includes(n.name))) return false;
+    if (nodes.some(n => n.type === 'Combinator' && ![' ', '>'].includes(n.name)))
+      return resultSiblings.has(css.generate(selector));
     // The initial extract sees the disclosure closed. Its open-state icon
     // must still change when the visitor expands it on the empty search.
     const open = nodes.some(n => n.type === 'AttributeSelector' && n.name.name === 'open');
@@ -141,8 +150,17 @@ function compactHomeCSS(code) {
     }
     return output + code.slice(offset, end);
   }
-  const output = project(tree, 0, code.length);
-  css.parse(output, strict);
+  let output = project(tree, 0, code.length);
+  const projected = css.parse(output, { ...strict, positions: true });
+  // Only the result progress indicator owns this animation. Retain it if
+  // a form starts referencing it, including through a custom property.
+  const spinner = projected.children.toArray().find(n => n.type === 'Atrule'
+    && n.name === 'keyframes' && n.prelude && css.generate(n.prelude) === 'verification-spin');
+  if (spinner && !output.includes('\\')) {
+    const { start, end } = spinner.loc;
+    const rest = output.slice(0, start.offset) + output.slice(end.offset);
+    if (!rest.includes('verification-spin') && !output.slice(start.offset, end.offset).includes('/*')) output = rest;
+  }
   return compactFormDeclarations(output);
 }
 
