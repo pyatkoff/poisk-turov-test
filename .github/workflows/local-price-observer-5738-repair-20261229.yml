@@ -1,0 +1,106 @@
+name: LOCAL 5738 exact owner approved one-file observer repair
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/local-price-observer-5738-repair-20261229.yml']
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  install:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '3a689b542430b94f4e653cb83962aa4cec8e8c8a'
+    concurrency:
+      group: anytour-price-calculation
+      queue: max
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout exact main controller
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/poisk-turov-test
+          ref: 'ecd84b89f8dbc73d31e77c700ff6c57a9c68758d'
+          persist-credentials: false
+      - name: Checkout exact approved LOCAL source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/poisk-turov-test
+          ref: '1e5f19caf4364e1fa2d75e04be7a2fa8c63acf65'
+          path: approved-local
+          persist-credentials: false
+      - name: Verify exact merge, current main and successful CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=pyatkoff/poisk-turov-test
+          main=ecd84b89f8dbc73d31e77c700ff6c57a9c68758d
+          test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$main"
+          gh api "repos/$repo/pulls/5738" | jq -e '.merged==true and .merge_commit_sha=="bdc6ff1b5f61851d50834c817a8e285eb7c8077f"' >/dev/null
+          for run in 52502578325 52502578339 52502578348 52502578382; do
+            gh api "repos/$repo/actions/runs/$run" | jq -e '.head_sha=="bdc6ff1b5f61851d50834c817a8e285eb7c8077f" and .event=="push" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          done
+          for run in 52553035749 52553035786 52553036018 52553035938; do
+            gh api "repos/$repo/actions/runs/$run" | jq -e --arg sha "$main" '.head_sha==$sha and .event=="push" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          done
+      - name: Compose one-file receiver from exact reviewed sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - > "$RUNNER_TEMP/local-observer-install.php" <<'PYTHON'
+          import base64,hashlib,pathlib,sys
+          root=pathlib.Path('.')
+          pins={'install_hotel_monitor.php':'ad52992689f16b64a5ee18c67952e578c8c0cb42ba476284a88bee8d581777ad','switch_hotel_coverage.php':'e6343f01fb72b1c1bb37a632a428f2046cf7dee90f23f22e063ecd5446fa138c','switch_price_adaptive.php':'4a6071a776fb9502768e7ead241d54c35861920372808ea55d98bc4c888dadbf'}
+          for i,(name,pin) in enumerate(pins.items()):
+              raw=(root/'scripts/deploy'/name).read_bytes()
+              assert raw.startswith(b'<?php\n') and hashlib.sha256(raw).hexdigest()==pin
+              sys.stdout.buffer.write(raw if i==0 else raw[6:])
+              sys.stdout.buffer.write(b'\n')
+          raw=(root/'approved-local/v2/data/price-observer-v1.php').read_bytes()
+          assert hashlib.sha256(raw).hexdigest()=='3ed587a7641bb03eae3ea336d689c19b2de11ee8527c22baf100436c99fc9ad0'
+          assert hashlib.sha256((root/'approved-local/v2/data/local-tv-catalog-v1.php').read_bytes()).hexdigest()=='13e5be2bc1e4cedace0717cbefe2dcf4c507a7583e6c7bd733e1f1bccfba9b92'
+          receiver=base64.b64decode('PD9waHAKLyoqIE9uZSBleGFjdCwgb3duZXIgYXBwcm92ZWQgTE9DQUwgIzU3Mzggb2JzZXJ2ZXIgZGVsaXZlcnksIG5vIGNvbGxlY3Rpb24uICovCmNvbnN0IExPUl9GSUxFPSdwcmljZS1vYnNlcnZlci12MS5waHAnOwpjb25zdCBMT1JfT0xEPSc3MTEyYjg0YjdkZTFkZGM5MDE2NjNmNDhiYWNjMTIwYzZmODcwYjQxZWE3YjM5YmEyYjQ3MmU5NGE4NTY0YWU1JzsKY29uc3QgTE9SX05FVz0nM2VkNTg3YTc2NDFiYjAzZWFlM2VhMzM2ZDY4OWMxOWIyZGUxMWVlODUyN2MyMmJhZjEwMDQzNmM5OWZjOWFkMCc7CmNvbnN0IExPUl9QSU5TPVsKICdkYi12MS5waHAnPT4nYzFjODQxZDM4YzYyODQ1YmMzNmU1NTkxODNkYTE3ZTA0MTFjMWM1YmRkOTA5NTE3ZmZjMDJiNWZiYjFlMmYxMycsCiAnbG9jYWwtdHYtY2F0YWxvZy12MS5waHAnPT4nMTNlNWJlMmJjMWU0Y2VkYWNlMDcxN2NiZWZlMmRjZjRjNTA3YTc1ODNlNmM3YmQ3MzNlMWYxYmNjZmJhOWI5MicsCiAndG91cnZpc29yLWNsaWVudC12MS5waHAnPT4nZjY2OTQzNGMyYjBiZjZhZjBhNjg2ODRkMDJlZWE5NjQxNzNmMmQzYzA0MDhlNDliOTRkYjk2MDZlODI3M2ExNycsCiAnaG90ZWwtZGV0YWlscy12MS5waHAnPT4nMTM3YmJmNTNlZjg3ZmFiNTA1MDVlY2Q0MWEwNzVjYjVmNTcxMTkzNDgwZGE3ZjBlM2ZhY2U1MTE5MGMwZjc3ZicsCiAndG9wNTAwLWRhaWx5LWNvbGxlY3Rvci12MS5waHAnPT4nNDU0OGE3NjUwNWFkNzRjMDJlZGM4ZWQwMTBjM2Q2MjRlN2Q1MGU0NWI3MmU5ZWQ2MTQwNTgyZjdhYjBjMjJmOScsCiAnaG90ZWwtcHJpY2UtdGltZXItdjEucGhwJz0+JzBjMzdhZTRlZjViYzgxNjkyM2I5YTA5ZjRjYmY5OTAxMTg0MjdjMWMzZWM2MmQxOGY3ZTZhMDY4OWRkNTVlM2EnLApdOwpmdW5jdGlvbiBsb3JfZGVwZW5kZW5jaWVzKHN0cmluZyAkZGF0YSxpbnQgJHVpZCxzdHJpbmcgJG9ic2VydmVyKTp2b2lkewogZm9yZWFjaChMT1JfUElOUyBhcyAkbj0+JHBpbilocGFfc2FmZV9maWxlKCRkYXRhLicvJy4kbiwkcGluLCR1aWQpOwogaHBhX3NhZmVfZmlsZSgkZGF0YS4nLycuTE9SX0ZJTEUsJG9ic2VydmVyLCR1aWQpOwp9CmZ1bmN0aW9uIGxvcl9pbnN0YWxsKHN0cmluZyAkYm9keSk6dm9pZHsKIHVtYXNrKDAwNzcpOwogaG1fY2hlY2soUEhQX1NBUEk9PT0nY2xpJyYmaGFzaCgnc2hhMjU2JywkYm9keSk9PT1MT1JfTkVXLCdsb2NhbF9vYnNlcnZlcl9wYXlsb2FkJyk7CiAkZGF0YT1ITV9IT01FLicvd3d3L2FueXRvb3VyLnJ1L2RhdGEnOyRwcml2YXRlPUhNX0hPTUUuJy9hbnl0b3VyLWhvdGVsLW9mZmVycy12MSc7JHRpbWVyRGlyPUhNX0hPTUUuJy9ob3RlbC1wcmljZS1tb25pdG9yJzsKIGhtX2NoZWNrKHJlYWxwYXRoKCRkYXRhKT09PSRkYXRhJiZyZWFscGF0aCgkcHJpdmF0ZSk9PT0kcHJpdmF0ZSYmcmVhbHBhdGgoJHRpbWVyRGlyKT09PSR0aW1lckRpciYmaXNfZGlyKCRkYXRhKSYmaXNfd3JpdGFibGUoJGRhdGEpCiAgJiYhKGZpbGVwZXJtcygkZGF0YSkmMDAwMikmJmlzX2RpcigkcHJpdmF0ZSkmJihmaWxlcGVybXMoJHByaXZhdGUpJjA3Nzc3KT09PTA3MDAmJmlzX2RpcigkdGltZXJEaXIpJiYoZmlsZXBlcm1zKCR0aW1lckRpcikmMDc3NzcpPT09MDcwMAogICYmZmlsZW93bmVyKCRwcml2YXRlKT09PWZpbGVvd25lcihkaXJuYW1lKCRkYXRhKSkmJmZpbGVvd25lcigkdGltZXJEaXIpPT09ZmlsZW93bmVyKCRwcml2YXRlKSYmc3RhdCgkcHJpdmF0ZSlbJ2RldiddPT09c3RhdCgkZGF0YSlbJ2RldiddLCdsb2NhbF9vYnNlcnZlcl9wYXRocycpOwogJHVpZD1maWxlb3duZXIoJHByaXZhdGUpOyRndWFyZD1mb3BlbigkZGF0YSwncmInKTtobV9jaGVjaygkZ3VhcmQmJmZsb2NrKCRndWFyZCxMT0NLX0VYfExPQ0tfTkIpJiZmc3RhdCgkZ3VhcmQpWydpbm8nXT09PWZpbGVpbm9kZSgkZGF0YSksJ3BhcmFsbGVsX2RlbGl2ZXJ5Jyk7CiAkdGltZXI9bnVsbDskZGI9bnVsbDskbG9ja2VkPWZhbHNlOwogdHJ5ewogIGxvcl9kZXBlbmRlbmNpZXMoJGRhdGEsJHVpZCxMT1JfT0xEKTtobV9jaGVjayhoY292X2lkbGVfd2luZG93KHRpbWUoKSksJ3RpY2tfYm91bmRhcnknKTsKICAkdGltZXI9aG1fbG9jaygkdGltZXJEaXIuJy90aW1lci5sb2NrJyk7cmVxdWlyZV9vbmNlICRkYXRhLicvZGItdjEucGhwJzskZGI9djJfZGF0YV9kYigpOwogIGhtX2NoZWNrKChpbnQpJGRiLT5xdWVyeSgiU0VMRUNUIEdFVF9MT0NLKCdhbnl0b3VyX3RvcDUwMF9tb250aGx5X3YxJywwKSIpLT5mZXRjaENvbHVtbigpPT09MSwnY29sbGVjdG9yX2J1c3knKTskbG9ja2VkPXRydWU7CiAgJGJhY2t1cD0kcHJpdmF0ZS4nL2xvY2FsLW9ic2VydmVyLTU3MzgtJy5iaW4yaGV4KHJhbmRvbV9ieXRlcygxMikpO2htX2NoZWNrKG1rZGlyKCRiYWNrdXAsMDcwMCksJ2xvY2FsX29ic2VydmVyX2JhY2t1cCcpOwogICRwPSRkYXRhLicvJy5MT1JfRklMRTskaW5mbz1ocGFfc2FmZV9maWxlKCRwLExPUl9PTEQsJHVpZCk7CiAgJGVudHJpZXM9W0xPUl9GSUxFPT5bJ2xpdmUnPT4kcCwnYmVmb3JlJz0+TE9SX09MRCwnYWZ0ZXInPT5MT1JfTkVXLCdieXRlcyc9PiRib2R5LCdtb2RlJz0+JGluZm9bMl0sJ2xpbnQnPT50cnVlXV07CiAgJGxvY2tjaGVjaz1zdGF0aWMgZnVuY3Rpb24oKXVzZSgkZGIsJGd1YXJkLCRkYXRhKXtobV9jaGVjayhmc3RhdCgkZ3VhcmQpWydpbm8nXT09PWZpbGVpbm9kZSgkZGF0YSkmJmhjb3ZfaWRsZV93aW5kb3codGltZSgpKSYmKGludCkkZGItPnF1ZXJ5KCJTRUxFQ1QgSVNfVVNFRF9MT0NLKCdhbnl0b3VyX3RvcDUwMF9tb250aGx5X3YxJyk9Q09OTkVDVElPTl9JRCgpIiktPmZldGNoQ29sdW1uKCk9PT0xLCdsb2NhbF9vYnNlcnZlcl9sb2NrJyk7fTsKICBocGFfdHJhbnNhY3Rpb24oJGVudHJpZXMsJGJhY2t1cCwkdWlkLAogICBzdGF0aWMgZnVuY3Rpb24oKXVzZSgkZGF0YSwkdWlkLCRsb2NrY2hlY2speyRsb2NrY2hlY2soKTtsb3JfZGVwZW5kZW5jaWVzKCRkYXRhLCR1aWQsTE9SX09MRCk7fSwKICAgc3RhdGljIGZ1bmN0aW9uKCl1c2UoJGRhdGEsJHVpZCwkbG9ja2NoZWNrLCRiYWNrdXAsJHApeyRsb2NrY2hlY2soKTtsb3JfZGVwZW5kZW5jaWVzKCRkYXRhLCR1aWQsTE9SX05FVyk7aHBhX3NhZmVfZmlsZSgkYmFja3VwLicvJy5MT1JfRklMRSxMT1JfT0xELCR1aWQpOwogICAgJGNvZGU9InJlcXVpcmVfb25jZSBcJGFyZ3ZbMV07aWYoIWZ1bmN0aW9uX2V4aXN0cygndjJfcHJpY2Vfb2JzZXJ2ZXJfaW1hZ2VfdXJsJykgfHwgKG5ldyBSZWZsZWN0aW9uRnVuY3Rpb24oJ3YyX3ByaWNlX29ic2VydmVyX2ltYWdlX3VybCcpKS0+Z2V0TnVtYmVyT2ZQYXJhbWV0ZXJzKCkhPT0zKWV4aXQoMik7IjsKICAgICRwcm9jPXByb2Nfb3BlbihbJy91c3IvYmluL3RpbWVvdXQnLCcxNScsJy91c3IvYmluL3BocCcsJy1kJywnb3BjYWNoZS5lbmFibGVfY2xpPTAnLCctZCcsJ2Rpc3BsYXlfZXJyb3JzPTAnLCctcicsJGNvZGUsJHBdLFswPT5bJ2ZpbGUnLCcvZGV2L251bGwnLCdyJ10sMT0+WydmaWxlJywnL2Rldi9udWxsJywndyddLDI9PlsnZmlsZScsJy9kZXYvbnVsbCcsJ3cnXV0sJHBpcGVzKTsKICAgIGhtX2NoZWNrKGlzX3Jlc291cmNlKCRwcm9jKSYmcHJvY19jbG9zZSgkcHJvYyk9PT0wLCdsb2NhbF9vYnNlcnZlcl9ydW50aW1lX2luY2x1ZGUnKTsKICAgfSk7CiAgZWNobyAnTE9DQUxfNTczOF9PQlNFUlZFUl9JTlNUQUxMX09LICcuanNvbl9lbmNvZGUoWydjaGFuZ2VkX2ZpbGVzJz0+MSwnb2JzZXJ2ZXInPT5MT1JfTkVXLCdjYXRhbG9nJz0+TE9SX1BJTlNbJ2xvY2FsLXR2LWNhdGFsb2ctdjEucGhwJ10sJ2NvbGxlY3Rvcic9PkxPUl9QSU5TWyd0b3A1MDAtZGFpbHktY29sbGVjdG9yLXYxLnBocCddLCdiYWNrdXBfc2hhMjU2Jz0+TE9SX09MRCwnc3VwcGxpZXJfY2FsbHMnPT4wLCdwb3N0X3dyaXRlcyc9PjAsJ2ZlZWRfd3JpdGVzJz0+MF0sSlNPTl9VTkVTQ0FQRURfU0xBU0hFU3xKU09OX1RIUk9XX09OX0VSUk9SKS4iXG4iOwogfWZpbmFsbHl7aWYoJGxvY2tlZCkkZGItPnF1ZXJ5KCJTRUxFQ1QgUkVMRUFTRV9MT0NLKCdhbnl0b3VyX3RvcDUwMF9tb250aGx5X3YxJykiKTtpZihpc19yZXNvdXJjZSgkdGltZXIpKXtmbG9jaygkdGltZXIsTE9DS19VTik7ZmNsb3NlKCR0aW1lcik7fWZsb2NrKCRndWFyZCxMT0NLX1VOKTtmY2xvc2UoJGd1YXJkKTt9Cn0K',validate=True)
+          assert hashlib.sha256(receiver).hexdigest()=='f9fcfe95594336d29a4492f96355e01290937f88d631c407f053f071fdfa8a32'
+          assert receiver.startswith(b'<?php\n')
+          sys.stdout.buffer.write(receiver[6:]+b'\n')
+          payload=base64.b64encode(raw).decode()
+          sys.stdout.buffer.write(("try{lor_install(base64_decode('"+payload+"',true));}catch(Throwable $e){fwrite(STDERR,'LOCAL_5738_OBSERVER_INSTALL_REFUSED '.(preg_match('/^[a-z_]{1,64}$/D',$e->getMessage())?$e->getMessage():'refused').PHP_EOL);exit(2);}\n").encode())
+          PYTHON
+          php -l "$RUNNER_TEMP/local-observer-install.php"
+      - name: Only deliver exact approved observer under existing locks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" "$RUNNER_TEMP/local-observer-install.php"' EXIT
+          test "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/main' --jq .object.sha)" = ecd84b89f8dbc73d31e77c700ff6c57a9c68758d
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          offset=$(( $(date +%s) % 900 ))
+          if (( offset < 300 )); then sleep $((300-offset)); fi
+          offset=$(( $(date +%s) % 900 )); (( offset >= 300 && offset < 725 ))
+          (( $(date +%s) <= $(date -u -d '2026-12-29T15:57:00Z' +%s) ))
+          test "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/main' --jq .object.sha)" = ecd84b89f8dbc73d31e77c700ff6c57a9c68758d
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/local-observer-install.php"
