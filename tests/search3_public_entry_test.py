@@ -454,6 +454,58 @@ class PublicEntryTest(unittest.TestCase):
                 self.assertEqual(html.count('type="button" data-action="top" aria-current="page"'), 2)
                 self.assertEqual(len(page.scripts), len(set(page.scripts)))
 
+    def test_same_asset_is_hashed_once_per_render_and_replacement_invalidates_projection(self):
+        self.profile("live")
+        source = self.root / "prototype-search/data.js"
+        original = source.read_bytes()
+        replacement = b"!" + original[1:]
+        self.assertNotEqual(original, replacement)
+        pins = " ".join(hashlib.sha256(p.read_bytes()).hexdigest()
+                        for p in (source, self.visual / "public-config-v1.js"))
+        (self.visual / "public-data-v1.js").write_text("/* Search3 publicdata " + pins + " */\n")
+        pending = source.with_suffix(".pending")
+        pending.write_bytes(replacement)
+        os.utime(pending, (source.stat().st_atime, source.stat().st_mtime))
+        # Count actual reads in one PHP process. The second render sees an
+        # atomic replacement with unchanged length and modification time.
+        probe = r"""
+        function hash_file($algo, $path) {
+            $GLOBALS['reads'][realpath($path)] = ($GLOBALS['reads'][realpath($path)] ?? 0) + 1;
+            return hash($algo, file_get_contents($path));
+        }
+        define('V2_VISUAL_ENTRY_ALLOWED', true);
+        $_SERVER['REQUEST_METHOD']='GET';
+        $_SERVER['REQUEST_URI']=$_SERVER['SCRIPT_NAME']='/poisk-turov/';
+        $_SERVER['QUERY_STRING']='';
+        $_SERVER['HTTP_HOST']='anytoour.ru';
+        require $argv[1].'/entry-v1.php';
+        $config = v2_visual_search_public_config(v2_visual_search_public_build($argv[1].'/public-build.json'), '');
+        for ($i=0; $i<2; $i++) {
+            $reads = [];
+            $html = v2_visual_search_render('public-live', $config);
+            // Reuse a separate map across the swap to exercise file identity
+            // independently of the fresh per-render map.
+            $observed = $reads;
+            $cache ??= [];
+            $result[] = [$html, $observed, v2_visual_asset_digest($argv[3], $cache)];
+            if (!$i && !rename($argv[2], $argv[3])) exit(2);
+        }
+        echo json_encode($result, JSON_THROW_ON_ERROR);
+        """
+        run = subprocess.run([PHP, "-n", "-d", "disable_functions=hash_file", "-d", "allow_url_fopen=0",
+                              "-r", probe, str(self.visual), str(pending), str(source)],
+                             text=True, capture_output=True, timeout=10)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        (first, reads, old), (second, changed, new) = json.loads(run.stdout)
+        self.assertEqual(old, hashlib.sha256(original).hexdigest())
+        self.assertEqual(new, hashlib.sha256(replacement).hexdigest())
+        self.assertEqual(first.count("/visual-search/public-data-v1.js?v="), 2)
+        self.assertNotIn("/visual-search/public-data-v1.js?", second)
+        self.assertEqual(second.count("/prototype-search/data.js?v=" + hashlib.sha256(replacement).hexdigest()[:12]), 2)
+        for counts, path in ((reads, self.visual / "public-data-v1.js"), (reads, self.visual / "public-config-v1.js"),
+                             (changed, source), (changed, self.visual / "app.js")):
+            self.assertEqual(counts[str(path.resolve())], 1, str(path))
+
     def test_public_data_pins_both_sources_and_the_matching_preload(self):
         target = self.visual / "public-data-v1.js"
         owners = [self.root / "prototype-search/data.js", self.visual / "public-config-v1.js"]
