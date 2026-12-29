@@ -42,7 +42,7 @@ function modalForm(source){
 }
 // Generate both halves from a single scope analysis. Only move functions
 // reachable exclusively from the named actions. Shared helpers stay in core.
-async function partition(code,roots=actions){
+async function partition(code,roots=actions,selectedHelpers=[]){
  const ast=(await terser.minify(code,{compress:false,mangle:false,format:{ast:true,code:false}})).ast;
  ast.figure_out_scope({});
  const app=ast.body.at(-1).body.expression,defs=app.variables;
@@ -79,6 +79,19 @@ async function partition(code,roots=actions){
   for(const v of Object.values(node))if(Array.isArray(v))v.forEach(n=>visit(n,node));else visit(v,node);
  }
  visit(tree);
+ // Outside the renderer these helpers must only be passed to the selected
+ // view factory. Reject a future early call, capture or extra consumer.
+ const tour=selectedHelpers.length&&tree.body.at(-1).expression.callee.body.body
+  .flatMap(statement=>statement.declarations||[]).find(binding=>binding.id.elements?.[0]?.name==='warmTourView');
+ for(const name of selectedHelpers){
+  assert(roots.includes(name),name);
+  const external=defs.get(name).references.filter(ref=>!moved.has(owner.get(ref)));
+  assert.equal(external.length,1,'unexpected early reference to '+name);
+  const {node,parent}=positions.get(external[0].start.pos);
+  const connect=tour?.init?.arguments?.at(-1);
+  assert(connect?.type==='ArrowFunctionExpression'&&connect.body===parent&&parent.type==='CallExpression'
+   &&parent.callee.name===connect.params[0].name&&parent.arguments.includes(node),'unexpected selected-view binding: '+name);
+ }
  const immutable=[],accessors=[],edits=new Map(),literals=[];
  assert(!code.includes('__tourState'));
  for(const name of deps){
@@ -184,7 +197,7 @@ async function splitLive(source,pins,privateNames,group,units,panel){
  };
  // Preserve strict mode, and terminate each IIFE before the next owner.
  const view=units.join('\n;\n')+'\n;\n'+await compact("'use strict';window.AnyTourSelectedViewV1=Object.freeze({version:'"+version+"',create:"+bind+"});");
- const url="visualResource('tour-view-v1.js')+'?v="+hash(view).slice(0,12)+"'";
+ const url="visualResource('tour-view-v2.js')+'?v="+hash(view).slice(0,12)+"'";
  const controller='const [warmTourView,'+actions.join(',')+']=('+viewController.toString()+')("'+version+'",'+url+','+actions.length+',create=>create('+args+'));';
  let start=replaceOnce(core,'const popularity=window.AnyTourHotelPopularityV1;',controller+'\nconst popularity=window.AnyTourHotelPopularityV1;');
  // Do not compete for bandwidth with the first room or offer list.

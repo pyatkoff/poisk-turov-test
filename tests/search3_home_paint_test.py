@@ -183,7 +183,7 @@ class HomePaintTest(unittest.TestCase):
             "app.js", "public-config-v1.js", "live-bridge.js", "filter-panel-v1.js")]
         data = variant("public-data-v1.js", "publicdata", prototype / "data.js", config)
         contact = variant("public-contact-v1.js", "messenger", prototype / "lead.js", app, config, bridge)
-        tour, results = visual / "tour-view-v1.js", visual / "result-view-v1.js"
+        tour, results = visual / "tour-view-v2.js", visual / "result-view-v2.js"
         tour.write_text("/* selected tour */")
         results.write_text("/* results */")
         full = variant("public-app-v1.js", "liveapp", app, config, bridge, data, contact,
@@ -200,7 +200,7 @@ class HomePaintTest(unittest.TestCase):
             self.assertEqual(scripts[-1], url(full))
             self.assertEqual(scripts.count(url(panel)), 1)
             self.assertNotIn("entry-app-v1.js", markup)
-            self.assertNotIn("result-view-v1.js", markup)
+            self.assertNotIn("result-view-v2.js", markup)
             self.assertNotIn("data-result-sheet", markup)
             self.assertEqual(links(markup, rel="stylesheet"), styles)
             hints = links(markup, rel="preload", **{"as": "script"})
@@ -220,7 +220,7 @@ class HomePaintTest(unittest.TestCase):
         self.assertEqual(public.Page(ready).scripts, expected)
         self.assertNotIn(url(full), ready)
         self.assertNotIn("filter-panel-v1.js", ready)
-        self.assertNotIn("result-view-v1.js", ready)
+        self.assertNotIn("result-view-v2.js", ready)
         self.check_form_hints(ready, url(entry))
         compact = [url(form), url(controls), styles[2]]
         self.assertEqual(links(ready, rel="preload", **{"as": "style"}), compact)

@@ -1,6 +1,16 @@
 'use strict';
 // The clean page owns editing, transport, inventory merging and analytics.
 // Keep the original synchronous renderer intact on results and deep links.
+// These helpers are shared by results and the selected tour. The clean
+// controller only passes references to the selected-tour factory. That
+// factory runs after mounting results, so both consumers keep synchronous
+// access through the existing result actions, including after a retry.
+const selectedHelpers=[
+ 'offerQuoteErrorText','rememberProviderView','selectionStepsHTML',
+ 'tourvisorFlightUncertain','canExplainFlightPrice','fuelAmount','fuelIncludedInPrice','fuelText',
+ 'leadReadyOffer','hasSelectedHotelFlights','withFlightPair','otherAnexOperator',
+ 'messengerActive','anexAdditionalUnconfirmed','contactActionLabel','messengerContactOnly'
+];
 const actions=[
  'createResultPanel','renderReadyResults',
  'renderResultCards','renderCalendarStrip','renderActive','renderSearchStatus',
@@ -18,7 +28,8 @@ const actions=[
  'legHTML','anexApplicationReceipt','andromedaApplicationReceipt','andromedaQuoteCurrent',
  'offerFromKey','deferHotelFlight','offerDetailFooterHTML',
  'renderMoreOfferGroup','renderOfferGroup','confirmTour',
- 'calendarStripEntries','refreshSavedView','toggleFavorite'
+ 'calendarStripEntries','refreshSavedView','toggleFavorite',
+ ...selectedHelpers
 ];
 
 // Printed inside the public controller by splitResults. Do not retain a
@@ -207,10 +218,10 @@ async function splitResults({start,app,compact,partition,replaceOnce,hash,panel}
  const anchor='const popularity=window.AnyTourHotelPopularityV1;';
  const marker='void ('+resultController.toString()+');';
  start=replaceOnce(start,anchor,marker+'\n'+anchor);
- const {core,bind,args,moved}=await partition(start,actions);
+ const {core,bind,args,moved}=await partition(start,actions,selectedHelpers);
  const version=hash(JSON.stringify([hash(app),hash(panel),bind,args,actions]));
  const view=panel+'\n;\n'+await compact("'use strict';window.AnyTourResultViewV1=Object.freeze({version:'"+version+"',create:"+bind+"});");
- const url="visualResource('result-view-v1.js')+'?v="+hash(view).slice(0,12)+"'";
+ const url="visualResource('result-view-v2.js')+'?v="+hash(view).slice(0,12)+"'";
  const install='panel=>{resultPanel=panel;({facetQueries,expandedFilterSections}=panel);}';
  const controller='const [beforeResults,'+actions.slice(1).join(',')+']=('+resultController.toString()+')("'+version+'",'+url+','+actions.length+',create=>create('+args+'),'+install+');';
  let initial=replaceOnce(core,marker,controller);

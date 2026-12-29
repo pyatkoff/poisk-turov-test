@@ -192,6 +192,17 @@ function compactFormDeclarations(code) {
   // A later rule matching the same selector under the form id also beats
   // the bare selector. Keep the scope closed to the audited template names.
   const formControl = /^\.(?:search-(?:field|primary|secondary|actions|submit|edit-note)|field-(?:label|control)|quick-(?:stars|field|category))(?: button| strong| legend)?$/;
+  const marker = '/* Search3 base */';
+  const boundary = code.indexOf(marker);
+  const combined = boundary > 0 && code.startsWith('@font-face{')
+    && code.startsWith('/* Search3 home ', boundary + marker.length);
+  const copies = new Set();
+  function simpleList(names) {
+    // One unsupported selector can invalidate the whole list. Allow
+    // basic form selectors, or lists whose members all need :focus-visible.
+    const simple = /^[.#]?[a-z][a-z0-9-]*(?:(?: | *> *)[.#]?[a-z][a-z0-9-]*)*(?::first-child)?$/i;
+    return names.every(name => simple.test(name)) || names.every(name => /^[a-z]+:focus-visible$/.test(name));
+  }
   function visit(block, media) {
     let removed = 0;
     for (const rule of block.children.toArray().reverse()) {
@@ -211,12 +222,24 @@ function compactFormDeclarations(code) {
       const declarations = rule.block.children.toArray();
       if (!declarations.every(d => d.type === 'Declaration')) continue;
       const selector = text(rule.prelude);
+      // The initial extract keeps only matching members of a selector
+      // list. A later .primary,.secondary repeats the .primary declaration.
+      // Compare literal tokens within the two-sheet entry only. Match
+      // :root as a complete rule so custom-property fallbacks stay intact.
+      const initial = combined && rule.loc.end.offset <= boundary;
+      const members = combined && rule.prelude.children.toArray().map(text);
+      const copyKey = (name, d) => JSON.stringify([media, name, name === ':root' ? text(rule) : text(d)]);
+      if (combined && rule.loc.start.offset > boundary
+          && (selector === ':root' || members.length > 1 && simpleList(members))) {
+        for (const name of members) for (const d of declarations) copies.add(copyKey(name, d));
+      }
       const owner = formControl.test(selector) ? '#search-form ' + selector : null;
       const kept = declarations.reverse().filter(d => {
         const key = JSON.stringify([media, selector, d.property, d.important]);
         // With identical tokens, even a fallback has identical support at
         // both positions. Keep the last copy in its original cascade order.
         const exact = JSON.stringify([key, text(d.value)]);
+        if (initial && members.every(name => copies.has(copyKey(name, d)))) return false;
         if (seen.has(key) || repeated.has(exact)) return false;
         // A later top-level rule applies whenever this @media rule does.
         // Do not infer intersections, complementary ranges or nesting.
@@ -242,10 +265,7 @@ function compactFormDeclarations(code) {
   // form. Both begin with the exact same Inter faces. The form stays active
   // until the complete replacement sheet (also carrying the faces) is ready.
   // Keep the standalone critical stylesheet and all fallback sheets intact.
-  const marker = '/* Search3 base */';
-  const boundary = code.indexOf(marker);
-  if (boundary > 0 && code.startsWith('@font-face{')
-      && code.startsWith('/* Search3 home ', boundary + marker.length)) {
+  if (combined) {
     const faces = tree.children.toArray().filter(node => node.type === 'Atrule' && node.name === 'font-face');
     const before = faces.filter(node => node.loc.start.offset < boundary);
     const first = before.map(text).join('');

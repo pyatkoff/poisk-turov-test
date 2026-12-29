@@ -114,6 +114,45 @@
     &&data.available===true&&typeof data.revision==='string'&&/^[a-f0-9]{64}$/.test(data.revision)
     &&Array.isArray(data.plans)&&data.plans.length>0&&data.plans.length<=1000;
   }
+  // Only the live, separate bootstrap can reuse this public dictionary.
+  // Never store the no-store response, user choices or supplier search data.
+  // The only browser state is the last confirmation time for this exact
+  // revision. Changed mappings always go through the normal live adapter.
+  function confirmedPlans(){
+   const revision='8642f4bcdb78685f31e3caba9668be157dd267cb964e49e197f193b8ccd8ee18';
+   const key='anytour.search3.meals.'+revision;
+   const now=Date.now();
+   let store,stamp;
+   try{
+    store=root.localStorage;
+    stamp=Number(store.getItem(key));
+   }catch{return readPlans();}
+   // The reviewed, global projection is generated from the local catalogue
+   // in server order. Native IDs stay strings. Never derive them from labels.
+   const data={source:'anytour-search-meal-v1',provider:'tourvisor',scopeKey:'global',available:true,
+    plans:[
+     [1,"no-meals","Без питания",[]],
+     [2,"breakfast","Завтраки",["3"]],
+     [3,"half-board","Полупансион",["4"]],
+     [4,"half-board-plus","Полупансион плюс",[]],
+     [5,"full-board","Полный пансион",[]],
+     [6,"full-board-plus","Полный пансион плюс",[]],
+     [7,"all-inclusive","Всё включено",["7"]],
+     [8,"ultra-all-inclusive","Ультра всё включено",["9"]],
+     [9,"soft-all-inclusive","Мягкое всё включено",[]],
+     [10,"alcohol-free-all-inclusive","Всё включено без алкоголя",[]]
+    ].map(([id,code,nameRu,nativeIds])=>({id,code,nameRu,nativeIds})),revision};
+   if(Number.isSafeInteger(stamp)&&stamp>0&&stamp<=now&&now-stamp<60000)
+    return Promise.resolve({ok:true,data});
+   return readPlans().then(reply=>{
+    try{
+     if(reply?.ok===true&&reply.data?.revision===revision&&JSON.stringify(reply.data)===JSON.stringify(data))
+      store.setItem(key,String(now));
+     else if(stamp)store.removeItem(key);
+    }catch{}
+    return reply;
+   });
+  }
   if(snapshot){
    pending.plans=snapshot.then(packet=>validPlans(packet?.mealCatalog)?{ok:true,data:packet.mealCatalog}:readPlans());
   }else if(cachedMeals){
@@ -125,7 +164,7 @@
       &&plan.nativeIds.every(id=>typeof id==='string'&&id.trim())))return readPlans();
     return {ok:true,data};
    });
-  }else pending.plans=readPlans();
+  }else pending.plans=confirmedPlans();
   async function startCatalog(){
    // A stale page may outlive the optional local endpoint. Fall back only
    // for the part that is unavailable, preserving the normal city checks.

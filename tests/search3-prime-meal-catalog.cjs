@@ -21,7 +21,7 @@ function hold(){
  return {wait,release};
 }
 
-function page({home=false,flags={search3Meals:'1'},start='1',query='',history=null,review=false,
+function page({storage,clock=100000,home=false,flags={search3Meals:'1'},start='1',query='',history=null,review=false,
  get=()=>reply({ok:true,...catalog}),post=()=>reply(legacy),abort=true}={}){
  const config={schemaVersion:1,profile:review?'review':'live',scenario:'family',publicBase:'/poisk-turov/',resourceBase:'/visual-search/',
   api:'/api-v2.php',leadApi:'/_preview/search3-next-candidate/preview-lead-disabled.php',metrikaCounter:0,
@@ -36,7 +36,7 @@ function page({home=false,flags={search3Meals:'1'},start='1',query='',history=nu
   removeEventListener(type,fn){if(type==='click'&&choose===fn)choose=null;}};
  const calls=[],timers=new Map();
  let now=0,id=0;
- const root={location,history:{state:history},performance:{now:()=>now},AbortController:abort?AbortController:undefined,
+ const root={localStorage:storage,location,history:{state:history},performance:{now:()=>now},AbortController:abort?AbortController:undefined,
   document:{currentScript:{dataset},querySelector:selector=>selector==='#search-form[data-search3-empty] #quick-stars'?host:null},
   setTimeout(fn,ms){timers.set(++id,{fn,at:now+ms});return id;},clearTimeout:key=>timers.delete(key),
   async fetch(url,options){
@@ -50,7 +50,7 @@ function page({home=false,flags={search3Meals:'1'},start='1',query='',history=nu
     default:throw Error('Unexpected request '+url);
    }
   }};
- source.runInNewContext({window:root,URL,URLSearchParams});
+ source.runInNewContext({window:root,URL,URLSearchParams,Date:{now:()=>clock}});
  async function advance(to){
   await turn();
   for(;;){
@@ -76,7 +76,58 @@ function page({home=false,flags={search3Meals:'1'},start='1',query='',history=nu
  return {root,start:root.AnyTourSearch3StartV1,advance,calls,check,timers,buttons,click:value=>choose?.({target:buttons.find(b=>+b.dataset.value===value)})};
 }
 
+async function repeatedVisits(){
+ // Public global dictionary observed on 29 December 2026. Verify the PHP
+ // revision and the full wire shape, not just one displayed label.
+ const rows=[
+  {"id":1,"code":"no-meals","nameRu":"Без питания","nativeIds":[]},
+  {"id":2,"code":"breakfast","nameRu":"Завтраки","nativeIds":["3"]},
+  {"id":3,"code":"half-board","nameRu":"Полупансион","nativeIds":["4"]},
+  {"id":4,"code":"half-board-plus","nameRu":"Полупансион плюс","nativeIds":[]},
+  {"id":5,"code":"full-board","nameRu":"Полный пансион","nativeIds":[]},
+  {"id":6,"code":"full-board-plus","nameRu":"Полный пансион плюс","nativeIds":[]},
+  {"id":7,"code":"all-inclusive","nameRu":"Всё включено","nativeIds":["7"]},
+  {"id":8,"code":"ultra-all-inclusive","nameRu":"Ультра всё включено","nativeIds":["9"]},
+  {"id":9,"code":"soft-all-inclusive","nameRu":"Мягкое всё включено","nativeIds":[]},
+  {"id":10,"code":"alcohol-free-all-inclusive","nameRu":"Всё включено без алкоголя","nativeIds":[]}
+ ];
+ const data={source:'anytour-search-meal-v1',provider:'tourvisor',scopeKey:'global',available:true,plans:rows};
+ data.revision=require('node:crypto').createHash('sha256').update(JSON.stringify(data)).digest('hex');
+ const local=new Map(),storage={getItem:k=>local.get(k)??null,setItem:(k,v)=>local.set(k,v),removeItem:k=>local.delete(k)};
+ const post=()=>reply({ok:true,data:plain(data)});
+ async function visit(options,expectPost=true,expected=data){
+  const h=page({flags:{},post,storage,...options});
+  const p=h.start.take();
+  const response=plain(await p.plans);await p.departures;await turn();
+  h.check(...(expectPost?[old]:[]),departures,countries);
+  assert.deepEqual(response,{ok:true,data:expected});
+  return response;
+ }
+ await visit({home:true});
+ assert.equal(local.size,1);
+ const [key,stamp]=[...local.entries()][0];
+ assert.equal(stamp,'100000');assert.ok(key.endsWith(data.revision));
+ const first=await visit({clock:159999},false);
+ first.data.plans[0].nameRu='mutated';
+ await visit({clock:159999,home:true},false);
+ assert.equal(local.get(key),stamp);
+ await visit({clock:160000});
+ await visit({clock:100000});
+ for(const value of ['invalid','200000','0','-1','Infinity']){
+  local.set(key,value);await visit({});
+ }
+ const mismatch={...data,revision:'a'.repeat(64)};
+ await visit({clock:160000,post:()=>reply({ok:true,data:mismatch})},true,mismatch);
+ assert.equal(local.size,0);
+ const changed={...data,plans:rows.slice(1)};
+ await visit({post:()=>reply({ok:true,data:changed})},true,changed);
+ assert.equal(local.size,0);
+ await visit({storage:{getItem(){throw Error('blocked');}}});
+ await visit({storage:{getItem(){return null;},setItem(){throw Error('quota');}}});
+ assert.equal(local.size,0);
+}
 (async()=>{
+ await repeatedVisits();
  for(const home of [true,false]){
   const h=page({home}),api=h.start;
   h.check(meal,departures);

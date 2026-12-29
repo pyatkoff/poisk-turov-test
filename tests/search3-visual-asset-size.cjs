@@ -127,7 +127,7 @@ async function disabledSourceAPI(file){
  const result=fs.readFileSync(path.join(root,resultView.target),'utf8');
  const panel=fs.readFileSync(path.join(root,'visual-search/filter-panel-v1.js'),'utf8');
  assert.equal(entryApp.target,'visual-search/entry-app-v1.js');
- assert.equal(resultView.target,'visual-search/result-view-v1.js');
+ assert.equal(resultView.target,'visual-search/result-view-v2.js');
  assert.equal(entryApp.onDemand.target,resultView.target);
  assert(entry.startsWith('/* Search3 entryapp '+[liveApp.sha256,hash(panel),resultView.sha256].join(' ')+' */\n'));
  assert(result.startsWith(panel+'\n;\n'));

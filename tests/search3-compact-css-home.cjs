@@ -20,6 +20,28 @@ for (const input of [
   faces + initial + join + face('one') + face('changed'), '/*! keep */' + faces + initial + join + faces
 ]) assert.equal(compactFormDeclarations(input), input);
 
+// The direct entry embeds a filtered initial extract and the complete form.
+// Drop only declarations repeated for every earlier selector in the same scope.
+function projected(prefix, base) {
+  return compactFormDeclarations(faces + prefix + join + faces + base).split(join)[0];
+}
+const group = '.primary,.secondary{padding:10px;color:var(--ink)}';
+const palette = ':root{--ink:#151B24;--line:#eee}';
+assert.equal(projected(palette + '.primary{padding:10px;color:white}', palette + group), '.primary{color:white}');
+assert.equal(projected('@media screen{.primary{padding:10px}}', '@media screen{' + group + '}'), '');
+assert.equal(projected('a:focus-visible{outline-offset:3px}', 'a:focus-visible,button:focus-visible{outline-offset:3px}'), '');
+assert.equal(compactFormDeclarations('.primary{padding:10px}' + group), '.primary{padding:10px}' + group);
+for (const [prefix, base] of [
+  ['.primary,.other{padding:10px}', group],
+  ['.primary{padding:10px!important}', group],
+  ['.primary{padding:10px}', '@media screen{' + group + '}'],
+  ['.primary{padding:10px}', '.primary,.unknown:future{padding:10px}'],
+  ['.primary{padding:10px}', '.primary,a:focus-visible{padding:10px}'],
+  ['.primary{padding:10px}', '.primary,/*! keep */.secondary{padding:10px}'],
+  ['.primary{padding:10px}', '.primary,.secondary{padding:10px;& b{display:block}}'],
+  [palette, ':root{--ink:#151B24;--line:#fff}']
+]) assert.equal(projected(prefix, base), prefix);
+
 const firstFamily = '.x{font-family:Alternative,sans-serif;padding-bottom:8px;white-space:nowrap}';
 const nextFamily = '.x{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;padding-bottom:4px;white-space:normal}';
 assert.equal(compactFormDeclarations(firstFamily + nextFamily), nextFamily);
