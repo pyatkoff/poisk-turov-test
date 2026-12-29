@@ -17,7 +17,7 @@ const buildPath = path.join(visual, 'public-build.json');
 const program = `
   $_SERVER['DOCUMENT_ROOT'] = $argv[2];
   $_SERVER['SCRIPT_NAME'] = $argv[4];
-  $_SERVER['REQUEST_URI'] = $argv[3] . '/';
+  $_SERVER['REQUEST_URI'] = preg_replace('~/index[.]php$~', '/', $argv[4]);
   $_SERVER['HTTP_HOST'] = 'anytoour.ru';
   define('V2_PUBLIC_BASE_PATH', $argv[3]);
   define('V2_SITE_BASE_PATH', $argv[3]);
@@ -89,6 +89,8 @@ try {
     const receiving = render({ prefix, route: prefix + '/poisk-turov/index.php', entry: 'visual-search/public-entry-v1.php' });
     assert.equal(receiving.status, 200, 'canonical receiving renderer is available');
     assert.ok(form(receiving.html));
+    assert.equal(form(receiving.html).includes('data-search3-empty'), buildProfile === 'live' && !prefix,
+      'only the canonical empty live route starts with catalog controls pending');
     for (const indexable of [false, true]) {
       const { html, robots, status } = render({ prefix, indexable });
       assert.equal(status, 200, 'healthy source composition must not fall back');
