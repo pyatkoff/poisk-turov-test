@@ -1,0 +1,62 @@
+name: PRICE 5733 natural preexpiry allocation and exact exclusion ledger, read only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-preexpiry-single-fallback-natural-1042-20261229.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '5ddc49b0ec3d30b64f21a26ac1c2fe3a03816f3b'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read exact natural collector receipt and persisted targets
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $b,string $label):void{if(!$b)throw new RuntimeException($label);}
+          try{
+           $base='/var/www/anytoour/data';$dir=$base.'/hotel-price-monitor';$data=$base.'/www/anytoour.ru/data';
+           $p=$data.'/top500-daily-collector-v1.php';need(realpath($p)===$p&&!is_link($p)&&hash_file('sha256',$p)==='4548a76505ad74c02edc8ed010c3d624e7d50e45b72e9ed6140582f7ab0c22f9','collector_pin');
+           $ids=[269,302,330,342,541,548,560,622,671,731,738,783,796,797,968,1028,1258,1465,1554,1672,1998,2026,2045,2061,2077,2413,2478,2693,2721,2822,2948,2968,2980,2981,2984,2986,2990,3006,3018,3021,3022,3027,3034,3726,3737,4262,4272,4283,4339,4369,4403,7449,7458,7470,7856,7871,7889,7898,7935,8017,8019,8020,8033,8094,8105,8169,9228,9395,9401,11401,12117,12141,12170,12201,13841,13935,15799,15852,15857,15859,15862,16943,17683,20963,22718,22771,22785,22789,23253,23264,23721,23723,23738,23755,23756,23760,24925,27647,28505,28662,32213,32226,32412,33306,33311,35036,36449,37165,37172,37470,38640,40860,40880,40895,40897,40908,40913,41494,42509,42534,42552,43537,43743,44420,44442,44984,45232,45287,45544,45733,46569,47185,47213,47460,47461,47466,49176,49251,49287,50533,50546,50652,51931,52102,52256,53706,54709,55550,55569,55570,56471,57326,57332,57466,57631,58538,58676,60132,60163,60589,60787,60788,61602,61615,61633,62503,62505,62816,62819,63689,63901,64528,64555,64624,64632,64775,65249,65251,66371,66375,66450,66558,66561,66611,66666,67048,68194,68663,69130,69444,70050,70572,70778,71256,72910,74019,74110,74114,74122,74123,74239,74509,75658,75800,76121,76125,76208,77810,78456,78834,79974,80057,80074,80656,80748,80757,80856,81449,82106,82422,82545,82631,82676,83059,97001,99319,99608,100893,102031,102191,102321,102527,102774,103021,103124,103130,103222,103272,103273,103396,103733,103745,104035,104048,104626,108039,108372,109149,109849,109889,110555,110940,111414,111488,111489,112109,112365,112751,112772,113096,113292,113553,113788,115812,115905,116451,116757,116764,116893,118713,121699,125550,125787,126013,126101,126102,126329,126756,127009,127988,128156,128830,129510,130774,131884,132315,143790,158417];need(count($ids)===288&&count(array_unique($ids))===288&&hash('sha256',json_encode($ids,JSON_THROW_ON_ERROR))==='35d02d26c4baafa404d80ad7a0e21df363823de43f73dd041c1a494ed000a516','owner_scope');
+           $source=$data.'/db-v1.php';need(realpath($source)===$source&&!is_link($source)&&is_file($source),'db_pin');
+           $p=$dir.'/last-collection.json';need(realpath($p)===$p&&!is_link($p)&&is_file($p),'receipt');$raw=file_get_contents($p,false,null,0,524289);need(strlen($raw)<=524288,'receipt_size');$receipt=json_decode($raw,true,32,JSON_THROW_ON_ERROR);$start=strtotime($receipt['started_at']??'');$finish=strtotime($receipt['finished_at']??'');need($start>=strtotime('2026-12-29T10:15:00Z')&&$finish>=$start&&$receipt['state']==='collected'&&$receipt['exit']===0,'not_terminal');$counts=array_intersect_key($receipt['result']??[],array_flip(['processed','logical_processed','failed','partial','observations_written']));need(isset($counts['processed'])&&$counts['processed']<=100,'budget');
+           require_once $source;$db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'4':'4000'));
+           $rows=[];foreach(['started_at','finished_at'] as $field){$q=$db->prepare("SELECT id,target_key,criterion,hotel_ids_json,UNIX_TIMESTAMP(started_at) started,UNIX_TIMESTAMP(finished_at) finished,status,date_from,date_to,observations_written,search_id FROM tour_matrix_collection_attempts WHERE $field BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?) ORDER BY id LIMIT 601");$q->execute([$start,$finish]);$batch=$q->fetchAll(PDO::FETCH_ASSOC);need(count($batch)<=600,'attempt_bound');foreach($batch as $row)$rows[$row['id']]=$row;}
+           need(count($rows)<=600,'union_bound');$excluded=array_fill_keys($ids,true);$targeted=[];$bad=[];$explicitRows=0;$broadRows=0;$unreadRows=0;$resumed=0;$newRows=0;$noTargetKeys=0;
+           foreach($rows as $r){$isResume=(int)$r['started']<$start;if($isResume)++$resumed;else ++$newRows;if(!is_string($r['target_key'])||$r['target_key']==='')++$noTargetKeys;$rawIds=$r['hotel_ids_json'];if($rawIds===null||$rawIds===''){$broadRows++;continue;}$list=json_decode($rawIds,true);if(!is_array($list)||!array_is_list($list)||count($list)>2000){$unreadRows++;continue;}if(!$list){$broadRows++;continue;}$explicitRows++;foreach($list as $id){if(!is_numeric($id)||(int)$id<=0){$unreadRows++;continue;}$id=(int)$id;$targeted[$id]=true;if(isset($excluded[$id]))$bad[$id]=($bad[$id]??0)+1;}}
+           $allocation=$receipt['result']['preexpiry_allocation']??null;need(is_array($allocation)&&array_is_list($allocation)&&count($allocation)<=2,'allocation_shape');
+           $selected=[];$singles=0;$ordinary=0;foreach($allocation as $choice){
+            need(is_array($choice)&&is_int($choice['hotel']??null)&&!isset($excluded[$choice['hotel']])&&is_string($choice['date']??null)&&preg_match('/\A\d{4}-\d{2}-\d{2}\z/D',$choice['date'])&&is_string($choice['key']??null)&&strlen($choice['key'])<=220&&is_string($choice['replaced']??null)&&strlen($choice['replaced'])<=220,'allocation_choice');
+            $single=str_starts_with($choice['key'],'single:'.$choice['hotel'].':1:');if($single)++$singles;else ++$ordinary;
+            $matched=[];foreach($rows as $r)if($r['target_key']===$choice['key'])$matched[]=['criterion'=>$r['criterion'],'start'=>gmdate('c',(int)$r['started']),'finish'=>(int)$r['finished']>0?gmdate('c',(int)$r['finished']):null,'date_from'=>$r['date_from'],'date_to'=>$r['date_to'],'status'=>$r['status'],'observations_written'=>(int)$r['observations_written'],'search_id_present'=>(int)$r['search_id']>0];
+            $selected[]=['selection'=>$choice,'single'=>$single,'matched_attempts'=>$matched];}
+           need($singles<=1,'single_budget');echo 'PRICE_PREEXPIRY_NATURAL '.json_encode(['at'=>gmdate('c'),'start'=>gmdate('c',$start),'finish'=>gmdate('c',$finish),'selected'=>$selected,'single_count'=>$singles,'ordinary_count'=>$ordinary,'counts'=>$counts,'source_writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+           $db->rollBack();echo 'PRICE_OWNER_EXCLUSION_NATURAL '.json_encode(['at'=>gmdate('c'),'start'=>gmdate('c',$start),'finish'=>gmdate('c',$finish),'receipt_sha256'=>hash('sha256',$raw),'counts'=>$counts,'ledger_rows'=>count($rows),'new_rows'=>$newRows,'resumed_rows'=>$resumed,'explicit_rows'=>$explicitRows,'broad_rows'=>$broadRows,'unread_rows'=>$unreadRows,'missing_key_rows'=>$noTargetKeys,'distinct_explicit_targets'=>count($targeted),'excluded_target_ids'=>array_keys($bad),'excluded_target_occurrences'=>array_sum($bad),'source_writes'=>0,'supplier_calls'=>0,'semantic'=>'Explicit persisted target IDs only; broad provider result rows are not inferred. Ledger rows overlapping the exact native receipt window may include unrelated concurrent work.'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_OWNER_EXCLUSION_NATURAL_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
