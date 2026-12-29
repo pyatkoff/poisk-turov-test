@@ -1,0 +1,409 @@
+name: MAX XML UTC cohort check for verified hotel entries, handoffs and saved delivery, read only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/max-1301-cohort-utc-1908-20261229.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e81d1439878d3b4a98baea9d02a2f7ae7d5f49f1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Check public routes and aggregate manager group readiness without test leads
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php declare(strict_types=1);
+          // Only HTTP GET of the public, fixed MAX XML. No clicks, delivery, application entry, posts or writes.
+          // The report carries aggregate counts and public offer IDs for exceptions. No customer fields or native starts.
+          final class Max1301Check {
+              private const PREFIX='https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_';
+              private const URL='https://app.anytoour.ru/feed/hotel-posts-max.xml';
+              private const ROUTES_SHA='3975203792d38ba4f1647dca679ee2be3a4c91f9c924d55bc8c4edd81259edce';
+              private const SPECIAL=[228,516,877,1654];
+              private const MAPS=[
+                  'canonical-map-v1055.json'=>[1055,'c5ee090912b5e20402a46b79294137ef3045a02b1dd37abf4a1f9cb5fae50172'],
+                  'supplement-v267.json'=>[267,'5afa5de04fd24e4cbef59e5b4eba687e38f6da5465c6bd88f1fb9f4bd3b0db1e'],
+                  'supplement-v190.json'=>[190,'43dd34639f81d6adf4d820268de1f0f6f202cc6abf0308c793218a989a31c044'],
+              ];
+              public static function need(bool $ok,string $label): void { if(!$ok)throw new RuntimeException('check_'.$label); }
+              private static function pinned(string $file,string $sha): array {
+                  self::need(realpath($file)===$file && is_file($file)&&!is_link($file)&&filesize($file)<=320000,'map_path');
+                  $raw=file_get_contents($file);
+                  self::need(is_string($raw)&&hash_equals($sha,hash('sha256',$raw)),'map_digest');
+                  return json_decode($raw,true,18,JSON_THROW_ON_ERROR);
+              }
+              public static function configuration(string $root): void {
+                  // Only the two pure catalogue readers below run. The webhook, dispatch and store paths are never called.
+                  foreach ([
+                      'Max2HotelCatalog.php'=>'c6c679fa457c69af476ed602f9edd79739ab51b61624643da7ceb96b928f4ca6',
+                      'Max2HotelCatalogStart.php'=>'b781c704868f7d8e911353a39fafcf1311f8ab3aeb316e3730cae79b5b63bc31',
+                      'ChannelPostEntryService.php'=>'b7b151beba012ee73ff17b587e29c9c25338c4d1a37d6022a01300738875d085',
+                      'ChannelPostRegistryService.php'=>'a852a8b7df6331cf59a4210418e7754da101adcd1fa0154cbdb58c05773807b1',
+                      'ChannelPostRuntime.php'=>'7d6bcb504de4f854cde6f9caf66a927628e1d0034a05484514357ac9ea22e81a',
+                      'ConversationDb.php'=>'8a3c8ef5625aaa24294ba5b9799613920a51a0355c431d0d629662b887652fe1',
+                  ] as $f=>$sha) {
+                      $p=$root.'/services/'.$f;
+                      self::need(realpath($p)===$p&&is_file($p)&&hash_file('sha256',$p)===$sha,'code_identity');
+                  }
+                  $path=$root.'/services/InternalOwnerDialogueScope.php';
+                  self::need(realpath($path)===$path&&is_file($path)&&hash_file('sha256',$path)==='cf44c20f9f868d82c35c9e4491e060af4c8232105a0b59f89a377f78cecc57d4','owner_scope');
+                  require_once $path;
+                  require_once $root.'/services/ConversationDb.php';
+                  require_once $root.'/services/ProjectConfig.php';
+                  require_once $root.'/services/Max2HotelCatalogStart.php';
+                  $identity=ChannelPostRuntime::identity('max');
+                  self::need(($identity['project_key']??null)==='anytour'&&$identity['platform']==='max'&&$identity['bot_key']==='id9704048781_1_bot'
+                      &&$identity['bot_url']==='https://max.ru/id9704048781_1_bot','project');
+              }
+              public static function maps(string $root): array {
+                  $base=$root.'/resources/max2-common-v2/';
+                  $out=$pubs=$links=$aliases=[];
+                  $seals=self::pinned($base.'contact-seals-v190.json','936397b6e516e817c75cb7a7163ae8f78f3f3fb3ed368fe274244a46c0116638');
+                  self::need(count($seals)===190,'seal_count');
+                  foreach(self::MAPS as $file=>[$size,$digest]){
+                      $m=self::pinned($base.$file,$digest);
+                      self::need($m['binding_count']===$size&&count($m['bindings_by_post_id'])===$size&&$m['platform']==='max'
+                          &&$m['project_key']==='anytour'&&$m['channel_id']==='-80492244209683'
+                          &&$m['post_bot_key']==='id9704048781_1_bot'&&$m['miniapp_bot_key']==='id9704048781_2_bot','map_scope');
+                      foreach($m['bindings_by_post_id'] as $pub=>$row) {
+                          $id=$row['hotel_id']; $offer=$row['offer_id']; $post=$row['post_url']; $alias=$row['alias'];$pub=(string)$pub;
+                          self::need(is_string($id)&&preg_match('~^[1-9][0-9]{0,8}$~D',$id)===1&&$offer==='max_'.$id
+                              &&preg_match('~^[1-9][0-9]{0,8}$~D',$pub)===1&&$pub===$row['post_id']&&$pub===$row['publication_id']
+                              &&preg_match('~^https://max\.ru/channel_anytour/[a-zA-Z0-9_-]{11}$~D',$post)===1
+                              &&$alias==='h1_'.substr(hash('sha256','anytour|'.$offer.'|'.$post),0,32)
+                              &&!isset($out[$offer])&&!isset($pubs[$pub])&&!isset($links[$post])&&!isset($aliases[$alias]),'map_pair');
+                          $pin=null;
+                          if($size===190){
+                              [$sealPub,$sealPost,$pin]=$seals[$id]??[null,null,null];
+                              self::need($sealPub===$pub&&$sealPost===$post&&is_string($pin)&&strlen($pin)===64,'seal_pair');
+                          }
+                          $out[$offer]=compact('pub','id','offer','post','alias','pin','size');
+                          $pubs[$pub]=$links[$post]=$aliases[$alias]=true;
+                      }
+                  }
+                  return $out;
+              }
+              public static function getXml(): array {
+                  $c=curl_init(self::URL); $raw=''; $headers=[];
+                  curl_setopt_array($c,[CURLOPT_HTTPGET=>true,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_MAXREDIRS=>0,
+                      CURLOPT_CONNECTTIMEOUT=>6,CURLOPT_TIMEOUT=>30,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_SSL_VERIFYPEER=>true,
+                      CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_PROXY=>'',CURLOPT_ENCODING=>'',
+                      CURLOPT_HTTPHEADER=>['Accept: application/xml','Cache-Control: no-cache'],
+                      CURLOPT_HEADERFUNCTION=>static function($c,string $line)use(&$headers):int {
+                          if(str_starts_with($line,'HTTP/'))$headers=[];
+                          if(str_contains($line,':')){
+                              [$k,$v]=explode(':',$line,2);$k=strtolower(trim($k));
+                              if(in_array($k,['x-anytour-price-revision','x-anytour-max-supplement-revision','x-anytour-telegram-revision'],true))
+                                  $headers[$k][] = trim($v);
+                          }
+                          return strlen($line);
+                      },
+                      CURLOPT_WRITEFUNCTION=>static function($c,string $chunk)use(&$raw):int{
+                          if(strlen($raw)+strlen($chunk)>4000000)return 0;
+                          $raw.=$chunk;return strlen($chunk);
+                      }]);
+                  $ok=curl_exec($c);$code=curl_getinfo($c,CURLINFO_RESPONSE_CODE);$mime=(string)curl_getinfo($c,CURLINFO_CONTENT_TYPE);
+                  curl_close($c);
+                  self::need($ok===true&&$code===200&&strtolower(trim(explode(';',$mime)[0]))==='application/xml','xml_http');
+                  $revisions=[];
+                  foreach(['price','max-supplement'] as $name){
+                      $values=$headers['x-anytour-'.$name.'-revision']??[];
+                      self::need(count($values)===1&&preg_match('~^[a-f0-9]{64}$~D',$values[0])===1,'xml_revision');
+                      $revisions[$name]=$values[0];
+                  }
+                  self::need(!isset($headers['x-anytour-telegram-revision']),'xml_channel');
+                  return [$raw,$revisions];
+              }
+              public static function xml(string $raw,array $map): array {
+                  self::need($raw!==''&&strlen($raw)<=4000000&&!preg_match('~<!\s*(DOCTYPE|ENTITY)~i',$raw),'xml_size');
+                  $doc=new DOMDocument();
+                  self::need(@$doc->loadXML($raw,LIBXML_NONET|LIBXML_COMPACT)&&!$doc->doctype,'xml_parse');
+                  $x=new DOMXPath($doc);$offers=$x->query('/yml_catalog/shop/offers/offer');
+                  self::need($offers->length===1301&&$doc->getElementsByTagName('offer')->length===1301&&$x->query('/yml_catalog/shop/offers')->length===1,'xml_count');
+                  $public=$posts=$special=$seen=[];
+                  $parts=[1055=>0,267=>0,190=>0];
+                  foreach($offers as $node){
+                      $offer=$node->getAttribute('id');$links=$x->query('./url',$node);
+                      self::need($links->length===1&&$x->query('./url/*',$node)->length===0&&preg_match('~^max_([1-9][0-9]{0,8})$~D',$offer,$m)===1&&!isset($public[$offer]),'xml_offer');
+                      $id=$m[1];$url=$links->item(0)->textContent;
+                      self::need(str_starts_with($url,self::PREFIX)&&strlen($url)<=430&&!isset($seen[$url]),'xml_target');
+                      $public[$offer]=$url; $seen[$url]=true;
+                      $tail=substr($url,strlen(self::PREFIX));
+                      if(in_array((int)$id,self::SPECIAL,true)){
+                          $catalog=Max2HotelCatalog::row($offer);
+                          self::need(!isset($map[$offer])&&$tail==='hotel1_'.$id&&($catalog['tvid']??null)===$id&&!empty($catalog['anytour_id']),'xml_catalog');
+                          $special[]=(int)$id;continue;
+                      }
+                      $r=$map[$offer]??null;
+                      self::need($r!==null&&$r['id']===$id&&!isset($posts[$r['pub']])&&preg_match('~^ctx1_([A-Za-z0-9_-]{1,256})$~D',$tail,$t)===1,'xml_alias');
+                      $decoded=base64_decode(strtr($t[1],'-_','+/'),true);
+                      $exact=json_encode(['post_id'=>$r['alias'],'offer_id'=>$offer],JSON_THROW_ON_ERROR);
+                      self::need($decoded===$exact&&rtrim(strtr(base64_encode($exact),'+/','-_'),'=')===$t[1],'xml_pair');
+                      $posts[$r['pub']]=$r;$parts[$r['size']]++;
+                  }
+                  ksort($public,SORT_STRING);$serialized='';
+                  foreach($public as $k=>$url)$serialized.=$k."\t".$url."\n";
+                  $digest=hash('sha256',$serialized);
+                  sort($special,SORT_NUMERIC);
+                  self::need($special===self::SPECIAL&&$parts===[1055=>907,267=>220,190=>170]&&$digest===self::ROUTES_SHA,'xml_scope');
+                  return [$posts,$special,['offers'=>count($public),'aliases'=>count($posts),'catalog_ids'=>$special,'cohorts'=>$parts,
+                      'xml_sha256'=>hash('sha256',$raw),'routes_sha256'=>$digest]];
+              }
+              private static function read(PDO $db,string $sql,array $ids):array {
+                  self::need(str_starts_with($sql,'SELECT ')&&count($ids)>0&&count($ids)<=1297,'statement');
+                  $q=$db->prepare($sql);
+                  foreach(array_values($ids) as $i=>$id){
+                      self::need(is_int($id)&&$id>0,'integer_key');
+                      $q->bindValue($i+1,$id,PDO::PARAM_INT);
+                  }
+                  try{$q->execute();return $q->fetchAll(PDO::FETCH_ASSOC);}finally{$q->closeCursor();}
+              }
+              private static function placeholders(int $n):string{return implode(',',array_fill(0,$n,'?'));}
+              public static function routes(PDO $db,array $posts,array $catalog):array {
+                  self::need(count($posts)===1297&&$catalog===self::SPECIAL,'route_scope');
+                  // Ask the pinned production catalogue reader, which uses SELECT only and rejects ambiguity.
+                  $source=(new ReflectionMethod(Max2HotelCatalogStart::class,'source'))->invoke(null,$db);
+                  $catalogSource=(int)$source['id'];
+                  self::need($catalogSource>0,'catalog_source');
+                  $sources=[$catalogSource=>true];$rows=[];$queries=1;
+                  foreach(array_chunk($posts,200,true) as $batch){
+                      $ids=array_keys($batch);$ph=self::placeholders(count($ids));
+                      // No tokens or addresses leave SQL. Only the public post URL digest,
+                      // validity flags and, where available, the immutable V190 proof are read.
+                      $cases=[];
+                      foreach($batch as $pub=>$r)if($r['size']===190){
+                          self::need(is_int($pub)&&$pub>0&&(string)(int)$r['id']===$r['id'],'case_id');
+                          $cases[]="WHEN ".$pub." THEN '".$r['id']."'";
+                      }
+                      $tv=$cases?'CASE pp.id '.implode(' ',$cases).' ELSE NULL END':'NULL';
+                      $sql=<<<SQL
+          SELECT pp.id AS pub,pp.source_id AS sid,
+           CASE WHEN pc.is_enabled=1 AND p.is_active=1 AND BINARY p.project_key='anytour'
+            AND BINARY pc.platform='max' AND BINARY pc.channel_id='-80492244209683'
+            AND BINARY pc.bot_key='id9704048781_1_bot' AND BINARY pc.canonical_bot_username='id9704048781_1_bot'
+            AND BINARY pc.bot_url='https://max.ru/id9704048781_1_bot' THEN 1 ELSE 0 END AS channel_ok,
+           CASE WHEN BINARY v.state='sent' AND v.claim_token IS NULL AND v.claimed_at IS NULL
+            AND pp.external_message_id<>'' AND OCTET_LENGTH(v.snapshot_json)<=131072 THEN 1 ELSE 0 END AS version_ok,
+           CASE WHEN OCTET_LENGTH(pp.start_payload)=26 AND BINARY SUBSTR(pp.start_payload,1,2)='p_'
+            AND pp.start_payload REGEXP '^p_[A-Za-z0-9_-]{24}$' THEN 1 ELSE 0 END AS shape_ok,
+           SHA2(JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.post_url')),256) AS url_digest,
+           CASE WHEN ($tv) IS NOT NULL THEN SHA2(CONCAT('["',($tv),'","',pp.id,'","',
+            JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.post_url')),'","',SHA2(pp.external_message_id,256),'","',
+            SHA2(CONCAT('https://max.ru/id9704048781_1_bot?start=',pp.start_payload),256),'"]'),256) END AS seal
+          FROM post_publications pp
+          JOIN post_channels pc ON pc.id=pp.post_channel_id AND pc.source_id=pp.source_id
+          JOIN projects p ON p.id=pc.project_id
+          JOIN conversation_sources s ON s.id=pp.source_id AND s.project_id=p.id
+          JOIN post_versions v ON v.id=pp.current_version_id AND v.publication_id=pp.id
+          WHERE pp.id IN ($ph)
+          SQL;
+                      foreach(self::read($db,$sql,$ids) as $row){
+                          $pub=(int)$row['pub']; $sid=(int)$row['sid'];
+                          self::need(isset($batch[$pub])&&!isset($rows[$pub])&&$sid>0,'publication_scope');
+                          $rows[$pub]=$row;$sources[$sid]=true;
+                      }
+                      ++$queries;
+                  }
+                  $ids=array_keys($posts);
+                  $distinct=(int)self::read($db,'SELECT COUNT(DISTINCT BINARY pp.start_payload) AS n FROM post_publications pp WHERE pp.id IN ('.self::placeholders(count($ids)).')',$ids)[0]['n']; ++$queries;
+                  $ph=self::placeholders(count($sources));
+                  $sql=<<<SQL
+          SELECT s.id AS sid,s.handling_mode AS mode,g.id AS grp,COUNT(DISTINCT m.id) AS members
+          FROM conversation_sources s
+          JOIN projects p ON p.id=s.project_id AND p.is_active=1 AND BINARY p.project_key='anytour'
+          LEFT JOIN manager_groups g ON g.id=s.primary_group_id AND g.project_id=p.id AND g.is_active=1
+          LEFT JOIN manager_group_members gm ON gm.group_id=g.id
+          LEFT JOIN manager_projects mp ON mp.manager_id=gm.manager_id AND mp.project_id=p.id
+          LEFT JOIN managers m ON m.id=mp.manager_id AND m.is_active=1
+          WHERE s.id IN ($ph) AND s.is_active=1 AND BINARY s.channel='max'
+            AND BINARY s.handling_mode IN ('manager','ask')
+          GROUP BY s.id,s.handling_mode,g.id
+          SQL;
+                  $groups=[];$active=[];
+                  foreach(self::read($db,$sql,array_keys($sources)) as $row){
+                      self::need(!isset($active[(int)$row['sid']]),'ambiguous_group');
+                      $active[(int)$row['sid']]=$row;
+                      if($row['grp'])$groups[(int)$row['grp']]=true;
+                  }
+                  ++$queries;
+                  $counts=['post_rows'=>count($rows),'unique_post_starts'=>$distinct,'source_count'=>count($sources),
+                      'active_sources'=>count($active),'group_count'=>count($groups),'catalog_source'=>0,
+                      'active_group'=>0,'staffed_group'=>0,'manager'=>0,'ask'=>0,'v190_seals'=>0,
+                      'post_routes_ok'=>0,'catalog_routes_ok'=>0,'ready'=>0,'route_queries'=>$queries];
+                  $invalid=[];
+                  foreach($posts as $pub=>$r){
+                      $row=$rows[$pub]??null;$key=$r['offer'];$s=$active[(int)($row['sid']??0)]??null;
+                      $checks=['post'=>$row!==null,'channel'=>(int)($row['channel_ok']??0)===1,'version'=>(int)($row['version_ok']??0)===1,
+                          'start'=>(int)($row['shape_ok']??0)===1,'url'=>hash('sha256',$r['post'])===($row['url_digest']??null),
+                          'seal'=>$r['pin']===null||$r['pin']===($row['seal']??null),'source'=>$s!==null,
+                          'group'=>!empty($s['grp']),'staff'=>(int)($s['members']??0)>0];
+                      if($r['size']===190&&$checks['seal'])++$counts['v190_seals'];
+                      if($s)++$counts[$s['mode']];
+                      if($checks['group'])++$counts['active_group'];
+                      if($checks['staff'])++$counts['staffed_group'];
+                      foreach($checks as $test=>$passed)if(!$passed){$invalid[$test][]=$key;continue 2;}
+                      ++$counts['post_routes_ok'];
+                  }
+                  $s=$active[$catalogSource]??null;
+                  $counts['catalog_source']=(int)(($s['mode']??null)==='manager');
+                  foreach($catalog as $id){
+                      if($counts['catalog_source'])++$counts['manager'];
+                      if(!empty($s['grp']))++$counts['active_group'];
+                      if((int)($s['members']??0)>0)++$counts['staffed_group'];
+                      if(!$counts['catalog_source']||empty($s['grp'])||(int)$s['members']<1){$invalid['catalog'][]='max_'.$id;continue;}
+                      ++$counts['catalog_routes_ok'];
+                  }
+                  $counts['ready']=$counts['post_routes_ok']+$counts['catalog_routes_ok'];
+                  $counts['errors']=array_map('count',$invalid);
+                  $counts['sample_public_ids']=array_map(static fn(array $ids):array=>array_slice($ids,0,6),$invalid);
+                  $counts['ok']=!$invalid&&$distinct===1297&&$counts['ready']===1301&&$counts['active_group']===1301
+                      &&$counts['staffed_group']===1301&&$counts['v190_seals']===170;
+                  return $counts;
+              }
+          }
+             function exact_evidence(PDO $db,array $pubs,string $since):array{
+              $outside=InternalOwnerDialogueScope::conversationSql('c');
+              $in=implode(',',array_fill(0,count($pubs),'?'));
+              $query="SELECT e.id AS entry_id,pp.id AS pub,CASE WHEN c.source_id=pp.source_id THEN 1 ELSE 0 END AS same_source,ev.id AS sequence_number,ev.event_type AS ev,ev.actor_type='system' AND ev.actor_id=CONCAT('max2-entry:',e.id) AS tagged FROM post_entries e JOIN post_publications pp ON pp.id=e.publication_id JOIN conversations c ON e.conversation_id=c.id LEFT JOIN conversation_events ev ON ev.conversation_id=e.conversation_id AND ev.created_at>=e.created_at AND ev.event_type IN ('max2_hotel_entry_observed','manager_request','manager_taken','waiting_manager','manager_message','manager_message_failed') AND NOT EXISTS (SELECT 1 FROM max2_catalog_entries g WHERE g.conversation_id=e.conversation_id AND g.created_at>=e.created_at AND g.created_at<=ev.created_at) AND NOT EXISTS (SELECT 1 FROM post_entries e2 WHERE e2.conversation_id=e.conversation_id AND e2.id>e.id AND e2.created_at<=ev.created_at) WHERE e.publication_id IN ($in) AND e.created_at>=? AND e.availability_reason='' AND c.project_key='anytour' AND c.channel='max' AND c.is_test=0 AND NOT $outside ORDER BY e.id,ev.id LIMIT 5001";
+              $q=$db->prepare($query);$q->execute([...$pubs,$since]);$entries=[];$hotels=[];$n=0;
+              while($r=$q->fetch(PDO::FETCH_ASSOC)){
+                  Max1301Check::need(++$n<=5000,'limit');$id=$r['entry_id'];$hotels[$r['pub']]=true;$entries[$id]??=[];$ev=$r['ev'];
+                  if(!(int)$r['same_source']){$entries[$id]['other_source']=1;continue;}
+                  if($ev==='max2_hotel_entry_observed'&&$r['tagged'])$entries[$id]['tagged']=1;
+                  if($ev==='waiting_manager')$entries[$id]['queued']=1;
+                  if($ev==='manager_request')$entries[$id]['request']=1;
+                  if($ev==='manager_taken'){$entries[$id]['taken']=1;if(isset($entries[$id]['request']))$entries[$id]['request_taken']=1;}
+                  if($ev==='manager_message'){
+                      $entries[$id]['answered']=1;
+                      if(isset($entries[$id]['request_taken'])){$entries[$id]['request_taken_answered']=1;if(isset($entries[$id]['tagged']))$entries[$id]['tagged_request_taken_answered']=1;}
+                  }
+                  if($ev==='manager_message_failed')$entries[$id]['failed']=1;
+              }
+              $q->closeCursor();$total=['starts'=>count($entries),'publications'=>count($hotels)];
+              foreach(['other_source','tagged','request','queued','taken','answered','request_taken','request_taken_answered','tagged_request_taken_answered','failed'] as $label)$total[$label]=array_sum(array_column($entries,$label));return $total;
+          }
+          function catalog_evidence(PDO $db,array $offerIds,string $since):array{
+              $outside=InternalOwnerDialogueScope::conversationSql('c');
+              $in=implode(',',array_fill(0,count($offerIds),'?'));
+              $sql="SELECT COUNT(*) AS starts,COUNT(DISTINCT g.offer_id) AS hotels FROM max2_catalog_entries g JOIN conversations c ON c.id=g.conversation_id AND c.customer_channel_id=g.customer_channel_id WHERE g.offer_id IN ($in) AND g.created_at>=? AND c.project_key='anytour' AND c.channel='max' AND c.is_test=0 AND NOT $outside";
+              $q=$db->prepare($sql);$q->execute([...$offerIds,$since]);$row=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
+              return array_map('intval',$row);
+          }
+          function cohort_ledger(PDO $db,array $pubs,array $posts,string $since):array{
+              $outside=InternalOwnerDialogueScope::conversationSql('c');
+              $in=implode(',',array_fill(0,count($pubs),'?'));
+              $sql="SELECT a.offer_id,e.publication_id AS pub,COUNT(DISTINCT a.id) AS accounts,
+              COUNT(v.id) AS events,
+              COUNT(CASE WHEN v.delivery_state IN ('accepted','processed','failed') AND v.upload_id IS NOT NULL AND v.accepted_at_unix>=v.attempt_started_at_unix AND v.transport_receipt_sha256 IS NOT NULL THEN 1 END) AS accepted,
+              COUNT(CASE WHEN v.delivery_state='processed' AND v.provider_status='PROCESSED' AND v.source_quantity=1 AND v.line_quantity=1 AND v.processed_at_unix>=v.accepted_at_unix AND v.upload_id IS NOT NULL AND v.transport_receipt_sha256 IS NOT NULL THEN 1 END) AS processed
+              FROM max2_common_value_accounts_v2 a JOIN post_entries e ON e.id=a.entry_id AND e.publication_id=a.publication_id AND e.version_id=a.version_id AND e.conversation_id=a.conversation_id
+              JOIN conversations c ON c.id=e.conversation_id AND c.customer_id=a.customer_key AND c.project_key=a.project_key AND c.channel=a.platform
+              LEFT JOIN max2_common_value_events_v2 v ON v.account_id=a.id AND v.counter_id=a.counter_id AND v.goal_id=a.goal_id AND v.target=a.target
+              WHERE a.counter_id=98615635 AND a.goal_id=687941321 AND a.target='anytour_modeled_value_v2_max2' AND a.version='max2_common_observed_inquiry_value_v2' AND a.binding_kind='UNIQUE_OBSERVED_MAX2'
+              AND a.tracker_record_id IS NOT NULL AND a.immutable_tuple_sha256 IS NOT NULL AND a.inquiry_recorded_at_unix>=? AND e.publication_id IN ($in) AND e.created_at>=? AND e.availability_reason='' AND c.project_key='anytour' AND c.channel='max' AND c.is_test=0 AND NOT $outside GROUP BY a.offer_id,e.publication_id LIMIT 171";
+              $q=$db->prepare($sql);$q->execute([strtotime($since.' UTC'),...$pubs,$since]);
+              $numbers=['accounts'=>0,'events'=>0,'accepted'=>0,'processed'=>0];
+              while($row=$q->fetch(PDO::FETCH_ASSOC)){
+                  Max1301Check::need(($posts[$row['pub']]['offer']??null)===$row['offer_id'],'offer_binding');
+                  foreach($numbers as $k=>$n)$numbers[$k]+=(int)$row[$k];
+              }
+              $q->closeCursor();
+              Max1301Check::need($numbers['processed']<=$numbers['accepted']&&$numbers['accepted']<=$numbers['events'],'receipts');
+              return $numbers;
+          }
+          $db=null; $open=false; $stage='setup';
+          try {
+              Max1301Check::need(PHP_SAPI==='cli','cli');
+              $root='/var/www/anytoour/data/www/app.anytoour.ru';
+              Max1301Check::need(realpath($root)===$root&&chdir($root),'root');
+              $stage='xml';
+              [$xml,$revisions]=Max1301Check::getXml();
+              $stage='config';
+              ob_start();
+              try{
+                  require_once $root.'/config.php';
+                  Max1301Check::configuration($root);
+              }finally{ob_end_clean();}
+              $stage='map';
+              [$posts,$special,$public]=Max1301Check::xml($xml,Max1301Check::maps($root));
+              $stage='hotel_contact';
+              Max1301Check::need(isset($posts[1303])&&$posts[1303]['offer']==='max_68661'&&$posts[1303]['post']==='https://max.ru/channel_anytour/AaHR2BwWCmU','prior_route');
+              $c=curl_init('https://tour-max.ru/new/max2/hotel-light.php?part=info&offer=max_68661&post='.rawurlencode($posts[1303]['post']));
+              $info='';
+              curl_setopt_array($c,[CURLOPT_HTTPGET=>true,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_MAXREDIRS=>0,CURLOPT_PROXY=>'',CURLOPT_ENCODING=>'',
+                  CURLOPT_CONNECTTIMEOUT=>8,CURLOPT_TIMEOUT=>23,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
+                  CURLOPT_HTTPHEADER=>['Accept: application/json','Cache-Control: no-cache'],CURLOPT_WRITEFUNCTION=>static function($c,string $chunk)use(&$info):int{if(strlen($info)+strlen($chunk)>32768)return 0;$info.=$chunk;return strlen($chunk);}]);
+              $ok=curl_exec($c);$code=curl_getinfo($c,CURLINFO_RESPONSE_CODE);curl_close($c);
+              Max1301Check::need($ok===true&&$code===200,'prior_media');
+              $data=json_decode($info,true,10,JSON_THROW_ON_ERROR);
+              Max1301Check::need($data['offer']==='max_68661'&&$data['post']===$posts[1303]['post']&&preg_match('~^p_[A-Za-z0-9_-]{24}$~D',$data['token']??'')===1,'prior_contact');
+              $stage='connect';
+              $db=ConversationDb::connection();
+              $db->exec('SET TRANSACTION READ ONLY');
+              $db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT'); $open=true;
+              $version=(string)$db->query('SELECT VERSION()')->fetchColumn();
+              $db->exec(stripos($version,'MariaDB')!==false?'SET SESSION max_statement_time=5':'SET SESSION max_execution_time=5000');
+              $stage='sources';
+              $result=Max1301Check::routes($db,$posts,$special);
+              $stage='resolver';
+              $contact=ChannelPostEntryService::resolve('max',$data['token'],new ChannelPostRegistryService($db));
+              $q=$db->query("SELECT pp.source_id AS sid, v.id AS vid, v.state AS lifecycle, v.error_reason='provider_read_failed' AS old_provider_read_failed, v.claim_token IS NULL AND v.claimed_at IS NULL AS unclaimed, pp.external_message_id<>'' AND OCTET_LENGTH(v.snapshot_json)<=131072 AS metadata_ok FROM post_publications pp JOIN post_versions v ON v.id=pp.current_version_id AND v.publication_id=pp.id WHERE pp.id=1303");
+              $meta=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
+              $direct=is_array($contact)&&(int)$contact['publication_id']===1303&&$contact['snapshot']['post_url']===$posts[1303]['post']&&(int)$contact['version_id']===(int)$meta['vid']&&(int)$contact['source_id']===(int)$meta['sid']&&hash_equals($data['token'],$contact['start_payload']);
+              $proof=['offer'=>'max_68661','public_contact'=>true,'manager_start_resolved'=>$direct,'channel_editor_state'=>in_array($meta['lifecycle'],['requires_attention','sent','pending','unknown','claimed','write_started'],true)?$meta['lifecycle']:'other','provider_read_failed'=>(int)$meta['old_provider_read_failed'],'unclaimed'=>(int)$meta['unclaimed'],'metadata_ok'=>(int)$meta['metadata_ok']];
+              $proof['prior_read_only_failure']=$direct&&ChannelPostRegistryService::maxReadFailureConfirmationEligible($contact);
+              $proof['no_button_write_attempted']=$direct&&($contact['receipt']['write_attempts']??null)===0&&($contact['write_attempts']??null)===0;
+              $full=$direct&&$proof['metadata_ok']&&$proof['unclaimed']&&$result['staffed_group']===1301&&$result['manager']===1301&&$result['v190_seals']===170&&$result['unique_post_starts']===1297&&$result['catalog_routes_ok']===4&&($result['ok']||($result['post_routes_ok']===1296&&$result['errors']===['version'=>1]&&$result['sample_public_ids']===['version'=>['max_68661']]&&$proof['channel_editor_state']==='requires_attention'&&$proof['provider_read_failed']===1));
+              echo 'MAX1301_ENTRY_RESULT '.json_encode(['at'=>gmdate('c'),'direct'=>$proof,'strict_including_editor'=>$result['ready'],'manager_routes_ok'=>$full,'groups'=>$result['staffed_group'],'writes'=>0,'posts'=>0,'messages'=>0]).PHP_EOL;
+           $after='2026-12-29 17:48:17';
+              $stage='natural';
+              $newIds=array_keys(array_filter($posts,static fn($r)=>$r['size']===190));
+              $legacyIds=array_diff(array_keys($posts),$newIds);
+              Max1301Check::need(count($newIds)===170&&count($legacyIds)===1127,'post_selection');
+              $catalogOffers=array_map(static fn($v)=>'max_'.$v,$special);
+              $summary=['asof_utc'=>gmdate('c'),'after_utc'=>'2026-12-29T17:48:17Z',
+                  'db_session_utc'=>(int)$db->query("SELECT TIMESTAMPDIFF(SECOND,UTC_TIMESTAMP(),NOW())")->fetchColumn()===0,
+                  'supplement_170'=>exact_evidence($db,$newIds,$after),
+                  'legacy_1127'=>exact_evidence($db,$legacyIds,$after),
+                  'catalog_4'=>catalog_evidence($db,$catalogOffers,$after),
+                  'writes'=>0,'posts'=>0,'messages'=>0];
+              echo 'MAX_NATURAL '.json_encode($summary,JSON_THROW_ON_ERROR).PHP_EOL;
+              $stage='cohort_receipts';
+              $v=cohort_ledger($db,$newIds,$posts,$after);
+              echo 'MAX_COHORT_LEDGER '.json_encode($v,JSON_THROW_ON_ERROR).PHP_EOL;
+              $db->exec('ROLLBACK'); $open=false;
+              echo 'MAX1301_ROUTE_PROOF '.json_encode(['at'=>gmdate('c'),'xml'=>$public,'revisions'=>$revisions,'routes'=>$result,
+                  'public_gets'=>2,'customer_content_reads'=>0,'writes'=>0,'messages'=>0,'posts'=>0,'supplier_calls'=>0],JSON_THROW_ON_ERROR).PHP_EOL;
+              exit($full?0:2);
+          }catch(Throwable $e){
+              if($open&&isset($db)){try{$db->exec('ROLLBACK');}catch(Throwable){}}
+              $label=preg_match('/\Acheck_[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'unavailable';
+              echo 'MAX1301_ROUTE_REFUSED '.$stage.' '.$label.PHP_EOL;
+              exit(2);
+          }
+          AUDIT_PHP
