@@ -526,6 +526,15 @@ final class LocalTvCatalogV1
                     $cursor=$receipt['previous_profile_sha256']??'';$revision--;
                 }
                 $manual = json_decode($target['manual_json'],true,512,JSON_THROW_ON_ERROR); $held = [];
+                // Manual paths are applied in insertion order. Appending a whole
+                // gallery after images.0 would silently discard the editor's photo.
+                if ($reviewedCover) {
+                    foreach (array_keys($manual) as $path) {
+                        if (str_starts_with($path,'images.') || str_starts_with($path,'primaryImage.')) {
+                            throw new DomainException('conflicting_legacy_field:' . $path);
+                        }
+                    }
+                }
                 if ($existing) {
                     // Report pre-fix links without overwriting subsequent manual edits.
                     if ($reviewedCover && (!array_key_exists('images',$manual) || !array_key_exists('primaryImage',$manual))) {

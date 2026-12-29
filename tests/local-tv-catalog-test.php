@@ -301,8 +301,8 @@ local_same($discoveryRow(920004),$prior,'Excluded hotel remains unchanged');
 
 // HC-1 covers can be filled from blank or replace a regional placeholder. Both
 // must survive a later text-only revision, migration and the next retained card.
-foreach ([false,true] as $replace) {
-    $tv=$replace?930002:930001; $own=$replace?602:601;
+foreach ([601=>false,602=>true,603=>false,604=>true] as $own=>$replace) {
+    $tv=930000+($own-600);
     $c->discover([['id'=>$tv]],'user_search',$oldTime);
     if ($replace) $c->saveSource($tv,local_card($tv),$oldTime);
     $seed=['id'=>$tv,'name'=>'Reviewed fixture '.$tv,'primaryImage'=>$replace?'https://static.tourvisor.ru/hotel_pics/reg-400/40.jpg':null,'images'=>[]];
@@ -327,6 +327,17 @@ foreach ([false,true] as $replace) {
         $insertSource->execute([$own,$ns,"$own:$rev",$via,$json,hash('sha256',$json),$oldTime,$oldTime]);
     }
     $insertOld->execute([$own,$bytes,hash('sha256',$bytes),3,1]);
+    if ($own>=603) {
+        $path=$replace?'primaryImage.url':'images.0';
+        $c->setManualFields($tv,[$path=>'https://fixture.example.test/manual.jpg'],(int)$discoveryRow($tv)['revision']);
+        $prior=$discoveryRow($tv);
+        $migration=$c->migrateLinks($now);
+        local_same($migration['transferred'],0,'Nested media override blocks transfer');
+        local_same($migration['issues'][$own],'conflicting_legacy_field:'.$path,'Report exact manual path');
+        local_same($discoveryRow($tv),$prior,'No mutation of existing manual media');
+        local_same($c->read([$own],true)['missingIds'],[$own],'No partial link on media conflict');
+        continue;
+    }
     local_same($c->migrateLinks($now)['transferred'],1,'Reviewed link migrated');
     $migrated=$c->read([$own],true)['items'][0];
     local_same([$migrated['primaryImage'],$migrated['images']],[$cover,[$cover]],'Review overrides pre-existing supplier gallery');
