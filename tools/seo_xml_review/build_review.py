@@ -4,6 +4,7 @@ import collections, json, hashlib, re, datetime as dt, sys, time
 import urllib.parse as u
 from urllib.request import urlopen
 import xml.etree.ElementTree as ET
+from fit import fit_section
 
 def read(url):
     from urllib.error import URLError, HTTPError
@@ -224,6 +225,7 @@ def card(k,h,title,o,url):
  rating=f" · Рейтинг {float(h['rating']):.1f} / 5".replace('.',',') if h.get('rating') else ''
  info=clean(h.get('description')) or clean((tv[k].findtext('description') or '').partition('\n\n')[2].split('💰')[0].split('✈️')[0])
  sections='<section><h2>Об отеле</h2><p>'+info+'</p></section>' if info else ''
+ sections=fit_section(h)+sections
  for key,label in [('place','Расположение'),('address','Адрес'),('repair','Ремонт')]:
   if h.get(key):sections+=f'<p><b>{label}</b> · {clean(h[key])}</p>'
  sections+=info_sections(h.get('hotelInformation') or {})
