@@ -1721,13 +1721,19 @@
   }
   async function readMealPlans(provider) {
     try{
-      const response=await fetch(local+'data/search3-local-results-read-v1.php',{
-        method:'POST',credentials:'same-origin',cache:'no-store',signal:catalogSignal(),
-        headers:{Accept:'application/json','Content-Type':'application/json','X-Requested-With':'AnyTourSearch3'},
-        body:JSON.stringify({action:'meal_catalog',provider,scopeKey:'global'})
-      });
-      const payload=await response.json();
-      if(response.ok&&payload?.ok===true&&payload.data)return {ok:true,...payload.data};
+      const read=async()=>{
+        const response=await fetch(local+'data/search3-local-results-read-v1.php',{
+          method:'POST',credentials:'same-origin',cache:'no-store',signal:catalogSignal(),
+          headers:{Accept:'application/json','Content-Type':'application/json','X-Requested-With':'AnyTourSearch3'},
+          body:JSON.stringify({action:'meal_catalog',provider,scopeKey:'global'})
+        });
+        return response.ok?response.json():null;
+      };
+      // The public receiver can confirm only the global Tourvisor mapping.
+      // ANEX and unmarked pages always use their own live reader.
+      const confirm=provider==='tourvisor'&&root.AnyTourPublicConfigV1?.confirmedPlans;
+      const payload=await (confirm?confirm(read):read());
+      if(payload?.ok===true&&payload.data)return {ok:true,...payload.data};
     }catch{}
     return null;
   }

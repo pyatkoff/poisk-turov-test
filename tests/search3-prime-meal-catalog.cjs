@@ -107,6 +107,11 @@ async function repeatedVisits(){
  assert.equal(local.size,1);
  const [key,stamp]=[...local.entries()][0];
  assert.equal(stamp,'100000');assert.ok(key.endsWith(data.revision));
+ const receiver=search3Receive=>page({query:'?searched=1&meals=AI',flags:{search3Receive},storage,clock:110000}).root.AnyTourPublicConfigV1;
+ const confirmed=receiver('separate').confirmedPlans;
+ assert.deepEqual(plain(await confirmed(()=>assert.fail('duplicate read for filtered handoff'))),{ok:true,data});
+ assert.equal(receiver('1').confirmedPlans,undefined);
+ assert.equal(receiver(undefined).confirmedPlans,undefined);
  const first=await visit({clock:159999},false);
  first.data.plans[0].nameRu='mutated';
  await visit({clock:159999,home:true},false);
