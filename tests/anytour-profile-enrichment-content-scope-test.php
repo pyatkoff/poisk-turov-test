@@ -52,6 +52,49 @@ foreach (['beforeSha256'=>'','savedSha256'=>'fake','photoSha256'=>0,'replaceRegi
     hc1_reject(fn()=> $normalize([$bad],1),'CONTENT_SCOPE_COVER');
 }
 hc1_reject(fn()=> $scopeMethod->invoke(null,[$pair],1,true),'CONTENT_SCOPE');
+$withNative = static function (array $entry, int $count = 2): array {
+    $local = $entry['localHotelId'];
+    $photos = [];
+    for ($i = 0; $i < $count; ++$i) {
+        $photos[] = ['url'=>"https://static.tourvisor.ru/hotel_pics/verybig/1/$local-900$i.jpg",
+            'sha256'=>$i === 0 ? $entry['coverReview']['photoSha256'] : hash('sha256',"mock file $local $i")];
+    }
+    $entry['coverReview']['nativeGallery'] = ['rawSha256'=>hash('sha256',"mock response $local"),
+        'observedAt'=>strtotime('2026-09-17T20:30:00Z'),'images'=>$photos];
+    return $entry;
+};
+$native = $withNative($pair);
+$gallery = $native['coverReview']['nativeGallery'];
+foreach ([1,10] as $count) {
+    $good = $withNative($pair,$count);
+    hc1_need($normalize([$good],1)[1]['coverReview']===$good['coverReview'],'native gallery bounds');
+}
+hc1_reject(fn()=> $scopeMethod->invoke(null,[$native],1,true),'CONTENT_SCOPE');
+hc1_reject(fn()=> $normalize([$withNative($pair,11)],1),'NATIVE_GALLERY');
+foreach ([null, $gallery+['extra'=>true], array_replace($gallery,['rawSha256'=>'invalid']),
+    array_replace($gallery,['observedAt'=>'1798562451']), array_replace($gallery,['observedAt'=>0]),
+    array_replace($gallery,['images'=>[]]), array_replace($gallery,['images'=>[1=>$gallery['images'][0]]])] as $wrong) {
+    $bad=$native; $bad['coverReview']['nativeGallery']=$wrong;
+    hc1_reject(fn()=> $normalize([$bad],1),'NATIVE_GALLERY');
+}
+$first=$gallery['images'][0]['url'];
+foreach ([$first,$first.'?x=1',$first.'#tail',str_replace('/101-', '/102-', $first),
+    str_replace('/1/', '/4/', $first), str_replace('static.', 'evil.', $first),
+    'https://static.tourvisor.ru/hotel_pics/reg-400/40.jpg','https://static.tourvisor.ru/hotel_pics/main400/101.jpg'] as $url) {
+    $bad=$native; $bad['coverReview']['nativeGallery']['images'][1]['url']=$url;
+    hc1_reject(fn()=> $normalize([$bad],1),'NATIVE_IMAGE');
+}
+$bad=$native; $bad['coverReview']['nativeGallery']['images'][1]['sha256']='invalid';
+hc1_reject(fn()=> $normalize([$bad],1),'NATIVE_IMAGE');
+$bad=$native; $bad['coverReview']['photoSha256']=hash('sha256','another photo');
+hc1_reject(fn()=> $normalize([$bad],1),'NATIVE_PRIMARY');
+$bad=$native; $bad['coverReview']['nativeGallery']['images'][1]['sha256']=$coverReview['photoSha256'];
+hc1_reject(fn()=> $normalize([$bad],1),'DUPLICATE_PHOTO');
+$bad=$withNative($other); $bad['coverReview']['nativeGallery']['rawSha256']=$gallery['rawSha256'];
+hc1_reject(fn()=> $normalize([$native,$bad],2),'DUPLICATE_SOURCE');
+$bad=$other; $bad['coverReview']['photoSha256']=$gallery['images'][1]['sha256'];
+hc1_reject(fn()=> $normalize([$native,$bad],2),'DUPLICATE_PHOTO');
+hc1_reject(fn()=> $normalize([$withNative($bad),$native],2),'DUPLICATE_PHOTO');
 $regional='https://static.tourvisor.ru/hotel_pics/reg-400/40.jpg';
 $remove=new ReflectionMethod(AnyTourProfileEnrichmentV1::class,'withoutImportedRegion');
 foreach ([$regional.'?x=1',str_replace('/40.', '/41.', $regional),'https://own.example/40.jpg',
@@ -147,15 +190,17 @@ hc1_need($r['mappingWrites']===0 && $r['supplierCalls']===0 && $r['legacyWrites'
 // Explicit HC-1 review can repair an original placeholder, never a partial or manually changed gallery.
 $hcHash=static fn(array $v): string=>hash('sha256',AnyTourProfileEnrichmentV1::json($v));
 $hcImage=static fn(int $id): string=>'https://static.tourvisor.ru/hotel_pics/main400/'.$id.'.jpg';
-$mediaScope=[]; $initial=[];
-foreach ([901,902,903] as $local) {
+$mediaScope=[]; $nativeScope=[]; $initial=[];
+foreach ([901,902,903,904,905] as $local) {
     $insertCatalog($db,$local,'Cover '.$local,'Other saved text',$hcImage($local),[],[],'','');
+    if ($local>=904) $db->exec("UPDATE catalog_hotels SET country_id=1 WHERE id=$local");
     $db->exec("UPDATE catalog_hotel_details SET images_json=NULL WHERE hotel_id=$local");
     if ($local===903) $db->exec("DELETE FROM catalog_hotel_details WHERE hotel_id=$local");
     $saved=hotel_presentation_read_many($db,[$local])['items'][0];
     $seed=$saved; $seed['description']=$local===903 ? 'Keep imported text' : null;
-    $seed['primaryImage']=$local===901 ? $regional : null;
-    $seed['images']=$local===901 ? [$regional] : [];
+    $replace=in_array($local,[901,904],true);
+    $seed['primaryImage']=$replace ? $regional : null;
+    $seed['images']=$replace ? [$regional] : [];
     $profile=AnyTourCanonicalCatalog::initialProfile($seed);
     $id=$insertHotel($db,$profile); $insertAlias($db,$local,$id);
     $q->execute([(string)$local]);
@@ -165,7 +210,7 @@ foreach ([901,902,903] as $local) {
     $db->prepare("INSERT INTO anytour_hotel_sources(namespace,external_key,anytour_hotel_id,acquired_via,source_json,source_sha256,first_seen_at,last_seen_at)
         VALUES('legacy_catalog',?,?,'saved_catalog',?,?,UTC_TIMESTAMP(),UTC_TIMESTAMP())")
         ->execute([(string)$local,$id,AnyTourProfileEnrichmentV1::json($seed),$hcHash($seed)]);
-    if ($local===902) {
+    if ($local===902 || $local===905) {
         // A proven later text-only revision must still allow the empty pair.
         $textScope=[$target($local,$id,['description'])];
         $textPlan=$engine->plan(1,$through,$textScope);
@@ -173,10 +218,12 @@ foreach ([901,902,903] as $local) {
         hc1_need($textFill['fieldCounts']===['description'=>1],'prior text-only receipt');
     }
     $initial[$local]=$readProfile($db,$id);
-    $mediaScope[]=$target($local,$id,['primaryImage','images'])+['coverReview'=>[
+    $entry=$target($local,$id,['primaryImage','images'])+['coverReview'=>[
         'beforeSha256'=>$hcHash($initial[$local]['profile']+['id'=>$id,'catalog'=>'anytour','revision'=>$initial[$local]['revision']]),
-        'savedSha256'=>$hcHash($saved),'photoSha256'=>hash('sha256','test image '.$local),'replaceRegional'=>$local===901,
+        'savedSha256'=>$hcHash($saved),'photoSha256'=>hash('sha256','test image '.$local),'replaceRegional'=>$replace,
     ]];
+    if ($local>=904) $nativeScope[]=$withNative($entry,10);
+    else $mediaScope[]=$entry;
 }
 $own=$mediaScope[0]['anytourHotelId'];
 $regular=$mediaScope[0];unset($regular['coverReview']);
@@ -341,4 +388,62 @@ $bad[0]['coverReview']['savedSha256']=$hcHash(hotel_presentation_read_many($db,[
 hc1_reject(fn()=> $engine->plan(3,$through,$bad),'COVER_GEOGRAPHY_CHANGED');
 $db->exec('UPDATE catalog_hotels SET subregion_id=401 WHERE id=901');
 hc1_reject(fn()=> $applyMedia($mediaScope),'PLAN_DRIFT');
+
+// Native responses supply only the reviewed gallery. The saved single main400
+// projection, its geography and the original profile remain independent guards.
+$nativePlan=$engine->plan(2,$through,$nativeScope);
+hc1_need(count($nativePlan['selected'])===2 && $nativePlan['writes']===0,'two native previews');
+$applyNative=static fn(array $scope)=>$engine->apply('hc1-native',2,$through,$nativePlan['planSha256'],$scope);
+foreach (['2026-09-17T19:59:59Z','2026-09-17T21:00:01Z'] as $invalidTime) {
+    $bad=$nativeScope;
+    $bad[0]['coverReview']['nativeGallery']['observedAt']=strtotime($invalidTime);
+    hc1_reject(fn()=> $applyNative($bad),'NATIVE_TIME');
+}
+hc1_reject(fn()=> $engine->plan(1,$through,[$withNative($mediaScope[0])]),'NATIVE_COUNTRY');
+$bad=$nativeScope; $bad[0]['coverReview']['savedSha256']=hash('sha256','wrong saved');
+hc1_reject(fn()=> $applyNative($bad),'SOURCE_CHANGED');
+$bad=$nativeScope; $bad[1]['coverReview']['beforeSha256']=hash('sha256','wrong before');
+hc1_reject(fn()=> $applyNative($bad),'BEFORE_CHANGED');
+$changedPhoto=$nativeScope;
+$changedPhoto[0]['coverReview']['nativeGallery']['images'][9]['sha256']=hash('sha256','another last photo');
+$changedRaw=$nativeScope;
+$changedRaw[1]['coverReview']['nativeGallery']['rawSha256']=hash('sha256','another response');
+foreach ([$changedPhoto,$changedRaw] as $bad) hc1_reject(fn()=> $applyNative($bad),'PLAN_DRIFT');
+foreach ($nativeScope as $s) {
+    hc1_need($readProfile($db,$s['anytourHotelId'])===$initial[$s['localHotelId']],'native drift leaves all rows untouched');
+}
+$nativeResult=$applyNative($nativeScope);
+hc1_need($nativeResult['profilesUpdated']===2 && $nativeResult['fieldCounts']===['images'=>2,'primaryImage'=>2]
+    && $nativeResult['provenanceWrites']===2 && !$nativeResult['supplierCalls']
+    && !$nativeResult['mappingWrites'] && !$nativeResult['legacyWrites'],'native pair commit');
+$public=(new AnyTourCanonicalCatalog($db))->readLegacyProfiles([904,905]);
+foreach ($nativeScope as $index=>$entry) {
+    $local=$entry['localHotelId']; $id=$entry['anytourHotelId'];
+    $review=$entry['coverReview']; $gallery=$review['nativeGallery'];
+    $photos=array_column($gallery['images'],'url');
+    $expected=$initial[$local]['profile']; $expected['images']=$photos; $expected['primaryImage']=$photos[0];
+    $updated=$readProfile($db,$id);
+    hc1_need($hcHash($updated['profile'])===$hcHash($expected) && $updated['revision']===$initial[$local]['revision']+1,
+        'native preserves non-media fields and revision chain');
+    hc1_need($public['items'][$index]['id']===$id && $public['items'][$index]['images']===$photos
+        && $public['items'][$index]['primaryImage']===$photos[0],'public projection keeps native URLs and order');
+    hc1_need($hcHash(hotel_presentation_read_many($db,[$local])['items'][0])===$review['savedSha256'],'saved main400 intact');
+    $key=$id.':'.$updated['revision'];
+    $receipt=json_decode($db->query("SELECT source_json FROM anytour_hotel_sources
+        WHERE namespace='profile_enrichment:legacy_saved_v1' AND external_key='$key'")->fetchColumn(),true,64,JSON_THROW_ON_ERROR);
+    hc1_need($receipt['source_kind']==='reviewed_tourvisor_gallery' && $receipt['source_raw_sha256']===$gallery['rawSha256']
+        && $receipt['details_fetched_at']==='2026-09-17 20:30:00'
+        && $hcHash($receipt['cover_review']['nativeGallery'])===$hcHash($gallery),'bind native evidence and time');
+    $wrong=$receipt; $wrong['source_raw_sha256']=hash('sha256','different native bytes');
+    $receiptChange->execute([AnyTourProfileEnrichmentV1::json($wrong),$hcHash($wrong),$key]);
+    hc1_reject(fn()=> $engine->plan(2,$through,$nativeScope),'HC1_COVER_REVIEW_MISMATCH');
+    $receiptChange->execute([AnyTourProfileEnrichmentV1::json($receipt),$hcHash($receipt),$key]);
+}
+foreach ([$changedPhoto,$changedRaw] as $bad) {
+    hc1_reject(fn()=> $engine->plan(2,$through,$bad),'HC1_COVER_REVIEW_MISMATCH');
+}
+$repeat=$engine->plan(2,$through,$nativeScope);
+$noop=$engine->apply('hc1-native-repeat',2,$through,$repeat['planSha256'],$nativeScope);
+hc1_need(!$repeat['selected'] && !$noop['profileWrites'] && !$noop['provenanceWrites'],'exact native replay is a no-op');
+hc1_reject(fn()=> $applyNative($nativeScope),'PLAN_DRIFT');
 echo 'HC1_SCOPE_MYSQL_OK checks=' . $checked . "\n";
