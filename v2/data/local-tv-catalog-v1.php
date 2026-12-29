@@ -355,9 +355,19 @@ final class LocalTvCatalogV1
     }
 
     /** Check the locked row before merging new facts with preserved photos and text. */
-    private static function checkSourceCountry(array $row, array $content, array $incoming): void
+    private static function checkSourceCountry(array $row, array $content, array ...$incoming): void
     {
-        $country = self::countryId($incoming);
+        $country = null;
+        foreach ($incoming as $source) {
+            $node = $source['country'] ?? null;
+            if (!self::present($node)) continue;
+            if (!is_array($node) || array_is_list($node)) throw new DomainException('source_country_conflict');
+            // Sparse values are ignored by merge(). A malformed nonempty ID would overwrite a good one.
+            if (!self::present($node['id'] ?? null)) continue;
+            $id = self::countryId($source);
+            if ($id === null || ($country !== null && $id !== $country)) throw new DomainException('source_country_conflict');
+            $country = $id;
+        }
         if ($country === null) return;
         $discovery = json_decode($row['discovery_json'],true,512,JSON_THROW_ON_ERROR);
         $manual = json_decode($row['manual_json'],true,512,JSON_THROW_ON_ERROR);
@@ -515,7 +525,7 @@ final class LocalTvCatalogV1
                     }
                 }
                 $profile = json_decode($old['profile_json'],true,512,JSON_THROW_ON_ERROR);
-                $imported = []; $originKnown = false;
+                $seed = []; $imported = []; $originKnown = false;
                 foreach ($sources as $s) {
                     if (!hash_equals($s['source_sha256'],hash('sha256',$s['source_json']))) throw new DomainException('legacy_source_integrity');
                     if ($s['namespace']==='legacy_catalog' && $s['acquired_via']==='saved_catalog') {
@@ -568,6 +578,10 @@ final class LocalTvCatalogV1
                     }
                     $this->pdo->commit(); continue;
                 }
+                // initialProfile() omits dictionary IDs. Keep the original country
+                // as evidence even when only an edited gallery would be transferred.
+                $current = json_decode($target['content_json'],true,512,JSON_THROW_ON_ERROR);
+                self::checkSourceCountry($target, $current, $seed, $profile);
                 $manualPaths = array_keys($manual);
                 foreach (self::leaves($profile) as $field=>$value) {
                     if (in_array(explode('.',$field)[0],['id','catalog','revision','detailsAvailable','detailsFetchedAt'],true)) continue;
@@ -586,7 +600,7 @@ final class LocalTvCatalogV1
                         $manual[$field]=$value; $held[]=$field;
                     }
                 }
-                $content = self::merge($profile,json_decode($target['content_json'],true,512,JSON_THROW_ON_ERROR));
+                $content = self::merge($profile,$current);
                 $q=$this->pdo->prepare('INSERT INTO local_tv_legacy_links
                     (old_local_id,tv_id,snapshot_json,snapshot_sha256,migration_issues_json,migrated_at) VALUES (?,?,?,?,?,?)');
                 $q->execute([$oldId,$tvId,$snapshot,hash('sha256',$snapshot),self::json(['preservedFields'=>$held,'originKnown'=>$originKnown]),$now]);

@@ -404,6 +404,27 @@ foreach ([605=>'images.0',606=>'hotelInformation.services',607=>'images.0'] as $
 }
 
 // A matching TV key and a valid payload hash do not resolve a contradictory country ID.
+foreach ([608=>6,609=>4,610=>4] as $own=>$countryId) {
+    $tv=940000+$own;
+    $c->discover([['id'=>$tv,'country'=>['id'=>4]]],'user_search',$now);
+    $seed=['id'=>$tv,'name'=>'Imported fixture','country'=>['id'=>$countryId,'name'=>'Same label'],'images'=>[]];
+    $json=LocalTvCatalogV1::json($seed);
+    $insertSource->execute([$own,'legacy_catalog',(string)$tv,'saved_catalog',$json,hash('sha256',$json),$now,$now]);
+    $profile=AnyTourCanonicalCatalog::initialProfile($seed);
+    if ($own===610) $profile['country']['id']=6;
+    $profile['images']=[$legacyPhoto];
+    $json=LocalTvCatalogV1::json($profile);
+    $insertOld->execute([$own,$json,hash('sha256',$json),2,1]);
+    $prior=$discoveryRow($tv);
+    $migration=$c->migrateLinks($now);
+    if ($own===609) {
+        local_same($c->read([$own],true)['items'][0]['images'],[$legacyPhoto],'Matching country permits gallery transfer');
+        continue;
+    }
+    local_same($migration['issues'][$own],'source_country_conflict','Reject a country change in the original seed or canonical profile');
+    local_same($discoveryRow($tv),$prior,'No transfer on country conflict');
+    local_same($c->read([$own],true)['missingIds'],[$own],'Country conflict creates no link');
+}
 $early='2020-01-01 00:00:00';
 $foreignCard=static fn(int $id)=>array_replace(local_card($id,false),['name'=>'Other hotel','country'=>['id'=>6,'name'=>'Elsewhere']]);
 foreach ([940101,940102] as $id) {
@@ -421,9 +442,18 @@ local_same([$report['filled'],$report['retainedSource'],$report['httpRequests']]
 local_same($discoveryRow(940101),$prior,'Conflicting refresh preserves profile, evidence, revision and state');
 local_same($c->dailyRetained(1)['skipped'],[940101=>'source_country_conflict'],'Repeated conflicting cache remains held');
 local_same($discoveryRow(940101),$prior,'Repeat requires no error state write');
+foreach ([['id'=>6.0],['id'=>'06'],['id'=>0],['id'=>true],['id'=>[6]],'Elsewhere',[6]] as $country) {
+    $bad=$foreignCard(940101);
+    $bad['country']=$country;
+    try { $c->saveSource(940101,$bad,$now); throw new RuntimeException('Malformed country was merged'); }
+    catch (DomainException $e) { local_same($e->getMessage(),'source_country_conflict','Malformed country must be held'); }
+    local_same($discoveryRow(940101),$prior,'Malformed country cannot erase an established identity');
+}
 local_same($c->read([940102])['items'][0]['name'],'Renamed hotel','Same country ID permits renaming');
 $c->saveSource(940102,['id'=>940102,'name'=>'Sparse update'],'2026-10-11 00:00:00');
 local_same($c->read([940102])['items'][0]['country']['id'],'4','An absent country does not conflict with or erase the existing one');
+$c->saveSource(940102,['id'=>940102,'name'=>'Sparse country','country'=>['id'=>null]],'2026-10-12 00:00:00');
+local_same($c->read([940102])['items'][0]['country']['id'],'4','Null ID is absent, not a country change');
 
 $c->discover([['id'=>940103,'country'=>['id'=>4]],['id'=>940104]],'user_search',$early);
 $c->setManualFields(940104,['country.id'=>'4','images'=>[$editor]],1);
