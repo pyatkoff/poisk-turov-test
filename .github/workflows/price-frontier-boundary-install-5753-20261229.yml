@@ -1,0 +1,106 @@
+name: PRICE exact owner approved boundary producer successor
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-frontier-boundary-install-5753-20261229.yml']
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  install:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '51bb93f8cd6c5b9394a749873a1dcb7adc344e52'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 'd3d41083fc9587915eaccc35b2d8ce23b57ec195'
+          persist-credentials: false
+      - name: Exact approved PR and successful main checks, compile private installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          main=d3d41083fc9587915eaccc35b2d8ce23b57ec195
+          repo=pyatkoff/poisk-turov-test
+          test "$(git rev-parse HEAD)" = "$main"
+          test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$main"
+          gh api "repos/$repo/pulls/5753" | jq -e '.merged==true and .merge_commit_sha=="d3d41083fc9587915eaccc35b2d8ce23b57ec195" and .head.sha=="9d295d58f644cd0efc270d6048bb6acd2c8d4fd7"' >/dev/null
+          gh api "repos/$repo/compare/d3d41083fc9587915eaccc35b2d8ce23b57ec195...$main" | jq -e '(.status=="ahead" or .status=="identical") and .behind_by==0' >/dev/null
+          for run in 52593384303 52593384365 52593384224; do
+            gh api "repos/$repo/actions/runs/$run" | jq -e --arg sha "$main" '.head_sha==$sha and .head_branch=="main" and .event=="push" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
+          done
+          umask 077
+          cat > "$RUNNER_TEMP/builder-install.php" <<'PHP_CODE'
+          <?php declare(strict_types=1);
+          /** Boundary producer successor. Uses only existing refresh lock; no
+           * database/supplier/cron/publisher/journal calls. Requires separate exact #5753
+           * owner approval and successful main checks before invocation. */
+          function bNeed(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function bPin(string $path,string $sha):array{clearstatcache(true,$path);bNeed(realpath($path)===$path&&!is_link($path)&&is_file($path)&&hash_file('sha256',$path)===$sha,'file_pin');$s=stat($path);bNeed(is_array($s)&&$s['uid']===1012&&$s['gid']===1012&&$s['nlink']===1,'file_owner');return $s;}
+          function bStage(string $root,string $bytes,string $sha,bool $php):string{$tmp=tempnam($root,'.frontier-final-stage-');bNeed(is_string($tmp)&&dirname($tmp)===$root&&!is_link($tmp),'stage_path');try{bNeed(file_put_contents($tmp,$bytes)===strlen($bytes)&&chmod($tmp,0600)&&hash_file('sha256',$tmp)===$sha,'stage_bytes');clearstatcache(true,$tmp);$s=bPin($tmp,$sha);bNeed(($s['mode']&0777)===0600,'stage_mode');if($php){exec('/usr/bin/php -l '.escapeshellarg($tmp).' 2>&1',$out,$rc);bNeed($rc===0,'stage_lint');}return $tmp;}catch(Throwable $e){if(is_file($tmp))unlink($tmp);throw $e;}}
+          function bInstall(array $payload):void{
+           bNeed(PHP_SAPI==='cli'&&function_exists('posix_geteuid')&&posix_geteuid()===1012&&posix_getegid()===1012,'uid');
+           $base='/var/www/anytoour/data';$root=$base.'/hotel-price-minima-v2';$data=$base.'/www/anytoour.ru/data';foreach([$root,$data] as $p)bNeed(realpath($p)===$p&&!is_link($p)&&is_dir($p),'directory');
+           $stable=[
+            $root.'/hotel-price-expiry-projector.php'=>'2153fb8df94fee7b3538192a926f377de98ce9fe4999d30e93fbcca924e546a4',
+            $root.'/hotel-price-minima-reader-v2.php'=>'2decd30b4ea2721f03418a85b91fa501f6d4f60a5c45522c558ad54cfb7af430',
+            $root.'/price-frontier-query.php'=>'a5320131961ab132b87eabd042893834e5783316159161f2e3c36ee9ecefe5a8',
+            $data.'/hotel-offers-ready-v2.php'=>'64fa8fb363bd6889741ed159e866027b3b1051bca302a08ed8e798e0b1e21506',
+            $data.'/hotel-offers-ready-single-v1.php'=>'12d1c0dc2c99551a0254d7fb72b91834a89b6772d113cf8de5f69b8c69f26203',
+            $data.'/hotel-monitor-prices-v1.php'=>'d5d4734d997711ba0e98b530116aa8efee98efef8d9a21b963824f9f3702e9a9'];
+           $oldStore='de5cc88623c9bd5e5f474bfb2c31424eddaf9132afbe8de47a0a1cb4df874a3d';$newStore='dcdf795e031d67217341efd9912e36ef87355be2196a28f28d982457fbb47254';$oldMarker='8fe989b4ba9287b789bd5c2cc2d77c92a441e54f47501960b49f159d1ca29793';$newMarker='d794ccb2fa450e353e4b0e5f735b50fb9a3bff13da25694b78751e2840e7877d';
+           $files=['builder'=>[$root.'/hotel-price-expiry-builder.php','78b965cc5f28e402a0fab366059a2889bcc6421b6ede023c77b1e1a555b7e7d1','abdb471de573080a8b767d69ee7e6d76b4600e88c47a58b138a71ea2445196b9',true],'store'=>[$root.'/hotel-price-minima-store-v2.php',$oldStore,$newStore,true],'marker'=>[$root.'/.installed.json',$oldMarker,$newMarker,false]];
+           bNeed(array_keys($payload)===['builder','store'],'scope');$lockPath=$root.'/.refresh.lock';clearstatcache(true,$lockPath);$before=lstat($lockPath);bNeed(is_array($before)&&realpath($lockPath)===$lockPath&&!is_link($lockPath)&&is_file($lockPath)&&$before['uid']===1012&&$before['gid']===1012,'lock_identity');$lock=fopen($lockPath,'rb');bNeed(is_resource($lock),'lock_open');$stages=$oldBytes=$changed=[];
+           try{bNeed(flock($lock,LOCK_EX|LOCK_NB),'refresh_busy');$held=fstat($lock);bNeed($held['ino']===$before['ino']&&$held['dev']===$before['dev'],'lock_changed');
+            foreach($stable as $f=>$sha)bPin($f,$sha);foreach($files as [$p,$beforeSha]){bNeed((bPin($p,$beforeSha)['mode']&0777)===0600,'predecessor_mode');}
+            $marker=json_decode(file_get_contents($files['marker'][0]),true,8,JSON_THROW_ON_ERROR);$names=['hotel-price-minima-query-v2.php','hotel-price-minima-roster-v2.json','hotel-price-minima-schema-v2.sql','hotel-price-minima-shadow-v2.php','hotel-price-minima-store-v2.php'];bNeed($marker['state']==='installed_shadow_only'&&array_keys($marker['files'])===$names&&$marker['bundle']==='1d0ff13e34181e1c6673b55a3efdde9606a1b35fa8293cec3d2c852d7586d173'&&hash_equals($marker['bundle'],hash('sha256',implode(' ',array_values($marker['files'])))),'marker_contract');foreach($marker['files'] as $name=>$sha)bPin($root.'/'.$name,$sha);$marker['files']['hotel-price-minima-store-v2.php']=$newStore;$marker['bundle']=hash('sha256',implode(' ',array_values($marker['files'])));bNeed($marker['bundle']==='8ace1ead46b33735b87d49d319db0324d2e5ec745bb0123a52a3085315437f91','marker_bundle');$payload['marker']=base64_encode(json_encode($marker,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n");
+            $backup=$root.'/expiry-frontier-boundary-backup-5753-'.bin2hex(random_bytes(12));bNeed(!file_exists($backup)&&!is_link($backup)&&mkdir($backup,0700),'backup_exists');
+            foreach($files as $key=>[$path,$beforeSha,$afterSha,$php]){$bytes=base64_decode($payload[$key]??'',true);bNeed(is_string($bytes)&&strlen($bytes)<100000&&hash('sha256',$bytes)===$afterSha,'candidate_bytes');{bPin($path,$beforeSha);$oldBytes[$key]=file_get_contents($path);bNeed(file_put_contents($backup.'/'.$key,$oldBytes[$key])===strlen($oldBytes[$key])&&chmod($backup.'/'.$key,0600)&&hash_file('sha256',$backup.'/'.$key)===$beforeSha,'backup');}$stages[$key]=bStage($root,$bytes,$afterSha,$php);}
+            foreach($stable as $f=>$sha)bPin($f,$sha);
+            foreach($files as $key=>[$path,$beforeSha,$afterSha,$php]){{bPin($path,$beforeSha);bNeed(rename($stages[$key],$path),'atomic_publish');$changed[]=$key;}bPin($path,$afterSha);}
+            foreach($stable as $f=>$sha)bPin($f,$sha);foreach($marker['files'] as $name=>$sha)bPin($root.'/'.$name,$sha);
+            echo 'PRICE_FRONTIER_BOUNDARY_INSTALLED '.json_encode(['at'=>gmdate('c'),'changed'=>array_combine(array_keys($files),array_column($files,2)),'new_marker_bundle'=>$marker['bundle'],'db_writes'=>0,'post_writes'=>0,'feed_writes'=>0,'supplier_calls'=>0,'collector_lock_acquired'=>false,'publisher_lock_acquired'=>false,'cron_unchanged'=>true],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+           }catch(Throwable $e){foreach(array_reverse($changed) as $key){[$path,$beforeSha,$afterSha,$php]=$files[$key];bPin($path,$afterSha);{$tmp=bStage($root,$oldBytes[$key],$beforeSha,$php);bNeed(rename($tmp,$path),'rollback_file');bPin($path,$beforeSha);}}throw $e;}finally{foreach($stages as $f)if(is_file($f)&&!is_link($f))unlink($f);flock($lock,LOCK_UN);fclose($lock);}
+          }
+          PHP_CODE
+          test "$(sha256sum "$RUNNER_TEMP/builder-install.php" | cut -d' ' -f1)" = 7fd65cfb2f86bf86ff7035c1e7b093052367f2d3df0da4d75711561030662ae5
+          python3 - "$RUNNER_TEMP/builder-install.php" <<'PYTHON'
+          import base64,hashlib,json,pathlib,sys
+          expected={'builder':('v2/data/hotel-price-expiry-builder.php','abdb471de573080a8b767d69ee7e6d76b4600e88c47a58b138a71ea2445196b9'),'store':('v2/data/hotel-price-minima-store-v2.php','dcdf795e031d67217341efd9912e36ef87355be2196a28f28d982457fbb47254')}
+          payload={}
+          for key,(name,sha) in expected.items():
+              data=pathlib.Path(name).read_bytes();assert hashlib.sha256(data).hexdigest()==sha;payload[key]=base64.b64encode(data).decode()
+          with pathlib.Path(sys.argv[1]).open('a') as f:f.write("\ntry{bInstall(json_decode('"+json.dumps(payload,separators=(',',':'))+"',true,8,JSON_THROW_ON_ERROR));}catch(Throwable $e){fwrite(STDERR,'PRICE_FRONTIER_BOUNDARY_REFUSED '.(preg_match('/\\A[a-z_]+\\z/D',$e->getMessage())?$e->getMessage():'refused').\"\\n\");exit(2);}\n")
+          PYTHON
+          php -l "$RUNNER_TEMP/builder-install.php"
+      - name: Install only private boundary builder under existing refresh lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/main' --jq .object.sha)" = d3d41083fc9587915eaccc35b2d8ce23b57ec195
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" "$RUNNER_TEMP/builder-install.php" ' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/builder-install.php"
