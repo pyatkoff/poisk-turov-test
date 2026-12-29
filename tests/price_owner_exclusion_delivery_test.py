@@ -20,12 +20,14 @@ FALLBACK={'top500-daily-collector-v1.php':'4548a76505ad74c02edc8ed010c3d624e7d50
 FALLBACK_BUNDLE='ab4a89ac215428e618dd89890d6ead21ad4188eca9bfd8dc3c67baccd48ed2b2'
 LEAD90={'top500-daily-collector-v1.php':'83ce7ff22a804cc37513e2beb2a191771c07474e2eaf4ff408f42526c5d2395c'}
 LEAD90_BUNDLE='2f05f8f83940fd136e344e5574cc3d875eb521f604ff32ecc0a61481ae92cb0d'
+PERSISTENCE={'top500-daily-collector-v1.php':'d4e06f442d4b3af2720f37eb3367aa81744e8b36855d3a449199e3ce492c45fb'}
+PERSISTENCE_BUNDLE='9cda1eb47e58cc967856d907ba0a482b347d353398211ae9301ea4bf26327dec'
 BUNDLE='7edea645a4470d5ba334ac1e8d65698d112402ebcddf55042e469eb72c89ea48'
 sha=lambda x:hashlib.sha256(x).hexdigest()
 class OwnerExclusion(unittest.TestCase):
  def test_exact_one_file(self):
     old=dict(delivery.ADAPTIVE_PINS,**RANK,**{}) ; old.update(SINGLE);old.update(YIELD);old.update(SCOUT);old.update(REFERENCE);old.update(FOCUS);old.update(SHADOW);old.update(GAPHINT);old.update(ADJACENT);old.update(PREEXPIRY);old.update(OLD241);new=dict(old,**NEW)
-    self.assertEqual({name:sha((ROOT/'v2/data'/name).read_bytes()) for name in new},dict(new,**LEAD90))
+    self.assertEqual({name:sha((ROOT/'v2/data'/name).read_bytes()) for name in new},dict(new,**PERSISTENCE))
     self.assertEqual(sum(old[name]!=new[name] for name in old),1);self.assertEqual(sha(' '.join(new.values()).encode()),BUNDLE)
     source=(ROOT/'scripts/deploy/switch_price_owner_exclusion.php').read_text();self.assertIn(BUNDLE,source)
     for forbidden in ('monitor-price-after-collection-v1.jsonl','journal-prepare.lock','--ready-write','--native-receipt','crontab','focus_module_write','focus_module_create'):
@@ -55,6 +57,18 @@ class OwnerExclusion(unittest.TestCase):
     self.assertEqual(sha(' '.join(current.values()).encode()),LEAD90_BUNDLE)
     installer=(ROOT/'scripts/deploy/switch_price_preexpiry_lead90.php').read_text()
     self.assertIn(LEAD90_BUNDLE,installer);self.assertIn('TOP500_PREEXPIRY_SINGLE_LEAD_SECONDS!==5400',installer)
+    for forbidden in ('monitor-price-after-collection-v1.jsonl','journal-prepare.lock','--ready-write','--native-receipt','crontab','focus_module_write','focus_module_create'):
+        self.assertNotIn(forbidden,installer)
+    self.assertIn("GET_LOCK('anytour_top500_monthly_v1',0)",installer)
+    self.assertIn("hm_lock($timerDir.'/timer.lock')",installer)
+
+    lock_code=lead90_code.replace('echo json_encode([hpl90_tuple(false),hpl90_tuple(true)]);','require $argv[1]."/scripts/deploy/switch_price_persistence_lock.php";echo json_encode([hplr_tuple(false),hplr_tuple(true)]);')
+    predecessor,successor=json.loads(subprocess.check_output(['php','-r',lock_code,str(ROOT)]))
+    self.assertEqual(predecessor,current);self.assertEqual(successor,dict(current,**PERSISTENCE))
+    self.assertEqual(sum(predecessor[k]!=successor[k] for k in predecessor),1)
+    self.assertEqual(sha(' '.join(successor.values()).encode()),PERSISTENCE_BUNDLE)
+    installer=(ROOT/'scripts/deploy/switch_price_persistence_lock.php').read_text()
+    self.assertIn(PERSISTENCE_BUNDLE,installer);self.assertIn("ReflectionFunction('top500_daily_persist')",installer)
     for forbidden in ('monitor-price-after-collection-v1.jsonl','journal-prepare.lock','--ready-write','--native-receipt','crontab','focus_module_write','focus_module_create'):
         self.assertNotIn(forbidden,installer)
     self.assertIn("GET_LOCK('anytour_top500_monthly_v1',0)",installer)

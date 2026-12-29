@@ -12,16 +12,26 @@ jobs:
     if: github.repository == 'pyatkoff/poisk-turov-test'
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: mysql8
+            image: mysql:8.0
+            admin: mysqladmin
+          - engine: mariadb1011
+            image: mariadb:10.11
+            admin: mariadb-admin
     services:
       mysql:
-        image: mysql:8.0
+        image: ${{ matrix.image }}
         env:
           MYSQL_ROOT_PASSWORD: price-persist-ci-only
           MYSQL_DATABASE: price_persist_fixture
         ports:
           - 3306:3306
         options: >-
-          --health-cmd="mysqladmin ping -h localhost -pprice-persist-ci-only"
+          --health-cmd="${{ matrix.admin }} ping -h localhost -pprice-persist-ci-only"
           --health-interval=10s --health-timeout=5s --health-retries=12
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803

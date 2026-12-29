@@ -2572,6 +2572,20 @@ ssh() {
         self.assertIn(adaptive_pin, source)
         verify(False, recipe=source.replace(adaptive_pin, '0' * 64))
         verify(False, recipe=source.replace('offset < 2700', 'offset < 3600'))
+        # The new collector pin and indentation compaction are the only recipe changes.
+        self.assertEqual(source.count(",'"+adaptive_pin+"'"),1)
+        source=source.replace(",'"+adaptive_pin+"'",'',1)
+        lines=source.splitlines(keepends=True)
+        for index,indent in {255: 26, 256: 30, 257: 30, 258: 30, 259: 30, 260: 26, 261: 30, 262: 26}.items():
+            self.assertEqual(len(lines[index])-len(lines[index].lstrip()),10)
+            lines[index]=' '*indent+lines[index].lstrip()
+        source=''.join(lines)
+        prior=re.sub(rb'(?m)^name: .*$',b'name: <observer>',source.encode())
+        prior=re.sub(rb'(?m)^( +(?:slot=|const SLOT = ))[0-9]{10}(;?)$',rb'\1<slot>\2',prior)
+        prior=re.sub(rb"(github\.event\.before == )'[0-9a-f]{40}'",rb"\1'<parent>'",prior)
+        self.assertEqual(hashlib.sha256(prior).hexdigest(),'ec47524b93374482dee78a0a1b22e04e0c5b43a83e239df4aaa147792b107c0f')
+        verify(True,recipe=source)
+        adaptive_pin='83ce7ff22a804cc37513e2beb2a191771c07474e2eaf4ff408f42526c5d2395c'
         verify(False, recipe=source.replace('6aeb7df81b3e66d79e635c13580f03fcb579d6beded0213ff8f0be24fd5952be', '0' * 64))
         # Recheck the exact prior observer before walking older collector versions.
         self.assertEqual(source.count("'6aeb7df81b3e66d79e635c13580f03fcb579d6beded0213ff8f0be24fd5952be',"), 1)
