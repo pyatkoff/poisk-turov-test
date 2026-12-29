@@ -35,6 +35,43 @@ foreach ([[],[$a,$a],[$a,$target(101,3,['images'])],[$a+['extra'=>1]],
 hc1_reject(fn()=> $normalize([$a],2), 'ANYTOUR_PROFILE_ENRICH_CONTENT_SCOPE');
 hc1_reject(fn()=> $normalize([$target(0,1,['images'])],1), 'ANYTOUR_PROFILE_ENRICH_ID');
 hc1_reject(fn()=> $normalize([['localHotelId'=>'1 OR 1','anytourHotelId'=>1,'fields'=>['images']]],1), 'ANYTOUR_PROFILE_ENRICH_ID');
+$coverReview=['beforeSha256'=>str_repeat('a',64),'savedSha256'=>str_repeat('b',64),
+    'photoSha256'=>str_repeat('c',64),'replaceRegional'=>true];
+$pair=$target(101,1,['primaryImage','images'])+['coverReview'=>$coverReview];
+hc1_need($normalize([$pair],1)[1]['coverReview']===$coverReview,'explicit photo evidence');
+foreach ([['coverReview'=>null],['fields'=>['images']],['fields'=>['primaryImage','images','description']]] as $change) {
+    hc1_reject(fn()=> $normalize([array_replace($pair,$change)],1),'CONTENT_SCOPE_COVER');
+}
+foreach (['beforeSha256'=>'','savedSha256'=>'fake','photoSha256'=>0,'replaceRegional'=>1,'unrelated'=>true] as $key=>$value) {
+    $bad=$pair; $bad['coverReview'][$key]=$value;
+    hc1_reject(fn()=> $normalize([$bad],1),'CONTENT_SCOPE_COVER');
+}
+hc1_reject(fn()=> $scopeMethod->invoke(null,[$pair],1,true),'CONTENT_SCOPE');
+$regional='https://static.tourvisor.ru/hotel_pics/reg-400/40.jpg';
+$remove=new ReflectionMethod(AnyTourProfileEnrichmentV1::class,'withoutImportedRegion');
+foreach ([$regional.'?x=1',str_replace('/40.', '/41.', $regional),'https://own.example/40.jpg',
+    'https://other.example/hotel_pics/reg-400/40.jpg'] as $candidate) {
+    hc1_reject(fn()=> $remove->invoke(null,['primaryImage'=>$candidate,'images'=>[$candidate]],40),'NOT_SOLE_REGION');
+}
+hc1_reject(fn()=> $remove->invoke(null,['primaryImage'=>$regional,'images'=>[$regional,'https://img.example/2.jpg']],40),'NOT_SOLE_REGION');
+$regionId=new ReflectionMethod(AnyTourProfileEnrichmentV1::class,'coverRegionId');
+$geo=['name'=>'Sample hotel','country'=>['id'=>4,'name'=>'Country'],'region'=>['id'=>40,'name'=>'Coast'],
+    'subRegion'=>['id'=>401,'name'=>'Bay']];
+$ownGeo=AnyTourCanonicalCatalog::initialProfile($geo);
+hc1_need($regionId->invoke(null,$geo,$geo,$ownGeo)===40,'use proven region ID despite canonical ID removal');
+foreach (['country','region','subRegion'] as $field) {
+    $changed=$geo; ++$changed[$field]['id'];
+    hc1_reject(fn()=> $regionId->invoke(null,$geo,$changed,$ownGeo),'COVER_GEOGRAPHY_CHANGED');
+    $changed=$geo; $changed[$field]['name']='Other';
+    hc1_reject(fn()=> $regionId->invoke(null,$geo,$changed,$ownGeo),'COVER_GEOGRAPHY_CHANGED');
+    hc1_reject(fn()=> $regionId->invoke(null,$geo,$geo,AnyTourCanonicalCatalog::initialProfile($changed)),'COVER_GEOGRAPHY_CHANGED');
+    $changed=$geo; $changed[$field]['id']=0;
+    hc1_reject(fn()=> $regionId->invoke(null,$changed,$changed,$ownGeo),'COVER_GEOGRAPHY_CHANGED');
+}
+$noBay=$geo; $noBay['subRegion']=null;
+hc1_need($regionId->invoke(null,$noBay,$noBay,AnyTourCanonicalCatalog::initialProfile($noBay))===40,'optional subregion absent throughout');
+hc1_reject(fn()=> $regionId->invoke(null,$geo,$noBay,$ownGeo),'COVER_GEOGRAPHY_CHANGED');
+hc1_reject(fn()=> $regionId->invoke(null,$noBay,$geo,$ownGeo),'COVER_GEOGRAPHY_CHANGED');
 if (getenv('HC1_SCOPE_PURE_ONLY')==='1') {
     echo 'HC1_SCOPE_PURE_OK checks=' . $checked . "\n";
     exit(0);
@@ -102,4 +139,149 @@ $r=$engine->apply('hc1-gallery-only',1,$through,$p['planSha256'],$only);
 $after=$readProfile($db,$h7);
 hc1_need($r['fieldCounts']===['images'=>1] && $after['profile']['description']===null && $after['profile']['primaryImage']===null,'per-target mask enforced at commit');
 hc1_need($r['mappingWrites']===0 && $r['supplierCalls']===0 && $r['legacyWrites']===0,'protected boundaries unchanged');
+// Explicit HC-1 review can repair an original placeholder, never a partial or manually changed gallery.
+$hcHash=static fn(array $v): string=>hash('sha256',AnyTourProfileEnrichmentV1::json($v));
+$hcImage=static fn(int $id): string=>'https://static.tourvisor.ru/hotel_pics/main400/'.$id.'.jpg';
+$mediaScope=[]; $initial=[];
+foreach ([901,902,903] as $local) {
+    $insertCatalog($db,$local,'Cover '.$local,'Other saved text',$hcImage($local),[],[],'','');
+    $db->exec("UPDATE catalog_hotel_details SET images_json=NULL WHERE hotel_id=$local");
+    if ($local===903) $db->exec("DELETE FROM catalog_hotel_details WHERE hotel_id=$local");
+    $saved=hotel_presentation_read_many($db,[$local])['items'][0];
+    $seed=$saved; $seed['description']=$local===902 ? null : 'Keep imported text';
+    $seed['primaryImage']=$local===901 ? $regional : null;
+    $seed['images']=$local===901 ? [$regional] : [];
+    $profile=AnyTourCanonicalCatalog::initialProfile($seed);
+    $id=$insertHotel($db,$profile); $insertAlias($db,$local,$id);
+    $q->execute([(string)$local]);
+    $record=json_decode($q->fetch()['source_json'],true,32,JSON_THROW_ON_ERROR);
+    $record['derived_from_source_sha256']=$hcHash($seed);
+    $u->execute([AnyTourProfileEnrichmentV1::json($record),$hcHash($record),(string)$local]);
+    $db->prepare("INSERT INTO anytour_hotel_sources(namespace,external_key,anytour_hotel_id,acquired_via,source_json,source_sha256,first_seen_at,last_seen_at)
+        VALUES('legacy_catalog',?,?,'saved_catalog',?,?,UTC_TIMESTAMP(),UTC_TIMESTAMP())")
+        ->execute([(string)$local,$id,AnyTourProfileEnrichmentV1::json($seed),$hcHash($seed)]);
+    if ($local===902) {
+        // A proven later text-only revision must still allow the empty pair.
+        $textScope=[$target($local,$id,['description'])];
+        $textPlan=$engine->plan(1,$through,$textScope);
+        $textFill=$engine->apply('hc1-before-photo',1,$through,$textPlan['planSha256'],$textScope);
+        hc1_need($textFill['fieldCounts']===['description'=>1],'prior text-only receipt');
+    }
+    $initial[$local]=$readProfile($db,$id);
+    $mediaScope[]=$target($local,$id,['primaryImage','images'])+['coverReview'=>[
+        'beforeSha256'=>$hcHash($initial[$local]['profile']+['id'=>$id,'catalog'=>'anytour','revision'=>$initial[$local]['revision']]),
+        'savedSha256'=>$hcHash($saved),'photoSha256'=>hash('sha256','test image '.$local),'replaceRegional'=>$local===901,
+    ]];
+}
+$own=$mediaScope[0]['anytourHotelId'];
+$regular=$mediaScope[0];unset($regular['coverReview']);
+hc1_need($engine->plan(1,$through,[$regular])['selected']===[],'ordinary mode preserves non-empty regional fields');
+$media=$engine->plan(3,$through,$mediaScope);
+hc1_need(count($media['selected'])===3 && $media['writes']===0,'three reviewed previews');
+foreach ($media['selected'] as $item) {
+    $url=$hcImage($item['localHotelId']);
+    hc1_need($item['patch']===['primaryImage'=>$url,'images'=>[$url]],'strict reviewed pair only');
+}
+$applyMedia=static fn(array $s)=>$engine->apply('hc1-reviewed-cover',3,$through,$media['planSha256'],$s);
+// Search3 resolves legacy_catalog, so a valid but stale local alias alone is insufficient.
+$move=$db->prepare("UPDATE anytour_hotel_sources SET anytour_hotel_id=? WHERE namespace='legacy_catalog' AND external_key='902'");
+$move->execute([$mediaScope[2]['anytourHotelId']]);
+hc1_reject(fn()=> $applyMedia($mediaScope),'HC1_COVER_TARGET_CHANGED');
+hc1_reject(fn()=> $engine->plan(3,$through,$mediaScope),'HC1_COVER_TARGET_CHANGED');
+$move->execute([$mediaScope[1]['anytourHotelId']]);
+$db->exec("UPDATE anytour_hotel_sources SET external_key='909' WHERE namespace='legacy_catalog' AND external_key='903'");
+hc1_reject(fn()=> $applyMedia($mediaScope),'HC1_COVER_TARGET_CHANGED');
+$db->exec("UPDATE anytour_hotel_sources SET external_key='903' WHERE namespace='legacy_catalog' AND external_key='909'");
+foreach ($mediaScope as $s) hc1_need($readProfile($db,$s['anytourHotelId'])===$initial[$s['localHotelId']],'no changes on bridge drift');
+$bad=$mediaScope; $bad[0]['coverReview']['photoSha256']=str_repeat('d',64);
+hc1_reject(fn()=> $applyMedia($bad),'PLAN_DRIFT');
+$bad=$mediaScope; $bad[0]['coverReview']['replaceRegional']=false;
+hc1_reject(fn()=> $applyMedia($bad),'ALREADY_PRESENT');
+$bad=$mediaScope; $bad[0]['coverReview']['savedSha256']=str_repeat('d',64);
+hc1_reject(fn()=> $applyMedia($bad),'SOURCE_CHANGED');
+$bad=$mediaScope; $bad[0]['coverReview']['beforeSha256']=str_repeat('d',64);
+hc1_reject(fn()=> $applyMedia($bad),'BEFORE_CHANGED');
+$db->exec("UPDATE anytour_hotels SET revision=2 WHERE id=$own");
+hc1_reject(fn()=> $applyMedia($mediaScope),'BEFORE_CHANGED');
+$db->exec("UPDATE anytour_hotels SET revision=1 WHERE id=$own");
+$db->exec("UPDATE catalog_hotels SET primary_image_url='".$hcImage(902)."' WHERE id=901");
+$bad=$mediaScope;
+$bad[0]['coverReview']['savedSha256']=$hcHash(hotel_presentation_read_many($db,[901])['items'][0]);
+hc1_reject(fn()=> $applyMedia($bad),'SOURCE_CHANGED');
+$db->exec("UPDATE catalog_hotels SET primary_image_url='".$hcImage(901)."' WHERE id=901");
+// Freshly hashing the saved DTO cannot authorize changed dictionary IDs, even with identical labels.
+foreach ([0=>901,1=>902] as $index=>$local) {
+    foreach (['country_id'=>4,'region_id'=>40,'subregion_id'=>401] as $field=>$originalId) {
+        $db->exec("UPDATE catalog_hotels SET $field=$field+1 WHERE id=$local");
+        $bad=$mediaScope;
+        $bad[$index]['coverReview']['savedSha256']=$hcHash(hotel_presentation_read_many($db,[$local])['items'][0]);
+        hc1_reject(fn()=> $engine->plan(3,$through,$bad),'COVER_GEOGRAPHY_CHANGED');
+        hc1_reject(fn()=> $applyMedia($bad),'COVER_GEOGRAPHY_CHANGED');
+        $db->exec("UPDATE catalog_hotels SET $field=$originalId WHERE id=$local");
+    }
+}
+$change=$db->prepare("UPDATE anytour_hotel_sources SET source_sha256=? WHERE namespace='legacy_catalog' AND anytour_hotel_id=?");
+$seedHash=$db->query("SELECT source_sha256 FROM anytour_hotel_sources WHERE namespace='legacy_catalog' AND anytour_hotel_id=$own")->fetchColumn();
+$change->execute([str_repeat('0',64),$own]);
+hc1_reject(fn()=> $applyMedia($mediaScope),'SOURCE_INTEGRITY');
+$change->execute([$seedHash,$own]);
+// An empty pair is not proof of import. Both preview and apply must recheck the actual lineage.
+$emptyId=$mediaScope[1]['anytourHotelId'];
+$emptySeed=$db->query("SELECT source_sha256 FROM anytour_hotel_sources WHERE namespace='legacy_catalog' AND anytour_hotel_id=$emptyId")->fetchColumn();
+$change->execute([str_repeat('0',64),$emptyId]);
+hc1_reject(fn()=> $engine->plan(3,$through,$mediaScope),'SOURCE_INTEGRITY');
+hc1_reject(fn()=> $applyMedia($mediaScope),'SOURCE_INTEGRITY');
+$change->execute([$emptySeed,$emptyId]);
+$q->execute(['902']);$original=$q->fetch();
+$foreign=json_decode($original['source_json'],true,32,JSON_THROW_ON_ERROR);
+$foreign['derived_from_source_sha256']=str_repeat('f',64);
+$u->execute([AnyTourProfileEnrichmentV1::json($foreign),$hcHash($foreign),'902']);
+hc1_reject(fn()=> $engine->plan(3,$through,$mediaScope),'ORIGIN_CHANGED');
+$u->execute([$original['source_json'],$original['source_sha256'],'902']);
+$db->exec("UPDATE catalog_hotel_details SET fetched_at='2026-09-16 20:00:00' WHERE hotel_id=902");
+$bad=$mediaScope;
+$bad[1]['coverReview']['savedSha256']=$hcHash(hotel_presentation_read_many($db,[902])['items'][0]);
+hc1_reject(fn()=> $engine->plan(3,$through,$bad),'ORIGIN_CHANGED');
+$db->exec("UPDATE catalog_hotel_details SET fetched_at='2026-09-17 20:00:00' WHERE hotel_id=902");
+$q->execute(['901']);$original=$q->fetch();
+$foreign=json_decode($original['source_json'],true,32,JSON_THROW_ON_ERROR);
+$foreign['derived_from_source_sha256']=str_repeat('e',64);
+$u->execute([AnyTourProfileEnrichmentV1::json($foreign),$hcHash($foreign),'901']);
+hc1_reject(fn()=> $applyMedia($mediaScope),'ORIGIN_CHANGED');
+$u->execute([$original['source_json'],$original['source_sha256'],'901']);
+// Even a newly reviewed before digest cannot authorize replacement of a manually altered seed.
+$manual=$initial[901]['profile'];$manual['description']='Unproven manual update';
+$put=$db->prepare('UPDATE anytour_hotels SET profile_json=?,profile_sha256=? WHERE id=?');
+$edited=$initial[902]['profile'];$edited['description']='Unproven edit with empty photos';
+$put->execute([AnyTourProfileEnrichmentV1::json($edited),$hcHash($edited),$emptyId]);
+$bad=$mediaScope;$bad[1]['coverReview']['beforeSha256']=$hcHash($edited+['id'=>$emptyId,'catalog'=>'anytour','revision'=>2]);
+hc1_reject(fn()=> $engine->plan(3,$through,$bad),'UNPROVEN_OR_MANUAL');
+$put->execute([AnyTourProfileEnrichmentV1::json($initial[902]['profile']),$hcHash($initial[902]['profile']),$emptyId]);
+$put->execute([AnyTourProfileEnrichmentV1::json($manual),$hcHash($manual),$own]);
+$bad=$mediaScope;$bad[0]['coverReview']['beforeSha256']=$hcHash($manual+['id'=>$own,'catalog'=>'anytour','revision'=>1]);
+hc1_reject(fn()=> $applyMedia($bad),'UNPROVEN_OR_MANUAL');
+$put->execute([AnyTourProfileEnrichmentV1::json($initial[901]['profile']),$hcHash($initial[901]['profile']),$own]);
+hc1_reject(fn()=> $engine->plan(3,'2026-09-16T21:00:00Z',$mediaScope),'COVER_TIME');
+foreach ($mediaScope as $s) hc1_need($readProfile($db,$s['anytourHotelId'])===$initial[$s['localHotelId']],'no partial writes');
+$result=$applyMedia($mediaScope);
+hc1_need($result['profilesUpdated']===3 && $result['fieldCounts']===['images'=>3,'primaryImage'=>3]
+    && $result['provenanceWrites']===3 && !$result['supplierCalls'] && !$result['mappingWrites'] && !$result['legacyWrites'],'only photos, no external effects');
+foreach ($mediaScope as $s) {
+    $local=$s['localHotelId'];$expected=$initial[$local]['profile'];
+    $expected['primaryImage']=$hcImage($local);$expected['images']=[$hcImage($local)];
+    hc1_need($hcHash($readProfile($db,$s['anytourHotelId'])['profile'])===$hcHash($expected),'every non-photo field preserved');
+}
+$receipt=json_decode($db->query("SELECT source_json FROM anytour_hotel_sources WHERE namespace='profile_enrichment:legacy_saved_v1' AND anytour_hotel_id=$own")->fetchColumn(),true,64,JSON_THROW_ON_ERROR);
+hc1_need($receipt['cover_review']['seedSha256']===$seedHash && $receipt['cover_review']['photoSha256']===$mediaScope[0]['coverReview']['photoSha256']
+    && $receipt['fields_updated']===['images','primaryImage'] && !isset($receipt['fields_filled']),'repair provenance');
+$history=$db->query("SELECT source_json,source_sha256 FROM anytour_hotel_sources WHERE namespace='profile_enrichment:legacy_saved_v1' AND anytour_hotel_id=$emptyId ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+$review=json_decode($history[1]['source_json'],true,64,JSON_THROW_ON_ERROR)['cover_review'];
+hc1_need($review['seedSha256']===$emptySeed && $review['receipts']===[$history[0]['source_sha256']],'empty cover bound to import and text revision');
+hc1_need($engine->plan(3,$through,$mediaScope)['selected']===[],'repeat has no writes');
+$db->exec('UPDATE catalog_hotels SET subregion_id=NULL WHERE id=901');
+$bad=$mediaScope;
+$bad[0]['coverReview']['savedSha256']=$hcHash(hotel_presentation_read_many($db,[901])['items'][0]);
+hc1_reject(fn()=> $engine->plan(3,$through,$bad),'COVER_GEOGRAPHY_CHANGED');
+$db->exec('UPDATE catalog_hotels SET subregion_id=401 WHERE id=901');
+hc1_reject(fn()=> $applyMedia($mediaScope),'PLAN_DRIFT');
 echo 'HC1_SCOPE_MYSQL_OK checks=' . $checked . "\n";
