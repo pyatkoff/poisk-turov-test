@@ -7,7 +7,8 @@
  * manifests for their exact finite scopes and missing presentation fields. Neither mode fetches
  * suppliers or official websites. Missing-only modes never overwrite an
  * existing non-empty AnyTour value. An explicit HC-1 coverReview can also repair
- * one proven original regional placeholder. Room/meal concepts and traits are intentionally
+ * one proven original regional placeholder. A reviewed native gallery still needs
+ * the original saved cover and its full import history. Room/meal concepts and traits are intentionally
  * outside this contract: those are hotel-scoped product dictionaries handled by a
  * separate reviewed layer. The explicit syncImported mode instead synchronizes
  * supported hotel CONTENT after proving import origin and source freshness; it
@@ -27,6 +28,7 @@ final class AnyTourProfileEnrichmentV1
     public const LOCAL_ALIAS_ACQUIRED_VIA = 'canonical_local_alias_v1';
     public const PROVENANCE_NAMESPACE = 'profile_enrichment:legacy_saved_v1';
     public const PROVENANCE_ACQUIRED_VIA = 'profile_fill_missing_v1';
+    private const NATIVE_GALLERY_KIND = 'reviewed_tourvisor_gallery';
 
     private const ALIAS_KEYS = [
         'accepted_local_hotel_id', 'canonical_hotel_id', 'derived_from_namespace',
@@ -49,7 +51,7 @@ final class AnyTourProfileEnrichmentV1
         if (!array_is_list($targets) || $targets === [] || count($targets) > ($syncImported ? self::MAX_BATCH : 20) || count($targets) !== $limit) {
             throw new InvalidArgumentException('ANYTOUR_PROFILE_ENRICH_CONTENT_SCOPE');
         }
-        $scope = []; $localIds = []; $reviewedPhotos = [];
+        $scope = []; $localIds = []; $reviewedPhotos = []; $nativeSources = [];
         foreach ($targets as $target) {
             $hasReview = !$syncImported && is_array($target) && array_key_exists('coverReview', $target);
             $keys = ['anytourHotelId','localHotelId','fields'];
@@ -75,23 +77,57 @@ final class AnyTourProfileEnrichmentV1
             $scope[$own] = ['anytourHotelId'=>$own,'localHotelId'=>$local,'fields'=>$names];
             if ($hasReview) {
                 $review = $target['coverReview'];
+                $reviewKeys = ['beforeSha256','savedSha256','photoSha256','replaceRegional'];
+                $native = is_array($review) && array_key_exists('nativeGallery', $review);
+                if ($native) $reviewKeys[] = 'nativeGallery';
                 if ($names !== ['images','primaryImage'] || !is_array($review)
-                    || !self::exactKeys($review, ['beforeSha256','savedSha256','photoSha256','replaceRegional'])
+                    || !self::exactKeys($review, $reviewKeys)
                     || !self::officialSha($review['beforeSha256']) || !self::officialSha($review['savedSha256'])
                     || !self::officialSha($review['photoSha256']) || !is_bool($review['replaceRegional'])) {
                     throw new InvalidArgumentException('ANYTOUR_PROFILE_ENRICH_CONTENT_SCOPE_COVER');
                 }
-                // Different hotel URLs may still resolve to the same reviewed file.
-                if (isset($reviewedPhotos[$review['photoSha256']])) {
-                    throw new InvalidArgumentException('HC1_COVER_DUPLICATE_PHOTO');
+                $hashes = [$review['photoSha256']];
+                if ($native) {
+                    $hashes = self::nativePhotoHashes($review['nativeGallery'], $local, $review['photoSha256']);
+                    $raw = $review['nativeGallery']['rawSha256'];
+                    if (isset($nativeSources[$raw])) throw new InvalidArgumentException('HC1_COVER_DUPLICATE_SOURCE');
+                    $nativeSources[$raw] = true;
                 }
-                $reviewedPhotos[$review['photoSha256']] = true;
+                // Include secondary images. Different hotel URLs can resolve to the same file.
+                foreach ($hashes as $digest) {
+                    if (isset($reviewedPhotos[$digest])) throw new InvalidArgumentException('HC1_COVER_DUPLICATE_PHOTO');
+                    $reviewedPhotos[$digest] = true;
+                }
                 $scope[$own]['coverReview'] = $review;
             }
             $localIds[$local] = true;
         }
         ksort($scope, SORT_NUMERIC);
         return $scope;
+    }
+
+    /** The admitted caller verifies the native response and photo bytes offline. */
+    private static function nativePhotoHashes(mixed $gallery, int $local, string $cover): array
+    {
+        if (!is_array($gallery) || !self::exactKeys($gallery, ['rawSha256','observedAt','images'])
+            || !self::officialSha($gallery['rawSha256']) || !is_int($gallery['observedAt'])
+            || $gallery['observedAt'] < 1 || $gallery['observedAt'] > 253402300799
+            || !is_array($gallery['images']) || !array_is_list($gallery['images'])
+            || !$gallery['images'] || count($gallery['images']) > 10) {
+            throw new InvalidArgumentException('HC1_COVER_NATIVE_GALLERY');
+        }
+        $hashes = [];
+        foreach ($gallery['images'] as $photo) {
+            if (!is_array($photo) || !self::exactKeys($photo, ['url','sha256'])
+                || !self::officialSha($photo['sha256']) || !is_string($photo['url'])
+                || !preg_match('~\Ahttps://static[.]tourvisor[.]ru/hotel_pics/verybig/1/' . $local . '-[0-9]{1,20}[.]jpg\z~D', $photo['url'])
+                || isset($hashes[$photo['url']])) {
+                throw new InvalidArgumentException('HC1_COVER_NATIVE_IMAGE');
+            }
+            $hashes[$photo['url']] = $photo['sha256'];
+        }
+        if ($gallery['images'][0]['sha256'] !== $cover) throw new InvalidArgumentException('HC1_COVER_NATIVE_PRIMARY');
+        return array_values($hashes);
     }
 
     private static function exactKeys(array $value, array $expected): bool
@@ -430,6 +466,10 @@ final class AnyTourProfileEnrichmentV1
             }
             if ($record['namespace'] !== self::PROVENANCE_NAMESPACE || $fields !== ['images','primaryImage']
                 || !self::syncEqual($receipt['cover_review'] ?? null, $expected)) break;
+            $gallery = $review['nativeGallery'] ?? null;
+            if ($gallery !== null && (($receipt['source_kind'] ?? null) !== self::NATIVE_GALLERY_KIND
+                || ($receipt['source_raw_sha256'] ?? null) !== $gallery['rawSha256']
+                || ($receipt['details_fetched_at'] ?? null) !== gmdate('Y-m-d H:i:s', $gallery['observedAt']))) break;
             if ($review['replaceRegional']) {
                 if ($receipt['result_revision'] !== 2 || self::syncTime($receipt['details_fetched_at'] ?? null) === null) break;
                 self::withoutImportedRegion($seed, $regionId);
@@ -456,7 +496,17 @@ final class AnyTourProfileEnrichmentV1
         }
         $stamp = self::syncTime($saved['detailsFetchedAt'] ?? null);
         if ($stamp !== null && $stamp > $through) throw new DomainException('HC1_COVER_TIME');
-        $samePair = ($profile['primaryImage'] ?? null) === $url && ($profile['images'] ?? null) === [$url];
+        $gallery = $review['nativeGallery'] ?? null;
+        $images = [$url];
+        if ($gallery !== null) {
+            $observed = gmdate('Y-m-d H:i:s', $gallery['observedAt']);
+            if (($saved['country']['id'] ?? null) !== 1) throw new DomainException('HC1_COVER_NATIVE_COUNTRY');
+            if ($stamp === null || $observed < $stamp || $observed > $through) {
+                throw new DomainException('HC1_COVER_NATIVE_TIME');
+            }
+            $images = array_column($gallery['images'], 'url');
+        }
+        $samePair = ($profile['primaryImage'] ?? null) === $images[0] && ($profile['images'] ?? null) === $images;
         if (!$samePair) {
             // Hash the unfiltered projection. publicProfile() would hide the regional value being reviewed.
             $before = array_merge($profile, ['id'=>$id,'catalog'=>'anytour','revision'=>(int)$row['revision']]);
@@ -480,6 +530,9 @@ final class AnyTourProfileEnrichmentV1
         $records = $q->fetchAll(PDO::FETCH_ASSOC);
         $proof = self::syncOrigin($row, $profile, $records, $local);
         $alias = json_decode($row['alias_source_json'], true, 32, JSON_THROW_ON_ERROR);
+        // At first import the saved DTO must pass its original freshness check.
+        // On replay the verified chain includes the newer native receipt itself.
+        if ($samePair && $gallery !== null) $stamp = $observed;
         if (!hash_equals($proof['seedSha256'], $alias['derived_from_source_sha256'])
             || ($proof['notBefore'] !== null && ($stamp === null || $stamp < $proof['notBefore']))) {
             throw new DomainException('HC1_COVER_ORIGIN_CHANGED');
@@ -537,6 +590,13 @@ final class AnyTourProfileEnrichmentV1
                     if ($review['replaceRegional']) $profile = self::withoutImportedRegion($profile, $review['regionId']);
                 }
                 $facts = self::sourceFacts($source);
+                $gallery = $review['nativeGallery'] ?? null;
+                if ($gallery !== null) {
+                    // The saved DTO remains unchanged. Only the reviewed media come from the native response.
+                    $facts['images'] = array_column($gallery['images'], 'url');
+                    $facts['primaryImage'] = $facts['images'][0];
+                    $facts['detailsFetchedAt'] = gmdate('Y-m-d H:i:s', $gallery['observedAt']);
+                }
                 $patch = self::patch($profile, $facts);
                 $conflicts = self::preservedConflicts($profile, $facts);
                 if ($scope !== null) {
@@ -547,10 +607,12 @@ final class AnyTourProfileEnrichmentV1
                 foreach ($conflicts as $field) $preservedConflictCounts[$field] = ($preservedConflictCounts[$field] ?? 0) + 1;
                 if ($patch === []) continue;
                 ++$fillableProfiles;
-                $sourceFingerprint = hash('sha256', self::json([
+                $fingerprint = [
                     'localId'=>$alias['localId'],
                     'facts'=>$facts,
-                ]));
+                ];
+                if ($gallery !== null) $fingerprint['nativeGallery'] = $gallery;
+                $sourceFingerprint = hash('sha256', self::json($fingerprint));
                 $selected[] = [
                     'anytourHotelId'=>$alias['ownId'],
                     'localHotelId'=>$alias['localId'],
@@ -820,6 +882,10 @@ final class AnyTourProfileEnrichmentV1
                 ];
                 if (isset($item['coverReview'])) {
                     $provenance['cover_review'] = $item['coverReview'];
+                    if (isset($item['coverReview']['nativeGallery'])) {
+                        $provenance['source_kind'] = self::NATIVE_GALLERY_KIND;
+                        $provenance['source_raw_sha256'] = $item['coverReview']['nativeGallery']['rawSha256'];
+                    }
                     if ($item['coverReview']['replaceRegional']) {
                         $provenance['fields_updated'] = $fields;
                         unset($provenance['fields_filled']);
