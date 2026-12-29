@@ -1,0 +1,100 @@
+name: PRICE install exact owner approved preexpiry lead90 #5740
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-preexpiry-lead90-install-after5738-20261229.yml']
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  install:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'b1c7f4c225dddcd22c779c628516be186d6c2038'
+    concurrency:
+      group: anytour-scheduled-tour-collector
+      queue: max
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Checkout exact merged and reviewed owner-approved collector revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/poisk-turov-test
+          ref: 'ecd84b89f8dbc73d31e77c700ff6c57a9c68758d'
+          persist-credentials: false
+      - name: Verify exact merge and successful main checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=pyatkoff/poisk-turov-test
+          main=ecd84b89f8dbc73d31e77c700ff6c57a9c68758d
+          test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$main"
+          gh api "repos/$repo/pulls/5740" | jq -e --arg sha "$main" '.merged==true and .merge_commit_sha=="0f73b81aa2c018c63758a3bec3f43599904cb9b1" and .head.sha=="93d12e5014e0c856a621aa11e62cf16c6c361073"' >/dev/null
+          gh api "repos/$repo/compare/0f73b81aa2c018c63758a3bec3f43599904cb9b1...$main" | jq -e '(.status=="ahead" or .status=="identical") and .behind_by==0' >/dev/null
+          for run in 52553035749 52553035786 52553036018 52553035938; do
+            gh api "repos/$repo/actions/runs/$run" | jq -e --arg sha "$main" '.head_sha==$sha and .event=="push" and .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          done
+      - name: Compose exact collector-only receiver and lint
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - > "$RUNNER_TEMP/price-rank-install.php" <<'PYTHON'
+          import base64,hashlib,pathlib,json,sys
+          root=pathlib.Path('.')
+          pins={'top500-daily-collector-v1.php':'83ce7ff22a804cc37513e2beb2a191771c07474e2eaf4ff408f42526c5d2395c'}
+          files={}
+          for n,d in pins.items():
+              raw=(root/'v2/data'/n).read_bytes()
+              assert hashlib.sha256(raw).hexdigest()==d
+              files[n]=[d,base64.b64encode(raw).decode()]
+          paths=['install_hotel_monitor.php','switch_hotel_coverage.php','switch_price_adaptive.php','switch_price_rank_successor.php','switch_price_single_recovery.php','switch_price_single_yield.php','switch_price_scout_pilot.php','switch_price_reference.php','switch_price_focus.php','switch_price_focus_shadow.php','switch_price_gap_hint.php','switch_price_focus_adjacent.php','switch_price_preexpiry.php','switch_price_owner_exclusion.php','switch_price_preexpiry_single_fallback.php','switch_price_preexpiry_lead90.php']
+          for i,n in enumerate(paths):
+              raw=(root/'scripts/deploy'/n).read_bytes()
+              assert raw.startswith(b'<?php\n')
+              if n=='switch_price_preexpiry_single_fallback.php': assert hashlib.sha256(raw).hexdigest()=='e70aea3994bfbdb8567130d210a88474e1191b7355afdd2c14b0cfdcb1752fb1'
+              if n=='switch_price_preexpiry_lead90.php': assert hashlib.sha256(raw).hexdigest()=='42c4db093f25388aec8937c3541b698bfba000d42639a3a03fea8184241bf5f6'
+              sys.stdout.buffer.write(raw if i==0 else raw[6:])
+              sys.stdout.buffer.write(b'\n')
+          encoded=base64.b64encode(json.dumps(files,separators=(',',':')).encode()).decode()
+          plan=(root/'v2/data/top500-price-annual-focus-shadow-v1.php').read_bytes()
+          assert hashlib.sha256(plan).hexdigest()=='eedaea38455af6c9af262253536a6b722fed0538a42ef1c400d78a0654799efb'
+          sys.stdout.buffer.write(("try{preexpiry_lead90_switch('preexpiry-lead90-install',json_decode(base64_decode('"+encoded+"',true),true,64,JSON_THROW_ON_ERROR)); }catch(Throwable $e){fwrite(STDERR,'PREEXPIRY_LEAD90_INSTALL_REFUSED '.(preg_match('/^[a-z_]{1,64}$/D',$e->getMessage())?$e->getMessage():'refused').PHP_EOL);exit(2);}\n").encode())
+          PYTHON
+          php -l "$RUNNER_TEMP/price-rank-install.php"
+      - name: Perform collector-only transition under existing locks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" "$RUNNER_TEMP/price-rank-install.php"' EXIT
+          test "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/main' --jq .object.sha)" = ecd84b89f8dbc73d31e77c700ff6c57a9c68758d
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          offset=$(( $(date +%s) % 900 ))
+          if (( offset < 300 )); then sleep $((300-offset)); fi
+          offset=$(( $(date +%s) % 900 )); (( offset >= 300 && offset < 725 ))
+          (( $(date +%s) <= $(date -u -d '2026-12-29T15:57:00Z' +%s) ))
+          test "$(gh api 'repos/pyatkoff/poisk-turov-test/git/ref/heads/main' --jq .object.sha)" = ecd84b89f8dbc73d31e77c700ff6c57a9c68758d
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/price-rank-install.php"
