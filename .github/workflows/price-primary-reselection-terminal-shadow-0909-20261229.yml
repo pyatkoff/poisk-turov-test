@@ -1,0 +1,146 @@
+name: PRICE five historical terminal pairs, typed transition shadow, read only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-primary-reselection-terminal-shadow-0909-20261229.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '5f6a5a3206af13991c614a13ac743ea4ad5d0b1c'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: 59b3bbcd50c4a59543cd7477cab461e656cbb361
+          path: candidate
+          persist-credentials: false
+      - name: Read exact prior and current operation receipts without edits
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          python3 candidate/tools/direct_demand/operations/build-monitor-price-hook.py "$RUNNER_TEMP/candidate.php"
+          test "$(sha256sum "$RUNNER_TEMP/candidate.php" | cut -d' ' -f1)" = 53a2130629b1d58b3ecf7d942e326ae23980dfb95951f6f31d47d93d4d2c3447
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import pathlib,sys
+          p=pathlib.Path(sys.argv[1]);s=(p/'candidate.php').read_text();m="if(in_array($argv[1]??null,['--ready-write','--ready-write-native-scoped','--verify-ready'],true)){"
+          assert s.count(m)==1
+          prefix=s.split(m)[0]
+          assert prefix.startswith('<?php')
+          (p/'candidate-definitions.php').write_text(prefix)
+          PY
+          cat > "$RUNNER_TEMP/shadow-common.php" <<'SHADOW'
+          function shadowNeed(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function shadowState():array {
+            $base='/var/www/anytoour/data';$hook=$base.'/www/anytoour.ru/data/monitor-price-hook.php';
+            shadowNeed(realpath($hook)===$hook&&!is_link($hook)&&hash_file('sha256',$hook)==='53a2130629b1d58b3ecf7d942e326ae23980dfb95951f6f31d47d93d4d2c3447','installed_pin');
+            $journal=$base.'/channel-post-operations/monitor-price-after-collection-v1.jsonl';$cache=$journal.'.prepared-v1.json';
+            shadowNeed(realpath($cache)===$cache&&!is_link($cache)&&filesize($cache)<16000000,'cache_identity');
+            $raw=file_get_contents($cache);shadowNeed(is_string($raw)&&substr($raw,64,1)==="\n"&&hash('sha256',substr($raw,65))===substr($raw,0,64),'cache_sha');
+            $v=json_decode(substr($raw,65),true,128,JSON_THROW_ON_ERROR);
+            shadowNeed(($v['schema']??null)===2&&($v['bundle_sha256']??null)==='53a2130629b1d58b3ecf7d942e326ae23980dfb95951f6f31d47d93d4d2c3447'&&is_array($v['cursor']['last']??null)&&filesize($journal)===$v['cursor']['bytes'],'cache_bundle');
+            return $v['cursor']['last'];
+          }
+          function shadowReason(Throwable $e):string {return preg_match('/\A[a-z_]{1,90}\z/D',$e->getMessage())?$e->getMessage():'read_failed';}
+          SHADOW
+          cat > "$RUNNER_TEMP/shadow-plan.php" <<'SHADOW'
+          /** A Telegram-only price selection may return to a previously completed raw record.
+           * Its edit identity is the exact current publication transition, not the raw row.
+           * This helper is a source prototype; no writer call site admits it yet. */
+          function monitor_price_reselection_identity(array $price,array $proof):?string {
+              try {
+                  $shape=['kind','hotel','publication','version','url','prior_record','prior_operation','prior_receipt','target_receipt','old_caption','new_caption','ready_generation','ready_receipt','decision_started','prior_confirmed','admit_until','expires_at'];
+                  if(array_keys($proof)!==$shape||$proof['kind']!=='telegram-ready-reselection-v1')return null;
+                  $id=$price['tourvisor_hotel_id']??null;$record=$price['record_id']??null;
+                  if(!is_int($id)||$id<1||$proof['hotel']!==$id||!is_int($proof['publication'])||$proof['publication']<1||!is_int($proof['version'])||$proof['version']<1)return null;
+                  $sha=static fn($v)=>is_string($v)&&preg_match('/\A[a-f0-9]{64}\z/D',$v)===1;
+                  foreach([$record,$proof['prior_record'],$proof['prior_receipt'],$proof['target_receipt'],$proof['old_caption'],$proof['new_caption'],$proof['ready_generation'],$proof['ready_receipt']] as $v)if(!$sha($v))return null;
+                  if($record===$proof['prior_record']||$proof['old_caption']===$proof['new_caption']||$proof['prior_receipt']===$proof['target_receipt'])return null;
+                  if(!is_string($proof['url'])||preg_match('~\Ahttps://t\.me/(?:anytour|any_toour)/[1-9][0-9]*\z~D',$proof['url'])!==1)return null;
+                  $legacy='commercial-monitor-price-h'.$id.'-'.$proof['prior_record'];
+                  if(!is_string($proof['prior_operation'])||preg_match('~\A'.preg_quote($legacy,'~').'(?:-d[a-f0-9]{64})?\z~D',$proof['prior_operation'])!==1)return null;
+                  foreach(['decision_started','prior_confirmed','admit_until'] as $k)if(!is_int($proof[$k])||$proof[$k]<1)return null;
+                  if($proof['decision_started']<=$proof['prior_confirmed']||$proof['admit_until']<=$proof['decision_started']||!is_string($proof['expires_at']))return null;
+                  $expiry=monitor_price_time($proof['expires_at']);$observed=monitor_price_time($price['observed_at']??null);
+                  if($expiry<=$proof['decision_started']||$observed>$proof['decision_started']||$observed<=$proof['decision_started']-129600||$proof['expires_at']!==($price['offer']['expiresAt']??null))return null;
+                  // Stable across READY refreshes while this exact prior publication version and target record remain unchanged.
+                  $identity=[1,$id,$record,$proof['publication'],$proof['version'],$proof['url'],$proof['prior_record'],$proof['prior_operation'],$proof['prior_receipt'],$proof['target_receipt'],$proof['old_caption'],$proof['new_caption']];
+                  return 'commercial-monitor-price-h'.$id.'-'.$record.'-d'.hash('sha256',json_encode($identity,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
+              }catch(Throwable $e){return null;}
+          }
+          function monitor_price_reselection_admitted(array $price,array $proof,int $now):?string {
+              $op=monitor_price_reselection_identity($price,$proof);if($op===null)return null;
+              try{
+                  if($now<$proof['decision_started']||$now>=$proof['admit_until']||$now>=monitor_price_time($proof['expires_at'])||$now-monitor_price_time($price['observed_at'])>=129600)return null;
+                  return $op;
+              }catch(Throwable $e){return null;}
+          }
+          
+          /** Validate immutable historical Telegram terminal evidence, not the current provider state.
+           * No receipt from another post, an unresolved operation, or an incomplete edit can serve. */
+          function monitor_price_reselection_terminal(array $journal,int $id,string $record,string $url,int $publication):?array {
+              try {
+                  $operation=$journal['operation']??null;
+                  if($id<1||$publication<1||!preg_match('/\A[a-f0-9]{64}\z/D',$record)||!is_string($operation)
+                      ||preg_match('~\A'.preg_quote('commercial-monitor-price-h'.$id.'-'.$record,'~').'(?:-d[a-f0-9]{64})?\z~D',$operation)!==1
+                      ||($journal['complete']??null)!==true||isset($journal['terminal'])||($journal['configs']??null)!==[]
+                      ||!is_array($journal['posts']??null)||count($journal['posts'])<1||count($journal['posts'])>2
+                      ||!preg_match('/\A[a-f0-9]{64}\z/D',$journal['manifest_hash']??'')
+                      ||($journal['feed_binding']['tourvisor_hotel_id']??null)!==$id
+                      ||($journal['feed_binding']['posts']['telegram']??null)!==$url)return null;
+                  if(!preg_match('~\Ahttps://t\.me/(?:anytour|any_toour)/([1-9][0-9]*)\z~D',$url,$match))return null;
+                  $matchPost=null;
+                  foreach($journal['posts'] as $entry){$r=$entry['receipt']??null;if(!is_array($r)||($entry['state']??null)!=='confirmed')return null;
+                      if(($r['platform']??null)!=='telegram')continue;
+                      if($matchPost!==null||($r['state']??null)!=='sent'||($r['existing_message_reused']??null)!==true||($r['body_photo_button_verified']??null)!==true
+                          ||($r['post_url']??null)!==$url||($r['publication_id']??null)!==$publication||(string)($r['message_id']??'')!==$match[1]
+                          ||!is_int($r['version_id']??null)||$r['version_id']<1||!is_int($r['previous_version_id']??null)||$r['previous_version_id']<1||$r['previous_version_id']>=$r['version_id']
+                          ||($r['monitor_price']['tourvisor_hotel_id']??null)!==$id||($r['monitor_price']['record_id']??null)!==$record
+                          ||!is_string($r['text']??null)||!is_string($r['text_sha256']??null)||hash('sha256',$r['text'])!==$r['text_sha256'])return null;
+                      if(array_key_exists('provider_write_attempts',$entry)&&$entry['provider_write_attempts']!==1)return null;
+                      $matchPost=$r;
+                  }
+                  if($matchPost===null)return null;
+                  // A typed prior must carry its immutable proof; integrity of that proof is checked on receipt read.
+                  $typed=$operation!=='commercial-monitor-price-h'.$id.'-'.$record;
+                  if($typed){if(count($journal['posts'])!==1||!is_array($journal['telegram_reselection']??null))return null;
+                      $proof=$journal['telegram_reselection'];if(monitor_price_reselection_identity($matchPost['monitor_price'],$proof)!==$operation)return null;}
+                  elseif(isset($journal['telegram_reselection']))return null;
+                  return ['operation'=>$operation,'manifest_hash'=>$journal['manifest_hash'],'receipt_sha256'=>hash('sha256',json_encode($journal,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)),'version'=>$matchPost['version_id'],'caption_sha256'=>$matchPost['text_sha256']];
+              }catch(Throwable $e){return null;}
+          }
+          try {
+           $spec=[2514=>['target'=>'0e2e44e08e35a720c5ca0c5b271abbc4d792cf5442ed0299d0630f23952f5ccb','prior'=>'c1035de7d5614f6196fba4944a091d43f10b6b75fbbfa360a445d9a1c4c7b2a3','url'=>'https://t.me/anytour/1058'],2553=>['target'=>'ba70a8e69e79204a38a88804c2453c037bf71d84e49baa42861e63efe0ff1609','prior'=>'5a641e4f6fa0d1bc6b9ef3786a042388b486a80d687b7243174d4eb4643d8851','url'=>'https://t.me/any_toour/769'],2602=>['target'=>'5d652e960faf21dc83fde7a1addd0b952abeae3ba5da9cf7c1ac1e3bfd243d18','prior'=>'aeef62400bea6d879b8023d5f0d555e4b3fd36ebe94e7e0200f2026baf33e04c','url'=>'https://t.me/any_toour/1031'],2688=>['target'=>'402a72106d7b9eaed4a3ec6e95a7cfd89ccc5e1dfecfe9a048ff83a6413c86a1','prior'=>'b2adc7cfc5773759998a3b3ddb35db00f556ff9950740911d31c4dde65557cca','url'=>'https://t.me/any_toour/427'],4499=>['target'=>'e0a64fe83ba7adfc3bb327706a75fb9573518fddc08c112238d5880236428871','prior'=>'48e9ff7b5e0950ebd81636273241985b00d8c9363fe1bacf77f61b7506769761','url'=>'https://t.me/any_toour/434']];$summary=[];
+           foreach($spec as $id=>$x){$case=['hotel'=>$id,'url'=>$x['url']];foreach(['target','prior'] as $kind){$record=$x[$kind];$j=hook_journal('commercial-monitor-price-h'.$id.'-'.$record);$rows=[];foreach($j['posts']??[] as $entry){$receipt=$entry['receipt']??[];if(($receipt['platform']??null)==='telegram')$rows[]=$receipt;}
+            $r=count($rows)===1?$rows[0]:[];$pub=$r['publication_id']??null;$valid=is_int($pub)?monitor_price_reselection_terminal($j,$id,$record,$x['url'],$pub):null;
+            $case[$kind]=['accepted'=>$valid!==null,'identity'=>$valid,'complete'=>$j['complete']??false,'config_count'=>count($j['configs']??[]),'post_count'=>count($j['posts']??[]),'telegram_count'=>count($rows),'publication'=>$pub,'route_match'=>($r['post_url']??null)===$x['url'],'version'=>$r['version_id']??null,'previous_version'=>$r['previous_version_id']??null,'platform'=>$r['platform']??null,'state'=>$r['state']??null,'receipt_has_price'=>isset($r['monitor_price']),'same_record'=>($r['monitor_price']['record_id']??null)===$record,'reuse'=>$r['existing_message_reused']??null,'verified'=>$r['body_photo_button_verified']??null];}
+            $case['same_publication']=is_int($case['target']['publication'])&&$case['target']['publication']===$case['prior']['publication'];$summary[]=$case;}
+           echo 'PRICE_RESELECTION_HISTORICAL_TERMINAL_SHADOW '.json_encode(['at'=>gmdate('c'),'cases'=>$summary,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){echo 'PRICE_RESELECTION_HISTORICAL_TERMINAL_REFUSED '.json_encode(['reason'=>shadowReason($e),'writes'=>0,'supplier_calls'=>0])."\n";exit(2);}
+          SHADOW
+          cat "$RUNNER_TEMP/candidate-definitions.php" "$RUNNER_TEMP/shadow-common.php" "$RUNNER_TEMP/shadow-plan.php" > "$RUNNER_TEMP/actual-plan.php"
+          php -l "$RUNNER_TEMP/actual-plan.php"
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' < "$RUNNER_TEMP/actual-plan.php"
