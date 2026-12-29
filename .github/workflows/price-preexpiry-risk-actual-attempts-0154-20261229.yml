@@ -1,0 +1,55 @@
+name: PRICE exact expiring hotel search attempts, read only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-preexpiry-risk-actual-attempts-0154-20261229.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '74dba4a2011a6f06895df2d16d86cab690e73c6d'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read actual active missing price source and search evidence
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function exactFile(string $p,string $hash):void{need(realpath($p)===$p&&!is_link($p)&&is_file($p)&&hash_file('sha256',$p)===$hash,'reader_pin');}
+          try{
+           $base='/var/www/anytoour/data';$data=$base.'/www/anytoour.ru/data';$home=$base.'/hotel-price-monitor';
+           exactFile($data.'/hotel-offers-ready-single-v1.php','12d1c0dc2c99551a0254d7fb72b91834a89b6772d113cf8de5f69b8c69f26203');
+           $p=$home.'/last-collection.json';need(realpath($p)===$p&&!is_link($p)&&is_file($p),'receipt');$b=file_get_contents($p,false,null,0,524289);need(is_string($b)&&strlen($b)<=524288,'receipt_bound');$receipt=json_decode($b,true,64,JSON_THROW_ON_ERROR);
+           $start=strtotime($receipt['started_at']??'');$finish=strtotime($receipt['finished_at']??'');need($start===strtotime('2026-12-29T01:15:01Z')&&$finish===strtotime('2026-12-29T01:37:07Z')&&$receipt['state']==='collected'&&$receipt['exit']===0,'receipt_changed');
+           require $data.'/db-v1.php';$db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');$version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'4':'4000'));
+           $want=[8096=>'2027-09-20',64079=>'2027-01-31',118996=>'2027-01-31',69179=>'2027-01-13'];$out=array_fill_keys(array_keys($want),[]);
+           $q=$db->prepare("SELECT target_key,hotel_ids_json,date_from,date_to,status,UNIX_TIMESTAMP(started_at) started_epoch,UNIX_TIMESTAMP(finished_at) finished_epoch,observations_written FROM tour_matrix_collection_attempts WHERE departure_id=1 AND criterion='hotel_batch' AND ((started_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?)) OR (finished_at BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?))) AND (target_key LIKE 'monthly:%' OR target_key LIKE 'single:%') ORDER BY id LIMIT 251");$q->execute([$start,$finish,$start,$finish]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);need(count($rows)<=250,'attempt_bound');
+           foreach($rows as $a){$ids=json_decode($a['hotel_ids_json'],true,16,JSON_THROW_ON_ERROR);need(is_array($ids)&&count($ids)<=30,'ids_bound');foreach($want as $id=>$date)if(in_array($id,$ids,true)){unset($a['hotel_ids_json']);$out[$id][]=$a+['covers_risk_date'=>$date>=$a['date_from']&&$date<=$a['date_to']];}}
+           $db->rollBack();echo 'PRICE_PREEXPIRY_ACTUAL_ATTEMPTS '.json_encode(['at'=>gmdate('c'),'start'=>gmdate('c',$start),'finish'=>gmdate('c',$finish),'actual_attempt_rows'=>count($rows),'risk_hotels'=>$out,'selected_preexpiry'=>$receipt['result']['preexpiry_allocation']??null,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_PREEXPIRY_ACTUAL_ATTEMPTS_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          PHP
