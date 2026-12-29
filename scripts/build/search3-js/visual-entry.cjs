@@ -469,9 +469,9 @@ async function build(root){
  }
  const liveApp=writeView('public-app-v1.js',app);
  const entryApp=writeView('entry-app-v1.js',entry.app);
- const resultView=writeView('result-view-v1.js',entry.view);
+ const resultView=writeView('result-view-v2.js',entry.view);
  entryApp.onDemand={target:resultView.target,version:entry.version,moved:entry.moved};
- const tourView=writeView('tour-view-v1.js',view);
+ const tourView=writeView('tour-view-v2.js',view);
  liveApp.onDemand={target:tourView.target,version,moved,deferred};
  assert(liveApp.gzip<appOwner.gzip_after*.82,'split controller must save at least 18% initially');
  const completeGraphs={...graphs,complete_live:[...graphs.live,...graphs.ondemand],complete_offline:[...graphs.offline,...graphs.ondemand],

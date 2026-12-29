@@ -541,7 +541,7 @@ class PublicEntryTest(unittest.TestCase):
             return target
 
         app, config, bridge, view = [self.visual / name for name in
-                                     ("app.js", "public-config-v1.js", "live-bridge.js", "tour-view-v1.js")]
+                                     ("app.js", "public-config-v1.js", "live-bridge.js", "tour-view-v2.js")]
         view.write_text("window.AnyTourSelectedViewV1={};")
         adapter = stamp("public-data-v1.js", "publicdata", [self.root / "prototype-search/data.js", config])
         contact = stamp("public-contact-v1.js", "messenger", [self.root / "prototype-search/lead.js", app, config, bridge])
@@ -555,7 +555,7 @@ class PublicEntryTest(unittest.TestCase):
             self.assertEqual(status["status"], 200)
             self.assertEqual(html.count("/visual-search/public-app-v1.js?"), 1 if query else 2)
             self.assertNotIn("/visual-search/app.js?", html)
-            self.assertNotIn("tour-view-v1.js", html)
+            self.assertNotIn("tour-view-v2.js", html)
             self.assertNotIn("/prototype-search/messenger-", html)
         for owner in owners:
             original = owner.read_bytes()

@@ -610,7 +610,7 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
             && $dataScript === './public-data-v1.js' && end($graph) === './app.js'
             && in_array('./public-contact-v1.js', $graph, true) && !array_diff($deferredContact, $graph)
             && v2_visual_variant('app.js', 'public-app-v1.js',
-                ['./public-config-v1.js', './live-bridge.js', $dataScript, './public-contact-v1.js', ...$deferredContact, './tour-view-v1.js'], 'liveapp', $versions)) {
+                ['./public-config-v1.js', './live-bridge.js', $dataScript, './public-contact-v1.js', ...$deferredContact, './tour-view-v2.js'], 'liveapp', $versions)) {
             $graph = array_values(array_diff($graph, $deferredContact));
             $app = './public-app-v1.js';
             $graph[count($graph) - 1] = $app;
@@ -763,7 +763,7 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
         // the complete graph, without a second navigation on submit.
         $critical = str_contains($html, '<style data-search3-initial>');
         $progressive = $critical && !$standalone && $app === './public-app-v1.js'
-            && v2_visual_variant('public-app-v1.js', 'entry-app-v1.js', ['./filter-panel-v1.js', './result-view-v1.js'], 'entryapp', $versions);
+            && v2_visual_variant('public-app-v1.js', 'entry-app-v1.js', ['./filter-panel-v1.js', './result-view-v2.js'], 'entryapp', $versions);
         if ($progressive) {
             $panel = v2_visual_search_public_asset_url('./filter-panel-v1.js', $config, $versions);
             $html = v2_visual_search_replace($html, '<script src="' . $panel . '" defer></script>', '');

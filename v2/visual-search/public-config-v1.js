@@ -31,7 +31,56 @@
  const mode=root.document?.currentScript?.dataset.search3Receive;
  const receiver=valid&&profile==='live'&&!home&&path===page&&(mode==='1'||mode==='separate');
  root.AnyTourPublicConfigV1=Object.freeze({valid,profile:valid?profile:'blocked',entry:valid?entry:'blocked',asset,
+  // A filtered handoff may need the full city and legacy dictionaries.
+  // Only the global meal read is shared in that case, after URL validation.
+  ...(receiver&&mode==='separate'?{confirmedPlans}:{}),
   ...(receiver?{readForm:receiveForm(mode==='1')}:{})});
+ // Only the live, separate bootstrap can reuse this public dictionary.
+ // Never store the no-store response, user choices or supplier search data.
+ // Only confirmation and invalidation timestamps are kept for this exact
+ // revision. Changed mappings always go through the normal live adapter.
+ function confirmedPlans(readPlans){
+  const revision='8642f4bcdb78685f31e3caba9668be157dd267cb964e49e197f193b8ccd8ee18';
+  const key='anytour.search3.meals.'+revision;
+  const now=Date.now();
+  // Invalidate separately so a slower, older response from a second tab
+  // cannot reinstate the mapping even if both reads started on a miss.
+  const invalid=key+'!';
+  let store,stamp;
+  try{
+   store=root.localStorage;
+   stamp=Number(store.getItem(key));
+   if(!(Number(store.getItem(invalid))<stamp))stamp=0;
+  }catch{return readPlans();}
+  // The reviewed, global projection is generated from the local catalogue
+  // in server order. Native IDs stay strings. Never derive them from labels.
+  const data={source:'anytour-search-meal-v1',provider:'tourvisor',scopeKey:'global',available:true,
+   plans:[
+    [1,"no-meals","Без питания",[]],
+    [2,"breakfast","Завтраки",["3"]],
+    [3,"half-board","Полупансион",["4"]],
+    [4,"half-board-plus","Полупансион плюс",[]],
+    [5,"full-board","Полный пансион",[]],
+    [6,"full-board-plus","Полный пансион плюс",[]],
+    [7,"all-inclusive","Всё включено",["7"]],
+    [8,"ultra-all-inclusive","Ультра всё включено",["9"]],
+    [9,"soft-all-inclusive","Мягкое всё включено",[]],
+    [10,"alcohol-free-all-inclusive","Всё включено без алкоголя",[]]
+   ].map(([id,code,nameRu,nativeIds])=>({id,code,nameRu,nativeIds})),revision};
+  if(Number.isSafeInteger(stamp)&&stamp>0&&stamp<=now&&now-stamp<60000)
+   return Promise.resolve({ok:true,data});
+  return readPlans().then(reply=>{
+   try{
+    if(reply?.ok===true&&reply.data?.revision===revision&&JSON.stringify(reply.data)===JSON.stringify(data))
+     store.setItem(key,String(now));
+    else{
+     store.removeItem(key);
+     store.setItem(invalid,String(Date.now()));
+    }
+   }catch{}
+   return reply;
+  });
+ }
  // A result link must pass the URL mapper first. Only the server-marked
  // receiver places the mapper immediately after this deferred script.
  function receiveForm(combined){
@@ -125,7 +174,7 @@
       &&plan.nativeIds.every(id=>typeof id==='string'&&id.trim())))return readPlans();
     return {ok:true,data};
    });
-  }else pending.plans=readPlans();
+  }else pending.plans=confirmedPlans(readPlans);
   async function startCatalog(){
    // A stale page may outlive the optional local endpoint. Fall back only
    // for the part that is unavailable, preserving the normal city checks.
