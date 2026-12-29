@@ -66,7 +66,39 @@ MEDIA_DELTA=(
      'after_sha256':'137bbf53ef87fab50505ecd41a075cb5f571193480da7f0e3face51190c0f77f','after_size':6688},
 )
 
+# NEXT uses a different predecessor from LOCAL. Carry only the reviewed reader
+# from #5760 (identical to #5757), never the donor's UI or other PHP files.
+GALLERY_COMPOSITION='next-gallery-read-v1'
+GALLERY_SOURCE='69e304758c034fe476455811b2ad0aa78efda510'
+GALLERY_TREE='eefe07a7519a9766e81d9c8cc4ca8c04315096fe'
+GALLERY_RELEASE='a6d383d0cfa786e9e6944f6ffa41881e155027a6'
+GALLERY_BUILD=52606593927
+GALLERY_ARTIFACT=18180988859
+GALLERY_FILES=863
+GALLERY_ZIP='8bacb9f7f38cfc8415e2b0ca34b691a15cc8ca097a14ebc3a80c07464dc64428'
+GALLERY_BASE={
+    'source_sha':'1474c12852fe4e65571b33bc81409f68f7ca4da9',
+    'source_tree_sha':'de687a092efbea71a1ba5344bc704841a7eefd50',
+    'deploy_run':47659776894, 'ready_artifact':15991748496,
+    'zip_sha256':'80212f5f888cdb5b7abab9c2c542cb3915c14c9e7556c268ee5661d5b59d0463',
+    'archive_sha256':'d9b2c54869c1a40dec60c71c8f4ff97b93b13008ad2a735106dd59fdf00756d3',
+    'inventory_sha256':'53299427bcb767dfc10022ce4cb539ebed45e3bb2a5d24851fb0f95e893f462e',
+}
+GALLERY_DELTA={
+    'path':'data/local-tv-catalog-v1.php',
+    'before_sha256':'abbed95e0343ce402cdcfb11ef7819da0a12e5bafb7e5bf7f22cbb9260167b11',
+    'before_size':42748,
+    'after_sha256':'af8d35dc59fc387c4e3ed6c7ec243339e969fdc766b19d398e0bffb7f43e79a7',
+    'after_size':57574,
+}
+GALLERY_INVENTORY='b5e969d1e2cef151e6d38e89e87d2f414caf6b0e3e7252532bc920f7bc9d8b1c'
+
 def donor_artifact_controls(mode=COMPOSITION):
+    if mode==GALLERY_COMPOSITION:
+        return {'manifest_sha256':'48872e6f46e8ff3ed606881e798d3638c765cce654b4542af41fe2bb2ee6bb2b',
+                'payload_sha256':'10f6ff15f050bfdd64e3dbf2104c8df68881f8270c0a371e7c221dcf801aa810',
+                'archive_sha256':'11e075aca18e9dda0b77ae13bf663f8d814e83ab55a99ccd61b0e4340b0066a6',
+                'file_count':883}
     if mode==MEDIA_COMPOSITION:
         return {'manifest_sha256':'ec1cc4671726abe3a9ec2d828cf207aa675ec2b13a061ec44ae3f83333bad23d',
                 'payload_sha256':'932e89efb0511c934a68a753f68254a5571f8b3b3139ee80d1a022c9e99325c1',
@@ -77,6 +109,8 @@ def donor_artifact_controls(mode=COMPOSITION):
             'archive_sha256':DONOR_ARCHIVE_SHA256,'file_count':DONOR_FILE_COUNT}
 
 def composition_record(mode=COMPOSITION):
+    if mode==GALLERY_COMPOSITION:
+        return {'mode':mode,'predecessor':dict(GALLERY_BASE),'delta':dict(GALLERY_DELTA)}
     if mode==MEDIA_COMPOSITION:
         return {'mode':mode,
                 'predecessor':{'source_sha':DONOR_SOURCE_SHA,'source_tree_sha':DONOR_SOURCE_TREE,
@@ -92,28 +126,34 @@ def composition_record(mode=COMPOSITION):
                      'after_size':AFTER_HELPER_SIZE}}
 
 def catalog_transform(mode):
+    if mode==GALLERY_COMPOSITION: return GALLERY_COMPOSITION
     need(mode in (COMPOSITION,MEDIA_COMPOSITION),'unknown_composition')
     return MEDIA_TRANSFORM if mode==MEDIA_COMPOSITION else CATALOG_TRANSFORM
 
 def require_media_mode(q):
+    if q.get('preview_target')=='next' and q.get('source_sha')==GALLERY_SOURCE:
+        need(q.get('composition')==GALLERY_COMPOSITION,'explicit_gallery_mode_required')
     if q.get('preview_target','local')=='local' and q.get('source_sha')==MEDIA_SOURCE_SHA:
         need(q.get('composition')==MEDIA_COMPOSITION,'explicit_media_mode_required')
 
 def catalog_request(q,complete=True):
     mode=q.get('composition')
-    need(mode in (COMPOSITION,MEDIA_COMPOSITION) and q.get('preview_target','local')=='local',
-         'catalog_composition_local_only')
-    if mode==MEDIA_COMPOSITION:
+    if mode==GALLERY_COMPOSITION:
+        need(q.get('preview_target')=='next' and q.get('release_sha')==GALLERY_RELEASE,
+             'gallery_target_or_release')
+        source,tree,build,artifact,zip_hash=GALLERY_SOURCE,GALLERY_TREE,GALLERY_BUILD,GALLERY_ARTIFACT,GALLERY_ZIP
+    elif mode==MEDIA_COMPOSITION and q.get('preview_target','local')=='local':
         need(q.get('release_sha')==MEDIA_RELEASE_SHA,'catalog_media_release')
         source,tree,build,artifact,zip_hash=MEDIA_SOURCE_SHA,MEDIA_SOURCE_TREE,MEDIA_BUILD_RUN,MEDIA_ARTIFACT_ID,MEDIA_ZIP_SHA256
     else:
+        need(mode==COMPOSITION and q.get('preview_target','local')=='local','catalog_composition_local_only')
         source,tree,build,artifact,zip_hash=DONOR_SOURCE_SHA,DONOR_SOURCE_TREE,DONOR_BUILD_RUN,DONOR_ARTIFACT_ID,DONOR_ZIP_SHA256
     need(q.get('source_sha')==source and q.get('previous_source_sha')==composition_record(mode)['predecessor']['source_sha']
          and q.get('build_run')==build and q.get('artifact_id')==artifact,
          'catalog_composition_pins')
     if complete:
         need(q.get('source_tree')==tree and q.get('source_ZIP_sha256')==zip_hash
-             and q.get('file_count')==833,'catalog_composition_payload_pins')
+             and q.get('file_count')==(GALLERY_FILES if mode==GALLERY_COMPOSITION else 833),'catalog_composition_payload_pins')
         need(q.get('donor_artifact_controls')==donor_artifact_controls(mode),
              'catalog_composition_donor_controls')
 
@@ -201,7 +241,14 @@ def verify(root,q):
     for f in m['files']:
         name=str(safe_name(f['path'])); need(name not in expected and re.fullmatch('[0-9a-f]{64}',f['sha256']),'duplicate_or_bad_hash'); need((root/'payload'/name).stat().st_size==f['size'],'file_size'); expected[name]=f['sha256']
     need(len(expected)==m['file_count']==q['file_count'],'file_count'); need(inventory(root/'payload')==expected,'payload_hashes'); need(cb==''.join(f'{expected[n]}  ./{n}\n' for n in sorted(expected)).encode(),'checksums_inventory')
-    if composite:
+    if q.get('composition')==GALLERY_COMPOSITION:
+        path=GALLERY_DELTA['path']
+        need(expected.get(path)==GALLERY_DELTA['after_sha256']
+             and (root/'payload'/path).stat().st_size==GALLERY_DELTA['after_size']
+             and digest(json_bytes(expected))==GALLERY_INVENTORY
+             and digest(json_bytes({**expected,path:GALLERY_DELTA['before_sha256']}))==GALLERY_BASE['inventory_sha256'],
+             'gallery_complement_changed')
+    elif composite:
         need(expected.get(HELPER_PATH)==AFTER_HELPER_SHA256
              and (root/'payload'/HELPER_PATH).stat().st_size==AFTER_HELPER_SIZE,
              'catalog_helper_after')
@@ -276,17 +323,36 @@ class Site:
         with self.lock():
             need(receipt.is_dir() and not receipt.is_symlink(),'missing_update_receipt'); need(json.loads((receipt/'request.json').read_bytes())==q,'request_changed'); before=self.predecessor(q,q['before']); need(self.protected()==before['protected'],'production_or_existing_preview_drift'); prev_owner=(receipt/'previous-owner.json').read_bytes(); need(json.loads(prev_owner)==before['owner'],'predecessor_metadata_changed'); backup=receipt/'previous-payload'; need(backup.is_dir() and not backup.is_symlink() and digest(json_bytes(inventory(backup)))==before['target'],'modified_backup'); expected=json.loads((receipt/'expected-owner.json').read_bytes()); need(expected.get('run')==q['deploy_run'] and expected.get('source')==q['source_sha'] and expected.get('status')=='activated','wrong_activation_identity'); manifest=json.loads((receipt/'manifest.json').read_bytes()); files={f['path']:f['sha256'] for f in manifest['files']}; need(expected.get('digest')==digest(json_bytes(files)),'activation_digest_changed')
             current=self.snapshot()
+            gallery=q.get('composition')==GALLERY_COMPOSITION
+            if gallery:
+                # Never undo a completed publication on a lost SSH response.
+                need(not (receipt/'result.json').exists(),'already_finished')
             need(expected==expected_owner(q,files),'activation_composition_changed')
             if 'composition' in q:
                 need(digest((receipt/'manifest.json').read_bytes())==q['manifest_sha256'],
                      'retained_composition_manifest_changed')
             if rollback:
                 need(not self.target.is_symlink(),'target_link')
+                owners=(expected,{**expected,'status':'published'})
+                if gallery:
+                    # The target rename may succeed before the owner write fails.
+                    owners+= (before['owner'],)
+                    need(current.get('owner') in owners,'gallery_owner_drift')
                 if self.target.exists():
-                    need(current.get('target')==expected['digest'] and current.get('owner') in (expected,{**expected,'status':'published'}),'modified_target'); retired=receipt/'rolled-back-payload'; need(not retired.exists(),'rollback_already_started'); self.target.rename(retired)
+                    need(current.get('target')==expected['digest'] and current.get('owner') in owners,'modified_target')
+                    retired=receipt/'rolled-back-payload'; need(not retired.exists(),'rollback_already_started')
+                    self.target.rename(retired)
                 backup.rename(self.target); atomic_bytes(self.owner,prev_owner); need(self.snapshot()==before,'rollback_readback'); result={'status':'rolled_back_to_predecessor','source_sha':q['previous_source_sha']}
             else:
                 need(current.get('target')==expected['digest'] and current.get('owner')==expected,'modified_target_or_incomplete_activation'); published={**expected,'status':'published'}; atomic_bytes(self.owner,json_bytes(published)); result={'status':'published','source_sha':q['source_sha'],'previous_source_sha':q['previous_source_sha'],'route':ROUTE,'rollback_retained':True,'production_unchanged':True,'existing_preview_unchanged':True}
+            if gallery:
+                installed=digest((self.target/GALLERY_DELTA['path']).read_bytes())
+                need(installed==GALLERY_DELTA['before_sha256' if rollback else 'after_sha256'],'gallery_reader_drift')
+                actual=self.snapshot()
+                need(actual['target']==(before['target'] if rollback else GALLERY_INVENTORY)
+                     and actual['owner']==(before['owner'] if rollback else published)
+                     and actual['protected']==before['protected'],'gallery_snapshot_drift')
+                result.update(reader_sha256=installed,inventory_sha256=actual['target'])
             need(not (receipt/'result.json').exists(),'already_finished'); atomic_bytes(receipt/'result.json',json_bytes(result)); return result
 
 def main():

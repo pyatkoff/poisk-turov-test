@@ -1,10 +1,12 @@
 """Fixed next-preview update and cross-target isolation; no network or server access."""
 import copy, json, os, re, shutil, tempfile, unittest
 from pathlib import Path
+from unittest import mock
 import search3_local_preview_update_test as local_tests
 from search3_local_preview_update_test import request, PREVIOUS
 import search3_local_preview_update as pub
 import search3_local_preview_update_remote as remote
+import search3_local_preview_catalog_patch as catalog
 import search3_v17_preview as target
 import search3_v17_preview_remote as create_remote
 from search3_v17_preview_test import public_bridge_fixture
@@ -178,6 +180,158 @@ class NextUpdateContracts(local_tests.UpdateContracts):
             for verifier in (remote.verify, create_remote.verify):
                 with self.subTest(case=index, verifier=verifier.__module__), self.assertRaisesRegex(ValueError, reason):
                     verifier(edited, bound)
+
+    def gallery_command(self):
+        parts = [remote.GALLERY_SOURCE, remote.GALLERY_RELEASE, str(remote.GALLERY_BUILD),
+                 str(remote.GALLERY_ARTIFACT), remote.GALLERY_BASE['source_sha'], remote.GALLERY_COMPOSITION]
+        self.event['comment']['body'] = pub.NEXT_PREFIX + ' '.join(parts)
+        return pub.checked_request(self.event, self.env)
+
+    def test_gallery_requires_exact_target_source_predecessor_and_explicit_mode(self):
+        q = self.gallery_command()
+        self.assertEqual(q['composition'], remote.GALLERY_COMPOSITION)
+        good = self.event['comment']['body']
+        for field in ('source_sha', 'release_sha', 'build_run', 'artifact_id', 'previous_source_sha'):
+            value = str(q[field])
+            self.event['comment']['body'] = good.replace(value, '1' * len(value))
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                pub.checked_request(self.event, self.env)
+        self.event['comment']['body'] = good.rsplit(' ', 1)[0]
+        with self.assertRaisesRegex(ValueError, 'explicit_gallery_mode_required'):
+            pub.checked_request(self.event, self.env)
+        self.event['comment']['body'] = good.replace(pub.NEXT_PREFIX, pub.PREFIX)
+        self.event['issue']['number'] = 5360
+        with self.assertRaisesRegex(ValueError, 'gallery_next_only'):
+            pub.checked_request(self.event, self.env)
+        with self.assertRaisesRegex(ValueError, 'gallery_target_or_release'):
+            remote.catalog_request({**q, 'preview_target':'local'}, complete=False)
+
+    def test_gallery_corrupt_predecessor_zip_fails_before_extraction(self):
+        api = mock.Mock()
+        api.download.return_value = b'changed'
+        with self.assertRaisesRegex(ValueError, 'next_predecessor_zip'):
+            catalog.recover_next(api, self.root / 'absent')
+        self.assertFalse((self.root / 'absent').exists())
+
+    def stage_gallery(self):
+        # Exercise the actual packer and server transaction with a small, isolated payload.
+        q = self.gallery_command()
+        output = self.root / 'next-derived'
+        path = remote.GALLERY_DELTA['path']
+        reader = output / 'payload' / path
+        old, new = b'old reader', b'new reader'
+        reader.write_bytes(old)
+        shutil.copytree(output / 'payload', self.site.target, dirs_exist_ok=True)
+        (self.site.target / 'old.txt').unlink()
+        base = remote.inventory(self.site.target)
+        before = remote.digest(remote.json_bytes(base))
+        owner = dict(run=remote.GALLERY_BASE['deploy_run'], source=q['previous_source_sha'],
+                     digest=before, status='published')
+        self.site.owner.write_bytes(remote.json_bytes(owner))
+        reader.write_bytes(new)
+        files = remote.inventory(output / 'payload')
+        assert files == {**base, path:remote.digest(new)}
+        delta = dict(path=path, before_size=len(old), before_sha256=remote.digest(old),
+                     after_size=len(new), after_sha256=remote.digest(new))
+        for key, value in {
+            'GALLERY_BASE':{**remote.GALLERY_BASE, 'inventory_sha256':before},
+            'GALLERY_DELTA':delta, 'GALLERY_FILES':len(files),
+            'GALLERY_INVENTORY':remote.digest(remote.json_bytes(files)),
+        }.items():
+            patcher = mock.patch.object(remote, key, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        q['source_tree'] = remote.GALLERY_TREE
+        self.q, self.archive = catalog.finish_composition(output, q, remote.GALLERY_ZIP, files)
+        return self.staged()
+
+    def test_gallery_rejects_resealed_sibling_and_predecessor_drift(self):
+        q = self.stage_gallery()
+        root = self.root / 'next-derived'
+        (root / 'payload/site-path-v1.php').write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'gallery_complement_changed'):
+            catalog.finish_composition(root, self.q, remote.GALLERY_ZIP, remote.inventory(root / 'payload'))
+        (self.site.target / 'data/hotel-details-read-v1.php').write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'predecessor_changed'):
+            self.site.activate_update(q)
+
+    def test_gallery_refuses_changed_backup_and_restores_exact_predecessor(self):
+        q = self.stage_gallery()
+        self.site.activate_update(q)
+        backup = self.site.receipt(q) / 'previous-payload' / remote.GALLERY_DELTA['path']
+        old = backup.read_bytes()
+        backup.write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'modified_backup'):
+            self.site.finish_update(q, True)
+        backup.write_bytes(old)
+        result = self.site.finish_update(q, True)
+        self.assertEqual(result['reader_sha256'], remote.digest(old))
+        self.assertEqual(self.site.snapshot(), q['before'])
+
+    def test_gallery_published_bytes_and_lost_response_do_not_undo_success(self):
+        q = self.stage_gallery()
+        self.site.activate_update(q)
+        result = self.site.finish_update(q)
+        self.assertEqual(result['reader_sha256'], remote.GALLERY_DELTA['after_sha256'])
+        self.assertEqual(result['inventory_sha256'], remote.GALLERY_INVENTORY)
+        accepted = self.site.snapshot()
+        for rollback in (False, True):
+            with self.assertRaisesRegex(ValueError, 'already_finished'):
+                self.site.finish_update(q, rollback)
+            self.assertEqual(accepted, self.site.snapshot())
+
+    def test_gallery_rollback_after_owner_write_failure_requires_known_owner(self):
+        q = self.stage_gallery()
+        write = remote.atomic_bytes
+        def interrupted(path, data):
+            if path == self.site.owner:
+                raise OSError('owner write interrupted')
+            write(path, data)
+        with mock.patch.object(remote, 'atomic_bytes', interrupted), self.assertRaises(OSError):
+            self.site.activate_update(q)
+        old = self.site.owner.read_bytes()
+        self.site.owner.write_bytes(b'{}')
+        with self.assertRaisesRegex(ValueError, 'gallery_owner_drift'):
+            self.site.finish_update(q, True)
+        self.site.owner.write_bytes(old)
+        self.site.finish_update(q, True)
+        self.assertEqual(self.site.snapshot(), q['before'])
+
+    def test_gallery_terminal_receipts_require_both_hashes(self):
+        q = self.gallery_command()
+        result = dict(status='published', source_sha=q['source_sha'], previous_source_sha=q['previous_source_sha'],
+                      route='/_preview/search3-next-candidate/', rollback_retained=True,
+                      production_unchanged=True, existing_preview_unchanged=True,
+                      reader_sha256=remote.GALLERY_DELTA['after_sha256'], inventory_sha256=remote.GALLERY_INVENTORY)
+        pub.check_gallery_result(q, result)
+        for field in result:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                pub.check_gallery_result(q, {**result, field:None})
+        with self.assertRaises(ValueError):
+            pub.check_gallery_result(q, result, rollback=True)
+
+    def test_gallery_readback_requires_actual_filtered_metadata_for_both_keys(self):
+        def sha(data):
+            return remote.digest(remote.json_bytes(data)[:-1])
+        images = list('abcde')
+        item = dict(id=151010, images=images, primaryImage=images[0], photoDetails=[dict(url=u) for u in images])
+        stale = {**item, 'photoDetails':item['photoDetails'] + [dict(url='other')]}
+        def response(i):
+            return (200, json.dumps({'items':[i]}))
+        old = (('tourvisorHotelIds', (151010,), sha({'items':[stale]})),
+               ('oldLocalHotelIds', (7300,), sha({'items':[stale]})))
+        with mock.patch.object(pub,'media_readback',return_value={}), \
+             mock.patch.object(pub,'CANONICAL_GROUP',sha({})), mock.patch.object(pub,'GALLERY_GROUPS',old), \
+             mock.patch.object(pub,'GALLERY_RECEIPT',sha(item)), mock.patch('search3_preview_publish.http') as http:
+            http.side_effect = [response(stale), response(stale)]
+            expected = pub.gallery_readback(installed=False)
+            http.side_effect = [response(item), response(stale)]
+            with self.assertRaisesRegex(ValueError, 'gallery_receipt_mismatch'):
+                pub.gallery_readback(installed=True)
+            http.side_effect = [response(item), response(item)]
+            self.assertEqual(expected, pub.gallery_readback(installed=True))
+            self.assertIn('tourvisorHotelIds', http.call_args_list[-2].args[0])
+            self.assertIn('oldLocalHotelIds', http.call_args_list[-1].args[0])
 
     def test_unknown_target_denied(self):
         for value in ('production','../local',None):
