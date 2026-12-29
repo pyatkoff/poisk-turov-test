@@ -46,15 +46,9 @@
   // Invalidate separately so a slower, older response from a second tab
   // cannot reinstate the mapping even if both reads started on a miss.
   const invalid=key+'!';
-  let store,stamp;
-  try{
-   store=root.localStorage;
-   stamp=Number(store.getItem(key));
-   if(!(Number(store.getItem(invalid))<stamp))stamp=0;
-  }catch{return readPlans();}
   // The reviewed, global projection is generated from the local catalogue
   // in server order. Native IDs stay strings. Never derive them from labels.
-  const data={source:'anytour-search-meal-v1',provider:'tourvisor',scopeKey:'global',available:true,
+  const plans=()=>({source:'anytour-search-meal-v1',provider:'tourvisor',scopeKey:'global',available:true,
    plans:[
     [1,"no-meals","Без питания",[]],
     [2,"breakfast","Завтраки",["3"]],
@@ -66,12 +60,20 @@
     [8,"ultra-all-inclusive","Ультра всё включено",["9"]],
     [9,"soft-all-inclusive","Мягкое всё включено",[]],
     [10,"alcohol-free-all-inclusive","Всё включено без алкоголя",[]]
-   ].map(([id,code,nameRu,nativeIds])=>({id,code,nameRu,nativeIds})),revision};
-  if(Number.isSafeInteger(stamp)&&stamp>0&&stamp<=now&&now-stamp<60000)
-   return Promise.resolve({ok:true,data});
+   ].map(([id,code,nameRu,nativeIds])=>({id,code,nameRu,nativeIds})),revision});
+  // The common cold path needs one storage read. Consult the invalidation
+  // only for a usable stamp and allocate the projection only after a hit
+  // or a matching response. Start the POST immediately on an empty store.
+  let store;
+  try{
+   store=root.localStorage;
+   const stamp=Number(store.getItem(key));
+   if(Number.isSafeInteger(stamp)&&stamp>0&&stamp<=now&&now-stamp<60000&&Number(store.getItem(invalid))<stamp)
+    return Promise.resolve({ok:true,data:plans()});
+  }catch{return readPlans();}
   return readPlans().then(reply=>{
    try{
-    if(reply?.ok===true&&reply.data?.revision===revision&&JSON.stringify(reply.data)===JSON.stringify(data))
+    if(reply?.ok===true&&reply.data?.revision===revision&&JSON.stringify(reply.data)===JSON.stringify(plans()))
      store.setItem(key,String(now));
     else{
      store.removeItem(key);

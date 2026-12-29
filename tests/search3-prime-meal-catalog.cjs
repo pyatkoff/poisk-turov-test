@@ -93,7 +93,7 @@ async function repeatedVisits(){
  ];
  const data={source:'anytour-search-meal-v1',provider:'tourvisor',scopeKey:'global',available:true,plans:rows};
  data.revision=require('node:crypto').createHash('sha256').update(JSON.stringify(data)).digest('hex');
- const local=new Map(),storage={getItem:k=>local.get(k)??null,setItem:(k,v)=>local.set(k,v),removeItem:k=>local.delete(k)};
+ const reads=[],local=new Map(),storage={getItem:k=>{reads.push(k);return local.get(k)??null;},setItem:(k,v)=>local.set(k,v),removeItem:k=>local.delete(k)};
  const post=()=>reply({ok:true,data:plain(data)});
  async function visit(options,expectPost=true,expected=data){
   const h=page({flags:{},post,storage,...options});
@@ -106,6 +106,7 @@ async function repeatedVisits(){
  await visit({home:true});
  assert.equal(local.size,1);
  const [key,stamp]=[...local.entries()][0];
+ assert.deepEqual(reads,[key],'fresh entry reads only the confirmation stamp');
  assert.equal(stamp,'100000');assert.ok(key.endsWith(data.revision));
  const receiver=search3Receive=>page({query:'?searched=1&meals=AI',flags:{search3Receive},storage,clock:110000}).root.AnyTourPublicConfigV1;
  const confirmed=receiver('separate').confirmedPlans;
@@ -116,7 +117,9 @@ async function repeatedVisits(){
  first.data.plans[0].nameRu='mutated';
  await visit({clock:159999,home:true},false);
  assert.equal(local.get(key),stamp);
+ reads.length=0;
  await visit({clock:160000});
+ assert.deepEqual(reads,[key],'expired stamps never trigger an invalidation lookup');
  await visit({clock:100000});
  for(const value of ['invalid','200000','0','-1','Infinity']){
   local.set(key,value);await visit({});

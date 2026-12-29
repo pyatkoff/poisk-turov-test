@@ -42,6 +42,25 @@ for (const [prefix, base] of [
   [palette, ':root{--ink:#151B24;--line:#fff}']
 ]) assert.equal(projected(prefix, base), prefix);
 
+// The form's budget picker is separate from the result range control.
+// Positive siblings still need their ancestor. A sibling of an excluded
+// component, a mixed list or a negative selector can target the form.
+const spinner = '@keyframes verification-spin{to{transform:rotate(360deg)}}';
+const resultOnly = ['.range', '.range:disabled', '.best-tour-meta span+span:before',
+  '.search-status-compact p+.search-status-actions', '.starting-price>.starting-from+strong'];
+const formOnly = ['.budget-dialog .input', '.best-tour-meta+.field',
+  '.search-status-compact~.chip', '.starting-price>.starting-from+strong,.primary', '.field:not(.range)'];
+const rules = names => names.map(s => s + '{color:red}').join('');
+const sheet = tag('progress') + spinner + rules(resultOnly.concat(formOnly));
+assert.equal(compactHomeCSS(sheet), tag('progress') + rules(formOnly));
+for (const active of [
+  spinner + '.field{animation:verification-spin 1s linear}',
+  spinner + ':root{--loading:verification-spin}',
+  spinner + '.field{animation-name:verification-\\73 pin}',
+  '@keyframes verification-spin{/*! keep */to{opacity:0}}',
+  '@keyframes picker-spin{to{opacity:0}}'
+]) assert.equal(compactHomeCSS(tag(active) + active), tag(active) + active);
+
 const firstFamily = '.x{font-family:Alternative,sans-serif;padding-bottom:8px;white-space:nowrap}';
 const nextFamily = '.x{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;padding-bottom:4px;white-space:normal}';
 assert.equal(compactFormDeclarations(firstFamily + nextFamily), nextFamily);
@@ -205,6 +224,14 @@ if (process.argv[2]) {
   const visual = path.join(path.resolve(process.argv[2]), 'visual-search');
   const served = fs.readFileSync(path.join(visual, 'home-form-v1.css'), 'utf8');
   assert.equal(fs.readFileSync(path.join(visual, 'styles.css'), 'utf8'), full);
+  for (const selector of [...resultOnly.slice(1), '@keyframes verification-spin']) {
+    assert(full.includes(selector) && !served.includes(selector), selector + ' belongs to the result sheet');
+  }
+  for (const file of ['home-form-v1.js', 'search-form-v1.js', 'entry-app-v1.js']) {
+    const bundle = fs.readFileSync(path.join(visual, file), 'utf8');
+    for (const name of ['class="range"', 'best-tour-meta', 'search-status-compact', 'starting-price', 'verification-spin'])
+      assert(!bundle.includes(name), file + ': review result-only CSS for ' + name);
+  }
   assert(served.startsWith(tag(full)));
   assert.equal(compactHomeCSS(served), served, 'the final variant must already be compact');
   const mobile = fs.readFileSync(path.join(visual, 'mobile-controls-v1.css'), 'utf8');

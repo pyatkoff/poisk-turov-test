@@ -6,6 +6,7 @@
 // factory runs after mounting results, so both consumers keep synchronous
 // access through the existing result actions, including after a retry.
 const selectedHelpers=[
+ 'tourvisorContactExpiry','sameSelectedTourConditions',
  'offerQuoteErrorText','rememberProviderView','selectionStepsHTML',
  'tourvisorFlightUncertain','canExplainFlightPrice','fuelAmount','fuelIncludedInPrice','fuelText',
  'leadReadyOffer','hasSelectedHotelFlights','withFlightPair','otherAnexOperator',
@@ -29,6 +30,7 @@ const actions=[
  'offerFromKey','deferHotelFlight','offerDetailFooterHTML',
  'renderMoreOfferGroup','renderOfferGroup','confirmTour',
  'calendarStripEntries','refreshSavedView','toggleFavorite',
+ 'resultInventory','setCardThumbState','setHotelProfilePhotoState','updateCardPhotoState',
  ...selectedHelpers
 ];
 
@@ -207,8 +209,32 @@ function deferPanel(code,replaceOnce){
  const end='getHotels:()=>hotels,getFilterDraft:()=>filterDraft,getViewportWidth:()=>innerWidth\n});';
  return replaceOnce(code,end,end+'}');
 }
+// The clean form has no hotel or selected-tour controls. Move only the
+// reviewed cases to the existing synchronous action handler, keeping the
+// original event listener, trigger, IDs and action order. Search, retry,
+// modal navigation and the destination picker remain available immediately.
+function deferHotelActions(code,replaceOnce){
+ const assert=require('node:assert/strict');
+ const start=code.indexOf(" case 'refresh-expired-tour':"),end=code.indexOf(" case 'favorite':toggleFavorite");
+ const slot=" case 'select-date':selectDate(b.dataset.date);break;";
+ assert(start>0&&end>start&&code.includes('function handleResultFilterAction(action,b,id){')
+  &&code.includes('if(!homeFormOnly&&handleResultFilterAction(action,b,id))return;'),'result click boundary');
+ const cases=code.slice(start,end);
+ const handler=require('acorn').parse('switch(action){'+cases+'}',{ecmaVersion:2022}).body[0];
+ const expected=`refresh-expired-tour refresh-expired-package hotel-details accept-selected-price change-room hotel-gallery
+  hotel-room-offers hotel-detail-offers hotel-section clear-hotel-room-meal card-photo-index card-photo all-offers
+  retry-hotel-details retry-offer-list offer-flights start-tour-flights other-operator offer-group group-more
+  remove-offer-filter offer-meal-choice include-anex reset-offer-filters hotel-flights defer-hotel-flight contact-flights
+  select-hotel-offer continue-hotel-offer calendar-offer offer start-lead confirm-tour andromeda-application-preview
+  anex-application-preview messenger-open messenger-phone messenger-other messenger-check apply-andromeda-flights
+  anex-additional-prices anex-flights anex-package-quote anex-package-calculate edit-andromeda-flights edit-anex-flights
+  gallery gallery-next gallery-prev gallery-index gallery-retry`;
+ assert.deepEqual(handler.cases.map(item=>item.test?.value),expected.split(/\s+/),'review any new result actions');
+ assert(!/\b(?:this|arguments|e|var)\b/.test(cases),'unexpected event scope in result actions');
+ return replaceOnce(replaceOnce(code,cases,''),slot,slot+'\n'+cases);
+}
 async function splitResults({start,app,compact,partition,replaceOnce,hash,panel}){
- start=deferPanel(start,replaceOnce);
+ start=deferHotelActions(deferPanel(start,replaceOnce),replaceOnce);
  // On this empty LIVE route only, beforeResults owns every pre-mount
  // transition. The full list sort and paint are needed only after mount.
  start=replaceOnce(start,'function renderResults(options={}){',
@@ -232,4 +258,4 @@ async function splitResults({start,app,compact,partition,replaceOnce,hash,panel}
   'updateSearchUI();collapseSearch();if(saved&&!renderedSearchStatus)renderResults();else{renderFilters();updateURL();}');
  return {app:'/* Search3 entryapp '+hash(app)+' '+hash(panel)+' '+hash(view)+' */\n'+await compact(initial),view,version,moved:[...moved]};
 }
-module.exports={splitResults};
+module.exports={splitResults,deferHotelActions};
