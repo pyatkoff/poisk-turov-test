@@ -1,9 +1,9 @@
-"""Fixed LOCAL compositions from authenticated Git blobs and donor bytes.
+"""Fixed LOCAL and NEXT compositions from authenticated Git blobs and donor bytes.
 
 The original 833-file predecessor is reconstructed and checked against its
 native SOURCE controls, LOCAL archive, and observed installed inventory before
-the helper and, for the media update, the reviewed readers are applied. No expired
-artifact is downloaded, and this module has no command or server entry point.
+the helper and, for the media update, the reviewed readers are applied. NEXT
+uses the publisher's retained archive. There is no command or server entry point.
 """
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ import re
 import shutil
 import tarfile
 import tempfile
+import zipfile
 
 import search3_local_preview as original_local
 import search3_local_preview_update_remote as remote
@@ -245,16 +246,68 @@ def pack(root, files):
     return gzip.compress(raw.getvalue(), mtime=0)
 
 
+def recover_next(api, output):
+    """Verify the exact retained NEXT package, without rebuilding its UI from the donor."""
+    from search3_v17_preview_remote import verify
+    base = remote.GALLERY_BASE
+    raw = api.download(base['ready_artifact'])
+    need(digest(raw) == base['zip_sha256'], 'next_predecessor_zip')
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        need(sorted(z.namelist()) == ['local-preview.tar.gz', 'request.json']
+             and sum(e.file_size for e in z.infolist()) <= 64 * 1024 * 1024, 'next_predecessor_archive')
+        data, q = z.read('local-preview.tar.gz'), json.loads(z.read('request.json'))
+    need(digest(data) == q['archive_sha256'] == base['archive_sha256']
+         and q['deploy_run'] == base['deploy_run'] and q['preview_target'] == 'next'
+         and q['source_sha'] == base['source_sha'] and q['source_tree'] == base['source_tree_sha'],
+         'next_predecessor_identity')
+    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        archive = Path(tmp) / 'predecessor.tar.gz'
+        archive.write_bytes(data)
+        remote.safe_extract(archive, output)
+    verify(output, q)
+    before = inventory(output / 'payload')
+    need(len(before) == remote.GALLERY_FILES and digest(json_bytes(before)) == base['inventory_sha256'],
+         'next_predecessor_files')
+    return before
+
+
+def derive_next_gallery(source, output, request, zip_digest, api):
+    remote.catalog_request(request, complete=False)
+    mode = remote.GALLERY_COMPOSITION
+    need(request.get('composition') == mode and zip_digest == remote.GALLERY_ZIP
+         and request['source_tree'] == remote.GALLERY_TREE and request['attempt'] == 1
+         and all(request.get(k) == v for k, v in donor_artifact_controls(mode).items()), 'next_gallery_donor')
+    verify_payload(source, request)
+    before = recover_next(api, output)
+    delta = remote.GALLERY_DELTA
+    name = delta['path']
+    reader = output / 'payload' / name
+    new = (source / 'payload' / name).read_bytes()
+    need(before[name] == delta['before_sha256'] and reader.stat().st_size == delta['before_size']
+         and digest(new) == delta['after_sha256'] and len(new) == delta['after_size'], 'next_reader_bytes')
+    reader.write_bytes(new)
+    files = inventory(output / 'payload')
+    need(files == {**before, name: delta['after_sha256']}, 'next_gallery_delta')
+    previous = remote.TARGET
+    try:
+        remote.select_target('next')
+        return finish_composition(output, request, zip_digest, files)
+    finally:
+        remote.select_target(previous)
+
+
 def derive(source_release, output, request, zip_digest, api):
-    checked_request(request, zip_digest)
-    mode = request['composition']
-    record = composition_record(mode)
     source_release = Path(source_release); output = Path(output)
     need(source_release.is_dir() and not source_release.is_symlink()
          and not output.exists() and not output.is_symlink(), 'catalog_work_paths')
     need(output.parent.is_dir() and not output.parent.is_symlink()
          and source_release.resolve() not in output.resolve().parents,
          'catalog_output_not_source')
+    if request.get('composition') == remote.GALLERY_COMPOSITION:
+        return derive_next_gallery(source_release, output, request, zip_digest, api)
+    checked_request(request, zip_digest)
+    mode = request['composition']
+    record = composition_record(mode)
     verify_payload(source_release, request)
     helper = (source_release / 'payload' / HELPER_PATH).read_bytes()
     need(len(helper) == AFTER_HELPER_SIZE and digest(helper) == AFTER_HELPER_SHA256,
@@ -284,18 +337,24 @@ def derive(source_release, output, request, zip_digest, api):
         need(set(files) == set(installed) and {n for n in files if files[n] != installed[n]}
              == {change['path'] for change in record['delta']}
              and digest(json_bytes(files)) == remote.MEDIA_INVENTORY_SHA256, 'catalog_media_complement_changed')
+    return finish_composition(output, request, zip_digest, files)
+
+
+def finish_composition(output, request, zip_digest, files):
+    mode = request['composition']
+    record = composition_record(mode)
     manifest = json.loads((output / 'control/manifest.json').read_bytes())
     manifest.update(source_sha=request['source_sha'], source_tree_sha=request['source_tree'],
         derived_from={'artifact_id': request['artifact_id'], 'build_run': request['build_run'],
                       'ZIP_sha256': zip_digest, 'transform': remote.catalog_transform(mode)},
         composition=record, donor_artifact_controls=donor_artifact_controls(mode),
         files=[{'path': n, 'sha256': h, 'size': (output / 'payload' / n).stat().st_size}
-               for n, h in files.items()], file_count=FILE_COUNT)
+               for n, h in files.items()], file_count=len(files))
     mb = json_bytes(manifest); cb = ''.join(f'{files[n]}  ./{n}\n' for n in sorted(files)).encode()
     (output / 'control/manifest.json').write_bytes(mb); (output / 'control/payload.sha256').write_bytes(cb)
     archive = pack(output, files)
     ready = {**request, 'source_ZIP_sha256': zip_digest, 'archive_sha256': digest(archive),
-             'manifest_sha256': digest(mb), 'payload_sha256': digest(cb), 'file_count': FILE_COUNT,
+             'manifest_sha256': digest(mb), 'payload_sha256': digest(cb), 'file_count': len(files),
              'donor_artifact_controls': donor_artifact_controls(mode)}
     remote.verify(output, ready)
     return ready, archive

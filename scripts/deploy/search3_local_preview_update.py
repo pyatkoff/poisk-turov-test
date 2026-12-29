@@ -17,7 +17,8 @@ import tempfile
 import zipfile
 
 from search3_local_preview import derive, render_checks, live_checks, REPO, RELEASE
-from search3_local_preview_update_remote import (inventory, json_bytes, need,
+from search3_local_preview_update_remote import (inventory, json_bytes, need, digest, GALLERY_COMPOSITION,
+    GALLERY_DELTA, GALLERY_INVENTORY, GALLERY_BASE, GALLERY_FILES,
     COMPOSITION, MEDIA_COMPOSITION, require_media_mode, catalog_request, catalog_predecessor, composition_record)
 
 PREFIX = '/update-search3-local-preview '
@@ -58,7 +59,10 @@ def checked_request(event, env):
     parts = body[len(prefix):].split(' ')
     composition = parts[-1] if len(parts) == 6 else None
     if composition is not None:
-        need(prefix == PREFIX and composition in (COMPOSITION, MEDIA_COMPOSITION), 'catalog_composition_local_only')
+        if composition == GALLERY_COMPOSITION:
+            need(prefix == NEXT_PREFIX, 'gallery_next_only')
+        else:
+            need(prefix == PREFIX and composition in (COMPOSITION, MEDIA_COMPOSITION), 'catalog_composition_local_only')
         parts = parts[:-1]
     need(len(parts) == 5 and all(re.fullmatch('[0-9a-f]{40}', x) for x in (parts[0], parts[1], parts[4]))
          and all(re.fullmatch('[1-9][0-9]{0,14}', x) for x in parts[2:4]), 'exact_pins')
@@ -156,6 +160,54 @@ def expected_media_readback():
     return expected
 
 
+# The three group reads are pinned to public responses after #5758. The only
+# admissible change is the removal of captions outside the effective gallery.
+CANONICAL_GROUP = '032b9e291e96738b2394b2a38e550293399aeeac2a498e5f9c54c78d5dc312ba'
+GALLERY_GROUPS = (
+    ('tourvisorHotelIds', (151010, 151784, 162300, 102),
+     'e8fbc129f5a03f7aa540eeb63c7b6292091cd679d78fc36e6a43af4e81ba0ec9'),
+    ('oldLocalHotelIds', (7300, 15847, 4286, 1),
+     'a33ee02e92ab2aedcb5d55135d56340c99db0049363bbb3a362f875fbb796c73'),
+)
+GALLERY_RECEIPT = '384a5d88b67ffcf62534c52a31b7a190f6f55cdb8bfed1f863d6a874ae023e24'
+
+
+def gallery_readback(*, installed):
+    from search3_preview_publish import http
+    hashes = []
+    need(digest(json_bytes(media_readback())[:-1]) == CANONICAL_GROUP, 'gallery_canonical_changed')
+    route = '/_preview/search3-next-candidate/data/local-tv-catalog-read-v1.php?'
+    for key, ids, before in GALLERY_GROUPS:
+        status, body = http(route + '&'.join(key + '%5B%5D=' + str(i) for i in ids))
+        need(status == 200, 'gallery_read_failed')
+        data = json.loads(body)
+        if not installed:
+            need(digest(json_bytes(data)[:-1]) == before, 'gallery_public_preimage')
+        item = data['items'][0]
+        photos = item['images']
+        need(item['id'] == 151010 and len(set(photos)) == len(photos) == 5
+             and item['primaryImage'] == photos[0], 'gallery_identity')
+        if not installed:
+            # Only the preflight projects a change. Check the actual postimage unfiltered.
+            item['photoDetails'] = [d for d in item['photoDetails'] if d['url'] in photos]
+        need(digest(json_bytes(item)[:-1]) == GALLERY_RECEIPT, 'gallery_receipt_mismatch')
+        hashes.append(digest(json_bytes(data)))
+    return hashes
+
+
+def check_gallery_result(q, result, *, rollback=False):
+    if rollback:
+        expected = dict(status='rolled_back_to_predecessor', source_sha=q['previous_source_sha'],
+                        reader_sha256=GALLERY_DELTA['before_sha256'],
+                        inventory_sha256=GALLERY_BASE['inventory_sha256'])
+    else:
+        expected = dict(status='published', source_sha=q['source_sha'], previous_source_sha=q['previous_source_sha'],
+                        route='/_preview/search3-next-candidate/', rollback_retained=True,
+                        production_unchanged=True, existing_preview_unchanged=True,
+                        reader_sha256=GALLERY_DELTA['after_sha256'], inventory_sha256=GALLERY_INVENTORY)
+    need(json_bytes(result) == json_bytes(expected), 'gallery_terminal_receipt')
+
+
 def publish():
     from search3_preview_publish import prepare_zip, command, http
     q, api, tree, zip_hash = authorized()
@@ -227,6 +279,8 @@ def publish():
              and owner.get('source') == q['previous_source_sha'] and owner.get('digest') == before.get('target'),
              'published_predecessor_mismatch')
         catalog_predecessor(q, before)
+        if q.get('composition') == GALLERY_COMPOSITION:
+            expected_gallery = gallery_readback(installed=False)
         if q.get('composition') == MEDIA_COMPOSITION:
             expected_media = expected_media_readback()
         need(api.get('/git/ref/heads/' + RELEASE)['object']['sha'] == q['release_sha'], 'release_changed_before_activation')
@@ -235,12 +289,21 @@ def publish():
         need(re.fullmatch(r'/tmp/'+namespace+r'-update\.[A-Za-z0-9_-]+\.tar\.gz', q['archive']), 'remote_upload_path')
         command(['scp', *opts, str(work / 'local-preview.tar.gz'), user + '@' + host + ':' + q['archive']])
         attempted = True; evidence['activation'] = remote('activate-update', q)
+        if q.get('composition') == GALLERY_COMPOSITION:
+            need(json_bytes(evidence['activation']) == json_bytes(dict(
+                status='activated', files=GALLERY_FILES, predecessor_retained=True)), 'gallery_activation')
         evidence.update(live_target(files))
+        if q.get('composition') == GALLERY_COMPOSITION:
+            need(gallery_readback(installed=True) == expected_gallery, 'gallery_controls_changed')
+            evidence.update(gallery_profile_sha256=GALLERY_RECEIPT, gallery_canonical_group_sha256=CANONICAL_GROUP,
+                            gallery_keys_checked=2, gallery_controls_checked=3, gallery_size=5)
         if q.get('preview_target')!='next': evidence.update(canonical_live_checks())
         if q.get('composition') == MEDIA_COMPOSITION:
             need(media_readback() == expected_media, 'media_readback_mismatch')
             evidence.update(canonical_links_unchanged=3, regional_fallbacks_removed=1)
         evidence['completion'] = remote('complete-update', q)
+        if q.get('composition') == GALLERY_COMPOSITION:
+            check_gallery_result(q, evidence['completion'])
         evidence.update(status='published_update', production_unchanged=True, existing_preview_unchanged=True,
                         predecessor_retained=True)
     except Exception as exc:
@@ -248,6 +311,8 @@ def publish():
         if attempted:
             try:
                 evidence['rollback'] = remote('rollback-update', q)
+                if q.get('composition') == GALLERY_COMPOSITION:
+                    check_gallery_result(q, evidence['rollback'], rollback=True)
             except Exception as rollback_error:
                 evidence['rollback'] = {'status': 'unknown_stop_no_replay', 'reason': str(rollback_error)}
         raise
