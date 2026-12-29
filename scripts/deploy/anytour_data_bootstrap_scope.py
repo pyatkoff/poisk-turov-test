@@ -188,6 +188,8 @@ PREEXPIRY_SINGLE_FALLBACK_RELEASE = {
     'tests/price_owner_exclusion_delivery_test.py',
     'tests/price_adaptive_delivery_test.py',
     '.github/workflows/price-native-observer-2115.yml',
+    '.github/workflows/collect-anytour-tours.yml',
+    'tests/monitor_price_hook_workflow_test.py',
     'scripts/deploy/anytour_data_bootstrap_scope.py',
     'tests/anytour_data_bootstrap_delivery_test.py',
     'scripts/deploy/switch_price_preexpiry_single_fallback.php',
