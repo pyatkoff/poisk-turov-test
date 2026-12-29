@@ -1,0 +1,64 @@
+name: PRICE exact seven historic cutoff alternatives and frontier cap read only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-frontier-cutoff-proof-1855-20261229.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'fb5152cc05de8aaa468115383a121e6c6b5ae8f1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Compare identical read-only plan input (no provider or writes)
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/timeout 85 /usr/bin/php -d max_execution_time=0 -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php declare(strict_types=1);
+          function need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function pin(string $p,string $hash):void{need(realpath($p)===$p&&!is_link($p)&&is_file($p)&&hash_file('sha256',$p)===$hash,'pin');}
+          try{
+           $base='/var/www/anytoour/data';$data=$base.'/www/anytoour.ru/data';$root=$base.'/hotel-price-minima-v2';
+           foreach([$root.'/hotel-price-expiry-projector.php'=>'2153fb8df94fee7b3538192a926f377de98ce9fe4999d30e93fbcca924e546a4',$root.'/hotel-price-expiry-builder.php'=>'78b965cc5f28e402a0fab366059a2889bcc6421b6ede023c77b1e1a555b7e7d1',$root.'/price-frontier-query.php'=>'a5320131961ab132b87eabd042893834e5783316159161f2e3c36ee9ecefe5a8',$root.'/hotel-price-minima-store-v2.php'=>'de5cc88623c9bd5e5f474bfb2c31424eddaf9132afbe8de47a0a1cb4df874a3d',$root.'/hotel-price-minima-reader-v2.php'=>'2decd30b4ea2721f03418a85b91fa501f6d4f60a5c45522c558ad54cfb7af430',$data.'/hotel-offers-ready-v2.php'=>'64fa8fb363bd6889741ed159e866027b3b1051bca302a08ed8e798e0b1e21506',$data.'/hotel-offers-ready-single-v1.php'=>'12d1c0dc2c99551a0254d7fb72b91834a89b6772d113cf8de5f69b8c69f26203',$data.'/hotel-monitor-prices-v1.php'=>'d5d4734d997711ba0e98b530116aa8efee98efef8d9a21b963824f9f3702e9a9',$data.'/db-v1.php'=>'c1c841d38c62845bc36e559183da17e0411c1c5bdd909517ffc02b5fbb1e2f13']as $f=>$sha)pin($f,$sha);
+           require_once $data.'/hotel-offers-ready-single-v1.php';require_once $root.'/hotel-price-expiry-projector.php';require_once $root.'/hotel-price-minima-reader-v2.php';require_once $data.'/hotel-monitor-prices-v1.php';require_once $data.'/db-v1.php';
+           $db=v2_data_db();$db->exec('SET TRANSACTION READ ONLY');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');
+           $version=(string)$db->query('SELECT VERSION()')->fetchColumn();$key=stripos($version,'MariaDB')!==false?'max_statement_time':'max_execution_time';$db->exec('SET SESSION '.$key.'='.($key==='max_statement_time'?'4':'4000'));
+           $sql=v2_hmp_offer_sql(1);$needle="o.observed_at>DATE_SUB(NOW(),INTERVAL 36 HOUR) AND o.observed_at<=NOW()";need(substr_count($sql,$needle)===1,'query_contract');$sql=str_replace($needle,"o.observed_at>DATE_SUB(FROM_UNIXTIME(?),INTERVAL 36 HOUR) AND o.observed_at<=FROM_UNIXTIME(?) AND o.id<=?",$sql);$sql=str_replace(['FROM tour_price_observations o WHERE','o.nights BETWEEN 5 AND 14'],['FROM tour_price_observations o FORCE INDEX (idx_price_segment) WHERE','o.nights IN (5,6,7,8,9,10,11,12,13,14)'],$sql,$replaced);need($replaced===2&&substr_count($sql,'?')===7,'query_contract');
+           $safe=static function($r){return !is_array($r)?null:['observation'=>(int)$r['id'],'price'=>$r['price'],'observed'=>$r['observed_at'],'departure'=>$r['departure_date'],'nights'=>$r['nights'],'meal'=>$r['meal_id'],'room'=>$r['room_type'],'operator'=>$r['operator_id']];};
+           $q=$db->prepare("SELECT generation_sha256,source_epoch,source_high_water,roster_sha256,payload_sha256,expected_hotels,state FROM hotel_price_minima_versions_v2 WHERE state='ready' AND source_epoch BETWEEN ? AND ? ORDER BY source_epoch LIMIT 5");
+           $q->execute([strtotime('2026-12-29T18:24:30Z'),strtotime('2026-12-29T18:30:10Z')]);$heads=$q->fetchAll(PDO::FETCH_ASSOC);need(count($heads)<5,'generation_bound');
+           $metrics=[];$f=fopen($root.'/refresh.log','rb');if(is_resource($f)){$st=fstat($f);if($st['size']>131072)fseek($f,$st['size']-131072);$tail=stream_get_contents($f,131072);fclose($f);foreach(explode("\n",(string)$tail)as $l)if(str_starts_with($l,'PRICE_MINIMA_VITRINE_SHADOW ')){$x=json_decode(substr($l,strlen('PRICE_MINIMA_VITRINE_SHADOW ')),true,32);if(is_string($x['generation']??null))$metrics[$x['generation']]=$x['read_metrics']['expiry_frontier']??null;}}
+           $results=[];$roster=hotel_ready_single_roster();$ids=$roster['archive'];
+           foreach($heads as $head){$epoch=(int)$head['source_epoch'];$high=(int)$head['source_high_water'];$hash=$head['generation_sha256'];$wanted=str_starts_with($hash,'ee2bba005a7e')?[1292,1507,37360,8999,49750]:[2634,2672];
+           $rows=hpm2_reader_read_ready($db,$hash,$ids);need(count($rows)===1589,'full_generation');$risk=[];foreach($rows as $id=>$row){if($row[0]!=='offer')continue;$s=json_decode($row[4],true,64,JSON_THROW_ON_ERROR);$o=$s['item']['offers'][0];$age=$o['ageSecondsAtExport'];$e=hpf_epoch($o['expiresAt']);if(is_int($age)&&$age>129600-900&&$e<$epoch+900)$risk[(int)$id]=$e;}asort($risk,SORT_NUMERIC);$out=[];
+           foreach($wanted as $id){$row=$rows[$id];$one=['id'=>$id,'raw_state'=>$row[0]];if($row[0]==='offer'){$snap=json_decode($row[4],true,64,JSON_THROW_ON_ERROR);$o=$snap['item']['offers'][0];$e=hpf_epoch($o['expiresAt']);$gen=hpf_epoch($snap['generatedAt']);$scope=$snap['scope'];$one+=['primary_id'=>$row[1],'primary_price'=>$o['price'],'expires'=>gmdate('c',$e),'frontier_present'=>isset($snap['expiryFrontier']),'risk_earlier'=>count(array_filter($risk,static fn($x)=>$x<$e)),'risk_same'=>count(array_filter($risk,static fn($x)=>$x===$e))];
+           if(isset($risk[$id])&&$e>$gen){$q=$db->prepare($sql);$q->execute([$id,1,$scope['dateFrom'],$scope['dateTo'],$epoch,$epoch,$high]);$atSource=$safe($q->fetch(PDO::FETCH_ASSOC));$q->closeCursor();$q=$db->prepare($sql);$q->execute([$id,1,$scope['dateFrom'],$scope['dateTo'],$e,$epoch,$high]);$atBoundary=$safe($q->fetch(PDO::FETCH_ASSOC));$q->closeCursor();
+           $before=hotel_ready_single_projection($id,$head,$row,$e-1);$at=hotel_ready_single_projection($id,$head,$row,$e);$bulk=hotel_ready_items([$id],[$id=>$row],hotel_offers_scope($e,[$id]),$e,$head);$one+=['source_match'=>$atSource!==null&&$atSource['observation']===(int)$row[1]&&(float)$atSource['price']===(float)$o['price'],'source'=>$atSource,'old_cutoff_boundary_alternative'=>$atBoundary,'single_before'=>$before['items'][0]['state'],'single_at'=>$at['items'][0]['state'],'bulk_at'=>$bulk['items'][0]['state'],'bulk_single_equal'=>$bulk['items'][0]===$at['items'][0]];}
+           }$out[]=$one;}
+           $results[]=['generation'=>$hash,'source_epoch'=>gmdate('c',$epoch),'source_high_water'=>$high,'risk_count'=>count($risk),'metrics'=>$metrics[$hash]??null,'items'=>$out];}
+           $db->rollBack();echo 'PRICE_FRONTIER_CUTOFF_PROOF '.json_encode(['at'=>gmdate('c'),'generations'=>$results,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_FRONTIER_CUTOFF_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
