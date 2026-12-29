@@ -397,7 +397,7 @@ function v2_visual_search_result_styles(string $html, array $config, array &$ver
             if (substr_count($html, $promise) === 1 && substr_count($html, $sheet) === 1) {
                 $html = str_replace($promise, '', $html);
                 $embedded = '<style data-search3-header="' . $url . '">' . $text . '</style>';
-                // The two approved headers include the exact rule sequence
+                // Both approved headers contain the exact rule sequence
                 // extracted for first paint. Keep one complete copy after
                 // the form styles, still in the head before any visible DOM.
                 $tail = substr($parts[0], -4274);
