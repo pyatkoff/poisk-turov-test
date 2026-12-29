@@ -34,7 +34,7 @@ if(!$native){
     $schema=preg_replace('/,\s*\)/',"\n)",$schema);
 }
 $pdo->exec($schema);$pdo->exec($schema); // Same actual migration; repeat is harmless.
-$pdo->exec('CREATE TABLE catalog_hotel_details(hotel_id INT PRIMARY KEY,raw_json TEXT,source_hash VARCHAR(64),fetched_at DATETIME)');
+$pdo->exec("CREATE TABLE catalog_hotel_details(hotel_id INT PRIMARY KEY,raw_json TEXT,source_hash VARCHAR(64),fetched_at DATETIME,status VARCHAR(16) NOT NULL DEFAULT 'success')");
 $pdo->exec('CREATE TABLE tour_price_observations(hotel_id INT,search_id INT,source VARCHAR(32),observed_at DATETIME)');
 $pdo->exec('CREATE TABLE hot_tours_current(hotel_id INT,fetched_at DATETIME)');
 $pdo->exec('CREATE TABLE anytour_hotels(id INT PRIMARY KEY,profile_json TEXT,profile_sha256 VARCHAR(64),revision INT,is_active INT)');
@@ -80,7 +80,8 @@ local_same(json_decode($snapshot['sources'][0]['source_json'],true),$provider,'A
 local_same($c->migrateLinks($now)['transferred'],0,'Transfer repeat is idempotent');
 
 $raw=LocalTvCatalogV1::json(local_card(700001));
-$pdo->prepare('INSERT INTO catalog_hotel_details VALUES(?,?,?,?)')->execute([700001,$raw,hash('sha256',$raw),$now]);
+$cacheInsert=$pdo->prepare('INSERT INTO catalog_hotel_details(hotel_id,raw_json,source_hash,fetched_at) VALUES(?,?,?,?)');
+$cacheInsert->execute([700001,$raw,hash('sha256',$raw),$now]);
 $calls=[];$fetch=static function(int $id)use(&$calls){$calls[]=$id;return local_card($id);};
 $r=$c->daily($fetch,1,0,$now);
 local_same($calls,[],'Retained full card uses zero supplier calls');
@@ -133,6 +134,16 @@ local_need(in_array('images',$partial['sourceAbsent'],true),'Source absence stay
 
 class LocalCommitUnknownPDO extends PDO {
     public bool $loseCommit=false;
+    public bool $loseReadback=false;
+    public int $retryWrites=0;
+    public function prepare(string $query,array $options=[]): PDOStatement|false {
+        if (str_starts_with($query,"UPDATE local_tv_hotels SET state='retry'")) $this->retryWrites++;
+        if ($this->loseReadback && str_starts_with($query,'SELECT content_json,manual_json,source_json,source_sha256,')) {
+            $this->loseReadback=false;
+            throw new RuntimeException('fixture_lost_readback');
+        }
+        return parent::prepare($query,$options);
+    }
     public function commit(): bool { $result=parent::commit();if($this->loseCommit){$this->loseCommit=false;throw new RuntimeException('fixture_lost_commit_ack');}return $result; }
 }
 $fault=new LocalCommitUnknownPDO($dsn,$native?'root':null,$native?(getenv('LOCAL_TV_TEST_PASSWORD')?:''):null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
@@ -161,9 +172,7 @@ local_same($c->backfillObserved(),3,'Offer store, price history and passive iden
 local_same($c->read([800099])['items'],[],'Foreign provider local IDs cannot seed TV catalogue');
 
 // Actual retained-only CLI: missing, generic, corrupt and wrong-ID cards never cause HTTP or retry writes.
-$pdo->exec("ALTER TABLE catalog_hotel_details ADD COLUMN status VARCHAR(16) NOT NULL DEFAULT 'success'");
 $c->discover(array_map(static fn($id)=>['id'=>$id],range(900001,900005)),'user_search',$now);
-$cacheInsert=$pdo->prepare('INSERT INTO catalog_hotel_details(hotel_id,raw_json,source_hash,fetched_at) VALUES(?,?,?,?)');
 foreach(range(900001,900005)as $id){
     $raw=local_card($id);if($id===900002)$raw['name']='Fortuna 5*';if($id===900003)$raw['id']=900005;
     $json=LocalTvCatalogV1::json($raw);$cacheInsert->execute([$id,$json,$id===900004?str_repeat('0',64):hash('sha256',$json),$now]);
@@ -329,7 +338,11 @@ foreach ([601=>false,602=>true,603=>false,604=>true] as $own=>$replace) {
     $insertOld->execute([$own,$bytes,hash('sha256',$bytes),3,1]);
     if ($own>=603) {
         $path=$replace?'primaryImage.url':'images.0';
-        $c->setManualFields($tv,[$path=>'https://fixture.example.test/manual.jpg'],(int)$discoveryRow($tv)['revision']);
+        $override=[$path=>'https://fixture.example.test/manual.jpg'];
+        if ($replace) {
+            // A pre-guard child of the scalar cover can no longer be authored.
+            $pdo->prepare('UPDATE local_tv_hotels SET manual_json=? WHERE id=?')->execute([LocalTvCatalogV1::json($override),$tv]);
+        } else $c->setManualFields($tv,$override,(int)$discoveryRow($tv)['revision']);
         $prior=$discoveryRow($tv);
         $migration=$c->migrateLinks($now);
         local_same($migration['transferred'],0,'Nested media override blocks transfer');
@@ -473,6 +486,150 @@ try { $faultCatalogue->dailyRetained(1); throw new RuntimeException('Lost retain
 catch (RuntimeException $e) { local_same($e->getMessage(),'source_commit_unknown','An uncertain commit is never a skipped conflict'); }
 local_same($discoveryRow(940105)['state'],'ready','Unknown outcome is checked by reading the saved row');
 
+// A generic product is terminal. Neither a repeat observation nor a cached
+// or fetched product from another country can complete the observed hotel.
+$product=static fn(int $id,mixed $country=4)=>['id'=>$id,'name'=>'Fortuna 4*','country'=>['id'=>$country]];
+$c->discover([['id'=>950001,'country'=>['id'=>4]],['id'=>950002,'country'=>['id'=>4]]],
+    'user_search','2018-01-01 00:00:00');
+$c->fail(950001,'earlier failure',$oldTime);
+$prior=$discoveryRow(950001);
+$prior['last_seen_at']=$now;
+local_same($c->discover([$product(950001,6),$product(950003)],'scheduled_monitor',$now),1,
+    'A conflicting product does not prevent registration of the next result');
+local_same($discoveryRow(950001),$prior,'Repeat observation can update only the clock on a conflicting product');
+local_same($discoveryRow(950003)['state'],'generic','Independent product completed');
+$beforeProducts=[$prior,$discoveryRow(950002)];
+$raw=LocalTvCatalogV1::json([$product(950001,6)]);
+$cacheInsert->execute([950001,$raw,hash('sha256',$raw),$now]);
+$report=$c->dailyRetained(1);
+local_same($report['skipped'],[950001=>'source_country_conflict'],'Wrapped cached product uses the original country');
+local_same([$report['filled'],$report['retainedSource'],$report['httpRequests'],$report['genericProducts']],
+    [0,0,0,[]],'Refused retained product does not count as a fill or trigger HTTP');
+$report=$c->daily(static fn(int $id)=>$product($id,'04'),2,1,$now);
+local_same($report['errors'],[950001=>'source_country_conflict',950002=>'source_country_conflict'],
+    'Daily checks both a cached product and a malformed country ID before normalization');
+local_same([$report['httpRequests'],$report['filled'],$report['retainedSource'],$report['fetchedSource'],$report['genericProducts']],
+    [1,0,0,0,[]],'Only the attempted synthetic request is counted');
+local_same([$discoveryRow(950001),$discoveryRow(950002)],$beforeProducts,'Product conflicts preserve retry state and all evidence');
+$c->discover([$product(950001,'4'),$product(950002)],'hot_tours',$now);
+local_same([$discoveryRow(950001)['state'],$discoveryRow(950002)['state']],['generic','generic'],
+    'A later product matching the original country remains eligible');
+
+foreach (['loseCommit'=>'generic_commit_unknown','loseReadback'=>'generic_post_commit_readback_unknown'] as $faultMode=>$reason) {
+    $id=$faultMode==='loseCommit'?950004:950005;
+    $c->discover([['id'=>$id,'country'=>['id'=>4]]],'user_search','2018-01-01 00:00:00');
+    $fault->$faultMode=true;
+    try { $faultCatalogue->daily($product,1,1,$now); throw new RuntimeException('Generic uncertainty was hidden'); }
+    catch (RuntimeException $e) { local_same($e->getMessage(),$reason,'Generic uncertainty must stop collection'); }
+    local_same($fault->retryWrites,0,'No failure update after an uncertain generic write');
+    local_same($discoveryRow($id)['state'],'generic','Verify committed product independently without replay');
+}
+$c->discover([['id'=>950006,'country'=>['id'=>4]]],'user_search','2018-01-01 00:00:00');
+$raw=LocalTvCatalogV1::json($product(950006));
+$cacheInsert->execute([950006,$raw,hash('sha256',$raw),$now]);
+$fault->loseCommit=true;
+try { $faultCatalogue->dailyRetained(1); throw new RuntimeException('Retained generic uncertainty was hidden'); }
+catch (RuntimeException $e) { local_same($e->getMessage(),'generic_commit_unknown','Retained uncertainty is not a skipped product'); }
+$fault->loseReadback=true;
+try { $faultCatalogue->discover([$product(950007)],'user_search',$now); throw new RuntimeException('Discovery uncertainty was hidden'); }
+catch (RuntimeException $e) { local_same($e->getMessage(),'generic_post_commit_readback_unknown','Discovery stops on lost readback'); }
+local_same([$discoveryRow(950006)['state'],$discoveryRow(950007)['state']],['generic','generic'],
+    'Independent readback confirms both uncertain products');
+
+// The payload ID and checksum can both be correct while the photo belongs to another hotel.
+$mediaRoot='https://static.tourvisor.ru/hotel_pics/';
+$right=$mediaRoot.'main400/960001.jpg';
+$wrong=$mediaRoot.'main400/960002.jpg';
+$regionPhoto=$mediaRoot.'reg-400/6.jpg';
+$galleryPhoto=$mediaRoot.'verybig/1/fixture-960002.jpg';
+$mediaCard=['id'=>960001,'name'=>'Photo fixture','country'=>['id'=>4]];
+$c->discover([$mediaCard],'user_search','2015-01-01 00:00:00');
+$c->saveSource(960001,$mediaCard+['images'=>[['src'=>$right,'caption'=>'Original']]],$oldTime);
+$badMedia=$mediaCard+['primaryImage'=>$wrong,'images'=>[$wrong,['url'=>$wrong,'caption'=>'Wrong'],
+    ['src'=>$wrong.'?v=1'], $regionPhoto],'common'=>['description'=>'New text']];
+$raw=LocalTvCatalogV1::json($badMedia);
+$cacheInsert->execute([960001,$raw,hash('sha256',$raw),$now]);
+$refresh=$c->dailyRetained(1);
+local_same([$refresh['filled'],$refresh['httpRequests']],[1,0],'Import retained text without an HTTP request');
+$media=$c->read([960001])['items'][0];
+local_same([$media['primaryImage'],$media['images'],$media['photoDetails'],$media['description']],
+    [$right,[$right],[['url'=>$right,'caption'=>'Original']],'New text'],'A foreign image cannot replace a saved gallery');
+local_same(array_values(array_intersect(['primaryImage','images'],$media['sourceAbsent'])),['primaryImage','images'],'No usable photos in this source');
+$saved=$discoveryRow(960001);
+local_same([$saved['source_json'],$saved['source_sha256']],[$raw,hash('sha256',$raw)],'Keep original unfiltered source and proof');
+local_same($c->saveSource(960001,$badMedia,$now)['changed'],false,'Exact repeat keeps the revision');
+local_same($discoveryRow(960001),$saved,'Repeat leaves stored data intact');
+$mixed=LocalTvCatalogV1::normalize($mediaCard+['picturelink'=>$wrong,'images'=>[
+    '//STATIC.TOURVISOR.RU/hotel_pics/main400/960002.jpg#view',
+    $mediaRoot.'main400/%3960002.jpg',$regionPhoto,$galleryPhoto,
+    ['url'=>$right,'caption'=>'Correct'],$right,$right.'#view','https://fixture.example.test/hotel_pics/main400/960002.jpg']],960001)['content'];
+local_same($mixed['images'],[$galleryPhoto,$right,'https://fixture.example.test/hotel_pics/main400/960002.jpg'],
+    'Only the supplier cover filename denotes a hotel ID, preserve gallery order and remove duplicates');
+local_same([$mixed['primaryImage'],array_column($mixed['photoDetails'],'url')],[$galleryPhoto,$mixed['images']],'Keep only captions for visible photos');
+$fallback=LocalTvCatalogV1::normalize($mediaCard+['primaryImage'=>$wrong,'picturelink'=>$right,
+    'images'=>[['url'=>$regionPhoto,'src'=>$galleryPhoto]]],960001)['content'];
+local_same([$fallback['primaryImage'],$fallback['images']],[$right,[$right,$galleryPhoto]],'Validate each alternative before selecting the photo');
+foreach ([['images',[$right,$wrong]],['images.0',$regionPhoto],['primaryImage',$wrong],
+    ['primaryImage',[$right]],['images.0',[$right]],['images.0.url',$right],['primaryImage.url',$right],
+    ['images',$right],['images',[$mediaRoot.'reg-400%2F6.jpg']],['images',[$mediaRoot.'verybig/../main400/960002.jpg']]] as [$path,$value]) {
+    try { $c->setManualFields(960001,['name'=>'Do not save',$path=>$value],(int)$saved['revision']);
+        throw new RuntimeException('Invalid override accepted'); }
+    catch (DomainException $e) { local_same($e->getMessage(),'invalid_hotel_photo','Reject the conflicting photo'); }
+    local_same($discoveryRow(960001),$saved,'Invalid manual gallery cannot hide a valid cover or partially edit text');
+}
+
+// An older cached product must not classify the new, concrete response on a retry.
+$c->discover([['id'=>960003]],'scheduled_monitor','2014-01-01 00:00:00');
+$c->saveSource(960003,local_card(960003,false),$oldTime);
+$c->fail(960003,'earlier failure',$oldTime);
+$raw=LocalTvCatalogV1::json($product(960003));
+$cacheInsert->execute([960003,$raw,hash('sha256',$raw),'2026-10-07 01:00:00']);
+$retry=$c->daily(static fn(int $id)=>local_card($id),1,1,$now);
+local_same([$retry['filled'],$retry['fetchedSource'],$retry['errors'],$discoveryRow(960003)['state']],
+    [1,1,[],'ready'],'Ignore a stale generic marker when the new response describes a hotel');
+$c->discover([['id'=>960004,'country'=>['id'=>4]]],'user_search','2013-01-01 00:00:00');
+$raw=LocalTvCatalogV1::json($product(960004));
+$cacheInsert->execute([960004,$raw,hash('sha256',$raw),$now]);
+$pdo->exec("UPDATE catalog_hotel_details SET status='not_found' WHERE hotel_id=960004");
+$prior=$discoveryRow(960004);
+$report=$c->daily($product,1,0,$now);
+local_same([$report['budgetDeferred'],$report['filled'],$report['httpRequests']],[1,0,0],'Failed cache entry is not current evidence');
+local_same($discoveryRow(960004),$prior,'No terminal product from stale bytes after not_found');
+$c->setManualFields(960004,['name'=>'Protected concrete hotel'],1);
+$prior=$discoveryRow(960004);
+$fault->loseCommit=true;
+try { $faultCatalogue->daily($product,1,1,$now); throw new RuntimeException('Lost protected read ACK was hidden'); }
+catch (RuntimeException $e) { local_same($e->getMessage(),'generic_commit_unknown','Surface an uncertain protected commit'); }
+local_same([$fault->retryWrites,$discoveryRow(960004)],[0,$prior],'No damage after losing a protected commit acknowledgement');
+
+// The old local ID also happens to be the wrong photo ID. Only the accepted TV ID counts.
+$seed=['id'=>960001,'name'=>'Photo fixture'];
+$json=LocalTvCatalogV1::json($seed);
+$insertSource->execute([960002,'legacy_catalog','960001','saved_catalog',$json,hash('sha256',$json),$now,$now]);
+$profile=AnyTourCanonicalCatalog::initialProfile($seed);
+$json=LocalTvCatalogV1::json(array_replace($profile,['images'=>[$wrong]]));
+$insertOld->execute([960002,$json,hash('sha256',$json),1,1]);
+local_same($c->migrateLinks($now)['issues'][960002],'invalid_hotel_photo','Hold a conflicting legacy gallery');
+local_same($c->read([960002],true)['missingIds'],[960002],'No partial link on a held media edit');
+local_same($discoveryRow(960001),$saved,'Rejected migration leaves the hotel intact');
+$json=LocalTvCatalogV1::json($profile);
+$pdo->prepare('UPDATE anytour_hotels SET profile_json=?,profile_sha256=? WHERE id=960002')->execute([$json,hash('sha256',$json)]);
+local_same($c->migrateLinks($now)['transferred'],1,'Clean profile may be linked');
+$oldGallery=['primaryImage'=>$wrong,'images'=>[$wrong,$regionPhoto,$right,$right.'#other'],
+    'photoDetails'=>[['url'=>$wrong,'caption'=>'Wrong'],['url'=>$right.'#view','caption'=>'Right'],['url'=>$right,'caption'=>'Duplicate']]];
+$pdo->prepare('UPDATE local_tv_hotels SET manual_json=? WHERE id=960001')->execute([LocalTvCatalogV1::json($oldGallery)]);
+$beforeRead=$discoveryRow(960001);
+
+$coverOnly=['id'=>960005,'name'=>'Detailed gallery','picturelink'=>$mediaRoot.'main400/960005.jpg'];
+$c->discover([$coverOnly],'hot_tours',$oldTime);
+$c->saveSource(960005,$coverOnly+['images'=>[['src'=>$galleryPhoto,'caption'=>'Lobby'],$editor]],$oldTime);
+$c->saveSource(960005,$coverOnly,$now);
+$preserved=$c->read([960005])['items'][0];
+local_same($preserved['images'],[$coverOnly['picturelink'],$galleryPhoto,$editor],'Repeating only the cover preserves all gallery photos');
+local_same($preserved['photoDetails'][1]['caption'],'Lobby','Repeated cover retains the gallery captions');
+$c->saveSource(960005,$coverOnly+['images'=>[$editor]],'2026-10-11 00:00:00');
+local_same($c->read([960005])['items'][0]['images'],[$coverOnly['picturelink'],$editor],'An explicit replacement gallery still takes effect');
+
 // Additional actual DB/API snapshots match the fictional LIVE fixture's old501 -> TV101.
 if(getenv('LOCAL_TV_TEST_EXPORT')){
     $c->discover([['id'=>101]],'user_search',$now);
@@ -501,6 +658,14 @@ try {
     };
     [$status,$body,$headers]=$request('tourvisorHotelIds[]=700001');local_same($status,200,'Real content HTTP read succeeds');
     local_same($body['items'][0],$c->read([700001])['items'][0],'SQL and API projection parity');
+    foreach (['oldLocalHotelIds[]=960002','tourvisorHotelIds[]=960001'] as $query) {
+        [$status,$oldBody]=$request($query);
+        local_same($status,200,'Read a pre-guard profile');
+        $visible=$oldBody['items'][0];
+        local_same([$visible['id'],$visible['primaryImage'],$visible['images'],$visible['photoDetails']],
+            [960001,$right,[$right],[['url'=>$right,'caption'=>'Right']]],'HTTP projects only the correct TV cover and caption');
+    }
+    local_same($discoveryRow(960001),$beforeRead,'The reader never rewrites an existing record');
     [$status,$reviewedBody]=$request('oldLocalHotelIds[]=601');
     local_same($status,200,'Reviewed profile can be read via its existing local link');
     $publicCover=$reviewedBody['items'][0];
