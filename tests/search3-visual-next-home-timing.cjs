@@ -5,7 +5,29 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {createHash}=require('node:crypto');
 const {execFileSync}=require('node:child_process');
-const {compile}=require('../scripts/build/search3-js/visual-entry.cjs');
+// Preserve the historical Terser printer and its function-declaration-only
+// renaming policy. Today's compiler also compacts arrow names and quotes.
+const buildRequire = require('node:module').createRequire(require.resolve('../scripts/build/search3-js/visual-entry.cjs'));
+const {minify} = buildRequire('terser');
+const {parsed} = buildRequire('./compact.cjs');
+const {privateFunctionBindings,syntax} = buildRequire('./visual-entry.cjs');
+
+async function compileHistorical(code,rename){
+  const tree=parsed(code).tree;
+  const declarations=new Set(tree.body.flatMap(node=>node.expression?.callee?.body?.body || [])
+    .filter(node=>node.type==='FunctionDeclaration').map(node=>node.id.name));
+  const names=rename?privateFunctionBindings(tree).filter(name=>declarations.has(name)):[];
+  const keep=names.length?new RegExp('^(?!(?:'+names.map(name=>name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|')+')$)'):true;
+  const exact=await minify(code,{compress:false,mangle:false,keep_fnames:true,keep_classnames:true,
+    format:{comments:'all',quote_style:3,keep_quoted_props:true,keep_numbers:true}});
+  assert.deepEqual(syntax(parsed(exact.code).tree),syntax(tree),'historical JS printing');
+  const result=await minify(code,{compress:false,mangle:{toplevel:false,eval:false,properties:false},
+    keep_fnames:keep,keep_classnames:true,
+    format:{comments:/^!|@(?:license|preserve|cc_on)|copyright|source(?:mapping)?url/i,quote_style:3,keep_quoted_props:true,keep_numbers:true}});
+  assert.deepEqual(syntax(parsed(result.code).tree,true),syntax(tree,true),'historical JS syntax');
+  return result.code+'\n';
+}
+
 const {canonicalLogoFixture}=require('./search3-visual-live-fixture.cjs');
 const root=path.resolve(__dirname,'..');
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -26,7 +48,7 @@ async function versions(nextHome){
   assert(home&&!home.includes('/filter-panel-v1.js?'),'candidate Home omits the filter script');
   for(const name of assetNames){
     const original=execFileSync('git',['cat-file','blob',previous[name].blob],{cwd:root,encoding:'utf8',maxBuffer:1024*1024});
-    before[name]=await compile(original,{privateFunctions:name==='app.js'});
+    before[name]=await compileHistorical(original,name==='app.js');
     assert.equal(sha(before[name]),previous[name].sha,'compiled installed baseline '+name);
     after[name]=fs.readFileSync(path.join(nextHome.payload,'visual-search',name));
   }
