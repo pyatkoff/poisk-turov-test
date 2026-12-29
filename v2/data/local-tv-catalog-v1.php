@@ -425,14 +425,50 @@ final class LocalTvCatalogV1
     /** The raw response and effective content commit together; readback is outside COMMIT. */
     public function saveSource(int $id, array $payload, string $fetchedAt): array
     {
+        return $this->persistSource($id,$payload,$fetchedAt,null);
+    }
+
+    /**
+     * Initial import from a separately admitted, single retained hotel object.
+     * The caller supplies a trusted, read-only identity and provenance check.
+     * Its second invocation sees the complete updated row before commit.
+     * @param callable(PDO,array,?array):bool $guard
+     */
+    public function saveVerifiedSource(int $id, array $payload, string $fetchedAt, callable $guard): array
+    {
+        if (array_is_list($payload)) throw new DomainException('source_identity_or_empty_response');
+        return $this->persistSource($id,$payload,$fetchedAt,$guard);
+    }
+
+    private function verifyLockedSource(callable $guard, array $before, ?array $updated): void
+    {
+        $expected=$updated ?? $before;
+        if (!$this->pdo->inTransaction() || $guard($this->pdo,$before,$updated)!==true
+            || !$this->pdo->inTransaction() || $this->locked((int)$expected['id'])!==$expected) {
+            throw new DomainException('verified_source_guard');
+        }
+    }
+
+    private function persistSource(int $id, array $payload, string $fetchedAt, ?callable $guard): array
+    {
         self::time($fetchedAt); $normalized = self::normalize($payload, self::tvId($id));
         $raw = self::json($payload); $hash = hash('sha256',$raw);
-        $this->begin(); $committing=false;
+        $this->begin(); $committing=false; $expected=null;
         try {
             $r = $this->locked($id);
             if (in_array($r['state'],['excluded','generic'],true)) throw new DomainException('protected_catalog_state');
+            if ($guard!==null) {
+                if ($r['state']!=='pending' || $r['source_json']!==null || $r['source_sha256']!==null
+                    || $r['source_fetched_at']!==null || $r['source_absent_json']!=='[]'
+                    || $r['content_json']!=='{}' || $r['next_attempt_at']!==null || $r['last_error']!==null) {
+                    throw new DomainException('verified_source_not_pending');
+                }
+                $this->verifyLockedSource($guard,$r,null);
+            }
             if ($r['source_fetched_at'] !== null && $r['source_fetched_at'] > $fetchedAt) {
-                $committing=true; $this->pdo->commit(); return ['changed'=>false,'reason'=>'older_source_preserved'];
+                $committing=true;
+                if (!$this->pdo->commit()) throw new RuntimeException('source_commit_failed');
+                return ['changed'=>false,'reason'=>'older_source_preserved'];
             }
             $current = json_decode($r['content_json'],true,512,JSON_THROW_ON_ERROR);
             self::checkSourceCountry($r,$current,$normalized['content']);
@@ -447,20 +483,36 @@ final class LocalTvCatalogV1
             $json = self::json($content);
             $changed = $json !== $r['content_json'] || $hash !== $r['source_sha256'] || $r['state'] !== 'ready';
             $revision = (int)$r['revision'] + ($changed ? 1 : 0);
+            $absent=self::json($normalized['absent']);
             $q = $this->pdo->prepare("UPDATE local_tv_hotels SET content_json=?,source_json=?,source_sha256=?,
                 source_fetched_at=?,source_absent_json=?,revision=?,state='ready',next_attempt_at=NULL,last_error=NULL WHERE id=?");
-            $q->execute([$json,$raw,$hash,$fetchedAt,self::json($normalized['absent']),$revision,$id]);
-            $committing=true; $this->pdo->commit();
+            $q->execute([$json,$raw,$hash,$fetchedAt,$absent,$revision,$id]);
+            if ($guard!==null) {
+                $expected=array_replace($r,[
+                    'content_json'=>$json,'source_json'=>$raw,'source_sha256'=>$hash,'source_fetched_at'=>$fetchedAt,
+                    'source_absent_json'=>$absent,'revision'=>is_string($r['revision'])?(string)$revision:$revision,'state'=>'ready',
+                ]);
+                $updated=$this->locked($id);
+                if ($q->rowCount()!==1 || $updated!==$expected) throw new RuntimeException('verified_source_drift');
+                $this->verifyLockedSource($guard,$r,$updated);
+            }
+            $committing=true;
+            if (!$this->pdo->commit()) throw new RuntimeException('source_commit_failed');
         } catch (Throwable $e) {
-            if ($committing) throw new RuntimeException('source_commit_unknown',0,$e);
+            if ($committing || ($expected!==null && !$this->pdo->inTransaction())) {
+                throw new RuntimeException('source_commit_unknown',0,$e);
+            }
             if ($this->pdo->inTransaction()) $this->pdo->rollBack();
             throw $e;
         }
         try {
-            $q = $this->pdo->prepare('SELECT content_json,source_sha256,revision FROM local_tv_hotels WHERE id=?');
+            $q = $this->pdo->prepare($expected===null
+                ? 'SELECT content_json,source_sha256,revision FROM local_tv_hotels WHERE id=?'
+                : 'SELECT * FROM local_tv_hotels WHERE id=?');
             $q->execute([$id]); $r = $q->fetch(PDO::FETCH_ASSOC);
         } catch (Throwable $e) { throw new RuntimeException('post_commit_readback_unknown',0,$e); }
-        if (!$r || $r['source_sha256'] !== $hash || $r['content_json'] !== $json || (int)$r['revision'] !== $revision) {
+        if (!$r || $r['source_sha256'] !== $hash || $r['content_json'] !== $json || (int)$r['revision'] !== $revision
+            || ($expected!==null && $r!==$expected)) {
             throw new RuntimeException('post_commit_readback_unknown');
         }
         return ['changed'=>$changed,'sourceAbsent'=>$normalized['absent'],'revision'=>$revision];
