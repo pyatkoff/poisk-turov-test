@@ -455,6 +455,7 @@ RETIRE_AUTOMATIC_WRITERS_RELEASE = {
 # PRICE 2316 exact paired pins remain validate-only; no publisher installation via bootstrap.
 # PRICE 2319 exact paired pins remain validate-only; no publisher installation via bootstrap.
 # PRICE 2317 exact paired pins remain validate-only; no publisher installation via bootstrap.
+# Telegram route compatibility uses the existing exact publisher transition.
 # PRICE 2323 exact paired pins remain validate-only; no publisher installation via bootstrap.
 SCOPED_PUBLISHER_PIN_RELEASE = {
     '.github/workflows/price-ready-independent.yml',
@@ -678,6 +679,16 @@ def choose_scope(event_name, changed_paths=(), deleted_paths=()):
     if not deleted and changed <= READER_CONTROL:
         return {'mode':'validate-only', 'reason':'delivery_logic_only',
                 'changed_paths':len(changed), 'deleted_paths':0}
+    # Publisher runtime pins are not generic data/schema inputs. Only the exact
+    # reviewed release sets above may admit them; a partial pin rotation must
+    # not escape to the default schema initializer (even without ready-independent).
+    if changed & {
+        'scripts/deploy/price_publisher_relay.py',
+        'scripts/deploy/price_publication.sh',
+        'scripts/deploy/price_ready_relay.py',
+        'scripts/deploy/native_ready_writer.py',
+    }:
+        raise ScopeError('unreviewed_publisher_runtime_pins')
     files_only = not deleted and changed <= FILES_ONLY_PATHS
     return {'mode': 'files-only' if files_only else 'schema',
             'reason': 'delivery_inputs_only' if files_only else 'schema_or_unknown_input',
