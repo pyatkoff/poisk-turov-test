@@ -321,7 +321,7 @@ class Tv19Content(unittest.TestCase):
         with mock.patch.dict(os.environ,{'INT_OWNER_COMMAND':self.v.TAIL_BODY}):
             self.transport_preflight(self.v.TAIL_BODY,self.v.TAIL_COMMAND)
 
-    def transport_preflight(self,body,command,prefix='tv19'):
+    def transport_preflight(self,body,command,prefix='tv19',tamper='v2/data/tourvisor-client-v1.php'):
         import base64, hashlib, sys, zlib
         v,c = self.v,self.c
         m.activate(c,c.parse_command(body))
@@ -353,7 +353,7 @@ class Tv19Content(unittest.TestCase):
             before = (op/'result.json').read_bytes()
             self.assertEqual(execute(payload)['reason'],'operation_exists_no_replay')
             self.assertEqual((op/'result.json').read_bytes(),before)
-            (op/'source/v2/data/tourvisor-client-v1.php').write_text('unreviewed')
+            (op/'source'/tamper).write_text('unreviewed')
             with self.assertRaisesRegex(ValueError,'source_drift'):
                 c.bundle_source(op/'source')
 
@@ -760,6 +760,92 @@ class GalleryContent(unittest.TestCase):
                            text=True,capture_output=True,timeout=60)
         self.assertEqual((r.returncode,r.stderr),(0,''),r.stderr)
         self.assertIn('COVER3_GALLERY_OFFLINE_OK',r.stdout)
+
+
+class AnaneaIdentity(unittest.TestCase):
+    def setUp(self):
+        self.v = m.ananea()
+        self.c = ContentControl().wrapper().core
+        self.control = 'b'*40
+        self.source = SOURCE
+        env = dict(GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REF='refs/heads/main',
+                   GITHUB_WORKFLOW_REF=self.c.REPO+'/.github/workflows/int-server-executor.yml@refs/heads/main',
+                   GITHUB_REPOSITORY=self.c.REPO, GITHUB_SHA=self.control, GITHUB_ACTOR='pyatkoff',
+                   GITHUB_TRIGGERING_ACTOR='pyatkoff', GITHUB_RUN_ATTEMPT='1', INT_OWNER_COMMAND=self.v.BODY)
+        patch = mock.patch.dict(os.environ, env)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_ananea_only_read_owner_and_exact_source(self):
+        v,c = self.v,self.c
+        self.assertEqual(v.COMMAND,dict(source_sha=v.SOURCE,mode=m.MODE,operation_id=m.ANANEA,
+            action='read',provider_http_calls=0,old_profile_writes=0,mapping_writes=0,schema_writes=0))
+        refs = {'/git/ref/heads/main':self.control, '/git/ref/heads/'+c.LOCAL_PROFILE_SOURCE:v.SOURCE}
+        with mock.patch.object(c,'api_get',side_effect=lambda path,token: {'object':{'sha':refs[path]}}):
+            self.assertEqual(c.checked_event('fake',{},self.control),v.COMMAND)
+            refs['/git/ref/heads/'+c.LOCAL_PROFILE_SOURCE]='9'*40
+            with self.assertRaises(ValueError):
+                c.checked_event('fake',{},self.control)
+        for k,bad in (('GITHUB_EVENT_NAME','issue_comment'),('GITHUB_RUN_ATTEMPT','2'),('GITHUB_ACTOR','bot'),
+                      ('GITHUB_REF','refs/heads/test'),('GITHUB_TRIGGERING_ACTOR','bot')):
+            with mock.patch.dict(os.environ,{k:bad}),self.assertRaises(ValueError):
+                c.parse_command(v.BODY)
+        for body in (v.BODY+' 151010',v.BODY+' ',v.BODY.replace(v.SOURCE,'8'*40),v.BODY+' apply'):
+            with mock.patch.dict(os.environ,INT_OWNER_COMMAND=body),self.assertRaises(ValueError):
+                c.parse_command(body)
+        for k,bad in (('action','apply'),('provider_http_calls',1),('mapping_writes',False)):
+            with self.assertRaises(ValueError):
+                m.activate(c,dict(v.COMMAND,**{k:bad}))
+
+    def test_ananea_stock_transport_and_seal(self):
+        v=self.v
+        self.assertEqual(set(v.FILES),{v.RUNNER,'app/integrations/anex-search-mapping-registry.php',
+            'scripts/diagnostics/hotel_match_provider_evidence_current_export_v1.php',
+            'v2/data/anytour-provider-identity-bridge-v1.php'})
+        # CI's original LOCAL checkout predates the app directory. The pinned
+        # ANEX resolver in CONTROL has the same bytes as in this release.
+        with tempfile.TemporaryDirectory() as td:
+            self.source=Path(td)
+            for name in set(v.FILES)-{v.RUNNER}:
+                root=ROOT if name.startswith('app/') else SOURCE
+                (self.source/name).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copyfile(root/name,self.source/name)
+            Tv19Content.transport_preflight(self,v.BODY,v.COMMAND,'ananea','v2/data/anytour-provider-identity-bridge-v1.php')
+        self.assertIn('ananea_geo_drift',self.c.REMOTE)
+        self.assertIn('operation_exists_no_replay',self.c.REMOTE)
+        self.assertNotIn('gallery_execute(stage)',self.c.REMOTE)
+
+    @unittest.skipUnless(os.environ.get('LOCAL_TV_SCHEMA_TEST_DSN'),'native MySQL required')
+    def test_ananea_native_conflicts_and_closed_receipt(self):
+        import copy, hashlib
+        v=self.v
+        run = subprocess.run(['php','-d','allow_url_fopen=0','-d','disable_functions=curl_exec,curl_multi_exec',
+                              str(ROOT/'tests/anytour_ananea_identity_read_test.php'),str(SOURCE)],
+                             text=True,capture_output=True,timeout=60)
+        self.assertEqual((run.returncode,run.stderr),(0,''),run.stderr)
+        snap=json.loads(run.stdout)
+        def terminal(snapshot):
+            data=dict(snapshot=snapshot,snapshotSha256=hashlib.sha256(v.encoded(snapshot)[:-1]).hexdigest(),
+                      control=self.control,source=v.SOURCE,operation=v.OPERATION,observed=1798567000,
+                      database=v.DATABASE,writes=0,calls=0,importAllowed=False)
+            prod={'index.php':'d'*64,'v2/index.php':None,'v2/api-v2.php':None,'v2/lead-adapter-v2.php':None}
+            return dict(schema_version=1,operation_id=v.OPERATION,source_sha=v.SOURCE,mode=v.MODE,status='complete',
+                        database_writes=0,profile_writes=0,mapping_writes=0,schema_writes=0,supplier_calls=0,
+                        booking_calls=0,lead_calls=0,production_before=prod,production_after=prod,production_unchanged=True,
+                        ananea=data,ananea_sha256=hashlib.sha256(v.encoded(data)).hexdigest())
+        good=terminal(snap)
+        self.assertTrue(v.completed(v.COMMAND,good,self.control))
+        for bad in (dict(snap,anex=[]),dict(snap,raw='forbidden'),dict(snap,toOld=[True]),dict(snap,legacy='7300'),
+                    dict(snap,identities=[dict(snap['identities'][0],external_id=1)]),
+                    dict(snap,anex=[dict(snap['anex'][0],resolved=None)])):
+            self.assertFalse(v.completed(v.COMMAND,terminal(bad),self.control))
+        for patch in (dict(database_writes=1),dict(supplier_calls=True),dict(mapping_writes=1),dict(ananea_sha256='0'*64)):
+            self.assertFalse(v.completed(v.COMMAND,dict(good,**patch),self.control))
+        for change in (dict(importAllowed=True),dict(writes=1),dict(calls=1),dict(snapshotSha256='0'*64)):
+            bad=copy.deepcopy(good)
+            bad['ananea'].update(change)
+            bad['ananea_sha256']=hashlib.sha256(v.encoded(bad['ananea'])).hexdigest()
+            self.assertFalse(v.completed(v.COMMAND,bad,self.control))
 
 
 if __name__=='__main__':unittest.main()
