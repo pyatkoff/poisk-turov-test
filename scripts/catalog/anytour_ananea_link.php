@@ -6,6 +6,7 @@
 declare(strict_types=1);
 if (PHP_SAPI!=='cli') { http_response_code(404); exit; }
 require_once __DIR__.'/anytour_ananea_identity_read.php';
+require_once __DIR__.'/anytour_ananea_guards.php';
 
 final class AnyTourAnaneaLink
 {
@@ -81,6 +82,8 @@ final class AnyTourAnaneaLink
             && ($alias['accepted_local_hotel_id']??null)===151010 && ($alias['derived_from_namespace']??null)==='legacy_catalog'
             && ($alias['derived_from_source_sha256']??null)===$sources[1]['source_sha256']
             && ($seed['id']??null)===151010 && ($seed['name']??null)===self::NAME);
+        // Empty preservedFields is valid only for a pristine original import.
+        self::need(AnyTourCanonicalCatalog::json(AnyTourCanonicalCatalog::initialProfile($seed))===$hotel['profile_json']);
         $snapshot=AnyTourAnaneaIdentityRead::insideTransaction($db);
         self::need($snapshot['toTv']===($linked?[151010]:[]) && $snapshot['toOld']===($linked?[7300]:[]));
         $snapshot['toTv']=$snapshot['toOld']=[];
@@ -130,9 +133,7 @@ final class AnyTourAnaneaLink
             self::need($db->beginTransaction());
             $started=true;
             $before=self::inspect($db,$pins,false,true);
-            // The preceding reads hold metadata locks. An INSERT must not fan out to another profile.
-            self::need(!$db->query("SELECT 1 FROM information_schema.TRIGGERS
-                WHERE EVENT_OBJECT_SCHEMA=DATABASE() AND EVENT_OBJECT_TABLE='local_tv_legacy_links' LIMIT 1")->fetchColumn());
+            AnyTourAnaneaGuards::noTriggers($db,['local_tv_legacy_links']);
             $row=['old_local_id'=>7300,'tv_id'=>151010,'snapshot_json'=>$before['history'],
                 'snapshot_sha256'=>hash('sha256',$before['history']),
                 'migration_issues_json'=>LocalTvCatalogV1::json(['preservedFields'=>[],'originKnown'=>true]),

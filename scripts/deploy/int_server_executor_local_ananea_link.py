@@ -17,10 +17,14 @@ COMMAND = dict(source_sha=SOURCE, mode=MODE, operation_id=OPERATION, action='app
                provider_http_calls=0, old_profile_writes=0, mapping_writes=1, schema_writes=0)
 RUNNER = 'scripts/catalog/anytour_ananea_link_run.php'
 WRITER = 'scripts/catalog/anytour_ananea_link.php'
+GUARDS = 'scripts/catalog/anytour_ananea_guards.php'
 FILES = {
     **common.FILES,
-    RUNNER: 'f674bdc114747c89d30384925f95d33194917fa6bee4ff6e2f4b61ae844abed5',
-    WRITER: 'fec6409a09e055ad1ac21196a4b6344c47d78eb02b1ddb1be58353421b7ac007',
+    GUARDS: '7a569f92ff1e6142b7908e81b0fd478aad9d15567d7e32ff814046e834886cf6',
+    'v2/data/anytour-canonical-catalog-v1.php': 'c5c4a4865064a350777703746e612d1630379f1bea3e543a12861509263f6d6d',
+    'v2/data/hotel-presentation-read-v1.php': 'da34a28ebc20457ce62baa139cdac43540979a33a5c67af02d78adda923cfe31',
+    RUNNER: '649a107a96e18892cce774e638f75ed7d949fd4dc4934c2d5bff3fec0d5e5348',
+    WRITER: '71149e1b628905c782a8117390b042c89e8f5f509206b6183bb84dd6a94010ea',
     'v2/data/local-tv-catalog-v1.php': '13e5be2bc1e4cedace0717cbefe2dcf4c507a7583e6c7bd733e1f1bccfba9b92',
     'v2/data/hotel-details-v1.php': '137bbf53ef87fab50505ecd41a075cb5f571193480da7f0e3face51190c0f77f',
 }
@@ -41,7 +45,7 @@ def parse(core, body):
 
 
 def bundle_source(source_root):
-    return common.pinned_bundle(source_root,FILES,{RUNNER,WRITER,common.RUNNER})
+    return common.pinned_bundle(source_root,FILES,{RUNNER,WRITER,GUARDS,common.RUNNER})
 
 
 def validate_link(data, control):
@@ -109,7 +113,13 @@ def execute_link(stage):
     if status in ('rejected_before_write','rolled_back') and data.get('linkWrites')==0:
         result.update(database_writes=0,mapping_writes=0)
         fail('link_'+status+'_no_replay')
-    if status in ('commit_unknown','rollback_unknown','post_commit_readback_unknown'):
+    if status=='post_commit_readback_unknown':
+        partial=dict(operation=OPERATION,source=SOURCE,control=CONTROL,database=DATABASE,observed=data['observed'],
+                     status=status,linkWrites=1,supplierCalls=0,importAllowed=False)
+        if type(data['observed']) is int and encoded(data)==encoded(partial):
+            result.update(database_writes=1,mapping_writes=1)
+        fail('link_post_commit_readback_unknown_no_replay')
+    if status in ('commit_unknown','rollback_unknown'):
         fail('link_'+status+'_no_replay')
     validate_link(data,CONTROL)
     return data

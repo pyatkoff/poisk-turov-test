@@ -56,6 +56,7 @@ final class AnaneaLinkRunner
         require_once $stage.'/v2/data/anytour-provider-identity-bridge-v1.php';
         require_once $stage.'/app/integrations/anex-search-mapping-registry.php';
         require_once $stage.'/v2/data/local-tv-catalog-v1.php';
+        require_once $stage.'/v2/data/anytour-canonical-catalog-v1.php';
         require_once __DIR__.'/anytour_ananea_link.php';
         self::$phase='evidence';
         $parent=self::bytes($base.'/int-andromeda-local-ananea-identity-20261229-v1/ananea.json');
