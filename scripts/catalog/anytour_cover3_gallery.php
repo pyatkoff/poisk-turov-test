@@ -6,8 +6,10 @@ require_once __DIR__.'/anytour_cover3_acquire.php';
 
 final class AnyTourCover3Gallery
 {
-    public const OPERATION = 'int-andromeda-local-cover3-gallery-20261229-v1';
-    public const SOURCE = 'c1ae8a7070506b5664aa84dc3a5d1e15216022d5';
+    public const OPERATION = 'int-andromeda-local-gallery-plan-commit-20261229-v1';
+    public const CHECK = 'int-andromeda-local-gallery-reconcile-20261229-v1';
+    private const PREVIOUS = 'int-andromeda-local-cover3-gallery-20261229-v1';
+    public const SOURCE = '06cc9811ad2039821b4fb61c20e4de426273742a';
     private const DATABASE = '4cd52b85a632855e79a5fafbe4e425d1c3c6a51dba2c995e0a43f976fbc25f1d';
     // Sorted data in the native receipt of run 52565827517 / 1. This is evidence,
     // never authorization to import the whole response or any unreviewed image.
@@ -225,7 +227,92 @@ final class AnyTourCover3Gallery
         return $rows;
     }
 
-    private static function run(PDO $db,string $dir,array $targets,array $media): array
+    /** Disposition of the immutable, timed-out run. Never edit or consume it again. */
+    private static function previous(string $path): ?array
+    {
+        self::$phase='RECONCILE';
+        self::need(realpath($path)===$path && is_dir($path) && is_readable($path));
+        $names=scandir($path);
+        self::need(is_array($names) && !in_array('gallery.json',$names,true));
+        $reserved=json_decode(self::bytes($path.'/reservation.json'),true,8,JSON_THROW_ON_ERROR);
+        self::need($reserved['operation_id']===self::PREVIOUS && $reserved['mode']==='local-tv-content-v1'
+            && $reserved['source_sha']==='c1ae8a7070506b5664aa84dc3a5d1e15216022d5'
+            && is_int($reserved['reserved_at']) && $reserved['reserved_at']>=1798565092 && $reserved['reserved_at']<=1798565410
+            && hash('sha256',self::bytes($path.'/result.json'))==='e0565f218ff74cbc1d4a205bb2623c906d45a226a80bb22e4c836fcba127a634'
+            && hash('sha256',self::bytes($path.'/installed-source.json'))==='6d35f760c289bd7fc7ea2aea8904a5dfff990cfa241f29e518f22a1d4a364d39');
+        // The previous writer could not reach apply before creating this exclusive,
+        // fsync'd file. A present backup must match the complete, intact plan.
+        if (!in_array('gallery-before.json',$names,true)) return null;
+        $backup=$path.'/gallery-before.json';
+        $bytes=self::bytes($backup);
+        $data=json_decode($bytes,true,512,JSON_THROW_ON_ERROR);
+        self::need((fileperms($backup)&0777)===0600 && $bytes===self::json($data)."\n"
+            && array_keys($data)===['before','plan'] && $data['plan']['status']==='prepared_read_only'
+            && $data['plan']['writes']===0 && $data['plan']['supplierCalls']===0);
+        $core=$data['plan'];
+        unset($core['status'],$core['writes'],$core['supplierCalls'],$core['planSha256']);
+        self::need(hash('sha256',AnyTourProfileEnrichmentV1::json($core))===$data['plan']['planSha256']);
+        return $data;
+    }
+
+    private static function approval(string $operation,string $sha,string $base,string $control): ?array
+    {
+        self::$phase='APPROVAL';
+        if ($operation===self::CHECK) {
+            self::need($sha==='');
+            return null;
+        }
+        self::need($operation===self::OPERATION && preg_match('/^[a-f0-9]{64}$/D',$sha)===1);
+        $path=$base.'/'.self::CHECK;
+        $bytes=self::bytes($path.'/gallery.json');
+        self::need(hash('sha256',$bytes)===$sha);
+        $review=json_decode($bytes,true,32,JSON_THROW_ON_ERROR);
+        self::need($bytes===self::json($review)."\n" && $review['operation']===self::CHECK
+            && $review['database']===self::DATABASE && $review['control']===$control && $review['source']===self::SOURCE
+            && $review['writes']===0 && is_int($review['through']) && is_int($review['observed'])
+            && $review['through']<=$review['observed'] && $review['observed']<=time() && time()-$review['through']<3600);
+        return $review;
+    }
+
+    /** HC-1 commits update and provenance atomically. The NEXT writer increments the
+     * revision on every edit. Prove neither changed, even if the old backup exists. */
+    private static function reconcile(PDO $db,array $before,?array $old,array $media): void
+    {
+        self::$phase='RECONCILE';
+        $q=$db->prepare('SELECT COUNT(*) FROM anytour_hotel_sources WHERE namespace=? AND external_key=?');
+        foreach (self::PAIRS as $id=>$own) {
+            $q->execute([AnyTourProfileEnrichmentV1::PROVENANCE_NAMESPACE,$own.':'.(self::REVISIONS[$id]+1)]);
+            self::need((int)$q->fetchColumn()===0);
+        }
+        if ($old!==null) {
+            self::need($old['before']===$before);
+            self::checkPlan($old['plan'],$before,$media);
+        }
+    }
+
+    private static function checkpoint(array $before,?array $old,int $cutoff,array $plan,array $items,array $media): array
+    {
+        $rows=[];
+        foreach (self::PAIRS as $id=>$own) {
+            $photos=$media[$id]['images'];
+            $rows[]=['id'=>$id,'ownId'=>$own,'count'=>count($photos),
+                'rawSha256'=>$items[$id]['coverReview']['nativeGallery']['rawSha256'],
+                'revision'=>self::REVISIONS[$id],'tvRevision'=>$before[$id]['next']['revision'],
+                'profileSha256'=>$before[$id]['profileSha256'],
+                'mediaSha256'=>hash('sha256',self::json($photos)),'readback'=>true];
+        }
+        return ['writes'=>0,'planSha256'=>$plan['planSha256'],'rows'=>$rows,'through'=>$cutoff,
+            'snapshotSha256'=>hash('sha256',self::json(['before'=>$before,'previousPlan'=>$old['plan']['planSha256']??null])),
+            'previousBackup'=>$old!==null];
+    }
+
+    private static function confirm(array $checkpoint,array $review): void
+    {
+        self::$phase='APPROVAL';
+        foreach (self::sorted($checkpoint) as $k=>$value) self::need(array_key_exists($k,$review) && $review[$k]===$value);
+    }
+
+    private static function run(PDO $db,string $dir,array $targets,array $media,?array $old,?array $review): array
     {
         self::$phase='LOCK';
         self::need(!$db->inTransaction() && (int)$db->query("SELECT GET_LOCK('anytour-local-tv-daily',0)")->fetchColumn()===1);
@@ -234,15 +321,20 @@ final class AnyTourCover3Gallery
             $tv=new LocalTvCatalogV1($db);
             $writer=new AnyTourProfileEnrichmentV1($db);
             $before=self::snapshot($db,$tv);
+            self::reconcile($db,$before,$old,$media);
             self::$phase='PLAN';
-            $through=gmdate('Y-m-d\TH:i:s\Z');
+            $cutoff=$review['through']??time();
+            $through=gmdate('Y-m-d\TH:i:s\Z',$cutoff);
             $plan=$writer->plan(2,$through,$targets,false);
             $items=self::checkPlan($plan,$before,$media);
+            $checkpoint=self::checkpoint($before,$old,$cutoff,$plan,$items,$media);
             self::$phase='BACKUP';
             self::save($dir.'/gallery-before.json',compact('before','plan'));
             self::need(self::snapshot($db,$tv)===$before
                 && (int)$db->query("SELECT IS_USED_LOCK('anytour-local-tv-daily')=CONNECTION_ID()")->fetchColumn()===1);
 
+            if ($review===null) return $checkpoint;
+            self::confirm($checkpoint,$review);
             // The canonical writer owns its serializable transaction. The NEXT writer
             // owns each revision-checked commit. Stop on any uncertainty, never replay.
             self::$phase='APPLY';
@@ -287,7 +379,7 @@ final class AnyTourCover3Gallery
                     'revision'=>$ownItem['revision'],'tvRevision'=>$item['revision'],'profileSha256'=>$hash,
                     'mediaSha256'=>hash('sha256',self::json($images)),'readback'=>true];
             }
-            return ['writes'=>$result['profileWrites']+$result['provenanceWrites']+count($rows),'planSha256'=>$sha,'rows'=>$rows];
+            return ['writes'=>$result['profileWrites']+$result['provenanceWrites']+count($rows),'planSha256'=>$sha,'rows'=>$rows]+$checkpoint;
         } finally {
             self::need((int)$db->query("SELECT RELEASE_LOCK('anytour-local-tv-daily')")->fetchColumn()===1);
         }
@@ -309,7 +401,9 @@ final class AnyTourCover3Gallery
         $home=getenv('HOME');
         $site=$home.'/www/anytoour.ru';
         $base=$home.'/.anytoour-int-executor';
-        $dir=$base.'/'.self::OPERATION;
+        $operation=getenv('LOCAL_GALLERY_OPERATION');
+        self::need(in_array($operation,[self::CHECK,self::OPERATION],true));
+        $dir=$base.'/'.$operation;
         $prior=$base.'/'.AnyTourCover3Acquire::OPERATION;
         $stage=$dir.'/source';
         $control=getenv('LOCAL_GALLERY_CONTROL');
@@ -320,7 +414,7 @@ final class AnyTourCover3Gallery
             && !file_exists($dir.'/gallery.json') && !is_link($dir.'/gallery.json'));
         $reservation=json_decode(self::bytes($dir.'/reservation.json'),true,8,JSON_THROW_ON_ERROR);
         $age=time()-$reservation['reserved_at'];
-        self::need($reservation['operation_id']===self::OPERATION && $reservation['source_sha']===self::SOURCE
+        self::need($reservation['operation_id']===$operation && $reservation['source_sha']===self::SOURCE
             && $reservation['mode']==='local-tv-content-v1' && $age>=0 && $age<120);
         self::$phase='EVIDENCE';
         $parent=self::parent(self::bytes($prior.'/cover3.json'));
@@ -331,21 +425,34 @@ final class AnyTourCover3Gallery
         self::need(array_keys($manifest)===['targets']);
         $targets=$manifest['targets'];
         $media=self::evidence($targets,$parent,$prior);
+        $old=self::previous($base.'/'.self::PREVIOUS);
+        $review=self::approval($operation,(string)getenv('LOCAL_GALLERY_REVIEW'),$base,$control);
         self::$phase='CONNECT';
         $_SERVER['DOCUMENT_ROOT']=$site;
         require $site.'/data/db-v1.php';
         $db=v2_data_db();
         self::need(in_array($site.'/config.php',get_included_files(),true));
         $binding=self::binding($db);
+        // No plan may silently scan the entire observation ledger or wait on an unrelated lock.
+        self::$phase='TIME';
+        $db->exec('SET SESSION max_execution_time=30000');
+        $db->exec('SET SESSION innodb_lock_wait_timeout=12');
+        $db->exec('SET SESSION lock_wait_timeout=12');
+        if ($operation===self::CHECK) {
+            self::$phase='READONLY';
+            $db->exec('SET SESSION TRANSACTION READ ONLY');
+            self::need($review===null && (int)$db->query('SELECT @@session.transaction_read_only')->fetchColumn()===1);
+        } else self::need(is_array($review));
         self::$phase='EVIDENCE';
         $match=self::matchEvidence($db,$parent,$prior);
-        $result=self::run($db,$dir,$targets,$media);
+        if ($review!==null) self::need(self::sorted($match)===$review['matchEvidence']);
+        $result=self::run($db,$dir,$targets,$media,$old,$review);
         $result['matchEvidence']=$match;
         self::$phase='RECEIPT';
         self::need(self::binding($db)===$binding && self::sorted(AnyTourCover3Acquire::runtime($site))===self::sorted($parent['runtimeAfter']));
-        $result+=['operation'=>self::OPERATION,'source'=>self::SOURCE,'control'=>$control,
+        $result+=['operation'=>$operation,'source'=>self::SOURCE,'control'=>$control,
             'database'=>self::DATABASE,'observed'=>time()];
-        echo self::save($dir.'/gallery.json',$result);
+        echo self::save($dir.'/gallery.json',self::sorted($result));
     }
 }
 
@@ -355,7 +462,15 @@ if (realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? ''))===__FILE__) {
         if ($argc!==1) throw new RuntimeException('CLI_SCOPE');
         AnyTourCover3Gallery::cli();
     } catch (Throwable $e) {
-        fwrite(STDERR,"GALLERY_FAILED_".AnyTourCover3Gallery::phase()."\n");
+        $phase=AnyTourCover3Gallery::phase();
+        if ($e instanceof PDOException && in_array((int)($e->errorInfo[1]??0),[1205,3024],true)) $phase='TIME';
+        if ($phase==='PLAN' && preg_match('/^(HC1_|ANYTOUR_PROFILE_ENRICH_|SYNC_)[A-Z0-9_]+$/D',$e->getMessage())) {
+            $phase='HC1_OTHER';
+            foreach (['ORIGIN','TIME','DRIFT','MANUAL','SCHEMA','PAIR','PROFILE','ALIAS'] as $label) {
+                if (str_contains($e->getMessage(),'_'.$label)) { $phase='HC1_'.$label; break; }
+            }
+        }
+        fwrite(STDERR,"GALLERY_FAILED_".$phase."\n");
         exit(1);
     }
 }

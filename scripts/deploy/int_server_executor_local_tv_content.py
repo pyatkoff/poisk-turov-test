@@ -27,7 +27,8 @@ def need(value,reason):
     if not value:raise ValueError(reason)
 
 COVER3 = 'int-andromeda-local-cover3-native-20261229-v1'
-GALLERY = 'int-andromeda-local-cover3-gallery-20261229-v1'
+GALLERY = frozenset(('int-andromeda-local-gallery-reconcile-20261229-v1',
+                     'int-andromeda-local-gallery-plan-commit-20261229-v1'))
 
 
 def gallery():
@@ -64,7 +65,7 @@ def register_parser(core):
     def parse(body):
         if not body.startswith(core.PREFIX):return original(body)
         p=body[len(core.PREFIX):].split()
-        if GALLERY in p:
+        if GALLERY.intersection(p):
             return gallery().parse(core,body)
         if COVER3 in p:
             return cover3().parse(core,body)
@@ -162,7 +163,7 @@ REMOTE_DISPATCH=r'''    if mode=='local-tv-content-v1':
 '''
 
 def activate(core,command):
-    if command.get('operation_id') == GALLERY:
+    if command.get('operation_id') in GALLERY:
         return gallery().activate(core,command)
     if command.get('operation_id') == COVER3:
         return cover3().activate(core,command)

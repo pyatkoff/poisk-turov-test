@@ -78,6 +78,54 @@ try {
         galleryReject(fn()=>$invoke('checkPlan',$drift,$before,$media));
     }
     galleryReject(fn()=>$invoke('parent',$encode($parent)."\n"));
+    // Only a separate, unchanged check receipt may authorize the exact plan.
+    $class=new ReflectionClass(AnyTourCover3Gallery::class);
+    $check=AnyTourCover3Gallery::CHECK;
+    $commit=AnyTourCover3Gallery::OPERATION;
+    $control=str_repeat('b',40);
+    $dbHash=$class->getConstant('DATABASE');
+    $now=time();
+    $snapshot=$before;
+    foreach ($snapshot as $id=>$row) $snapshot[$id]['next']=['revision'=>3];
+    $plan['planSha256']=$hash('synthetic plan');
+    $items=$invoke('checkPlan',$plan,$before,$media);
+    $checkpoint=$invoke('checkpoint',$snapshot,null,$now,$plan,$items,$media);
+    galleryAssert($checkpoint['writes']===0 && !$checkpoint['previousBackup']
+        && array_column($checkpoint['rows'],'revision')===[2,1]
+        && array_column($checkpoint['rows'],'tvRevision')===[3,3]);
+    $withBackup=$invoke('checkpoint',$snapshot,compact('plan'),$now,$plan,$items,$media);
+    galleryAssert($withBackup['previousBackup'] && $withBackup['snapshotSha256']!==$checkpoint['snapshotSha256']);
+    galleryAssert($invoke('approval',$check,'',$dir,$control)===null);
+    galleryReject(fn()=>$invoke('approval',$check,$hash('x'),$dir,$control));
+    galleryReject(fn()=>$invoke('approval',$commit,'',$dir,$control));
+    galleryReject(fn()=>$invoke('approval',$class->getConstant('PREVIOUS'),'',$dir,$control));
+    $checkdir=$dir.'/'.$check;
+    galleryAssert(mkdir($checkdir,0700));
+    try {
+        $accepted=$invoke('sorted',$checkpoint+['operation'=>$check,'source'=>AnyTourCover3Gallery::SOURCE,
+            'control'=>$control,'database'=>$dbHash,'observed'=>$now]);
+        $file=$checkdir.'/gallery.json';
+        $bytes=$invoke('save',$file,$accepted);
+        $digest=$hash($bytes);
+        $review=$invoke('approval',$commit,$digest,$dir,$control);
+        galleryAssert($accepted===$review);
+        $invoke('confirm',$checkpoint,$review);
+        galleryReject(fn()=>$invoke('confirm',$withBackup,$review));
+        galleryReject(fn()=>$invoke('confirm',['planSha256'=>$hash('changed')]+$checkpoint,$review));
+        galleryReject(fn()=>$invoke('approval',$commit,$hash('wrong'),$dir,$control));
+        galleryReject(fn()=>$invoke('approval',$commit,$digest,$dir,str_repeat('e',40)));
+        foreach (['database'=>$hash('test'),'operation'=>$commit,'writes'=>1,'through'=>$now-3601,
+                  'observed'=>$now-2,'source'=>str_repeat('a',40)] as $key=>$value) {
+            $changed=$accepted;
+            $changed[$key]=$value;
+            $wrong=$encode($changed)."\n";
+            file_put_contents($file,$wrong);
+            galleryReject(fn()=>$invoke('approval',$commit,$hash($wrong),$dir,$control));
+        }
+    } finally {
+        if (is_file($file)) unlink($file);
+        rmdir($checkdir);
+    }
     $backup=$dir.'/before.json';
     galleryAssert($invoke('save',$backup,$before)===$encode($before)."\n" && (fileperms($backup)&0777)===0600);
 } finally {
