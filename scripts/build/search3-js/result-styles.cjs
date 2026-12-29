@@ -14,7 +14,7 @@ function inline(source){
 function ranges(base,full){
  // Offsets and slices both use JS strings. Short matches cost more than
  // leaving the declarations to gzip. Bound the work on repetitive input.
- const width=96,lookup=new Map(),parts=[];
+ const width=84,lookup=new Map(),parts=[];
  for(let i=0;i<=base.length-width;i++){
   const key=base.slice(i,i+width);
   if(!lookup.has(key))lookup.set(key,i);

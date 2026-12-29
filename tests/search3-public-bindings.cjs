@@ -21,6 +21,36 @@ function box(settings=config(),pathname=settings.publicBase,query=''){
  const load=file=>vm.runInContext(read(file),context,{filename:file});
  load('visual-search/public-config-v1.js');return {context,calls,events,load};
 }
+// The real document receives exact versions from the live renderer. A
+// pointer over the page, a star or an immediate submit must not start hints.
+function landingHints(){
+ const urls=['/visual-search/styles.css?v=0123456789ab','/visual-search/public-data-v1.js?v=abcd01234567'];
+ function simulate({connection={},value=urls.join(' '),home=true}={}){
+  const h=home?box({...config(),entry:'home'},'/'):box(),w=h.context,d=w.document;
+  const hints=[],button={},form={querySelector:()=>button};let handler;
+  d.getElementById=id=>id==='search-form'?form:null;
+  form.addEventListener=(type,fn,capture)=>{assert.equal(type,'click');assert(capture);handler=fn;};
+  form.removeEventListener=(type,fn)=>{assert.equal(fn,handler);handler=null;};
+  d.createElement=name=>{assert.equal(name,'link');return {};};
+  d.head={append:node=>hints.push(node)};
+  d.currentScript.dataset.search3ResultHints=value;w.navigator={connection};
+  h.load('visual-search/public-bootstrap-v1.js');
+  const click=(picker,trusted)=>handler?.({isTrusted:trusted,target:{closest:selector=>{
+   assert.equal(selector,'button.search-field:enabled,button.quick-field:enabled');return picker;
+  }}});
+  click(true,false);click(false,true);assert.deepEqual(hints,[]);
+  click(true,true);click(true,true);
+  assert.deepEqual(h.calls,[],'no catalogue or supplier requests');
+  return hints;
+ }
+ assert.deepEqual(simulate(),urls.map((href,i)=>({rel:'prefetch',as:i?'script':'style',fetchPriority:'low',href})));
+ for(const connection of [{saveData:true},...['slow-2g','2g','3g'].map(effectiveType=>({effectiveType}))])
+  assert.deepEqual(simulate({connection}),[]);
+ assert.deepEqual(simulate({home:false}),[]);
+ assert.deepEqual(simulate({value:'https://invalid.example'+urls.join(' ')}),[]);
+ assert.deepEqual(simulate({value:urls[0]}),[]);
+}
+landingHints();
 function catalogBox(query,{home=false,mealPlans=false,live=false,emptyEntry=false,earlyStart=false}={}){
  const settings=home?{...config(),entry:'home'}:config();
  const h=box(settings,home?'/':'/poisk-turov/',query),w=h.context;

@@ -60,7 +60,7 @@ const excludedHomeClasses = new Set([
   'calendar-card', 'calendar-heading', 'calendar-bar', 'calendar-caption',
   'price-strip', 'date-price', 'quick-chips', 'breadcrumb',
   'calendar-single-day', 'calendar-expanded', 'calendar-result-notes', 'calendar-foot',
-  'result-date-heading', 'result-calendar-disclosure', 'result-calendar-context',
+  'result-dates', 'result-date-heading', 'result-calendar-disclosure', 'result-calendar-context',
   'result-calendar-single-action', 'result-calendar-single-price', 'result-calendar-single-summary',
   'current-card-selection', 'summary-flight-details', 'summary-flight-times',
   'chosen-stay', 'chosen-trip', 'selection-steps', 'handoff-status', 'handoff-state-actions',

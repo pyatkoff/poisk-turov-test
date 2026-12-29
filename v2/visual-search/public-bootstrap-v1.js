@@ -3,17 +3,29 @@
 (function(root){
  const cfg=root.V2_CONFIG||{},selected=!!root.AnyTourPublicConfigV1;
  const script=root.document?.currentScript,handoffAssets=script?.dataset?.search3HandoffPrefetch;
- if(handoffAssets&&root.AnyTourPublicConfigV1?.valid===true&&cfg.search3FormOnly===true
-     &&root.navigator?.connection?.saveData!==true){
+ const hints=script?.dataset?.search3ResultHints;
+ const network=root.navigator?.connection;
+ if((handoffAssets||hints)&&root.AnyTourPublicConfigV1?.valid===true&&cfg.search3FormOnly===true&&!network?.saveData){
   const form=root.document.getElementById('search-form'),button=form?.querySelector('.search-submit');
-  if(button){
-   const pending=new Set(handoffAssets.split(' '));
-   const prefetch=href=>{
-    if(!pending.delete(href))return;
-    const hint=root.document.createElement('link');
-    hint.rel='prefetch';hint.as='script';hint.fetchPriority='low';hint.href=href;
-    root.document.head.append(hint);
-   };
+  const pending=new Set((hints||handoffAssets).split(' '));
+  function prefetch(href){
+   if(!pending.delete(href))return;
+   const node=root.document.createElement('link');
+   node.rel='prefetch';node.as=href.includes('.css?')?'style':'script';
+   node.fetchPriority='low';node.href=href;
+   root.document.head.append(node);
+  }
+  // Home and results are separate documents. Only warm static resources
+  // on a real picker interaction, never on a visit, a star or a submit.
+  if(button&&hints&&cfg.search3PublicEntry==='live'&&root.AnyTourPublicConfigV1.entry==='home'
+     &&/^\/visual-search\/styles\.css\?v=[a-f0-9]{12} \/visual-search\/public-data-v1\.js\?v=[a-f0-9]{12}$/.test(hints)){
+   form.addEventListener('click',function warm(event){
+    if(!event.isTrusted||!event.target.closest?.('button.search-field:enabled,button.quick-field:enabled'))return;
+    form.removeEventListener('click',warm,true);
+    if(network?.saveData||['slow-2g','2g','3g'].includes(network?.effectiveType))return;
+    for(const href of pending)prefetch(href);
+   },true);
+  }else if(button&&handoffAssets&&!hints){
    const filter=[...pending].find(href=>/\/filter-panel-v1\.js\?v=[0-9a-f]{12}$/.test(href));
    const app=script.nextElementSibling;
    // The filter panel blocks results. Start its hint once app.js has loaded.
