@@ -205,7 +205,7 @@ def policy(command=None):
     return command
 
 
-def admission(api_get, event, token, env, repo, issue, prefix, command=None):
+def admission(api_get, event, token, env, repo, issue, prefix, command=None, *, archive_issue=None):
     command = policy(command)
     need(event.get('action') == 'created' and event.get('repository', {}).get('full_name') == repo
          and env.get('GITHUB_EVENT_NAME') == 'issue_comment'
@@ -257,18 +257,21 @@ def admission(api_get, event, token, env, repo, issue, prefix, command=None):
                  and item.get('name')=='int-server-executor-'+str(run_id)+'-1'
                  and item.get('workflow_run',{}).get('id')==run_id
                  and item['workflow_run'].get('head_sha')==control,'capture_complete_prior_artifact')
-    matched = []
-    for page in range(1, 31):
-        comments = api_get(f'/issues/{issue}/comments?per_page=100&page={page}', token)
-        need(isinstance(comments, list), 'passive_readiness_comments')
-        for item in comments:
-            body = item.get('body', '')
-            if body.startswith(prefix) and command['mode'] in body[len(prefix):].split()[1:2]:
-                matched.append(item.get('id'))
-        if len(comments) < 100:
-            need(matched == [event['comment']['id']], 'passive_readiness_no_replay')
-            return
-    raise ValueError('passive_readiness_history_incomplete')
+    matched = set()
+    journals = (issue,) if archive_issue is None else (issue, archive_issue)
+    for journal in journals:
+        for page in range(1, 31):
+            comments = api_get(f'/issues/{journal}/comments?per_page=100&page={page}', token)
+            need(isinstance(comments, list), 'passive_readiness_comments')
+            for item in comments:
+                body = item.get('body', '')
+                if body.startswith(prefix) and command['mode'] in body[len(prefix):].split()[1:2]:
+                    matched.add(item.get('id'))
+            if len(comments) < 100:
+                break
+        else:
+            raise ValueError('passive_readiness_history_incomplete')
+    need(matched == {event['comment']['id']}, 'passive_readiness_no_replay')
 
 
 def bundle_source(source_root, command=None):

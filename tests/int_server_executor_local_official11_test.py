@@ -116,7 +116,7 @@ class CarrierContract(unittest.TestCase):
     def test_fresh_owner_main_release_and_old_parser_preserved(self):
         m, c = self.module, self.core
         body = self.command_text()
-        event = {'issue': {'number': 4709}, 'comment': {'id': 101, 'body': body,
+        event = {'issue': {'number': 5364}, 'comment': {'id': 101, 'body': body,
                  'user': {'id': 226193297}, 'author_association': 'OWNER'}}
         calls = []
         def api(path, token):
