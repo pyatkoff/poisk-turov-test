@@ -556,13 +556,15 @@ class BootstrapScopeTest(unittest.TestCase):
         normalized=re.sub(rb'(?m)^( +(?:slot=|const SLOT = ))[0-9]{10}(;?)$',rb'\1<slot>\2',normalized)
         normalized=re.sub(rb"(github\.event\.before == )'[0-9a-f]{40}'",rb"\1'<parent>'",normalized)
         digest=hashlib.sha256(normalized).hexdigest()
-        self.assertEqual(digest,'185b3a2df48091294003b780ae373273a363761b77f1863d5bcf4ac81391a9fe')
+        self.assertEqual(digest,'60ae7e62becf0d73957fc25778259549a24add2fa736f487f125654b2952cb25')
         receptor=(ROOT/'.github/workflows/collect-anytour-tours.yml').read_text()
         self.assertIn("'"+digest+"'",receptor)
+        self.assertIn("'185b3a2df48091294003b780ae373273a363761b77f1863d5bcf4ac81391a9fe'",receptor)
         self.assertIn("'ca283a54fd3406d7d3acda2b6c53999d06141e0681925ea9b23a049a73fa3951'",receptor)
         reader_digest=hashlib.sha256(observer).hexdigest()
-        self.assertEqual(reader_digest,'b0f74fd829c1b3358e53f401574f8ba03ef979bc3bae88f8b82fc2b9c26f5842')
+        self.assertEqual(reader_digest,'d40ced3debee1d0c59beb24b197411a3eef00c60d8672aa48522b9037a0a686b')
         self.assertIn('"$reader" = '+reader_digest,receptor)
+        self.assertIn('"$reader" = b0f74fd829c1b3358e53f401574f8ba03ef979bc3bae88f8b82fc2b9c26f5842',receptor)
         self.assertIn('"$reader" = 145559d384a427a2143b729703582a65805661c978e48e791b57a731995b4fb6',receptor)
 
 
@@ -599,6 +601,14 @@ class BootstrapScopeTest(unittest.TestCase):
         for path in ('scripts/deploy/price_ready_relay.py', 'scripts/deploy/native_ready_writer.py'):
             with self.subTest(path=path), self.assertRaises(scope.ScopeError):
                 scope.choose_scope('push', sorted(release - {path}))
+
+    def test_publisher_route_transition_rejects_mixed_or_deleted_files(self):
+        paths = sorted(scope.SCOPED_PUBLISHER_PIN_RELEASE)
+        for extra in ('v2/data/top500-daily-collector-v1.php', 'v2/data/schema-v1.sql'):
+            with self.subTest(path=extra), self.assertRaises(scope.ScopeError):
+                scope.choose_scope('push', paths + [extra])
+        with self.assertRaises(scope.ScopeError):
+            scope.choose_scope('push', paths, ['scripts/deploy/price_publication.sh'])
 
     def test_compact_activation_requires_atomic_install(self):
         paths=sorted(scope.SCOPED_PUBLISHER_PIN_RELEASE)
