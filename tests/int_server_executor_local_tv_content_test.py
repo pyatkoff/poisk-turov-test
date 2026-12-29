@@ -847,5 +847,38 @@ class AnaneaIdentity(unittest.TestCase):
             bad['ananea_sha256']=hashlib.sha256(v.encoded(bad['ananea'])).hexdigest()
             self.assertFalse(v.completed(v.COMMAND,bad,self.control))
 
+    @unittest.skipUnless(os.environ.get('LOCAL_TV_SCHEMA_TEST_DSN'),'native MySQL required')
+    def test_ananea_link_single_insert_isolated_profiles_and_unknown_outcomes(self):
+        import hashlib
+        # CI exercises the original LOCAL schema checkout. Also run the same fixture
+        # against the protected release reader whenever that checkout is supplied.
+        sources = [SOURCE]
+        release = os.environ.get('LOCAL_ANANEA_SOURCE_ROOT')
+        if release:
+            reviewed = Path(release).resolve(strict=True)
+            self.assertEqual(hashlib.sha256((reviewed/'v2/data/local-tv-catalog-v1.php').read_bytes()).hexdigest(),
+                             '13e5be2bc1e4cedace0717cbefe2dcf4c507a7583e6c7bd733e1f1bccfba9b92')
+            if reviewed != SOURCE.resolve():
+                sources.append(reviewed)
+        for source in sources:
+            with self.subTest(source=source.name):
+                run = subprocess.run(['php','-d','allow_url_fopen=0','-d','disable_functions=curl_exec,curl_multi_exec',
+                                      str(ROOT/'tests/anytour_ananea_link_test.php'),str(source.resolve(strict=True))],
+                                     text=True,capture_output=True,timeout=60)
+                self.assertEqual((run.returncode,run.stderr),(0,''),run.stderr)
+                self.assertEqual(run.stdout,'ANANEA_LINK_OK one_link=1 profiles_unchanged=1 provider_writes=0 '
+                                            'replay_rejected=1 unknown=2\n')
+
+
+def load_tests(loader, tests, pattern):
+    # The existing contract job executes this file directly, without discovery.
+    path = Path(__file__).with_name('int_server_executor_local_ananea_link_test.py')
+    spec = importlib.util.spec_from_file_location('ananea_link_regressions',path)
+    assert spec is not None and spec.loader is not None
+    suite = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(suite)
+    tests.addTests(loader.loadTestsFromModule(suite))
+    return tests
+
 
 if __name__=='__main__':unittest.main()
