@@ -583,14 +583,14 @@ class BootstrapScopeTest(unittest.TestCase):
         normalized=re.sub(rb'(?m)^( +(?:slot=|const SLOT = ))[0-9]{10}(;?)$',rb'\1<slot>\2',normalized)
         normalized=re.sub(rb"(github\.event\.before == )'[0-9a-f]{40}'",rb"\1'<parent>'",normalized)
         digest=hashlib.sha256(normalized).hexdigest()
-        self.assertEqual(digest,'09961b271addc221b69bdaf7373f74f33760b41d7a49c47f47c9bc2d6b15bcba')
+        self.assertEqual(digest,'a6dac8416c05c7433890ab5c6d2330dcdab13c5aa7311e0b9bf4eed8451012e1')
         receptor=(ROOT/'.github/workflows/collect-anytour-tours.yml').read_text()
         self.assertIn("'"+digest+"'",receptor)
         self.assertIn("'60ae7e62becf0d73957fc25778259549a24add2fa736f487f125654b2952cb25'",receptor)
         self.assertIn("'185b3a2df48091294003b780ae373273a363761b77f1863d5bcf4ac81391a9fe'",receptor)
         self.assertIn("'ca283a54fd3406d7d3acda2b6c53999d06141e0681925ea9b23a049a73fa3951'",receptor)
         reader_digest=hashlib.sha256(observer).hexdigest()
-        self.assertEqual(reader_digest,'395e6b40cc175e911721ed6d226b4b0946b399e8f83c07fd14630a0320115805')
+        self.assertEqual(reader_digest,'b0aed40e6d02b8754f4b0aaff39efe864e2ad1ae175a5d6c35b41f3420cd8d6b')
         self.assertIn('"$reader" = '+reader_digest,receptor)
         self.assertIn('"$reader" = d40ced3debee1d0c59beb24b197411a3eef00c60d8672aa48522b9037a0a686b',receptor)
         self.assertIn('"$reader" = b0f74fd829c1b3358e53f401574f8ba03ef979bc3bae88f8b82fc2b9c26f5842',receptor)
@@ -602,6 +602,27 @@ class BootstrapScopeTest(unittest.TestCase):
                 scope.choose_scope('push',mixed)
         with self.assertRaises(scope.ScopeError):
             scope.choose_scope('push',changed,['v2/data/top500-daily-collector-v1.php'])
+
+    def test_preexpiry_lead90_scope(self):
+        paths=sorted(scope.PREEXPIRY_LEAD90_RELEASE)
+        self.assertEqual(len(paths),10)
+        self.assertEqual(scope.choose_scope('push',paths)['reason'],'preexpiry_lead90_requires_exact_reviewed_install')
+        receptor=(ROOT/'.github/workflows/collect-anytour-tours.yml').read_text()
+        self.assertIn('"$reader" = d40ced3debee1d0c59beb24b197411a3eef00c60d8672aa48522b9037a0a686b',receptor)
+        self.assertIn("'60ae7e62becf0d73957fc25778259549a24add2fa736f487f125654b2952cb25'",receptor)
+        # Every incomplete source/installer-bearing package is refused or remains validate-only, never auto-installs.
+        for mask in range(1,(1<<len(paths))-1):
+            selection=[p for index,p in enumerate(paths) if mask & (1<<index)]
+            if not ('v2/data/top500-daily-collector-v1.php' in selection or 'scripts/deploy/switch_price_preexpiry_lead90.php' in selection):
+                continue
+            try:
+                outcome=scope.choose_scope('push',selection)
+            except scope.ScopeError:
+                continue
+            self.assertEqual(outcome['mode'],'validate-only',selection)
+        for extra in ('v2/data/schema-v1.sql','v2/data/db-v1.php','scripts/deploy/switch_price_preexpiry_single_fallback.php'):
+            with self.assertRaises(scope.ScopeError):scope.choose_scope('push',paths+[extra])
+        with self.assertRaises(scope.ScopeError):scope.choose_scope('push',paths,['v2/data/top500-daily-collector-v1.php'])
 
     def test_owner_exclusion47_exact_scope(self):
         paths=sorted(scope.OWNER_EXCLUSION47_RELEASE)
