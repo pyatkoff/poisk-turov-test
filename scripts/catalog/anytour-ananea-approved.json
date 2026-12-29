@@ -1,0 +1,47 @@
+{
+  "targets": [
+    {
+      "anytourHotelId": 7300,
+      "localHotelId": 151010,
+      "fields": [
+        "images",
+        "primaryImage"
+      ],
+      "coverReview": {
+        "beforeSha256": "7284efd81ea94d7f4385ac192b2ecd4582be4e9b6412c69d332feeb03bfca5e4",
+        "savedSha256": "b66e5d78c7b38efe0095f0ce1a35644c9f34d837a38020a82e10b425800c5f70",
+        "photoSha256": "3666a243be733e408e7bb5ca6768504209ec42dc93c78d89057986abc4467092",
+        "replaceRegional": false,
+        "nativeGallery": {
+          "rawSha256": "43b94b22ac84bc77450eec2920ca3b400a9bad553c0136e209f8aa77b9d00575",
+          "observedAt": 1798562452,
+          "images": [
+            {
+              "url": "https://static.tourvisor.ru/hotel_pics/verybig/1/151010-56520834.jpg",
+              "sha256": "3666a243be733e408e7bb5ca6768504209ec42dc93c78d89057986abc4467092"
+            },
+            {
+              "url": "https://static.tourvisor.ru/hotel_pics/verybig/1/151010-56520200.jpg",
+              "sha256": "f851b2f61027e524cfc60d7ce106051a6e4902602aac37cf08f8c7c5f8890518"
+            },
+            {
+              "url": "https://static.tourvisor.ru/hotel_pics/verybig/1/151010-56520201.jpg",
+              "sha256": "ec5711bc3e6dd4946ffd335e239ad925cbfe12b74550139f7ce9dbb4afa6076f"
+            },
+            {
+              "url": "https://static.tourvisor.ru/hotel_pics/verybig/1/151010-56520307.jpg",
+              "sha256": "4d8b6a30d43407a84eb615fbb7f2de9620c33b4b7cd6f753f27a470c4ef26687"
+            },
+            {
+              "url": "https://static.tourvisor.ru/hotel_pics/verybig/1/151010-56520306.jpg",
+              "sha256": "4c4425851ec0534bd6444cc0e2c2623c294baf38b39f0d58ea4672337a7e76bc"
+            }
+          ],
+          "sourceKind": "linked_local_tv_v1",
+          "receiptSha256": "ca8d53ee95dc675a9dc88c540a0985e3a7f80a3894a9503c428ebda5de6407bd",
+          "historySha256": "68dfb88d3c766d323a2549c87a506786fab4e35d36a15de58b82da7b2e065333"
+        }
+      }
+    }
+  ]
+}

@@ -11,6 +11,7 @@ define('MATCH_PROVIDER_EVIDENCE_EXPORT_LIBRARY_ONLY', true);
 require_once $argv[1].'/scripts/diagnostics/hotel_match_provider_evidence_current_export_v1.php';
 require_once $argv[1].'/v2/data/anytour-provider-identity-bridge-v1.php';
 require_once $argv[1].'/v2/data/local-tv-catalog-v1.php';
+require_once $argv[1].'/v2/data/anytour-canonical-catalog-v1.php';
 require_once __DIR__.'/../app/integrations/anex-search-mapping-registry.php';
 require_once __DIR__.'/../scripts/catalog/anytour_ananea_identity_read.php';
 require_once __DIR__.'/../scripts/catalog/anytour_ananea_link.php';
@@ -102,7 +103,8 @@ try {
     $geo = ['latitude'=>27.2567326, 'longitude'=>33.8318095];
     $retainedBytes = json_encode(['id'=>151010,'name'=>$name,'country'=>['id'=>1],
         'region'=>['id'=>5],'common'=>$geo], JSON_THROW_ON_ERROR);
-    $profile = json_encode(['name'=>$name,'coordinates'=>$geo,'primaryImage'=>null,'images'=>[]], JSON_THROW_ON_ERROR);
+    $import = ['id'=>151010,'name'=>$name,'coordinates'=>$geo,'primaryImage'=>null,'images'=>[]];
+    $profile = AnyTourCanonicalCatalog::json(AnyTourCanonicalCatalog::initialProfile($import));
     $db->prepare("INSERT INTO catalog_hotels VALUES (151010,1,?,1,5),(303030,1,'control',1,5)")->execute([$name]);
     $db->prepare("INSERT INTO anytour_hotels VALUES (7300,1,1,?,?),(7301,1,1,'{}',SHA2('{}',256))")
         ->execute([$profile, hash('sha256',$profile)]);
@@ -113,7 +115,7 @@ try {
     $insert = $db->prepare('INSERT INTO anytour_hotel_sources
         (namespace,external_key,anytour_hotel_id,acquired_via,source_json,source_sha256,first_seen_at,last_seen_at)
         VALUES(?,?,?,?,?,?,UTC_TIMESTAMP(),UTC_TIMESTAMP())');
-    $seed = json_encode(['id'=>151010,'name'=>$name], JSON_THROW_ON_ERROR);
+    $seed = AnyTourCanonicalCatalog::json($import);
     $insert->execute(['legacy_catalog','151010',7300,'saved_catalog',$seed,hash('sha256',$seed)]);
     $alias = json_encode(['schema_version'=>1,'accepted_local_hotel_id'=>151010,'canonical_hotel_id'=>7300,
         'derived_from_namespace'=>'legacy_catalog','derived_from_source_sha256'=>hash('sha256',$seed)], JSON_THROW_ON_ERROR);
@@ -153,6 +155,15 @@ try {
     $db->exec("UPDATE anytour_hotels SET revision=2 WHERE id=7300");
     $reject('Revision drift');
     $db->exec("UPDATE anytour_hotels SET revision=1 WHERE id=7300");
+    // All hashes can be internally consistent while a manual rev1 field differs from the original seed.
+    $edit=AnyTourCanonicalCatalog::json(AnyTourCanonicalCatalog::initialProfile($import)+['address'=>'manual']);
+    $change=$db->prepare('UPDATE anytour_hotels SET profile_json=?,profile_sha256=? WHERE id=7300');
+    $change->execute([$edit,hash('sha256',$edit)]);
+    $forged=array_replace($pins,['registry'=>AnyTourAnaneaIdentityRead::fingerprint(AnyTourAnaneaIdentityRead::read($db))]);
+    $copy=linkRows($db);
+    linkCheck(fixtureLink($db,$retainedBytes,$forged)['status']==='rejected_before_write'
+        && $copy===linkRows($db),'Original import mismatch');
+    $change->execute([$profile,hash('sha256',$profile)]);
     $db->exec("UPDATE local_tv_hotels SET manual_json='{\"description\":\"editor\"}' WHERE id=151010");
     $reject('Manual edit');
     $db->exec("UPDATE local_tv_hotels SET manual_json='{}' WHERE id=151010");
