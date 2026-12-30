@@ -35,7 +35,11 @@ function syntax(node,rename=false,context=''){
 // Keep the full controller, deferred modules and diagnostic names unchanged.
 const formCallbacks=['syncDestinationViewport','rememberUIRoute','normalizeSearch',
  'hotelCountText','countMatchingHotels','paintGeneratedRoots','appendGeneratedRoots',
- 'compareMealLabels','currentFilterBudgetEdit','showFilterBudgetValidity','readBudgetFields','budgetLabel'];
+ 'compareMealLabels','currentFilterBudgetEdit','showFilterBudgetValidity','readBudgetFields','budgetLabel',
+ // Calendar mapping, scrolling and private helpers passed positionally
+ // to the result factory. No property or factory argument is renamed.
+ 'monthFrame','scheduleHotelNavigation','operatorLabel','recoveredCover',
+ 'hotelOffers','matchingHotelPlan','countFacetOptions'];
 // Only direct-call-only declarations inside one private, anonymous IIFE
 // may lose their diagnostic name. Any escape/inspection/shadow or dynamic
 // lookup keeps the name; the default compiler still retains every name.
@@ -199,7 +203,7 @@ function formLoaderHints(code){
 // the markup or the set of icons injected by PHP changes.
 function homeIcons(code,html,php){
  const iconLines=php.split('\n').filter(line=>line.includes('data-icon')).map(line=>line.trim());
- if(hash(code)!=='fddd05a9a83aa67041dd7250d13d1ff8605be4a5dc30f6e3fe52427cf50f7fdd'
+ if(hash(code)!=='13600dd78559b7ce952955a60e91bffe0a34f407c00cdb5b720fc79382cb6a38'
     ||hash(html)!=='96091fb0fed9e6c097fb4f91855e840249b91461e7a4eb791b7efed6111cc996'
     ||hash(iconLines.join('\n'))!=='7ba05a83589d3c8a186e49132a219c9d976cbd25946b69f74c8e3cf005713aa8')return code;
  const start=code.indexOf('{',code.indexOf('const paths ='));
@@ -344,7 +348,11 @@ async function projectedAPI(code,{namespace,names,extra='',scope,hashes,privateN
   }else input=input.replace(refresh,'root.Search3CanonicalProfilesV1.create(() => {},rememberPhotos)');
  }
  const result=await terser.minify(input,{
-  compress:{defaults:false,unused:true,join_vars:true,sequences:true,if_return:true,passes:3,side_effects:true},
+  // The navigation-only adapter never owns results. Use the same safe
+  // expression passes as publicData, preserving arity and observable reads.
+  compress:{defaults:false,unused:true,join_vars:true,sequences:true,if_return:true,passes:3,side_effects:true,
+   ...(scope==='home'&&form?{evaluate:true,conditionals:true,booleans:true,dead_code:true,
+    collapse_vars:true,reduce_vars:true,keep_fargs:true,keep_fnames:true,pure_getters:false}:{})},
   mangle:{toplevel:false,eval:false,properties:false},keep_fnames:retainedNames(privateNames),keep_classnames:true,
   format:{comments:/^!|@(?:license|preserve|cc_on)|copyright|source(?:mapping)?url/i,quote_style:3,keep_numbers:true}
  });

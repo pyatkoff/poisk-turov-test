@@ -223,6 +223,20 @@ assert.equal(compactFormDeclarations(full), full);
 assert(require('node:zlib').gzipSync(full).length < require('node:zlib').gzipSync(printed).length,
   'eliminating overridden declarations must save bytes over exact printing');
 assert.equal(compactHomeCSS(full), full);
+// The only select is a hidden direct child, outside the button pickers.
+// Re-audit the base projection if their markup or style owner changes.
+const form = visualText('index.html').match(/<form id="search-form"[\s\S]*?<\/form>/)[0];
+assert.match(form, /^<form[^>]*>\s*<select id="origin"[^>]* hidden\b/);
+assert.equal((form.match(/<(?:select|label)\b/gi) || []).length, 1);
+assert.equal((form.match(/class="field-control"/g) || []).length, 5);
+assert.match(form, /class="search-secondary"[\s\S]*?<button[^>]*id="quick-meal"[\s\S]*?<button[^>]*id="quick-budget"/);
+const legacyPickers = ['.field-control select', '.search-secondary label', '.search-secondary select', '.search-secondary select option'];
+const native = rules(legacyPickers);
+const active = rules(['.field-control', '.search-secondary .quick-field', '.search-secondary select+button',
+  '.field-control select:focus', '.meal-option label', '.budget-dialog select', '#origin']);
+assert.equal(compactHomeCSS(tag(full) + native + active), tag(full) + active);
+assert.equal(compactHomeCSS(tag('mobile') + native + active), tag('mobile') + native + active);
+assert.equal(compactHomeCSS(tag(full) + '.field-control select,.quick-field{color:red}'), tag(full) + '.quick-field{color:red}');
 // Some classes and ids are assembled at runtime. Keep those selectors and
 // the active offer controls even when the comparison UI is absent.
 for (const selector of ['.hotel-detail-photos.photo-count-1', '.hotel-detail-photos.photo-count-2',
@@ -241,12 +255,15 @@ if (process.argv[2]) {
   const visual = path.join(path.resolve(process.argv[2]), 'visual-search');
   const served = fs.readFileSync(path.join(visual, 'home-form-v1.css'), 'utf8');
   assert.equal(fs.readFileSync(path.join(visual, 'styles.css'), 'utf8'), full);
+  for (const selector of legacyPickers)
+    assert(full.includes(selector + '{') && !served.includes(selector + '{'), selector + ' belongs to the full sheet');
   for (const selector of [...resultOnly.slice(1), '.cards{', '#mobile-count{', ':is(#result-calendar-compact-note,#result-calendar-compact-day)',
     '@keyframes verification-spin']) {
     assert(full.includes(selector) && !served.includes(selector), selector + ' belongs to the result sheet');
   }
   for (const file of ['home-form-v1.js', 'search-form-v1.js', 'entry-app-v1.js']) {
     const bundle = fs.readFileSync(path.join(visual, file), 'utf8');
+    assert(!/field-control|search-secondary/.test(bundle), file + ': review generated picker controls');
     for (const name of ['class="range"', 'best-tour-meta', 'search-status-compact', 'starting-price', 'verification-spin'])
       assert(!bundle.includes(name), file + ': review result-only CSS for ' + name);
   }

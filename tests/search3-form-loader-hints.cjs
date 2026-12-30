@@ -32,14 +32,17 @@ const {homeForm,homeIcons}=require('../scripts/build/search3-js/visual-entry.cjs
  assert.match(page,/function showModal\([^)]*\)\{hydrate\('#modal \[data-icon\]'\);/);
  assert(!page.includes('budget-recovery'));
  const field={setAttribute(k,v){this[k]=v}};
- const ctx={catalogReady:false,catalogError:'',publicUrlFailure:null,destinationIds:()=>[],currentDraftDestination:()=>({}),
+ const ctx={catalogReady:false,catalogError:'',publicUrlFailure:null,currentDraftDestination(){throw Error("unexpected second draft read")},
   $:key=>key==='#country'?field:null,document:{createElement(){throw Error('error region needed')}}};
  const error=page.slice(page.indexOf('function renderCatalogError('),page.indexOf('const normalizeSearch='));
  vm.runInNewContext(error,ctx);
- ctx.renderCatalogError(false);assert.equal(field['aria-busy'],'true');
- ctx.catalogReady=true;ctx.renderCatalogError(false);assert.equal(field['aria-busy'],'false');
- assert.throws(()=>ctx.renderCatalogError(true),/error region needed/);
- ctx.catalogError='failed';assert.throws(()=>ctx.renderCatalogError(false),/error region needed/);
+ ctx.renderCatalogError(false,[]);assert.equal(field['aria-busy'],'true');
+ ctx.catalogReady=true;ctx.renderCatalogError(false,[]);assert.equal(field['aria-busy'],'false');
+ assert.throws(()=>ctx.renderCatalogError(true,[]),/error region needed/);
+ assert.throws(()=>ctx.renderCatalogError(false,[123]),/error region needed/);
+ assert.throws(()=>landingForm(app+'\nrenderCatalogError(true);'),/catalog error callers/);
+ assert.throws(()=>landingForm(app.replace('let formatter;', 'let formatter=sideEffect();')),/review lazy formatters/);
+ ctx.catalogError='failed';assert.throws(()=>ctx.renderCatalogError(false,[]),/error region needed/);
 }
 // The landing route can open another picker over a destination or guest
 // picker. Its Back button must retain the original form snapshot and focus.
