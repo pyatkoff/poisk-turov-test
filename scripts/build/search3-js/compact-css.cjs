@@ -93,7 +93,9 @@ const excludedHomeClasses = new Set([
   // these and the closed disclosure from its pinned initial stylesheet.
   'skip', 'brand', 'brand-logo', 'nav-btn', 'private-badge', 'status-dot', 'footer', 'footer-brand',
   'footer-inner', 'prototype-lab', 'prototype-tools', 'demo-disclaimer', 'demo-note', 'demo-tag',
-  'preview-disclosure', 'search-demo-label'
+  // Only the applied result summary uses this plane badge. The waiting
+  // sheet hides it until the complete result styles are restored.
+  'summary-icon', 'preview-disclosure', 'search-demo-label'
 ]);
 
 // Match complex selectors as a whole. Siblings may target a different
@@ -114,6 +116,12 @@ function compactHomeCSS(code) {
     // Test only immediate nodes, never arguments of :not(), :is() or :has().
     // A following sibling may be a different component, so keep its rule.
     const nodes = selector.children.toArray();
+    // These exact selectors require results or a messenger contact panel.
+    // Preserve other :has() arguments and every mixed form selector.
+    if (selector.children.first?.name === 'body' || nodes[0]?.type === 'AttributeSelector') {
+      const key = css.generate(selector);
+      if (key === 'body:has(.compare-tray:not([hidden])) .toast' || key === '[data-messenger-phone-submit][hidden]') return true;
+    }
     if (nodes.some(n => n.type === 'Combinator' && ![' ', '>'].includes(n.name))
         || (nodes.length === 1 && nodes[0].type === 'PseudoClassSelector' && nodes[0].name === 'is'))
       return excludedHomeSelectors.has(css.generate(selector));

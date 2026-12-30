@@ -15,7 +15,7 @@ const {homeForm,homeIcons}=require('../scripts/build/search3-js/visual-entry.cjs
  assert.doesNotMatch(page,/case 'budget-adjust-max':/);
  assert.match(page,/case 'apply-budget':/);
  const setup=page.slice(page.indexOf('const hydrate ='),page.indexOf('const esc ='))+
-  page.slice(page.indexOf("hydrate(homeFormOnly?'#modal [data-icon]'"),page.indexOf('if(!window.AnyTourPublicBootstrapV1?.selected)restoreURL(true)'));
+  page.slice(page.indexOf('const phoneIcons=matchMedia('),page.indexOf('if(!window.AnyTourPublicBootstrapV1?.selected)restoreURL(true)'));
  for(const homeFormOnly of [true,false])for(const mobile of [false,true])for(const modern of [false,true]){
   const writes=[],watch={matches:mobile};let widen;
   if(modern)watch.addEventListener=(type,fn,opts)=>{
@@ -25,11 +25,21 @@ const {homeForm,homeIcons}=require('../scripts/build/search3-js/visual-entry.cjs
    homeFormOnly,$$:key=>[{dataset:{icon:'x'},set outerHTML(value){writes.push([key,value]);}}],
    icon:name=>name,matchMedia:query=>{assert.equal(query,'(max-width:760px)');return watch;}
   });
-  assert.equal(writes.length,mobile&&modern?1:2);
+  assert.equal(writes.length,mobile&&modern?0:1);
   if(widen)widen();
-  const first=homeFormOnly?'#modal [data-icon]':'#modal [data-icon],#compact-search [data-icon]';
-  assert.deepEqual(writes,[[first,'x'],['#search-form [data-icon]','x']]);
+  assert.deepEqual(writes,[['#search-form [data-icon]','x']]);
  }
+ assert.match(page,/function showModal\([^)]*\)\{hydrate\('#modal \[data-icon\]'\);/);
+ assert(!page.includes('budget-recovery'));
+ const field={setAttribute(k,v){this[k]=v}};
+ const ctx={catalogReady:false,catalogError:'',publicUrlFailure:null,destinationIds:()=>[],currentDraftDestination:()=>({}),
+  $:key=>key==='#country'?field:null,document:{createElement(){throw Error('error region needed')}}};
+ const error=page.slice(page.indexOf('function renderCatalogError('),page.indexOf('const normalizeSearch='));
+ vm.runInNewContext(error,ctx);
+ ctx.renderCatalogError(false);assert.equal(field['aria-busy'],'true');
+ ctx.catalogReady=true;ctx.renderCatalogError(false);assert.equal(field['aria-busy'],'false');
+ assert.throws(()=>ctx.renderCatalogError(true),/error region needed/);
+ ctx.catalogError='failed';assert.throws(()=>ctx.renderCatalogError(false),/error region needed/);
 }
 // The landing route can open another picker over a destination or guest
 // picker. Its Back button must retain the original form snapshot and focus.
@@ -101,6 +111,14 @@ const expectedIcons=new Map();
  vm.runInNewContext(projected.slice(start,end),ctx);
  observed([{boundingClientRect:{bottom:114}}]);assert.equal(reads,0);assert.equal(scheduled,0);
  observed([{boundingClientRect:{bottom:88}}]);assert.equal(scheduled,1);
+ const painted=[];
+ ctx.hydrate=selector=>painted.push(selector);
+ ctx.document.body={classList:{toggle(){}}};
+ ctx.document.documentElement.style={setProperty(){},removeProperty(){}};
+ ctx.updateCompactSearch(true);assert.deepEqual(painted,[]);
+ search.getBoundingClientRect=()=>({bottom:80});
+ ctx.updateCompactSearch(true);assert.deepEqual(painted,['#compact-search [data-icon]']);
+
 }
 // The public entry and the home page use the same search-as-you-type
 // projection. Time spent rendering the pending state counts as typing time.
@@ -169,6 +187,13 @@ async function check(source,expected,pruned){
    assert.equal(code.includes(marker),name!=='home-form-v1',name+' result-only control '+marker);
   for(const [key,{svg,home}]of expectedIcons)
    assert.equal(code.includes(svg),home||name!=='home-form-v1',name+' icon '+key);
+  if(name==='entry-app-v1'||name==='home-form-v1'){
+   for(const helper of ['syncDestinationViewport','rememberUIRoute','hotelCountText','countMatchingHotels','paintGeneratedRoots'])
+    assert(!code.includes('function '+helper+'('),name+' callback '+helper);
+   assert(code.includes('#budget-error')&&code.includes('#budget-summary')&&code.includes('#meal-result-preview'));
+   for(const marker of ['#filter-budget-error','excludedOfferCount','budget-recovery'])
+    assert.equal(code.includes(marker),name==='entry-app-v1',name+' result controls '+marker);
+  }
   if(name==='home-form-v1'){
    const dialogs=[...code.matchAll(/\bshowModal\("([^"]+)"/g)].map(m=>m[1]);
    assert.deepEqual([...new Set(dialogs)].sort(),['budget','child-age','dates','departure','destination','destination-replace','guests','meals','nights']);
