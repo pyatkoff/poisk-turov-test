@@ -270,7 +270,13 @@ function updateURL(){
 const generatedRootBindings=new WeakMap();
 // Bind exact, freshly generated markup to each live root. One observer per
 // container invalidates only roots edited outside this painter.
-function parseGeneratedRoot(markup){const template=document.createElement('template');template.innerHTML=markup;return template.content.firstElementChild;}
+function parseGeneratedRoot(markup,target=document.createElement('template')){
+ // Strip a rejected variant only at insertion. Keep the comparison markup
+ // unchanged so an identical update preserves the existing image and focus.
+ const failed=generatedRootBindings.failedSets;
+ target.innerHTML=failed?markup.replace(/ srcset="(\/hotel-media-v1\/[^"]+)"/g,(attr,set)=>failed.has(window.devicePixelRatio+set)?'':attr):markup;
+ return target.content?.firstElementChild;
+}
 function paintGeneratedRoots(container,entries,sameScope=true,field='id'){
  let binding=generatedRootBindings.get(container);
  if(!binding){
@@ -280,7 +286,7 @@ function paintGeneratedRoots(container,entries,sameScope=true,field='id'){
   binding={markup,dirty,mark,observer};generatedRootBindings.set(container,binding);
  }else binding.mark(binding.observer.takeRecords());
  const {markup:known,dirty,observer}=binding;
- if(!sameScope||!container.childElementCount){container.innerHTML=entries.map(entry=>entry.markup).join('');[...container.children].forEach((node,index)=>known.set(node,entries[index]?.markup));observer.takeRecords();return;}
+ if(!sameScope||!container.childElementCount){parseGeneratedRoot(entries.map(entry=>entry.markup).join(''),container);[...container.children].forEach((node,index)=>known.set(node,entries[index]?.markup));observer.takeRecords();return;}
  const keyed=new Map();for(const node of container.children){const key=field==='id'?node.id:field==='day'?node.dataset.date:node.dataset[field];if(key&&!keyed.has(key))keyed.set(key,node);}
  let cursor=container.firstChild;
  for(const entry of entries){
@@ -475,8 +481,10 @@ function syncQuickCategories(pending){
 // Deep links and saved selections must finish restoration before accepting edits.
 const emptyInitialForm=window.AnyTourPublicConfigV1?.valid===true&&window.V2_CONFIG?.search3PublicEntry==='live'
  &&$('#search-form').hasAttribute('data-search3-empty')&&!location.search&&!location.hash&&!history.state;
-function updateSearchUI(){
- document.body.classList.toggle('form-visible',!$('#search-form').hidden);updateCompactSearch();const hydrationPending=!urlStateHydrated;
+function updateSearchUI(deferCompact=false){
+ document.body.classList.toggle('form-visible',!$('#search-form').hidden);
+ if(deferCompact)scheduleCompactSearch();else updateCompactSearch();
+ const hydrationPending=!urlStateHydrated;
  $('#search-form').setAttribute('aria-busy',String(hydrationPending&&!catalogError));
  $$('.intro [data-action="filters"],#search-form .field-button,#quick-stars button,#quick-meal,#quick-budget').forEach(control=>{
   const editable=emptyInitialForm&&!catalogError&&['guests','nights','dates','star','any-stars','budget'].includes(control.dataset.action);
@@ -1202,10 +1210,21 @@ function resultCalendarSnapshot(request,snapshot){
 }
 function loadResultCalendar(){
  if(!catalogReady||!state.hasSearched)return;
- const s=structuredClone(state.search),f=state.filters,filters=structuredClone(f);
- const key=JSON.stringify([s,filters]);if(resultCalendar.key===key)return;
+ const key=JSON.stringify([state.search,state.filters]);if(resultCalendar.key===key)return;
+ const s=structuredClone(state.search),filters=structuredClone(state.filters);
  resultCalendar.controller?.abort();const request={key,search:s,filters,hotels:[],observations:[],basePrices:[],remotePrices:[],observationPrices:[],phase:'loading',controller:new AbortController()};resultCalendar=request;
- const show=snapshot=>{if(resultCalendar!==request)return;resultCalendarSnapshot(request,snapshot);renderCalendarStrip(renderedResultItems,true);};
+ // Each update includes earlier rows. Only the latest snapshot can paint
+ // this frame, and the final reply supersedes any queued progress.
+ let pending;
+ const show=snapshot=>{
+  if(resultCalendar!==request)return;
+  if(!pending)requestAnimationFrame(()=>{
+   const latest=pending;pending=null;
+   if(resultCalendar!==request||request.phase!=='loading'||request.controller.signal.aborted)return;
+   resultCalendarSnapshot(request,latest);renderCalendarStrip(renderedResultItems,true);
+  });
+  pending=snapshot;
+ };
  const read=()=>data.calendarPrices(s,s.from,s.to,request.controller.signal,filters,show);
  const prices=needsResortCatalog({country:s.country,resorts:filters.resorts})?loadResorts(s.country).then(()=>resultCalendar===request?read():null):read();
  prices.then(snapshot=>{
@@ -2047,7 +2066,11 @@ function tryCardCover(image,photos){
 }
 // An image load or error is local UI state. Keep it across identical batches,
 // while preserving earlier edits from other owners for the normal repaint.
-function updateCardPhotoState(image,update){
+function updateCardPhotoState(image,update,rejected){
+ if(rejected){
+  const failed=generatedRootBindings.failedSets??=new Set();
+  if(failed.size<64)failed.add(window.devicePixelRatio+rejected);
+ }
  const binding=generatedRootBindings.get(image.closest('#cards'));
  if(!binding){update();return;}
  binding.mark(binding.observer.takeRecords());
@@ -5068,9 +5091,11 @@ function commitSearchDraft(){
  return {};
 }
 function focusSubmittedResults(){
+ // Share the pre-scroll measurement with the loading view and early batches.
+ scheduleCompactSearch();
  requestAnimationFrame(()=>{
   if(!$('#search-form').hidden)return;
-  updateCompactSearch();$('#results').scrollIntoView({behavior:'instant',block:'start'});$('#results').focus({preventScroll:true});
+  $('#results').scrollIntoView({behavior:'instant',block:'start'});$('#results').focus({preventScroll:true});
  });
 }
 function applyInventoryStatus(response,event){
@@ -5134,7 +5159,10 @@ const searchLifecycle=(window.AnyTourPublicBootstrapV1?.attachLifecycle||window.
   if(event?.type==='results'&&modalType==='gallery')renderGallery();
  },
  afterStart(response){
-  if(renderedSearchStatus?.response!==response){renderResults(data.live?mobileRunOptions(response):undefined);updateSearchUI();}
+  if(renderedSearchStatus?.response!==response){
+   const options=data.live?mobileRunOptions(response):undefined;
+   renderResults(options);updateSearchUI(options?.deferFilterPanel);
+  }
   window.AnyTourPublicAnalyticsV1?.start(response,{searchId:data.searchId,resultsCount:hotels.length});
  },
  afterFailure(error,response){renderResults();updateSearchUI();window.AnyTourPublicAnalyticsV1?.failure(error,response,{searchId:data.searchId,resultsCount:hotels.length});},
@@ -5696,7 +5724,7 @@ document.addEventListener('error',event=>{
   // Try the original once before normal cover recovery or a missing-photo label.
   const restore=()=>img.removeAttribute('srcset');
   // Picker images can fail before the lazy result module has mounted.
-  if(homeFormOnly||!img.closest('#cards'))restore();else updateCardPhotoState(img,restore);
+  if(homeFormOnly||!img.closest('#cards'))restore();else updateCardPhotoState(img,restore,img.srcset);
   event.stopPropagation();return;
  }
  if(img.classList.contains('destination-hotel-image')){img.hidden=true;return;}

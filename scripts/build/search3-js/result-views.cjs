@@ -33,6 +33,7 @@ const actions=[
  'renderMoreOfferGroup','renderOfferGroup','confirmTour',
  'calendarStripEntries','refreshSavedView','toggleFavorite',
  'resultInventory','setCardThumbState','setHotelProfilePhotoState','updateCardPhotoState',
+ 'syncDrawerViewport','syncPriceViewport',
  ...selectedHelpers
 ];
 
@@ -306,7 +307,26 @@ function offerFunctions(source){
  assert.equal(names.size,0,'missing offer formatters: '+[...names]);
  return source;
 }
+// The filter drawer and the two price footers can only be opened after
+// mounting results. Leave keyboard handling for the form in the entry and
+// keep the exact order of DOM reads and writes once the view is connected.
+function viewportProjection(code,home=false){
+ const start=code.indexOf('function syncDestinationViewport(){');
+ if(home&&start<0)return code;
+ const end=code.indexOf("window.visualViewport?.addEventListener('resize',syncDestinationViewport);",start);
+ const owner=code.slice(start,end);
+ if(start<0||end<=start||require('node:crypto').createHash('sha256').update(owner).digest('hex')!=='e5855f48f8ceef4416a2b480aed38e6636573f3de79f07f2482a989c99a31570')
+  throw Error('Review changed viewport owner before splitting result handlers');
+ const drawer=owner.indexOf(" const panel=$('#filter-panel'),drawerKeyboard=");
+ const shared=owner.indexOf(" m.classList.toggle('viewport-keyboard',!!keyboard);");
+ const price=owner.indexOf(' // When the fixed price consumes');
+ const focus=owner.indexOf(' if(m.open&&(v?.scale||1)<=1.01){');
+ const view=home?'':'function syncDrawerViewport(v){'+owner.slice(drawer,shared)+'}\nfunction syncPriceViewport(m){'+owner.slice(price,focus)+'}\n';
+ return code.slice(0,start)+owner.slice(0,drawer)+(home?'':' syncDrawerViewport(v);\n')+
+  owner.slice(shared,price)+(home?'':' syncPriceViewport(m);\n')+owner.slice(focus)+view+code.slice(end);
+}
 async function splitResults({start,app,compact,partition,replaceOnce,hash,panel,flight}){
+ start=viewportProjection(start);
  start=offerFunctions(deferResultHistory(start,replaceOnce));
  start=deferHotelActions(deferPanel(start,replaceOnce),replaceOnce);
  // On this empty LIVE route only, beforeResults owns every pre-mount
@@ -333,4 +353,4 @@ async function splitResults({start,app,compact,partition,replaceOnce,hash,panel,
   'updateSearchUI();collapseSearch();if(saved&&!renderedSearchStatus)renderResults();else{renderFilters();updateURL();}');
  return {app:'/* Search3 entryapp '+hash(app)+' '+hash(panel)+' '+hash(flight)+' '+hash(view)+' */\n'+await compact(initial),view,version,moved:[...moved]};
 }
-module.exports={splitResults,deferHotelActions,fixedModalState};
+module.exports={viewportProjection,splitResults,deferHotelActions,fixedModalState};

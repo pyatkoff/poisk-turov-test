@@ -200,7 +200,8 @@ async function homeForm(code,appHash,privateNames=[],standalone=false){
  const condition=binding.slice('const homeFormOnly='.length,-1);
  const calendar='const omitCalendarPrices=homeFormOnly;';
  assert.equal(code.split(calendar).length,2,'calendar route guard changed');
- const input=require('./live-views.cjs').modalForm(code).replace(calendar,'const omitCalendarPrices='+!standalone+';').replace(binding,`if(!(${condition}))return;const homeFormOnly=true;`);
+ const projected=require('./result-views.cjs').viewportProjection(code,true);
+ const input=require('./live-views.cjs').modalForm(projected).replace(calendar,'const omitCalendarPrices='+!standalone+';').replace(binding,`if(!(${condition}))return;const homeFormOnly=true;`);
  const result=await terser.minify(input,{
   compress:{defaults:false,collapse_vars:true,dead_code:true,unused:true,join_vars:true,sequences:true,if_return:true,keep_fnames:true,evaluate:true,conditionals:true,booleans:true,passes:4,reduce_vars:true,side_effects:true,pure_funcs:formLoaderHints(input)},
   mangle:{toplevel:false,eval:false,properties:false},keep_fnames:keepNames,keep_classnames:true,
