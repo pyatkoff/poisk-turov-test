@@ -420,6 +420,41 @@ class PublicEntryTest(unittest.TestCase):
                 self.assertNotIn('as="fetch"', html)
                 self.assertNotIn("data-search3-start", html)
 
+    def test_inline_sheet_reuses_version_and_detects_same_size_atomic_replacement(self):
+        sheet = self.visual / "home-form-v1.css"
+        old, new = b".a{color:red}", b".b{color:red}"
+        sheet.write_bytes(old)
+        pending = sheet.with_suffix(".next")
+        pending.write_bytes(new)
+        os.utime(pending, (sheet.stat().st_atime, sheet.stat().st_mtime))
+        probe = r"""
+        function file_get_contents($path, $include=false, $context=null, $offset=0, $length=null) {
+            $GLOBALS['reads']++;
+            $handle = fopen($path, 'rb');
+            try { return stream_get_contents($handle, $length, $offset); }
+            finally { fclose($handle); }
+        }
+        define('V2_VISUAL_ENTRY_ALLOWED', true);
+        require $argv[1];
+        $versions = [];
+        $reads = 0;
+        $url = v2_visual_search_public_asset_url('./home-form-v1.css', ['resourceBase'=>'/visual-search/'], $versions);
+        $first = v2_visual_sheet($argv[2], $versions, 90000);
+        $limited = v2_visual_sheet($argv[2], $versions, 4);
+        if (!rename($argv[3], $argv[2])) exit(2);
+        $second = v2_visual_sheet($argv[2], $versions, 90000);
+        $digest = v2_visual_asset_digest($argv[2], $versions);
+        echo json_encode([$reads, $url, $first, $limited, $second, $digest], JSON_THROW_ON_ERROR);
+        """
+        run = subprocess.run([PHP, "-n", "-d", "disable_functions=file_get_contents,hash_file",
+                              "-d", "allow_url_fopen=0", "-r", probe, str(self.visual / "entry-v1.php"),
+                              str(sheet), str(pending)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        first, second = (hashlib.sha256(data).hexdigest() for data in (old, new))
+        self.assertEqual(json.loads(run.stdout), [
+            2, "/visual-search/home-form-v1.css?v=" + first[:12],
+            [old.decode(), first], None, [new.decode(), second], second])
+
     def test_first_paint_uses_current_styles_on_empty_search_only(self):
         self.profile("live")
         path = self.visual / "initial-form-v1.css"
