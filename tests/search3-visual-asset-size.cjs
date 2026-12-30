@@ -287,14 +287,16 @@ async function disabledSourceAPI(file){
  assert.deepEqual(run(await compile(setter)),run(setter),'__proto__ must remain a prototype setter');
  const app=manifest.files.find(file=>file.target==='visual-search/app.js');
  assert(app.private_function_bindings.length>200,'actual eligible private app declarations recorded');
- const additional=['tour-controller-v4.js','prototype-search/data.js','search3-local-db-provider-v1.js','visual-search/local-db-parser.js','visual-search/flight-picker-v18.js'];
+ const additional=['tour-controller-v4.js','prototype-search/data.js','search3-local-db-provider-v1.js','visual-search/local-db-parser.js','visual-search/flight-picker-v18.js',
+ 'visual-search/public-url-v1.js','visual-search/public-bootstrap-v1.js'];
  for(const file of manifest.files)if(file!==app){
   if(additional.includes(file.target))assert(file.private_function_bindings.length>0,'bounded derived asset records eligible declarations');
   else assert.deepEqual(file.private_function_bindings,[],'assets outside the allowlist retain function names');
  }
  // Observe actual namespace APIs and request/payload/presentation behavior in
  // fresh VMs, without instrumenting or modifying any readable runtime source.
- const apiNames={'tour-controller-v4.js':'V2TourController','prototype-search/data.js':'AnyTourPrototypeData',
+ const apiNames={'visual-search/public-bootstrap-v1.js':'AnyTourPublicBootstrapV1',
+  'visual-search/public-url-v1.js':'AnyTourPublicSearchURLV1','tour-controller-v4.js':'V2TourController','prototype-search/data.js':'AnyTourPrototypeData',
   'search3-local-db-provider-v1.js':'AnyTourLocalDbProviderV1','visual-search/local-db-parser.js':'AnyTourLocalDbProviderV1','visual-search/flight-picker-v18.js':'AnyTourFlightPickerV18'};
  function observeAsset(code,target){
   const events=[],http=[],location={protocol:'https:',hostname:'anytoour.ru',pathname:'/_preview/search3-next-candidate/visual-search/',origin:'https://anytoour.ru',href:'https://anytoour.ru/_preview/search3-next-candidate/visual-search/',search:''};
@@ -319,6 +321,12 @@ async function disabledSourceAPI(file){
    const session=api.createLeadSession({tour:{id:'fixture',price:120000,adults:2,nights:7,date:'2026-10-13',hotel:{name:'Вымышленный отель'}},searchId:17,search:{},flight:null});
    const values=new Map([['name','Тест'],['phone','+7 000 000-00-00'],['comment','Проверка'],['consent','1']]);
    behavior={payload:session.payload({get:key=>values.get(key)}),frozen:Object.isFrozen(session)};
+  }else if(target==='visual-search/public-url-v1.js'){
+   behavior=['','origin=Moscow&country=4','country=4&date_from=2027-03-03','from=1&scenario=live','unknown=1']
+    .map(query=>api.inspect(query));
+  }else if(target==='visual-search/public-bootstrap-v1.js'){
+   behavior={selected:api.selected,started:api.started,navigating:api.navigating,run:api.takeRun()};
+   api.cancelPreview();
   }else if(target.includes('local-db'))behavior={outsideLocal:api.localCandidate(),endpoint:api.endpoint(),invalid:[api.parse(null),api.parse({}),api.offerTour({},'1')]};
   else behavior={summary:api.selectionSummary({variants:[]},null),allowances:[0,20,null].map(baggage=>api.allowanceValue({baggage},'baggage'))};
   assert.equal(http.length,0,'no supplier/lead HTTP while inspecting public APIs');

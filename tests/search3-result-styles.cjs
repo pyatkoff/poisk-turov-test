@@ -72,6 +72,17 @@ function plainModule(result){
 const plain=plainModule({code,base:compact,full:expected});
 assert(Buffer.byteLength(code)<Buffer.byteLength(plain));
 for(const level of [6,9])assert(zip(code,level)<zip(plain,level),'dictionary must reduce gzip '+level);
+// The current cascade benefits from grouping classes and declarations.
+// Whole quoted entries distinguish dictionary words from raw CSS runs.
+assert.match(code,/"\.[a-z-]+"/);
+assert.match(code,/"font-size:\d+px"/);
+// With almost entirely distinct values, the previous word representation
+// saves more. Grouping must not displace it or alter the recovered sheet.
+const unique=Array.from({length:300},(_,i)=>
+ '.item'+i+'{long-property-name:'+i+'px;some-other-property-name:'+((i*1613)%15331)+'px}').join('');
+const fallback=compileStyles('entry','','',unique,'');
+assert(fallback.code.includes('"long-property-name"'));
+assert.equal(evaluate(fallback.code).expand(fallback.base),fallback.full);
 const corruptCode=code.replace(/[\u0100-\u02ff]/,c=>String.fromCharCode(c.charCodeAt(0)^1));
 assert.notEqual(code,corruptCode);
 const corrupt=evaluate(corruptCode);

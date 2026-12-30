@@ -31,7 +31,7 @@ function box(settings=config(),pathname=settings.publicBase,query=''){
 function landingHints(){
  const urls=['/visual-search/styles.css?v=0123456789ab','/visual-search/public-data-v1.js?v=abcd01234567'];
  const controller='/visual-search/public-app-v1.js?v=abcd12345678';
- function simulate({connection={},value=urls.join(' '),home=true,desktop=false,app=controller}={}){
+ function simulate({connection={},value=urls.join(' '),home=true,desktop=false,app=controller,second=false,change={},original=false}={}){
   const h=home?box({...config(),entry:'home'},'/'):box(),w=h.context,d=w.document;
   const hints=[],button={},form={querySelector:()=>button};let handler;
   d.getElementById=id=>id==='search-form'?form:null;
@@ -39,6 +39,7 @@ function landingHints(){
   form.removeEventListener=(type,fn)=>{assert.equal(fn,handler);handler=null;};
   d.createElement=name=>{assert.equal(name,'link');return {};};
   d.head={append:node=>hints.push(node)};
+  d.querySelector=selector=>{assert.equal(selector,'#modal img[src]:not([srcset])');return original?{}:null;};
   d.currentScript.dataset.search3ResultHints=value;w.navigator={connection};
   d.currentScript.dataset.search3ResultApp=app;
   w.matchMedia=query=>{assert.equal(query,'(min-width: 1024px) and (hover: hover) and (pointer: fine)');return {matches:desktop};};
@@ -47,7 +48,12 @@ function landingHints(){
    assert.equal(selector,'button.search-field:enabled,button.quick-field:enabled');return picker;
   }}});
   click(true,false);click(false,true);assert.deepEqual(hints,[]);
-  click(true,true);click(true,true);
+  const field={},other={};
+  click(field,true);click(field,true);
+  const count=hints.length;
+  click(other,false);click(null,true);assert.equal(hints.length,count);
+  Object.assign(connection,change);
+  if(second){click(other,true);click({},true);}
   assert.deepEqual(h.calls,[],'no catalogue or supplier requests');
   return hints;
  }
@@ -55,8 +61,16 @@ function landingHints(){
  for(const connection of [{saveData:true},...['slow-2g','2g','3g'].map(effectiveType=>({effectiveType}))])
   assert.deepEqual(simulate({connection,desktop:true}),[]);
  assert.deepEqual(simulate({desktop:true}),[...simulate(),{rel:'prefetch',as:'script',fetchPriority:'low',href:controller}]);
+ const mobile=opts=>simulate({connection:{effectiveType:'4g'},second:true,...opts});
+ assert.deepEqual(mobile(),simulate({desktop:true}));
+ assert.deepEqual(mobile({second:false}),simulate());
+ assert.deepEqual(mobile({original:true}),simulate());
+ assert.deepEqual(mobile({change:{effectiveType:undefined}}),simulate());
+ assert.deepEqual(simulate({second:true}),simulate());
+ for(const change of [{saveData:true},{effectiveType:'3g'},{effectiveType:'2g'},{effectiveType:'slow-2g'}])
+  assert.deepEqual(mobile({change}),simulate());
  for(const app of ['',controller+'0','https://invalid.example'+controller,urls[1]])
-  assert.deepEqual(simulate({desktop:true,app}),simulate());
+  for(const setup of [{desktop:true,app},{app,connection:{effectiveType:'4g'},second:true}])assert.deepEqual(simulate(setup),simulate());
  assert.deepEqual(simulate({home:false}),[]);
  assert.deepEqual(simulate({value:'https://invalid.example'+urls.join(' ')}),[]);
  assert.deepEqual(simulate({value:urls[0]}),[]);

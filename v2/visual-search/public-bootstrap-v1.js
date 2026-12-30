@@ -19,14 +19,24 @@
   // on a real picker interaction, never on a visit, a star or a submit.
   if(button&&hints&&cfg.search3PublicEntry==='live'&&root.AnyTourPublicConfigV1.entry==='home'
      &&/^\/visual-search\/styles\.css\?v=[a-f0-9]{12} \/visual-search\/public-data-v1\.js\?v=[a-f0-9]{12}$/.test(hints)){
+   let first;
    form.addEventListener('click',function warm(event){
-    if(!event.isTrusted||!event.target.closest?.('button.search-field:enabled,button.quick-field:enabled'))return;
-    form.removeEventListener('click',warm,true);
-    if(network?.saveData||['slow-2g','2g','3g'].includes(network?.effectiveType))return;
-    const app=script.dataset.search3ResultApp;
-    if(/^\/visual-search\/public-app-v1\.js\?v=[a-f0-9]{12}$/.test(app)
-       &&root.matchMedia?.('(min-width: 1024px) and (hover: hover) and (pointer: fine)')?.matches)pending.add(app);
-    for(const href of pending)prefetch(href);
+    const field=event.isTrusted&&event.target.closest?.('button.search-field:enabled,button.quick-field:enabled');
+    if(!field||field===first)return;
+    const fast=network?.effectiveType==='4g';
+    // A closed picker may still be fetching full JPEGs after a failed
+    // thumbnail. A competing prefetch can be discarded on navigation.
+    const blocked=first?(!fast||root.document.querySelector('#modal img[src]:not([srcset])'))
+                       :['slow-2g','2g','3g'].includes(network?.effectiveType);
+    if(!network?.saveData&&!blocked){
+     const app=script.dataset.search3ResultApp;
+     if(/^\/visual-search\/public-app-v1\.js\?v=[a-f0-9]{12}$/.test(app)){
+      if(first||root.matchMedia?.('(min-width: 1024px) and (hover: hover) and (pointer: fine)')?.matches)pending.add(app);
+      else if(fast)first=field;
+     }
+     for(const href of pending)prefetch(href);
+    }
+    if(first!==field)form.removeEventListener('click',warm,true);
    },true);
   }else if(button&&handoffAssets&&!hints){
    const filter=[...pending].find(href=>/\/filter-panel-v1\.js\?v=[0-9a-f]{12}$/.test(href));

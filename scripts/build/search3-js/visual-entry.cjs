@@ -166,7 +166,8 @@ function stylesheetInventory(root){
 }
 // A bounded artifact allowlist, never a source/API edit. Other assets keep names.
 const privateBindingAssets=new Set(['visual-search/app.js','tour-controller-v4.js','prototype-search/data.js',
- 'search3-local-db-provider-v1.js','visual-search/local-db-parser.js','visual-search/flight-picker-v18.js']);
+ 'search3-local-db-provider-v1.js','visual-search/local-db-parser.js','visual-search/flight-picker-v18.js',
+ 'visual-search/public-url-v1.js','visual-search/public-bootstrap-v1.js']);
 // The full 132/1000-flight oracle extracts the real normalizer from served code.
 // Its entry/boundary declarations are observed instrumentation, not private names.
 const observedBindings={'prototype-search/data.js':['andromedaPoint','normalizeAndromedaQuote']};
