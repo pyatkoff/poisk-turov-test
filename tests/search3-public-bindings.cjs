@@ -766,10 +766,16 @@ async function homeRecovery(){
  }finally{w.close();}
 }
 async function liveAppRegressions(){
- for(const action of ['untouched','destination','guests','nights','budget','meals','early','failure','bothFailed','cancel','dateRange','route']){
+ const {formHandoff}=require('../scripts/build/search3-js/result-views.cjs');
+ const landing=formHandoff(app);
+ assert.throws(()=>formHandoff(app.replace("$('#dates-label').textContent=","$('#other-label').textContent=")),/changed form labels/);
+ assert.throws(()=>formHandoff(app.replace("button.disabled=true);updateSearchUI();if(modalType==='destination')renderDestination();","button.disabled=true);")),/handoff owner/);
+ for(const controller of [app,landing])for(const action of ['untouched','home','destination','guests','nights','budget','meals','early','failure','bothFailed','cancel','dateRange','route']){
   const edited=action==='destination',submit=['early','failure','bothFailed'].includes(action);
   const clicks=[],analytics=[];
-  const {w,script,errors,calls}=appPage(config(),'');
+  const home=action==='home';
+  const {w,script,errors,calls}=appPage(home?{...config(),entry:'home'}:config(),'');
+  if(home)w.history.replaceState(null,'','/');
   const d=w.document,get=selector=>d.querySelector(selector);
   try{
    await new Promise(resolve=>setImmediate(resolve));
@@ -826,7 +832,7 @@ async function liveAppRegressions(){
     await new Promise(resolve=>setImmediate(resolve));
    }else if(action==='route'){
     w.location.hash='changed';button.click();
-    assert.deepEqual(clicks,[]);continue;
+    assert.deepEqual(clicks,[]);
    }else if(action==='cancel'){
     get('#country').click();assert.equal(button.disabled,true);
     get('#country').click();assert.equal(button.disabled,false);
@@ -835,8 +841,23 @@ async function liveAppRegressions(){
     get('#search-form [data-action="'+action+'"]').click();
     assert.equal(button.disabled,true);
    }
-   w.eval(app);
+   // The empty controller must take over the preview without resetting
+   // the confirmed country, temporarily disabling it or replacing the date.
+   const country=get('#country'),label=get('#destination-label').firstChild;
+   const date=get('#dates-label').firstChild;
+   const mutations=[];
+   const observer=new w.MutationObserver(changes=>mutations.push(...changes));
+   observer.observe(country,{attributes:true,attributeFilter:['disabled']});
+   if(action==='untouched')country.focus();
+   w.eval(controller);
    await new Promise(resolve=>setTimeout(resolve,35));
+   observer.disconnect();
+   if(!submit&&action!=='route'&&controller===landing){
+    assert.equal(get('#destination-label').firstChild,label,action);
+    assert.equal(get('#dates-label').firstChild,date,action);
+    assert.equal(mutations.length,0,'country temporarily disabled: '+action);
+    if(action==='untouched')assert.equal(d.activeElement,country);
+   }
    assert.deepEqual(errors,[]);
    assert.equal(get('.search-submit').disabled,false);
    assert.equal(form.hasAttribute('data-search3-early'),false);
@@ -854,7 +875,11 @@ async function liveAppRegressions(){
    assert.deepEqual(clicks,[]);
    const picker=edited||['guests','nights','budget','meals'].includes(action);
    assert.equal(get('#modal').open,picker);
-   if(picker){
+   if(action==='route'){
+    assert(!get('#country').disabled);
+    assert.equal(get('#destination-label').textContent,'Турция');
+    assert(!new URLSearchParams(w.location.search).has('searched'));
+   }else if(picker){
     if(edited)assert.ok(get('#destination-query'));
     assert.equal(new URLSearchParams(w.location.search).get('stars'),'4');
    }else assert.equal(w.location.search,'','an untouched form must stay eligible for the fast path on reload');

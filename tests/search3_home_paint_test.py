@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise optional live home variants via the real PHP entry, offline."""
 import hashlib
+import re
 import os
 from unittest.mock import patch
 import unittest
@@ -543,6 +544,31 @@ class HomePaintTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("body{color:navy}", changed)
         self.assertNotEqual(changed, fast)
+
+    def test_home_inlines_only_checked_shared_components(self):
+        self.site.install_compact_home()
+        path = self.site.root / "design-system-v2.css"
+        full = (public.ROOT / "v2" / path.name).read_text()
+        path.write_text(full)
+        fast = self.home()
+        css = fast.split('<style data-search3-sheet="/design-system-v2.css?', 1)[1].split('>', 1)[1].split('</style>', 1)[0]
+        self.assertNotIn("/* Search3 home ", fast)
+        self.assertLess(len(css), len(full) - 2000)
+        self.assertNotIn(".at-button", css)
+        self.assertIn("@media(max-width:700px){.at-global-header__mobile{", css)
+        self.assertIn("@media(max-width:560px){.at-global-header__mobile-panel{", css)
+        for selector in (":root", "html", "body", r"\.at-global-header__mobile(?:-panel)?"):
+            rules = selector + r"\{[^{}]*\}"
+            self.assertEqual(re.findall(rules, css), re.findall(rules, full))
+        self.assertEqual(path.read_text(), full)
+        self.assertNotIn("data-search3-sheet", self.home("country=4", "/?country=4"))
+        for name in ("design-system-v2.css", "site-header-v2.php", "home-v1.php",
+                     "visual-search/index.html", "site-footer-v1.php"):
+            owner = self.site.root / name
+            original = owner.read_bytes()
+            owner.write_bytes(original + b"\n")
+            self.assertIn(full, self.home(), name)
+            owner.write_bytes(original)
 
     def test_inline_home_only_removes_matching_font_definitions(self):
         visual = self.site.visual
