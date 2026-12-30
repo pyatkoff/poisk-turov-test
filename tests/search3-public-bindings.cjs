@@ -731,6 +731,95 @@ function appPage(settings,query){
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;};
  return {dom,w,script,errors,calls};
 }
+async function departureDestinationRetention(){
+ const {preserveDepartureDraft}=require('../scripts/build/search3-js/live-views.cjs');
+ const {formHandoff}=require('../scripts/build/search3-js/result-views.cjs');
+ const controller=preserveDepartureDraft(app);
+ const landing=formHandoff(app),entry=formHandoff(controller);
+ assert.throws(()=>preserveDepartureDraft(controller),/LIVE controller boundary/);
+ assert.throws(()=>preserveDepartureDraft(app+app),/LIVE controller boundary/);
+ const results=[];
+ for(const home of [true,false])for(const scenario of ['resort','hotel','hotels','country-gone','resort-gone','whole-country']){
+  const cleared=scenario==='whole-country';
+  const byHotel=['hotel','hotels','country-gone'].includes(scenario);
+  const query=cleared?'?'+new URLSearchParams({scenario:'live',origin:'Москва',country:'4',resorts:'Белек'}):'';
+  const {w,script,errors}=appPage(home?{...config(),entry:'home'}:config(),query);
+  if(home)w.history.replaceState(null,'','/'+query);
+  const get=selector=>w.document.querySelector(selector);
+  const wait=async condition=>{
+   for(let i=0;i<100;i++){if(errors.length)throw errors[0];if(condition())return;await new Promise(r=>setTimeout(r,10));}
+   throw Error('Timed out '+condition+' '+get('#catalog-error')?.textContent+' '+get('#modal-body').textContent.slice(0,200));
+  };
+  const tap=selector=>{const el=get(selector);assert(el,selector);assert(!el.disabled,selector);el.click();};
+  try{
+   if(!query){script.dataset.search3Empty='1';get('#search-form').dataset.search3Empty='';}
+   w.AnyTourPrototypeLead={reset(){}};
+   w.V2Runtime={api:()=>{throw Error('unexpected supplier API');}};
+   const calls=[];
+   const departures=[{id:1,name:'Москва'},{id:2,name:'Казань'}];
+   w.fetch=async(input,options={})=>{
+    const url=new URL(input,w.location.href);
+    if(url.pathname==='/data/departures-v1.php')return {ok:true,json:async()=>({ok:true,items:departures})};
+    if(url.pathname==='/_preview/search3-local-candidate/data/search3-local-results-read-v1.php'&&JSON.parse(options.body).action==='meal_catalog')
+     return {ok:true,json:async()=>({ok:false})};
+    if(url.pathname==='/_preview/search3-local-candidate/data/search3-destination-read-v1.php'&&url.searchParams.get('action')==='countries')
+     return {ok:true,json:async()=>({ok:true,source:'anytour-destination-identities-v1',kind:'country',provider:'tourvisor',items:[{id:4,name:'Турция',tourvisorIds:[4]}]})};
+    calls.push(url.pathname);throw Error('unexpected network request');
+   };
+   for(const file of ['visual-search/public-config-v1.js','search3-canonical-profiles-v1.js','prototype-search/data.js',
+    'prototype-search/search-lifecycle-v1.js','visual-search/live-bridge.js','visual-search/flight-picker-v18.js',
+    'visual-search/filter-panel-v1.js','visual-search/public-url-v1.js','visual-search/public-analytics-v1.js'])w.eval(read(file));
+   const canonical=w.AnyTourPrototypeData,catalog=canonical.catalog;
+   const prepare=async origin=>Object.assign(catalog,{origin,departures,countries:scenario==='country-gone'&&origin==='Казань'?[{id:6,name:'Египет'}]:[{id:4,name:'Турция'}],regions:{}});
+   const hotel={id:501,name:'Alpha Resort',country:'4',resort:'Белек',stars:5,photos:[],legacyIds:[777]};
+   w.AnyTourPrototypeData=Object.create(canonical,{
+    init:{value:prepare},countries:{value:prepare},
+    regions:{value:async country=>catalog.regions[country]=country!=='4'||scenario==='resort-gone'&&catalog.origin==='Казань'?[]:[{id:'21',kind:'region',name:'Белек',country,tourvisorIds:['21']}]},
+    lookupHotels:{value:async()=>[hotel,{...hotel,id:502,name:'Alpha Park',legacyIds:[778]}]}
+   });
+   w.eval(read('visual-search/public-bootstrap-v1.js'));
+   w.eval(query?(home?app:controller):(home?landing:entry));
+   await wait(()=>!get('.search-submit').disabled&&get('#destination-label').textContent==='Турция');
+   tap('#country');
+   if(cleared){
+    assert.equal(get('#destination-detail').textContent,'Белек');
+    tap('[data-action="destination-all"]');tap('[data-action="confirm-destination"]');
+   }else if(byHotel){
+    const query=get('#destination-query');query.value='Alpha';query.dispatchEvent(new w.Event('input',{bubbles:true}));
+    await wait(()=>get('#destination-hotel-501'));tap('#destination-hotel-501');
+    if(scenario==='hotels')tap('#destination-hotel-502');
+   }else{
+    await wait(()=>get('[data-action="destination-resort"]'));tap('[data-action="destination-resort"][data-value="Белек"]');
+   }
+   tap('[data-action="apply-destination"]');
+   const label=()=>get('#country').getAttribute('aria-label');
+   const expected=cleared?'Вся страна':(byHotel?'Alpha Resort':'Белек');
+   assert(get('#destination-detail').textContent.includes(expected));
+   if(scenario==='hotels')assert(label().includes('Alpha Park'));
+   const before=label();
+   tap('#departure-button');
+   tap('[data-action="choose-departure"][data-value="Казань"]');
+   tap('[data-action="apply-departure"]');
+   await wait(()=>get('#origin').value==='Казань'&&!get('.search-submit').disabled);
+   const after=label();
+   const wanted=scenario==='country-gone'?'Направление: Египет':scenario==='resort-gone'?'Направление: Турция':before;
+   const detail=get('#destination-detail').textContent;
+   const wantedDetail=scenario.endsWith('-gone')?'Вся страна':expected;
+   results.push({route:w.location.pathname,scenario,before,after,wanted,detail,ok:after===wanted&&detail.includes(wantedDetail)});
+   if(home){
+    const params=new URLSearchParams(w.location.search);
+    assert.equal(params.get('origin'),'Казань');
+    assert.equal(params.get('resorts'),scenario==='resort'?'Белек':null);
+    if(scenario==='hotels')assert.equal(params.get('hotels'),'501|502');
+    if(scenario==='hotel')assert.equal(params.get('hotel'),'501');
+    if(scenario==='country-gone'||cleared)assert(!params.has('hotels')&&!params.has('hotel'));
+   }
+   assert.deepEqual(errors,[]);assert.deepEqual(calls,[]);
+  }finally{w.close();}
+ }
+ for(const row of results)assert(row.ok,JSON.stringify(row));
+ console.log('PASS departure change before submit: available selections retained, unavailable selections cleared on both routes');
+}
 async function homeRecovery(){
  const {w,script,errors}=appPage({...config(),entry:'home'},'');
  try{
@@ -1073,4 +1162,4 @@ async function analyticsRegressions(){
  const review=box(config('review'));review.load('analytics-v4.js');review.load('visual-search/public-analytics-v1.js');review.context.AnyTourPublicAnalyticsV1.hotel({legacyIds:[777]});assert.equal(review.context.dataLayer.length,0);
  console.log('PASS public analytics: actual lifecycle + unchanged analytics owner, original/namespaced identities, receipt price unchanged, no canonical reset/duplicate run/false lead conversion; zero transport');
 }
-(async()=>{await earlyCatalogRegressions();await homeCatalogRegressions();await publicURLRegressions();await homeRecovery();await liveAppRegressions();await reviewRegressions();await contactReviewRegressions();await analyticsRegressions();})().catch(error=>{console.error(error);process.exitCode=1;});
+(async()=>{await earlyCatalogRegressions();await homeCatalogRegressions();await publicURLRegressions();await homeRecovery();await departureDestinationRetention();await liveAppRegressions();await reviewRegressions();await contactReviewRegressions();await analyticsRegressions();})().catch(error=>{console.error(error);process.exitCode=1;});
